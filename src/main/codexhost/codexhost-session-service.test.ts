@@ -1,6 +1,7 @@
 import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
 import { sessionKey, projectSession } from './codexhost-session-key'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdir, realpath, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -156,6 +157,104 @@ describe('CodexHostSessionService', () => {
   afterEach(() => {
     service.dispose()
     rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('R04 rechecks access after plugin listing before inspecting a runtime', async () => {
+    const check = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementation(() => {
+        throw Error('withdrawn')
+      })
+    await expect(service.listHarnesses(MACHINE, false, check)).rejects.toThrow('withdrawn')
+    expect(client.call.mock.calls.map(([method]) => method)).toEqual([
+      'codexhost/harness/plugins/list',
+    ])
+  })
+
+  it('sends exactly the approved text and rechecks after thread creation', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const text = '[CCLink Studio 跨主机任务] 完整任务'
+    const check = vi.fn()
+    await service.createSession({ ref, harness: 'codex', text, check })
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(client.chat).toHaveBeenCalledWith(
+      'turn/start',
+      expect.objectContaining({ input: [{ type: 'text', text }] }),
+    )
+    expect(promptSuggestion).not.toHaveBeenCalled()
+  })
+
+  it('O14 reads and continues a thread through a real directory symlink, never a different project', async () => {
+    const alias = join(directory, 'alias')
+    const project = join(directory, 'project')
+    await mkdir(project)
+    await symlink(project, alias, 'dir')
+    const physical = await realpath(alias)
+    expect(physical).not.toBe(alias)
+    service.setChatEnabled(MACHINE, true)
+    const thread = { id: 'th1', cwd: alias, preview: '检查构建' }
+    let cwd = physical
+    let unfiltered = true
+    client.call.mockImplementation(async (method, params) => {
+      if (method === 'thread/list') {
+        const matches = (await realpath(params.cwd).catch(() => null)) === physical
+        return { data: matches || unfiltered ? [thread] : [], nextCursor: null }
+      }
+      if (method === 'thread/read') return { thread: { ...thread, cwd } }
+      return {}
+    })
+    client.chat.mockResolvedValueOnce({ thread })
+    client.snapshot.mockImplementation(async () => ({
+      thread: { ...thread, cwd },
+      cursor: { epoch: 'e1' },
+      turnsPage: { data: [{ id: 't1', status: 'completed', items: [] }] },
+    }))
+    const created = await service.createSession({
+      ref: { ...ref, path: alias, workspaceId: alias },
+      harness: 'codex',
+      text: '检查构建',
+      check: () => {},
+    })
+    expect(client.chat).toHaveBeenCalledWith('thread/start', { cwd: alias })
+    const sessionId = sessionKey(created)
+    // Even a matching Thread ID cannot prove an alias on a Host ignoring cwd.
+    await expect(service.readSession(sessionId)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    unfiltered = false
+    expect((await service.readSession(sessionId, false, true)).session.workspacePath).toBe(alias)
+    client.chat.mockResolvedValueOnce({ turn: { id: 't2' } })
+    const send = () =>
+      service.sendMessage({ sessionId, text: '继续', previousTurn: 't1', check: () => {} })
+    await expect(send()).resolves.toMatchObject({ turnId: 't2' })
+    cwd = await realpath(directory)
+    await expect(service.readSession(sessionId)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(send()).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(client.chat).toHaveBeenCalledTimes(3)
+  })
+
+  it('O14 retries an unloaded delegated thread but recognizes a deleted one', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const created = await service.createSession({ ref, harness: 'codex', text: '检查构建' })
+    const read = () => service.readSession(sessionKey(created), false, 'delegation')
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', 'thread not loaded'))
+    await expect(read()).rejects.toMatchObject({ code: 'STALE' })
+    await expect(read()).resolves.toMatchObject({ activeTurnId: 't1' })
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', 'thread not found'))
+    await expect(read()).resolves.toMatchObject({ removed: true })
+  })
+
+  it('does not send if access changes while creating the thread', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const check = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw Error('授权失效')
+      })
+    await expect(
+      service.createSession({ ref, harness: 'codex', text: 'test', check }),
+    ).rejects.toThrow()
+    expect(client.chat.mock.calls.map((c) => c[0])).toEqual(['thread/start'])
   })
 
   it('keeps a pinned stream when the UI stops watching, and closes it after the last release', async () => {

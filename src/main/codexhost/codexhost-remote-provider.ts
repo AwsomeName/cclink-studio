@@ -195,8 +195,13 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     })
   }
 
-  private async onlineManifest(connection: CodexHostConnection, fresh: boolean) {
+  private async onlineManifest(
+    connection: CodexHostConnection,
+    fresh: boolean,
+    check?: () => void,
+  ) {
     const manifest = await this.manifest(connection, fresh)
+    check?.()
     if (!connection.studioPeer) {
       if (this.options.verifyProjects) await this.options.verifyProjects(connection)
       else await verifyCodexHostRpc(this.createClient(connection))
@@ -205,9 +210,9 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     return manifest
   }
 
-  async listProjects(machineId: string): Promise<CodexHostProjectList> {
+  async listProjects(machineId: string, check?: () => void): Promise<CodexHostProjectList> {
     const connection = this.connection(machineId)
-    const manifest = await this.onlineManifest(connection, true)
+    const manifest = await this.onlineManifest(connection, true, check)
     return {
       machineId,
       machineName: connection.name,
@@ -237,6 +242,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     machineId: string,
     requestedPath: string,
     owner?: number,
+    resolveOnly = false,
+    check?: () => void,
   ): Promise<CodexHostPrepareOpenResult> {
     const connection = this.options.connections.get(machineId)
     if (!connection) {
@@ -309,6 +316,9 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       }
     }
 
+    // A permission preview may resolve ~, but must not create a workspace scope thread.
+    if (resolveOnly)
+      return { ok: true, path: root, machineName: connection.name, filesAvailable: true }
     const ref: RemoteWorkspaceRef = {
       kind: 'remote',
       transport: 'codexhost',
@@ -325,13 +335,15 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         parseCodexHostOrigin(connection.origin).kind !== 'loopback' &&
         relativeInsideRoot(home, root).ok
       ) {
-        await this.browser(connection, home, owner).verify(root)
+        check?.()
+        await this.browser(connection, home, owner).verify(root, check)
       }
       // Opening again is an explicit re-check. Never reuse an earlier successful list as proof.
       const key = scopeKey(ref)
       const cached = this.scopes.get(key)
       if (cached) {
         const scope = await cached
+        check?.()
         const listed = await this.createClient(connection).workspaceFiles(
           'workspaceFiles/list',
           scope.threadId,
@@ -343,7 +355,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
             throw folderError(listed.code, listed.message)
         }
       }
-      await this.scoped(ref)
+      check?.()
+      await this.scoped(ref, check)
       return { ok: true, path: root, machineName: connection.name, filesAvailable: true }
     } catch (error) {
       return mapPrepareError(error, root, cleanName)
@@ -1177,13 +1190,14 @@ export class CodexHostRemoteProvider implements RemoteProvider {
 
   private async scoped(
     ref: RemoteWorkspaceRef,
+    check?: () => void,
   ): Promise<{ client: CodexHostClient; scope: WorkspaceScope }> {
     const connection = this.connection(ref.endpointId)
     const client = this.createClient(connection)
     const key = scopeKey(ref)
     let pending = this.scopes.get(key)
     if (!pending) {
-      pending = this.resolveScope(ref, connection, client)
+      pending = this.resolveScope(ref, connection, client, check)
       this.scopes.set(key, pending)
       pending.catch(() => {
         if (this.scopes.get(key) === pending) this.scopes.delete(key)
@@ -1209,6 +1223,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     ref: RemoteWorkspaceRef,
     connection: CodexHostConnection,
     client: CodexHostClient,
+    check?: () => void,
   ): Promise<WorkspaceScope> {
     const root = normalizeRoot(ref.path)
     if (!root)
@@ -1237,6 +1252,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }
     for (const candidate of candidates) {
       if (candidate.source === 'borrowed') {
+        check?.()
         // Not `snapshot`: it would take the Thread's writer away from Codex Desktop (ADR 0058 §3).
         const read = await client
           .call('thread/read', { threadId: candidate.threadId, includeTurns: false })
@@ -1260,10 +1276,12 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         candidate.source,
         false,
         local,
+        check,
       )
       if (scope) return scope
     }
     let threadId: string
+    check?.()
     try {
       threadId = await client.startScopeThread(root)
     } catch (error) {
@@ -1272,7 +1290,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       }
       throw folderError('', error instanceof Error ? error.message : '')
     }
-    const scope = await this.tryScope(client, root, threadId, 'scope-thread', true, local)
+    const scope = await this.tryScope(client, root, threadId, 'scope-thread', true, local, check)
     if (!scope) throw new FolderError('UNVERIFIED_PATH', '无法核验远端工作目录。')
     return scope
   }
@@ -1288,7 +1306,9 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     source: ScopeSource,
     trustRoot = false,
     allowRootAlias = true,
+    check?: () => void,
   ): Promise<WorkspaceScope | null> {
+    check?.()
     const listed = await client.workspaceFiles('workspaceFiles/list', threadId, { path: '.' })
     if (!listed.ok) {
       if (trustRoot) throw folderError(listed.code, listed.message)
@@ -1308,6 +1328,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         ? { threadId, source, root, realRoot: root, realRootVerified: false }
         : null
     }
+    check?.()
     const stat = await client.workspaceFiles('workspaceFiles/stat', threadId, { path: file.name })
     const resolved = stat.ok ? stat.value['absolutePath'] : undefined
     const realRoot = typeof resolved === 'string' ? realRootFrom(resolved, file.name) : null

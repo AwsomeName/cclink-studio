@@ -82,15 +82,7 @@ const flagsInput = z.discriminatedUnion('flag', [
   z.object({ id, flag: z.literal('production'), value: z.boolean() }).strict(),
 ])
 const codexHostFlagInput = z.discriminatedUnion('flag', [
-  z
-    .object({
-      machineId: id,
-      flag: z.literal('allowAi'),
-      value: z.boolean(),
-      /** Turning it on requires the risk dialog shown next to the switch. */
-      riskAccepted: z.boolean().optional(),
-    })
-    .strict(),
+  z.object({ machineId: id, flag: z.literal('blockAi'), value: z.boolean() }).strict(),
   z.object({ machineId: id, flag: z.literal('production'), value: z.boolean() }).strict(),
   z.object({ machineId: id, flag: z.literal('note'), value: hostNoteSchema }).strict(),
 ])
@@ -120,7 +112,11 @@ export type ProbeHostInput = z.infer<typeof probeInput>
 export type SetupPasswordlessInput = z.infer<typeof setupPasswordlessInput>
 export type HostFocus = z.infer<typeof focusInput>
 
+export const hostsIpcEvents = { usageChanged: 'hosts:usageChanged' } as const
 export const hostsIpc = {
+  revokeUsage: defineIpcInvoke<[string], void>('hosts:revokeUsage', (args) =>
+    ipcArgs(id.parse(args[0])),
+  ),
   list: defineNoArgsIpc<HostsSnapshot>('hosts:list'),
   create: defineIpcInvoke<[CreateHostInput], SshHost>('hosts:create', (args) =>
     ipcArgs(createInput.parse(args[0])),
@@ -154,6 +150,8 @@ export const hostsIpc = {
 }
 
 export interface HostsApi {
+  revokeUsage(grantId: string): Promise<void>
+  onUsageChanged(callback: () => void): () => void
   list(): Promise<HostsSnapshot>
   create(input: CreateHostInput): Promise<SshHost>
   update(input: UpdateHostInput): Promise<SshHost>

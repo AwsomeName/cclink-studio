@@ -563,12 +563,12 @@ export function checkRemoteHostsPrivilegeEscalation(
       }
     }
 
-    if (machine.policy.allowAi && !existing.policy.allowAi) {
+    if (!machine.policy.blockAi && existing.policy.blockAi) {
       issues.push({
         file: fileName,
-        fieldPath: `${basePath}.policy.allowAi`,
+        fieldPath: `${basePath}.policy.blockAi`,
         code: 'PRIVILEGE_ESCALATION_BLOCKED',
-        message: `开启 CodexHost 主机「${machine.name}」的 AI 跨机委派权限必须在「主机」界面由本人确认风险`,
+        message: `解除 CodexHost 主机「${machine.name}」的禁止 AI 申请限制须由本人在「主机」界面操作`,
         detectedAt,
       })
     }

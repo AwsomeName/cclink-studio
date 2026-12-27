@@ -541,8 +541,7 @@ export function parseAgentConfirmationRequest(value: unknown): ToolConfirmationR
         isBoundedIpcEventString((row as Record<string, unknown>)['label'], 64) &&
         isBoundedIpcEventString(
           (row as Record<string, unknown>)['value'],
-          // Only the final plaintext document on a single-use reminder approval
-          // can exceed the normal per-field limit. No change to other tools.
+          // Only bounded plaintext fields on single-use approvals may exceed the normal limit.
           value['toolName'] === 'reminder_save' &&
             value['allowAlways'] === false &&
             value['riskLevel'] === 'write' &&
@@ -550,7 +549,12 @@ export function parseAgentConfirmationRequest(value: unknown): ToolConfirmationR
             row.label === reminderContentLabel &&
             row.monospace === true
             ? reminderLimit
-            : 1024,
+            : String(value['toolName']).startsWith('codexhost_') &&
+                value['allowAlways'] === false &&
+                row.monospace === true &&
+                (row.label === '任务内容' || row.label === '项目')
+              ? 22000
+              : 1024,
           {
             allowEmpty: true,
           },

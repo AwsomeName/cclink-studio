@@ -1,4 +1,5 @@
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { useAgentStore } from '../../stores/agent-store'
 import { useEffect, useRef, useState } from 'react'
 import { useToastStore } from '../../components/common/Toast'
 import { Toggle } from '../../components/common/Toggle'
@@ -6,6 +7,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { visitConversation } from '../agent-conversations/visit-conversation'
 import { AndroidHostOverview } from './AndroidHostOverview'
 import { sshTarget, useHostProjects, useSelectedHostEntry, type HostEntry } from './host-entries'
 import { closeHostTerminals, openHostTerminal, useHostTerminalCounts } from './host-terminals'
@@ -94,7 +96,7 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
             <span className={`hosts-pill ${entry.status}`} role="status">
               {entry.statusText}
             </span>
-            {(ssh?.production || codexhost?.policy.production) && (
+            {(codexhost?.policy.production ?? ssh?.production) && (
               <span className="hosts-tag production">生产主机</span>
             )}
             {ssh?.lan && <span className="hosts-tag lan">局域网</span>}
@@ -392,16 +394,21 @@ function AiProtection({
       await loadHosts()
       toast(message, 'success')
     })
-  const setCodexHost = (flag: 'allowAi' | 'production', value: boolean, message: string) =>
+  const conversations = useAgentStore((s) => s.conversations)
+  const usage =
+    useHostsStore((s) => s.snapshot?.codexHostUsage)?.filter(
+      (u) => u.machineId === codexhost?.machine.id,
+    ) ?? []
+  const setCodexHost = (value: boolean) =>
     run(async () => {
       if (!codexhost) return
       await window.cclinkStudio.hosts.setCodexHostFlag({
         machineId: codexhost.machine.id,
-        flag,
+        flag: 'blockAi',
         value,
       })
       await loadHosts()
-      toast(message, 'success')
+      toast(value ? '已禁止 AI 申请，已有授权已失效' : '已解除禁止 AI 申请', 'success')
     })
   const setProduction = (value: boolean) =>
     run(async () => {
@@ -418,7 +425,7 @@ function AiProtection({
     })
 
   const ownCodexHost = codexhost?.machine.originKind === 'loopback'
-  const production = Boolean(ssh?.production || codexhost?.policy.production)
+  const production = Boolean(codexhost?.policy.production ?? ssh?.production)
   const needsSshpass = Boolean(
     ssh && ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable,
   )
@@ -430,32 +437,72 @@ function AiProtection({
   return (
     <section className="hosts-card">
       <h2>AI 协作与安全保护</h2>
-      {codexhost && (
-        <div className="hosts-toggle">
-          <div>
-            <strong>{ssh ? '交给 AI 使用（CodexHost 跨主机协作）' : '交给 AI 使用'}</strong>
-            <p className="hosts-muted">
-              {ownCodexHost
-                ? '这是本机的 CodexHost 地址，不能跨主机委派给自己。请直接在本机对话。'
-                : '开启后，本机 Agent 会话可直接委派这台主机上的 Codex 或其他 Agent 执行任务并汇总结果，不依赖 SSH，凭据始终隔离在主进程。'}
-            </p>
-          </div>
-          <Toggle
-            aria-label={ssh ? '交给 AI 使用（CodexHost）' : '交给 AI 使用'}
-            checked={codexhost.policy.allowAi}
-            disabled={busy || ownCodexHost}
-            onChange={(value) =>
-              value
-                ? openHostDialog({
-                    kind: 'confirm-codexhost-ai',
-                    machineId: codexhost.machine.id,
-                    name: entryName,
-                  })
-                : setCodexHost('allowAi', false, '已关闭跨主机 AI 协作，对新调用立即生效')
-            }
-          />
-        </div>
-      )}
+      {codexhost &&
+        (ownCodexHost ? (
+          <p className="hosts-muted">这是本机的 CodexHost 地址，不能跨主机委派给自己。</p>
+        ) : (
+          <>
+            <strong>正在使用的会话（{new Set(usage.map((u) => u.conversationId)).size}）</strong>
+            {usage.map((u) => (
+              <div className="hosts-toggle" key={u.grantId}>
+                <div>
+                  <button
+                    type="button"
+                    className="hosts-link"
+                    disabled={busy}
+                    onClick={() =>
+                      run(() =>
+                        visitConversation(u.conversationId, { workspaceKey: u.callerPath || null }),
+                      )
+                    }
+                  >
+                    {conversations[u.conversationId]?.title || u.conversationId}
+                  </button>
+                  <p className="hosts-muted">
+                    {u.project} · {u.source === 'full' ? '完全访问' : '本会话按次允许'}
+                  </p>
+                  <pre className="hosts-preview">{u.task}</pre>
+                </div>
+                <button
+                  type="button"
+                  className="hosts-btn danger"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await window.cclinkStudio.hosts.revokeUsage(u.grantId)
+                      await loadHosts()
+                      toast('已撤销该会话在本机的授权，远程任务未停止', 'success')
+                    })
+                  }
+                >
+                  撤销
+                </button>
+              </div>
+            ))}
+            {usage.length > 0 ? (
+              <p className="hosts-notice warn">
+                撤销会阻止该会话后续操作，不会停止远程任务。如需停止，请在远程会话中中断。此后即使完全访问也须重新申请。
+              </p>
+            ) : (
+              <p className="hosts-muted">暂无有效授权。远程任务状态请在远程会话中查看。</p>
+            )}
+            <div className="hosts-toggle">
+              <div>
+                <strong>禁止 AI 申请</strong>
+                <p className="hosts-muted">
+                  所有权限档位均禁止使用此 CodexHost，已有授权立即失效。Studio
+                  远程对话许可仍由你在远程项目中单独开启。
+                </p>
+              </div>
+              <Toggle
+                aria-label="禁止 AI 申请"
+                checked={codexhost.policy.blockAi}
+                disabled={busy}
+                onChange={setCodexHost}
+              />
+            </div>
+          </>
+        ))}
       {ssh && (
         <div className="hosts-toggle">
           <div>
@@ -492,7 +539,15 @@ function AiProtection({
           onChange={setProduction}
         />
       </div>
-      {(ssh?.allowAi || codexhost?.policy.allowAi) && (
+      {codexhost && !ownCodexHost && (
+        <div>
+          <p className="hosts-muted">未授权时 AI 可见的信息</p>
+          <pre className="hosts-preview">
+            {'名称：' + codexhost.machine.name + '\n用途：' + (codexhost.policy.note || '未填写')}
+          </pre>
+        </div>
+      )}
+      {ssh?.allowAi && (
         <div>
           <p className="hosts-muted">AI 按需查询时会看到的信息（不含任何密码或令牌）：</p>
           <pre className="hosts-preview">
@@ -500,8 +555,6 @@ function AiProtection({
               `名称：${entryName}${production ? '（生产主机，逐次确认）' : ''}`,
               (ssh?.note || codexhost?.policy.note) &&
                 `用途：${ssh?.note || codexhost?.policy.note}`,
-              codexhost?.policy.allowAi &&
-                `CodexHost 跨主机协作：已授权（machineId: ${codexhost.machine.id}，通过 codexhost_delegate_* 工具委派）`,
               ssh?.allowAi && `SSH 地址：${ssh.address}`,
               ssh?.allowAi && `SSH 用法：${previewCommand}`,
               ssh?.allowAi &&

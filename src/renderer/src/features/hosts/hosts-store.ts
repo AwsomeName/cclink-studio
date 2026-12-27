@@ -16,7 +16,6 @@ export type HostDialog =
   | { kind: 'edit'; id: string }
   | { kind: 'import' }
   | { kind: 'confirm-ai'; id: string }
-  | { kind: 'confirm-codexhost-ai'; machineId: string; name: string }
   | { kind: 'setup-passwordless'; id: string }
   | { kind: 'connect-android'; tab?: 'wifi' | 'usb' }
   | { kind: 'reconnect-android'; knownId: string }

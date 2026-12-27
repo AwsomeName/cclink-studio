@@ -1,3 +1,4 @@
+import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { LocalDelegation } from '../session-delegation/local'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
@@ -74,6 +75,19 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     runtime.toolHost.registerModule(pdfReadModule(runtime.fileService))
     const codexHostDelegation = new CodexHostDelegationService({
       wake: runtime.sessionOpenCoordinator?.wake,
+      notifyUnreadable: (id, message) => {
+        runtime.scheduledTaskService?.reminders?.notifications.send(
+          'notifyMessage',
+          '远程委派需要核对',
+          message,
+          { kind: 'codexhost', id },
+        )
+      },
+      changed: () => {
+        const win = runtime.mainWindow
+        if (win && !win.isDestroyed()) win.webContents.send(hostsIpcEvents.usageChanged)
+      },
+      connectionIdentity: (id) => runtime.codexHostConnections?.get(id)?.origin,
       provider: () => runtime.codexHostRemoteProvider,
       sessions: () => runtime.codexHostSessionService,
       hosts: () => runtime.hostService,
@@ -82,6 +96,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
         return !!origin && isOwnOrigin(origin)
       },
     })
+    runtime.codexHostDelegation = codexHostDelegation
     runtime.toolHost.registerModule(new CodexHostDelegateToolModule(codexHostDelegation))
     runtime.toolHost.registerModule(new SshHostsToolModule(() => runtime.hostService))
     if (runtime.sessionOpenCoordinator) {
@@ -389,6 +404,8 @@ export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeStat
   await runShutdownStep('AgentDeviceManager', () => runtime.agentDeviceManager?.destroy())
   runtime.cclinkRemoteService?.setToolAuthorizationHost(null)
   await runShutdownStep('McpToolHost', () => runtime.toolHost?.stop())
+  runtime.codexHostDelegation?.dispose()
+  runtime.codexHostDelegation = undefined
   await runShutdownStep('CadModificationService', () => runtime.cadModificationService?.destroy())
   await runShutdownStep('PlaywrightBridge', () => stopBrowserAutomation(runtime))
 

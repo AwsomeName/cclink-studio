@@ -762,6 +762,7 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       value: true,
     })
 
+    await hostService.setCodexHostFlag({ machineId: codexMachine.id, flag: 'blockAi', value: true })
     const ds = await dataSourceService.createSource({
       type: 'elasticsearch',
       scope: 'global',
@@ -823,7 +824,7 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     )
     remoteEscalated.sshHosts[0].allowAi = true
     remoteEscalated.sshHosts[0].production = false
-    remoteEscalated.codexHostMachines[0].policy.allowAi = true
+    remoteEscalated.codexHostMachines[0].policy.blockAi = false
     remoteEscalated.codexHostMachines[0].policy.production = false
     const rawBlockedRemoteText = JSON.stringify(remoteEscalated, null, 2)
     await writeFile(join(settingsRoot, 'remote-and-hosts.json'), rawBlockedRemoteText)
@@ -836,14 +837,14 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       expect.arrayContaining([
         'sshHosts[0].allowAi',
         'sshHosts[0].production',
-        'codexHostMachines[0].policy.allowAi',
+        'codexHostMachines[0].policy.blockAi',
         'codexHostMachines[0].policy.production',
       ]),
     )
     expect(hostService.list().hosts[0].allowAi).toBe(false)
     expect(hostService.list().hosts[0].production).toBe(true)
     expect(hostService.getCodexHostPolicy(codexMachine.id)).toMatchObject({
-      allowAi: false,
+      blockAi: true,
       production: true,
     })
 

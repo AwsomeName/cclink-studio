@@ -211,7 +211,10 @@ export class McpToolHost {
   setModuleEnabled(moduleName: string, enabled: boolean): boolean {
     if (!this.modules.has(moduleName)) return false
     if (enabled) this.disabledModules.delete(moduleName)
-    else this.disabledModules.add(moduleName)
+    else if (!this.disabledModules.has(moduleName)) {
+      this.disabledModules.add(moduleName)
+      this.modules.get(moduleName)?.onDisabled?.()
+    }
     return true
   }
 
@@ -296,12 +299,31 @@ export class McpToolHost {
     return session.tools
   }
 
+  /** A backend may replace its MCP transport within one Agent run. */
+  finishRun(conversationId: string, runId: string): void {
+    for (const [token, { context }] of this.toolSessions) {
+      if (context.conversationId === conversationId && context.agentRunId === runId)
+        this.releaseToolSession(token)
+    }
+    this.authorizationBroker.finishRun(conversationId, runId)
+  }
+
+  private finishTransport(context?: ToolExecutionContext): void {
+    if (!context?.conversationId || !context.agentRunId) return
+    for (const session of this.toolSessions.values())
+      if (
+        session.context.conversationId === context.conversationId &&
+        session.context.agentRunId === context.agentRunId
+      )
+        return
+    this.authorizationBroker.finishToolSessions(context.conversationId, context.agentRunId)
+  }
+
   /** 释放一轮 MCP 工具会话。 */
   releaseToolSession(token: string): void {
     const context = this.toolSessions.get(token)?.context
-    if (context?.conversationId && context.agentRunId)
-      this.authorizationBroker.finishRun(context.conversationId, context.agentRunId)
     this.toolSessions.delete(token)
+    this.finishTransport(context)
     this.toolSessionAbortControllers.get(token)?.release.abort()
     this.toolSessionAbortControllers.delete(token)
   }
@@ -319,8 +341,7 @@ export class McpToolHost {
     }
     const activeCalls = this.activeToolCalls.get(context)
     if (activeCalls?.size) await Promise.allSettled([...activeCalls])
-    if (context.conversationId && context.agentRunId)
-      this.authorizationBroker.finishRun(context.conversationId, context.agentRunId)
+    this.finishTransport(context)
   }
 
   /**
@@ -445,6 +466,7 @@ export class McpToolHost {
     }
     for (const { cancel } of this.toolSessionAbortControllers.values()) cancel.abort()
     this.toolSessions.clear()
+    this.authorizationBroker.clearPersonalDecisions()
     this.toolSessionAbortControllers.clear()
     console.log('[McpToolHost] 已关闭')
   }
@@ -657,6 +679,7 @@ export class McpToolHost {
     const mode = command ? (context.permissionMode ?? this.getPermissionMode()) : undefined
     const trace = () =>
       `命令审批 · ${mode} · workspaceWrite · network=false · run=${context.agentRunId ?? '-'} · ${Date.now() - start}ms · `
+    let disposeRequest: (() => void) | undefined
     let granted = ''
     try {
       // 权限检查
@@ -669,6 +692,7 @@ export class McpToolHost {
           ? { ...context, trustedWorkspace: { ...workspace, fullLocalAccess: true } }
           : context
       const executionPolicy = await module.getExecutionPolicy?.(toolName, args, callContext)
+      disposeRequest = executionPolicy?.singleUse?.dispose
       const authorization = await this.authorizationBroker.authorizeInternalTool({
         toolName,
         params: args,
@@ -691,6 +715,7 @@ export class McpToolHost {
       if (this.cancelledToolSessions.has(context) || commandSignal?.aborted)
         return cancelledToolResult()
 
+      if (!this.isModuleEnabled(moduleName)) throw Error('工具模块已禁用，操作未执行')
       if (fullLocal && !this.hasFullLocalAccess(context)) throw Error('完全访问已关闭，请重新操作')
       if (command) granted = authorization.reason ?? 'RULE_ALLOW 规则自动放行'
       const result = await module.execute(toolName, args, {
@@ -757,6 +782,8 @@ export class McpToolHost {
         content: [{ type: 'text' as const, text: `操作失败: ${(err as Error).message}` }],
         isError: true,
       }
+    } finally {
+      disposeRequest?.()
     }
   }
 

@@ -797,6 +797,7 @@ export async function bootstrapMainProcessServices(
       (id) => {
         runtime.codexHostRemoteProvider?.reset(id)
         runtime.terminalExecutionAdapter?.invalidateCodexHost(id)
+        runtime.codexHostDelegation?.invalidateMachine(id)
         runtime.codexHostSessionService?.credentialsChanged(id)
         if (!codexHostConnections.get(id)) {
           void runtime.hostService?.removeCodexHostPolicy(id).catch(() => {})
@@ -867,6 +868,7 @@ export async function bootstrapMainProcessServices(
         runtime.codexHostRemoteProvider?.reset(id)
         runtime.terminalExecutionAdapter?.invalidateCodexHost(id)
       },
+      onChatDisabled: (id) => runtime.codexHostDelegation?.invalidateMachine(id),
       onTurnSettled: (id) => runtime.computeSlotService?.noteAgentRunSettled(`codexhost:${id}`),
       ...workspaceConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
@@ -925,7 +927,10 @@ export async function bootstrapMainProcessServices(
   registerCodexHostSessionIpc(
     () => runtime.codexHostSessionService,
     runtime.trustedRendererGuard,
-    (id) => sessionOpenCoordinator.wake.takeover(id),
+    (id) => {
+      sessionOpenCoordinator.wake.takeover(id)
+      runtime.codexHostDelegation?.takeover(id)
+    },
   )
   registerRemoteProviderIpc(
     (transport) =>
@@ -2056,6 +2061,7 @@ export async function bootstrapMainProcessServices(
   await runtime.mcpClientMgr.loadFromConfig()
 
   registerAgentIpc({
+    onConversationClosed: (id) => runtime.codexHostDelegation?.closeConversation(id),
     getHubWorkspacePath: () => runtime.workspaceStateService?.getFixedSpaces().hub?.workspacePath,
     messageImageRoot: join(app.getPath('userData'), 'agent-message-images'),
     readTransientMessageImage: (id, assetId) =>

@@ -609,19 +609,34 @@ export const sshHostDeclarativeSchema = z
   })
   .strict()
 
+export const codexHostPolicySchema = z.preprocess(
+  (value) => {
+    if (
+      value &&
+      typeof value === 'object' &&
+      'allowAi' in value &&
+      typeof value.allowAi === 'boolean' &&
+      !('blockAi' in value)
+    ) {
+      const { allowAi: _obsolete, ...rest } = value
+      return { ...rest, blockAi: false }
+    }
+    return value
+  },
+  z.strictObject({
+    blockAi: z.boolean(),
+    production: z.boolean(),
+    note: hostNoteSchema.optional(),
+  }),
+)
+
 export const codexHostDeclarativeMachineSchema = z
   .object({
     id: z.string().uuid(),
     name: z.string().trim().min(1).max(64),
     origin: z.string().min(1).max(512),
     originKind: z.enum(['loopback', 'lan', 'tailscale', 'https', 'relay-v2']),
-    policy: z
-      .object({
-        allowAi: z.boolean(),
-        production: z.boolean(),
-        note: hostNoteSchema.optional(),
-      })
-      .strict(),
+    policy: codexHostPolicySchema,
   })
   .strict()
 
@@ -791,7 +806,7 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
    - \`roots\`：仅允许修改已有参考目录的 \`label\` 或移除条目，新增目录路径必须走系统文件夹选择器。
 7. \`remote-and-hosts.json\`（\`schemaVersion: 1\`）
    - \`sshHosts\`：支持维护主机 \`name\`、\`port\`、\`user\`、\`lan\`、\`note\`、\`links\`，以及收紧 \`allowAi: false\` 或开启 \`production: true\`（新增主机须保持 \`allowAi: false\`、\`source: "manual"\`）。
-   - \`codexHostMachines\`：支持修改已配对主机 \`name\`、\`policy.note\`，以及收紧 \`policy.allowAi: false\` 或开启 \`policy.production: true\`。
+   - \`codexHostMachines\`：支持修改已配对主机 \`name\`、\`policy.note\`，以及收紧 \`policy.blockAi: true\` 或开启 \`policy.production: true\`。
 8. \`data-and-cloud.json\`（\`schemaVersion: 1\`）
    - \`dataSources\`：只读 Elasticsearch 数据源声明（强制 \`readOnly: true\`，\`scope: "workspace" | "global"\`，\`timeoutMs: 1000..60000\`，\`maxRows: 1..500\`）。
    - \`cloudBindings\`：支持修改已绑定 Cloudflare 资源的显示 \`binding.alias\`、\`binding.environment\`（\`"staging" | "production"\`）或移除非部署中的绑定。
@@ -804,7 +819,7 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
    - 所有第三方凭证值均保存在受保护的 \`userData\` 目录，本目录只允许保留不透明引用 ID（如 \`credentialId\`、\`credentialRef\`、\`authRef\`）。
    - 严禁在任何 JSON 或 Markdown 文件中写入敏感凭证键名（包括 \`apiKey\`、\`token\`、\`secret\`、\`password\` 及外部 MCP 的 \`env\`/\`headers\`）或真实凭据串；主进程热同步与 Studio Git 提交/推送门禁均会直接拦截。需要录入或更换凭据时，请引导用户在左侧设置界面操作。
 2. **防静默扩权（\`PRIVILEGE_ESCALATION_BLOCKED\`）**：
-   - 凡涉及授予新本机目录访问权（自定义下载目录、Bot \`roots\` 新路径、MCP \`enabledRoots\` 新项目、新云服务目录绑定）、调高 Agent 权限档位、开启全机访问、解禁已禁用工具模块、开启主机/CodexHost \`allowAi\`、解除 \`production\` 保护或更改已绑凭据数据源 \`endpoint\`，均必须由用户本人在 Studio 界面确认；向更严格方向收窄可直接改文件即时生效。
+   - 凡涉及授予新本机目录访问权（自定义下载目录、Bot \`roots\` 新路径、MCP \`enabledRoots\` 新项目、新云服务目录绑定）、调高 Agent 权限档位、开启全机访问、解禁已禁用工具模块、开启 SSH \`allowAi\`、解除 CodexHost \`blockAi\`（撤销记录不在设置文件中）、解除 \`production\` 保护或更改已绑凭据数据源 \`endpoint\`，均必须由用户本人在 Studio 界面确认；向更严格方向收窄可直接改文件即时生效。
 3. **错误现场保留与排障恢复**：
    - 当文件存在 JSON 语法错误、Schema 不匹配或触发安全拦截时，主进程会保持上次合法运行态且**绝不覆盖你编辑的文件**；设置页顶部横幅与「运行状态与诊断」会列出精确文件名与字段路径，修正保存后立即恢复同步（用户也可在界面显式点击「恢复为当前生效配置」重写该文件）。
    - 本目录若初始化 Git 仓库，\`.cclink-studio/state/\` 会话记录与临时文件已默认排除，切勿强制暂存。

@@ -98,6 +98,8 @@ interface Row {
   inspectAttempts?: number
   /** Set only for a delegated Thread that works in a managed worktree of this project. */
   worktreeCwd?: string
+  /** A second spelling proven by this Thread in both Host-filtered lists. Never persisted. */
+  aliasCwd?: string
   session: CodexHostSessionSummary
   active?: boolean
   /** Anything here changing means the row must be read again. */
@@ -400,9 +402,31 @@ export class CodexHostThreadDirectory {
     if (normalized === normalizeCwd(path)) return true
     const entry = this.entry(machineId, path)
     // Listed from the cache: other spellings of the folder are only known after a read.
-    if (entry.cursor === undefined) await this.sync(entry, true)
-    // A worktree belongs to the project only for the delegated Thread it was made for.
-    return entry.cwds.has(normalized) || (!!id && entry.rows.get(id)?.worktreeCwd === normalized)
+    if (entry.cursor === undefined || (id && !entry.rows.has(id) && !entry.cwds.has(normalized)))
+      await this.sync(entry, true)
+    if (entry.cwds.has(normalized)) return true
+    if (!id) return false
+    // Serialize proof with directory refreshes. A turn update may replace the
+    // row while either of the two Host lookups is in flight.
+    return this.enqueue(entry, async () => {
+      const row = entry.rows.get(id)
+      if (!row) return false
+      if (row.worktreeCwd) return row.worktreeCwd === normalized
+      if (row.aliasCwd) return row.aliasCwd === normalized
+      // A new Codex Thread may be listed under its submitted cwd while read/snapshot
+      // reports the physical path. Verify on that Host, never via the Studio filesystem.
+      if (row.signature === 'cached' || row.signature === 'unlisted') return false
+      const match = await verifiedAliasList(
+        this.options.client(machineId),
+        path,
+        normalized,
+        new Set([id]),
+        { limit: PAGE_SIZE },
+      )
+      if (!match || entry.rows.get(id) !== row) return false
+      row.aliasCwd = normalized
+      return true
+    })
   }
 
   forget(id: string): void {
@@ -732,22 +756,12 @@ export class CodexHostThreadDirectory {
 
   private async page(
     entry: WorkspaceThreads,
-    options: { limit: number; cursor?: string; useStateDbOnly?: boolean },
+    options: ListOptions,
   ): Promise<{ rows: Map<string, Row>; cursor: string | null; floor: number }> {
     const client = this.options.client(entry.machineId)
     const tree = this.readTree(entry, client)
-    const list = async (cwd: string) =>
-      record(
-        await client.call('thread/list', {
-          cwd,
-          sortKey: 'updated_at',
-          sortDirection: 'desc',
-          archived: false,
-          ...options,
-        }),
-      )
     const root = normalizeCwd(entry.path)
-    let result = await list(entry.verifiedListCwd ?? entry.path)
+    let result = await listThreads(client, entry.verifiedListCwd ?? entry.path, options)
     if (!Array.isArray(result['data'])) {
       throw new CodexHostError('protocol', 'CodexHost 返回的会话列表无法识别')
     }
@@ -766,28 +780,20 @@ export class CodexHostThreadDirectory {
     ) {
       const candidate = '/private' + root
       const shared = new Set(
-        raw.filter((t) => t.cwd === entry.path && isUserThread(t) && text(t.id)).map((t) => t.id),
+        raw
+          .filter((t) => t.cwd === entry.path && isUserThread(t) && text(t.id))
+          .map((t) => text(t.id)!),
       )
       if (shared.size && (await client.manifest().catch(() => undefined))?.platform === 'darwin') {
-        const other = await list(candidate).catch(() => undefined)
-        const rows = Array.isArray(other?.data) ? other.data.map(record) : []
-        if (
-          other &&
-          rows.some((t) => shared.has(t.id) && t.cwd === entry.path) &&
-          rows.every((t) => t.cwd === entry.path || t.cwd === candidate)
-        ) {
-          const probe = record(
-            await client
-              .call('thread/list', { cwd: candidate + '/.cclink-no-such-folder', limit: 1 })
-              .catch(() => null),
-          )
-          if (Array.isArray(probe.data) && !probe.data.length) {
-            entry.verifiedListCwd = candidate
-            entry.hostFilters = true
-            entry.cursor = undefined
-            result = other
-            raw = rows
-          }
+        const other = await verifiedAliasList(client, entry.path, candidate, shared, options).catch(
+          () => undefined,
+        )
+        if (other) {
+          entry.verifiedListCwd = candidate
+          entry.hostFilters = true
+          entry.cursor = undefined
+          result = other.result
+          raw = other.rows
         }
       }
     }
@@ -795,10 +801,7 @@ export class CodexHostThreadDirectory {
     if (foreign && entry.hostFilters === undefined) {
       // Different spelling of the same folder, or a Host that ignores `cwd`? Ask for a folder
       // that cannot exist: only a Host that filters answers with nothing.
-      const probe = record(
-        await client.call('thread/list', { cwd: `${root}/.cclink-no-such-folder`, limit: 1 }),
-      )
-      entry.hostFilters = Array.isArray(probe['data']) && probe['data'].length === 0
+      entry.hostFilters = await filtersByCwd(client, root)
     }
     await tree
     const threads = raw.filter((thread) => {
@@ -1154,6 +1157,45 @@ function originOf(thread: Record<string, unknown>, external: boolean): CodexHost
   if (external || originator.startsWith('codexhost')) return 'codexhost'
   if (/^codex[ _]desktop$/i.test(originator)) return 'codex-desktop'
   return originator === 'cclink_studio' ? 'studio' : 'other'
+}
+
+type ListOptions = { limit: number; cursor?: string; useStateDbOnly?: boolean }
+
+async function listThreads(client: CodexHostClient, cwd: string, options: ListOptions) {
+  return record(
+    await client.call('thread/list', {
+      cwd,
+      sortKey: 'updated_at',
+      sortDirection: 'desc',
+      archived: false,
+      ...options,
+    }),
+  )
+}
+
+async function verifiedAliasList(
+  client: CodexHostClient,
+  path: string,
+  candidate: string,
+  shared: ReadonlySet<string>,
+  options: ListOptions,
+) {
+  if (!candidate.startsWith('/') || candidate.split('/').includes('..')) return
+  const result = await listThreads(client, candidate, options)
+  const rows = Array.isArray(result.data) ? result.data.map(record) : []
+  if (
+    !rows.some((t) => t.cwd === path && shared.has(text(t.id) ?? '')) ||
+    !rows.every((t) => t.cwd === path || t.cwd === candidate)
+  )
+    return
+  if (await filtersByCwd(client, candidate)) return { result, rows }
+}
+
+async function filtersByCwd(client: CodexHostClient, root: string) {
+  const probe = record(
+    await client.call('thread/list', { cwd: root + '/.cclink-no-such-folder', limit: 1 }),
+  )
+  return Array.isArray(probe.data) && !probe.data.length
 }
 
 const keyOf = (machineId: string, path: string): string => `${machineId}\n${normalizeCwd(path)}`

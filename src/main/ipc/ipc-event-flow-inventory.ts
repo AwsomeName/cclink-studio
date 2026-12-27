@@ -1,5 +1,6 @@
 import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
 import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
+import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
@@ -91,6 +92,19 @@ function expandEventGroup(group: EventInventoryGroup): IpcEventFlowInventory[] {
 
 /** 全部生产事件库存；shared 新增或删除事件时，完整性测试要求同步这里的真实 flow。 */
 export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
+  ...expandEventGroup({
+    keys: ['usageChanged'],
+    definitions: hostsIpcEvents,
+    owner: 'Hosts',
+    definitionFile: 'src/shared/ipc/hosts.ts',
+    definitionName: 'hostsIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/automation-runtime.ts'],
+    bridgeFiles: ['src/preload/hosts-api.ts'],
+    consumerFiles: ['src/renderer/src/features/hosts/HostsRuntime.tsx'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onUsageChanged'],
+  }),
   ...expandEventGroup({
     keys: ['changed'],
     definitions: companyWorkspaceIpcEvents,

@@ -1,8 +1,10 @@
-import { localCaller } from '../../../session-delegation/local'
+import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { isInteractiveRun } from '../../../agent-core/tools/run-access'
-import { productionCodexHost } from '../../../hosts/host-agent-exposure'
+
 import {
+  buildDelegatedTaskPrompt,
+  CHAT_REQUIRED,
   DEFAULT_DELEGATE_WAIT_MS,
   MAX_DELEGATE_PARALLEL_SESSIONS,
   MAX_DELEGATE_TASK_LENGTH,
@@ -26,33 +28,18 @@ export const CODEXHOST_DELEGATE_TOOL_NAMES = [
   'codexhost_delegate_interrupt',
 ] as const
 
-const WRITE_TOOLS = new Set<string>([
-  'codexhost_delegate_start',
-  'codexhost_delegate_send',
-  'codexhost_delegate_interrupt',
-])
-
 const TOOLS: ToolDefinition[] = [
   {
     name: 'codexhost_hosts_list',
     description:
-      '列出当前已授权「交给 AI 使用」的 CodexHost 远程主机（名称、machineId、是否生产主机、备注，以及可选的可用 AI 运行时如 codex / claude-code / agy）。不含任何凭证。当用户要求让另一台电脑（如“副 Mac”）执行任务时，可先调用此工具确认目标主机。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        includeHarnesses: {
-          type: 'boolean',
-          description:
-            '是否同时探测每台远程主机上可用的 AI 运行时（codex / claude-code / agy 等），默认 false',
-        },
-      },
-    },
+      '列出可申请的 CodexHost 主机名称、用途和不含地址的 machineId。项目列表须单独按次申请，用户拒绝后本轮不得再申请同一主机。',
+    inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
   {
     name: 'codexhost_projects_list',
     description:
-      '列出指定已授权 CodexHost 远程主机上的项目列表（名称、路径、会话数），可选按关键词筛选并附带项目内最近会话摘要，用于选择目标项目或决定是否复用已有会话。',
+      '按次申请查看指定 CodexHost 远程主机上的项目列表（名称、路径、会话数），可选按关键词筛选并附带项目内最近会话摘要，仅供选择目标项目，不能凭会话编号读取、续写或中断。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -77,7 +64,7 @@ const TOOLS: ToolDefinition[] = [
   {
     name: 'codexhost_delegate_start',
     description:
-      '在指定的已授权 CodexHost 远程主机与项目目录上，启动远程 Codex 或其他 Agent（如 claude-code / agy）执行任务，不依赖 SSH。' +
+      '按次申请在指定的 CodexHost 远程主机与项目目录上，启动远程 Codex 或其他 Agent（如 claude-code / agy）执行任务，不依赖 SSH。' +
       '默认 wait=true 同步等待完成并返回结果摘要；若需多主机并行协作，可传 wait=false 依次在多台主机上发起任务，再统一调用 codexhost_delegate_wait 并行等待并汇总。' +
       '若远端需要人工审批或提问，会立即返回待确认内容，禁止本地代替用户审批。',
     inputSchema: {
@@ -91,6 +78,7 @@ const TOOLS: ToolDefinition[] = [
           type: 'string',
           description: '远程项目名称（如 cclink-studio）或远程完整目录路径（以 / 或 ~/ 开头）',
         },
+        reason: { type: 'string', description: '向用户解释为何需要这台主机执行此任务' },
         task: {
           type: 'string',
           description: `要交给远程 Agent 执行的清晰任务说明（1–${MAX_DELEGATE_TASK_LENGTH} 字符）`,
@@ -102,7 +90,8 @@ const TOOLS: ToolDefinition[] = [
         },
         reuseSession: {
           type: 'boolean',
-          description: '是否尝试复用该项目下同运行时的空闲已有会话，默认 false（新建独立会话）',
+          description:
+            '是否尝试复用本会话此前已完成的同项目、同运行时任务线程，默认 false（新建独立会话）',
         },
         wait: {
           type: 'boolean',
@@ -113,22 +102,22 @@ const TOOLS: ToolDefinition[] = [
           description: `等待超时毫秒数（1000–${MAX_DELEGATE_WAIT_MS}），默认 ${DEFAULT_DELEGATE_WAIT_MS}`,
         },
       },
-      required: ['host', 'project', 'task'],
+      required: ['host', 'project', 'task', 'reason'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
     name: 'codexhost_delegate_send',
     description:
-      '向已存在的远程 CodexHost 会话（sessionId）继续追问或发送后续指令，默认同步等待本轮完成并返回最新结果。',
+      '为本会话此前创建的 CodexHost 线程重新申请一项追加任务，旧授权不能续写，默认同步等待本轮完成并返回最新结果。',
     inputSchema: {
       type: 'object',
       properties: {
         sessionId: {
           type: 'string',
-          description:
-            '先前 codexhost_delegate_start 或 codexhost_projects_list 返回的远程 sessionId',
+          description: '本会话先前 codexhost_delegate_start 返回的远程 sessionId',
         },
+        reason: { type: 'string', description: '向用户解释为何需要追加指令' },
         message: {
           type: 'string',
           description: `要继续发送的追问或补充指令（1–${MAX_DELEGATE_TASK_LENGTH} 字符）`,
@@ -142,7 +131,7 @@ const TOOLS: ToolDefinition[] = [
           description: `等待超时毫秒数（1000–${MAX_DELEGATE_WAIT_MS}），默认 ${DEFAULT_DELEGATE_WAIT_MS}`,
         },
       },
-      required: ['sessionId', 'message'],
+      required: ['sessionId', 'message', 'reason'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
@@ -200,81 +189,66 @@ const TOOLS: ToolDefinition[] = [
   },
 ]
 
-/** Limits of the confirmation card; a larger row or list would be dropped before it is shown. */
-const ROW_CHARS = 1_000
-const CONTENT_ROWS = 10
-const clip = (value: string, max = ROW_CHARS): string =>
-  value.length > max ? value.slice(0, max - 1) + '…' : value
-
-const writeContent = (toolName: string, params: Record<string, unknown>): string => {
-  const content =
-    toolName === 'codexhost_delegate_start'
-      ? params.task
-      : toolName === 'codexhost_delegate_send'
-        ? params.message
-        : undefined
-  return typeof content === 'string' ? content.trim() : ''
+function callerFor(context?: ToolExecutionContext) {
+  if (
+    !context?.agentBackend ||
+    !context.agentRunId ||
+    !context.conversationId ||
+    !isInteractiveRun(context) ||
+    context.ownerSession ||
+    context.ownerDeskFiles ||
+    isOwnerConversationId(context.conversationId) ||
+    !context.trustedWorkspace ||
+    context.trustedWorkspace.kind === 'remote'
+  )
+    return
+  return {
+    id: context.conversationId,
+    runId: context.agentRunId,
+    path: context.trustedWorkspace.workspaceKey ?? '',
+  }
 }
 
-function summarizeWriteCall(
-  toolName: string,
-  params: Record<string, unknown>,
-  hostLabel?: string,
-): Array<{ label: string; value: string; monospace?: boolean }> {
-  const rows: Array<{ label: string; value: string; monospace?: boolean }> = []
-  const host = hostLabel ?? (typeof params.host === 'string' ? params.host.trim() : '')
-  if (host) rows.push({ label: '远程主机', value: clip(host) })
-  if (typeof params.project === 'string' && params.project.trim()) {
-    rows.push({ label: '远程项目', value: clip(params.project.trim()), monospace: true })
-  }
-  if (typeof params.harness === 'string' && params.harness.trim()) {
-    rows.push({ label: '运行时', value: clip(params.harness.trim()) })
-  }
-  if (typeof params.sessionId === 'string' && params.sessionId.trim()) {
-    rows.push({ label: '会话', value: clip(params.sessionId.trim()), monospace: true })
-  }
-  const content = clip(writeContent(toolName, params), ROW_CHARS * CONTENT_ROWS)
-  for (let at = 0; at < content.length; at += ROW_CHARS)
-    rows.push({
-      label: at ? '续' : toolName === 'codexhost_delegate_send' ? '追问内容' : '委派任务',
-      value: content.slice(at, at + ROW_CHARS),
-    })
-  if (toolName === 'codexhost_delegate_interrupt') {
-    rows.push({ label: '操作', value: '中断远程正在执行的任务' })
-  }
-  return rows
+function required(params: Record<string, unknown>, key: string, limit = 1024) {
+  const value = params[key]
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    value.includes('\0') ||
+    value.trim().length > limit
+  )
+    throw Error(key + ' 不能为空或内容过长')
+  return value.trim()
 }
 
-function isEligibleContext(context?: ToolExecutionContext): boolean {
-  if (!context?.agentBackend) return false
-  if (!isInteractiveRun(context)) return false
-  if (context.trustedWorkspace?.kind === 'remote') return false
-  return true
+interface Prepared {
+  toolName: string
+  caller: NonNullable<ReturnType<typeof callerFor>>
+  prompt?: string
+  check(sessionId?: string): void
+  afterSubmit: ReturnType<CodexHostDelegationService['request']>['afterSubmit']
+  query?: string
+  source?: 'once' | 'full'
+  signal: AbortSignal
+  expected?: Awaited<ReturnType<CodexHostDelegationService['resolveStart']>>
 }
 
 export class CodexHostDelegateToolModule implements ToolModule {
   readonly name = 'codexhost-delegate'
   readonly tools = TOOLS
-
-  /** Which production target the user was asked about, per call. Waiting for an answer takes time. */
-  private readonly asked = new WeakMap<object, string>()
-
+  private readonly prepared = new WeakMap<object, Prepared>()
   constructor(private readonly service: CodexHostDelegationService) {}
 
-  private target(params: Record<string, unknown>) {
-    const machineId = this.service.resolveTargetMachineId(params)
-    const prod = machineId
-      ? productionCodexHost(machineId)
-      : { known: true, production: false, hostName: undefined }
-    return { machineId, prod, needsUser: !prod.known || prod.production }
+  onDisabled() {
+    this.service.dispose()
   }
 
   isVisible(context?: ToolExecutionContext): boolean {
-    return isEligibleContext(context)
+    return !!callerFor(context)
   }
 
   unavailableReason(context: ToolExecutionContext): string | undefined {
-    if (isEligibleContext(context)) return undefined
+    if (callerFor(context)) return undefined
     if (context.trustedWorkspace?.kind === 'remote') {
       return 'CODEXHOST_DELEGATE_REMOTE_LOOP_BLOCKED: 当前会话本身就在远程主机上运行，禁止再次跨主机委派以防止循环。'
     }
@@ -284,34 +258,142 @@ export class CodexHostDelegateToolModule implements ToolModule {
   getExecutionPolicy(
     toolName: string,
     params: Record<string, unknown>,
-  ): ToolExecutionPolicy | null {
-    if (!WRITE_TOOLS.has(toolName)) {
-      return { requireConfirmation: false, riskLevel: 'read' }
+    context?: ToolExecutionContext,
+  ): ToolExecutionPolicy {
+    const caller = callerFor(context)
+    if (!caller) throw Error('跨主机协作仅适用于本地交互会话')
+    const start = toolName === 'codexhost_delegate_start'
+    const send = toolName === 'codexhost_delegate_send'
+    const projects = toolName === 'codexhost_projects_list'
+    const interrupt = toolName === 'codexhost_delegate_interrupt'
+    if (!start && !send && !projects && !interrupt)
+      return { requireConfirmation: false, authorizationSatisfied: true, riskLevel: 'read' }
+
+    const reason =
+      start || send
+        ? required(params, 'reason')
+        : projects
+          ? '选择远程任务的目标项目'
+          : '停止本会话委派的任务'
+    const project = start ? required(params, 'project', 4096) : ''
+    const harness = start && params.harness !== undefined ? required(params, 'harness') : undefined
+    const query = projects && params.query ? required(params, 'query') : undefined
+    const task = start
+      ? buildDelegatedTaskPrompt(required(params, 'task', MAX_DELEGATE_TASK_LENGTH))
+      : send
+        ? required(params, 'message', MAX_DELEGATE_TASK_LENGTH)
+        : projects
+          ? '查看项目列表' +
+            (params.includeSessions === true ? '（含最近会话摘要）' : '') +
+            (query ? '，筛选条件：' + query : '')
+          : '中断远程正在执行的任务'
+    const args = JSON.stringify(params)
+    const target =
+      start || projects
+        ? { host: required(params, 'host') }
+        : { sessionId: required(params, 'sessionId'), interrupt }
+    const req = this.service.request(
+      caller,
+      target,
+      context?.sessionEndSignal ?? context?.abortSignal,
+    )
+    if (!projects && !req.chat) {
+      req.dispose()
+      throw Error(CHAT_REQUIRED)
     }
-    const { machineId, prod, needsUser } = this.target(params)
-    const summary = summarizeWriteCall(toolName, params, prod.hostName)
-    if (needsUser) {
-      if (writeContent(toolName, params).length > ROW_CHARS * CONTENT_ROWS)
-        throw new Error('生产主机的任务内容过长，无法完整展示给用户确认，请精简或拆分后重试')
-      this.asked.set(params, machineId ?? '')
-      const label = prod.hostName ?? (typeof params.host === 'string' ? params.host : '生产主机')
-      const reason = !prod.known
-        ? '跨主机协作：主机列表无法读取，不能排除生产主机，每次操作需要本人确认'
-        : `跨主机协作：生产主机 ${label}，每次发起、追问或中断任务都需要本人确认`
-      return {
-        requireConfirmation: true,
-        confirmEvenInFull: true,
-        riskLevel: 'destructive',
-        allowAlways: false,
-        reason,
-        guard: reason,
-        summary,
-      }
+    if (interrupt && req.task?.result) {
+      req.dispose()
+      throw Error('任务已结束，不能中断')
     }
+    const production = req.policy.production
+    const prepared: Prepared = {
+      caller,
+      toolName,
+      prompt: start ? task : undefined,
+      signal: req.signal,
+      afterSubmit: req.afterSubmit,
+      query,
+      check: (sessionId) => {
+        req.check(sessionId)
+        if (JSON.stringify(params) !== args) throw Error('申请内容已变化，未执行')
+      },
+    }
+    this.prepared.set(params, prepared)
+    const guard = production
+      ? '生产主机 · 完全访问也须逐次由本人确认'
+      : req.revoked
+        ? '本会话已撤销过该主机，完全访问也须重新申请'
+        : '仅限本次，由你本人决定'
     return {
-      requireConfirmation: false,
-      riskLevel: 'write',
-      summary,
+      requireConfirmation: true,
+      userConfirmation: true,
+      confirmEvenInFull: production || req.revoked,
+      authorizationSatisfied: interrupt && !production,
+      riskLevel: production ? 'destructive' : projects ? 'read' : 'write',
+      guard,
+      reason: guard,
+      allowAlways: false,
+      singleUse: {
+        target: req.id,
+        signal: req.signal,
+        dispose: () => {
+          this.prepared.delete(params)
+          req.dispose()
+        },
+        grant: (source) => {
+          prepared.source = source
+        },
+        describe: async () => {
+          prepared.check()
+          if (send && req.task) await this.service.requireCompleted(req.task.sessionId, caller)
+          if (start) {
+            try {
+              prepared.expected = await this.service.resolveStart(
+                req.id,
+                project,
+                harness,
+                params.reuseSession === true,
+                caller,
+                { check: prepared.check, preview: true },
+              )
+            } catch {
+              throw Error('无法核实唯一目标项目和运行时，请指定完整路径或单独申请查看项目列表')
+            }
+          }
+          prepared.check()
+          const path =
+            prepared.expected?.workspacePath ?? req.task?.workspacePath ?? '仅查看项目列表'
+          const runtime = prepared.expected?.harness ?? req.task?.harness
+          const thread = prepared.expected?.sessionId ?? req.task?.sessionId
+          const rows = [
+            { label: '主机', value: req.name + ' · ' + (req.policy.note || '未填写用途') },
+            ...(req.duplicateName ? [{ label: '主机标识', value: req.id }] : []),
+            { label: '项目', value: path, monospace: true },
+            ...(runtime ? [{ label: '运行时', value: runtime }] : []),
+            ...(thread ? [{ label: '远程会话', value: thread }] : []),
+            { label: '任务内容', value: task, monospace: true },
+            { label: '申请理由', value: reason },
+            {
+              label: '授权范围',
+              value: projects
+                ? '仅本次读取，不授权执行任务。'
+                : interrupt
+                  ? '仅中断本会话的这一次任务。'
+                  : production
+                    ? '仅本会话的本次任务，可查进度和等待。中断、追加和新任务均须重新确认。'
+                    : '仅本会话的本次任务，可查进度、等待和中断。追加指令或新任务须另行授权。',
+            },
+          ]
+          if (
+            rows.some(
+              (row) =>
+                row.value.includes('\0') || row.value.length > (row.monospace ? 22000 : 1024),
+            )
+          )
+            throw Error('申请内容过长，未执行')
+          return rows
+        },
+      },
     }
   }
 
@@ -320,44 +402,40 @@ export class CodexHostDelegateToolModule implements ToolModule {
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
   ): Promise<unknown> {
-    if (!isEligibleContext(context)) {
+    const caller = callerFor(context)
+    if (!caller)
       return {
         ok: false,
         code: 'CODEXHOST_DELEGATE_UNAVAILABLE_CONTEXT',
-        message:
-          context?.trustedWorkspace?.kind === 'remote'
-            ? '当前会话本身位于远程主机，禁止再次跨主机委派以防止循环。'
-            : 'CodexHost 跨主机协作仅在普通本地交互式会话中可用。',
+        message: '仅普通本地交互会话可用',
+      }
+    const prepared = this.prepared.get(params)
+    this.prepared.delete(params)
+    const signal = prepared?.signal ?? context?.sessionEndSignal ?? context?.abortSignal
+    const submission = () => {
+      if (
+        !prepared?.source ||
+        !context?.confirmationGranted ||
+        prepared.toolName !== toolName ||
+        prepared.caller.id !== caller.id ||
+        prepared.caller.path !== caller.path ||
+        prepared.caller.runId !== caller.runId
+      )
+        throw Error('缺少本次授权')
+      prepared.check()
+      return {
+        caller,
+        source: prepared.source,
+        check: prepared.check,
+        signal,
+        afterSubmit: prepared.afterSubmit,
       }
     }
-
-    if (WRITE_TOOLS.has(toolName)) {
-      const { machineId, needsUser } = this.target(params)
-      if (needsUser && this.asked.get(params) !== machineId)
-        return {
-          ok: false,
-          code: 'CODEXHOST_DELEGATE_TARGET_CHANGED',
-          message: '目标主机或它的生产标注在确认期间已变化，本次操作未执行，请重新发起。',
-        }
-    }
-
-    const signal = context?.abortSignal
     try {
       switch (toolName) {
         case 'codexhost_hosts_list': {
-          const includeHarnesses = params.includeHarnesses === true
-          const hosts = await this.service.listAuthorizedHosts({ includeHarnesses, signal })
-          return {
-            ok: true,
-            count: hosts.length,
-            hosts,
-            ...(hosts.length === 0
-              ? {
-                  actionHint:
-                    '当前没有已授权「交给 AI 使用」的 CodexHost 远程主机。请引导用户前往 Studio 左上角「主机」中选中对应远程主机并打开「交给 AI 使用」。',
-                }
-              : {}),
-          }
+          const hosts = this.service.listHosts()
+          return { ok: true, count: hosts.length, hosts }
         }
 
         case 'codexhost_projects_list': {
@@ -365,8 +443,9 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 host 必须是非空字符串' }
           }
           const result = await this.service.listRemoteProjects({
+            check: submission().check,
             host: params.host,
-            query: typeof params.query === 'string' ? params.query : undefined,
+            query: prepared?.query,
             includeSessions: params.includeSessions === true,
             signal,
           })
@@ -384,7 +463,9 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 task 必须是非空字符串' }
           }
           const snapshot = await this.service.startTask({
-            caller: localCaller(context),
+            ...submission(),
+            expected: prepared?.expected,
+            approvedPrompt: prepared?.prompt,
             host: params.host,
             project: params.project,
             task: params.task,
@@ -405,7 +486,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 message 必须是非空字符串' }
           }
           const snapshot = await this.service.sendFollowUp({
-            caller: localCaller(context),
+            ...submission(),
             sessionId: params.sessionId,
             message: params.message,
             wait: params.wait === false ? false : true,
@@ -420,7 +501,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 sessionId 必须是非空字符串' }
           }
           const snapshot = await this.service.readSessionSnapshot({
-            caller: localCaller(context),
+            caller,
             sessionId: params.sessionId,
             signal,
           })
@@ -439,7 +520,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             }
           }
           const results = await this.service.waitSessions({
-            caller: localCaller(context),
+            caller,
             sessionIds: params.sessionIds,
             timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
             signal,
@@ -457,7 +538,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 sessionId 必须是非空字符串' }
           }
           const snapshot = await this.service.interruptSession({
-            caller: localCaller(context),
+            ...submission(),
             sessionId: params.sessionId,
             signal,
           })

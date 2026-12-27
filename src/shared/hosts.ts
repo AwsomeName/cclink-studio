@@ -39,8 +39,18 @@ export interface SshpassStatus {
   available: boolean
 }
 
+export interface CodexHostUsage {
+  grantId: string
+  machineId: string
+  conversationId: string
+  callerPath: string
+  task: string
+  project: string
+  source: 'once' | 'full'
+}
+
 export interface CodexHostPolicy {
-  allowAi: boolean
+  blockAi: boolean
   production: boolean
   note?: string
 }
@@ -48,6 +58,7 @@ export interface CodexHostPolicy {
 export interface HostsSnapshot {
   hosts: SshHost[]
   sshpass: SshpassStatus
+  codexHostUsage?: CodexHostUsage[]
   codexHostPolicies?: Record<string, CodexHostPolicy>
 }
 

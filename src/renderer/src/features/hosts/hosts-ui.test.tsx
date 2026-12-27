@@ -2,7 +2,10 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import type { SshHost } from '@shared/hosts'
+import { useAgentStore } from '../../stores/agent-store'
+import * as conversationNavigation from '../agent-conversations/visit-conversation'
 import { useAndroidStore } from '../../stores/android-store'
 import { useToastStore } from '../../components/common/Toast'
 import { AddEditSshHostDialog } from './AddEditSshHostDialog'
@@ -39,6 +42,7 @@ const api = {
   update: vi.fn(),
   setFlag: vi.fn(),
   setCodexHostFlag: vi.fn(),
+  revokeUsage: vi.fn(),
   probe: vi.fn(),
   setupPasswordless: vi.fn(),
   scanSshConfig: vi.fn(),
@@ -85,6 +89,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   container.remove()
+  vi.restoreAllMocks()
+  useAgentStore.setState(useAgentStore.getInitialState())
   vi.unstubAllGlobals()
 })
 
@@ -225,11 +231,43 @@ describe('hosts page', () => {
     )
   })
 
-  it('lets users authorize a CodexHost-only machine for AI cross-host delegation', async () => {
+  it('renders one personal decision for a production host, with no persistent choice', () => {
+    const summary = [{ label: '任务内容', value: '首行\n' + '长'.repeat(20000) }]
+    const [card] = studioToolPermissions([
+      {
+        id,
+        toolName: 'codexhost_delegate_start',
+        summary,
+        riskLevel: 'destructive',
+        allowAlways: false,
+      },
+    ])
+    expect(card.tone).toBe('warning')
+    expect(card.title).toContain('生产主机')
+    expect(card.rows).toEqual(summary)
+    expect(card.actions.map((action) => action.label)).toEqual(['允许本次', '拒绝'])
+  })
+
+  it('O15 opens the originating conversation and revokes without stopping the host, then blocks all AI requests', async () => {
     const machineId = '22222222-2222-4222-8222-222222222222'
     useHostsStore.setState({
       ...useHostsStore.getInitialState(),
-      snapshot: { hosts: [], sshpass: { available: true }, codexHostPolicies: {} },
+      snapshot: {
+        hosts: [],
+        sshpass: { available: true },
+        codexHostPolicies: {},
+        codexHostUsage: [
+          {
+            grantId: id,
+            machineId,
+            conversationId: 'agent-2-test',
+            callerPath: '/source',
+            task: '构建完整任务',
+            project: '/repo',
+            source: 'full',
+          },
+        ],
+      },
       collab: {
         machines: [{ id: machineId, name: '副Mac-Pro', originKind: 'lan' }],
         probes: {},
@@ -238,29 +276,64 @@ describe('hosts page', () => {
       },
       selectedId: `codexhost:${machineId}`,
     })
+    const visit = vi.spyOn(conversationNavigation, 'visitConversation').mockResolvedValue(undefined)
+    const conversationId = useAgentStore
+      .getState()
+      .createConversation({ id: 'agent-2-test', activate: false })
+    useAgentStore.setState(({ conversations }) => ({
+      conversations: {
+        ...conversations,
+        [conversationId]: { ...conversations[conversationId], title: '本地构建会话' },
+      },
+    }))
     await render(<HostOverview />)
-    const toggle = document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!
-    await click(toggle)
-    expect(useHostsStore.getState().dialog).toEqual({
-      kind: 'confirm-codexhost-ai',
-      machineId,
-      name: '副Mac-Pro',
-    })
+    expect(button('撤销').matches('.hosts-btn.danger')).toBe(true)
+    await click(button('本地构建会话'))
+    expect(visit).toHaveBeenCalledWith(conversationId, { workspaceKey: '/source' })
+    expect(api.revokeUsage).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('构建完整任务')
+    expect(container.textContent).toContain('/repo · 完全访问')
+    expect(container.textContent).toContain('未授权时 AI 可见的信息')
+    expect(document.querySelector('[aria-label="交给 AI 使用"]')).toBeNull()
+    api.list.mockResolvedValue({ hosts: [], sshpass: { available: true } })
+    await click(button('撤销'))
+    expect(api.revokeUsage).toHaveBeenCalledWith(id)
+    expect(container.textContent).toContain('暂无有效授权')
+    await click(document.querySelector<HTMLElement>('[aria-label="禁止 AI 申请"]')!)
+    expect(api.setCodexHostFlag).toHaveBeenCalledWith({ machineId, flag: 'blockAi', value: true })
+  })
 
-    api.setCodexHostFlag.mockResolvedValue({ allowAi: true, production: false })
-    api.list.mockResolvedValue({
-      hosts: [],
-      sshpass: { available: true },
-      codexHostPolicies: { [machineId]: { allowAi: true, production: false } },
+  it('R08 renders the effective policy on the first linked SSH row', async () => {
+    const machineId = '22222222-2222-4222-8222-222222222222'
+    const linked = { ...host, links: { codexhost: machineId } }
+    useHostsStore.setState({
+      snapshot: {
+        hosts: [
+          linked,
+          { ...linked, id: '33333333-3333-4333-8333-333333333333', name: 'prod', production: true },
+        ],
+        sshpass: { available: true },
+        codexHostPolicies: { [machineId]: { blockAi: false, production: true, note: 'linked' } },
+      },
+      collab: {
+        machines: [{ id: machineId, name: 'Mac', originKind: 'lan' }],
+        probes: {},
+        shares: [],
+        error: null,
+      },
+      selectedId: id,
     })
-    await render(<HostAiConfirmDialog codexHost={{ machineId, name: '副Mac-Pro' }} />)
-    await click(button('确认交给 AI'))
-    expect(api.setCodexHostFlag).toHaveBeenCalledWith({
-      machineId,
-      flag: 'allowAi',
-      value: true,
-      riskAccepted: true,
-    })
+    await render(
+      <>
+        <HostAgentBanner />
+        <HostOverview />
+      </>,
+    )
+    expect(container.textContent).toContain('生产主机，每次委派都须本人确认')
+    expect(container.textContent).toContain('用途：linked')
+    expect(
+      document.querySelector('[aria-label="生产主机保护"]')?.getAttribute('aria-checked'),
+    ).toBe('true')
   })
 
   it('never offers this computer as a cross-host target', async () => {
@@ -269,7 +342,7 @@ describe('hosts page', () => {
       snapshot: {
         hosts: [],
         sshpass: { available: true },
-        codexHostPolicies: { [machineId]: { allowAi: true, production: false } },
+        codexHostPolicies: { [machineId]: { blockAi: false, production: false } },
       },
       collab: {
         machines: [{ id: machineId, name: '本机 CodexHost', originKind: 'loopback' }],
@@ -287,7 +360,7 @@ describe('hosts page', () => {
     )
     expect(container.textContent).toContain('不能跨主机委派给自己')
     expect(container.textContent).not.toContain('已交给 AI')
-    await click(document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!)
+    expect(document.querySelector('[aria-label="交给 AI 使用"]')).toBeNull()
     expect(useHostsStore.getState().dialog).toBeNull()
   })
 

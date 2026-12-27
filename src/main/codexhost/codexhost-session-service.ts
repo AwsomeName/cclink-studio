@@ -152,6 +152,7 @@ export interface CodexHostSessionServiceOptions {
     onHostFailure: NonNullable<CodexHostClientOptions['onHostFailure']>,
   ) => CodexHostClient
   invalidateFileAccess?: (machineId: string) => void
+  onChatDisabled?: (machineId: string) => void
   onTurnSettled?: (machineId: string) => void
   networkOnline?: () => boolean
   onResume?: (wake: () => void) => () => void
@@ -654,14 +655,17 @@ export class CodexHostSessionService {
     selectedId?: string,
     refresh: boolean | 'if-needed' = false,
     signal?: AbortSignal,
+    check?: () => void,
   ) {
     const connection = this.connection(machineId)
     const client = this.createClient(connection)
+    check?.()
     const { plugins } = record(
       await this.remote(connection, () =>
         client.call('codexhost/harness/plugins/list', {}, { signal }),
       ),
     )
+    check?.()
     const names = new Map([['codex', 'Codex']])
     for (const plugin of Array.isArray(plugins) ? plugins : []) {
       const { id, name, kind } = record(plugin)
@@ -780,8 +784,12 @@ export class CodexHostSessionService {
     return link.handoffReady
   }
 
-  async listHarnesses(machineId: string, refresh = false): Promise<CodexHostHarnessOption[]> {
-    return (await this.discover(machineId, undefined, refresh)).map(
+  async listHarnesses(
+    machineId: string,
+    refresh = false,
+    check?: () => void,
+  ): Promise<CodexHostHarnessOption[]> {
+    return (await this.discover(machineId, undefined, refresh, undefined, check)).map(
       ({ id, name, ready, verified, reason }) => ({
         id,
         name,
@@ -869,19 +877,14 @@ export class CodexHostSessionService {
   setChatEnabled(machineId: string, enabled: boolean): void {
     this.connection(machineId)
     this.options.store.setChatEnabled(machineId, enabled)
-    if (!enabled) this.permissionsChanged(machineId)
+    if (!enabled) {
+      this.options.onChatDisabled?.(machineId)
+      this.permissionsChanged(machineId)
+    }
   }
 
   isChatEnabled(machineId: string): boolean {
     return this.options.store.isChatEnabled(machineId)
-  }
-
-  sessionMachineId(id: string): string | null {
-    try {
-      return this.session(id).machineId
-    } catch {
-      return null
-    }
   }
 
   subscribe(listener: (event: CodexHostSessionChangedEvent) => void): () => void {
@@ -1198,6 +1201,7 @@ export class CodexHostSessionService {
   }
 
   async createSession(input: {
+    check?: (sessionId?: string) => void
     purpose?: 'create-home'
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
@@ -1230,7 +1234,7 @@ export class CodexHostSessionService {
     const runtime: (CodexHostHarnessOption & { permissionModeId?: string }) | undefined =
       input.harness === 'codex'
         ? NATIVE_CODEX_OPTION
-        : (await this.discover(connection.id, input.harness))[0]
+        : (await this.discover(connection.id, input.harness, false, undefined, input.check))[0]
     if (!runtime) throw new CodexHostSessionError('FAILED', '不支持此远端运行时')
     if (!runtime.ready)
       throw new CodexHostSessionError('FAILED', runtime.name + ' 未就绪：' + runtime.reason)
@@ -1253,6 +1257,7 @@ export class CodexHostSessionService {
     this.assertSendConnection(connection, attempt)
     if (this.links.get(connection.id)?.resets !== resets)
       throw new CodexHostSessionError('STALE', '主机状态已重置，请重新选择')
+    input.check?.()
     const started = await client.chat('thread/start', params).catch((error: unknown) => {
       if (
         selectedModel &&
@@ -1320,6 +1325,7 @@ export class CodexHostSessionService {
       if (this.links.get(connection.id)?.resets !== resets)
         throw new CodexHostSessionError('STALE', '主机状态已重置，首句未发送')
       const turnId = await this.startTurn(connection, client, session, message, images, {
+        check: input.check,
         home: command,
         terminalMounts: input.terminalMounts,
         terminalSelections: input.terminalSelections,
@@ -1866,6 +1872,8 @@ export class CodexHostSessionService {
   }
 
   async sendMessage(input: {
+    check?: (sessionId?: string) => void
+    previousTurn?: string
     sessionId: string
     text: string
     images?: TransientImageAttachment[]
@@ -1899,7 +1907,7 @@ export class CodexHostSessionService {
       if (input.allowUnattended) runtime.unattendedAccepted = true
       if (link) link.lastSend = 'checking-thread'
       try {
-        await this.requireFree(connection, client, session, input.afterStop)
+        await this.requireFree(connection, client, session, input.afterStop, input.previousTurn)
         this.assertSendConnection(connection, attempt)
         if (link?.resets !== resets)
           throw new CodexHostSessionError('STALE', '主机状态已重置，消息未发送，请核对原会话')
@@ -1912,6 +1920,7 @@ export class CodexHostSessionService {
         throw error
       }
       turnId = await this.startTurn(connection, client, session, message, images, {
+        check: input.check,
         terminalMounts: input.terminalMounts,
         terminalSelections: input.terminalSelections,
       })
@@ -1921,7 +1930,8 @@ export class CodexHostSessionService {
         error instanceof CodexHostSessionError &&
         error.code === 'FAILED' &&
         this.links.get(connection.id)?.state !== 'auth-failed' &&
-        !(await this.discover(connection.id, 'claude-code'))[0]?.ready
+        !(await this.discover(connection.id, 'claude-code', false, undefined, input.check))[0]
+          ?.ready
       ) {
         throw new CodexHostSessionError(
           'FAILED',
@@ -1948,11 +1958,13 @@ export class CodexHostSessionService {
     client: CodexHostClient,
     session: CodexHostSessionSummary,
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
+    previousTurn?: string,
   ): Promise<void> {
     // A replacement must inspect the actual interruption, even on a cache hit.
-    const known = afterStop
-      ? []
-      : knownTurns(this.links.get(connection.id)?.recent?.get(sessionKey(session)))
+    const known =
+      afterStop || previousTurn
+        ? []
+        : knownTurns(this.links.get(connection.id)?.recent?.get(sessionKey(session)))
     const snapshot = await this.remote(connection, () =>
       known.length
         ? client.snapshot(session.id, { knownTurns: known })
@@ -1965,6 +1977,11 @@ export class CodexHostSessionService {
       throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
     if (snapshot.activeTurnId != null || !Array.isArray(record(snapshot.turnsPage).data))
       throw new CodexHostSessionError('FAILED', '远端会话快照不完整，消息未发送，请刷新会话')
+    if (
+      previousTurn &&
+      projectSnapshot(snapshot, this.runtime(sessionKey(session))).turns.at(-1)?.id !== previousTurn
+    )
+      throw new CodexHostSessionError('STALE', '远程会话已有其他任务，未追加')
     if (afterStop) {
       const runtime = this.runtime(sessionKey(session))
       const latest = projectSnapshot(snapshot, runtime).turns.at(-1)
@@ -2092,9 +2109,9 @@ export class CodexHostSessionService {
   async readSession(
     sessionId: string,
     includeHistory = true,
-    mode: boolean | 'handoff' = true,
+    mode: boolean | 'handoff' | 'delegation' = true,
   ): Promise<CodexHostSessionView> {
-    const automatic = mode === true
+    const automatic = mode === true || mode === 'delegation'
     const session = this.session(sessionId)
     const connection = this.connection(session.machineId)
     const client = this.createClient(connection)
@@ -2198,6 +2215,9 @@ export class CodexHostSessionService {
           runtime.stopping.clear()
           runtime.elsewhere = undefined
           runtime.retrying = false
+          // An unloaded thread can return. Delegation must retry without ending its grant.
+          if (mode === 'delegation')
+            throw new CodexHostSessionError('STALE', '远端线程暂未加载，请稍后重试')
         } else this.clearRuntime(key)
         return { session, link, turns: [], interactions: [], removed: true }
       }
@@ -2250,7 +2270,7 @@ export class CodexHostSessionService {
     // transient manual card or assume ownership until we know the actual turn ID.
     if (automatic && runtime.starting && projected.interactions.length) {
       await runtime.starting.catch(() => undefined)
-      return this.readSession(sessionKey(session), includeHistory)
+      return this.readSession(sessionKey(session), includeHistory, mode)
     }
     if (runtime.automaticTurn?.epoch && epoch && epoch !== runtime.automaticTurn.epoch) {
       this.invalidate(runtime)
@@ -2550,7 +2570,13 @@ export class CodexHostSessionService {
     })
   }
 
-  async interrupt({ sessionId, ref, turnId, epoch }: CodexHostStopInput): Promise<void> {
+  async interrupt({
+    sessionId,
+    ref,
+    turnId,
+    epoch,
+    check,
+  }: CodexHostStopInput & { check?: () => void }): Promise<void> {
     const session = this.session(sessionId)
     const { connection, client } = this.chatClient(session.machineId)
     const runtime = this.runtime(sessionKey(session))
@@ -2593,6 +2619,7 @@ export class CodexHostSessionService {
       await this.requireOwnCwd(session, thread)
       assertTarget()
       this.requireChat(connection.id)
+      check?.()
       restore = this.tentativeReason(runtime, turnId, 'stopped')
       const generation = runtime.generation
       await client.chat('turn/interrupt', { threadId: session.id, turnId })
@@ -2732,9 +2759,15 @@ export class CodexHostSessionService {
     images: CodexHostImageInput[],
     {
       home,
+      check,
       terminalMounts,
       terminalSelections,
-    }: { home?: string; terminalMounts?: string[]; terminalSelections?: string[] },
+    }: {
+      check?: (sessionId?: string) => void
+      home?: string
+      terminalMounts?: string[]
+      terminalSelections?: string[]
+    },
   ) {
     this.requireChat(connection.id)
     const ref = remoteWorkspaceRef(
@@ -2758,6 +2791,7 @@ export class CodexHostSessionService {
       if (promptText.length > MAX_MESSAGE_CHARS)
         throw new CodexHostSessionError('FAILED', '附加终端输出后消息过长，请缩短输入或移除挂载')
     }
+    check?.(sessionKey(session))
     const threadId = session.id
     const runtime = this.runtime(sessionKey(session))
     this.invalidate(runtime)
@@ -2773,13 +2807,13 @@ export class CodexHostSessionService {
     if (link) link.lastSend = 'submitting'
     const prompt = prepareRemotePrompt(
       promptText,
-      home || !mode ? undefined : this.options.promptSuggestion,
+      check || home || !mode ? undefined : this.options.promptSuggestion,
       sessionKey(session),
       workspaceRefKey(ref)!,
       (text) => text.length <= MAX_MESSAGE_CHARS,
       // Dedicated read-only home requests must never be asked to write files.
-      !home,
-      !home,
+      !home && !check,
+      !home && !check,
     )
     const receipt = images.length
       ? this.images.submitted(sessionKey(session), messageId, images)

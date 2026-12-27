@@ -147,9 +147,9 @@ export class DelegationWake {
       'read',
     )
   }
-  cancel(child: string, turn: string) {
+  cancel(child: string, turn: string, outcome: 'failed' | 'notified' = 'failed') {
     const w = this.watches.get(key(child, turn))
-    if (w) this.finish([w], 'failed')
+    if (w) this.finish([w], outcome)
   }
   takeover(id: string) {
     this.counts.delete(id)

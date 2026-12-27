@@ -176,3 +176,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0097 项目交办与手动讨论](0097-project-affairs.md) accepted。项目交办独立于 Bot，沿用任务文档服务和项目会话绑定。
 - [0098 纠偏系统钥匙串边界——不得强绑定登录与凭证，允许可选可降级的系统网页认证](0098-system-credential-non-binding-and-optional-os-auth.md) accepted（2026-12-27 用户确认，`AGENTS.md` 已同步更新）。修订 0003/0011/0050 的一刀切表述：保留 Studio 自身登录与凭证不依赖系统钥匙串的红线，允许内嵌浏览器按需接入可选、可降级的系统标准网页认证（如 WebAuthn/Passkey），并区分本机 Touch ID 与苹果浏览器级 iCloud Keychain 能力边界。
 - [0099 本地会话委派](0099-local-session-delegation.md) proposed（2026-12-27）。本地由 Studio 执行，远程由 CodexHost 执行，共用一套状态、等待和完成叫醒逻辑。远程连接调不到 `thread watch`，改由现有会话订阅触发。
+- [0100 本地会话按次申请 CodexHost 主机](0100-codexhost-task-access.md) proposed（2026-12-27）。沿用统一授权和权限卡，按任务授权，撤销记录跨重启保留。

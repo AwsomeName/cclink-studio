@@ -435,7 +435,7 @@ export function attachRemoteAndHostsSyncAdapter(
         origin: machine.origin,
         originKind: machine.originKind,
         policy: {
-          allowAi: policy.allowAi,
+          blockAi: policy.blockAi,
           production: policy.production,
           ...(policy.note ? { note: policy.note } : {}),
         },
@@ -496,7 +496,7 @@ export function attachRemoteAndHostsSyncAdapter(
         const codexHostPolicies: Record<string, CodexHostPolicy> = {}
         for (const machine of parsed.data.codexHostMachines) {
           codexHostPolicies[machine.id] = {
-            allowAi: machine.policy.allowAi,
+            blockAi: machine.policy.blockAi,
             production: machine.policy.production,
             ...(machine.policy.note ? { note: machine.policy.note } : {}),
           }
@@ -512,7 +512,12 @@ export function attachRemoteAndHostsSyncAdapter(
         return {
           ok: true,
           changed,
-          ...(normalizedLegacyRoute ? { rewriteCanonical: true } : {}),
+          ...(normalizedLegacyRoute ||
+          (rawJson as RemoteAndHostsDeclarativeSettings).codexHostMachines.some(
+            (m) => 'allowAi' in m.policy,
+          )
+            ? { rewriteCanonical: true }
+            : {}),
         }
       } catch (error) {
         return classifyDomainApplyError(file, '$', error, nowIso)

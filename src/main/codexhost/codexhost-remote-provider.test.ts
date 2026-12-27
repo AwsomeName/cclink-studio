@@ -102,6 +102,23 @@ const rootListing = (): CodexHostWorkspaceFileResult => ({
 })
 
 describe('CodexHostRemoteProvider', () => {
+  it('R04 stops project and directory probes when access changes during resolution', async () => {
+    const client = fakeClient({ files: {}, threadIds: ['scope'] })
+    const remote = provider(client)
+    const withdrawn = () => {
+      throw Error('withdrawn')
+    }
+    await expect(remote.listProjects(MACHINE, withdrawn)).rejects.toThrow('withdrawn')
+    expect(client.call).not.toHaveBeenCalled()
+    const result = await remote.prepareOpen(MACHINE, ref.path, undefined, false, () => {
+      if (client.call.mock.calls.length) withdrawn()
+    })
+    expect(result.ok).toBe(false)
+    expect(client.call).toHaveBeenCalledOnce()
+    expect(client.workspaceFiles).not.toHaveBeenCalled()
+    expect(client.startScopeThread).not.toHaveBeenCalled()
+  })
+
   it('preserves a missing file as a distinct read error', async () => {
     const client = fakeClient({
       files: {

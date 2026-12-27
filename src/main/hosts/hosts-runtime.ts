@@ -11,8 +11,20 @@ import type { RuntimeService } from '../runtime/service-registry'
 import { registerHostAgentExposure } from './host-agent-exposure'
 import { HostService } from './host-service'
 
-export function registerHostsIpc(service: HostService, guard: TrustedRendererGuard): void {
-  registerTrustedIpcContract(hostsIpc.list, guard, () => service.list())
+export function registerHostsIpc(
+  service: HostService,
+  guard: TrustedRendererGuard,
+  delegation?: () => CclinkStudioRuntimeState['codexHostDelegation'],
+): void {
+  registerTrustedIpcContract(hostsIpc.revokeUsage, guard, (_event, id) => {
+    const owner = delegation?.()
+    if (!owner) throw Error('跨主机协作服务未就绪')
+    return owner.revoke(id)
+  })
+  registerTrustedIpcContract(hostsIpc.list, guard, () => ({
+    ...service.list(),
+    codexHostUsage: delegation?.()?.usage() ?? [],
+  }))
   registerTrustedIpcContract(hostsIpc.create, guard, (_event, input) => service.create(input))
   registerTrustedIpcContract(hostsIpc.update, guard, (_event, input) => service.update(input))
   registerTrustedIpcContract(hostsIpc.remove, guard, (_event, id) => service.remove(id))
@@ -43,8 +55,7 @@ export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
         directory: join(app.getPath('userData'), 'hosts'),
         credentials: () => runtime.credentialService,
         codexHostMachines: () => runtime.codexHostRemoteProvider?.listMachines() ?? [],
-        onCodexHostAllowAiEnabled: (machineId) =>
-          runtime.codexHostSessionService?.setChatEnabled(machineId, true),
+        onAccessChanged: (id, caller) => runtime.codexHostDelegation?.accessChanged(id, caller),
         activeAndroidSerial: () => runtime.activeDeviceManager?.getSerial() ?? null,
       })
       await service.load()
@@ -56,11 +67,15 @@ export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
         unregister()
         runtime.hostService = null
       }
-      registerHostsIpc(service, {
-        assert: trusted.assert.bind(trusted),
-        isTrusted: trusted.isTrusted.bind(trusted),
-        ipcRegistrations: registrations,
-      })
+      registerHostsIpc(
+        service,
+        {
+          assert: trusted.assert.bind(trusted),
+          isTrusted: trusted.isTrusted.bind(trusted),
+          ipcRegistrations: registrations,
+        },
+        () => runtime.codexHostDelegation,
+      )
     },
     stop() {
       dispose?.()

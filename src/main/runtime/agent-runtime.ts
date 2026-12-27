@@ -136,6 +136,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
             runtime.sessionOpenCoordinator?.runChanged()
             runtime.scheduledTaskService?.reminders?.notifications.run(run)
             if (run.status !== 'running' && run.status !== 'cancelling') {
+              runtime.toolHost?.finishRun(run.conversationId, run.runId)
               runtime.personalApp?.memory?.agent.end(run.conversationId, run.runId)
               runtime.computeSlotService?.noteAgentRunSettled()
             }

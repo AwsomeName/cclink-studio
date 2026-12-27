@@ -399,7 +399,18 @@ export class AgentToolAuthorizationBroker {
     return { behavior: decision.behavior, reason: decision.reason ?? 'AI 审核通过' }
   }
 
+  private readonly personalDecisions = new Map<string, Map<string, 'pending' | 'denied'>>()
+
   finishRun(conversationId: string, runId: string): void {
+    this.personalDecisions.delete(JSON.stringify([conversationId, runId]))
+    this.finishToolSessions(conversationId, runId)
+  }
+
+  clearPersonalDecisions(): void {
+    this.personalDecisions.clear()
+  }
+
+  finishToolSessions(conversationId: string, runId: string): void {
     this.permissionController.reviews?.cancel(conversationId, runId)
     this.externalReads.delete(conversationId + '/' + runId)
   }
@@ -468,8 +479,55 @@ export class AgentToolAuthorizationBroker {
         ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
         : answer
     }
+    if (request.executionPolicy?.singleUse) {
+      const { singleUse, confirmEvenInFull } = request.executionPolicy
+      const { conversationId, agentRunId } = request.context
+      if (!conversationId || !agentRunId || singleUse.signal.aborted)
+        return { behavior: 'deny', reason: '本轮申请已失效' }
+      if (
+        request.executionPolicy.authorizationSatisfied &&
+        request.executionPolicy.riskLevel !== 'destructive'
+      ) {
+        singleUse.grant('once')
+        return { behavior: 'allow', confirmationGranted: true }
+      }
+      const key = JSON.stringify([conversationId, agentRunId])
+      const decisions = this.personalDecisions.get(key) ?? new Map<string, 'pending' | 'denied'>()
+      const previous = decisions.get(singleUse.target)
+      if (previous)
+        return {
+          behavior: 'deny',
+          reason:
+            previous === 'pending'
+              ? '同一目标已有待确认申请，请等待决定'
+              : 'USER_DECLINED 用户已拒绝，本轮不要再次申请',
+        }
+      if (!confirmEvenInFull && this.hasFullLocalAccess(request.context)) {
+        singleUse.grant('full')
+        return { behavior: 'allow', confirmationGranted: true }
+      }
+      this.personalDecisions.set(key, decisions)
+      decisions.set(singleUse.target, 'pending')
+      try {
+        const summary = await singleUse.describe()
+        if (singleUse.signal.aborted) return { behavior: 'deny', reason: '申请已失效' }
+        const answer = await this.confirmPersonalTool({
+          ...request,
+          context: { ...request.context, abortSignal: singleUse.signal },
+          executionPolicy: { ...request.executionPolicy, summary },
+        })
+        if (answer.behavior === 'allow') singleUse.grant('once')
+        else if (answer.reason?.startsWith('USER_DECLINED'))
+          decisions.set(singleUse.target, 'denied')
+        return answer
+      } finally {
+        if (decisions.get(singleUse.target) === 'pending') decisions.delete(singleUse.target)
+        if (!decisions.size && this.personalDecisions.get(key) === decisions)
+          this.personalDecisions.delete(key)
+      }
+    }
     if (request.executionPolicy?.confirmEvenInFull) {
-      const answer = await this.confirmProductionTool(request)
+      const answer = await this.confirmPersonalTool(request)
       return answer.behavior === 'allow'
         ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
         : answer
@@ -477,7 +535,7 @@ export class AgentToolAuthorizationBroker {
     return this.decideLocal(request, fallbackReason)
   }
 
-  private async confirmProductionTool({
+  private async confirmPersonalTool({
     context,
     toolName,
     params,
@@ -515,8 +573,8 @@ export class AgentToolAuthorizationBroker {
     if (decision === 'approved') return { behavior: 'allow', confirmationGranted: true }
     return deny(
       decision === 'denied'
-        ? 'USER_DECLINED 本人拒绝了对生产主机的本次操作，不要重试'
-        : '生产主机操作没有得到本人确认，未执行',
+        ? 'USER_DECLINED 用户已拒绝本次操作，本轮不要再次申请'
+        : '本次操作没有得到本人确认，未执行',
     )
   }
 

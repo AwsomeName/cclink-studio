@@ -63,12 +63,14 @@ function ActiveHosts(): React.ReactElement {
 
   useEffect(() => {
     void loadHosts()
+    const stopUsage = window.cclinkStudio.hosts.onUsageChanged(() => void loadHosts())
     const stopWatching = watchCclinkHosts()
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') probeAllHosts()
     }, PROBE_INTERVAL_MS)
     return () => {
       clearInterval(timer)
+      stopUsage()
       stopWatching()
       openHostDialog(null)
     }
@@ -125,9 +127,6 @@ function ActiveHosts(): React.ReactElement {
       {dialog?.kind === 'edit' && <AddEditSshHostDialog key={dialog.id} id={dialog.id} />}
       {dialog?.kind === 'import' && <ImportSshConfigDialog />}
       {dialog?.kind === 'confirm-ai' && <HostAiConfirmDialog id={dialog.id} />}
-      {dialog?.kind === 'confirm-codexhost-ai' && (
-        <HostAiConfirmDialog codexHost={{ machineId: dialog.machineId, name: dialog.name }} />
-      )}
       {dialog?.kind === 'setup-passwordless' && (
         <SetupPasswordlessDialog key={dialog.id} id={dialog.id} />
       )}

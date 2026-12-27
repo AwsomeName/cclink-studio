@@ -187,6 +187,14 @@ export interface ToolExecutionContext {
 
 export interface ToolExecutionPolicy {
   requireConfirmation: boolean
+  /** Main-only, one call. The broker serializes personal decisions by target within a run. */
+  singleUse?: {
+    target: string
+    signal: AbortSignal
+    describe(): Promise<import('../../../shared/agent-protocol').ToolConfirmationSummaryRow[]>
+    dispose(): void
+    grant(source: 'once' | 'full'): void
+  }
   humanOnly?: boolean
   /** Require explicit user confirmation even in full-access mode (e.g. ADR 0037 production host). */
   confirmEvenInFull?: boolean
@@ -209,6 +217,8 @@ export interface ToolModule {
   tools: ToolDefinition[]
   /** 按本次 MCP session 决定是否列出并允许该模块的工具；省略表示始终可见。 */
   isVisible?(context?: ToolExecutionContext): boolean
+  /** Stop pending approvals and release transient module resources on user disable. */
+  onDisabled?(): void
   /** 解释当前业务前提，不改变宿主签发的工具清单和授权。 */
   unavailableReason?(context: ToolExecutionContext): string | undefined
   /** 根据目标页面和参数追加运行时确认策略。 */

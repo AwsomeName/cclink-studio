@@ -73,8 +73,6 @@ export interface TrackedDelegation {
   machineName: string
   workspacePath: string
   harness: string
-  /** Submitted here but not yet seen in a snapshot: an older finished turn is not its result. */
-  pendingTurnId?: string
 }
 
 export function clipText(value: string, max: number): { text: string; truncated: boolean } {
@@ -180,11 +178,11 @@ export function sessionIds(values: string[]) {
   return ids
 }
 
-export async function waitForSessions(
-  metas: TrackedDelegation[],
+export async function waitForSessions<T extends TrackedDelegation>(
+  metas: T[],
   input: WaitOptions,
   port: {
-    read: (meta: TrackedDelegation) => Promise<DelegatedSessionSnapshot>
+    read: (meta: T) => Promise<DelegatedSessionSnapshot>
     subscribe: (notify: () => void) => () => void
     errorCode?: (error: unknown) => string | undefined
     now?: () => number
@@ -202,7 +200,7 @@ export async function waitForSessions(
   const latest = new Map<string, DelegatedSessionSnapshot>()
   const settledIds = new Set<string>()
 
-  const refreshOne = async (meta: TrackedDelegation): Promise<void> => {
+  const refreshOne = async (meta: T): Promise<void> => {
     try {
       const snap = await port.read(meta)
       latest.set(meta.sessionId, snap)
@@ -224,11 +222,8 @@ export async function waitForSessions(
         return
       }
       if (port.submitted || (port.local && metas.length === 1)) throw error
-      // One unreadable local session must not discard results already read from the others.
-      latest.set(
-        meta.sessionId,
-        emptySnapshot(meta, { status: port.local ? 'unknown' : 'failed', error: message }),
-      )
+      // A read failure does not prove that a remote or local turn failed.
+      latest.set(meta.sessionId, emptySnapshot(meta, { status: 'unknown', error: message }))
       settledIds.add(meta.sessionId)
     }
   }

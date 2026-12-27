@@ -175,6 +175,7 @@ export interface CclinkStudioRuntimeState {
   dietService: DietService | null
   foodPurchaseService: FoodPurchaseService | null
   diaryDietExtractor: DiaryDietExtractor | null
+  codexHostDelegation?: import('../codexhost/codexhost-delegation-service').CodexHostDelegationService
   hostService: import('../hosts/host-service').HostService | null
   terminalAuditStore: TerminalAuditStore | null
   terminalConfirmationService: TerminalConfirmationService | null

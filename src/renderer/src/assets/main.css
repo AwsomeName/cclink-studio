@@ -8939,6 +8939,13 @@ summary.agent-panel-activity-heading {
   animation: slideInRight 0.2s ease-out;
 }
 
+.tool-confirmation-card.warning {
+  border-color: var(--error-color, #e76868);
+}
+.tool-confirmation-card.warning .confirmation-header {
+  color: var(--error-color, #e76868);
+}
+
 .confirmation-header {
   display: flex;
   align-items: center;

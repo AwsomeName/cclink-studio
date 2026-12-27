@@ -44,9 +44,21 @@ export function HostAgentBanner(): React.ReactElement | null {
       </div>
     )
   const sshAllow = Boolean(entry.ssh?.allowAi)
-  const codexAllow = Boolean(entry.codexhost?.policy.allowAi)
-  const production = Boolean(entry.ssh?.production || entry.codexhost?.policy.production)
-  if (!sshAllow && !codexAllow)
+  if (codexhost)
+    return (
+      <div className="hosts-banner">
+        <strong>当前主机：{entry.name}</strong>
+        <span>
+          {codexhost.policy.blockAi
+            ? 'CodexHost 已禁止 AI 申请。'
+            : codexhost.policy.production
+              ? '生产主机，每次委派都须本人确认。'
+              : 'CodexHost 按任务授权，完全访问可直接执行。'}
+          {sshAllow && ' SSH 已交给 AI。'}
+        </span>
+      </div>
+    )
+  if (!sshAllow)
     return (
       <div className="hosts-banner warn">
         <strong>{entry.name} 未交给 AI</strong>
@@ -54,32 +66,19 @@ export function HostAgentBanner(): React.ReactElement | null {
         <button
           type="button"
           className="hosts-link"
-          onClick={() =>
-            codexhost
-              ? openHostDialog({
-                  kind: 'confirm-codexhost-ai',
-                  machineId: codexhost.machine.id,
-                  name: entry.name,
-                })
-              : openHostDialog({ kind: 'confirm-ai', id: entry.ssh!.id })
-          }
+          onClick={() => openHostDialog({ kind: 'confirm-ai', id: entry.ssh!.id })}
         >
           交给 AI 使用…
         </button>
       </div>
     )
-  const modes = [codexAllow && 'CodexHost 跨主机协作', sshAllow && 'SSH']
-    .filter(Boolean)
-    .join(' + ')
   return (
     <div className="hosts-banner">
       <strong>当前主机：{entry.name}</strong>
       <span>
-        {production
-          ? codexAllow
-            ? `生产主机（${modes}）：每次委派或远程命令都要你确认后才执行。`
-            : '生产主机：每条远程命令都要你确认后才执行。'
-          : `已交给 AI，可通过 ${modes} 协作与操作。`}
+        {entry.ssh?.production
+          ? '生产主机：每条远程命令都要你确认后才执行。'
+          : '已交给 AI，可通过 SSH 协作与操作。'}
       </span>
     </div>
   )

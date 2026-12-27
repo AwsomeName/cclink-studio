@@ -1,14 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { McpToolHost, type ToolPermissionController } from '../../../agent-core/tools/tool-host'
 import type { ToolExecutionContext } from '../../../agent-core/tools/types'
-import { registerHostAgentExposure } from '../../../hosts/host-agent-exposure'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fixture } from '../../../session-delegation/local-test-fixture'
+import type { DelegationWake } from '../../../session-delegation/wake'
+import { HostService } from '../../../hosts/host-service'
+import { parseAgentConfirmationRequest } from '../../../../shared/ipc/agent'
+import {
+  createHarness,
+  MAC_B as MAC_NORMAL,
+  LINUX_C as MAC_PROD,
+} from '../../../codexhost/codexhost-delegation-fixture'
+import type { ToolConfirmationInput } from '../../../agent-core/tools/agent-tool-authorization-broker'
 import type { PermissionMode } from '../../../../shared/settings-constants'
-import type { CodexHostDelegationService } from '../../../codexhost/codexhost-delegation-service'
+import { CodexHostDelegationService } from '../../../codexhost/codexhost-delegation-service'
 import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { CodexHostDelegateToolModule } from './index'
-
-const MAC_NORMAL = '11111111-1111-4111-8111-111111111111'
-const MAC_PROD = '22222222-2222-4222-8222-222222222222'
 
 function makeContext(
   permissionMode: PermissionMode,
@@ -17,7 +26,8 @@ function makeContext(
   return {
     agentBackend: 'codex',
     permissionMode,
-    conversationId: 'conv-local-1',
+    conversationId: 'agent-1-parent',
+    agentRunId: 'run1',
     trustedWorkspace: {
       kind: 'local',
       rootPath: '/Users/apple/work/demo',
@@ -50,251 +60,668 @@ async function callMcp(
 }
 
 describe('CodexHostDelegateToolModule unified authorization regression', () => {
-  let mode: PermissionMode = 'full'
-  let allowConfirm = true
-  let production = new Set<string>()
-  let onConfirm: (request: { summary?: Array<{ value: string }> }) => void = () => {}
-  let unregisterExposure: (() => void) | undefined
-  let requestConfirmation: ReturnType<typeof vi.fn>
-  let service: {
-    resolveTargetMachineId: ReturnType<typeof vi.fn>
-    listAuthorizedHosts: ReturnType<typeof vi.fn>
-    interruptSession: ReturnType<typeof vi.fn>
-    startTask: ReturnType<typeof vi.fn>
+  let mode: PermissionMode
+  let root: string
+  let policy: HostService
+  let service: CodexHostDelegationService
+  let remote: ReturnType<typeof createHarness>
+  let host: McpToolHost
+  let port: number
+  let decide: (card: ToolConfirmationInput) => Promise<'approved' | 'denied' | 'cancelled'>
+  let cards: ToolConfirmationInput[]
+  const askAI = vi.fn(async () => {
+    throw Error('must not use AI review')
+  })
+  const start = {
+    host: MAC_NORMAL,
+    project: 'cclink-studio',
+    task: '检查构建',
+    reason: '需要这台电脑的工具链',
+    wait: false,
   }
-  let host: McpToolHost | null = null
-  let port = 0
-
-  beforeEach(async () => {
-    mode = 'full'
-    allowConfirm = true
-    production = new Set([MAC_PROD])
-    onConfirm = () => {}
-    requestConfirmation = vi.fn(async (request) => {
-      onConfirm(request)
-      return allowConfirm
+  const token = (overrides: Partial<ToolExecutionContext> = {}) =>
+    host.createToolSession(makeContext(mode, overrides))
+  function mount(wake?: DelegationWake) {
+    service = new CodexHostDelegationService({
+      wake,
+      provider: () => remote.provider,
+      sessions: () => remote.sessions,
+      hosts: () => policy,
     })
+    host.registerModule(new CodexHostDelegateToolModule(service))
+  }
+  async function restart() {
+    service?.dispose()
+    policy = new HostService({
+      directory: root,
+      credentials: () => null,
+      onAccessChanged: (id, c) => service.accessChanged(id, c),
+    })
+    await policy.load()
+    mount()
+  }
+  async function call(t: string, name: string, args: Record<string, unknown>) {
+    const r = await callMcp(port, t, 'tools/call', { name: 'codexhost_' + name, arguments: args })
+    const text = r.result?.content?.[0]?.text ?? ''
+    return r.result?.isError ? { ok: false, message: text } : JSON.parse(text)
+  }
+  const flag = (flag: 'blockAi' | 'production', value: boolean, id = MAC_NORMAL) =>
+    policy.setCodexHostFlag({ machineId: id, flag, value })
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'host-access-'))
+    mode = 'auto'
+    remote = createHarness()
+    cards = []
+    decide = async () => 'approved'
     const permission: ToolPermissionController = {
       getMode: () => mode,
-      needsConfirmation: (_tool, annotations) => mode === 'strict' && !annotations?.readOnlyHint,
-      requestConfirmation,
-      requestCommandDecision: async (request) => {
-        onConfirm(request)
-        return allowConfirm ? 'approved' : 'denied'
+      needsConfirmation: () => mode === 'strict',
+      requestConfirmation: askAI,
+      requestCommandDecision: async (card) => {
+        cards.push(card)
+        return decide(card)
       },
-    }
-    unregisterExposure = registerHostAgentExposure({
-      focusContext: () => '',
-      environment: () => ({}),
-      production: () => ({ known: true, any: false, match: () => null }),
-      codexHostProduction: (machineId) =>
-        production.has(machineId)
-          ? { known: true, production: true, hostName: '线上生产机' }
-          : { known: true, production: false, hostName: '副Mac-Pro' },
-    })
-    service = {
-      resolveTargetMachineId: vi.fn((params: Record<string, unknown>) =>
-        params.host === '线上生产机' ? MAC_PROD : MAC_NORMAL,
-      ),
-      listAuthorizedHosts: vi.fn(async () => [{ machineId: MAC_NORMAL, name: '副Mac-Pro' }]),
-      interruptSession: vi.fn(async () => ({ status: 'interrupted' })),
-      startTask: vi.fn(async () => ({
-        sessionId: 'ch1:abc',
-        machineId: MAC_NORMAL,
-        machineName: '副Mac-Pro',
-        workspacePath: '/repo',
-        harness: 'codex',
-        status: 'completed',
-        link: 'online',
-        turnCount: 1,
-        reply: 'ok',
-        recentCommands: [],
-        changedFiles: [],
-        pendingInteractions: [],
-      })),
     }
     host = new McpToolHost(permission)
-    host.registerModule(
-      new CodexHostDelegateToolModule(service as unknown as CodexHostDelegationService),
-    )
+    await restart()
+    await policy.setCodexHostFlag({ machineId: MAC_NORMAL, flag: 'note', value: '编译测试' })
+    await flag('production', true, MAC_PROD)
     port = await host.start()
   })
-
   afterEach(async () => {
-    await host?.stop()
-    host = null
-    unregisterExposure?.()
+    service?.dispose()
+    await host.stop()
+    await rm(root, { recursive: true, force: true })
+    expect(askAI).not.toHaveBeenCalled()
   })
 
-  it('passes the host-issued caller to interrupt so only its own wake is consumed', async () => {
-    const path = '/local'
-    const token = host!.createToolSession(
-      makeContext('full', {
-        conversationId: 'agent-1-parent',
-        agentRunId: 'parent-turn',
-        trustedWorkspace: { kind: 'local', rootPath: path, workspaceKey: path },
-      }),
+  it.each(['codex', 'claude-code', 'opencode', 'agy'] as const)(
+    'has one inventory and execution policy for %s',
+    async (agentBackend) => {
+      for (mode of ['auto', 'strict', 'full'] as const) {
+        cards = []
+        const t = token({ agentBackend, agentRunId: mode })
+        expect((await callMcp(port, t, 'tools/list')).result?.tools?.map((x) => x.name)).toContain(
+          'codexhost_delegate_start',
+        )
+        const result = await call(t, 'delegate_start', start)
+        expect(result).toMatchObject({ ok: true, status: 'running' })
+        expect(cards).toHaveLength(mode === 'full' ? 0 : 1)
+        expect(service.usage().at(-1)?.source).toBe(mode === 'full' ? 'full' : 'once')
+        const ref = { sessionId: result.sessionId }
+        expect((await call(t, 'delegate_read', ref)).status).toBe('running')
+        expect((await call(t, 'delegate_interrupt', ref)).status).toBe('interrupted')
+        expect(
+          (await call(t, 'delegate_wait', { sessionIds: [result.sessionId] })).sessions[0].status,
+        ).toBe('interrupted')
+        expect(cards).toHaveLength(mode === 'full' ? 0 : 1)
+        expect(service.usage()).toEqual([])
+        host.releaseToolSession(t)
+      }
+      expect(remote.sessions.createSession).toHaveBeenCalledTimes(3)
+    },
+  )
+
+  it('shows the exact wire text, project, purpose and reason without clipping or remembering', async () => {
+    const t = token()
+    const task = '文'.repeat(19998) + '终点'
+    const result = await call(t, 'delegate_start', { ...start, task })
+    expect(result.ok).toBe(true)
+    const card = cards[0]
+    const { toolName, riskLevel, allowAlways, summary, guard } = card
+    expect(
+      parseAgentConfirmationRequest({ id: 'id', toolName, riskLevel, allowAlways, summary, guard }),
+    ).toBeTruthy()
+    expect(card).toMatchObject({
+      conversationId: 'agent-1-parent',
+      runId: 'run1',
+      allowAlways: false,
+    })
+    expect(summary?.map((r) => r.value)).toEqual(
+      expect.arrayContaining([
+        '副Mac-Pro · 编译测试',
+        result.workspacePath,
+        start.reason,
+        vi.mocked(remote.sessions.createSession).mock.calls[0][0].text,
+      ]),
     )
-    const result = await callMcp(port, token, 'tools/call', {
-      name: 'codexhost_delegate_interrupt',
-      arguments: { sessionId: 'remote', caller: { id: 'agent-1-other' } },
-    })
-    expect(result.result?.isError).not.toBe(true)
-    expect(service.interruptSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: 'remote',
-        caller: expect.objectContaining({ id: 'agent-1-parent', path, runId: 'parent-turn' }),
-      }),
-    )
+    expect(summary?.find((r) => r.label === '任务内容')?.value.endsWith(task)).toBe(true)
+    expect((await call(t, 'delegate_start', { ...start, task: task + 'x' })).ok).toBe(false)
+    expect(cards).toHaveLength(1)
   })
 
-  it('executes directly in full mode on non-production hosts without prompting', async () => {
+  it('binds denial to the host and run across tools and aliases, then uses the next turn mode', async () => {
+    const t = token()
+    decide = async () => 'denied'
+    expect((await call(t, 'delegate_start', start)).message).toContain('用户已拒绝')
+    decide = async () => 'approved'
+    expect((await call(t, 'projects_list', { host: '副 Mac' })).message).toContain('用户已拒绝')
     mode = 'full'
-    const token = host!.createToolSession(makeContext('full'))
-    const res = await callMcp(port, token, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '副Mac-Pro', project: 'demo', task: 'check build' },
-    })
-    expect(res.result?.isError).not.toBe(true)
-    const body = JSON.parse(res.result?.content?.[0]?.text ?? '{}')
-    expect(body).toMatchObject({ ok: true, status: 'completed' })
-    expect(service.startTask).toHaveBeenCalledOnce()
-    expect(requestConfirmation).not.toHaveBeenCalled()
-  })
-
-  it('requires explicit human confirmation on production hosts even in full mode', async () => {
-    mode = 'full'
-    const token = host!.createToolSession(makeContext('full'))
-    allowConfirm = false
-    const denied = await callMcp(port, token, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '线上生产机', project: 'prod-api', task: 'check status' },
-    })
-    expect(denied.result?.isError).toBe(true)
-    expect(service.startTask).not.toHaveBeenCalled()
-
-    allowConfirm = true
-    const ok = await callMcp(port, token, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '线上生产机', project: 'prod-api', task: 'check status' },
-    })
-    expect(ok.result?.isError).not.toBe(true)
-    expect(service.startTask).toHaveBeenCalledOnce()
-  })
-
-  it('follows auto and strict permission modes and mode switches across turns', async () => {
-    // Strict mode: read-only allowed directly, write requires confirmation
+    expect((await call(t, 'delegate_start', start)).ok).toBe(false)
+    expect(cards).toHaveLength(1)
+    const next = token({ agentRunId: 'next' })
+    expect((await call(next, 'delegate_start', start)).ok).toBe(true)
+    expect(cards).toHaveLength(1)
     mode = 'strict'
-    const strictToken = host!.createToolSession(makeContext('strict'))
-    const listRes = await callMcp(port, strictToken, 'tools/call', {
-      name: 'codexhost_hosts_list',
-      arguments: {},
-    })
-    expect(listRes.result?.isError).not.toBe(true)
-    expect(requestConfirmation).not.toHaveBeenCalled()
+    expect((await call(token({ agentRunId: 'last' }), 'delegate_start', start)).ok).toBe(true)
+    expect(cards).toHaveLength(2)
+  })
 
-    allowConfirm = false
-    const deniedWrite = await callMcp(port, strictToken, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '副Mac-Pro', project: 'demo', task: 'run build' },
+  it('does not grant project reads, session reads or probes through inventory or resolution errors', async () => {
+    const t = token()
+    const inventory = await call(t, 'hosts_list', { includeHarnesses: true })
+    expect(inventory.hosts[0]).toEqual({
+      machineId: MAC_NORMAL,
+      name: '副Mac-Pro',
+      note: '编译测试',
     })
-    expect(deniedWrite.result?.isError).toBe(true)
-    expect(service.startTask).not.toHaveBeenCalled()
+    expect(remote.sessions.listHarnesses).not.toHaveBeenCalled()
+    const missing = await call(t, 'delegate_start', { ...start, project: 'missing' })
+    expect(missing.ok).toBe(false)
+    expect(JSON.stringify(missing)).not.toContain('sszz-cloud')
+    expect(cards).toHaveLength(0)
+    for (let i = 0; i < 2; i++)
+      expect((await call(t, 'projects_list', { host: MAC_NORMAL })).ok).toBe(true)
+    expect(cards).toHaveLength(2)
+    expect(cards[0].summary).toContainEqual(expect.objectContaining({ value: '查看项目列表' }))
+    expect(service.usage()).toEqual([])
+  })
 
-    // Switch to full on next turn -> executes immediately
+  it('does not allow another caller, workspace, untracked thread or a forged host to borrow access', async () => {
     mode = 'full'
-    const fullToken = host!.createToolSession(makeContext('full'))
-    const nextTurn = await callMcp(port, fullToken, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '副Mac-Pro', project: 'demo', task: 'run build' },
-    })
-    expect(nextTurn.result?.isError).not.toBe(true)
-    expect(service.startTask).toHaveBeenCalledOnce()
-  })
-
-  it('blocks disabled module and out-of-bounds remote or non-interactive contexts', async () => {
-    // Remote workspace context (prevents cross-host delegation loops)
-    const remoteContext = makeContext('full', {
-      trustedWorkspace: {
-        kind: 'remote',
-        workspaceKey: `codexhost:${MAC_NORMAL}:/repo`,
-      },
-    })
-    expect(
-      host!.getToolsVisibleTo(remoteContext).some((t) => t.name === 'codexhost_delegate_start'),
-    ).toBe(false)
-    const remoteToken = host!.createToolSession(remoteContext)
-    const remoteCall = await callMcp(port, remoteToken, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '副Mac-Pro', project: 'demo', task: 'loop' },
-    })
-    expect(remoteCall.result?.isError).toBe(true)
-    expect(service.startTask).not.toHaveBeenCalled()
-
-    // Module disabled by user
-    host!.setModuleEnabled('codexhost-delegate', false)
-    const fullContext = makeContext('full')
-    expect(
-      host!.getToolsVisibleTo(fullContext).some((t) => t.name === 'codexhost_delegate_start'),
-    ).toBe(false)
-    const disabledToken = host!.createToolSession(fullContext)
-    const disabledCall = await callMcp(port, disabledToken, 'tools/call', {
-      name: 'codexhost_hosts_list',
-      arguments: {},
-    })
-    expect(disabledCall.result?.isError).toBe(true)
-  })
-
-  it('shows the whole production task and refuses one too long to show', async () => {
-    let shown = ''
-    onConfirm = ({ summary = [] }) => {
-      expect(summary.length).toBeLessThanOrEqual(16)
-      expect(summary.every((row) => row.value.length <= 1024)).toBe(true)
-      shown = summary.map((row) => row.value).join('')
+    const t = token()
+    const { sessionId } = await call(t, 'delegate_start', start)
+    vi.mocked(remote.sessions.readSession).mockClear()
+    for (const other of [
+      token({ conversationId: 'agent-2-other' }),
+      token({ trustedWorkspace: { kind: 'global', workspaceKey: null } }),
+    ]) {
+      for (const action of ['read', 'wait', 'interrupt', 'send']) {
+        const r = await call(other, 'delegate_' + action, {
+          sessionId,
+          sessionIds: [sessionId],
+          caller: { id: 'agent-1-parent' },
+          machineId: MAC_NORMAL,
+          message: 'hi',
+          reason: 'test',
+        })
+        expect(r.ok).toBe(false)
+      }
     }
-    const token = host!.createToolSession(makeContext('full'))
-    const call = (task: string) =>
-      callMcp(port, token, 'tools/call', {
-        name: 'codexhost_delegate_start',
-        arguments: { host: '线上生产机', project: 'p'.repeat(3_000), task },
-      })
-    await call('检查状态 '.repeat(200) + '最后删除数据库')
-    expect(shown).toContain('最后删除数据库')
-    expect(service.startTask).toHaveBeenCalledOnce()
-
-    shown = ''
-    const refused = await call('x'.repeat(10_001))
-    expect(refused.result?.content?.[0]?.text).toContain('内容过长')
-    expect(shown).toBe('')
-    expect(service.startTask).toHaveBeenCalledOnce()
+    expect(remote.sessions.readSession).not.toHaveBeenCalled()
+    expect(remote.sessions.interrupt).not.toHaveBeenCalled()
+    await flag('production', true)
+    await call(t, 'delegate_interrupt', { sessionId, host: 'unrelated' })
+    expect(cards[0].guard).toContain('生产主机')
+    expect(remote.sessions.interrupt).toHaveBeenCalledOnce()
   })
 
-  it('refuses when the host became production while an ordinary confirmation was open', async () => {
-    mode = 'strict'
-    onConfirm = () => production.add(MAC_NORMAL)
-    const token = host!.createToolSession(makeContext('strict'))
-    const res = await callMcp(port, token, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '副Mac-Pro', project: 'demo', task: 'run build' },
+  it('keeps only the original result and requires fresh approval for an additional task', async () => {
+    const t = token()
+    const { sessionId } = await call(t, 'delegate_start', start)
+    const view = remote.views.get(sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0].state = 'completed'
+    view.turns[0].items.push({ kind: 'assistant', id: 'answer', text: 'original' })
+    expect((await call(t, 'delegate_read', { sessionId })).reply).toBe('original')
+    expect(service.usage()).toHaveLength(0)
+    view.turns.push({
+      id: 'foreign',
+      state: 'completed',
+      items: [{ kind: 'assistant', id: 'foreign', text: 'private' }],
     })
-    expect(res.result?.content?.[0]?.text).toContain('CODEXHOST_DELEGATE_TARGET_CHANGED')
-    expect(service.startTask).not.toHaveBeenCalled()
+    expect((await call(t, 'delegate_read', { sessionId })).reply).toBe('original')
+    expect((await call(t, 'delegate_interrupt', { sessionId })).ok).toBe(false)
+    view.turns.pop()
+    const send = { sessionId, message: '追加编译', reason: '复核', wait: false }
+    decide = async () => 'denied'
+    expect((await call(t, 'delegate_send', send)).ok).toBe(false)
+    expect(remote.sessions.sendMessage).not.toHaveBeenCalled()
+    decide = async () => 'approved'
+    expect((await call(token({ agentRunId: 'new' }), 'delegate_send', send)).status).toBe('running')
+    expect(cards).toHaveLength(3)
+    expect(remote.sessions.sendMessage).toHaveBeenCalledOnce()
   })
 
-  it('returns the created session when its first turn could not be confirmed', async () => {
-    service.startTask.mockRejectedValue(
+  it('persists revocations across restart, never interrupts remotely and never clears them on approval', async () => {
+    mode = 'full'
+    const t = token()
+    const other = token({ conversationId: 'agent-3-other' })
+    const { sessionId } = await call(t, 'delegate_start', start)
+    const another = await call(other, 'delegate_start', start)
+    await service.revoke(service.usage()[0].grantId)
+    expect(remote.sessions.interrupt).not.toHaveBeenCalled()
+    expect((await call(t, 'delegate_read', { sessionId })).ok).toBe(false)
+    expect((await call(other, 'delegate_read', { sessionId: another.sessionId })).ok).toBe(true)
+    await call(t, 'delegate_start', start)
+    await call(t, 'delegate_start', start)
+    await call(other, 'delegate_start', start)
+    expect(cards).toHaveLength(2)
+    await restart()
+    expect(service.usage()).toEqual([])
+    expect((await call(other, 'delegate_read', { sessionId: another.sessionId })).ok).toBe(false)
+    expect((await call(t, 'delegate_start', start)).ok).toBe(true)
+    expect(cards).toHaveLength(3)
+    expect(cards[2].guard).toContain('撤销')
+    expect(remote.views.get(sessionId)?.activeTurnId).toBe('turn-1')
+  })
+
+  it.each(['auto', 'strict', 'full'] as const)(
+    'merges production confirmation and enforces an immediate block in %s',
+    async (m) => {
+      mode = m
+      const t = token()
+      const { sessionId } = await call(t, 'delegate_start', { ...start, host: MAC_PROD })
+      expect(cards).toHaveLength(1)
+      expect(cards[0].guard).toContain('生产主机')
+      await flag('blockAi', true, MAC_PROD)
+      expect(service.usage()).toEqual([])
+      expect((await call(t, 'delegate_read', { sessionId })).ok).toBe(false)
+      expect((await call(t, 'delegate_start', { ...start, host: MAC_PROD })).message).toContain(
+        '已禁止',
+      )
+      expect(cards).toHaveLength(1)
+      await flag('blockAi', false, MAC_PROD)
+      expect((await call(t, 'delegate_read', { sessionId })).ok).toBe(false)
+      expect(remote.sessions.interrupt).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['production', 'blockAi', 'project', 'parameters', 'close', 'release', 'disable'])(
+    'refuses changes during approval: %s',
+    async (change) => {
+      const t = token()
+      decide = async (card) => {
+        if (change === 'production' || change === 'blockAi') {
+          await flag(change, true)
+          await flag(change, false)
+        }
+        if (change === 'parameters') card.params.task = 'different'
+        if (change === 'project')
+          remote.provider.listProjects.mockImplementationOnce(async () => ({
+            ...(await remote.provider.listProjects(MAC_NORMAL)),
+            projects: [{ name: start.project, path: '/other', threadCount: 1 }],
+          }))
+        if (change === 'close') service.closeConversation('agent-1-parent')
+        if (change === 'release') host.releaseToolSession(t)
+        if (change === 'disable') host.setModuleEnabled('codexhost-delegate', false)
+        return 'approved'
+      }
+      const result = await call(t, 'delegate_start', start)
+      expect(result.ok).toBe(false)
+      expect(remote.sessions.createSession).not.toHaveBeenCalled()
+    },
+  )
+
+  it('coalesces competing requests without sharing a decision, and cancels pending confirmation on run stop', async () => {
+    const t = token()
+    decide = (card) =>
+      new Promise((resolve) =>
+        card.abortSignal!.addEventListener('abort', () => resolve('cancelled')),
+      )
+    const pending = call(t, 'delegate_start', start)
+    await vi.waitFor(() => expect(cards).toHaveLength(1))
+    expect((await call(t, 'delegate_start', start)).message).toContain('待确认')
+    await host.cancelToolSession(t)
+    expect((await pending).ok).toBe(false)
+    expect(cards).toHaveLength(1)
+    expect(remote.sessions.createSession).not.toHaveBeenCalled()
+  })
+
+  it('drops live authority and pending work when the module is disabled and reenabled', async () => {
+    mode = 'full'
+    const t = token()
+    const { sessionId } = await call(t, 'delegate_start', start)
+    host.setModuleEnabled('codexhost-delegate', false)
+    host.setModuleEnabled('codexhost-delegate', true)
+    expect(service.usage()).toEqual([])
+    expect((await call(t, 'delegate_read', { sessionId })).ok).toBe(false)
+    expect(remote.sessions.interrupt).not.toHaveBeenCalled()
+  })
+
+  it('respects existing Studio chat permission and reports uncertain delivery', async () => {
+    mode = 'full'
+    const t = token()
+    remote.chatEnabled.delete(MAC_NORMAL)
+    const hint = (await call(t, 'delegate_start', start)).message
+    expect(hint).toContain('允许 Studio')
+    expect(hint).toContain('Agent 面板')
+    expect(hint).toContain('确认开启并发送')
+    expect(remote.sessions.createSession).not.toHaveBeenCalled()
+    remote.chatEnabled.add(MAC_NORMAL)
+    vi.mocked(remote.sessions.createSession).mockRejectedValueOnce(
       new CodexHostSessionError('DELIVERY_UNKNOWN', '送达待核对', { createdSessionId: 'ch1:kept' }),
     )
-    const token = host!.createToolSession(makeContext('full'))
-    const res = await callMcp(port, token, 'tools/call', {
-      name: 'codexhost_delegate_start',
-      arguments: { host: '副Mac-Pro', project: 'demo', task: 'run build' },
-    })
-    expect(JSON.parse(res.result?.content?.[0]?.text ?? '{}')).toMatchObject({
+    expect(await call(t, 'delegate_start', start)).toMatchObject({
       ok: false,
       reason: 'DELIVERY_UNKNOWN',
       sessionId: 'ch1:kept',
       actionHint: expect.stringContaining('不要直接重新发起'),
     })
+    expect(service.usage()).toEqual([])
+  })
+
+  it('hides and denies remote, Bot, missing-run and disabled tools', async () => {
+    mode = 'full'
+    for (const overrides of [
+      { trustedWorkspace: { kind: 'remote' as const, workspaceKey: 'remote' } },
+      { ownerExecutionId: 'bot' },
+      { agentRunId: null },
+      {},
+    ]) {
+      if (!Object.keys(overrides).length) host.setModuleEnabled('codexhost-delegate', false)
+      const t = token(overrides)
+      expect(host.getToolSessionTools(t)).toEqual([])
+      expect((await call(t, 'delegate_start', start)).ok).toBe(false)
+    }
+    expect(remote.sessions.createSession).not.toHaveBeenCalled()
+  })
+  it('R01 rejects a removed UUID even when another host uses it as a name', async () => {
+    mode = 'full'
+    const t = token()
+    remote.provider.listMachines().shift()
+    remote.provider.listMachines()[0]!.name = MAC_NORMAL
+    await flag('production', false, MAC_PROD)
+    for (const tool of ['delegate_start', 'projects_list']) {
+      expect((await call(t, tool, start)).ok).toBe(false)
+    }
+    expect(remote.provider.listProjects).not.toHaveBeenCalled()
+    expect(remote.sessions.createSession).not.toHaveBeenCalled()
+    expect(cards).toHaveLength(0)
+  })
+
+  it('R02 applies the literal punctuation filter shown on the card', async () => {
+    const t = token()
+    for (const [query, names] of [
+      [' _ ', []],
+      ['-', ['cclink-studio', 'sszz-cloud']],
+    ] as const) {
+      const result = await call(t, 'projects_list', {
+        host: MAC_NORMAL,
+        query,
+        includeSessions: true,
+      })
+      expect(cards.at(-1)?.summary?.find((row) => row.label === '任务内容')?.value).toBe(
+        '查看项目列表（含最近会话摘要），筛选条件：' + query.trim(),
+      )
+      expect(result.projects.map((p: { name: string }) => p.name)).toEqual(names)
+      expect(remote.sessions.listWorkspace).toHaveBeenCalledTimes(names.length)
+    }
+  })
+
+  it.each(['release', 'cancel'])(
+    'R03 preserves denial across sibling %s and reconnect until run end',
+    async (operation) => {
+      const a = token(),
+        b = token()
+      decide = async () => 'denied'
+      expect((await call(a, 'delegate_start', start)).message).toContain('用户已拒绝')
+      if (operation === 'cancel') await host.cancelToolSession(a)
+      else host.releaseToolSession(a)
+      decide = async () => 'approved'
+      expect((await call(b, 'delegate_start', start)).message).toContain('用户已拒绝')
+      host.releaseToolSession(b)
+      const c = token()
+      expect((await call(c, 'projects_list', { host: MAC_NORMAL })).message).toContain('用户已拒绝')
+      expect(cards).toHaveLength(1)
+      host.releaseToolSession(c)
+      host.finishRun('agent-1-parent', 'run1')
+      // Reuse a synthetic id to verify that the terminated run left no denial entry.
+      expect((await call(token(), 'delegate_start', start)).ok).toBe(true)
+      expect(cards).toHaveLength(2)
+    },
+  )
+
+  it.each(['preview', 'execute'])(
+    'R04 stops before runtime discovery when blocked during %s',
+    async (stage) => {
+      const blockDuringLookup = () =>
+        remote.provider.listProjects.mockImplementationOnce(async (id) => {
+          const list = await remote.provider.listProjects(id)
+          await flag('blockAi', true)
+          return list
+        })
+      if (stage === 'preview') blockDuringLookup()
+      else
+        decide = async () => {
+          blockDuringLookup()
+          return 'approved'
+        }
+      expect((await call(token(), 'delegate_start', { ...start, harness: 'claude-code' })).ok).toBe(
+        false,
+      )
+      expect(remote.sessions.listHarnesses).toHaveBeenCalledTimes(stage === 'preview' ? 0 : 1)
+      expect(cards).toHaveLength(stage === 'preview' ? 0 : 1)
+      expect(remote.sessions.createSession).not.toHaveBeenCalled()
+    },
+  )
+
+  function complete(sessionId: string) {
+    const view = remote.views.get(sessionId)!
+    view.activeTurnId = undefined
+    view.turns.at(-1)!.state = 'completed'
+    return view
+  }
+
+  it.each(['terminal', 'takeover', 'revoke'])(
+    'R06 withdraws production interrupt on %s',
+    async (event) => {
+      mode = 'full'
+      const t = token()
+      const { sessionId } = await call(t, 'delegate_start', { ...start, host: MAC_PROD })
+      decide = (card) =>
+        new Promise((resolve) =>
+          card.abortSignal!.addEventListener('abort', () => resolve('cancelled')),
+        )
+      const pending = call(t, 'delegate_interrupt', { sessionId })
+      await vi.waitFor(() => expect(cards).toHaveLength(2))
+      if (event === 'terminal') {
+        complete(sessionId)
+        expect((await call(t, 'delegate_read', { sessionId })).status).toBe('completed')
+      } else if (event === 'takeover') service.takeover(sessionId)
+      else await service.revoke(service.usage()[0].grantId)
+      expect(cards[1].abortSignal?.aborted).toBe(true)
+      expect((await pending).ok).toBe(false)
+      expect(remote.sessions.interrupt).not.toHaveBeenCalled()
+      expect(service.usage()).toHaveLength(0)
+      decide = async () => 'approved'
+      expect((await call(t, 'delegate_start', { ...start, host: MAC_PROD })).ok).toBe(true)
+      expect(cards).toHaveLength(3)
+    },
+  )
+
+  it('R07 keeps waiting after a note edit until the submitted turn finishes', async () => {
+    const pending = call(token(), 'delegate_start', { ...start, wait: true, timeoutMs: 5000 })
+    await vi.waitFor(() => expect(service.usage()).toHaveLength(1))
+    const [id] = remote.views.keys()
+    await policy.setCodexHostFlag({ machineId: MAC_NORMAL, flag: 'note', value: '新用途' })
+    complete(id!)
+    remote.emit({ machineId: MAC_NORMAL, link: 'online', sessionIds: [id!] })
+    expect(await pending).toMatchObject({ status: 'completed' })
+    expect(service.usage()).toHaveLength(0)
+  })
+
+  it('R09 reports only the delegated turn count and reply', async () => {
+    const t = token()
+    const { sessionId } = await call(t, 'delegate_start', start)
+    const view = complete(sessionId)
+    view.turns[0].items.push({ kind: 'assistant', id: 'mine', text: 'original' })
+    view.activeTurnId = 'other'
+    view.turns.push({
+      id: 'other',
+      state: 'running',
+      items: [{ kind: 'assistant', id: 'foreign', text: 'private' }],
+    })
+    expect(await call(t, 'delegate_read', { sessionId })).toMatchObject({
+      turnCount: 1,
+      reply: 'original',
+      status: 'completed',
+    })
+  })
+
+  it.each(['auto', 'strict', 'full'] as const)(
+    'O10 checks live completion before follow-up approval in %s',
+    async (m) => {
+      mode = m
+      const t = token()
+      const { sessionId } = await call(t, 'delegate_start', start)
+      cards = []
+      const send = { sessionId, message: '追加', reason: '复核', wait: false }
+      vi.mocked(remote.sessions.readSession).mockClear()
+      expect((await call(t, 'delegate_send', send)).message).toContain('请等待')
+      expect(remote.sessions.readSession).toHaveBeenCalledOnce()
+      expect(remote.sessions.sendMessage).not.toHaveBeenCalled()
+      expect(cards).toHaveLength(0)
+      complete(sessionId)
+      expect((await call(t, 'delegate_send', send)).status).toBe('running')
+      expect(cards).toHaveLength(m === 'full' ? 0 : 1)
+      expect(remote.sessions.sendMessage).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['denied', 'cancelled', 'send-failed', 'approved', 'already-settled'] as const)(
+    'R13 wakes exactly once for the correct turn after follow-up %s',
+    async (outcome) => {
+      const { open, c, state, startStudioRun, notify } = await fixture()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        service.dispose()
+        mount(open.wake)
+        const t = token({
+          conversationId: c.id,
+          agentRunId: c.runId,
+          trustedWorkspace: { kind: 'local', rootPath: c.path, workspaceKey: c.path },
+        })
+        const { sessionId } = await call(t, 'delegate_start', start)
+        complete(sessionId)
+        // Either the preflight or the background subscriber can discover completion first.
+        if (outcome === 'already-settled') await vi.advanceTimersByTimeAsync(500)
+        const read = vi.spyOn(open.wake, 'read')
+        let readsAtConfirmation: number | undefined
+        decide = async () => {
+          readsAtConfirmation = read.mock.calls.length
+          return outcome === 'denied' || outcome === 'cancelled' ? outcome : 'approved'
+        }
+        if (outcome === 'send-failed')
+          vi.mocked(remote.sessions.sendMessage).mockRejectedValueOnce(Error('未提交'))
+        const result = await call(t, 'delegate_send', {
+          sessionId,
+          message: '追加',
+          reason: '复核',
+          wait: false,
+        })
+        expect(readsAtConfirmation).toBe(0)
+        const replaced = outcome === 'approved' || outcome === 'already-settled'
+        expect(result.ok).toBe(replaced)
+        expect(remote.sessions.sendMessage).toHaveBeenCalledTimes(
+          outcome === 'denied' || outcome === 'cancelled' ? 0 : 1,
+        )
+        open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+        await vi.advanceTimersByTimeAsync(600)
+        if (replaced) {
+          expect(result.activeTurnId).toBe('turn-2')
+          expect(startStudioRun).not.toHaveBeenCalled()
+          complete(sessionId)
+          remote.emit({ machineId: MAC_NORMAL, link: 'online', sessionIds: [sessionId] })
+          await vi.advanceTimersByTimeAsync(600)
+        }
+        expect(startStudioRun).toHaveBeenCalledOnce()
+        expect(startStudioRun.mock.calls[0][0].text).toContain(
+          'codexhost_delegate_read ' + sessionId + ' completed',
+        )
+        // A repeated event after the parent is idle must not deliver another wake.
+        open.wake.run((await state.finishRun(c.id, state.latestRunId(c.id)!, 'succeeded'))!)
+        remote.emit({ machineId: MAC_NORMAL, link: 'online', sessionIds: [sessionId] })
+        await vi.advanceTimersByTimeAsync(600)
+        expect(startStudioRun).toHaveBeenCalledOnce()
+        expect(notify).not.toHaveBeenCalled()
+      } finally {
+        service.dispose()
+        open.dispose()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it.each(['start', 'send'])(
+    'O11 tracks %s receipts through note, name and production changes',
+    async (action) => {
+      mode = 'full'
+      const t = token()
+      const change = async () => {
+        await policy.setCodexHostFlag({ machineId: MAC_NORMAL, flag: 'note', value: '新用途' })
+        remote.provider.listMachines()[0]!.name = '新名称'
+        await flag('production', true)
+      }
+      let result
+      if (action === 'start') {
+        const create = vi.mocked(remote.sessions.createSession)
+        create.mockImplementationOnce(async (input) => {
+          const receipt = await create(input)
+          await change()
+          return receipt
+        })
+        result = await call(t, 'delegate_start', { ...start, host: '副 Mac' })
+      } else {
+        const { sessionId } = await call(t, 'delegate_start', start)
+        complete(sessionId)
+        const send = vi.mocked(remote.sessions.sendMessage)
+        send.mockImplementationOnce(async (input) => {
+          const receipt = await send(input)
+          await change()
+          return receipt
+        })
+        result = await call(t, 'delegate_send', {
+          sessionId,
+          message: '追加',
+          reason: '复核',
+          wait: false,
+        })
+      }
+      expect(result.status).toBe('running')
+      expect(service.usage()).toHaveLength(1)
+      expect(cards).toHaveLength(0)
+      expect((await call(t, 'delegate_interrupt', { sessionId: result.sessionId })).status).toBe(
+        'interrupted',
+      )
+      expect(cards).toHaveLength(1)
+      expect(cards[0].guard).toContain('生产主机')
+    },
+  )
+
+  it.each(['block', 'revoke', 'close', 'takeover', 'remove'])(
+    'O11 does not revive access on late receipt after %s',
+    async (reason) => {
+      const t = token()
+      const create = vi.mocked(remote.sessions.createSession)
+      create.mockImplementationOnce(async (input) => {
+        const receipt = await create(input)
+        const id = [...remote.views.keys()][0]
+        input.check?.(id)
+        if (reason === 'block') {
+          await flag('blockAi', true)
+          await flag('blockAi', false)
+        }
+        if (reason === 'revoke') await policy.revokeCodexHost(MAC_NORMAL, 'agent-1-parent')
+        if (reason === 'close') service.closeConversation('agent-1-parent')
+        if (reason === 'takeover') service.takeover(id)
+        if (reason === 'remove') service.invalidateMachine(MAC_NORMAL)
+        return receipt
+      })
+      const result = await call(t, 'delegate_start', start)
+      expect(result.status).toBe('unknown')
+      expect(service.usage()).toHaveLength(0)
+      expect((await call(t, 'delegate_read', { sessionId: result.sessionId })).ok).toBe(false)
+      expect(remote.sessions.interrupt).not.toHaveBeenCalled()
+    },
+  )
+
+  it('O12 shows the machine identifier only for duplicate names', async () => {
+    const t = token()
+    await call(t, 'delegate_start', start)
+    expect(cards[0].summary?.some((row) => row.label === '主机标识')).toBe(false)
+    remote.provider.listMachines()[1]!.name = remote.provider.listMachines()[0]!.name
+    await call(t, 'delegate_start', start)
+    expect(cards[1].summary).toContainEqual({ label: '主机标识', value: MAC_NORMAL })
   })
 })

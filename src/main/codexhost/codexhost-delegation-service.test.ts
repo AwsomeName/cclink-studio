@@ -1,170 +1,26 @@
 import { fixture } from '../session-delegation/local-test-fixture'
 import { describe, expect, it, vi } from 'vitest'
-import type {
-  CodexHostSessionChangedEvent,
-  CodexHostSessionSummary,
-  CodexHostSessionView,
-} from '../../shared/codexhost-session'
-import type { CodexHostMachine } from '../../shared/codexhost-workspace'
-import {
-  CodexHostDelegationService,
-  type CodexHostDelegationSessionsPort,
-} from './codexhost-delegation-service'
+import { createHarness, MAC_B, LINUX_C } from './codexhost-delegation-fixture'
+import type { CodexHostDelegationService } from './codexhost-delegation-service'
 import { sessionKey } from './codexhost-session-key'
 import { CodexHostSessionError } from './codexhost-session-service'
 
-const MAC_B = '11111111-1111-4111-8111-111111111111'
-const LINUX_C = '22222222-2222-4222-8222-222222222222'
-const LOCAL_LOOP = '33333333-3333-4333-8333-333333333333'
-
-function createHarness(
-  options: {
-    wake?: import('../session-delegation/wake').DelegationWake
-    isThisMachine?: (id: string) => boolean
-  } = {},
-) {
-  const machines: CodexHostMachine[] = [
-    { id: MAC_B, name: '副Mac-Pro', originKind: 'lan' },
-    { id: LINUX_C, name: '编译机 Linux', originKind: 'https' },
-    { id: LOCAL_LOOP, name: '本机测试', originKind: 'loopback' },
-  ]
-  const allowed = new Set<string>([MAC_B])
-  const production = new Set<string>()
-  const chatEnabled = new Set<string>([MAC_B, LINUX_C])
-  const listeners = new Set<(event: CodexHostSessionChangedEvent) => void>()
-  const pinned = new Map<string, number>()
-
-  const views = new Map<string, CodexHostSessionView>()
-  const workspaceSessions = new Map<string, CodexHostSessionSummary[]>()
-  let nextSeq = 1
-
-  const emit = (event: CodexHostSessionChangedEvent) => {
-    for (const listener of listeners) listener(event)
-  }
-
-  const sessions: CodexHostDelegationSessionsPort = {
-    isChatEnabled: (id) => chatEnabled.has(id),
-    sessionMachineId: (id) => views.get(id)?.session.machineId ?? null,
-    pinMachine: (id) => {
-      pinned.set(id, (pinned.get(id) ?? 0) + 1)
-      return () => {
-        const next = (pinned.get(id) ?? 1) - 1
-        if (next <= 0) pinned.delete(id)
-        else pinned.set(id, next)
-      }
-    },
-    ensureMachineOnline: vi.fn(async () => {}),
-    listHarnesses: vi.fn(async () => [
-      { id: 'codex', name: 'Codex', ready: true, verified: true },
-      { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
-    ]),
-    listWorkspace: vi.fn(async (ref) => ({
-      sessions: workspaceSessions.get(`${ref.endpointId}:${ref.path}`) ?? [],
-      chatEnabled: chatEnabled.has(ref.endpointId),
-      link: 'online',
-    })),
-    createSession: vi.fn(async ({ ref, harness, text }) => {
-      const rawId = `thread-${nextSeq++}`
-      const summary: CodexHostSessionSummary = {
-        id: rawId,
-        machineId: ref.endpointId,
-        workspacePath: ref.path,
-        title: text.slice(0, 30),
-        harness,
-        createdAt: 100,
-        updatedAt: 100,
-      }
-      const key = sessionKey(summary)
-      views.set(key, {
-        session: summary,
-        link: 'online',
-        epoch: 'epoch-1',
-        activeTurnId: 'turn-1',
-        turns: [{ id: 'turn-1', state: 'running', items: [{ kind: 'user', id: 'u1', text }] }],
-        interactions: [],
-      })
-      const wsKey = `${ref.endpointId}:${ref.path}`
-      workspaceSessions.set(wsKey, [summary, ...(workspaceSessions.get(wsKey) ?? [])])
-      return { ...summary, turnId: 'turn-1' }
-    }),
-    sendMessage: vi.fn(async ({ sessionId, text }) => {
-      const view = views.get(sessionId)
-      if (!view) throw new CodexHostSessionError('NOT_FOUND', '找不到会话')
-      const turnId = `turn-${view.turns.length + 1}`
-      view.activeTurnId = turnId
-      view.turns.push({
-        id: turnId,
-        state: 'running',
-        items: [{ kind: 'user', id: `u-${turnId}`, text }],
-      })
-      return { turnId }
-    }),
-    readSession: vi.fn(async (sessionId) => {
-      const view = views.get(sessionId)
-      if (!view) throw new CodexHostSessionError('NOT_FOUND', '找不到会话')
-      return structuredClone(view)
-    }),
-    interrupt: vi.fn(async ({ sessionId }) => {
-      const view = views.get(sessionId)
-      if (!view) return
-      view.activeTurnId = undefined
-      const last = view.turns.at(-1)
-      if (last) last.state = 'interrupted'
-    }),
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-  }
-
-  const provider = {
-    listMachines: () => machines,
-    listProjects: vi.fn(async (machineId: string) => ({
-      machineId,
-      machineName: machines.find((m) => m.id === machineId)?.name ?? machineId,
-      hostname: machineId === MAC_B ? 'sub-mac.local' : 'linux-c',
-      version: '0.55.0',
-      filesAvailable: true,
-      projects: [
-        { name: 'cclink-studio', path: '/Users/apple/Desktop/cclink-studio', threadCount: 2 },
-        { name: 'sszz-cloud', path: '/Users/apple/work/sszz-cloud', threadCount: 1 },
-      ],
-    })),
-    prepareOpen: vi.fn(async (_machineId: string, path: string) => ({
-      ok: true as const,
-      path,
-      machineName: '副Mac-Pro',
-      filesAvailable: true,
-    })),
-  }
-
-  const hosts = {
-    isCodexHostAllowedForAi: (id: string) => allowed.has(id),
-    getCodexHostPolicy: (id: string) => ({
-      allowAi: allowed.has(id),
-      production: production.has(id),
-    }),
-    linkedAliasesForCodexHost: (id: string) => (id === MAC_B ? ['副Mac'] : []),
-  }
-
-  const service = new CodexHostDelegationService({
-    provider: () => provider,
-    sessions: () => sessions,
-    hosts: () => hosts,
-    ...options,
-  })
-
-  return { service, sessions, provider, allowed, production, chatEnabled, views, pinned, emit }
-}
+const testCaller = { id: 'agent-1-source', path: '/project', runId: 'run' }
+const authorized = { caller: testCaller, source: 'once' as const, check: () => {} }
 
 describe('CodexHostDelegationService', () => {
   it('resolves host by fuzzy name, enforces authorization, blocks loopback self-loop, and completes task', async () => {
     const { service, views, emit, pinned } = createHarness()
 
-    await expect(service.listRemoteProjects({ host: '编译机 Linux' })).rejects.toThrow('尚未授权')
-    await expect(service.listRemoteProjects({ host: '本机测试' })).rejects.toThrow('自我委派')
+    await expect(
+      service.listRemoteProjects({ check: () => {}, host: '编译机 Linux' }),
+    ).rejects.toThrow('已禁止')
+    await expect(service.listRemoteProjects({ check: () => {}, host: '本机测试' })).rejects.toThrow(
+      '自我委派',
+    )
 
     const startPromise = service.startTask({
+      ...authorized,
       host: '副 Mac',
       project: 'cclink-studio',
       task: '检查 pnpm typecheck 编译情况',
@@ -209,12 +65,14 @@ describe('CodexHostDelegationService', () => {
     // Launch two tasks in parallel without blocking (wait: false)
     const [s1, s2] = await Promise.all([
       service.startTask({
+        ...authorized,
         host: '副Mac-Pro',
         project: 'cclink-studio',
         task: '检查 web 编译',
         wait: false,
       }),
       service.startTask({
+        ...authorized,
         host: '编译机 Linux',
         project: 'sszz-cloud',
         task: '跑单测',
@@ -249,6 +107,7 @@ describe('CodexHostDelegationService', () => {
     }, 30)
 
     const results = await service.waitSessions({
+      caller: testCaller,
       sessionIds: [s1.sessionId, s2.sessionId],
       timeoutMs: 5_000,
     })
@@ -259,13 +118,14 @@ describe('CodexHostDelegationService', () => {
 
     // Follow-up on s1 and then interrupt
     const followUp = await service.sendFollowUp({
+      ...authorized,
       sessionId: s1.sessionId,
       message: '再检查一下 lint',
       wait: false,
     })
     expect(followUp.status).toBe('running')
 
-    const stopped = await service.interruptSession({ sessionId: s1.sessionId })
+    const stopped = await service.interruptSession({ ...authorized, sessionId: s1.sessionId })
     expect(stopped.status).toBe('interrupted')
   })
 
@@ -274,6 +134,7 @@ describe('CodexHostDelegationService', () => {
 
     await expect(
       service.startTask({
+        ...authorized,
         host: '副Mac-Pro',
         project: 'cclink-studio',
         task: '[CCLink Studio 跨主机任务] 嵌套循环测试',
@@ -281,6 +142,7 @@ describe('CodexHostDelegationService', () => {
     ).rejects.toThrow('防止循环委派')
 
     const started = await service.startTask({
+      ...authorized,
       host: '副Mac-Pro',
       project: 'cclink-studio',
       task: '检查构建',
@@ -306,6 +168,7 @@ describe('CodexHostDelegationService', () => {
     }, 40)
 
     const [after] = await service.waitSessions({
+      caller: testCaller,
       sessionIds: [started.sessionId],
       timeoutMs: 5_000,
     })
@@ -331,10 +194,12 @@ describe('CodexHostDelegationService', () => {
       interactions: [],
     })
 
-    await expect(service.readSessionSnapshot({ sessionId: unauthKey })).rejects.toThrow('尚未授权')
-    await expect(service.sendFollowUp({ sessionId: unauthKey, message: 'hi' })).rejects.toThrow(
-      '尚未授权',
-    )
+    await expect(
+      service.readSessionSnapshot({ caller: testCaller, sessionId: unauthKey }),
+    ).rejects.toThrow('尚未授权')
+    await expect(
+      service.sendFollowUp({ ...authorized, sessionId: unauthKey, message: 'hi' }),
+    ).rejects.toThrow('尚未授权')
     expect(sessions.readSession).not.toHaveBeenCalled()
   })
 
@@ -342,6 +207,7 @@ describe('CodexHostDelegationService', () => {
     const { service, sessions, views, emit } = createHarness()
 
     const started = await service.startTask({
+      ...authorized,
       host: '副Mac-Pro',
       project: 'cclink-studio',
       task: '第一轮',
@@ -358,6 +224,7 @@ describe('CodexHostDelegationService', () => {
     // Override sendMessage to return turn-2 before the snapshot reflects turn-2 (simulating stale cache)
     sessions.sendMessage = vi.fn(async () => ({ turnId: 'turn-2' }))
     const followPromise = service.sendFollowUp({
+      ...authorized,
       sessionId: started.sessionId,
       message: '第二轮追问',
       wait: true,
@@ -379,6 +246,7 @@ describe('CodexHostDelegationService', () => {
 
     await expect(
       service.sendFollowUp({
+        ...authorized,
         sessionId: started.sessionId,
         message: '[CCLink Studio 跨主机任务] 嵌套追问',
       }),
@@ -386,19 +254,167 @@ describe('CodexHostDelegationService', () => {
   })
 
   it('resolves production host conservatively on substring match for broker policy', () => {
-    const { service, production } = createHarness()
+    const { service, production, allowed } = createHarness()
+    allowed.add(LINUX_C)
     production.add(LINUX_C)
-    expect(service.resolveTargetMachineId({ host: 'Linux' })).toBe(LINUX_C)
+    expect(service.resolveAuthorizedMachine('Linux').machine.id).toBe(LINUX_C)
   })
 
   const start = (service: CodexHostDelegationService, extra: object = {}) =>
     service.startTask({
+      ...authorized,
       host: '副Mac-Pro',
       project: 'cclink-studio',
       task: '检查构建',
       wait: false,
       ...extra,
     })
+
+  it('O14 keeps the grant when a new thread is only briefly missing', async () => {
+    vi.useFakeTimers()
+    const notifyUnreadable = vi.fn()
+    const { service, sessions, views } = createHarness({ notifyUnreadable })
+    try {
+      const missing = new CodexHostSessionError('NOT_FOUND', '不属于当前项目')
+      vi.mocked(sessions.readSession).mockRejectedValueOnce(missing).mockRejectedValueOnce(missing)
+      const { sessionId } = await start(service)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(service.usage()).toHaveLength(1)
+      // A later miss starts a new count instead of adding to the recovered one.
+      await vi.advanceTimersByTimeAsync(60000)
+      vi.mocked(sessions.readSession).mockRejectedValueOnce(missing)
+      await expect(service.readSessionSnapshot({ caller: testCaller, sessionId })).rejects.toThrow(
+        '请稍后重试',
+      )
+      expect(service.usage()).toHaveLength(1)
+      expect(notifyUnreadable).not.toHaveBeenCalled()
+      const view = views.get(sessionId)!
+      view.activeTurnId = undefined
+      view.turns[0].state = 'completed'
+      expect((await service.readSessionSnapshot({ caller: testCaller, sessionId })).status).toBe(
+        'completed',
+      )
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['NOT_FOUND', 'removed'])(
+    'O14 releases the pin, stops polling and wakes concurrent waits on %s',
+    async (mode) => {
+      vi.useFakeTimers()
+      const notifyUnreadable = vi.fn()
+      const { open, c, startStudioRun } = await fixture()
+      const { service, sessions, pinned, views, emit } = createHarness({
+        notifyUnreadable,
+        wake: open.wake,
+      })
+      try {
+        const { sessionId } = await start(service, { caller: c })
+        expect(service.usage()[0]).toMatchObject({ conversationId: c.id, callerPath: c.path })
+        const waiting = service.waitSessions({ caller: c, sessionIds: [sessionId] })
+        await vi.advanceTimersByTimeAsync(0)
+        if (mode === 'removed') views.get(sessionId)!.removed = true
+        else views.delete(sessionId)
+        const read = vi.mocked(sessions.readSession).mockClear()
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(service.usage()).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(15000)
+        expect(await waiting).toMatchObject([
+          { status: 'unknown', actionHint: expect.stringContaining('请本人到远程会话核对') },
+        ])
+        expect(pinned.size).toBe(0)
+        expect(service.usage()).toEqual([])
+        await expect(
+          service.sendFollowUp({ ...authorized, caller: c, sessionId, message: '继续' }),
+        ).rejects.toThrow('授权已失效')
+        read.mockClear()
+        emit({ machineId: MAC_B, link: 'online', sessionIds: 'all' })
+        await vi.advanceTimersByTimeAsync(120000)
+        expect(read).not.toHaveBeenCalled()
+        expect(notifyUnreadable).toHaveBeenCalledOnce()
+        expect(startStudioRun).not.toHaveBeenCalled()
+        expect(sessions.interrupt).not.toHaveBeenCalled()
+      } finally {
+        service.dispose()
+        open.dispose()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('R05 reports an unreadable turn as unknown without dropping access', async () => {
+    const { service, sessions } = createHarness()
+    try {
+      const { sessionId } = await start(service)
+      vi.mocked(sessions.readSession).mockRejectedValueOnce(Error('temporary'))
+      const [result] = await service.waitSessions({ caller: testCaller, sessionIds: [sessionId] })
+      expect(result.status).toBe('unknown')
+      expect(service.usage()).toHaveLength(1)
+      expect((await service.readSessionSnapshot({ caller: testCaller, sessionId })).status).toBe(
+        'running',
+      )
+    } finally {
+      service.dispose()
+    }
+  })
+
+  it('R05 retries a lost terminal read with capped backoff and releases the pin', async () => {
+    vi.useFakeTimers()
+    const { service, sessions, views, pinned, emit } = createHarness()
+    try {
+      const { sessionId } = await start(service)
+      await vi.advanceTimersByTimeAsync(400)
+      const view = views.get(sessionId)!
+      view.activeTurnId = undefined
+      view.turns[0].state = 'completed'
+      const read = vi.mocked(sessions.readSession).mockClear()
+      const delays = [400, 800, 1600, 3200, 6400, 12800, 25600, 30000, 30000]
+      for (const _delay of delays.slice(1)) read.mockRejectedValueOnce(Error('temporary'))
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+      for (const [i, delay] of delays.entries()) {
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(read).toHaveBeenCalledTimes(i)
+        expect(service.usage()).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      expect(service.usage()).toHaveLength(0)
+      expect(pinned.size).toBe(0)
+      expect((await service.readSessionSnapshot({ sessionId, caller: testCaller })).status).toBe(
+        'completed',
+      )
+      expect(read).toHaveBeenCalledTimes(delays.length)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('R05 waits for reconnect while offline and cancels a scheduled retry on stop', async () => {
+    vi.useFakeTimers()
+    const { service, sessions, emit, pinned } = createHarness()
+    try {
+      await start(service)
+      const read = vi.mocked(sessions.readSession).mockClear()
+      read.mockRejectedValueOnce(new CodexHostSessionError('OFFLINE', 'offline'))
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(read).toHaveBeenCalledOnce()
+      expect(service.usage()).toHaveLength(1)
+      read.mockRejectedValueOnce(Error('temporary'))
+      emit({ machineId: MAC_B, sessionIds: 'all', link: 'online' })
+      await vi.advanceTimersByTimeAsync(400)
+      expect(read).toHaveBeenCalledTimes(2)
+      service.dispose()
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(pinned.size).toBe(0)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
 
   it('does not report an older finished turn when wait is called separately after a reuse', async () => {
     const { service, sessions, views } = createHarness()
@@ -409,9 +425,12 @@ describe('CodexHostDelegationService', () => {
       { id: 'turn-1', state: 'completed', items: [{ kind: 'assistant', id: 'a', text: '旧结果' }] },
     ]
     sessions.sendMessage = vi.fn(async () => ({ turnId: 'turn-2' }))
+    await service.readSessionSnapshot({ caller: testCaller, sessionId: first.sessionId })
     const again = await start(service, { reuseSession: true })
     expect(again).toMatchObject({ sessionId: first.sessionId, status: 'running', reply: '' })
-    expect(await service.readSessionSnapshot({ sessionId: first.sessionId })).toMatchObject({
+    expect(
+      await service.readSessionSnapshot({ caller: testCaller, sessionId: first.sessionId }),
+    ).toMatchObject({
       status: 'running',
       reply: '',
     })
@@ -422,7 +441,11 @@ describe('CodexHostDelegationService', () => {
         items: [{ kind: 'assistant', id: 'b', text: '新结果' }],
       })
     }, 20)
-    const [done] = await service.waitSessions({ sessionIds: [first.sessionId], timeoutMs: 5_000 })
+    const [done] = await service.waitSessions({
+      caller: testCaller,
+      sessionIds: [first.sessionId],
+      timeoutMs: 5_000,
+    })
     expect(done).toMatchObject({ status: 'completed', reply: '新结果' })
   })
 
@@ -445,7 +468,7 @@ describe('CodexHostDelegationService', () => {
     sessions.ensureMachineOnline = vi.fn(async () => {
       allowed.delete(MAC_B)
     })
-    await expect(start(service)).rejects.toThrow('尚未授权')
+    await expect(start(service)).rejects.toThrow('已禁止')
     expect(sessions.createSession).not.toHaveBeenCalled()
   })
 
@@ -453,12 +476,17 @@ describe('CodexHostDelegationService', () => {
     const { service, sessions, allowed, emit, pinned } = createHarness()
     const { sessionId } = await start(service)
     vi.mocked(sessions.readSession).mockClear()
-    const waiting = service.waitSessions({ sessionIds: [sessionId], timeoutMs: 5_000 })
+    const waiting = service.waitSessions({
+      caller: testCaller,
+      sessionIds: [sessionId],
+      timeoutMs: 5_000,
+    })
     setTimeout(() => {
       allowed.delete(MAC_B)
       emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
     }, 20)
-    expect((await waiting)[0]).toMatchObject({ status: 'failed', reply: '' })
+    await expect(waiting).rejects.toThrow('任务授权已失效')
+    expect(sessions.interrupt).not.toHaveBeenCalled()
     expect(sessions.readSession).toHaveBeenCalledOnce()
     expect(pinned.size).toBe(0)
   })
@@ -469,7 +497,11 @@ describe('CodexHostDelegationService', () => {
     sessions.readSession = vi.fn(async () => {
       throw new CodexHostSessionError('OFFLINE', '网络断开')
     })
-    const [later] = await service.waitSessions({ sessionIds: [sessionId], timeoutMs: 1_000 })
+    const [later] = await service.waitSessions({
+      caller: testCaller,
+      sessionIds: [sessionId],
+      timeoutMs: 1_000,
+    })
     expect(later).toMatchObject({ status: 'offline' })
     expect(later!.actionHint).toContain('不要重新发起')
   })
@@ -481,7 +513,9 @@ describe('CodexHostDelegationService', () => {
     const { sessionId } = await start(service)
     // A card whose name contains the removed id must not inherit its sessions.
     provider.listMachines().splice(0, 1, { id: LINUX_C, name: MAC_B, originKind: 'lan' })
-    await expect(service.readSessionSnapshot({ sessionId })).rejects.toThrow('已移除')
+    await expect(service.readSessionSnapshot({ caller: testCaller, sessionId })).rejects.toThrow(
+      '已移除',
+    )
   })
 })
 
@@ -490,6 +524,7 @@ it('pins and subscribes to the submitted remote turn, merging it into a local wa
   const { service, views, emit, pinned } = createHarness({ wake: open.wake })
   try {
     const remote = await service.startTask({
+      ...authorized,
       host: '副 Mac',
       project: 'cclink-studio',
       task: '检查',
@@ -518,6 +553,7 @@ it('releases the background subscription when the initiator already read the rem
   const { service, views, pinned } = createHarness({ wake: open.wake })
   try {
     const { sessionId } = await service.startTask({
+      ...authorized,
       host: '副 Mac',
       project: 'cclink-studio',
       task: '检查',
@@ -541,6 +577,7 @@ it('stops observing a remote turn when machine access is revoked', async () => {
   const { service, sessions, emit, allowed, pinned } = createHarness({ wake: open.wake })
   try {
     const { sessionId } = await service.startTask({
+      ...authorized,
       host: '副 Mac',
       project: 'cclink-studio',
       task: '检查',
@@ -568,7 +605,12 @@ it('stops observing a remote turn when machine access is revoked', async () => {
 it('keeps the accepted id when the initial wait cannot read a remote turn', async () => {
   const { service, sessions } = createHarness()
   vi.mocked(sessions.readSession).mockRejectedValueOnce(Error('读进度失败'))
-  const result = await service.startTask({ host: '副 Mac', project: 'cclink-studio', task: '检查' })
+  const result = await service.startTask({
+    ...authorized,
+    host: '副 Mac',
+    project: 'cclink-studio',
+    task: '检查',
+  })
   expect(result).toMatchObject({ status: 'unknown', sessionId: expect.stringMatching(/^ch1:/) })
   expect(sessions.createSession).toHaveBeenCalledOnce()
 })
@@ -579,6 +621,7 @@ it('notifies once per remote approval or question and still wakes after read and
   const { service, views, emit, pinned } = createHarness({ wake: open.wake })
   try {
     const { sessionId } = await service.startTask({
+      ...authorized,
       host: '副 Mac',
       project: 'cclink-studio',
       task: '检查',
@@ -644,6 +687,7 @@ it.each(['confirmed', 'pending', 'already-completed', 'other-caller'] as const)(
     const { service, sessions, views, emit, pinned } = createHarness({ wake: open.wake })
     try {
       const { sessionId } = await service.startTask({
+        ...authorized,
         host: '副 Mac',
         project: 'cclink-studio',
         task: '检查',
@@ -660,11 +704,22 @@ it.each(['confirmed', 'pending', 'already-completed', 'other-caller'] as const)(
         view.turns[0].state = 'completed'
       }
       const caller = outcome === 'other-caller' ? { ...c, id: 'agent-2-other' } : c
-      const result = await service.interruptSession({ sessionId, caller })
+      if (outcome === 'other-caller') {
+        await expect(
+          service.interruptSession({ sessionId, caller, check: () => {} }),
+        ).rejects.toThrow('尚未授权')
+        expect(sessions.interrupt).not.toHaveBeenCalled()
+        view.activeTurnId = undefined
+        view.turns[0].state = 'completed'
+      }
+      const result =
+        outcome === 'other-caller'
+          ? { status: 'completed' }
+          : await service.interruptSession({ sessionId, caller, check: () => {} })
       expect(result.status).toBe(
         outcome === 'pending'
           ? 'running'
-          : outcome === 'already-completed'
+          : outcome === 'already-completed' || outcome === 'other-caller'
             ? 'completed'
             : 'interrupted',
       )
@@ -694,6 +749,7 @@ it('only notifies once and releases remote subscriptions when the latest parent 
   const { service, views, emit, pinned } = createHarness({ wake: open.wake })
   try {
     const { sessionId } = await service.startTask({
+      ...authorized,
       host: '副 Mac',
       project: 'cclink-studio',
       task: '检查',

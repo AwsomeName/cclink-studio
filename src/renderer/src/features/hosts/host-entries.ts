@@ -107,18 +107,8 @@ export function sshTarget(host: SshHost): string {
 export function buildHostEntries(sources: Sources): HostEntry[] {
   const machines = new Map(sources.machines.map((item) => [item.id, item]))
   const servers = new Map(sources.servers.map((item) => [item.id, item]))
-  const policyOf = (machineId: string, linked?: SshHost): CodexHostPolicy => {
-    const stored = sources.codexHostPolicies?.[machineId]
-    return {
-      // This computer's own CodexHost is never a cross-host target, whatever was saved.
-      allowAi: Boolean(
-        stored?.allowAi &&
-        sources.machines.find((item) => item.id === machineId)?.originKind !== 'loopback',
-      ),
-      production: Boolean(stored?.production || linked?.production),
-      ...(stored?.note ? { note: stored.note } : linked?.note ? { note: linked.note } : {}),
-    }
-  }
+  const policyOf = (machineId: string): CodexHostPolicy =>
+    sources.codexHostPolicies?.[machineId] ?? { blockAi: false, production: false }
   const entries: HostEntry[] = sources.hosts.map((host) => {
     const machine = host.links.codexhost ? machines.get(host.links.codexhost) : undefined
     const server = host.links.cclink ? servers.get(host.links.cclink) : undefined
@@ -137,7 +127,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
             codexhost: {
               machine,
               probe: sources.machineProbes[machine.id],
-              policy: policyOf(machine.id, host),
+              policy: policyOf(machine.id),
             },
           }
         : undefined),

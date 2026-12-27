@@ -55,14 +55,17 @@ export class CodexHostFolderBrowser {
     this.scope = undefined
   }
 
-  private async list(path: string) {
+  private async list(path: string, check?: () => void) {
     const options = { signal: this.controller.signal }
     for (let attempt = 0; attempt < 2; attempt++) {
+      check?.()
       const pending = (this.scope ??= this.client.startScopeThread(this.home, options))
       try {
+        const threadId = await pending
+        check?.()
         const result = await this.client.workspaceFiles(
           'workspaceFiles/list',
-          await pending,
+          threadId,
           { path },
           options,
         )
@@ -88,7 +91,7 @@ export class CodexHostFolderBrowser {
   }
 
   /** A renderer may submit an arbitrary descendant without visiting any parent. */
-  async verify(dir: string): Promise<string> {
+  async verify(dir: string, check?: () => void): Promise<string> {
     const fenced = relativeInsideRoot(this.home, dir)
     if (!fenced.ok) throw new FolderError('INVALID_PATH', '只能浏览远端主目录以内的文件夹。')
     if (fenced.relative === '.') return '.'
@@ -97,7 +100,7 @@ export class CodexHostFolderBrowser {
     if (segments.length > 64)
       throw new FolderError('INVALID_PATH', '目录层级过深，请选择上级目录。')
     for (const part of segments) {
-      const { entries, truncated } = await this.list(parent)
+      const { entries, truncated } = await this.list(parent, check)
       const entry = entries.find((e) => e.name === part)
       if (!entry && !truncated) throw folderError('workspace-file/not-found', '')
       if (entry?.type === 'file') throw folderError('', 'ENOTDIR')

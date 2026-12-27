@@ -34,12 +34,11 @@ import {
   type UpdateHostInput,
 } from '../../shared/ipc/hosts'
 import type { CredentialService } from '../credentials/credential-service'
-import type { RemoteAndHostsDeclarativeSettings } from '../../shared/settings-declarative-schema'
-import type {
-  HostAgentExposure,
-  ProductionCodexHostCheck,
-  ProductionHosts,
-} from './host-agent-exposure'
+import {
+  codexHostPolicySchema,
+  type RemoteAndHostsDeclarativeSettings,
+} from '../../shared/settings-declarative-schema'
+import type { HostAgentExposure, ProductionHosts } from './host-agent-exposure'
 import { parseSshConfig, type SshConfig } from './ssh-config-parser'
 
 const recordSchema = z
@@ -61,16 +60,10 @@ const recordSchema = z
     updatedAt: z.number(),
   })
   .strict()
-const codexHostPolicySchema = z
-  .object({
-    allowAi: z.boolean(),
-    production: z.boolean(),
-    note: hostNoteSchema.optional(),
-  })
-  .strict()
 const fileSchema = z.object({
   version: z.literal(1),
   hosts: z.array(recordSchema).max(MAX_HOSTS),
+  revoked: z.record(z.uuid(), z.array(z.string().min(1).max(512))).default({}),
   codexHostPolicies: z.record(z.uuid(), codexHostPolicySchema).optional(),
 })
 type HostRecord = z.infer<typeof recordSchema>
@@ -114,8 +107,7 @@ export interface HostServiceOptions {
   runCommand?: HostCommandRunner
   /** Read-only projection of paired CodexHost machines (never tokens). */
   codexHostMachines?: () => Array<{ id: string; name: string; originKind?: string }>
-  /** Invoked when a user enables AI delegation for a CodexHost machine, so chat is also enabled. */
-  onCodexHostAllowAiEnabled?: (machineId: string) => void
+  onAccessChanged?: (machineId: string, conversationId?: string) => void
   /** Read-only lookup of the currently active Android serial for focus context hints. */
   activeAndroidSerial?: () => string | null
 }
@@ -128,6 +120,7 @@ export interface HostServiceOptions {
 export class HostService implements HostAgentExposure {
   private hosts: HostRecord[] = []
   private codexHostPolicies: Record<string, CodexHostPolicy> = Object.create(null)
+  private revoked: Record<string, string[]> = {}
   private failure: string | null = null
   private loaded = false
   private tail: Promise<unknown> = Promise.resolve()
@@ -174,6 +167,7 @@ export class HostService implements HostAgentExposure {
   async load(): Promise<void> {
     try {
       const parsed = fileSchema.parse(JSON.parse(await readFile(this.file, 'utf8')))
+      this.revoked = parsed.revoked
       this.hosts = parsed.hosts
       this.codexHostPolicies = Object.assign(Object.create(null), parsed.codexHostPolicies ?? {})
       this.failure = null
@@ -205,12 +199,13 @@ export class HostService implements HostAgentExposure {
     hosts: HostRecord[],
     codexHostPolicies: Record<string, CodexHostPolicy> = this.codexHostPolicies,
     notify = true,
+    revoked = this.revoked,
   ): Promise<void> {
     const cleanPolicies: Record<string, CodexHostPolicy> = {}
     for (const [machineId, policy] of Object.entries(codexHostPolicies)) {
-      if (policy.allowAi || policy.production || policy.note) {
+      if (policy.blockAi || policy.production || policy.note) {
         cleanPolicies[machineId] = {
-          allowAi: Boolean(policy.allowAi),
+          blockAi: Boolean(policy.blockAi),
           production: Boolean(policy.production),
           ...(policy.note ? { note: policy.note } : {}),
         }
@@ -218,6 +213,7 @@ export class HostService implements HostAgentExposure {
     }
     const payload = {
       version: 1 as const,
+      revoked,
       hosts,
       ...(Object.keys(cleanPolicies).length ? { codexHostPolicies: cleanPolicies } : {}),
     }
@@ -231,8 +227,22 @@ export class HostService implements HostAgentExposure {
       await rm(temp, { force: true })
       throw error
     }
+    const targets = new Set([
+      ...Object.keys(cleanPolicies),
+      ...Object.keys(this.codexHostPolicies),
+      ...this.hosts.flatMap((h) => h.links.codexhost ?? []),
+      ...hosts.flatMap((h) => h.links.codexhost ?? []),
+    ])
+    const previous = new Map(
+      [...targets].map((id) => [id, JSON.stringify(this.getCodexHostPolicy(id))]),
+    )
+    this.revoked = revoked
     this.hosts = hosts
     this.codexHostPolicies = Object.assign(Object.create(null), cleanPolicies)
+    for (const id of targets) {
+      if (previous.get(id) !== JSON.stringify(this.getCodexHostPolicy(id)))
+        this.options.onAccessChanged?.(id)
+    }
     if (notify) this.notifyChanged()
   }
 
@@ -309,7 +319,11 @@ export class HostService implements HostAgentExposure {
       const currentSshSnapshot = this.toDeclarativeSshHosts()
       const currentPoliciesSnapshot: Record<string, CodexHostPolicy> = {}
       for (const machineId of Object.keys(input.codexHostPolicies)) {
-        currentPoliciesSnapshot[machineId] = this.getCodexHostPolicy(machineId)
+        const current = this.getCodexHostPolicy(machineId)
+        const next = input.codexHostPolicies[machineId]
+        if ((current.blockAi && !next.blockAi) || (current.production && !next.production))
+          throw Error('主机保护已变化，请刷新设置')
+        currentPoliciesSnapshot[machineId] = current
       }
       if (
         JSON.stringify(currentSshSnapshot) === JSON.stringify(input.sshHosts) &&
@@ -444,11 +458,15 @@ export class HostService implements HostAgentExposure {
 
   list(): HostsSnapshot {
     this.assertReady()
+    const ids = new Set([
+      ...Object.keys(this.codexHostPolicies),
+      ...this.hosts.flatMap((host) => host.links.codexhost ?? []),
+    ])
     return {
       hosts: this.hosts.map((host) => this.project(host)),
       sshpass: { available: this.find('sshpass') !== null },
       codexHostPolicies: Object.fromEntries(
-        Object.entries(this.codexHostPolicies).map(([id, policy]) => [id, { ...policy }]),
+        [...ids].map((id) => [id, this.getCodexHostPolicy(id)]),
       ),
     }
   }
@@ -458,15 +476,28 @@ export class HostService implements HostAgentExposure {
     const linked = this.hosts.filter((host) => host.links.codexhost === machineId)
     const note = stored?.note || linked.find((host) => host.note)?.note
     return {
-      allowAi: Boolean(stored?.allowAi),
+      blockAi: Boolean(stored?.blockAi),
       production: Boolean(stored?.production || linked.some((host) => host.production)),
       ...(note ? { note } : {}),
     }
   }
 
-  isCodexHostAllowedForAi(machineId: string): boolean {
-    if (!this.loaded || this.failure) return false
-    return Boolean(this.codexHostPolicies[machineId]?.allowAi)
+  isCodexHostRevoked(machineId: string, conversationId: string): boolean {
+    this.assertReady()
+    return !!this.revoked[machineId]?.includes(conversationId)
+  }
+
+  revokeCodexHost(machineId: string, conversationId: string): Promise<void> {
+    return this.serial(async () => {
+      if (!this.isCodexHostRevoked(machineId, conversationId)) {
+        const ids = [...(this.revoked[machineId] ?? []), conversationId]
+        await this.persist(this.hosts, this.codexHostPolicies, false, {
+          ...this.revoked,
+          [machineId]: ids,
+        })
+      }
+      this.options.onAccessChanged?.(machineId, conversationId)
+    })
   }
 
   linkedAliasesForCodexHost(machineId: string): string[] {
@@ -480,18 +511,8 @@ export class HostService implements HostAgentExposure {
   setCodexHostFlag(input: SetCodexHostFlagInput): Promise<CodexHostPolicy> {
     return this.serial(async () => {
       this.assertReady()
-      if (input.flag === 'allowAi' && input.value && !input.riskAccepted) {
-        throw new Error('交给 AI 前需要先确认风险')
-      }
-      if (input.flag === 'allowAi' && input.value) {
-        const machine = this.options.codexHostMachines?.().find((m) => m.id === input.machineId)
-        if (machine?.originKind === 'loopback')
-          throw new Error('这是本机的 CodexHost 地址，不能跨主机委派给自己')
-        // First, so a failure never leaves a host that looks authorized but rejects every task.
-        this.options.onCodexHostAllowAiEnabled?.(input.machineId)
-      }
       const current = this.codexHostPolicies[input.machineId] ?? {
-        allowAi: false,
+        blockAi: false,
         production: false,
       }
       const next: CodexHostPolicy =
@@ -929,19 +950,18 @@ export class HostService implements HostAgentExposure {
     if (hostId.startsWith('codexhost:')) {
       const machineId = hostId.slice('codexhost:'.length)
       const machine = this.options.codexHostMachines?.().find((item) => item.id === machineId)
-      if (this.codexHostPolicies[machineId]?.allowAi) {
-        return (
-          '用户当前在「主机」页查看的 CodexHost 主机：' +
-          JSON.stringify(machine?.name ?? machineId) +
-          '（可按需调用 codexhost_hosts_list / codexhost_delegate_* 工具协作）'
-        )
-      }
-      return '用户当前在「主机」页查看的 CodexHost 主机尚未交给 AI。需要跨主机协作时，请用户在该主机概览页打开「交给 AI 使用」。'
+      return (
+        '用户当前在「主机」页查看的 CodexHost 主机：' +
+        JSON.stringify(machine?.name ?? '未连接') +
+        (this.getCodexHostPolicy(machineId).blockAi
+          ? '（已禁止 AI 申请）'
+          : '（通过 codexhost_hosts_list 选择主机，按任务申请，用户拒绝后本轮不再申请）')
+      )
     }
     const host = this.hosts.find((item) => item.id === hostId)
     const sshAllowed = Boolean(host?.allowAi)
     const codexAllowed = Boolean(
-      host?.links.codexhost && this.codexHostPolicies[host.links.codexhost]?.allowAi,
+      host?.links.codexhost && !this.getCodexHostPolicy(host.links.codexhost).blockAi,
     )
     if (host && sshAllowed && codexAllowed) {
       return (
@@ -965,18 +985,6 @@ export class HostService implements HostAgentExposure {
       )
     }
     return '用户当前在「主机」页查看的主机没有交给 AI。需要操作时，请用户在该主机概览页打开「交给 AI 使用」。'
-  }
-
-  codexHostProduction(machineId: string): ProductionCodexHostCheck {
-    if (!this.loaded || this.failure) return { known: false, production: true }
-    const policy = this.getCodexHostPolicy(machineId)
-    const machine = this.options.codexHostMachines?.().find((item) => item.id === machineId)
-    const linked = this.hosts.find((host) => host.links.codexhost === machineId)
-    return {
-      known: true,
-      production: policy.production,
-      ...(linked?.name || machine?.name ? { hostName: linked?.name ?? machine?.name } : {}),
-    }
   }
 
   environment(): Record<string, string> {

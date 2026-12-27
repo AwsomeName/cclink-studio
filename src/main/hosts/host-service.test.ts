@@ -457,51 +457,54 @@ describe('HostService', () => {
     expect(secrets.size).toBe(0)
   })
 
-  it('persists CodexHost AI authorization and production flags, exposes inventory and cleans up on removal', async () => {
-    const machineId = '11111111-1111-4111-8111-111111111111'
-    const onEnabled = vi.fn()
-    const hosts = service({
-      codexHostMachines: () => [{ id: machineId, name: '副Mac-Pro' }],
-      onCodexHostAllowAiEnabled: onEnabled,
-    })
-    await hosts.load()
-
-    await expect(
-      hosts.setCodexHostFlag({ machineId, flag: 'allowAi', value: true }),
-    ).rejects.toThrow('确认风险')
-    expect(hosts.isCodexHostAllowedForAi(machineId)).toBe(false)
-
-    await hosts.setCodexHostFlag({
-      machineId,
-      flag: 'allowAi',
-      value: true,
-      riskAccepted: true,
-    })
-    expect(onEnabled).toHaveBeenCalledWith(machineId)
-    expect(hosts.isCodexHostAllowedForAi(machineId)).toBe(true)
-    hosts.setFocus({ hostId: `codexhost:${machineId}`, workspacePath: '/hosts' })
-    expect(hosts.focusContext('/hosts')).toContain('副Mac-Pro')
-    expect(hosts.focusContext('/hosts')).toContain('codexhost_delegate_')
-    expect(hosts.focusContext('/other')).toBe('')
-
-    await hosts.setCodexHostFlag({ machineId, flag: 'production', value: true })
-    expect(hosts.codexHostProduction(machineId)).toMatchObject({
-      known: true,
-      production: true,
-      hostName: '副Mac-Pro',
-    })
-
-    // Persists across reload
-    const reloaded = service({
-      codexHostMachines: () => [{ id: machineId, name: '副Mac-Pro' }],
-    })
-    await reloaded.load()
-    expect(reloaded.isCodexHostAllowedForAi(machineId)).toBe(true)
-    expect(reloaded.codexHostProduction(machineId).production).toBe(true)
-
-    await reloaded.removeCodexHostPolicy(machineId)
-    expect(reloaded.isCodexHostAllowedForAi(machineId)).toBe(false)
-  })
+  it.each([true, false])(
+    'migrates legacy allowAi=%s without changing SSH or restoring grants',
+    async (allowAi) => {
+      const machineId = '11111111-1111-4111-8111-111111111111'
+      const initial = service()
+      await initial.load()
+      const ssh = await initial.create(input)
+      await initial.setFlag({ id: ssh.id, flag: 'allowAi', value: true, riskAccepted: true })
+      const file = join(root, 'hosts', 'hosts.json')
+      const raw = JSON.parse(await readFile(file, 'utf8'))
+      raw.codexHostPolicies = { [machineId]: { allowAi, production: true, note: '构建' } }
+      await writeFile(file, JSON.stringify(raw))
+      const hosts = service({ codexHostMachines: () => [{ id: machineId, name: '副Mac-Pro' }] })
+      await hosts.load()
+      await hosts.load()
+      hosts.setFocus({ hostId: 'codexhost:' + machineId, workspacePath: '/hosts' })
+      expect(hosts.focusContext('/hosts')).toContain('副Mac-Pro')
+      expect(hosts.focusContext('/other')).toBe('')
+      expect(hosts.getCodexHostPolicy(machineId)).toEqual({
+        blockAi: false,
+        production: true,
+        note: '构建',
+      })
+      await hosts.revokeCodexHost(machineId, 'agent-1-local')
+      await hosts.setCodexHostFlag({ machineId, flag: 'blockAi', value: true })
+      expect(hosts.focusContext('/hosts')).toContain('已禁止')
+      const again = service()
+      await again.load()
+      expect(again.getCodexHostPolicy(machineId)).toEqual({
+        blockAi: true,
+        production: true,
+        note: '构建',
+      })
+      expect(again.isCodexHostRevoked(machineId, 'agent-1-local')).toBe(true)
+      expect(again.isCodexHostRevoked(machineId, 'agent-2-other')).toBe(false)
+      expect(again.list().hosts[0].allowAi).toBe(true)
+      expect(JSON.parse(await readFile(file, 'utf8')).hosts).toEqual(raw.hosts)
+      expect(again.list()).not.toHaveProperty('revoked')
+      await expect(
+        again.applyDeclarativeState({
+          sshHosts: again.toDeclarativeSshHosts(),
+          codexHostPolicies: { [machineId]: { blockAi: false, production: true } },
+        }),
+      ).rejects.toThrow('保护')
+      await again.removeCodexHostPolicy(machineId)
+      expect(again.getCodexHostPolicy(machineId).blockAi).toBe(false)
+    },
+  )
 })
 
 describe('shared production mark of a linked host', () => {
@@ -530,40 +533,30 @@ describe('shared production mark of a linked host', () => {
     await mark(hosts, true)
     const created = await hosts.create(input)
     await hosts.update({ ...linked, id: created.id })
-    expect(hosts.codexHostProduction(machineId).production).toBe(true)
+    expect(hosts.getCodexHostPolicy(machineId).production).toBe(true)
     await hosts.update({ ...linked, id: created.id })
-    expect(hosts.codexHostProduction(machineId).production).toBe(false)
+    expect(hosts.getCodexHostPolicy(machineId).production).toBe(false)
     expect(hosts.production().any).toBe(false)
 
     await mark(hosts, true)
     const lifted = await hosts.setFlag({ id: created.id, flag: 'production', value: false })
     expect(lifted.production).toBe(false)
-    expect(hosts.codexHostProduction(machineId).production).toBe(false)
+    expect(hosts.getCodexHostPolicy(machineId).production).toBe(false)
   })
 
-  it('honours any production SSH host that links the same machine', async () => {
+  it('R08 projects the effective production policy across all linked SSH hosts', async () => {
     const hosts = service()
     await hosts.load()
     await hosts.create(linked)
-    await hosts.create({ ...linked, name: 'prod', production: true })
-    expect(hosts.codexHostProduction(machineId).production).toBe(true)
-  })
-
-  it('does not hand over this computer or a host whose chat cannot be enabled', async () => {
-    const allow = { machineId, flag: 'allowAi', value: true, riskAccepted: true } as const
-    const own = service({
-      codexHostMachines: () => [{ id: machineId, name: '本机', originKind: 'loopback' }],
+    await hosts.create({ ...linked, name: 'prod', production: true, note: 'linked' })
+    const snapshot = hosts.list()
+    expect(snapshot.hosts[0].production).toBe(false)
+    expect(snapshot.codexHostPolicies?.[machineId]).toEqual({
+      blockAi: false,
+      production: true,
+      note: 'linked',
     })
-    await own.load()
-    await expect(own.setCodexHostFlag(allow)).rejects.toThrow('本机')
-    const failing = service({
-      onCodexHostAllowAiEnabled: () => {
-        throw new Error('无法保存')
-      },
-    })
-    await failing.load()
-    await expect(failing.setCodexHostFlag(allow)).rejects.toThrow('无法保存')
-    expect(failing.isCodexHostAllowedForAi(machineId)).toBe(false)
+    expect(hosts.getCodexHostPolicy(machineId).production).toBe(true)
   })
 })
 

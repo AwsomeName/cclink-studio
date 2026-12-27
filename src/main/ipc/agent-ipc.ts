@@ -47,6 +47,7 @@ import {
 import { legacyAgentProfileRefToRoleRef } from '../../shared/agent-profile'
 
 interface AgentIpcDeps {
+  onConversationClosed?: (id: string) => void
   getHubWorkspacePath: () => string | undefined
   messageImageRoot?: string
   readTransientMessageImage?: (conversationId: string, assetId: string) => string | null | undefined
@@ -728,6 +729,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   handle(agentIpc.closeConversation, async (_event, conversationId) => {
     const agentBridge = requireAgentBridge()
     if (!agentBridge) return
+    deps.onConversationClosed?.(conversationId)
     await agentBridge.closeConversation(conversationId)
     conversationWorkspaceBindings.delete(conversationId)
   })
