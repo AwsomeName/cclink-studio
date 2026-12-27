@@ -1,3 +1,4 @@
+import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
 import { DEFAULT_POLICY, type WebSearchStatus } from '../../shared/web-search/web-search-types'
 import type { ScheduledTaskSnapshot } from '../../shared/scheduled-task/scheduled-task-types'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -55,6 +56,147 @@ function cleanupTask(task: ScheduledTaskSnapshot) {
     clearFailure: true,
   }
 }
+
+// Recreate a second device which still has an inline confirmation. The migration
+// changes only the on-disk pointer, never the revision or the confirmed text.
+async function coldDevice() {
+  let now = Date.parse('2026-07-29T00:00:00Z')
+  const initial = createService(undefined, () => now)
+  await initial.load()
+  const saved = await initial.save({
+    ...createInput(true),
+    definitionSource: 'shared',
+    schedule: { kind: 'daily', time: '00:01', timezone: 'UTC' },
+  })
+  const definition = saved.task!.definition
+  const taskId = definition.id
+  await writeFile(
+    join(workspacePath, '.cclink-studio/project.json'),
+    JSON.stringify({ projectId: 'project-1' }),
+  )
+  const file = join(workspacePath, '.cclink-studio/shared/scheduled-tasks', taskId + '.json')
+  const moved = await readFile(file, 'utf8')
+  const inline = { ...JSON.parse(moved), instruction: definition.instruction }
+  const activationPath = join(userDataPath, 'scheduled-tasks/activations.json')
+  const ledger = JSON.parse(await readFile(activationPath, 'utf8'))
+  const key = 'project-1:' + taskId
+  const digest = computeScheduledTaskExecutionDigest(inline)
+  expect(digest).not.toBe(definition.executionDigest)
+  ledger.activations[key].confirmedExecutionDigest = digest
+  await writeFile(activationPath, JSON.stringify(ledger))
+  await writeFile(file, JSON.stringify(inline))
+  const run = vi.fn(async () => ({
+    artifact: { relativePath: 'docs/周报/result.md', bytes: 1, sha256: 'a'.repeat(64) },
+  }))
+  const service = createService({ run, cancel: vi.fn() }, () => now)
+  await service.load()
+  return {
+    service,
+    taskId,
+    run,
+    definition,
+    digest,
+    advance: () => {
+      now += 60000
+    },
+    migrate: () => writeFile(file, moved),
+    activation: async () => JSON.parse(await readFile(activationPath, 'utf8')).activations[key],
+  }
+}
+
+describe('cold shared instruction migration', () => {
+  it.each(['catch-up', 'scheduled', 'manual'])(
+    'adopts before %s without listing',
+    async (trigger) => {
+      const d = await coldDevice()
+      const { service, taskId, definition } = d
+      try {
+        await d.migrate()
+        if (trigger === 'catch-up') d.advance()
+        await service.startRuntime({} as never)
+        if (trigger === 'scheduled') {
+          d.advance()
+          await service['handleDueOccurrences']()
+        }
+        if (trigger === 'manual')
+          expect((await service.runNow({ workspacePath, taskId })).success).toBe(true)
+        await vi.waitFor(async () =>
+          expect((await service.listRuns(workspacePath, taskId)).runs[0]).toMatchObject({
+            trigger,
+            status: 'completed',
+            taskExecutionDigest: definition.executionDigest,
+          }),
+        )
+        expect(d.run).toHaveBeenCalledOnce()
+        const a = (await service.get(workspacePath, taskId)).task!.activation
+        expect(a).toMatchObject({
+          enabled: true,
+          suspensionReason: null,
+          confirmedExecutionDigest: definition.executionDigest,
+        })
+        expect(a.nextRunAt).toBe(
+          Date.parse(trigger === 'manual' ? '2026-07-29T00:01:00Z' : '2026-07-30T00:01:00Z'),
+        )
+      } finally {
+        await service.stopRuntime()
+      }
+    },
+  )
+  it.each([2, 3])('keeps the queued digest pinned across a migration at read %i', async (step) => {
+    const d = await coldDevice()
+    const { service, taskId } = d
+    await service.startRuntime({} as never)
+    const read = service['readDefinition'].bind(service)
+    let reads = 0
+    service['readDefinition'] = async (...args) => {
+      if (++reads === step) await d.migrate()
+      return read(...args)
+    }
+    try {
+      expect((await service.runNow({ workspacePath, taskId })).success).toBe(true)
+      await vi.waitFor(async () =>
+        expect((await service.listRuns(workspacePath, taskId)).runs[0]).toMatchObject({
+          taskExecutionDigest: d.digest,
+          status: 'cancelled',
+          error: { code: 'SCHEDULED_TASK_REVISION_CONFLICT' },
+        }),
+      )
+      expect(d.run).not.toHaveBeenCalled()
+      expect((await service.inspect(workspacePath)).tasks[0].activation).toMatchObject({
+        enabled: step === 2,
+        suspensionReason: step === 2 ? null : 'definition-changed',
+        confirmedExecutionDigest: d.definition.executionDigest,
+      })
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+  it('persists adoption of A when saving B before any list, including after restart', async () => {
+    const d = await coldDevice()
+    await d.migrate()
+    expect((await d.service.save({ ...createInput(false), title: 'B' })).success).toBe(true)
+    expect(await d.activation()).toMatchObject({
+      enabled: true,
+      confirmedExecutionDigest: d.definition.executionDigest,
+    })
+    await writeFile(join(workspacePath, d.definition.instructionFile!), 'Changed after migration')
+    const next = createService()
+    await next.load()
+    expect((await next.get(workspacePath, d.taskId)).task!.activation.enabled).toBe(true)
+  })
+  it('leaves confirmations untouched across all read-only operations', async () => {
+    const d = await coldDevice()
+    await d.migrate()
+    const bundle = await d.service.exportBundle(workspacePath, [d.taskId])
+    expect(bundle.success).toBe(true)
+    expect((await d.service.importBundle(workspacePath, bundle.bundle!)).success).toBe(true)
+    await d.service.readDiaryTemplate(workspacePath)
+    expect(
+      (await d.service.inspect(workspacePath)).tasks[0].activation.confirmedExecutionDigest,
+    ).toBe(d.digest)
+    expect((await d.activation()).confirmedExecutionDigest).toBe(d.digest)
+  })
+})
 
 describe('ScheduledTaskService', () => {
   it('keeps grants on this device, refreshes services per run, and drops permission for externally edited instructions', async () => {
@@ -780,6 +922,7 @@ describe('ScheduledTaskService', () => {
   it('blocks writes when local activation state is damaged', async () => {
     await mkdir(join(userDataPath, 'scheduled-tasks'), { recursive: true })
     const activationPath = join(userDataPath, 'scheduled-tasks/activations.json')
+    await writeFile(activationPath + '.bak', JSON.stringify({ schemaVersion: 2, activations: {} }))
     await writeFile(activationPath, '{not-json', 'utf-8')
     const service = createService()
     await service.load()

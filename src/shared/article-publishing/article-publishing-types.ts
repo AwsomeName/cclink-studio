@@ -201,6 +201,21 @@ export interface ArticlePublishingRuntimeSnapshot {
   browserTaskRunId?: string
 }
 
+export function areArticlePublishingRuntimeSnapshotsEqual(
+  left: ArticlePublishingRuntimeSnapshot,
+  right: ArticlePublishingRuntimeSnapshot,
+): boolean {
+  return (
+    left.tabId === right.tabId &&
+    left.browserViewRuntimeGeneration === right.browserViewRuntimeGeneration &&
+    left.webContentsId === right.webContentsId &&
+    left.playwrightConnectionGeneration === right.playwrightConnectionGeneration &&
+    left.playwrightPageBindingGeneration === right.playwrightPageBindingGeneration &&
+    left.agentRunId === right.agentRunId &&
+    left.browserTaskRunId === right.browserTaskRunId
+  )
+}
+
 export interface ArticlePublishingOperationFailure {
   category:
     | 'studio-state'

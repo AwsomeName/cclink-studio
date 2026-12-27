@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { vi, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { WorkspaceSwitchTraceStore } from './workspace-switch-trace-store'
 
+const createWorker = vi.hoisted(() => vi.fn())
+vi.mock('node:worker_threads', () => ({ Worker: createWorker }))
 describe('WorkspaceSwitchTraceStore', () => {
   let dir: string
 
@@ -14,6 +17,39 @@ describe('WorkspaceSwitchTraceStore', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it.each(['error', 'exit'])(
+    'survives constructor failure and ignores stale %s events',
+    async (event) => {
+      vi.useFakeTimers()
+      const worker = () =>
+        Object.assign(new EventEmitter(), { unref: vi.fn(), terminate: vi.fn(async () => 0) })
+      const old = worker(),
+        next = worker()
+      createWorker
+        .mockImplementationOnce(() => {
+          throw Error('worker unavailable')
+        })
+        .mockReturnValueOnce(old)
+        .mockReturnValueOnce(next)
+      const store = new WorkspaceSwitchTraceStore({ userDataPath: dir, appVersion: '1', pid: 1 })
+      try {
+        store.startMainEventLoopWatchdog()
+        expect(vi.getTimerCount()).toBe(0)
+        store.startMainEventLoopWatchdog()
+        expect(vi.getTimerCount()).toBe(1)
+        await store.dispose()
+        store.startMainEventLoopWatchdog()
+        old.emit('exit', 0)
+        expect(vi.getTimerCount()).toBe(1)
+        next.emit(event, Error('failed'))
+        expect(vi.getTimerCount()).toBe(0)
+        expect(store['watchdog']).toBeNull()
+      } finally {
+        await store.dispose()
+        vi.useRealTimers()
+      }
+    },
+  )
   it('writes every record to disk synchronously so a forced quit keeps the last step', () => {
     const store = new WorkspaceSwitchTraceStore({ userDataPath: dir, appVersion: '1.0.0', pid: 10 })
     store.record('renderer', { switchId: 's1', stage: '恢复 Agent 会话', phase: 'begin' })

@@ -56,23 +56,69 @@ export function registerFsIpc(
         handler(event, ...args),
       )
     })
-  const watchers = new Map<
-    string,
-    { stop: () => void; sender: WebContents; onSenderDestroyed: () => void }
-  >()
+  interface WatchGroup {
+    watchIds: Set<string>
+    pendingCount: number
+    navGeneration: number
+    detach: () => void
+  }
+  let ipcDisposed = false
+  const senderWatchGroups = new Map<WebContents, WatchGroup>()
+  const watchers = new Map<string, { stop: () => void; sender: WebContents; group: WatchGroup }>()
 
-  const stopWatcher = (watchId: string): boolean => {
+  function releaseIfIdle(sender: WebContents, group: WatchGroup) {
+    if (
+      group.pendingCount === 0 &&
+      group.watchIds.size === 0 &&
+      senderWatchGroups.get(sender) === group
+    ) {
+      group.detach()
+      senderWatchGroups.delete(sender)
+    }
+  }
+  function stopWatcher(watchId: string): boolean {
     const watcher = watchers.get(watchId)
     if (!watcher) return false
     watchers.delete(watchId)
-    watcher.sender.removeListener('destroyed', watcher.onSenderDestroyed)
+    watcher.group.watchIds.delete(watchId)
+    releaseIfIdle(watcher.sender, watcher.group)
     watcher.stop()
     return true
   }
-
+  function invalidate(group: WatchGroup) {
+    group.navGeneration++
+    for (const id of group.watchIds) stopWatcher(id)
+  }
+  function watchGroup(sender: WebContents): WatchGroup {
+    const current = senderWatchGroups.get(sender)
+    if (current) return current
+    const onReset = () => invalidate(group)
+    const group: WatchGroup = {
+      watchIds: new Set(),
+      pendingCount: 0,
+      navGeneration: 0,
+      detach: () => {
+        sender.removeListener('destroyed', onReset)
+        sender.removeListener('render-process-gone', onReset)
+        sender.removeListener('did-navigate', onReset)
+      },
+    }
+    senderWatchGroups.set(sender, group)
+    sender.on('destroyed', onReset)
+    sender.on('render-process-gone', onReset)
+    sender.on('did-navigate', onReset)
+    return group
+  }
   let scanSequence = 0
   const scans = new WeakMap<WebContents, { controller: AbortController; scanId: string }>()
-  trustedRendererGuard.onWorkspaceChanged?.(() => productMockupProtocol.reset())
+  const offWorkspaceChanged = trustedRendererGuard.onWorkspaceChanged?.(() =>
+    productMockupProtocol.reset(),
+  )
+  trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+    ipcDisposed = true
+    offWorkspaceChanged?.()
+    for (const group of senderWatchGroups.values()) invalidate(group)
+  })
   handle(fsIpc.cancelProductScan, ({ sender }, scanId) => {
     const active = scans.get(sender)
     if (!active || active.scanId !== scanId) return false
@@ -118,103 +164,75 @@ export function registerFsIpc(
     }
   })
 
-  handle(fsIpc.productDefineAction, async (_event, input) => {
+  function assertCurrentProductWorkspace(workspacePath: string, errorMessage: string) {
     const activation = trustedRendererGuard.workspaceActivation?.()
     const assertCurrent = () => {
       const ok =
-        input.workspacePath === fs.getCurrentAccessRoot() &&
+        workspacePath === fs.getCurrentAccessRoot() &&
         (!activation ||
-          (activation.workspacePath === input.workspacePath &&
+          (activation.workspacePath === workspacePath &&
             (!activation.ref || activation.ref.kind === 'local') &&
             activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
+      if (!ok) throw Error(errorMessage)
     }
     assertCurrent()
+    return assertCurrent
+  }
+  handle(fsIpc.productDefineAction, async (_event, input) => {
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间执行 App 开发操作',
+    )
     const result = await executeProductDefineAction(input, { assertCurrent })
     assertCurrent()
     return productDefineResultSchema.parse(result)
   })
 
   handle(fsIpc.productDevelopAction, async (_event, input) => {
-    const activation = trustedRendererGuard.workspaceActivation?.()
-    const assertCurrent = () => {
-      const ok =
-        input.workspacePath === fs.getCurrentAccessRoot() &&
-        (!activation ||
-          (activation.workspacePath === input.workspacePath &&
-            (!activation.ref || activation.ref.kind === 'local') &&
-            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
-    }
-    assertCurrent()
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间执行 App 开发操作',
+    )
     const result = await executeProductDevelopAction(input, { assertCurrent })
     assertCurrent()
     return productDevelopResultSchema.parse(result)
   })
 
   handle(fsIpc.readProductCases, async (_event, input) => {
-    const activation = trustedRendererGuard.workspaceActivation?.()
-    const assertCurrent = () => {
-      const ok =
-        input.workspacePath === fs.getCurrentAccessRoot() &&
-        (!activation ||
-          (activation.workspacePath === input.workspacePath &&
-            (!activation.ref || activation.ref.kind === 'local') &&
-            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-      if (!ok) throw Error('请在当前本地工作空间读取 App 开发用例')
-    }
-    assertCurrent()
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间读取 App 开发用例',
+    )
     const result = await readProductCases(input)
     assertCurrent()
     return productCasesSnapshotSchema.parse(result)
   })
 
   handle(fsIpc.productCasesAction, async (_event, input) => {
-    const activation = trustedRendererGuard.workspaceActivation?.()
-    const assertCurrent = () => {
-      const ok =
-        input.workspacePath === fs.getCurrentAccessRoot() &&
-        (!activation ||
-          (activation.workspacePath === input.workspacePath &&
-            (!activation.ref || activation.ref.kind === 'local') &&
-            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
-    }
-    assertCurrent()
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间执行 App 开发操作',
+    )
     const result = await executeProductCasesAction(input, { assertCurrent })
     assertCurrent()
     return productCasesResultSchema.parse(result)
   })
 
   handle(fsIpc.readProductIterate, async (_event, input) => {
-    const activation = trustedRendererGuard.workspaceActivation?.()
-    const assertCurrent = () => {
-      const ok =
-        input.workspacePath === fs.getCurrentAccessRoot() &&
-        (!activation ||
-          (activation.workspacePath === input.workspacePath &&
-            (!activation.ref || activation.ref.kind === 'local') &&
-            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-      if (!ok) throw Error('请在当前本地工作空间读取 App 开发验收数据')
-    }
-    assertCurrent()
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间读取 App 开发验收数据',
+    )
     const result = await readProductIterate(input)
     assertCurrent()
     return productIterateSnapshotSchema.parse(result)
   })
 
   handle(fsIpc.productIterateAction, async (_event, input) => {
-    const activation = trustedRendererGuard.workspaceActivation?.()
-    const assertCurrent = () => {
-      const ok =
-        input.workspacePath === fs.getCurrentAccessRoot() &&
-        (!activation ||
-          (activation.workspacePath === input.workspacePath &&
-            (!activation.ref || activation.ref.kind === 'local') &&
-            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
-      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
-    }
-    assertCurrent()
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间执行 App 开发操作',
+    )
     const result = await executeProductIterateAction(input, { assertCurrent })
     assertCurrent()
     return productIterateResultSchema.parse(result)
@@ -400,18 +418,30 @@ export function registerFsIpc(
   handle(fsIpc.watchDirStart, async (event, dirPath) => {
     const watchId = randomUUID()
     const sender = event.sender
-    const watcher = await fs.watchDir(
-      dirPath,
-      (changeEvent, filePath) => {
-        if (sender.isDestroyed()) {
-          stopWatcher(watchId)
-          return
-        }
-        const payload: FsWatchDirEvent = { watchId, event: changeEvent, filePath }
-        sender.send(fsIpcEvents.watchDirChanged, payload)
-      },
-      () => {
-        if (!sender.isDestroyed()) {
+    if (ipcDisposed || sender.isDestroyed()) return watchId
+    const group = watchGroup(sender)
+    const startNavGen = group.navGeneration
+    const current = () =>
+      !ipcDisposed &&
+      !sender.isDestroyed() &&
+      senderWatchGroups.get(sender) === group &&
+      group.navGeneration === startNavGen
+    // Keep the group alive across navigation until all pending starts have settled.
+    group.pendingCount++
+    try {
+      const watcher = await fs.watchDir(
+        dirPath,
+        (changeEvent, filePath) => {
+          if (!current()) {
+            stopWatcher(watchId)
+            return
+          }
+          if (!group.watchIds.has(watchId)) return
+          const payload: FsWatchDirEvent = { watchId, event: changeEvent, filePath }
+          sender.send(fsIpcEvents.watchDirChanged, payload)
+        },
+        () => {
+          if (!current() || !group.watchIds.has(watchId)) return
           const payload: FsWatchDirEvent = {
             watchId,
             event: 'change',
@@ -419,19 +449,18 @@ export function registerFsIpc(
             invalidated: true,
           }
           sender.send(fsIpcEvents.watchDirChanged, payload)
-        }
-      },
-    )
-    if (sender.isDestroyed()) {
-      watcher.stop()
+        },
+      )
+      if (!current()) watcher.stop()
+      else {
+        group.watchIds.add(watchId)
+        watchers.set(watchId, { stop: () => watcher.stop(), sender, group })
+      }
       return watchId
+    } finally {
+      group.pendingCount--
+      releaseIfIdle(sender, group)
     }
-    const onSenderDestroyed = (): void => {
-      stopWatcher(watchId)
-    }
-    watchers.set(watchId, { ...watcher, sender, onSenderDestroyed })
-    sender.once('destroyed', onSenderDestroyed)
-    return watchId
   })
 
   handle(fsIpc.watchDirStop, (_event, watchId) => {

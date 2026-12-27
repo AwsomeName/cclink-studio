@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { app } from 'electron'
 import { GitBackupError } from './git-backup-error'
 
@@ -241,8 +241,4 @@ function describeGitFailure(detail: string, timedOut: boolean): string {
     return '无法连接远程仓库，请检查网络后重试'
   }
   return detail ? `Git 操作失败：${detail.slice(0, 300)}` : 'Git 操作失败'
-}
-
-export function getAskPassDirectory(filePath: string): string {
-  return dirname(filePath)
 }

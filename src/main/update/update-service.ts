@@ -93,6 +93,9 @@ export class UpdateService {
   private intervalTimer: NodeJS.Timeout | null = null
   private manualInstallerPromise: Promise<UpdateManualInstallerResult> | null = null
   private stopped = false
+  private started = false
+  private startPromise: Promise<void> | null = null
+  private lifecycleGeneration = 0
   private installConfirmation: {
     token: string
     operationId: string | null
@@ -131,32 +134,51 @@ export class UpdateService {
     })
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    if (!this.stopped && (this.started || this.startPromise))
+      return this.startPromise ?? Promise.resolve()
     this.stopped = false
+    const gen = ++this.lifecycleGeneration
+    const currentPromise = this.initialize(gen).finally(() => {
+      if (this.startPromise === currentPromise) this.startPromise = null
+    })
+    this.startPromise = currentPromise
+    return currentPromise
+  }
+
+  private async initialize(gen: number): Promise<void> {
+    const stale = () => this.stopped || this.lifecycleGeneration !== gen
     try {
       await this.updateCache.start()
+      if (stale()) return
       if (this.snapshot.phase !== 'disabled' && !this.pendingInstallStartup) {
         this.scheduleBackupCleanup()
-        this.verifiedUpdate = await this.updateCache.restore()
-        if (this.verifiedUpdate) {
+        const restored = await this.updateCache.restore()
+        if (stale()) return
+        if (restored) {
           const previousFailure = await this.options.installer
             ?.previousFailure?.()
             .catch(() => null)
+          if (stale()) return
+          this.verifiedUpdate = restored
           this.setSnapshot({
             ...this.snapshot,
             phase: 'readyToInstall',
             operationId: randomUUID(),
-            availableRelease: this.verifiedUpdate.releaseSummary,
+            availableRelease: restored.releaseSummary,
             progress: null,
             error: previousFailure
               ? { code: 'install_failed', userMessage: previousFailure, retryable: true }
               : null,
           })
-        }
+        } else this.verifiedUpdate = null
       }
     } catch (error) {
+      if (stale()) return
       console.error('[UpdateService] 更新缓存初始化失败，已降级为空闲状态:', error)
     }
+    if (stale()) return
+    this.started = true
     if (!this.automaticChecks || this.snapshot.phase === 'disabled') return
     this.firstCheckTimer = setTimeout(() => {
       void this.check(false)
@@ -167,6 +189,9 @@ export class UpdateService {
   }
 
   async stop(): Promise<void> {
+    const gen = ++this.lifecycleGeneration
+    this.started = false
+    this.startPromise = null
     this.stopped = true
     this.installConfirmation = null
     if (this.firstCheckTimer) clearTimeout(this.firstCheckTimer)
@@ -181,6 +206,7 @@ export class UpdateService {
         Boolean,
       ),
     )
+    if (this.lifecycleGeneration !== gen) return
     this.checkController = null
     this.downloadController = null
   }

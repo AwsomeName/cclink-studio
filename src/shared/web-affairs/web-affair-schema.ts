@@ -668,14 +668,6 @@ export const webAffairSnapshotSchema = z
   })
   .strict()
 
-export function parseCreateWebAffairInput(value: unknown) {
-  return createWebAffairInputSchema.parse(value)
-}
-
-export function parseUpdateWebAffairNodeInput(value: unknown) {
-  return updateWebAffairNodeInputSchema.parse(value)
-}
-
 export function parseWebAffairSnapshot(value: unknown) {
   return webAffairSnapshotSchema.parse(migrateSnapshot(value))
 }

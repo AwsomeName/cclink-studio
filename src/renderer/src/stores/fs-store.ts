@@ -628,6 +628,40 @@ async function createTreeEntry(
 
 const initialFsPanelState = loadFsPanelState()
 
+async function activateResolvedLocalWorkspace({
+  path,
+  generation,
+  get,
+  set,
+  entryPolicy,
+}: {
+  path: string
+  generation: number
+  get: FsStateGetter
+  set: FsStateSetter
+  entryPolicy: 'picker' | 'recent'
+}): Promise<WorkspaceTreeProjection | null> {
+  const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef(path), {
+    generation,
+  })
+  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return null
+  set({ loading: true })
+  const prepared = await traceSwitchStep('读取目标项目文件树', () =>
+    prepareWorkspaceTree(path, transition.snapshot?.sections.fileTree, get()),
+  )
+  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return null
+  const applied = await applyWorkspaceRuntimeTransition(transition, {
+    commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
+  })
+
+  if (!applied) {
+    const source = entryPolicy === 'picker' ? '所选项目' : '最近项目'
+    console.warn(`[FsStore] 打开${source}失败：工作台运行时切换未能应用`, { path })
+    return null
+  }
+  return prepared
+}
+
 export const useFsStore = create<FsState>((set, get) => ({
   workspacePath: null,
   tree: [],
@@ -762,50 +796,40 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       if (result.canceled || result.filePaths.length === 0) return false
       const path = await resolveWorkspaceCandidate(result.filePaths[0]!)
-      if (!path || !isWorkspaceRuntimeTransitionCurrent(generation)) {
-        if (!path) {
-          console.warn('[FsStore] 打开所选项目失败：路径不存在、不可访问或不受支持', {
-            selectedPath: result.filePaths[0],
-          })
-          set({ error: '无法打开所选工作空间' })
-        }
+      if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
+      if (!path) {
+        console.warn('[FsStore] 打开所选项目失败：路径不存在、不可访问或不受支持', {
+          selectedPath: result.filePaths[0],
+        })
+        set({ error: '无法打开所选工作空间' })
         return false
       }
       set({ switchingPath: path })
       pickerSwitchId = beginWorkspaceSwitchTrace('从选择器打开项目', path)
-      const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef(path), {
+      const prepared = await activateResolvedLocalWorkspace({
+        path,
         generation,
+        get,
+        set,
+        entryPolicy: 'picker',
       })
-      if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-      set({ loading: true })
-      const prepared = await traceSwitchStep('读取目标项目文件树', () =>
-        prepareWorkspaceTree(path, transition.snapshot?.sections.fileTree, get()),
+      if (!prepared) return false
+      await traceSwitchStep('展开目标项目目录', () =>
+        finishPreparedWorkspaceTree(prepared, get, set),
       )
-      if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-      const applied = await applyWorkspaceRuntimeTransition(transition, {
-        commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
+      pickerOutcome = 'succeeded'
+      restoredPath = prepared.path
+      useOpenProjectsStore.getState().addProject(path)
+      const recentWorkspacePaths = get().recentWorkspacePaths
+      saveRecentWorkspaceFallback(recentWorkspacePaths)
+      const r = await window.cclinkStudio.settings.set({
+        recentWorkspacePaths,
       })
-      if (applied) {
-        await traceSwitchStep('展开目标项目目录', () =>
-          finishPreparedWorkspaceTree(prepared, get, set),
-        )
-        pickerOutcome = 'succeeded'
-        restoredPath = prepared.path
-        useOpenProjectsStore.getState().addProject(path)
-        const recentWorkspacePaths = get().recentWorkspacePaths
-        saveRecentWorkspaceFallback(recentWorkspacePaths)
-        const r = await window.cclinkStudio.settings.set({
-          recentWorkspacePaths,
-        })
-        // 持久化失败不阻断当前会话（workspacePath 已生效），仅提示下次不会记住
-        if (!r.success) {
-          set({ error: '无法记住此工作空间，下次启动需重新选择' })
-        }
-        return true
-      } else {
-        console.warn('[FsStore] 打开所选项目失败：工作台运行时切换未能应用', { path })
-        return false
+      // 持久化失败不阻断当前会话（workspacePath 已生效），仅提示下次不会记住
+      if (!r.success) {
+        set({ error: '无法记住此工作空间，下次启动需重新选择' })
       }
+      return true
     } catch (err) {
       console.error('[FsStore] 打开所选项目失败:', err)
       pickerOutcome = 'failed'
@@ -878,25 +902,14 @@ export const useFsStore = create<FsState>((set, get) => ({
         }
         return false
       }
-      const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef(resolvedPath), {
+      const prepared = await activateResolvedLocalWorkspace({
+        path: resolvedPath,
         generation,
+        get,
+        set,
+        entryPolicy: 'recent',
       })
-      if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-      set({ loading: true })
-      const prepared = await traceSwitchStep('读取目标项目文件树', () =>
-        prepareWorkspaceTree(resolvedPath, transition.snapshot?.sections.fileTree, get()),
-      )
-      if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-      if (
-        !(await applyWorkspaceRuntimeTransition(transition, {
-          commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
-        }))
-      ) {
-        console.warn('[FsStore] 打开最近项目失败：工作台运行时切换未能应用', {
-          path: resolvedPath,
-        })
-        return false
-      }
+      if (!prepared) return false
       restoredPath = prepared.path
       traceSwitchSyncStep('加入项目条', () =>
         useOpenProjectsStore.getState().addProject(resolvedPath),

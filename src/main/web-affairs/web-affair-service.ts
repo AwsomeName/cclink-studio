@@ -1,3 +1,4 @@
+import { areArticlePublishingRuntimeSnapshotsEqual } from '../../shared/article-publishing/article-publishing-types'
 import { articlePlatformForOrigin } from '../../shared/article-publishing/final-draft'
 import {
   projectWebWork,
@@ -6302,7 +6303,7 @@ export class WebAffairService {
     }
     if (
       current.runtime &&
-      !this.articlePublishingRuntimeSnapshotsEqual(current.runtime, input.runtime)
+      !areArticlePublishingRuntimeSnapshotsEqual(current.runtime, input.runtime)
     ) {
       return this.transitionError('首次页面检查使用的 Page Runtime 已经改代')
     }
@@ -6438,21 +6439,6 @@ export class WebAffairService {
         : found.affair.events,
       updatedAt: now,
     })
-  }
-
-  private articlePublishingRuntimeSnapshotsEqual(
-    left: ArticlePublishingRuntimeSnapshot,
-    right: ArticlePublishingRuntimeSnapshot,
-  ): boolean {
-    return (
-      left.tabId === right.tabId &&
-      left.browserViewRuntimeGeneration === right.browserViewRuntimeGeneration &&
-      left.webContentsId === right.webContentsId &&
-      left.playwrightConnectionGeneration === right.playwrightConnectionGeneration &&
-      left.playwrightPageBindingGeneration === right.playwrightPageBindingGeneration &&
-      left.agentRunId === right.agentRunId &&
-      left.browserTaskRunId === right.browserTaskRunId
-    )
   }
 
   private async failArticlePublishingCurrentOperationNow(input: {

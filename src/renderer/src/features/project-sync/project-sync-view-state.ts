@@ -1,3 +1,4 @@
+import { createForegroundSyncScheduler } from '../../utils/foreground-sync-scheduler'
 import { useEffect, useRef } from 'react'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { openDiarySync } from '../workspace-open/open-diary-sync'
@@ -324,60 +325,29 @@ export function useProjectSyncSchedule(path: string | null): void {
   }, [path])
   useEffect(() => {
     if (!path || !prefsLoaded) return
-    let timer: number | undefined
     let refreshTimer: number | undefined
-    let active = false
     let disposed = false
-    let received = false
-    const api = window.cclinkStudio.window
-    const cleanup: Array<() => void> = []
+    let unsubscribe: (() => void) | undefined
     const round = (trigger: GitSyncTrigger) => {
       if (plan === 'manual') return
       if (useStore.getState()[path]?.snapshot?.remoteUrl)
         void runProjectSync(path, false, { trigger })
     }
-    function schedule() {
-      if (plan !== 'enter-hourly' && plan !== 'enter-15m') return
-      const now = new Date()
-      const next = new Date(now)
-      if (plan === 'enter-hourly') next.setHours(now.getHours() + 1, 0, 0, 0)
-      else next.setTime(now.getTime() + 15 * 60_000)
-      timer = window.setTimeout(async () => {
-        if (disposed || !active) return
-        if ((await api.isForeground()) && active && !disposed) {
-          round(plan === 'enter-hourly' ? 'hourly' : 'scheduled')
-          schedule()
-        }
-      }, next.getTime() - now.getTime())
-    }
-    // The first update after a schedule change is not a return to the foreground either.
-    let restarted = true
-    function update(foreground: boolean) {
-      const firstAfterStart = restarted
-      restarted = false
-      if (disposed || active === foreground) return
-      active = foreground
-      window.clearTimeout(timer)
-      if (active) {
-        if (enteredPath.current !== path) round('workspace-enter')
-        else if (!firstAfterStart && plan === 'enter-hourly') round('foreground')
-        enteredPath.current = path
-        schedule()
-      }
-    }
     void loadProjectSync(path).then(() => {
       if (disposed) return
-      const unsubscribe = api.onForegroundChanged((value) => {
-        received = true
-        update(value)
-      })
-      cleanup.push(unsubscribe)
-      void api
-        .isForeground()
-        .then((value) => {
-          if (!received) update(value)
-        })
-        .catch(() => {})
+      const { isForeground, onForegroundChanged } = window.cclinkStudio.window
+      unsubscribe = createForegroundSyncScheduler(
+        { isForeground, onForegroundChanged },
+        {
+          cadence: plan === 'enter-hourly' ? 'hourly' : plan === 'enter-15m' ? '15m' : null,
+          onActive: (firstAfterStart) => {
+            if (enteredPath.current !== path) round('workspace-enter')
+            else if (!firstAfterStart && plan === 'enter-hourly') round('foreground')
+            enteredPath.current = path
+          },
+          onTick: () => round(plan === 'enter-hourly' ? 'hourly' : 'scheduled'),
+        },
+      )
     })
     // Local edits only flip the “有待同步的改动” hint; nothing goes online until the next round.
     const unwatch = window.cclinkStudio.fs
@@ -397,10 +367,9 @@ export function useProjectSyncSchedule(path: string | null): void {
       .catch(() => () => {})
     return () => {
       disposed = true
-      window.clearTimeout(timer)
       window.clearTimeout(refreshTimer)
       void unwatch.then((stop) => stop())
-      for (const stop of cleanup) stop()
+      unsubscribe?.()
     }
   }, [path, plan, prefsLoaded])
 }

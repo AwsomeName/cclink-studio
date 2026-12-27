@@ -167,11 +167,7 @@ export class WorkspaceSwitchTraceStore {
       const buffer = new SharedArrayBuffer(BigInt64Array.BYTES_PER_ELEMENT)
       const beat = new BigInt64Array(buffer)
       Atomics.store(beat, 0, BigInt(Date.now()))
-      this.heartbeat = setInterval(() => {
-        Atomics.store(beat, 0, BigInt(Date.now()))
-      }, HEARTBEAT_INTERVAL_MS)
-      this.heartbeat.unref?.()
-      this.watchdog = new Worker(WATCHDOG_SOURCE, {
+      const worker = new Worker(WATCHDOG_SOURCE, {
         eval: true,
         workerData: {
           buffer,
@@ -180,11 +176,25 @@ export class WorkspaceSwitchTraceStore {
           thresholdMs: STALL_THRESHOLD_MS,
         },
       })
-      this.watchdog.unref()
-      this.watchdog.on('error', (error) => {
+      this.watchdog = worker
+      const release = () => {
+        if (this.watchdog !== worker) return
+        if (this.heartbeat) clearInterval(this.heartbeat)
+        this.heartbeat = null
+        this.watchdog = null
+      }
+      worker.on('exit', release)
+      worker.on('error', (error) => {
+        release()
         console.warn('[SwitchTrace] 主进程停顿观察线程异常:', error)
       })
+      worker.unref()
+      this.heartbeat = setInterval(() => {
+        Atomics.store(beat, 0, BigInt(Date.now()))
+      }, HEARTBEAT_INTERVAL_MS)
+      this.heartbeat.unref?.()
     } catch (error) {
+      void this.dispose()
       console.warn('[SwitchTrace] 主进程停顿观察未启动:', error)
     }
   }

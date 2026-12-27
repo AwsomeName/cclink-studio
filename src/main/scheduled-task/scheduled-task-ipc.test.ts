@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -17,6 +18,44 @@ describe('registerScheduledTaskIpc', () => {
     mockIpcMain.handle.mockClear()
   })
 
+  it('detaches the old change subscription before rebinding', () => {
+    const changes = new EventEmitter()
+    const stopReminders = vi.fn()
+    function bind() {
+      const callbacks: Array<() => void> = []
+      const contents = Object.assign(new EventEmitter(), { send: vi.fn() })
+      registerScheduledTaskIpc(
+        {
+          onChanged: (fn: () => void) => {
+            changes.on('change', fn)
+            return () => changes.off('change', fn)
+          },
+          reminders: { notifications: { bind: vi.fn() }, start: vi.fn() },
+          stopReminders,
+        } as never,
+        {
+          ...createGuard('trusted'),
+          ipcRegistrations: {
+            handle: mockIpcMain.handle,
+            onDispose: (fn: () => void) => callbacks.push(fn),
+          },
+        } as never,
+        { webContents: contents, isDestroyed: () => false } as never,
+      )
+      return { contents, dispose: () => callbacks.forEach((fn) => fn()) }
+    }
+    const first = bind()
+    changes.emit('change', '/one')
+    first.dispose()
+    const next = bind()
+    changes.emit('change', '/two')
+    expect(first.contents.send).toHaveBeenCalledOnce()
+    expect(first.contents.eventNames()).toEqual([])
+    expect(next.contents.send).toHaveBeenCalledOnce()
+    next.dispose()
+    expect(changes.listenerCount('change')).toBe(0)
+    expect(stopReminders).toHaveBeenCalledTimes(2)
+  })
   it('rejects an untrusted sender before reading task definitions', () => {
     const service = createService()
     registerScheduledTaskIpc(service as never, createGuard('trusted') as never)

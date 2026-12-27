@@ -2,7 +2,8 @@ import { captureProjectOpening } from '../../../stores/open-projects-store'
 import { closeProjectView } from '../../workspace-open/close-project'
 import { openResearchBoard } from '../../project-hub/navigation'
 import { openHostsWorkbench } from '../../hosts/navigation'
-import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { openSettingsWorkbench } from '../../../components/settings/settings-workspace-navigation'
+import { findFixedSpaceRoleByPath, isFixedSpacePath } from '@shared/fixed-spaces'
 import { requestWorkCleanup, localConversations } from '../../running-work/work-cleanup'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { inspectWorkspaceWork } from '../../running-work/workspace-work'
@@ -14,6 +15,8 @@ import { openWorkspaceRef } from '../../workspace-open/workspace-open-controller
 import {
   useFixedSpacesStore,
   openBoundCompany,
+  openCompanySpaceHome,
+  openFixedSpace,
   openPersonalSpace,
 } from '../../workspace-open/fixed-spaces-store'
 import type { Command } from '../../../stores/command-store'
@@ -39,16 +42,26 @@ function isFixedProject(path: string | null): boolean {
   return !!path && isFixedSpacePath(spaces, path)
 }
 
-async function activateProject(path: string): Promise<boolean> {
-  if (path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath)
-    return !!(await openPersonalSpace())
-  if (path === useFixedSpacesStore.getState().spaces?.hub?.workspacePath) return openResearchBoard()
-  if (path === useFixedSpacesStore.getState().spaces?.hosts?.workspacePath)
-    return openHostsWorkbench()
-  if (path === useFixedSpacesStore.getState().spaces?.company?.workspacePath)
-    return openBoundCompany('overview')
+async function activateProjectForMenu(
+  path: string,
+  intent: 'home' | 'workspace-settings',
+): Promise<boolean> {
+  const role = findFixedSpaceRoleByPath(useFixedSpacesStore.getState().spaces, path)
+  switch (role) {
+    case 'personal':
+      return intent === 'home'
+        ? !!(await openPersonalSpace())
+        : !!(await openFixedSpace('personal'))
+    case 'company':
+      return intent === 'home' ? openCompanySpaceHome() : openBoundCompany('overview')
+    case 'hub':
+      return openResearchBoard()
+    case 'hosts':
+      return openHostsWorkbench()
+  }
   const active = useWorkspaceStore.getState().activeWorkspaceRef
   if (active.kind === 'local' && active.path === path) return true
+  if (role === 'settings') return openSettingsWorkbench()
   const success = await useFsStore.getState().openRecentWorkspace(path)
   if (!success) {
     const reason = useFsStore.getState().error
@@ -86,7 +99,7 @@ export function createProjectContextCommands(): Command[] {
       action: async (context) => {
         const path = projectPath(context)
         if (!path) throw new Error('项目目标已失效')
-        await activateProject(path)
+        await activateProjectForMenu(path, 'home')
       },
     },
     {
@@ -124,12 +137,8 @@ export function createProjectContextCommands(): Command[] {
       visible: (context) => {
         const path = projectPath(context)
         if (!path) return true
-        const spaces = useFixedSpacesStore.getState().spaces
-        return (
-          path !== spaces?.hub?.workspacePath &&
-          path !== spaces?.hosts?.workspacePath &&
-          path !== spaces?.settings?.workspacePath
-        )
+        const role = findFixedSpaceRoleByPath(useFixedSpacesStore.getState().spaces, path)
+        return role !== 'hosts' && role !== 'settings' && role !== 'hub'
       },
       contextOnly: true,
       category: '项目',
@@ -150,7 +159,7 @@ export function createProjectContextCommands(): Command[] {
         }
         const path = projectPath(context)
         if (!path) throw Error('项目目标已失效')
-        if (await activateProject(path))
+        if (await activateProjectForMenu(path, 'workspace-settings'))
           showWorkspaceHome({ kind: 'local', path }, 'user', 'workspace')
       },
     },

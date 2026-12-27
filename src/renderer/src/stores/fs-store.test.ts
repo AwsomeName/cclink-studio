@@ -1,3 +1,4 @@
+import { beginWorkspaceRuntimeTransition } from '../utils/workspace-transition'
 import type { EditorApiContract } from '@shared/ipc/editor'
 import { listenForRelocations } from '../bootstrap/use-editor-agent-requests'
 import { recoverPendingFileRelocations } from '../features/file-relocation/file-relocation-transition'
@@ -131,6 +132,95 @@ describe('fs-store workspace switching', () => {
     setWorkspaceStateOwnerKey(null)
   })
 
+  it('leaves errors alone when the picker is busy or superseded', async () => {
+    useFsStore.setState({ loading: true, error: 'busy' })
+    expect(await useFsStore.getState().openWorkspacePicker()).toBe(false)
+    expect(useFsStore.getState().error).toBe('busy')
+    useFsStore.setState({ loading: false })
+    vi.mocked(window.cclinkStudio.dialog.showOpenDialog).mockResolvedValue({
+      canceled: false,
+      filePaths: ['/old'],
+    })
+    const pending = useFsStore.getState().openWorkspacePicker()
+    beginWorkspaceRuntimeTransition()
+    useFsStore.setState({ error: 'new' })
+    expect(await pending).toBe(false)
+    expect(useFsStore.getState()).toMatchObject({
+      error: 'new',
+      picking: false,
+      switchingPath: null,
+    })
+    expect(window.cclinkStudio.fs.readDir).not.toHaveBeenCalled()
+  })
+  it.each(['picker', 'recent'] as const)(
+    'releases the original %s token and remembers the canonical path before expansion',
+    async (entry) => {
+      const api = window.cclinkStudio
+      vi.mocked(api.dialog.showOpenDialog).mockResolvedValue({
+        canceled: false,
+        filePaths: ['/alias'],
+      })
+      vi.mocked(api.workspaceState.resolveLocalWorkspace).mockResolvedValue({
+        valid: true,
+        workspacePath: '/root',
+      })
+      vi.mocked(api.workspaceState.get).mockResolvedValue(
+        snapshot('/root', { fileTree: { expandedPaths: ['/root/a'], selectedPath: null } }),
+      )
+      const gate = deferred<[]>()
+      const read = api.fs.readDir as ReturnType<typeof vi.fn>
+      read
+        .mockResolvedValueOnce([{ name: 'a', path: '/root/a', type: 'directory' }])
+        .mockReturnValueOnce(gate.promise)
+      const pending =
+        entry === 'picker'
+          ? useFsStore.getState().openWorkspacePicker()
+          : useFsStore.getState().openRecentWorkspace('/alias')
+      try {
+        await vi.waitFor(() => expect(read).toHaveBeenCalledWith('/root/a'))
+        expect(useFsStore.getState().switchingPath).toBe(entry === 'picker' ? '/root' : '/alias')
+        expect(localStorageData.get('cclink-studio-recent-workspaces')).toContain('/root')
+      } finally {
+        gate.resolve([])
+      }
+      expect(await pending).toBe(true)
+      expect(useFsStore.getState()).toMatchObject({
+        workspacePath: '/root',
+        switchingPath: null,
+        loading: false,
+        picking: false,
+      })
+    },
+  )
+  it.each([
+    ['picker', false, true, '无法记住此工作空间，下次启动需重新选择'],
+    ['picker', true, false, 'rejected'],
+    ['recent', false, true, null],
+    ['recent', true, true, null],
+  ] as const)(
+    'preserves %s persistence semantics (reject=%s)',
+    async (entry, reject, success, error) => {
+      const api = window.cclinkStudio
+      vi.mocked(api.dialog.showOpenDialog).mockResolvedValue({
+        canceled: false,
+        filePaths: ['/target'],
+      })
+      vi.mocked(api.workspaceState.get).mockResolvedValue(snapshot('/target', {}))
+      const save = api.settings.set as ReturnType<typeof vi.fn>
+      if (reject) save.mockRejectedValue(Error('rejected'))
+      else save.mockResolvedValue({ success: false })
+      expect(
+        await (entry === 'picker'
+          ? useFsStore.getState().openWorkspacePicker()
+          : useFsStore.getState().openRecentWorkspace('/target')),
+      ).toBe(success)
+      expect(useFsStore.getState()).toMatchObject({
+        error,
+        workspacePath: '/target',
+        switchingPath: null,
+      })
+    },
+  )
   it('restores sibling folders together and waits for parents before nested reads', async () => {
     const root = '/Users/apple/project'
     const folder = (path: string) => ({ path, name: path.split('/').at(-1), type: 'directory' })

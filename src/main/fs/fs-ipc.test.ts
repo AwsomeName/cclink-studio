@@ -55,6 +55,80 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     trustedRendererGuard.isTrusted.mockReturnValue(true)
   })
 
+  const events = ['destroyed', 'render-process-gone', 'did-navigate']
+  function watchScope(watchDir: ReturnType<typeof vi.fn>) {
+    const callbacks: Array<() => void> = []
+    const off = vi.fn()
+    registerFsIpc(
+      withAccess({ watchDir }) as unknown as FileService,
+      {} as SettingsService,
+      {
+        ...trustedRendererGuard,
+        onWorkspaceChanged: () => off,
+        ipcRegistrations: {
+          handle: mockIpcMain.handle,
+          onDispose: (fn: () => void) => callbacks.push(fn),
+        },
+      } as never,
+    )
+    const start = getHandler('fs:watchDirStart')
+    const stop = getHandler('fs:watchDirStop')
+    return { start, stop, off, callbacks, dispose: () => callbacks.forEach((fn) => fn()) }
+  }
+  it.each(events)(
+    'shares one group per sender and invalidates all pending starts on %s',
+    async (event) => {
+      const close = vi.fn()
+      const watch = vi.fn().mockResolvedValue({ stop: close })
+      const scope = watchScope(watch)
+      const count = scope.callbacks.length
+      const sender = createSender()
+      const other = createSender()
+      const start = () => scope.start({ sender }, '/project')
+      await Promise.all(Array.from({ length: 12 }, start))
+      await scope.start({ sender: other }, '/project')
+      let finish!: () => void
+      watch.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ stop: close })
+          }),
+      )
+      const pending = start()
+      for (const key of events) expect(sender.listenerCount(key)).toBe(1)
+      sender.emit(event)
+      expect(close).toHaveBeenCalledTimes(12)
+      for (const key of events) expect(sender.listenerCount(key)).toBe(1)
+      watch.mock.calls[0][1]('change', '/project/a')
+      watch.mock.calls.at(-1)![2]()
+      expect(sender.send).not.toHaveBeenCalled()
+      const current = await start()
+      finish()
+      const stale = await pending
+      expect(close).toHaveBeenCalledTimes(13)
+      expect(scope.stop({ sender }, stale)).toBe(false)
+      expect(scope.stop({ sender }, current)).toBe(true)
+      for (const key of events) expect(sender.listenerCount(key)).toBe(0)
+      expect(scope.callbacks).toHaveLength(count)
+      scope.dispose()
+      expect(scope.off).toHaveBeenCalledOnce()
+      expect(close).toHaveBeenCalledTimes(15)
+      expect(other.listenerCount('destroyed')).toBe(0)
+    },
+  )
+  it('detaches on failure and stops a late watcher after disposal', async () => {
+    const close = vi.fn()
+    const watch = vi.fn().mockRejectedValueOnce(Error('failed')).mockResolvedValue({ stop: close })
+    const scope = watchScope(watch)
+    const sender = createSender()
+    await expect(scope.start({ sender }, '/project')).rejects.toThrow('failed')
+    for (const key of events) expect(sender.listenerCount(key)).toBe(0)
+    const pending = scope.start({ sender }, '/project')
+    scope.dispose()
+    await pending
+    expect(close).toHaveBeenCalledOnce()
+    for (const key of events) expect(sender.listenerCount(key)).toBe(0)
+  })
   it('only scans the active local product, dropping results after a workspace switch', async () => {
     const sender = createSender()
     let root = '/project'

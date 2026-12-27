@@ -3,7 +3,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { openFixedSpace } from '../workspace-open/fixed-spaces-store'
-import { setSelectedHost, useHostsStore } from './hosts-store'
+import { setSelectedHost } from './hosts-store'
 
 /** Same activation path as the other fixed spaces; HostsRuntime then restores the host's Tabs. */
 export async function openHostsWorkbench(): Promise<boolean> {
@@ -28,9 +28,4 @@ export function selectHost(id: string, name: string): void {
 /** Host whose Tabs are on screen; undefined outside the hosts page. */
 export function currentHostId(): string | undefined {
   return hostIdFromScope(useTabStore.getState().tabScope)
-}
-
-export function currentSshHost() {
-  const id = currentHostId()
-  return id ? useHostsStore.getState().snapshot?.hosts.find((host) => host.id === id) : undefined
 }

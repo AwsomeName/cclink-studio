@@ -1,3 +1,4 @@
+import { areArticlePublishingRuntimeSnapshotsEqual } from '../../shared/article-publishing/article-publishing-types'
 import { browserSiteKey } from '../../shared/web-resources/browser-site-key'
 import { publishingTaskBinding, publishingTaskPage } from './publishing-page-access'
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
@@ -507,7 +508,7 @@ export class ArticlePublishingBrowserPolicy {
           currentScope.currentOperation.status !== 'running'
         : Boolean(currentScope.currentOperation)) ||
       !currentRuntime ||
-      !sameRuntimeSnapshot(runtime, currentRuntime) ||
+      !areArticlePublishingRuntimeSnapshotsEqual(runtime, currentRuntime) ||
       (visibleRuntime !== undefined &&
         (!visibleRuntime ||
           visibleRuntime.browserViewRuntimeGeneration !== runtime.browserViewRuntimeGeneration ||
@@ -3659,7 +3660,10 @@ export class ArticlePublishingBrowserPolicy {
       inspectedScope.executionGeneration !== scope.executionGeneration ||
       inspectedScope.launchOperationId !== scope.launchOperationId ||
       inspectedScope.browserTaskRunId !== scope.browserTaskRunId ||
-      !sameRuntimeSnapshot(attestation.runtime, this.runtimeSnapshot(scope, context)) ||
+      !areArticlePublishingRuntimeSnapshotsEqual(
+        attestation.runtime,
+        this.runtimeSnapshot(scope, context),
+      ) ||
       !this.attestationRuntimeIsCurrent(attestation) ||
       inspection.url !== pageUrl ||
       Date.now() - Date.parse(inspection.observedAt) > 60_000
@@ -4223,21 +4227,6 @@ function trustedEvidenceKind(
 
 function publishingEvidenceError<T>(message: string): WebAffairOperationResult<T> {
   return { success: false, error: { code: 'EVIDENCE_REQUIRED', message } }
-}
-
-function sameRuntimeSnapshot(
-  left: ArticlePublishingRuntimeSnapshot,
-  right: ArticlePublishingRuntimeSnapshot,
-): boolean {
-  return (
-    left.tabId === right.tabId &&
-    left.browserViewRuntimeGeneration === right.browserViewRuntimeGeneration &&
-    left.webContentsId === right.webContentsId &&
-    left.playwrightConnectionGeneration === right.playwrightConnectionGeneration &&
-    left.playwrightPageBindingGeneration === right.playwrightPageBindingGeneration &&
-    left.agentRunId === right.agentRunId &&
-    left.browserTaskRunId === right.browserTaskRunId
-  )
 }
 
 function normalizeText(value: string): string {

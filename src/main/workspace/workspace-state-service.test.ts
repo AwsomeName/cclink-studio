@@ -1,5 +1,6 @@
 import { writeConversationBody } from './conversation-body-store'
 import {
+  utimes,
   chmod,
   cp,
   mkdir,
@@ -21,6 +22,20 @@ import type { WorkspaceStateSnapshot } from '../../shared/ipc/workspace-state'
 
 const mockPaths = vi.hoisted(() => ({ userDataDir: '', documentsDir: '' }))
 
+const fault = vi.hoisted(() => ({ rename: '', count: 0 }))
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>()
+  return {
+    ...actual,
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      if (args[1] === fault.rename) {
+        fault.count++
+        throw Error('injected rename failure')
+      }
+      return actual.rename(...args)
+    },
+  }
+})
 vi.mock('electron', () => ({
   app: {
     getPath: (name: string) =>
@@ -40,7 +55,8 @@ vi.mock('./conversation-body-store', async (importOriginal) => {
 })
 
 import * as conversationBodyStore from './conversation-body-store'
-import { WorkspaceStateService } from './workspace-state-service'
+import { MissingConversationBaseError as CodecError } from './workspace-state-codec'
+import { MissingConversationBaseError, WorkspaceStateService } from './workspace-state-service'
 
 let tempDir = ''
 let workspaceA = ''
@@ -51,6 +67,8 @@ function workspaceId(workspacePath: string, ownerKey?: string | null): string {
 }
 
 beforeEach(async () => {
+  fault.rename = ''
+  fault.count = 0
   tempDir = await mkdtemp(join(tmpdir(), 'cclink-studio-workspace-state-'))
   workspaceA = join(tempDir, 'workspace-a')
   workspaceB = join(tempDir, 'workspace-b')
@@ -70,6 +88,10 @@ afterEach(async () => {
 })
 
 describe('WorkspaceStateService', () => {
+  it('re-exports the same missing conversation error constructor', () => {
+    expect(MissingConversationBaseError).toBe(CodecError)
+    expect(new CodecError()).toBeInstanceOf(MissingConversationBaseError)
+  })
   it('rejects package roots and their aliases before registering projects', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
@@ -519,6 +541,143 @@ describe('WorkspaceStateService', () => {
     })
   })
 
+  it.each(['{broken', '{"version":2,"workspaces":null}', null])(
+    'keeps the recoverable backup through failed repair of %s',
+    async (broken) => {
+      const file = join(tempDir, 'workspace-state.json')
+      const initial = new WorkspaceStateService()
+      await initial.loadState()
+      await initial.setSection(null, 'layout', { activePanel: 'files' })
+      await expect(stat(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
+      const good = await readFile(file, 'utf8')
+      await writeFile(file + '.bak', good)
+      if (broken === null) await rm(file)
+      else await writeFile(file, broken)
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      fault.rename = file
+      await expect(service.setSection(null, 'tabs', { activeTabId: 'new' })).rejects.toThrow(
+        'injected',
+      )
+      expect(fault.count).toBe(1)
+      expect(await readFile(file + '.bak', 'utf8')).toBe(good)
+      fault.rename = ''
+      const retry = new WorkspaceStateService()
+      await retry.loadState()
+      expect((await retry.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
+      await retry.setSection(null, 'tabs', { activeTabId: 'new' })
+      expect(await readFile(file + '.bak', 'utf8')).toBe(good)
+    },
+  )
+  it('rotates the actual pre-upgrade V1 bytes', async () => {
+    const file = join(tempDir, 'workspace-state.json')
+    const v1 = ' { "version":1,"workspaces":{} } '
+    await writeFile(file, v1)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(null, 'layout', { activePanel: 'files' })
+    expect(await readFile(file + '.bak', 'utf8')).toBe(v1)
+    expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(2)
+  })
+  it('protects incompatible future versions before any fixed-space initialization', async () => {
+    const file = join(tempDir, 'workspace-state.json')
+    const future = '{"version":99,"workspaces":null}'
+    const old = JSON.stringify({
+      version: 2,
+      workspaces: {},
+      fixedSpaces: { version: 1, personal: null, company: null, legacyDefaultPath: 'old' },
+    })
+    await writeFile(file, future)
+    await writeFile(file + '.bak', old)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    expect(service.getFixedSpaces().legacyDefaultPath).toBe('')
+    const message = '工作台数据来自较新版本，已暂停写回'
+    for (const action of [
+      () => service.ensurePersonalSpace(),
+      () => service.initializePersonalSpace(),
+      () => service.ensureDefaultWorkspace(),
+      () => service.connectCompanySpace({ initializeName: 'test' }, async () => {}),
+      () => service.setSection(null, 'layout', { activePanel: 'files' }),
+      ...(['settings', 'hub', 'hosts', 'personal', 'company'] as const).map(
+        (role) => () => service.resolveFixedSpace(role),
+      ),
+    ]) {
+      await expect(action()).rejects.toThrow(message)
+    }
+    await expect(stat(join(tempDir, 'CCLink Studio'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(file, 'utf8')).toBe(future)
+    expect(await readFile(file + '.bak', 'utf8')).toBe(old)
+  })
+  it.each(['future', 'invalid'])(
+    'rechecks bytes on equal-sized %s rewrite with identical mtime',
+    async (mode) => {
+      const file = join(tempDir, 'workspace-state.json')
+      const before = '{"version":2,"workspaces":{}}'
+      const after = mode === 'future' ? before.replace('2', '3') : '!' + before.slice(1)
+      await writeFile(file, before)
+      await writeFile(file + '.bak', before)
+      await utimes(file, 1000, 1000)
+      const meta = await stat(file)
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      await writeFile(file, after)
+      await utimes(file, 1000, 1000)
+      expect(await stat(file)).toMatchObject({
+        ino: meta.ino,
+        size: meta.size,
+        mtimeMs: meta.mtimeMs,
+      })
+      const save = service.setSection(null, 'layout', { activePanel: 'files' })
+      if (mode === 'future') {
+        await expect(save).rejects.toThrow('较新版本')
+        expect(await readFile(file, 'utf8')).toBe(after)
+      } else {
+        await save
+        expect(JSON.parse(await readFile(file, 'utf8')).version).toBe(2)
+      }
+      expect(await readFile(file + '.bak', 'utf8')).toBe(before)
+    },
+  )
+  it('refuses an unavailable primary even with a readable backup', async () => {
+    const file = join(tempDir, 'workspace-state.json')
+    await mkdir(file)
+    const backup = '{"version":2,"workspaces":{}}'
+    await writeFile(file + '.bak', backup)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await expect(service.setSection(null, 'layout', { activePanel: 'files' })).rejects.toThrow()
+    expect((await stat(file)).isDirectory()).toBe(true)
+    expect(await readFile(file + '.bak', 'utf8')).toBe(backup)
+  })
+  it('keeps the matching project backup when the primary belongs to another project and rename fails', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(workspaceA, 'tabs', { activeTabId: 'own' })
+    const file = join(workspaceA, '.cclink-studio/state/unowned.json')
+    const own = await readFile(file, 'utf8')
+    await writeFile(file + '.bak', own)
+    await writeFile(file, JSON.stringify({ ...JSON.parse(own), projectId: 'foreign' }))
+    fault.rename = file
+    await service.setSection(workspaceA, 'layout', { activePanel: 'files' })
+    expect(fault.count).toBeGreaterThan(0)
+    expect(await readFile(file + '.bak', 'utf8')).toBe(own)
+  })
+  it('publishes a fixed binding only after the central rename succeeds', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const listener = vi.fn()
+    service.onFixedSpacesChanged(listener)
+    fault.rename = join(tempDir, 'workspace-state.json')
+    const next = { ...service.getFixedSpaces(), legacyDefaultPath: 'next' }
+    await expect(service['commitFixedSpaces'](next)).rejects.toThrow('injected')
+    expect(service.getFixedSpaces().legacyDefaultPath).toBe('')
+    expect(listener).not.toHaveBeenCalled()
+    fault.rename = ''
+    await service['commitFixedSpaces'](next)
+    expect(listener).toHaveBeenCalledOnce()
+    expect(service.getFixedSpaces()).toEqual(next)
+  })
   it('writes a versioned state file', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
@@ -566,6 +725,10 @@ describe('WorkspaceStateService', () => {
     expect((await service.getSnapshot(null)).sections.tabs).toEqual({
       activeTabId: 'future',
     })
+    await expect(service.setSection(null, 'tabs', { activeTabId: 'overwrite' })).rejects.toThrow(
+      '较新版本',
+    )
+    expect((await service.getSnapshot(null)).sections.tabs).toEqual({ activeTabId: 'future' })
 
     const raw = await readFile(join(tempDir, 'workspace-state.json'), 'utf-8')
     const parsed = JSON.parse(raw) as { version?: number }

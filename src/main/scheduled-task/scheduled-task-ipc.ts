@@ -78,15 +78,16 @@ export function registerScheduledTaskIpc(
       mainWindow.webContents.send(scheduledTasksIpcEvents.reminder, event),
     )
     void service.reminders.start()
-    trustedRendererGuard.ipcRegistrations?.onDispose(() => {
-      contents.off('did-finish-load', clearEditing)
-      contents.off('render-process-gone', clearEditing)
-      void service.stopReminders()
-    })
-    service.onChanged((workspacePath) => {
+    const unsubscribeChanged = service.onChanged((workspacePath) => {
       if (!mainWindow.isDestroyed()) {
         mainWindow.webContents.send(scheduledTasksIpcEvents.changed, workspacePath)
       }
+    })
+    trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+      unsubscribeChanged()
+      contents.off('did-finish-load', clearEditing)
+      contents.off('render-process-gone', clearEditing)
+      void service.stopReminders()
     })
   }
 }

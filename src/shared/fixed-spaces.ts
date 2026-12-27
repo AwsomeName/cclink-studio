@@ -7,6 +7,13 @@ export function fixedSpaceRefs(spaces?: FixedSpaces | null) {
   return fixedSpaceRoles.flatMap((role) => spaces?.[role] ?? [])
 }
 
+export function findFixedSpaceRoleByPath(
+  spaces: FixedSpaces | null | undefined,
+  path: string,
+): FixedSpaceRole | null {
+  return fixedSpaceRoles.find((role) => spaces?.[role]?.workspacePath === path) ?? null
+}
+
 export function isFixedSpacePath(spaces: FixedSpaces | null | undefined, path: string) {
-  return fixedSpaceRefs(spaces).some((ref) => ref.workspacePath === path)
+  return findFixedSpaceRoleByPath(spaces, path) !== null
 }

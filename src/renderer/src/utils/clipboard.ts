@@ -15,8 +15,3 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   textarea.remove()
   if (!copied) throw new Error('clipboard unavailable')
 }
-
-export async function copyCurrentSelection(text: string): Promise<void> {
-  if (typeof document.execCommand === 'function' && document.execCommand('copy')) return
-  await copyTextToClipboard(text)
-}

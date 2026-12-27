@@ -117,6 +117,80 @@ async function createService(
   return { service, cacheRoot }
 }
 
+describe('updater startup lifetime', () => {
+  async function setup(mode: 'automatic' | 'manual' | 'disabled' = 'automatic') {
+    const cacheRoot = await fs.mkdtemp(join(tmpdir(), 'update-start-'))
+    temporaryDirectories.push(cacheRoot)
+    const provider = new FixtureProvider(availableRelease(Buffer.from('test')))
+    const service = new UpdateService({
+      currentVersion: '1.0.0',
+      architecture: 'arm64',
+      systemVersion: '15.0',
+      cacheRoot,
+      provider: mode === 'disabled' ? { id: 'noop', check: vi.fn() } : provider,
+      automaticChecks: mode !== 'manual',
+    })
+    return { service, cacheRoot, cache: service['updateCache'] }
+  }
+  it.each(['manual', 'disabled', 'automatic'] as const)(
+    'keeps partial downloads across repeated %s start',
+    async (mode) => {
+      const { service, cache, cacheRoot } = await setup(mode)
+      const init = vi.spyOn(cache, 'start')
+      try {
+        const first = service.start()
+        expect(service.start()).toBe(first)
+        await first
+        const dir = join(cacheRoot, 'release')
+        await fs.mkdir(dir)
+        const file = join(dir, 'asset.dmg.part')
+        await fs.writeFile(file, 'in progress')
+        await service.start()
+        expect(await fs.readFile(file, 'utf8')).toBe('in progress')
+        expect(init).toHaveBeenCalledOnce()
+      } finally {
+        await service.stop()
+      }
+    },
+  )
+  it.each(['start', 'restore'] as const)(
+    'ignores stale %s and retains the new promise and timer pair',
+    async (stage) => {
+      const { service, cache } = await setup()
+      vi.useFakeTimers()
+      const releases: Array<() => void> = []
+      const block = () => new Promise<void>((resolve) => releases.push(resolve))
+      vi.spyOn(cache, 'start').mockImplementation(async () => {
+        if (stage === 'start') await block()
+      })
+      vi.spyOn(cache, 'restore').mockImplementation(async () => {
+        if (stage === 'restore') await block()
+        return null
+      })
+      try {
+        const first = service.start()
+        await Promise.resolve()
+        await service.stop()
+        const second = service.start()
+        await Promise.resolve()
+        expect(releases).toHaveLength(2)
+        releases[0]()
+        await first
+        expect(vi.getTimerCount()).toBe(0)
+        expect(service.start()).toBe(second)
+        releases[1]()
+        await second
+        await service.start()
+        expect(vi.getTimerCount()).toBe(2)
+        await service.stop()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        await service.stop()
+        vi.useRealTimers()
+      }
+    },
+  )
+})
 describe('transactional automatic installation', () => {
   it('preserves the DMG and receipts until the new workbench and helper both acknowledge startup', async () => {
     const data = Buffer.from('boot recovery fixture')

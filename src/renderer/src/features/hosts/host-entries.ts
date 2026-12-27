@@ -96,10 +96,6 @@ function inferTransport(serial: string, transport?: AndroidTransport): AndroidTr
   return 'usb'
 }
 
-export function isAndroidHostId(id: string): boolean {
-  return id.startsWith('android:') || id.startsWith('android-known:')
-}
-
 export function androidSerialFromHostId(id: string): string | null {
   return id.startsWith('android:') ? id.slice('android:'.length) : null
 }

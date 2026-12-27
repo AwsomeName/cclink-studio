@@ -120,10 +120,14 @@ export async function openFixedSpace(
 }
 
 /** The fixed label does not override the project's explicit type. */
-export async function openCompanySpaceHome(): Promise<void> {
-  if (await openBoundCompany('overview')) {
+export async function openCompanySpaceHome(): Promise<boolean> {
+  try {
+    if (!(await openBoundCompany('overview'))) return false
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
     await useWorkspaceStore.getState().refreshSettings()
-    showWorkspaceHome(ref)
+    return showWorkspaceHome(ref)
+  } catch (error) {
+    console.warn('[FixedSpaces] 打开公司首页失败', error)
+    return false
   }
 }

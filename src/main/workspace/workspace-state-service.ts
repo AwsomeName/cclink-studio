@@ -5,7 +5,6 @@ import {
   mergeLocalSections,
   repartitionNested,
   splitLocalSection,
-  type LocalExternalTabs,
 } from './local-external-tabs'
 import { preserveWorkspaceRecoveryCopy } from './workspace-recovery-copy'
 import { workspaceDirectoryIdentity } from './workspace-output'
@@ -15,16 +14,10 @@ import { AppChoice } from '../personal-app/personal-project'
 import { studioHomeFile, studioHomeRules } from '../../shared/studio-home'
 import { isMacPackagePath, packageOpenError } from '../../shared/local-open'
 import type { JournalCommand, JournalResult } from '../../shared/hub-journal'
-import {
-  hubRepo,
-  type HubOverview,
-  type HubAction,
-  type HubImageInput,
-} from '../../shared/project-hub'
+import { type HubOverview, type HubAction, type HubImageInput } from '../../shared/project-hub'
 import { ProjectHubSession } from './project-hub-session'
 import { readBrief, writeBrief } from './workspace-brief-files'
 import { PROJECT_SYNC_SECTION } from '../../shared/git/project-sync'
-import { updateCclinkStudioExcludeBlock } from '../git/cclink-studio-path-policy'
 import { isProjectSyncRepository } from '../git/project-sync-scope'
 import {
   workspaceBriefPath,
@@ -50,18 +43,7 @@ import {
 import { accessDiaryDocument } from './personal-diary-files'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'crypto'
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'fs/promises'
+import { copyFile, lstat, mkdir, readdir, realpath, rm, stat } from 'fs/promises'
 import { constants, watchFile, unwatchFile } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { isDeepStrictEqual } from 'node:util'
@@ -113,36 +95,42 @@ import {
   type ReadAllConversationsResult,
   type ReadConversationOptions,
 } from './conversation-body-store'
+import {
+  type WorkspaceStateIndexEntry,
+  type WorkspaceStateFile,
+  type ProjectManifest,
+  type ProjectWorkspaceStateFile,
+  type FileReadResult,
+  CURRENT_FILE_VERSION,
+  PROJECT_FILE_VERSION,
+  isPlainObject,
+  MissingConversationBaseError,
+  assertSupportedVersion,
+  removeLegacyGlobalBrowserRestores,
+  getWorkspaceId,
+  getCandidateCentralWorkspaceIds,
+  getOwnerConversationsDirName,
+  createEmptySnapshot,
+  normalizeSnapshot,
+} from './workspace-state-codec'
+import {
+  PROJECT_METADATA_DIR,
+  PROJECT_MANIFEST_FILE,
+  PROJECT_STATE_DIR,
+  isMissingFileError,
+  diagnosticFileStatus,
+  readProjectManifest,
+  readProjectManifestFile,
+  readProjectStateFile,
+  getProjectStateFilePath,
+  writeProjectSnapshot,
+  writeProjectManifest,
+  ensureProjectStateGitExclude,
+  readStateFile,
+  writeStateFile,
+} from './workspace-state-storage'
 
-interface WorkspaceStateIndexEntry extends WorkspaceStateLocalWorkspaceSummary {
-  directoryIdentity?: string
-  storage: 'project' | 'fallback'
-  projectId: string | null
-}
-
-interface WorkspaceStateFile {
-  /** Keyed by the same owner + workspace ID as the central index. */
-  localExternalTabs?: Record<string, LocalExternalTabs>
-  version: number
-  fixedSpaces?: FixedSpaces
-  /** 全局/非本地状态，以及只读项目的 fallback。 */
-  workspaces: Record<string, WorkspaceStateSnapshot>
-  /** 本地项目只保留定位索引，不保存项目现场。 */
-  localWorkspaces: Record<string, WorkspaceStateIndexEntry>
-}
-
-interface ProjectManifest {
-  version: 1
-  projectId: string
-  createdAt: number
-  forkedFromProjectId?: string
-}
-
-interface ProjectWorkspaceStateFile {
-  version: 1
-  projectId: string
-  snapshot: WorkspaceStateSnapshot
-}
+export { MissingConversationBaseError }
 
 interface ProjectContext {
   workspacePath: string
@@ -151,18 +139,6 @@ interface ProjectContext {
   ignoredProjectId?: string
 }
 
-type FileReadResult<T> =
-  | { status: 'ok'; value: T }
-  | { status: 'missing' }
-  | { status: 'invalid'; error: unknown }
-  | { status: 'unavailable'; error: unknown }
-
-const CURRENT_FILE_VERSION = 2
-const PROJECT_FILE_VERSION = 1
-const GLOBAL_WORKSPACE_ID = 'global'
-const PROJECT_METADATA_DIR = '.cclink-studio'
-const PROJECT_MANIFEST_FILE = 'project.json'
-const PROJECT_STATE_DIR = 'state'
 const WORKSPACE_CONVERSATIONS_DIR = 'workspace-conversations'
 const INDEX_TOUCH_INTERVAL_MS = 5_000
 
@@ -225,10 +201,6 @@ interface LocalIndexSnapshotRead {
   source: 'project-primary' | 'project-backup' | 'fallback' | 'empty'
   primaryStatus?: FileReadResult<ProjectWorkspaceStateFile>['status']
   backupStatus?: FileReadResult<ProjectWorkspaceStateFile>['status']
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }
 
 function isSplitConversationIndex(value: unknown): value is StoredConversationIndex {
@@ -370,12 +342,6 @@ function preserveIndexOrderOnIncompleteCopy(
         conversationOrder: mergedOrder,
       },
     },
-  }
-}
-
-export class MissingConversationBaseError extends Error {
-  constructor() {
-    super('会话历史已变化，需要重新提交完整会话')
   }
 }
 
@@ -611,231 +577,6 @@ function numberOrInfinity(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
 }
 
-type FileMigrator = (input: unknown) => WorkspaceStateFile
-const FILE_MIGRATIONS: Partial<Record<number, FileMigrator>> = {
-  1: (raw) => {
-    const input = (raw ?? {}) as Partial<WorkspaceStateFile>
-    return {
-      version: 2,
-      workspaces: typeof input.workspaces === 'object' && input.workspaces ? input.workspaces : {},
-      localWorkspaces: {},
-    }
-  },
-}
-
-function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
-  const input = (raw ?? {}) as Partial<WorkspaceStateFile>
-  if (
-    !input.workspaces ||
-    typeof input.workspaces !== 'object' ||
-    Array.isArray(input.workspaces) ||
-    (input.version !== undefined && (!Number.isInteger(input.version) || input.version < 1))
-  )
-    throw Error('工作台状态版本或结构无效')
-  let version = typeof input.version === 'number' ? input.version : 1
-  let current: unknown = input
-
-  while (version < CURRENT_FILE_VERSION) {
-    const migrator = FILE_MIGRATIONS[version]
-    if (!migrator) break
-    current = migrator(current)
-    version = (current as WorkspaceStateFile).version
-  }
-
-  const file = current as Partial<WorkspaceStateFile>
-  if (file.fixedSpaces !== undefined) {
-    const fixed = file.fixedSpaces
-    if (fixed.hubRepository !== undefined && !hubRepo.safeParse(fixed.hubRepository).success)
-      delete fixed.hubRepository
-    if (
-      fixed.hubDirectory !== undefined &&
-      (typeof fixed.hubDirectory !== 'string' || !isAbsolute(fixed.hubDirectory))
-    )
-      delete fixed.hubDirectory
-    const validRef = (ref: FixedSpaceRef | null): boolean =>
-      ref === null ||
-      Boolean(
-        ref &&
-        typeof ref.projectId === 'string' &&
-        ref.projectId.length > 0 &&
-        typeof ref.workspacePath === 'string' &&
-        isAbsolute(ref.workspacePath) &&
-        (ref.requireCompanyData === undefined || typeof ref.requireCompanyData === 'boolean'),
-      )
-    if (
-      fixed.version !== 1 ||
-      !validRef(fixed.personal) ||
-      !validRef(fixed.company) ||
-      (fixed.hub !== undefined && !validRef(fixed.hub)) ||
-      (fixed.hosts !== undefined && !validRef(fixed.hosts)) ||
-      (fixed.settings !== undefined && !validRef(fixed.settings)) ||
-      typeof fixed.legacyDefaultPath !== 'string'
-    )
-      throw new Error('固定空间关联损坏，保留原关联与资料')
-    const bindings = fixedSpaceRefs(fixed)
-    if (
-      new Set(bindings.map((ref) => ref.projectId)).size !== bindings.length ||
-      new Set(bindings.map((ref) => resolve(ref.workspacePath))).size !== bindings.length
-    )
-      throw new Error('固定空间身份重复，保留原关联与资料')
-  }
-  return {
-    version,
-    ...(isPlainObject(file.localExternalTabs) ? { localExternalTabs: file.localExternalTabs } : {}),
-    ...(file.fixedSpaces ? { fixedSpaces: file.fixedSpaces } : {}),
-    workspaces: typeof file.workspaces === 'object' && file.workspaces ? file.workspaces : {},
-    localWorkspaces:
-      typeof file.localWorkspaces === 'object' && file.localWorkspaces ? file.localWorkspaces : {},
-  }
-}
-
-function removeLegacyGlobalBrowserRestores(file: WorkspaceStateFile): boolean {
-  let changed = false
-
-  for (const snapshot of Object.values(file.workspaces)) {
-    const tabsSection = snapshot.sections.tabs
-    if (!tabsSection || typeof tabsSection !== 'object') continue
-    const parsedTabs = tabsSection as { tabs?: unknown[]; activeTabId?: unknown }
-    if (!Array.isArray(parsedTabs.tabs)) continue
-
-    const legacyIds = new Set(
-      parsedTabs.tabs.flatMap((value) => {
-        if (!value || typeof value !== 'object') return []
-        const tab = value as {
-          id?: unknown
-          type?: unknown
-          title?: unknown
-          initialUrl?: unknown
-          restore?: unknown
-        }
-        return tab.type === 'browser' &&
-          tab.title === '恢复的页面' &&
-          typeof tab.id === 'string' &&
-          typeof tab.initialUrl === 'string' &&
-          tab.restore &&
-          typeof tab.restore === 'object'
-          ? [tab.id]
-          : []
-      }),
-    )
-    if (legacyIds.size === 0) continue
-
-    const tabs = parsedTabs.tabs.filter((value) => {
-      if (!value || typeof value !== 'object') return true
-      return !legacyIds.has(String((value as { id?: unknown }).id ?? ''))
-    })
-    snapshot.sections.tabs = {
-      ...parsedTabs,
-      tabs,
-      activeTabId:
-        typeof parsedTabs.activeTabId === 'string' && legacyIds.has(parsedTabs.activeTabId)
-          ? ((tabs[0] as { id?: string } | undefined)?.id ?? null)
-          : (parsedTabs.activeTabId ?? null),
-    }
-
-    const browserTabsSection = snapshot.sections.browserTabs
-    if (browserTabsSection && typeof browserTabsSection === 'object') {
-      const parsedBrowserTabs = browserTabsSection as { tabs?: Record<string, unknown> }
-      if (parsedBrowserTabs.tabs && typeof parsedBrowserTabs.tabs === 'object') {
-        const browserTabs = { ...parsedBrowserTabs.tabs }
-        for (const id of legacyIds) delete browserTabs[id]
-        snapshot.sections.browserTabs = { ...parsedBrowserTabs, tabs: browserTabs }
-      }
-    }
-    changed = true
-  }
-
-  return changed
-}
-
-function getWorkspaceId(workspaceKey?: string | null, ownerKey?: string | null): string {
-  if (!workspaceKey && !ownerKey) return GLOBAL_WORKSPACE_ID
-  return createHash('sha256')
-    .update(`${ownerKey}\0${workspaceKey || GLOBAL_WORKSPACE_ID}`)
-    .digest('hex')
-    .slice(0, 16)
-}
-
-function getEmptyOwnerWorkspaceId(workspaceKey: string): string {
-  return createHash('sha256').update(`\0${workspaceKey}`).digest('hex').slice(0, 16)
-}
-
-function getCandidateCentralWorkspaceIds(
-  workspacePath: string,
-  ownerKey?: string | null,
-  legacyWorkspaceKey?: string,
-): string[] {
-  const ids = [getWorkspaceId(workspacePath, ownerKey)]
-  const legacyId = getWorkspaceId(legacyWorkspaceKey ?? workspacePath, ownerKey)
-  if (!ids.includes(legacyId)) ids.push(legacyId)
-  if (!ownerKey) {
-    for (const candidatePath of [workspacePath, legacyWorkspaceKey]) {
-      if (!candidatePath) continue
-      const emptyOwnerId = getEmptyOwnerWorkspaceId(candidatePath)
-      if (!ids.includes(emptyOwnerId)) ids.push(emptyOwnerId)
-    }
-  }
-  return ids
-}
-
-function getOwnerStateStem(ownerKey?: string | null): string {
-  if (!ownerKey) return 'unowned'
-  return createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
-}
-
-function getOwnerStateFileName(ownerKey?: string | null): string {
-  return `${getOwnerStateStem(ownerKey)}.json`
-}
-
-function getOwnerConversationsDirName(ownerKey?: string | null): string {
-  return `${getOwnerStateStem(ownerKey)}.conversations`
-}
-
-function createEmptySnapshot(
-  workspaceKey?: string | null,
-  ownerKey?: string | null,
-): WorkspaceStateSnapshot {
-  return {
-    version: 1,
-    workspaceId: getWorkspaceId(workspaceKey, ownerKey),
-    ownerKey: ownerKey || null,
-    workspaceKey: workspaceKey || null,
-    workspacePath: workspaceKey || null,
-    updatedAt: Date.now(),
-    sections: {},
-  }
-}
-
-function normalizeSnapshot(
-  snapshot: WorkspaceStateSnapshot,
-  ownerKey?: string | null,
-  workspaceKeyOverride?: string | null,
-): WorkspaceStateSnapshot {
-  const workspaceKey = snapshot.workspaceKey ?? snapshot.workspacePath ?? null
-  return {
-    ...snapshot,
-    workspaceId: getWorkspaceId(
-      workspaceKeyOverride ?? workspaceKey,
-      ownerKey ?? snapshot.ownerKey,
-    ),
-    ownerKey: ownerKey ?? snapshot.ownerKey ?? null,
-    workspaceKey: workspaceKeyOverride ?? workspaceKey,
-    workspacePath: workspaceKeyOverride ?? snapshot.workspacePath ?? workspaceKey,
-    sections: { ...snapshot.sections },
-  }
-}
-
-function isMissingFileError(error: unknown): boolean {
-  return (
-    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT'
-  )
-}
-
-function diagnosticFileStatus(error: unknown): WorkspaceRecoveryTraceEntry['primaryStatus'] {
-  if (isMissingFileError(error)) return 'missing'
-  return error instanceof SyntaxError ? 'invalid' : 'unavailable'
-}
-
 /** 项目现场以项目目录为事实源；userData 只保留全局状态、项目索引和只读 fallback。 */
 export class WorkspaceStateService {
   private activeLocalWorkspace: ActiveLocalWorkspaceSnapshot & WorkspaceActivation = {
@@ -845,7 +586,6 @@ export class WorkspaceStateService {
   }
   private readonly stateFilePath: string
   private readonly backupFilePath: string
-  private readonly tempFilePath: string
   private readonly recoveryDiagnostics: WorkspaceRecoveryDiagnostics
   private state: WorkspaceStateFile = {
     version: CURRENT_FILE_VERSION,
@@ -853,6 +593,7 @@ export class WorkspaceStateService {
     localWorkspaces: {},
   }
   private stateLoadError: Error | null = null
+  private centralWriteError: Error | null = null
   private loadedCentralSourcePath: string | null = null
   private saveQueue: Promise<void> = Promise.resolve()
   private defaultWorkspaceQueue: Promise<unknown> = Promise.resolve()
@@ -940,7 +681,7 @@ export class WorkspaceStateService {
     )
     const next = split?.local ?? migrated?.local
     if (next && !isDeepStrictEqual(previous, next)) {
-      this.assertCentralStateAvailable()
+      this.assertCentralStateWritable()
       const partition = (this.state.localExternalTabs ??= {})
       if (Object.keys(next).length) partition[id] = next
       else delete partition[id]
@@ -958,7 +699,6 @@ export class WorkspaceStateService {
   ) {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
     this.backupFilePath = `${this.stateFilePath}.bak`
-    this.tempFilePath = `${this.stateFilePath}.${process.pid}.tmp`
     this.recoveryDiagnostics = new WorkspaceRecoveryDiagnostics(
       join(app.getPath('userData'), 'workspace-recovery-diagnostics.json'),
       join(
@@ -992,10 +732,11 @@ export class WorkspaceStateService {
   async loadState(): Promise<void> {
     await this.recoveryDiagnostics.load()
     this.stateLoadError = null
+    this.centralWriteError = null
     this.loadedCentralSourcePath = null
     let loadedSourcePath: string | null = null
     try {
-      this.state = await this.readStateFile(this.stateFilePath)
+      this.state = await readStateFile(this.stateFilePath)
       loadedSourcePath = this.stateFilePath
       this.recordRecoveryTrace({
         event: 'state-index-loaded',
@@ -1025,7 +766,9 @@ export class WorkspaceStateService {
 
       console.warn('[WorkspaceStateService] 工作台状态索引读取失败，尝试备份:', error)
       try {
-        this.state = await this.readStateFile(this.backupFilePath)
+        this.state = await readStateFile(this.backupFilePath)
+        if (diagnosticFileStatus(error) === 'unavailable')
+          this.centralWriteError = new Error('工作台状态索引暂不可读，已暂停写回', { cause: error })
         loadedSourcePath = this.backupFilePath
         this.recordRecoveryTrace({
           event: 'state-index-recovered',
@@ -1053,7 +796,7 @@ export class WorkspaceStateService {
         })
       }
     }
-    if (this.state.version > CURRENT_FILE_VERSION) return
+    if (this.state.version > CURRENT_FILE_VERSION || this.centralWriteError) return
     if (loadedSourcePath) {
       this.loadedCentralSourcePath = loadedSourcePath
       const removedLegacyTabs = removeLegacyGlobalBrowserRestores(this.state)
@@ -1105,7 +848,7 @@ export class WorkspaceStateService {
     options: { adoptExisting?: boolean; requireNew?: boolean } = {},
   ): Promise<string> {
     const operation = this.defaultWorkspaceQueue.then(async () => {
-      this.assertCentralStateAvailable()
+      this.assertCentralStateWritable()
       const home = await realpath(app.getPath('home'))
       const target = configuredPath
         ? resolve(configuredPath)
@@ -1162,7 +905,7 @@ export class WorkspaceStateService {
         (entry) => entry.workspacePath === target && entry.projectId,
       )
       if (known) {
-        const manifest = await this.readProjectManifest(
+        const manifest = await readProjectManifest(
           join(target, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
         )
         if (manifest.status !== 'ok' || manifest.value.projectId !== known.projectId) {
@@ -1225,7 +968,10 @@ export class WorkspaceStateService {
   }
 
   private fixedOperation<T>(task: () => Promise<T>): Promise<T> {
-    const operation = this.fixedSpaceQueue.then(task)
+    const operation = this.fixedSpaceQueue.then(() => {
+      this.assertCentralStateWritable()
+      return task()
+    })
     this.fixedSpaceQueue = operation.catch(() => {})
     return this.trackOperation(operation)
   }
@@ -1234,7 +980,7 @@ export class WorkspaceStateService {
     next: FixedSpaces,
     notifyWorkspaceChange = true,
   ): Promise<FixedSpaces> {
-    this.assertCentralStateAvailable()
+    this.assertCentralStateWritable()
     this.saveQueue = this.saveQueue
       .catch(() => {})
       .then(async () => {
@@ -1281,7 +1027,7 @@ export class WorkspaceStateService {
     // Snapshot recovery can migrate state and install Git excludes. Reading the
     // brief only needs the existing ownerless section under its mutation queue.
     const manifestPath = join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE)
-    const manifest = await this.readProjectManifest(manifestPath, false)
+    const manifest = await readProjectManifest(manifestPath, false)
     if (manifest.status === 'unavailable') throw manifest.error
     const projectId =
       manifest.status === 'ok'
@@ -1385,7 +1131,7 @@ export class WorkspaceStateService {
       const current = await readWorkspaceSettings(root, fallback)
       if (current.status !== 'missing') return current
       try {
-        await this.ensureProjectStateGitExclude(root)
+        await ensureProjectStateGitExclude(root)
         const name = company?.name?.trim()
         const settings =
           name && name.length <= 80 ? { ...current.settings, name } : current.settings
@@ -1578,7 +1324,7 @@ export class WorkspaceStateService {
     ]) {
       if ((await lstat(part)).isSymbolicLink()) throw new Error('空间身份路径不能是符号链接')
     }
-    const result = await this.readProjectManifestFile(
+    const result = await readProjectManifestFile(
       join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
     )
     if (result.status !== 'ok')
@@ -1720,6 +1466,7 @@ export class WorkspaceStateService {
   }
 
   async resolveFixedSpace(role: FixedSpaceRole): Promise<string> {
+    this.assertCentralStateWritable()
     // Only an explicit first open may initialize these spaces. Never adopt a source or
     // recreate a missing bound workspace, even when its directory no longer exists.
     if (role === 'hub' || role === 'hosts' || role === 'settings') {
@@ -1778,6 +1525,7 @@ export class WorkspaceStateService {
   }
 
   private async commitPersonalRoot(fixed: FixedSpaces): Promise<FixedSpaces> {
+    this.assertCentralStateWritable()
     const root = await this.ensureDefaultWorkspace('', '我的空间', { adoptExisting: true })
     const personal = await this.inspectFixedIdentity(root)
     for (const other of fixedSpaceRefs(fixed)) this.assertIndependent(personal, other)
@@ -2048,7 +1796,7 @@ export class WorkspaceStateService {
     const idAt = async (folder: string): Promise<string | null | undefined> => {
       const info = await stat(folder).catch(() => null)
       if (!info?.isDirectory()) return undefined
-      const manifest = await this.readProjectManifestFile(
+      const manifest = await readProjectManifestFile(
         join(folder, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
       )
       return manifest.status === 'ok' ? manifest.value.projectId : null
@@ -2403,7 +2151,7 @@ export class WorkspaceStateService {
     options?: WorkspaceStateSetSectionOptions,
   ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
-      this.assertCentralStateAvailable()
+      this.assertCentralStateWritable()
       try {
         const snapshot = await this.trackOperation(
           this.enqueueWorkspaceMutation(getWorkspaceId(workspaceKey, ownerKey), async () => {
@@ -2498,7 +2246,7 @@ export class WorkspaceStateService {
     ownerKey?: string | null,
   ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
-      this.assertCentralStateAvailable()
+      this.assertCentralStateWritable()
       return this.trackOperation(
         this.enqueueWorkspaceMutation(getWorkspaceId(workspaceKey, ownerKey), async () => {
           const current = this.getCentralSnapshot(workspaceKey, ownerKey)
@@ -2542,7 +2290,7 @@ export class WorkspaceStateService {
 
   async clear(workspaceKey?: string | null, ownerKey?: string | null): Promise<void> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
-      this.assertCentralStateAvailable()
+      this.assertCentralStateWritable()
       const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
       await this.trackOperation(
         this.enqueueWorkspaceMutation(workspaceId, async () => {
@@ -2577,7 +2325,7 @@ export class WorkspaceStateService {
           })
         }
         if (context.projectId) {
-          const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
+          const stateFilePath = getProjectStateFilePath(workspacePath, ownerKey)
           await Promise.all([
             rm(stateFilePath, { force: true }),
             rm(`${stateFilePath}.bak`, { force: true }),
@@ -3174,7 +2922,7 @@ export class WorkspaceStateService {
         if (useProjectDir && local.projectId) {
           try {
             if (hasBodyWrites || deleteTargetId || indexChanged) {
-              await this.ensureProjectStateGitExclude(workspacePath)
+              await ensureProjectStateGitExclude(workspacePath)
             }
             for (const [convId, conv] of Object.entries(conversationsToWrite)) {
               await writeConversationBody(
@@ -3191,12 +2939,7 @@ export class WorkspaceStateService {
             if (!hasBodyWrites && !deletedFromDisk && !indexChanged) {
               return null
             }
-            await this.writeProjectSnapshot(
-              workspacePath,
-              ownerKey,
-              local.projectId,
-              nextIndexSnapshot,
-            )
+            await writeProjectSnapshot(workspacePath, ownerKey, local.projectId, nextIndexSnapshot)
             const indexTouched = this.recordLocalWorkspace(
               workspacePath,
               ownerKey,
@@ -3210,7 +2953,7 @@ export class WorkspaceStateService {
             console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
           }
 
-          this.assertCentralStateAvailable()
+          this.assertCentralStateWritable()
           const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
           const excluded = new Set(Object.keys(conversationsToWrite))
           if (deleteTargetId) excluded.add(deleteTargetId)
@@ -3258,7 +3001,7 @@ export class WorkspaceStateService {
           }
         }
 
-        this.assertCentralStateAvailable()
+        this.assertCentralStateWritable()
         const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
         for (const [convId, conv] of Object.entries(conversationsToWrite)) {
           await writeConversationBody(
@@ -3879,12 +3622,7 @@ export class WorkspaceStateService {
                   },
                 }
               : normalized
-          await this.writeProjectSnapshot(
-            workspacePath,
-            ownerKey,
-            context.projectId,
-            snapshotToWrite,
-          )
+          await writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshotToWrite)
           for (const id of candidateIds) {
             delete this.state.workspaces[id]
           }
@@ -4003,11 +3741,11 @@ export class WorkspaceStateService {
   }> {
     const embedded = snapshot.sections.agentConversations as Record<string, unknown>
     const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
-    const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
+    const stateFilePath = getProjectStateFilePath(workspacePath, ownerKey)
     const preSplitPath = stateFilePath.replace(/\.json$/, '.pre-split.json')
 
     try {
-      await this.ensureProjectStateGitExclude(workspacePath)
+      await ensureProjectStateGitExclude(workspacePath)
       await this.writeEmbeddedConversationsToDir(projectConvDir, projectId, embedded)
       await copyFile(sourceFilePath, preSplitPath, constants.COPYFILE_EXCL).catch(
         (error: unknown) => {
@@ -4023,7 +3761,7 @@ export class WorkspaceStateService {
           agentConversations: splitIndex,
         },
       }
-      await this.writeProjectSnapshot(workspacePath, ownerKey, projectId, migratedSnapshot)
+      await writeProjectSnapshot(workspacePath, ownerKey, projectId, migratedSnapshot)
       return { snapshot: migratedSnapshot, storage: 'project' }
     } catch (error: unknown) {
       console.warn('[WorkspaceStateService] 项目会话拆分迁移不可写，切换到中央 fallback:', error)
@@ -4031,7 +3769,7 @@ export class WorkspaceStateService {
       const previousCentralSnapshot = this.state.workspaces[workspaceId]
       const previousLocalEntry = this.state.localWorkspaces[workspaceId]
       try {
-        this.assertCentralStateAvailable()
+        this.assertCentralStateWritable()
         const centralConvDir = this.getCentralConversationsDirPath(workspaceId)
         let copyIncomplete = false
         try {
@@ -4119,10 +3857,10 @@ export class WorkspaceStateService {
     const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
     if (hasEmbeddedConversations(projectSnapshot.sections.agentConversations)) {
       const embedded = projectSnapshot.sections.agentConversations
-      await this.ensureProjectStateGitExclude(workspacePath)
+      await ensureProjectStateGitExclude(workspacePath)
       await this.writeEmbeddedConversationsToDir(projectConvDir, projectId, embedded)
       if (projectSourceFilePath) {
-        const preSplitPath = this.getProjectStateFilePath(workspacePath, ownerKey).replace(
+        const preSplitPath = getProjectStateFilePath(workspacePath, ownerKey).replace(
           /\.json$/,
           '.pre-split.json',
         )
@@ -4212,7 +3950,7 @@ export class WorkspaceStateService {
       updatedAt: Math.max(projectSnapshot.updatedAt, centralSnapshot.updatedAt),
       sections: nextSections,
     }
-    await this.writeProjectSnapshot(workspacePath, ownerKey, projectId, mergedSnapshot)
+    await writeProjectSnapshot(workspacePath, ownerKey, projectId, mergedSnapshot)
     for (const id of candidateIds) {
       delete this.state.workspaces[id]
     }
@@ -4245,7 +3983,7 @@ export class WorkspaceStateService {
 
     if (context.projectId && context.writable) {
       try {
-        await this.writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshot)
+        await writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshot)
         const indexChanged = this.recordLocalWorkspace(
           workspacePath,
           ownerKey,
@@ -4260,7 +3998,7 @@ export class WorkspaceStateService {
       }
     }
 
-    this.assertCentralStateAvailable()
+    this.assertCentralStateWritable()
     if (previousStorage === 'project' && snapshot.sections.agentConversations !== undefined) {
       await this.copyConversationsToDir(
         this.getProjectConversationsDirPath(workspacePath, ownerKey),
@@ -4482,7 +4220,7 @@ export class WorkspaceStateService {
       throw Error('项目目录已被替换或不可用，已拒绝原操作')
     const expected = bound?.projectId ?? registered.find((row) => row.projectId)?.projectId
     if (!expected) return
-    const result = await this.readProjectManifestFile(
+    const result = await readProjectManifestFile(
       join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
     )
     if (result.status !== 'ok' || result.value.projectId !== expected)
@@ -4507,7 +4245,7 @@ export class WorkspaceStateService {
 
   private async resolveProjectContext(workspacePath: string): Promise<ProjectContext> {
     const manifestPath = join(workspacePath, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE)
-    const manifestResult = await this.readProjectManifest(manifestPath)
+    const manifestResult = await readProjectManifest(manifestPath)
     let manifest = manifestResult.status === 'ok' ? manifestResult.value : null
 
     if (!manifest) {
@@ -4533,7 +4271,7 @@ export class WorkspaceStateService {
         // original path before repairing or using any of its state.
         if (!(await this.findExistingProjectIdConflict(recoveredProjectId, workspacePath))) {
           try {
-            await this.writeProjectManifest(manifestPath, manifest, false)
+            await writeProjectManifest(manifestPath, manifest, false)
             return { workspacePath, projectId: manifest.projectId, writable: true }
           } catch {
             return { workspacePath, projectId: manifest.projectId, writable: false }
@@ -4554,7 +4292,7 @@ export class WorkspaceStateService {
           createdAt: Date.now(),
         }
         try {
-          await this.writeProjectManifest(manifestPath, manifest)
+          await writeProjectManifest(manifestPath, manifest)
           return { workspacePath, projectId: manifest.projectId, writable: true }
         } catch {
           return { workspacePath, projectId: null, writable: false }
@@ -4574,7 +4312,7 @@ export class WorkspaceStateService {
         forkedFromProjectId: manifest.projectId,
       }
       try {
-        await this.writeProjectManifest(manifestPath, forkedManifest)
+        await writeProjectManifest(manifestPath, forkedManifest)
         return {
           workspacePath,
           projectId: forkedManifest.projectId,
@@ -4594,45 +4332,6 @@ export class WorkspaceStateService {
     }
   }
 
-  private async readProjectManifest(
-    filePath: string,
-    repair = true,
-  ): Promise<FileReadResult<ProjectManifest>> {
-    const primary = await this.readProjectManifestFile(filePath)
-    if (primary.status === 'ok' || primary.status === 'unavailable') return primary
-
-    const backup = await this.readProjectManifestFile(`${filePath}.bak`)
-    if (backup.status === 'ok') {
-      if (repair) await this.writeProjectManifest(filePath, backup.value, false).catch(() => {})
-      return backup
-    }
-    if (backup.status === 'unavailable') return backup
-    if (primary.status === 'invalid') return primary
-    if (backup.status === 'invalid') return backup
-    return { status: 'missing' }
-  }
-
-  private async readProjectManifestFile(
-    filePath: string,
-  ): Promise<FileReadResult<ProjectManifest>> {
-    try {
-      const parsed = JSON.parse(await readFile(filePath, 'utf-8')) as Partial<ProjectManifest>
-      if (
-        parsed.version !== PROJECT_FILE_VERSION ||
-        typeof parsed.projectId !== 'string' ||
-        typeof parsed.createdAt !== 'number' ||
-        (parsed.forkedFromProjectId !== undefined && typeof parsed.forkedFromProjectId !== 'string')
-      ) {
-        return { status: 'invalid', error: new Error('项目身份文件格式无效') }
-      }
-      return { status: 'ok', value: parsed as ProjectManifest }
-    } catch (error: unknown) {
-      if (isMissingFileError(error)) return { status: 'missing' }
-      if (error instanceof SyntaxError) return { status: 'invalid', error }
-      return { status: 'unavailable', error }
-    }
-  }
-
   private async recoverProjectIdFromStateFiles(workspacePath: string): Promise<string | null> {
     const stateDir = join(workspacePath, PROJECT_METADATA_DIR, PROJECT_STATE_DIR)
     let entries
@@ -4649,7 +4348,7 @@ export class WorkspaceStateService {
       const fileName = entry.name
       if (fileName.endsWith('.pre-split.json')) continue
       if (!fileName.endsWith('.json') && !fileName.endsWith('.json.bak')) continue
-      const result = await this.readProjectStateFile(join(stateDir, fileName))
+      const result = await readProjectStateFile(join(stateDir, fileName))
       if (result.status === 'ok') projectIds.add(result.value.projectId)
       if (result.status === 'unavailable') throw Error('项目状态暂不可读，已暂停身份恢复')
     }
@@ -4670,7 +4369,7 @@ export class WorkspaceStateService {
         const info = await stat(candidatePath)
         if (!info.isDirectory() || candidatePath === workspacePath) continue
         // A folder recreated at the old path without this identity is not a copy.
-        const manifest = await this.readProjectManifestFile(
+        const manifest = await readProjectManifestFile(
           join(candidatePath, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
         )
         if (
@@ -4686,24 +4385,15 @@ export class WorkspaceStateService {
     return null
   }
 
-  private getProjectStateFilePath(workspacePath: string, ownerKey?: string | null): string {
-    return join(
-      workspacePath,
-      PROJECT_METADATA_DIR,
-      PROJECT_STATE_DIR,
-      getOwnerStateFileName(ownerKey),
-    )
-  }
-
   private async readProjectSnapshotWithSource(
     workspacePath: string,
     ownerKey: string | null | undefined,
     context: ProjectContext,
     diagnoseSelection: boolean,
   ): Promise<ProjectSnapshotRead | null> {
-    const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
-    const primary = await this.readProjectStateFile(stateFilePath)
-    const backup = await this.readProjectStateFile(`${stateFilePath}.bak`)
+    const stateFilePath = getProjectStateFilePath(workspacePath, ownerKey)
+    const primary = await readProjectStateFile(stateFilePath)
+    const backup = await readProjectStateFile(`${stateFilePath}.bak`)
     if (primary.status === 'unavailable') throw Error('项目状态暂不可读，已保留原件')
     const candidates = [primary, backup]
 
@@ -4784,125 +4474,6 @@ export class WorkspaceStateService {
       backupStatus: backup.status,
     })
     throw new Error('项目状态及备份均不可读取', { cause: error?.error })
-  }
-
-  private async readProjectStateFile(
-    filePath: string,
-  ): Promise<FileReadResult<ProjectWorkspaceStateFile>> {
-    try {
-      const parsed = JSON.parse(
-        await readFile(filePath, 'utf-8'),
-      ) as Partial<ProjectWorkspaceStateFile>
-      const snapshot = parsed.snapshot as Partial<WorkspaceStateSnapshot> | undefined
-      if (
-        parsed.version !== PROJECT_FILE_VERSION ||
-        typeof parsed.projectId !== 'string' ||
-        !snapshot ||
-        snapshot.version !== 1 ||
-        typeof snapshot.workspaceId !== 'string' ||
-        typeof snapshot.updatedAt !== 'number' ||
-        !snapshot.sections ||
-        typeof snapshot.sections !== 'object' ||
-        Array.isArray(snapshot.sections)
-      ) {
-        return { status: 'invalid', error: new Error('项目状态文件格式无效') }
-      }
-      return { status: 'ok', value: parsed as ProjectWorkspaceStateFile }
-    } catch (error: unknown) {
-      if (isMissingFileError(error)) return { status: 'missing' }
-      if (error instanceof SyntaxError) return { status: 'invalid', error }
-      return { status: 'unavailable', error }
-    }
-  }
-
-  private async writeProjectSnapshot(
-    workspacePath: string,
-    ownerKey: string | null | undefined,
-    projectId: string,
-    snapshot: WorkspaceStateSnapshot,
-  ): Promise<void> {
-    const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
-    const tempFilePath = `${stateFilePath}.${process.pid}.tmp`
-    const backupFilePath = `${stateFilePath}.bak`
-    const payload: ProjectWorkspaceStateFile = {
-      version: PROJECT_FILE_VERSION,
-      projectId,
-      snapshot: normalizeSnapshot(snapshot, ownerKey, workspacePath),
-    }
-
-    await this.ensureProjectStateGitExclude(workspacePath)
-    await mkdir(dirname(stateFilePath), { recursive: true })
-    await writeFile(tempFilePath, JSON.stringify(payload, null, 2), 'utf-8')
-    const primary = await this.readProjectStateFile(stateFilePath)
-    if (primary.status === 'ok' && primary.value.projectId === projectId) {
-      await copyFile(stateFilePath, backupFilePath)
-    }
-    await rename(tempFilePath, stateFilePath)
-  }
-
-  private async writeProjectManifest(
-    filePath: string,
-    manifest: ProjectManifest,
-    preserveCurrent = true,
-  ): Promise<void> {
-    const tempFilePath = `${filePath}.${process.pid}.tmp`
-    await mkdir(dirname(filePath), { recursive: true })
-    await writeFile(tempFilePath, JSON.stringify(manifest, null, 2), 'utf-8')
-    if (preserveCurrent) {
-      const current = await this.readProjectManifestFile(filePath)
-      if (current.status === 'ok') await copyFile(filePath, `${filePath}.bak`)
-    }
-    await rename(tempFilePath, filePath)
-  }
-
-  private async ensureProjectStateGitExclude(workspacePath: string): Promise<void> {
-    try {
-      const gitDir = await this.resolveGitDirectory(workspacePath)
-      if (!gitDir) return
-      const commonGitDir = await this.resolveGitCommonDirectory(gitDir)
-      const excludePath = join(commonGitDir, 'info', 'exclude')
-      const rules = [
-        `/${PROJECT_METADATA_DIR}/${PROJECT_MANIFEST_FILE}`,
-        `/${PROJECT_METADATA_DIR}/${PROJECT_STATE_DIR}/`,
-      ]
-      const current = await readFile(excludePath, 'utf-8').catch((error: unknown) => {
-        if (isMissingFileError(error)) return ''
-        throw error
-      })
-      const managed = updateCclinkStudioExcludeBlock(current)
-      const existingRules = new Set(managed.split(/\r?\n/))
-      const missingRules = rules.filter((rule) => !existingRules.has(rule))
-      const next =
-        managed +
-        (managed.endsWith('\n') ? '' : '\n') +
-        missingRules.map((rule) => rule + '\n').join('')
-      if (next === current) return
-      await mkdir(dirname(excludePath), { recursive: true })
-      await writeFile(excludePath, next, 'utf8')
-    } catch {
-      // Git 本地排除失败不阻断项目状态保存。
-    }
-  }
-
-  private async resolveGitDirectory(workspacePath: string): Promise<string | null> {
-    const markerPath = join(workspacePath, '.git')
-    const marker = await stat(markerPath)
-    if (marker.isDirectory()) return markerPath
-    if (!marker.isFile()) return null
-
-    const content = await readFile(markerPath, 'utf-8')
-    const match = /^gitdir:\s*(.+)\s*$/im.exec(content)
-    return match?.[1] ? resolve(workspacePath, match[1]) : null
-  }
-
-  private async resolveGitCommonDirectory(gitDir: string): Promise<string> {
-    try {
-      const commonDir = (await readFile(join(gitDir, 'commondir'), 'utf-8')).trim()
-      return commonDir ? resolve(gitDir, commonDir) : gitDir
-    } catch (error: unknown) {
-      if (isMissingFileError(error)) return gitDir
-      throw error
-    }
   }
 
   private recordLocalWorkspace(
@@ -4986,18 +4557,15 @@ export class WorkspaceStateService {
     if (this.stateLoadError) throw this.stateLoadError
   }
 
-  private async readStateFile(filePath: string): Promise<WorkspaceStateFile> {
-    return migrateWorkspaceStateFile(JSON.parse(await readFile(filePath, 'utf-8')))
+  private assertCentralStateWritable() {
+    this.assertCentralStateAvailable()
+    assertSupportedVersion(this.state.version)
+    if (this.centralWriteError) throw this.centralWriteError
   }
 
   private async writeStateFile(state: WorkspaceStateFile = this.state): Promise<void> {
-    if (state.version > CURRENT_FILE_VERSION) throw Error('工作台数据来自较新版本，已暂停写回')
-    await mkdir(dirname(this.stateFilePath), { recursive: true })
-    await writeFile(this.tempFilePath, JSON.stringify(state, null, 2), 'utf-8')
-    await copyFile(this.stateFilePath, this.backupFilePath).catch((error: unknown) => {
-      if (!isMissingFileError(error)) throw error
-    })
-    await rename(this.tempFilePath, this.stateFilePath)
+    this.assertCentralStateWritable()
+    await writeStateFile(this.stateFilePath, state)
   }
 }
 

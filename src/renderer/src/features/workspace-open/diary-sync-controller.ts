@@ -1,3 +1,4 @@
+import { createForegroundSyncScheduler } from '../../utils/foreground-sync-scheduler'
 import { useEffect } from 'react'
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { create } from 'zustand'
@@ -147,35 +148,8 @@ export function useDiarySyncLabel(path: string | null) {
 export function useDiarySyncSchedule(path: string | null): void {
   useEffect(() => {
     if (!path) return
-    let timer: number | undefined,
-      active = false,
-      disposed = false,
-      received = false
-    const api = window.cclinkStudio.window
-    function schedule() {
-      const now = new Date(),
-        next = new Date(now)
-      next.setHours(now.getHours() + 1, 0, 0, 0)
-      timer = window.setTimeout(async () => {
-        if (disposed || !active) return
-        if ((await api.isForeground()) && active && !disposed) {
-          void syncDiarySpace(path!, false, { trigger: 'hourly' })
-          schedule()
-        }
-      }, next.getTime() - now.getTime())
-    }
-    let entered = false
-    function update(foreground: boolean) {
-      if (disposed || active === foreground) return
-      active = foreground
-      window.clearTimeout(timer)
-      if (active) {
-        if (!useFixedSpacesStore.getState().firstUse)
-          void syncDiarySpace(path!, false, { trigger: entered ? 'foreground' : 'workspace-enter' })
-        entered = true
-        schedule()
-      }
-    }
+    let disposed = false,
+      entered = false
     void refreshDiarySyncStatus(path)
     let refreshTimer: number | undefined
     const root = path
@@ -203,19 +177,23 @@ export function useDiarySyncSchedule(path: string | null): void {
         }, 250)
       })
       .catch(() => () => {})
-    const unsubscribe = api.onForegroundChanged((value) => {
-      received = true
-      update(value)
-    })
-    void api
-      .isForeground()
-      .then((value) => {
-        if (!received) update(value)
-      })
-      .catch(() => {})
+    const { isForeground, onForegroundChanged } = window.cclinkStudio.window
+    const unsubscribe = createForegroundSyncScheduler(
+      { isForeground, onForegroundChanged },
+      {
+        cadence: 'hourly',
+        onActive: () => {
+          if (!useFixedSpacesStore.getState().firstUse)
+            void syncDiarySpace(path, false, {
+              trigger: entered ? 'foreground' : 'workspace-enter',
+            })
+          entered = true
+        },
+        onTick: () => void syncDiarySpace(path, false, { trigger: 'hourly' }),
+      },
+    )
     return () => {
       disposed = true
-      window.clearTimeout(timer)
       window.clearTimeout(refreshTimer)
       void unwatch.then((stop) => stop())
       unsubscribe()
