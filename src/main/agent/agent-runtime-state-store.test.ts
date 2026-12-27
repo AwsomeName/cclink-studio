@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, rename, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -160,8 +160,12 @@ it('keeps worktree markers across native switches, history eviction and concurre
   ])
   await store.clearSession(id)
   await store.clearConversation(id)
+  expect((await stat(file)).mode & 0o777).toBe(0o600)
   const restored = new AgentRuntimeStateStore(file)
+  const loading = restored.load()
   await restored.load()
+  expect(restored.hasWorktree(id)).toBe(true)
+  await loading
   expect(restored.latestRunId(id)).toBeUndefined()
   expect(restored.getSession(id)).toBeNull()
   expect(restored.hasWorktree(id)).toBe(true)

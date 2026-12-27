@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { AgentRuntimeRunRecord, AgentRuntimeRunStatus } from '../../shared/agent-protocol'
 
@@ -45,19 +45,30 @@ export class AgentRuntimeStateStore {
   private readonly sessions = new Map<string, TrustedAgentSessionRecord>()
   private worktreeConversations = new Set<string>()
   private writeQueue: Promise<void> = Promise.resolve()
+  private loading?: Promise<void>
   private loaded = false
 
   constructor(private readonly filePath?: string) {
     this.loaded = !filePath
   }
 
-  async load(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
+  load(): Promise<void> {
+    if (this.loaded) return Promise.resolve()
+    return (this.loading ??= this.readSnapshot().then(() => {
+      this.loaded = true
+    }))
+  }
+
+  private async readSnapshot(): Promise<void> {
     if (!this.filePath) return
 
     let snapshot: AgentRuntimeStateSnapshot | null = null
     try {
+      if (
+        !(await lstat(dirname(this.filePath))).isDirectory() ||
+        !(await lstat(this.filePath)).isFile()
+      )
+        throw Error('运行状态路径无效')
       const parsed = JSON.parse(await readFile(this.filePath, 'utf8')) as unknown
       snapshot = normalizeSnapshot(parsed)
     } catch (error) {
@@ -308,22 +319,31 @@ export class AgentRuntimeStateStore {
         else ids.delete(marker.id)
       }
       if (ids.size) snapshot.worktreeConversations = [...ids]
-      if (this.filePath) await this.writeSnapshot(this.filePath, snapshot)
+      if (this.filePath) await writePrivateRuntimeJson(this.filePath, snapshot)
       this.worktreeConversations = ids
     })
     this.writeQueue = operation.catch(() => undefined)
     return operation
   }
+}
 
-  private async writeSnapshot(file: string, snapshot: AgentRuntimeStateSnapshot): Promise<void> {
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    const temporaryPath = `${file}.${process.pid}.${randomUUID()}.tmp`
-    await writeFile(temporaryPath, JSON.stringify(snapshot, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600,
-    })
-    await chmod(temporaryPath, 0o600)
+// Shared by the run snapshot and per-conversation worktree registrations.
+export async function writePrivateRuntimeJson(file: string, snapshot: unknown): Promise<void> {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  if (!(await lstat(dirname(file))).isDirectory()) throw Error('运行状态目录无效')
+  const temporaryPath = `${file}.${process.pid}.${randomUUID()}.tmp`
+  const handle = await open(temporaryPath, 'wx', 0o600)
+  try {
+    try {
+      await handle.writeFile(JSON.stringify(snapshot, null, 2), 'utf8')
+      await handle.chmod(0o600)
+    } finally {
+      await handle.close()
+    }
     await rename(temporaryPath, file)
+  } catch (error) {
+    await unlink(temporaryPath).catch(() => {})
+    throw error
   }
 }
 

@@ -768,11 +768,14 @@ export async function bootstrapMainProcessServices(
       app.getPath('userData'),
       runtime.agentRuntimeStateStore!,
       {
-        unused: async (root, id) => {
+        unused: async (root, id, sourceId) => {
           const owner = runtime.localIdentityService?.currentOwnerKey
           const coordinator = runtime.sessionOpenCoordinator
-          if (!owner || !coordinator || !runtime.workspaceStateService) return false
-          if ((await coordinator.indexed(root, [id])).has(id)) return false
+          if (!owner || !coordinator || !runtime.workspaceStateService || !sourceId) return false
+          // An unavailable or mismatched index can also return an empty set.
+          // Require a positive match for the originating project conversation.
+          const indexed = await coordinator.indexed(root, [sourceId, id])
+          if (!indexed.has(sourceId) || indexed.has(id)) return false
           return (
             (await coordinator.inspect(id, root)) === null &&
             runtime.localIdentityService?.currentOwnerKey === owner

@@ -1,13 +1,15 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { z } from 'zod'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentOpenSessionResult } from '../../shared/ipc/agent-session-open'
-import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
+import {
+  type AgentRuntimeStateStore,
+  writePrivateRuntimeJson,
+} from '../agent/agent-runtime-state-store'
 import { isEnoent, withFeatureLock } from '../fs/product-fs-guard'
 import { hashText, WorkspaceWorktreeService } from '../git/workspace-worktree-service'
 import { DelegationRefusal } from './delegation'
@@ -18,9 +20,10 @@ const absolutePath = z
   .string()
   .max(32768)
   .refine((p) => isAbsolute(p) && resolve(p) === p && !/\p{Cc}/u.test(p))
+const branchName = z.string().regex(/^delegate\/[a-z0-9][a-z0-9._-]{0,47}$/i)
 const treeSchema = z.strictObject({
   path: absolutePath,
-  branch: z.string().regex(/^delegate\/[a-z0-9][a-z0-9._-]{0,47}$/i),
+  branch: branchName,
   base: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
 })
 const bindingSchema = z.strictObject({
@@ -28,6 +31,8 @@ const bindingSchema = z.strictObject({
   conversationId: z.string().max(512).refine(ordinaryAgentChat),
   projectRoot: absolutePath,
   state: z.enum(['preparing', 'ready', 'releasing', 'failed']),
+  plannedBranch: branchName.optional(),
+  sourceId: z.string().max(512).refine(ordinaryAgentChat).optional(),
   tree: treeSchema.optional(),
   createdAt: z.number().int().nonnegative(),
 })
@@ -45,11 +50,9 @@ interface Creation {
 }
 
 const filename = (id: string) => hashText(id) + '.json'
-function refusal(message: string, tree?: Tree) {
-  return new DelegationRefusal(
-    'worktree',
-    tree ? message + '（' + tree.branch + '，' + tree.path + '）' : message,
-  )
+function refusal(message: string, tree?: Partial<Tree>) {
+  const hint = [tree?.branch, tree?.path].filter(Boolean).join('，')
+  return new DelegationRefusal('worktree', hint ? message + '（' + hint + '）' : message)
 }
 
 // Only read project facts not exposed by WorkspaceWorktreeService. All checkouts,
@@ -88,7 +91,7 @@ export class SessionWorktreeRegistry {
     private readonly state: AgentRuntimeStateStore,
     private readonly options: {
       parent?: string
-      unused?: (root: string, id: string) => Promise<boolean>
+      unused?: (root: string, id: string, sourceId?: string) => Promise<boolean>
     } = {},
   ) {
     const parent = options.parent ?? join(homedir(), '.cclink-worktrees')
@@ -96,7 +99,17 @@ export class SessionWorktreeRegistry {
     this.trees = new WorkspaceWorktreeService(
       {
         prefix: 'session-worktree-',
-        parent: async (root) => join(parent, hashText(root).slice(0, 12)),
+        parent: async (root) => {
+          const dir = join(parent, hashText(root).slice(0, 12))
+          for (const path of [parent, dir]) {
+            const stat = await lstat(path).catch((error) => {
+              if (!isEnoent(error)) throw error
+            })
+            if (stat && (!stat.isDirectory() || (await realpath(path)) !== path))
+              throw refusal('隔离目录位置无效')
+          }
+          return dir
+        },
         dependencies: 'none',
       },
       userData,
@@ -133,18 +146,24 @@ export class SessionWorktreeRegistry {
   private async read(file: string) {
     const path = join(this.directory, file)
     let raw: unknown
+    const stat = await lstat(path).catch((error) => {
+      if (!isEnoent(error)) throw error
+    })
+    if (!stat) return
     try {
-      const stat = await lstat(path)
-      if (!stat.isFile() || stat.size > 128 * 1024) throw refusal('登记文件无效')
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128 * 1024)
+        throw refusal('登记文件无效')
       raw = JSON.parse(await readFile(path, 'utf8'))
-    } catch (error) {
-      if (isEnoent(error)) return
+    } catch {
       throw refusal('独立目录的登记已损坏')
     }
     const parsed = bindingSchema.safeParse(raw)
     if (!parsed.success || filename(parsed.data.conversationId) !== file) {
-      const hint = treeSchema.safeParse((raw as SessionWorktreeBinding | null)?.tree)
-      throw refusal('独立目录的登记已损坏', hint.data)
+      const hint = raw as SessionWorktreeBinding | null
+      throw refusal('独立目录的登记已损坏', {
+        path: absolutePath.safeParse(hint?.tree?.path).data,
+        branch: branchName.safeParse(hint?.tree?.branch ?? hint?.plannedBranch).data,
+      })
     }
     this.entries.set(file, parsed.data)
     return parsed.data
@@ -153,19 +172,9 @@ export class SessionWorktreeRegistry {
   private async write(binding: SessionWorktreeBinding) {
     const file = filename(binding.conversationId)
     const path = join(this.directory, file)
-    const tmp = path + '.' + randomUUID() + '.tmp'
-    await mkdir(this.directory, { recursive: true, mode: 0o700 })
     await this.checkDirectory()
-    try {
-      await writeFile(tmp, JSON.stringify(bindingSchema.parse(binding)), {
-        mode: 0o600,
-        flag: 'wx',
-      })
-      await rename(tmp, path)
-      this.entries.set(file, binding)
-    } finally {
-      await unlink(tmp).catch(() => {})
-    }
+    await writePrivateRuntimeJson(path, bindingSchema.parse(binding))
+    this.entries.set(file, binding)
   }
 
   private async forget(id: string) {
@@ -182,6 +191,23 @@ export class SessionWorktreeRegistry {
     return this.state.hasWorktree(id) || this.entries.has(filename(id))
   }
 
+  private async unchanged(binding: SessionWorktreeBinding) {
+    return (
+      (await this.checkDirectory()) &&
+      isDeepStrictEqual(await this.read(filename(binding.conversationId)), binding)
+    )
+  }
+
+  private async checkTree(root: string, tree: Tree) {
+    if (
+      (await realpath(root)) !== root ||
+      (await query(root, 'rev-parse', '--show-toplevel')).slice(0, -1) !== root ||
+      !(await lstat(join(tree.path, '.git'))).isFile()
+    )
+      throw refusal('独立目录或项目路径已变化', tree)
+    await this.trees.assertTree(root, tree)
+  }
+
   async resolve(id: string, workspaceKey: string): Promise<Resolution> {
     await this.load()
     let binding: SessionWorktreeBinding | undefined
@@ -196,10 +222,12 @@ export class SessionWorktreeRegistry {
       return { kind: 'unbound' }
     }
     const { tree, projectRoot, state } = binding
-    if (projectRoot !== workspaceKey) throw refusal('独立目录与当前项目不符')
-    if (!tree || state !== 'ready') throw refusal('独立目录尚未就绪或已失效', tree)
+    const hint = tree ?? { branch: binding.plannedBranch }
+    if (projectRoot !== workspaceKey) throw refusal('独立目录与当前项目不符', hint)
+    if (!tree || state !== 'ready') throw refusal('独立目录尚未就绪或已失效', hint)
     try {
-      await this.trees.assertTree(projectRoot, tree)
+      await this.checkTree(projectRoot, tree)
+      if (!(await this.unchanged(binding))) throw refusal('独立目录登记已变化', tree)
     } catch {
       throw refusal('独立目录、分支或 Git 登记已失效', tree)
     }
@@ -245,11 +273,19 @@ export class SessionWorktreeRegistry {
   async releaseInherited(id: string, root: string) {
     await this.serial(root, async () => {
       if (!this.isBound(id)) return
-      const binding = this.entries.get(filename(id))
+      const binding = await this.read(filename(id))
+      const sibling = this.project(root).find(
+        (other) =>
+          other.conversationId !== id &&
+          other.state === 'ready' &&
+          isDeepStrictEqual(other.tree, binding?.tree),
+      )
       if (
         !binding?.tree ||
+        binding.state !== 'ready' ||
         binding.projectRoot !== root ||
-        !this.shared(binding) ||
+        !sibling ||
+        !(await this.unchanged(sibling)) ||
         this.state.hasActiveRuns(id)
       )
         throw refusal('不能释放独立目录的最后一个绑定')
@@ -289,6 +325,14 @@ export class SessionWorktreeRegistry {
   private async removeUnused(binding: SessionWorktreeBinding) {
     const { tree, projectRoot, conversationId } = binding
     if (!tree || this.shared(binding) || this.used(conversationId)) return
+    // M4 checks actual edits behind hidden flags. Also preserve the flags
+    // themselves, even if their files still match HEAD.
+    try {
+      await this.checkTree(projectRoot, tree)
+      if (/(?:^|\0)[a-zS] /.test(await query(tree.path, 'ls-files', '-v', '-z'))) return
+    } catch {
+      return
+    }
     const removed = await this.trees
       .removeIf(projectRoot, tree, (state) => ({
         directory: state.head === tree.base && !this.used(conversationId),
@@ -302,26 +346,40 @@ export class SessionWorktreeRegistry {
     return removed
   }
 
+  private async unused(root: string, id: string, sourceId?: string) {
+    try {
+      return (
+        !this.used(id) &&
+        (await this.options.unused?.(root, id, sourceId)) === true &&
+        !this.used(id)
+      )
+    } catch {
+      return false
+    }
+  }
+
   private async recover(root: string) {
     for (const entry of this.project(root)) {
       if (entry.state !== 'preparing' && entry.state !== 'failed') continue
       if (this.used(entry.conversationId)) continue
       // Run history is bounded and native sessions can be cleared on a switch.
       // For an ambiguous open, require both live and saved session checks.
-      if (entry.state === 'failed') {
-        if (!entry.tree || !(await lstat(entry.tree.path).catch(() => null))?.isDirectory())
-          continue
-        if (!(await this.options.unused?.(root, entry.conversationId).catch(() => false))) continue
-      }
+      // Without a complete ref, the planned name alone can never distinguish
+      // our checkout from a pre-existing branch. Keep the diagnostic and fence.
+      if (!entry.tree || !(await lstat(entry.tree.path).catch(() => null))?.isDirectory()) continue
+      if (
+        entry.state === 'failed' &&
+        !(await this.unused(root, entry.conversationId, entry.sourceId))
+      )
+        continue
       // Re-read before acting. A missing file or malformed sibling never
       // authorizes removal, even when we remember its former contents.
-      const current = await this.read(filename(entry.conversationId)).catch(() => undefined)
-      if (!current || current.projectRoot !== root || current.state !== entry.state) continue
-      const removed = await this.removeUnused(current)
+      if (!(await this.unchanged(entry).catch(() => false))) continue
+      const removed = await this.removeUnused(entry)
       // Only preparing proves no open request could have left the process.
       // Timed-out drafts stay fenced even after a successful Git cleanup.
-      if (current.state === 'preparing' && (!current.tree || removed?.directory)) {
-        await this.forget(current.conversationId)
+      if (entry.state === 'preparing' && removed?.directory) {
+        await this.forget(entry.conversationId)
       }
     }
   }
@@ -369,7 +427,7 @@ export class SessionWorktreeRegistry {
       await this.state.setWorktree(id, true)
       let tree: Tree
       try {
-        await this.write(binding)
+        await this.write({ ...binding, plannedBranch: branch })
         const ref = await this.trees.create(root, { branch, base: revision })
         tree = treeSchema.parse(ref)
       } catch (error) {
@@ -397,33 +455,39 @@ export class SessionWorktreeRegistry {
         '--untracked-files=normal',
       ).catch(() => undefined)
       let result: AgentOpenSessionResult
+      const fail = (cleanup = true) => this.fail(ready, sourceId, cleanup)
+      if (!(await this.unchanged(ready))) throw refusal('独立目录登记已变化', tree)
       try {
         result = await open()
       } catch (error) {
         // An exception is not an acknowledgement that no draft was created.
-        await this.fail(ready)
+        await fail()
         throw error
       }
       if (
         result.requestId !== requestId ||
         ((result.ok || result.sessionId) && result.sessionId !== id)
       ) {
-        await this.fail(ready)
+        await fail()
         throw refusal('新会话身份不符', tree)
       }
-      if (!result.ok && !result.sessionId && !result.mode) {
-        if (
-          result.code === 'TIMEOUT' ||
-          result.code === 'WINDOW_UNAVAILABLE' ||
-          !result.code ||
-          this.used(id) ||
-          this.shared(ready)
-        ) {
-          await this.fail(ready)
-        } else {
+      if (!result.ok && (result.code === 'TIMEOUT' || !result.sessionId)) {
+        // CREATE_FAILED is also the renderer's catch-all after creating a
+        // draft (rename, focus, toast). Require independent absence evidence.
+        const absent =
+          !result.mode &&
+          !result.sessionId &&
+          !this.used(id) &&
+          !this.shared(ready) &&
+          (result.code === 'NO_WORKSPACE' ||
+            (result.code === 'CREATE_FAILED' && (await this.unused(root, id, sourceId))))
+        if (absent) {
+          if (!(await this.unchanged(ready))) throw refusal('独立目录登记已变化', tree)
           await this.write({ ...ready, state: 'releasing' })
           await this.removeUnused(ready)
           await this.forget(id)
+        } else {
+          await fail(result.code !== 'CREATE_FAILED' && !result.sessionId)
         }
       }
       const warning =
@@ -433,9 +497,11 @@ export class SessionWorktreeRegistry {
     })
   }
 
-  private async fail(binding: SessionWorktreeBinding) {
+  private async fail(ready: SessionWorktreeBinding, sourceId: string, cleanup: boolean) {
+    if (!(await this.unchanged(ready))) throw refusal('独立目录登记已变化', ready.tree)
+    const binding = { ...ready, state: 'failed' as const, sourceId }
     try {
-      await this.write({ ...binding, state: 'failed' })
+      await this.write(binding)
     } catch {
       // A full disk can prevent atomic replacement. Leave the durable marker
       // and withdraw the stale ready file before any Git cleanup.
@@ -443,6 +509,11 @@ export class SessionWorktreeRegistry {
         await unlink(join(this.directory, filename(binding.conversationId)))
       throw refusal('独立目录登记更新失败，已停止回收', binding.tree)
     }
-    await this.removeUnused(binding)
+    if (
+      cleanup &&
+      (await this.unused(binding.projectRoot, binding.conversationId, sourceId)) &&
+      (await this.unchanged(binding))
+    )
+      await this.removeUnused(binding)
   }
 }

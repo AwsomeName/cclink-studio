@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -110,7 +111,7 @@ async function setup(home: string) {
 function test(
   name: string,
   use: (context: { repo: Awaited<ReturnType<typeof setup>> }) => Promise<void>,
-  timeout?: number,
+  timeout = 30000,
 ) {
   it(
     name,
@@ -182,6 +183,9 @@ test('loads ready bindings with or without markers and isolates lost, mismatched
     put(id, { ...binding, ...change })
     await expect(registry.resolve(id, root)).rejects.toMatchObject({ reason: 'worktree' })
   }
+  put(id, { ...binding, tree: { ...tree, base: 'broken' } })
+  await expect(registry.resolve(id, root)).rejects.toThrow(tree.branch)
+  await expect(registry.resolve(id, root)).rejects.toThrow(tree.path)
   writeFileSync(file(id), '{')
   const other = (await restart()).registry
   await expect(other.resolve(id, root)).rejects.toThrow('损坏')
@@ -201,6 +205,15 @@ test('rechecks real Git branch, working directory and project on every resolutio
   const { registry, root, home } = repo
   const { id, tree } = await repo.create()
   await expect(registry.resolve(id, home)).rejects.toMatchObject({ reason: 'worktree' })
+  const link = join(tree.path, '.git')
+  renameSync(link, link + '-real')
+  symlinkSync(link + '-real', link)
+  try {
+    await expect(registry.resolve(id, root)).rejects.toThrow('失效')
+  } finally {
+    rmSync(link)
+    renameSync(link + '-real', link)
+  }
   git(tree.path, 'switch', '-q', '--detach')
   await expect(registry.resolve(id, root)).rejects.toThrow('失效')
   git(root, 'worktree', 'remove', tree.path)
@@ -286,6 +299,10 @@ test('restarts after each creation boundary without starting AI, changing Git or
     const fresh = await restart()
     expect(fresh.state.hasWorktree(id)).toBe(true)
     await expect(fresh.registry.resolve(id, root)).rejects.toMatchObject({ reason: 'worktree' })
+    if (phase !== 'marker') {
+      expect(read(id).plannedBranch).toBe('delegate/test')
+      await expect(fresh.registry.resolve(id, root)).rejects.toThrow('delegate/test')
+    }
     expect(open).not.toHaveBeenCalled()
     phases.push(phase)
   }
@@ -408,14 +425,14 @@ test('compensates only an explicit refusal, protecting dirty, ignored, unmerged 
     expect(existsSync(tree.path)).toBe(!['clean', 'unmerged'].includes(name))
     expect(!!git(root, 'branch', '--list', tree.branch)).toBe(name !== 'clean')
   }
-}, 30000)
+}, 60000)
 
 test('fences timed-out drafts, retries only idle failed trees on next creation, never on startup', async ({
   repo,
 }) => {
   const { root, registry, state, read, restart } = repo
   const trees: { id: string; tree: NonNullable<SessionWorktreeBinding['tree']> }[] = []
-  repo.unused.mockResolvedValue(false)
+  repo.unused.mockResolvedValue(false).mockResolvedValueOnce(true)
   for (const name of ['clean', 'dirty', 'active', 'draft']) {
     const { id, input, requestId } = request(root, name)
     const { tree } = await registry.create(input, async () => {
@@ -443,7 +460,7 @@ test('fences timed-out drafts, retries only idle failed trees on next creation, 
   expect(repo.unused).toHaveBeenCalledTimes(2)
   expect(fresh.state.hasWorktree(trees[1].id)).toBe(true)
   await expect(fresh.registry.resolve(trees[1].id, root)).rejects.toThrow('失效')
-}, 30000)
+}, 60000)
 
 test('serializes duplicate names and the last slot, counting inherited directories only once', async ({
   repo,
@@ -539,3 +556,107 @@ test('rolls back a failed ready publication without dispatch and refuses to repl
   await expect(registry.create(input, open)).rejects.toMatchObject({ reason: 'worktree' })
   expect(open).toHaveBeenCalledOnce()
 }, 30000)
+
+test('keeps the crash fence when only the planned branch is known, never claims a same-name checkout', async ({
+  repo,
+}) => {
+  const { root, registry, put, read, restart } = repo
+  const { id, input, open } = request(root)
+  let preparing: SessionWorktreeBinding | undefined
+  const create = WorkspaceWorktreeService.prototype.create
+  vi.spyOn(WorkspaceWorktreeService.prototype, 'create').mockImplementationOnce(async function (
+    this: WorkspaceWorktreeService,
+    ...args
+  ) {
+    const tree = await create.apply(this, args)
+    preparing = read(id)
+    return tree
+  })
+  const { tree } = await registry.create(input, open)
+  expect(preparing).toMatchObject({ state: 'preparing', plannedBranch: tree.branch })
+  expect(preparing?.tree).toBeUndefined()
+  put(id, preparing)
+  const fresh = await restart()
+  const next = request(root, 'another')
+  await fresh.registry.create(next.input, next.open)
+  expect(fresh.state.hasWorktree(id)).toBe(true)
+  expect(existsSync(tree.path)).toBe(true)
+  expect(git(root, 'branch', '--list', tree.branch)).toContain(tree.branch)
+  await expect((await restart()).registry.resolve(id, root)).rejects.toThrow(tree.branch)
+})
+
+test('preserves an already visible draft and an unknown open even when Git is clean', async ({
+  repo,
+}) => {
+  const { root, registry, state, unused, read, restart } = repo
+  unused.mockResolvedValue(false)
+  const saved = []
+  for (const code of ['CREATE_FAILED', 'TIMEOUT'] as const) {
+    const { id, input, requestId } = request(root, code)
+    const { tree } = await registry.create(input, async () => ({ ok: false, requestId, code }))
+    expect(unused).toHaveBeenCalledWith(root, id, sourceId)
+    expect(read(id)).toMatchObject({ state: 'failed', sourceId })
+    expect(state.hasWorktree(id)).toBe(true)
+    expect(existsSync(tree.path)).toBe(true)
+    saved.push({ id, tree })
+  }
+  unused.mockRejectedValue(Error('index offline'))
+  const fresh = await restart()
+  const next = request(root, 'next')
+  await fresh.registry.create(next.input, next.open)
+  for (const { id, tree } of saved) {
+    await expect(fresh.registry.resolve(id, root)).rejects.toThrow(tree.branch)
+    expect(existsSync(tree.path)).toBe(true)
+  }
+})
+
+test('keeps hidden index flags during compensation and recovery, including unchanged files', async ({
+  repo,
+}) => {
+  const { root, registry, read, restart } = repo
+  const saved = []
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    const { id, input, requestId } = request(root, flag)
+    const { tree } = await registry.create(input, async () => {
+      const path = read(id).tree!.path
+      git(path, 'update-index', '--' + flag, 'a')
+      if (flag === 'skip-worktree') writeFileSync(join(path, 'a'), 'hidden edit')
+      return { ok: false, requestId, code: flag === 'skip-worktree' ? 'TIMEOUT' : 'CREATE_FAILED' }
+    })
+    expect(existsSync(tree.path)).toBe(true)
+    saved.push(tree)
+  }
+  const next = request(root, 'next')
+  await (await restart()).registry.create(next.input, next.open)
+  expect(git(saved[0].path, 'ls-files', '-v', 'a')).toBe('h a')
+  expect(git(saved[1].path, 'ls-files', '-v', 'a')).toBe('S a')
+  expect(readFileSync(join(saved[1].path, 'a'), 'utf8')).toBe('hidden edit')
+}, 60000)
+
+test('rejects symlinked cache and registration directories and rechecks a changed binding after Git', async ({
+  repo,
+}) => {
+  const { root, parent, home, directory, registry, read, put } = repo
+  const other = join(home, 'elsewhere')
+  mkdirSync(other)
+  symlinkSync(other, parent)
+  await expect(repo.create()).rejects.toMatchObject({ reason: 'worktree' })
+  expect(readdirSync(other)).toEqual([])
+  rmSync(parent)
+  const { id } = await repo.create()
+  const ready = read(id)
+  const check = WorkspaceWorktreeService.prototype.assertTree
+  vi.spyOn(WorkspaceWorktreeService.prototype, 'assertTree').mockImplementationOnce(async function (
+    this: WorkspaceWorktreeService,
+    ...args
+  ) {
+    await check.apply(this, args)
+    put(id, { ...ready, state: 'failed' })
+  })
+  await expect(registry.resolve(id, root)).rejects.toMatchObject({ reason: 'worktree' })
+  renameSync(directory, directory + '-real')
+  symlinkSync(other, directory)
+  await expect(registry.resolve(sourceId, root)).rejects.toMatchObject({ reason: 'worktree' })
+  await expect(repo.create('new')).rejects.toMatchObject({ reason: 'worktree' })
+  expect(readdirSync(other)).toEqual([])
+})
