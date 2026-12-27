@@ -1,3 +1,4 @@
+import { LocalDelegation } from '../session-delegation/local'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { pdfReadModule } from '../pdf/pdf-read-module'
@@ -83,7 +84,17 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     runtime.toolHost.registerModule(new CodexHostDelegateToolModule(codexHostDelegation))
     runtime.toolHost.registerModule(new SshHostsToolModule(() => runtime.hostService))
     if (runtime.sessionOpenCoordinator) {
-      runtime.toolHost.registerModule(new StudioSessionToolModule(runtime.sessionOpenCoordinator))
+      const delegation = runtime.agentRuntimeStateStore
+        ? new LocalDelegation(
+            runtime.sessionOpenCoordinator.records,
+            runtime.agentRuntimeStateStore,
+            runtime.sessionOpenCoordinator,
+            () => runtime.agentBridge,
+          )
+        : undefined
+      runtime.toolHost.registerModule(
+        new StudioSessionToolModule(runtime.sessionOpenCoordinator, delegation),
+      )
     }
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {

@@ -1,3 +1,5 @@
+import { delegate, delegateNames, delegateTools, localCaller } from './delegate'
+import type { LocalDelegation } from '../../../session-delegation/local'
 import { isInteractiveRun, isLocalProjectRun } from '../../../agent-core/tools/run-access'
 import type { SessionOpenCoordinator } from '../../../agent/session-open-coordinator'
 import {
@@ -14,7 +16,7 @@ import type {
   ToolModule,
 } from '../../types'
 
-export const STUDIO_SESSION_TOOL_NAMES = ['studio_new_session'] as const
+export const STUDIO_SESSION_TOOL_NAMES = ['studio_new_session', ...delegateNames] as const
 
 const STUDIO_NEW_SESSION_DESCRIPTION =
   '在 CCLink Studio 当前项目里新开一个独立的会话窗口，并可带入整理好的上下文草稿或直接发起首轮对话。' +
@@ -59,12 +61,16 @@ const TOOLS: ToolDefinition[] = [
 
 export class StudioSessionToolModule implements ToolModule {
   readonly name = 'studio-session'
-  readonly tools = TOOLS
-
-  constructor(private readonly coordinator: SessionOpenCoordinator) {}
+  readonly tools: ToolDefinition[]
+  constructor(
+    private readonly coordinator: SessionOpenCoordinator,
+    private readonly delegation?: LocalDelegation,
+  ) {
+    this.tools = delegation ? [...TOOLS, ...delegateTools] : TOOLS
+  }
 
   isVisible(context?: ToolExecutionContext): boolean {
-    return !!context?.agentBackend && isLocalProjectRun(context)
+    return !!localCaller(context)
   }
 
   unavailableReason(context?: ToolExecutionContext): string | undefined {
@@ -75,6 +81,21 @@ export class StudioSessionToolModule implements ToolModule {
   }
 
   getExecutionPolicy(_toolName: string, params: Record<string, unknown>): ToolExecutionPolicy {
+    if (_toolName !== 'studio_new_session') {
+      const read = delegateTools.find((t) => t.name === _toolName)?.annotations.readOnlyHint
+      return {
+        requireConfirmation: false,
+        riskLevel: read ? 'read' : 'write',
+        summary: [
+          { label: '操作', value: _toolName },
+          ...['sessionId', 'harness', 'task', 'message'].flatMap((key) =>
+            typeof params[key] === 'string'
+              ? [{ label: key, value: params[key].slice(0, 240) }]
+              : [],
+          ),
+        ],
+      }
+    }
     const prompt = typeof params['prompt'] === 'string' ? params['prompt'].trim() : ''
     const title = typeof params['title'] === 'string' ? params['title'].trim() : ''
     const send = typeof params['send'] === 'boolean' ? params['send'] : prompt.length > 0
@@ -101,7 +122,9 @@ export class StudioSessionToolModule implements ToolModule {
     toolName: string,
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
-  ): Promise<AgentOpenSessionResult> {
+  ): Promise<AgentOpenSessionResult | Awaited<ReturnType<typeof delegate>>> {
+    if (toolName !== 'studio_new_session' && this.delegation)
+      return delegate(this.delegation, toolName, params, context)
     if (toolName !== 'studio_new_session') {
       return {
         requestId: '',
@@ -111,7 +134,7 @@ export class StudioSessionToolModule implements ToolModule {
       }
     }
 
-    if (!context?.agentBackend || !isLocalProjectRun(context) || !context.conversationId) {
+    if (!localCaller(context) || !context?.conversationId) {
       return {
         requestId: '',
         ok: false,

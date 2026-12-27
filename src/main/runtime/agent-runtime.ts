@@ -130,6 +130,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           getWorkspacePath: () =>
             runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
           onRunStatus: (run) => {
+            runtime.sessionOpenCoordinator?.runChanged()
             runtime.scheduledTaskService?.reminders?.notifications.run(run)
             if (run.status !== 'running' && run.status !== 'cancelling') {
               runtime.personalApp?.memory?.agent.end(run.conversationId, run.runId)

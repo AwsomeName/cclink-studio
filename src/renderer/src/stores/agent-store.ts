@@ -243,6 +243,7 @@ interface AgentState {
 
   // --- 当前/指定会话 Actions ---
   setProductContext: (id: string, context?: ProductContext) => void
+  projectDelegation: (id: string, parentId: string) => void
   setInput: (text: string, conversationId?: string) => void
   setSupplementSupported: (
     supported: boolean,
@@ -2198,6 +2199,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     )
   },
 
+  projectDelegation: (id, parentId) =>
+    set((state) => updateConversation(state, id, (c) => ({ ...c, delegationParentId: parentId }))),
   addUserMessage: (content, conversationId, resources) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) =>

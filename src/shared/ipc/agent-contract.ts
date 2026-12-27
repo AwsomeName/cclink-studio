@@ -6,6 +6,7 @@ import { categories } from '../mcp-directory'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
+import { sessionViewResponseSchema } from './agent-session-view'
 import { agentOpenSessionResponseSchema } from './agent-session-open'
 import {
   agentIpc,
@@ -280,6 +281,10 @@ export const agentIpcContracts = {
       z.boolean().parse(args[1]),
       z.boolean().optional().parse(args[2]),
     )
+  }),
+  resolveSessionView: bindIpcParser(agentIpc.resolveSessionView, (args) => {
+    requireArgs(args, 1, agentIpc.resolveSessionView.channel)
+    return ipcArgs(sessionViewResponseSchema.parse(args[0]))
   }),
   resolveOpenSession: bindIpcParser(agentIpc.resolveOpenSession, (args) => {
     requireArgs(args, 1, agentIpc.resolveOpenSession.channel)

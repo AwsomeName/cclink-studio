@@ -467,6 +467,12 @@ export interface AgentApiContract {
     callback: (event: import('./ipc/agent').AgentConfirmationsInvalidatedEvent) => void,
   ): () => void
   resolveToolConfirmation(id: string, approved: boolean, alwaysAllow?: boolean): Promise<void>
+  onSessionViewRequest(
+    callback: (request: import('./ipc/agent-session-view').SessionViewRequest) => void,
+  ): () => void
+  resolveSessionView(
+    response: import('./ipc/agent-session-view').SessionViewResponse,
+  ): Promise<void>
   onOpenSessionRequest(
     callback: (request: import('./ipc/agent-session-open').AgentOpenSessionRequest) => void,
   ): () => void

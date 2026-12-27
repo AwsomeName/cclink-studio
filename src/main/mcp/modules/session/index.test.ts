@@ -1,3 +1,5 @@
+import { fixture } from '../../../session-delegation/local-test-fixture'
+import { delegateNames } from './delegate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { McpToolHost, type ToolPermissionController } from '../../../agent-core/tools/tool-host'
 import type { PermissionMode, ToolExecutionContext } from '../../../agent-core/tools/types'
@@ -11,7 +13,7 @@ function makeContext(
   return {
     agentBackend: 'codex',
     permissionMode,
-    conversationId: 'conv-source',
+    conversationId: 'agent-1-source',
     agentRunId: 'run-1',
     trustedWorkspace: {
       kind: 'local',
@@ -51,6 +53,7 @@ describe('StudioSessionToolModule unified authorization regression', () => {
   let requestOpenSession: ReturnType<typeof vi.fn>
   let host: McpToolHost | null = null
   let port = 0
+  let local: Awaited<ReturnType<typeof fixture>>
 
   beforeEach(async () => {
     mode = 'full'
@@ -74,11 +77,15 @@ describe('StudioSessionToolModule unified authorization regression', () => {
       sessionId: 'conv-new',
       focused: true,
     }))
+    local = await fixture()
     host = new McpToolHost(permission)
     host.registerModule(
-      new StudioSessionToolModule({
-        requestOpenSession,
-      } as unknown as SessionOpenCoordinator),
+      new StudioSessionToolModule(
+        {
+          requestOpenSession,
+        } as unknown as SessionOpenCoordinator,
+        local.service,
+      ),
     )
     port = await host.start()
   })
@@ -86,6 +93,56 @@ describe('StudioSessionToolModule unified authorization regression', () => {
   afterEach(async () => {
     await host?.stop()
     host = null
+  })
+
+  it('authorizes all five tools through the broker on each turn and runs the local adapter', async () => {
+    const call = (
+      token: string,
+      name = 'studio_delegate_start',
+      args: Record<string, unknown> = { task: '检查', wait: false },
+    ) => callMcp(port, token, 'tools/call', { name, arguments: args })
+    for (const next of ['full', 'auto', 'strict', 'full'] as const) {
+      mode = next
+      allowConfirm = false
+      const token = host!.createToolSession(makeContext(mode))
+      const names = (await callMcp(port, token, 'tools/list')).result!.tools!.map((t) => t.name)
+      expect(names).toEqual(expect.arrayContaining(delegateNames))
+      const res = await call(token)
+      if (mode === 'strict') {
+        expect(res.result?.isError).toBe(true)
+        continue
+      }
+      const result = JSON.parse(res.result!.content![0].text!)
+      expect(result).toMatchObject({ ok: true, status: 'running' })
+      const read = await call(token, 'studio_delegate_read', { sessionId: result.sessionId })
+      expect(JSON.parse(read.result!.content![0].text!)).toMatchObject({
+        ok: true,
+        status: 'running',
+      })
+    }
+    expect(local.startStudioRun).toHaveBeenCalledTimes(3)
+    expect(requestConfirmation).toHaveBeenCalledOnce()
+    const token = host!.createToolSession(makeContext('full'))
+    const forged = await call(token, 'studio_delegate_start', { task: '检查', project: '/other' })
+    expect(JSON.parse(forged.result!.content![0].text!)).toMatchObject({
+      ok: false,
+      code: 'INVALID_INPUT',
+    })
+    for (const override of [
+      { conversationId: 'owner-desk-x' },
+      { conversationId: 'bot-worker-x' },
+      { trustedWorkspace: { kind: 'global' as const, workspaceKey: null } },
+      {},
+    ]) {
+      if (!Object.keys(override).length) host!.setModuleEnabled('studio-session', false)
+      const denied = host!.createToolSession(makeContext('full', override))
+      const names = (await callMcp(port, denied, 'tools/list')).result!.tools!.map((t) => t.name)
+      for (const name of delegateNames) {
+        expect(names).not.toContain(name)
+        expect((await call(denied, name)).result?.isError).toBe(true)
+      }
+    }
+    expect(local.startStudioRun).toHaveBeenCalledTimes(3)
   })
 
   it('executes directly in full access mode without confirmation', async () => {
@@ -109,7 +166,7 @@ describe('StudioSessionToolModule unified authorization regression', () => {
     expect(requestOpenSession).toHaveBeenCalledWith({
       workspaceKind: 'local',
       workspaceKey: '/workspace/demo',
-      sourceConversationId: 'conv-source',
+      sourceConversationId: 'agent-1-source',
       title: 'Claude SDK 讨论',
       prompt: '核查 @anthropic-ai/claude-agent-sdk 依赖',
       send: true,

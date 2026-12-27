@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { applyAgentExternalRunToStore } from '../../bootstrap/use-agent-stream-events'
+import {
+  applyAgentExternalRunToStore,
+  localSessionView,
+} from '../../bootstrap/use-agent-stream-events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
@@ -142,6 +145,7 @@ describe('handleAgentOpenSessionRequest', () => {
       applyAgentExternalRunToStore({
         conversationId: result.sessionId!,
         runId: 'child',
+        parentId: sourceConversationId,
         origin: 'session-delegation',
         title: '检查',
         text: '列出文件',
@@ -152,6 +156,10 @@ describe('handleAgentOpenSessionRequest', () => {
       expect(chat.runtime.workspaceRef).toEqual(localRef)
       expect(chat.messages.at(-1)?.rawText).toBe('列出文件')
       expect(chat.input).toBe('')
+      expect(chat.delegationParentId).toBe(sourceConversationId)
+      const query = { requestId: 'view', conversationId: chat.id, workspacePath: localKey }
+      expect(localSessionView(query)).toMatchObject({ turnCount: 1, reply: '' })
+      expect(localSessionView({ ...query, workspacePath: '/second' })).toBeNull()
       expect(mocks.send).not.toHaveBeenCalled()
       expect(mocks.revealAgentChatAndFocus).not.toHaveBeenCalled()
       expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(activeWorkspaceRef)

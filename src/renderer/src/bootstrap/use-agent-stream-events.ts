@@ -487,6 +487,56 @@ export function applyAgentErrorToStore(
   )
 }
 
+export function localSessionView(
+  request: import('@shared/ipc/agent-session-view').SessionViewRequest,
+): import('@shared/ipc/agent-session-view').SessionViewResponse['view'] {
+  const state = useAgentStore.getState()
+  const chat = state.conversations[request.conversationId]
+  const ref = chat?.runtime.workspaceRef
+  if (
+    !chat ||
+    chat.archivedAt ||
+    chat.managedBy === 'bot' ||
+    chat.supervisorRef ||
+    chat.hubSource ||
+    chat.surface !== 'assistant-panel' ||
+    ref?.kind !== 'local' ||
+    ref.path !== request.workspacePath ||
+    !chat.runtimeBinding
+  )
+    return null
+  const pending = state.pendingConfirmations.find(
+    (c) => c.conversationId === chat.id && (!c.runId || c.runId === chat.activeRunId),
+  )
+  const messages = chat.messages
+  let start = messages.length
+  while (start > 0 && messages[start - 1].role !== 'user') start--
+  const reply = messages
+    .slice(start)
+    .filter((m) => m.role === 'assistant')
+    .map((m) => m.rawText)
+    .join('\n\n')
+  return {
+    runtimeBinding: chat.runtimeBinding,
+    configuration: chat.configuration,
+    modelId: chat.modelOverride,
+    lastRunId: chat.lastRunId,
+    busy: !!(
+      chat.activeRunId ||
+      chat.loading ||
+      chat.queuedMessages?.length ||
+      chat.queuedMessageDispatchId
+    ),
+    turnCount: messages.filter((m) => m.role === 'user').length,
+    reply: pending ? '' : reply.slice(0, 24001),
+    waiting: pending
+      ? pending.toolName === 'AskUserQuestion'
+        ? 'waiting_question'
+        : 'waiting_approval'
+      : undefined,
+  }
+}
+
 /**
  * A run started by Studio's main process (ADR 0039). Creates the conversation record if needed
  * and shows what was sent; the run itself is then adopted through the normal run-status and
@@ -505,7 +555,9 @@ export function applyAgentExternalRunToStore(
       store.addSystemMessage('会话启动失败：' + event.failed, chat.id)
       if (!chat.input) store.setInput(event.text, chat.id)
     } else {
-      if (chat.input === event.text) store.setInput('', chat.id)
+      if (event.parentId) store.projectDelegation(chat.id, event.parentId)
+      if (chat.input === event.text && !chat.messages.some((m) => m.role === 'user'))
+        store.setInput('', chat.id)
       store.addUserMessage(event.text, chat.id)
     }
     return
@@ -656,6 +708,12 @@ export function useAgentStreamEvents(): void {
       },
     )
 
+    const offView = window.cclinkStudio.agent.onSessionViewRequest((request) => {
+      stream.flush()
+      void window.cclinkStudio.agent
+        .resolveSessionView({ requestId: request.requestId, view: localSessionView(request) })
+        .catch(() => {})
+    })
     const offOpenSession = window.cclinkStudio.agent.onOpenSessionRequest((request) => {
       stream.flush()
       void handleAgentOpenSessionRequest(request)
@@ -708,6 +766,7 @@ export function useAgentStreamEvents(): void {
       offRunStatus()
       offExternalRun()
       offConfirmation()
+      offView()
       offOpenSession()
       offInvalidated()
       window.removeEventListener('focus', refreshPermission)

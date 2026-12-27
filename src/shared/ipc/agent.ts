@@ -313,6 +313,10 @@ export const agentIpc = {
     [id: string, approved: boolean, alwaysAllow?: boolean],
     void
   >('agent:resolveToolConfirmation'),
+  resolveSessionView: defineIpcCall<
+    [response: import('./agent-session-view').SessionViewResponse],
+    void
+  >('agent:resolveSessionView'),
   resolveOpenSession: defineIpcCall<
     [response: import('./agent-session-open').AgentOpenSessionResult],
     void
@@ -346,6 +350,7 @@ export const agentIpcEvents = {
   confirmationsInvalidated: 'agent:confirmationsInvalidated',
   reviewsChanged: 'agent:reviewsChanged',
   externalRun: 'agent:externalRun',
+  sessionViewRequest: 'agent:sessionViewRequest',
   openSessionRequest: 'agent:openSessionRequest',
 } as const
 
@@ -358,6 +363,7 @@ export interface AgentIpcEventPayloads {
   [agentIpcEvents.confirmationsInvalidated]: AgentConfirmationsInvalidatedEvent
   [agentIpcEvents.reviewsChanged]: true
   [agentIpcEvents.externalRun]: AgentExternalRunEvent
+  [agentIpcEvents.sessionViewRequest]: import('./agent-session-view').SessionViewRequest
   [agentIpcEvents.openSessionRequest]: import('./agent-session-open').AgentOpenSessionRequest
 }
 
@@ -371,6 +377,7 @@ export interface AgentExternalRunEvent {
   conversationId: string
   runId: string
   origin: 'owner' | 'bot-supervisor' | 'session-delegation'
+  parentId?: string
   managedBy?: 'user' | 'bot'
   supervisorRef?: SupervisorRef
   workspacePath?: string
@@ -383,6 +390,10 @@ export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEven
   if (!isAgentEventObject(value)) return null
   return isBoundedIpcEventString(value['conversationId'], 512) &&
     isBoundedIpcEventString(value['runId'], 512) &&
+    (value.parentId === undefined ||
+      (value.origin === 'session-delegation' &&
+        isBoundedIpcEventString(value.parentId, 512) &&
+        ordinaryAgentChat(value.parentId))) &&
     (value.origin === 'owner'
       ? (value.managedBy === undefined || value.managedBy === 'user') &&
         value.supervisorRef === undefined &&

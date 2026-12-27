@@ -1,3 +1,4 @@
+import { handoffKindOf, handoffLabels } from '@shared/agent-handoff'
 import { messageSummary } from './pasted-text'
 import { localSessionSortTime } from './session-order'
 import type { SessionNode } from './session-groups'
@@ -139,13 +140,27 @@ interface LocalNode extends SessionNode {
 }
 
 /** A local conversation in the shared session model. One conversation keeps its history when it
- * changes the AI, and no local runtime records delegated sessions, so there is no relation. */
+ * changes the AI. Only main-issued delegation links nest separate conversations. */
 export function localSessionNode(
   conversation: AgentConversationState,
   activeId: string,
   pending: ReturnType<typeof useAgentStore.getState>['pendingConfirmations'],
 ): LocalNode {
+  const harness = handoffKindOf(conversation.runtimeBinding)
+  const scope = conversationWorkspaceKey(conversation)
   return {
+    ...(scope && harness
+      ? {
+          relation: {
+            scope,
+            harness,
+            label: handoffLabels[harness],
+            ...(conversation.delegationParentId
+              ? { delegation: { parentId: conversation.delegationParentId } }
+              : {}),
+          },
+        }
+      : {}),
     id: conversation.id,
     title: conversation.title,
     badge: conversation.archivedAt ? null : conversationActivityBadge(conversation, pending),

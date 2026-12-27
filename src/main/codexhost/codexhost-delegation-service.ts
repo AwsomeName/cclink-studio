@@ -16,61 +16,34 @@ import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import { scopedSessionId, sessionKey } from './codexhost-session-key'
 import { CodexHostSessionError } from './codexhost-session-service'
 
-export const MAX_DELEGATE_TASK_LENGTH = 20_000
-export const MAX_DELEGATE_WAIT_MS = 600_000
-export const DEFAULT_DELEGATE_WAIT_MS = 300_000
-export const MAX_DELEGATE_PARALLEL_SESSIONS = 12
-const MAX_REPLY_CHARS = 24_000
-const MAX_COMMAND_OUTPUT_CHARS = 1_500
-const POLL_FALLBACK_MS = 3_000
-/** A streaming turn emits many events; never turn each one into a remote read. */
-const MIN_REFRESH_GAP_MS = 400
+import {
+  type DelegatedSessionSnapshot,
+  type TrackedDelegation,
+  type DelegatedInteractionSummary,
+  type DelegatedCommandStepSummary,
+  clipText,
+  MAX_DELEGATE_TASK_LENGTH,
+  formatSnapshot,
+  followSubmitted,
+  waitForSessions,
+  sessionIds,
+  turnStatus,
+} from '../session-delegation/delegation'
+export {
+  MAX_DELEGATE_TASK_LENGTH,
+  MAX_DELEGATE_WAIT_MS,
+  DEFAULT_DELEGATE_WAIT_MS,
+  MAX_DELEGATE_PARALLEL_SESSIONS,
+  type DelegatedSessionSnapshot,
+  type DelegatedSessionStatus,
+  type DelegatedInteractionSummary,
+  type DelegatedCommandStepSummary,
+} from '../session-delegation/delegation'
+import type { DelegatedSessionStatus } from '../session-delegation/delegation'
+
+const MAX_COMMAND_OUTPUT_CHARS = 1500
 const MAX_TRACKED_SESSIONS = 500
 const DELEGATION_ORIGIN_TAG = '[CCLink Studio 跨主机任务]'
-
-export type DelegatedSessionStatus =
-  | 'running'
-  | 'completed'
-  | 'waiting_approval'
-  | 'waiting_question'
-  | 'interrupted'
-  | 'failed'
-  | 'offline'
-  | 'unknown'
-
-export interface DelegatedInteractionSummary {
-  requestId: string | number
-  title: string
-  description: string
-  questions?: Array<{ id: string; prompt: string; choices: string[] }>
-  actions: Array<{ id: string; label: string }>
-}
-
-export interface DelegatedCommandStepSummary {
-  command: string
-  status: string
-  exitCode?: number
-  outputSnippet?: string
-}
-
-export interface DelegatedSessionSnapshot {
-  sessionId: string
-  machineId: string
-  machineName: string
-  workspacePath: string
-  harness: string
-  status: DelegatedSessionStatus
-  link: string
-  activeTurnId?: string
-  turnCount: number
-  reply: string
-  replyTruncated?: boolean
-  recentCommands: DelegatedCommandStepSummary[]
-  changedFiles: string[]
-  pendingInteractions: DelegatedInteractionSummary[]
-  error?: string
-  actionHint?: string
-}
 
 export interface AuthorizedCodexHostInfo {
   machineId: string
@@ -141,26 +114,11 @@ export interface CodexHostDelegationServiceOptions {
   now?: () => number
 }
 
-interface TrackedDelegation {
-  sessionId: string
-  machineId: string
-  machineName: string
-  workspacePath: string
-  harness: string
-  /** Submitted here but not yet seen in a snapshot: an older finished turn is not its result. */
-  pendingTurnId?: string
-}
-
 function normalizeText(value: string): string {
   return value
     .trim()
     .toLowerCase()
     .replace(/[\s_-]+/g, '')
-}
-
-function clipText(value: string, max: number): { text: string; truncated: boolean } {
-  if (value.length <= max) return { text: value, truncated: false }
-  return { text: `${value.slice(0, max)}\n…(已截断，共 ${value.length} 字符)`, truncated: true }
 }
 
 function remoteRefFor(machineId: string, path: string): RemoteWorkspaceRef {
@@ -171,37 +129,6 @@ function remoteRefFor(machineId: string, path: string): RemoteWorkspaceRef {
     workspaceId: path,
     path,
   }
-}
-
-function emptySnapshot(
-  meta: TrackedDelegation,
-  facts: Partial<DelegatedSessionSnapshot> = {},
-): DelegatedSessionSnapshot {
-  return {
-    sessionId: meta.sessionId,
-    machineId: meta.machineId,
-    machineName: meta.machineName,
-    workspacePath: meta.workspacePath,
-    harness: meta.harness,
-    status: 'unknown',
-    link: 'offline',
-    turnCount: 0,
-    reply: '',
-    recentCommands: [],
-    changedFiles: [],
-    pendingInteractions: [],
-    ...facts,
-  }
-}
-
-function isTerminalOrActionable(status: DelegatedSessionStatus): boolean {
-  return (
-    status === 'completed' ||
-    status === 'waiting_approval' ||
-    status === 'waiting_question' ||
-    status === 'interrupted' ||
-    status === 'failed'
-  )
 }
 
 function deriveStatus(view: CodexHostSessionView, expectedTurnId?: string): DelegatedSessionStatus {
@@ -223,24 +150,7 @@ function deriveStatus(view: CodexHostSessionView, expectedTurnId?: string): Dele
       if (matched.state === 'waiting-approval') return 'waiting_approval'
       return 'running'
     }
-    switch (matched.state) {
-      case 'running':
-      case 'running-elsewhere':
-      case 'stopping':
-        return 'running'
-      case 'waiting-question':
-        return 'waiting_question'
-      case 'waiting-approval':
-        return 'waiting_approval'
-      case 'completed':
-        return 'completed'
-      case 'interrupted':
-        return 'interrupted'
-      case 'failed':
-        return 'failed'
-      default:
-        return view.link === 'offline' || view.link === 'reconnecting' ? 'offline' : 'unknown'
-    }
+    return turnStatus(matched.state, view.link)
   }
   const latest = view.turns.at(-1)
   if (view.activeTurnId) {
@@ -251,24 +161,7 @@ function deriveStatus(view: CodexHostSessionView, expectedTurnId?: string): Dele
   if (!latest) {
     return view.link === 'offline' || view.link === 'auth-failed' ? 'offline' : 'unknown'
   }
-  switch (latest.state) {
-    case 'running':
-    case 'running-elsewhere':
-    case 'stopping':
-      return 'running'
-    case 'waiting-question':
-      return 'waiting_question'
-    case 'waiting-approval':
-      return 'waiting_approval'
-    case 'completed':
-      return 'completed'
-    case 'interrupted':
-      return 'interrupted'
-    case 'failed':
-      return 'failed'
-    default:
-      return view.link === 'offline' || view.link === 'reconnecting' ? 'offline' : 'unknown'
-  }
+  return turnStatus(latest.state, view.link)
 }
 
 function extractLatestReply(
@@ -276,13 +169,12 @@ function extractLatestReply(
   expectedTurnId?: string,
 ): {
   reply: string
-  replyTruncated: boolean
   recentCommands: DelegatedCommandStepSummary[]
   changedFiles: string[]
   error?: string
 } {
   const latest = expectedTurnId ? turns.find((turn) => turn.id === expectedTurnId) : turns.at(-1)
-  if (!latest) return { reply: '', replyTruncated: false, recentCommands: [], changedFiles: [] }
+  if (!latest) return { reply: '', recentCommands: [], changedFiles: [] }
 
   const assistantChunks: string[] = []
   const commands: DelegatedCommandStepSummary[] = []
@@ -306,10 +198,8 @@ function extractLatestReply(
     }
   }
 
-  const clipped = clipText(assistantChunks.join('\n\n'), MAX_REPLY_CHARS)
   return {
-    reply: clipped.text,
-    replyTruncated: clipped.truncated,
+    reply: assistantChunks.join('\n\n'),
     recentCommands: commands.slice(-10),
     changedFiles: [...files].slice(0, 50),
     ...(latest.error ? { error: latest.error } : {}),
@@ -689,28 +579,31 @@ export class CodexHostDelegationService {
 
     const scopedId = scopedSessionId(view.session.id) ? view.session.id : sessionKey(view.session)
 
-    return {
-      sessionId: scopedId,
-      machineId: view.session.machineId,
-      machineName,
-      workspacePath: view.session.workspacePath,
-      harness: view.session.harness,
-      status,
-      link: view.link,
-      ...(view.activeTurnId ? { activeTurnId: view.activeTurnId } : {}),
-      turnCount: view.turns.length,
-      reply: extracted.reply,
-      ...(extracted.replyTruncated ? { replyTruncated: true } : {}),
-      recentCommands: extracted.recentCommands,
-      changedFiles: extracted.changedFiles,
-      pendingInteractions,
-      ...(view.removed
-        ? { error: '远端会话已被删除' }
-        : extracted.error
-          ? { error: extracted.error }
-          : {}),
-      ...(actionHint ? { actionHint } : {}),
-    }
+    return formatSnapshot(
+      {
+        sessionId: scopedId,
+        machineId: view.session.machineId,
+        machineName,
+        workspacePath: view.session.workspacePath,
+        harness: view.session.harness,
+      },
+      {
+        status,
+        link: view.link,
+        ...(view.activeTurnId ? { activeTurnId: view.activeTurnId } : {}),
+        turnCount: view.turns.length,
+        reply: extracted.reply,
+        recentCommands: extracted.recentCommands,
+        changedFiles: extracted.changedFiles,
+        pendingInteractions,
+        ...(view.removed
+          ? { error: '远端会话已被删除' }
+          : extracted.error
+            ? { error: extracted.error }
+            : {}),
+        ...(actionHint ? { actionHint } : {}),
+      },
+    )
   }
 
   /**
@@ -842,26 +735,18 @@ export class CodexHostDelegationService {
     const { sessions } = this.requirePorts()
     const meta: TrackedDelegation = { ...session, pendingTurnId: turnId }
     this.rememberSession(meta)
-    try {
-      if (input.wait === false) {
-        const view = await sessions.readSession(meta.sessionId, false, true)
-        return this.settlePending(meta, view, turnId)
-      }
-      const [snapshot] = await this.waitSessions({
-        sessionIds: [meta.sessionId],
-        expectedTurns: turnId ? { [meta.sessionId]: turnId } : undefined,
-        timeoutMs: input.timeoutMs,
-        signal: input.signal,
-      })
-      return snapshot!
-    } catch (error) {
-      return emptySnapshot(meta, {
-        status: 'unknown',
-        error: error instanceof Error ? error.message : String(error),
-        actionHint:
-          '任务已提交到远端，但暂时读不到进度。请用此 sessionId 调用 codexhost_delegate_wait 或 codexhost_delegate_read 核对，不要重新发起。',
-      })
-    }
+    return followSubmitted(
+      meta,
+      input,
+      async () =>
+        this.settlePending(meta, await sessions.readSession(meta.sessionId, false, true), turnId),
+      () =>
+        this.waitSessions({
+          ...input,
+          sessionIds: [meta.sessionId],
+          expectedTurns: turnId ? { [meta.sessionId]: turnId } : undefined,
+        }),
+    )
   }
 
   /** Formats a view and forgets the pending turn once the remote has listed it. */
@@ -903,12 +788,7 @@ export class CodexHostDelegationService {
     signal?: AbortSignal
   }): Promise<DelegatedSessionSnapshot[]> {
     const { sessions } = this.requirePorts()
-    const ids = [...new Set(input.sessionIds.map((s) => s.trim()).filter(Boolean))]
-    if (!ids.length) throw new Error('至少需要提供一个 sessionId')
-    if (ids.length > MAX_DELEGATE_PARALLEL_SESSIONS) {
-      throw new Error(`单次最多同时等待 ${MAX_DELEGATE_PARALLEL_SESSIONS} 个远程会话`)
-    }
-
+    const ids = sessionIds(input.sessionIds)
     // Two spellings of one session (raw thread id and scoped key) must not be counted twice.
     const resolved = new Map<string, TrackedDelegation>()
     for (const id of ids) {
@@ -919,90 +799,20 @@ export class CodexHostDelegationService {
 
     const machineIds = [...new Set(metas.map((meta) => meta.machineId))]
     const releases: Array<() => void> = []
-    const timeoutMs = Math.min(
-      Math.max(1_000, input.timeoutMs ?? DEFAULT_DELEGATE_WAIT_MS),
-      MAX_DELEGATE_WAIT_MS,
-    )
-    const deadline = this.now() + timeoutMs
-
-    const latest = new Map<string, DelegatedSessionSnapshot>()
-    const settledIds = new Set<string>()
-
-    const refreshOne = async (meta: TrackedDelegation): Promise<void> => {
-      try {
-        // Withdrawing "交给 AI 使用" also stops a wait that is already running.
-        this.authorizedMachineById(meta.machineId)
-        const view = await sessions.readSession(meta.sessionId, false, true)
-        const snap = this.settlePending(meta, view, input.expectedTurns?.[meta.sessionId])
-        latest.set(meta.sessionId, snap)
-        if (isTerminalOrActionable(snap.status)) settledIds.add(meta.sessionId)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        const code = error instanceof CodexHostSessionError ? error.code : undefined
-        // A superseded read says nothing about the connection. The next round reads again.
-        if (code === 'STALE') return
-        if (code === 'OFFLINE') {
-          // Transient drop during reconnect: keep waiting, but never report it as still running.
-          latest.set(meta.sessionId, {
-            ...(latest.get(meta.sessionId) ?? emptySnapshot(meta)),
-            status: 'offline',
-            link: 'reconnecting',
-            error: message,
-            actionHint: '远程连接暂时中断，正在等待自动重连。',
-          })
-          return
-        }
-        latest.set(meta.sessionId, emptySnapshot(meta, { status: 'failed', error: message }))
-        settledIds.add(meta.sessionId)
-      }
-    }
-
     try {
-      for (const machineId of machineIds) releases.push(sessions.pinMachine(machineId))
-      // Initial authoritative read for all sessions in parallel.
-      await Promise.all(metas.map(refreshOne))
-
-      while (settledIds.size < metas.length && !input.signal?.aborted) {
-        const remaining = deadline - this.now()
-        if (remaining <= 0) break
-
-        await this.waitForEventOrTick(
-          sessions,
-          new Set(machineIds),
-          Math.min(remaining, POLL_FALLBACK_MS),
-          input.signal,
-        )
-        if (input.signal?.aborted) break
-
-        await Promise.all(metas.filter((meta) => !settledIds.has(meta.sessionId)).map(refreshOne))
-      }
-
-      const timedOut = settledIds.size < metas.length && !input.signal?.aborted
-      return metas.map((meta) => {
-        const snap = latest.get(meta.sessionId)
-        if (!snap) return emptySnapshot(meta, { actionHint: '未能读取远程会话状态，请稍后重试。' })
-        if (timedOut && snap.status === 'offline') {
-          return {
-            ...snap,
-            actionHint:
-              '等待已超时，远程主机仍未重连，远端任务状态未知。请稍后用此 sessionId 核对，不要重新发起。',
-          }
-        }
-        if (timedOut && snap.status === 'running') {
-          return {
-            ...snap,
-            actionHint:
-              '本次等待已超时，但远端任务仍在运行。可继续调用 codexhost_delegate_wait 等待完成，或调用 codexhost_delegate_interrupt 中断任务。',
-          }
-        }
-        if (input.signal?.aborted && snap.status === 'running') {
-          return {
-            ...snap,
-            actionHint:
-              '本地等待已取消，远端任务仍在运行。如需中止远端执行，请调用 codexhost_delegate_interrupt。',
-          }
-        }
-        return snap
+      for (const id of machineIds) releases.push(sessions.pinMachine(id))
+      return await waitForSessions(metas, input, {
+        now: this.now,
+        subscribe: (notify) =>
+          sessions.subscribe((event) => {
+            if (machineIds.includes(event.machineId)) notify()
+          }),
+        errorCode: (error) => (error instanceof CodexHostSessionError ? error.code : undefined),
+        read: async (meta) => {
+          this.authorizedMachineById(meta.machineId)
+          const view = await sessions.readSession(meta.sessionId, false, true)
+          return this.settlePending(meta, view, input.expectedTurns?.[meta.sessionId])
+        },
       })
     } finally {
       for (const release of releases) release()
@@ -1131,37 +941,5 @@ export class CodexHostDelegationService {
     } finally {
       this.inFlightSessions.delete(sessionId)
     }
-  }
-
-  private waitForEventOrTick(
-    sessions: CodexHostDelegationSessionsPort,
-    machineIds: Set<string>,
-    delayMs: number,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    return new Promise((resolve) => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        off()
-        signal?.removeEventListener('abort', finish)
-        resolve()
-      }
-      if (signal?.aborted) {
-        finish()
-        return
-      }
-      signal?.addEventListener('abort', finish, { once: true })
-      const started = Date.now()
-      let timer = setTimeout(finish, delayMs)
-      const off = sessions.subscribe((event) => {
-        if (done || !machineIds.has(event.machineId)) return
-        clearTimeout(timer)
-        const gap = Math.min(delayMs, MIN_REFRESH_GAP_MS) - (Date.now() - started)
-        timer = setTimeout(finish, Math.max(0, gap))
-      })
-    })
   }
 }

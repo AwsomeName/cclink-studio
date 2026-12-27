@@ -88,6 +88,7 @@ export interface ConversationBranch {
 }
 
 export interface AgentConversationState {
+  delegationParentId?: string
   managedBy?: 'user' | 'bot'
   supervisorRef?: import('@shared/bot-supervisor/bot-supervisor-types').SupervisorRef
   branch?: ConversationBranch

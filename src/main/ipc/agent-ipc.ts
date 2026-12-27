@@ -56,6 +56,9 @@ interface AgentIpcDeps {
   getAgentRoleRegistry?: () => AgentRoleRegistry | null
   getDefaultAgentRoleRef?: () => AgentRoleRef
   permissionManager: PermissionManager
+  resolveSessionView?: (
+    response: import('../../shared/ipc/agent-session-view').SessionViewResponse,
+  ) => void
   resolveOpenSession?: (
     response: import('../../shared/ipc/agent-session-open').AgentOpenSessionResult,
   ) => void
@@ -791,6 +794,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   })
 
   // 渲染进程回传「AI 新建会话」执行结果
+  handle(agentIpc.resolveSessionView, (_event, response) => deps.resolveSessionView?.(response))
   handle(agentIpc.resolveOpenSession, (_event, response) => {
     deps.resolveOpenSession?.(response)
   })

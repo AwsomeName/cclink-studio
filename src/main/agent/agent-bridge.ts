@@ -176,7 +176,7 @@ type StudioRun = {
   context?: AgentSendMessageContext
 } & (
   | { origin: 'owner' }
-  | { origin: 'session-delegation' }
+  | { origin: 'session-delegation'; parentId?: string }
   | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>)
 )
 
@@ -581,7 +581,11 @@ export class AgentBridge {
         runId,
         origin: input.origin,
         ...(input.origin === 'session-delegation' && input.context?.workspaceRef?.kind === 'local'
-          ? { managedBy: 'user' as const, workspacePath: input.context.workspaceRef.path }
+          ? {
+              managedBy: 'user' as const,
+              workspacePath: input.context.workspaceRef.path,
+              parentId: input.parentId,
+            }
           : {}),
         ...(dispatch && input.context?.workspaceRef?.kind === 'local'
           ? ({

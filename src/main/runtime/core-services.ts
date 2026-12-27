@@ -756,6 +756,7 @@ export async function bootstrapMainProcessServices(
       protectedRoots: [app.getPath('userData')],
     })
   const sessionOpenCoordinator = new SessionOpenCoordinator({
+    recordsFile: join(app.getPath('userData'), 'session-delegation.json'),
     bridge: () => runtime.agentBridge,
     state: () => runtime.agentRuntimeStateStore,
     issueAccess: issueMachineAccess,
@@ -1984,6 +1985,7 @@ export async function bootstrapMainProcessServices(
     getAgentRoleRegistry: () => runtime.agentRoleRegistry,
     getDefaultAgentRoleRef: () => runtime.settingsService!.getAll().defaultAgentRoleRef,
     permissionManager: runtime.permissionManager,
+    resolveSessionView: (response) => runtime.sessionOpenCoordinator?.resolveSessionView(response),
     resolveOpenSession: (response) => runtime.sessionOpenCoordinator?.resolveOpenSession(response),
     getSettingsService: () => runtime.settingsService,
     getMcpClientMgr: () => runtime.mcpClientMgr,

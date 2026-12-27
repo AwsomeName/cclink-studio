@@ -1,3 +1,5 @@
+import type { SessionViewResponse } from '../../shared/ipc/agent-session-view'
+import { DelegationRecords } from '../session-delegation/records'
 import { randomUUID } from 'node:crypto'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { toLocalRuntimeBinding } from '../../shared/ipc/agent-session-open'
@@ -27,6 +29,7 @@ export interface SessionOpenCoordinatorOptions {
     id: string,
     ref: LocalWorkspaceRef,
   ) => Promise<AgentSendMessageContext['machineAccess']>
+  recordsFile?: string
   timeoutMs?: number
 }
 
@@ -39,12 +42,15 @@ export class SessionOpenCoordinator {
   private readonly pending = new Map<string, PendingOpenSession>()
   private readonly timeoutMs: number
 
+  readonly records: DelegationRecords
   constructor(private readonly options: SessionOpenCoordinatorOptions) {
+    this.records = new DelegationRecords(options.recordsFile)
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 
   async requestOpenSession(
     input: Omit<AgentOpenSessionRequest, 'requestId'>,
+    delegation?: { runId: string; prepare: (id: string) => Promise<void> },
   ): Promise<AgentOpenSessionResult> {
     if (input.workspaceKind !== 'local' || !input.send || !input.prompt?.trim())
       return this.open(input)
@@ -65,6 +71,7 @@ export class SessionOpenCoordinator {
       const runtimeBinding =
         toLocalRuntimeBinding(input.harness) ??
         bridge.getStatus(source.conversationId).runtimeBinding
+      await delegation?.prepare(result.sessionId)
       await this.startLocalRun(
         result.sessionId,
         source.workspaceKey,
@@ -72,8 +79,10 @@ export class SessionOpenCoordinator {
         {
           runtimeBinding,
           sessionId: null,
+          runId: delegation?.runId,
         },
         input.title,
+        delegation ? source.conversationId : undefined,
       )
       return { ...result, mode: 'started' }
     } catch (error) {
@@ -96,6 +105,7 @@ export class SessionOpenCoordinator {
       'runtimeBinding' | 'sessionId' | 'runId' | 'configuration' | 'modelId' | 'skills'
     >,
     title = '新会话',
+    parentId?: string,
   ): Promise<string> {
     const workspaceRef = { kind: 'local', path } as const
     const machineAccess = await this.options.issueAccess?.(id, workspaceRef)
@@ -107,6 +117,7 @@ export class SessionOpenCoordinator {
       void bridge
         .startStudioRun({
           origin: 'session-delegation',
+          parentId,
           conversationId: id,
           title,
           text,
@@ -178,7 +189,47 @@ export class SessionOpenCoordinator {
     entry.resolve(result)
   }
 
+  private readonly listeners = new Set<() => void>()
+  subscribe(listener: () => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  runChanged() {
+    for (const listener of this.listeners) listener()
+  }
+  private readonly views = new Map<string, (response?: SessionViewResponse) => void>()
+  inspect(conversationId: string, workspacePath: string) {
+    const requestId = randomUUID()
+    return new Promise<SessionViewResponse['view']>((resolve, reject) => {
+      const window = this.options.getWindow()
+      if (!window || window.isDestroyed()) return reject(Error('会话窗口不可用'))
+      const timer = setTimeout(() => this.views.get(requestId)?.(), Math.min(this.timeoutMs, 3000))
+      this.views.set(requestId, (response) => {
+        clearTimeout(timer)
+        this.views.delete(requestId)
+        if (response) resolve(response.view)
+        else reject(Error('未收到会话快照'))
+      })
+      try {
+        window.webContents.send(agentIpcEvents.sessionViewRequest, {
+          requestId,
+          conversationId,
+          workspacePath,
+        })
+      } catch {
+        this.views.get(requestId)?.()
+      }
+    })
+  }
+  resolveSessionView(response: SessionViewResponse) {
+    this.views.get(response.requestId)?.(response)
+  }
+
   dispose(): void {
+    this.listeners.clear()
+    for (const finish of this.views.values()) finish()
     for (const [requestId, entry] of this.pending) {
       clearTimeout(entry.timeout)
       entry.resolve({

@@ -1,5 +1,6 @@
 import { reviewSchema } from '../shared/ai-review'
 import { ipcRenderer } from 'electron'
+import { sessionViewRequestSchema } from '../shared/ipc/agent-session-view'
 import { parseAgentOpenSessionRequest } from '../shared/ipc/agent-session-open'
 import {
   agentIpc,
@@ -169,6 +170,15 @@ export const agentApi: AgentApiContract = {
   },
   resolveToolConfirmation: (id, approved, alwaysAllow) =>
     invokeIpcContract(agentIpc.resolveToolConfirmation, id, approved, alwaysAllow),
+  onSessionViewRequest: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const request = sessionViewRequestSchema.safeParse(value)
+      if (request.success) callback(request.data)
+    }
+    ipcRenderer.on(agentIpcEvents.sessionViewRequest, listener)
+    return () => ipcRenderer.removeListener(agentIpcEvents.sessionViewRequest, listener)
+  },
+  resolveSessionView: (response) => invokeIpcContract(agentIpc.resolveSessionView, response),
   onOpenSessionRequest: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const data = parseAgentOpenSessionRequest(value)
