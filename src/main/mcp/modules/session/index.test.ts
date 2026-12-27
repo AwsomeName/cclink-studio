@@ -256,7 +256,7 @@ it('shows the complete watch scope on a valid strict card and executes cancellat
     expect(f.abort).not.toHaveBeenCalled()
   }))
 
-it('accepts watch=false for both submissions and rejects forged watch scope and future parameters', () =>
+it('accepts watch=false for both submissions and rejects forged watch scope and invalid worktree parameters', () =>
   withAuthorization(async (f) => {
     const token = f.issue('full')
     for (const name of ['studio_delegate_start', 'studio_delegate_send'] as const) {
@@ -286,7 +286,7 @@ it('accepts watch=false for both submissions and rejects forged watch scope and 
       ).toMatchObject({ code: 'INVALID_INPUT' })
     const prompt = localDelegationPrompt(await f.inventory(token), 'mcp_')
     expect(prompt).toMatch(/watch=false.*mcp_studio_delegate_watch.*mode=all/)
-    expect(prompt).not.toContain('worktree')
+    expect(prompt).toContain('worktree')
   }))
 
 it.each(['full', 'auto', 'strict'] as const)(
@@ -435,3 +435,118 @@ it('uses the same advance limit for reverse sends and new windows, without charg
     expect(f.startStudioRun).toHaveBeenCalledTimes(5)
     expect(f.cards).toHaveLength(9)
   }))
+
+it(
+  'checks worktree creation at the real broker before any allocation and routes nested sessions',
+  () =>
+    withAuthorization(async (f) => {
+      const { c, open, state } = f
+      const registry = open.worktrees!
+      const reserve = vi.spyOn(open.wake.guard, 'reserveFor')
+      const marker = vi.spyOn(state, 'setWorktree')
+      const create = vi.spyOn(registry, 'create')
+      f.git('commit', '-qm', 'initial', '--allow-empty')
+      const base = f.git('rev-parse', 'HEAD').trim()
+      const args = { task: 'edit', worktree: 'feature', base: 'main', wait: false, watch: false }
+      const strict = await f.nextTurn('strict')
+      const before = await f.effects()
+      expect(await f.call(strict, 'studio_delegate_start', args)).toMatchObject({ denied: true })
+      expect(await f.effects()).toEqual(before)
+      for (const spy of [reserve, marker, create, f.created]) expect(spy).not.toHaveBeenCalled()
+      expect(f.cards[0].summary).toEqual(
+        expect.arrayContaining([
+          { label: '分支', value: 'delegate/feature' },
+          { label: 'base', value: 'main' },
+        ]),
+      )
+      f.decide('allow')
+      const result = await f.call(strict, 'studio_delegate_start', args)
+      expect(result).toMatchObject({
+        ok: true,
+        worktree: { branch: 'delegate/feature', base },
+        warning: expect.stringContaining('没有强隔离'),
+      })
+      expect(result.parallelSessions).toBeUndefined()
+      const id = String(result.sessionId)
+      const tree = registry.treeFor(id, c.path)!
+      expect(state.hasWorktree(id)).toBe(true)
+      expect(create).toHaveBeenCalledOnce()
+      const run = state.getActiveRun(id)!
+      const child = (rootPath: string, execution?: 'session-worktree') =>
+        f.issue('full', {
+          conversationId: id,
+          agentRunId: run.runId,
+          workspaceKey: c.path,
+          trustedWorkspace: { kind: 'local', rootPath, workspaceKey: c.path, execution },
+        })
+      const full = await f.nextTurn('full')
+      expect(await f.call(strict, 'studio_delegate_start', args)).toMatchObject({ denied: true })
+      vi.spyOn(open, 'list').mockResolvedValueOnce([
+        {
+          sessionId: id,
+          title: 'feature',
+          runtimeBinding: { kind: 'codex' },
+          busy: true,
+          updatedAt: 1,
+        },
+      ])
+      expect(await f.call(full, 'studio_delegate_list')).toMatchObject({
+        sessions: [{ sessionId: id, isWorktree: true }],
+      })
+      const second = await f.call(full, 'studio_delegate_start', { ...args, worktree: 'sibling' })
+      const other = registry.treeFor(String(second.sessionId), c.path)!
+      for (const forged of [
+        child(c.path),
+        child(c.path, 'session-worktree'),
+        child(tree.path),
+        child(other.path, 'session-worktree'),
+      ]) {
+        expect(await f.inventory(forged)).toEqual([])
+        for (const name of names) expect(await f.call(forged, name)).toMatchObject({ denied: true })
+      }
+      const valid = child(tree.path, 'session-worktree')
+      expect((await f.inventory(valid)).map((t) => t.name).sort()).toEqual([...names].sort())
+      const nested = await f.call(valid, 'studio_delegate_start', {
+        task: 'continue',
+        wait: false,
+        watch: false,
+      })
+      expect(nested).toMatchObject({ ok: true, worktree: tree, parallelSessions: [id] })
+      const separate = await f.call(valid, 'studio_new_session', { prompt: 'hello', send: true })
+      expect(separate.ok).toBe(true)
+      expect(state.getActiveRun(String(separate.sessionId))?.workspaceKey).toBe(c.path)
+      expect(registry.isBound(String(separate.sessionId))).toBe(false)
+      for (const name of ['studio_delegate_read', 'studio_delegate_interrupt'] as const)
+        expect(await f.call(full, name, { sessionId: id })).toMatchObject({
+          ok: true,
+          worktree: tree,
+        })
+      expect(await f.call(full, 'studio_delegate_wait', { sessionIds: [id] })).toMatchObject({
+        allSettled: true,
+        sessions: [{ worktree: tree }],
+      })
+      expect(
+        await f.call(full, 'studio_delegate_send', {
+          sessionId: id,
+          message: 'again',
+          wait: false,
+        }),
+      ).toMatchObject({ ok: true, worktree: tree })
+      const foreign = 'agent-9-foreign'
+      await state.beginRun({ conversationId: foreign, runId: 'x', workspaceKey: '/foreign' })
+      await expect(
+        f.service.read({ id: foreign, path: '/foreign', runId: 'x' }, id),
+      ).rejects.toMatchObject({ reason: 'workspace' })
+      const auto = await f.nextTurn('auto')
+      expect(
+        await f.call(auto, 'studio_delegate_start', { ...args, worktree: 'auto' }),
+      ).toMatchObject({ ok: true, worktree: { branch: 'delegate/auto' } })
+      expect(f.cards).toHaveLength(2)
+      f.host.setModuleEnabled('studio-session', false)
+      expect(
+        await f.call(auto, 'studio_delegate_start', { ...args, worktree: 'disabled' }),
+      ).toMatchObject({ denied: true })
+      expect(f.git('branch', '--list', 'delegate/disabled')).toBe('')
+    }),
+  30000,
+)

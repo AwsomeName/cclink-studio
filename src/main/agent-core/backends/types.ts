@@ -89,6 +89,8 @@ export interface IAgentBackend {
 
 /** 单轮发送策略：由宿主根据 @ 资源 / scope 判定。 */
 export interface AgentSendOptions {
+  /** Main-process result of resolving the session registry. */
+  execution?: 'session-worktree'
   /** Main-issued local PCB run. */
   boardDesign?: import('../tools/types').ToolExecutionContext['boardDesign']
   /** Main-issued local chat tool surface, including verified project workers. */

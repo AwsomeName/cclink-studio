@@ -224,7 +224,13 @@ export abstract class AcpChatBackend implements IAgentBackend {
       agentGoal: o.agentGoal,
       workspaceKey: local ? workspaceKey : null,
       trustedWorkspace: local
-        ? { kind: 'local', rootPath: cwd, workspaceKey, machineAccess: o.machineAccess }
+        ? {
+            kind: 'local',
+            rootPath: cwd,
+            workspaceKey,
+            machineAccess: o.machineAccess,
+            ...(o.execution ? { execution: o.execution } : {}),
+          }
         : { kind: 'global', workspaceKey: null },
       ownerExternalInput: o.ownerExternalInput,
       agentScope: this.scope,

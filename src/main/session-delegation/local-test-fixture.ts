@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { SessionWorktreeRegistry } from './session-worktrees'
 import { vi } from 'vitest'
 import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
@@ -6,7 +8,7 @@ import { agentIpcEvents } from '../../shared/ipc/agent'
 import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
 import { LocalDelegation } from './local'
 
-export async function fixture(recordsFile?: string, path = '/workspace/demo') {
+export async function fixture(recordsFile?: string, path = '/workspace/demo', home?: string) {
   const notify = vi.fn()
   const notifyRemoteWaiting = vi.fn()
   let sequence = 0
@@ -22,9 +24,14 @@ export async function fixture(recordsFile?: string, path = '/workspace/demo') {
     accepted: true,
     run: await state.finishRun(id, runId, 'cancelled'),
   }))
-  const bridge = () => ({ startStudioRun, abort }) as never
+  const bridge = () =>
+    ({ startStudioRun, abort, getStatus: () => ({ runtimeBinding: { kind: 'codex' } }) }) as never
   const indexed = new Set<string>()
+  const worktrees = home
+    ? new SessionWorktreeRegistry(join(home, 'data'), state, { parent: join(home, 'trees') })
+    : undefined
   const open = new SessionOpenCoordinator({
+    worktrees,
     indexed: async (_, ids) => new Set(ids.filter((id) => indexed.has(id))),
     state: () => state,
     notify,

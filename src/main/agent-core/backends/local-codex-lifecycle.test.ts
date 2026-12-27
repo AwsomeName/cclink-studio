@@ -10,6 +10,7 @@ import { McpToolHost } from '../tools/tool-host'
 import { LocalCodexBackend } from './local-codex-backend'
 
 const fake = vi.hoisted(() => ({
+  processCwd: '',
   messages: [] as Array<{ method: string; params: Record<string, unknown> }>,
   replies: [] as unknown[],
   servers: [] as unknown[],
@@ -33,7 +34,9 @@ vi.mock('./codex-app-server', () => ({
     constructor(incoming: (message: CodexMessage) => void) {
       fake.incoming = incoming
     }
-    async start() {}
+    async start(cwd: string) {
+      fake.processCwd = cwd
+    }
     recordAccount() {}
     markReady() {}
     markRunSucceeded() {
@@ -544,6 +547,56 @@ describe('Codex lifecycle and authorization', () => {
     expect(fake.messages.some((message) => message.method === 'turn/start')).toBe(false)
   })
 
+  it.each([
+    { cwd: '/project' },
+    { runtimeWorkspaceRoots: ['/project'] },
+    { runtimeWorkspaceRoots: ['/tree', '/project'] },
+    { thread: { id: 'native-thread', cwd: '/project' } },
+    { runtimeWorkspaceRoots: undefined },
+  ])('rejects actual worktree resume mismatch before sending a turn: %j', async (bad) => {
+    const { backend } = fixture()
+    backend.setSessionId('native-thread')
+    fake.policyExtras = { cwd: '/tree', runtimeWorkspaceRoots: ['/tree'], ...bad }
+    await expect(
+      backend.sendMessage('continue', { workspacePath: '/tree', execution: 'session-worktree' }),
+    ).rejects.toMatchObject({ code: 'CODEX_PERMISSION_BOUNDARY_MISMATCH' })
+    expect(fake.messages.find((m) => m.method === 'thread/resume')?.params.cwd).toBe('/tree')
+    expect(
+      fake.messages.some((m) => m.method === 'turn/start' || m.method === 'thread/start'),
+    ).toBe(false)
+  })
+  it('starts and resumes Codex with checkout process cwd, verified server roots and original tool identity', async () => {
+    const { backend, host } = fixture()
+    const resourceContext = await buildAgentResourceContext({
+      message: '',
+      scope: { kind: 'all' },
+      browserTabId: null,
+      settings: DEFAULT_SETTINGS,
+      context: { workspaceRef: { kind: 'local', path: '/project' } },
+    })
+    resourceContext.workspace.rootPath = '/tree'
+    fake.policyExtras = { cwd: '/tree', runtimeWorkspaceRoots: ['/tree'] }
+    for (const method of ['thread/start', 'thread/resume']) {
+      fake.messages = []
+      const run = backend.sendMessage('go', { resourceContext, execution: 'session-worktree' })
+      await started()
+      expect(fake.processCwd).toBe('/tree')
+      expect(fake.messages.find((m) => m.method === method)?.params).toMatchObject(
+        fake.policyExtras,
+      )
+      expect(host.createToolSession).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          trustedWorkspace: expect.objectContaining({
+            rootPath: '/tree',
+            workspaceKey: '/project',
+            execution: 'session-worktree',
+          }),
+        }),
+      )
+      complete()
+      await run
+    }
+  })
   it('pins runtime roots to the current workspace on both create and resume', async () => {
     const { backend } = fixture()
     for (const method of ['thread/start', 'thread/resume']) {

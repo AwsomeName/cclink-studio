@@ -123,6 +123,7 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
     throw Error('已找不到唯一的原回复')
   const workspace = captureActiveWorkspaceTarget()
   const activeTab = useTabStore.getState().activeTabId
+  let draft: string | undefined
   pending.add(id)
   try {
     const result = await window.cclinkStudio.agent.branchConversation(id, {
@@ -132,6 +133,7 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
       fingerprint: c.sessionCompatibilityFingerprint,
     })
     if (!result.success) throw Error(result.error)
+    draft = result.conversationId
     const messages = structuredClone(c.messages.slice(0, index + 1))
     // Historical images are scoped to the owning conversation. Reuse only
     // verified Studio assets and never attach them as a new outgoing draft.
@@ -186,6 +188,8 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
         branchPoints: c.branchPoints?.slice(0, c.branchPoints.indexOf(point) + 1),
       },
     })
+    await persistConversationWorkspaceByKey(ref.path)
+    draft = undefined
     if (
       surface === 'center'
         ? useTabStore.getState().activeTabId === activeTab
@@ -193,7 +197,19 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
     )
       navigate(child, surface)
     if (missingImage) useToastStore.getState().show('分支已创建，部分历史图片无法预览', 'warning')
-    await persistConversationWorkspaceByKey(ref.path)
+  } catch (error) {
+    if (draft) {
+      const live = store().conversations[draft]
+      if (
+        !live ||
+        (live.branch?.sourceId === id &&
+          !conversationBusyStatus(live, store().pendingConfirmations))
+      ) {
+        if (live) store().closeConversation(draft)
+        await window.cclinkStudio.agent.closeConversation(draft)
+      }
+    }
+    throw error
   } finally {
     pending.delete(id)
   }

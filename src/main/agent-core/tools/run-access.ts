@@ -1,3 +1,4 @@
+import { projectIdentity } from './workspace-identity'
 import { isAbsolute } from 'node:path'
 import { toolBelongsToScope } from '../runtime/scope'
 import type { CloudWorkspaceInput } from '../../../shared/ipc/cloud-services'
@@ -123,7 +124,7 @@ export function cloudProjectAccess(c?: ToolExecutionContext) {
     c.forceVisibleBrowser
   )
     return
-  return { root: c.trustedWorkspace.rootPath, full: hasFullLocalAccess(c) }
+  return { root: projectIdentity(c.trustedWorkspace), full: hasFullLocalAccess(c) }
 }
 
 // Query actions can follow a still-open origin. Deployment reviews stay foreground-bound.
@@ -144,7 +145,7 @@ export function authorizeCloudRequest(
     c.conversationId === agent.conversation &&
     c.agentRunId === agent.run &&
     c.trustedWorkspace?.kind === 'local' &&
-    c.trustedWorkspace.rootPath === root &&
+    projectIdentity(c.trustedWorkspace) === root &&
     validToolGrant(c, 'cloud_manage')
   )
 }

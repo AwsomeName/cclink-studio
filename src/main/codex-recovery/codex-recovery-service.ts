@@ -148,6 +148,7 @@ export class CodexRecoveryService {
         if (!/^[a-zA-Z0-9_-]{1,200}$/.test(threadId)) throw Error('Invalid session id')
         key = source === 'studio' ? threadId : source + ':' + threadId
         if (wanted && !wanted.has(key)) return false
+        // Session worktrees share project ownership, never native recovery history.
         if (!isAbsolute(cwd) || (await canonicalPath(cwd)) !== target) return false
         if (hidden) hiddenIds.add(key)
         return !hidden

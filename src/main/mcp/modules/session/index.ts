@@ -84,7 +84,7 @@ export class StudioSessionToolModule implements ToolModule {
   }
 
   isVisible(context?: ToolExecutionContext): boolean {
-    const caller = localCaller(context)
+    const caller = localCaller(context, this.coordinator.worktrees)
     return !!caller && (!this.delegation || this.delegation.matchesCaller(caller, 'inventory'))
   }
 
@@ -106,6 +106,18 @@ export class StudioSessionToolModule implements ToolModule {
         riskLevel: read ? 'read' : 'write',
         summary: [
           { label: '操作', value: _toolName },
+          ...(_toolName === 'studio_delegate_start' && typeof params.worktree === 'string'
+            ? [
+                { label: '分支', value: 'delegate/' + params.worktree.slice(0, 48) },
+                {
+                  label: 'base',
+                  value:
+                    typeof params.base === 'string'
+                      ? params.base.slice(0, 200)
+                      : '当前执行目录 HEAD',
+                },
+              ]
+            : []),
           ...(watch
             ? [
                 { label: '目标数量', value: String(ids.length) },
@@ -160,7 +172,7 @@ export class StudioSessionToolModule implements ToolModule {
       }
     }
 
-    const caller = localCaller(context)
+    const caller = localCaller(context, this.coordinator.worktrees)
     if (!caller || !context?.conversationId) {
       return {
         requestId: '',
@@ -181,7 +193,7 @@ export class StudioSessionToolModule implements ToolModule {
       }
     }
 
-    const workspaceKey = workspaceRefKey({ kind: 'local', path: trustedWorkspace.rootPath })
+    const workspaceKey = workspaceRefKey({ kind: 'local', path: trustedWorkspace.workspaceKey })
     if (!workspaceKey) {
       return {
         requestId: '',

@@ -1,3 +1,5 @@
+import { executionRoot, projectIdentity } from '../agent-core/tools/workspace-identity'
+import type { SessionWorktreeRegistry } from './session-worktrees'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
 import { isLocalProjectRun } from '../agent-core/tools/run-access'
 import { randomUUID } from 'node:crypto'
@@ -22,7 +24,7 @@ import {
   type WaitOptions,
 } from './delegation'
 
-export function localCaller(context?: ToolExecutionContext) {
+export function localCaller(context?: ToolExecutionContext, registry?: SessionWorktreeRegistry) {
   const ws = context?.trustedWorkspace
   if (
     !context?.agentBackend ||
@@ -32,11 +34,17 @@ export function localCaller(context?: ToolExecutionContext) {
     !isLocalProjectRun(context) ||
     ws?.kind !== 'local' ||
     !ws.rootPath ||
-    ws.rootPath !== ws.workspaceKey
+    !ws.workspaceKey ||
+    (context.workspaceKey !== undefined && context.workspaceKey !== ws.workspaceKey) ||
+    (registry?.isBound(context.conversationId)
+      ? ws.execution !== 'session-worktree' ||
+        !registry.matches(context.conversationId, ws.workspaceKey, ws.rootPath)
+      : ws.rootPath !== ws.workspaceKey || !!ws.execution)
   )
     return
   return {
-    path: ws.rootPath,
+    path: projectIdentity(ws),
+    cwd: executionRoot(ws),
     id: context.conversationId,
     runId: context.agentRunId,
     signal: context.abortSignal,
@@ -46,6 +54,7 @@ export interface LocalCaller {
   id: string
   runId: string
   path: string
+  cwd?: string
   signal?: AbortSignal
 }
 function meta(sessionId: string, workspacePath: string, harness = '') {
@@ -82,6 +91,12 @@ export function localTurnStatus(
 }
 
 export class LocalDelegation {
+  caller(context?: ToolExecutionContext) {
+    return localCaller(context, this.open.worktrees)
+  }
+  private cwd(id: string, root: string) {
+    return this.open.worktrees?.isBound(id) ? this.open.worktrees.treeFor(id, root)?.path : root
+  }
   private scoped(c: LocalCaller) {
     const signal = this.open.localSignal
     return { ...c, signal: c.signal ? AbortSignal.any([c.signal, signal]) : signal }
@@ -96,6 +111,7 @@ export class LocalDelegation {
   // Backends can discover the catalog before a run exists. Never advertise it
   // against a conflicting binding, and require a live turn for every execution.
   matchesCaller(c: LocalCaller, phase: 'inventory' | 'execute') {
+    if ((c.cwd ?? c.path) !== this.cwd(c.id, c.path)) return false
     const run = this.state.getActiveRun(c.id)
     if (phase === 'inventory' && !run && !this.latest(c.id) && !this.state.getSession(c.id))
       return !c.signal?.aborted && ordinaryAgentChat(c.id)
@@ -181,7 +197,7 @@ export class LocalDelegation {
         busy: row.busy || this.sending.has(id) || this.state.hasActiveRuns(id),
         ...(parent && owned.has(parent) ? { parentSessionId: parent } : {}),
         isSelf: id === c.id,
-        isWorktree: false,
+        isWorktree: !!this.open.worktrees?.isBound(id),
         addressable: !reason,
         ...(reason ? { reason } : {}),
         updatedAt: row.updatedAt,
@@ -233,6 +249,7 @@ export class LocalDelegation {
     return formatSnapshot(meta(id, c.path, harness), {
       status,
       link: 'local',
+      ...this.open.worktrees?.turnFacts(id, c.path, run?.runId),
       turnCount: view.turnCount,
       ...(active ? { activeTurnId: run.runId } : {}),
       ...(active && view.waiting
@@ -376,7 +393,13 @@ export class LocalDelegation {
   async submit(
     caller: LocalCaller,
     input: WaitOptions & { watch?: boolean } & (
-        | { task: string; harness?: AgentOpenSessionHarness; reuseSession?: boolean }
+        | {
+            task: string
+            harness?: AgentOpenSessionHarness
+            reuseSession?: boolean
+            worktree?: string
+            base?: string
+          }
         | { sessionId: string; message: string }
       ),
   ) {
@@ -386,11 +409,22 @@ export class LocalDelegation {
     const text = 'task' in input ? input.task : input.message
     let id = 'sessionId' in input ? input.sessionId : ''
     let harness = 'task' in input ? (input.harness ?? 'codex') : ''
+    const worktree = 'task' in input ? input.worktree : undefined
+    if (
+      'task' in input &&
+      ((input.base !== undefined && !worktree) || (worktree !== undefined && input.reuseSession))
+    )
+      throw new DelegationRefusal(
+        'worktree',
+        'base 需要 worktree，独立目录不能与 reuseSession 同用',
+      )
+    let warning: string | undefined
     if ('task' in input && input.reuseSession) {
       for (const candidate of await this.records.children(c.id)) {
         const target = await this.target(c, candidate).catch(() => null)
         if (
           target &&
+          this.cwd(candidate, c.path) === (c.cwd ?? c.path) &&
           !target.view.busy &&
           !this.state.hasActiveRuns(candidate) &&
           target.harness === (harness === 'antigravity' ? 'agy' : harness)
@@ -468,7 +502,50 @@ export class LocalDelegation {
             harness: 'task' in input ? (input.harness ?? 'codex') : 'codex',
             title: text.split('\n')[0].slice(0, 64),
           },
-          { runId: turn, prepare, check: () => this.check(c) },
+          {
+            runId: turn,
+            prepare,
+            check: () => this.check(c),
+            ...(worktree !== undefined || this.open.worktrees?.isBound(c.id)
+              ? {
+                  withBinding: async (requestId, open) => {
+                    const registry = this.open.worktrees
+                    if (!registry) throw new DelegationRefusal('worktree', '独立目录登记服务不可用')
+                    if (worktree !== undefined) {
+                      const created = await registry.create(
+                        {
+                          sourceId: c.id,
+                          projectRoot: c.path,
+                          requestId,
+                          worktree,
+                          base: 'task' in input ? input.base : undefined,
+                        },
+                        open,
+                      )
+                      warning = created.warning
+                      return created.result
+                    }
+                    const child = 'agent-' + requestId
+                    const inherited = await registry.inherit(c.id, child, c.path)
+                    if (inherited.kind !== 'bound' || inherited.cwd !== c.cwd)
+                      throw new DelegationRefusal('worktree', '发起会话独立目录已变化')
+                    const result = await open()
+                    if (
+                      !result.ok &&
+                      !result.mode &&
+                      !result.sessionId &&
+                      result.requestId === requestId
+                    ) {
+                      if (result.code === 'NO_WORKSPACE')
+                        await registry.releaseInherited(child, c.path)
+                      else if (result.code === 'CREATE_FAILED')
+                        await registry.rollbackDraft(child, c.path, c.id)
+                    }
+                    return result
+                  },
+                }
+              : {}),
+          },
         )
         if (!created.ok || !id) throw Error(created.message ?? '委派启动失败')
       }
@@ -490,11 +567,15 @@ export class LocalDelegation {
               ? 'stale'
               : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
       if (watchError) lease?.release()
+      const cwd = this.cwd(id, c.path)
       const parallel = this.state
         .activeRuns()
         .filter((r) => r.workspaceKey === c.path)
         .map((r) => r.conversationId)
-        .filter((other) => other !== id && ordinaryAgentChat(other))
+        .filter(
+          (other) =>
+            other !== id && ordinaryAgentChat(other) && cwd && this.cwd(other, c.path) === cwd,
+        )
       const result = await followSubmitted(
         meta(id, c.path, harness),
         input,
@@ -503,14 +584,21 @@ export class LocalDelegation {
         true,
         watchError,
       )
+      const tree = result.worktree ?? this.open.worktrees?.treeFor(id, c.path)
+      const warnings = [
+        warning,
+        result.warning,
+        tree &&
+          '独立目录仅分开工作文件。完全访问或自动档获机器访问授权时没有强隔离，外部 MCP 不受目录限制。',
+        parallel.length ? '同项目还有其他会话正在运行，请注意并行修改冲突。' : undefined,
+      ]
+        .filter(Boolean)
+        .join('')
       return {
         ...result,
-        ...(parallel.length
-          ? {
-              parallelSessions: parallel,
-              warning: '同项目还有其他会话正在运行，请注意并行修改冲突。',
-            }
-          : {}),
+        ...(tree ? { worktree: tree } : {}),
+        ...(parallel.length ? { parallelSessions: parallel } : {}),
+        ...(warnings ? { warning: warnings } : {}),
       }
     } finally {
       lease?.release()

@@ -1836,6 +1836,7 @@ function createTrustedWorkspaceContext(
         (resourceWorkspace.rootPath ?? workspacePath) || resourceWorkspace.ref.path,
       ),
       workspaceKey: resourceWorkspace.key ?? resourceWorkspace.ref.path,
+      ...(options?.execution ? { execution: options.execution } : {}),
       ...(options?.machineAccess && !options.ownerDeskFiles
         ? { machineAccess: options.machineAccess }
         : {}),

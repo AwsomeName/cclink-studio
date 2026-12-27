@@ -98,6 +98,21 @@ describe('WorkspaceStateService', () => {
     expect(MissingConversationBaseError).toBe(CodecError)
     expect(new CodecError()).toBeInstanceOf(MissingConversationBaseError)
   })
+  it('rejects session checkout roots, descendants and aliases before creating project files', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const root = join(tempDir, '.cclink-worktrees', 'hash', 'session-worktree-test')
+    const child = join(root, 'child')
+    await mkdir(child, { recursive: true })
+    const alias = join(workspaceA, 'alias')
+    await symlink(child, alias)
+    for (const path of [root, child, alias]) {
+      await expect(service.getLocalProjectId(path)).rejects.toThrow('独立目录')
+      expect(await service.resolveLocalWorkspace(path)).toMatchObject({ valid: false })
+    }
+    expect(await readdir(root)).toEqual(['child'])
+    expect(await readdir(child)).toEqual([])
+  })
   it('rejects package roots and their aliases before registering projects', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

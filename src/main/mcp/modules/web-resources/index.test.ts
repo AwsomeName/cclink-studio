@@ -330,125 +330,129 @@ describe('WebResourceToolModule', () => {
     })
   })
 
-  it('opens one explicit account through the trusted visible-tab bridge without exposing profile data', async () => {
-    const accountId = '4fa85f64-5717-4562-b3fc-2c963f66afa6'
-    const affairId = '11111111-1111-4111-8111-111111111111'
-    const attemptId = '22222222-2222-4222-8222-222222222222'
-    const resolveLaunch = vi.fn(() => ({
-      success: true as const,
-      data: {
-        webResourceRef: { accountId },
-        title: 'Apple Developer',
-        entryUrl: 'https://developer.apple.com/account/private',
-        browserProfileId: 'secret-profile-id',
-      },
-    }))
-    const getSnapshot = vi.fn(() => ({
-      success: true as const,
-      data: {
-        schemaVersion: 3 as const,
-        revision: 1,
-        websites: [
-          {
-            id: 'website-1',
-            name: 'Apple Developer',
-            origin: 'https://developer.apple.com',
-            entryUrl: 'https://developer.apple.com/account/private',
-          },
-        ],
-        principals: [{ id: 'principal-1', kind: 'company', name: '张三公司' }],
-        accounts: [
-          {
-            id: accountId,
-            websiteId: 'website-1',
-            principalId: 'principal-1',
-            label: '发行账号',
-            browserProfileId: 'secret-profile-id',
-            loginConfirmedAt: '2026-08-18T01:00:00.000Z',
-          },
-        ],
-        accountGroups: [],
-      },
-    }))
-    const requestLaunch = vi.fn().mockResolvedValue({ tabId: 'account-tab' })
-    const waitForViewBinding = vi.fn().mockResolvedValue(true)
-    const startTask = vi.fn().mockReturnValue({ id: 'browser-task' })
-    const updateCorrelation = vi.fn()
-    const resolveAllowedOrigins = vi
-      .fn()
-      .mockResolvedValue(['https://mp.csdn.net', 'https://app-blog.csdn.net'])
-    const module = new WebResourceToolModule({ resolveLaunch, getSnapshot } as never, {
-      launchCoordinator: { requestLaunch } as never,
-      browserManager: { waitForViewBinding } as never,
-      browserTaskRuntime: {
-        getActiveTaskForConversation: vi.fn(() => null),
-        cancelTaskForConversation: vi.fn(),
-        startTask,
-        updateCorrelation,
-      } as never,
-      webAffairService: {
-        bindAttempt: vi.fn().mockResolvedValue({
-          success: true,
-          data: { flow: { nodes: [{ id: 'node-a' }] } },
-        }),
-      } as never,
-      resolveWorkspaceId: async () => 'workspace-a-id',
-      articlePublishingBrowserPolicy: { resolveAllowedOrigins } as never,
-    })
-
-    const result = await module.execute(
-      'web_account_open',
-      { accountId, affairId, attemptId },
-      {
-        conversationId: 'conversation-a',
-        agentRunId: 'run-a',
-        agentGoal: '  检查\n 审核 ' + '中'.repeat(220),
-        trustedWorkspace: {
-          kind: 'local',
-          rootPath: '/workspace/a',
-          workspaceKey: '/workspace/a',
+  it.each([false, true])(
+    'opens one explicit account through the trusted visible-tab bridge without exposing profile data (worktree %s)',
+    async (tree) => {
+      const accountId = '4fa85f64-5717-4562-b3fc-2c963f66afa6'
+      const affairId = '11111111-1111-4111-8111-111111111111'
+      const attemptId = '22222222-2222-4222-8222-222222222222'
+      const resolveLaunch = vi.fn(() => ({
+        success: true as const,
+        data: {
+          webResourceRef: { accountId },
+          title: 'Apple Developer',
+          entryUrl: 'https://developer.apple.com/account/private',
+          browserProfileId: 'secret-profile-id',
         },
-      },
-    )
+      }))
+      const getSnapshot = vi.fn(() => ({
+        success: true as const,
+        data: {
+          schemaVersion: 3 as const,
+          revision: 1,
+          websites: [
+            {
+              id: 'website-1',
+              name: 'Apple Developer',
+              origin: 'https://developer.apple.com',
+              entryUrl: 'https://developer.apple.com/account/private',
+            },
+          ],
+          principals: [{ id: 'principal-1', kind: 'company', name: '张三公司' }],
+          accounts: [
+            {
+              id: accountId,
+              websiteId: 'website-1',
+              principalId: 'principal-1',
+              label: '发行账号',
+              browserProfileId: 'secret-profile-id',
+              loginConfirmedAt: '2026-08-18T01:00:00.000Z',
+            },
+          ],
+          accountGroups: [],
+        },
+      }))
+      const requestLaunch = vi.fn().mockResolvedValue({ tabId: 'account-tab' })
+      const waitForViewBinding = vi.fn().mockResolvedValue(true)
+      const startTask = vi.fn().mockReturnValue({ id: 'browser-task' })
+      const updateCorrelation = vi.fn()
+      const resolveAllowedOrigins = vi
+        .fn()
+        .mockResolvedValue(['https://mp.csdn.net', 'https://app-blog.csdn.net'])
+      const module = new WebResourceToolModule({ resolveLaunch, getSnapshot } as never, {
+        launchCoordinator: { requestLaunch } as never,
+        browserManager: { waitForViewBinding } as never,
+        browserTaskRuntime: {
+          getActiveTaskForConversation: vi.fn(() => null),
+          cancelTaskForConversation: vi.fn(),
+          startTask,
+          updateCorrelation,
+        } as never,
+        webAffairService: {
+          bindAttempt: vi.fn().mockResolvedValue({
+            success: true,
+            data: { flow: { nodes: [{ id: 'node-a' }] } },
+          }),
+        } as never,
+        resolveWorkspaceId: async (path) => (path === '/workspace/a' ? 'workspace-a-id' : null),
+        articlePublishingBrowserPolicy: { resolveAllowedOrigins } as never,
+      })
 
-    expect(requestLaunch).toHaveBeenCalledWith(
-      { kind: 'local', path: '/workspace/a' },
-      expect.objectContaining({ browserProfileId: 'secret-profile-id' }),
-    )
-    expect(waitForViewBinding).toHaveBeenCalledWith(
-      'account-tab',
-      '/workspace/a',
-      'secret-profile-id',
-      accountId,
-      'https://developer.apple.com/account/private',
-      undefined,
-    )
-    expect(startTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tabId: 'account-tab',
-        goal: '检查 审核 ' + '中'.repeat(194),
-        correlation: expect.objectContaining({ accountId, profileId: 'secret-profile-id' }),
-      }),
-    )
-    expect(resolveAllowedOrigins).toHaveBeenCalledWith({
-      workspacePath: '/workspace/a',
-      affairId,
-      attemptId,
-      accountId,
-    })
-    expect(startTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        correlation: expect.objectContaining({
-          affairId,
-          affairAttemptId: attemptId,
-          allowedOrigins: ['https://mp.csdn.net', 'https://app-blog.csdn.net'],
+      const result = await module.execute(
+        'web_account_open',
+        { accountId, affairId, attemptId },
+        {
+          conversationId: 'conversation-a',
+          agentRunId: 'run-a',
+          agentGoal: '  检查\n 审核 ' + '中'.repeat(220),
+          trustedWorkspace: {
+            kind: 'local',
+            rootPath: tree ? '/checkout' : '/workspace/a',
+            ...(tree ? { execution: 'session-worktree' as const } : {}),
+            workspaceKey: '/workspace/a',
+          },
+        },
+      )
+
+      expect(requestLaunch).toHaveBeenCalledWith(
+        { kind: 'local', path: '/workspace/a' },
+        expect.objectContaining({ browserProfileId: 'secret-profile-id' }),
+      )
+      expect(waitForViewBinding).toHaveBeenCalledWith(
+        'account-tab',
+        '/workspace/a',
+        'secret-profile-id',
+        accountId,
+        'https://developer.apple.com/account/private',
+        undefined,
+      )
+      expect(startTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tabId: 'account-tab',
+          goal: '检查 审核 ' + '中'.repeat(194),
+          correlation: expect.objectContaining({ accountId, profileId: 'secret-profile-id' }),
         }),
-      }),
-    )
-    expect(JSON.stringify(result)).not.toContain('secret-profile-id')
-    expect(result).toMatchObject({
-      success: true,
-      data: { accountId, tabId: 'account-tab', browserTaskId: 'browser-task' },
-    })
-  })
+      )
+      expect(resolveAllowedOrigins).toHaveBeenCalledWith({
+        workspacePath: '/workspace/a',
+        affairId,
+        attemptId,
+        accountId,
+      })
+      expect(startTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          correlation: expect.objectContaining({
+            affairId,
+            affairAttemptId: attemptId,
+            allowedOrigins: ['https://mp.csdn.net', 'https://app-blog.csdn.net'],
+          }),
+        }),
+      )
+      expect(JSON.stringify(result)).not.toContain('secret-profile-id')
+      expect(result).toMatchObject({
+        success: true,
+        data: { accountId, tabId: 'account-tab', browserTaskId: 'browser-task' },
+      })
+    },
+  )
 })

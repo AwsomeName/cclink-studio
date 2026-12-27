@@ -1,3 +1,5 @@
+import type { SessionWorktreeRegistry } from '../session-delegation/session-worktrees'
+import { DelegationRefusal } from '../session-delegation/delegation'
 import { TurnSources, type TurnSource } from './turn-source'
 import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
 import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
@@ -259,6 +261,7 @@ export interface AgentBridgeOptions {
   usageLedgerService?: UsageLedgerService
   /** 主进程近期 run 与可信 Runtime Session 的持久状态仓库。 */
   runtimeStateStore?: AgentRuntimeStateStore
+  sessionWorktrees?: SessionWorktreeRegistry
   /** 显式实验开关启动的本机 chatcc HTTP/SSE 服务；不参与默认 Claude 路径。 */
   experimentalCclinkAgent?: CclinkAgentEndpoint & { service: CclinkAgentService }
 }
@@ -321,6 +324,29 @@ export class AgentBridge {
   private readonly onSuggestionWindowClosed = () => this.invalidatePromptSuggestions()
   private readonly rendererSuppressedConversationIds = new Set<string>()
   private readonly runtimeStateStore: AgentRuntimeStateStore
+  private readonly worktrees?: SessionWorktreeRegistry
+  private readonly inheritedBranches = new Map<string, { root: string; source: string }>()
+
+  private async executionTree(id: string, root?: string | null, runId?: string) {
+    if (!ordinaryAgentChat(id)) return
+    if (!this.worktrees) {
+      if (this.runtimeStateStore.hasWorktree(id))
+        throw new DelegationRefusal('worktree', '独立目录登记服务不可用')
+      return
+    }
+    const result = await this.worktrees.resolve(id, root ?? '')
+    if (result.kind === 'bound') {
+      if (runId) await this.worktrees.beginTurn(id, runId, root!, result.tree)
+      return result.tree
+    }
+    return
+  }
+
+  private async finishLocalRun(...args: Parameters<AgentRuntimeStateStore['finishRun']>) {
+    const snapshot = this.worktrees?.finishTurn(args[0], args[1])
+    if (snapshot) await snapshot
+    return this.runtimeStateStore.finishRun(...args)
+  }
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly conversationFileScopes = new Map<string, 'machine' | 'workspace'>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
@@ -339,6 +365,7 @@ export class AgentBridge {
     adbBridge: AdbBridge | null,
     options?: AgentBridgeOptions,
   ) {
+    this.worktrees = options?.sessionWorktrees
     this.runtimeStateStore = options?.runtimeStateStore ?? new AgentRuntimeStateStore()
     this.mainWindow = mainWindow
     mainWindow.once?.('closed', this.onSuggestionWindowClosed)
@@ -636,6 +663,14 @@ export class AgentBridge {
       }
       this.mainWindow.webContents.send(agentIpcEvents.externalRun, event)
     }
+    if (input.origin === 'session-delegation') {
+      await this.executionTree(
+        id,
+        input.context?.workspaceRef?.kind === 'local' ? input.context.workspaceRef.path : null,
+      )
+      input.context?.assertSessionSource?.()
+      if (this.runtimeStateStore.hasActiveRuns(id) || this.isBusy(id)) throw Error('目标会话正忙')
+    }
     announce()
     // After a restart the runtime holds no session for this conversation; resume the one this
     // process last verified for it instead of silently starting a fresh one.
@@ -850,6 +885,10 @@ export class AgentBridge {
         },
         prediction,
       )
+      const project =
+        context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined
+      const tree = await this.executionTree(conversationId, project, runId)
+      this.inheritedBranches.delete(conversationId)
       replaySlot?.confirm()
       if (context?.ownerSession?.affairId) reviews?.forget(conversationId)
       if (newUserMessage) {
@@ -868,7 +907,7 @@ export class AgentBridge {
           ?.beforeRun({
             conversationId,
             runId,
-            workspacePath: worker?.worktreePath ?? context.workspaceRef.path,
+            workspacePath: worker?.worktreePath ?? tree?.path ?? context.workspaceRef.path,
           })
           .catch((error) => console.warn('[AgentBridge] 运行前改动快照失败:', error))
       // Publish canonical ownership before probing or streaming.
@@ -939,6 +978,7 @@ export class AgentBridge {
       })
       // Desk identity has already resolved the bound project. Keep its physical path in
       // the tool context while preserving the workspace key used for browser/session routing.
+      if (tree) resourceContext.workspace.rootPath = tree.path
       if (desk) resourceContext.workspace.rootPath = desk.files.workspace
       if (worker?.worktreePath) resourceContext.workspace.rootPath = worker.worktreePath
       preparation?.controller.signal.throwIfAborted()
@@ -1005,15 +1045,17 @@ export class AgentBridge {
       const personal =
         ordinaryAgentChat(conversationId) && this.deps.personalMemory
           ? await (() => {
-              const memoryTarget = planPersonalMemory(context, {
-                ordinaryLocalTools,
-                getScopeKind: () => this.runtime.getScope(conversationId).kind,
-                hasWorkTask: !!workTask,
-                hasBrowserTask: !!browserTask,
-                ownerSession,
-                runtime: effectiveRuntime,
-                sendOptions: sendPlan.options,
-              })
+              const memoryTarget =
+                !tree &&
+                planPersonalMemory(context, {
+                  ordinaryLocalTools,
+                  getScopeKind: () => this.runtime.getScope(conversationId).kind,
+                  hasWorkTask: !!workTask,
+                  hasBrowserTask: !!browserTask,
+                  ownerSession,
+                  runtime: effectiveRuntime,
+                  sendOptions: sendPlan.options,
+                })
               return this.deps.personalMemory!.prepare(
                 memoryTarget
                   ? { conversation: conversationId, run: runId, ...memoryTarget }
@@ -1138,6 +1180,7 @@ export class AgentBridge {
             return resolvedModelId ? { modelId: resolvedModelId } : {}
           })(),
           images: context?.images,
+          ...(tree ? { execution: 'session-worktree' as const } : {}),
           workspacePath: resourceContext.workspace.rootPath ?? undefined,
           resourceContext,
           // Bot history stays visible in Studio. Only the trusted native session may carry it
@@ -1168,7 +1211,7 @@ export class AgentBridge {
           })
           .catch((hookError) => console.warn('[AgentBridge] 短工作运行收尾失败:', hookError))
       this.failActiveBrowserTask(conversationId, error)
-      const terminal = await this.runtimeStateStore.finishRun(
+      const terminal = await this.finishLocalRun(
         conversationId,
         runId,
         preparation?.controller.signal.aborted ? 'cancelled' : 'failed',
@@ -1252,7 +1295,7 @@ export class AgentBridge {
         },
       })
     } catch (error) {
-      const terminal = await this.runtimeStateStore.finishRun(
+      const terminal = await this.finishLocalRun(
         input.conversationId,
         input.runId,
         preparation.controller.signal.aborted ? 'cancelled' : 'failed',
@@ -1424,9 +1467,10 @@ export class AgentBridge {
         { messages: [], forward: [] },
       )
       this.forwardRunStatus(startedRun)
+      const tree = await this.executionTree(conversationId, workspacePath, runId)
       const desk = await this.ownerIdentity?.desk(conversationId, workspacePath)
       const resourceContext =
-        payload.workspaceRef?.kind === 'global'
+        tree || payload.workspaceRef?.kind === 'global'
           ? await buildAgentResourceContext({
               message: payload.instructions ?? '',
               scope: this.runtime.getScope(conversationId),
@@ -1436,18 +1480,20 @@ export class AgentBridge {
             })
           : undefined
       this.finishRunPreparation(conversationId, preparation, true)
+      if (tree && resourceContext) resourceContext.workspace.rootPath = tree.path
       this.runtime.restoreConversation(conversationId, compatibleSessionId)
       await this.runtime.compactConversation(conversationId, payload.instructions, {
         permissionMode: startedRun.permissionMode,
         runId,
-        workspacePath: desk?.files.workspace ?? workspacePath,
+        workspacePath: tree?.path ?? desk?.files.workspace ?? workspacePath,
+        ...(tree ? { execution: 'session-worktree' as const } : {}),
         ownerSession: desk?.session,
         ownerDeskFiles: desk?.files,
         resourceContext,
         agentProfile: this.toAgentRoleContext(binding.role),
       })
     } catch (error) {
-      const terminal = await this.runtimeStateStore.finishRun(
+      const terminal = await this.finishLocalRun(
         conversationId,
         runId,
         preparation?.controller.signal.aborted ? 'cancelled' : 'failed',
@@ -1603,11 +1649,7 @@ export class AgentBridge {
       if (cancelling) this.forwardRunStatus(cancelling)
       const cancellation = preparation.done
         .then(async () => {
-          const terminal = await this.runtimeStateStore.finishRun(
-            conversationId,
-            runId,
-            'cancelled',
-          )
+          const terminal = await this.finishLocalRun(conversationId, runId, 'cancelled')
           if (terminal) this.forwardRunStatus(terminal)
         })
         .finally(() => {
@@ -1648,11 +1690,7 @@ export class AgentBridge {
       const cancellation = this.runtime
         .abort(conversationId, runId)
         .then(async () => {
-          const terminal = await this.runtimeStateStore.finishRun(
-            conversationId,
-            runId,
-            'cancelled',
-          )
+          const terminal = await this.finishLocalRun(conversationId, runId, 'cancelled')
           if (terminal) this.forwardRunStatus(terminal)
         })
         .finally(() => {
@@ -1801,7 +1839,14 @@ export class AgentBridge {
     this.switching.add(id)
     try {
       if (!current()) return { success: false, error: '项目已切换，未创建分支' }
-      const fork = await forkNativeConversation(source, input.runId, this.claudeConfigDir)
+      const root = input.workspaceRef.path
+      const tree = await this.executionTree(id, root)
+      const fork = await forkNativeConversation(
+        source,
+        input.runId,
+        this.claudeConfigDir,
+        tree?.path ?? root,
+      )
       const conversationId = 'agent-' + Date.now() + '-' + randomUUID().replaceAll('-', '')
       if (!current() || this.runtimeStateStore.getSession(id)?.sessionId !== source.sessionId)
         return { success: false, error: '项目或会话已经变化，未切换到分支' }
@@ -1813,13 +1858,19 @@ export class AgentBridge {
         updatedAt: Date.now(),
       }
       try {
+        if (tree) {
+          const inherited = await this.worktrees!.inherit(id, conversationId, root)
+          if (inherited.kind !== 'bound' || inherited.cwd !== tree.path) throw Error()
+        }
         await this.runtimeStateStore.rememberSession(child)
         if (!current()) throw Error()
+        this.runtime.setScope(structuredClone(this.runtime.getScope(id)), conversationId)
+        if (tree) this.inheritedBranches.set(conversationId, { root, source: id })
       } catch {
         await this.runtimeStateStore.clearSession(conversationId)
+        if (tree) await this.worktrees!.releaseInherited(conversationId, root)
         return { success: false, error: '项目已切换或分支保存失败，原会话已保留' }
       }
-      this.runtime.setScope(structuredClone(this.runtime.getScope(id)), conversationId)
       return { success: true, conversationId, sessionId: child.sessionId }
     } catch {
       return {
@@ -2099,6 +2150,11 @@ export class AgentBridge {
       this.notifyOwnerSessionInvalidated(conversationId, retired.sessionId)
       await this.refreshOwnerSessionSnapshots?.(retired.workspaceKey)
     }
+    // Renderer rollback only. Never unbind a published branch or one that ran.
+    const branch = this.inheritedBranches.get(conversationId)
+    this.inheritedBranches.delete(conversationId)
+    if (branch && !this.runtimeStateStore.latestRunId(conversationId))
+      await this.worktrees?.rollbackDraft(conversationId, branch.root, branch.source)
     this.conversationWorkspaceKeys.delete(conversationId)
     this.conversationFileScopes.delete(conversationId)
     this.conversationConfigurations.delete(conversationId)
@@ -2566,7 +2622,7 @@ export class AgentBridge {
         nativeId
           ? { sessionId: source.sessionId, nativeId }
           : undefined
-      terminal = await this.runtimeStateStore.finishRun(
+      terminal = await this.finishLocalRun(
         terminalEvent.conversationId,
         terminalEvent.runId!,
         failed ? 'failed' : 'succeeded',

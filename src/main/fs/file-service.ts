@@ -384,8 +384,12 @@ export class FileService {
       if (target !== context.spaceEdit.path || target !== resolved || !context.spaceEdit.active())
         throw Error('空间源码路径或会话已变化')
     }
-    if (intent === 'write' && (context?.trustedWorkspace || context?.ownerDeskFiles))
+    if (intent === 'write' && (context?.trustedWorkspace || context?.ownerDeskFiles)) {
       await assertAgentTarget(resolved)
+      // Full access need not carry a MachineAccessGrant. The host's protected
+      // data directories still apply, including projected symlink targets.
+      await this.assertMachineBrowsable?.(resolved)
+    }
     const machine = this.currentMachineAccess()
     if (machine) {
       const canonical = await resolveProjectedSymlinkTarget(resolved)

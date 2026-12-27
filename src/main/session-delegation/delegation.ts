@@ -1,3 +1,4 @@
+export const SESSION_WORKTREE_NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/i
 export const MAX_DELEGATE_TASK_LENGTH = 20_000
 export const MAX_DELEGATE_WAIT_MS = 600_000
 export const DEFAULT_DELEGATE_WAIT_MS = 300_000
@@ -68,6 +69,9 @@ export interface DelegatedSessionSnapshot {
   reply: string
   replyTruncated?: boolean
   recentCommands: DelegatedCommandStepSummary[]
+  worktree?: { path: string; branch: string; base: string }
+  totalChangedFiles?: number
+  warning?: string
   changedFiles: string[]
   pendingInteractions: DelegatedInteractionSummary[]
   error?: string

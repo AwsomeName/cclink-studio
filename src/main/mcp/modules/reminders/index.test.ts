@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import { realpath } from 'node:fs/promises'
+import { expect, it, vi } from 'vitest'
 import { parseAgentConfirmationRequest } from '../../../../shared/ipc/agent'
 import type { ReminderStore } from '../../../scheduled-task/reminder-store'
 import { ReminderToolModule } from './index'
@@ -68,4 +69,31 @@ it('identifies the actual task even for two same-name tasks', () => {
       expect.objectContaining({ value: taskId }),
     )
   }
+})
+
+it('reads reminders by project membership even with a separate execution root', async () => {
+  const root = await realpath(process.cwd())
+  const command = vi.fn(async () => ({ ok: true, items: [] }))
+  const tool = new ReminderToolModule(
+    { command } as unknown as ReminderStore,
+    async () => undefined,
+    () => null,
+  )
+  await tool.execute(
+    'reminder_list',
+    { scope: 'project' },
+    {
+      conversationId: 'agent-1-child',
+      agentRunId: 'run',
+      agentBackend: 'codex',
+      workspaceKey: root,
+      trustedWorkspace: {
+        kind: 'local',
+        workspaceKey: root,
+        rootPath: '/not-a-project',
+        execution: 'session-worktree',
+      },
+    },
+  )
+  expect(command).toHaveBeenCalledWith({ action: 'list', scope: root }, true)
 })

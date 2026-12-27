@@ -124,6 +124,31 @@ const command = (line: string) => ({
 const call = (toolCall: object) => 'CALL ' + JSON.stringify(toolCall)
 
 describe('agy in an ordinary chat', () => {
+  it('runs the agy process and resumed ACP session in the checkout with original project identity', async () => {
+    const t = await setup()
+    const tree = join(t.root, 'tree')
+    await mkdir(tree)
+    const resourceContext = await buildAgentResourceContext({
+      message: '',
+      scope: { kind: 'all' },
+      browserTabId: null,
+      settings: DEFAULT_SETTINGS,
+      context: { workspaceRef: { kind: 'local', path: t.project } },
+    })
+    resourceContext.workspace.rootPath = tree
+    const create = vi.spyOn(t.host, 'createToolSession')
+    for (const method of ['new', 'resume']) {
+      await t.send('SPLIT', 'auto', { resourceContext, execution: 'session-worktree' })
+      expect(t.result()).toBe(tree + ' ' + tree)
+      expect(await readFile(join(tree, 'probe'), 'utf8')).toBe(method)
+      expect(create.mock.calls.at(-1)![0].trustedWorkspace).toMatchObject({
+        workspaceKey: t.project,
+        rootPath: tree,
+        execution: 'session-worktree',
+      })
+    }
+    await expect(access(join(t.project, 'probe'))).rejects.toThrow()
+  })
   it('guides new and resumed turns for the resolved workspace and drops guidance when disabled', async () => {
     const t = await setup()
     const local = await fixture()
@@ -450,6 +475,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (call) ask(JSON.parse(call[1]))
     else if (studio) ask({ rawInput: { ServerName: server, ToolName: studio[1], Arguments: {} } })
     else if (text === 'PROMPT') { say(opened + ' ' + full); end('end_turn') }
+    else if (text === 'SPLIT') { writeFileSync('probe',opened); say(process.cwd()+' '+cwd); end('end_turn') }
     else if (text === 'CWD') { say(cwd); end('end_turn') }
     else if (text === 'USAGE') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 0 } } })

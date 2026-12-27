@@ -249,7 +249,7 @@ function createPolicy(options?: {
   const succeedActionLog = vi.fn()
   const policy = new ArticlePublishingBrowserPolicy(
     webAffairService as never,
-    async () => 'workspace-a',
+    async (path) => (path === '/workspace' ? 'workspace-a' : null),
     {
       getPageById: () => inspectionPage,
       getPageBindingIdentity: () => currentPageBinding,
@@ -1475,24 +1475,30 @@ describe('ArticlePublishingBrowserPolicy', () => {
     ).resolves.toEqual({ kind: 'allow' })
   })
 
-  it('rejects an Agent-guessed selector that was not signed by the current adapter probe', async () => {
-    const { policy, inspect } = createPolicy({ stepId: 'fill-fields' })
-    const page = { url: () => DRAFT_URL }
-    await inspect({ title: '#adapter-title' })
+  it.each([
+    context.trustedWorkspace,
+    { ...context.trustedWorkspace, rootPath: '/tree', execution: 'session-worktree' as const },
+  ])(
+    'rejects an Agent-guessed selector that was not signed by the current adapter probe (%j)',
+    async (trustedWorkspace) => {
+      const { policy, inspect } = createPolicy({ stepId: 'fill-fields' })
+      const page = { url: () => DRAFT_URL }
+      await inspect({ title: '#adapter-title' })
 
-    await expect(
-      policy.classifyAction(
-        task as never,
-        'fill',
-        { selector: '#agent-guessed-title', value: 'Article' },
-        page as never,
-        context,
-      ),
-    ).resolves.toMatchObject({
-      kind: 'unknown',
-      reason: expect.stringContaining('签发'),
-    })
-  })
+      await expect(
+        policy.classifyAction(
+          task as never,
+          'fill',
+          { selector: '#agent-guessed-title', value: 'Article' },
+          page as never,
+          { ...context, trustedWorkspace },
+        ),
+      ).resolves.toMatchObject({
+        kind: 'unknown',
+        reason: expect.stringContaining('签发'),
+      })
+    },
+  )
 
   it('authorizes publication success only after reading back the exact public article and title', async () => {
     const { policy, inspect } = createPolicy({

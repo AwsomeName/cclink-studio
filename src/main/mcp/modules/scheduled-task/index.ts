@@ -1,3 +1,4 @@
+import { projectIdentity } from '../../../agent-core/tools/workspace-identity'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { requireToolGrant } from '../../../agent-core/tools/run-access'
@@ -231,7 +232,7 @@ async function resolveTrustedLocalWorkspace(
     return workspaceFailure('WORKSPACE_CONTEXT_MISMATCH', '受信工作空间上下文不一致')
   }
   try {
-    const normalizedRoot = resolve(workspace.rootPath)
+    const normalizedRoot = resolve(projectIdentity(workspace))
     const [canonicalRoot, canonicalKey] = await Promise.all([
       realpath(normalizedRoot),
       realpath(resolve(workspace.workspaceKey)),

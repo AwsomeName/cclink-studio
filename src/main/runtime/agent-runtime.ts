@@ -119,6 +119,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         runtime.adbBridge,
         {
           ...backendOptions,
+          sessionWorktrees: runtime.sessionOpenCoordinator?.worktrees,
           botDataRoot: join(app.getPath('userData'), 'bot'),
           claudeConfigDir: join(app.getPath('userData'), 'agent-runtime', 'claude-api'),
           openCode: runtime.runtimeComponentManager?.openCode,

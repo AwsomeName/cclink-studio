@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module'
+import { ClaudeSdkManager } from '../runtime-components/claude-sdk-manager'
+import { ClaudeSdkBridge } from '../agent-core/runtime/claude-sdk-bridge'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -19,9 +22,11 @@ const source: TrustedAgentSessionRecord = {
   ],
 }
 it('rejects missing or ineligible boundaries before touching a runtime', async () => {
-  await expect(forkNativeConversation(source, 'unknown', '')).rejects.toThrow()
+  await expect(forkNativeConversation(source, 'unknown', '', '/tree')).rejects.toThrow()
   for (const change of [{ runtimeBindingKey: 'acp:opencode' }, { workspaceKey: null }]) {
-    await expect(forkNativeConversation({ ...source, ...change }, 'r1', '')).rejects.toThrow()
+    await expect(
+      forkNativeConversation({ ...source, ...change }, 'r1', '', '/tree'),
+    ).rejects.toThrow()
   }
 })
 
@@ -39,12 +44,13 @@ it('routes claude-code and claude-local forks through ClaudeTransport with isola
     studioRecord,
     'r1',
     '/tmp/studio-claude-api',
+    '/tree',
     transport,
   )
   expect(studioFork.sessionId).toBe('forked-' + source.sessionId)
   expect(forkSession).toHaveBeenCalledWith({
     sessionId: source.sessionId,
-    dir: '/demo',
+    dir: '/tree',
     points: [source.branchPoints![0]],
     configDir: '/tmp/studio-claude-api',
   })
@@ -52,10 +58,10 @@ it('routes claude-code and claude-local forks through ClaudeTransport with isola
   vi.stubEnv('CLAUDE_CONFIG_DIR', '/tmp/user-own-claude')
   try {
     const localRecord = { ...source, runtimeBindingKey: 'claude-local' }
-    await forkNativeConversation(localRecord, 'r2', '/tmp/studio-claude-api', transport)
+    await forkNativeConversation(localRecord, 'r2', '/tmp/studio-claude-api', '/tree', transport)
     expect(forkSession).toHaveBeenLastCalledWith({
       sessionId: source.sessionId,
-      dir: '/demo',
+      dir: '/tree',
       points: source.branchPoints,
       configDir: '/tmp/user-own-claude',
     })
@@ -63,6 +69,28 @@ it('routes claude-code and claude-local forks through ClaudeTransport with isola
     vi.unstubAllEnvs()
   }
 })
+
+// Vitest has no Studio bootstrap. Run the production worker against the
+// catalog-pinned, integrity-checked SDK in this test's disposable directory.
+async function nativeClaude(home: string) {
+  const sdk = new ClaudeSdkManager(join(home, 'components'))
+  const installed = await sdk.install()
+  if (!installed.success) throw Error(installed.error)
+  const workerScriptPath = join(home, 'claude-sdk-worker.cjs')
+  const tools = createRequire(join(process.cwd(), 'package.json'))
+  createRequire(tools.resolve('vite'))('esbuild').buildSync({
+    entryPoints: [join(process.cwd(), 'src/main/agent-core/runtime/claude-sdk-worker.ts')],
+    outfile: workerScriptPath,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+  })
+  return new ClaudeSdkBridge({
+    workerScriptPath,
+    resolveSdkEntryPath: async () => (await sdk.resolve()).entryPath,
+  })
+}
 
 // Empty, disposable CLI profiles. Never send a turn or load any user session.
 it.skipIf(!process.env.CCLINK_BRANCH_NATIVE).each(['codex', 'claude-code', 'claude-local'])(
@@ -72,6 +100,7 @@ it.skipIf(!process.env.CCLINK_BRANCH_NATIVE).each(['codex', 'claude-code', 'clau
     try {
       const cwd = join(home, 'workspace')
       await mkdir(cwd)
+      await mkdir(join(home, 'project'))
       vi.stubEnv('CODEX_HOME', home)
       vi.stubEnv('CLAUDE_CONFIG_DIR', home)
       const sessionId = source.sessionId
@@ -154,17 +183,22 @@ it.skipIf(!process.env.CCLINK_BRANCH_NATIVE).each(['codex', 'claude-code', 'clau
         join(dir, (codex ? 'rollout-2026-11-16T00-00-00-' : '') + sessionId + '.jsonl'),
         rows.map((row) => JSON.stringify(row)).join('\n') + '\n',
       )
-      const original = { ...source, workspaceKey: cwd, runtimeBindingKey }
-      const fork = await forkNativeConversation(original, 'r1', home)
+      const transport = codex ? undefined : await nativeClaude(home)
+      const original = { ...source, workspaceKey: join(home, 'project'), runtimeBindingKey }
+      const fork = await forkNativeConversation(original, 'r1', home, cwd, transport)
       expect(fork.sessionId).not.toBe(sessionId)
       expect(fork.points.map((p) => p.runId)).toEqual(['r1'])
       const child = await forkNativeConversation(
         { ...original, sessionId: fork.sessionId, branchPoints: fork.points },
         'r1',
         home,
+        cwd,
+        transport,
       )
       expect(child.sessionId).not.toBe(fork.sessionId)
-      expect((await forkNativeConversation(original, 'r2', home)).points).toHaveLength(2)
+      expect(
+        (await forkNativeConversation(original, 'r2', home, cwd, transport)).points,
+      ).toHaveLength(2)
     } finally {
       vi.unstubAllEnvs()
       await rm(home, { recursive: true, force: true, maxRetries: 3 })

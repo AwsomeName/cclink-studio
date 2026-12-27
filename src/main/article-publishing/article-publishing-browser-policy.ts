@@ -1,3 +1,4 @@
+import { projectIdentity } from '../agent-core/tools/workspace-identity'
 import { areArticlePublishingRuntimeSnapshotsEqual } from '../../shared/article-publishing/article-publishing-types'
 import { browserSiteKey } from '../../shared/web-resources/browser-site-key'
 import { publishingTaskBinding, publishingTaskPage } from './publishing-page-access'
@@ -1167,7 +1168,7 @@ export class ArticlePublishingBrowserPolicy {
         correlation.affairAttemptId &&
         context?.trustedWorkspace?.kind === 'local' &&
         (await this.isArticleAffair({
-          workspacePath: context.trustedWorkspace.rootPath,
+          workspacePath: projectIdentity(context.trustedWorkspace),
           affairId: correlation.affairId,
           attemptId: correlation.affairAttemptId,
           accountId: correlation.accountId,
@@ -3215,7 +3216,7 @@ export class ArticlePublishingBrowserPolicy {
     }
     return this.resolveExecution(
       {
-        workspacePath: context.trustedWorkspace.rootPath,
+        workspacePath: projectIdentity(context.trustedWorkspace),
         affairId: correlation.affairId,
         attemptId: correlation.affairAttemptId,
         accountId: correlation.accountId,

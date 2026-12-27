@@ -294,6 +294,37 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
   })
 
   it.each(['own-login', 'studio-api-key'] as const)(
+    'uses the checkout for SDK cwd on create and resume (%s)',
+    async (credentialMode) => {
+      const { backend, createToolSession } = createBackendFixture(
+        undefined,
+        '/project',
+        undefined,
+        { credentialMode },
+      )
+      const resourceContext = await buildAgentResourceContext({
+        message: '',
+        scope: { kind: 'all' },
+        browserTabId: null,
+        settings: DEFAULT_SETTINGS,
+        context: { workspaceRef: { kind: 'local', path: '/project' } },
+      })
+      resourceContext.workspace.rootPath = '/tree'
+      for (const resume of [undefined, 'native']) {
+        if (resume) backend.setSessionId(resume)
+        await backend.sendMessage('test', { resourceContext, execution: 'session-worktree' })
+        await vi.waitFor(() => expect(backend.getStatus().connected).toBe(false))
+        expect(getLastQueryParams().options.cwd).toBe('/tree')
+        expect(getLastQueryParams().options.resume).toBe(resume)
+        expect(createToolSession.mock.calls.at(-1)![0].trustedWorkspace).toMatchObject({
+          workspaceKey: '/project',
+          rootPath: '/tree',
+          execution: 'session-worktree',
+        })
+      }
+    },
+  )
+  it.each(['own-login', 'studio-api-key'] as const)(
     'keeps AskUserQuestion disabled for normal and delegated turns (%s)',
     async (credentialMode) => {
       const { backend } = createBackendFixture(undefined, '/workspace', undefined, {

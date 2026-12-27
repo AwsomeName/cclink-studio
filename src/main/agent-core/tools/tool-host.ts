@@ -1,3 +1,4 @@
+import { projectIdentity } from './workspace-identity'
 /**
  * McpToolHost — 统一 MCP 工具注册中心
  *
@@ -270,15 +271,15 @@ export class McpToolHost {
       context.imageResearchPolicy ||
       context.forceVisibleBrowser ||
       !['codex', 'claude-code', 'agy'].includes(context.agentBackend ?? '') ||
-      this.configuredMcp.activeProject() !== workspace.rootPath
+      this.configuredMcp.activeProject() !== projectIdentity(workspace)
     )
       return
-    const servers = this.configuredMcp.runtimeServers(workspace.rootPath)
+    const servers = this.configuredMcp.runtimeServers(projectIdentity(workspace))
     if (!servers.length) return
     session.external = new Map()
     try {
       const { discoverExternalTools } = await import('../../mcp/external-session')
-      if (end.aborted || this.configuredMcp.activeProject() !== workspace.rootPath) return
+      if (end.aborted || this.configuredMcp.activeProject() !== projectIdentity(workspace)) return
       const tools = await discoverExternalTools(servers, workspace.rootPath, end)
       if (end.aborted) return
       for (const tool of tools) {
@@ -607,7 +608,7 @@ export class McpToolHost {
     }
     const external = session.external?.get(toolName)
     if (external && context.trustedWorkspace?.kind === 'local') {
-      const root = context.trustedWorkspace.rootPath
+      const root = projectIdentity(context.trustedWorkspace)
       const signal = AbortSignal.any([external.signal, ...(commandSignal ? [commandSignal] : [])])
       const unavailable = () => signal.aborted || this.configuredMcp?.activeProject() !== root
       const failed = (text: string) => ({

@@ -2168,3 +2168,63 @@ it('leaves both document and assets intact when the reference check exceeds its 
   ).rejects.toThrow('无法完整检查')
   expect(electronMock.trashItem).not.toHaveBeenCalled()
 })
+
+it.each(['strict', 'auto', 'automaticProject', 'full'] as const)(
+  'applies host file grants and protects Studio credentials in a session checkout (%s)',
+  async (mode) => {
+    const { EditorToolModule } = await import('../mcp/modules/editor')
+    const home = await realpath(tempDir)
+    const workspaceKey = join(home, 'project'),
+      rootPath = join(home, 'tree'),
+      userData = join(home, 'userData')
+    await Promise.all([workspaceKey, rootPath, userData].map((path) => mkdir(path)))
+    await symlink(workspaceKey, join(rootPath, 'linked'))
+    await symlink(userData, join(rootPath, 'private'))
+    const protectedRoots = [userData]
+    const service = new FileService({
+      getActiveWorkspace: () => workspaceKey,
+      machineBrowse: { protectedRoots },
+    })
+    const editor = new EditorToolModule({ isDestroyed: () => false } as never, service)
+    vi.spyOn(editor, 'querySessionState').mockResolvedValue({
+      dirty: false,
+      conflict: false,
+      open: false,
+    })
+    const context = {
+      conversationId: 'agent-default',
+      agentRunId: 'r',
+      agentBackend: 'codex' as const,
+      permissionMode: mode === 'automaticProject' ? ('auto' as const) : mode,
+      trustedWorkspace: {
+        kind: 'local' as const,
+        rootPath,
+        workspaceKey,
+        execution: 'session-worktree' as const,
+        ...(mode === 'automaticProject'
+          ? { machineAccess: { automaticProject: true as const, protectedRoots } }
+          : {}),
+        ...(mode === 'full' ? { fullLocalAccess: true as const } : {}),
+      },
+    }
+    const write = (filePath: string) =>
+      editor.execute('editor_write', { filePath, content: mode }, context)
+    await write('relative.md')
+    expect(await readFile(join(rootPath, 'relative.md'), 'utf8')).toBe(mode)
+    for (const [path, name] of [
+      [join(workspaceKey, 'direct.md'), 'direct.md'],
+      ['linked/link.md', 'link.md'],
+    ]) {
+      if (mode === 'full' || mode === 'automaticProject') {
+        await write(path)
+        expect(await readFile(join(workspaceKey, name), 'utf8')).toBe(mode)
+      } else {
+        await expect(write(path)).rejects.toThrow(/OUTSIDE_WORKSPACE|工作空间|工作区/)
+        expect(await readdir(workspaceKey)).toEqual([])
+      }
+    }
+    for (const path of [join(userData, 'settings.md'), 'private/credentials.md'])
+      await expect(write(path)).rejects.toThrow()
+    expect(await readdir(userData)).toEqual([])
+  },
+)

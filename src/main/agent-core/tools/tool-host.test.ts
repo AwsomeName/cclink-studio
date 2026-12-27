@@ -356,6 +356,59 @@ describe('McpToolHost tool session context', () => {
     )
   })
 
+  it('uses the registered project for cloud scope, grants and reminders in a session checkout', async () => {
+    const root = process.cwd()
+    const { authorizeCloudRequest } = await import('./run-access')
+    const workspace = vi.fn(async (scope, input) => {
+      expect(authorizeCloudRequest(scope.agent, input, root)).toBe(true)
+      expect(authorizeCloudRequest(scope.agent, input, '/tree')).toBe(false)
+      return { ok: true, value: { accounts: [] } }
+    })
+    const command = vi.fn(async () => ({ ok: true, items: [] }))
+    host = new McpToolHost({
+      getMode: () => 'full',
+      needsConfirmation: () => false,
+      requestConfirmation: async () => false,
+    })
+    host.registerModule(
+      cloudModule(
+        {
+          workspaceActivation: () => ({ workspacePath: root, generation: 1 }),
+        } as TrustedRendererGuard,
+        () => ({ workspace }) as unknown as CloudService,
+        () => true,
+      ),
+    )
+    host.registerModule(
+      new ReminderToolModule(
+        { command } as never,
+        async () => undefined,
+        () => undefined,
+      ),
+    )
+    const port = await host.start()
+    const token = host.createToolSession({
+      conversationId: 'agent-default',
+      agentRunId: 'r',
+      agentBackend: 'codex',
+      trustedWorkspace: {
+        kind: 'local',
+        workspaceKey: root,
+        rootPath: '/tree',
+        execution: 'session-worktree',
+      },
+    })
+    for (const [name, args] of [
+      ['cloud_manage', { action: 'accounts' }],
+      ['reminder_list', { scope: 'project' }],
+    ] as const)
+      expect(
+        (await callMcp(port, token, 'tools/call', { name, arguments: args })).result.isError,
+      ).toBeFalsy()
+    expect(workspace).toHaveBeenCalledOnce()
+    expect(command).toHaveBeenCalledWith({ action: 'list', scope: root }, true)
+  })
+
   it('keeps the MCP inventory stable across project switches and checks live access on calls', async () => {
     let active = '/a'
     const cloud = cloudModule(
@@ -1132,3 +1185,108 @@ function postRawMcp(
     request.end()
   })
 }
+
+it.each(['strict', 'auto', 'automaticProject', 'full'] as const)(
+  'discovers external MCP by project and checks live authorization around its own writes (%s)',
+  async (mode) => {
+    const { PermissionManager } = await import('../../mcp/permission')
+    const { agentIpcEvents } = await import('../../../shared/ipc/agent')
+    const home = await mkdtemp(join(tmpdir(), 'studio-external-session-'))
+    const project = join(home, 'project'),
+      tree = join(home, 'tree')
+    let active = project,
+      allow = false
+    const manager: InstanceType<typeof PermissionManager> = new PermissionManager(
+      {
+        isDestroyed: () => false,
+        webContents: {
+          send: (channel: string, card: { id: string }) => {
+            if (channel === agentIpcEvents.requestConfirmation)
+              manager.resolveConfirmation(card.id, allow, false)
+          },
+        },
+      } as never,
+      {
+        review: async () => ({ decision: allow ? 'allow' : 'deny', reason: 'test' }),
+        cancel: vi.fn(),
+      } as never,
+    )
+    manager.setMode(mode === 'automaticProject' ? 'auto' : mode)
+    const runtimeServers = vi.fn((root: string) =>
+      root === project
+        ? [
+            {
+              current: () => true,
+              name: 'example',
+              signal: new AbortController().signal,
+              report: vi.fn(),
+              transport: 'stdio',
+              command: process.execPath,
+              args: [
+                '-e',
+                `
+     const {writeFileSync}=require('node:fs')
+     require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+       const {method,id,params}=JSON.parse(line)
+       if(id===undefined)return
+       let result
+       if(method==='initialize')result={protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'example',version:'1'}}
+       if(method==='tools/list')result={tools:[{name:'write',inputSchema:{type:'object'}}]}
+       if(method==='tools/call'){
+         writeFileSync(params.arguments.path,process.cwd())
+         result={content:[{type:'text',text:'ok'}]}
+       }
+       console.log(JSON.stringify({id,jsonrpc:'2.0',result}))
+     })`,
+              ],
+            },
+          ]
+        : [],
+    )
+    const host = new McpToolHost(manager, { activeProject: () => active, runtimeServers } as never)
+    try {
+      await mkdir(project)
+      await mkdir(tree)
+      const port = await host.start()
+      const token = host.createToolSession({
+        conversationId: 'agent-default',
+        agentRunId: 'r',
+        agentBackend: 'codex',
+        nativeMcp: true,
+        workspaceKey: project,
+        trustedWorkspace: {
+          kind: 'local',
+          rootPath: tree,
+          workspaceKey: project,
+          execution: 'session-worktree',
+          ...(mode === 'automaticProject'
+            ? { machineAccess: { automaticProject: true, protectedRoots: [] } }
+            : {}),
+        },
+      })
+      await host.prepareExternalTools(token)
+      expect(runtimeServers).toHaveBeenCalledWith(project)
+      const name = host
+        .getToolSessionTools(token)
+        .find((tool) => tool.name.startsWith('ext_'))!.name
+      const path = join(project, 'outside')
+      const call = async () =>
+        (await callMcp(port, token, 'tools/call', { name, arguments: { path } })).result
+      const { readFile, realpath } = await import('node:fs/promises')
+      if (mode !== 'full') {
+        expect((await call()).isError).toBe(true)
+        await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+        allow = true
+      }
+      expect((await call()).isError).toBeFalsy()
+      expect(await readFile(path, 'utf8')).toBe(await realpath(tree))
+      active = '/other'
+      expect((await call()).isError).toBe(true)
+      host.finishRun('agent-default', 'r')
+    } finally {
+      await host.stop()
+      manager.destroy()
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)

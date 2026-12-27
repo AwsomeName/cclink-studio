@@ -101,7 +101,7 @@ function setup(binding: SiteLoginBinding) {
     service as never,
     null,
     null,
-    async () => 'project',
+    async (path) => (path === workspaceKey ? 'project' : null),
   )
   return { tasks, manager, service, tools, page, listeners }
 }
@@ -403,6 +403,18 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
     await expect(tools.execute('browser_new_tab', { url }, context)).rejects.toThrow()
     expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
     expect(manager.navigate).not.toHaveBeenCalled()
+  })
+  it('独立目录沿用原项目账号，未签发的双路径仍拒绝', async () => {
+    const { tools, service, manager } = setup(saved)
+    const trustedWorkspace = { ...context.trustedWorkspace, rootPath: '/checkout' }
+    expect(interactiveBrowserWorkspace({ ...context, trustedWorkspace })).toBeUndefined()
+    await tools.execute(
+      'browser_navigate',
+      { url },
+      { ...context, trustedWorkspace: { ...trustedWorkspace, execution: 'session-worktree' } },
+    )
+    expect(service.resolveSiteLogin.mock.calls[0][0]).toBe('project')
+    expect(manager.openWorkspaceTab.mock.calls[0][0]).toBe(workspaceKey)
   })
   it('不允许远程、自动、受限任务和错配的项目自动使用本地默认账号', () => {
     for (const extra of [

@@ -1,3 +1,4 @@
+import { projectIdentity } from '../../../agent-core/tools/workspace-identity'
 import {
   allowsAccountNavigation,
   browserSiteKey,
@@ -15,13 +16,13 @@ export function interactiveBrowserWorkspace(context?: ToolExecutionContext) {
   if (
     workspace?.kind !== 'local' ||
     workspace.workspaceKey !== context?.workspaceKey ||
-    workspace.rootPath !== workspace.workspaceKey ||
+    projectIdentity(workspace) !== workspace.workspaceKey ||
     !context.conversationId ||
     !context.agentRunId ||
     !isInteractiveRun(context)
   )
     return
-  return workspace
+  return { ...workspace, rootPath: projectIdentity(workspace) }
 }
 
 export function accountNavigationScope(entryUrl: string, interactive: boolean) {

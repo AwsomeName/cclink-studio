@@ -3,11 +3,12 @@ import { z } from 'zod'
 import { normalizeAgentOpenSessionHarness } from '../../../../shared/ipc/agent-session-open'
 import {
   DelegationRefusal,
+  SESSION_WORKTREE_NAME,
   MAX_DELEGATE_TASK_LENGTH,
   MAX_DELEGATE_PARALLEL_SESSIONS,
   isTerminalOrActionable,
 } from '../../../session-delegation/delegation'
-import { localCaller, type LocalDelegation } from '../../../session-delegation/local'
+import type { LocalDelegation } from '../../../session-delegation/local'
 import type { ToolDefinition, ToolExecutionContext } from '../../types'
 
 const sessionId = z.string().trim().min(1).max(512)
@@ -24,16 +25,20 @@ export const watchSchema = z.strictObject({
 const schemas = {
   studio_delegate_watch: watchSchema,
   studio_delegate_list: z.strictObject({}),
-  studio_delegate_start: z.strictObject({
-    task: message,
-    harness: z
-      .enum(['codex', 'claude-code', 'claude-local', 'agy', 'antigravity', 'opencode'])
-      .optional(),
-    reuseSession: z.boolean().optional(),
-    watch,
-    wait,
-    timeoutMs,
-  }),
+  studio_delegate_start: z
+    .strictObject({
+      worktree: z.string().regex(SESSION_WORKTREE_NAME).optional(),
+      base: z.string().min(1).max(200).optional(),
+      task: message,
+      harness: z
+        .enum(['codex', 'claude-code', 'claude-local', 'agy', 'antigravity', 'opencode'])
+        .optional(),
+      reuseSession: z.boolean().optional(),
+      watch,
+      wait,
+      timeoutMs,
+    })
+    .refine((input) => (input.worktree ? !input.reuseSession : input.base === undefined)),
   studio_delegate_send: z.strictObject({ sessionId, message, watch, wait, timeoutMs }),
   studio_delegate_read: z.strictObject({ sessionId }),
   studio_delegate_wait: z.strictObject({
@@ -81,7 +86,7 @@ export async function delegate(
   params: Record<string, unknown>,
   context?: ToolExecutionContext,
 ) {
-  const c = localCaller(context)
+  const c = service.caller(context)
   if (!c)
     return {
       ok: false,

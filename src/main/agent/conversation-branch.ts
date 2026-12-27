@@ -100,12 +100,13 @@ export async function forkNativeConversation(
   source: TrustedAgentSessionRecord,
   runId: string,
   profile: string,
+  cwd: string,
   transport: ClaudeTransport = getDefaultClaudeTransport(),
 ): Promise<Fork> {
   const all = source.branchPoints ?? []
   const end = all.findIndex((point) => point.runId === runId)
-  const cwd = source.workspaceKey
-  if (!cwd || source.boardDesign || end < 0) throw Error('这条回复没有可核验的分支位置')
+  if (!source.workspaceKey || !cwd || source.boardDesign || end < 0)
+    throw Error('这条回复没有可核验的分支位置')
   const points = all.slice(0, end + 1)
   switch (source.runtimeBindingKey) {
     case 'codex':

@@ -12,10 +12,9 @@ import {
 } from '../agent/agent-runtime-state-store'
 import { isEnoent, withFeatureLock } from '../fs/product-fs-guard'
 import { hashText, WorkspaceWorktreeService } from '../git/workspace-worktree-service'
-import { DelegationRefusal } from './delegation'
+import { DelegationRefusal, SESSION_WORKTREE_NAME } from './delegation'
 
 const MAX_TREES = 8
-const shortName = /^[a-z0-9][a-z0-9._-]{0,47}$/i
 const absolutePath = z
   .string()
   .max(32768)
@@ -191,6 +190,78 @@ export class SessionWorktreeRegistry {
     return this.state.hasWorktree(id) || this.entries.has(filename(id))
   }
 
+  // Inventory is synchronous. Only a validated ready entry can vouch for
+  // a split workspace. Every run still re-reads the file and checks Git.
+  treeFor(id: string, root: string) {
+    const entry = this.entries.get(filename(id))
+    if (entry?.state === 'ready' && entry.projectRoot === root && entry.tree)
+      return { ...entry.tree }
+    return undefined
+  }
+
+  matches(id: string, root: string, cwd: string) {
+    return this.treeFor(id, root)?.path === cwd
+  }
+
+  private readonly turns = new Map<
+    string,
+    {
+      runId: string
+      root: string
+      tree: Tree
+      before?: Map<string, string>
+      done?: Promise<void>
+      changes?: { changedFiles: string[]; totalChangedFiles?: number; warning?: string }
+    }
+  >()
+
+  async beginTurn(id: string, runId: string, root: string, tree: Tree) {
+    const before = await this.trees.snapshot(root, tree).catch(() => undefined)
+    // Follow the runtime's history retention, without keeping retired sessions alive.
+    for (const [key, turn] of this.turns)
+      if (turn.changes && !this.state.getRun(key, turn.runId)) this.turns.delete(key)
+    this.turns.set(id, { runId, root, tree, before })
+  }
+
+  finishTurn(id: string, runId: string) {
+    const turn = this.turns.get(id)
+    if (!turn || turn.runId !== runId) return
+    return (turn.done ??= (async () => {
+      const after = await this.trees.snapshot(turn.root, turn.tree).catch(() => undefined)
+      const before = turn.before
+      delete turn.before
+      if (!before || !after) {
+        turn.changes = { changedFiles: [], warning: '独立目录快照计算失败，已省略文件差异。' }
+        return
+      }
+      const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
+        (path) => before.get(path) !== after.get(path),
+      )
+      turn.changes = {
+        changedFiles: changed.slice(0, 200),
+        totalChangedFiles: after.size,
+        ...(changed.length > 200 ? { warning: '本轮变化超过 200 个路径，已截断。' } : {}),
+      }
+    })())
+  }
+
+  turnFacts(id: string, root: string, runId?: string) {
+    const worktree = this.treeFor(id, root)
+    if (!worktree) return this.isBound(id) ? { warning: '独立目录登记不可用。' } : {}
+    const turn = this.turns.get(id)
+    return {
+      worktree,
+      ...(turn &&
+      turn.runId === runId &&
+      turn.root === root &&
+      isDeepStrictEqual(turn.tree, worktree)
+        ? turn.changes
+        : runId
+          ? { warning: '本轮文件快照不可用。' }
+          : {}),
+    }
+  }
+
   private async unchanged(binding: SessionWorktreeBinding) {
     return (
       (await this.checkDirectory()) &&
@@ -270,6 +341,10 @@ export class SessionWorktreeRegistry {
 
   // Only a shared registration may be undone here. Permanent deletion is
   // separate from cancelling an inheritance that was never published.
+  async rollbackDraft(id: string, root: string, source: string) {
+    if (await this.unused(root, id, source)) await this.releaseInherited(id, root)
+  }
+
   async releaseInherited(id: string, root: string) {
     await this.serial(root, async () => {
       if (!this.isBound(id)) return
@@ -388,7 +463,8 @@ export class SessionWorktreeRegistry {
     const { projectRoot: root, sourceId, requestId, worktree, base, reuseSession } = input
     const id = 'agent-' + requestId
     if (!worktree && base !== undefined) throw refusal('base 必须与 worktree 同用')
-    if (typeof worktree !== 'string' || !shortName.test(worktree)) throw refusal('独立目录短名无效')
+    if (typeof worktree !== 'string' || !SESSION_WORKTREE_NAME.test(worktree))
+      throw refusal('独立目录短名无效')
     if (reuseSession) throw refusal('独立目录不能与 reuseSession 同用')
     if (
       !ordinaryAgentChat(sourceId) ||

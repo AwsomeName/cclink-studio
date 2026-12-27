@@ -4313,6 +4313,7 @@ export class WorkspaceStateService {
     )
       throw Error('已登记的项目目录指向已变化，已保留原记录')
     const homePath = await realpath(app.getPath('home'))
+    this.assertProjectPath(resolvedPath, homePath)
     if (resolvedPath !== homePath && !resolvedPath.startsWith(`${homePath}${sep}`)) {
       throw new Error('工作区路径不在用户主目录下')
     }
@@ -4348,10 +4349,17 @@ export class WorkspaceStateService {
       throw Error('项目身份已变化或暂不可读，已拒绝原操作')
   }
 
+  private assertProjectPath(path: string, home: string) {
+    const parent = join(home, '.cclink-worktrees')
+    if (path === parent || path.startsWith(parent + sep))
+      throw Error('会话独立目录不能初始化为项目')
+  }
+
   private async ensureProjectContext(
     workspacePath: string,
     edit?: CentralEdit,
   ): Promise<ProjectContext> {
+    this.assertProjectPath(await realpath(workspacePath), await realpath(app.getPath('home')))
     const disk = workspaceDirectoryIdentity(workspacePath)
     const previous = this.roots.get(workspacePath)
     if (!disk || (previous && previous.disk !== disk))

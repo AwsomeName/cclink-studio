@@ -490,7 +490,7 @@ test('serializes duplicate names and the last slot, counting inherited directori
   expect(await registry.resolve(id, root)).toMatchObject({ kind: 'bound', cwd: tree.path })
 }, 30000)
 
-it('keeps the M3b start schema and refuses premature parameters through the real authorization broker', () =>
+it('exposes only M5b start parameters and refuses conflicting or forged options through the real authorization broker', () =>
   withAuthorization(async (f) => {
     for (const mode of ['full', 'strict', 'auto', 'full'] as const) {
       const token = await f.nextTurn(mode)
@@ -499,17 +499,23 @@ it('keeps the M3b start schema and refuses premature parameters through the real
         inputSchema: { properties: object }
       }
       expect(Object.keys(start.inputSchema.properties).sort()).toEqual([
+        'base',
         'harness',
         'reuseSession',
         'task',
         'timeoutMs',
         'wait',
         'watch',
+        'worktree',
       ])
-      expect(JSON.stringify(start)).not.toContain('worktree')
+      expect(JSON.stringify(start)).toContain('worktree')
       f.decide('allow')
       const before = await f.effects()
-      for (const extra of [{ worktree: 'valid' }, { base: 'main' }, { requestId: randomUUID() }])
+      for (const extra of [
+        { worktree: 'valid', reuseSession: true },
+        { base: 'main' },
+        { requestId: randomUUID() },
+      ])
         expect(
           await f.call(token, 'studio_delegate_start', { task: 'test', ...extra }),
         ).toMatchObject({ code: 'INVALID_INPUT' })
@@ -659,4 +665,49 @@ test('rejects symlinked cache and registration directories and rechecks a change
   await expect(registry.resolve(sourceId, root)).rejects.toMatchObject({ reason: 'worktree' })
   await expect(repo.create('new')).rejects.toMatchObject({ reason: 'worktree' })
   expect(readdirSync(other)).toEqual([])
+})
+
+test('counts cumulative edits and only this turn, including reversions, commits and truncation', async ({
+  repo,
+}) => {
+  const { id, tree } = await repo.create()
+  const { root, registry } = repo
+  await registry.beginTurn(id, 'first', root, tree)
+  writeFileSync(join(tree.path, 'a'), 'two')
+  git(tree.path, 'commit', '-qam', 'by agent')
+  writeFileSync(join(tree.path, 'untracked'), 'extra')
+  await registry.finishTurn(id, 'first')
+  expect(registry.turnFacts(id, root, 'first')).toMatchObject({
+    worktree: tree,
+    changedFiles: ['a', 'untracked'],
+    totalChangedFiles: 2,
+  })
+  await registry.beginTurn(id, 'second', root, tree)
+  writeFileSync(join(tree.path, 'a'), 'one')
+  await registry.finishTurn(id, 'second')
+  expect(registry.turnFacts(id, root, 'second')).toMatchObject({
+    changedFiles: ['a'],
+    totalChangedFiles: 1,
+  })
+  await registry.beginTurn(id, 'third', root, tree)
+  for (let n = 0; n < 201; n++) writeFileSync(join(tree.path, 'new' + n), 'file')
+  await registry.finishTurn(id, 'third')
+  expect(registry.turnFacts(id, root, 'third')).toMatchObject({
+    totalChangedFiles: 202,
+    changedFiles: expect.objectContaining({ length: 200 }),
+    warning: expect.stringContaining('截断'),
+  })
+  const fail = vi
+    .spyOn(WorkspaceWorktreeService.prototype, 'snapshot')
+    .mockRejectedValueOnce(Error('private'))
+  try {
+    await registry.beginTurn(id, 'failed', root, tree)
+    await registry.finishTurn(id, 'failed')
+    expect(registry.turnFacts(id, root, 'failed')).toMatchObject({
+      changedFiles: [],
+      warning: expect.stringContaining('失败'),
+    })
+  } finally {
+    fail.mockRestore()
+  }
 })

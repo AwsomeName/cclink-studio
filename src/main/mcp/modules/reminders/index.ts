@@ -2,6 +2,7 @@ import { canUseTool, isScopedRun, hasFullLocalAccess } from '../../../agent-core
 import type { AgentRuntimeRunRecord } from '../../../../shared/agent-protocol'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
+import { projectIdentity } from '../../../agent-core/tools/workspace-identity'
 import { z } from 'zod'
 import { reminderCommand, renderReminder } from '../../../../shared/scheduled-task/reminder'
 import {
@@ -236,7 +237,7 @@ export class ReminderToolModule implements ToolModule {
     const path = personal(p, c)
       ? null
       : c.trustedWorkspace?.kind === 'local'
-        ? await realpath(c.trustedWorkspace.rootPath)
+        ? await realpath(projectIdentity(c.trustedWorkspace))
         : undefined
     if (path === undefined) throw Error('未绑定本地项目')
     if (name === 'reminder_list') {

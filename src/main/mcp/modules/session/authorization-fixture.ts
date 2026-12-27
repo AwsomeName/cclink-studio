@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, realpath, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { vi } from 'vitest'
@@ -22,11 +22,30 @@ export const toolCases = {
 export type Name = keyof typeof toolCases
 export const names = Object.keys(toolCases) as Name[]
 
-async function setup(root: string) {
+async function setup(home: string) {
+  const root = join(home, 'repo')
+  await mkdir(root)
   const file = join(root, 'session-delegation.json')
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
-  git('init', '-q')
-  const local = await fixture(file, root)
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.org',
+        ...args,
+      ],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      },
+    )
+  git('init', '-q', '-b', 'main')
+  const local = await fixture(file, root, home)
   const { c, service, open, state } = local
   const cards: ToolConfirmationRequest[] = []
   let decision: 'allow' | 'deny' | 'always' = 'deny'
@@ -126,6 +145,8 @@ async function setup(root: string) {
   }
   return {
     ...local,
+    home,
+    git,
     host,
     manager,
     cards,
@@ -151,7 +172,7 @@ async function setup(root: string) {
 export async function withAuthorization(
   test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>,
 ) {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-session-auth-'))
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'studio-session-auth-')))
   try {
     const f = await setup(dir)
     try {
@@ -161,6 +182,15 @@ export async function withAuthorization(
       await f.host.stop()
       f.open.dispose()
       await f.open.records.flush()
+      for (const row of f
+        .git('worktree', 'list', '--porcelain', '-z')
+        .split('\0\0')
+        .slice(1)
+        .filter(Boolean)) {
+        const path = row.split('\0')[0].slice('worktree '.length)
+        if (!path.startsWith(join(dir, 'trees') + '/')) throw Error('非测试工作目录')
+        f.git('worktree', 'remove', '--force', path)
+      }
     }
   } finally {
     await rm(dir, { recursive: true, force: true })

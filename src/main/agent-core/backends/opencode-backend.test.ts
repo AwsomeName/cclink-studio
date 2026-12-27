@@ -1,3 +1,8 @@
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildAgentResourceContext } from '../../agent/resource-context'
+import { DEFAULT_SETTINGS } from '../../settings/types'
 import { StudioSessionToolModule } from '../../mcp/modules/session'
 import { fixture } from '../../session-delegation/local-test-fixture'
 import { expect, it, vi } from 'vitest'
@@ -7,6 +12,7 @@ import { OpenCodeBackend } from './opencode-backend'
 import { runOwnerShellCommand } from './owner-shell-command'
 import { runMacOwnerCommand } from './macos-owner-command'
 
+const previous = vi.hoisted(() => vi.fn())
 const prompt = vi.hoisted(() => vi.fn())
 const sessionUpdate = vi.hoisted(() => ({ current: null as ((event: unknown) => void) | null }))
 vi.mock('./owner-shell-command', () => ({ runOwnerShellCommand: vi.fn() }))
@@ -23,6 +29,7 @@ vi.mock('./opencode-acp', () => ({
     _signal: unknown,
     endpoint?: { update?: (event: unknown) => void },
   ) => {
+    previous(endpoint)
     sessionUpdate.current = endpoint?.update ?? null
     return {
       sessionId: 'session',
@@ -115,4 +122,89 @@ it('emits context_usage snapshot when OpenCode sends ACP usage_update', async ()
       model: 'gpt-5',
     },
   })
+})
+
+it('keeps OpenCode commands and tools in the checkout on new and resumed sessions', async () => {
+  const host = new McpToolHost({
+    getMode: () => 'full',
+    needsConfirmation: () => false,
+    requestConfirmation: async () => false,
+  })
+  host.registerModule(ownerCodexCommand)
+  vi.spyOn(host, 'getPort').mockReturnValue(12345)
+  const create = vi.spyOn(host, 'createToolSession')
+  const acquire = vi.fn(async () => ({ release: vi.fn() }))
+  const backend = new OpenCodeBackend({ manager: { acquire } } as never, host)
+  const resourceContext = await buildAgentResourceContext({
+    message: '',
+    scope: { kind: 'all' },
+    browserTabId: null,
+    settings: DEFAULT_SETTINGS,
+    context: { workspaceRef: { kind: 'local', path: '/project' } },
+  })
+  const cwd = await realpath(tmpdir())
+  resourceContext.workspace.rootPath = cwd
+  for (const session of [null, 'session']) {
+    prompt.mockImplementationOnce(async () => {
+      const context = create.mock.calls.at(-1)![0]
+      expect(context.trustedWorkspace).toMatchObject({
+        workspaceKey: '/project',
+        rootPath: cwd,
+        execution: 'session-worktree',
+      })
+      await context.runOwnerCommand!('pwd', true)
+      expect(runOwnerShellCommand).toHaveBeenLastCalledWith('pwd', cwd, undefined)
+      return { stopReason: 'end_turn' }
+    })
+    await backend.sendMessage('test', {
+      conversationId: 'agent-default',
+      runId: 'r' + session,
+      interactiveLocalMessage: true,
+      resourceContext,
+      permissionMode: 'full',
+      execution: 'session-worktree',
+    })
+    expect(previous.mock.calls.at(-1)![0].previous).toBe(session)
+    expect(acquire).toHaveBeenCalledWith('agent-default', '/project', undefined, expect.anything())
+  }
+})
+
+it('spawns OpenCode ACP in its own empty directory', async () => {
+  const { openCodeSession } =
+    await vi.importActual<typeof import('./opencode-acp')>('./opencode-acp')
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'studio-acp-')))
+  try {
+    const executable = join(home, 'probe')
+    await writeFile(
+      executable,
+      `#!${process.execPath}
+const {writeFileSync}=require('node:fs')
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ const {id,method,params}=JSON.parse(line)
+ if(id===undefined)return
+ let result
+ if(method==='initialize') result={protocolVersion:params.protocolVersion,agentInfo:{name:'OpenCode',version:'test'},agentCapabilities:{mcpCapabilities:{http:true},sessionCapabilities:{resume:{}}}}
+ else {
+  writeFileSync('../cwd',JSON.stringify([process.cwd(),params.cwd]))
+  result={sessionId:'ses_test',configOptions:[{id:'model',name:'model',type:'select',currentValue:'openai/test',options:[{name:'test',value:'openai/test'}]}]}
+ }
+ console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
+})`,
+      { mode: 0o700 },
+    )
+    const session = await openCodeSession(
+      { home, executable, version: 'test', model: 'test', effort: 'default' },
+      new AbortController().signal,
+    )
+    try {
+      expect(JSON.parse(await readFile(join(home, 'cwd'), 'utf8'))).toEqual([
+        join(home, 'empty'),
+        join(home, 'empty'),
+      ])
+    } finally {
+      await session.close()
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })

@@ -81,6 +81,25 @@ describe('ScheduledTaskToolModule', () => {
     expect(list).not.toHaveBeenCalled()
   })
 
+  it('reads the original project schedule only for host-issued session checkouts', async () => {
+    const list = vi.fn(async () => ({ success: true, tasks: [] }))
+    const module = new ScheduledTaskToolModule({ list } as never)
+    const tree = join(root, 'tree')
+    await mkdir(tree)
+    await module.execute(
+      'scheduled_task_list',
+      {},
+      {
+        trustedWorkspace: {
+          kind: 'local',
+          rootPath: tree,
+          workspaceKey: workspace,
+          execution: 'session-worktree',
+        },
+      },
+    )
+    expect(list).toHaveBeenCalledWith(workspace)
+  })
   it('requests a workspace-scoped runtime projection from the service owner', async () => {
     const getWorkspaceRuntimeStatus = vi.fn(async () => ({
       success: true,

@@ -1084,6 +1084,16 @@ describe('CodexRecoveryService', () => {
       }),
     ])
 
+    const tree = join(tempRoot, '.cclink-worktrees', 'hash', 'session-worktree-x')
+    mkdirSync(tree, { recursive: true })
+    writeRolloutFile('rollout-2026-12-13T10-07-00-thread-tree.jsonl', [
+      sessionMetaLine('thread-tree', tree),
+      JSON.stringify({
+        timestamp: '2026-12-13T10:07:01.000Z',
+        type: 'event_msg',
+        payload: { type: 'user_message', message: '独立目录' },
+      }),
+    ])
     // Rollout 3: another workspace -> ignored
     writeRolloutFile('rollout-2026-12-13T10-07-00-thread-other.jsonl', [
       sessionMetaLine('thread-other', otherWorkspace),
@@ -1158,6 +1168,7 @@ describe('CodexRecoveryService', () => {
 
     try {
       const scanResult = await service.scan(symlinkWorkspace)
+      expect(scanResult.items.some((item) => item.threadId === 'thread-tree')).toBe(false)
       expect(scanResult.failedFiles).toBe(1)
       expect(scanResult.items).toHaveLength(2)
       expect(JSON.stringify(scanResult)).not.toContain(workspaceDir)

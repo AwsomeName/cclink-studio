@@ -292,6 +292,7 @@ export class LocalCodexBackend implements IAgentBackend {
             kind: 'local',
             rootPath: this.cwd,
             workspaceKey: workspaceKey ?? this.cwd,
+            ...(options.execution ? { execution: options.execution } : {}),
             ...(machine ? { machineAccess: machine } : {}),
           }
         : { kind: 'global', workspaceKey: null },
@@ -691,13 +692,26 @@ export class LocalCodexBackend implements IAgentBackend {
         fullMachine ? 'dangerFullAccess' : this.nativeToolsAllowed ? 'workspaceWrite' : 'readOnly',
         unrestrictedNative && !announceCommands,
       )
+      const wrongRoot =
+        !Array.isArray(response.runtimeWorkspaceRoots) ||
+        response.runtimeWorkspaceRoots.length !== 1 ||
+        response.runtimeWorkspaceRoots[0] !== this.cwd ||
+        response.cwd !== this.cwd
+      if (
+        options.execution === 'session-worktree' &&
+        (wrongRoot ||
+          (record(response.thread).cwd !== undefined && record(response.thread).cwd !== this.cwd))
+      ) {
+        throw new CodexRuntimeError(
+          'CODEX_PERMISSION_BOUNDARY_MISMATCH',
+          'Codex 返回的工作目录与本轮独立目录不一致，已停止。',
+          'run-failed',
+          'thread',
+        )
+      }
       if (
         (desk || restricted) &&
-        (record(response.activePermissionProfile).id !== profileId ||
-          !Array.isArray(response.runtimeWorkspaceRoots) ||
-          response.runtimeWorkspaceRoots.length !== 1 ||
-          response.runtimeWorkspaceRoots[0] !== this.cwd ||
-          response.cwd !== this.cwd)
+        (record(response.activePermissionProfile).id !== profileId || wrongRoot)
       ) {
         throw new CodexRuntimeError(
           'CODEX_PERMISSION_BOUNDARY_MISMATCH',

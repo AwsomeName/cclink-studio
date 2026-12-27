@@ -1,3 +1,4 @@
+import { projectIdentity } from '../../../agent-core/tools/workspace-identity'
 import { accountNavigationScope, interactiveBrowserWorkspace } from '../browser/site-login'
 import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
@@ -257,7 +258,7 @@ export class WebResourceToolModule implements ToolModule {
       opened = { tabId }
     } else {
       opened = await this.execution.launchCoordinator.requestLaunch(
-        { kind: 'local', path: context.trustedWorkspace.rootPath },
+        { kind: 'local', path: projectIdentity(context.trustedWorkspace) },
         launch.data,
       )
       const bound = await this.execution.browserManager.waitForViewBinding(
@@ -275,7 +276,7 @@ export class WebResourceToolModule implements ToolModule {
     const articleOrigins =
       affairId && attemptId
         ? await this.execution.articlePublishingBrowserPolicy?.resolveAllowedOrigins({
-            workspacePath: context.trustedWorkspace.rootPath,
+            workspacePath: projectIdentity(context.trustedWorkspace),
             affairId,
             attemptId,
             accountId,
@@ -321,14 +322,16 @@ export class WebResourceToolModule implements ToolModule {
         this.execution.browserTaskRuntime.cancelTask(task.id)
         throw new Error('网页事务关联服务当前不可用')
       }
-      const workspaceId = await this.execution.resolveWorkspaceId(context.trustedWorkspace.rootPath)
+      const workspaceId = await this.execution.resolveWorkspaceId(
+        projectIdentity(context.trustedWorkspace),
+      )
       if (!workspaceId || !context.agentRunId) {
         this.execution.browserTaskRuntime.cancelTask(task.id)
         throw new Error('当前 Agent Run 无法绑定网页事务')
       }
       const boundAffair = await this.execution.webAffairService.bindAttempt(
         {
-          workspaceRef: { kind: 'local', path: context.trustedWorkspace.rootPath },
+          workspaceRef: { kind: 'local', path: projectIdentity(context.trustedWorkspace) },
           affairId,
           attemptId,
           tabId: opened.tabId,
