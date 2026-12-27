@@ -183,9 +183,13 @@ describe('StatusBarClock popover', () => {
     })
     expect(useSettingsStore.getState().settings.clockTimeZone).toBe('Asia/Shanghai')
 
-    // Center toast auto-closes the open popover.
+    // Center toast auto-closes the open popover and prevents reopening while visible.
     await act(async () => {
       useToastStore.getState().show('已保存', 'success')
+    })
+    expect(document.querySelector('[role="dialog"][aria-label="小时钟与时间戳"]')).toBeNull()
+    await act(async () => {
+      trigger?.click()
     })
     expect(document.querySelector('[role="dialog"][aria-label="小时钟与时间戳"]')).toBeNull()
   })
@@ -317,9 +321,11 @@ describe('StatusBarClock popover', () => {
     const copy = vi.fn(() => true)
     Object.defineProperty(document, 'execCommand', { value: copy, configurable: true })
     try {
+      button(iso).focus()
       await click(iso)
       expect(copy).toHaveBeenCalledWith('copy')
       expect(document.querySelector('textarea')).toBeNull()
+      expect(document.activeElement).toBe(button(iso))
       await act(async () => {
         vi.advanceTimersByTime(1000)
       })

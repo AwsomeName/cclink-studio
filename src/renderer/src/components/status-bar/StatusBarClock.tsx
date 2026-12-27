@@ -50,6 +50,7 @@ export function StatusBarClock(): React.ReactElement {
   const toastVisible = useToastStore((state) => state.visible)
 
   const anchorRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const freezeRef = useRef<HTMLButtonElement>(null)
   const copyRequest = useRef(0)
 
@@ -171,6 +172,11 @@ export function StatusBarClock(): React.ReactElement {
 
   const handleCopy = async (key: CopyFeedback['key'], value: string): Promise<void> => {
     const request = ++copyRequest.current
+    const previousFocus =
+      document.activeElement instanceof HTMLElement &&
+      dialogRef.current?.contains(document.activeElement)
+        ? document.activeElement
+        : null
     setFeedback(null)
     let ok = false
     try {
@@ -183,6 +189,16 @@ export function StatusBarClock(): React.ReactElement {
       }
     } catch {
       // Keep the clock open so the user can retry the same value.
+    } finally {
+      // execCommand fallback focuses and removes a temporary textarea; keep keyboard focus in dialog.
+      if (
+        previousFocus &&
+        previousFocus.isConnected &&
+        dialogRef.current?.contains(previousFocus) &&
+        !dialogRef.current.contains(document.activeElement)
+      ) {
+        previousFocus.focus()
+      }
     }
     if (request === copyRequest.current) setFeedback({ key, value, ok })
   }
@@ -192,6 +208,7 @@ export function StatusBarClock(): React.ReactElement {
       closePopover()
       return
     }
+    if (toastVisible) return
     const fresh = new Date()
     setNow(fresh)
     setFrozenAt(null)
@@ -246,7 +263,12 @@ export function StatusBarClock(): React.ReactElement {
         onRequestClose={closePopover}
         onEscape={dismissWithFocus}
       >
-        <div className="status-clock-dialog" role="dialog" aria-label="小时钟与时间戳">
+        <div
+          ref={dialogRef}
+          className="status-clock-dialog"
+          role="dialog"
+          aria-label="小时钟与时间戳"
+        >
           <div className="status-clock-hero">
             <div className="status-clock-analog" aria-hidden="true">
               <svg className="status-clock-analog-svg" viewBox="0 0 80 80">
