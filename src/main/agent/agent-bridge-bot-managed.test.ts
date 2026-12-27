@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { handoffBinding, type HandoffKind } from '../../shared/agent-handoff'
 import { agentIpcEvents, parseAgentExternalRunEvent } from '../../shared/ipc/agent'
 import { agentExternalRunEventSchema } from '../../shared/ipc/agent-schema'
 import { AcpChatBackend } from '../agent-core/backends/acp-chat-backend'
+import { BotProjectStateStore } from '../bot-supervisor/bot-project-store'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import type {
@@ -35,6 +39,7 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
       destroy: vi.fn(),
       sendMessage: async (_: string, options: AgentSendOptions) => {
         fixture.sends.push({ type: config.type, options })
+        if (options.runId === 'in-flight-worker') return
         handler('complete', { result: 'done' })
       },
     }
@@ -156,6 +161,99 @@ describe('main-only Bot ownership', () => {
     await user
     expect(fixture.sends.map((s) => s.options.agentGoal)).toEqual(['接管'])
   })
+  it.each(['unconfirmed commands', 'invalid YAML'])(
+    'cancels an active worker and sends the user message despite %s',
+    async (edit) => {
+      const dir = mkdtempSync(join(tmpdir(), 'studio-bot-takeover-'))
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+      const root = join(realpathSync(dir), 'project')
+      mkdirSync(root)
+      const store = new BotProjectStateStore(join(dir, 'data'), 'project', root)
+      store.setEnabled(true)
+      const file = 'test.bot.md'
+      const path = join(root, 'Bot', '督导事务', file)
+      const source = `---
+cclink: bot-supervision/1
+id: task-1
+scope: project
+status: running
+verify_commands: [pnpm test]
+updated: 2026-12-27T11:30:00+08:00
+---
+<!-- bot:steps -->
+- [ ] S1 | kind=session | mode=readonly | target= | attempts=0 | 检查
+<!-- /bot:steps -->
+<!-- bot:log -->
+<!-- /bot:log -->`
+      writeFileSync(path, source)
+      store.confirmTask(file, store.readTask(file).hash)
+      const conversationId = store.createManagedSession(file, 'S1')
+      bridge.setBotSessionTakeoverGuard(store)
+      const local = { kind: 'local', path: root } as const
+      const { runId } = await bridge.startStudioRun({
+        ...input,
+        conversationId,
+        context: { workspaceRef: local, runId: 'in-flight-worker' },
+      })
+      expect(state.getActiveRun(conversationId)?.runId).toBe(runId)
+      const unconfirmed = edit === 'unconfirmed commands'
+      const edited = source.replace('[pnpm test]', unconfirmed ? '[pnpm build]' : '[')
+      writeFileSync(path, edited)
+      const abort = vi.spyOn(bridge, 'abort')
+      const user = await bridge.sendMessage('接管', conversationId, {
+        workspaceRef: local,
+        interactiveLocalMessage: true,
+      })
+      const session = store.getManagedSession(conversationId)
+      expect(session).toMatchObject({ generation: 1, pausedAt: expect.any(String) })
+      expect(abort).toHaveBeenCalledWith(conversationId, runId, true)
+      expect(fixture.abort).toHaveBeenCalledOnce()
+      expect(state.getRun(conversationId, runId)?.status).toBe('cancelled')
+      expect(fixture.sends.at(-1)?.options).toMatchObject({ runId: user.runId, agentGoal: '接管' })
+      expect(store.readTask(file)).toMatchObject({
+        readOnly: true,
+        error: { code: unconfirmed ? 'PRIVILEGE_ESCALATION_BLOCKED' : 'INVALID_LEDGER' },
+      })
+      expect(readFileSync(path, 'utf8')).toBe(
+        unconfirmed
+          ? edited
+              .replace('status: running', 'status: paused_by_user')
+              .replace('2026-12-27T11:30:00+08:00', session!.pausedAt!)
+          : edited,
+      )
+    },
+  )
+  it.each(['worktree', 'readonly'] as const)(
+    'keeps %s workers on their assigned directory without a machine grant',
+    async (workerMode) => {
+      const worktreePath = workerMode === 'worktree' ? '/workspace/isolated' : undefined
+      const workspacePath = worktreePath ?? workspaceRef.path
+      const beforeRun = vi.fn(async () => {})
+      bridge.setRunObserver({ beforeRun, afterRun: async () => {} })
+      bridge.setBotSessionTakeoverGuard({
+        getManagedSession: () => ({
+          ...ref,
+          managedBy: 'bot',
+          rootPath: workspaceRef.path,
+          generation,
+          enabled: true,
+          mode: workerMode,
+          worktreePath,
+        }),
+        assertDispatchable: vi.fn(),
+        pauseOnUserTakeover: pause,
+      })
+      const { runId } = await bridge.startStudioRun({
+        ...input,
+        context: { workspaceRef, machineAccess: { protectedRoots: ['/private'] } },
+      })
+      expect(beforeRun).toHaveBeenCalledWith({ conversationId: id, runId, workspacePath })
+      const options = fixture.sends[0].options
+      expect(options.workspacePath).toBe(workspacePath)
+      expect(options.resourceContext?.workspace.rootPath).toBe(workspacePath)
+      expect(options.machineAccess).toBeUndefined()
+    },
+  )
   it('rechecks generation after asynchronous preparation', async () => {
     const pending = bridge.startStudioRun({
       ...input,

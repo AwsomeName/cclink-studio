@@ -749,7 +749,11 @@ export class AgentBridge {
       )
       if (context?.workspaceRef?.kind === 'local')
         await this.runObserver
-          ?.beforeRun({ conversationId, runId, workspacePath: context.workspaceRef.path })
+          ?.beforeRun({
+            conversationId,
+            runId,
+            workspacePath: worker?.worktreePath ?? context.workspaceRef.path,
+          })
           .catch((error) => console.warn('[AgentBridge] 运行前改动快照失败:', error))
       // Publish canonical ownership before probing or streaming.
       this.forwardRunStatus(startedRun)
@@ -855,7 +859,9 @@ export class AgentBridge {
       preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
-        workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
+        workTask || desk || ownerSession || worker
+          ? undefined
+          : retainMachineAccess(conversationId, context)
       const machineAccess =
         grant?.automaticProject &&
         (startedRun.permissionMode !== 'auto' ||

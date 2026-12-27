@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import {
   BotFileError,
+  canTransitionBotStatus,
   parseBotSupervisionFile,
   serializeBotSupervisionFile,
 } from '../../shared/bot-supervisor/bot-supervision-file'
@@ -249,8 +250,7 @@ export class BotProjectStateStore {
     scan(file, raw)
     return raw
   }
-  private task(file: string, confirmHash?: string) {
-    const { state, path, raw } = this.enabled()
+  private readLedger(file: string) {
     if (!filename.safeParse(file).success) unsafe(file)
     const target = join(this.root, 'Bot', '督导事务', file)
     const source = read(target)
@@ -269,6 +269,12 @@ export class BotProjectStateStore {
         source.slice(0, source.indexOf('scope:')).split('\n').length,
         file,
       )
+    return { task, target, source }
+  }
+  private task(file: string, confirmHash?: string) {
+    const { state, path, raw } = this.enabled()
+    const ledger = this.readLedger(file)
+    const { task, source } = ledger
     const auth = authority(file, task)
     const confirmed = Object.hasOwn(state.confirmedTaskDigests, task.id)
       ? state.confirmedTaskDigests[task.id]
@@ -284,7 +290,7 @@ export class BotProjectStateStore {
         .findIndex((line) => /^(?:verify_commands:|- \[.\] )/.test(line))
       throw new ConfirmationRequired(file, line < 0 ? 2 : line + 1, digest(source))
     }
-    return { task, target, source }
+    return ledger
   }
   confirmTask(file: string, expectedHash: string) {
     this.task(file, expectedHash)
@@ -388,15 +394,24 @@ export class BotProjectStateStore {
     }
     atomic(path, JSON.stringify(entries), raw)
     if (!enabled) return
-    const { task, target, source } = this.task(session.file)
-    if (task.id !== session.taskId)
-      throw new BotFileError('TASK_IDENTITY_MISMATCH', '事务编号已变更')
-    if (task.status === 'done' || task.status === 'dropped' || task.status === 'paused_by_user')
-      return
-    atomic(
-      target,
-      serializeBotSupervisionFile(task, { status: 'paused_by_user', updated: pausedAt }),
-      source,
-    )
+    // The durable fence is authoritative. Pausing never executes or confirms edited commands.
+    try {
+      const { task, target, source } = this.readLedger(session.file)
+      if (
+        task.id !== session.taskId ||
+        task.status === 'paused_by_user' ||
+        !canTransitionBotStatus(task.status, 'paused_by_user')
+      )
+        return
+      atomic(
+        target,
+        serializeBotSupervisionFile(task, { status: 'paused_by_user', updated: pausedAt }),
+        source,
+      )
+    } catch (error) {
+      // An unsafe, unavailable or concurrently edited ledger cannot prevent cancellation.
+      if (error instanceof BotFileError || (error instanceof Error && 'syscall' in error)) return
+      throw error
+    }
   }
 }

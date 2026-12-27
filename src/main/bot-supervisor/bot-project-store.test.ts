@@ -12,7 +12,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as ledgerFile from '../../shared/bot-supervisor/bot-supervision-file'
 import { BotProjectStateStore } from './bot-project-store'
 
 const hash = (v: string) => createHash('sha256').update(v).digest('hex')
@@ -129,7 +130,7 @@ describe('project Bot state', () => {
     store.confirmTask('other.bot.md', hash(ledger))
     expect(() => store.createManagedSession('other.bot.md', 'S1')).toThrow()
   })
-  it('keeps invalid external edits untouched and revokes dispatch on failed takeover', () => {
+  it('keeps invalid external edits untouched and revokes dispatch on takeover', () => {
     store.setEnabled(true)
     writeFileSync(task, ledger)
     const pending = store.readTask(file)
@@ -138,7 +139,7 @@ describe('project Bot state', () => {
     const id = store.createManagedSession(file, 'S1')
     const broken = ledger.replace('running', 'illegal')
     writeFileSync(task, broken)
-    expect(() => store.pauseOnUserTakeover(id)).toThrow()
+    expect(() => store.pauseOnUserTakeover(id)).not.toThrow()
     expect(store.getManagedSession(id)).toMatchObject({
       generation: 1,
       pausedAt: expect.any(String),
@@ -150,6 +151,49 @@ describe('project Bot state', () => {
     })
     writeFileSync(task, ledger)
     expect(() => store.assertDispatchable(id)).toThrow()
+  })
+  it.each([
+    ['missing', undefined],
+    ['secret', ledger + '\nBearer ' + 'a'.repeat(24)],
+    ['identity mismatch', ledger.replace('project-task', 'different-task')],
+    ['terminal', ledger.replace('running', 'done')],
+    ['invalid transition', ledger.replace('running', 'draft')],
+  ])('fences without replacing a %s ledger', (_, edited) => {
+    store.setEnabled(true)
+    writeFileSync(task, ledger)
+    store.confirmTask(file, hash(ledger))
+    const id = store.createManagedSession(file, 'S1')
+    if (edited === undefined) renameSync(task, task + '.moved')
+    else writeFileSync(task, edited)
+    store.pauseOnUserTakeover(id)
+    expect(store.getManagedSession(id)).toMatchObject({
+      generation: 1,
+      pausedAt: expect.any(String),
+    })
+    expect(existsSync(task) ? readFileSync(task, 'utf8') : undefined).toBe(edited)
+  })
+  it('keeps the fence and the external edit when the ledger changes before rename', () => {
+    store.setEnabled(true)
+    writeFileSync(task, ledger)
+    store.confirmTask(file, hash(ledger))
+    const id = store.createManagedSession(file, 'S1')
+    const serialize = ledgerFile.serializeBotSupervisionFile
+    const edited = ledger + '\n追加内容'
+    const spy = vi
+      .spyOn(ledgerFile, 'serializeBotSupervisionFile')
+      .mockImplementationOnce((document, patch) => {
+        const result = serialize(document, patch)
+        writeFileSync(task, edited)
+        return result
+      })
+    try {
+      store.pauseOnUserTakeover(id)
+      expect(readFileSync(task, 'utf8')).toBe(edited)
+      expect(store.getManagedSession(id)?.generation).toBe(1)
+      expect(() => store.assertDispatchable(id)).toThrow()
+    } finally {
+      spy.mockRestore()
+    }
   })
   it('prevents disable and re-enable from reviving pending dispatches', () => {
     store.setEnabled(true)
