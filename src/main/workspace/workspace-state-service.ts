@@ -797,7 +797,10 @@ export class WorkspaceStateService {
         })
       }
     }
-    if (this.state.version > CURRENT_FILE_VERSION || this.centralWriteError) return
+    if (this.state.version > CURRENT_FILE_VERSION || this.centralWriteError) {
+      await this.recoveryDiagnostics.flush()
+      return
+    }
     if (loadedSourcePath) {
       this.loadedCentralSourcePath = loadedSourcePath
       const removedLegacyTabs = removeLegacyGlobalBrowserRestores(this.state)

@@ -64,10 +64,13 @@ export class WorkspaceRecoveryDiagnostics {
       this.entries = this.entries.slice(overflow)
       this.droppedCount += overflow
     }
-    this.saveQueue = this.saveQueue.then(
-      () => this.saveTraceFile(),
-      () => this.saveTraceFile(),
-    )
+    // A background write can fail before the next record or flush observes it.
+    this.saveQueue = this.saveQueue
+      .then(() => this.saveTraceFile())
+      .catch((error: unknown) => {
+        const code = String((error as NodeJS.ErrnoException | null)?.code ?? 'unknown')
+        console.warn(`[WorkspaceRecoveryDiagnostics] 恢复轨迹写入失败: ${code}`)
+      })
     this.updateDocument()
   }
 
@@ -76,7 +79,7 @@ export class WorkspaceRecoveryDiagnostics {
    * macOS 可能把写入挂起很久（例如等用户回答权限询问），启动、切换项目和退出都不能等它。
    */
   async flush(): Promise<void> {
-    await this.saveQueue.catch(() => {})
+    await this.saveQueue
   }
 
   getSnapshot(): WorkspaceRecoveryTraceSnapshot {

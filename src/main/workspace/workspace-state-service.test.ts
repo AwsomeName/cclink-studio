@@ -646,6 +646,13 @@ describe('WorkspaceStateService', () => {
     await writeFile(file + '.bak', backup)
     const service = new WorkspaceStateService()
     await service.loadState()
+    const trace = JSON.parse(
+      await readFile(join(tempDir, 'workspace-recovery-diagnostics.json'), 'utf8'),
+    )
+    expect(trace.entries.at(-1)).toMatchObject({
+      event: 'state-index-recovered',
+      outcome: 'backup',
+    })
     await expect(service.setSection(null, 'layout', { activePanel: 'files' })).rejects.toThrow()
     expect((await stat(file)).isDirectory()).toBe(true)
     expect(await readFile(file + '.bak', 'utf8')).toBe(backup)
