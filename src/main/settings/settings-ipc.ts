@@ -180,7 +180,7 @@ export function registerSettingsIpc(
         AGENT_SETTING_KEYS.has(key),
       )
       if (changesAgentSettings || 'autoProjectAccess' in normalizedPartial) {
-        releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+        releaseAgentLock = await acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) {
           return {
             ok: false,
@@ -352,7 +352,7 @@ export function registerSettingsIpc(
     settingsIpc.saveClaudeConnection,
     trustedRendererGuard,
     async (_event, input) => {
-      const release = acquireAgentConfigurationLock(getAgentBridge())
+      const release = await acquireAgentConfigurationLock(getAgentBridge())
       if (!release) return runtimeSwitchPendingSettingsResult()
       try {
         const settings = await settingsService.saveClaudeConnection(input)
@@ -395,7 +395,7 @@ export function registerSettingsIpc(
           const status = await settingsService.setSecret(key, value)
           return { success: true, status }
         }
-        releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+        releaseAgentLock = await acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSecretResult()
         const status = await settingsService.setSecret(key, value)
         await applyAgentConfiguration(
@@ -422,7 +422,7 @@ export function registerSettingsIpc(
         const status = await settingsService.clearSecret(key)
         return { success: true, status }
       }
-      releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+      releaseAgentLock = await acquireAgentConfigurationLock(getAgentBridge())
       if (!releaseAgentLock) return runtimeSwitchPendingSecretResult()
       const status = await settingsService.clearSecret(key)
       await applyAgentConfiguration(
@@ -468,7 +468,7 @@ export function registerSettingsIpc(
       )
       // The selected mode only applies to new turns. Runtime and file scope still require idle.
       if (changesAgentSettings || 'autoProjectAccess' in normalizedPartial) {
-        releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+        releaseAgentLock = await acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }
 
@@ -521,7 +521,7 @@ export function registerSettingsIpc(
   registerTrustedIpcContract(settingsIpc.reset, trustedRendererGuard, async () => {
     let releaseAgentLock: (() => void) | null = null
     try {
-      releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+      releaseAgentLock = await acquireAgentConfigurationLock(getAgentBridge())
       if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       const runtimeManager = getClaudeRuntimeManager()
       const selection = selectionFromSettings(settingsService.getAll(), true)
@@ -559,7 +559,7 @@ export function registerSettingsIpc(
     let releaseAgentLock: (() => void) | null = null
     try {
       if (AGENT_SETTING_KEYS.has(key) || key === 'autoProjectAccess') {
-        releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+        releaseAgentLock = await acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }
       const runtimeManager = getClaudeRuntimeManager()
@@ -679,7 +679,7 @@ export function registerSettingsIpc(
       if (modelConnectionTestPending) {
         return { success: false, error: '模型连接测试正在进行，请等待当前测试完成' }
       }
-      const release = acquireAgentConfigurationLock(getAgentBridge())
+      const release = await acquireAgentConfigurationLock(getAgentBridge())
       if (!release) return runtimeSwitchPendingSettingsResult()
       modelConnectionTestPending = true
       try {
@@ -780,7 +780,7 @@ export function registerSettingsIpc(
   // the service form. Reload also applies an empty configuration on damaged files.
   return async (run) => {
     const bridge = getAgentBridge()
-    const release = acquireAgentConfigurationLock(bridge)
+    const release = await acquireAgentConfigurationLock(bridge)
     if (!release) return runtimeSwitchPendingSettingsResult()
     let status: Awaited<ReturnType<typeof run>> | undefined
     try {
@@ -931,9 +931,11 @@ function selectionFromSettings(
   return { source: 'system' }
 }
 
-function acquireAgentConfigurationLock(agentBridge: AgentBridge | null): (() => void) | null {
+async function acquireAgentConfigurationLock(
+  agentBridge: AgentBridge | null,
+): Promise<(() => void) | null> {
   if (!agentBridge) return () => undefined
-  if (!agentBridge.beginConfigurationChange()) return null
+  if (!(await agentBridge.beginConfigurationChange())) return null
   return () => agentBridge.endConfigurationChange()
 }
 

@@ -5,7 +5,14 @@ import type {
   AgentSendResource,
   AgentSendSkill,
 } from '@shared/ipc/agent'
-import { editPastedTextBody } from './pasted-text'
+import {
+  manualTextLimit,
+  manualTurnLimit,
+  manualTurnTextLimit,
+  type PromptSuggestionRequest,
+} from '@shared/prompt-suggestion'
+import { sanitizeDiagnosticText } from '@shared/diagnostics'
+import { editPastedTextBody, parsePastedText, parseProductMessage } from './pasted-text'
 import { historyExcerpt } from './handoff-history'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AgentConversationState } from '../../stores/agent-store'
@@ -211,9 +218,7 @@ export function buildConversationContinuity(
   currentMessage: string,
 ): AgentConversationContinuity | undefined {
   if (!conversation) return undefined
-  const boundary = conversation.messages
-    .map((m) => m.role === 'system' && m.id.startsWith('workspace-binding-'))
-    .lastIndexOf(true)
+  const boundary = conversation.messages.map(isWorkspaceBoundary).lastIndexOf(true)
   const messages = conversation.messages.slice(boundary + 1)
   const lastMessage = messages.at(-1)
   if (lastMessage?.role === 'user' && lastMessage.rawText.trim() === currentMessage.trim()) {
@@ -307,6 +312,80 @@ export function buildConversationContinuity(
   }
 
   return recentMessages.length > 0 || tasks.length > 0 ? { recentMessages, tasks } : undefined
+}
+
+function isWorkspaceBoundary(message: AgentMessage) {
+  return message.role === 'system' && message.id.startsWith('workspace-binding-')
+}
+
+/** Walk newest first and only project visible prose. Attachments, tools and thinking stay out. */
+export function manualSuggestionHistory(messages: AgentMessage[]) {
+  const recentTurns: PromptSuggestionRequest['recentTurns'] = []
+  let remaining = manualTextLimit
+  let lastReply: string | undefined
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (isWorkspaceBoundary(message)) break
+    if (lastReply && (!remaining || recentTurns.length === manualTurnLimit)) break
+    // A series of failed sends can fill the entire budget. Keep room for the last real answer.
+    const reserveReply = !lastReply && message.role === 'user'
+    if (
+      reserveReply &&
+      (recentTurns.length === manualTurnLimit - 1 || remaining <= manualTurnTextLimit)
+    )
+      continue
+    if (
+      message.role === 'system' ||
+      message.id === 'welcome' ||
+      message.isStreaming ||
+      message.id.startsWith('review-') ||
+      (message.supplement && message.supplement.status !== 'received')
+    )
+      continue
+    const body =
+      message.role === 'assistant'
+        ? getContinuityMessageText(message)
+        : parsePastedText(parseProductMessage(message.rawText).text).body
+    const text = sanitizeDiagnosticText(body, manualTurnTextLimit)
+      .replace(/(?:[A-Za-z]:\\|~?\/)[^\s，。]+/g, '[路径]')
+      .replace(/\b(?:sk-|ghp_|github_pat_)[\w-]+/g, '[凭证]')
+      .slice(
+        0,
+        Math.min(reserveReply ? remaining - manualTurnTextLimit : remaining, manualTurnTextLimit),
+      )
+      .trim()
+    if (!text) continue
+    if (message.role === 'assistant') lastReply ??= message.id
+    recentTurns.unshift({ role: message.role, text })
+    remaining -= text.length
+  }
+  return lastReply ? { lastReply, recentTurns } : undefined
+}
+
+export function localSuggestionSource(conversation: AgentConversationState) {
+  const { id: conversationId, messages, activeRunId, lastRunId, runStatus } = conversation
+  const runtime = (conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind
+  const running = runStatus === 'starting' || runStatus === 'running'
+  const manual =
+    !running &&
+    !activeRunId &&
+    !conversation.loading &&
+    !conversation.productContext &&
+    !conversation.hubSource &&
+    conversation.runtime.location === 'local' &&
+    conversation.runtime.workspaceRef?.kind !== 'remote' &&
+    ordinaryAgentChat(conversationId) &&
+    ['codex', 'claude-code', 'claude-local'].includes(runtime)
+  const runId =
+    activeRunId ?? lastRunId ?? (manual ? manualSuggestionHistory(messages)?.lastReply : undefined)
+  if (!runId || (!manual && !running && runStatus !== 'completed')) return
+  return {
+    conversationId,
+    runtime,
+    runId,
+    completed: runStatus === 'completed' || manual,
+    manualTurns: manual ? () => manualSuggestionHistory(messages)?.recentTurns : undefined,
+  }
 }
 
 function getContinuityMessageText(message: AgentMessage): string {

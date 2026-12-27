@@ -12,6 +12,8 @@ import type {
 const fixture = vi.hoisted(() => ({
   messages: [] as string[],
   sends: [] as Array<{ type: string; options?: AgentSendOptions }>,
+  pending: false,
+  result: '# Generated',
   failure: false,
   errorResult: false,
   afterComplete: null as Promise<void> | null,
@@ -40,8 +42,9 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
         fixture.messages.push(message)
         fixture.sends.push({ type: config.type, options })
         if (fixture.failure) throw new Error('model request failed')
+        if (fixture.pending) return
         handler('complete', {
-          result: fixture.errorResult ? 'provider refused' : '# Generated',
+          result: fixture.errorResult ? 'provider refused' : fixture.result,
           is_error: fixture.errorResult,
         })
         await fixture.afterComplete
@@ -64,6 +67,8 @@ let permissionMode: 'auto' | 'strict' | 'full' = 'auto'
 beforeEach(() => {
   fixture.messages = []
   fixture.sends = []
+  fixture.pending = false
+  fixture.result = '# Generated'
   fixture.failure = false
   fixture.errorResult = false
   fixture.afterComplete = null
@@ -98,9 +103,175 @@ const context = {
   disableBuiltinTools: true,
 }
 
+describe('manual prompt predictions', () => {
+  const input = (conversationId = 'agent-default') => ({
+    requestId: crypto.randomUUID(),
+    workspaceKey: '/workspace/task',
+    conversationId,
+    runId: 'reply',
+    recentTurns: [{ role: 'assistant' as const, text: '已完成' }],
+  })
+  function bind(id = 'agent-default', kind: 'codex' | 'claude-code' = 'claude-code') {
+    bridge.restoreConversation(
+      id,
+      null,
+      createDefaultAgentConversationConfiguration(),
+      null,
+      [],
+      { kind },
+      '/workspace/task',
+    )
+  }
+
+  it('pins the source backend, keeps the entire ledger and emits no conversation events', async () => {
+    bind()
+    for (let i = 0; i < 500; i++) {
+      await state.beginRun({ conversationId: 'real', runId: String(i), workspaceKey: '/real' })
+      await state.finishRun('real', String(i), 'succeeded')
+    }
+    fixture.result = '**继续检查**'
+    await expect(bridge.requestPromptSuggestion(input(), 1)).resolves.toEqual({
+      status: 'ok',
+      suggestion: '继续检查',
+    })
+    expect(select).not.toHaveBeenCalled()
+    expect(fixture.sends).toHaveLength(1)
+    const { type, options } = fixture.sends[0]
+    expect(type).toBe('local-claude-code')
+    expect(options).toMatchObject({
+      ephemeral: true,
+      allowedTools: [],
+      disableBuiltinTools: true,
+      resourceContext: { workspace: { ref: { kind: 'global' } } },
+    })
+    expect(options?.workspacePath).toBeUndefined()
+    expect(options?.conversationId).toMatch(/^internal-prompt-suggestion-/)
+    expect(state.latestRunId(options!.conversationId!)).toBeUndefined()
+    expect(state.getRun('real', '0')).toBeTruthy()
+    expect(state.hasActiveRuns()).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('rejects foreign workspaces and stale runs and never retries another provider', async () => {
+    bind()
+    await state.beginRun({
+      conversationId: 'agent-default',
+      runId: 'reply',
+      workspaceKey: '/workspace/task',
+    })
+    await state.finishRun('agent-default', 'reply', 'failed')
+    for (const patch of [
+      { workspaceKey: '/elsewhere' },
+      { runId: 'old' },
+      { conversationId: 'owner-desk-aa' },
+    ])
+      expect((await bridge.requestPromptSuggestion({ ...input(), ...patch }, 1)).status).toBe(
+        'unavailable',
+      )
+    expect(fixture.sends).toHaveLength(0)
+    fixture.failure = true
+    expect((await bridge.requestPromptSuggestion(input(), 1)).status).toBe('unavailable')
+    expect(fixture.sends).toHaveLength(1)
+    expect(select).not.toHaveBeenCalled()
+    fixture.failure = false
+    fixture.result = ''
+    expect((await bridge.requestPromptSuggestion(input(), 1)).status).toBe('empty')
+  })
+
+  it('cancels before startup and drains only the requesting sender', async () => {
+    bind()
+    const request = input()
+    const result = bridge.requestPromptSuggestion(request, 1)
+    bridge.cancelPromptSuggestion(request.requestId, 1)
+    expect(await result).toEqual({ status: 'cancelled' })
+    expect(fixture.sends).toHaveLength(0)
+    fixture.pending = true
+    const other = input()
+    const second = bridge.requestPromptSuggestion(other, 1)
+    bridge.cancelPromptSuggestion(other.requestId, 2)
+    await vi.waitFor(() => expect(fixture.sends).toHaveLength(1))
+    expect(await bridge.beginConfigurationChange()).toBe(true)
+    expect(await second).toEqual({ status: 'cancelled' })
+    expect(state.hasActiveRuns()).toBe(false)
+    expect((await bridge.requestPromptSuggestion(input(), 1)).status).toBe('unavailable')
+    bridge.endConfigurationChange()
+  })
+
+  it('serializes across conversations and drains on settings invalidation', async () => {
+    bind()
+    bind('agent-123-next', 'codex')
+    fixture.pending = true
+    const first = bridge.requestPromptSuggestion(input(), 1)
+    await vi.waitFor(() => expect(fixture.sends).toHaveLength(1))
+    const second = bridge.requestPromptSuggestion(input('agent-123-next'), 1)
+    expect(await first).toEqual({ status: 'cancelled' })
+    await vi.waitFor(() => expect(fixture.sends).toHaveLength(2))
+    expect(fixture.sends[1].type).toBe('local-codex')
+    expect(state.activeRuns()).toHaveLength(1)
+    bridge.invalidatePromptSuggestions()
+    expect(await second).toEqual({ status: 'cancelled' })
+    expect(await bridge.drainPromptSuggestion()).toBe(true)
+    expect(state.hasActiveRuns()).toBe(false)
+  })
+
+  it('does not cancel an unrelated chat or let a prediction bypass its configuration guard', async () => {
+    bind()
+    fixture.pending = true
+    await bridge.sendMessage('ordinary', 'agent-123-ordinary', {
+      runId: 'chat',
+      runtimeBinding: { kind: 'codex' },
+    })
+    const prediction = bridge.requestPromptSuggestion(input(), 1)
+    await vi.waitFor(() => expect(state.activeRuns()).toHaveLength(2))
+    expect(await bridge.beginConfigurationChange()).toBe(false)
+    expect(await prediction).toEqual({ status: 'cancelled' })
+    expect(state.activeRuns().map((r) => r.runId)).toEqual(['chat'])
+    await bridge.abort('agent-123-ordinary', 'chat', true)
+  })
+
+  it('refuses configuration changes if native cleanup does not finish in time', async () => {
+    vi.useFakeTimers()
+    try {
+      bind()
+      let release!: () => void
+      fixture.afterComplete = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const pending = bridge.requestPromptSuggestion(input(), 1)
+      await vi.advanceTimersByTimeAsync(1)
+      const lock = bridge.beginConfigurationChange()
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(await lock).toBe(false)
+      expect(await pending).toEqual({ status: 'cancelled' })
+      release()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await bridge.beginConfigurationChange()).toBe(true)
+      bridge.endConfigurationChange()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('enforces the 20 second deadline and releases the runtime', async () => {
+    vi.useFakeTimers()
+    try {
+      bind()
+      fixture.pending = true
+      const prediction = bridge.requestPromptSuggestion(input(), 1)
+      await vi.advanceTimersByTimeAsync(19999)
+      expect(state.hasActiveRuns()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await prediction).toEqual({ status: 'timeout' })
+      expect(state.hasActiveRuns()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('main-owned automatic Agent tasks', () => {
   it('does not count the update guard itself as work and rejects new compaction during it', async () => {
-    expect(bridge.beginConfigurationChange()).toBe(true)
+    expect(await bridge.beginConfigurationChange()).toBe(true)
     expect(bridge.hasActiveWork()).toBe(false)
     await expect(
       bridge.compactConversation('chat', { sessionId: 'session' } as never),
@@ -351,7 +522,7 @@ describe('main-owned automatic Agent tasks', () => {
       const rejected = expect(pending).rejects.toThrow(/取消|退出/)
       await vi.waitFor(() => expect(select).toHaveBeenCalledOnce())
       expect(bridge.hasActiveWork()).toBe(true)
-      expect(bridge.beginConfigurationChange()).toBe(false)
+      expect(await bridge.beginConfigurationChange()).toBe(false)
       expect(bridge.isBusy('task')).toBe(true)
       await expect(
         bridge.sendMessage('duplicate', 'task', { runtimeBinding: { kind: 'claude-code' } }),

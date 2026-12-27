@@ -3,6 +3,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { PromptSuggestionResult, PromptSuggestionRequest } from '@shared/prompt-suggestion'
 import { useSettingsStore } from '../../stores/settings-store'
 import {
   deliverPromptSuggestion,
@@ -29,8 +30,15 @@ function Composer({
   source: SuggestionSource
   state?: PromptSuggestionState
 }) {
-  const { text, dismiss } = usePromptSuggestion(source, state)
-  return <button onClick={() => dismiss('user')}>{text}</button>
+  const { text, dismiss, requestManualSuggestion, waiting, notice } = usePromptSuggestion(
+    source,
+    state,
+  )
+  return (
+    <button onClick={() => dismiss('user')} onDoubleClick={requestManualSuggestion}>
+      {text ?? notice ?? (waiting ? 'pending' : '')}
+    </button>
+  )
 }
 function show(source: SuggestionSource, state: PromptSuggestionState = {}) {
   act(() => root.render(<Composer source={source} state={state} />))
@@ -51,6 +59,7 @@ afterEach(() => {
   act(() => root.unmount())
   toggle(false)
   toggle(true)
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -173,3 +182,101 @@ it.each(['disabled', 'next turn', 'new runtime'])('drops the old preview when %s
   deliver()
   expect(host.textContent).toBe('')
 })
+
+const manual = { ...turn, manualTurns: () => [{ role: 'assistant' as const, text: '检查完毕' }] }
+function controlledAgent() {
+  const replies: Array<(result: PromptSuggestionResult) => void> = []
+  const agent = {
+    requestPromptSuggestion: vi.fn(
+      (_input: PromptSuggestionRequest) =>
+        new Promise<PromptSuggestionResult>((resolve) => replies.push(resolve)),
+    ),
+    cancelPromptSuggestion: vi.fn(async (_id: string) => {}),
+  }
+  vi.stubGlobal('cclinkStudio', { agent })
+  const start = () =>
+    act(() => {
+      host.querySelector('button')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+  return { ...agent, start, replies }
+}
+
+it('reopens a dismissed turn explicitly, ignores automatic and stale results, cancels even from null', async () => {
+  const agent = controlledAgent()
+  show({ ...manual, completed: false })
+  deliver()
+  show(manual)
+  act(() => host.querySelector('button')!.click())
+  agent.start()
+  agent.start()
+  deliver()
+  expect(host.textContent).toBe('pending')
+  expect(agent.requestPromptSuggestion).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem('cclink.composer.suggestions.v1')).toBeNull()
+  show(manual, { interrupted: true })
+  expect(agent.cancelPromptSuggestion).toHaveBeenCalledWith(
+    agent.requestPromptSuggestion.mock.calls[0][0].requestId,
+  )
+  show(manual)
+  agent.start()
+  await act(async () => agent.replies[0]({ status: 'ok', suggestion: '过期' }))
+  expect(host.textContent).toBe('pending')
+  await act(async () => agent.replies[1]({ status: 'ok', suggestion: '新建议' }))
+  expect(host.textContent).toBe('新建议')
+  const saved = JSON.parse(localStorage.getItem('cclink.composer.suggestions.v1')!)
+  expect(Object.keys(saved[0]).sort()).toEqual([
+    'conversationId',
+    'runId',
+    'runtime',
+    'suggestion',
+    'workspaceKey',
+  ])
+})
+
+it('only cancels when the initiating view unmounts or the setting turns off', async () => {
+  const agent = controlledAgent()
+  const views = (a: boolean, b: boolean) =>
+    act(() =>
+      root.render(
+        <>
+          {a && <Composer key="a" source={manual} />}
+          {b && <Composer key="b" source={manual} />}
+        </>,
+      ),
+    )
+  views(true, true)
+  agent.start()
+  views(true, false)
+  expect(agent.cancelPromptSuggestion).not.toHaveBeenCalled()
+  views(false, true)
+  expect(agent.cancelPromptSuggestion).toHaveBeenCalledTimes(1)
+  agent.start()
+  toggle(false)
+  toggle(true)
+  await act(async () =>
+    agent.replies.forEach((resolve) => resolve({ status: 'ok', suggestion: '过期' })),
+  )
+  expect(agent.cancelPromptSuggestion).toHaveBeenCalledTimes(2)
+  expect(host.textContent).toBe('')
+})
+
+it.each(['timeout', 'unavailable', 'empty', 'filtered', 'disabled', 'cancelled'] as const)(
+  'shows only transient feedback for %s',
+  async (status) => {
+    vi.useFakeTimers()
+    const agent = controlledAgent()
+    show(manual)
+    agent.start()
+    await act(async () => agent.replies[0]({ status }))
+    expect(host.textContent).toBe(
+      status === 'timeout' || status === 'unavailable'
+        ? '建议生成失败，按 Tab 重试'
+        : status === 'empty' || status === 'filtered'
+          ? '暂无合适建议'
+          : '',
+    )
+    expect(localStorage.getItem('cclink.composer.suggestions.v1')).toBeNull()
+    act(() => vi.advanceTimersByTime(2500))
+    expect(host.textContent).toBe('')
+  },
+)

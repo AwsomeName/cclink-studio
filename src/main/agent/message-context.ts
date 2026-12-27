@@ -23,6 +23,8 @@ export interface AgentSendMessageContext {
   ownerExecutionId?: string
   /** This turn includes mounted resources or external research results. */
   ownerExternalInput?: boolean
+  /** Internal prediction only. May be cancelled before the runtime has a Run. */
+  predictionSignal?: AbortSignal
   automaticRuntime?: boolean
   ownerNotes?: import('../../shared/owner/memory').MemoryInjection
   ownerSession?: import('../owner/owner-identity-context').OwnerSession

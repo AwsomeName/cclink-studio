@@ -15,6 +15,29 @@ afterEach(async () => {
 })
 
 describe('AgentRuntimeStateStore', () => {
+  it('keeps transient predictions out of concurrent writes and restart reconciliation', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
+    temporaryDirectories.push(directory)
+    const file = join(directory, 'state.json')
+    const store = new AgentRuntimeStateStore(file)
+    await store.load()
+    await store.beginRun(
+      { conversationId: 'private', runId: 'prediction', workspaceKey: null },
+      true,
+    )
+    await store.beginRun({ conversationId: 'chat', runId: 'real', workspaceKey: '/project' })
+    await store.markCancelling('private', 'prediction')
+    await store.finishRun('chat', 'real', 'succeeded')
+    expect(store.hasActiveRuns('private')).toBe(true)
+    expect(await readFile(file, 'utf8')).not.toContain('prediction')
+    const restored = new AgentRuntimeStateStore(file)
+    await restored.load()
+    expect(restored.latestRunId('private')).toBeUndefined()
+    expect(restored.getRun('chat', 'real')?.status).toBe('succeeded')
+    await store.finishRun('private', 'prediction', 'cancelled')
+    expect(store.hasActiveRuns()).toBe(false)
+  })
+
   it('atomically admits only one non-terminal run per conversation, including cancelling runs', async () => {
     const store = new AgentRuntimeStateStore()
     await store.beginRun({ conversationId: 'conversation-1', runId: 'run-1', workspaceKey: null })

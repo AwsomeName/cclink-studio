@@ -131,12 +131,22 @@
     aside label {
       display: block;
       font-size: 12px;
+      margin-top: 10px;
+    }
+    aside section + label {
+      margin-top: 0;
     }
     select {
       width: 100%;
       margin: 6px 0 2px;
       background: #1b1f24;
       color: #e4e9ee;
+    }
+    .note {
+      font-size: 12px;
+      color: #8f9fad;
+      line-height: 1.55;
+      margin-top: 10px;
     }
     #feedback {
       color: var(--blue);
@@ -203,6 +213,15 @@
       margin-bottom: 26px;
       line-height: 1.85;
     }
+    .empty-log {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 28px 16px;
+      text-align: center;
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      margin-top: 12px;
+    }
     .composer {
       margin: 12px;
       border: 1px solid #475462;
@@ -240,6 +259,48 @@
       color: #a1b0be;
       line-height: 23px;
       pointer-events: none;
+    }
+    #ghost[data-state='loading'] #prediction {
+      color: #9ec0dc;
+      animation: ghostPulse 1.3s ease-in-out infinite;
+    }
+    #ghost[data-state='notice'] #prediction {
+      color: #aebbc8;
+    }
+    #ghost[data-state='notice'][data-notice='error'] #prediction {
+      color: #dfbe8f;
+    }
+    @keyframes ghostPulse {
+      0%,
+      100% {
+        opacity: 0.96;
+      }
+      50% {
+        opacity: 0.56;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #ghost[data-state='loading'] #prediction {
+        animation: none;
+      }
+    }
+    .cap {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid #3c4854;
+      color: #9db4c8;
+      background: #1d242b;
+    }
+    .cap[data-mode='local'] {
+      border-color: #365772;
+      color: #9ed2fa;
+      background: #192938;
+    }
+    .cap[data-mode='remote'] {
+      border-color: #464e57;
+      color: #a7b3bf;
+      background: #23282e;
     }
     #accept {
       pointer-events: auto;
@@ -360,7 +421,9 @@
       }
       #feedback,
       h1,
-      select {
+      select,
+      aside label,
+      .note {
         margin: 0;
       }
       article {
@@ -397,24 +460,43 @@
       <p>试着采纳灰字，改几个字再发送。这里使用示例回复，不会调用模型。</p>
       <section>
         <div>
+          空框主动生成<kbd>Tab</kbd>
+        </div>
+        <div>
           采纳到输入框<span><kbd>Tab</kbd> 或 <kbd>Enter</kbd></span>
         </div>
         <div>
           确认发送<span>再按 <kbd>Enter</kbd></span>
         </div>
-        <div>忽略本次建议<kbd>Esc</kbd></div>
+        <div>忽略 / 取消生成<kbd>Esc</kbd></div>
+        <div>
+          反向移焦<span><kbd>Shift</kbd> + <kbd>Tab</kbd></span>
+        </div>
         <div>
           换行<span><kbd>Shift</kbd> + <kbd>Enter</kbd></span>
         </div>
       </section>
-      <label for="scene">模拟回复</label>
+      <label for="scene">模拟回复与模型</label>
       <select id="scene">
-        <option value="codex">本机 Codex · 项目修改</option>
-        <option value="built">内置 Claude · 文稿润色</option>
-        <option value="local">本机 Claude · 测试分析</option>
-        <option value="slow">延迟 3 秒返回建议</option>
-        <option value="none">本轮没有建议</option>
+        <option value="codex">本机 Codex · 项目修改（本地）</option>
+        <option value="built">内置 Claude · 文稿润色（本地）</option>
+        <option value="local">本机 Claude · 测试分析（本地）</option>
+        <option value="remote">远端 Claude · 仅自动和采纳</option>
+        <option value="slow">本机 Codex · 延迟 3 秒返回</option>
+        <option value="none">本机 Codex · 本轮无自动建议</option>
+        <option value="fresh">本机 Codex · 无历史回复</option>
       </select>
+      <label for="manualResult">空框按 Tab 模拟结果</label>
+      <select id="manualResult">
+        <option value="success">生成成功（显示灰字）</option>
+        <option value="empty">暂无合适建议（2.5 秒轻提示）</option>
+        <option value="error">生成失败（2.5 秒提示，按 Tab 重试）</option>
+        <option value="retry">首次失败，按 Tab 重试后成功</option>
+      </select>
+      <p class="note">
+        仅本地（本机 Codex、内置 Claude、本机 Claude）在有历史回复时支持空框按
+        Tab 主动生成；远端仅支持自动建议和采纳。
+      </p>
       <button id="reset">重新体验本轮</button>
       <button id="settings">
         <svg><use href="#gear" /></svg>设置<span id="state"></span>
@@ -447,7 +529,8 @@
         </div>
         <footer>
           <div class="actions">
-            <svg><use href="#bot" /></svg><span id="model"></span>
+            <svg><use href="#bot" /></svg><span id="model"></span
+            ><span id="capability" class="cap"></span>
           </div>
           <div class="actions">
             <span id="hint"></span
@@ -468,8 +551,9 @@
       <div>
         <h3 id="label">下一句建议</h3>
         <p id="description">
-          回复结束后，在空输入框里显示一句建议。按 Tab 或 Enter 采纳，再按 Enter
-          发送。仅在当前模型支持时显示，可能消耗模型额度。
+          回复结束后，在空输入框里自动显示一句建议；本机 Codex、内置 Claude 与本机
+          Claude 在有历史回复时还支持空框按 Tab 主动生成，远端模型仅支持自动建议和采纳。按
+          Tab 或 Enter 采纳，再按 Enter 发送。仅在当前模型支持时显示，可能消耗模型额度。
         </p>
       </div>
       <button
@@ -488,88 +572,275 @@
       dialog = el('dialog'),
       messages = el('messages')
     const samples = {
-      codex: [
-        '本机 Codex',
-        '登录页布局调整',
-        '把登录页改成单栏，保留原来的登录方式。',
-        '已改成单栏，保留了手机号和验证码登录。',
-        '窄窗口下也能正常显示吗？',
-        '在 375 像素宽的窗口下，验证码按钮会挤到第二行。\n我还没改这一处。',
-        '修一下窄窗口下的按钮换行',
-        '按钮和输入框已放在同一行。',
-        '再检查一下横屏的布局',
-      ],
-      built: [
-        '内置 Claude',
-        '产品更新公告',
-        '帮我写一段更新公告。',
-        '这次更新支持在多个项目间快速切换，并自动恢复上次打开的标签页。',
-        '再短一点。',
-        '切换项目，自动回到上次的工作现场。',
-        '再给我三个标题',
-        '回到上次的工作现场\n项目切换更顺手\n打开项目，接着上次做',
-        '用第二个标题写一版完整公告',
-      ],
-      local: [
-        '本机 Claude',
-        '排查测试失败',
-        '帮我看一下这次失败的测试。',
-        '有两个登录相关的用例失败。',
-        '它们的原因一样吗？',
-        '两个用例都复用了过期的验证码。单独运行时可以通过。',
-        '把这两个用例的测试数据隔离开',
-        '两个用例现在分别创建自己的验证码。',
-        '再跑一遍登录相关的测试',
-      ],
+      codex: {
+        model: '本机 Codex',
+        local: true,
+        subject: '登录页布局调整',
+        pairs: [
+          ['把登录页改成单栏，保留原来的登录方式。', '已改成单栏，保留了手机号和验证码登录。'],
+          [
+            '窄窗口下也能正常显示吗？',
+            '在 375 像素宽的窗口下，验证码按钮会挤到第二行。\n我还没改这一处。',
+          ],
+        ],
+        auto: '修一下窄窗口下的按钮换行',
+        followReply: '按钮和输入框已放在同一行。',
+        followAuto: '再检查一下横屏的布局',
+        manualPool: [
+          '修一下窄窗口下的按钮换行',
+          '补一条 375px 宽度的布局回归检查',
+          '把验证码按钮在窄屏下改成紧凑样式',
+        ],
+      },
+      built: {
+        model: '内置 Claude',
+        local: true,
+        subject: '产品更新公告',
+        pairs: [
+          [
+            '帮我写一段更新公告。',
+            '这次更新支持在多个项目间快速切换，并自动恢复上次打开的标签页。',
+          ],
+          ['再短一点。', '切换项目，自动回到上次的工作现场。'],
+        ],
+        auto: '再给我三个标题',
+        followReply: '回到上次的工作现场\n项目切换更顺手\n打开项目，接着上次做',
+        followAuto: '用第二个标题写一版完整公告',
+        manualPool: [
+          '再给我三个标题',
+          '改成适合发在更新日志里的两句话版本',
+          '补充一句面向团队协作场景的亮点说明',
+        ],
+      },
+      local: {
+        model: '本机 Claude',
+        local: true,
+        subject: '排查测试失败',
+        pairs: [
+          ['帮我看一下这次失败的测试。', '有两个登录相关的用例失败。'],
+          ['它们的原因一样吗？', '两个用例都复用了过期的验证码。单独运行时可以通过。'],
+        ],
+        auto: '把这两个用例的测试数据隔离开',
+        followReply: '两个用例现在分别创建自己的验证码。',
+        followAuto: '再跑一遍登录相关的测试',
+        manualPool: [
+          '把这两个用例的测试数据隔离开',
+          '检查其他登录用例是否也共享了测试状态',
+          '顺手给验证码夹具加上自动清理逻辑',
+        ],
+      },
+      remote: {
+        model: '远端 Claude',
+        local: false,
+        subject: '接口文档校对',
+        pairs: [
+          ['帮我检查这版接口文档有没有遗漏。', '参数和状态码基本完整，但缺少分页游标的示例。'],
+          ['错误码部分呢？', '429 限流响应只写了状态码，没有列出重试头字段。'],
+        ],
+        auto: '把分页游标和 429 响应示例都补上',
+        followReply: '已补充游标分页请求示例，以及包含 Retry-After 的 429 返回体。',
+        followAuto: '再顺一遍字段命名是否前后端一致',
+        manualPool: [],
+      },
     }
     let enabled = true,
-      timer,
+      autoTimer,
+      manualTimer,
+      noticeTimer,
+      requestToken = 0,
       sample,
+      sceneId = 'codex',
+      hasAssistantReply = false,
+      ghostState = 'idle',
+      noticeKind = '',
+      suggestionText = '',
+      manualIndex = 0,
+      retryFailedOnce = false,
       composing = false,
-      accepted = false
+      accepted = false,
+      suppressNextInputStatus = false
     const key = 'studio.prototype.nextPrompt.enabled.v1'
     try {
       enabled = localStorage.getItem(key) !== 'off'
     } catch {}
+    function canManualTrigger() {
+      return Boolean(enabled && sample && sample.local && hasAssistantReply)
+    }
+    function buildAriaDescription() {
+      if (ghostState === 'ready') {
+        return (
+          '建议：' +
+          suggestionText +
+          '。按 Tab 或 Enter 采纳，按 Esc 忽略，按 Shift+Tab 反向移焦。'
+        )
+      }
+      if (ghostState === 'loading') {
+        return '正在生成建议，按 Esc 或输入内容取消，按 Shift+Tab 反向移焦。'
+      }
+      if (ghostState === 'notice') {
+        return noticeKind === 'error'
+          ? '建议生成失败，按 Tab 重试，按 Shift+Tab 反向移焦。'
+          : '暂无合适建议，按 Tab 可重新尝试，按 Shift+Tab 反向移焦。'
+      }
+      if (!enabled) {
+        return '下一句建议已关闭。输入框内按 Tab 保持焦点，按 Shift+Tab 反向移焦。'
+      }
+      if (sample && !sample.local) {
+        return '远端模型仅支持自动建议和采纳，不支持主动生成。输入框内按 Tab 保持焦点，按 Shift+Tab 反向移焦。'
+      }
+      if (!hasAssistantReply) {
+        return '产生历史回复后可空框按 Tab 主动生成建议。输入框内按 Tab 保持焦点，按 Shift+Tab 反向移焦。'
+      }
+      if (input.value) {
+        return '输入框内已有内容，按 Tab 保持焦点，按 Shift+Tab 反向移焦。'
+      }
+      return '输入框为空时按 Tab 可主动生成下一句建议；按 Tab 不会移出焦点，按 Shift+Tab 反向移焦。'
+    }
     function refresh() {
       el('toggle').setAttribute('aria-checked', String(enabled))
       el('state').textContent = '· 建议已' + (enabled ? '开启' : '关闭')
       el('send').disabled = composing || !input.value.trim()
-      input.placeholder = ghost.hidden && !composing ? '输入消息，Shift+Enter 换行' : ''
-      el('hint').textContent = !ghost.hidden
-        ? 'Esc 忽略'
-        : accepted
-          ? '可编辑，再按 Enter 发送'
-          : ''
+      const showGhost = ghostState !== 'idle'
+      ghost.hidden = !showGhost
+      ghost.dataset.state = ghostState
+      if (noticeKind) ghost.dataset.notice = noticeKind
+      else delete ghost.dataset.notice
+      el('accept').hidden = ghostState !== 'ready'
+      input.placeholder = !showGhost && !composing ? '输入消息，Shift+Enter 换行' : ''
+      input.setAttribute('aria-description', buildAriaDescription())
+      const cap = el('capability')
+      if (sample) {
+        cap.dataset.mode = sample.local ? 'local' : 'remote'
+        cap.textContent = sample.local
+          ? hasAssistantReply
+            ? '本地 · 可按 Tab 主动生成'
+            : '本地 · 回复后可按 Tab 生成'
+          : '远端 · 仅自动和采纳'
+      }
+      el('hint').textContent =
+        ghostState === 'ready'
+          ? 'Esc 忽略'
+          : ghostState === 'loading'
+            ? 'Esc 取消'
+            : ghostState === 'notice' && noticeKind === 'error'
+              ? '按 Tab 重试'
+              : accepted && input.value
+                ? '可编辑，再按 Enter 发送'
+                : ghostState === 'idle' && !input.value && canManualTrigger()
+                  ? '空框按 Tab 生成建议'
+                  : ghostState === 'idle' && !input.value && enabled && sample && !sample.local
+                    ? '远端仅自动和采纳'
+                    : ''
+    }
+    function clearTimers() {
+      clearTimeout(autoTimer)
+      clearTimeout(manualTimer)
+      clearTimeout(noticeTimer)
+      autoTimer = manualTimer = noticeTimer = undefined
     }
     function clearSuggestion() {
-      clearTimeout(timer)
-      ghost.hidden = true
+      requestToken++
+      clearTimers()
+      ghostState = 'idle'
+      noticeKind = ''
+      suggestionText = ''
       el('prediction').textContent = ''
-      input.removeAttribute('aria-description')
       refresh()
     }
     function status(text) {
       el('feedback').textContent = text
     }
+    function showSuggestion(text, fromManual) {
+      if (!enabled || !text || input.value || composing) return
+      clearTimers()
+      ghostState = 'ready'
+      noticeKind = ''
+      suggestionText = text
+      el('prediction').textContent = text
+      status(
+        fromManual
+          ? '已生成建议。再按 Tab 或 Enter 采纳（不会发送），按 Esc 忽略。'
+          : '灰字尚未填入，直接打字即可忽略。',
+      )
+      refresh()
+    }
+    function showNotice(kind, text) {
+      if (input.value || composing) return
+      clearTimers()
+      const token = ++requestToken
+      ghostState = 'notice'
+      noticeKind = kind
+      suggestionText = ''
+      el('prediction').textContent = text
+      status(
+        kind === 'error'
+          ? '模拟生成失败：灰字位置轻提示 2.5 秒，可随时按 Tab 重试。'
+          : '模拟暂无合适建议：灰字位置轻提示 2.5 秒。',
+      )
+      refresh()
+      noticeTimer = setTimeout(() => {
+        if (token !== requestToken || ghostState !== 'notice') return
+        ghostState = 'idle'
+        noticeKind = ''
+        el('prediction').textContent = ''
+        refresh()
+      }, 2500)
+    }
     function suggest(text, delayed) {
       clearSuggestion()
       if (!enabled || !text || input.value || composing) {
-        status(!enabled ? '建议已关闭，可以正常输入和发送。' : '本轮没有建议，可以直接输入。')
+        status(
+          !enabled
+            ? '建议已关闭，可以正常输入和发送。'
+            : canManualTrigger()
+              ? '本轮没有自动建议，可直接输入或空框按 Tab 主动生成。'
+              : '本轮没有建议，可以直接输入。',
+        )
         return
       }
+      const token = ++requestToken
       function show() {
-        if (!enabled || input.value || composing) return
-        el('prediction').textContent = text
-        input.setAttribute('aria-description', '建议：' + text + '。按 Tab 或 Enter 采纳。')
-        ghost.hidden = false
-        status('灰字尚未填入，直接打字即可忽略。')
-        refresh()
+        if (token !== requestToken || !enabled || input.value || composing) return
+        showSuggestion(text, false)
       }
       if (delayed) {
-        status('建议将在 3 秒后返回，试试先输入。')
-        timer = setTimeout(show, 3000)
+        status('自动建议将在 3 秒后返回；也可先输入，或空框按 Tab 立即主动生成。')
+        autoTimer = setTimeout(show, 3000)
       } else show()
+    }
+    function nextManualText() {
+      const pool = sample.manualPool && sample.manualPool.length
+        ? sample.manualPool
+        : ['帮我整理一下接下来的步骤']
+      const text = pool[manualIndex % pool.length]
+      manualIndex++
+      return text
+    }
+    function startManualGenerate() {
+      if (!canManualTrigger() || input.value || composing || ghostState === 'loading') return
+      clearTimers()
+      const token = ++requestToken
+      ghostState = 'loading'
+      noticeKind = ''
+      suggestionText = ''
+      el('prediction').textContent = '正在生成建议… · Esc 取消'
+      status('正在主动生成建议，按 Esc、打字、粘贴、组字或关闭设置可立即取消。')
+      refresh()
+      const delay = sceneId === 'slow' ? 3000 : 1600
+      const mode = el('manualResult').value
+      manualTimer = setTimeout(() => {
+        if (token !== requestToken || !enabled || input.value || composing) return
+        if (mode === 'empty') {
+          showNotice('empty', '暂无合适建议')
+        } else if (mode === 'error') {
+          showNotice('error', '建议生成失败，按 Tab 重试')
+        } else if (mode === 'retry' && !retryFailedOnce) {
+          retryFailedOnce = true
+          showNotice('error', '建议生成失败，按 Tab 重试')
+        } else {
+          showSuggestion(nextManualText(), true)
+        }
+      }, delay)
     }
     function append(text, cls) {
       const node = document.createElement('div')
@@ -584,29 +855,49 @@
       label.innerHTML = '<svg><use href="#bot"/></svg>助手'
       messages.append(label)
       append(answer, 'answer')
+      hasAssistantReply = true
       messages.scrollTop = messages.scrollHeight
     }
     function reset() {
-      const scene = el('scene').value
-      sample = samples[scene] || samples.codex
-      el('subject').textContent = sample[1]
-      el('model').textContent = sample[0]
+      sceneId = el('scene').value
+      sample = samples[sceneId] || samples.codex
+      el('subject').textContent =
+        sceneId === 'fresh' ? '新对话（尚无历史回复）' : sample.subject
+      el('model').textContent = sample.model
       messages.replaceChildren()
-      pair(sample[2], sample[3])
-      pair(sample[4], sample[5])
       input.value = ''
-      accepted = composing = false
-      suggest(scene === 'none' ? '' : sample[6], scene === 'slow')
+      accepted = composing = suppressNextInputStatus = false
+      hasAssistantReply = false
+      manualIndex = 0
+      retryFailedOnce = false
+      if (sceneId === 'fresh') {
+        append(
+          '当前还没有历史回复。空框按 Tab 不会触发主动生成（焦点仍留在输入框）；发送一条消息产生回复后，即可体验自动建议与空框按 Tab 生成。',
+          'empty-log',
+        )
+        clearSuggestion()
+        status('当前无历史回复：空框按 Tab 保持焦点但不触发生成。')
+      } else {
+        for (const [q, a] of sample.pairs) pair(q, a)
+        suggest(sceneId === 'none' ? '' : sample.auto, sceneId === 'slow')
+        if (sceneId === 'remote' && enabled) {
+          status('远端模型仅支持自动建议和采纳；忽略后空框按 Tab 保持焦点但不触发生成。')
+        }
+      }
       input.focus({ preventScroll: true })
     }
     function accept() {
-      if (ghost.hidden || input.value || composing) return
-      input.value = el('prediction').textContent
+      if (ghostState !== 'ready' || input.value || composing) return
+      input.value = suggestionText
       accepted = true
       clearSuggestion()
       input.focus()
       input.setSelectionRange(input.value.length, input.value.length)
-      status('已采纳，尚未发送。可以继续编辑。')
+      status(
+        sample.local
+          ? '已采纳，尚未发送。可继续编辑后按 Enter 发送，或删空后按 Tab 重新生成。'
+          : '已采纳，尚未发送。可以继续编辑后按 Enter 发送。',
+      )
     }
     function send() {
       const text = input.value
@@ -614,62 +905,157 @@
       clearSuggestion()
       accepted = false
       input.value = ''
-      const matches = text === sample[6]
-      pair(text, matches ? sample[7] : '已收到这条模拟消息。原型不会执行实际操作。')
-      suggest(
-        el('scene').value === 'none' ? '' : matches ? sample[8] : '帮我整理一下接下来的步骤',
-        el('scene').value === 'slow',
-      )
+      if (!hasAssistantReply) messages.replaceChildren()
+      const matches = sceneId !== 'fresh' && text === sample.auto
+      const reply =
+        sceneId === 'fresh'
+          ? '已收到你的第一条消息。现在已有历史回复，可以按 Tab 采纳，或忽略/删空后按 Tab 主动生成。'
+          : matches
+            ? sample.followReply
+            : '已收到这条模拟消息。原型不会执行实际操作。'
+      pair(text, reply)
+      const nextAuto =
+        sceneId === 'none'
+          ? ''
+          : matches
+            ? sample.followAuto
+            : '帮我整理一下接下来的步骤'
+      suggest(nextAuto, sceneId === 'slow')
       input.focus()
     }
-    function edit() {
+    function cancelByEdit(reason) {
+      const wasLoading = ghostState === 'loading'
+      const hadOverlay = ghostState !== 'idle' || Boolean(autoTimer)
       accepted = false
-      clearSuggestion()
-      status('正在使用自己的输入，本轮建议已忽略。')
+      if (hadOverlay) clearSuggestion()
+      else refresh()
+      if (wasLoading) {
+        status(reason)
+        return true
+      }
+      return false
     }
     input.addEventListener('compositionstart', () => {
       composing = true
-      edit()
+      const cancelled = cancelByEdit('开始输入法组字，已立即取消生成建议。')
+      if (!cancelled) status('正在输入法组字，本轮建议已忽略。')
     })
     input.addEventListener('compositionend', () => {
       composing = false
       refresh()
     })
-    input.addEventListener('input', edit)
-    input.addEventListener('keydown', (e) => {
-      if (
-        e.isComposing ||
-        composing ||
-        e.keyCode === 229 ||
-        e.shiftKey ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey
-      )
+    input.addEventListener('paste', () => {
+      const cancelled = cancelByEdit('检测到粘贴，已立即取消生成建议。')
+      if (cancelled) {
+        suppressNextInputStatus = true
+        setTimeout(() => {
+          suppressNextInputStatus = false
+        }, 0)
+      }
+    })
+    input.addEventListener('input', () => {
+      const wasLoading = ghostState === 'loading'
+      const hadOverlay = ghostState !== 'idle' || Boolean(autoTimer)
+      accepted = false
+      if (hadOverlay) clearSuggestion()
+      else refresh()
+      if (suppressNextInputStatus) {
+        suppressNextInputStatus = false
         return
+      }
+      if (wasLoading) {
+        status('开始输入，已立即取消生成建议。')
+      } else if (!input.value) {
+        status(
+          canManualTrigger()
+            ? '输入框已清空，可按 Tab 重新生成建议。'
+            : '输入框已清空。',
+        )
+      } else {
+        status('正在使用自己的输入，本轮建议已忽略。')
+      }
+    })
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing || composing || e.keyCode === 229) return
+      if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) return
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
         e.preventDefault()
-        clearSuggestion()
-        status('已忽略本轮建议。')
-      } else if (e.key === 'Enter' || (e.key === 'Tab' && !ghost.hidden)) {
+        if (ghostState === 'loading') {
+          clearSuggestion()
+          status('已按 Esc 立即取消生成建议。')
+        } else if (ghostState === 'ready') {
+          clearSuggestion()
+          status(
+            canManualTrigger()
+              ? '已忽略本轮建议，空框按 Tab 可重新生成。'
+              : '已忽略本轮建议。',
+          )
+        } else if (ghostState === 'notice') {
+          clearSuggestion()
+          status('已清除提示。')
+        } else {
+          clearSuggestion()
+          status('已忽略本轮建议。')
+        }
+        return
+      }
+      if (e.key === 'Tab') {
         e.preventDefault()
         if (e.repeat) return
-        if (!ghost.hidden) accept()
+        if (ghostState === 'ready') {
+          accept()
+          return
+        }
+        if (ghostState === 'loading') return
+        if (input.value) return
+        if (!enabled) {
+          status('建议已关闭，按 Tab 保持焦点但不触发生成。')
+          return
+        }
+        if (!sample.local) {
+          status('远端模型仅支持自动建议和采纳，不支持空框按 Tab 主动生成。')
+          return
+        }
+        if (!hasAssistantReply) {
+          status('当前没有历史回复，产生回复后可空框按 Tab 主动生成。')
+          return
+        }
+        startManualGenerate()
+        return
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        if (e.repeat) return
+        if (ghostState === 'ready') accept()
         else send()
       }
     })
     el('toggle').onclick = () => {
+      const wasLoading = ghostState === 'loading'
       enabled = !enabled
       try {
         localStorage.setItem(key, enabled ? 'on' : 'off')
       } catch {}
       clearSuggestion()
-      status(enabled ? '已开启，下次回复后生效。' : '已关闭，现有草稿保留。')
+      status(
+        enabled
+          ? canManualTrigger()
+            ? '已开启，现在可空框按 Tab 主动生成，或等待下次回复后自动显示。'
+            : '已开启，下次回复后生效。'
+          : wasLoading
+            ? '已关闭下一句建议，正在进行的生成已立即取消。'
+            : '已关闭，现有草稿保留。',
+      )
     }
     el('settings').onclick = el('open').onclick = () => dialog.showModal()
     el('close').onclick = () => dialog.close()
     dialog.onclose = () => input.focus()
     el('scene').onchange = el('reset').onclick = reset
+    el('manualResult').onchange = () => {
+      retryFailedOnce = false
+      status('已切换主动生成模拟结果，空框按 Tab 可立即体验。')
+    }
     el('send').onclick = send
     el('accept').onclick = accept
     reset()

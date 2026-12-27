@@ -154,6 +154,8 @@ describe('AgentPanelView product contract', () => {
     expect(resolveAgentComposerKeyDecision({ ...base, keyCode: 229 })).toBe('ignore-composition')
     expect(resolveAgentComposerKeyDecision(base)).toBe('submit')
     expect(resolveAgentComposerKeyDecision({ ...base, shiftKey: true })).toBe('none')
+    expect(isAgentComposerCandidateSelectionKey({ key: 'Tab', shiftKey: true })).toBe(false)
+    expect(isAgentComposerCandidateSelectionKey({ key: 'Tab', shiftKey: false })).toBe(true)
     expect(isAgentComposerCandidateSelectionKey({ key: 'Enter', shiftKey: true })).toBe(false)
   })
 

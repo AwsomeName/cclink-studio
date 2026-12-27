@@ -507,7 +507,16 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     commandTarget: target,
     suggestionSource:
       suggestionsEnabled && workspaceKey && input.suggestionSource
-        ? { ...input.suggestionSource, workspaceKey }
+        ? {
+            ...input.suggestionSource,
+            workspaceKey,
+            manualTurns:
+              !input.reading &&
+              !input.running &&
+              session.context.activeWorkspaceRef.kind === 'local'
+                ? input.suggestionSource.manualTurns
+                : undefined,
+          }
         : undefined,
     // 审批、提问、压缩、停止中、直接发送中、图片导入中、队列存在/暂停与临时不可用只隐藏，不永久丢弃。
     suggestionHidden:
@@ -521,6 +530,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         input.queue?.items.length ||
         input.queue?.pauseReason ||
         preparation.busy ||
+        addingFiles ||
         input.directSending,
       ),
     reviewConversationId: input.reviewConversationId,

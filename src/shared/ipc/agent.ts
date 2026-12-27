@@ -1,3 +1,4 @@
+import type { PromptSuggestionRequest, PromptSuggestionResult } from '../prompt-suggestion'
 import type { HandoffRequest, HandoffResult } from '../agent-handoff'
 export * from '../agent-protocol'
 
@@ -292,6 +293,10 @@ export const agentIpc = {
   >('agent:listModels'),
   closeConversation: defineIpcCall<[conversationId: string], void>('agent:closeConversation'),
   getCapabilities: defineIpcCall<[], AgentCapabilityStatus[]>('agent:getCapabilities'),
+  requestPromptSuggestion: defineIpcCall<[PromptSuggestionRequest], PromptSuggestionResult>(
+    'agent:requestPromptSuggestion',
+  ),
+  cancelPromptSuggestion: defineIpcCall<[string], void>('agent:cancelPromptSuggestion'),
   probeRuntime: defineIpcCall<[], { ok: boolean; error?: string; elapsedMs: number }>(
     'agent:probeRuntime',
   ),

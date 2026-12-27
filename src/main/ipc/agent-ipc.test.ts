@@ -28,6 +28,42 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
   })
 
+  it('restricts manual suggestions to the trusted sender and its active bound project', async () => {
+    const deps = createDeps()
+    const request = vi.fn(async () => ({ status: 'empty' }))
+    const cancel = vi.fn()
+    Object.assign(deps.agentBridge, {
+      requestPromptSuggestion: request,
+      cancelPromptSuggestion: cancel,
+    })
+    registerAgentIpc(deps as never)
+    const invoke = mockIpcMain.handlers.get('agent:requestPromptSuggestion')!
+    const stop = mockIpcMain.handlers.get('agent:cancelPromptSuggestion')!
+    const sender = { sender: 'trusted' }
+    const input = {
+      workspaceKey: '/tmp/project',
+      conversationId: 'agent-default',
+      requestId: crypto.randomUUID(),
+      runId: 'r',
+      recentTurns: [{ role: 'assistant', text: '完成' }],
+    }
+    expect(() => invoke({ sender: 'foreign' }, input)).toThrow('untrusted')
+    expect(() => stop({ sender: 'foreign' }, input.requestId)).toThrow('untrusted')
+    expect(() => invoke(sender, { ...input, runtime: 'codex' })).toThrow()
+    expect(() => stop(sender, 'bad')).toThrow()
+    expect(await invoke(sender, input)).toEqual({ status: 'unavailable' })
+    await mockIpcMain.handlers.get('agent:sendMessage')!(sender, input.conversationId, {
+      message: 'hello',
+      workspaceRef: { kind: 'local', path: input.workspaceKey },
+    })
+    expect(await invoke(sender, input)).toEqual({ status: 'empty' })
+    stop(sender, input.requestId)
+    expect(cancel).toHaveBeenCalledOnce()
+    deps.setCurrentWorkspacePath('/elsewhere')
+    expect(await invoke(sender, input)).toEqual({ status: 'unavailable' })
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it('refuses a reset if the runtime started before its IPC arrived', () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)
@@ -729,6 +765,7 @@ function createDeps() {
     addServer: vi.fn(),
   }
   return {
+    getHubWorkspacePath: () => undefined,
     trustedRendererGuard: createGuard('trusted'),
     agentBridge,
     mcpManager,

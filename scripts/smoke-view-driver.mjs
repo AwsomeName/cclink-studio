@@ -89,6 +89,7 @@ async function prepare(directory, origin, integration, scenario) {
   if (scenario && scenario !== 'terminal-live') {
     assert(
       [
+        'prompt-suggestion',
         'remote-queue',
         'codexhost-clone',
         'codexhost-terminal',

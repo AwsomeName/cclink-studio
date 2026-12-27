@@ -734,6 +734,23 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     return deps.getCapabilities?.() ?? []
   })
 
+  handle(agentIpc.requestPromptSuggestion, (event, input) => {
+    const ref = conversationWorkspaceBindings.get(input.conversationId)
+    const bridge = requireAgentBridge()
+    if (
+      !bridge ||
+      ref?.kind !== 'local' ||
+      ref.path === deps.getHubWorkspacePath() ||
+      ref.path !== input.workspaceKey ||
+      deps.getActiveLocalWorkspace().workspacePath !== ref.path
+    )
+      return { status: 'unavailable' as const }
+    return bridge.requestPromptSuggestion(input, event.sender.id)
+  })
+  handle(agentIpc.cancelPromptSuggestion, (event, requestId) => {
+    requireAgentBridge()?.cancelPromptSuggestion(requestId, event.sender.id)
+  })
+
   handle(agentIpc.probeRuntime, async () => {
     const agentBridge = requireAgentBridge()
     const started = Date.now()

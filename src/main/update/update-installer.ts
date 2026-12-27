@@ -18,7 +18,7 @@ export interface UpdateInstaller {
 
 export interface UpdateInstallLifecycle {
   inspect(): Promise<UpdateInstallImpact[]>
-  acquire?: () => () => void
+  acquire?: () => (() => void) | Promise<() => void>
   flush(): Promise<void>
   quit(): void
 }

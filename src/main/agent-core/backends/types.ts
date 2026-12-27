@@ -107,6 +107,8 @@ export interface AgentSendOptions {
   permissionMode?: import('../../../shared/settings-constants').PermissionMode
   /** 当前发送对应的运行实例，由 renderer 创建并贯穿事件链。 */
   runId?: string
+  /** One-shot internal prediction, without a resumable native transcript. */
+  ephemeral?: true
   /** 当前轮次生效的模型 ID（已由主进程解析单会话覆盖或算力位默认）。 */
   modelId?: string
   /** Transient multimodal images for this user turn. */

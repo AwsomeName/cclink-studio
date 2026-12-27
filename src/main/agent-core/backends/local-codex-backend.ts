@@ -674,6 +674,7 @@ export class LocalCodexBackend implements IAgentBackend {
       const resumed = Boolean(this.sessionId)
       const response = await server.request(this.sessionId ? 'thread/resume' : 'thread/start', {
         ...params,
+        ...(options.ephemeral && !this.sessionId ? { ephemeral: true } : {}),
         ...(this.sessionId ? { threadId: this.sessionId, excludeTurns: true } : {}),
       })
       server.recordValidation('provider')

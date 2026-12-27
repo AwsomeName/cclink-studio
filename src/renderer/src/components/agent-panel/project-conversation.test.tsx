@@ -7,6 +7,11 @@ import {
   ProjectConversation,
   type ProjectSession,
 } from './project-conversation'
+import { createAgentConversationState } from '../../features/agent-conversations/conversation-state'
+import {
+  localSuggestionSource,
+  manualSuggestionHistory,
+} from '../../features/agent-conversations/payload'
 import { useToastStore } from '../common/Toast'
 import {
   getRendererDiagnosticLogSnapshot,
@@ -76,6 +81,45 @@ function session(): ProjectSession {
   }
 }
 describe('project conversation interaction policy', () => {
+  it('limits visible history to this workspace and ignores welcome, thinking and incomplete output', () => {
+    const c = createAgentConversationState('agent-123-test')
+    const reply = {
+      ...c.messages[0],
+      id: 'reply',
+      rawText: 'secret thinking',
+      content: [{ type: 'text' as const, text: '正文' }],
+    }
+    expect(
+      manualSuggestionHistory([
+        ...c.messages,
+        { ...reply, isStreaming: true },
+        {
+          ...reply,
+          content: [{ type: 'tool_result', tool_use_id: 'tool', content: 'tool output' }],
+        },
+      ]),
+    ).toBeUndefined()
+    expect(
+      manualSuggestionHistory([reply, { ...reply, role: 'system', id: 'workspace-binding-1' }]),
+    ).toBeUndefined()
+    expect(manualSuggestionHistory([reply])).toEqual({
+      lastReply: 'reply',
+      recentTurns: [{ role: 'assistant', text: '正文' }],
+    })
+    const long = manualSuggestionHistory(
+      Array(10).fill({ ...reply, content: [{ type: 'text', text: 'a'.repeat(1500) }] }),
+    )!
+    expect(long.recentTurns.length).toBeLessThanOrEqual(6)
+    expect(long.recentTurns.map((t) => t.text).join('').length).toBe(4000)
+    expect(manualSuggestionHistory(Array(10).fill(reply))!.recentTurns).toHaveLength(6)
+    const failed = { ...reply, id: 'failed', role: 'user' as const, rawText: 'a'.repeat(1500) }
+    const older = manualSuggestionHistory([reply, ...Array(7).fill(failed)])
+    expect(older?.recentTurns[0]).toEqual({ role: 'assistant', text: '正文' })
+    expect(older?.recentTurns.map((t) => t.text).join('').length).toBeLessThanOrEqual(4000)
+    c.messages.push(reply)
+    expect(localSuggestionSource(c)?.runId).toBe('reply')
+  })
+
   it('gives reply priority and never dispatches a queued draft through an unsupported shortcut', () => {
     const { input } = session()
     const decide = () => composerPresentation(input, '⌘Enter')
@@ -133,6 +177,62 @@ describe('mounted project conversation', () => {
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
   })
+  it('keeps Tab in the composer, requests only for an idle local history, and cancels on Escape', async () => {
+    const request = vi.fn(() => new Promise(() => {}))
+    const cancel = vi.fn(async () => {})
+    Object.assign(window.cclinkStudio, {
+      agent: { requestPromptSuggestion: request, cancelPromptSuggestion: cancel },
+    })
+    const s = session()
+    s.runtime = 'local'
+    s.context.activeWorkspaceRef = { kind: 'local', path: '/a' }
+    const c = createAgentConversationState('agent-123-test', {
+      workspaceRef: s.context.activeWorkspaceRef,
+    })
+    c.lastRunId = 'failed'
+    c.runStatus = 'failed'
+    s.input.running = false
+    const render = async (value = '') => {
+      s.input.value = value
+      s.input.suggestionSource = localSuggestionSource(c)
+      await React.act(async () => root.render(<ProjectConversation session={{ ...s }} />))
+    }
+    await render()
+    const input = host.querySelector('textarea')!
+    input.focus()
+    const key = (key: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...init })
+      React.act(() => {
+        input.dispatchEvent(event)
+      })
+      return event.defaultPrevented
+    }
+    expect(key('Tab')).toBe(true)
+    expect(key('Tab', { shiftKey: true })).toBe(false)
+    expect(input.getAttribute('aria-description')).toContain('Shift+Tab')
+    c.messages.push({ ...c.messages[0], id: 'valid' })
+    await render('草稿')
+    expect(key('Tab')).toBe(true)
+    expect(input.value).toBe('草稿')
+    await render()
+    expect(key('Tab', { repeat: true })).toBe(true)
+    expect(key('Tab', { isComposing: true })).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+    expect(key('Tab')).toBe(true)
+    expect(key('Tab')).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ runId: 'failed' }))
+    expect(host.textContent).toContain('正在生成建议… · Esc 取消')
+    expect(key('Escape')).toBe(true)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(host.textContent).not.toContain('正在生成建议')
+    s.input.reading = true
+    await render()
+    key('Tab')
+    expect(request).toHaveBeenCalledOnce()
+    expect(s.input.onSubmit).not.toHaveBeenCalled()
+  })
+
   afterEach(async () => {
     useContextMenuStore.getState().hide()
     await React.act(async () => root.unmount())

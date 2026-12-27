@@ -30,9 +30,9 @@ export function createUpdateInstallLifecycle(
       })
       return [...renderer, ...main]
     },
-    acquire: () => {
+    acquire: async () => {
       const agent = runtime.agentBridge
-      if (agent && !agent.beginConfigurationChange()) throw new Error('Agent became active')
+      if (agent && !(await agent.beginConfigurationChange())) throw new Error('Agent became active')
       const resumeScheduler = runtime.scheduledTaskService?.pauseForUpdate()
       if (runtime.scheduledTaskService && !resumeScheduler) {
         agent?.endConfigurationChange()
@@ -87,6 +87,8 @@ export async function inspectMainUpdateImpacts(
     block('editor', '还有独立工作台或辅助窗口', '请先保存并关闭其他窗口，避免遗失工作现场。')
   const terminals = await inspectTerminalImpacts(runtime, listProcesses)
   const scheduled = runtime.scheduledTaskService?.getRuntimeStatus()
+  const drained = await runtime.agentBridge?.drainPromptSuggestion?.()
+  if (drained === false) block('agent', '正在取消下一句建议', '请等待预测释放后重试安装。')
   const runs = runtime.agentRuntimeStateStore?.activeRuns() ?? []
   for (const run of runs) {
     const { conversationId, runId, startedAt, workspaceKey, status } = run

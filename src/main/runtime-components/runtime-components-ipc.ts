@@ -8,7 +8,7 @@ import type { RuntimeComponentManager } from './runtime-component-manager'
 import type { ExternalToolService } from '../external-tools/external-tool-service'
 
 export interface RuntimeComponentsIpcDependencies {
-  beginManagedClaudeMutation?: () => (() => void) | null
+  beginManagedClaudeMutation?: () => (() => void) | null | Promise<(() => void) | null>
   isManagedClaudeSelected?: () => boolean
   /** Runs under the same configuration lock as installation. */
   activateManagedClaude?: (version: string) => Promise<void>
@@ -233,7 +233,7 @@ async function withManagedClaudeSdkMutationLock(
   operation: () => ReturnType<RuntimeComponentManager['repairManagedClaudeSdk']>,
 ): Promise<Awaited<ReturnType<RuntimeComponentManager['repairManagedClaudeSdk']>>> {
   const release = dependencies.beginManagedClaudeMutation
-    ? dependencies.beginManagedClaudeMutation()
+    ? await dependencies.beginManagedClaudeMutation()
     : () => undefined
   if (!release) {
     return {
@@ -255,7 +255,7 @@ async function withManagedClaudeMutationLock(
   operation: () => ReturnType<RuntimeComponentManager['repairManagedClaude']>,
 ): Promise<Awaited<ReturnType<RuntimeComponentManager['repairManagedClaude']>>> {
   const release = dependencies.beginManagedClaudeMutation
-    ? dependencies.beginManagedClaudeMutation()
+    ? await dependencies.beginManagedClaudeMutation()
     : () => undefined
   if (!release) {
     return {

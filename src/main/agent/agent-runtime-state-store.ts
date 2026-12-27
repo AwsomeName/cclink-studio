@@ -39,6 +39,8 @@ function isTerminal(status: AgentRuntimeRunStatus): boolean {
  */
 export class AgentRuntimeStateStore {
   private readonly runs = new Map<string, AgentRuntimeRunRecord>()
+  // Transient predictions participate in cancellation, never in history or its capacity.
+  private readonly transient = new Set<string>()
   private readonly sessions = new Map<string, TrustedAgentSessionRecord>()
   private writeQueue: Promise<void> = Promise.resolve()
   private loaded = false
@@ -86,13 +88,16 @@ export class AgentRuntimeStateStore {
     if (repaired) await this.persist()
   }
 
-  async beginRun(input: {
-    boardDesign?: true
-    permissionMode?: AgentRuntimeRunRecord['permissionMode']
-    conversationId: string
-    runId: string
-    workspaceKey: string | null
-  }): Promise<AgentRuntimeRunRecord> {
+  async beginRun(
+    input: {
+      boardDesign?: true
+      permissionMode?: AgentRuntimeRunRecord['permissionMode']
+      conversationId: string
+      runId: string
+      workspaceKey: string | null
+    },
+    transient = false,
+  ): Promise<AgentRuntimeRunRecord> {
     this.assertLoaded()
     const key = runKey(input.conversationId, input.runId)
     if (this.runs.has(key)) throw new Error(`Agent runId 已存在: ${input.runId}`)
@@ -109,8 +114,12 @@ export class AgentRuntimeStateStore {
       completedAt: null,
     }
     this.runs.set(key, record)
+    if (transient) {
+      this.transient.add(key)
+      return structuredClone(record)
+    }
     this.trimRuns()
-    if (this.runs.size > MAX_RUNS) {
+    if (this.runs.size - this.transient.size > MAX_RUNS) {
       this.runs.delete(key)
       throw new Error('Agent run 账本已满，请先结束现有任务')
     }
@@ -133,7 +142,7 @@ export class AgentRuntimeStateStore {
     if (current.status !== 'cancelling') {
       current.status = 'cancelling'
       current.updatedAt = Date.now()
-      await this.persist()
+      if (!this.transient.has(runKey(conversationId, runId))) await this.persist()
     }
     return structuredClone(current)
   }
@@ -155,6 +164,11 @@ export class AgentRuntimeStateStore {
     current.status = status
     current.updatedAt = now
     current.completedAt = now
+    const key = runKey(conversationId, runId)
+    if (this.transient.delete(key)) {
+      this.runs.delete(key)
+      return structuredClone(current)
+    }
     const session = this.sessions.get(conversationId)
     if (
       status === 'succeeded' &&
@@ -252,12 +266,12 @@ export class AgentRuntimeStateStore {
   }
 
   private trimRuns(): void {
-    if (this.runs.size <= MAX_RUNS) return
+    if (this.runs.size - this.transient.size <= MAX_RUNS) return
     const terminal = [...this.runs.entries()]
       .filter(([, record]) => isTerminal(record.status))
       .sort((left, right) => left[1].updatedAt - right[1].updatedAt)
     for (const [key] of terminal) {
-      if (this.runs.size <= MAX_RUNS) break
+      if (this.runs.size - this.transient.size <= MAX_RUNS) break
       this.runs.delete(key)
     }
   }
@@ -266,7 +280,9 @@ export class AgentRuntimeStateStore {
     if (!this.filePath) return Promise.resolve()
     const snapshot: AgentRuntimeStateSnapshot = {
       schemaVersion: SCHEMA_VERSION,
-      runs: [...this.runs.values()].map((record) => structuredClone(record)),
+      runs: [...this.runs]
+        .filter(([key]) => !this.transient.has(key))
+        .map(([, record]) => structuredClone(record)),
       sessions: [...this.sessions.values()].map((record) => structuredClone(record)),
     }
     const operation = this.writeQueue.then(async () => {

@@ -526,7 +526,7 @@ export class UpdateService {
       await assertReady()
       this.setSnapshot({ ...this.snapshot, phase: 'savingWorkspace' })
       try {
-        releaseWorkGuard = lifecycle.acquire?.()
+        releaseWorkGuard = await lifecycle.acquire?.()
       } catch {
         throw new UpdateOperationError(
           'install_blocked',

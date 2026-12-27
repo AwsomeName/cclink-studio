@@ -1473,10 +1473,10 @@ export async function bootstrapMainProcessServices(
   console.log('[CCLink Studio] 诊断日志 IPC 已注册')
 
   registerRuntimeComponentsIpc(runtime.runtimeComponentManager!, runtime.trustedRendererGuard, {
-    beginManagedClaudeMutation: () => {
+    beginManagedClaudeMutation: async () => {
       const agentBridge = runtime.agentBridge
       if (!agentBridge) return () => undefined
-      if (!agentBridge.beginConfigurationChange()) return null
+      if (!(await agentBridge.beginConfigurationChange())) return null
       return () => agentBridge.endConfigurationChange()
     },
     isManagedClaudeSelected: () =>

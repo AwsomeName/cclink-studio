@@ -12,6 +12,39 @@ export function safeSuggestion(text: string): boolean {
 }
 
 const id = z.string().min(1).max(512)
+export const manualTurnLimit = 6
+export const manualTextLimit = 4000
+export const manualTurnTextLimit = 1200
+export const suggestionRequestId = z.string().uuid()
+export const promptSuggestionRequest = z
+  .object({
+    requestId: suggestionRequestId,
+    workspaceKey: z.string().min(1).max(8192),
+    conversationId: id,
+    runId: id,
+    recentTurns: z
+      .array(
+        z
+          .object({
+            role: z.enum(['user', 'assistant']),
+            text: z.string().max(manualTurnTextLimit).trim().min(1),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(manualTurnLimit)
+      .refine(
+        (turns) =>
+          turns.some((turn) => turn.role === 'assistant') &&
+          turns.reduce((sum, turn) => sum + turn.text.length, 0) <= manualTextLimit,
+      ),
+  })
+  .strict()
+export type PromptSuggestionRequest = z.infer<typeof promptSuggestionRequest>
+export type PromptSuggestionResult =
+  | { status: 'ok'; suggestion: string }
+  | { status: 'empty' | 'filtered' | 'cancelled' | 'timeout' | 'unavailable' | 'disabled' }
+
 export const savedPromptSuggestion = z.object({
   workspaceKey: z.string().min(1).max(8192),
   conversationId: id,

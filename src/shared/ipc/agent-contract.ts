@@ -1,3 +1,4 @@
+import { promptSuggestionRequest, suggestionRequestId } from '../prompt-suggestion'
 import { handoffKinds, handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
 import { localModelRuntimeKeySchema } from '../agent-model'
 import { z } from 'zod'
@@ -256,6 +257,14 @@ export const agentIpcContracts = {
   }),
   closeConversation: bindConversation(agentIpc.closeConversation),
   getCapabilities: bindNoArgsIpc(agentIpc.getCapabilities),
+  requestPromptSuggestion: bindIpcParser(agentIpc.requestPromptSuggestion, (args) => {
+    requireArgs(args, 1, agentIpc.requestPromptSuggestion.channel)
+    return ipcArgs(promptSuggestionRequest.parse(args[0]))
+  }),
+  cancelPromptSuggestion: bindIpcParser(agentIpc.cancelPromptSuggestion, (args) => {
+    requireArgs(args, 1, agentIpc.cancelPromptSuggestion.channel)
+    return ipcArgs(suggestionRequestId.parse(args[0]))
+  }),
   probeRuntime: bindNoArgsIpc(agentIpc.probeRuntime),
   listToolModules: bindNoArgsIpc(agentIpc.listToolModules),
   setToolModuleEnabled: bindIpcParser(agentIpc.setToolModuleEnabled, (args) => {

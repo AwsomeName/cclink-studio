@@ -358,6 +358,60 @@ describe('AgentBridge main-process Claude session trust', () => {
     }
   })
 
+  it.each(['claude-code', 'claude-local'] as const)(
+    'isolates manual predictions on %s without session, workspace, tools or new native history',
+    async (kind) => {
+      const { detectLocalClaudeForOwnLogin } = await import('./claude-code-detector')
+      vi.mocked(detectLocalClaudeForOwnLogin).mockResolvedValue({
+        installed: true,
+        path: '/local/claude',
+        source: 'known-path',
+      })
+      const state = new AgentRuntimeStateStore()
+      const bridge = createBridge(state, kind === 'claude-local' ? '' : 'test-key')
+      const conversationId = 'agent-default'
+      const workspaceKey = '/workspace/task'
+      try {
+        queryMock.mockImplementationOnce(() => createMockQuery('original'))
+        await bridge.sendMessage('hello', conversationId, {
+          runId: 'r',
+          workspaceRef: { kind: 'local', path: workspaceKey },
+          interactiveLocalMessage: true,
+          runtimeBinding: { kind },
+        })
+        await vi.waitFor(() => expect(state.getActiveRun(conversationId)).toBeNull())
+        const original = state.getSession(conversationId)
+        queryMock.mockImplementationOnce(() => createMockQuery('temporary'))
+        const result = await bridge.requestPromptSuggestion(
+          {
+            requestId: randomUUID(),
+            conversationId,
+            workspaceKey,
+            runId: 'r',
+            recentTurns: [{ role: 'assistant', text: 'hello' }],
+          },
+          1,
+        )
+        expect(result).toEqual({ status: 'ok', suggestion: 'ok' })
+        const options = queryMock.mock.calls[1][0].options
+        expect(options).toMatchObject({
+          lane: kind === 'claude-local' ? 'own-login' : 'studio-api-key',
+          persistSession: false,
+          tools: [],
+          allowedTools: [],
+          mcpServers: {},
+        })
+        expect(Object.keys(options.mcpServers)).toHaveLength(0)
+        expect(options.resume).toBeUndefined()
+        expect(options.cwd).not.toBe(workspaceKey)
+        expect(state.getSession(conversationId)).toEqual(original)
+        expect(bridge.getStatus(conversationId).sessionId).toBe('original')
+      } finally {
+        await bridge.destroy()
+      }
+    },
+  )
+
   it('binds own-login Claude independently from Studio credentials and session trust', async () => {
     const { detectLocalClaudeForOwnLogin } = await import('./claude-code-detector')
     vi.mocked(detectLocalClaudeForOwnLogin).mockResolvedValue({
@@ -467,7 +521,7 @@ describe('AgentBridge main-process Claude session trust', () => {
           () => 'accepted',
           (error: Error) => error.message,
         )
-        expect(bridge.beginConfigurationChange()).toBe(false)
+        expect(await bridge.beginConfigurationChange()).toBe(false)
         if (action === 'send') {
           await expect(
             bridge.sendMessage('stale request', 'overlapping-start', {

@@ -320,7 +320,7 @@ export function isAgentComposerCandidateSelectionKey(input: {
   key: string
   shiftKey: boolean
 }): boolean {
-  return input.key === 'Tab' || (input.key === 'Enter' && !input.shiftKey)
+  return !input.shiftKey && (input.key === 'Tab' || input.key === 'Enter')
 }
 
 export function resolveAgentComposerKeyDecision(input: {
@@ -1259,7 +1259,15 @@ export function ComposerFrame({
       (skill) => 'skill:' + skill.skillId + ':' + skill.version,
     ),
   ]
-  const { text: suggestion, dismiss } = usePromptSuggestion(model.suggestionSource, {
+  const toolbarMenu = useComposerMenu(model.toolbar.menuRequest)
+  const {
+    text: suggestion,
+    dismiss,
+    waiting,
+    notice,
+    requestManualSuggestion,
+    cancelManualSuggestion,
+  } = usePromptSuggestion(model.suggestionSource, {
     hidden: Boolean(model.suggestionHidden || model.disabled || model.uploadProgress),
     interrupted: Boolean(
       model.suggestionInterrupted ||
@@ -1272,6 +1280,10 @@ export function ComposerFrame({
     ),
     persistentMountIds,
   })
+  const suggestionStatus = waiting ? '正在生成建议… · Esc 取消' : notice
+  useEffect(() => {
+    if (toolbarMenu.openMenu) cancelManualSuggestion(true)
+  }, [toolbarMenu.openMenu, cancelManualSuggestion])
   const acceptSuggestion = useCallback(() => {
     const node = textareaRef.current
     if (!suggestion || !node || node.value || composingRef.current) return
@@ -1293,7 +1305,12 @@ export function ComposerFrame({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (
+        composingRef.current ||
+        event.nativeEvent.isComposing ||
+        event.nativeEvent.keyCode === 229
+      )
+        return
       // 语音输入进行中：Enter 只结束录音并落字，绝不发送；Esc 取消。
       if (voice.active && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (event.key === 'Enter' && !event.shiftKey) {
@@ -1340,7 +1357,23 @@ export function ComposerFrame({
           event.preventDefault()
           return
         }
-        if (suggestion && ['Tab', 'Enter', 'Escape'].includes(event.key)) {
+        if (event.key === 'Tab') {
+          event.preventDefault()
+          event.stopPropagation()
+          const node = event.currentTarget
+          if (picker || event.repeat || waiting || node.value || document.activeElement !== node)
+            return
+          if (suggestion) acceptSuggestion()
+          else if (!toolbarMenu.openMenu) requestManualSuggestion()
+          return
+        }
+        if (event.key === 'Escape' && suggestionStatus) {
+          event.preventDefault()
+          event.stopPropagation()
+          cancelManualSuggestion()
+          return
+        }
+        if (suggestion && ['Enter', 'Escape'].includes(event.key)) {
           event.preventDefault()
           event.stopPropagation()
           if (event.key === 'Escape') dismiss()
@@ -1362,7 +1395,22 @@ export function ComposerFrame({
       event.preventDefault()
       if (decision === 'submit') submit()
     },
-    [model, submit, voice.active, picker, resource, skill, suggestion, dismiss, acceptSuggestion],
+    [
+      model,
+      submit,
+      voice.active,
+      picker,
+      resource,
+      skill,
+      suggestion,
+      dismiss,
+      acceptSuggestion,
+      waiting,
+      suggestionStatus,
+      toolbarMenu.openMenu,
+      requestManualSuggestion,
+      cancelManualSuggestion,
+    ],
   )
 
   const enhancements = model.enhancements
@@ -1370,7 +1418,6 @@ export function ComposerFrame({
   const pinned = mounts?.items.filter((r) => !isMessageFile(r)) ?? []
   const attachments = mounts?.items.filter(isMessageFile) ?? []
   const toolbar = model.toolbar
-  const toolbarMenu = useComposerMenu(toolbar.menuRequest)
   const showContextUsage = Boolean(
     toolbar.contextUsage ||
     (toolbar.contextCompaction && toolbar.contextCompaction.status !== 'idle') ||
@@ -1552,17 +1599,30 @@ export function ComposerFrame({
                 model.onChange(event.target.value)
               }}
               onKeyDown={handleKeyDown}
-              onPaste={model.onPaste}
+              onPaste={(event) => {
+                dismiss('paste')
+                model.onPaste?.(event)
+              }}
               onDragOver={model.onDragOver}
-              onDrop={model.onDrop}
-              placeholder={suggestion ? '' : model.placeholder}
+              onDrop={(event) => {
+                cancelManualSuggestion()
+                model.onDrop?.(event)
+              }}
+              placeholder={suggestion || suggestionStatus ? '' : model.placeholder}
               aria-description={
-                suggestion
+                (suggestion
                   ? '建议：' + suggestion + '。按 Tab 或 Enter 采纳，Esc 忽略。'
-                  : undefined
+                  : suggestionStatus
+                    ? suggestionStatus + '。'
+                    : '') + '按 Shift+Tab 反向移焦。'
               }
               rows={2}
             />
+            {suggestionStatus && (
+              <div className="agent-prompt-suggestion" role="status">
+                {suggestionStatus}
+              </div>
+            )}
             {suggestion && (
               <div className="agent-prompt-suggestion">
                 <span>{suggestion}</span>{' '}

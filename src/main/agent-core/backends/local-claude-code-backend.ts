@@ -869,6 +869,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       },
       // Project and local settings may contain executable workspace content.
       settingSources: nativeMcp ? ['user'] : [],
+      ...(options?.ephemeral ? { persistSession: false } : {}),
       includePartialMessages: true,
       mcpServers,
       strictMcpConfig: !nativeMcp,

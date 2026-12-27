@@ -11,7 +11,10 @@ if (live && !['codex', 'claude-local', 'claude-code'].includes(live))
   throw Error('Unsupported runtime')
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), '.studio-suggestions-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
-const studio = createDevelopmentSmoke(import.meta.url, { requires: live ? 'agent' : undefined })
+const studio = createDevelopmentSmoke(import.meta.url, {
+  requires: live ? 'agent' : undefined,
+  scenario: live ? undefined : 'prompt-suggestion',
+})
 const { rootDir, runDir, logFile } = studio
 if (live && studio.offline) throw Error('Live Agent disabled in offline mode')
 const workspace = join(await realpath(studio.home), 'workspace')
@@ -62,7 +65,8 @@ try {
       },
     }),
   )
-  page = (await studio.launch()).page
+  const launch = await studio.launch()
+  page = launch.page
   assert(page, 'Studio renderer did not start')
   await page.waitForSelector('.main-window', { timeout: 75000 })
   await page
@@ -121,6 +125,18 @@ try {
           workspaceRef: { kind: 'local', path: workspace },
         },
       })
+      if (!live) {
+        const conversation = useAgentStore.getState().conversations[id]
+        await window.cclinkStudio.agent.restoreConversation(
+          id,
+          null,
+          conversation.configuration,
+          null,
+          [],
+          conversation.runtimeBinding,
+          conversation.runtime.workspaceRef,
+        )
+      }
       const ui = useUIStore.getState()
       if (live) {
         window.cclinkStudio.agent.onError((event) => {
@@ -144,7 +160,11 @@ try {
           })
           return runId
         },
-        complete: (runId) => store.finishStreamingMessage(id, runId),
+        complete: (runId) => {
+          store.startStreamingMessage('reply-' + runId, id, runId)
+          store.appendContentBlock({ type: 'text', text: '已检查布局' }, id)
+          store.finishStreamingMessage(id, runId)
+        },
         predict: (runId, patch) =>
           deliverPromptSuggestion({
             type: 'prompt_suggestion',
@@ -299,6 +319,16 @@ try {
         ),
         'setting write failed',
       )
+    // Renderer input and the fixture driver travel over independent IPC channels.
+    const waitForPrediction = async (field, expected) => {
+      const deadline = Date.now() + 5000
+      do {
+        const counts = await launch.fixture('scenario:counts')
+        if (counts[field] >= expected) return counts
+        await page.evaluate(() => new Promise(requestAnimationFrame))
+      } while (Date.now() < deadline)
+      throw new Error('Missing manual prediction event: ' + field)
+    }
     for (const mode of ['right', 'center', 'workbench']) {
       if (mode === 'workbench') {
         assert(
@@ -345,6 +375,40 @@ try {
         ),
         'caret not at end',
       )
+      const focused = () => input.evaluate((node) => node === document.activeElement)
+      await input.press('Tab')
+      assert(
+        (await focused()) && (await input.inputValue()) === '补充窄屏测试',
+        'draft Tab moved focus',
+      )
+      await input.fill('')
+      const before = await launch.fixture('scenario:counts')
+      await input.press('Tab')
+      await waitForPrediction('started', before.started + 1)
+      await ghost.filter({ hasText: '正在生成建议… · Esc 取消' }).waitFor()
+      await input.press('Tab')
+      await input.press('Escape')
+      await ghost.waitFor({ state: 'hidden' })
+      assert(await focused(), 'cancel moved focus')
+      const after = await waitForPrediction('cancelled', before.cancelled + 1)
+      assert(
+        after.started === before.started + 1 && after.cancelled === before.cancelled + 1,
+        'single flight / cancellation',
+      )
+      await input.press('Tab')
+      await ghost.filter({ hasText: '正在生成建议' }).waitFor()
+      await waitForPrediction('started', after.started + 1)
+      await launch.fixture('scenario:finish')
+      await ghost.filter({ hasText: '补充键盘测试' }).waitFor()
+      assert((await input.inputValue()) === '', 'generation changed draft')
+      await input.press('Tab')
+      assert(
+        (await input.inputValue()) === '补充键盘测试' && (await focused()),
+        'manual adoption failed',
+      )
+      await input.press('Shift+Tab')
+      assert(!(await focused()), 'Shift+Tab trapped')
+      console.log({ mode, manual: true, cancel: true, focus: true })
       await input.fill('')
       await predict(await start())
       await ghost.waitFor()
@@ -363,6 +427,8 @@ try {
       assert((await input.inputValue()) === '补充窄屏测试', 'setting dropped draft')
       await input.fill('')
       await predict(await start())
+      await input.press('Tab')
+      assert(await focused(), 'disabled Tab moved focus')
       assert(!(await ghost.isVisible()), 'disabled')
       await setting(true)
       const late = await start()

@@ -176,13 +176,31 @@ describe('update installation work protection', () => {
     )
   })
 
-  it('reuses the existing Agent configuration guard and resumes scheduler on abort', () => {
+  it('drains predictions before collecting installation impacts and fails closed on timeout', async () => {
+    const runtime = createRuntimeState(false)
+    const state = new AgentRuntimeStateStore()
+    runtime.agentRuntimeStateStore = state
+    await state.beginRun({ conversationId: 'internal', runId: 'pending', workspaceKey: null }, true)
+    const drainPromptSuggestion = vi.fn(async () => {
+      await state.finishRun('internal', 'pending', 'cancelled')
+      return true
+    })
+    runtime.agentBridge = { drainPromptSuggestion, hasActiveWork: () => false } as never
+    expect(await inspectMainUpdateImpacts(runtime)).toEqual([])
+    drainPromptSuggestion.mockResolvedValueOnce(false)
+    expect(await inspectMainUpdateImpacts(runtime)).toContainEqual(
+      expect.objectContaining({ kind: 'agent', severity: 'blocked' }),
+    )
+  })
+
+  it('reuses the existing Agent configuration guard and resumes scheduler on abort', async () => {
     const runtime = createRuntimeState(false)
     const endConfigurationChange = vi.fn()
     const resume = vi.fn()
     runtime.agentBridge = { beginConfigurationChange: () => true, endConfigurationChange } as never
     runtime.scheduledTaskService = { pauseForUpdate: () => resume } as never
-    createUpdateInstallLifecycle(runtime).acquire!()()
+    const release = await createUpdateInstallLifecycle(runtime).acquire!()
+    release()
     expect(endConfigurationChange).toHaveBeenCalledOnce()
     expect(resume).toHaveBeenCalledOnce()
   })

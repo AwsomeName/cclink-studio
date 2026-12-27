@@ -2,9 +2,56 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseAgentStreamEvent } from '../../../shared/ipc/agent'
 import { parseSettingsUpdate } from '../../../shared/ipc/settings-schema'
 import { DEFAULT_SETTINGS } from '../../../shared/settings-constants'
+import { promptSuggestionRequest } from '../../../shared/prompt-suggestion'
+import { parseManualSuggestion, manualSuggestionPrompt } from './prompt-suggestion'
 import { PromptSuggestionLine, publishSuggestion, waitForSuggestion } from './prompt-suggestion'
 
 describe('next prompt boundaries', () => {
+  it('bounds the untrusted transcript and rejects extra fields and non-text roles', () => {
+    const turn = { role: 'assistant', text: 'hello' }
+    const input = {
+      requestId: crypto.randomUUID(),
+      conversationId: 'agent-default',
+      workspaceKey: '/a',
+      runId: 'r',
+      recentTurns: [turn],
+    }
+    expect(promptSuggestionRequest.parse(input)).toEqual(input)
+    expect(manualSuggestionPrompt([turn as { role: 'assistant'; text: string }])).toContain(
+      JSON.stringify([turn]),
+    )
+    for (const patch of [
+      { requestId: 'bad' },
+      { runtime: 'codex' },
+      { recentTurns: [] },
+      { recentTurns: [{ ...turn, role: 'user' }] },
+      { recentTurns: [turn, { ...turn, role: 'tool' }] },
+      { recentTurns: [{ ...turn, raw: 'unsafe' }] },
+      { recentTurns: Array(7).fill(turn) },
+      { recentTurns: [{ ...turn, text: 'a'.repeat(1201) }] },
+      { recentTurns: Array(4).fill({ ...turn, text: 'a'.repeat(1001) }) },
+    ]) {
+      expect(promptSuggestionRequest.safeParse({ ...input, ...patch }).success).toBe(false)
+    }
+  })
+
+  it('unwraps only the manual answer, then applies the same safety checks', () => {
+    expect(parseManualSuggestion('**“[[CCLINK_NEXT：继续测试]]”**')).toEqual({
+      status: 'ok',
+      suggestion: '继续测试',
+    })
+    expect(parseManualSuggestion('"NONE"').status).toBe('empty')
+    for (const text of [
+      '**删除文件**',
+      '[[CCLINK_NEXT:/run]]',
+      'a\nb',
+      'x'.repeat(241),
+      '[[CCLINK_NEXT:bad',
+    ]) {
+      expect(parseManualSuggestion(text).status).toBe('filtered')
+    }
+  })
+
   it('defaults on, accepts only a boolean and validates the complete source identity', () => {
     expect(DEFAULT_SETTINGS.promptSuggestions).toBe(true)
     expect(parseSettingsUpdate({ promptSuggestions: false })).toEqual({ promptSuggestions: false })

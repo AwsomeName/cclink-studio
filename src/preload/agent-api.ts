@@ -144,6 +144,9 @@ export const agentApi: AgentApiContract = {
     return () => ipcRenderer.removeListener(agentIpcEvents.externalRun, listener)
   },
   getCapabilities: () => invokeIpcContract(agentIpc.getCapabilities),
+  requestPromptSuggestion: (input) => invokeIpcContract(agentIpc.requestPromptSuggestion, input),
+  cancelPromptSuggestion: (requestId) =>
+    invokeIpcContract(agentIpc.cancelPromptSuggestion, requestId),
   probeRuntime: () => invokeIpcContract(agentIpc.probeRuntime),
   listToolModules: () => invokeIpcContract(agentIpc.listToolModules),
   setToolModuleEnabled: (moduleId, enabled) =>

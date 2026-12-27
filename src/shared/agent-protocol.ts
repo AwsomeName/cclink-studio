@@ -1,3 +1,4 @@
+import type { PromptSuggestionRequest, PromptSuggestionResult } from './prompt-suggestion'
 export interface ClaudeSystemInitEvent {
   type: 'system'
   subtype: 'init'
@@ -455,6 +456,8 @@ export interface AgentApiContract {
 
   getCapabilities(): Promise<AgentCapabilityStatus[]>
   /** Short real generation with the local runtime: proves login and quota, not just install. */
+  requestPromptSuggestion(input: PromptSuggestionRequest): Promise<PromptSuggestionResult>
+  cancelPromptSuggestion(requestId: string): Promise<void>
   probeRuntime(): Promise<{ ok: boolean; error?: string; elapsedMs: number }>
   listToolModules(): Promise<AgentToolModuleStatus[]>
   setToolModuleEnabled(moduleId: string, enabled: boolean): Promise<AgentCommandResult>

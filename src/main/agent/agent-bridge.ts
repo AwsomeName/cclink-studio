@@ -119,6 +119,14 @@ import {
   type AgentSkillRef,
 } from '../../shared/agent-role'
 import { SUPPORTED_AGENT_API_FORMATS } from '../../shared/settings-constants'
+import type {
+  PromptSuggestionRequest,
+  PromptSuggestionResult,
+} from '../../shared/prompt-suggestion'
+import {
+  manualSuggestionPrompt,
+  parseManualSuggestion,
+} from '../agent-core/backends/prompt-suggestion'
 import { selectAutomaticTaskAgent, type LocalTaskRuntime } from './automatic-agent-selection'
 import { RuntimeModelCatalogService } from './runtime-model-catalog'
 import {
@@ -128,6 +136,15 @@ import {
   type LocalModelRuntimeKey,
 } from '../../shared/agent-model'
 
+const predictionTimeoutMs = 20_000
+class EmptyInternalText extends Error {}
+
+interface ManualPrediction {
+  input: PromptSuggestionRequest
+  sender: number
+  controller: AbortController
+  done: Promise<PromptSuggestionResult>
+}
 interface AgentRunPreparation {
   runId: string
   controller: AbortController
@@ -251,6 +268,9 @@ export class AgentBridge {
   private readonly claudeNativeCommandNames = new Map<string, ReadonlySet<string>>()
   private readonly cclinkAgentService: CclinkAgentService | null
   private readonly runtimeListeners = new Set<(event: AgentRuntimeEvent) => void>()
+  private manualPrediction?: ManualPrediction
+  private predictionConversationId?: string
+  private readonly onSuggestionWindowClosed = () => this.invalidatePromptSuggestions()
   private readonly rendererSuppressedConversationIds = new Set<string>()
   private readonly runtimeStateStore: AgentRuntimeStateStore
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
@@ -273,6 +293,7 @@ export class AgentBridge {
   ) {
     this.runtimeStateStore = options?.runtimeStateStore ?? new AgentRuntimeStateStore()
     this.mainWindow = mainWindow
+    mainWindow.once?.('closed', this.onSuggestionWindowClosed)
     this.permissionManager = permissionManager
     this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
@@ -488,13 +509,18 @@ export class AgentBridge {
     context?: AgentSendMessageContext,
   ): Promise<AgentRunConfigurationReceipt> {
     if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
-    const requestedRuntime = context?.automaticRuntime
-      ? this.automaticTaskBinding(conversationId)
-      : context?.runtimeBinding
+    const prediction = this.predictionConversationId === conversationId
+    if (this.manualPrediction?.input.conversationId === conversationId)
+      this.manualPrediction.controller.abort()
+    const requestedRuntime =
+      context?.automaticRuntime && !prediction
+        ? this.automaticTaskBinding(conversationId)
+        : context?.runtimeBinding
     const effectiveRuntime = normalizeAgentRuntimeBinding(
       requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
     )
     if (effectiveRuntime.kind === 'claude-local') await this.prepareLocalClaude()
+    if (prediction) context?.predictionSignal?.throwIfAborted()
     if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
     this.checkOwnerRoleChange(conversationId)
     if (this.configurationChangePending) {
@@ -525,7 +551,9 @@ export class AgentBridge {
     )
       throw Error('OpenCode 仅用于普通本地项目会话')
     this.assertNativeCommandAllowed(message, effectiveRuntime)
-    this.bindConversationRuntime(conversationId, effectiveRuntime)
+    const bound = this.bindConversationRuntime(conversationId, effectiveRuntime)
+    if (prediction && !agentRuntimeBindingsEqual(bound, effectiveRuntime))
+      throw new Error('原会话模型连接已变化')
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
@@ -556,19 +584,22 @@ export class AgentBridge {
         ? this.createRunPreparation(conversationId, runId)
         : null
     try {
-      const startedRun = await this.runtimeStateStore.beginRun({
-        permissionMode: this.permissionManager.getMode(),
-        conversationId,
-        runId,
-        workspaceKey,
-      })
+      const startedRun = await this.runtimeStateStore.beginRun(
+        {
+          permissionMode: this.permissionManager.getMode(),
+          conversationId,
+          runId,
+          workspaceKey,
+        },
+        prediction,
+      )
       if (context?.workspaceRef?.kind === 'local')
         await this.runObserver
           ?.beforeRun({ conversationId, runId, workspacePath: context.workspaceRef.path })
           .catch((error) => console.warn('[AgentBridge] 运行前改动快照失败:', error))
       // Publish canonical ownership before probing or streaming.
       this.forwardRunStatus(startedRun)
-      if (preparation && context?.automaticRuntime) {
+      if (preparation && context?.automaticRuntime && !prediction) {
         await this.prepareTaskRuntime(
           conversationId,
           preparation,
@@ -785,6 +816,7 @@ export class AgentBridge {
         }),
         conversationId,
         {
+          ...(prediction ? { ephemeral: true as const } : {}),
           ...sendPlan.options,
           ...(boardDesign ? { boardDesign: {} } : {}),
           ...(pdfMounts?.length ? { pdfMounts } : {}),
@@ -943,6 +975,7 @@ export class AgentBridge {
     workspacePath?: string
     timeoutMs?: number
     signal?: AbortSignal
+    predictionBinding?: AgentRuntimeBinding
   }): Promise<string> {
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
@@ -951,9 +984,11 @@ export class AgentBridge {
     const runId = `run-${randomUUID()}`
     const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 180_000, 10_000), 300_000)
     input.signal?.throwIfAborted()
+    if (input.predictionBinding) this.predictionConversationId = conversationId
     this.rendererSuppressedConversationIds.add(conversationId)
 
     let cancel: (() => void) | undefined
+    let cancellation: Promise<unknown> | undefined
     let timer: ReturnType<typeof setTimeout> | null = null
     let unsubscribe: () => void = () => undefined
     try {
@@ -975,7 +1010,7 @@ export class AgentBridge {
               return
             }
             if (typeof text !== 'string' || !text.trim()) {
-              finish(() => reject(new Error('Agent 未返回可解析的文本结果')))
+              finish(() => reject(new EmptyInternalText('Agent 未返回可解析的文本结果')))
               return
             }
             finish(() => resolve(text.trim()))
@@ -984,20 +1019,27 @@ export class AgentBridge {
           }
         })
         cancel = () => {
-          void this.abort(conversationId, runId).catch(() => undefined)
+          cancellation = this.abort(conversationId, runId, !!input.predictionBinding).catch(
+            () => undefined,
+          )
           finish(() => reject(new Error('已取消提炼')))
         }
         input.signal?.addEventListener('abort', cancel, { once: true })
-        timer = setTimeout(() => {
-          void this.abort(conversationId, runId).catch(() => undefined)
-          finish(() => reject(new Error('Agent 生成超时，请稍后重试')))
-        }, timeoutMs)
+        // Manual prediction has one end-to-end deadline including queueing and startup.
+        if (!input.predictionBinding)
+          timer = setTimeout(() => {
+            void this.abort(conversationId, runId).catch(() => undefined)
+            finish(() => reject(new Error('Agent 生成超时，请稍后重试')))
+          }, timeoutMs)
       })
 
       // Observe rejection immediately even when a backend holds sendMessage until completion.
       void result.catch(() => undefined)
       const sending = this.sendMessage(input.prompt, conversationId, {
         automaticRuntime: true,
+        ...(input.predictionBinding
+          ? { runtimeBinding: input.predictionBinding, predictionSignal: input.signal }
+          : {}),
         runId,
         workspaceRef: input.workspacePath
           ? { kind: 'local', path: input.workspacePath }
@@ -1012,8 +1054,11 @@ export class AgentBridge {
       if (timer) clearTimeout(timer)
       if (cancel) input.signal?.removeEventListener('abort', cancel)
       unsubscribe()
+      if (input.predictionBinding && cancellation) await cancellation
       await this.closeConversation(conversationId).catch(() => undefined)
       this.rendererSuppressedConversationIds.delete(conversationId)
+      if (this.predictionConversationId === conversationId)
+        this.predictionConversationId = undefined
     }
   }
 
@@ -1403,8 +1448,10 @@ export class AgentBridge {
     )
   }
 
-  beginConfigurationChange(): boolean {
-    if (this.configurationChangePending || this.hasActiveWork()) return false
+  async beginConfigurationChange(): Promise<boolean> {
+    if (this.manualPrediction && !(await this.drainPromptSuggestion())) return false
+    if (this.configurationChangePending || this.manualPrediction || this.hasActiveWork())
+      return false
     this.configurationChangePending = true
     return true
   }
@@ -1604,6 +1651,8 @@ export class AgentBridge {
     workspaceKey: string | null = null,
   ): void | Promise<void> {
     const restore = () => {
+      if (this.manualPrediction?.input.conversationId === conversationId)
+        this.manualPrediction.controller.abort()
       if (this.switching.has(conversationId)) throw Error('正在切换算力位')
       this.checkOwnerRoleChange(conversationId)
       if (this.preparingRuns.has(conversationId))
@@ -1613,6 +1662,8 @@ export class AgentBridge {
       this.bindConversationSkills(conversationId, skills)
       // Only ordinary ACP chats have a trusted session record; Bot text steps never resume.
       if (sessionId === null || !this.hasTrustedSession(conversationId, bound)) {
+        if (workspaceKey && ordinaryAgentChat(conversationId))
+          this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
         this.runtime.restoreConversation(conversationId, null)
         return
       }
@@ -1704,6 +1755,8 @@ export class AgentBridge {
 
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */
   async closeConversation(conversationId = DEFAULT_CONVERSATION_ID): Promise<void> {
+    if (this.manualPrediction?.input.conversationId === conversationId)
+      this.manualPrediction.controller.abort()
     if (this.switching.has(conversationId)) throw Error('正在切换算力位')
     const status = this.runtime.getConversationIds().includes(conversationId)
       ? this.runtime.getStatus(conversationId)
@@ -1883,6 +1936,9 @@ export class AgentBridge {
 
   /** 销毁资源；普通调用严格等待，只有 App 明确退出时允许脱离未完成 run。 */
   async destroy(options: AgentBridgeDestroyOptions = {}): Promise<void> {
+    this.mainWindow?.off?.('closed', this.onSuggestionWindowClosed)
+    this.invalidatePromptSuggestions()
+    if (options.waitForActiveRuns !== false) await this.drainPromptSuggestion()
     this.mainWindow = null
     const preparations = [...this.preparingRuns.values()]
     for (const preparation of preparations)
@@ -1917,9 +1973,120 @@ export class AgentBridge {
     this.trustedClaudeSessions.clear()
   }
 
+  /** Keep the normal runtime guard authoritative even when cancellation stalls. */
+  async drainPromptSuggestion(): Promise<boolean> {
+    const pending = this.manualPrediction
+    if (!pending) return true
+    pending.controller.abort()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        pending.done.then(() => !this.manualPrediction),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), 1500)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  cancelPromptSuggestion(requestId: string, sender: number): void {
+    const current = this.manualPrediction
+    if (current?.sender === sender && current.input.requestId === requestId)
+      current.controller.abort()
+  }
+
+  private predictionBinding(input: PromptSuggestionRequest) {
+    const { conversationId: id, runId, workspaceKey } = input
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.configurationChangePending ||
+      !ordinaryAgentChat(id) ||
+      this.conversationWorkspaceKeys.get(id) !== workspaceKey ||
+      this.isBusy(id) ||
+      this.runtimeStateStore.hasActiveRuns(id)
+    )
+      return
+    const latest = this.runtimeStateStore.latestRunId(id)
+    if (
+      latest &&
+      (latest !== runId || this.runtimeStateStore.getRun(id, latest)?.workspaceKey !== workspaceKey)
+    )
+      return
+    const binding = this.conversationRuntimeBindings.get(id)
+    if (
+      binding?.kind === 'claude-code' &&
+      (this.defaultAgentConfig.type !== 'local-claude-code' ||
+        (binding.selection && !this.deps.openCode?.connections))
+    )
+      return
+    if (binding && ['codex', 'claude-code', 'claude-local'].includes(binding.kind)) return binding
+  }
+
+  async requestPromptSuggestion(
+    input: PromptSuggestionRequest,
+    sender: number,
+  ): Promise<PromptSuggestionResult> {
+    const started = Date.now()
+    const report = (result: PromptSuggestionResult) => {
+      console.info('[AgentSuggestion]', {
+        stage: 'manual',
+        reason: result.status,
+        elapsedMs: Date.now() - started,
+      })
+      return result
+    }
+    if (this.deps.getSettingsSnapshot?.().promptSuggestions === false)
+      return report({ status: 'disabled' })
+    const binding = this.predictionBinding(input)
+    if (!binding) return report({ status: 'unavailable' })
+    const previous = this.manualPrediction
+    previous?.controller.abort()
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(() => controller.abort('timeout'), predictionTimeoutMs)
+    const cancelled = (): PromptSuggestionResult => ({
+      status: signal.reason === 'timeout' ? 'timeout' : 'cancelled',
+    })
+    // Serialize cleanup too. The caller may stop waiting before a native backend exits.
+    const generate = async (): Promise<PromptSuggestionResult> => {
+      await previous?.done
+      if (signal.aborted || this.predictionBinding(input) !== binding) return cancelled()
+      try {
+        const text = await this.requestInternalText({
+          purpose: 'prompt-suggestion',
+          prompt: manualSuggestionPrompt(input.recentTurns),
+          predictionBinding: binding,
+          signal,
+        })
+        if (signal.aborted || this.predictionBinding(input) !== binding) return cancelled()
+        return parseManualSuggestion(text)
+      } catch (error) {
+        if (signal.aborted) return cancelled()
+        return { status: error instanceof EmptyInternalText ? 'empty' : 'unavailable' }
+      }
+    }
+    const done = generate().finally(() => {
+      clearTimeout(timer)
+      if (this.manualPrediction?.controller === controller) this.manualPrediction = undefined
+    })
+    this.manualPrediction = { input, sender, controller, done }
+    return report(
+      await Promise.race([
+        done,
+        new Promise<PromptSuggestionResult>((resolve) =>
+          signal.addEventListener('abort', () => resolve(cancelled()), { once: true }),
+        ),
+      ]),
+    )
+  }
+
   private suggestionLifetime = new AbortController()
 
   invalidatePromptSuggestions(): void {
+    this.manualPrediction?.controller.abort()
     this.suggestionLifetime.abort()
     this.suggestionLifetime = new AbortController()
   }
@@ -2027,7 +2194,11 @@ export class AgentBridge {
       void this.workTaskHook
         ?.finishRun({ runId: event.runId, failed: event.type === 'error' })
         .catch((error) => console.warn('[AgentBridge] 短工作运行收尾失败:', error))
-    if ((event.type === 'complete' || event.type === 'error') && event.runId)
+    if (
+      event.conversationId !== this.predictionConversationId &&
+      (event.type === 'complete' || event.type === 'error') &&
+      event.runId
+    )
       void this.runObserver
         ?.afterRun({ runId: event.runId })
         .catch((error) => console.warn('[AgentBridge] 运行后改动报告失败:', error))
@@ -2524,6 +2695,7 @@ export class AgentBridge {
   }
 
   private forwardRunStatus(run: AgentRuntimeRunRecord): void {
+    if (run.conversationId === this.predictionConversationId) return
     try {
       this.onRunStatus?.(run)
     } catch {
@@ -2564,6 +2736,7 @@ export class AgentBridge {
   }
 
   private async rememberTrustedClaudeSession(conversationId: string): Promise<void> {
+    if (conversationId === this.predictionConversationId) return
     const runtime = this.getConversationRuntimeBinding(conversationId)
     if (!this.hasTrustedSession(conversationId, runtime)) return
     const sessionId = this.runtime.getStatus(conversationId).sessionId?.trim()
