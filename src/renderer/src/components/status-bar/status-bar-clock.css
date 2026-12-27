@@ -171,6 +171,11 @@
   color: var(--text-active);
 }
 
+.status-clock-freeze:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .status-clock-freeze.frozen {
   background: rgba(245, 196, 81, 0.14);
   border-color: rgba(245, 196, 81, 0.45);
@@ -324,6 +329,11 @@
   color: var(--text-active);
 }
 
+.status-clock-calendar .diary-calendar-head button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .status-clock-calendar .diary-calendar-title {
   color: var(--text-active);
   font-weight: 500;
@@ -360,6 +370,11 @@
 
 .status-clock-calendar .diary-calendar-day:hover {
   background: var(--bg-active);
+}
+
+.status-clock-calendar .diary-calendar-day:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .status-clock-calendar .diary-calendar-day.today {

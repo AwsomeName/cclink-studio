@@ -205,7 +205,8 @@ export function StatusBarClock(): React.ReactElement {
       setFrozenAt(null)
       setNow(new Date())
     } else {
-      setFrozenAt(new Date())
+      // Freeze the exact instant already shown so milliseconds/seconds do not jump on click.
+      setFrozenAt(now)
     }
   }
 
@@ -342,7 +343,7 @@ export function StatusBarClock(): React.ReactElement {
                 >
                   <span className="status-clock-ts-label">{row.label}</span>
                   <span className="status-clock-ts-value">{row.value}</span>
-                  <span className="status-clock-ts-action" role="status">
+                  <span className="status-clock-ts-action" role={result ? 'status' : undefined}>
                     {result ? (result.ok ? '✓ 已复制' : '复制失败') : '复制'}
                   </span>
                 </button>
@@ -367,7 +368,7 @@ export function StatusBarClock(): React.ReactElement {
                   <div className="status-clock-calendar-foot">
                     <span>点击日期复制 YYYY-MM-DD</span>
                     <span
-                      role="status"
+                      role={dateFeedback ? 'status' : undefined}
                       className={dateFeedback ? (copiedDate ? 'copied' : 'failed') : undefined}
                     >
                       {copiedDate

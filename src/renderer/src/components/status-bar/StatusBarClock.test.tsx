@@ -105,12 +105,19 @@ describe('StatusBarClock popover', () => {
     expect(writeText).toHaveBeenCalledWith('2026-12-27T03:17:07Z')
     expect(isoRow?.textContent).toContain('✓ 已复制')
 
-    // Freeze time and verify ticks do not advance the popover display.
+    // Freeze preserves the exact displayed instant even if wall time drifted before the next tick.
+    const displayedMs = dialog?.querySelector(
+      '[data-timestamp-key="unixMs"] .status-clock-ts-value',
+    )?.textContent
+    vi.setSystemTime(new Date('2026-12-27T03:17:08.120Z'))
     const freezeBtn = dialog?.querySelector<HTMLButtonElement>('.status-clock-freeze')
     await act(async () => {
       freezeBtn?.click()
     })
     expect(freezeBtn?.getAttribute('aria-pressed')).toBe('true')
+    expect(
+      dialog?.querySelector('[data-timestamp-key="unixMs"] .status-clock-ts-value')?.textContent,
+    ).toBe(displayedMs)
 
     await act(async () => {
       vi.advanceTimersByTime(5_000)
@@ -121,7 +128,7 @@ describe('StatusBarClock popover', () => {
     await act(async () => {
       freezeBtn?.click()
     })
-    expect(dialog?.querySelector('.status-clock-time')?.textContent).toBe('03:17:12')
+    expect(dialog?.querySelector('.status-clock-time')?.textContent).toBe('03:17:13')
   })
 
   it('toggles the reused mini calendar, copies clicked date, switches timezone, and closes on toast', async () => {
@@ -242,12 +249,13 @@ describe('StatusBarClock popover', () => {
   })
 
   it('projects the same frozen instant into externally changed zones and reopens live', async () => {
-    vi.setSystemTime(new Date('2026-12-31T18:15:00Z'))
+    const displayedInstant = new Date('2026-12-31T18:15:00Z')
+    vi.setSystemTime(displayedInstant)
     await open()
     await click(freeze)
     await click(toggle)
     await click('[aria-label="上个月"]')
-    const frozenMs = Date.now()
+    const frozenMs = displayedInstant.getTime()
     await act(async () => {
       vi.advanceTimersByTime(60_000)
     })
@@ -475,5 +483,12 @@ describe('studioClockSnapshot', () => {
       unixSeconds: String(Math.floor(+date / 1000)),
     })
     expect(Date.parse(result.iso)).toBe(Math.floor(+date / 1000) * 1000)
+  })
+
+  it('falls back to the system time zone when given an invalid IANA zone name', () => {
+    const instant = new Date('2026-12-27T03:17:07.870Z')
+    expect(studioClockSnapshot(instant, 'Invalid/Zone')).toEqual(
+      studioClockSnapshot(instant, 'system'),
+    )
   })
 })

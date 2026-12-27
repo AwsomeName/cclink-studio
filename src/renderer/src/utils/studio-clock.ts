@@ -1,7 +1,5 @@
-/** Project an instant onto the Studio clock without changing the stored timestamp. */
-export function studioClockParts(instant: Date, clockTimeZone: string) {
-  const formatter = new Intl.DateTimeFormat('zh-CN', {
-    timeZone: clockTimeZone === 'system' ? undefined : clockTimeZone,
+function createStudioClockFormatter(clockTimeZone: string): Intl.DateTimeFormat {
+  const options: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -10,7 +8,19 @@ export function studioClockParts(instant: Date, clockTimeZone: string) {
     minute: '2-digit',
     second: '2-digit',
     hourCycle: 'h23',
-  })
+  }
+  if (clockTimeZone === 'system') return new Intl.DateTimeFormat('zh-CN', options)
+  try {
+    return new Intl.DateTimeFormat('zh-CN', { ...options, timeZone: clockTimeZone })
+  } catch (error) {
+    if (error instanceof RangeError) return new Intl.DateTimeFormat('zh-CN', options)
+    throw error
+  }
+}
+
+/** Project an instant onto the Studio clock without changing the stored timestamp. */
+export function studioClockParts(instant: Date, clockTimeZone: string) {
+  const formatter = createStudioClockFormatter(clockTimeZone)
   const {
     year,
     month,
