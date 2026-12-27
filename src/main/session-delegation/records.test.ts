@@ -424,3 +424,33 @@ it('retains legacy and created ancestry across restart without promoting a follo
     expect(restored.isCreatedDescendant(parent, grandchild)).toBe(false)
     expect(restored.isCreatedDescendant(parent, cousin)).toBe(true)
   }))
+
+it('permanently frees only the deleted parent’s resumptions, across origins and repeated deletion', () =>
+  onDisk(
+    async (file) => {
+      const records = new DelegationRecords(file)
+      const { added } = await track(records, 'restart', 'resume-unknown', 'resuming', 'active')
+      for (const row of added.slice(0, 3))
+        await records.transition([row.id], ['pending'], row.turn as WatchRecord['outcome'])
+      const other = 'agent-3-other'
+      const {
+        added: [remote],
+      } = await records.trackBatch({
+        parent,
+        members: [{ ...member('remote'), origin: 'codexhost' }],
+      })
+      await records.transition([remote.id], ['pending'], 'restart')
+      const {
+        added: [sibling],
+      } = await records.trackBatch({ parent: other, members: [member('restart')] })
+      await records.transition([sibling.id], ['pending'], 'restart')
+      await Promise.all([records.removeResumptions(parent), records.removeResumptions(parent)])
+      expect((await disk(file)).wakes.map((w) => w.turn)).toEqual(['active', 'restart'])
+      expect(await records.children(parent)).toEqual([child])
+    },
+    JSON.stringify({
+      version: 2,
+      relations: [{ parent, child, turn: 'original', source: 'created' }],
+      wakes: [],
+    }),
+  ))

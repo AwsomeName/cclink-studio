@@ -324,3 +324,14 @@ it('keeps fork ownership at the direct handoff and never labels an archive split
   const resumed = projectSessions([node('a', { lastUserAt: T + 80_000 }), b])
   expect(resumed.sessions.filter((item) => item.branch).map((item) => item.row.id)).toEqual(['a'])
 })
+
+it('keeps native branches sharing a worktree independent of delegation edges', () => {
+  const worktree = 'delegate/same'
+  const nodes = [
+    node('a', { worktree }),
+    node('b', { worktree }),
+    node('child', { worktree, ...by('a') }),
+  ]
+  expect(shape(nodes)).toEqual([['a', 'child'], ['b']])
+  expect(projectSessions(nodes).ownerOf('b')?.row.relation?.worktree).toBe(worktree)
+})

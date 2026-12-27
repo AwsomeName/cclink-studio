@@ -768,6 +768,26 @@ export async function bootstrapMainProcessServices(
       app.getPath('userData'),
       runtime.agentRuntimeStateStore!,
       {
+        owner: () => runtime.localIdentityService?.currentOwnerKey ?? undefined,
+        busy: (id) => runtime.agentBridge?.isBusy(id) ?? true,
+        absent: async (root, owner, id) => {
+          const service = runtime.workspaceStateService
+          const coordinator = runtime.sessionOpenCoordinator
+          if (!service || !coordinator || !(await service.conversationAbsent(root, owner, id)))
+            return false
+          return (await coordinator.inspect(id, root)) === null
+        },
+        removeResumptions: async (id) => {
+          await runtime.sessionOpenCoordinator?.records.removeResumptions(id)
+        },
+        retained: (tree, directory) => {
+          runtime.scheduledTaskService?.reminders?.notifications.send(
+            'notifyMessage',
+            directory ? '已保留独立目录和分支' : '已回收独立目录，保留分支',
+            tree.branch + ' · ' + tree.path,
+            { kind: 'unavailable' },
+          )
+        },
         unused: async (root, id, sourceId) => {
           const owner = runtime.localIdentityService?.currentOwnerKey
           const coordinator = runtime.sessionOpenCoordinator
@@ -824,6 +844,16 @@ export async function bootstrapMainProcessServices(
     getWindow: () => runtime.mainWindow,
   })
   runtime.sessionOpenCoordinator = sessionOpenCoordinator
+  runtime.workspaceStateService?.onConversationDeleted(
+    ({ workspaceKey, ownerKey, conversationId }) => {
+      if (workspaceKey && ownerKey && ownerKey === runtime.localIdentityService?.currentOwnerKey)
+        return sessionOpenCoordinator.worktrees?.conversationDeleted(
+          workspaceKey,
+          ownerKey,
+          conversationId,
+        )
+    },
+  )
 
   try {
     // Read-only compute-slot board. Construction only reads local config: no probe at startup.

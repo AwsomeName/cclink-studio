@@ -1,5 +1,6 @@
 import { supervisorRefSchema, workerId } from '@shared/bot-supervisor/bot-supervisor-types'
 import { z } from 'zod'
+import { delegationWorktreeSchema } from '@shared/ipc/agent-session-open'
 import { switchProductComposer } from './product-composer'
 import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
@@ -183,6 +184,10 @@ export function normalizeConversationSnapshot(
         : undefined
     conversations[id] = {
       ...conversation,
+      delegationWorktree:
+        conversation.runtime?.workspaceRef?.kind === 'local' && !supervisorRef
+          ? delegationWorktreeSchema.safeParse(conversation.delegationWorktree).data
+          : undefined,
       managedBy: supervisorRef ? 'bot' : 'user',
       supervisorRef,
       deskBaseDraft: undefined,
@@ -621,6 +626,10 @@ export function buildAgentConversationWorkspaceSnapshot(
         : undefined
     conversations[id] = {
       ...conversation,
+      delegationWorktree:
+        conversation.runtime?.workspaceRef?.kind === 'local' && !supervisorRef
+          ? delegationWorktreeSchema.safeParse(conversation.delegationWorktree).data
+          : undefined,
       managedBy: supervisorRef ? 'bot' : 'user',
       supervisorRef,
       deskBaseDraft: undefined,

@@ -7,7 +7,8 @@ const mockIpcMain = vi.hoisted(() => ({
   }),
 }))
 
-vi.mock('electron', () => ({ ipcMain: mockIpcMain }))
+const mockPath = vi.hoisted(() => vi.fn<() => string>())
+vi.mock('electron', () => ({ ipcMain: mockIpcMain, app: { getPath: mockPath } }))
 
 import { registerWorkspaceStateIpc } from './workspace-state-ipc'
 
@@ -751,3 +752,97 @@ it('persists exactly once after a complete retry, forwarding only the final comm
     await rm(temp, { recursive: true, force: true })
   }
 }, 20000)
+
+it('publishes a single committed deletion through both ordinary IPC and the final chunk', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { mkdtemp, rm, stat } = await import('node:fs/promises')
+  const { CONVERSATION_CHUNK_BYTES: size } = await import('../../shared/ipc/workspace-state')
+  const { WorkspaceStateService } = await import('./workspace-state-service')
+  const dir = await mkdtemp(join(tmpdir(), 'studio-delete-chunks-'))
+  mockPath.mockReturnValue(dir)
+  const service = new WorkspaceStateService()
+  try {
+    const sender = Object.assign(new EventEmitter(), { id: 40 })
+    await service.loadState()
+    const listener = vi.fn()
+    service.onConversationDeleted(listener)
+    registerWorkspaceStateIpc(service, createGuard(sender) as never)
+    const set = mockIpcMain.handlers.get('workspaceState:setSection')!
+    const send = mockIpcMain.handlers.get('workspaceState:saveConversationChunk')!
+    const owner = 'local:owner'
+    const mutation = (conversationId: string) => ({
+      conversationHistoryMutation: { type: 'delete-conversation', conversationId },
+    })
+    const initial = {
+      conversations: { a: { id: 'a', messages: [] }, b: { id: 'b', messages: [] } },
+      conversationOrder: ['a', 'b'],
+    }
+    expect(await set({ sender }, null, 'agentConversations', initial, owner)).toMatchObject({
+      success: true,
+    })
+    expect(
+      await set(
+        { sender },
+        null,
+        'agentConversations',
+        { conversations: {}, conversationOrder: ['b'] },
+        owner,
+        mutation('a'),
+      ),
+    ).toMatchObject({ success: true })
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      workspaceKey: null,
+      ownerKey: owner,
+      conversationId: 'a',
+    })
+    listener.mockClear()
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({
+        conversations: {
+          c: {
+            id: 'c',
+            messages: [
+              {
+                id: 'm',
+                role: 'assistant',
+                content: [{ type: 'text', text: 'x'.repeat(8 * size) }],
+              },
+            ],
+          },
+        },
+        conversationOrder: ['c'],
+        activeConversationId: 'c',
+      }),
+    )
+    const transferId = crypto.randomUUID()
+    for (let offset = 0; offset < bytes.length; offset += size) {
+      const last = offset + size >= bytes.length
+      expect(listener).not.toHaveBeenCalled()
+      const reply = await send(
+        { sender },
+        null,
+        owner,
+        { transferId, offset, totalBytes: bytes.length, data: bytes.slice(offset, offset + size) },
+        last ? mutation('b') : undefined,
+      )
+      if (last) expect(reply).toMatchObject({ success: true })
+      else expect(reply).toEqual({ receivedBytes: offset + size })
+    }
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      workspaceKey: null,
+      ownerKey: owner,
+      conversationId: 'b',
+    })
+  } finally {
+    try {
+      // flush() intentionally does not wait for the secondary Documents copy.
+      await vi.waitFor(() => expect(service['recoveryDiagnostics']['documentWriting']).toBe(false))
+    } finally {
+      mockPath.mockReset()
+      await rm(dir, { recursive: true, force: true })
+    }
+    await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+})

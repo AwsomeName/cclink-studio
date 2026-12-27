@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { lstat, readFile, readdir, realpath, unlink } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
@@ -29,6 +29,8 @@ const bindingSchema = z.strictObject({
   version: z.literal(1),
   conversationId: z.string().max(512).refine(ordinaryAgentChat),
   projectRoot: absolutePath,
+  ownerKey: z.string().min(1).max(512).optional(),
+  releaseHead: treeSchema.shape.base.optional(),
   state: z.enum(['preparing', 'ready', 'releasing', 'failed']),
   plannedBranch: branchName.optional(),
   sourceId: z.string().max(512).refine(ordinaryAgentChat).optional(),
@@ -83,6 +85,9 @@ export class SessionWorktreeRegistry {
   private readonly directory: string
   private readonly trees: WorkspaceWorktreeService
   private readonly entries = new Map<string, SessionWorktreeBinding | null>()
+  // An inherited branch can be ready while the renderer is still copying
+  // history. Only a committed deletion can retire a draft opened in this process.
+  private readonly opened = new Set<string>()
   private loading?: Promise<void>
 
   constructor(
@@ -90,6 +95,11 @@ export class SessionWorktreeRegistry {
     private readonly state: AgentRuntimeStateStore,
     private readonly options: {
       parent?: string
+      owner?: () => string | undefined
+      absent?: (root: string, owner: string, id: string) => Promise<boolean>
+      busy?: (id: string) => boolean
+      removeResumptions?: (id: string) => Promise<void>
+      retained?: (tree: Tree, directory: boolean) => void
       unused?: (root: string, id: string, sourceId?: string) => Promise<boolean>
     } = {},
   ) {
@@ -142,8 +152,8 @@ export class SessionWorktreeRegistry {
     }
   }
 
-  private async read(file: string) {
-    const path = join(this.directory, file)
+  private async read(file: string, released = false) {
+    const path = join(this.directory, released ? file + '.released' : file)
     let raw: unknown
     const stat = await lstat(path).catch((error) => {
       if (!isEnoent(error)) throw error
@@ -164,7 +174,7 @@ export class SessionWorktreeRegistry {
         branch: branchName.safeParse(hint?.tree?.branch ?? hint?.plannedBranch).data,
       })
     }
-    this.entries.set(file, parsed.data)
+    if (!released) this.entries.set(file, parsed.data)
     return parsed.data
   }
 
@@ -174,6 +184,7 @@ export class SessionWorktreeRegistry {
     await this.checkDirectory()
     await writePrivateRuntimeJson(path, bindingSchema.parse(binding))
     this.entries.set(file, binding)
+    if (binding.state === 'ready') this.opened.add(binding.conversationId)
   }
 
   private async forget(id: string) {
@@ -183,6 +194,7 @@ export class SessionWorktreeRegistry {
         if (!isEnoent(error)) throw error
       })
     this.entries.delete(file)
+    this.opened.delete(id)
     await this.state.setWorktree(id, false)
   }
 
@@ -385,12 +397,14 @@ export class SessionWorktreeRegistry {
       }
       if (source.kind === 'unbound') return source
       if (this.used(to)) throw refusal('目标会话已存在')
+      const ownerKey = this.options.owner?.()
       await this.state.setWorktree(to, true)
       try {
         await this.write({
           version: 1,
           conversationId: to,
           projectRoot: root,
+          ...(ownerKey ? { ownerKey } : {}),
           state: 'ready',
           tree: source.tree,
           createdAt: Date.now(),
@@ -403,9 +417,166 @@ export class SessionWorktreeRegistry {
     })
   }
 
+  private idle(id: string, owner: string) {
+    return (
+      this.options.owner?.() === owner && !this.state.hasActiveRuns(id) && !this.options.busy?.(id)
+    )
+  }
+
+  private async absent(root: string, owner: string, id: string) {
+    return (
+      this.idle(id, owner) &&
+      (await this.options.absent?.(root, owner, id)) === true &&
+      this.idle(id, owner)
+    )
+  }
+
+  async conversationDeleted(root: string, owner: string, id: string) {
+    if (!ordinaryAgentChat(id) || !absolutePath.safeParse(root).success) return
+    await this.serial(root, async () => {
+      const binding = await this.read(filename(id))
+      if (!binding && this.isBound(id)) return
+      await this.release(root, owner, id, binding)
+    })
+  }
+
+  // A successful deletion is independent of the bounded run history and of
+  // native session retention. Neither a historical turn nor clearSession is a lease.
+  private async release(root: string, owner: string, id: string, binding?: SessionWorktreeBinding) {
+    if (
+      this.options.owner?.() !== owner ||
+      (binding &&
+        (binding.projectRoot !== root || (binding.ownerKey && binding.ownerKey !== owner)))
+    )
+      return
+    this.opened.delete(id)
+    if (!(await this.absent(root, owner, id))) return
+    await this.options.removeResumptions?.(id)
+    if (!binding?.tree || !(await this.unchanged(binding)) || !this.idle(id, owner)) return
+    const tree = binding.tree
+    const sibling = this.project(root).find(
+      (other) => other.conversationId !== id && other.tree?.path === tree.path,
+    )
+    if (sibling) {
+      if (!isDeepStrictEqual(sibling.tree, tree) || !(await this.unchanged(sibling))) return
+      if (!binding.ownerKey) {
+        binding = { ...binding, ownerKey: owner }
+        await this.write(binding)
+      }
+      await this.retire(binding, owner)
+      return
+    }
+
+    // Freeze the inspected tip across a crash. A commit made before deletion is
+    // legitimate; a move during release is not permission to remove the new tip.
+    let releasing = binding
+    if (binding.state !== 'releasing') {
+      const head = await this.trees.inspect(root, tree).then(
+        (state) => state.head,
+        () => undefined,
+      )
+      if (!this.idle(id, owner) || !(await this.unchanged(binding))) return
+      releasing = {
+        ...binding,
+        state: 'releasing',
+        ownerKey: owner,
+        ...(head ? { releaseHead: head } : {}),
+      }
+      await this.write(releasing)
+    }
+    if (!(await this.absent(root, owner, id)) || !(await this.unchanged(releasing))) return
+    // An unreadable or missing sibling could also be using this checkout.
+    const uncertain =
+      [...this.entries.values()].includes(null) ||
+      this.state.worktreeIds().some((key) => key !== id && !this.entries.has(filename(key)))
+    const removed =
+      !uncertain && releasing.releaseHead
+        ? await this.removeChecked(releasing, releasing.releaseHead, () => this.idle(id, owner))
+        : undefined
+    if (!this.idle(id, owner) || !(await this.unchanged(releasing))) return
+    await this.reportRelease(root, tree, removed)
+    await this.retire(releasing, owner)
+  }
+
+  private async reportRelease(
+    root: string,
+    tree: Tree,
+    removed: Awaited<ReturnType<WorkspaceWorktreeService['removeIf']>> | undefined,
+  ) {
+    const directory =
+      removed?.directory ??
+      (await lstat(tree.path).then(
+        () => false,
+        (error) => isEnoent(error),
+      ))
+    const branch =
+      removed?.branch ??
+      (directory &&
+        (await query(root, 'show-ref', '--verify', '--quiet', 'refs/heads/' + tree.branch).then(
+          () => false,
+          (error) => error.code === 1,
+        )))
+    console.info('[SessionDelegation] worktree', { directory, branch })
+    if (branch) return
+    try {
+      this.options.retained?.(tree, !directory)
+    } catch {
+      console.warn('[SessionDelegation] 独立目录保留通知失败')
+    }
+  }
+
+  // Rename rather than unlink so a crash before the marker write still has
+  // project/owner evidence. This receipt is never a usable binding or a Git job.
+  private async retire(binding: SessionWorktreeBinding, owner: string) {
+    const id = binding.conversationId
+    if (!(await this.unchanged(binding)) || !this.idle(id, owner)) return
+    const file = filename(id)
+    const path = join(this.directory, file)
+    await rename(path, path + '.released')
+    this.entries.delete(file)
+    this.opened.delete(id)
+    this.turns.delete(id)
+    await this.state.setWorktree(id, false)
+    await unlink(path + '.released')
+  }
+
+  private async recoverMarkers(root: string) {
+    if (!(await this.checkDirectory())) return
+    for (const name of await readdir(this.directory)) {
+      if (!/^[a-f0-9]{64}\.json\.released$/.test(name)) continue
+      const file = name.slice(0, -'.released'.length)
+      const receipt = await this.read(file, true).catch(() => undefined)
+      if (!receipt || receipt.projectRoot !== root || this.entries.has(file)) continue
+      const { conversationId: id, ownerKey: owner } = receipt
+      if (this.state.hasWorktree(id)) {
+        if (!owner || !(await this.absent(root, owner, id)) || (await this.read(file))) continue
+        await this.state.setWorktree(id, false)
+      }
+      await unlink(join(this.directory, name))
+    }
+  }
+
   private async removeUnused(binding: SessionWorktreeBinding) {
-    const { tree, projectRoot, conversationId } = binding
-    if (!tree || this.shared(binding) || this.used(conversationId)) return
+    if (!binding.tree || this.used(binding.conversationId)) return
+    const removed = await this.removeChecked(
+      binding,
+      binding.tree.base,
+      () => !this.used(binding.conversationId),
+    )
+    console.info('[SessionDelegation] worktree', {
+      directory: removed?.directory ?? false,
+      branch: removed?.branch ?? false,
+    })
+    return removed
+  }
+
+  private async removeChecked(
+    binding: SessionWorktreeBinding,
+    expected: string,
+    idle: () => boolean,
+  ) {
+    const { tree, projectRoot } = binding
+    if (!tree || this.shared(binding) || !idle()) return
     // M4 checks actual edits behind hidden flags. Also preserve the flags
     // themselves, even if their files still match HEAD.
     try {
@@ -414,17 +585,12 @@ export class SessionWorktreeRegistry {
     } catch {
       return
     }
-    const removed = await this.trees
+    return this.trees
       .removeIf(projectRoot, tree, (state) => ({
-        directory: state.head === tree.base && !this.used(conversationId),
+        directory: state.head === expected && idle(),
         branch: state.merged,
       }))
       .catch(() => undefined)
-    console.info('[SessionDelegation] worktree', {
-      directory: removed?.directory ?? false,
-      branch: removed?.branch ?? false,
-    })
-    return removed
   }
 
   private async unused(root: string, id: string, sourceId?: string) {
@@ -440,7 +606,18 @@ export class SessionWorktreeRegistry {
   }
 
   private async recover(root: string) {
+    await this.recoverMarkers(root).catch(() => {
+      console.warn('[SessionDelegation] 会话标记清理未完成')
+    })
     for (const entry of this.project(root)) {
+      if (entry.state === 'ready' && this.opened.has(entry.conversationId)) continue
+      if (entry.state === 'ready' || entry.state === 'releasing') {
+        if (entry.ownerKey)
+          await this.release(root, entry.ownerKey, entry.conversationId, entry).catch(() => {
+            console.warn('[SessionDelegation] 独立目录回收未完成')
+          })
+        continue
+      }
       if (entry.state !== 'preparing' && entry.state !== 'failed') continue
       if (this.used(entry.conversationId)) continue
       // Run history is bounded and native sessions can be cleared on a switch.
@@ -499,10 +676,12 @@ export class SessionWorktreeRegistry {
         ),
       )
       if (paths.size >= MAX_TREES) throw refusal('本项目已绑定 8 个独立目录')
+      const ownerKey = this.options.owner?.()
       const binding: SessionWorktreeBinding = {
         version: 1,
         conversationId: id,
         projectRoot: root,
+        ...(ownerKey ? { ownerKey } : {}),
         state: 'preparing',
         createdAt: Date.now(),
       }
@@ -565,8 +744,12 @@ export class SessionWorktreeRegistry {
             (result.code === 'CREATE_FAILED' && (await this.unused(root, id, sourceId))))
         if (absent) {
           if (!(await this.unchanged(ready))) throw refusal('独立目录登记已变化', tree)
-          await this.write({ ...ready, state: 'releasing' })
-          await this.removeUnused(ready)
+          await this.write({ ...ready, state: 'releasing', releaseHead: tree.base })
+          await this.reportRelease(
+            root,
+            tree,
+            await this.removeChecked(ready, tree.base, () => !this.used(id)),
+          )
           await this.forget(id)
         } else {
           await fail(result.code !== 'CREATE_FAILED' && !result.sessionId)

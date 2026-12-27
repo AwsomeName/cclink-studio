@@ -230,7 +230,7 @@ export class SessionOpenCoordinator {
   }
 
   async requestOpenSession(
-    input: Omit<AgentOpenSessionRequest, 'requestId'>,
+    input: Omit<AgentOpenSessionRequest, 'requestId' | 'worktree'>,
     delegation?: {
       // Main-only reservation. Never accept an id from the IPC payload.
       requestId?: ReturnType<typeof randomUUID>
@@ -429,7 +429,7 @@ export class SessionOpenCoordinator {
   }
 
   private open(
-    input: Omit<AgentOpenSessionRequest, 'requestId'>,
+    input: Omit<AgentOpenSessionRequest, 'requestId' | 'worktree'>,
     requestId = randomUUID(),
   ): Promise<AgentOpenSessionResult> {
     if (this.pending.has(requestId))
@@ -444,8 +444,13 @@ export class SessionOpenCoordinator {
       })
     }
 
+    const worktree =
+      input.workspaceKind === 'local'
+        ? this.worktrees?.treeFor('agent-' + requestId, input.workspaceKey)?.branch
+        : undefined
     const request: AgentOpenSessionRequest = {
       ...input,
+      ...(worktree ? { worktree } : {}),
       requestId,
     }
 

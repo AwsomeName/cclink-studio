@@ -253,6 +253,11 @@ export class AgentRuntimeStateStore {
     return record ? structuredClone(record) : null
   }
 
+  worktreeIds(): readonly string[] {
+    this.assertLoaded()
+    return [...this.worktreeConversations]
+  }
+
   hasWorktree(id: string): boolean {
     this.assertLoaded()
     return this.worktreeConversations.has(id)

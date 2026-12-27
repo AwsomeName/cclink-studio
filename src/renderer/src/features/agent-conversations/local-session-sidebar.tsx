@@ -193,6 +193,9 @@ export function localSessionNode(
             scope,
             harness,
             label: handoffLabels[harness],
+            ...(conversation.delegationWorktree
+              ? { worktree: conversation.delegationWorktree }
+              : {}),
             ...(conversation.delegationParentId
               ? { delegation: { parentId: conversation.delegationParentId } }
               : {}),
@@ -229,6 +232,7 @@ function sameRelationInputs(before: AgentState, state: AgentState) {
       a &&
       b &&
       a.delegationParentId === b.delegationParentId &&
+      a.delegationWorktree === b.delegationWorktree &&
       a.runtime === b.runtime &&
       a.hubSource === b.hubSource &&
       a.runtimeBinding === b.runtimeBinding &&
@@ -253,7 +257,8 @@ function localRelationSelector(sessionId: string) {
     const workspace = chat?.runtime.workspaceRef
     if (
       workspace?.kind !== 'local' ||
-      (!chat.delegationParentId &&
+      (!chat.delegationWorktree &&
+        !chat.delegationParentId &&
         !conversationOrder.some((id) => conversations[id]?.delegationParentId === sessionId))
     ) {
       projection = null

@@ -120,6 +120,7 @@ async function openLocalSession(request: AgentOpenSessionRequest): Promise<Agent
     { activate: shouldFocus, id: shouldSend ? 'agent-' + request.requestId : undefined },
   )
 
+  if (request.worktree) agentStore.projectDelegation(conversationId, undefined, request.worktree)
   if (request.title?.trim()) {
     useAgentStore.getState().renameConversation(conversationId, request.title.trim())
   }

@@ -18,7 +18,14 @@ const harnessSet = new Set<string>(AGENT_OPEN_SESSION_HARNESSES)
 export const MAX_AGENT_OPEN_SESSION_TITLE_CHARS = 120
 export const MAX_AGENT_OPEN_SESSION_PROMPT_CHARS = 32_000
 
+// Display only. Never accept an execution path, revision or permission here.
+export const delegationWorktreeSchema = z
+  .string()
+  .regex(/^delegate\/[a-z0-9][a-z0-9._-]{0,47}$/i)
+  .refine((name) => !name.includes('..') && !name.endsWith('.') && !name.endsWith('.lock'))
+
 export interface AgentOpenSessionRequest {
+  worktree?: string
   requestId: string
   workspaceKind: 'local' | 'codexhost'
   workspaceKey: string
@@ -64,6 +71,9 @@ export function parseAgentOpenSessionRequest(value: unknown): AgentOpenSessionRe
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   if (
+    (record.worktree !== undefined &&
+      (record.workspaceKind !== 'local' ||
+        !delegationWorktreeSchema.safeParse(record.worktree).success)) ||
     !isBoundedIpcEventString(record['requestId'], 128) ||
     (record['workspaceKind'] !== 'local' && record['workspaceKind'] !== 'codexhost') ||
     !isBoundedIpcEventString(record['workspaceKey'], 32_768) ||
@@ -93,6 +103,7 @@ export function parseAgentOpenSessionRequest(value: unknown): AgentOpenSessionRe
     return null
   }
   return {
+    ...(typeof record.worktree === 'string' ? { worktree: record.worktree } : {}),
     requestId: record['requestId'] as string,
     workspaceKind: record['workspaceKind'],
     workspaceKey: record['workspaceKey'] as string,

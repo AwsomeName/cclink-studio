@@ -89,6 +89,7 @@ import {
 import {
   assembledCharacterCount,
   deleteConversationBody,
+  conversationFilePath,
   conversationBodyVersion,
   readAllConversations,
   readConversationBody,
@@ -580,6 +581,13 @@ function numberOrZero(value: unknown): number {
 function numberOrInfinity(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
 }
+
+interface ConversationDeleted {
+  workspaceKey: string | null
+  ownerKey: string | null
+  conversationId: string
+}
+type DeletionListener = (event: ConversationDeleted) => void | Promise<void>
 
 interface CentralEdit {
   state: WorkspaceStateFile
@@ -2210,6 +2218,21 @@ export class WorkspaceStateService {
     ownerKey: string,
     ids: readonly string[],
   ): Promise<Set<string>> {
+    const section = (await this.verifiedConversationIndex(root, ownerKey))?.section
+    const order = new Set(
+      isPlainObject(section) ? normalizeStringOrder(section.conversationOrder) : [],
+    )
+    return new Set(ids.filter((id) => order.has(id)))
+  }
+
+  // A missing or recovered index cannot prove absence. Check both body locations
+  // too: a failed migration can leave an authoritative copy in either store.
+  async conversationAbsent(root: string, ownerKey: string, id: string) {
+    const index = await this.verifiedConversationIndex(root, ownerKey, id)
+    return index?.absent === true
+  }
+
+  private async verifiedConversationIndex(root: string, ownerKey: string, absentId?: string) {
     const path = await this.resolveLocalWorkspacePath(root)
     const key = getWorkspaceId(path, ownerKey)
     return this.trackOperation(
@@ -2220,6 +2243,7 @@ export class WorkspaceStateService {
           join(path, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
         )
         let snapshot: WorkspaceStateSnapshot | undefined
+        let backup = false
         if (entry?.storage === 'fallback') {
           const stored = this.state.workspaces[key]
           if (
@@ -2234,26 +2258,49 @@ export class WorkspaceStateService {
               ? manifest.status !== 'ok' || manifest.value.projectId !== entry.projectId
               : !entry.directoryIdentity || manifest.status !== 'missing')
           )
-            return new Set<string>()
+            return undefined
           snapshot = stored
         } else if (manifest.status === 'ok') {
           const { projectId } = manifest.value
-          if (await this.findExistingProjectIdConflict(projectId, path)) return new Set<string>()
-          snapshot = (
-            await this.readProjectSnapshotWithSource(
-              path,
-              ownerKey,
-              { workspacePath: path, projectId, writable: false },
-              false,
-              true,
-            )
-          )?.snapshot
+          if (await this.findExistingProjectIdConflict(projectId, path)) return undefined
+          const project = await this.readProjectSnapshotWithSource(
+            path,
+            ownerKey,
+            { workspacePath: path, projectId, writable: false },
+            false,
+            true,
+          )
+          snapshot = project?.snapshot
+          backup = project?.source === 'project-backup'
         }
         const section = snapshot?.sections.agentConversations
-        const order = new Set(
-          isPlainObject(section) ? normalizeStringOrder(section.conversationOrder) : [],
+        if (
+          !absentId ||
+          backup ||
+          path !== root ||
+          !isSplitConversationIndex(section) ||
+          !Array.isArray(section.conversationOrder) ||
+          !section.conversationOrder.every(
+            (id) => typeof id === 'string' && id && id !== absentId,
+          ) ||
+          section.activeConversationId === absentId
         )
-        return new Set(ids.filter((id) => order.has(id)))
+          return { section }
+        for (const dir of [
+          this.getCentralConversationsDirPath(key),
+          this.getProjectConversationsDirPath(path, ownerKey),
+        ]) {
+          const file = conversationFilePath(dir, absentId)
+          for (const target of [file, file + '.bak']) {
+            if (
+              await lstat(target).catch((error) => {
+                if (!isMissingFileError(error)) throw error
+              })
+            )
+              return { section }
+          }
+        }
+        return { section, absent: true }
       }),
     )
   }
@@ -2292,12 +2339,50 @@ export class WorkspaceStateService {
     return this.conversationRevision
   }
 
+  private readonly deletionListeners = new Set<DeletionListener>()
+
+  onConversationDeleted(listener: DeletionListener) {
+    this.deletionListeners.add(listener)
+    return () => this.deletionListeners.delete(listener)
+  }
+
   async setSection(
     workspaceKey: string | null | undefined,
     section: string,
     value: unknown,
     ownerKey?: string | null,
     options?: WorkspaceStateSetSectionOptions,
+  ): Promise<WorkspaceStateSnapshot> {
+    let deleted: ConversationDeleted | undefined
+    const saved = await this.commitSection(
+      workspaceKey,
+      section,
+      value,
+      ownerKey,
+      options,
+      (event) => {
+        deleted = event
+      },
+    )
+    // The workspace and central queues have both drained, including afterCommit
+    // body deletes. A listener can re-enter the service without delaying the IPC.
+    if (deleted) {
+      const event = deleted
+      for (const listener of this.deletionListeners)
+        void Promise.resolve()
+          .then(() => listener({ ...event }))
+          .catch(() => console.warn('[WorkspaceStateService] 会话删除后的清理失败'))
+    }
+    return saved
+  }
+
+  private async commitSection(
+    workspaceKey: string | null | undefined,
+    section: string,
+    value: unknown,
+    ownerKey: string | null | undefined,
+    options: WorkspaceStateSetSectionOptions | undefined,
+    deleted: DeletionListener,
   ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateWritable()
@@ -2311,6 +2396,7 @@ export class WorkspaceStateService {
                 ownerKey,
                 value,
                 options,
+                deleted,
               )
             }
             const current = this.getCentralSnapshot(workspaceKey, ownerKey)
@@ -2349,6 +2435,7 @@ export class WorkspaceStateService {
             workspaceKey,
             value,
             options,
+            deleted,
           )
         }
         const local = await this.getLocalIndexSnapshot(
@@ -2967,7 +3054,8 @@ export class WorkspaceStateService {
     workspaceKey: string | null | undefined,
     ownerKey: string | null | undefined,
     value: unknown,
-    options?: WorkspaceStateSetSectionOptions,
+    options: WorkspaceStateSetSectionOptions | undefined,
+    deleted: DeletionListener,
   ): Promise<WorkspaceStateSnapshot> {
     const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
     if (hasEmbeddedConversations(edit.state.workspaces[workspaceId]?.sections.agentConversations)) {
@@ -2976,6 +3064,7 @@ export class WorkspaceStateService {
     const current = this.getCentralSnapshot(workspaceKey, ownerKey, edit.state)
     const convDir = this.getCentralConversationsDirPath(workspaceId)
     return this.applyAgentConversationsMutation({
+      deleted,
       current,
       workspaceKey,
       ownerKey,
@@ -3012,7 +3101,8 @@ export class WorkspaceStateService {
     ownerKey: string | null | undefined,
     legacyWorkspaceKey: string,
     value: unknown,
-    options?: WorkspaceStateSetSectionOptions,
+    options: WorkspaceStateSetSectionOptions | undefined,
+    deleted: DeletionListener,
   ): Promise<WorkspaceStateSnapshot> {
     const local = await this.getLocalIndexSnapshot(
       edit,
@@ -3032,6 +3122,7 @@ export class WorkspaceStateService {
       : undefined
 
     return this.applyAgentConversationsMutation({
+      deleted,
       current: local.snapshot,
       workspaceKey: workspacePath,
       ownerKey,
@@ -3049,6 +3140,7 @@ export class WorkspaceStateService {
         previous,
       ) => {
         const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
+        let deletingBody = false
         if (useProjectDir && local.projectId) {
           try {
             if (hasBodyWrites || deleteTargetId || indexChanged) {
@@ -3065,11 +3157,13 @@ export class WorkspaceStateService {
             }
             if (!hasBodyWrites && !deleteTargetId && !indexChanged) return null
             await writeProjectSnapshot(workspacePath, ownerKey, local.projectId, nextIndexSnapshot)
+            deletingBody = !!deleteTargetId
             const deletedFromDisk = deleteTargetId
               ? await deleteConversationBody(convDir, deleteTargetId)
               : false
             return { source: 'project-primary', deletedFromDisk }
           } catch (error: unknown) {
+            if (deletingBody) throw error
             console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
           }
         }
@@ -3126,12 +3220,16 @@ export class WorkspaceStateService {
           source: 'fallback',
           deletedFromDisk: Boolean(deleteTargetId),
           persistedSnapshot: fallbackSnapshot,
+          // A fallback written after a failed project write does not remove
+          // the old project body. It may reappear when the stores merge.
+          deletionIncomplete: copyIncomplete || useProjectDir,
         }
       },
     })
   }
 
   private async applyAgentConversationsMutation(input: {
+    deleted: DeletionListener
     current: WorkspaceStateSnapshot
     workspaceKey: string | null | undefined
     ownerKey: string | null | undefined
@@ -3151,6 +3249,7 @@ export class WorkspaceStateService {
       source: 'central' | 'project-primary' | 'fallback'
       deletedFromDisk: boolean
       persistedSnapshot?: WorkspaceStateSnapshot
+      deletionIncomplete?: boolean
     } | null>
   }): Promise<WorkspaceStateSnapshot> {
     const { current, workspaceKey, ownerKey, value, options, convDir, projectId, readOptions } =
@@ -3444,6 +3543,19 @@ export class WorkspaceStateService {
       persisted.source,
       persisted.deletedFromDisk || removedIndexedConversation,
     )
+    if (
+      deleteTargetId &&
+      removedIndexedConversation &&
+      !persisted.deletionIncomplete &&
+      !finalIndex.conversationOrder.includes(deleteTargetId) &&
+      finalIndex.activeConversationId !== deleteTargetId
+    ) {
+      input.deleted({
+        workspaceKey: workspaceKey ?? null,
+        ownerKey: ownerKey ?? null,
+        conversationId: deleteTargetId,
+      })
+    }
     const saved = snapshotWithPartialConversations(finalIndexSnapshot, finalIndex, nextInvolved)
     // A failed project write moves the bodies elsewhere; let the next read find them.
     return persisted.source === input.source ? withVersions(saved) : saved

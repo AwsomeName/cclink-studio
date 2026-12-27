@@ -121,6 +121,58 @@ describe('handleAgentOpenSessionRequest', () => {
     expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
   })
 
+  it('projects the main-issued branch on drafts before a run and on native branches without inventing delegation', async () => {
+    const { parseAgentOpenSessionRequest } = await import('@shared/ipc/agent-session-open')
+    const { parseAgentExternalRunEvent } = await import('@shared/ipc/agent')
+    const worktree = 'delegate/task'
+    const input = {
+      requestId: '1-task',
+      workspaceKind: 'local',
+      workspaceKey: localKey,
+      sourceConversationId: 'agent-2-parent',
+      worktree,
+      send: true,
+      prompt: 'test',
+      focus: false,
+      harness: 'codex',
+    }
+    expect(parseAgentOpenSessionRequest({ ...input, workspaceKind: 'codexhost' })).toBeNull()
+    expect(parseAgentOpenSessionRequest({ ...input, worktree: { path: '/tmp' } })).toBeNull()
+    const result = await handleAgentOpenSessionRequest(parseAgentOpenSessionRequest(input)!)
+    const id = result.sessionId!
+    const source = useAgentStore.getState().conversations[id]
+    expect(source.delegationWorktree).toBe(worktree)
+    const branch = useAgentStore.getState().createConversation({
+      runtime: source.runtime,
+      branchSeed: {
+        title: 'branch',
+        messages: [],
+        scope: source.scope,
+        configuration: source.configuration,
+        sessionId: 'native',
+        sessionCompatibilityFingerprint: 'test',
+        branch: { sourceId: id, messageId: 'm', initialTitle: 'branch' },
+      },
+    })
+    const copy = useAgentStore.getState().conversations[branch]
+    expect(copy.delegationWorktree).toBe(worktree)
+    expect(copy.delegationParentId).toBeUndefined()
+    const event = {
+      conversationId: id,
+      runId: 'turn',
+      origin: 'session-delegation',
+      workspacePath: localKey,
+      managedBy: 'user',
+      title: 'task',
+      text: 'test',
+      worktree: 'delegate/new',
+    }
+    expect(parseAgentExternalRunEvent({ ...event, worktree: '../forged' })).toBeNull()
+    applyAgentExternalRunToStore(parseAgentExternalRunEvent(event)!)
+    expect(useAgentStore.getState().conversations[id].delegationWorktree).toBe('delegate/new')
+    expect(useAgentStore.getState().conversations[id].runtime.workspaceRef).toEqual(localRef)
+  })
+
   it('shares the ordinary local filter and exposes no messages or hidden metadata', () => {
     const id = useAgentStore.getState().createConversation({
       runtime: createConversationRuntimeForWorkspace(localRef),

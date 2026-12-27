@@ -244,7 +244,7 @@ interface AgentState {
 
   // --- 当前/指定会话 Actions ---
   setProductContext: (id: string, context?: ProductContext) => void
-  projectDelegation: (id: string, parentId: string) => void
+  projectDelegation: (id: string, parentId?: string, worktree?: string) => void
   setInput: (text: string, conversationId?: string) => void
   setSupplementSupported: (
     supported: boolean,
@@ -1577,6 +1577,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         workspace.activeWorkspaceRef,
       )
     const conversation = { ...createConversation(id, conversationOptions), ...branchSeed }
+    if (branchSeed?.branch) {
+      const source = get().conversations[branchSeed.branch.sourceId]
+      if (source && conversationWorkspaceKey(source) === conversationWorkspaceKey(conversation))
+        conversation.delegationWorktree = source.delegationWorktree
+    }
     set((state) => {
       const shouldActivate = (options?.activate ?? true) && canFocusConversation(conversation)
       return {
@@ -2223,8 +2228,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     )
   },
 
-  projectDelegation: (id, parentId) =>
-    set((state) => updateConversation(state, id, (c) => ({ ...c, delegationParentId: parentId }))),
+  projectDelegation: (id, parentId, worktree) =>
+    set((state) =>
+      updateConversation(state, id, (c) => ({
+        ...c,
+        ...(parentId ? { delegationParentId: parentId } : {}),
+        ...(worktree ? { delegationWorktree: worktree } : {}),
+      })),
+    ),
   addUserMessage: (content, conversationId, resources, delegationLinks) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) =>

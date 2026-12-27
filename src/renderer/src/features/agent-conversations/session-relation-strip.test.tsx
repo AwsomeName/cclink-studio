@@ -174,3 +174,58 @@ it.each(['运行中', '待确认'] as const)('opens the correct earlier segment 
   act(() => button('Codex · ' + badge).click())
   expect(open).toHaveBeenCalledWith('a')
 })
+
+it('refreshes an independent local branch strip on projection alone and restores it after restart', async () => {
+  const { useAgentStore } = await import('../../stores/agent-store')
+  const { LocalSessionRelations } = await import('./local-session-sidebar')
+  const { createAgentConversationState } = await import('./conversation-state')
+  const { buildAgentConversationWorkspaceSnapshot, normalizeConversationSnapshot } =
+    await import('./conversation-workspace-state')
+  const ref = { kind: 'local' as const, path: '/tmp/project' }
+  const chat = createAgentConversationState('agent-2-branch', {
+    workspaceRef: ref,
+    runtimeBinding: { kind: 'codex' },
+  })
+  const id = chat.id
+  const original = useAgentStore.getState()
+  try {
+    useAgentStore.setState({
+      conversations: { [id]: chat },
+      conversationOrder: [id],
+      activeConversationId: id,
+    })
+    act(() => root.render(<LocalSessionRelations sessionId={id} pinned={false} />))
+    expect(host.textContent).toBe('')
+    const update = (name: string) =>
+      act(() =>
+        useAgentStore.setState((state) => ({
+          conversations: { [id]: { ...state.conversations[id], delegationWorktree: name } },
+        })),
+      )
+    update('delegate/first')
+    expect(host.textContent).toBe('worktree · delegate/first')
+    update('delegate/second')
+    expect(host.textContent).toBe('worktree · delegate/second')
+    const saved = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), ref.path)
+    const restored = normalizeConversationSnapshot(JSON.parse(JSON.stringify(saved)), ref)!
+    act(() => useAgentStore.setState(restored))
+    expect(host.textContent).toBe('worktree · delegate/second')
+    expect(host.querySelector('button')).toBeNull()
+    for (const invalid of [
+      'main',
+      'delegate/../bad',
+      'delegate/x.lock',
+      'delegate/a\n',
+      { path: '/tmp', branch: 'delegate/fake' },
+    ]) {
+      const forged = {
+        ...saved,
+        conversations: { [id]: { ...saved.conversations[id], delegationWorktree: invalid } },
+      }
+      act(() => useAgentStore.setState(normalizeConversationSnapshot(forged, ref)!))
+      expect(host.textContent).toBe('')
+    }
+  } finally {
+    act(() => useAgentStore.setState(original))
+  }
+})

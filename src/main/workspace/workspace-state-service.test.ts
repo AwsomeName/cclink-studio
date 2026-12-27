@@ -3862,3 +3862,115 @@ it('checks only the existing owner index without creating state or loading bodie
   ])
     expect(action).not.toHaveBeenCalled()
 })
+
+describe('permanent conversation deletion', () => {
+  let service: WorkspaceStateService
+  afterEach(async () => {
+    await vi.waitFor(() => expect(service['recoveryDiagnostics']['documentWriting']).toBe(false))
+  })
+  const ownerKey = 'local:delete'
+  const initial = {
+    conversationOrder: ['a', 'b'],
+    conversations: { a: { id: 'a', messages: [] }, b: { id: 'b', messages: [] } },
+    activeConversationId: 'a',
+  }
+  const deletion = {
+    conversationHistoryMutation: { type: 'delete-conversation' as const, conversationId: 'b' },
+  }
+  const removed = { ...initial, conversationOrder: ['a'], conversations: {} }
+
+  it.each(['project', 'central', 'fallback'])(
+    'notifies once after committing both index and body in %s',
+    async (mode) => {
+      service = new WorkspaceStateService()
+      await service.loadState()
+      if (mode === 'fallback') await writeFile(join(workspaceA, '.cclink-studio'), 'blocked')
+      const key = mode === 'central' ? null : workspaceA
+      const save = (value: unknown, options?: typeof deletion) =>
+        service.setSection(key, 'agentConversations', value, ownerKey, options)
+      const listener = vi.fn()
+      const off = service.onConversationDeleted(listener)
+      service.onConversationDeleted(async () => {
+        throw Error('cleanup unavailable')
+      })
+      await save(initial)
+      await save({
+        ...initial,
+        conversations: { b: { ...initial.conversations.b, archivedAt: 1 } },
+      })
+      await service.setSection(key, 'agentConversations', initial, ownerKey, {
+        conversationHistoryMutation: { type: 'clear-messages', conversationId: 'b' },
+      })
+      expect(listener).not.toHaveBeenCalled()
+      const saved = await save(removed, deletion)
+      expect(saved.sections.agentConversations).toMatchObject({ conversationOrder: ['a'] })
+      expect(listener).toHaveBeenCalledExactlyOnceWith({
+        workspaceKey: key,
+        ownerKey,
+        conversationId: 'b',
+      })
+      if (mode === 'project') {
+        expect(await service.conversationAbsent(workspaceA, ownerKey, 'b')).toBe(true)
+        expect(await service.conversationAbsent(workspaceA, ownerKey, 'a')).toBe(false)
+        expect(await service.conversationAbsent(workspaceA, 'local:other', 'b')).toBe(false)
+      }
+      await save(removed, deletion)
+      expect(listener).toHaveBeenCalledOnce()
+      off()
+      await save(initial)
+      await save(removed, deletion)
+      expect(listener).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('requires a verified primary and no unindexed bodies or backups to prove absence', async () => {
+    service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(workspaceA, 'agentConversations', initial, ownerKey)
+    await service.setSection(workspaceA, 'agentConversations', removed, ownerKey, deletion)
+    const { getProjectStateFilePath } = await import('./workspace-state-storage')
+    const path = getProjectStateFilePath(workspaceA, ownerKey)
+    const absent = () => service.conversationAbsent(workspaceA, ownerKey, 'b')
+    expect(await absent()).toBe(true)
+    const dir = join(tempDir, 'workspace-conversations', workspaceId(workspaceA, ownerKey))
+    await writeConversationBody(dir, 'b', null, initial.conversations.b)
+    const body = conversationBodyStore.conversationFilePath(dir, 'b')
+    expect(await absent()).toBe(false)
+    await rename(body, body + '.bak')
+    expect(await absent()).toBe(false)
+    await rm(body + '.bak')
+    await rename(path, path + '.bak')
+    expect(await absent()).toBe(false)
+  })
+
+  it.each(['project', 'central', 'commit', 'incomplete', 'switch'])(
+    'does not publish failed or incomplete deletions (%s)',
+    async (mode) => {
+      service = new WorkspaceStateService()
+      await service.loadState()
+      const key = mode === 'central' || mode === 'commit' ? null : workspaceA
+      const listener = vi.fn()
+      service.onConversationDeleted(listener)
+      await service.setSection(key, 'agentConversations', initial, ownerKey)
+      if (mode === 'commit') fault.rename = join(tempDir, 'workspace-state.json')
+      else if (mode === 'incomplete' || mode === 'switch') {
+        const { getProjectStateFilePath } = await import('./workspace-state-storage')
+        fault.rename = getProjectStateFilePath(workspaceA, ownerKey)
+        if (mode === 'incomplete')
+          vi.mocked(conversationBodyStore.readAllConversations).mockRejectedValueOnce(
+            Error('incomplete'),
+          )
+      } else
+        vi.mocked(conversationBodyStore.deleteConversationBody).mockRejectedValueOnce(
+          Error('body failed'),
+        )
+      const write = service.setSection(key, 'agentConversations', removed, ownerKey, deletion)
+      if (mode === 'incomplete' || mode === 'switch') {
+        await write
+        expect(fault.count).toBeGreaterThan(0)
+      } else await expect(write).rejects.toThrow()
+      expect(listener).not.toHaveBeenCalled()
+      if (key) expect(await service.conversationAbsent(key, ownerKey, 'b')).toBe(false)
+    },
+  )
+})

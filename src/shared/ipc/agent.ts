@@ -7,6 +7,7 @@ import {
   workerId,
   type SupervisorRef,
 } from '../bot-supervisor/bot-supervisor-types'
+import { delegationWorktreeSchema } from './agent-session-open'
 import { defineIpcCall } from './contract'
 import { reminderLimit, reminderContentLabel } from '../scheduled-task/reminder-limits'
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
@@ -385,6 +386,7 @@ export interface AgentExternalRunEvent {
   conversationId: string
   runId: string
   origin: 'owner' | 'bot-supervisor' | 'session-delegation'
+  worktree?: string
   delegationLinks?: string[]
   parentId?: string
   managedBy?: 'user' | 'bot'
@@ -399,6 +401,9 @@ export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEven
   if (!isAgentEventObject(value)) return null
   return isBoundedIpcEventString(value['conversationId'], 512) &&
     isBoundedIpcEventString(value['runId'], 512) &&
+    (value.worktree === undefined ||
+      (value.origin === 'session-delegation' &&
+        delegationWorktreeSchema.safeParse(value.worktree).success)) &&
     (value.delegationLinks === undefined ||
       (value.origin === 'session-delegation' &&
         Array.isArray(value.delegationLinks) &&

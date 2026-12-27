@@ -664,6 +664,7 @@ export class AgentBridge {
               workspacePath: input.context.workspaceRef.path,
               parentId: input.parentId,
               delegationLinks: input.delegationLinks,
+              ...(announced ? { worktree: announced.branch } : {}),
             }
           : {}),
         ...(dispatch && input.context?.workspaceRef?.kind === 'local'

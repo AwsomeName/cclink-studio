@@ -363,6 +363,14 @@ export class DelegationRecords {
       return { added, existing, reactivated }
     })
   }
+  removeResumptions(parent: string) {
+    return this.change((d) => {
+      d.wakes = d.wakes.filter(
+        (row) =>
+          row.parent !== parent || !['restart', 'resume-unknown', 'resuming'].includes(row.outcome),
+      )
+    })
+  }
   transition(
     ids: readonly string[],
     from: readonly Outcome[],

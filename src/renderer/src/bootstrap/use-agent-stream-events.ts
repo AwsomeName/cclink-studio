@@ -592,11 +592,12 @@ export function applyAgentExternalRunToStore(
     const ref = chat?.runtime.workspaceRef
     if (!chat || chat.archivedAt || ref?.kind !== 'local' || ref.path !== event.workspacePath)
       return
+    if (event.worktree || (!event.failed && event.parentId))
+      store.projectDelegation(chat.id, event.failed ? undefined : event.parentId, event.worktree)
     if (event.failed) {
       store.addSystemMessage('会话启动失败：' + event.failed, chat.id)
       if (!chat.input && !event.delegationLinks) store.setInput(event.text, chat.id)
     } else {
-      if (event.parentId) store.projectDelegation(chat.id, event.parentId)
       if (chat.input === event.text && !chat.messages.some((m) => m.role === 'user'))
         store.setInput('', chat.id)
       store.addUserMessage(event.text, chat.id, undefined, event.delegationLinks)
