@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { IconClose, IconRefresh } from '../../components/common/Icons'
 import { CodexHostCloneForm } from './CodexHostCloneForm'
 import { CodexHostFolderPicker } from './CodexHostFolderPicker'
@@ -95,6 +96,7 @@ export function CodexHostProjectStep({
               className="chs-picker-title"
               title={machine.name !== cleanMachineName ? machine.name : undefined}
             >
+              <RemoteHostIcon host={{ transport: 'codexhost', endpointId: machine.id }} size={15} />
               {cleanMachineName}
             </strong>
             <span className={`chs-picker-pill ${headerPill.tone}`}>{headerPill.label}</span>

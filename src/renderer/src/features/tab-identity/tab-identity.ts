@@ -37,7 +37,9 @@ export function isTabIdentityColor(value: unknown): value is TabIdentityColor {
 }
 
 export function identityColorFor(key: string): TabIdentityColor {
-  return TAB_IDENTITY_COLORS[identityColorIndex(key, TAB_IDENTITY_COLORS.length)] ?? 'slate'
+  return (
+    TAB_IDENTITY_COLORS[identityColorIndex(key, TAB_IDENTITY_COLORS.length, 'legacy')] ?? 'slate'
+  )
 }
 
 export function nextIdentityColor(color: TabIdentityColor): TabIdentityColor {

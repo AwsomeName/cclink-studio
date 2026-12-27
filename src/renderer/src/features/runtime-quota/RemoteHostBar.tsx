@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { IconGlobe } from '../../components/common/Icons'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
+import { remoteHostFromKey, type RemoteHost } from '../../utils/remote-host-tone'
 import { hostPriority, hostTone, isHighUsage } from './remote-host-view'
 import type { RemoteHostView } from './remote-hosts'
 
@@ -70,7 +71,7 @@ export function RemoteHostBar({
   onOverview,
 }: {
   hosts: RemoteHostView[]
-  activeRemote: { id: string; name: string; missingText: string } | null
+  activeRemote: { id: string; host: RemoteHost; name: string; missingText: string } | null
   localHost: LocalHostIndicator
   rootRef: React.RefObject<HTMLDivElement | null>
   selectedKind: 'local' | 'host' | 'overview' | 'missing' | null
@@ -208,7 +209,7 @@ export function RemoteHostBar({
               onClick={() => onHost(activeHost.id)}
             >
               <span className={`rq-dot rq-dot-${dotTone}`} aria-hidden="true" />
-              <IconGlobe size={11} />
+              <RemoteHostIcon host={activeRemote.host} size={11} />
               <span className="rq-chip-name">{activeHost.short}</span>
               {high && (
                 <span className="rq-chip-tag" aria-hidden="true">
@@ -241,7 +242,7 @@ export function RemoteHostBar({
           onClick={onMissing}
         >
           <span className="rq-dot rq-dot-unchecked" aria-hidden="true" />
-          <IconGlobe size={11} />
+          <RemoteHostIcon host={activeRemote.host} size={11} />
           <span className="rq-chip-name">{activeRemote.name}</span>
           <span className="rq-chip-state">{activeRemote.missingText}</span>
         </button>
@@ -295,6 +296,7 @@ export function RemoteHostBar({
                 )
               }
               const { host } = entry
+              const identity = remoteHostFromKey(host.id)
               const tone = hostTone(host)
               const high = isHighUsage(host)
               const alertText = remoteShortAlert(host)
@@ -312,6 +314,7 @@ export function RemoteHostBar({
                   onClick={() => onHost(host.id)}
                 >
                   <span className={`rq-dot rq-dot-${entry.dotTone}`} aria-hidden="true" />
+                  {identity && <RemoteHostIcon host={identity} size={11} />}
                   <span className="rq-chip-name">{host.short}</span>
                   {high && (
                     <span className="rq-chip-tag" aria-hidden="true">

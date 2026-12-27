@@ -1,6 +1,8 @@
 import { CodexHostRoutesDialog } from '../../components/settings/compute-slots/CodexHostRoutesDialog'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
+import type { RemoteHost } from '../../utils/remote-host-tone'
 import { IconMonitor } from '../../components/common/Icons'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import { LocalQuotaPanel } from './LocalQuotaPanel'
@@ -77,14 +79,14 @@ export function QuotaStatusItem(): React.ReactElement {
   const thisAgentId = useAgentHostStatusStore((s) => s.status?.agentId)
 
   // The project's machine, or null for this computer (including its own loopback endpoints).
-  let remote: { id: string; name: string } | null = null
+  let remote: { id: string; name: string; host: RemoteHost } | null = null
   if (workspace.kind === 'remote') {
     const id = `${workspace.transport}:${workspace.endpointId}`
     const loopback =
       workspace.transport === 'cclink'
         ? workspace.endpointId === thisAgentId
         : !!board?.nodes.some((node) => node.nodeId === id && node.thisMachine)
-    if (!loopback) remote = { id, name: workspace.endpointName || '远程主机' }
+    if (!loopback) remote = { id, host: workspace, name: workspace.endpointName || '远程主机' }
   }
   const remoteId = remote?.id ?? null
   const remoteHost = hosts.find((host) => host.id === remoteId)
@@ -290,7 +292,8 @@ export function QuotaStatusItem(): React.ReactElement {
           onClick={toggleRight}
         >
           <span className="rq-machine">
-            {remoteHost ? <HostGlyph host={remoteHost} /> : <IconMonitor size={12} />}
+            {remoteHost && <HostGlyph host={remoteHost} />}
+            {remote ? <RemoteHostIcon host={remote.host} size={12} /> : <IconMonitor size={12} />}
             {shortName}
             <span>额度</span>
           </span>
@@ -333,7 +336,7 @@ export function QuotaStatusItem(): React.ReactElement {
     <>
       <RemoteHostBar
         hosts={hosts}
-        activeRemote={remote ? { id: remote.id, name: shortName, missingText } : null}
+        activeRemote={remote ? { ...remote, name: shortName, missingText } : null}
         localHost={localIndicator}
         rootRef={hostsRef}
         selectedKind={!right ? (panelKind ?? null) : null}
@@ -404,7 +407,9 @@ export function QuotaStatusItem(): React.ReactElement {
           {panelKind === 'missing' && remote && !selected && (
             <>
               <header className="rq-head">
-                <strong className="rq-ellipsis">{remote.name}</strong>
+                <strong className="rq-ellipsis">
+                  <RemoteHostIcon host={remote.host} size={14} /> {remote.name}
+                </strong>
                 <span className="rq-pill">{missingText}</span>
                 <span className="rq-spacer" />
                 <CloseButton onClose={close} />

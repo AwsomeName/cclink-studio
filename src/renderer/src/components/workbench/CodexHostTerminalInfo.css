@@ -1,10 +1,25 @@
 .codexhost-terminal-info {
+  --terminal-ok: #84eab2;
+  --terminal-ok-bg: #193c2c;
+  --terminal-warn: #ffdb80;
+  --terminal-warn-bg: #473919;
+  --terminal-error: #ffb0ae;
+  --terminal-error-bg: #502829;
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   gap: 8px;
   min-width: 0;
   font-size: 12px;
+}
+
+[data-theme='light'] .codexhost-terminal-info {
+  --terminal-ok: #12613c;
+  --terminal-ok-bg: #daf5e6;
+  --terminal-warn: #744700;
+  --terminal-warn-bg: #fff1cc;
+  --terminal-error: #9a2026;
+  --terminal-error-bg: #ffe3e3;
 }
 
 .codexhost-terminal-host {
@@ -15,10 +30,10 @@
   min-width: 72px;
   max-width: 220px;
   padding: 2px 7px;
-  border: 1px solid rgba(96, 142, 230, 0.4);
+  border: 1px solid var(--border-color);
   border-radius: 4px;
-  background: rgba(59, 110, 210, 0.16);
-  color: #c6d8ff;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
 }
 
 .codexhost-terminal-host svg {
@@ -43,26 +58,26 @@
   flex: 0 0 auto;
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.18);
-  color: #b6c0ce;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
   font-size: 11px;
   white-space: nowrap;
 }
 
 .codexhost-terminal-access[data-access='writable'] {
-  background: rgba(34, 197, 94, 0.18);
-  color: #6ee7a0;
+  background: var(--terminal-ok-bg);
+  color: var(--terminal-ok);
 }
 
 .codexhost-terminal-access[data-access='reconnecting'],
 .codexhost-terminal-access[data-access='unverified'] {
-  background: rgba(234, 179, 8, 0.18);
-  color: #f5cf5b;
+  background: var(--terminal-warn-bg);
+  color: var(--terminal-warn);
 }
 
 .codexhost-terminal-access[data-access='error'] {
-  background: rgba(239, 68, 68, 0.18);
-  color: #fca5a5;
+  background: var(--terminal-error-bg);
+  color: var(--terminal-error);
 }
 
 .codexhost-terminal-permission {

@@ -253,6 +253,39 @@ afterEach(() => {
 })
 
 describe('QuotaStatusItem & QuotaPopover interactions', () => {
+  it('uses one bare UUID for settings, loading, missing, and online host colors', () => {
+    const endpointId = '11111111-1111-4111-8111-111111111111'
+    const nodeId = 'codexhost:' + endpointId
+    const color = (selector: string) =>
+      container.querySelector<SVGElement>(selector + ' .remote-host-icon')?.style.color
+    const violet = 'var(--remote-host-violet)'
+    useRuntimeQuotaStore.setState({ board: makeBoard([makeNode(nodeId, [])]) })
+    root = createRoot(container)
+    act(() => root!.render(<CodexHostHostsPanel onOpenQuota={vi.fn()} />))
+    expect(color('.cs-host-name')).toBe(violet)
+    activate({
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId,
+      workspaceId: 'r',
+      path: '/repo',
+    })
+    act(() => useRuntimeQuotaStore.setState({ board: null }))
+    renderItem()
+    expect(color('[data-host-missing]')).toBe(violet)
+    expect(color('.rq-machine')).toBe(violet)
+    act(() => useRuntimeQuotaStore.setState({ board: makeBoard([]) }))
+    expect(color('[data-host-missing]')).toBe(violet)
+    remote.hosts = [makeHost(nodeId), makeHost('cclink:' + endpointId, { source: 'CCLink' })]
+    renderItem()
+    expect(color('[data-host-id="' + nodeId + '"]')).toBe(violet)
+    expect(container.querySelector('.rq-host-primary .rq-dot-online')).not.toBeNull()
+    expect(container.querySelector('.rq-machine .rq-glyph-online')).not.toBeNull()
+    click('[data-other-hosts-toggle]')
+    expect(color('.rq-other-chip[data-host-id^="cclink:"]')).toBe('var(--remote-host-cyan)')
+    expect(container.querySelector('[data-host-local] .remote-host-icon')).toBeNull()
+  })
+
   it('右侧跟随工作空间，刷新、取消和迟到的读数均按主机隔离', async () => {
     vi.mocked(hostViews.useRemoteHosts).mockRestore()
     Object.assign(window.cclinkStudio, {

@@ -424,6 +424,22 @@
 .cs-host {
   overflow-wrap: anywhere;
 }
+.cs-host .cs-node-title {
+  min-width: 0;
+  max-width: 100%;
+}
+.cs-host-name {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+}
+.cs-host-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cs-rename {
   margin-top: 8px;
 }

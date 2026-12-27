@@ -1,3 +1,4 @@
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { useEffect, useRef, useState } from 'react'
 import { useToastStore } from '../../components/common/Toast'
 import { Toggle } from '../../components/common/Toggle'
@@ -349,11 +350,7 @@ function Projects({ entry }: { entry: HostEntry }): React.ReactElement {
         <div className="hosts-projects">
           {projects.map((project) => (
             <button
-              key={
-                project.ref.kind +
-                project.path +
-                ('endpointId' in project.ref ? project.ref.endpointId : '')
-              }
+              key={workspaceRefKey(project.ref)}
               type="button"
               disabled={busy}
               title={project.path}

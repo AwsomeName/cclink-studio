@@ -346,7 +346,7 @@ export function CclinkWorkspacePicker({
                   <span className={`cclink-status-dot ${server.status}`} />
                   <RemoteHostIcon host={{ transport: 'cclink', endpointId: server.id }} size={15} />
                   <span className="cclink-server-info">
-                    <strong>
+                    <strong title={server.name}>
                       {server.name}
                       {server.id === localId && ' · 这台电脑'}
                     </strong>
@@ -509,7 +509,10 @@ function RemoteDirectoryPicker({
         <button type="button" onClick={onBack}>
           返回设备
         </button>
-        <strong>{server.name}</strong>
+        <strong title={server.name}>
+          <RemoteHostIcon host={{ transport: 'cclink', endpointId: server.id }} size={15} />
+          {server.name}
+        </strong>
       </div>
       <div className="cclink-directory-toolbar">
         <button

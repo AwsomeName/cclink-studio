@@ -85,6 +85,10 @@ describe('CCLink host pairing dialog', () => {
     listServers.mockResolvedValue([machine])
     await click('检查配对结果')
     expect(host.textContent).toContain('打开远程项目')
+    const cloud = host.querySelector<SVGElement>('.cc-pair-host > svg')!
+    expect(cloud.style.color).toBe('var(--remote-host-amber)')
+    expect(cloud.querySelector('rect')).toBeNull()
+    expect(cloud.querySelector('path')?.getAttribute('stroke')).toBe('currentColor')
     listServers.mockRejectedValueOnce(new Error('offline'))
     await click('刷新状态')
     expect(host.textContent).toContain('未能核对')

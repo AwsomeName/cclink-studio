@@ -216,11 +216,23 @@
   flex: 1;
   flex-direction: column;
 }
+.cclink-server-info strong,
+.cclink-directory-header strong,
 .cclink-server-list small {
   overflow: hidden;
-  color: var(--text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.cclink-directory-header button {
+  flex-shrink: 0;
+}
+.cclink-directory-header .remote-host-icon,
+.chs-picker-title .remote-host-icon {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.cclink-server-list small {
+  color: var(--text-secondary);
 }
 .cclink-status-dot {
   width: 7px;
@@ -1177,6 +1189,14 @@ input:focus {
   .workspace-open-source-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* 蓝色状态栏在两套主题中均使用中性衬底，主机色与连接状态独立。 */
+.status-bar .remote-host-icon {
+  color: var(--text-secondary);
+  border-radius: 2px;
+  background: var(--bg-workbench);
+  box-shadow: 0 0 0 1px var(--bg-workbench);
 }
 
 .project-strip {

@@ -1,16 +1,6 @@
 import React from 'react'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { identityColorIndex } from '../../utils/identity-color'
+import { remoteHostColor, type RemoteHost } from '../../utils/remote-host-tone'
 import { IconBookmark, IconCloud, IconMonitor } from './Icons'
-
-type RemoteHost = Pick<RemoteWorkspaceRef, 'transport' | 'endpointId'>
-
-const tones = ['blue', 'amber', 'violet', 'mint', 'pink', 'cyan', 'orange', 'lime'] as const
-
-export function remoteHostColor({ transport, endpointId }: RemoteHost): string {
-  const index = identityColorIndex(`${transport}:${endpointId}`, tones.length)
-  return `var(--remote-host-${tones[index]})`
-}
 
 export function RemoteHostIcon({
   host,
@@ -22,5 +12,5 @@ export function RemoteHostIcon({
   pinned?: boolean
 }): React.ReactElement {
   const Icon = pinned ? IconBookmark : host.transport === 'codexhost' ? IconMonitor : IconCloud
-  return <Icon size={size} style={{ color: remoteHostColor(host) }} />
+  return <Icon className="remote-host-icon" size={size} style={{ color: remoteHostColor(host) }} />
 }

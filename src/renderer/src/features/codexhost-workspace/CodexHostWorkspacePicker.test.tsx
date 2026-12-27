@@ -237,6 +237,9 @@ describe('CodexHostWorkspacePicker', () => {
   it('auto-enters single machine, folds details, and shows recovery card on failure', async () => {
     await mountPicker({ onBack: vi.fn() })
 
+    expect(container.querySelector<SVGElement>('.chs-picker-title > svg')?.style.color).toBe(
+      'var(--remote-host-violet)',
+    )
     const backButtons = Array.from(container.querySelectorAll('.chs-picker-back'))
     expect(backButtons).toHaveLength(1)
     expect(backButtons[0]?.textContent).toBe('← 返回')

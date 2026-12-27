@@ -3,6 +3,7 @@ import type { CclinkServer } from '@shared/cclink'
 import type { CclinkSetupCode } from '@shared/ipc/cclink'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { IconClose, IconMonitor, IconChevronRight } from '../../components/common/Icons'
 import { useLocalAgentId } from './cclink-agent-host-status'
 import { useCclinkStore } from '../../stores/cclink-store'
@@ -242,7 +243,7 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
   function row(server: CclinkServer) {
     return (
       <div key={server.id} className="cc-pair-line cc-pair-host">
-        <IconMonitor size={18} />
+        <RemoteHostIcon host={{ transport: 'cclink', endpointId: server.id }} size={18} />
         <div>
           <strong>{server.name}</strong>
           <p>
