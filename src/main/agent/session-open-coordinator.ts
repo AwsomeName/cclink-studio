@@ -112,6 +112,8 @@ export class SessionOpenCoordinator {
         },
         input.title,
         delegation ? source.conversationId : undefined,
+        undefined,
+        source.conversationId,
       )
       return { ...result, mode: 'started' }
     } catch (error) {
@@ -131,11 +133,18 @@ export class SessionOpenCoordinator {
     text: string,
     context: Pick<
       AgentSendMessageContext,
-      'runtimeBinding' | 'sessionId' | 'runId' | 'configuration' | 'modelId' | 'skills'
+      | 'runtimeBinding'
+      | 'sessionId'
+      | 'runId'
+      | 'configuration'
+      | 'modelId'
+      | 'skills'
+      | 'continuity'
     >,
     title = '新会话',
     parentId?: string,
     wake?: { links: string[]; current: () => boolean },
+    reviewSourceId?: string,
   ): Promise<string> {
     const workspaceRef = { kind: 'local', path } as const
     const machineAccess = await this.options.issueAccess?.(id, workspaceRef)
@@ -149,6 +158,7 @@ export class SessionOpenCoordinator {
         .startStudioRun({
           origin: 'session-delegation',
           parentId,
+          reviewSourceId,
           delegationLinks: wake?.links,
           conversationId: id,
           title,

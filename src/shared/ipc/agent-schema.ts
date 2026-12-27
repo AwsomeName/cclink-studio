@@ -123,7 +123,7 @@ export const agentConversationConfigurationSchema = z
   })
   .strict()
 
-const continuitySchema = z
+export const agentContinuitySchema = z
   .object({
     earlierText: boundedTextSchema(12_000).trim().min(1).optional(),
     recentMessages: z
@@ -250,7 +250,7 @@ export const agentSendMessageInputSchema = z.union([
       configuration: agentConversationConfigurationSchema.optional(),
       profileRef: agentProfileRefSchema.optional(),
       workspaceRef: workspaceRefSchema.optional(),
-      continuity: continuitySchema.optional(),
+      continuity: agentContinuitySchema.optional(),
       reviewContext: boundedTextSchema(12_000).trim().min(1).optional(),
     })
     .strict(),

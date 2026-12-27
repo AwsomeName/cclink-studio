@@ -176,7 +176,13 @@ type StudioRun = {
   context?: AgentSendMessageContext
 } & (
   | { origin: 'owner' }
-  | { origin: 'session-delegation'; parentId?: string; delegationLinks?: string[] }
+  | {
+      origin: 'session-delegation'
+      parentId?: string
+      delegationLinks?: string[]
+      /** Conversation whose real user messages justify this run to the permission reviewer. */
+      reviewSourceId?: string
+    }
   | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>)
 )
 
@@ -576,6 +582,7 @@ export class AgentBridge {
       )
         throw Error('会话已绑定其他工作空间')
       if (this.runtimeStateStore.hasActiveRuns(id) || this.isBusy(id)) throw Error('目标会话正忙')
+      if (input.reviewSourceId) this.permissionManager.reviews?.inherit(input.reviewSourceId, id)
     } else if (!isOwnerConversationId(id)) throw Error('旧版 Bot 只能派发到自己的交办会话')
     const announce = (failed?: string): void => {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return

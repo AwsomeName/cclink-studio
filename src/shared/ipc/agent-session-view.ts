@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  agentContinuitySchema,
   agentConversationConfigurationSchema,
   agentRuntimeBindingSchema,
   agentSkillRefsSchema,
@@ -20,6 +21,8 @@ export const sessionViewResponseSchema = z.strictObject({
       configuration: agentConversationConfigurationSchema,
       modelId: z.string().max(512).nullable().optional(),
       lastRunId: z.string().max(512).optional(),
+      /** Same history snapshot a manual send carries, for a target without a native session. */
+      continuity: agentContinuitySchema.optional(),
       busy: z.boolean(),
       turnCount: z.number().int().nonnegative(),
       reply: z.string().max(24001),

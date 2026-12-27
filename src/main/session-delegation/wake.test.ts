@@ -196,3 +196,37 @@ it.each(['stopped', 'stopped-later', 'resumed'] as const)(
     if (scenario !== 'resumed') expect(notify).toHaveBeenCalledWith(c, 1)
   },
 )
+
+it('drops an older finished turn once the parent has read a later one', async () => {
+  const { service, open, c, state, startStudioRun } = await fixture()
+  const first = await service.submit(c, { task: '甲', wait: false })
+  open.wake.run((await state.finishRun(first.sessionId, first.activeTurnId!, 'succeeded'))!)
+  const next = await service.submit(c, {
+    sessionId: first.sessionId,
+    message: '追问',
+    wait: false,
+  })
+  open.wake.run((await state.finishRun(first.sessionId, next.activeTurnId!, 'succeeded'))!)
+  await service.read(c, first.sessionId)
+  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledTimes(2)
+})
+
+it('carries history into a wake and polls a paused queue slowly', async () => {
+  const { service, open, c, state, inspect, startStudioRun } = await fixture()
+  const child = await service.submit(c, { task: '甲', wait: false })
+  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+  open.wake.run((await state.finishRun(child.sessionId, child.activeTurnId!, 'succeeded'))!)
+  const continuity = { recentMessages: [{ role: 'user' as const, text: '早先' }], tasks: [] }
+  const view = { ...(await open.inspect(c.id, c.path))!, continuity }
+  inspect.mockClear()
+  inspect.mockResolvedValue({ ...view, busy: true })
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(inspect.mock.calls.length).toBeLessThanOrEqual(5)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  inspect.mockResolvedValue(view)
+  await vi.advanceTimersByTimeAsync(6_000)
+  expect(startStudioRun).toHaveBeenCalledTimes(2)
+  expect(startStudioRun.mock.calls[1][0].context.continuity).toEqual(continuity)
+})

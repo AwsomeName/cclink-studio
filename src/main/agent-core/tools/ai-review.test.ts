@@ -170,3 +170,15 @@ it.each([
     else expect(card).toHaveBeenCalledWith(expect.objectContaining({ machineAccess: true }))
   },
 )
+
+it('judges delegated work by the real user messages of its initiator', async () => {
+  const { run, reviews, model } = setup()
+  reviews.remember('c', '子会话里的旧任务')
+  reviews.remember('parent', '让 Codex 删除 tmp/a')
+  reviews.inherit('parent', 'c')
+  reviews.inherit('parent', 'c')
+  reviews.inherit('unknown', 'c')
+  await run()
+  const prompt = model.mock.calls[0][0].prompt
+  expect(prompt).toContain('"用户原话":["子会话里的旧任务","让 Codex 删除 tmp/a"]')
+})

@@ -159,7 +159,13 @@ describe('handleAgentOpenSessionRequest', () => {
       expect(chat.input).toBe('')
       expect(chat.delegationParentId).toBe(sourceConversationId)
       const query = { requestId: 'view', conversationId: chat.id, workspacePath: localKey }
-      expect(localSessionView(query)).toMatchObject({ turnCount: 1, reply: '' })
+      expect(localSessionView(query)).toMatchObject({
+        turnCount: 1,
+        reply: '',
+        continuity: {
+          recentMessages: expect.arrayContaining([{ role: 'user', text: '列出文件' }]),
+        },
+      })
       expect(localSessionView({ ...query, workspacePath: '/second' })).toBeNull()
       expect(mocks.send).not.toHaveBeenCalled()
       expect(mocks.revealAgentChatAndFocus).not.toHaveBeenCalled()

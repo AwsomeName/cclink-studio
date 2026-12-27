@@ -91,6 +91,13 @@ export class AiReviews {
     if (!message.trim()) return
     this.messages.set(id, [...(this.messages.get(id) ?? []), message].slice(-3))
   }
+  /** Delegated work is judged by what the user told its initiator, never by the Agent's task text. */
+  inherit(from: string, to: string) {
+    const own = this.messages.get(to) ?? []
+    const source = this.messages.get(from) ?? []
+    if (from === to || !source.length) return
+    this.messages.set(to, [...own.filter((m) => !source.includes(m)), ...source].slice(-3))
+  }
   forget(id: string) {
     this.messages.delete(id)
   }

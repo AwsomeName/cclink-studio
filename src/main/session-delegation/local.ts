@@ -192,13 +192,16 @@ export class LocalDelegation {
         if (!target.harness) throw new DelegationRefusal('unavailable', '目标 AI 已停用')
         harness = target.harness
         await prepare(id)
-        const { runtimeBinding, configuration, modelId, skills } = target.view
+        const { runtimeBinding, configuration, modelId, skills, continuity } = target.view
         await this.open.startLocalRun(
           id,
           c.path,
           text,
-          { runId: turn, runtimeBinding, configuration, modelId, skills },
+          { runId: turn, runtimeBinding, configuration, modelId, skills, continuity },
           '会话委派',
+          // A follow-up must not move the user's existing session under this one in the list.
+          undefined,
+          undefined,
           c.id,
         )
       } else {

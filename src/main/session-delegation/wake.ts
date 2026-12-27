@@ -35,6 +35,7 @@ function audit(w: Watch, outcome: string) {
     outcome,
   })
 }
+const BUSY_RETRY_MS = 5_000
 const key = (child: string, turn: string) => JSON.stringify([child, turn])
 
 // Only live submissions install watches. No persisted record can start an Agent.
@@ -138,8 +139,13 @@ export class DelegationWake {
   }
   read(parent: string, child: string, turn: string | undefined, status: DelegatedSessionStatus) {
     if (!turn || !isDelegationTerminal(status)) return
-    const w = this.watches.get(key(child, turn))
-    if (w?.caller.id === parent) this.finish([w], 'read')
+    // An older finished turn is part of the history the parent has just read past.
+    this.finish(
+      [...this.watches.values()].filter(
+        (w) => w.caller.id === parent && w.child === child && (w.turn === turn || w.status),
+      ),
+      'read',
+    )
   }
   cancel(child: string, turn: string) {
     const w = this.watches.get(key(child, turn))
@@ -185,6 +191,7 @@ export class DelegationWake {
     const state = this.state()
     if (!state || state.hasActiveRuns(parent)) return
     this.flushing.add(parent)
+    let retry = 300
     try {
       const latest = state.latestRunId(parent)
       // Respect a stop on the most recent parent turn, including a later turn
@@ -192,7 +199,11 @@ export class DelegationWake {
       const lastRun = latest ? state.getRun(parent, latest) : null
       const canResume = lastRun?.workspaceKey === caller.path && lastRun.status !== 'cancelled'
       const view = canResume ? await this.open.inspect(parent, caller.path) : null
-      if (view?.busy || state.hasActiveRuns(parent)) return
+      if (view?.busy || state.hasActiveRuns(parent)) {
+        // A paused message queue can keep the parent busy for hours without any run event.
+        retry = BUSY_RETRY_MS
+        return
+      }
       let items = live()
       if (!items.length) return
       if (
@@ -223,12 +234,12 @@ export class DelegationWake {
             w.status,
         ),
       ].join('\n')
-      const { runtimeBinding, configuration, modelId, skills } = view
+      const { runtimeBinding, configuration, modelId, skills, continuity } = view
       await this.open.startLocalRun(
         parent,
         caller.path,
         text,
-        { runtimeBinding, configuration, modelId, skills },
+        { runtimeBinding, configuration, modelId, skills, continuity },
         '委派进展',
         undefined,
         {
@@ -249,7 +260,7 @@ export class DelegationWake {
       if (items.length) this.notify(caller, items.length)
     } finally {
       this.flushing.delete(parent)
-      this.schedule(parent, 300)
+      this.schedule(parent, retry)
     }
   }
   dispose() {

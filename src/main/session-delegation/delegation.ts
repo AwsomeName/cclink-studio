@@ -223,8 +223,12 @@ export async function waitForSessions(
         })
         return
       }
-      if (port.local || port.submitted) throw error
-      latest.set(meta.sessionId, emptySnapshot(meta, { status: 'failed', error: message }))
+      if (port.submitted || (port.local && metas.length === 1)) throw error
+      // One unreadable local session must not discard results already read from the others.
+      latest.set(
+        meta.sessionId,
+        emptySnapshot(meta, { status: port.local ? 'unknown' : 'failed', error: message }),
+      )
       settledIds.add(meta.sessionId)
     }
   }

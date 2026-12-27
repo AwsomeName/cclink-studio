@@ -81,4 +81,28 @@ describe('local delegation', () => {
     )
     expect(startStudioRun).toHaveBeenCalledTimes(2)
   })
+  it('carries history into a follow-up, names the review source and never re-parents', async () => {
+    const { c, open, service, state, inspect, startStudioRun } = await fixture()
+    const id = 'agent-5-existing'
+    await state.beginRun({ conversationId: id, runId: 'old', workspaceKey: c.path })
+    await state.finishRun(id, 'old', 'succeeded')
+    const continuity = { recentMessages: [{ role: 'user' as const, text: '早先' }], tasks: [] }
+    inspect.mockResolvedValueOnce({ ...(await open.inspect(id, c.path))!, continuity })
+    await service.submit(c, { sessionId: id, message: '追问', wait: false })
+    await service.submit(c, { task: '新任务', wait: false })
+    const [followUp, created] = startStudioRun.mock.calls.map(([input]) => input)
+    expect(followUp).toMatchObject({ reviewSourceId: c.id, context: { continuity } })
+    expect(followUp.parentId).toBeUndefined()
+    expect(created).toMatchObject({ reviewSourceId: c.id, parentId: c.id })
+  })
+  it('keeps readable results when another local session in the same wait is gone', async () => {
+    const { c, service, state } = await fixture()
+    const { sessionId, activeTurnId } = await service.submit(c, { task: '甲', wait: false })
+    await state.finishRun(sessionId, activeTurnId!, 'succeeded')
+    expect(await service.wait(c, [sessionId, 'agent-6-gone'], {})).toMatchObject([
+      { status: 'completed', reply: '结果' },
+      { status: 'unknown', error: expect.any(String) },
+    ])
+    await expect(service.wait(c, ['agent-6-gone'], {})).rejects.toThrow('无法核验')
+  })
 })

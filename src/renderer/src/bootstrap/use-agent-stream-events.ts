@@ -8,6 +8,7 @@ import { isOwnerConversationId } from '@shared/owner/profile'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { useEffect } from 'react'
 import { handleAgentOpenSessionRequest } from '../features/agent-conversations/agent-session-open'
+import { buildConversationContinuity } from '../features/agent-conversations/payload'
 import { useAgentStore } from '../stores/agent-store'
 import { useSettingsStore } from '../stores/settings-store'
 import type { ContentBlock, PermissionMode, ToolConfirmationRequest } from '../types'
@@ -522,6 +523,7 @@ export function localSessionView(
     skills: chat.mountedSkills,
     modelId: chat.modelOverride,
     lastRunId: chat.lastRunId,
+    continuity: buildConversationContinuity(chat, ''),
     busy: !!(
       chat.activeRunId ||
       chat.loading ||
