@@ -294,6 +294,7 @@ it.each(['cclink', 'codexhost'] as const)(
         ? [
             'diagnostics',
             'addContext',
+            'captureActiveTab',
             'runtime',
             'permissionMode',
             'role',
@@ -301,7 +302,16 @@ it.each(['cclink', 'codexhost'] as const)(
             'voice-input',
             'send',
           ]
-        : ['diagnostics', 'addContext', 'runtime', 'permissionMode', 'role', 'voice-input', 'send'],
+        : [
+            'diagnostics',
+            'addContext',
+            'captureActiveTab',
+            'runtime',
+            'permissionMode',
+            'role',
+            'voice-input',
+            'send',
+          ],
     )
   },
 )

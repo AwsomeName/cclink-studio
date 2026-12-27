@@ -36,6 +36,7 @@ import {
 } from '../../features/agent-conversations/pasted-text'
 import { isTransientMount } from '../../features/agent-conversations/payload'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
+import { useActiveTabCapture } from '../../features/agent-composer/use-active-tab-capture'
 import {
   AGENT_FOLLOW_UP,
   followUpButtons,
@@ -77,7 +78,7 @@ type InputFacts = Pick<
   queue?: QueueFacts
   toolbar: Omit<
     AgentPanelComposerModel['toolbar'],
-    'loading' | 'onAddImages' | 'onAddFiles' | 'imageDisabledReason'
+    'loading' | 'onAddImages' | 'onAddFiles' | 'imageDisabledReason' | 'activeTabCapture'
   >
   textareaRef: RefObject<HTMLTextAreaElement | null>
   available: boolean
@@ -420,6 +421,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   const images = input.images
   const imageDisabledReason = imageRestriction(input)
   const preparation = useImageImport(images, imageDisabledReason)
+  const activeTabCapture = useActiveTabCapture(images?.scope, textareaRef, imageDisabledReason)
   const addImages = (files: File[]) => {
     if (imageDisabledReason || !images) {
       useToastStore.getState().show(imageDisabledReason || '当前会话不支持图片', 'warning')
@@ -546,6 +548,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       ...toolbar,
       loading: presentation.submitting,
       onAddImages: images ? addImages : undefined,
+      activeTabCapture,
       onAddFiles: localId ? addFiles : undefined,
       imageDisabledReason,
     },

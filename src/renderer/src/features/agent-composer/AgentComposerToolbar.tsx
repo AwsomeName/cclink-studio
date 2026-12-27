@@ -20,6 +20,7 @@ import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
 import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
 import { AgentModelPicker, type AgentComposerModelControl } from './agent-model-picker'
 import type { MachineAccessControl } from './use-machine-access'
+import type { useActiveTabCapture } from './use-active-tab-capture'
 
 export type CompactContextUsageTone =
   | 'normal'
@@ -281,6 +282,7 @@ export interface AgentComposerToolbarProps {
   onOpenSkillMenu?: () => void
   onAddFiles?: (files: File[]) => void
   onAddImages?: (files: File[]) => void
+  activeTabCapture?: ReturnType<typeof useActiveTabCapture>
   imageDisabledReason?: string
   menuRequest?: { menu: 'runtime' | 'permission' | 'context'; nonce: number } | null
   sendButton: ReactNode
@@ -320,6 +322,7 @@ export function AgentComposerToolbarView({
   onOpenResourceMenu,
   onOpenSkillMenu,
   onAddImages,
+  activeTabCapture,
   onAddFiles,
 
   menu: { openMenu, setOpenMenu },
@@ -329,6 +332,14 @@ export function AgentComposerToolbarView({
   const roleRefElement = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
+  const captureDisabledReason =
+    imageDisabledReason ||
+    (!onAddImages
+      ? '当前会话不支持添加图片'
+      : !activeTabCapture
+        ? '左侧没有激活的标签页'
+        : activeTabCapture.disabledReason)
+  const captureTitle = captureDisabledReason || activeTabCapture?.title
   const runtimeOpen = openMenu === 'runtime'
   const selectedRole =
     roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??
@@ -493,6 +504,34 @@ export function AgentComposerToolbarView({
             </button>
           </FloatingSurface>
         </div>
+        <button
+          type="button"
+          className="agent-composer-icon-btn"
+          data-agent-action="captureActiveTab"
+          style={captureDisabledReason ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+          disabled={Boolean(captureDisabledReason)}
+          title={captureTitle}
+          aria-label={captureTitle}
+          onClick={() => {
+            if (onAddImages && !captureDisabledReason) void activeTabCapture?.capture(onAddImages)
+          }}
+        >
+          <svg
+            width="14"
+            height="14"
+            style={{ flexShrink: 0 }}
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 5V3.5a1 1 0 0 1 1-1H5M11 2.5h1.5a1 1 0 0 1 1 1V5M13.5 11v1.5a1 1 0 0 1-1 1H11M5 13.5H3.5a1 1 0 0 1-1-1V11" />
+            <rect x="5.2" y="5.5" width="5.6" height="5" rx="1" />
+          </svg>
+        </button>
       </div>
       <div className="agent-composer-tools">
         <div className="agent-composer-menu-wrap" ref={runtimeRef}>

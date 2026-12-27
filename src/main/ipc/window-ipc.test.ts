@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { app, nativeTheme } from 'electron'
+import { app, nativeTheme, WebContentsView } from 'electron'
 import { registerWindowIpc } from './window-ipc'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -11,6 +11,12 @@ const mockIpcMain = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: { quit: vi.fn() },
+  WebContentsView: class {},
+  nativeImage: {
+    createFromBitmap: (pixels: Buffer) => ({
+      toDataURL: () => (pixels[0] === 1 ? 'renderer' : 'guest'),
+    }),
+  },
   nativeTheme: {
     themeSource: 'system',
     get shouldUseDarkColors() {
@@ -80,6 +86,107 @@ describe('registerWindowIpc', () => {
     expect(copy({ sender }, 10, 20).success).toBe(false)
     expect(copy({ sender }, 12, 20).success).toBe(true)
     expect(sender.copyImageAt).toHaveBeenCalledExactlyOnceWith(15, 25)
+  })
+
+  it('captures only a bounded foreground Tab rectangle, rounded inward at app zoom', async () => {
+    const isEmpty = vi.fn(() => false)
+    const sender = {
+      ...createWebContents(),
+      isDestroyed: vi.fn(() => false),
+      getZoomFactor: () => 1.25,
+      capturePage: vi.fn(async () => ({
+        isEmpty,
+        getSize: () => ({ width: 499, height: 399 }),
+        toBitmap: () => Buffer.alloc(499 * 399 * 4, 1),
+      })),
+    }
+    const window = {
+      ...createMainWindow(sender),
+      contentView: { children: [] },
+      isFocused: vi.fn(() => true),
+      getContentBounds: () => ({ width: 800, height: 600 }),
+    }
+    registerWindowIpc(window as never, createGuard(sender) as never)
+    const capture = mockIpcMain.handlers.get('window:captureWorkbenchTab')!
+    const rect = { x: 81, y: 51, width: 400, height: 320 }
+    expect(() => capture({ sender: {} }, rect)).toThrow('untrusted')
+    expect(() => capture({ sender })).toThrow()
+    expect(() => capture({ sender }, rect, 1)).toThrow()
+    for (const invalid of [
+      null,
+      [],
+      {},
+      { ...rect, extra: 1 },
+      { ...rect, width: 0 },
+      { ...rect, height: -1 },
+      { ...rect, x: -1 },
+      { ...rect, y: 0.5 },
+      { ...rect, x: NaN },
+      { ...rect, y: Infinity },
+      { ...rect, width: '1' },
+      { ...rect, height: 100001 },
+    ]) {
+      expect(() => capture({ sender }, invalid)).toThrow()
+    }
+    for (const outside of [{ x: 241 }, { y: 161 }]) {
+      expect(await capture({ sender }, { ...rect, ...outside })).toBeNull()
+    }
+    window.isFocused.mockReturnValueOnce(false)
+    expect(await capture({ sender }, rect)).toBeNull()
+    sender.isDestroyed.mockReturnValueOnce(true)
+    expect(await capture({ sender }, rect)).toBeNull()
+    expect(sender.capturePage).not.toHaveBeenCalled()
+    expect(await capture({ sender }, rect)).toBe('renderer')
+    expect(sender.capturePage).toHaveBeenCalledExactlyOnceWith({
+      x: 102,
+      y: 64,
+      width: 499,
+      height: 399,
+    })
+    isEmpty.mockReturnValueOnce(true)
+    expect(await capture({ sender }, rect)).toBeNull()
+  })
+
+  it('only includes live visible children and denies registered application pixels before capture', async () => {
+    const rect = { x: 20, y: 80, width: 10, height: 6 }
+    const image = (pixel: number) => ({
+      isEmpty: () => false,
+      getSize: () => ({ width: rect.width, height: rect.height }),
+      toBitmap: () => Buffer.alloc(rect.width * rect.height * 4, pixel),
+    })
+    const sender = {
+      ...createWebContents(),
+      isDestroyed: () => false,
+      getZoomFactor: () => 1,
+      capturePage: vi.fn(async () => image(1)),
+    }
+    const visible = vi.fn(() => false)
+    const guest = {
+      isDestroyed: () => false,
+      capturePage: vi.fn(async () => image(2)),
+      getURL: vi.fn(() => 'https://example.org/'),
+    }
+    const child = Object.assign(new WebContentsView(), {
+      webContents: guest,
+      getVisible: visible,
+      getBounds: () => rect,
+    })
+    const win = {
+      ...createMainWindow(sender),
+      contentView: { children: [child] },
+      isFocused: () => true,
+      getContentBounds: () => ({ width: 800, height: 600 }),
+    }
+    registerWindowIpc(win as never, createGuard(sender) as never)
+    const capture = mockIpcMain.handlers.get('window:captureWorkbenchTab')!
+    expect(await capture({ sender }, rect)).toBe('renderer')
+    expect(guest.capturePage).not.toHaveBeenCalled()
+    visible.mockReturnValue(true)
+    expect(await capture({ sender }, rect)).toBe('guest')
+    guest.getURL.mockReturnValue('https://studio-local-' + 'a'.repeat(32) + '.invalid/')
+    expect(await capture({ sender }, rect)).toBeNull()
+    expect(guest.capturePage).toHaveBeenCalledOnce()
+    expect(sender.capturePage).toHaveBeenCalledTimes(2)
   })
 
   it('honors an exit requested while macOS is still entering fullscreen', () => {

@@ -7,6 +7,13 @@ export interface WindowOperationResult {
   success: boolean
 }
 
+export interface WorkbenchCaptureRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export type ThemeSource = 'dark' | 'light' | 'system'
 type ThemeSourceResult = { success: true; resolvedTheme: 'dark' | 'light' } | { success: false }
 
@@ -101,6 +108,7 @@ export interface WindowApiContract {
   syncMenuKeys: (keys: MenuKeys) => Promise<WindowOperationResult>
   onMenuCommand: (callback: (command: MenuCommandId) => void) => () => void
   copyContextImage: () => Promise<WindowOperationResult>
+  captureWorkbenchTab: (tabId: string) => Promise<string | null>
   recording: (command: RecordingCommand) => Promise<RecordingSnapshot>
   toggleFullscreen: () => Promise<ToggleFullscreenResult>
   setFullscreen: (fullscreen: boolean) => Promise<SetFullscreenResult>
@@ -142,6 +150,26 @@ export const windowIpc = {
       )
         throw new Error('无效的菜单键位')
       return [keys as MenuKeys]
+    },
+  ),
+  captureWorkbenchTab: defineIpcInvoke<[WorkbenchCaptureRect], string | null>(
+    'window:captureWorkbenchTab',
+    (args) => {
+      const rect = args[0] as WorkbenchCaptureRect
+      if (
+        args.length !== 1 ||
+        !rect ||
+        typeof rect !== 'object' ||
+        Array.isArray(rect) ||
+        Object.keys(rect).length !== 4 ||
+        ![rect.x, rect.y, rect.width, rect.height].every(
+          (n) => Number.isSafeInteger(n) && n >= 0 && n <= 100_000,
+        ) ||
+        !rect.width ||
+        !rect.height
+      )
+        throw new Error('无效的标签页截图区域')
+      return [rect]
     },
   ),
   copyContextImage: defineIpcInvoke<[number, number], WindowOperationResult>(

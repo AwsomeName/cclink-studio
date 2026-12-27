@@ -28,6 +28,9 @@ import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { createMessageContextCommands } from '../../features/context-actions/domains/message-context-actions'
 import { useAgentStore } from '../../stores/agent-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useBrowserStore } from '../../stores/browser-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
   focusAgentComposer,
   focusConversationComposer,
@@ -242,6 +245,234 @@ describe('mounted project conversation', () => {
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
   })
+  describe('capture active Tab', () => {
+    const png = 'data:image/png;base64,iVBORw=='
+    const button = () =>
+      host.querySelector<HTMLButtonElement>('[data-agent-action=captureActiveTab]')!
+    let workbench: HTMLElement
+    let viewport: HTMLElement
+    let previous: ReturnType<typeof useTabStore.getState>
+    beforeEach(() => {
+      previous = useTabStore.getState()
+      workbench = document.body.appendChild(document.createElement('div'))
+      workbench.className = 'workbench'
+      workbench.innerHTML = `
+        <div class="editor-group"><div class="workbench-content" data-workbench-content-tab="left"></div></div>
+        <div class="editor-group focused"><div class="workbench-content" data-workbench-content-tab="right"></div></div>`
+      viewport = workbench.querySelector<HTMLElement>('.focused .workbench-content')!
+      viewport.getBoundingClientRect = () => new DOMRect(300, 90, 420, 550)
+      useTabStore.setState({
+        tabs: [{ id: 'right', type: 'browser', title: '部署记录', icon: '', tabScope: 'hub:a' }],
+        activeTabId: 'right',
+        tabScope: 'hub:a',
+      })
+    })
+    afterEach(async () => {
+      await React.act(async () => useTabStore.setState(previous, true))
+      workbench.remove()
+      useToastStore.getState().dismiss()
+    })
+
+    it.each(['browser', 'editor', 'terminal'] as const)(
+      'imports the focused %s screenshot once and restores focus',
+      async (type) => {
+        const data = session()
+        const capturePage = vi.fn().mockResolvedValue(png)
+        const captureWorkbenchTab = vi.fn().mockResolvedValue(png)
+        Object.assign(window.cclinkStudio, { browser: { capturePage } })
+        Object.assign(window.cclinkStudio.window, { captureWorkbenchTab })
+        const draft = data.input.images!
+        draft.getImages = () => draft.items
+        draft.accept = (items) => {
+          draft.items = items
+        }
+        const prepared: AgentImageAttachment = {
+          id: 'capture',
+          name: 'capture.png',
+          mediaType: 'image/png',
+          size: 4,
+          data: 'iVBORw==',
+        }
+        const importer = vi
+          .spyOn(attachments, 'importAgentImageFiles')
+          .mockResolvedValue({ attachments: [prepared], errors: [] })
+        useTabStore.setState({ tabs: [{ ...useTabStore.getState().tabs[0], type }] })
+        await React.act(async () => root.render(<ProjectConversation session={data} />))
+        const capture = button()
+        expect(host.querySelectorAll('[data-agent-action=captureActiveTab]')).toHaveLength(1)
+        expect(
+          capture.previousElementSibling?.querySelector('[data-agent-action=addContext]'),
+        ).toBeTruthy()
+        expect(capture.className).toBe('agent-composer-icon-btn')
+        expect(capture.textContent).toBe('')
+        expect(capture.querySelectorAll('svg')).toHaveLength(1)
+        expect(capture.disabled).toBe(false)
+        expect(capture.title).toBe('截取当前标签页：部署记录')
+        expect(capture.getAttribute('aria-label')).toBe(capture.title)
+        await React.act(async () => {
+          capture.click()
+          capture.click()
+        })
+        expect(captureWorkbenchTab).toHaveBeenCalledExactlyOnceWith('right')
+        expect(capturePage).not.toHaveBeenCalled()
+        expect(importer).toHaveBeenCalledOnce()
+        const [image] = Array.from(importer.mock.calls[0][0])
+        expect(image).toBeInstanceOf(File)
+        expect(image).toMatchObject({ type: 'image/png', size: 4 })
+        expect(draft.items).toEqual([prepared])
+        expect(host.querySelectorAll('.agent-image-attachment')).toHaveLength(1)
+        expect(document.activeElement).toBe(data.input.textareaRef.current)
+      },
+    )
+
+    it('explains missing image support, inactive, out-of-scope and invisible Tabs', async () => {
+      const data = session()
+      const [tab] = useTabStore.getState().tabs
+      const disabled = (reason: string) => {
+        expect(button().disabled).toBe(true)
+        expect(button().title).toBe(reason)
+        expect(button().getAttribute('aria-label')).toBe(reason)
+      }
+      await React.act(async () => root.render(<ProjectConversation session={data} />))
+      await React.act(async () => useTabStore.setState({ activeTabId: null }))
+      disabled('左侧没有激活的标签页')
+      await React.act(async () => useTabStore.setState({ activeTabId: 'right', tabScope: 'hub:b' }))
+      disabled('左侧没有激活的标签页')
+      await React.act(async () =>
+        useTabStore.setState({
+          tabScope: 'hub:a',
+          tabs: [{ ...tab, workspaceRef: { kind: 'local', path: '/other' } }],
+        }),
+      )
+      disabled('左侧没有激活的标签页')
+      viewport.getBoundingClientRect = () => new DOMRect()
+      await React.act(async () => useTabStore.setState({ tabs: [tab] }))
+      disabled('左侧工作台当前不可见')
+      data.input.images!.unavailableReason = '设备已离线'
+      await React.act(async () => root.render(<ProjectConversation session={{ ...data }} />))
+      disabled('设备已离线')
+      data.input.images = undefined
+      await React.act(async () => root.render(<ProjectConversation session={{ ...data }} />))
+      disabled('当前会话不支持添加图片')
+    })
+
+    it('discards a DOM capture if resizing could expose another pane', async () => {
+      useTabStore.setState({ tabs: [{ ...useTabStore.getState().tabs[0], type: 'editor' }] })
+      Object.assign(window.cclinkStudio.window, {
+        captureWorkbenchTab: async () => {
+          viewport.getBoundingClientRect = () => new DOMRect(300, 90, 300, 550)
+          return png
+        },
+      })
+      const importer = vi.spyOn(attachments, 'importAgentImageFiles')
+      await React.act(async () => root.render(<ProjectConversation session={session()} />))
+      await React.act(async () => button().click())
+      expect(useToastStore.getState().message).toContain('截图区域已变化')
+      expect(importer).not.toHaveBeenCalled()
+    })
+
+    it.each(['failed', 'loading', 'new'] as const)(
+      'uses the Studio viewport on the %s browser page',
+      async (state) => {
+        const browser = useBrowserStore.getState()
+        const capturePage = vi.fn().mockResolvedValue('data:image/png;base64,b2xk')
+        const captureWorkbenchTab = vi.fn().mockResolvedValue(png)
+        Object.assign(window.cclinkStudio, { browser: { capturePage } })
+        Object.assign(window.cclinkStudio.window, { captureWorkbenchTab })
+        const importer = vi
+          .spyOn(attachments, 'importAgentImageFiles')
+          .mockResolvedValue({ attachments: [], errors: [] })
+        try {
+          browser.ensureTab('right', state === 'new' ? 'about:blank' : 'https://old.example')
+          if (state !== 'new') browser.beginNavigation('right', 'https://next.example')
+          if (state === 'failed')
+            browser.failNavigation('right', 'https://next.example', 'ERR_FAILED')
+          await React.act(async () => root.render(<ProjectConversation session={session()} />))
+          await React.act(async () => button().click())
+          expect(captureWorkbenchTab).toHaveBeenCalledExactlyOnceWith('right')
+          expect(capturePage).not.toHaveBeenCalled()
+          expect(importer).toHaveBeenCalledOnce()
+        } finally {
+          await React.act(async () => useBrowserStore.setState(browser, true))
+        }
+      },
+    )
+
+    it('disables registered local application screenshots before invoking IPC', async () => {
+      const initialUrl = 'https://studio-local-' + 'a'.repeat(32) + '.invalid/'
+      useTabStore.setState({ tabs: [{ ...useTabStore.getState().tabs[0], initialUrl }] })
+      const captureWorkbenchTab = vi.fn()
+      Object.assign(window.cclinkStudio.window, { captureWorkbenchTab })
+      await React.act(async () => root.render(<ProjectConversation session={session()} />))
+      expect(button().disabled).toBe(true)
+      expect(button().title).toBe('项目应用不支持截图')
+      expect(button().getAttribute('aria-label')).toBe(button().title)
+      button().click()
+      expect(captureWorkbenchTab).not.toHaveBeenCalled()
+    })
+
+    it('reports a failed capture without falling back to a hidden page', async () => {
+      const capturePage = vi.fn()
+      Object.assign(window.cclinkStudio, { browser: { capturePage } })
+      Object.assign(window.cclinkStudio.window, { captureWorkbenchTab: async () => null })
+      await React.act(async () => root.render(<ProjectConversation session={session()} />))
+      await React.act(async () => button().click())
+      expect(useToastStore.getState().message).toContain('截取标签页失败')
+      expect(button().disabled).toBe(false)
+      expect(capturePage).not.toHaveBeenCalled()
+    })
+
+    it.each(['draft', 'Tab', 'workspace'] as const)(
+      'discards late results after a %s switch',
+      async (change) => {
+        const workspace = useWorkspaceStore.getState()
+        let finish!: (value: string) => void
+        const captureWorkbenchTab = vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              finish = resolve
+            }),
+        )
+        Object.assign(window.cclinkStudio.window, { captureWorkbenchTab })
+        const importer = vi.spyOn(attachments, 'importAgentImageFiles')
+        await React.act(async () => root.render(<ProjectConversation session={session()} />))
+        await React.act(async () => button().click())
+        expect(button().disabled).toBe(true)
+        try {
+          if (change === 'draft') {
+            const next = session()
+            next.input.images!.scope = 'other'
+            await React.act(async () => root.render(<ProjectConversation session={next} />))
+          } else if (change === 'Tab') {
+            const [tab] = useTabStore.getState().tabs
+            await React.act(async () =>
+              useTabStore.setState({ tabs: [tab, { ...tab, id: 'left' }], activeTabId: 'left' }),
+            )
+            await React.act(async () => useTabStore.setState({ activeTabId: 'right' }))
+          } else {
+            await React.act(async () =>
+              useWorkspaceStore.setState({
+                activeWorkspaceRef: { kind: 'local', path: '/other' },
+                generation: workspace.generation + 1,
+              }),
+            )
+            await React.act(async () =>
+              useWorkspaceStore.setState({
+                activeWorkspaceRef: workspace.activeWorkspaceRef,
+                generation: workspace.generation + 2,
+              }),
+            )
+          }
+          await React.act(async () => finish(png))
+          expect(importer).not.toHaveBeenCalled()
+          expect(button().disabled).toBe(false)
+        } finally {
+          await React.act(async () => useWorkspaceStore.setState(workspace, true))
+        }
+      },
+    )
+  })
+
   it('mounts dropped paths only for an explicit local target and confirms remote images first', async () => {
     const attach = vi.spyOn(tabActions, 'attachLocalEntry').mockResolvedValue(undefined)
     const showMessageBox = vi.fn().mockResolvedValue({ response: 1 })

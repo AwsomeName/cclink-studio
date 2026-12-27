@@ -1,4 +1,5 @@
 import { ipcRenderer } from 'electron'
+import { focusedWorkbenchViewport, visibleWorkbenchRect } from '../shared/workbench-viewport'
 import { dialogIpc, type DialogApiContract } from '../shared/ipc/dialog'
 import {
   editorIpc,
@@ -61,6 +62,13 @@ if (typeof window !== 'undefined') {
 
 export const windowApi: WindowApiContract = {
   setThemeSource: (theme) => invokeIpcContract(windowIpc.setThemeSource, theme),
+  // Resolve the rectangle in the isolated world. Callers cannot supply window coordinates.
+  captureWorkbenchTab: async (tabId) => {
+    if (!navigator.userActivation.isActive || typeof tabId !== 'string' || !tabId) return null
+    const viewport = focusedWorkbenchViewport(tabId)
+    const rect = viewport && visibleWorkbenchRect(viewport)
+    return rect ? invokeIpcContract(windowIpc.captureWorkbenchTab, rect) : null
+  },
   copyContextImage: async () => {
     const target = contextImage
     contextImage = undefined

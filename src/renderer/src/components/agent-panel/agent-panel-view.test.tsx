@@ -180,6 +180,7 @@ describe('AgentPanelView product contract', () => {
       expect(actions(remote)).toEqual([
         'diagnostics',
         'addContext',
+        'captureActiveTab',
         'runtime',
         'permissionMode',
         'role',

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isRegisteredSite } from '../../shared/registered-application'
 import { customRequestSchema } from '../../shared/ipc/personal-app-contract'
-import { LocalSites, type LocalSiteTarget } from './local-site'
+import { isLocalSiteContents, LocalSites, type LocalSiteTarget } from './local-site'
 
 const handlers = vi.hoisted(() => new Map<string, (req: Request) => Promise<Response>>())
 vi.mock('electron', () => ({
@@ -57,6 +57,15 @@ describe('local application page', () => {
       lease.dispose()
     }
     expect(target.verify).not.toHaveBeenCalled()
+  })
+  it('keeps the screenshot restriction on a management view while its URL is blank', () => {
+    const lease = sites.take(sites.grant(target), target.root)!
+    const wc = { getURL: () => 'about:blank', setWindowOpenHandler: vi.fn(), on: vi.fn() } as never
+    expect(isLocalSiteContents(wc)).toBe(false)
+    lease.attach(wc)
+    expect(isLocalSiteContents(wc)).toBe(true)
+    lease.dispose()
+    expect(isLocalSiteContents(wc)).toBe(true)
   })
   it('clears only the attached management tab when its process stops', async () => {
     for (const disposed of [false, true]) {

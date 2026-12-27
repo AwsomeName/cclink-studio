@@ -8,6 +8,12 @@ import { Readable } from 'node:stream'
 import { once } from 'node:events'
 import { isRegisteredSite } from '../../shared/registered-application'
 
+// Keep the restriction through loading, redirects and disconnected pages, even without a URL.
+const localSiteContents = new WeakSet<WebContents>()
+export function isLocalSiteContents(contents: WebContents): boolean {
+  return localSiteContents.has(contents) || isRegisteredSite(contents.getURL())
+}
+
 export interface LocalSiteTarget {
   root: string
   instanceNonce?: string
@@ -159,6 +165,7 @@ export class LocalSites {
     return {
       session: ses,
       attach(wc: WebContents) {
+        localSiteContents.add(wc)
         const disconnect = () => {
           for (const socket of sockets) socket.destroy()
           if (!closed && !wc.isDestroyed()) {

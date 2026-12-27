@@ -9,7 +9,9 @@
  * - window:focusRenderer    — 从内嵌视图把原生焦点切回工作台
  */
 
-import { app, nativeTheme, type BrowserWindow } from 'electron'
+import { app, nativeImage, nativeTheme, type BrowserWindow } from 'electron'
+import { isLocalSiteContents } from '../browser/local-site'
+import { captureWindowPixels } from '../workbench/window-composite'
 import type { WindowRecorder } from '../recording/window-recorder'
 import { windowIpc, type MenuKeys } from '../../shared/ipc/window'
 import { windowIpcEvents } from '../../shared/ipc/window'
@@ -128,6 +130,35 @@ export function registerWindowIpc(
   mainWindow.on('show', notify)
   mainWindow.on('hide', notify)
   registerTrustedIpcContract(windowIpc.isForeground, trustedRendererGuard, foreground)
+
+  registerTrustedIpcContract(
+    windowIpc.captureWorkbenchTab,
+    trustedRendererGuard,
+    async (event, rect) => {
+      if (!foreground() || event.sender !== mainWindow.webContents || event.sender.isDestroyed())
+        return null
+      // CSS pixels -> window DIP. Round both edges inward to exclude adjacent panels.
+      const zoom = event.sender.getZoomFactor()
+      if (!Number.isFinite(zoom) || zoom <= 0) return null
+      const { width, height } = mainWindow.getContentBounds()
+      const x = Math.ceil(rect.x * zoom)
+      const y = Math.ceil(rect.y * zoom)
+      const right = Math.floor((rect.x + rect.width) * zoom)
+      const bottom = Math.floor((rect.y + rect.height) * zoom)
+      if (right > width || bottom > height || right <= x || bottom <= y) return null
+      try {
+        const { output, size } = await captureWindowPixels(mainWindow, {
+          region: { x, y, width: right - x, height: bottom - y },
+          canCapture: (contents) => !isLocalSiteContents(contents),
+        })
+        if (!foreground() || event.sender.isDestroyed() || event.sender.getZoomFactor() !== zoom)
+          return null
+        return nativeImage.createFromBitmap(output, size).toDataURL()
+      } catch {
+        return null
+      }
+    },
+  )
 
   registerTrustedIpcContract(windowIpc.copyContextImage, trustedRendererGuard, (event, x, y) => {
     if (!foreground() || event.sender !== mainWindow.webContents || event.sender.isDestroyed())
