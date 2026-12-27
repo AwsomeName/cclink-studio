@@ -69,6 +69,33 @@ it('cuts off later turns, rejects overlapping pages, and strips extra protocol f
 
 it.each([
   'ok',
+  'late-receipt',
+  'bad-receipt',
+  'different-edge',
+  'different-owner',
+  'second-root',
+  'thread not loaded',
+  'no rollout',
+  'thread not found',
+  'existing-branch',
+  'writer',
+  'turn-event',
+  'delta',
+  'restart',
+  'removed-during-read',
+  'poll-error',
+  'budget',
+  'remote-error',
+  'auth',
+  'not-ready',
+  'rate-limited',
+  'unreachable',
+  'not-logged-in',
+  'danger-strict',
+  'danger-auto',
+  'danger-full',
+  'other-empty',
+  'cancel-target',
   'agy',
   'missing-cursor',
   'stream-epoch',
@@ -141,6 +168,22 @@ it.each([
     includedTurnNumbers: [1],
     omittedTurns: 0,
   }
+  let events!: ReadableStreamDefaultController<Uint8Array>
+  let gone = false,
+    preexisting = false,
+    removed = false,
+    failPoll = false
+  let targetSignal: AbortSignal | undefined
+  const missing = ['thread not loaded', 'no rollout', 'thread not found'].includes(mode)
+  const danger = mode.startsWith('danger-')
+  const noRetry = [
+    'auth',
+    'not-ready',
+    'rate-limited',
+    'unreachable',
+    'not-logged-in',
+    'timeout',
+  ].includes(mode)
   const calls: string[] = []
   let checking = false
   let releaseProbe!: () => void
@@ -151,7 +194,15 @@ it.each([
   const targetRead = new Promise<void>((resolve) => {
     releaseTarget = resolve
   })
-  const chat = vi.fn(async () => {
+  const chat = vi.fn(async (method: string) => {
+    if (method === 'turn/start') return { turnId: 'first-send' }
+    if (mode === 'late-receipt') {
+      service.setChatEnabled(machine, false)
+      service.setChatEnabled(machine, true)
+    }
+    if (mode === 'bad-receipt')
+      return { threadId: 'next', handoff: { ...handoff, sourceThreadId: 'foreign' } }
+    if (missing || mode === 'existing-branch') throw Error('timeout')
     calls.push('handoff')
     if (mode === 'cached-ready-rejected')
       throw new CodexHostError('remote-error', 'private failure', { rpcCode: -32603 })
@@ -162,15 +213,17 @@ it.each([
   })
   const client = {
     supportsKnownTurns: true,
+    manifest: vi.fn(async () => ({ version: '0.55.0' })),
     openEvents: async () =>
       new ReadableStream({
         start(c) {
+          events = c
           c.enqueue(
             new TextEncoder().encode(
               JSON.stringify({
                 type: 'hello',
                 cursor:
-                  mode === 'missing-cursor'
+                  mode === 'missing-cursor' || mode === 'restart'
                     ? undefined
                     : { epoch: mode === 'stream-epoch' ? 'stream' : 'e', sequence: 1 },
               }) + '\n',
@@ -182,6 +235,7 @@ it.each([
     call: async (
       method: string,
       params: { threadId?: string; refresh?: boolean; cwd?: string },
+      options?: { signal?: AbortSignal },
     ) => {
       calls.push(
         method + (params.threadId ? '/' + params.threadId : '') + (params.refresh ? '/fresh' : ''),
@@ -190,6 +244,26 @@ it.each([
         case 'codexhost/harness/plugins/list':
           return { plugins: [{ id: external }] }
         case 'codexhost/harness/inspect':
+          if (mode === 'budget')
+            return new Promise((_, reject) => {
+              options?.signal?.addEventListener('abort', () =>
+                reject(new CodexHostError('cancelled', 'aborted')),
+              )
+            })
+          if (mode === 'not-logged-in') return { error: { code: 'authenticationRequired' } }
+          if (
+            mode === 'auth' ||
+            mode === 'not-ready' ||
+            mode === 'rate-limited' ||
+            mode === 'unreachable' ||
+            (mode === 'remote-error' && !params.refresh)
+          )
+            throw new CodexHostError(mode, 'private error')
+          if (danger)
+            return {
+              status: 'ready',
+              permissionModes: { modes: [{ id: 'default', dangerous: false }] },
+            }
           if (mode === 'cached-ready-rejected' && params.refresh) return { status: 'notInstalled' }
           if (mode === 'refresh' && !params.refresh) return { status: 'notInstalled' }
           if (mode === 'unsafe')
@@ -201,6 +275,15 @@ it.each([
           if (checking && mode === 'ok') await probe
           return { status: 'ready' }
         case 'thread/list':
+          if (checking && mode === 'ok') await probe
+          if (failPoll) {
+            failPoll = false
+            throw Error('transport')
+          }
+          if (params.cwd === '/other') return { data: [{ ...next, cwd: '/other' }] }
+          if (removed || mode === 'late-receipt' || (mode === 'existing-branch' && !preexisting))
+            return { data: [source] }
+          if (preexisting) return { data: [source, next] }
           if (params.cwd?.endsWith('/.cclink-no-such-folder')) return { data: [] }
           if (mode === 'wrong-cwd' || mode === 'cached-ready-rejected') return { data: [source] }
           if (chat.mock.calls.length && failAlias) {
@@ -212,7 +295,19 @@ it.each([
             data: chat.mock.calls.length && !nativeTarget ? [next, ...more, source] : [source],
           }
         case 'thread/read':
+          if (gone && params.threadId === source.id) throw new CodexHostError('remote-error', mode)
+          if (mode === 'other-empty' && params.threadId?.startsWith('empty-'))
+            throw new CodexHostError('remote-error', 'thread not found')
           if (params.threadId === 'next') {
+            if (mode === 'removed-during-read') {
+              await service['directory'].refresh(machine, ref.path)
+              removed = true
+              await service['directory'].refresh(machine, ref.path)
+            }
+            if (mode === 'cancel-target') {
+              targetSignal = options?.signal
+              await targetRead
+            }
             if (mode === 'ok') await targetRead
             if (mode === 'wrong-cwd') return { thread: { ...next, cwd: '/other' } }
             if (mode === 'target-archived') return { thread: { ...next, archived: true } }
@@ -234,6 +329,9 @@ it.each([
             failOwnership = false
             throw new CodexHostError('remote-error', 'ownership', { rpcCode: -32601 })
           }
+          if (mode === 'cancel-target') throw Error('ownership failed')
+          if (mode === 'different-owner' && calls.filter((m) => m === method).length !== 2)
+            return { threads: [{ threadId: 'next', harnessId: 'antigravity' }] }
           if (mode === 'wrong-owner')
             return { threads: [{ threadId: 'next', harnessId: 'antigravity' }] }
           if (mode === 'revoke-target') store.setChatEnabled(machine, false)
@@ -247,7 +345,12 @@ it.each([
           return params.threadId === 'next' || params.threadId === 'other-9'
             ? {
                 harnessId: destination,
-                handoff: mode === 'mismatch' ? { ...handoff, sourceThreadId: 'foreign' } : handoff,
+                handoff:
+                  mode === 'different-edge'
+                    ? { ...handoff, createdAtMs: 41 }
+                    : mode === 'mismatch'
+                      ? { ...handoff, sourceThreadId: 'foreign' }
+                      : handoff,
               }
             : {}
         default:
@@ -256,13 +359,42 @@ it.each([
     },
     snapshot: async (id: string) => {
       calls.push('snapshot')
+      if (id === source.id && ['turn-event', 'delta', 'restart'].includes(mode)) {
+        const changed = (epoch: string, sequence: number) =>
+          events.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify({
+                type: 'changed',
+                threadId: id,
+                method: mode === 'turn-event' ? 'turn/started' : 'item/agentMessage/delta',
+                cursor: { epoch, sequence },
+              }) + '\n',
+            ),
+          )
+        changed('e', 2)
+        if (mode === 'restart') changed('new', 3)
+        await new Promise((resolve) => setImmediate(resolve))
+        if (mode === 'restart') await service.checkHandoff(ref)
+      }
+      if (id === source.id && (mode === 'existing-branch' || mode === 'poll-error')) {
+        preexisting = mode === 'existing-branch'
+        failPoll = mode === 'poll-error'
+        await service['directory'].refresh(machine, ref.path).catch(() => {})
+      }
       if (mode === 'revoke') store.setChatEnabled(machine, false)
       if (mode === 'regrant') {
         service.setChatEnabled(machine, false)
         service.setChatEnabled(machine, true)
       }
       return {
-        thread: id === 'next' ? next : source,
+        thread:
+          id === 'next'
+            ? next
+            : mode === 'writer'
+              ? { ...source, nativeSendError: 'active writer' }
+              : source,
+        configuration:
+          danger && id === 'next' ? { effectivePermissionModeId: 'bypassPermissions' } : undefined,
         cursor: { epoch: mode === 'wrong-epoch' ? 'other' : 'e' },
         activeTurnId: mode === 'approval' ? 't' : undefined,
         turnsPage: { data: id === 'next' ? [] : [{ id: 't', status: 'completed', items: [] }] },
@@ -273,7 +405,19 @@ it.each([
   const service = new CodexHostSessionService({
     store,
     permissionMode: () =>
-      ['full', 'many', 'lost', 'after-write'].includes(mode) ? 'full' : 'strict',
+      [
+        'full',
+        'many',
+        'lost',
+        'after-write',
+        'late-receipt',
+        'bad-receipt',
+        'danger-full',
+      ].includes(mode)
+        ? 'full'
+        : mode === 'danger-auto'
+          ? 'auto'
+          : 'strict',
     connections: {
       list: () => [],
       get: () => ({
@@ -304,9 +448,42 @@ it.each([
     await service['directory'].refresh(machine, ref.path)
     calls.length = 0
     checking = true
+    const dir = service['directory']
+    if (mode === 'other-empty') {
+      for (let i = 0; i < 9; i++) {
+        const row = { ...target, id: 'empty-' + i, machineId: machine, harness: 'codex' }
+        dir.attach(
+          row,
+          handoffOf({ ...data, sourceHarnessId: external, targetHarnessId: 'codex' }, row)!,
+        )
+      }
+    }
+    if (mode === 'budget') {
+      vi.useFakeTimers()
+      const settled = vi.fn()
+      const outcome = service.handoff(input).then(settled, settled)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(calls).not.toContain('codexhost/harness/inspect/fresh')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toContain('codexhost/harness/inspect/fresh')
+      await vi.advanceTimersByTimeAsync(7999)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'FAILED', message: '远端检测超时' }),
+      )
+      await outcome
+      expect(chat).not.toHaveBeenCalled()
+      return
+    }
     if (
+      danger ||
       [
         'ok',
+        'delta',
+        'other-empty',
+        'remote-error',
+        'poll-error',
         'full',
         'refresh',
         'new-alias',
@@ -346,16 +523,24 @@ it.each([
       )
       expect(stages.at(-1)).toMatch(/"stage":"total","result":"ok","durationMs":\d+/)
       expect(calls.filter((method) => method.endsWith('/fresh'))).toHaveLength(
-        mode === 'refresh' ? 1 : 0,
+        ['refresh', 'remote-error'].includes(mode) ? 1 : 0,
       )
       expect(calls.filter((method) => method === 'thread/list')).toHaveLength(
-        mode === 'new-alias' ? 3 : 1,
+        ['new-alias', 'poll-error'].includes(mode) ? 3 : 1,
       )
       expect(calls.filter((method) => method === 'thread/read/native-source')).toHaveLength(1)
       if (nativeTarget) {
         expect(calls.some((method) => method.startsWith('codexhost/harness/'))).toBe(false)
         expect(calls).toHaveLength(7)
-      } else if (mode !== 'new-alias') expect(calls).toHaveLength(mode === 'refresh' ? 11 : 10)
+      } else if (!['new-alias', 'poll-error'].includes(mode))
+        expect(calls).toHaveLength(['refresh', 'remote-error'].includes(mode) ? 11 : 10)
+      if (mode === 'poll-error')
+        expect((await service.listWorkspace(ref)).listError).toBeUndefined()
+      if (mode === 'other-empty') {
+        expect(dir.get('empty-8')).toBeTruthy()
+        await dir.refresh(machine, ref.path)
+        expect(dir.get('empty-8')).toBeNull()
+      }
       const beforeOpen = calls.length
       expect(
         (await service.listWorkspace(ref)).sessions.find((row) => row.id === 'next')?.handoff,
@@ -373,9 +558,57 @@ it.each([
         },
         expect.anything(),
       )
+      if (danger) expect(service['runtime'](sessionKey(result)).participated).toBe(true)
+      if (mode === 'danger-full') {
+        await expect(
+          service.sendMessage({ sessionId: sessionKey(result), text: 'next' }),
+        ).resolves.toMatchObject({ turnId: 'first-send' })
+        expect(chat.mock.calls.map(([method]) => method)).toEqual([
+          'codexhost/thread/handoff',
+          'turn/start',
+        ])
+        return
+      }
       await expect(
         service.sendMessage({ sessionId: sessionKey(result), text: 'next' }),
       ).rejects.toMatchObject({ code: 'UNATTENDED' })
+    } else if (
+      missing ||
+      [
+        'late-receipt',
+        'bad-receipt',
+        'different-edge',
+        'different-owner',
+        'existing-branch',
+        'second-root',
+        'removed-during-read',
+        'cancel-target',
+      ].includes(mode)
+    ) {
+      if (mode === 'second-root') await dir.refresh(machine, '/other')
+      await expect(service.handoff(input)).rejects.toMatchObject({ code: 'HANDOFF_UNKNOWN' })
+      if (missing) {
+        gone = true
+        expect((await service.readSession(sessionId, false, false)).removed).toBe(true)
+        if (mode === 'thread not found') {
+          await service.forgetRemoved(sessionId)
+          await dir.refresh(machine, ref.path)
+        }
+        gone = false
+      }
+      await expect(service.handoff(input)).rejects.toMatchObject({ code: 'HANDOFF_UNKNOWN' })
+      if (mode === 'cancel-target') expect(targetSignal?.aborted).toBe(true)
+      else if (mode === 'removed-during-read') expect(dir.get('next')).toBeNull()
+      else {
+        const matches = await service.reconcileHandoff(sessionId)
+        if (missing || mode === 'late-receipt' || mode === 'bad-receipt') {
+          expect(matches.map((m) => m.id)).toEqual(['next'])
+          expect(service['runtime'](sessionKey(matches[0]!)).participated).not.toBe(true)
+        } else {
+          expect(matches).toEqual([])
+          await expect(service.handoff(input)).rejects.toMatchObject({ code: 'HANDOFF_UNKNOWN' })
+        }
+      }
     } else if (mode === 'invalid-target') {
       await expect(service.handoff(input)).rejects.toMatchObject({
         code: 'FAILED',
@@ -419,14 +652,43 @@ it.each([
           expect(service['coversFollowUps'](match)).toBe(mode === 'after-write')
       }
     } else {
-      await expect(service.handoff(input)).rejects.toThrow()
-      if (mode === 'unsafe') expect(calls).toContain('codexhost/harness/inspect/fresh')
-      if (mode === 'timeout') expect(calls).not.toContain('codexhost/harness/inspect/fresh')
+      const pending = service.handoff(input)
+      if (['turn-event', 'restart', 'wrong-epoch'].includes(mode))
+        await expect(pending).rejects.toMatchObject({ code: 'STALE' })
+      else if (mode === 'writer')
+        await expect(pending).rejects.toMatchObject({ code: 'BUSY_ELSEWHERE' })
+      else await expect(pending).rejects.toThrow()
+      if (mode === 'restart') {
+        expect(client.manifest).toHaveBeenCalled()
+        expect((await service.listWorkspace(ref)).canHandoff).toBe(true)
+      }
+      if (mode === 'unsafe') {
+        expect(calls).toContain('codexhost/harness/inspect/fresh')
+        const logs = getMainDiagnosticLogSnapshot()
+          .entries.slice(-5)
+          .map((e) => e.message)
+          .join(' ')
+        expect(logs).toContain('"stage":"refresh","result":"unavailable"')
+        expect(logs).toContain('"stage":"readiness","result":"unavailable"')
+      }
+      if (noRetry) expect(calls).not.toContain('codexhost/harness/inspect/fresh')
       expect(chat).not.toHaveBeenCalled()
       return
     }
     expect(chat).toHaveBeenCalledTimes(1)
+    if (mode === 'wrong-owner' || mode === 'mismatch') {
+      const log = getMainDiagnosticLogSnapshot()
+        .entries.slice(-10)
+        .map((e) => e.message)
+        .join(' ')
+      expect(log).toContain(
+        mode === 'wrong-owner'
+          ? '"stage":"ownership","result":"mismatch"'
+          : '"stage":"inspect","result":"mismatch"',
+      )
+    }
   } finally {
+    if (mode === 'budget') vi.useRealTimers()
     releaseProbe()
     releaseTarget()
     service.dispose()
@@ -531,7 +793,11 @@ it('keeps a verified receipt across an older in-flight list, then resumes normal
   const directory = new CodexHostThreadDirectory({
     client: () =>
       ({
-        call: async (method: string) => (method === 'thread/list' ? list() : { parents: {} }),
+        call: async (method: string) => {
+          if (method === 'thread/list') return list()
+          if (method === 'thread/read') throw new CodexHostError('remote-error', 'thread not found')
+          return { parents: {} }
+        },
       }) as unknown as CodexHostClient,
     changed: () => {},
     reachable: () => true,
@@ -595,6 +861,85 @@ it.each(['archived', 'deleted'])(
       expect(directory.get(sessionKey(row))).toBeNull()
     } finally {
       directory.dispose()
+    }
+  },
+)
+
+it.each(['listed', 'archived', 'deleted', 'owner', 'cwd'])(
+  'revalidates unlisted external receipts across cache recovery and pagination (%s)',
+  async (status) => {
+    const root = mkdtempSync(join(tmpdir(), 'host-switch-'))
+    const row = { ...target, machineId: '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11' }
+    const thread = { id: row.id, cwd: row.workspacePath, modelProvider: 'codexhost' }
+    const edge = handoffOf(data, row)!
+    let phase = 'initial'
+    const client = {
+      call: vi.fn(async (method: string, params: { cursor?: string }) => {
+        if (method === 'thread/list') {
+          if (phase === 'listed')
+            return params.cursor ? { data: [thread] } : { data: [], nextCursor: 'page-2' }
+          return { data: [] }
+        }
+        if (method === 'thread/read') {
+          if (phase === 'offline') throw new CodexHostError('unreachable', 'thread not found')
+          if (phase === 'deleted') throw new CodexHostError('remote-error', 'thread not found')
+          return {
+            thread: {
+              ...thread,
+              archived: phase === 'archived',
+              cwd: phase === 'cwd' ? '/foreign' : thread.cwd,
+            },
+          }
+        }
+        if (method === 'codexhost/thread/ownership/list')
+          return {
+            threads: [
+              { threadId: row.id, harnessId: phase === 'owner' ? 'antigravity' : row.harness },
+            ],
+          }
+        if (method === 'codexhost/thread/inspect') return { harnessId: row.harness, handoff: data }
+        throw Error(method)
+      }),
+    }
+    const open = () =>
+      new CodexHostThreadDirectory({
+        userDataPath: root,
+        client: () => client as unknown as CodexHostClient,
+        changed: () => {},
+        reachable: () => true,
+        describeError: () => '',
+      })
+    let dir = open()
+    const refresh = async () => (await dir.refresh(row.machineId, row.workspacePath)).sessions
+    try {
+      await refresh()
+      expect(dir.attach(row, edge, thread)).toBe(true)
+      expect((await refresh())[0]?.handoff).toEqual(edge)
+      phase = 'offline'
+      expect((await refresh())[0]?.handoff).toEqual(edge)
+      dir.dispose()
+      dir = open()
+      expect(await refresh()).toEqual([])
+      expect(dir.get(row.id)).toBeNull()
+      dir.dispose()
+      dir = open()
+      phase = 'restored'
+      expect((await refresh())[0]?.handoff).toEqual(edge)
+      phase = status
+      if (status === 'listed') {
+        expect((await refresh())[0]?.handoff).toEqual(edge)
+        expect((await dir.more(row.machineId, row.workspacePath)).sessions[0]?.handoff).toEqual(
+          edge,
+        )
+        phase = 'gone-from-list'
+        client.call.mockClear()
+      }
+      expect(await refresh()).toEqual([])
+      if (status === 'listed')
+        expect(client.call.mock.calls.map(([m]) => m)).not.toContain('thread/read')
+    } finally {
+      dir.dispose()
+      rmSync(root, { recursive: true, force: true })
     }
   },
 )

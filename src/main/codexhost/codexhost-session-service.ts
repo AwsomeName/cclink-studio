@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { AgentModelCatalog, AgentRuntimeModelOption } from '../../shared/agent-model'
 import { agyModelPool } from '../agent-core/backends/agy-backend'
 import {
@@ -214,9 +215,11 @@ interface SessionRuntime {
     checked: Map<string, CodexHostSessionSummary['handoff']>
     checkedScope?: AbortController
     targetId?: string
+    receipt?: CodexHostSessionSummary['handoff']
     checkReadiness?: boolean
     boundary: number
   }
+  turnRevision?: number
   switchingModel?: boolean
   submitting?: boolean
   home?: { command: string; turnId?: string }
@@ -277,11 +280,17 @@ export class CodexHostSessionError extends Error {
 }
 
 // Stage names are constants. Never include Host replies, thread IDs or exception text.
-async function handoffStage<T>(stage: string, action: () => Promise<T>): Promise<T> {
+async function handoffStage<T>(
+  stage: string,
+  action: () => Promise<T>,
+  classify?: (value: T) => 'ok' | 'unavailable' | 'mismatch',
+): Promise<T> {
   const start = performance.now()
   let result = 'ok'
   try {
-    return await action()
+    const value = await action()
+    result = classify?.(value) ?? 'ok'
+    return value
   } catch (error) {
     result =
       error instanceof CodexHostSessionError || error instanceof CodexHostError
@@ -626,11 +635,14 @@ export class CodexHostSessionService {
     machineId: string,
     selectedId?: string,
     refresh: boolean | 'if-needed' = false,
+    signal?: AbortSignal,
   ) {
     const connection = this.connection(machineId)
     const client = this.createClient(connection)
     const { plugins } = record(
-      await this.remote(connection, () => client.call('codexhost/harness/plugins/list', {})),
+      await this.remote(connection, () =>
+        client.call('codexhost/harness/plugins/list', {}, { signal }),
+      ),
     )
     const names = new Map([['codex', 'Codex']])
     for (const plugin of Array.isArray(plugins) ? plugins : []) {
@@ -659,20 +671,39 @@ export class CodexHostSessionService {
     )
     const external = await Promise.all(
       entries.map(async ([id, name]) => {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 8000)
-        try {
-          const inspect = async (fresh: boolean) =>
-            inspectSessionOption(
-              id,
-              name,
-              await inspectCodexHostHarness(client, id, { signal: controller.signal }, fresh),
+        const inspect = async (fresh: boolean, budget = 8000) => {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), budget)
+          try {
+            const request = signal
+              ? AbortSignal.any([signal, controller.signal])
+              : controller.signal
+            return await inspectCodexHostHarness(client, id, { signal: request }, fresh)
+          } catch (error) {
+            if (
+              !fresh &&
+              refresh === 'if-needed' &&
+              (controller.signal.aborted ||
+                (error instanceof CodexHostError && error.code === 'remote-error'))
             )
-          const option = await inspect(refresh === true)
-          // Share the eight-second deadline. A failed transport or auth check is never retried.
-          if (refresh === 'if-needed' && !option.ready && !controller.signal.aborted)
-            return await handoffStage('refresh', () => inspect(true))
-          return option
+              return { status: 'error' as const }
+            if (controller.signal.aborted) throw new CodexHostError('timeout', '远端检测超时')
+            throw error
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        try {
+          const cached = await inspect(refresh === true, refresh === 'if-needed' ? 2000 : 8000)
+          const option = inspectSessionOption(id, name, cached)
+          if (refresh !== 'if-needed' || option.ready || cached.status === 'not-logged-in')
+            return option
+          signal?.throwIfAborted()
+          return await handoffStage(
+            'refresh',
+            async () => inspectSessionOption(id, name, await inspect(true)),
+            (option) => (option.ready ? 'ok' : 'unavailable'),
+          )
         } catch (error) {
           if (
             error instanceof CodexHostError &&
@@ -680,14 +711,9 @@ export class CodexHostSessionService {
           )
             throw this.mapError(error, connection)
           const option = inspectSessionOption(id, name, { status: 'error' })
-          if (
-            controller.signal.aborted ||
-            (error instanceof CodexHostError && error.code === 'timeout')
-          )
+          if (error instanceof CodexHostError && error.code === 'timeout')
             option.reason = '远端检测超时'
           return option
-        } finally {
-          clearTimeout(timer)
         }
       }),
     )
@@ -761,13 +787,17 @@ export class CodexHostSessionService {
     }
   }
 
-  private clearRuntime(id: string) {
+  private clearRuntime(id: string, forgetMachine = false) {
     const runtime = this.runtimes.get(id)
     if (!runtime) return
     this.invalidate(runtime)
     for (const link of this.links.values()) link.recent?.forget(id)
     this.images.forget(id)
+    // A missing Thread (including "not loaded") says nothing about an outstanding write.
+    if (!forgetMachine && runtime.submitting && runtime.unresolvedHandoff) return
     this.runtimes.delete(id)
+    if (!forgetMachine && runtime.unresolvedHandoff)
+      this.runtime(id).unresolvedHandoff = runtime.unresolvedHandoff
   }
 
   permissionsChanged(machineId?: string) {
@@ -1330,10 +1360,17 @@ export class CodexHostSessionService {
     return row
   }
 
-  private async verifyHandoffThread(client: CodexHostClient, row: CodexHostSessionSummary) {
+  private async verifyHandoffThread(
+    client: CodexHostClient,
+    row: CodexHostSessionSummary,
+    signal?: AbortSignal,
+  ) {
     const thread = record(
-      record(await client.call('thread/read', { threadId: row.id, includeTurns: false })).thread,
+      record(
+        await client.call('thread/read', { threadId: row.id, includeTurns: false }, { signal }),
+      ).thread,
     )
+    signal?.throwIfAborted()
     if (
       thread.id !== row.id ||
       !text(thread.cwd) ||
@@ -1350,8 +1387,9 @@ export class CodexHostSessionService {
       !this.directory.get(sessionKey(row)) &&
       !(await this.directory.ownsCwd(row.machineId, row.workspacePath, text(thread.cwd)!))
     ) {
+      signal?.throwIfAborted()
       const list = await handoffStage('alias', () =>
-        this.directory.refresh(row.machineId, row.workspacePath),
+        this.directory.refresh(row.machineId, row.workspacePath, true),
       )
       if (
         !list.sessions.some(
@@ -1374,9 +1412,7 @@ export class CodexHostSessionService {
     const { connection, client } = this.chatClient(source.machineId)
     const link = this.links.get(connection.id)
     const attempt = link?.attempt
-    // Stream cursors are optional. Compare each epoch with its own source:
-    // this connection's stream here and the live session snapshot before submit.
-    const streamEpoch = link?.cursor?.epoch
+    const scope = link?.handoffScope
     const resets = link?.resets
     const runtime = this.runtime(key)
     const generation = runtime.generation
@@ -1391,6 +1427,7 @@ export class CodexHostSessionService {
     if (
       !link ||
       !attempt ||
+      !scope ||
       !this.handoffAvailable(connection.id) ||
       ref.endpointId !== source.machineId ||
       ref.path !== source.workspacePath ||
@@ -1417,7 +1454,7 @@ export class CodexHostSessionService {
         this.runtimes.get(key) !== runtime ||
         runtime.generation !== generation ||
         !this.handoffAvailable(connection.id) ||
-        (streamEpoch !== undefined && link.cursor?.epoch !== streamEpoch) ||
+        link.handoffScope !== scope ||
         row.harness !== source.harness ||
         row.worktree ||
         row.handoffUnavailable ||
@@ -1427,18 +1464,27 @@ export class CodexHostSessionService {
     }
     current(false)
     runtime.submitting = true
+    const probe = new AbortController()
     try {
-      const [before] = await Promise.all([
-        handoffStage('directory', () => this.directory.refresh(connection.id, ref.path)),
+      const [before, options] = await Promise.all([
+        handoffStage('directory', () => this.directory.refresh(connection.id, ref.path, true)),
         target === 'codex'
           ? undefined
-          : handoffStage('readiness', async () => {
-              const [option] = await this.discover(connection.id, target, 'if-needed')
-              if (!option?.verified || !option.ready)
-                throw new CodexHostSessionError('FAILED', option?.reason || '目标 AI 未就绪')
-            }),
+          : handoffStage(
+              'readiness',
+              () =>
+                this.discover(
+                  connection.id,
+                  target,
+                  'if-needed',
+                  AbortSignal.any([probe.signal, scope.signal]),
+                ),
+              ([option]) => (option?.verified && option.ready ? 'ok' : 'unavailable'),
+            ),
       ])
       current()
+      if (target !== 'codex' && (!options?.[0]?.verified || !options[0].ready))
+        throw new CodexHostSessionError('FAILED', options?.[0]?.reason || '目标 AI 未就绪')
       const listed = this.mergeSessions(connection.id, ref.path, before).find(
         (row) => row.id === source.id,
       )
@@ -1451,29 +1497,38 @@ export class CodexHostSessionService {
       )
         throw new CodexHostSessionError('STALE', '主机列表未确认原会话')
       // Check the live boundary last. The same verified thread/read selects snapshot vs history.
-      const view = await handoffStage('source', () => this.readSession(key, true, 'handoff'))
-      const last = view.turns.at(-1)
-      const index = view.turns.map((t) => t.state).lastIndexOf('completed')
-      if (
-        runtime.elsewhere ||
-        view.epoch !== input.epoch ||
-        view.historyIncomplete ||
-        view.removed ||
-        view.activeTurnId ||
-        view.interactions.length ||
-        last?.id !== input.turnId ||
-        !['completed', 'failed', 'interrupted'].includes(last.state) ||
-        index < 0 ||
-        view.turns[index]?.id !== input.completedTurnId
-      )
-        throw new CodexHostSessionError(
-          'STALE',
-          '交接点已变化，请等待本轮成功结束或重新选择已完成轮次',
+      const revision = runtime.turnRevision
+      const index = await handoffStage('source', async () => {
+        const view = await this.readSession(key, true, 'handoff')
+        const last = view.turns.at(-1)
+        const index = view.turns.map((t) => t.state).lastIndexOf('completed')
+        if (
+          runtime.elsewhere ||
+          view.epoch !== input.epoch ||
+          view.historyIncomplete ||
+          view.removed ||
+          view.activeTurnId ||
+          view.interactions.length ||
+          last?.id !== input.turnId ||
+          !['completed', 'failed', 'interrupted'].includes(last.state) ||
+          index < 0 ||
+          view.turns[index]?.id !== input.completedTurnId
         )
+          throw new CodexHostSessionError(
+            'STALE',
+            '交接点已变化，请等待本轮成功结束或重新选择已完成轮次',
+          )
+        return index
+      })
       current()
+      if (runtime.turnRevision !== revision)
+        throw new CodexHostSessionError('STALE', '交接点已变化')
       const pending: NonNullable<SessionRuntime['unresolvedHandoff']> = {
         input,
-        previous: new Set(before.sessions.map((s) => s.id)),
+        previous: new Set([
+          ...before.sessions.map((s) => s.id),
+          ...this.directory.ids(connection.id, ref.path),
+        ]),
         checked: new Map(),
         boundary: index + 1,
       }
@@ -1496,14 +1551,13 @@ export class CodexHostSessionService {
         acknowledged = true
         const id = text(result.threadId)
         if (!id || id.length > 128 || pending.previous.has(id)) throw uncertain()
+        // Retain a late ID for read-only lookup. Only a receipt accepted by the
+        // original authorization generation can establish participation.
         pending.targetId = id
         current()
-        // A stream event may already have listed the new target.
-        const targetRow =
-          this.directory.get(sessionKey({ ...source, id })) ??
-          this.pendingTarget(source, id, target)
-        if (!targetRow || targetRow.harness !== target || targetRow.worktree) throw uncertain()
-        const receipt = handoffOf(result.handoff, targetRow)
+        const row = this.pendingTarget(source, id, target)
+        if (!row) throw uncertain()
+        const receipt = handoffOf(result.handoff, row)
         if (
           !receipt ||
           receipt.sourceId !== key ||
@@ -1511,29 +1565,17 @@ export class CodexHostSessionService {
           receipt.boundary !== pending.boundary
         )
           throw uncertain()
-        const [thread, edge, owned] = await Promise.all([
-          handoffStage('target', () =>
-            this.verifyHandoffThread(client, { ...targetRow, handoff: receipt }),
-          ),
-          handoffStage('inspect', () => inspectHandoff(client, targetRow, attempt.signal)),
-          target === 'codex' ||
-            handoffStage('ownership', () =>
-              this.directory.confirmHarness(client, targetRow, attempt.signal),
-            ),
-        ])
-        current()
-        if (
-          !owned ||
-          !edge ||
-          JSON.stringify(edge) !== JSON.stringify(receipt) ||
-          this.owners(id, connection.id).some(
-            (row) => row.workspacePath !== ref.path || row.worktree,
-          ) ||
-          !this.directory.attach(targetRow, edge, thread)
+        pending.receipt = receipt
+        const verified = await this.verifyHandoffTarget(
+          client,
+          source,
+          row,
+          pending,
+          current,
+          scope.signal,
         )
-          throw uncertain()
-        const verified = this.ordinaryThread(sessionKey(targetRow))
-        this.runtime(sessionKey(verified)).participated = true
+        current()
+        if (!verified) throw uncertain()
         runtime.unresolvedHandoff = undefined
         return verified
       } catch (error) {
@@ -1559,6 +1601,7 @@ export class CodexHostSessionService {
         throw uncertain()
       }
     } finally {
+      probe.abort()
       runtime.submitting = false
     }
   }
@@ -1570,6 +1613,8 @@ export class CodexHostSessionService {
     id: string,
     harness: CodexHostHandoffInput['target'],
   ): CodexHostSessionSummary | undefined {
+    const listed = this.directory.get(sessionKey({ ...source, id }))
+    if (listed) return listed.harness === harness ? listed : undefined
     if (this.owners(id, source.machineId).length) return
     const createdAt = this.now()
     return {
@@ -1585,6 +1630,69 @@ export class CodexHostSessionService {
     }
   }
 
+  private async verifyHandoffTarget(
+    client: CodexHostClient,
+    source: CodexHostSessionSummary,
+    row: CodexHostSessionSummary,
+    pending: NonNullable<SessionRuntime['unresolvedHandoff']>,
+    current: () => void,
+    scope: AbortSignal,
+  ) {
+    const { machineId, workspacePath, id, harness } = row
+    const key = sessionKey(row)
+    const conflict = () =>
+      this.options.store.isHidden(key) ||
+      this.options.store.relayOwner(key) ||
+      this.owners(id, machineId).some(
+        (item) => item.workspacePath !== workspacePath || item.worktree || item.harness !== harness,
+      )
+    if (row.worktree || harness !== pending.input.target || conflict()) return
+    const receipt = pending.receipt ?? pending.checked.get(id)
+    if (
+      !receipt ||
+      receipt.sourceId !== sessionKey(source) ||
+      receipt.sourceHarness !== source.harness ||
+      receipt.boundary !== pending.boundary
+    )
+      return
+    const check = new AbortController()
+    const signal = AbortSignal.any([scope, check.signal])
+    const stop = this.directory.watchRemoval(key, check)
+    try {
+      const [thread, edge, owned] = await Promise.all([
+        handoffStage('target', () =>
+          this.verifyHandoffThread(client, { ...row, handoff: receipt }, signal),
+        ),
+        handoffStage(
+          'inspect',
+          () => inspectHandoff(client, row, signal),
+          (edge) => (isDeepStrictEqual(edge, receipt) ? 'ok' : 'mismatch'),
+        ),
+        harness === 'codex' ||
+          handoffStage(
+            'ownership',
+            () => this.directory.confirmHarness(client, row, signal),
+            (value) => (value ? 'ok' : 'mismatch'),
+          ),
+      ])
+      current()
+      if (!owned || !edge || !isDeepStrictEqual(edge, receipt)) return
+      if (this.directory.hasError(machineId, workspacePath)) {
+        await handoffStage('directory', () =>
+          this.directory.refresh(machineId, workspacePath, true),
+        )
+        current()
+      }
+      if (signal.aborted || conflict() || !this.directory.attach(row, edge, thread)) return
+      const verified = this.ordinaryThread(key)
+      if (pending.receipt && pending.targetId === id) this.runtime(key).participated = true
+      return verified
+    } finally {
+      stop()
+      check.abort()
+    }
+  }
+
   async reconcileHandoff(key: string) {
     const source = this.ordinaryThread(key)
     const runtime = this.runtime(key)
@@ -1596,6 +1704,7 @@ export class CodexHostSessionService {
     const link = this.links.get(connection.id)
     const attempt = link?.attempt
     const scope = link?.handoffScope
+    if (!scope) throw new CodexHostSessionError('STALE', '会话状态已变化，请重新核对')
     const current = () => {
       this.assertSendConnection(connection, attempt)
       this.requireChat(connection.id)
@@ -1611,7 +1720,7 @@ export class CodexHostSessionService {
         throw new CodexHostSessionError('STALE', '会话状态已变化，请重新核对')
     }
     current()
-    const list = await this.directory.refresh(source.machineId, source.workspacePath)
+    const list = await this.directory.refresh(source.machineId, source.workspacePath, true)
     current()
     const candidates = list.sessions.filter(
       (row) =>
@@ -1620,8 +1729,8 @@ export class CodexHostSessionService {
         !pending.previous.has(row.id) &&
         (!pending.targetId || pending.targetId === row.id),
     )
-    if (!candidates.length && pending.input.target === 'codex' && pending.targetId) {
-      const candidate = this.pendingTarget(source, pending.targetId, 'codex')
+    if (!candidates.length && pending.targetId) {
+      const candidate = this.pendingTarget(source, pending.targetId, pending.input.target)
       if (candidate) candidates.push(candidate)
     }
     // Read at most ten new candidates per check. A partial scan cannot establish uniqueness.
@@ -1631,32 +1740,27 @@ export class CodexHostSessionService {
     }
     let remaining = 10
     for (const row of candidates) {
-      if (pending.checked.has(row.id)) continue
+      if (pending.receipt || pending.checked.has(row.id)) continue
       if (remaining === 0)
         throw new CodexHostSessionError('STALE', '候选较多，请继续核对交接结果，未再次创建')
       remaining--
-      const edge = await inspectHandoff(client, row, scope?.signal)
+      const edge = await inspectHandoff(client, row, scope.signal)
       current()
       pending.checked.set(row.id, edge)
     }
     const verified: CodexHostSessionSummary[] = []
     for (const row of candidates) {
-      const edge = pending.checked.get(row.id)
-      if (
-        edge?.sourceId !== key ||
-        edge.boundary !== pending.boundary ||
-        edge.sourceHarness !== source.harness
+      if (!pending.targetId && !this.directory.get(sessionKey(row))) continue
+      const match = await this.verifyHandoffTarget(
+        client,
+        source,
+        row,
+        pending,
+        current,
+        scope.signal,
       )
-        continue
-      await this.verifyHandoffThread(client, { ...row, handoff: edge })
       current()
-      if (this.directory.attach(row, edge)) {
-        const verifiedRow = this.ordinaryThread(sessionKey(row))
-        // Matching a source and boundary alone cannot prove Studio created this branch.
-        // Without a receipt ID keep ordinary lineage and first-send permission checks.
-        if (pending.targetId === row.id) this.runtime(sessionKey(verifiedRow)).participated = true
-        verified.push(verifiedRow)
-      }
+      if (match) verified.push(match)
     }
     pending.checked.clear()
     if (verified.length) runtime.unresolvedHandoff = undefined
@@ -1908,6 +2012,8 @@ export class CodexHostSessionService {
           ? await client.snapshot(session.id, { knownTurns: knownTurns(page) })
           : await client.snapshot(session.id)
         await this.requireOwnCwd(session, record(snapshot.thread))
+        if (handoff && heldElsewhere(text(record(snapshot.thread).nativeSendError)))
+          throw busyElsewhere()
         const matches =
           cache &&
           record(snapshot.cursor).epoch === cache.epoch &&
@@ -2524,7 +2630,11 @@ export class CodexHostSessionService {
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
     for (const id of this.runtimes.keys())
-      if (this.machineOf(id) === machineId) this.clearRuntime(id)
+      if (
+        this.machineOf(id) === machineId ||
+        this.runtimes.get(id)?.unresolvedHandoff?.input.ref.endpointId === machineId
+      )
+        this.clearRuntime(id, true)
     this.options.store.forgetMachine(machineId, this.directory.forgetMachine(machineId))
   }
 
@@ -3643,6 +3753,11 @@ export class CodexHostSessionService {
         noteMethod = 'thread/started'
     }
     if (threadId && owners.length) {
+      if (isFollowUpEvent || method === 'turn/start')
+        for (const row of owners) {
+          const runtime = this.runtimes.get(sessionKey(row))
+          if (runtime?.submitting) runtime.turnRevision = (runtime.turnRevision ?? 0) + 1
+        }
       if (method === 'turn/completed') this.options.onTurnSettled?.(machineId)
       if (isFollowUpEvent)
         for (const row of owners) {
