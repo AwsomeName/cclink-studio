@@ -1666,8 +1666,12 @@ describe('CodexHostSessionService', () => {
       client.snapshot.mockResolvedValueOnce({ activeTurnId: null, turnsPage: { data: [] } })
       await service.sendMessage({ sessionId: 'th1', text: 'continue' })
       expect(store.get('th1')).toBeNull()
+      client.snapshot.mockResolvedValueOnce({ ...approvalSnapshot(), interactions: [] })
+      expect((await service.readSession('th1')).activeTurnId).toBe('t1')
+      expect(service.connectionBusy(MACHINE)).toBe(true)
       client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', message))
       await service.readSession('th1')
+      expect(service.connectionBusy(MACHINE)).toBe(false)
       client.snapshot.mockResolvedValue(followUp())
       const recovered = message === 'thread not loaded'
       expect((await service.readSession('th1')).approval?.owned).toBe(recovered)

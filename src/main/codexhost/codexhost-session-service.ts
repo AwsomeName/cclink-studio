@@ -2192,6 +2192,12 @@ export class CodexHostSessionService {
         if (missing === 'unloaded') {
           this.invalidate(runtime)
           runtime.approval = undefined
+          // Drop stale activity without losing participation, command checks or pending receipts.
+          runtime.hasPendingWork = false
+          runtime.activeTurn = undefined
+          runtime.stopping.clear()
+          runtime.elsewhere = undefined
+          runtime.retrying = false
         } else this.clearRuntime(key)
         return { session, link, turns: [], interactions: [], removed: true }
       }
