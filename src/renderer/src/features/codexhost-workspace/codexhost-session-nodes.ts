@@ -4,6 +4,7 @@ import {
   type CodexHostSessionSummary,
 } from '@shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { isConversationTab, useTabStore } from '../../stores/tab-store'
 import {
   projectSessions,
   type LogicalSession,
@@ -41,15 +42,30 @@ export function codexHostRelation(session: CodexHostSessionSummary): SessionRela
 export interface CodexHostNode extends SessionNode {
   session: CodexHostSessionSummary
   activity?: CodexHostSessionActivity
+  pendingAction?: boolean
 }
 
 type HostState = ReturnType<typeof useCodexHostSessionStore.getState>
 
+export function activeHostTabId(
+  state: ReturnType<typeof useTabStore.getState>,
+  ref: RemoteWorkspaceRef,
+) {
+  const tab = state.tabs.find((item) => item.id === state.activeTabId)
+  const id = tab?.remoteConversation?.sessionId
+  return tab && id && isConversationTab(tab, ref, id) ? id : undefined
+}
+
 export function codexHostNodes(
   sessions: readonly CodexHostSessionSummary[],
-  { activities, seenTurns }: Pick<HostState, 'activities' | 'seenTurns'>,
+  {
+    activities,
+    seenTurns,
+    pendingActions,
+  }: Pick<HostState, 'activities' | 'seenTurns'> & Partial<Pick<HostState, 'pendingActions'>>,
   link: CodexHostLinkState,
   selectedId?: string | null,
+  tabId?: string,
 ): CodexHostNode[] {
   return sessions.map((session) => {
     const activity = activities[session.id]
@@ -63,6 +79,8 @@ export function codexHostNodes(
         ? null
         : codexHostActivityBadge(activity, seenTurns[session.id], link),
       active: selectedId === session.id,
+      activeTab: tabId === session.id,
+      pendingAction: Boolean(pendingActions?.[session.id]),
       sortedAt: sessionSortTime(session, !!session.archivedAt, activity?.lastUserAt),
       updatedAt: session.updatedAt,
       relation: { ...codexHostRelation(session), lastUserAt: activity?.lastUserAt },
@@ -82,6 +100,7 @@ export function currentCodexHostSessions(
       state,
       state.links[ref.endpointId] ?? entry?.data?.link ?? 'idle',
       entry?.selectedSessionId,
+      activeHostTabId(useTabStore.getState(), ref),
     ),
   )
 }
@@ -102,6 +121,7 @@ export async function setCodexHostSessionArchived(
   id: string,
   archived: boolean,
   only: string[] = segmentsOf(ref, id),
+  onChanged?: (id: string) => void,
 ): Promise<string[]> {
   const { updateSession } = useCodexHostSessionStore.getState()
   const listed = new Map(
@@ -113,8 +133,10 @@ export async function setCodexHostSessionArchived(
     const session = listed.get(segment)
     return session && !!session.archivedAt !== archived
   })
-  for (const sessionId of archived ? wanted : [...wanted].reverse())
+  for (const sessionId of archived ? wanted : [...wanted].reverse()) {
     await updateSession({ sessionId, archived })
+    onChanged?.(sessionId)
+  }
   return wanted
 }
 

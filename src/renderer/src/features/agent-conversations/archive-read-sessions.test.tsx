@@ -345,6 +345,165 @@ describe('archive read sessions', () => {
     },
   )
 
+  function mountFourLevels(fail?: string) {
+    const store = codex.useCodexHostSessionStore
+    const base = {
+      machineId: ref.endpointId,
+      workspacePath: ref.path,
+      createdAt: 10,
+      updatedAt: 10,
+      harness: 'codex',
+    }
+    const sessions = [
+      { ...base, id: 'r', title: '主会话' },
+      { ...base, id: 'c', title: '子任务', delegation: { parentId: 'r' } },
+      { ...base, id: 'old', title: '孙任务原段', delegation: { parentId: 'c' } },
+      {
+        ...base,
+        id: 'g',
+        title: '孙任务当前段',
+        handoff: {
+          sourceId: 'old',
+          sourceHarness: 'codex',
+          createdAt: 20,
+          included: 1,
+          boundary: 1,
+          omitted: 0,
+        },
+      },
+      { ...base, id: 'd', title: '第四层', delegation: { parentId: 'old' } },
+    ]
+    const read = { state: 'completed' as const, turnId: 'seen', waiting: false, preview: '' }
+    const calls: string[] = []
+    const changeStamp = (id: string, stamp?: number) => {
+      const entry = store.getState().workspaces[hostKey]!
+      const updated = entry.data!.sessions.map((item) =>
+        item.id === id ? { ...item, archivedAt: stamp } : item,
+      )
+      store.setState({
+        workspaces: { [hostKey]: { ...entry, data: { ...entry.data!, sessions: updated } } },
+      })
+    }
+    store.setState({
+      loadWorkspace: vi.fn(),
+      loadSession: vi.fn(),
+      workspaces: {
+        [hostKey]: {
+          selectedSessionId: null,
+          data: { link: 'online', machineName: 'm', chatEnabled: true, sessions },
+        },
+      },
+      activities: Object.fromEntries(sessions.map(({ id }) => [id, read])),
+      seenTurns: Object.fromEntries(sessions.map(({ id }) => [id, 'seen'])),
+      updateSession: async ({ sessionId, archived }) => {
+        const call = (archived ? '+' : '-') + sessionId
+        calls.push(call)
+        if (call === fail) throw new Error('write failed')
+        changeStamp(sessionId, archived ? 100 + calls.length : undefined)
+      },
+    })
+    mountDock(hostWorkspace)
+    const undo = async () =>
+      act(async () => {
+        useToastStore.getState().action!.run()
+      })
+    return { calls, changeStamp, undo, store }
+  }
+
+  it('archives four levels postorder and restores parents first, leaving pre-archived segments alone', async () => {
+    const { calls, changeStamp, undo } = mountFourLevels()
+    act(() => changeStamp('old', 70))
+    await click('.dock-archive-read')
+    expect(calls).toEqual(['+d', '+g', '+c', '+r'])
+    await undo()
+    expect(calls.slice(4)).toEqual(['-r', '-c', '-g', '-d'])
+  })
+
+  it('rolls back partial handoffs, leaves ancestors alone and offers undo for successful descendants', async () => {
+    const { calls, undo } = mountFourLevels('+g')
+    await click('.dock-archive-read')
+    expect(calls).toEqual(['+d', '+old', '+g', '-old'])
+    await undo()
+    expect(calls.at(-1)).toBe('-d')
+  })
+
+  it('stops between handoff writes when the continuation becomes pinned', async () => {
+    const { calls, store, undo } = mountFourLevels()
+    const pin = sessionPinKey(hostWorkspace, 'g')
+    const write = store.getState().updateSession
+    act(() =>
+      store.setState({
+        updateSession: async (input) => {
+          await write(input)
+          if (input.sessionId === 'old' && input.archived)
+            useUIStore.getState().setSessionPin(pin, 12)
+        },
+      }),
+    )
+    await click('.dock-archive-read')
+    expect(calls).toEqual(['+d', '+old', '-old'])
+    await undo()
+    expect(calls.at(-1)).toBe('-d')
+    expect(useUIStore.getState().sessionPins[pin]).toBe(12)
+  })
+
+  it.each(['failed parent', 'changed segment'])(
+    'does not restore orphaned descendants after a %s on undo',
+    async (reason) => {
+      const { calls, changeStamp, undo } = mountFourLevels(
+        reason === 'failed parent' ? '-c' : undefined,
+      )
+      await click('.dock-archive-read')
+      expect(calls).toEqual(['+d', '+old', '+g', '+c', '+r'])
+      if (reason === 'changed segment') act(() => changeStamp('old', 900))
+      await undo()
+      expect(calls.slice(5)).toEqual(['-r', '-c'])
+      expect(useToastStore.getState().message).toContain('恢复失败')
+    },
+  )
+
+  it('excludes a whole group for an old pin, pending segment or active tab even during search', async () => {
+    const { calls, store } = mountFourLevels()
+    const pin = sessionPinKey(hostWorkspace, 'old')
+    act(() => useUIStore.getState().setSessionPin(pin, 8))
+    await click('[aria-label="搜索项目会话"]')
+    const input = bySelector('.dock-search input')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        input,
+        '第四层',
+      )
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
+    expect(useUIStore.getState().sessionPins[pin]).toBe(8)
+    act(() => {
+      useUIStore.getState().setSessionPin(pin, null)
+      store.setState({ pendingActions: { old: { kind: 'submit' } } })
+    })
+    expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
+    act(() => store.setState({ pendingActions: {} }))
+    expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toContain('4 个')
+    act(() =>
+      useTabStore.setState({
+        activeTabId: 'tab',
+        tabs: [
+          {
+            id: 'tab',
+            type: 'remote-conversation',
+            title: 'fourth',
+            icon: '',
+            workspaceRef: hostWorkspace,
+            remoteConversation: { sessionId: 'd' },
+          },
+        ],
+      }),
+    )
+    expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
+    await click('.dock-archive-read')
+    expect(calls).toEqual([])
+  })
+
   it('does not archive a CodexHost root when archiving its child fails, and reports partial failure cleanly', async () => {
     const baseThread = {
       machineId: ref.endpointId,

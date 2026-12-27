@@ -34,6 +34,8 @@ export interface SessionNode {
   archived: boolean
   badge: SessionBadge
   active: boolean
+  /** A workbench tab is independent of the side panel selection. */
+  activeTab?: boolean
   sortedAt: number
   updatedAt: number
   pinOrder?: number
@@ -96,6 +98,32 @@ const RESUME_MARGIN_MS = 5_000
 
 type Related = Pick<SessionNode, 'id' | 'relation'>
 
+/** In a single-parent graph only the repeated suffix is cyclic. Keep incoming tails intact. */
+function dropCycles<T>(
+  items: Iterable<T>,
+  parent: (item: T) => T | undefined,
+  drop: (item: T) => void,
+) {
+  const checked = new Set<T>()
+  for (const item of items) {
+    if (checked.has(item)) continue
+    const path = new Set<T>()
+    let at: T | undefined = item
+    while (at !== undefined && !checked.has(at) && !path.has(at)) {
+      path.add(at)
+      at = parent(at)
+    }
+    if (at !== undefined && path.has(at)) {
+      let cyclic = false
+      for (const member of path) {
+        if (member === at) cyclic = true
+        if (cyclic) drop(member)
+      }
+    }
+    for (const member of path) checked.add(member)
+  }
+}
+
 /** Verified predecessor of each segment. Edges that run in a circle are dropped altogether. */
 function handoffSources<T extends Related>(nodes: readonly T[]): Map<string, T> {
   const byId = new Map(nodes.map((node) => [node.id, node]))
@@ -111,17 +139,11 @@ function handoffSources<T extends Related>(nodes: readonly T[]): Map<string, T> 
     )
       sources.set(node.id, source)
   }
-  const checked = new Set<string>()
-  for (const { id } of nodes) {
-    const path = new Set<string>()
-    let at: string | undefined = id
-    while (at && !path.has(at) && !checked.has(at)) {
-      path.add(at)
-      at = sources.get(at)?.id
-    }
-    if (at && path.has(at)) for (const member of path) sources.delete(member)
-    for (const member of path) checked.add(member)
-  }
+  dropCycles(
+    byId.keys(),
+    (id) => sources.get(id)?.id,
+    (id) => sources.delete(id),
+  )
   return sources
 }
 
@@ -217,10 +239,10 @@ export function projectSessions<T extends SessionNode>(nodes: readonly T[]): Ses
     const from = session.segments.find((node) => node.relation?.delegation)?.relation
     if (!from?.delegation) continue
     const { parentId, client } = from.delegation
-    const parent = parentId ? owners.get(parentId) : undefined
+    const candidate = parentId ? owners.get(parentId) : undefined
+    const parent = candidate?.row.relation?.scope === from.scope ? candidate : undefined
     if (parent === session) continue
-    if (parent && parent.archived === session.archived && parent.row.relation?.scope === from.scope)
-      session.parent = parent
+    if (parent && parent.archived === session.archived) session.parent = parent
     else
       session.orphan = parent
         ? { reason: parent.archived ? 'archived' : 'unlisted', title: parent.row.title }
@@ -228,6 +250,13 @@ export function projectSessions<T extends SessionNode>(nodes: readonly T[]): Ses
           ? { reason: 'client', title: client }
           : { reason: 'unlisted' }
   }
+  dropCycles(
+    sessions,
+    (item) => item.parent,
+    (item) => {
+      item.parent = undefined
+    },
+  )
   const direct = new Map<LogicalSession<T>, LogicalSession<T>[]>()
   for (const session of sessions) {
     if (!session.parent) continue
@@ -266,16 +295,17 @@ export function projectSessions<T extends SessionNode>(nodes: readonly T[]): Ses
     const pinOrder = [root.pinOrder, branches[0]?.pinOrder].sort(comparePinOrder)[0]
     return { ...sortKeys(root), root, branches, children, pinOrder }
   }
-  // Each session has at most one parent, so a cycle cannot be reached from a root.
   const roots = sessions.filter((session) => !session.parent).map(makeGroup)
-  for (const session of sessions) {
-    if (session.parent && session.depth === 0) {
-      session.parent = undefined
-      roots.push({ ...sortKeys(session), root: session, branches: [], children: [] })
-    }
-  }
   const groups = sortedSessionRows(roots).map(({ id: _, ...group }) => group)
   return { groups, sessions, ownerOf: (id) => owners.get(id) }
+}
+
+/** The projection is acyclic. Bound traversal by its recorded depth even for malformed input. */
+export function sessionAncestors<T extends SessionNode>(session: LogicalSession<T>) {
+  const ancestors: LogicalSession<T>[] = []
+  for (let at = session.parent; at && ancestors.length < session.depth; at = at.parent)
+    ancestors.push(at)
+  return ancestors.reverse()
 }
 
 const sortKeys = ({ row, sortedAt, pinOrder }: LogicalSession) => ({

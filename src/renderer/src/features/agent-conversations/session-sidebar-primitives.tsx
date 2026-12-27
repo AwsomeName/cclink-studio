@@ -71,7 +71,7 @@ export function SessionSidebarRow({
           <span className="session-sidebar-row-title">
             {pinned && <IconPin size={13} className="dock-pin" />}
             {titleTag}
-            {title}
+            {titleSuffix || titleTag ? <span className="session-title-text">{title}</span> : title}
             {titleSuffix}
           </span>
           {compactStatus && (

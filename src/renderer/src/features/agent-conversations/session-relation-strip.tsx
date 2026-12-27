@@ -1,17 +1,12 @@
 import { Fragment } from 'react'
 import {
   orphanText,
+  sessionAncestors,
   type LogicalSession,
   type SessionNode,
   type SessionProjection,
 } from './session-groups'
-import { BADGE_CLASS, HarnessTag, useSessionGroupExpansion } from './session-group-view'
-
-function ancestorsOf<T extends SessionNode>(session: LogicalSession<T>) {
-  const ancestors: LogicalSession<T>[] = []
-  for (let at = session.parent; at && ancestors.length < 64; at = at.parent) ancestors.push(at)
-  return ancestors.reverse()
-}
+import { BADGE_CLASS, HarnessTag, revealSession } from './session-group-view'
 
 /** Below the title of an open conversation: where it came from and what it delegated. */
 export function SessionRelationStrip<T extends SessionNode>({
@@ -34,14 +29,9 @@ export function SessionRelationStrip<T extends SessionNode>({
   const earlier = viewed !== row
   const waiting = alert && alert !== viewed ? alert : undefined
   if (!parent && !orphan && !children.length && !earlier && !waiting && !worktree) return null
-  const ancestors = ancestorsOf(session)
+  const ancestors = sessionAncestors(session)
   const openTask = (target: LogicalSession<T>, id = target.row.id) => {
-    const path = ancestorsOf(target)
-    if (path.length) {
-      useSessionGroupExpansion.setState((state) => ({
-        expanded: { ...state.expanded, ...Object.fromEntries(path.map(({ key }) => [key, true])) },
-      }))
-    }
+    revealSession(target)
     onOpen(id)
   }
   return (

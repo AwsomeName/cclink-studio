@@ -413,6 +413,25 @@
     height: 28px;
   }
 }
+/* A folded branch still needs room for its title when both status controls are present. */
+@container (max-width: 269px) {
+  .dock-session-row:has(> .session-group-summary) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: 28px 21px;
+    height: auto;
+  }
+  .dock-session-row:has(> .session-group-summary) > .dock-session-open {
+    grid-column: 2 / -1;
+  }
+  .dock-session-row > .session-group-summary {
+    grid-column: 2;
+    justify-self: end;
+  }
+  .dock-session-row > .session-group-summary + .dock-more {
+    height: 21px;
+  }
+}
 @container (max-width:239px) {
   .dock-session-open > .session-via-tag,
   .dock-session-row .dock-track-label {

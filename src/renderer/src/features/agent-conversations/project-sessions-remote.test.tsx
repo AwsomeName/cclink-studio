@@ -118,7 +118,8 @@ afterEach(() => {
   useUIStore.setState(useUIStore.getInitialState(), true)
   codex.useCodexHostSessionStore.setState(codex.useCodexHostSessionStore.getInitialState(), true)
   useToastStore.getState().dismiss()
-  useSessionGroupExpansion.setState({ expanded: {} })
+  useTabStore.setState(useTabStore.getInitialState(), true)
+  useSessionGroupExpansion.setState(useSessionGroupExpansion.getInitialState(), true)
   reveal.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -437,13 +438,202 @@ function mountNestedDock() {
   return store
 }
 
+const searchFor = (value: string) =>
+  act(() => {
+    const input = bySelector<HTMLInputElement>('.dock-search input, .session-sidebar-search input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+function foldPath() {
+  act(() => {
+    const { setExpanded } = useSessionGroupExpansion.getState()
+    setExpanded('one', false)
+    setExpanded('task', false)
+  })
+}
+
+it.each(['dock', 'right'])(
+  'reveals new and repeated deep selections after clearing %s search',
+  async (surface) => {
+    const store = mountNestedDock()
+    if (surface === 'right')
+      act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
+    for (const id of ['deep', 'fourth', 'fourth']) {
+      foldPath()
+      if (surface === 'dock') await click('[aria-label="搜索项目会话"]')
+      searchFor(id === 'deep' ? '孙任务' : '第四层')
+      await click(`[data-conversation-id="${id}"]`)
+      expect(store.getState().workspaces[key].selectedSessionId).toBe(id)
+      if (surface === 'dock') await click('[aria-label="退出搜索"]')
+      else searchFor('')
+      expect(bySelector(`.depth-2 [data-conversation-id="${id}"]`)).toBeTruthy()
+      expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: true, task: true })
+      await click('.session-node-branch .session-group-caret')
+      act(() => store.setState({ activities: {} }))
+      expect(bySelector('.depth-2')).toBeNull()
+      await click('.session-group-caret')
+      expect(bySelector('.depth-1')).toBeNull()
+    }
+  },
+)
+
+it('reveals external selections and bound workbench tabs only on a change, without changing side selection', () => {
+  const store = mountNestedDock()
+  foldPath()
+  act(() => store.getState().select(hostWorkspace, 'deep'))
+  expect(bySelector('.depth-2')).toBeTruthy()
+  foldPath()
+  const tab = {
+    id: 'tab',
+    type: 'remote-conversation' as const,
+    title: 'deep',
+    icon: '',
+    workspaceRef: hostWorkspace,
+    remoteConversation: { sessionId: 'fourth' },
+  }
+  act(() =>
+    useTabStore.setState({
+      tabs: [{ ...tab, workspaceRef: { ...hostWorkspace, path: '/other' } }],
+      activeTabId: 'tab',
+    }),
+  )
+  expect(bySelector('.depth-1')).toBeNull()
+  act(() => useTabStore.setState({ tabs: [tab] }))
+  expect(bySelector('.depth-2')).toBeTruthy()
+  expect(store.getState().workspaces[key].selectedSessionId).toBe('deep')
+  foldPath()
+  act(() => store.setState({ activities: {} }))
+  expect(bySelector('.depth-1')).toBeNull()
+  act(() => useTabStore.setState({ activeTabId: null }))
+  act(() => useTabStore.setState({ activeTabId: 'tab' }))
+  expect(bySelector('.depth-2')).toBeTruthy()
+})
+
+it('shares original handoff keys across both lists while opening the latest segment', async () => {
+  const store = mountNestedDock()
+  const entry = store.getState().workspaces[key]!
+  const originals = entry.data!.sessions.filter((row) => ['one', 'task', 'deep'].includes(row.id))
+  const continuations = originals.map((item) => ({
+    ...hostThread,
+    id: item.id + '-now',
+    title: item.title + '当前段',
+    handoff: {
+      sourceId: item.id,
+      sourceHarness: item.harness,
+      createdAt: 3,
+      boundary: 1,
+      included: 1,
+      omitted: 0,
+    },
+  }))
+  act(() => {
+    const sessions = [
+      ...entry.data!.sessions.map((row) => (row.id === 'task' ? { ...row, archivedAt: 1 } : row)),
+      ...continuations,
+    ]
+    store.setState({ workspaces: { [key]: { ...entry, data: { ...entry.data!, sessions } } } })
+  })
+  foldPath()
+  act(() => store.getState().select(hostWorkspace, 'deep'))
+  expect(bySelector('[data-conversation-id="deep-now"]').getAttribute('aria-current')).toBe('true')
+  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: true, task: true })
+  await click('.session-node-branch .session-group-caret')
+  act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
+  expect(bySelector('.depth-2')).toBeNull()
+  expect(bySelector('.session-node-branch [data-conversation-id="task-now"]')).toBeTruthy()
+  await click('.session-node-branch .session-group-summary')
+  await click('[data-conversation-id="deep-now"]')
+  expect(store.getState().workspaces[key].selectedSessionId).toBe('deep-now')
+  expect(useSessionGroupExpansion.getState().expanded['task-now']).toBeUndefined()
+})
+
+it('forces only matching descendants open and restores the original folds on clearing search', async () => {
+  const store = mountNestedDock()
+  foldPath()
+  act(() =>
+    store.setState({
+      activities: {
+        fourth: { state: 'waiting-approval', turnId: 't', waiting: true, preview: '' },
+      },
+    }),
+  )
+  await click('[aria-label="搜索项目会话"]')
+  searchFor('主机会话')
+  const caret = '.session-group-caret'
+  expect(bySelector(caret).disabled).toBe(false)
+  expect(bySelector('.session-group-summary').title).toContain('共 4 个')
+  searchFor('子任务')
+  expect(bySelector(caret).disabled).toBe(true)
+  expect(bySelector('.session-node-branch .session-group-caret').disabled).toBe(false)
+  const pill = bySelector('.session-node-branch .session-group-summary')
+  expect(pill.textContent).toBe('1 待确认')
+  expect(pill.title).toContain('共 2 个')
+  searchFor('第四层')
+  expect(host.querySelectorAll('.session-group-caret:disabled')).toHaveLength(2)
+  expect(bySelector('.depth-2 .session-via-tag').textContent).toBe('↳ L3')
+  await click('[aria-label="退出搜索"]')
+  expect(bySelector('.depth-1')).toBeNull()
+  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: false, task: false })
+})
+
+it('walks visible nested rows by keyboard and skips collapsed descendants', async () => {
+  mountNestedDock()
+  await click('.session-group-caret')
+  await click('.session-node-branch .session-group-caret')
+  const walk = (direction: 'ArrowUp' | 'ArrowDown') => {
+    const visible = Array.from(host.querySelectorAll<HTMLButtonElement>('.dock-session-open'))
+    if (direction === 'ArrowUp') visible.reverse()
+    visible[0]!.focus()
+    for (const next of visible.slice(1)) {
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: direction, bubbles: true }),
+        )
+      })
+      expect(document.activeElement).toBe(next)
+    }
+  }
+  walk('ArrowDown')
+  walk('ArrowUp')
+  await click('.session-node-branch .session-group-caret')
+  expect(bySelector('.depth-2')).toBeNull()
+  walk('ArrowDown')
+})
+
+it.each(['待确认', '运行中', '新完成'] as const)(
+  'intersects %s and text without counting contextual ancestors',
+  (filter) => {
+    const store = mountNestedDock()
+    const state = ({ 待确认: 'waiting-approval', 运行中: 'running', 新完成: 'completed' } as const)[
+      filter
+    ]
+    const activity = { state, turnId: 'turn', waiting: filter === '待确认', preview: '' }
+    act(() => {
+      store.setState({ activities: { fourth: activity, leaf: activity } })
+      useUIStore.getState().setSessionActivityFilter(filter)
+      root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />)
+    })
+    searchFor('第四层')
+    expect(
+      Array.from(host.querySelectorAll('.session-sidebar-row'), (row) =>
+        row.getAttribute('data-conversation-id'),
+      ),
+    ).toEqual(['one', 'task', 'fourth'])
+    expect(host.querySelectorAll('.session-group-caret:disabled')).toHaveLength(2)
+    expect(bySelector('.agent-navigation-list-heading').textContent).toContain(filter + ' · 2')
+    expect(bySelector('.agent-list-archive-read')).toBeNull()
+  },
+)
+
 // VITE_SESSION_LAYOUT_CHROME=1 enables pixel checks on machines with Chrome installed.
 it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
   'aligns L2 siblings and keeps capped rows farther right in Chrome',
   async () => {
-    mountNestedDock()
+    const store = mountNestedDock()
     await click('.session-group-caret')
     await click('.session-node-branch .session-group-caret')
+    act(() => useUIStore.getState().setSessionPin(sessionPinKey(hostWorkspace, 'leaf'), 1))
     const { chromium } = await import('playwright-core')
     const browser = await chromium.launch({ channel: 'chrome' })
     try {
@@ -453,7 +643,7 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
       await page.addStyleTag({ path: 'src/renderer/src/assets/main.css' })
       await page.addStyleTag({ path: styles + '/session-groups.css' })
       await page.addStyleTag({ path: styles + '/project-sessions-dock.css' })
-      for (const width of [320, 240, 239, 205]) {
+      for (const width of [400, 320, 240, 239, 205]) {
         const metrics = await page.locator('#project-sessions').evaluate((dock, width) => {
           dock.style.width = width + 'px'
           dock.style.height = '500px'
@@ -480,6 +670,95 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
         expect(metrics.l4).toBe(metrics.l3)
         expect(metrics.titleWidth).toBeGreaterThanOrEqual(60)
         expect(metrics.viaWidth === 0).toBe(width < 240)
+      }
+      act(() =>
+        store.setState({
+          activities: {
+            task: { state: 'running', waiting: false, turnId: 'a', preview: '' },
+            fourth: { state: 'waiting-approval', waiting: true, turnId: 'b', preview: '' },
+          },
+        }),
+      )
+      await click('.session-node-branch .session-group-caret')
+      await page.evaluate((html) => {
+        document.body.innerHTML = html
+      }, bySelector('#project-sessions').outerHTML)
+      for (const width of [400, 320, 240, 239, 205]) {
+        const measure = await page.locator('#project-sessions').evaluate((dock, width) => {
+          dock.style.width = width + 'px'
+          dock.style.height = '500px'
+          const branch = dock.querySelector('.session-node-branch')!
+          return [
+            branch.querySelector('.dock-session-title')!.getBoundingClientRect().width,
+            branch.querySelector('.session-group-summary')!.getBoundingClientRect().width,
+          ]
+        }, width)
+        expect(measure[0]).toBeGreaterThanOrEqual(60)
+        expect(measure[1]).toBeGreaterThan(0)
+      }
+      await click('.session-node-branch .session-group-caret')
+      act(() =>
+        root.render(
+          <nav className="agent-navigation-list">
+            <CodexHostSessionsList workspaceRef={hostWorkspace} />
+          </nav>,
+        ),
+      )
+      await page.addStyleTag({
+        path: 'src/renderer/src/components/agent-panel/agent-workspace.css',
+      })
+      for (const folded of [false, true]) {
+        if (folded) await click('.session-node-branch .session-group-caret')
+        const markup = bySelector('.agent-navigation-list').outerHTML
+        await page.evaluate((html) => {
+          document.body.innerHTML = html
+        }, markup)
+        for (const width of [400, 320, 240, 239, 205]) {
+          const metrics = await page.locator('.agent-navigation-list').evaluate((nav, width) => {
+            nav.style.width = width + 'px'
+            nav.style.height = '600px'
+            const rect = (selector: string) => nav.querySelector(selector)?.getBoundingClientRect()
+            const tag = (id: string) => rect(`[data-conversation-id="${id}"] .session-harness-tag`)
+            const branch = tag('task')!
+            const title = rect('[data-conversation-id="task"] .session-sidebar-row-title')!
+            const tools = rect('.session-node-branch .conversation-row-tools')!
+            const time = rect('[data-conversation-id="task"] .session-sidebar-row-time')!
+            const summary = rect('.session-node-branch .session-group-summary')
+            return {
+              width,
+              root: rect('[data-conversation-id="one"] .session-sidebar-row-title')!.left,
+              branch: branch.left,
+              leaf: tag('leaf')!.left,
+              l3: tag('deep')?.left,
+              l4: tag('fourth')?.left,
+              titleSpace: title.right - branch.right - 5,
+              toolGap: tools.top - title.bottom,
+              timeGap: tools.top - time.bottom,
+              summaryRight: summary?.right,
+              summaryClear: !summary || summary.left >= tools.right || summary.top >= tools.bottom,
+              line: getComputedStyle(nav.querySelector('.depth-1')!).borderLeftWidth,
+              innerLine:
+                nav.querySelector('.depth-2') &&
+                getComputedStyle(nav.querySelector('.depth-2')!).borderLeftStyle,
+              viaWidth: rect('.session-via-tag')?.width,
+            }
+          }, width)
+          expect(metrics.root).toBeLessThan(metrics.branch)
+          expect(metrics.branch).toBe(metrics.leaf)
+          expect(metrics.titleSpace).toBeGreaterThanOrEqual(60)
+          expect(metrics.toolGap).toBeGreaterThanOrEqual(0)
+          expect(metrics.timeGap).toBeGreaterThanOrEqual(0)
+          expect(metrics.line).toBe('1px')
+          if (folded) {
+            expect(metrics.summaryRight).toBeLessThanOrEqual(width)
+            expect(metrics.summaryClear).toBe(true)
+          } else {
+            expect(metrics.l3).toBeGreaterThan(metrics.branch)
+            expect(metrics.l4).toBe(metrics.l3)
+            expect(metrics.innerLine).toBe(width < 240 ? 'dashed' : 'solid')
+            expect(metrics.viaWidth === 0).toBe(width < 240)
+          }
+        }
       }
     } finally {
       await browser.close()

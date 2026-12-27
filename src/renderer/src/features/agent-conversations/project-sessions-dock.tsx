@@ -53,12 +53,16 @@ import { useSessionPins } from './session-pins'
 import {
   countBadges,
   filterSessionGroups,
-  projectSessions,
   type LogicalSession,
   type SessionGroup,
   type SessionNode,
 } from './session-groups'
-import { BADGE_CLASS, SessionGroupView, type SessionRowSlots } from './session-group-view'
+import {
+  BADGE_CLASS,
+  useSessionProjection,
+  SessionGroupView,
+  type SessionRowSlots,
+} from './session-group-view'
 import { ArchiveReadSessionsButton } from './archive-read-sessions'
 import './project-sessions-dock.css'
 
@@ -576,7 +580,7 @@ function DockContent({
   const [showArchived, setShowArchived] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const projection = projectSessions(
+  const projection = useSessionProjection(
     sessions.map((row) => (row.archived ? row : { ...row, pinOrder: pinOrder(row) })),
   )
   const current = projection.groups.filter((group) => !group.root.archived)

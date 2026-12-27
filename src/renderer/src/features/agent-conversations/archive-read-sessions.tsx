@@ -43,11 +43,13 @@ import { selectedProjectConversation } from './project-conversations'
 import type { LogicalSession, SessionGroup, SessionNode } from './session-groups'
 import { sessionPinKey } from './session-pins'
 
-export type ArchivableSessionNode = SessionNode & {
-  actions: SessionRowActions
+type ArchiveCandidate = SessionNode & {
   /** Populated on CodexHost rows once `readSession`/`refreshActivity` has landed. */
   activity?: CodexHostSessionActivity
+  pendingAction?: boolean
 }
+
+export type ArchivableSessionNode = ArchiveCandidate & { actions: SessionRowActions }
 
 const inFlightScopes = new Set<string>()
 const inFlightListeners = new Set<() => void>()
@@ -94,23 +96,20 @@ function isCodexHostActivityReadyToArchive(
   return codexHostActivityBadge(activity, activity.turnId, 'online') === null
 }
 
+function hostSegmentsReady(session: LogicalSession<ArchiveCandidate>) {
+  return session.segments.every(
+    (segment) =>
+      !segment.activeTab &&
+      !segment.pendingAction &&
+      (segment.archived || isCodexHostActivityReadyToArchive(segment.activity)),
+  )
+}
+
 function isSessionReadArchivable<T extends ArchivableSessionNode>(
   session: LogicalSession<T>,
 ): boolean {
   if (session.archived || session.badge !== null || session.pinOrder || session.active) return false
-  if (session.row.actions.target.kind === 'codexhost-thread') {
-    if (!isCodexHostActivityReadyToArchive(session.row.activity)) return false
-    if (
-      session.segments.some(
-        (segment) =>
-          segment.id !== session.row.id &&
-          segment.activity !== undefined &&
-          !isCodexHostActivityReadyToArchive(segment.activity),
-      )
-    )
-      return false
-  }
-  return true
+  return session.row.actions.target.kind !== 'codexhost-thread' || hostSegmentsReady(session)
 }
 
 export interface ReadArchivableGroup {
@@ -208,59 +207,71 @@ async function archiveSingleReadTarget(
       workspaceRefKey(ref) !== target.workspaceKey
     )
       return { status: 'skipped' }
-    const store = useCodexHostSessionStore.getState()
-    const entry = codexHostWorkspaceEntry(store, ref)
-    const session = entry?.data?.sessions.find((item) => item.id === target.sessionId)
-    if (!session || session.archivedAt) return { status: 'skipped' }
-    const link = store.links[session.machineId] ?? entry?.data?.link ?? 'idle'
-    const activity = store.activities[session.id]
-    if (!isCodexHostActivityReadyToArchive(activity)) return { status: 'skipped' }
-    const badge = codexHostActivityBadge(activity, store.seenTurns[session.id], link)
-    const projection = currentCodexHostSessions(ref)
-    const logical = projection.ownerOf(session.id)
-    // Skip if another newer handoff segment has taken over this logical conversation.
-    if (!logical || logical.row.id !== session.id) return { status: 'skipped' }
-    // A failed or newly arrived child must also protect intermediate parents.
-    if (projection.sessions.some((item) => item.parent === logical)) return { status: 'skipped' }
-    const segmentIds = logical.segments.map((node) => node.id)
-    const pins = useUIStore.getState().sessionPins
-    if (
-      badge !== null ||
-      logical.badge !== null ||
-      logical.active ||
-      segmentIds.some(
-        (id) =>
-          id === entry?.selectedSessionId ||
-          Boolean(store.pendingActions[id]) ||
-          Boolean(pins[sessionPinKey(ref, id)]) ||
-          (id !== session.id &&
-            store.activities[id] !== undefined &&
-            !isCodexHostActivityReadyToArchive(store.activities[id])),
+    const sessionId = target.sessionId
+    const liveTarget = () => {
+      const projection = currentCodexHostSessions(ref)
+      const logical = projection.ownerOf(sessionId)
+      if (!logical || logical.archived || logical.row.id !== sessionId) return
+      // A failed or newly arrived child must also protect intermediate parents.
+      if (projection.sessions.some((item) => item.parent === logical)) return
+      const pins = useUIStore.getState().sessionPins
+      if (
+        logical.badge !== null ||
+        logical.active ||
+        !hostSegmentsReady(logical) ||
+        logical.segments.some(({ id }) => Boolean(pins[sessionPinKey(ref, id)]))
       )
-    )
-      return { status: 'skipped' }
-
-    const archivedIds = await setCodexHostSessionArchived(ref, session.id, true)
-    const latest = codexHostWorkspaceEntry(
-      useCodexHostSessionStore.getState(),
-      ref,
-    )?.data?.sessions.find((item) => item.id === session.id)
-    const stamp = latest?.archivedAt
-    if (!stamp || !archivedIds.length) return { status: 'skipped' }
-    return {
-      status: 'archived',
-      closedTab: false,
-      undo: {
-        restore: async () => {
-          const current = codexHostWorkspaceEntry(
-            useCodexHostSessionStore.getState(),
-            ref,
-          )?.data?.sessions.find((item) => item.id === session.id)
-          if (current?.archivedAt !== stamp) throw new Error('归档记录已变化')
-          await setCodexHostSessionArchived(ref, session.id, false, archivedIds)
-        },
-      },
+        return
+      return logical
     }
+    const logical = liveTarget()
+    if (!logical) return { status: 'skipped' }
+    const stillCurrent = () => isWorkspaceTargetCurrent(workspace) && currentHubScope() === hubScope
+    const parentId = logical.parent?.row.id
+    const stamps = new Map<string, number>()
+    const currentSegment = (id: string) =>
+      codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.data?.sessions.find(
+        (item) => item.id === id,
+      )
+    const checkStamps = () => {
+      for (const [id, stamp] of stamps) {
+        if (currentSegment(id)?.archivedAt !== stamp) throw new Error('归档记录已变化')
+      }
+    }
+    const restore = async () => {
+      if (parentId) {
+        const parent = currentCodexHostSessions(ref).ownerOf(parentId)
+        if (!parent || parent.archived) throw new Error('父会话尚未恢复')
+      }
+      checkStamps()
+      await setCodexHostSessionArchived(ref, sessionId, false, [...stamps.keys()], (id) => {
+        const restored = currentSegment(id)
+        if (!stillCurrent() || !restored || restored.archivedAt) throw new Error('恢复结果未确认')
+        stamps.delete(id)
+        checkStamps()
+      })
+    }
+    // Record only the segments this action actually changed, including partial failures.
+    try {
+      await setCodexHostSessionArchived(
+        ref,
+        sessionId,
+        true,
+        logical.segments.map((item) => item.id),
+        (id) => {
+          const stamp = currentSegment(id)?.archivedAt
+          if (!stamp) throw new Error('归档结果未确认')
+          stamps.set(id, stamp)
+          if (id !== sessionId && (!stillCurrent() || liveTarget()?.key !== logical.key))
+            throw new Error('归档期间会话状态已变化')
+        },
+      )
+    } catch (error) {
+      if (stamps.size && stillCurrent()) await restore()
+      throw error
+    }
+    if (!stamps.has(sessionId)) return { status: 'skipped' }
+    return { status: 'archived', closedTab: false, undo: { restore } }
   }
 
   const ref = workspace.ref

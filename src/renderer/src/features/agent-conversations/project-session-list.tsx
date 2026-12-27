@@ -8,11 +8,15 @@ import { ManagedSessionRow, type SessionRemoval } from './managed-session-row'
 import {
   countBadges,
   filterSessionGroups,
-  projectSessions,
   type LogicalSession,
   type SessionNode,
 } from './session-groups'
-import { SessionGroupView, SessionListRow, type SessionRowSlots } from './session-group-view'
+import {
+  useSessionProjection,
+  SessionGroupView,
+  SessionListRow,
+  type SessionRowSlots,
+} from './session-group-view'
 import { ArchiveReadSessionsButton } from './archive-read-sessions'
 import { useSessionPins } from './session-pins'
 import {
@@ -87,7 +91,7 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
       scroll.current.scrollTop = activityFilter ? 0 : (scrollPositions.get(scrollKey) ?? 0)
   }, [scrollKey, activityFilter])
 
-  const { groups, sessions } = projectSessions(
+  const { groups, sessions } = useSessionProjection(
     rows.map((row) => ({ ...row, pinOrder: row.archived ? 0 : pins.order(row) })),
   )
   // The session on screen needs no reminder, so neither the count nor the filter includes it.

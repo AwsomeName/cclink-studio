@@ -186,6 +186,67 @@ it('forces only the matching path open and retains original subtrees on parent-o
   expect(match('root').children).toBe(groups[0]!.children)
 })
 
+it('cuts only cycle edges and preserves valid tails regardless of input order', () => {
+  const graph = [node('a', by('b')), node('b', by('a')), node('c', by('b')), node('d', by('c'))]
+  for (const rows of [graph, [...graph].reverse()]) {
+    const { groups, ownerOf } = projectSessions(rows)
+    expect(groups.map((group) => group.root.key)).toEqual(['a', 'b'])
+    expect(groups[1]!.children.map((child) => child.key)).toEqual(['d', 'c'])
+    expect(['a', 'b', 'c', 'd'].map((id) => ownerOf(id)?.depth)).toEqual([0, 0, 1, 2])
+    expect(ownerOf('a')?.parent).toBeUndefined()
+    expect(ownerOf('b')?.parent).toBeUndefined()
+    expect(ownerOf('c')?.parent).toBe(ownerOf('b'))
+    expect(ownerOf('d')?.parent).toBe(ownerOf('c'))
+    expect(rows.every((item) => !ownerOf(item.id)?.orphan)).toBe(true)
+  }
+  const chain = [
+    node('d', from('c')),
+    node('c', from('b')),
+    node('b', from('a')),
+    node('a', from('b')),
+  ]
+  expect(handoffLineage(chain, 'd').map((item) => item.id)).toEqual(['b', 'c', 'd'])
+  expect(shape(chain)).toEqual([['a'], ['b>c>d']])
+})
+
+it('keeps an orphan subtree intact without leaking a foreign parent title', () => {
+  const { ownerOf } = projectSessions([
+    node('foreign', { scope: 'other' }),
+    node('child', by('foreign')),
+    node('deep', by('child')),
+  ])
+  expect(ownerOf('child')?.orphan).toEqual({ reason: 'unlisted' })
+  expect(ownerOf('child')?.depth).toBe(0)
+  expect(ownerOf('deep')?.parent).toBe(ownerOf('child'))
+  expect(ownerOf('deep')?.depth).toBe(1)
+})
+
+it('filters every matching subtree independently and summarizes an L2-only hit in full', () => {
+  const { groups } = projectSessions([
+    node('root'),
+    node('a', by('root')),
+    node('b', by('root')),
+    node('a3', by('a')),
+    node('a4', by('a3')),
+    node('b3', by('b'), { badge: '待确认' }),
+    node('b4', by('b3'), { badge: '新完成' }),
+  ])
+  const [group] = filterSessionGroups(groups, (item) => ['root', 'a', 'a4', 'b'].includes(item.key))
+  expect(group!.open).toBe(true)
+  expect(
+    group!.branches.map(({ session, children, open }) => [
+      session.key,
+      open,
+      children.map((item) => item.key),
+    ]),
+  ).toEqual([
+    ['a', true, ['a4']],
+    ['b', false, ['b3', 'b4']],
+  ])
+  expect(delegationSummary(group!.branches[1]!.children).text).toBe('1 待确认')
+  expect(groups[0]!.children).toHaveLength(6)
+})
+
 it('shows tasks without a listed parent on their own, with the reason', () => {
   const { sessions } = projectSessions([
     node('closed', {}, { archived: true }),

@@ -1,10 +1,12 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { IconChevronDown, IconChevronRight } from '../../components/common/Icons'
 import {
   delegationSummary,
   opensByDefault,
   orphanText,
+  projectSessions,
+  sessionAncestors,
   type LogicalSession,
   type SessionBranch,
   type SessionGroup,
@@ -16,11 +18,47 @@ import './session-groups.css'
 /** What the user folded or opened, by the first segment's id; both lists of a project agree. */
 export const useSessionGroupExpansion = create<{
   expanded: Record<string, boolean>
+  lastSide?: string
+  lastTab?: string
   setExpanded: (key: string, value: boolean) => void
 }>((set) => ({
   expanded: {},
   setExpanded: (key, value) => set((state) => ({ expanded: { ...state.expanded, [key]: value } })),
 }))
+
+export function revealSession(session: LogicalSession) {
+  const ancestors = sessionAncestors(session).slice(0, 64)
+  useSessionGroupExpansion.setState((state) => {
+    if (ancestors.every(({ key }) => state.expanded[key] === true)) return state
+    return {
+      expanded: {
+        ...state.expanded,
+        ...Object.fromEntries(ancestors.map(({ key }) => [key, true])),
+      },
+    }
+  })
+}
+
+/** Observe the unfiltered selection once across both lists. Redraws and opening the
+ * second list must not undo a manual fold of an already active conversation. */
+export function useSessionProjection<T extends SessionNode>(rows: readonly T[]) {
+  const projection = projectSessions(rows)
+  useLayoutEffect(() => {
+    for (const source of ['active', 'activeTab'] as const) {
+      const row = rows.find((item) => item[source] && !item.archived)
+      const target = row && projection.ownerOf(row.id)
+      const field = source === 'active' ? 'lastSide' : 'lastTab'
+      const selection =
+        row &&
+        target?.parent &&
+        JSON.stringify([row.id, target.key, ...sessionAncestors(target).map((item) => item.key)])
+      if (useSessionGroupExpansion.getState()[field] === selection) continue
+      useSessionGroupExpansion.setState({ [field]: selection })
+      if (target) revealSession(target)
+    }
+  }, [projection, rows])
+  return projection
+}
 
 export const BADGE_CLASS = { 待确认: 'waiting', 运行中: 'running', 新完成: 'completed' } as const
 
@@ -110,7 +148,9 @@ export function SessionGroupView<T extends SessionNode>({
   const { children, open } = group
   const isRoot = 'root' in group
   const root = isRoot ? group.root : group.session
-  const chosen = useSessionGroupExpansion((state) => state.expanded[root.key])
+  const chosen = useSessionGroupExpansion((state) =>
+    Object.hasOwn(state.expanded, root.key) ? state.expanded[root.key] : undefined,
+  )
   const own = relationSlots(root)
   if (!children.length) {
     const row = render(root, own)

@@ -1,4 +1,5 @@
 import {
+  activeHostTabId,
   codexHostNodes,
   harnessLabel,
   removeCodexHostSession,
@@ -7,6 +8,7 @@ import {
 import type { SessionBadge } from '../agent-conversations/session-groups'
 import { ProjectSessionList } from '../agent-conversations/project-session-list'
 import { useClearArchivedPins } from '../agent-conversations/session-pins'
+import { useTabStore } from '../../stores/tab-store'
 import { useMemo, useState } from 'react'
 import {
   CODEXHOST_ORIGIN_LABEL,
@@ -31,11 +33,14 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const activities = useCodexHostSessionStore((state) => state.activities)
   const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
+  const activeTab = useTabStore((state) => activeHostTabId(state, workspaceRef))
+  const pendingActions = useCodexHostSessionStore((state) => state.pendingActions)
   const rows = codexHostNodes(
     entry?.data?.sessions ?? [],
-    { activities, seenTurns },
+    { activities, seenTurns, pendingActions },
     link,
     entry?.selectedSessionId,
+    activeTab,
   ).map((node) => {
     const { session, activity } = node
     const text = [session.title, session.annotation, activity?.preview, sourceLabel(session)]

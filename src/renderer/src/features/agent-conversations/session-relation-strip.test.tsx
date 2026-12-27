@@ -123,6 +123,39 @@ it('shows the full path and reveals both folded ancestors when navigating deep t
   expect(open).toHaveBeenLastCalledWith('b')
 })
 
+it('links to the continuing rows but expands original keys across forks and archived segments', () => {
+  const next = (id: string, sourceId: string, delta = 0) =>
+    node(id, id, { handoff: { ...handoff, sourceId, createdAt: handoff.createdAt + delta } })
+  const projection = projectSessions([
+    node('a', 'old root', {}, { archived: true }),
+    next('fork', 'a'),
+    next('rootNow', 'a', 1),
+    node('child', 'old child', { delegation: { parentId: 'a' } }),
+    next('childNow', 'child'),
+    node('deep', 'old deep', { delegation: { parentId: 'child' } }, { archived: true }),
+    next('deepNow', 'deep'),
+    node('last', 'fourth', { delegation: { parentId: 'deep' } }),
+  ])
+  expect(projection.ownerOf('last')?.depth).toBe(3)
+  expect(projection.ownerOf('fork')?.branch).toBe(true)
+  const group = projection.groups.find((item) => item.root.key === 'a')!
+  expect(group.branches[0]!.session.key).toBe('child')
+  expect(group.branches[0]!.children.map((item) => item.key).sort()).toEqual(['deep', 'last'])
+  act(() =>
+    root.render(<SessionRelationStrip projection={projection} sessionId="last" onOpen={open} />),
+  )
+  expect(Array.from(host.querySelectorAll('b'), (item) => item.textContent)).toEqual([
+    'rootNow',
+    'childNow',
+    'deepNow',
+  ])
+  for (const id of ['rootNow', 'childNow', 'deepNow']) {
+    act(() => button(id).click())
+    expect(open).toHaveBeenLastCalledWith(id)
+  }
+  expect(useSessionGroupExpansion.getState().expanded).toEqual({ a: true, child: true })
+})
+
 it('returns from an earlier segment, and stays away from an ordinary session', () => {
   show('a')
   expect(host.textContent).toContain('正在查看原段 · Codex')
