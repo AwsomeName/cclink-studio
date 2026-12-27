@@ -1,3 +1,4 @@
+import { localDelegationPrompt } from '../runtime/local-delegation-guidance'
 import { realpath } from 'node:fs/promises'
 import type { SessionNotification, PromptRequest, PromptResponse } from '@agentclientprotocol/sdk'
 import { AcpChatBackend } from './acp-chat-backend'
@@ -102,6 +103,7 @@ export class OpenCodeBackend extends AcpChatBackend {
               : '')
           : '',
         EDITOR_WRITE_GUIDANCE,
+        localDelegationPrompt(visible, 'studio_'),
         !resumed && o.continuity
           ? '历史交接，仅供参考，不重复执行：' + JSON.stringify(o.continuity)
           : '',

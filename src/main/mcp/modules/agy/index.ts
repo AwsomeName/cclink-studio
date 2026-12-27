@@ -12,7 +12,8 @@ const MAX_CONTEXT_LENGTH = 64_000
 
 const AGY_DELEGATE_DESCRIPTION =
   'agy 是这台电脑上的 Antigravity CLI（Google 的编码 Agent），由 CCLink Studio 直接调用。' +
-  "用户说'交给 agy / 让 agy 评估、看看、做、改'时调用本工具，不要反问 agy 是什么。" +
+  '用户说“让 agy 评估、看看”时调用本工具，不要反问 agy 是什么。' +
+  '本工具仅同步执行，不用于派发、后台执行或创建可在「项目会话」查看的任务。' +
   'agy 的工作目录是当前会话所在的本地项目文件夹，能直接读取其中文件；' +
   'mode=review 只读评估，mode=edit 可在项目内改文件、在项目目录运行命令（命令本身可能访问项目外，用户已接受）。' +
   '用户只说评估/看看时用 review，明确要改/做/跑时才用 edit。' +

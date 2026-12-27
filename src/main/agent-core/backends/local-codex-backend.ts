@@ -1,3 +1,4 @@
+import { localDelegationPrompt } from '../runtime/local-delegation-guidance'
 import { terminalToolSummary, isTerminalRead } from './terminal-tool-summary'
 import {
   PromptSuggestionLine,
@@ -546,15 +547,7 @@ export class LocalCodexBackend implements IAgentBackend {
       const tools = filterToolsByScope(
         this.sessionToken ? this.toolHost.getToolSessionTools(this.sessionToken) : [],
         this.scope,
-      ).filter(
-        (tool) =>
-          !allowed ||
-          allowed.some((pattern) => {
-            const name = `mcp__cclink_studio__${tool.name}`
-            return pattern.endsWith('*')
-              ? name.startsWith(pattern.slice(0, -1))
-              : name === pattern || tool.name === pattern
-          }),
+        allowed,
       )
       this.allowedStudioTools = new Set(tools.map((tool) => tool.name))
       const studioUrl = `http://127.0.0.1:${this.toolHost.getPort()}/mcp?session=${this.sessionToken}`
@@ -622,6 +615,7 @@ export class LocalCodexBackend implements IAgentBackend {
         developerInstructions: [
           global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
           '所有浏览器、编辑器、Android、数据源和任务操作使用 cclink_studio MCP 工具，遵守工具授权，不创建其他自动化或定时任务。',
+          localDelegationPrompt(tools),
           commands && !hasCommands
             ? '工作区命令工具已禁用，请使用已授权的 Studio 文件工具。'
             : commands

@@ -69,7 +69,7 @@ function createBridge(
       getPort: () => 39876,
       isModuleEnabled: (name: string) => name !== 'pdf' || pdfEnabled,
       getAllTools: () => [],
-      getToolsVisibleTo: () => [],
+      getToolSessionTools: () => [],
       createToolSession: vi.fn(() => 'mcp-session'),
       releaseToolSession: vi.fn(),
       cancelToolSession: vi.fn(),

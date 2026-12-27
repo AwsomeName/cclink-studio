@@ -80,8 +80,18 @@ export function toolBelongsToScope(toolName: string, scope: AgentScope): boolean
 export function filterToolsByScope(
   tools: readonly ToolDefinition[],
   scope: AgentScope,
+  allowed?: readonly string[],
 ): ToolDefinition[] {
-  return tools.filter((t) => toolBelongsToScope(t.name, scope))
+  return tools.filter((tool) => {
+    if (!toolBelongsToScope(tool.name, scope)) return false
+    if (!allowed) return true
+    const name = `mcp__cclink_studio__${tool.name}`
+    return allowed.some((pattern) =>
+      pattern.endsWith('*')
+        ? name.startsWith(pattern.slice(0, -1))
+        : name === pattern || tool.name === pattern,
+    )
+  })
 }
 
 /** 作用域的人类可读标签（UI + 日志用） */

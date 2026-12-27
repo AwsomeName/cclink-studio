@@ -1,3 +1,5 @@
+import { StudioSessionToolModule } from '../../mcp/modules/session'
+import { fixture } from '../../session-delegation/local-test-fixture'
 import { expect, it, vi } from 'vitest'
 import { McpToolHost } from '../tools/tool-host'
 import { ownerCodexCommand } from '../tools/owner-codex-command'
@@ -36,6 +38,8 @@ it('uses the turn grant for My Space commands, including a resumed chat with a m
     requestConfirmation: async () => false,
   })
   host.registerModule(ownerCodexCommand)
+  const local = await fixture()
+  host.registerModule(new StudioSessionToolModule(local.open, local.service))
   vi.spyOn(host, 'getPort').mockReturnValue(12345)
   const create = vi.spyOn(host, 'createToolSession')
   const backend = new OpenCodeBackend(
@@ -49,6 +53,7 @@ it('uses the turn grant for My Space commands, including a resumed chat with a m
     return { stopReason: 'end_turn' }
   })
   for (const permissionMode of ['auto', 'full', 'strict'] as const) {
+    if (permissionMode === 'strict') host.setModuleEnabled('studio-session', false)
     await backend.sendMessage('test', {
       permissionMode,
       workspacePath: process.cwd(),
@@ -60,6 +65,8 @@ it('uses the turn grant for My Space commands, including a resumed chat with a m
     })
     const context = create.mock.calls.at(-1)![0]
     expect(context.backendToolNames).toContain('owner_command')
+    const text = prompt.mock.calls.at(-1)![1].prompt[0].text
+    expect(text.includes('studio_studio_delegate_start')).toBe(permissionMode !== 'strict')
     expect(runOwnerShellCommand).toHaveBeenCalledTimes(permissionMode === 'auto' ? 0 : 1)
     expect(runMacOwnerCommand).toHaveBeenCalledTimes(permissionMode === 'strict' ? 2 : 1)
   }

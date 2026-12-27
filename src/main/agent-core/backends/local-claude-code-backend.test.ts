@@ -1,3 +1,5 @@
+import { AgyToolModule } from '../../mcp/modules/agy'
+import { delegateTools } from '../../mcp/modules/session/delegate'
 import * as commandSandbox from './owner-command-sandbox'
 import { buildAgentResourceContext } from '../../agent/resource-context'
 import * as claudeConnection from './claude-connection'
@@ -134,6 +136,7 @@ function createBackendFixture(
   overrides?: Partial<ClaudeCodeBackendOptions>,
 ): {
   backend: LocalClaudeCodeBackend
+  toolHost: McpToolHost
   prepareExternalTools: ReturnType<typeof vi.fn>
   createToolSession: ReturnType<typeof vi.fn>
   releaseToolSession: ReturnType<typeof vi.fn>
@@ -164,7 +167,7 @@ function createBackendFixture(
       createTool('browser_new_tab'),
       createTool('editor_write'),
     ],
-    getToolsVisibleTo: () => [
+    getToolSessionTools: () => [
       createTool('browser_navigate'),
       createTool('browser_new_tab'),
       createTool('editor_write'),
@@ -208,6 +211,7 @@ function createBackendFixture(
 
   return {
     backend,
+    toolHost,
     hasFullLocalAccess,
     createToolSession,
     prepareExternalTools,
@@ -287,6 +291,44 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     queryMock.mockReset()
     queryMock.mockImplementation(() => createMockQuery())
   })
+
+  it.each(['own-login', 'studio-api-key'] as const)(
+    'includes delegation once in the visible tool table on start and resume (%s)',
+    async (credentialMode) => {
+      const { backend, toolHost, createToolSession } = createBackendFixture(
+        undefined,
+        '/workspace',
+        undefined,
+        { credentialMode },
+      )
+      const agy = new AgyToolModule({ delegate: vi.fn() } as never).tools
+      const inventory = vi
+        .spyOn(toolHost, 'getToolSessionTools')
+        .mockReturnValue([...agy, ...delegateTools])
+      for (const turn of ['start', 'resume', 'disabled', 'no-tools']) {
+        if (turn === 'disabled') inventory.mockReturnValue(agy)
+        if (turn === 'no-tools') inventory.mockReturnValue(delegateTools)
+        if (turn !== 'start') backend.setSessionId('thread')
+        await backend.sendMessage(
+          'hello',
+          turn === 'no-tools' ? { disableBuiltinTools: true, allowedTools: [] } : {},
+        )
+        await vi.waitFor(() => expect(backend.getStatus().connected).toBe(false))
+        expect(createToolSession.mock.calls[0][0].agentBackend).toBe('claude-code')
+        expect(getLastQueryParams().options.resume).toBe(turn === 'start' ? undefined : 'thread')
+        const prompt = getSystemPromptAppend()
+        if (turn !== 'no-tools') {
+          expect(prompt).toContain('让 agy 评估、看看')
+          expect(prompt).toContain('不要反问 agy 是什么')
+        }
+        if (turn === 'start' || turn === 'resume') {
+          expect(prompt).toMatch(/studio_delegate_start.*harness=agy/)
+          expect(prompt.match(/在「项目会话」查看并接管/g)).toHaveLength(1)
+          expect(prompt).toContain('studio_delegate_start')
+        } else expect(prompt).not.toContain('studio_delegate_start')
+      }
+    },
+  )
 
   it('opens the selected model connection without a per-session consent dialog', async () => {
     const endpoint = vi.spyOn(claudeConnection, 'openClaudeConnection').mockResolvedValue({
@@ -1178,7 +1220,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       cancelToolSession: vi.fn(),
       authorizeSdkTool: vi.fn(async () => ({ behavior: 'allow' as const })),
       getAllTools: () => [],
-      getToolsVisibleTo: () => [],
+      getToolSessionTools: () => [],
     } as unknown as McpToolHost
     const backend = new LocalClaudeCodeBackend(
       playwrightBridge,

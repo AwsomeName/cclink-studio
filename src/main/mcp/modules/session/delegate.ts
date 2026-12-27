@@ -1,3 +1,4 @@
+import { LOCAL_DELEGATION_GUIDANCE } from '../../../agent-core/runtime/local-delegation-guidance'
 import { z } from 'zod'
 import { normalizeAgentOpenSessionHarness } from '../../../../shared/ipc/agent-session-open'
 import {
@@ -34,7 +35,8 @@ const schemas = {
 type Name = keyof typeof schemas
 const descriptions: Record<Name, string> = {
   studio_delegate_start:
-    '在发起会话的本地项目委派普通子会话，默认 Codex，reuseSession 可复用空闲子会话。默认等待完成或用户处理，wait=false 后台执行，保留 sessionId。等待默认 300000 毫秒，最多 600000。',
+    LOCAL_DELEGATION_GUIDANCE +
+    '限本项目，harness 默认 codex，reuseSession 可复用空闲子会话。默认等待完成或用户处理，等待默认 300000 毫秒，最多 600000。',
   studio_delegate_send: '在同一项目向已有会话追问，忙时不插队。默认等待，wait=false 后台执行。',
   studio_delegate_read: '读取本项目会话当前状态和最新回复。审批或提问请用户在子会话处理。',
   studio_delegate_wait: '等待一个或多个本项目会话完成或进入待用户处理状态，超时返回当前进度。',

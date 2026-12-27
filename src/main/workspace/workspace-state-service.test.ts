@@ -3758,6 +3758,10 @@ it('authorizes the resolved project before reading or saving through a directory
   await symlink(workspaceB, alias)
   const service = new WorkspaceStateService()
   await service.loadState()
+  expect(await service.resolveLocalWorkspace(alias)).toEqual({
+    valid: true,
+    workspacePath: workspaceB,
+  })
   const authorize = vi.fn((root: string) => {
     if (root !== workspaceA) throw Error('denied')
   })

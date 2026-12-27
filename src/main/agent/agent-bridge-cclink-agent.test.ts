@@ -32,7 +32,7 @@ describe('AgentBridge cclink-agent capability boundary', () => {
       {
         getPort: () => 39876,
         getAllTools: () => [],
-        getToolsVisibleTo: () => [],
+        getToolSessionTools: () => [],
         createToolSession: vi.fn(() => 'mcp-session'),
         releaseToolSession: vi.fn(),
         cancelToolSession: vi.fn(),

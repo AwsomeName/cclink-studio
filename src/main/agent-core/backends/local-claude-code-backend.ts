@@ -353,6 +353,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   /** 动态构建工具上下文 prompt（按当前作用域聚焦：只列该域工具 + 该域状态/约定） */
   private buildToolContextPrompt(
     context: ToolExecutionContext,
+    tools: readonly ToolDefinition[],
     options?: AgentSendOptions,
   ): string {
     const scope = this.scope
@@ -365,7 +366,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       : (page?.url() ?? 'about:blank')
 
     // 按作用域过滤工具表（all = 全部；其余只列该域）
-    const scopedTools = filterToolsByScope(this.toolHost.getToolsVisibleTo(context), scope)
+    const scopedTools = filterToolsByScope(tools, scope, options?.allowedTools)
 
     const toolLines = scopedTools.map((tool: ToolDefinition) => {
       const params = Object.entries(tool.inputSchema.properties ?? {})
@@ -785,8 +786,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     // the broker, so interpreter calls keep their one-shot prompt on this backend.
     const noTools = options?.disableBuiltinTools === true && options.allowedTools?.length === 0
     const mcpServers: Record<string, ClaudeMcpServerConfig> = Object.create(null)
+    let studioTools: readonly ToolDefinition[] = []
     if (!noTools) {
       this.mcpSessionToken = this.toolHost.createToolSession(toolExecutionContext)
+      // Snapshot the built-in inventory before external discovery adds third-party descriptions.
+      studioTools = this.toolHost.getToolSessionTools(this.mcpSessionToken)
       if (nativeMcp) await this.toolHost.prepareExternalTools?.(this.mcpSessionToken)
       if (abortController.signal.aborted) return
       const config = this.mcpClientMgr.composeMcpConfig(
@@ -881,7 +885,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         type: 'preset',
         preset: 'claude_code',
         append:
-          this.buildToolContextPrompt(toolExecutionContext, options) +
+          this.buildToolContextPrompt(
+            toolExecutionContext,
+            mcpServers[this.hostContext.mcpServerName] ? studioTools : [],
+            options,
+          ) +
           (nativeMcp
             ? '\n可按用户要求使用本机已启用的 MCP，遵守本轮授权。不得绕过拒绝、索取凭据或代替人工专属操作。'
             : ''),

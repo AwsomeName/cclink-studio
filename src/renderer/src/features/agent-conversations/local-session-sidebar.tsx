@@ -1,9 +1,15 @@
+import { useShallow } from 'zustand/react/shallow'
+import { useClearArchivedPins } from './session-pins'
+import { memo, useMemo } from 'react'
+import { SessionRelationStrip } from './session-relation-strip'
 import { handoffKindOf, handoffLabels } from '@shared/agent-handoff'
 import { messageSummary } from './pasted-text'
 import { localSessionSortTime } from './session-order'
-import type { SessionNode } from './session-groups'
+import { projectSessions, type SessionNode, type SessionProjection } from './session-groups'
 import { ProjectSessionList } from './project-session-list'
 import {
+  belongsToProject,
+  projectConversationGroups,
   useProjectSessions,
   selectedProjectConversation,
   selectProjectConversation,
@@ -28,7 +34,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { getConversationActivity } from './activity'
 import { conversationWorkspaceKey } from './conversation-workspace-state'
 import { recordConversationNavigation } from '../diagnostics/conversation-context-diagnostics'
-import { writeConversationDragData } from './conversation-workbench'
+import { openConversationInWorkbench, writeConversationDragData } from './conversation-workbench'
 import type { SessionTarget } from '../context-actions/domains/session-menu'
 import { useContextMenuStore, type RowMenuAnchor } from '../context-actions/context-menu-store'
 import {
@@ -53,10 +59,41 @@ export function useOtherConversationsWaiting(): boolean {
   const inHub = useAppPageStore(
     (state) => state.page === 'project-hub' || (state.page === 'settings' && !!state.hubSource),
   )
-  const { groups, activeId, pending } = useProjectSessions(workspace, inHub ? source : undefined)
-  if (inHub && (!source || workspace.kind === 'remote')) return false
-  const byStatus = conversationsByActivity(groups.current, activeId, pending)
-  return byStatus['待确认'].length + byStatus['运行中'].length > 0
+  const hub = inHub ? source : undefined
+  // The app shell stays mounted when both lists are hidden. Only archived rows affect pin cleanup.
+  const archived = useAgentStore(
+    useShallow((state) => {
+      const rows: AgentConversationState[] = []
+      if (workspace.kind !== 'remote') {
+        for (const id of state.conversationOrder) {
+          const chat = state.conversations[id]
+          if (
+            chat?.archivedAt &&
+            !isOwnerConversationId(id) &&
+            belongsToProject(chat, workspace, hub)
+          )
+            rows.push(chat)
+        }
+      }
+      return rows
+    }),
+  )
+  useClearArchivedPins(workspace, archived)
+  return useAgentStore((state) => {
+    if (inHub && (!source || workspace.kind === 'remote')) return false
+    const activeId = selectedProjectConversation(state, workspace, hub)?.id
+    return state.conversationOrder.some((id) => {
+      const chat = state.conversations[id]
+      return (
+        id !== activeId &&
+        chat &&
+        !chat.archivedAt &&
+        !isOwnerConversationId(id) &&
+        belongsToProject(chat, workspace, hub) &&
+        !!conversationBusyStatus(chat, state.pendingConfirmations)
+      )
+    })
+  })
 }
 
 /** 右侧摘要与左侧筛选共用的三种状态，顺序即显示顺序。 */
@@ -82,7 +119,8 @@ export function conversationsByActivity(
 
 export async function openProjectConversation(
   conversation: AgentConversationState,
-  revealConversation: (shouldFocus: () => boolean) => void,
+  revealConversation: (shouldFocus: () => boolean) => void = (shouldFocus) =>
+    revealAgentChatAndFocus({ shouldFocus }),
 ): Promise<void> {
   const target = captureActiveWorkspaceTarget()
   const source = () => {
@@ -173,6 +211,86 @@ export function localSessionNode(
   }
 }
 
+type AgentState = ReturnType<typeof useAgentStore.getState>
+
+/** Streaming changes messages and updatedAt, but neither changes a local delegation edge. */
+function sameRelationInputs(before: AgentState, state: AgentState) {
+  if (
+    before.conversationOrder !== state.conversationOrder ||
+    before.pendingConfirmations !== state.pendingConfirmations
+  )
+    return false
+  if (before.conversations === state.conversations) return true
+  return state.conversationOrder.every((id) => {
+    const a = before.conversations[id]
+    const b = state.conversations[id]
+    if (a === b) return true
+    return (
+      a &&
+      b &&
+      a.delegationParentId === b.delegationParentId &&
+      a.runtime === b.runtime &&
+      a.hubSource === b.hubSource &&
+      a.runtimeBinding === b.runtimeBinding &&
+      a.title === b.title &&
+      a.archivedAt === b.archivedAt &&
+      conversationActivityBadge(a, state.pendingConfirmations) ===
+        conversationActivityBadge(b, state.pendingConfirmations) &&
+      localSessionSortTime(a) === localSessionSortTime(b)
+    )
+  })
+}
+
+function localRelationSelector(sessionId: string) {
+  let previous: AgentState | undefined
+  let projection: SessionProjection<SessionNode> | null = null
+  return (state: AgentState) => {
+    const before = previous
+    previous = state
+    if (before && sameRelationInputs(before, state)) return projection
+    const { conversations, conversationOrder, pendingConfirmations } = state
+    const chat = conversations[sessionId]
+    const workspace = chat?.runtime.workspaceRef
+    if (
+      workspace?.kind !== 'local' ||
+      (!chat.delegationParentId &&
+        !conversationOrder.some((id) => conversations[id]?.delegationParentId === sessionId))
+    ) {
+      projection = null
+    } else {
+      const { current, closed } = projectConversationGroups(
+        conversationOrder,
+        conversations,
+        workspace,
+        chat.hubSource ?? undefined,
+      )
+      projection = projectSessions(
+        [...current, ...closed].map((c) => localSessionNode(c, sessionId, pendingConfirmations)),
+      )
+    }
+    return projection
+  }
+}
+
+export const LocalSessionRelations = memo(function LocalSessionRelations({
+  sessionId,
+  pinned,
+}: {
+  sessionId: string
+  pinned: boolean
+}) {
+  const select = useMemo(() => localRelationSelector(sessionId), [sessionId])
+  const projection = useAgentStore(select)
+  if (!projection) return null
+  const open = (id: string) => {
+    const chat = useAgentStore.getState().conversations[id]
+    if (!chat) return
+    if (pinned && !chat.hubSource) openConversationInWorkbench(id)
+    else void openProjectConversation(chat)
+  }
+  return <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={open} />
+})
+
 /** The right-hand list of a local project, the global space or one project-hub source. */
 export function LocalSessionsList({
   workspaceRef,
@@ -221,10 +339,7 @@ export function LocalSessionsList({
             confirm: '确认删除',
             done: '会话已删除',
           },
-          onOpen: () =>
-            openProjectConversation(conversation, (shouldFocus) =>
-              revealAgentChatAndFocus({ shouldFocus }),
-            ),
+          onOpen: () => openProjectConversation(conversation),
           onRename: (title, note) => agent.renameConversation(id, title, note),
           onArchive: async () => {
             await agent.archiveConversation(id)

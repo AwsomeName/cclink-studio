@@ -8,6 +8,7 @@ import {
 } from '../../features/agent-conversations/project-conversations'
 import { commandNotice } from './command-notice'
 import { ProjectConversation } from './project-conversation'
+import { LocalSessionRelations } from '../../features/agent-conversations/local-session-sidebar'
 import { describeManagedRuntime } from '../../features/agent-composer/managed-runtime-options'
 import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
 import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
@@ -197,9 +198,8 @@ export function LocalAgentPanelController({
   variant = 'side',
   pinnedId,
 }: AgentPanelProps & { pinnedId?: string }): React.ReactElement {
-  const conversations = useAgentStore((s) => s.conversations)
   const activeConversationId = useAgentStore((s) => pinnedId ?? s.activeConversationId)
-  const activeConversation = conversations[activeConversationId]
+  const activeConversation = useAgentStore((s) => s.conversations[activeConversationId])
   const completedAt = unseenCompletionAt(activeConversation)
   const markViewed = useCallback(() => {
     if (completedAt)
@@ -420,7 +420,7 @@ export function LocalAgentPanelController({
     if (focusedTabConversationRef.current === bindingKey) return
     // Keep a feature conversation open when the user changes the workbench Tab.
     if (isOwnerConversationId(activeConversationId)) return
-    const conversation = conversations[conversationId]
+    const conversation = useAgentStore.getState().conversations[conversationId]
     if (!conversation) {
       createConversation({
         id: conversationId,
@@ -451,7 +451,6 @@ export function LocalAgentPanelController({
     activeConversationId,
     activeTabConversationTask,
     activeWorkspaceRef,
-    conversations,
     createConversation,
     persistedPublishingBinding,
     restoreArchivedConversation,
@@ -716,7 +715,7 @@ export function LocalAgentPanelController({
 
   useEffect(() => {
     if (pinnedId) return
-    const active = conversations[activeConversationId]
+    const active = activeConversation
     // Bot desks and affairs are selected by their own entry, outside the project list.
     if (active && !active.archivedAt && isOwnerConversationId(activeConversationId)) return
     const id = ensureProjectConversation(activeWorkspaceRef)
@@ -728,7 +727,7 @@ export function LocalAgentPanelController({
         active,
         id,
       )
-  }, [pinnedId, activeConversationId, activeWorkspaceRef, conversations])
+  }, [pinnedId, activeConversationId, activeWorkspaceRef, activeConversation])
 
   const dismissedBrowserTaskIds = useDismissedBrowserTaskIds()
   const activeBrowserTask = useMemo(
@@ -1183,6 +1182,9 @@ export function LocalAgentPanelController({
           ? undefined
           : activeConversation.runtime.workspaceRef,
         pinned: Boolean(pinnedId),
+        relations: activeWorkspaceRef.kind === 'local' && (
+          <LocalSessionRelations sessionId={activeConversationId} pinned={Boolean(pinnedId)} />
+        ),
         workbenchSessionId:
           !pinnedId && !activeConversation.hubSource && !activeConversation.archivedAt
             ? activeConversationId
@@ -1192,11 +1194,11 @@ export function LocalAgentPanelController({
         onCompletionViewed: completedAt && timeline.length ? markViewed : undefined,
         editTitle: {
           id: activeConversationId,
-          annotation: conversations[activeConversationId]?.annotation,
+          annotation: activeConversation.annotation,
           save: (title, note) =>
             useAgentStore.getState().renameConversation(activeConversationId, title, note),
         },
-        title: conversations[activeConversationId]?.title ?? 'Agent',
+        title: activeConversation.title,
         status: localAgentStatus(
           backendState,
           activeConversation?.lastRunTerminalReason,

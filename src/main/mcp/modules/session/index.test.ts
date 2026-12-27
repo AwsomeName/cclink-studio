@@ -1,3 +1,4 @@
+import { localDelegationPrompt } from '../../../agent-core/runtime/local-delegation-guidance'
 import { fixture } from '../../../session-delegation/local-test-fixture'
 import { delegateNames } from './delegate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -129,6 +130,13 @@ describe('StudioSessionToolModule unified authorization regression', () => {
       code: 'INVALID_INPUT',
     })
     for (const override of [
+      {
+        trustedWorkspace: {
+          kind: 'local' as const,
+          workspaceKey: '/other',
+          rootPath: '/workspace/demo',
+        },
+      },
       { conversationId: 'owner-desk-x' },
       { conversationId: 'bot-worker-x' },
       { trustedWorkspace: { kind: 'global' as const, workspaceKey: null } },
@@ -145,27 +153,49 @@ describe('StudioSessionToolModule unified authorization regression', () => {
     expect(local.startStudioRun).toHaveBeenCalledTimes(3)
   })
 
-  it('runs every listed delegation operation with full access and no extra confirmation', async () => {
-    const token = host!.createToolSession(makeContext('full'))
-    const call = async (verb: string, args: Record<string, unknown>) => {
-      const result = await callMcp(port, token, 'tools/call', {
-        name: 'studio_delegate_' + verb,
-        arguments: args,
+  it.each(['agy', 'codex', 'claude-code', 'claude-local', 'opencode'] as const)(
+    'lists and executes the same five tools for %s and hides them when disabled',
+    async (harness) => {
+      // Both Claude credential modes use the same Claude Code transport and broker identity.
+      const context = makeContext('full', {
+        agentBackend: harness === 'claude-local' ? 'claude-code' : harness,
       })
-      expect(result.result?.isError).not.toBe(true)
-      return JSON.parse(result.result!.content![0].text!)
-    }
-    const { sessionId } = await call('start', { task: '检查', wait: false })
-    expect(await call('interrupt', { sessionId })).toMatchObject({ status: 'interrupted' })
-    expect(await call('wait', { sessionIds: [sessionId] })).toMatchObject({ allSettled: true })
-    expect(await call('send', { sessionId, message: '请继续', wait: false })).toMatchObject({
-      status: 'running',
-      sessionId,
-    })
-    expect(await call('read', { sessionId })).toMatchObject({ status: 'running', sessionId })
-    expect(local.startStudioRun).toHaveBeenCalledTimes(2)
-    expect(requestConfirmation).not.toHaveBeenCalled()
-  })
+      const token = host!.createToolSession(context)
+      const tools = (await callMcp(port, token, 'tools/list')).result!.tools!
+      expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(delegateNames))
+      expect(localDelegationPrompt(tools)).toContain('studio_delegate_start')
+      const call = async (verb: string, args: Record<string, unknown>) => {
+        const result = await callMcp(port, token, 'tools/call', {
+          name: 'studio_delegate_' + verb,
+          arguments: args,
+        })
+        expect(result.result?.isError).not.toBe(true)
+        return JSON.parse(result.result!.content![0].text!)
+      }
+      const { sessionId } = await call('start', { task: '检查', wait: false })
+      expect(await call('interrupt', { sessionId })).toMatchObject({ status: 'interrupted' })
+      expect(await call('wait', { sessionIds: [sessionId] })).toMatchObject({ allSettled: true })
+      expect(await call('send', { sessionId, message: '请继续', wait: false })).toMatchObject({
+        status: 'running',
+        sessionId,
+      })
+      expect(await call('read', { sessionId })).toMatchObject({ status: 'running', sessionId })
+      host!.setModuleEnabled('studio-session', false)
+      const disabled = host!.createToolSession(context)
+      const hidden = (await callMcp(port, disabled, 'tools/list')).result!.tools!
+      expect(localDelegationPrompt(hidden)).toBe('')
+      for (const name of delegateNames) {
+        expect(hidden.map((t) => t.name)).not.toContain(name)
+        const denied = await callMcp(port, disabled, 'tools/call', {
+          name,
+          arguments: { sessionId },
+        })
+        expect(denied.result?.isError).toBe(true)
+      }
+      expect(local.startStudioRun).toHaveBeenCalledTimes(2)
+      expect(requestConfirmation).not.toHaveBeenCalled()
+    },
+  )
 
   it('executes directly in full access mode without confirmation', async () => {
     mode = 'full'

@@ -105,7 +105,7 @@ function createBridge(
       {
         getPort: () => 39876,
         getAllTools: () => [],
-        getToolsVisibleTo: () => [],
+        getToolSessionTools: () => [],
         createToolSession: vi.fn(() => 'mcp-session'),
         releaseToolSession: vi.fn(),
         cancelToolSession,

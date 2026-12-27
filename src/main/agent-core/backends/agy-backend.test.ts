@@ -1,4 +1,17 @@
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { StudioSessionToolModule } from '../../mcp/modules/session'
+import { fixture } from '../../session-delegation/local-test-fixture'
+import { buildAgentResourceContext } from '../../agent/resource-context'
+import { DEFAULT_SETTINGS } from '../../settings/types'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +108,7 @@ async function setup(options: { approve?: boolean; exhausted?: boolean; real?: b
       ...more,
     })
   const result = () => events.filter((e) => e.type === 'complete').at(-1)?.data.result as string
-  return { root, project, backend, events, asked, executed, send, result }
+  return { root, project, host, backend, events, asked, executed, send, result }
 }
 
 const write = (path: string) => ({
@@ -111,6 +124,36 @@ const command = (line: string) => ({
 const call = (toolCall: object) => 'CALL ' + JSON.stringify(toolCall)
 
 describe('agy in an ordinary chat', () => {
+  it('guides new and resumed turns for the resolved workspace and drops guidance when disabled', async () => {
+    const t = await setup()
+    const local = await fixture()
+    t.host.registerModule(new StudioSessionToolModule(local.open, local.service))
+    const alias = join(t.root, 'alias')
+    await symlink(t.project, alias)
+    // bindTrustedConversationWorkspace uses the resolved directory returned by WorkspaceStateService.
+    const resourceContext = await buildAgentResourceContext({
+      message: 'PROMPT',
+      scope: { kind: 'all' },
+      browserTabId: null,
+      settings: DEFAULT_SETTINGS,
+      context: { workspaceRef: { kind: 'local', path: await realpath(alias) } },
+    })
+    const send = () => t.send('PROMPT', 'full', { workspacePath: alias, resourceContext })
+    for (const method of ['new', 'resume']) {
+      await send()
+      expect(t.result()).toContain(method + ' ')
+      expect(t.result()).toContain('studio_delegate_start')
+      expect(t.result()).toContain('wait=false')
+      expect(t.result()).toContain('studio_delegate_read')
+      expect(t.result()).toContain('studio_delegate_wait')
+      expect(t.result()).toContain('项目会话')
+    }
+    t.host.setModuleEnabled('studio-session', false)
+    await send()
+    expect(t.result()).toContain('resume ')
+    expect(t.result()).not.toContain('studio_delegate_')
+  })
+
   it('executes writes anywhere, commands and deletes in full access without asking', async () => {
     const t = await setup()
     for (const tool of [
@@ -406,6 +449,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (call) ask(JSON.parse(call[1]))
     else if (studio) ask({ rawInput: { ServerName: server, ToolName: studio[1], Arguments: {} } })
+    else if (text === 'PROMPT') { say(opened + ' ' + full); end('end_turn') }
     else if (text === 'CWD') { say(cwd); end('end_turn') }
     else if (text === 'USAGE') {
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 0 } } })

@@ -19,6 +19,10 @@ import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel, LocalAgentPanelController } from './AgentPanel'
+import { useOtherConversationsWaiting } from '../../features/agent-conversations/local-session-sidebar'
+import { sessionPinKey } from '../../features/agent-conversations/session-pins'
+import * as sessionGroups from '../../features/agent-conversations/session-groups'
+import * as permissions from './studio-tool-permissions'
 
 import { useBrowserViewLifecycle } from '../workbench/use-browser-view-lifecycle'
 import { reopenLastClosedTabs } from '../../features/tab-recovery/tab-recovery'
@@ -57,6 +61,8 @@ function emptyApi(): unknown {
               {},
               {
                 get: (_inner, method) => {
+                  if (group === 'workspaceState' && method === 'setSection')
+                    return async () => ({ success: true })
                   if (group === 'agent' && method === 'sendMessage') return sendMessage
                   if (group === 'settings' && method === 'getAll')
                     return async () => useSettingsStore.getState().settings
@@ -176,8 +182,124 @@ beforeEach(async () => {
 afterEach(async () => {
   await React.act(async () => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
+})
+
+const relations = () => host.querySelector('.session-relations')
+const relationButton = (label: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('.session-relations button')].find((button) =>
+    button.textContent?.includes(label),
+  )!
+
+function addChild(workspaceRef = WORKSPACE) {
+  const state = useAgentStore.getState()
+  const id = state.createConversation({
+    activate: false,
+    runtime: { location: 'local', transport: 'local', workspaceRef },
+    runtimeBinding: { kind: 'codex' },
+  })
+  state.renameConversation(id, '检查链接')
+  state.projectDelegation(id, conversationId)
+  return id
+}
+
+it('clears archived pins without a mounted list and ignores streaming updates in the app shell', async () => {
+  const render = vi.fn()
+  function Shell() {
+    const waiting = useOtherConversationsWaiting()
+    render(waiting)
+    return null
+  }
+  const state = useAgentStore.getState()
+  let child = ''
+  await React.act(async () => {
+    child = addChild()
+    root.render(<Shell />)
+  })
+  const key = sessionPinKey(WORKSPACE, child)
+  const foreign = sessionPinKey(localWorkspaceRef('/other'), child)
+  await React.act(async () => {
+    useUIStore.setState({ sessionPins: { [key]: 1, [foreign]: 2 } })
+    state.startStreamingMessage('stream', child, state.beginRun(child))
+  })
+  expect(render).toHaveBeenLastCalledWith(true)
+  render.mockClear()
+  await React.act(async () => state.appendStreamDelta('answer', child))
+  expect(render).not.toHaveBeenCalled()
+  await React.act(async () => state.finishStreamingMessage(child))
+  expect(render).toHaveBeenLastCalledWith(false)
+  expect(useUIStore.getState().sessionPins[key]).toBe(1)
+  await React.act(async () => state.archiveConversation(child))
+  expect(useUIStore.getState().sessionPins).toEqual({ [foreign]: 2 })
+  await React.act(async () => state.restoreArchivedConversation(child))
+  expect(useUIStore.getState().sessionPins[key]).toBeUndefined()
+  await React.act(async () => useUIStore.setState({ sessionPins: {} }))
+})
+
+it('opens delegated sessions in both directions and isolates the current project', async () => {
+  expect(relations()).toBeNull()
+  await React.act(async () => {
+    addChild(localWorkspaceRef('/other'))
+    useAgentStore.getState().renameConversation(conversationId, '发布前检查')
+  })
+  expect(relations()).toBeNull()
+  let child = ''
+  await React.act(async () => {
+    child = addChild()
+  })
+  expect(relations()?.textContent).toContain('已派生子任务 (1)')
+  expect(relationButton('检查链接').textContent).not.toContain('运行中')
+  await React.act(async () => {
+    useAgentStore.getState().beginRun(child)
+  })
+  expect(relationButton('检查链接').textContent).toContain('运行中')
+  await React.act(async () => relationButton('检查链接').click())
+  expect(useAgentStore.getState().activeConversationId).toBe(child)
+  expect(relations()?.textContent).toContain('派生自：发布前检查')
+  await React.act(async () => relationButton('发布前检查').click())
+  expect(useAgentStore.getState().activeConversationId).toBe(conversationId)
+})
+
+it('opens a pinned panel’s child in the workbench without switching the side conversation', async () => {
+  let child = ''
+  let other = ''
+  await React.act(async () => {
+    child = addChild()
+    other = useAgentStore.getState().createConversation({
+      runtime: { location: 'local', transport: 'local', workspaceRef: WORKSPACE },
+    })
+    root.render(<LocalAgentPanelController pinnedId={conversationId} variant="center" />)
+  })
+  await React.act(async () => relationButton('检查链接').click())
+  const { tabs, activeTabId } = useTabStore.getState()
+  expect(tabs.find((tab) => tab.id === activeTabId)?.conversation?.sessionId).toBe(child)
+  expect(useAgentStore.getState().activeConversationId).toBe(other)
+})
+
+it('does not regroup on stream deltas or redraw the parent for a streaming child', async () => {
+  const state = useAgentStore.getState()
+  let child = ''
+  await React.act(async () => {
+    child = addChild()
+    state.startStreamingMessage('child-stream', child, state.beginRun(child))
+    state.startStreamingMessage('parent-stream', conversationId, runId)
+  })
+  expect(relationButton('检查链接').textContent).toContain('运行中')
+  const project = vi.spyOn(sessionGroups, 'projectSessions')
+  // Observe the controller without replacing a React component and remounting the strip.
+  const panel = vi.spyOn(permissions, 'studioToolPermissions')
+  for (const delta of ['a', 'b', 'c']) {
+    await React.act(async () => state.appendStreamDelta(delta, child))
+  }
+  expect(panel).not.toHaveBeenCalled()
+  await React.act(async () => state.appendStreamDelta('answer', conversationId))
+  expect(panel).toHaveBeenCalled()
+  expect(project).not.toHaveBeenCalled()
+  await React.act(async () => state.renameConversation(child, '更新标题'))
+  expect(project).toHaveBeenCalled()
+  expect(relationButton('更新标题')).toBeDefined()
 })
 
 const restore = () => React.act(async () => button('恢复网页')!.click())

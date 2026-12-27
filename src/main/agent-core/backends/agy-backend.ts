@@ -1,3 +1,4 @@
+import { localDelegationPrompt } from '../runtime/local-delegation-guidance'
 import type {
   NewSessionRequest,
   NewSessionResponse,
@@ -141,7 +142,8 @@ export class AgyBackend extends AcpChatBackend {
       if (!this.host.getPort()) throw Error('Studio 工具服务未就绪，未发送请求')
       token = this.host.createToolSession(context)
       if (context.nativeMcp) await this.host.prepareExternalTools(token)
-      studioTools = new Set(this.host.getToolSessionTools(token).map((tool) => tool.name))
+      const tools = this.host.getToolSessionTools(token)
+      studioTools = new Set(tools.map((tool) => tool.name))
       acp = await connectAcp(
         AGY_PROFILE,
         executable,
@@ -228,6 +230,7 @@ export class AgyBackend extends AcpChatBackend {
           ? `当前 Studio 项目根目录为 ${cwd}。`
           : `当前会话没有绑定项目，工作目录为 ${cwd}。访问其他位置请使用绝对路径。`,
         `Studio 的浏览器、编辑器、提醒等能力由 MCP 服务器 ${server} 提供，需要时直接调用。`,
+        localDelegationPrompt(tools),
         this.scope.kind !== 'all' || o.forceVisibleBrowser
           ? '本轮用户限定了操作目标，只使用该 MCP 服务器提供的工具。'
           : this.host.hasFullLocalAccess(context)

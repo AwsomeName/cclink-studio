@@ -327,6 +327,24 @@ describe('Codex lifecycle and authorization', () => {
     complete()
     await run
   })
+  it('follows the filtered delegation inventory on start and resume', async () => {
+    const { backend, host } = fixture()
+    host.getToolSessionTools = () => [{ name: 'studio_delegate_start' }, { name: 'editor_read' }]
+    for (const turn of ['start', 'resume', 'restricted']) {
+      fake.messages = []
+      const run = backend.sendMessage(
+        'test',
+        turn === 'restricted' ? { allowedTools: ['editor_read'] } : {},
+      )
+      await started()
+      const method = turn === 'start' ? 'thread/start' : 'thread/resume'
+      const instructions = fake.messages.find((m) => m.method === method)!.params
+        .developerInstructions
+      expect(String(instructions).includes('studio_delegate_start')).toBe(turn !== 'restricted')
+      complete()
+      await run
+    }
+  })
   it('requests and verifies full native access on both start and resume', async () => {
     const { backend, host } = fixture()
     host.hasFullLocalAccess.mockReturnValue(true)
