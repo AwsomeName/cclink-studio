@@ -99,6 +99,7 @@ interface Row {
   /** Set only for a delegated Thread that works in a managed worktree of this project. */
   worktreeCwd?: string
   session: CodexHostSessionSummary
+  active?: boolean
   /** Anything here changing means the row must be read again. */
   signature: string
 }
@@ -150,6 +151,8 @@ export interface CodexHostThreadDirectoryOptions {
   reachable: (machineId: string) => boolean
   /** These sessions changed, or joined or left a list. */
   changed: (machineId: string, sessionIds: string[] | 'all') => void
+  /** Live status from thread/list, never restored from disk. */
+  onActive?: (session: CodexHostSessionSummary) => void
   /** Sessions to look at again on every poll (running in another client). */
   alsoPoll?: (machineId: string) => string[]
   describeError: (error: unknown) => string
@@ -610,6 +613,11 @@ export class CodexHostThreadDirectory {
     } else if (page.cursor === null) entry.cursor = null
     for (const [id, row] of page.rows) if (this.mergeListed(entry, id, row)) changed.push(id)
     for (const id of this.relate(entry)) if (!changed.includes(id)) changed.push(id)
+    // A reconnect reads a full page. Cheap lag resyncs only need newly changed rows.
+    if (!handoff && !lifetime.aborted)
+      for (const [id, row] of page.rows)
+        if (row.active && (full || changed.includes(id)))
+          this.options.onActive?.(entry.rows.get(id)!.session)
     entry.syncedAt = this.now()
     if (full && !handoff) entry.fullSyncAt = entry.syncedAt
     if (changed.length || first) this.persist()
@@ -819,6 +827,7 @@ export class CodexHostThreadDirectory {
     return {
       key: sessionKey(session),
       session,
+      active: ['active', 'running'].includes(String(record(thread.status).type)),
       signature: JSON.stringify([
         session.updatedAt,
         session.title,

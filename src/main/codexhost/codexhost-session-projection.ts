@@ -53,6 +53,8 @@ export interface ProjectedSnapshot {
   effectiveModel?: string
   resolvedModelLabel?: string
   activeTurnId?: string
+  /** Host-reported unknown outcomes only. Missing status also renders as unknown. */
+  unknownOutcomes: Set<string>
   turns: CodexHostTurnView[]
   interactions: CodexHostInteractionView[]
 }
@@ -184,6 +186,7 @@ export function projectSnapshot(
   )
   let suggestion: string | undefined
   let newSession: ParsedNewSessionAction | undefined
+  const unknownOutcomes = new Set<string>()
   const turns = rawTurns
     .filter((turn) => text(turn['id']))
     .map((turn): CodexHostTurnView => {
@@ -192,6 +195,8 @@ export function projectSnapshot(
         hints.elsewhere === id
           ? 'running-elsewhere'
           : turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
+      if (state === 'unknown' && record(turn.codexhostTurnOutcome).status === 'unknown')
+        unknownOutcomes.add(id)
       if (state === 'waiting-approval' && interactions.some((i) => i.turnId === id && i.questions))
         state = 'waiting-question'
       const reason = state === 'interrupted' ? hints.reasons.get(id) : undefined
@@ -264,6 +269,7 @@ export function projectSnapshot(
     ...(resolvedModelLabel ? { resolvedModelLabel } : {}),
     ...(activeTurnId ? { activeTurnId } : {}),
     turns,
+    unknownOutcomes,
     interactions,
     ...(suggestion ? { suggestion } : {}),
     ...(newSession ? { newSession } : {}),

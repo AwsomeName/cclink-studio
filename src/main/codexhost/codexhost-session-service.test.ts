@@ -111,7 +111,7 @@ describe('CodexHostSessionService', () => {
   const authorize = vi.fn()
   const onTurnSettled = vi.fn()
   let fullAccess = false
-  let permissionModeOverride: 'strict' | 'auto' | 'full' | null = null
+  let permissionModeOverride: 'strict' | 'auto' | 'full' | undefined | null = null
   let service: CodexHostSessionService
 
   beforeEach(() => {
@@ -142,7 +142,8 @@ describe('CodexHostSessionService', () => {
       random: () => 0.5,
       authorize,
       onTurnSettled: onTurnSettled.mockClear(),
-      permissionMode: () => permissionModeOverride ?? (fullAccess ? 'full' : 'auto'),
+      permissionMode: () =>
+        permissionModeOverride === null ? (fullAccess ? 'full' : 'auto') : permissionModeOverride,
       connections: {
         list: () => [],
         get: (id) => (id === MACHINE ? connection : null),
@@ -1597,6 +1598,275 @@ describe('CodexHostSessionService', () => {
     expect(client.respond).toHaveBeenCalledOnce()
   })
 
+  it.each([undefined, 'running', 'inProgress'])(
+    'does not infer a terminal outcome from status %s',
+    async (status) => {
+      fullAccess = true
+      await startClaude()
+      const snapshot = followUp()
+      Object.assign(snapshot.turnsPage.data[1]!, {
+        status,
+        ...(status === 'inProgress' ? { codexhostTurnOutcome: { status: 'unknown' } } : {}),
+      })
+      client.snapshot.mockResolvedValue(snapshot)
+      expect((await service.readSession('th1')).approval?.owned).toBe(false)
+      expect(client.respond).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['strict', 'auto', 'unset', 'chat off', 'epoch', 'restart'] as const)(
+    'binds a follow-up at its first eligible read: %s',
+    async (first) => {
+      fullAccess = true
+      await startClaude()
+      const snapshot = followUp()
+      client.snapshot.mockResolvedValue({ ...snapshot, interactions: [] })
+      if (first === 'unset') permissionModeOverride = undefined
+      else if (first === 'chat off') {
+        permissionModeOverride = 'strict'
+        service.setChatEnabled(MACHINE, false)
+      } else permissionModeOverride = first === 'auto' ? 'auto' : 'strict'
+      await service.readSession('th1')
+      permissionModeOverride = 'full'
+      if (first === 'chat off') service.setChatEnabled(MACHINE, true)
+      if (first === 'epoch') snapshot.cursor.epoch = 'e2'
+      if (first === 'restart') {
+        service.dispose()
+        service = new CodexHostSessionService(service['options'])
+      }
+      client.snapshot.mockResolvedValue(snapshot)
+      const locked = first === 'strict' || first === 'auto'
+      expect((await service.readSession('th1')).approval?.owned).toBe(!locked)
+      expect(client.respond).toHaveBeenCalledTimes(locked ? 0 : 1)
+    },
+  )
+
+  it.each(['thread not loaded', 'thread not found'])(
+    'retains participation only for a transient external thread error: %s',
+    async (message) => {
+      fullAccess = true
+      service.setChatEnabled(MACHINE, true)
+      client.call.mockImplementation(async (method: string) =>
+        method === 'thread/list'
+          ? {
+              data: [
+                {
+                  id: 'th1',
+                  cwd: ref.path,
+                  preview: 'external',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  modelProvider: 'codexhost',
+                },
+              ],
+            }
+          : { threads: [{ threadId: 'th1', harnessId: 'claude-code' }] },
+      )
+      await service.listWorkspace(ref)
+      client.snapshot.mockResolvedValueOnce({ activeTurnId: null, turnsPage: { data: [] } })
+      await service.sendMessage({ sessionId: 'th1', text: 'continue' })
+      expect(store.get('th1')).toBeNull()
+      client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', message))
+      await service.readSession('th1')
+      client.snapshot.mockResolvedValue(followUp())
+      const recovered = message === 'thread not loaded'
+      expect((await service.readSession('th1')).approval?.owned).toBe(recovered)
+      expect(client.respond).toHaveBeenCalledTimes(recovered ? 1 : 0)
+    },
+  )
+
+  describe('background turn recovery', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    const tick = (ms = 250) => vi.advanceTimersByTimeAsync(ms)
+    async function connect() {
+      let push!: (event: object) => void
+      let sequence = 0
+      client.openEvents.mockImplementation(
+        async () =>
+          new ReadableStream({
+            start(controller) {
+              push = (event) =>
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    JSON.stringify({ ...event, cursor: { epoch: 'e1', sequence: ++sequence } }) +
+                      '\n',
+                  ),
+                )
+              push({ type: 'hello' })
+            },
+          }),
+      )
+      service.watch([MACHINE], [ref])
+      await tick()
+      return (method: string) =>
+        push(
+          method === 'reset'
+            ? { type: 'hello', reset: true }
+            : { type: 'changed', threadId: 'th1', method },
+        )
+    }
+
+    it.each([
+      'unknown',
+      'completed',
+      'interrupted',
+      'timeout',
+      'rejected',
+      'missing receipt',
+      'same turn',
+    ] as const)('defers a racing follow-up and reads again after steer: %s', async (result) => {
+      permissionModeOverride = 'strict'
+      await startClaude()
+      client.snapshot.mockResolvedValue({
+        ...approvalSnapshot(),
+        thread: { id: 'th1', codexhostSupportsStrictSteer: true },
+        interactions: [],
+      })
+      await connect()
+      permissionModeOverride = 'full'
+      let settle!: (result: object) => void
+      client.chat.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = (value) => (value instanceof Error ? reject(value) : resolve(value))
+          }),
+      )
+      const pending = service.steer(steer)
+      await tick(0)
+      const next = followUp()
+      if (result === 'unknown')
+        Object.assign(next.turnsPage.data[1]!, { codexhostTurnOutcome: { status: 'unknown' } })
+      if (result === 'interrupted') next.turnsPage.data[1]!.status = 'interrupted'
+      client.snapshot.mockResolvedValue(next)
+      await service.readSession('th1')
+      expect(client.respond).not.toHaveBeenCalled()
+      client.snapshot.mockClear()
+      const replacement = ['unknown', 'completed', 'interrupted'].includes(result)
+      if (result === 'timeout' || result === 'rejected')
+        settle(new CodexHostError(result === 'timeout' ? 'timeout' : 'incompatible', result))
+      else if (result === 'missing receipt') settle({})
+      else
+        settle(
+          replacement
+            ? { turnId: 't2', delivery: 'newTurn' }
+            : { turnId: 't1', delivery: 'activeTurn' },
+        )
+      await pending
+      await tick()
+      expect(client.snapshot).toHaveBeenCalledOnce()
+      expect(client.respond).toHaveBeenCalledTimes(replacement ? 0 : 1)
+      expect((await service.readSession('th1')).approval?.mode).toBe(
+        replacement ? 'strict' : 'full',
+      )
+    })
+
+    it.each(['timeout', 'unreachable', 'rate-limited', 'auth'] as const)(
+      'bounds background retries: %s',
+      async (code) => {
+        fullAccess = true
+        await startClaude()
+        client.snapshot.mockRejectedValue(new CodexHostError(code, code))
+        await connect()
+        await tick(30000)
+        const transient = code === 'timeout' || code === 'unreachable'
+        expect(client.snapshot).toHaveBeenCalledTimes(transient ? 3 : 1)
+        expect(client.respond).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each(['recover', 'read', 'revoke'])('stops a retry after %s', async (action) => {
+      fullAccess = true
+      await startClaude()
+      client.snapshot
+        .mockRejectedValueOnce(new CodexHostError('timeout', 'lost'))
+        .mockResolvedValue(followUp())
+      await connect()
+      await tick(500)
+      expect(client.snapshot).toHaveBeenCalledOnce()
+      if (action === 'read') await service.readSession('th1')
+      if (action === 'revoke') service.setChatEnabled(MACHINE, false)
+      await tick(10000)
+      expect(client.snapshot).toHaveBeenCalledTimes(action === 'revoke' ? 1 : 2)
+      expect(client.respond).toHaveBeenCalledTimes(action === 'revoke' ? 0 : 1)
+    })
+
+    it('recovers four approvals once after missing the terminal read of a Host-started turn', async () => {
+      fullAccess = true
+      await startClaude()
+      client.snapshot.mockResolvedValue({ ...approvalSnapshot(), interactions: [] })
+      const push = await connect()
+      client.snapshot.mockResolvedValue({ ...followUp(), interactions: [] })
+      push('turn/started')
+      await tick()
+      expect(service['runtime'](sessionKey(store.get('th1')!)).automaticTurn?.id).toBe('t2')
+      client.snapshot.mockRejectedValueOnce(new CodexHostError('timeout', 'missed end'))
+      push('turn/completed')
+      await tick()
+      const next = followUp('t3')
+      Object.assign(next.turnsPage.data[1]!, {
+        id: 't2',
+        codexhostTurnOutcome: { status: 'unknown' },
+      })
+      next.interactions = [1, 2, 3, 4].map((requestId) => ({ ...next.interactions[0]!, requestId }))
+      client.snapshot
+        .mockRejectedValueOnce(new CodexHostError('unreachable', 'missed approvals'))
+        .mockResolvedValue(next)
+      push('turn/started')
+      push('mcpServer/elicitation/request')
+      await tick()
+      await tick(10000)
+      expect(client.respond.mock.calls.map(([r]) => r.requestId)).toEqual([1, 2, 3, 4])
+      expect((await service.readSession('th1')).interactions).toEqual([])
+      expect(client.respond).toHaveBeenCalledTimes(4)
+    })
+
+    it.each(['lag', 'reconnect'])(
+      'uses directory activity after %s without probing idle threads',
+      async (reason) => {
+        fullAccess = true
+        await startClaude()
+        store.upsert({ ...store.get('th1')!, id: 'idle' })
+        let active = false
+        client.call.mockImplementation(async (method: string) => {
+          if (method === 'thread/list')
+            return {
+              data: ['th1', 'idle', 'external'].map((id) => ({
+                id,
+                cwd: ref.path,
+                preview: id,
+                createdAt: 1,
+                updatedAt: 1,
+                status: { type: active && id !== 'idle' ? 'active' : 'idle' },
+              })),
+            }
+          return { plugins: [] }
+        })
+        await service.listWorkspace(ref)
+        client.snapshot.mockResolvedValue({ ...followUp(), activeTurnId: null, interactions: [] })
+        const push = await connect()
+        expect(service.connectionBusy(MACHINE)).toBe(false)
+        client.snapshot.mockClear().mockResolvedValue(followUp())
+        active = true
+        if (reason === 'lag') for (let i = 0; i < 20; i++) push('reset')
+        else {
+          service.watch([])
+          await connect()
+        }
+        await tick(4000)
+        // The trailing resync now sees an owned turn. Neither pass may probe idle or external rows.
+        expect(client.snapshot.mock.calls.map(([id]) => id)).toEqual(
+          reason === 'lag' ? ['th1', 'th1'] : ['th1'],
+        )
+        expect(client.respond).toHaveBeenCalledOnce()
+      },
+    )
+  })
+
   it.each(['auto', 'chat off', 'archived', 'only viewed', 'old turn unseen', 'review'])(
     'leaves a follow-up turn to the user: %s',
     async (reason) => {
@@ -1646,9 +1916,16 @@ describe('CodexHostSessionService', () => {
     client.snapshot.mockResolvedValue({ ...followUp(), interactions: [] })
     await service.readSession('th1')
     await service.interrupt({ ref, sessionId: 'th1', turnId: 't2', epoch: 'e1' })
-    client.snapshot.mockResolvedValue(followUp())
+    const incomplete = followUp()
+    Object.assign(incomplete.turnsPage.data[0]!, { status: undefined })
+    client.snapshot.mockResolvedValueOnce(incomplete).mockResolvedValue(followUp())
+    await service.readSession('th1')
     await service.readSession('th1')
     expect(client.respond).not.toHaveBeenCalled()
+    Object.assign(incomplete.turnsPage.data[0]!, { status: 'interrupted' })
+    client.snapshot.mockResolvedValue({ ...incomplete, activeTurnId: null, interactions: [] })
+    await service.readSession('th1')
+    expect(service.connectionBusy(MACHINE)).toBe(false)
   })
 
   it('covers a turn whose start acknowledgement was lost', async () => {

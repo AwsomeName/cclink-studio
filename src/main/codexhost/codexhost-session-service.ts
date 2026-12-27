@@ -231,9 +231,14 @@ interface SessionRuntime {
     pages: Promise<Record<string, unknown>[]>
   }
   /** Turn that was active at `epoch`; a new epoch interrupts it (Host restart). */
-  activeTurn?: { id: string; epoch: string }
+  activeTurn?: { id: string; epoch: string; mode?: PermissionMode }
   hasPendingWork?: boolean
-  supplements?: { turnId: string; epoch: string; receipts: TurnSupplements<CodexHostSteerResult> }
+  supplements?: {
+    turnId: string
+    epoch: string
+    pending?: boolean
+    receipts: TurnSupplements<CodexHostSteerResult>
+  }
   reasons: Map<string, CodexHostInterruptReason>
   stopping: Set<string>
   confirmedStop?: string
@@ -248,6 +253,7 @@ interface SessionRuntime {
   automaticTurn?: OwnedTurn
   approval?: CodexHostSessionView['approval']
   refresh?: ReturnType<typeof setTimeout>
+  retrying?: boolean
   refreshRevision: number
   readsStarted: number
   readsLanded: number
@@ -453,6 +459,18 @@ export class CodexHostSessionService {
           sessionIds,
         })
         this.scheduleDiscoveredFollowUps(machineId, sessionIds)
+      },
+      onActive: (row) => {
+        const key = sessionKey(row)
+        const runtime = this.runtimes.get(key)
+        if (
+          !runtime?.automaticTurn &&
+          !runtime?.hasPendingWork &&
+          !runtime?.elsewhere &&
+          !this.options.store.isHidden(key) &&
+          this.coversFollowUps(row)
+        )
+          this.schedulePendingRead(key, row.machineId, true)
       },
       alsoPoll: (machineId) =>
         [...this.runtimes]
@@ -776,6 +794,7 @@ export class CodexHostSessionService {
 
   private invalidate(runtime: SessionRuntime) {
     runtime.generation = (runtime.generation ?? 0) + 1
+    if (runtime.supplements) runtime.supplements.pending = false
     this.retireTurn(runtime, runtime.refreshRevision)
   }
 
@@ -810,6 +829,7 @@ export class CodexHostSessionService {
     for (const [id, runtime] of this.runtimes)
       if (!machineId || this.machineOf(id) === machineId) {
         this.invalidate(runtime)
+        if (runtime.activeTurn) runtime.activeTurn.mode = undefined
         runtime.approval = undefined
       }
   }
@@ -2165,15 +2185,23 @@ export class CodexHostSessionService {
         }
       }
     } catch (error) {
-      if (threadGone(error)) {
+      const missing = missingThread(error)
+      if (missing) {
         if (stale() || runtime.starting)
           throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
-        this.clearRuntime(key)
+        if (missing === 'unloaded') {
+          this.invalidate(runtime)
+          runtime.approval = undefined
+        } else this.clearRuntime(key)
         return { session, link, turns: [], interactions: [], removed: true }
       }
       throw this.mapError(error, connection, attempt)
     }
     if (stale()) throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+    if (runtime.retrying && runtime.refreshRevision === refreshRevision) {
+      clearTimeout(runtime.refresh)
+      runtime.refresh = undefined
+    }
     const epoch = text(record(snapshot['cursor'])['epoch'])
     // A turn that was running under an older epoch was interrupted by the Host restarting.
     if (epoch && runtime.activeTurn && runtime.activeTurn.epoch !== epoch) {
@@ -2222,8 +2250,9 @@ export class CodexHostSessionService {
       this.invalidate(runtime)
       runtime.approval = undefined
     }
-    if (automatic && epoch)
+    if (epoch)
       this.adoptTurn(
+        automatic,
         session,
         runtime,
         projected,
@@ -2286,14 +2315,15 @@ export class CodexHostSessionService {
     )
       runtime.home = undefined
     for (const turn of projected.turns) {
-      if (!['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(turn.state)) {
+      if (
+        turn.id !== projected.activeTurnId &&
+        !['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(turn.state)
+      ) {
         runtime.stopping.delete(turn.id)
       }
     }
     runtime.hasPendingWork = !!projected.activeTurnId || projected.interactions.length > 0
-    if (projected.activeTurnId && epoch) {
-      runtime.activeTurn = { id: projected.activeTurnId, epoch }
-    } else if (
+    if (
       runtime.refresh &&
       runtime.refreshRevision === refreshRevision &&
       !runtime.automaticTurn &&
@@ -2423,7 +2453,8 @@ export class CodexHostSessionService {
     const { connection, client } = this.chatClient(session.machineId)
     if (runtime.supplements?.turnId !== turnId || runtime.supplements.epoch !== epoch)
       runtime.supplements = { turnId, epoch, receipts: new TurnSupplements<CodexHostSteerResult>() }
-    return runtime.supplements.receipts.submit(input.messageId, async () => {
+    const supplements = runtime.supplements
+    return supplements.receipts.submit(input.messageId, async () => {
       const snapshot = await this.remote(connection, () => client.snapshot(session.id))
       const thread = record(snapshot['thread'])
       if (
@@ -2443,10 +2474,12 @@ export class CodexHostSessionService {
       this.requireConversationPermission(session, snapshot)
       this.requireChat(connection.id)
       const owned = runtime.automaticTurn
+      const inheritedMode = runtime.activeTurn?.mode
       const generation = runtime.generation
       const current = this.connection(connection.id)
       if (current.token !== connection.token || current.origin !== connection.origin)
         throw new CodexHostSessionError('STALE', '这台电脑的连接已更换')
+      supplements.pending = external
       try {
         const content = runtime.home
           ? input.content
@@ -2456,7 +2489,7 @@ export class CodexHostSessionService {
           ...(external ? { codexhostSteerStrictTarget: true } : {}),
         })
         const accepted = text(result['turnId'])
-        if (accepted) runtime.participated = true
+        if (accepted && runtime.generation === generation) runtime.participated = true
         if (accepted === turnId && (!result['delivery'] || result['delivery'] === 'activeTurn')) {
           const owned = runtime.automaticTurn
           if (owned?.id === turnId && owned.epoch === epoch)
@@ -2480,7 +2513,13 @@ export class CodexHostSessionService {
               controller: new AbortController(),
               replies: new Map(),
             }
-            this.schedulePendingRead(sessionKey(session))
+          } else if (
+            owned?.id !== turnId &&
+            inheritedMode &&
+            runtime.generation === generation &&
+            runtime.activeTurn?.epoch === epoch
+          ) {
+            runtime.activeTurn = { id: accepted, epoch, mode: inheritedMode }
           }
           return { status: 'received', replacementTurnId: accepted }
         }
@@ -2492,6 +2531,13 @@ export class CodexHostSessionService {
         )
           return { status: 'rejected', error: '远端未接收补充，请检查登录状态和版本' }
       } finally {
+        supplements.pending = false
+        if (
+          external &&
+          runtime.generation === generation &&
+          this.runtimes.get(sessionKey(session)) === runtime
+        )
+          this.schedulePendingRead(sessionKey(session), session.machineId, true)
         this.emitSession(session)
       }
       return { status: 'unknown', error: '远端接收未确认，请核对会话，勿重复发送' }
@@ -2847,9 +2893,12 @@ export class CodexHostSessionService {
 
   /** Sessions the user works in from Studio, plus their delegated/handed-off descendants. */
   private coversFollowUps(session: CodexHostSessionSummary): boolean {
+    return this.options.permissionMode?.() === 'full' && this.participates(session)
+  }
+
+  private participates(session: CodexHostSessionSummary): boolean {
     const archived = session.archivedAt ?? this.options.store.withNotes(session).archivedAt
     return (
-      this.options.permissionMode?.() === 'full' &&
       !archived &&
       this.options.store.isChatEnabled(session.machineId) &&
       this.participatedInLineage(session)
@@ -2914,6 +2963,7 @@ export class CodexHostSessionService {
    * turn when delegated work finishes, and a lost acknowledgement leaves a turn without an owner.
    */
   private adoptTurn(
+    automatic: boolean,
     session: CodexHostSessionSummary,
     runtime: SessionRuntime,
     view: ReturnType<typeof projectSnapshot>,
@@ -2921,25 +2971,32 @@ export class CodexHostSessionService {
     mode: string | undefined,
   ) {
     const id = view.activeTurnId
+    if (!id) return
     const owned = runtime.automaticTurn
+    if (runtime.activeTurn?.id !== id) runtime.activeTurn = { id, epoch }
+    const active = runtime.activeTurn
     if (
-      !id ||
       owned?.id === id ||
       runtime.starting ||
+      (runtime.supplements?.pending && runtime.supplements.epoch === epoch) ||
       runtime.home ||
       runtime.elsewhere ||
       runtime.stopping.has(id) ||
       // Read-only reviews from an earlier run are indexed like any other session.
       (runtime.participated === undefined && mode === ':read-only') ||
-      // Never take over from a turn that has not been seen to end. `unknown` has ended too: the
-      // Host just cannot tell how. Refusing it left every later approval to the user.
-      (owned &&
-        !view.turns.some(
-          (turn) =>
-            turn.id === owned.id &&
-            ['completed', 'failed', 'interrupted', 'unknown'].includes(turn.state),
-        )) ||
-      !this.coversFollowUps(session)
+      !this.participates(session)
+    )
+      return
+    // ADR 0080: only an eligible observation with a known mode binds this Host turn.
+    active.mode ??= this.options.permissionMode?.()
+    if (!automatic || active.mode !== 'full') return
+    if (
+      owned &&
+      !view.unknownOutcomes.has(owned.id) &&
+      !view.turns.some(
+        (turn) =>
+          turn.id === owned.id && ['completed', 'failed', 'interrupted'].includes(turn.state),
+      )
     )
       return
     owned?.controller.abort()
@@ -2956,7 +3013,7 @@ export class CodexHostSessionService {
     }
   }
 
-  private schedulePendingRead(id: string, sourceMachineId?: string, followUp = false) {
+  private schedulePendingRead(id: string, sourceMachineId?: string, followUp = false, retry = 0) {
     const runtime = followUp ? this.runtime(id) : this.runtimes.get(id)
     const turn = runtime?.automaticTurn
     if (!runtime || !(followUp || turn || runtime.hasPendingWork || runtime.stopping.size)) return
@@ -2969,18 +3026,42 @@ export class CodexHostSessionService {
       return
     // Coalesce events without moving the deadline. An in-flight read covers only prior events.
     runtime.refreshRevision++
-    if (runtime.refresh) return
+    if (runtime.refresh && !runtime.retrying) return
+    clearTimeout(runtime.refresh)
+    runtime.retrying = retry > 0
+    const attempt = this.links.get(machineId)?.attempt
     runtime.refresh = setTimeout(() => {
       runtime.refresh = undefined
-      if (!this.disposed && this.runtimes.get(id) === runtime)
-        void this.readSession(
-          id,
-          false,
-          !!runtime.automaticTurn || this.options.permissionMode?.() === 'full',
-        ).catch(() => {
-          /* The next Host invalidation re-reads the facts. */
-        })
-    }, 250)
+      runtime.retrying = false
+      if (this.disposed || this.runtimes.get(id) !== runtime) return
+      const { generation, refreshRevision, readsLanded } = runtime
+      const link = this.links.get(machineId)
+      if (retry && (link?.attempt !== attempt || attempt?.signal.aborted || link?.rateLimited))
+        return
+      void this.readSession(
+        id,
+        false,
+        !!runtime.automaticTurn || this.options.permissionMode?.() === 'full',
+      ).catch((error) => {
+        // Retry reads only. A successful read, new event or replacement link wins.
+        if (
+          retry < 2 &&
+          error instanceof CodexHostSessionError &&
+          error.code === 'OFFLINE' &&
+          !this.disposed &&
+          this.runtimes.get(id) === runtime &&
+          runtime.generation === generation &&
+          runtime.refreshRevision === refreshRevision &&
+          runtime.readsLanded === readsLanded &&
+          link &&
+          this.links.get(machineId) === link &&
+          link.attempt === attempt &&
+          !attempt?.signal.aborted &&
+          !link.rateLimited
+        )
+          this.schedulePendingRead(id, machineId, followUp, retry + 1)
+      })
+    }, [250, 1000, 3000][retry])
   }
 
   private async answerOwned(
@@ -4036,16 +4117,11 @@ const busyElsewhere = () =>
     '这个会话正在那台电脑的另一个程序里打开。请在那一端切换会话或退出，约 1 分钟后再发送。若要两端接续，可在那台 Mac 的 Studio「设置 → CodexHost → 允许访问本机 → 本机 Codex」中用 CodexHost 打开。',
   )
 
-/**
- * The Host no longer has this Thread (deleted on the CodexHost side). Only a Host answer about
- * the Thread itself counts; offline, auth and other errors keep the session.
- */
-function threadGone(error: unknown): boolean {
-  return (
-    error instanceof CodexHostError &&
-    error.code === 'remote-error' &&
-    (threadDeleted(error) || /\bno rollout\b|\bthread not loaded\b/i.test(error.message))
-  )
+/** Unloading loses the current owner, not the user's participation in this session. */
+function missingThread(error: unknown) {
+  if (!(error instanceof CodexHostError) || error.code !== 'remote-error') return
+  if (threadDeleted(error) || /\bno rollout\b/i.test(error.message)) return 'deleted'
+  if (/\bthread not loaded\b/i.test(error.message)) return 'unloaded'
 }
 
 interface CodexHostImageInput {
