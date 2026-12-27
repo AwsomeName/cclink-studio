@@ -1,0 +1,199 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { focusedWorkbenchViewport } from '@shared/workbench-viewport'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkbenchWindowStore } from '../../stores/workbench-window-store'
+import { useEditorGroupsStore } from '../../features/editor-groups/editor-groups-store'
+import { createAgentConversationState } from '../../features/agent-conversations/conversation-state'
+import * as attachments from '../../features/agent-conversations/image-attachments'
+import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
+import { ProjectConversation, type ProjectSession } from '../agent-panel/project-conversation'
+import { Workbench } from './Workbench'
+import type { Tab } from '../../types'
+
+vi.mock('@xterm/xterm', () => ({ Terminal: class {} }))
+vi.mock('./PdfPreview', () => ({ PdfPreview: () => null }))
+vi.mock('./MarkdownEditor', () => ({ MarkdownEditor: () => null }))
+vi.mock('./WorkbenchAgentConversation', () => ({
+  WorkbenchAgentConversation: () => <ProjectConversation session={session} />,
+}))
+
+let session: ProjectSession
+let host: HTMLElement
+let root: ReturnType<typeof createRoot>
+const savedTabs = useTabStore.getState()
+const savedWindows = useWorkbenchWindowStore.getState()
+const savedGroups = useEditorGroupsStore.getState()
+const observers = new Map<() => void, Element>()
+const capture = vi.fn((id: string) => {
+  captured.push(focusedWorkbenchViewport(id))
+  return Promise.resolve('data:image/png;base64,iVBORw==')
+})
+const captured: (HTMLElement | null)[] = []
+const button = () => host.querySelector<HTMLButtonElement>('[data-agent-action=captureActiveTab]')!
+const file: Tab = { id: 'file', type: 'editor', title: 'left.md', icon: '', tabScope: 'hub:a' }
+
+beforeEach(() => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('requestAnimationFrame', () => 0)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: () => void) {}
+      observe(el: Element) {
+        if (el.matches('.workbench-content')) observers.set(this.callback, el)
+      }
+      disconnect() {
+        observers.delete(this.callback)
+      }
+    },
+  )
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(10, 90, 400, 500),
+  )
+  vi.spyOn(attachments, 'importAgentImageFiles').mockResolvedValue({ attachments: [], errors: [] })
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      window: { captureWorkbenchTab: capture, focusRenderer: async () => {} },
+      browser: { capturePage: async () => null, onDownloadChanged: () => () => {} },
+      workbenchWindow: { onTabDetachReleased: () => () => {} },
+      reportWorkbenchBounds: vi.fn(),
+    },
+  })
+  session = {
+    title: '会话',
+    context: { activeWorkspaceRef: { kind: 'global' } },
+    runtime: 'local',
+    variant: 'center',
+    timelineKey: 'chat',
+    status: { tone: 'ready', label: '就绪', detail: '' },
+    diagnostics: { state: 'enabled', label: '诊断', onInvoke: vi.fn() },
+    permissions: [],
+    notices: [],
+    timeline: [],
+    input: {
+      textareaRef: React.createRef(),
+      available: true,
+      running: false,
+      value: '',
+      onChange: vi.fn(),
+      onSubmit: vi.fn(),
+      stopCapability: { state: 'enabled' },
+      toolbar: { runtime: { label: 'Codex' } },
+      images: {
+        scope: 'local:chat',
+        items: [],
+        getImages: () => [],
+        accept: vi.fn(),
+        onRemove: vi.fn(),
+      },
+    },
+  }
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  cancelImageImport('local:chat')
+  useTabStore.setState(savedTabs, true)
+  useWorkbenchWindowStore.setState(savedWindows, true)
+  useEditorGroupsStore.setState(savedGroups, true)
+  capture.mockClear()
+  captured.length = 0
+  observers.clear()
+  Reflect.deleteProperty(window, 'cclinkStudio')
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function split(left: Tab, right: Tab, active: Tab) {
+  useTabStore.setState({ tabs: [left, right], activeTabId: active.id, tabScope: 'hub:a' })
+  useEditorGroupsStore.setState({
+    layouts: {
+      'hub:a': { right: [right.id], other: active === left ? right.id : left.id, ratio: 0.5 },
+    },
+  })
+}
+
+it('keeps the left target through pointerdown and click on the right conversation capture SVG', async () => {
+  const chat: Tab = {
+    ...file,
+    id: 'chat',
+    title: '会话',
+    type: 'conversation',
+    conversation: {
+      surface: 'workbench-tab',
+      runtime: createAgentConversationState('chat').runtime,
+      sessionId: 'chat',
+    },
+  }
+  split(file, chat, file)
+  await act(async () => root.render(<Workbench />))
+  expect(button().closest('.editor-group')?.getAttribute('data-group-side')).toBe('right')
+  expect(button().title).toBe('截取当前标签页：left.md')
+  const path = button().querySelector('svg path')!
+  for (const type of ['pointerdown', 'click']) {
+    await act(async () => {
+      path.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+    })
+  }
+  expect(capture).toHaveBeenCalledExactlyOnceWith('file')
+  expect(captured[0]).toBe(host.querySelector('[data-group-side=left] .workbench-content'))
+  expect(document.activeElement).toBe(session.input.textareaRef.current)
+  expect(useTabStore.getState().activeTabId).toBe('file')
+  await act(async () => {
+    session.input.textareaRef.current!.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true }),
+    )
+  })
+  expect(useTabStore.getState().activeTabId).toBe('chat')
+})
+
+it('rebinds the side composer to the live viewport after pin, unpin and detaching the only left Tab', async () => {
+  const browser: Tab = { ...file, type: 'browser', id: 'browser', title: '网页' }
+  split(browser, file, file)
+  session.variant = 'side'
+  await act(async () =>
+    root.render(
+      <>
+        <Workbench />
+        <ProjectConversation session={session} />
+      </>,
+    ),
+  )
+  const check = async (side: string) => {
+    await act(async () => {
+      for (const notify of observers.keys()) notify()
+    })
+    const viewport = host.querySelector(`[data-group-side="${side}"] .workbench-content`)!
+    expect(viewport.getAttribute('data-workbench-content-tab')).toBe('file')
+    expect([...observers.values()]).toContain(viewport)
+    expect(button().disabled).toBe(false)
+    await act(async () => button().click())
+    expect(captured.at(-1)).toBe(viewport)
+  }
+  await check('right')
+  await act(async () => useTabStore.getState().setTabPinned('file', true))
+  await check('left')
+  await act(async () => useTabStore.getState().setTabPinned('file', false))
+  await check('right')
+  await act(async () =>
+    useWorkbenchWindowStore.getState().applyPlacement({
+      tabId: 'browser',
+      workspaceKey: 'global',
+      windowId: 'aux',
+      generation: 1,
+      state: 'attached',
+      active: true,
+    }),
+  )
+  await check('left')
+  expect(capture).toHaveBeenCalledTimes(4)
+})

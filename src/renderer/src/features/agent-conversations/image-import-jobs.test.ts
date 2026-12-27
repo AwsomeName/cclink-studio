@@ -21,6 +21,66 @@ afterEach(() => {
 })
 
 describe('conversation-scoped image preparation', () => {
+  it('registers and starts capture synchronously behind a paste, reserving the final slot', async () => {
+    const images = [picture('a'), picture('b'), picture('c')]
+    const get = () => images
+    const add = (next: AgentImageAttachment[]) => images.push(...next)
+    let finish!: () => void
+    const paste = startImageImport('a', [new File([], 'paste')], get, add, async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      return { attachments: [picture('paste')], errors: [] }
+    })
+    const acquire = vi.fn(async () => {
+      expect(useImageImportJobs.getState().jobs.a).toMatchObject({ busy: true, pending: 2 })
+      return new File(['png'], 'shot.png')
+    })
+    const shot = startImageImport('a', acquire, get, add, async (files) => {
+      expect(Array.from(files).map((file) => file.name)).toEqual(['shot.png'])
+      return { attachments: [picture('shot')], errors: [] }
+    })
+    expect(acquire).toHaveBeenCalledOnce()
+    expect(await startImageImport('a', acquire, get, add)).toBe(0)
+    expect(acquire).toHaveBeenCalledOnce()
+    finish()
+    expect(await Promise.all([paste, shot])).toEqual([1, 1])
+    expect(images.map((image) => image.id)).toEqual(['a', 'b', 'c', 'paste', 'shot'])
+    expect(await startImageImport('a', acquire, get, add)).toBe(0)
+    expect(acquire).toHaveBeenCalledOnce()
+    expect(useImageImportJobs.getState().jobs.a.error).toContain('最多发送 5 张')
+  })
+
+  it('handles early capture rejection while an older batch is still decoding', async () => {
+    const images: AgentImageAttachment[] = []
+    const get = () => images
+    const add = (next: AgentImageAttachment[]) => images.push(...next)
+    let finish!: () => void
+    const paste = startImageImport('a', [], get, add, async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      return { attachments: [picture('paste')], errors: [] }
+    })
+    const shot = startImageImport(
+      'a',
+      async () => {
+        throw Error('截图失败')
+      },
+      get,
+      add,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    finish()
+    expect(await Promise.all([paste, shot])).toEqual([1, 0])
+    expect(images).toEqual([picture('paste')])
+    expect(useImageImportJobs.getState().jobs.a).toMatchObject({
+      busy: false,
+      error: '截图失败',
+      pending: 0,
+    })
+  })
+
   it('blocks sending until all batches settle and cancels queued imports', async () => {
     let finish!: (result: ImageAttachmentImportResult) => void
     const accept = vi.fn()

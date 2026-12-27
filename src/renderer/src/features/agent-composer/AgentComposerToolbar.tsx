@@ -513,7 +513,7 @@ export function AgentComposerToolbarView({
           title={captureTitle}
           aria-label={captureTitle}
           onClick={() => {
-            if (onAddImages && !captureDisabledReason) void activeTabCapture?.capture(onAddImages)
+            if (onAddImages && !captureDisabledReason) activeTabCapture?.capture()
           }}
         >
           <svg

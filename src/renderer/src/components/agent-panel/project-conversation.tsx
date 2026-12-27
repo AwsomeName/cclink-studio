@@ -421,7 +421,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   const images = input.images
   const imageDisabledReason = imageRestriction(input)
   const preparation = useImageImport(images, imageDisabledReason)
-  const activeTabCapture = useActiveTabCapture(images?.scope, textareaRef, imageDisabledReason)
+  const activeTabCapture = useActiveTabCapture(preparation.add, textareaRef)
   const addImages = (files: File[]) => {
     if (imageDisabledReason || !images) {
       useToastStore.getState().show(imageDisabledReason || '当前会话不支持图片', 'warning')

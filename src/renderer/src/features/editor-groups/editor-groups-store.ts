@@ -82,9 +82,11 @@ function currentKey(): string {
 }
 
 /** Tabs shown in the main window (Tabs moved to their own window are not in any group). */
-export function mainWindowTabs(tabs: Tab[]): Tab[] {
-  const placements = useWorkbenchWindowStore.getState().placements
-  const { tabScope } = useTabStore.getState()
+export function mainWindowTabs(
+  tabs: Tab[],
+  placements = useWorkbenchWindowStore.getState().placements,
+  tabScope = useTabStore.getState().tabScope,
+): Tab[] {
   return tabs.filter((tab) => inTabScope(tab, tabScope) && !isDetachedFromMain(placements[tab.id]))
 }
 

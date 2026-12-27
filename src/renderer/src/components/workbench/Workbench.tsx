@@ -586,7 +586,12 @@ export function Workbench({
         data-group-side={group.side}
         data-testid={`editor-group-${group.side}`}
         style={splitStyle}
-        onPointerDownCapture={() => {
+        onPointerDownCapture={(event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('[data-agent-action="captureActiveTab"]')
+          )
+            return
           if (!focused) focusSide(group.side)
         }}
         onPointerEnter={() => {

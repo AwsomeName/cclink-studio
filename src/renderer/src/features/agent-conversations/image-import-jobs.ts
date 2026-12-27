@@ -112,10 +112,12 @@ export function takeImageSend(scope: string, owner: symbol): ImageSendIntent | u
   return job.send
 }
 
+export type ImageAcquisition = (signal: AbortSignal) => Promise<File>
+
 /** Serialize batches per draft. Each caller receives only its own committed count. */
 export function startImageImport(
   scope: string,
-  files: File[],
+  source: File[] | ImageAcquisition,
   getImages: () => AgentImageAttachment[],
   accept: (images: AgentImageAttachment[]) => void,
   importer = importAgentImageFiles,
@@ -124,8 +126,9 @@ export function startImageImport(
   const active = previous?.busy ? previous : undefined
   const pending = active?.pending ?? 0
   const capacity = Math.max(0, MAX_AGENT_IMAGES - pending - getImages().length)
-  const batch = files.slice(0, capacity)
-  const overflow = batch.length < files.length || pending >= MAX_AGENT_IMAGES
+  const batch = Array.isArray(source) ? source.slice(0, capacity) : []
+  const overflow =
+    (Array.isArray(source) ? source.length : 1) > capacity || pending >= MAX_AGENT_IMAGES
   const error = joinErrors(
     previous?.error,
     overflow ? `每次最多发送 ${MAX_AGENT_IMAGES} 张图片` : undefined,
@@ -140,11 +143,14 @@ export function startImageImport(
   const reserved = Math.max(1, batch.length)
   const target = active?.target ?? { scope, getImages, accept }
   const current = () => useImageImportJobs.getState().jobs[target.scope]
+  let acquisition: Promise<File> | undefined
   const tail = (active?.tail ?? Promise.resolve(0)).then(async (): Promise<number> => {
     if (signal.aborted) return 0
     const errors: string[] = []
     let added: AgentImageAttachment[] = []
     try {
+      if (acquisition) batch.push(await acquisition)
+      if (signal.aborted) return 0
       const result = await importer(
         batch,
         Math.max(0, MAX_AGENT_IMAGES - target.getImages().length),
@@ -194,6 +200,12 @@ export function startImageImport(
     return added.length
   })
   put(scope, { id, target, busy: true, error, controller, pending: pending + reserved, tail })
+  if (typeof source === 'function' && capacity && !signal.aborted) {
+    // Start inside the click gesture. Observe rejection now even if an earlier batch
+    // delays the await above, or the user cancels the job before it gets there.
+    acquisition = (async () => source(signal))()
+    void acquisition.catch(() => undefined)
+  }
   return tail
 }
 

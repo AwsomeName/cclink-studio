@@ -22,7 +22,9 @@ import { beginLocalFileDrag } from '../../features/local-browse/local-file-drag'
 import * as tabActions from '../../features/context-actions/domains/tab-conversation-actions'
 import {
   cancelImageImport,
+  moveImageImport,
   startImageImport,
+  useImageImportJobs,
 } from '../../features/agent-conversations/image-import-jobs'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -247,6 +249,7 @@ describe('mounted project conversation', () => {
   })
   describe('capture active Tab', () => {
     const png = 'data:image/png;base64,iVBORw=='
+    const alert = () => host.querySelector('.agent-image-preparation[role=alert]')?.textContent
     const button = () =>
       host.querySelector<HTMLButtonElement>('[data-agent-action=captureActiveTab]')!
     let workbench: HTMLElement
@@ -325,6 +328,141 @@ describe('mounted project conversation', () => {
       },
     )
 
+    async function beginCapture() {
+      const data = session()
+      data.input.running = false
+      const draft = data.input.images!
+      draft.getImages = () => draft.items
+      draft.accept = (items) => {
+        draft.items = [...draft.items, ...items]
+      }
+      const submit = vi.fn(() => {
+        sent.push([...draft.items])
+      })
+      const sent: AgentImageAttachment[][] = []
+      data.input.onSubmit = submit
+      let resolve!: (value: string | null) => void
+      const captureWorkbenchTab = vi.fn(
+        () =>
+          new Promise<string | null>((done) => {
+            resolve = done
+          }),
+      )
+      Object.assign(window.cclinkStudio.window, { captureWorkbenchTab })
+      vi.spyOn(attachments, 'importAgentImageFiles').mockImplementation(async (files) => {
+        const [file] = Array.from(files)
+        const id = file.name === 'paste.png' ? 'paste' : 'capture'
+        return {
+          attachments: [{ id, name: file.name, mediaType: 'image/png', size: 4, data: 'iVBORw==' }],
+          errors: [],
+        }
+      })
+      const render = () =>
+        React.act(async () => root.render(<ProjectConversation session={{ ...data }} />))
+      await render()
+      React.act(() => {
+        button().click()
+        expect(captureWorkbenchTab).toHaveBeenCalledExactlyOnceWith('right')
+        expect(useImageImportJobs.getState().jobs[draft.scope]).toMatchObject({
+          busy: true,
+          pending: 1,
+        })
+      })
+      const send = (via: 'click' | 'Enter') =>
+        React.act(() => {
+          if (via === 'click')
+            host.querySelector<HTMLButtonElement>('[data-agent-action=send]')!.click()
+          else
+            host
+              .querySelector('textarea')!
+              .dispatchEvent(
+                new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }),
+              )
+        })
+      const finish = (result: string | null = png) =>
+        React.act(async () => {
+          resolve(result)
+        })
+      return { data, draft, sent, render, send, finish }
+    }
+
+    it.each(['click', 'Enter'] as const)(
+      'waits for capture on %s and sends exactly once with the image',
+      async (via) => {
+        const { send, sent, finish } = await beginCapture()
+        send(via)
+        send(via)
+        expect(sent).toHaveLength(0)
+        expect(host.textContent).toContain('将自动发送')
+        await finish()
+        expect(sent.map((batch) => batch.map((item) => item.id))).toEqual([['capture']])
+      },
+    )
+
+    it('keeps the text and reports failed capture in the attachment tray without sending', async () => {
+      const { send, sent, finish } = await beginCapture()
+      send('click')
+      await finish(null)
+      expect(sent).toHaveLength(0)
+      expect(host.querySelector('textarea')!.value).toBe('第二条')
+      expect(alert()).toContain('截取标签页失败')
+      expect(useToastStore.getState().message).toBeFalsy()
+      expect(button().disabled).toBe(false)
+    })
+
+    it('cancels automatic send when the user edits the text during capture', async () => {
+      const { data, draft, send, sent, finish, render } = await beginCapture()
+      send('Enter')
+      data.input.value = '修改后的文字'
+      await render()
+      await finish()
+      expect(sent).toHaveLength(0)
+      expect(draft.items.map((item) => item.id)).toEqual(['capture'])
+      expect(host.querySelector('textarea')!.value).toBe('修改后的文字')
+    })
+
+    it.each([false, true])(
+      'keeps a concurrent paste when the capture target changes: %s',
+      async (switchTab) => {
+        const { draft, finish } = await beginCapture()
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'clipboardData', {
+          value: { files: [new File(['a'], 'paste.png', { type: 'image/png' })] },
+        })
+        React.act(() => {
+          host.querySelector('textarea')!.dispatchEvent(event)
+        })
+        if (switchTab) {
+          React.act(() => useTabStore.setState({ activeTabId: null }))
+          React.act(() => useTabStore.setState({ activeTabId: 'right' }))
+        }
+        await finish()
+        expect(draft.items.map((item) => item.id)).toEqual(
+          switchTab ? ['paste'] : ['capture', 'paste'],
+        )
+        if (switchTab) expect(alert()).toContain('截图区域已变化')
+      },
+    )
+
+    it('keeps an in-flight capture when a temporary conversation receives its permanent ID', async () => {
+      const { data, draft, finish, render } = await beginCapture()
+      const permanent = { ...draft, scope: 'remote:permanent', items: [] as AgentImageAttachment[] }
+      permanent.getImages = () => permanent.items
+      permanent.accept = (items) => {
+        permanent.items.push(...items)
+      }
+      React.act(() => {
+        moveImageImport(draft.scope, permanent)
+        data.input.images = permanent
+        data.timelineKey = permanent.scope
+      })
+      await render()
+      await finish()
+      expect(draft.items).toHaveLength(0)
+      expect(permanent.items.map((item) => item.id)).toEqual(['capture'])
+      expect(useImageImportJobs.getState().jobs[permanent.scope]).toBeUndefined()
+    })
+
     it('explains missing image support, inactive, out-of-scope and invisible Tabs', async () => {
       const data = session()
       const [tab] = useTabStore.getState().tabs
@@ -367,7 +505,7 @@ describe('mounted project conversation', () => {
       const importer = vi.spyOn(attachments, 'importAgentImageFiles')
       await React.act(async () => root.render(<ProjectConversation session={session()} />))
       await React.act(async () => button().click())
-      expect(useToastStore.getState().message).toContain('截图区域已变化')
+      expect(alert()).toContain('截图区域已变化')
       expect(importer).not.toHaveBeenCalled()
     })
 
@@ -417,7 +555,7 @@ describe('mounted project conversation', () => {
       Object.assign(window.cclinkStudio.window, { captureWorkbenchTab: async () => null })
       await React.act(async () => root.render(<ProjectConversation session={session()} />))
       await React.act(async () => button().click())
-      expect(useToastStore.getState().message).toContain('截取标签页失败')
+      expect(alert()).toContain('截取标签页失败')
       expect(button().disabled).toBe(false)
       expect(capturePage).not.toHaveBeenCalled()
     })
@@ -465,6 +603,8 @@ describe('mounted project conversation', () => {
           }
           await React.act(async () => finish(png))
           expect(importer).not.toHaveBeenCalled()
+          if (change === 'draft') expect(alert()).toBeUndefined()
+          else expect(alert()).toContain('截图区域已变化')
           expect(button().disabled).toBe(false)
         } finally {
           await React.act(async () => useWorkspaceStore.setState(workspace, true))

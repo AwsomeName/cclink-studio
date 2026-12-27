@@ -8,6 +8,7 @@ import {
   startImageImport,
   takeImageSend,
   useImageImportJobs,
+  type ImageAcquisition,
   type ImageSendIntent,
 } from './image-import-jobs'
 
@@ -44,9 +45,9 @@ export function useImageImport(draft: ImageDraft | undefined, unavailableReason?
   }, [scope, unavailableReason])
   return {
     scope,
-    add(files: File[]) {
-      if (!draft || unavailableReason || !files.length) return
-      void startImageImport(draft.scope, files, draft.getImages, draft.accept)
+    add(source: File[] | ImageAcquisition) {
+      if (!draft || unavailableReason || (Array.isArray(source) && !source.length)) return
+      void startImageImport(draft.scope, source, draft.getImages, draft.accept)
       ownedJob.current = useImageImportJobs.getState().jobs[draft.scope]?.id ?? null
     },
     busy: Boolean(job?.busy),
