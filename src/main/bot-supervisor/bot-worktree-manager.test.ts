@@ -118,15 +118,35 @@ it.skipIf(process.platform !== 'darwin')(
       (await manager.verify(root, tree, ['echo bad > a'], new AbortController().signal))[0]
         .exitCode,
     ).not.toBe(0)
+    expect(readFileSync(join(tree.path, 'a'), 'utf8')).toBe('base\n')
     const [network] = await manager.verify(
       root,
       tree,
       [
-        `node -e "require('node:net').connect(1,'127.0.0.1').on('error',e=>process.exit(e.code==='EPERM'||e.code==='EACCES'?0:1))"`,
+        `node -e "require('node:net').connect(443,'192.0.2.1').setTimeout(2000,()=>process.exit(2)).on('connect',()=>process.exit(1)).on('error',e=>process.exit(e.code==='EPERM'||e.code==='EACCES'?0:1))"`,
       ],
       new AbortController().signal,
     )
     expect(network.exitCode, network.detail).toBe(0)
+    // Clearing the Node adapter must never expose a wildcard TCP listener.
+    const [wildcard] = await manager.verify(
+      root,
+      tree,
+      [
+        `NODE_OPTIONS= node -e "require('node:net').createServer().on('error',e=>process.exit(e.code==='EPERM'||e.code==='EACCES'?0:1)).listen(0,'0.0.0.0',()=>process.exit(1))"`,
+      ],
+      new AbortController().signal,
+    )
+    expect(wildcard.exitCode, wildcard.detail).toBe(0)
+    const [loopback] = await manager.verify(
+      root,
+      tree,
+      [
+        `node -e "const http=require('node:http'); const hosts=['127.0.0.1','::1','localhost']; function run(){ const host=hosts.shift(); if(!host)return; const s=http.createServer((req,res)=>res.end('local')).listen(0,host,()=>http.get({host,port:s.address().port,agent:false},res=>{let data='';res.on('data',x=>data+=x).on('end',()=>{if(data!=='local')process.exit(1);s.close(run)})})) } run()"`,
+      ],
+      new AbortController().signal,
+    )
+    expect(loopback.exitCode, loopback.detail).toBe(0)
     await manager.remove(root, tree)
   },
 )
@@ -155,7 +175,7 @@ it.skipIf(process.platform !== 'darwin')(
   30000,
 )
 
-it('inherits only merged changes across steps and refuses drift before dispatch', async () => {
+async function firstMerge() {
   const first = await manager.create(root)
   writeFileSync(join(first.path, 'a'), 'fixed\n')
   writeFileSync(join(first.path, 'added'), 'one\n')
@@ -166,6 +186,80 @@ it('inherits only merged changes across steps and refuses drift before dispatch'
     () => {},
   )
   await manager.remove(root, first)
+  return approved
+}
+const commit = (...files: string[]) => {
+  git('add', '--', ...files)
+  git(
+    '-c',
+    'user.name=test',
+    '-c',
+    'user.email=test@example.org',
+    'commit',
+    '-qm',
+    'advance',
+    '--',
+    ...files,
+  )
+  return git('rev-parse', 'HEAD')
+}
+it.each(['unrelated', 'complete', 'partial'])(
+  'continues after a %s commit without inheriting unrelated dirty files',
+  async (kind) => {
+    const prior = await firstMerge()
+    writeFileSync(join(root, 'other'), 'parallel\n')
+    const head = commit(
+      'other',
+      ...(kind === 'complete' ? ['a', 'added'] : kind === 'partial' ? ['a'] : []),
+    )
+    git('add', 'b')
+    const index = git('write-tree')
+    const tree = await manager.create(root, undefined, prior)
+    expect(readFileSync(join(tree.path, 'a'), 'utf8')).toBe('fixed\n')
+    expect(readFileSync(join(tree.path, 'added'), 'utf8')).toBe('one\n')
+    expect(readFileSync(join(tree.path, 'other'), 'utf8')).toBe('parallel\n')
+    expect(readFileSync(join(tree.path, 'b'), 'utf8')).toBe('second\n')
+    if (kind === 'complete') expect(tree.base).toBe(head)
+    expect((await manager.diff(root, tree)).files).toEqual([])
+    writeFileSync(join(tree.path, 'added'), 's4\n')
+    const diff = await manager.diff(root, tree)
+    expect(diff.files.map((f) => f.path)).toEqual(['added'])
+    const latest = await manager.merge(root, tree, diff.revision, () => {})
+    expect(latest.head).toBe(head)
+    await manager.remove(root, tree)
+    expect(git('write-tree')).toBe(index)
+    expect(readFileSync(join(root, 'added'), 'utf8')).toBe('s4\n')
+  },
+)
+it('keeps a concurrent commit made while a patch awaits review in the next baseline', async () => {
+  const tree = await manager.create(root)
+  writeFileSync(join(tree.path, 'a'), 'fixed\n')
+  const diff = await manager.diff(root, tree)
+  writeFileSync(join(root, 'parallel'), 'parallel\n')
+  commit('parallel')
+  const approved = await manager.merge(root, tree, diff.revision, () => {})
+  await manager.remove(root, tree)
+  const next = await manager.create(root, undefined, approved)
+  expect(readFileSync(join(next.path, 'parallel'), 'utf8')).toBe('parallel\n')
+  expect(readFileSync(join(next.path, 'a'), 'utf8')).toBe('fixed\n')
+  expect((await manager.diff(root, next)).files).toEqual([])
+  await manager.remove(root, next)
+})
+it('rejects conflicting commits, cleans the failed tree and permits an explicit fresh HEAD', async () => {
+  const prior = await firstMerge()
+  writeFileSync(join(root, 'a'), 'conflict\n')
+  const head = commit('a')
+  await expect(manager.create(root, undefined, prior)).rejects.toThrow('冲突')
+  expect(git('worktree', 'list')).not.toContain('detached')
+  const next = await manager.create(root)
+  expect(next.base).toBe(head)
+  expect(readFileSync(join(next.path, 'a'), 'utf8')).toBe('conflict\n')
+  expect(existsSync(join(next.path, 'added'))).toBe(false)
+  expect(readFileSync(join(root, 'added'), 'utf8')).toBe('one\n')
+  await manager.remove(root, next)
+})
+it('inherits only merged changes across steps and refuses drift before dispatch', async () => {
+  const approved = await firstMerge()
   const next = await manager.create(root, undefined, approved)
   expect(readFileSync(join(next.path, 'b'), 'utf8')).toBe('second\n')
   expect(readFileSync(join(next.path, 'added'), 'utf8')).toBe('one\n')
@@ -230,18 +324,31 @@ it.skipIf(process.platform !== 'darwin')(
       writeFileSync(join(tree.path, 'sample.ts'), 'const n:number=1')
       writeFileSync(
         join(tree.path, 'sample.test.js'),
-        "import {it,expect} from 'vitest'; it('works',()=>expect(2+2).toBe(4))",
+        `import {it,expect} from 'vitest'
+        import {createServer} from 'node:http'
+        import {once} from 'node:events'
+        it('serves an actual loopback request',async()=>{
+          const server=createServer((_req,res)=>res.end('hello'))
+          server.listen(0,'127.0.0.1')
+          await once(server,'listening')
+          try{
+            const response=await fetch('http://127.0.0.1:'+server.address().port)
+            expect(await response.text()).toBe('hello')
+          }finally{server.close()}
+        })`,
       )
       const results = await manager.verify(
         root,
         tree,
-        ['pnpm exec vitest run', 'pnpm typecheck:node'],
+        [
+          'pnpm exec vitest run',
+          'pnpm typecheck:node',
+          'pnpm exec tsc -p . --incremental --outDir dist --tsBuildInfoFile tsconfig.tsbuildinfo && test -s dist/sample.js && test -s tsconfig.tsbuildinfo && mkdir -p coverage node_modules/.tmp && echo ok > coverage/result && echo ok > node_modules/.tmp/data',
+          'test ! -e dist && test ! -e tsconfig.tsbuildinfo && test ! -e coverage && test ! -e node_modules/.tmp/data',
+        ],
         new AbortController().signal,
       )
-      expect(results).toEqual([
-        { exitCode: 0, detail: '' },
-        { exitCode: 0, detail: '' },
-      ])
+      expect(results).toEqual(Array(4).fill({ exitCode: 0, detail: '' }))
       expect(existsSync(join(tree.path, 'out'))).toBe(false)
     } finally {
       await manager.remove(root, tree)

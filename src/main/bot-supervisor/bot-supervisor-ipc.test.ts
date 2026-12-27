@@ -62,6 +62,25 @@ it('enforces trusted foreground generation, current FileService root and resolve
     expect(existsSync(join(root, 'Bot'))).toBe(false)
     expect(await set(event, 2, request)).toEqual({ success: true, data: true })
     expect(existsSync(join(root, 'Bot/SOUL.md'))).toBe(true)
+    const command = handlers.get(botSupervisorIpc.command.channel)!
+    const reset = {
+      projectId: 'p',
+      rootPath: root,
+      taskId: 'task',
+      expectedHash: 'a'.repeat(64),
+      action: 'reset_baseline',
+    }
+    const invoke = vi.spyOn(runtime, 'command').mockImplementation(() => {})
+    expect(await command(event, 2, { ...reset, base: 'HEAD~1' })).toMatchObject({ success: false })
+    expect(invoke).not.toHaveBeenCalled()
+    expect(await command(event, 2, reset)).toMatchObject({ success: true })
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ root }),
+      reset.taskId,
+      reset.expectedHash,
+      reset.action,
+      undefined,
+    )
   } finally {
     disposeTrustedIpcRegistrations(guard)
     await runtime.stop()

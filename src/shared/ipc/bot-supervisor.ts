@@ -17,7 +17,7 @@ export interface BotTaskRequest extends BotProjectRequest {
   expectedHash: string
 }
 export interface BotCommand extends BotTaskRequest {
-  action: 'start' | 'pause' | 'resume' | 'instruction' | 'drop' | 'rebuild'
+  action: 'start' | 'pause' | 'resume' | 'instruction' | 'drop' | 'rebuild' | 'reset_baseline'
   instruction?: string
 }
 export const botSupervisorIpc = {

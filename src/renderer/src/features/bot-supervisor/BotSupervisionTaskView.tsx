@@ -162,6 +162,21 @@ function Task() {
                     </button>
                   )
                 )}
+                {!stage && task.canResetBaseline && (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          '后续隔离步骤将从当前 HEAD 重新开始，不再叠加此前未提交的合入改动。主工作区和暂存区保持原样。确认继续？',
+                        )
+                      )
+                        void command('reset_baseline')
+                    }}
+                  >
+                    以当前 HEAD 重设基线后继续
+                  </button>
+                )}
                 {!stage && (
                   <button
                     disabled={busy}

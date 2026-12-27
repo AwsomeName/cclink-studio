@@ -45,7 +45,15 @@ export const botSupervisorIpcContracts = {
     botSupervisorIpc.command,
     task
       .extend({
-        action: z.enum(['start', 'pause', 'resume', 'instruction', 'drop', 'rebuild']),
+        action: z.enum([
+          'start',
+          'pause',
+          'resume',
+          'instruction',
+          'drop',
+          'rebuild',
+          'reset_baseline',
+        ]),
         instruction: boundedTextSchema(12000).trim().min(1).optional(),
       })
       .refine((v) => (v.action === 'instruction') === (v.instruction !== undefined)),

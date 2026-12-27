@@ -1,3 +1,4 @@
+import type { BotCommand } from '../../shared/ipc/bot-supervisor'
 import { handoffBinding } from '../../shared/agent-handoff'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -22,7 +23,12 @@ import {
   type SupervisorAgent,
   type Wake,
 } from './bot-decision-runner'
-import { hashText, type BotTree, type BotWorktreeManager } from './bot-worktree-manager'
+import {
+  hashText,
+  ReviewedBaselineConflict,
+  type BotTree,
+  type BotWorktreeManager,
+} from './bot-worktree-manager'
 
 type Trace = BotSupervisorDiagnosticsSnapshot['recentDecisions'][number]
 interface Project {
@@ -63,9 +69,18 @@ function issue(p: Project, error: unknown) {
   p.issues.length = Math.min(p.issues.length, 20)
 }
 const pending = (task: BotSupervisionDocument) => task.steps.find((s) => !s.done)
-function treeOf(s: { worktreePath?: string; base?: string }): BotTree {
+function canResetBaseline(task: BotSupervisionDocument, conflictStep?: string) {
+  const current = pending(task)
+  return (
+    task.status === 'blocked' &&
+    current?.mode === 'worktree' &&
+    !current.target &&
+    current.id === conflictStep
+  )
+}
+function treeOf(s: { worktreePath?: string; base?: string; baseHead?: string }): BotTree {
   if (!s.worktreePath || !s.base) throw Error('缺少隔离目录登记')
-  return { path: s.worktreePath, base: s.base }
+  return { path: s.worktreePath, base: s.base, baseHead: s.baseHead }
 }
 
 export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
@@ -272,8 +287,14 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     this.options.changed(p.id, id)
   }
   snapshot(p: Project): BotProjectSnapshot {
-    const tasks = p.store.listTasks()
-    const { enabled, slots } = p.store.getState()
+    const { enabled, slots, baselines } = p.store.getState()
+    const tasks = p.store
+      .listTasks()
+      .map((t) =>
+        !t.readOnly && canResetBaseline(t.document, baselines?.[t.document.id]?.conflictStep)
+          ? { ...t, canResetBaseline: true }
+          : t,
+      )
     const pendingCount = tasks.filter((t) =>
       ['blocked', 'waiting_review'].includes((t.readOnly ? t.preview : t.document)?.status ?? ''),
     ).length
@@ -310,7 +331,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     p: Project,
     id: string,
     hash: string,
-    action: 'start' | 'instruction' | 'pause' | 'resume' | 'drop' | 'rebuild',
+    action: BotCommand['action'],
     instruction?: string,
   ) {
     const { file, task } = p.store.findTask(id, hash)
@@ -345,6 +366,19 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     if (p.store.managed(id).some(([key]) => this.agent!.isBusy(key)))
       throw Error('请等待本人会话结束后交回')
     const current = pending(task)
+    if (action === 'reset_baseline') {
+      if (!canResetBaseline(task, p.store.getState().baselines?.[id]?.conflictStep))
+        throw Error('仅可重设当前冲突步骤的基线')
+      const reset = p.store.update(
+        file,
+        task,
+        {},
+        '本人确认以当前 HEAD 重设基线，不再叠加前序未提交改动，主工作区保持原样',
+      )
+      p.store.setBaseline(id)
+      this.resumeSupervision(p, id, hashText(reset.source))
+      return
+    }
     if (action === 'rebuild') {
       const row = p.store.managed(id).find(([key]) => key === current?.target)?.[1]
       if (
@@ -616,26 +650,31 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
       if (!session) {
         if (id.startsWith('bot-worker-')) throw Error('托管会话已失效')
         if (step.mode === 'worktree') {
+          const baseline = p.store.getState().baselines?.[lease.task.id]
           try {
-            tree = await trees.create(p.root, signal, p.store.getState().baselines?.[lease.task.id])
-          } catch {
+            tree = await trees.create(p.root, signal, baseline)
+          } catch (error) {
+            this.check(lease)
+            const conflict = baseline && error instanceof ReviewedBaselineConflict
             record(p, {
               taskId: lease.task.id,
               trigger: 'start',
               durationMs: 0,
-              worktree: 'missing',
+              worktree: conflict ? 'conflict' : 'missing',
             })
+            if (baseline && error instanceof ReviewedBaselineConflict) {
+              p.store.setBaseline(lease.task.id, { ...baseline, conflictStep: step.id })
+              throw new BotFileError('INVALID_STATE', error.message)
+            }
             throw new BotFileError(
               'INVALID_STATE',
-              p.store.getState().baselines?.[lease.task.id]
-                ? '无法安全继承前序合入，请检查 HEAD、前序文件及缓存'
-                : '无法创建隔离目录，请检查 Git 初始提交、依赖目录，或本人确认改用原地写锁',
+              '无法创建隔离目录，请检查 Git 初始提交、依赖目录，或本人确认改用原地写锁',
             )
           }
         }
         try {
           this.check(lease)
-          id = p.store.createManagedSession(file, step.id, tree?.path, tree?.base)
+          id = p.store.createManagedSession(file, step.id, tree?.path, tree?.base, tree?.baseHead)
           session = p.store.getManagedSession(id)!
           bind(id)
         } catch (e) {

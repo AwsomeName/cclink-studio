@@ -22,6 +22,8 @@ import { containsBriefSecretText, containsObviousSecretText } from './cclink-stu
 export interface WorktreeRef {
   path: string
   base: string
+  // The checkout commit can differ from the reviewed overlay (a tree object).
+  baseHead?: string
   branch?: string
 }
 export interface WorktreePolicy {
@@ -188,18 +190,88 @@ async function statIfPresent(path: string) {
   })
 }
 
+export class ReviewedBaselineConflict extends Error {
+  constructor(cause?: unknown) {
+    super('前序合入与当前 HEAD 或工作区冲突，无法安全继承。请核对后恢复，或确认重设基线。', {
+      cause,
+    })
+  }
+}
+
+async function changedNames(root: string, from: string, to: string) {
+  const names = await git(root, [
+    'diff',
+    '--no-ext-diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    from,
+    to,
+  ])
+  if (names.includes('\uFFFD')) throw new ReviewedBaselineConflict()
+  return names.split('\0').filter(Boolean)
+}
+
 async function inheritReviewed(
   root: string,
   path: string,
   commit: string,
   prior: ReviewedBaseline,
+  patch: string,
 ) {
-  // Only reviewed changes from this task. Never snapshot the user's dirty checkout.
-  if (prior.head !== commit || !objectId.test(prior.base))
-    throw Error('主项目 HEAD 已变化，无法安全继承前序改动')
-  await git(path, ['read-tree', '--reset', '-u', prior.base])
-  const touched = await git(root, ['diff', '--no-renames', '--name-only', '-z', commit, prior.base])
-  for (const name of touched.split('\0').filter(Boolean)) {
+  if (!objectId.test(prior.head) || !objectId.test(prior.base)) throw new ReviewedBaselineConflict()
+  // Work only in the new detached checkout. A file already committed with its
+  // reviewed contents must not be applied twice, even after a partial commit.
+  let pending = await changedNames(root, prior.head, prior.base)
+  let base = prior.base
+  if (prior.head === commit) {
+    await git(path, ['read-tree', '--reset', '-u', prior.base])
+  } else {
+    const different = new Set(await changedNames(root, commit, prior.base))
+    pending = pending.filter((name) => different.has(name))
+    if (!pending.length) return commit
+    const changed = new Set(await changedNames(root, prior.head, commit))
+    const writePatch = (files: string[]) =>
+      git(root, [
+        '--literal-pathspecs',
+        'diff',
+        '--no-renames',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--binary',
+        '--full-index',
+        '--output=' + patch,
+        prior.head,
+        prior.base,
+        '--',
+        ...files,
+      ])
+    const apply = (...flags: string[]) =>
+      git(path, ['apply', '--index', '--whitespace=nowarn', ...flags, patch])
+    // A commit may include the reviewed hunks and further edits in the same file.
+    const remaining: string[] = []
+    for (const name of pending) {
+      if (changed.has(name)) {
+        await writePatch([name])
+        if (
+          await apply('--reverse', '--check').then(
+            () => true,
+            () => false,
+          )
+        )
+          continue
+      }
+      remaining.push(name)
+    }
+    if (!remaining.length) return commit
+    pending = remaining
+    await writePatch(pending)
+    await apply('--check')
+    await apply()
+    base = (await git(path, ['write-tree'])).trim()
+  }
+  // Never import unrelated staged or dirty changes from the main checkout.
+  for (const name of pending) {
     const original = join(root, name),
       shadow = join(path, name)
     const a = await statIfPresent(original),
@@ -212,8 +284,9 @@ async function inheritReviewed(
       (await realpath(original)) !== original ||
       !(await readFile(original)).equals(await readFile(shadow))
     )
-      throw Error('前序改动已冲突')
+      throw new ReviewedBaselineConflict()
   }
+  return base
 }
 
 export class WorkspaceWorktreeService {
@@ -342,10 +415,21 @@ export class WorkspaceWorktreeService {
         ])
         attached = true
         signal?.throwIfAborted()
-        if (prior) await inheritReviewed(root, path, commit, prior)
+        const reviewed = prior
+          ? await this.withScratch(root, 'merge', (scratch) =>
+              inheritReviewed(root, path, commit, prior, join(scratch, 'prior.patch')),
+            ).catch((cause) => {
+              throw new ReviewedBaselineConflict(cause)
+            })
+          : commit
         if (this.policy.dependencies === 'readonly-copy') await dependencies(root, path, signal)
         signal?.throwIfAborted()
-        return { path, base: prior?.base ?? commit, ...(branch ? { branch } : {}) }
+        return {
+          path,
+          base: reviewed,
+          ...(this.policy.prefix === 'bot-worktree-' ? { baseHead: commit } : {}),
+          ...(branch ? { branch } : {}),
+        }
       } catch (error) {
         const registration = (await registrations(root)).find((row) => row.path === path)
         if (attached || registration) {
@@ -450,6 +534,22 @@ export class WorkspaceWorktreeService {
     })
   }
 
+  // Existing ignored build output isn't source. For a non-Git project protect
+  // every input copied to the disposable checkout.
+  async gateInputs(source: string) {
+    this.requireDisposable()
+    const top = await git(source, ['rev-parse', '--show-toplevel']).catch(() => '')
+    if (top.slice(0, -1) !== source) return
+    const files = await git(source, [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+    ])
+    return new Set(files.split('\0'))
+  }
+
   async fingerprintRoot(root: string) {
     const base = (await git(root, ['rev-parse', '--verify', 'HEAD']).catch(() => '')).trim()
     if (!base) return
@@ -496,7 +596,9 @@ export class WorkspaceWorktreeService {
           await git(root, ['read-tree', tree.base], env)
           await git(root, ['apply', '--cached', '--whitespace=nowarn', file], env)
           const base = (await git(root, ['write-tree'], env)).trim()
-          const head = (await git(root, ['rev-parse', 'HEAD'])).trim()
+          // A parallel commit during review belongs to the next checkout, not
+          // to this patch. Keep the original anchor paired with the new tree.
+          const head = tree.baseHead ?? (await git(root, ['rev-parse', 'HEAD'])).trim()
           checkCurrent()
           await git(root, ['apply', '--whitespace=nowarn', file])
           return { head, base }

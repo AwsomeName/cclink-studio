@@ -71,7 +71,7 @@ export interface BotIssue {
   line?: number
 }
 export type BotTaskSnapshot = { file: string; hash: string } & (
-  | { readOnly: false; document: BotSupervisionDocument }
+  | { readOnly: false; document: BotSupervisionDocument; canResetBaseline?: boolean }
   | { readOnly: true; preview?: BotSupervisionDocument; taskId?: string; error: BotIssue }
 )
 export interface BotDiffSnapshot {

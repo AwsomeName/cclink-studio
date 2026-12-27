@@ -135,6 +135,28 @@ it('offers takeover of a blocked worker, shows file diagnostics and only offers 
   expect(el.textContent).toContain('重建隔离目录并恢复')
   expect(el.textContent).not.toContain('跳入接管')
 })
+it('keeps retry available and requires confirmation before resetting the conflicted baseline', async () => {
+  model.stages = {}
+  model.tasks = [
+    {
+      file: 'task.bot.md',
+      hash: 'conflict',
+      readOnly: false,
+      canResetBaseline: true,
+      document: { ...doc, status: 'blocked', steps: [{ ...doc.steps[0], target: '' }] },
+    },
+  ]
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  await act(async () => root.render(<Harness />))
+  expect(el.textContent).toContain('恢复督导')
+  await click('以当前 HEAD 重设基线后继续')
+  expect(api.command).not.toHaveBeenCalled()
+  await click('以当前 HEAD 重设基线后继续')
+  expect(api.command).toHaveBeenCalledWith(
+    expect.objectContaining({ action: 'reset_baseline', expectedHash: 'conflict', taskId: 'task' }),
+  )
+})
 it('only monitors the selected project, pauses before takeover and removes subscriptions', async () => {
   await act(async () => root.render(<Harness />))
   expect(el.textContent).toContain('0 Token')

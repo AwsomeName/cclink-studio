@@ -302,18 +302,79 @@ it('handles a status-only cancellation without dispatching or waking a model', a
   expect(document().status).toBe('paused_by_user')
   expect(decisions).toHaveLength(1)
 })
+function prepareRepo() {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: root,
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    })
+  git('init', '-q')
+  writeFileSync(join(root, 'a'), 'base\n')
+  git('add', 'a')
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'init')
+  return git
+}
+it('requires a conflict and a fresh ledger to reset the baseline, then resumes on HEAD without modifying the checkout', async () => {
+  const git = prepareRepo()
+  const id = bot.create(p, 'edit', [])
+  const write = { ...dispatch, mode: 'worktree' }
+  const last = { ...write, stepId: 's3' }
+  responses.push(
+    {
+      ...write,
+      plan: [
+        { ...start.plan[0], mode: 'worktree' },
+        { ...start.plan[0], id: 's2' },
+        { ...start.plan[0], mode: 'worktree', id: 's3' },
+      ],
+    },
+    write,
+    advance,
+    { ...dispatch, stepId: 's2' },
+    { ...advance, stepId: 's2' },
+  )
+  bot.command(p, id, task().hash, 'start')
+  await waitFor(() => task().readOnly)
+  bot.confirm(p, id, task().hash)
+  expect(() => bot.command(p, id, task().hash, 'reset_baseline')).toThrow('冲突')
+  bot.resumeSupervision(p, id, task().hash)
+  await waitFor(() => workers.length === 1)
+  const first = bot.getManagedSession(workers[0].conversationId)!.worktreePath!
+  writeFileSync(join(first, 'a'), 'fixed\n')
+  writeFileSync(join(first, 'uncommitted'), 'keep\n')
+  emit(workers[0], 'fixed')
+  await waitFor(() => document().status === 'waiting_review')
+  const review = await bot.diff(p, id, task().hash)
+  await bot.merge(p, id, task().hash, review.revision)
+  await waitFor(() => workers.length === 2)
+  writeFileSync(join(root, 'a'), 'conflicting change\n')
+  git('add', 'a')
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'parallel')
+  const stale = task().hash
+  emit(workers[1], '调查结束')
+  await waitFor(() => document().status === 'blocked')
+  expect(document().log.at(-1)).toContain('冲突')
+  expect(workers.length).toBe(2)
+  await bot.stop()
+  restart()
+  expect(task()).toMatchObject({ canResetBaseline: true })
+  expect(() => bot.command(p, id, stale, 'reset_baseline')).toThrow('已变化')
+  expect(p.store.getState().baselines?.[id]?.conflictStep).toBe('s3')
+  responses.push(last)
+  bot.command(p, id, task().hash, 'reset_baseline')
+  await waitFor(() => workers.length === 3)
+  const next = bot.getManagedSession(workers[2].conversationId)!.worktreePath!
+  expect(document().source).toContain('以当前 HEAD 重设基线')
+  expect(readFileSync(join(next, 'a'), 'utf8')).toBe('conflicting change\n')
+  expect(existsSync(join(next, 'uncommitted'))).toBe(false)
+  expect(readFileSync(join(root, 'uncommitted'), 'utf8')).toBe('keep\n')
+  expect(p.store.getState().baselines?.[id]).toBeUndefined()
+  bot.command(p, id, task().hash, 'drop')
+}, 60000)
 it.each([true, false])(
   'restores a reviewed worktree through restart, missing=%s',
   async (missing) => {
-    const git = (...args: string[]) =>
-      execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
-        cwd: root,
-        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-      })
-    git('init', '-q')
-    writeFileSync(join(root, 'a'), 'base\n')
-    git('add', 'a')
-    git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'init')
+    const git = prepareRepo()
     const id = bot.create(p, 'edit', [])
     const write = { ...dispatch, mode: 'worktree' }
     responses.push({ ...write, plan: [{ ...start.plan[0], mode: 'worktree' }] }, write, advance)

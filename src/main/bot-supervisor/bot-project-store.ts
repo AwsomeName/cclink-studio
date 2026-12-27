@@ -49,6 +49,7 @@ const stateSchema = z.strictObject({
     .record(
       botId,
       z.strictObject({
+        conflictStep: botId.optional(),
         head: z.string().regex(/^[a-f0-9]{40,64}$/),
         base: z.string().regex(/^[a-f0-9]{40,64}$/),
       }),
@@ -67,6 +68,10 @@ const sessionsSchema = z.record(
     scope: z.literal('project'),
     slot: botSlotsSchema.shape.worker.optional(),
     file: filename,
+    baseHead: z
+      .string()
+      .regex(/^[a-f0-9]{40,64}$/)
+      .optional(),
     base: z
       .string()
       .regex(/^[a-f0-9]{40,64}$/)
@@ -474,7 +479,7 @@ export class BotProjectStateStore {
     const { state, path, raw } = this.enabled()
     atomic(path, JSON.stringify({ ...state, slots: botSlotsSchema.parse(slots) }), raw)
   }
-  setBaseline(id: string, baseline?: { head: string; base: string }) {
+  setBaseline(id: string, baseline?: { head: string; base: string; conflictStep?: string }) {
     const { state, path, raw } = this.enabled()
     const baselines = { ...state.baselines, [id]: baseline }
     atomic(path, JSON.stringify({ ...state, baselines }), raw)
@@ -598,7 +603,13 @@ export class BotProjectStateStore {
     )
       unsafe(path ?? 'worktree')
   }
-  createManagedSession(file: string, stepId: string, worktreePath?: string, base?: string) {
+  createManagedSession(
+    file: string,
+    stepId: string,
+    worktreePath?: string,
+    base?: string,
+    baseHead?: string,
+  ) {
     const { task } = this.task(file)
     const step = task.steps.find((step) => step.id === stepId)
     const mode = step?.mode
@@ -627,6 +638,7 @@ export class BotProjectStateStore {
       worktreePath,
       slot: this.getState().slots?.worker ?? 'codex',
       base,
+      baseHead,
       generation: Math.max(0, ...siblings.map((s) => s.generation)),
     }
     atomic(path, JSON.stringify(entries), raw)
