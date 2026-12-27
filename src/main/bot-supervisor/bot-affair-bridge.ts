@@ -10,7 +10,7 @@ import type { Evidence } from './bot-decision-runner'
 export class BotAffairBridge {
   private listeners = new Set<(root: string) => void>()
   constructor(
-    private service: WorkTaskService,
+    private workTaskService: WorkTaskService,
     private harness: ProjectAffairHarness,
     private binding: Pick<WorkTaskAgentBinding, 'withRoot'>,
   ) {}
@@ -39,7 +39,7 @@ export class BotAffairBridge {
       const path = existing
         ? join(root, target, target.endsWith('/事务.md') ? '' : '事务.md')
         : (
-            await this.service.affairs.create(root, {
+            await this.workTaskService.affairs.create(root, {
               root,
               title: step.description.slice(0, 60),
               goal: instruction,
