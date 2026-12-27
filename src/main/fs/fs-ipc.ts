@@ -1,8 +1,11 @@
 import { scanProduct } from './product-scan'
 import { executeProductDefineAction } from './product-define-service'
 import { executeProductDevelopAction } from './product-develop-service'
+import { executeProductCasesAction, readProductCases } from './product-cases-service'
 import { productMockupProtocol } from './product-mockup-protocol'
 import {
+  productCasesResultSchema,
+  productCasesSnapshotSchema,
   productDefineResultSchema,
   productDevelopResultSchema,
   productScanSchema,
@@ -144,6 +147,40 @@ export function registerFsIpc(
     const result = await executeProductDevelopAction(input, { assertCurrent })
     assertCurrent()
     return productDevelopResultSchema.parse(result)
+  })
+
+  handle(fsIpc.readProductCases, async (_event, input) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const assertCurrent = () => {
+      const ok =
+        input.workspacePath === fs.getCurrentAccessRoot() &&
+        (!activation ||
+          (activation.workspacePath === input.workspacePath &&
+            (!activation.ref || activation.ref.kind === 'local') &&
+            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
+      if (!ok) throw Error('请在当前本地工作空间读取 App 开发用例')
+    }
+    assertCurrent()
+    const result = await readProductCases(input)
+    assertCurrent()
+    return productCasesSnapshotSchema.parse(result)
+  })
+
+  handle(fsIpc.productCasesAction, async (_event, input) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const assertCurrent = () => {
+      const ok =
+        input.workspacePath === fs.getCurrentAccessRoot() &&
+        (!activation ||
+          (activation.workspacePath === input.workspacePath &&
+            (!activation.ref || activation.ref.kind === 'local') &&
+            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
+      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
+    }
+    assertCurrent()
+    const result = await executeProductCasesAction(input, { assertCurrent })
+    assertCurrent()
+    return productCasesResultSchema.parse(result)
   })
 
   // 获取用户 Home 目录路径

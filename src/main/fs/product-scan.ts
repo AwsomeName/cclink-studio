@@ -751,6 +751,7 @@ class ProductScanner {
 
       let casesCount = 0
       let gapsCount = 0
+      let hasUnassignedGap = false
       if (hasCases) {
         const caseEntries = await this.list(`${draft.node.path}/cases`, false)
         if (caseEntries) {
@@ -761,7 +762,12 @@ class ProductScanner {
               !ce.name.startsWith('.') &&
               ce.name !== 'materials'
             ) {
-              casesCount += 1
+              const caseStat = await this.attempt(() =>
+                this.files.stat(this.absolute(`${draft.node.path}/cases/${ce.name}/case.yaml`)),
+              )
+              if (caseStat?.type === 'file') {
+                casesCount += 1
+              }
             }
           }
           if (caseEntries.some((ce) => ce.name === 'index.yaml' && ce.type === 'file')) {
@@ -770,8 +776,19 @@ class ProductScanner {
               const parsed = parseYaml(idxText)
               if (parsed.ok && isRecord(parsed.data.gaps)) {
                 gapsCount = Object.keys(parsed.data.gaps).length
+                hasUnassignedGap = Object.keys(parsed.data.gaps).some((k) =>
+                  k.startsWith('unassigned:'),
+                )
               } else if (parsed.ok && Array.isArray(parsed.data.gaps)) {
                 gapsCount = parsed.data.gaps.length
+                hasUnassignedGap = parsed.data.gaps.some(
+                  (g) =>
+                    isRecord(g) &&
+                    (g.screen === null ||
+                      g.screen === undefined ||
+                      g.screen === '' ||
+                      g.screen === 'unassigned'),
+                )
               }
             }
           }
@@ -791,6 +808,7 @@ class ProductScanner {
         iterateStationJson,
         casesCount,
         gapsCount,
+        hasUnassignedGap,
       })
       draft.node.featureWorkflow = featureWorkflow
     }
@@ -990,6 +1008,7 @@ interface ComputeWorkflowInput {
   iterateStationJson: YamlRecord | null
   casesCount: number
   gapsCount: number
+  hasUnassignedGap: boolean
 }
 
 function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
@@ -1006,6 +1025,7 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     iterateStationJson,
     casesCount,
     gapsCount,
+    hasUnassignedGap,
   } = input
 
   const screenById = new Map<string, Draft>()
@@ -1234,15 +1254,24 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     typeof devJson?.verifiedRevision === 'string' ? devJson.verifiedRevision : ''
   const developmentDone = designDone && completedCount === total && verifiedRevision === revision
 
-  // 用例确认与最终签收
+  // 用例确认与最终签收（gaps 为“不适用理由”，不阻塞确认；轻量扫描核对全部自有画面与可能存在的 unassigned 块均已登记确认标记）
   const iterateConfirmed = isRecord(iterateScreensJson?.confirmed)
     ? iterateScreensJson.confirmed
     : null
-  const casesConfirmed =
-    developmentDone &&
-    casesCount > 0 &&
-    gapsCount === 0 &&
-    Boolean(iterateConfirmed && Object.keys(iterateConfirmed).length > 0)
+  const retainedUnassigned =
+    Array.isArray(authoringJson?.retainedScreens) &&
+    authoringJson.retainedScreens.includes('unassigned')
+  const requiredBlockIds =
+    hasUnassignedGap || retainedUnassigned ? [...screenIds, 'unassigned'] : screenIds
+  const allOwnBlocksMarked =
+    requiredBlockIds.length > 0 &&
+    Boolean(iterateConfirmed) &&
+    requiredBlockIds.every((sid) => {
+      const entry = iterateConfirmed?.[sid]
+      return isRecord(entry) && typeof entry.digest === 'string' && entry.digest.length > 0
+    })
+  const casesPreConfirmed = designDone && casesCount > 0 && allOwnBlocksMarked
+  const casesConfirmed = developmentDone && casesPreConfirmed
   const casesStatus = typeof authoringJson?.status === 'string' ? authoringJson.status : undefined
   const iterateStatus =
     typeof iterateStationJson?.status === 'string' ? iterateStationJson.status : undefined
@@ -1272,6 +1301,7 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     casesCount,
     gapsCount,
     casesConfirmed,
+    ...(casesPreConfirmed && !casesConfirmed ? { casesPreConfirmed: true } : {}),
     ...(casesStatus ? { casesStatus } : {}),
     ...(iterateStatus ? { iterateStatus } : {}),
     finalSigned,

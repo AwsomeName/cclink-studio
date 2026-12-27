@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
+  ProductCasesActionInput,
+  ProductCasesResult,
+  ProductCasesSnapshot,
   ProductDefineActionInput,
   ProductDefineResult,
   ProductDevelopActionInput,
@@ -9,6 +12,7 @@ import type {
   ProductNode,
   ProductSnapshot,
 } from '@shared/app-development'
+import { CasesStationView } from './CasesStationView'
 import { DevelopStationView } from './DevelopStationView'
 import { MockupViewer } from './MockupViewer'
 import './app-development.css'
@@ -16,7 +20,10 @@ import './app-development.css'
 export type ProductActionFeedback = {
   tone: 'ok' | 'error'
   text: string
-  action?: ProductDefineResult['action'] | ProductDevelopResult['action']
+  action?:
+    | ProductDefineResult['action']
+    | ProductDevelopResult['action']
+    | ProductCasesResult['action']
 }
 
 export type AppDevelopmentViewProps = {
@@ -28,12 +35,15 @@ export type AppDevelopmentViewProps = {
   checking?: boolean
   actionBusy?: boolean
   actionFeedback?: ProductActionFeedback | null
+  casesReloadToken?: number
   /** Set when the selection is read through a reference. The source keeps ownership. */
   via: ProductNode | null
   onSelect: (node: ProductNode, via?: ProductNode, stateName?: string | null) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
   onDefineAction?: (input: ProductDefineActionInput) => Promise<ProductDefineResult | null>
   onDevelopAction?: (input: ProductDevelopActionInput) => Promise<ProductDevelopResult | null>
+  onReadCases?: (featurePath: string) => Promise<ProductCasesSnapshot | null>
+  onCasesAction?: (input: ProductCasesActionInput) => Promise<ProductCasesResult | null>
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
@@ -871,7 +881,12 @@ function StationStepper({
     workflow && workflow.designDone && workflow.total > 0
       ? `${workflow.completed}/${workflow.total}`
       : ''
-  const casesCount = workflow && workflow.casesCount > 0 ? `${workflow.casesCount}` : ''
+  const casesCount =
+    workflow && workflow.casesPreConfirmed && !workflow.casesConfirmed
+      ? '预确认'
+      : workflow && workflow.casesCount > 0
+        ? `${workflow.casesCount}`
+        : ''
   const items: Array<{
     key: StationKey
     num: string
@@ -1075,42 +1090,8 @@ function Overview({
   )
 }
 
-function StationReadonlyView({
-  station,
-  feature,
-}: {
-  station: 'cases' | 'iterate'
-  feature: ProductNode
-}): ReactElement {
+function StationReadonlyView({ feature }: { feature: ProductNode }): ReactElement {
   const wf = feature.featureWorkflow
-  if (station === 'cases') {
-    return (
-      <div className="appdev-station-panel">
-        <div className="appdev-station-banner">
-          当前为只读状态视图（展示 <code>cases/</code> 与 <code>runs/3-cases/</code>{' '}
-          事实；写用例与确认将在后续步骤接入）。
-        </div>
-        <dl className="appdev-counts">
-          <div>
-            <dt>已有用例</dt>
-            <dd>{wf?.casesCount ?? 0}</dd>
-          </div>
-          <div>
-            <dt>缺格记录</dt>
-            <dd>{wf?.gapsCount ?? 0}</dd>
-          </div>
-          <div>
-            <dt>编撰状态</dt>
-            <dd>{wf?.casesStatus ?? '未开始'}</dd>
-          </div>
-          <div>
-            <dt>用例确认</dt>
-            <dd>{wf?.casesConfirmed ? '已确认' : '待确认'}</dd>
-          </div>
-        </dl>
-      </div>
-    )
-  }
   return (
     <div className="appdev-station-panel">
       <div className="appdev-station-banner">
@@ -1722,11 +1703,14 @@ function NodeDetail({
   selectedState,
   actionBusy,
   actionFeedback,
+  casesReloadToken,
   index,
   onSelect,
   onSelectState,
   onDefineAction,
   onDevelopAction,
+  onReadCases,
+  onCasesAction,
   onClearFeedback,
   onRefresh,
   onReveal,
@@ -1740,11 +1724,14 @@ function NodeDetail({
   selectedState: string | null
   actionBusy?: boolean
   actionFeedback?: ProductActionFeedback | null
+  casesReloadToken?: number
   index: ProductIndex
   onSelect: (node: ProductNode, via?: ProductNode) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
   onDefineAction?: AppDevelopmentViewProps['onDefineAction']
   onDevelopAction?: AppDevelopmentViewProps['onDevelopAction']
+  onReadCases?: AppDevelopmentViewProps['onReadCases']
+  onCasesAction?: AppDevelopmentViewProps['onCasesAction']
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
@@ -1869,8 +1856,24 @@ function NodeDetail({
             onSelect(screen)
           }}
         />
+      ) : showStations && ownerFeature && station === 'cases' ? (
+        <CasesStationView
+          key={ownerFeature.key}
+          feature={ownerFeature}
+          screens={featureScreens}
+          reloadToken={casesReloadToken ?? 0}
+          actionBusy={actionBusy}
+          actionFeedback={actionFeedback}
+          onReadCases={isLive ? onReadCases : undefined}
+          onCasesAction={isLive && !via && ownerFeature.bindable ? onCasesAction : undefined}
+          onClearFeedback={onClearFeedback}
+          onOpenScreen={(screen) => {
+            setStation('define')
+            onSelect(screen)
+          }}
+        />
       ) : showStations && ownerFeature && station !== 'define' ? (
-        <StationReadonlyView station={station} feature={ownerFeature} />
+        <StationReadonlyView feature={ownerFeature} />
       ) : node.kind === 'screen' ? (
         <ScreenWorkbench
           node={node}
@@ -2120,10 +2123,13 @@ export function AppDevelopmentDetail({
   checking,
   actionBusy,
   actionFeedback,
+  casesReloadToken,
   onSelect,
   onSelectState,
   onDefineAction,
   onDevelopAction,
+  onReadCases,
+  onCasesAction,
   onClearFeedback,
   onRefresh,
   onReveal,
@@ -2170,11 +2176,14 @@ export function AppDevelopmentDetail({
               selectedState={selectedState ?? null}
               actionBusy={Boolean(actionBusy || checking)}
               actionFeedback={actionFeedback}
+              casesReloadToken={casesReloadToken}
               index={index}
               onSelect={onSelect}
               onSelectState={onSelectState}
               onDefineAction={onDefineAction}
               onDevelopAction={onDevelopAction}
+              onReadCases={onReadCases}
+              onCasesAction={onCasesAction}
               onClearFeedback={onClearFeedback}
               onRefresh={onRefresh}
               onReveal={onReveal}

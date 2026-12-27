@@ -41,7 +41,9 @@ export async function resolveSafeSubdir(
 ): Promise<string | null> {
   let cursor = featureReal
   for (const seg of segments) {
-    if (!seg || seg === '.' || seg === '..') throw new Error('内部目录路径无效')
+    if (!seg || seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\')) {
+      throw new Error('内部目录路径无效')
+    }
     cursor = join(cursor, seg)
     let info: Awaited<ReturnType<typeof lstat>> | null = null
     try {

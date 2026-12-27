@@ -1,6 +1,10 @@
 import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
 import type {
+  ProductCasesAction,
+  ProductCasesActionInput,
+  ProductCasesResult,
+  ProductCasesSnapshot,
   ProductDefineAction,
   ProductDefineActionInput,
   ProductDefineResult,
@@ -46,6 +50,9 @@ const empty: ProductView = {
   onSelectState: () => {},
   onDefineAction: undefined,
   onDevelopAction: undefined,
+  onReadCases: undefined,
+  onCasesAction: undefined,
+  casesReloadToken: 0,
   onClearFeedback: () => {},
   onReveal: () => {},
   onOverview: () => {},
@@ -70,6 +77,28 @@ function isEligibleLocalConversation(chatId: string | undefined, root: string): 
   const chat = useAgentStore.getState().conversations[chatId]
   const ref = chat?.runtime.workspaceRef
   return !!chat && !chat.archivedAt && !chat.hubSource && ref?.kind === 'local' && ref.path === root
+}
+
+function deliverPromptToLocalComposer(
+  root: string,
+  prompt: string,
+  baseMessage: string,
+  promptLabel: string,
+): string {
+  const agent = useAgentStore.getState()
+  const chatId = agent.activeConversationId
+  if (!isEligibleLocalConversation(chatId, root)) {
+    return `${baseMessage}（仅已落盘登记，请切到当前项目的本地会话后再发送）`
+  }
+  const existing = agent.conversations[chatId]?.input ?? ''
+  if (existing.trim()) {
+    agent.setInput(`${existing.trimEnd()}\n\n---\n${prompt}`, chatId)
+    showProductPanel()
+    return `${baseMessage}，${promptLabel}已追加到右侧对话草稿末尾`
+  }
+  agent.setInput(prompt, chatId)
+  showProductPanel()
+  return `${baseMessage}，${promptLabel}已填入右侧 Agent 对话框`
 }
 
 function startSession(root: string, tabId: string, generation: number) {
@@ -231,7 +260,7 @@ function startSession(root: string, tabId: string, generation: number) {
         (nextStates.length === 0 || nextStates.includes(prevState))
           ? prevState
           : (nextStates[0] ?? null)
-      useProduct.setState({
+      useProduct.setState((s) => ({
         snapshot,
         mockupOrigin,
         notice,
@@ -239,7 +268,8 @@ function startSession(root: string, tabId: string, generation: number) {
         selectedState,
         via,
         checking: false,
-      })
+        casesReloadToken: (s.casesReloadToken ?? 0) + 1,
+      }))
       if (target) {
         const owner = request?.via
           ? snapshot?.nodes.find((n) => objectKey(snapshot, n) === request.via)
@@ -268,21 +298,7 @@ function startSession(root: string, tabId: string, generation: number) {
       const stillSameNode = useProduct.getState().selected?.key === startedKey
       let feedbackText = result.message
       if (result.action === 'redraw' && result.prompt && stillSameNode) {
-        const agent = useAgentStore.getState()
-        const chatId = agent.activeConversationId
-        if (isEligibleLocalConversation(chatId, root)) {
-          const existing = agent.conversations[chatId]?.input ?? ''
-          if (existing.trim()) {
-            agent.setInput(`${existing.trimEnd()}\n\n---\n${result.prompt}`, chatId)
-            feedbackText = `${result.message}，指令已追加到右侧对话草稿末尾`
-          } else {
-            agent.setInput(result.prompt, chatId)
-            feedbackText = `${result.message}，指令已填入右侧 Agent 对话框`
-          }
-          showProductPanel()
-        } else {
-          feedbackText = `${result.message}（仅已落盘登记，请切到当前项目的本地会话后再发送）`
-        }
+        feedbackText = deliverPromptToLocalComposer(root, result.prompt, result.message, '指令')
       }
       useProduct.setState({
         actionBusy: false,
@@ -323,21 +339,7 @@ function startSession(root: string, tabId: string, generation: number) {
         result.prompt &&
         stillSameNode
       ) {
-        const agent = useAgentStore.getState()
-        const chatId = agent.activeConversationId
-        if (isEligibleLocalConversation(chatId, root)) {
-          const existing = agent.conversations[chatId]?.input ?? ''
-          if (existing.trim()) {
-            agent.setInput(`${existing.trimEnd()}\n\n---\n${result.prompt}`, chatId)
-            feedbackText = `${result.message}，开发指令已追加到右侧对话草稿末尾`
-          } else {
-            agent.setInput(result.prompt, chatId)
-            feedbackText = `${result.message}，开发指令已填入右侧 Agent 对话框`
-          }
-          showProductPanel()
-        } else {
-          feedbackText = `${result.message}（仅已落盘登记，请切到当前项目的本地会话后再发送）`
-        }
+        feedbackText = deliverPromptToLocalComposer(root, result.prompt, result.message, '开发指令')
       }
       useProduct.setState({
         actionBusy: false,
@@ -358,6 +360,57 @@ function startSession(root: string, tabId: string, generation: number) {
       return null
     }
   }
+  const onReadCases = async (featurePath: string): Promise<ProductCasesSnapshot | null> => {
+    if (!current()) return null
+    const result = await window.cclinkStudio.fs.readProductCases({
+      workspacePath: root,
+      featurePath,
+    })
+    if (!current()) return null
+    return result
+  }
+  const onCasesAction = async (
+    payload: ProductCasesActionInput,
+  ): Promise<ProductCasesResult | null> => {
+    const state = useProduct.getState()
+    if (!current() || state.actionBusy || state.checking) return null
+    const startedKey = state.selected?.key
+    useProduct.setState({ actionBusy: true, actionFeedback: null })
+    try {
+      const result = await window.cclinkStudio.fs.productCasesAction({
+        ...payload,
+        workspacePath: root,
+      } as ProductCasesAction)
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      let feedbackText = result.message
+      if (result.action === 'author' && result.prompt && stillSameNode) {
+        feedbackText = deliverPromptToLocalComposer(
+          root,
+          result.prompt,
+          result.message,
+          '写用例指令',
+        )
+      }
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode
+          ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
+          : {}),
+      })
+      observer.refresh()
+      return result
+    } catch (error) {
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      const text = error instanceof Error ? error.message : '用例操作失败，请刷新后重试'
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode ? { actionFeedback: { tone: 'error', text } } : {}),
+      })
+      return null
+    }
+  }
   useProduct.setState({
     ...empty,
     conversationId: useAgentStore.getState().activeConversationId,
@@ -365,6 +418,8 @@ function startSession(root: string, tabId: string, generation: number) {
     onSelectState,
     onDefineAction,
     onDevelopAction,
+    onReadCases,
+    onCasesAction,
     onClearFeedback: () => {
       if (current()) useProduct.setState({ actionFeedback: null })
     },

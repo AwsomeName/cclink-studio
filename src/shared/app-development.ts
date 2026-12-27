@@ -94,6 +94,7 @@ export const productFeatureWorkflowSchema = z.object({
   casesCount: z.number().int().nonnegative(),
   gapsCount: z.number().int().nonnegative(),
   casesConfirmed: z.boolean(),
+  casesPreConfirmed: z.boolean().optional(),
   casesStatus: z.string().optional(),
   iterateStatus: z.string().optional(),
   finalSigned: z.boolean(),
@@ -244,6 +245,228 @@ export const productDevelopResultSchema = z.object({
   message: z.string(),
 })
 
+export const PRODUCT_CASE_SITUATIONS = [
+  '正常进入',
+  '另一种走法',
+  '输错或拒绝',
+  '中途打断',
+  '打断后恢复',
+  '和别的功能撞上',
+] as const
+
+export const PRODUCT_CASE_VERIFY_TYPES = ['机器', '素材', '人工'] as const
+
+export const PRODUCT_CASE_UNASSIGNED = 'unassigned'
+
+export const productCaseSituationSchema = z.enum(PRODUCT_CASE_SITUATIONS)
+export const productCaseVerifySchema = z.enum(PRODUCT_CASE_VERIFY_TYPES)
+
+export const productCasesReadInputSchema = z.object({
+  workspacePath: z.string().min(1),
+  featurePath: productPathSchema,
+})
+
+export const productCaseItemSchema = z.object({
+  id: z.string().min(1),
+  screen: z.string().min(1),
+  type: productCaseSituationSchema,
+  round: z.number().int().min(1).max(2),
+  verify: productCaseVerifySchema,
+  name: z.string(),
+  given: z.string(),
+  when: z.string(),
+  then: z.string(),
+  materials: z.array(z.string()).optional(),
+  seen: z.boolean(),
+  opinion: z.string().optional(),
+  authorReason: z.string().optional(),
+  reviewNote: z.string().optional(),
+  sourceQuote: z.string().optional(),
+  sourceScreen: z.string().optional(),
+  blockingNote: z.string().optional(),
+  status: z.enum(['通过', '待检查', '待修改', '需你定', '必须改', '待同步']),
+})
+
+export const productCaseCellSchema = z.object({
+  situation: productCaseSituationSchema,
+  count: z.number().int().nonnegative(),
+  gap: z.string(),
+  gapAuthorReason: z.string().optional(),
+  gapReviewNote: z.string().optional(),
+  hasQuestion: z.boolean(),
+  state: z.enum(['covered', 'na', 'missing', 'question']),
+})
+
+export const productCaseBlockSchema = z.object({
+  screenId: z.string().min(1),
+  title: z.string(),
+  isUnassigned: z.boolean(),
+  digest: z.string(),
+  designDigest: z.string(),
+  designConfirmed: z.boolean(),
+  cells: z.array(productCaseCellSchema),
+  caseIds: z.array(z.string()),
+  missing: z.number().int().nonnegative(),
+  naCount: z.number().int().nonnegative(),
+  confirmed: z.boolean(),
+  changed: z.boolean(),
+  reviewStatus: z.enum(['checked', 'stale', 'unreviewed']),
+  confirmReason: z.string(),
+  confirmationId: z.string().optional(),
+})
+
+export const productCaseQuestionSchema = z.object({
+  id: z.string(),
+  screen: z.string(),
+  targetScreen: z.string().optional(),
+  type: z.string(),
+  text: z.string(),
+  options: z.array(z.string()),
+})
+
+export const productCaseHistoryItemSchema = z.object({
+  run: z.number().int().nonnegative().optional(),
+  round: z.number().int().nonnegative().optional(),
+  passed: z.boolean().optional(),
+  summary: z.string(),
+  detail: z.string().optional(),
+})
+
+export const productCasesSnapshotSchema = z.object({
+  featurePath: productPathSchema,
+  featureId: z.string(),
+  featureName: z.string(),
+  situations: z.array(productCaseSituationSchema),
+  blocks: z.array(productCaseBlockSchema),
+  cases: z.array(productCaseItemSchema),
+  totalCases: z.number().int().nonnegative(),
+  totalCells: z.number().int().nonnegative(),
+  coveredCells: z.number().int().nonnegative(),
+  naCells: z.number().int().nonnegative(),
+  missingCells: z.number().int().nonnegative(),
+  confirmedBlocks: z.number().int().nonnegative(),
+  totalBlocks: z.number().int().nonnegative(),
+  designDone: z.boolean(),
+  developmentDone: z.boolean(),
+  allCasesConfirmed: z.boolean(),
+  stationPassed: z.boolean(),
+  canConfirmAll: z.boolean(),
+  confirmAllReason: z.string(),
+  authoringStatus: z.string().optional(),
+  authoringMessage: z.string().optional(),
+  authoringRuns: z.number().int().nonnegative(),
+  authoringRound: z.number().int().nonnegative(),
+  questions: z.array(productCaseQuestionSchema),
+  history: z.array(productCaseHistoryItemSchema),
+  issues: z.array(z.string()),
+})
+
+export const productCasesActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('setGap'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    situation: productCaseSituationSchema,
+    reason: z.string().min(1).max(500),
+    expectedDigest: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('clearGap'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    situation: productCaseSituationSchema,
+    expectedDigest: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('saveCase'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    caseId: z.string().min(1).max(120).optional(),
+    screenId: z.string().min(1).max(200),
+    situation: productCaseSituationSchema,
+    round: z.number().int().min(1).max(2),
+    verify: productCaseVerifySchema,
+    name: z.string().min(1).max(200),
+    given: z.string().min(1).max(4000),
+    when: z.string().min(1).max(4000),
+    then: z.string().min(1).max(4000),
+    materials: z.array(z.string().min(1).max(200)).max(20).optional(),
+    expectedDigest: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('deleteCase'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    caseId: z.string().min(1).max(120),
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().min(1),
+    emptyMode: z.enum(['keep', 'later', 'gap']),
+    gapReason: z.string().max(500).optional(),
+  }),
+  z.object({
+    action: z.literal('toggleSeen'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    caseId: z.string().min(1).max(120),
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('author'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    mode: z.enum(['missing', 'write', 'screen', 'cell', 'opinion', 'sync']),
+    screenId: z.string().min(1).max(200).optional(),
+    situation: productCaseSituationSchema.optional(),
+    caseId: z.string().min(1).max(120).optional(),
+    note: z.string().max(2000).optional(),
+    expectedDigest: z.string().min(1).optional(),
+  }),
+  z.object({
+    action: z.literal('confirmBlock'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('confirmAll'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screens: z.record(z.string().min(1).max(200), z.string().min(1)),
+  }),
+  z.object({
+    action: z.literal('withdrawConfirm'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().min(1),
+  }),
+])
+
+export const productCasesResultSchema = z.object({
+  ok: z.literal(true),
+  action: z.enum([
+    'setGap',
+    'clearGap',
+    'saveCase',
+    'deleteCase',
+    'toggleSeen',
+    'author',
+    'confirmBlock',
+    'confirmAll',
+    'withdrawConfirm',
+  ]),
+  featurePath: productPathSchema,
+  caseId: z.string().optional(),
+  screenId: z.string().optional(),
+  archivedPath: z.string().optional(),
+  prompt: z.string().optional(),
+  message: z.string(),
+})
+
 export type ProductScan = z.infer<typeof productScanSchema>
 export type ProductSnapshot = z.infer<typeof productSnapshotSchema>
 export type ProductNode = z.infer<typeof productNodeSchema>
@@ -259,3 +482,13 @@ export type ProductDefineResult = z.infer<typeof productDefineResultSchema>
 export type ProductDevelopAction = z.infer<typeof productDevelopActionSchema>
 export type ProductDevelopActionInput = OmitWorkspacePath<ProductDevelopAction>
 export type ProductDevelopResult = z.infer<typeof productDevelopResultSchema>
+export type ProductCaseSituation = z.infer<typeof productCaseSituationSchema>
+export type ProductCaseVerify = z.infer<typeof productCaseVerifySchema>
+export type ProductCasesReadInput = z.infer<typeof productCasesReadInputSchema>
+export type ProductCaseItem = z.infer<typeof productCaseItemSchema>
+export type ProductCaseCell = z.infer<typeof productCaseCellSchema>
+export type ProductCaseBlock = z.infer<typeof productCaseBlockSchema>
+export type ProductCasesSnapshot = z.infer<typeof productCasesSnapshotSchema>
+export type ProductCasesAction = z.infer<typeof productCasesActionSchema>
+export type ProductCasesActionInput = OmitWorkspacePath<ProductCasesAction>
+export type ProductCasesResult = z.infer<typeof productCasesResultSchema>
