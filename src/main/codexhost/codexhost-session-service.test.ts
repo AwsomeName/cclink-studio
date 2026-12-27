@@ -1583,6 +1583,20 @@ describe('CodexHostSessionService', () => {
     }
   })
 
+  it('covers a follow-up when the Host cannot tell how the previous turn ended', async () => {
+    fullAccess = true
+    await startClaude()
+    const snapshot = followUp()
+    // The read that would have retired t1 was missed, so t2 is the first thing seen after it.
+    Object.assign(snapshot.turnsPage.data[1]!, { codexhostTurnOutcome: { status: 'unknown' } })
+    client.snapshot.mockResolvedValue(snapshot)
+    const view = await service.readSession('th1')
+    expect(view.turns[0]?.state).toBe('unknown')
+    expect(view.interactions).toEqual([])
+    expect(view.approval).toMatchObject({ mode: 'full', owned: true })
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
   it.each(['auto', 'chat off', 'archived', 'only viewed', 'old turn unseen', 'review'])(
     'leaves a follow-up turn to the user: %s',
     async (reason) => {

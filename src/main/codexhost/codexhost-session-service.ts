@@ -2910,11 +2910,13 @@ export class CodexHostSessionService {
       runtime.stopping.has(id) ||
       // Read-only reviews from an earlier run are indexed like any other session.
       (runtime.participated === undefined && mode === ':read-only') ||
-      // Never take over from a turn that has not been seen to end.
+      // Never take over from a turn that has not been seen to end. `unknown` has ended too: the
+      // Host just cannot tell how. Refusing it left every later approval to the user.
       (owned &&
         !view.turns.some(
           (turn) =>
-            turn.id === owned.id && ['completed', 'failed', 'interrupted'].includes(turn.state),
+            turn.id === owned.id &&
+            ['completed', 'failed', 'interrupted', 'unknown'].includes(turn.state),
         )) ||
       !this.coversFollowUps(session)
     )
