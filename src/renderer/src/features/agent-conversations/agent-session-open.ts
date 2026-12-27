@@ -1,4 +1,3 @@
-import { AGY_BINDING, OPEN_CODE_BINDING, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import type { CodexHostSessionHarness } from '@shared/codexhost-session'
 import type {
   AgentOpenSessionHarness,
@@ -20,7 +19,7 @@ import {
   codexHostWorkspaceEntry,
   useCodexHostSessionStore,
 } from '../codexhost-workspace/codexhost-session-store'
-import { createConversationRunController } from './conversation-run-controller'
+import { toLocalRuntimeBinding } from '@shared/ipc/agent-session-open'
 import {
   createProjectConversation,
   revealAgentChatAndFocus,
@@ -34,23 +33,6 @@ const CODEXHOST_HARNESSES = new Set<CodexHostSessionHarness>([
   'opencode',
   'cursor-cli',
 ])
-
-function toLocalRuntimeBinding(harness?: AgentOpenSessionHarness): AgentRuntimeBinding | undefined {
-  switch (harness) {
-    case 'codex':
-      return { kind: 'codex' }
-    case 'claude-code':
-      return { kind: 'claude-code' }
-    case 'claude-local':
-      return { kind: 'claude-local' }
-    case 'antigravity':
-      return AGY_BINDING
-    case 'opencode':
-      return OPEN_CODE_BINDING
-    default:
-      return undefined
-  }
-}
 
 function toCodexHostHarness(
   harness?: AgentOpenSessionHarness,
@@ -134,8 +116,8 @@ async function openLocalSession(request: AgentOpenSessionRequest): Promise<Agent
     workspace,
     hubSource,
     runtimeBinding,
-    shouldSend ? '' : promptText,
-    { activate: shouldFocus },
+    promptText,
+    { activate: shouldFocus, id: shouldSend ? 'agent-' + request.requestId : undefined },
   )
 
   if (request.title?.trim()) {
@@ -154,38 +136,12 @@ async function openLocalSession(request: AgentOpenSessionRequest): Promise<Agent
     useToastStore
       .getState()
       .show(
-        `已在新会话中${shouldSend ? '发起' : '准备好草稿'}：${request.title || '新会话'}`,
+        `已在新会话中${shouldSend ? '准备发送' : '准备好草稿'}：${request.title || '新会话'}`,
         'info',
       )
   }
 
-  if (shouldSend) {
-    const sent = await createConversationRunController({ conversationId }).send(promptText)
-    if (sent.status !== 'accepted' && sent.status !== 'queued') {
-      // Never lose prepared context if sending fails: keep it in the new session's draft.
-      useAgentStore.getState().setInput(promptText, conversationId)
-      return {
-        requestId: request.requestId,
-        ok: false,
-        mode: 'draft',
-        sessionId: conversationId,
-        focused: shouldFocus,
-        code: 'CREATE_FAILED',
-        message:
-          sent.status === 'failed'
-            ? sent.error
-            : '新会话已创建，但首条消息未发送，内容已保留在输入框。',
-      }
-    }
-    return {
-      requestId: request.requestId,
-      ok: true,
-      mode: 'started',
-      sessionId: conversationId,
-      focused: shouldFocus,
-    }
-  }
-
+  // Main owns submission. Keep the draft until the external run is announced.
   return {
     requestId: request.requestId,
     ok: true,

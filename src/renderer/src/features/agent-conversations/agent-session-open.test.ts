@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { applyAgentExternalRunToStore } from '../../bootstrap/use-agent-stream-events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
@@ -79,7 +80,7 @@ describe('handleAgentOpenSessionRequest', () => {
     }
   })
 
-  it('creates a new local conversation, switches focus, and sends prompt when send=true', async () => {
+  it('creates and focuses a draft for main-process submission', async () => {
     const sourceId = useAgentStore.getState().createConversation({
       runtime: createConversationRuntimeForWorkspace(localRef),
       runtimeBinding: { kind: 'codex' },
@@ -101,7 +102,7 @@ describe('handleAgentOpenSessionRequest', () => {
     expect(result).toMatchObject({
       requestId: 'req-local-1',
       ok: true,
-      mode: 'started',
+      mode: 'draft',
       focused: true,
     })
     expect(result.sessionId).toBeTruthy()
@@ -109,9 +110,53 @@ describe('handleAgentOpenSessionRequest', () => {
     expect(created.title).toBe('Claude SDK 评估')
     expect(created.runtimeBinding).toEqual({ kind: 'acp', implementationId: 'agy' })
     expect(useAgentStore.getState().activeConversationId).toBe(result.sessionId)
-    expect(mocks.send).toHaveBeenCalledWith('核查所有 @anthropic-ai/claude-agent-sdk 引用')
+    expect(mocks.send).not.toHaveBeenCalled()
+    expect(created.input).toBe('核查所有 @anthropic-ai/claude-agent-sdk 引用')
     expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
   })
+
+  it.each([remoteRef, { kind: 'global' } as const, localWorkspaceRef('/tmp/other')])(
+    'submits in the source workspace when viewing %o',
+    async (activeWorkspaceRef) => {
+      const sourceConversationId = useAgentStore.getState().createConversation({
+        runtime: createConversationRuntimeForWorkspace(localRef),
+        activate: true,
+      })
+      useWorkspaceStore.setState({ activeWorkspaceRef })
+      const result = await handleAgentOpenSessionRequest({
+        requestId: '1-child',
+        workspaceKind: 'local',
+        workspaceKey: localKey,
+        sourceConversationId,
+        prompt: '列出文件',
+        send: true,
+        harness: 'codex',
+        focus: true,
+      })
+      expect(result).toMatchObject({
+        ok: true,
+        mode: 'draft',
+        sessionId: 'agent-1-child',
+        focused: false,
+      })
+      applyAgentExternalRunToStore({
+        conversationId: result.sessionId!,
+        runId: 'child',
+        origin: 'session-delegation',
+        title: '检查',
+        text: '列出文件',
+        workspacePath: localKey,
+        managedBy: 'user',
+      })
+      const chat = useAgentStore.getState().conversations[result.sessionId!]
+      expect(chat.runtime.workspaceRef).toEqual(localRef)
+      expect(chat.messages.at(-1)?.rawText).toBe('列出文件')
+      expect(chat.input).toBe('')
+      expect(mocks.send).not.toHaveBeenCalled()
+      expect(mocks.revealAgentChatAndFocus).not.toHaveBeenCalled()
+      expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(activeWorkspaceRef)
+    },
+  )
 
   it('does not steal focus when user already switched to another local conversation', async () => {
     const sourceId = useAgentStore.getState().createConversation({

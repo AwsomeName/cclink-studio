@@ -1,3 +1,4 @@
+import { AGY_BINDING, OPEN_CODE_BINDING, type AgentRuntimeBinding } from '../agent-runtime'
 import { z } from 'zod'
 import { isBoundedIpcEventString } from './event-payload'
 
@@ -129,3 +130,22 @@ export const agentOpenSessionResponseSchema = z.strictObject({
     .optional(),
   message: z.string().max(1_024).optional(),
 })
+
+export function toLocalRuntimeBinding(
+  harness?: AgentOpenSessionHarness,
+): AgentRuntimeBinding | undefined {
+  switch (harness) {
+    case 'codex':
+      return { kind: 'codex' }
+    case 'claude-code':
+      return { kind: 'claude-code' }
+    case 'claude-local':
+      return { kind: 'claude-local' }
+    case 'antigravity':
+      return AGY_BINDING
+    case 'opencode':
+      return OPEN_CODE_BINDING
+    default:
+      return undefined
+  }
+}

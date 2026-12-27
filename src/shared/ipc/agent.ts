@@ -1,5 +1,5 @@
 import type { PromptSuggestionRequest, PromptSuggestionResult } from '../prompt-suggestion'
-import type { HandoffRequest, HandoffResult } from '../agent-handoff'
+import { ordinaryAgentChat, type HandoffRequest, type HandoffResult } from '../agent-handoff'
 export * from '../agent-protocol'
 
 import {
@@ -370,7 +370,7 @@ export interface AgentIpcEventPayloads {
 export interface AgentExternalRunEvent {
   conversationId: string
   runId: string
-  origin: 'owner' | 'bot-supervisor'
+  origin: 'owner' | 'bot-supervisor' | 'session-delegation'
   managedBy?: 'user' | 'bot'
   supervisorRef?: SupervisorRef
   workspacePath?: string
@@ -387,11 +387,16 @@ export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEven
       ? (value.managedBy === undefined || value.managedBy === 'user') &&
         value.supervisorRef === undefined &&
         value.workspacePath === undefined
-      : value.origin === 'bot-supervisor' &&
-        workerId.safeParse(value.conversationId).success &&
-        value.managedBy === 'bot' &&
-        supervisorRefSchema.safeParse(value.supervisorRef).success &&
-        isBoundedIpcEventString(value.workspacePath, 32768)) &&
+      : value.origin === 'session-delegation'
+        ? ordinaryAgentChat(value.conversationId) &&
+          value.managedBy === 'user' &&
+          value.supervisorRef === undefined &&
+          isBoundedIpcEventString(value.workspacePath, 32768)
+        : value.origin === 'bot-supervisor' &&
+          workerId.safeParse(value.conversationId).success &&
+          value.managedBy === 'bot' &&
+          supervisorRefSchema.safeParse(value.supervisorRef).success &&
+          isBoundedIpcEventString(value.workspacePath, 32768)) &&
     isBoundedIpcEventString(value['title'], 200) &&
     isBoundedIpcEventString(value['text'], 200_000) &&
     (value['failed'] === undefined || isBoundedIpcEventString(value['failed'], 4_000))

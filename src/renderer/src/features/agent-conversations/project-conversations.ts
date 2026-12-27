@@ -166,13 +166,14 @@ export function createProjectConversation(
   hubSource?: string,
   runtimeBinding?: AgentConversationState['runtimeBinding'],
   input?: string,
-  { activate = true }: { activate?: boolean } = {},
+  { activate = true, id }: { activate?: boolean; id?: string } = {},
 ) {
   return useAgentStore.getState().createConversation({
     runtime: createConversationRuntimeForWorkspace(workspace),
     hubSource,
     runtimeBinding,
     input,
+    id,
     activate,
   })
 }

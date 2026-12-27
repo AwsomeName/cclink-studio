@@ -742,7 +742,23 @@ export async function bootstrapMainProcessServices(
     console.error('[CCLink Studio] 联网搜索初始化失败，其他本地能力继续启动:', error)
   }
 
+  const issueMachineAccess = (
+    conversationId: string,
+    workspace: import('../../shared/workspace-ref').WorkspaceRef,
+  ) =>
+    issuePersonalSpaceAccess({
+      conversationId,
+      workspace,
+      enabled: () => runtime.settingsService!.getAll().personalSpaceFullAccess,
+      automaticProjects: () => runtime.settingsService!.getAll().autoProjectAccess === 'machine',
+      personalPath: () =>
+        runtime.workspaceStateService!.getFixedSpaces().personal?.workspacePath ?? null,
+      protectedRoots: [app.getPath('userData')],
+    })
   const sessionOpenCoordinator = new SessionOpenCoordinator({
+    bridge: () => runtime.agentBridge,
+    state: () => runtime.agentRuntimeStateStore,
+    issueAccess: issueMachineAccess,
     getWindow: () => runtime.mainWindow,
   })
   runtime.sessionOpenCoordinator = sessionOpenCoordinator
@@ -2007,16 +2023,7 @@ export async function bootstrapMainProcessServices(
       }
     },
     ownerDeskPath: (id) => ownerProfiles.deskPath(id),
-    issueMachineAccess: (conversationId, workspace) =>
-      issuePersonalSpaceAccess({
-        conversationId,
-        workspace,
-        enabled: () => runtime.settingsService!.getAll().personalSpaceFullAccess,
-        automaticProjects: () => runtime.settingsService!.getAll().autoProjectAccess === 'machine',
-        personalPath: () =>
-          runtime.workspaceStateService!.getFixedSpaces().personal?.workspacePath ?? null,
-        protectedRoots: [app.getPath('userData')],
-      }),
+    issueMachineAccess,
     getActiveLocalWorkspace: () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
     resolveLocalWorkspace: (workspacePath) =>
       runtime.workspaceStateService!.resolveLocalWorkspace(workspacePath),

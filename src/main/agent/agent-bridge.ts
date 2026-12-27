@@ -174,7 +174,11 @@ type StudioRun = {
   title: string
   text: string
   context?: AgentSendMessageContext
-} & ({ origin: 'owner' } | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>))
+} & (
+  | { origin: 'owner' }
+  | { origin: 'session-delegation' }
+  | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>)
+)
 
 export interface AgentBridgeOptions {
   refreshOwnerSessionSnapshots?: (workspaceKey: string | null) => Promise<void>
@@ -554,6 +558,21 @@ export class AgentBridge {
       const ref = input.context?.workspaceRef
       if (ref?.kind !== 'local' || ref.path !== session.rootPath)
         throw Error('托管会话不属于该项目')
+    } else if (input.origin === 'session-delegation') {
+      const ref = input.context?.workspaceRef
+      if (!ordinaryAgentChat(id) || ref?.kind !== 'local' || !ref.path || this.managedWorker(id))
+        throw Error('仅可启动同一项目的普通用户会话，禁止向 Bot 或专用会话派发')
+      const latest = this.runtimeStateStore.latestRunId(id)
+      const previous = latest && this.runtimeStateStore.getRun(id, latest)
+      const stored = this.runtimeStateStore.getSession(id)
+      if (
+        (previous && previous.workspaceKey !== ref.path) ||
+        (stored && stored.workspaceKey !== ref.path) ||
+        (this.conversationWorkspaceKeys.has(id) &&
+          this.conversationWorkspaceKeys.get(id) !== ref.path)
+      )
+        throw Error('会话已绑定其他工作空间')
+      if (this.runtimeStateStore.hasActiveRuns(id) || this.isBusy(id)) throw Error('目标会话正忙')
     } else if (!isOwnerConversationId(id)) throw Error('旧版 Bot 只能派发到自己的交办会话')
     const announce = (failed?: string): void => {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
@@ -561,6 +580,9 @@ export class AgentBridge {
         conversationId: input.conversationId,
         runId,
         origin: input.origin,
+        ...(input.origin === 'session-delegation' && input.context?.workspaceRef?.kind === 'local'
+          ? { managedBy: 'user' as const, workspacePath: input.context.workspaceRef.path }
+          : {}),
         ...(dispatch && input.context?.workspaceRef?.kind === 'local'
           ? ({
               managedBy: 'bot',
@@ -581,7 +603,10 @@ export class AgentBridge {
     const stored =
       input.context?.sessionId === undefined &&
       !live &&
-      (!input.context?.workspaceRef || input.context.ownerExecutionId || dispatch)
+      (!input.context?.workspaceRef ||
+        input.context.ownerExecutionId ||
+        dispatch ||
+        input.origin === 'session-delegation')
         ? this.runtimeStateStore.getSession(input.conversationId)
         : null
     const trusted =

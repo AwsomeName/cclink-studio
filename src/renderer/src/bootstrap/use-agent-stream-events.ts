@@ -496,6 +496,20 @@ export function applyAgentExternalRunToStore(
   event: AgentExternalRunEvent,
   store: AgentStoreSnapshot = useAgentStore.getState(),
 ): void {
+  if (event.origin === 'session-delegation') {
+    const chat = store.conversations[event.conversationId]
+    const ref = chat?.runtime.workspaceRef
+    if (!chat || chat.archivedAt || ref?.kind !== 'local' || ref.path !== event.workspacePath)
+      return
+    if (event.failed) {
+      store.addSystemMessage('会话启动失败：' + event.failed, chat.id)
+      if (!chat.input) store.setInput(event.text, chat.id)
+    } else {
+      if (chat.input === event.text) store.setInput('', chat.id)
+      store.addUserMessage(event.text, chat.id)
+    }
+    return
+  }
   if (!store.conversations[event.conversationId]) {
     store.createConversation({
       id: event.conversationId,

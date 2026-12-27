@@ -11,6 +11,7 @@ import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
 import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
 import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
+import { agentIpcEvents, parseAgentExternalRunEvent } from '../../shared/ipc/agent'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import { registerHostAgentExposure } from '../hosts/host-agent-exposure'
@@ -128,6 +129,44 @@ function createBridge(
 
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
+
+  it('binds a delegated user chat and refuses Bot and foreign sessions', async () => {
+    queryMock.mockImplementation(async function* () {
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'done' }
+    })
+    const state = new AgentRuntimeStateStore()
+    const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
+    const input = {
+      origin: 'session-delegation',
+      conversationId: 'agent-1-child',
+      title: '委派',
+      text: '检查',
+      context: { workspaceRef: { kind: 'local', path: '/tmp' }, interactiveLocalMessage: true },
+    } as const
+    try {
+      for (const conversationId of ['bot-worker-x', 'owner-desk-1', 'task-1'])
+        await expect(bridge.startStudioRun({ ...input, conversationId })).rejects.toThrow(
+          '普通用户',
+        )
+      const { runId } = await bridge.startStudioRun(input)
+      expect(state.getRun(input.conversationId, runId)?.workspaceKey).toBe('/tmp')
+      const event = send.mock.calls.find(([name]) => name === agentIpcEvents.externalRun)?.[1]
+      expect(parseAgentExternalRunEvent(event)).toMatchObject({
+        origin: input.origin,
+        workspacePath: '/tmp',
+        managedBy: 'user',
+      })
+      expect(parseAgentExternalRunEvent({ ...event, managedBy: 'bot' })).toBeNull()
+      await expect(
+        bridge.startStudioRun({
+          ...input,
+          context: { workspaceRef: { kind: 'local', path: '/other' } },
+        }),
+      ).rejects.toThrow('其他工作空间')
+    } finally {
+      await bridge.destroy()
+    }
+  })
 
   it.each(['all', 'browser'] as const)(
     're-reads scope after async preparation before mounting terminals (%s)',
