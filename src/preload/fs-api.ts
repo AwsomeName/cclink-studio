@@ -3,6 +3,7 @@ import { fsIpc, fsIpcEvents, parseFsWatchDirEvent, type FsApiContract } from '..
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const fsApi: FsApiContract = {
+  promotionWriting: (input) => invokeIpcContract(fsIpc.promotionWriting, input),
   promotionAssets: (input) => invokeIpcContract(fsIpc.promotionAssets, input),
   pathForFile: (file) => webUtils.getPathForFile(file),
   fileCopyRevision: () => invokeIpcContract(fsIpc.fileCopyRevision),

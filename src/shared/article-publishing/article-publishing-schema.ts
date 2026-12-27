@@ -1,3 +1,4 @@
+import { manuscriptPlatforms, submissionPlatforms } from './submission'
 import { z } from 'zod'
 import { absolutePathSchema } from '../ipc/input-schema'
 
@@ -345,16 +346,7 @@ const articlePublishingComposerSchema = z
 
 export const articlePublishingStateSchema = z
   .object({
-    adapterId: z.enum([
-      'csdn',
-      'zhihu',
-      'juejin',
-      'xiaohongshu',
-      'weibo',
-      'toutiao',
-      'bilibili',
-      'jike',
-    ]),
+    adapterId: z.enum(submissionPlatforms),
     composer: articlePublishingComposerSchema.optional(),
     publishHold: z
       .object({ heldAt: z.string().min(1).max(64) })
@@ -518,13 +510,29 @@ export const articlePublishingStateSchema = z
     }
   })
 
+export const submissionRefSchema = z.strictObject({
+  key: z.string().regex(/^submission-[0-9a-f]{64}$/u),
+  platform: z.enum(submissionPlatforms),
+  path: absolutePathSchema,
+  markdownPath: absolutePathSchema,
+})
+export const inspectManuscriptInputSchema = z.strictObject({
+  workspaceRef: workspaceRefSchema,
+  path: absolutePathSchema,
+  platform: z.enum(manuscriptPlatforms),
+})
 export const inspectArticlePublishingSourceInputSchema = z
-  .object({ workspaceRef: workspaceRefSchema, markdownPath: absolutePathSchema })
+  .object({
+    workspaceRef: workspaceRefSchema,
+    markdownPath: absolutePathSchema,
+    submission: submissionRefSchema.optional(),
+  })
   .strict()
 
 export const createArticlePublishingTaskInputSchema = z
   .object({
     composer: articlePublishingComposerSchema.optional(),
+    submission: submissionRefSchema.optional(),
     holdPublish: z.literal(true).optional(),
     existingDraft: z
       .object({
@@ -544,6 +552,7 @@ export const createArticlePublishingTaskInputSchema = z
 
 export const startArticlePublishingTaskInputSchema = z
   .object({
+    fromPromotion: z.literal(true).optional(),
     workspaceRef: workspaceRefSchema,
     affairId: uuidSchema,
     csdnRetry: z

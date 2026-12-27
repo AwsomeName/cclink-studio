@@ -1,3 +1,4 @@
+import type { InspectManuscriptInput, Manuscript } from './submission'
 import { defineIpcCall } from '../ipc/contract'
 import type { WebAffair, WebAffairOperationResult } from '../web-affairs/web-affair-types'
 import type {
@@ -21,6 +22,9 @@ export const articlePublishingIpc = {
     [ManageArticlePublishingRuntimeInput],
     WebAffairOperationResult<WebAffair>
   >('articlePublishing:verifyPublishedResult'),
+  inspectManuscript: defineIpcCall<[InspectManuscriptInput], WebAffairOperationResult<Manuscript>>(
+    'articlePublishing:inspectManuscript',
+  ),
   inspectSource: defineIpcCall<
     [InspectArticlePublishingSourceInput],
     WebAffairOperationResult<ArticlePublishingSourcePreview>

@@ -1,5 +1,5 @@
 import type { Tab, TabType } from '../../types'
-import { promotionPage } from '../promotion/promotion-stages'
+import { validPromotion } from '../promotion/promotion-stages'
 
 /** 工作台状态分区：按项目保存的“最近关闭 Tab”记录。 */
 export const RECENTLY_CLOSED_SECTION = 'recentlyClosedTabs'
@@ -121,7 +121,8 @@ function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boole
     )
   if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
   if (type === 'article-publishing') return Boolean(snapshot.articlePublishing?.affairId)
-  if (type === 'promotion') return Boolean(promotionPage(snapshot.promotionStage))
+  if (type === 'promotion')
+    return Boolean(validPromotion(snapshot.promotionStage, snapshot.writing))
   return true
 }
 
@@ -139,6 +140,9 @@ function captureSnapshot(tab: Tab): ClosedTabSnapshot {
     pinned: _pinned,
     ...snapshot
   } = tab
+  // The close decision may discard drafts after capture. Undo restores the folder and mode only.
+  if (snapshot.writing)
+    snapshot.writing = { ...snapshot.writing, outline: undefined, body: undefined }
   // 只保留可序列化的引用字段，与工作台状态持久化 Tab 的方式一致。
   return JSON.parse(JSON.stringify(snapshot)) as ClosedTabSnapshot
 }

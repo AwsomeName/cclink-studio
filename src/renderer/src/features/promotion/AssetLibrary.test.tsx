@@ -260,7 +260,47 @@ it('loads real preview URLs lazily, filters, copies a relative reference and req
   expect(container.querySelectorAll('.pa-card')).toHaveLength(3)
 })
 
+it('prunes only vanished drafts, including the retained copy after reopening a same-name folder', async () => {
+  await mount()
+  await click('.pa-folder')
+  await click('.pa-doc .pa-end')
+  await fill('.pa-doc textarea', '已移走的草稿')
+  await click('.pa-folder[aria-pressed=false]')
+  await click('.pa-doc .pa-end')
+  await fill('.pa-doc textarea', '另一份草稿')
+  const refresh = () => click('.pa-side [aria-label="刷新素材库"]')
+  const remaining = library(second)
+  remaining.folders = remaining.folders.slice(1)
+  promotionAssets.mockResolvedValueOnce(response({ ...remaining, unreadableFolders: [first] }))
+  await refresh()
+  await refresh()
+  expect(find('.pa-folder[aria-pressed=false]').textContent).toContain('说明未保存')
+  promotionAssets.mockResolvedValueOnce(response(remaining))
+  await refresh()
+  expect((find('.pa-doc textarea') as HTMLTextAreaElement).value).toBe('另一份草稿')
+  await refresh()
+  await click('.pa-folder[aria-pressed=false]')
+  expect(find('.pa-doc textarea')).toBeNull()
+  expect(find('.pa-doc').textContent).toContain('说明 ' + first)
+  await act(async () => {
+    useWorkspaceStore.setState((s) => ({ generation: s.generation + 1 }))
+  })
+  expect(find('.pa-doc textarea')).toBeNull()
+  expect(find('.pa-folder[aria-pressed=false]').textContent).toContain('说明未保存')
+  await click('.pa-folder[aria-pressed=false]')
+  await click('.pa-doc .pa-end')
+})
+
 it('imports only picker results, shows unknown state on corruption and hands off just the scoped feature identity', async () => {
+  const command = vi.fn(async () => ({
+    ok: true,
+    data: {
+      scheduled: [],
+      candidates: [],
+      features: [{ name: first, count: 0, metadataError: '标记损坏' }],
+    },
+  }))
+  Object.assign(window.cclinkStudio, { promotionTopics: { command, onChanged: () => () => {} } })
   await mount()
   await click('.pa-folder')
   showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
@@ -295,8 +335,12 @@ it('imports only picker results, shows unknown state on corruption and hands off
   }
   expect(listener.mock.calls[0][0].detail).toEqual(source)
   expect(takeTopicSource(localWorkspaceRef('/other'))).toBeUndefined()
-  expect(takeTopicSource(workspace)).toEqual(source)
   expect(takeTopicSource(workspace)).toBeUndefined()
+  expect(command).toHaveBeenCalledExactlyOnceWith(workspace.path, { type: 'read' })
+  expect(find('.topic-source').textContent).toContain(source.relativePath)
+  expect(find('.topic-source').textContent).toContain('过期状态未知')
+  expect(find('.topic-source').textContent).not.toContain('份可用素材')
+  expect(find('[aria-label="核心功能"] [aria-pressed=true]').textContent).toContain(first)
   expect(useUIStore.getState().promotionStage).toBe('topics')
   expect(useTabStore.getState().getActiveTab()?.promotionStage).toBe('topics')
 })

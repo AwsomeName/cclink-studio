@@ -12,6 +12,13 @@ export const ASSET_EXTENSIONS = {
 }
 export type AssetKind = keyof typeof ASSET_EXTENSIONS
 
+export type PromotionAssetSummary = {
+  name: string
+  available: Record<AssetKind, number>
+  outdatedCount: number
+  metadataError?: string
+}
+
 export function assetKind(name: string): AssetKind | undefined {
   const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
   if (name.lastIndexOf('.') < 1) return
@@ -85,6 +92,7 @@ const asset = z.object({
 })
 const library = z.object({
   folders: z.array(folderSummary),
+  unreadableFolders: z.array(folder).optional(),
   selected: z
     .object({
       folder,

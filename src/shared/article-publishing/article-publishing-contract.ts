@@ -5,6 +5,7 @@ import { articlePublishingIpc } from './article-publishing'
 import {
   reduceArticlePublishingTagsInputSchema,
   createArticlePublishingTaskInputSchema,
+  inspectManuscriptInputSchema,
   inspectArticlePublishingSourceInputSchema,
   manageArticlePublishingRuntimeInputSchema,
   resolveArticlePublishingAssetInputSchema,
@@ -34,6 +35,10 @@ export const articlePublishingIpcContracts = {
   verifyPublishedResult: bindSingle(
     articlePublishingIpc.verifyPublishedResult,
     manageArticlePublishingRuntimeInputSchema,
+  ),
+  inspectManuscript: bindSingle(
+    articlePublishingIpc.inspectManuscript,
+    inspectManuscriptInputSchema,
   ),
   inspectSource: bindSingle(
     articlePublishingIpc.inspectSource,

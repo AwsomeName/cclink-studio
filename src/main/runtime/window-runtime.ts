@@ -482,17 +482,22 @@ function createPhoneDeliveryHost(runtime: CclinkStudioRuntimeState): PhoneDelive
       )
         throw Error('投递账号已不可用')
       if (!checkMaterials) return affair
-      const checked = await runtime.articlePublishingService?.inspectSource({
-        workspaceRef: affair.workspaceRef,
-        markdownPath: affair.materials[0].path,
-      })
+      const checked = await runtime.articlePublishingService?.inspectSource(
+        {
+          workspaceRef: affair.workspaceRef,
+          markdownPath: affair.materials[0].path,
+          submission: affair.submission,
+        },
+        workspaceId,
+      )
       if (!checked?.success || checked.data.blockers.length)
         throw Error('定稿或配图检查未通过，请重新核对')
       const expected = [
         checked.data.source.markdownPath,
-        ...checked.data.assets
-          .filter((asset) => asset.kind === 'local')
-          .map((asset) => asset.sourcePath),
+        ...(checked.data.phoneImagePaths ??
+          checked.data.assets
+            .filter((asset) => asset.kind === 'local')
+            .map((asset) => asset.sourcePath)),
       ]
       if (
         expected.length !== affair.materials.length ||

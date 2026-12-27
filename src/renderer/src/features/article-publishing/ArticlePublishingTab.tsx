@@ -5,14 +5,26 @@ import {
   eligibleBilibiliRetryEffect,
   canCarryUnusedBilibiliRetry,
 } from '../../../../shared/article-publishing/bilibili-retry'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   ArticlePublishingAsset,
   ArticlePublishingSourcePreview,
 } from '@shared/article-publishing/article-publishing-types'
 import { articlePublishingDetailDefinitions } from '@shared/article-publishing/article-publishing-plan'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
-import type { WebResourceSnapshot } from '@shared/web-resources/web-resource-types'
+import { usePublishingResources } from './use-publishing-resources'
+import { PhoneSubmission } from '../promotion/PhoneSubmission'
+import { readManuscript } from '../promotion/submission-navigation'
+import { ManuscriptCard } from '../promotion/ManuscriptFiles'
+import { useAgentStore } from '../../stores/agent-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  type SubmissionPlatform as ArticlePublishingPlatform,
+  submissionPlatforms,
+  canVerifySubmissionOnly,
+  hasUnknownSubmissionResult,
+} from '@shared/article-publishing/submission'
+import { useUIStore } from '../../stores/ui-store'
 import type { Tab } from '../../types'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
@@ -20,6 +32,7 @@ import { useCommandStore } from '../../stores/command-store'
 import {
   ensurePublishingConversation as ensureSharedPublishingConversation,
   launchArticlePublishing,
+  articlePublishingPlatformLabel,
 } from './launch-article-publishing'
 import { resolveAndOpenWebResourceTab } from '../web-resources/web-resource-tab'
 import { notifyWebResourcesChanged } from '../web-resources/web-resource-events'
@@ -30,6 +43,8 @@ import {
   formatArticlePublishingAccountOption,
   getArticlePublishingRuntimeBinding,
   getArticlePublishingFileDetails,
+  publishingTabConversation,
+  sameSubmission,
 } from './article-publishing-tab'
 import { articlePlatformForOrigin } from '@shared/article-publishing/final-draft'
 import './article-publishing.css'
@@ -47,16 +62,6 @@ const CHECKPOINT_LABELS: Record<string, string> = {
   failed: '失败',
 }
 
-type ArticlePublishingPlatform =
-  | 'csdn'
-  | 'zhihu'
-  | 'juejin'
-  | 'xiaohongshu'
-  | 'weibo'
-  | 'toutiao'
-  | 'bilibili'
-  | 'jike'
-
 const ARTICLE_PUBLISHING_PLATFORM_OPTIONS: ReadonlyArray<{
   value: Exclude<ArticlePublishingPlatform, 'xiaohongshu'>
   label: string
@@ -71,16 +76,7 @@ const ARTICLE_PUBLISHING_PLATFORM_OPTIONS: ReadonlyArray<{
 ]
 
 function isArticlePublishingPlatform(value: string): value is ArticlePublishingPlatform {
-  return [
-    'csdn',
-    'zhihu',
-    'juejin',
-    'xiaohongshu',
-    'weibo',
-    'toutiao',
-    'bilibili',
-    'jike',
-  ].includes(value)
+  return submissionPlatforms.some((id) => id === value)
 }
 
 const EXECUTION_LABELS: Record<string, string> = {
@@ -97,17 +93,97 @@ const EXECUTION_LABELS: Record<string, string> = {
 }
 
 export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement {
+  const submission = tab.articlePublishing?.submission
+  const scoped = !!submission || tab.articlePublishing?.fromPromotion
+  const current = useTabStore((s) => s.activeTabId === tab.id)
+  const committing = useWorkspaceStore((s) => s.committing)
+  const conversationId = tab.articlePublishing && publishingTabConversation(tab.articlePublishing)
+  const selected = useAgentStore((s) => s.activeConversationId === conversationId)
+  useLayoutEffect(() => {
+    if (current && !committing && scoped && tab.workspaceRef?.kind === 'local') {
+      const ui = useUIStore.getState()
+      ui.showPanel('promotion')
+      ui.setPromotionStage('publish')
+    }
+  }, [current, committing, scoped, tab.workspaceRef])
+  const [bindingError, setBindingError] = useState('')
+  useLayoutEffect(() => {
+    const workspaceRef = tab.workspaceRef
+    if (!current || committing || !scoped || workspaceRef?.kind !== 'local' || !conversationId)
+      return
+    let live = true
+    setBindingError('')
+    useUIStore.getState().showAgentChat()
+    if (!selected)
+      void ensureSharedPublishingConversation(
+        workspaceRef,
+        { workspaceRef, submission, title: tab.title },
+        conversationId,
+        true,
+      ).catch((error) => {
+        if (live) setBindingError(String(error))
+      })
+    return () => {
+      live = false
+    }
+  }, [
+    current,
+    committing,
+    scoped,
+    submission,
+    conversationId,
+    selected,
+    tab.workspaceRef,
+    tab.title,
+  ])
+  if (bindingError)
+    return (
+      <p role="alert" className="article-publishing-error">
+        {bindingError}
+      </p>
+    )
+  if (
+    tab.workspaceRef?.kind === 'local' &&
+    (tab.articlePublishing?.phone || submission?.platform === 'xiaohongshu')
+  )
+    return <PhoneSubmission tab={tab} workspaceRef={tab.workspaceRef} />
+  if (tab.workspaceRef?.kind === 'local' && submission?.platform === 'wechat')
+    return (
+      <main className="article-publishing-page">
+        <header className="article-publishing-header">
+          <div>
+            <h1>公众号 · 手动投稿</h1>
+            <p>请本人在公众号后台核对账号、正文和配图后提交。Studio 不会自动发布。</p>
+          </div>
+        </header>
+        <ManuscriptCard
+          workspaceRef={tab.workspaceRef}
+          markdownPath={submission.markdownPath}
+          submission={submission}
+          platform="wechat"
+        />
+      </main>
+    )
+  return <WebPublishingTab tab={tab} />
+}
+
+function WebPublishingTab({ tab }: { tab: Tab }) {
   const workspaceRef = tab.workspaceRef
+  const submission = tab.articlePublishing?.submission
   const affairId = tab.articlePublishing?.affairId ?? null
+  const fromPromotion = tab.articlePublishing?.fromPromotion
+  const projectSubmission = !!submission || fromPromotion
   const updateBinding = useTabStore((state) => state.updateTabArticlePublishing)
   const updateTitle = useTabStore((state) => state.updateTabTitle)
   const [revisionOf, setRevisionOf] = useState<string | null>(null)
   const [preview, setPreview] = useState<ArticlePublishingSourcePreview | null>(null)
   const [sourcePathInput, setSourcePathInput] = useState('')
-  const [resources, setResources] = useState<WebResourceSnapshot | null>(null)
+  const { resources, error: resourceError } = usePublishingResources(workspaceRef)
   const [affair, setAffair] = useState<WebAffair | null>(null)
   const [accountId, setAccountId] = useState('')
-  const [platform, setPlatform] = useState<ArticlePublishingPlatform>('csdn')
+  const [platform, setPlatform] = useState<ArticlePublishingPlatform>(
+    submission && isArticlePublishingPlatform(submission.platform) ? submission.platform : 'csdn',
+  )
   const [localDraftId, setLocalDraftId] = useState('')
   const [existingDraftUrl, setExistingDraftUrl] = useState('')
   const [platformAccountId, setPlatformAccountId] = useState('')
@@ -115,22 +191,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
   useEffect(() => {
     setAllowWeiboPublish(false)
   }, [platform, accountId, platformAccountId, preview])
-  const platformLabel =
-    platform === 'bilibili'
-      ? 'B站动态'
-      : platform === 'toutiao'
-        ? '头条微头条'
-        : platform === 'jike'
-          ? '即刻'
-          : platform === 'weibo'
-            ? '微博'
-            : platform === 'xiaohongshu'
-              ? '小红书'
-              : platform === 'juejin'
-                ? '掘金'
-                : platform === 'zhihu'
-                  ? '知乎'
-                  : 'CSDN'
+  const platformLabel = articlePublishingPlatformLabel(platform)
   const [accountLabelDraft, setAccountLabelDraft] = useState('')
   const [savingAccountLabel, setSavingAccountLabel] = useState(false)
   const [title, setTitle] = useState('')
@@ -142,22 +203,21 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  const refreshTicket = useRef(0)
   const reload = useCallback(async (): Promise<void> => {
     if (!workspaceRef || !affairId) return
+    const ticket = ++refreshTicket.current
     const result = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
+    if (ticket !== refreshTicket.current) return
     if (!result.success) throw new Error(result.error.message)
     const next = result.data.affairs.find((item) => item.id === affairId)
     if (!next?.articlePublishing) throw new Error('文章发布事务不存在')
+    if (next.submission && !submission)
+      updateBinding(tab.id, { affairId, submission: next.submission })
+    if (submission && submission.key !== next.submission?.key) throw Error('投稿与事务绑定不匹配')
     setAffair(next)
     setError(null)
-  }, [affairId, workspaceRef])
-
-  useEffect(() => {
-    if (!workspaceRef) return
-    void window.cclinkStudio.webResources.getSnapshot({ workspaceRef }).then((result) => {
-      if (result.success) setResources(result.data)
-    })
-  }, [workspaceRef])
+  }, [affairId, workspaceRef, submission, tab.id, updateBinding])
 
   useEffect(() => {
     if (!affairId) return
@@ -178,6 +238,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refreshWhenVisible)
     return () => {
+      refreshTicket.current++
       unsubscribe()
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
@@ -242,6 +303,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         const result = await window.cclinkStudio.articlePublishing.inspectSource({
           workspaceRef,
           markdownPath,
+          submission,
         })
         if (ticket !== sourceRequest.current) return
         if (!result.success) throw new Error(result.error.message)
@@ -259,11 +321,13 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         if (ticket === sourceRequest.current) setBusy(false)
       }
     },
-    [workspaceRef],
+    [workspaceRef, submission],
   )
   const prefill = affairId ? undefined : tab.articlePublishing?.prefill
   useEffect(() => {
-    if (
+    if (submission && !affairId && isArticlePublishingPlatform(submission.platform)) {
+      void readMarkdown(submission.markdownPath, submission.platform)
+    } else if (
       prefill &&
       isArticlePublishingPlatform(prefill.platform) &&
       prefill.platform !== 'xiaohongshu'
@@ -275,7 +339,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
     return () => {
       sourceRequest.current++
     }
-  }, [prefill, readMarkdown])
+  }, [prefill, readMarkdown, submission, affairId])
 
   if (!workspaceRef || workspaceRef.kind !== 'local') {
     return <div className="article-publishing-state">文章发布只支持当前本地工作空间。</div>
@@ -304,17 +368,6 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         label,
       })
       if (!result.success) throw new Error(result.error.message)
-      setResources((current) =>
-        current
-          ? {
-              ...current,
-              revision: current.revision + 1,
-              accounts: current.accounts.map((account) =>
-                account.id === result.data.id ? result.data : account,
-              ),
-            }
-          : current,
-      )
       notifyWebResourcesChanged()
       setNotice('账号名称已更新，其他账号入口也会同步显示。')
     } catch (reason) {
@@ -327,10 +380,13 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
   const executeTask = async (targetAffair: WebAffair, retry = false): Promise<void> => {
     const publishing = targetAffair.articlePublishing
     if (!targetAffair.id || !publishing || !workspaceRef) return
+    if (projectSubmission && (retry || useTabStore.getState().activeTabId !== tab.id))
+      throw Error('请返回原投稿进行核对')
     // CSDN's editor overlays intercept controls in the narrow pane left by the Agent
     // panel. Start with the browser visible at full workbench width; the explicit
     // "打开 Agent" action still reveals the conversation when requested.
     const launched = await launchArticlePublishing(workspaceRef, targetAffair, {
+      fromPromotion,
       revealPanel: publishing.adapterId !== 'csdn',
       retry: {
         ...(retry && eligibleCsdnRetryEffect(publishing)
@@ -404,9 +460,28 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
     setError(null)
     setNotice(null)
     try {
+      // The promotion '+' picker learns the platform and manuscript only at save time.
+      const binding =
+        submission ??
+        (fromPromotion && !revisionOf
+          ? (await readManuscript(workspaceRef, preview.source.markdownPath, platform)).ref
+          : undefined)
+      if (binding && !submission) {
+        const state = useTabStore.getState()
+        if (state.activeTabId !== tab.id) throw Error('投稿页已切换，请返回原稿核对')
+        if (
+          state.tabs.some(
+            (item) =>
+              item.articlePublishing?.submission &&
+              sameSubmission(item.articlePublishing.submission, binding),
+          )
+        )
+          throw Error('此稿件已有专属投稿页，请返回该页核对')
+      }
       const result = await window.cclinkStudio.articlePublishing.createTask({
         workspaceRef,
         markdownPath: preview.source.markdownPath,
+        ...(binding && { submission: binding }),
         ...(revisionOf ? { reviseDraftFromAffairId: revisionOf } : {}),
         accountId,
         ...(['weibo', 'bilibili', 'jike'].includes(platform)
@@ -460,8 +535,12 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
       if (!persisted.data.affairs.some((item) => item.id === result.data.id)) {
         throw new Error('发布任务未通过持久化复核，请查看关键日志')
       }
-      updateBinding(tab.id, { affairId: result.data.id })
-      updateTitle(tab.id, `发布 · ${result.data.title}`)
+      updateBinding(tab.id, {
+        affairId: result.data.id,
+        ...(binding && { submission: binding }),
+        ...(fromPromotion && { fromPromotion }),
+      })
+      if (!submission) updateTitle(tab.id, `发布 · ${result.data.title}`)
       setAffair(result.data)
       setRevisionOf(null)
       if (startAfterSave) await executeTask(result.data)
@@ -706,74 +785,103 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         </header>
         {error ? <div className="article-publishing-alert error">{error}</div> : null}
         {notice ? <div className="article-publishing-alert">{notice}</div> : null}
-        <section className="article-publishing-card">
-          <h2>1. 文章</h2>
-          <button type="button" onClick={() => void selectMarkdown()} disabled={busy}>
-            {preview ? '重新选择 Markdown' : '选择 Markdown…'}
-          </button>
-          <label>
-            原稿完整路径
-            <input
-              value={sourcePathInput}
-              placeholder="也可粘贴当前工作空间内的 Markdown 完整路径"
-              disabled={busy}
-              onChange={(event) => {
-                setSourcePathInput(event.target.value)
-                setPreview(null)
-                setNotice(null)
-              }}
+        {resourceError && <div className="article-publishing-alert error">{resourceError}</div>}
+        {submission ? (
+          <>
+            <ManuscriptCard
+              workspaceRef={workspaceRef}
+              submission={submission}
+              platform={submission.platform}
+              markdownPath={submission.markdownPath}
+              onRefresh={() => void readMarkdown(submission.markdownPath, platform)}
             />
-          </label>
-          <button
-            type="button"
-            disabled={busy || !sourcePathInput.trim()}
-            onClick={() => void readMarkdown(sourcePathInput.trim())}
-          >
-            读取原稿
-          </button>
-          {preview ? (
-            <SourcePreview preview={preview} workspacePath={workspaceRef.path} />
-          ) : (
-            <p>从当前工作空间选择一篇 Markdown。</p>
-          )}
-        </section>
-        <section className="article-publishing-card">
-          <h2>2. 发布目标</h2>
-          <label>
-            网站
-            <select
-              value={platform}
-              onChange={(event) => {
-                setPlatform(event.target.value as ArticlePublishingPlatform)
-                setAccountId('')
-              }}
+            {preview?.blockers.map((text) => (
+              <div className="article-publishing-alert error" key={text}>
+                {text}
+              </div>
+            ))}
+            {preview?.warnings.map((text) => (
+              <div className="article-publishing-alert" key={text}>
+                {text}
+              </div>
+            ))}
+          </>
+        ) : (
+          <section className="article-publishing-card">
+            <h2>1. 文章</h2>
+            <button type="button" onClick={() => void selectMarkdown()} disabled={busy}>
+              {preview ? '重新选择 Markdown' : '选择 Markdown…'}
+            </button>
+            <label>
+              原稿完整路径
+              <input
+                value={sourcePathInput}
+                placeholder="也可粘贴当前工作空间内的 Markdown 完整路径"
+                disabled={busy}
+                onChange={(event) => {
+                  setSourcePathInput(event.target.value)
+                  setPreview(null)
+                  setNotice(null)
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy || !sourcePathInput.trim()}
+              onClick={() => void readMarkdown(sourcePathInput.trim())}
             >
-              <option value="csdn">CSDN</option>
-              <option value="zhihu">知乎</option>
-              <option value="juejin">掘金</option>
-              <option value="weibo">微博图文</option>
-              <option value="toutiao">头条微头条</option>
-              <option value="bilibili">B站图文动态</option>
-              <option value="jike">即刻图文动态</option>
-            </select>
-            <div className="article-publishing-choice-grid" role="group" aria-label="网站快捷选择">
-              {ARTICLE_PUBLISHING_PLATFORM_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={platform === option.value}
-                  className={platform === option.value ? 'selected' : undefined}
-                  onClick={() => {
-                    setPlatform(option.value)
-                    setAccountId('')
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <small>小红书禁止自动化投稿，Studio 已停用该平台的新发布任务。</small>
-          </label>
+              读取原稿
+            </button>
+            {preview ? (
+              <SourcePreview preview={preview} workspacePath={workspaceRef.path} />
+            ) : (
+              <p>从当前工作空间选择一篇 Markdown。</p>
+            )}
+          </section>
+        )}
+        <section className="article-publishing-card">
+          <h2>2. 发布目标 {submission && platformLabel}</h2>
+          {!submission && (
+            <label>
+              网站
+              <select
+                value={platform}
+                onChange={(event) => {
+                  setPlatform(event.target.value as ArticlePublishingPlatform)
+                  setAccountId('')
+                }}
+              >
+                <option value="csdn">CSDN</option>
+                <option value="zhihu">知乎</option>
+                <option value="juejin">掘金</option>
+                <option value="weibo">微博图文</option>
+                <option value="toutiao">头条微头条</option>
+                <option value="bilibili">B站图文动态</option>
+                <option value="jike">即刻图文动态</option>
+              </select>
+              <div
+                className="article-publishing-choice-grid"
+                role="group"
+                aria-label="网站快捷选择"
+              >
+                {ARTICLE_PUBLISHING_PLATFORM_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={platform === option.value}
+                    className={platform === option.value ? 'selected' : undefined}
+                    onClick={() => {
+                      setPlatform(option.value)
+                      setAccountId('')
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <small>小红书禁止自动化投稿，Studio 已停用该平台的新发布任务。</small>
+            </label>
+          )}
           <label>
             已保存账号
             <select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
@@ -1046,7 +1154,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
     )
   }
 
-  if (!affair?.articlePublishing) {
+  if (!affair?.articlePublishing || affair.id !== affairId) {
     return <div className="article-publishing-state">{error ?? '正在读取发布事务…'}</div>
   }
   const publishing = affair.articlePublishing
@@ -1065,9 +1173,12 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         effect.executionGeneration === publishing.execution.currentGeneration &&
         effect.bilibiliSubmission?.platformCode === 4126021,
     )
-  const canStart = ['draft', 'waiting-human', 'interrupted', 'failed', 'result-unknown'].includes(
-    publishing.execution.status,
-  )
+  const readOnlyCheck = projectSubmission && hasUnknownSubmissionResult(publishing)
+  const canStart =
+    publishing.adapterId !== 'xiaohongshu' &&
+    ['draft', 'waiting-human', 'interrupted', 'failed', 'result-unknown'].includes(
+      publishing.execution.status,
+    )
   const savedWebsite = resources?.websites.find((website) => website.id === publishing.websiteId)
   const savedAccount = resources?.accounts.find((account) => account.id === publishing.accountId)
   const sourceDetails = getArticlePublishingFileDetails(
@@ -1129,7 +1240,8 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           <button type="button" onClick={() => void copyDiagnostics()}>
             复制完整诊断日志
           </button>
-          {['cancelled', 'failed'].includes(publishing.execution.status) &&
+          {!readOnlyCheck &&
+          ['cancelled', 'failed'].includes(publishing.execution.status) &&
           publishing.draft?.platformDraftId &&
           publishing.publication.status === 'not-started' ? (
             <button
@@ -1138,7 +1250,11 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
               onClick={() => {
                 setBusy(true)
                 void window.cclinkStudio.articlePublishing
-                  .inspectSource({ workspaceRef, markdownPath: publishing.source.markdownPath })
+                  .inspectSource({
+                    workspaceRef,
+                    markdownPath: publishing.source.markdownPath,
+                    submission,
+                  })
                   .then((result) => {
                     if (!result.success) throw new Error(result.error.message)
                     setPreview(result.data)
@@ -1163,6 +1279,19 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         </div>
       </header>
       {error ? <div className="article-publishing-alert error">{error}</div> : null}
+      {projectSubmission && (
+        <ManuscriptCard
+          workspaceRef={workspaceRef}
+          submission={submission}
+          platform={publishing.adapterId}
+          markdownPath={publishing.source.markdownPath}
+        />
+      )}
+      {readOnlyCheck && (
+        <div className="article-publishing-alert error">
+          结果未知，已停止写入。只允许核查原任务，不会重新提交。
+        </div>
+      )}
       {!error && persistedRuntimeFailure ? (
         <div className="article-publishing-alert error">
           上次执行未完成：{persistedRuntimeFailure}
@@ -1192,8 +1321,10 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           </div>
           <div className="article-publishing-config-item">
             <span>网站</span>
-            <strong>{savedWebsite?.name ?? 'CSDN'}</strong>
-            <small>{savedWebsite?.origin ?? 'https://www.csdn.net'}</small>
+            <strong>
+              {savedWebsite?.name ?? articlePublishingPlatformLabel(publishing.adapterId)}
+            </strong>
+            <small>{savedWebsite?.origin}</small>
           </div>
           <div className="article-publishing-config-item">
             <span>账号</span>
@@ -1224,7 +1355,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           <div className="article-publishing-config-item">
             <span>标签</span>
             <strong>{publishing.fields.tags.join('、') || '未填写'}</strong>
-            {canReduceUnsubmittedTags(publishing) && (
+            {!readOnlyCheck && canReduceUnsubmittedTags(publishing) && (
               <div className="article-publishing-actions">
                 <small>平台不支持的标签可以移除，至少保留一个；继续后重新核验。</small>
                 {publishing.fields.tags.map((tag) => (
@@ -1268,7 +1399,11 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           confirmGalleryOrder={publishing.adapterId === 'toutiao'}
           workspacePath={workspaceRef.path}
           busy={busy}
-          onResolve={(assetId, resolution) => void resolveAsset(assetId, resolution)}
+          onResolve={
+            readOnlyCheck
+              ? undefined
+              : (assetId, resolution) => void resolveAsset(assetId, resolution)
+          }
         />
       </section>
       <section className="article-publishing-card">
@@ -1425,10 +1560,12 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
                   ) : null}
                   <dt>允许下一步</dt>
                   <dd>
-                    {result?.nextAction ??
-                      (publishing.execution.status === 'cancelled'
-                        ? '任务已终止；不能再派发操作。保留现场和证据。'
-                        : step.next)}
+                    {readOnlyCheck
+                      ? '仅只读核查原任务结果'
+                      : (result?.nextAction ??
+                        (publishing.execution.status === 'cancelled'
+                          ? '任务已终止；不能再派发操作。保留现场和证据。'
+                          : step.next))}
                   </dd>
                   {result ? (
                     <>
@@ -1444,7 +1581,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           })}
         </div>
       </section>
-      {eligibleCsdnRetryEffect(publishing) ? (
+      {!projectSubmission && eligibleCsdnRetryEffect(publishing) ? (
         <section className="article-publishing-retry-review">
           <p>
             此前提交结果未知。接受可能重复后，Studio
@@ -1455,7 +1592,7 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           </button>
         </section>
       ) : null}
-      {eligibleBilibiliRetryEffect(publishing) ? (
+      {!projectSubmission && eligibleBilibiliRetryEffect(publishing) ? (
         <section className="article-publishing-retry-review">
           {publishing.bilibiliRetry ? (
             <p>
@@ -1477,17 +1614,18 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
           Attempt：{publishing.execution.currentAttemptId?.slice(0, 8) ?? '尚未开始'} ·{' '}
           {EXECUTION_LABELS[publishing.execution.status] ?? publishing.execution.status}
         </span>
-        {['running', 'checking-runtime'].includes(publishing.execution.status) ? (
+        {!readOnlyCheck && ['running', 'checking-runtime'].includes(publishing.execution.status) ? (
           <button type="button" disabled={busy} onClick={() => void manageRuntime('check')}>
             检查运行状态
           </button>
         ) : null}
-        {publishing.execution.status === 'checking-runtime' ? (
+        {!readOnlyCheck && publishing.execution.status === 'checking-runtime' ? (
           <button type="button" disabled={busy} onClick={() => void manageRuntime('continue')}>
             继续等待
           </button>
         ) : null}
-        {[
+        {!readOnlyCheck &&
+        [
           'preparing',
           'running',
           'checking-runtime',
@@ -1502,22 +1640,28 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
         <button
           type="button"
           className="primary"
-          disabled={busy || !canStart}
-          onClick={() => void startTask()}
+          disabled={busy || (!readOnlyCheck && !canStart)}
+          onClick={() =>
+            readOnlyCheck && !canVerifySubmissionOnly(publishing, currentAttempt)
+              ? void openWebsite()
+              : void startTask()
+          }
         >
           {busy
             ? '启动中…'
-            : canCarryUnusedBilibiliRetry(publishing)
-              ? '继续已授权的原稿重建'
-              : publishing.execution.status === 'waiting-human'
-                ? '交还 Agent 并继续'
-                : publishing.execution.status === 'interrupted'
-                  ? '从中断处继续'
-                  : publishing.execution.status === 'result-unknown'
-                    ? publishing.publication.status === 'result-unknown'
-                      ? '核验发布结果'
-                      : '核验未知网页动作'
-                    : '开始执行'}
+            : readOnlyCheck
+              ? '只读核查线上结果'
+              : canCarryUnusedBilibiliRetry(publishing)
+                ? '继续已授权的原稿重建'
+                : publishing.execution.status === 'waiting-human'
+                  ? '交还 Agent 并继续'
+                  : publishing.execution.status === 'interrupted'
+                    ? '从中断处继续'
+                    : publishing.execution.status === 'result-unknown'
+                      ? publishing.publication.status === 'result-unknown'
+                        ? '核验发布结果'
+                        : '核验未知网页动作'
+                      : '开始执行'}
         </button>
       </div>
     </div>

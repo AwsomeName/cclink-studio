@@ -27,18 +27,43 @@ export function registerArticlePublishingIpc(
     },
   )
   registerTrustedIpcContract(
+    articlePublishingIpcContracts.inspectManuscript,
+    trustedRendererGuard,
+    async (_event, input) => {
+      const resolved = await resolveWorkspaceId(
+        input.workspaceRef,
+        getWorkspaceStateService(),
+        true,
+      )
+      if (!resolved.success) return resolved
+      const service = getService()
+      return service ? service.inspectManuscript(input, resolved.data) : unavailable()
+    },
+  )
+  registerTrustedIpcContract(
     articlePublishingIpcContracts.inspectSource,
     trustedRendererGuard,
     async (_event, input) => {
       const service = getService()
-      return service ? service.inspectSource(input) : unavailable()
+      if (!service) return unavailable()
+      if (!input.submission) return service.inspectSource(input)
+      const resolved = await resolveWorkspaceId(
+        input.workspaceRef,
+        getWorkspaceStateService(),
+        true,
+      )
+      return resolved.success ? service.inspectSource(input, resolved.data) : resolved
     },
   )
   registerTrustedIpcContract(
     articlePublishingIpcContracts.createTask,
     trustedRendererGuard,
     async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
+      const resolved = await resolveWorkspaceId(
+        input.workspaceRef,
+        getWorkspaceStateService(),
+        !!input.submission,
+      )
       const service = getService()
       return resolved.success && service
         ? service.createTask(input, resolved.data)
@@ -130,9 +155,15 @@ export function registerArticlePublishingIpc(
 async function resolveWorkspaceId(
   workspaceRef: WorkspaceRef,
   workspaceStateService: WorkspaceStateService | null,
+  requireActive = false,
 ): Promise<WebAffairOperationResult<string>> {
   if (workspaceRef.kind !== 'local' || !workspaceStateService) return workspaceRequired()
   try {
+    if (
+      requireActive &&
+      workspaceStateService.getActiveLocalWorkspace().workspacePath !== workspaceRef.path
+    )
+      return workspaceRequired()
     const workspaceId = await workspaceStateService.getLocalProjectId(workspaceRef.path)
     return workspaceId ? { success: true, data: workspaceId } : workspaceRequired()
   } catch {

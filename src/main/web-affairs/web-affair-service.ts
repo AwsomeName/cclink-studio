@@ -1,4 +1,9 @@
 import { areArticlePublishingRuntimeSnapshotsEqual } from '../../shared/article-publishing/article-publishing-types'
+import {
+  canVerifySubmissionOnly,
+  hasUnknownSubmissionResult,
+} from '../../shared/article-publishing/submission'
+import { verifyManuscript } from '../article-publishing/manuscript'
 import { articlePlatformForOrigin } from '../../shared/article-publishing/final-draft'
 import {
   projectWebWork,
@@ -599,6 +604,7 @@ export class WebAffairService {
   createArticlePublishingAffair(
     input: {
       preview: ArticlePublishingSourcePreview
+      submission?: WebAffair['submission']
       existingDraft?: { url: string; platformAccountId: string; localDraftId?: string }
       composer?: import('../../shared/article-publishing/article-publishing-types').ArticlePublishingComposer
       holdPublish?: true
@@ -658,6 +664,7 @@ export class WebAffairService {
       observedGeneration: number
       acceptPossibleDuplicate: true
     },
+    expectedUpdatedAt?: string,
   ) {
     return this.enqueueScoped(affairId, workspaceId, async () => {
       const affair = this.findAffair(affairId)
@@ -665,6 +672,11 @@ export class WebAffairService {
       if (!affair || !publishing || affair.kind !== 'article-publishing') {
         return this.notFound('文章发布事务不存在')
       }
+      if (
+        (affair.submission || expectedUpdatedAt) &&
+        (retry || affair.updatedAt !== expectedUpdatedAt)
+      )
+        return this.invalid('投稿已变化或未核对，不允许重新提交')
       const conflictingAffair = this.snapshot?.affairs.find((candidate) => {
         const other = candidate.articlePublishing
         if (candidate.id === affairId || candidate.kind !== 'article-publishing' || !other)
@@ -699,6 +711,12 @@ export class WebAffairService {
       const currentAttempt = publishing.execution.currentAttemptId
         ? affair.attempts.find((attempt) => attempt.id === publishing.execution.currentAttemptId)
         : undefined
+      if (
+        (affair.submission || expectedUpdatedAt) &&
+        hasUnknownSubmissionResult(publishing) &&
+        !canVerifySubmissionOnly(publishing, currentAttempt)
+      )
+        return this.invalid('投稿结果未知，仅允许只读核查原任务')
       if (
         retry &&
         (retry.acceptPossibleDuplicate !== true ||
@@ -2319,6 +2337,26 @@ export class WebAffairService {
       return this.resourceError('所选账号已归档')
     }
 
+    if (input.submission) {
+      if (
+        input.workspaceRef.kind !== 'local' ||
+        input.submission.platform !== 'xiaohongshu' ||
+        input.phoneDelivery?.platform !== input.submission.platform
+      )
+        return this.invalid('投稿平台与手机投递不一致')
+      try {
+        await verifyManuscript(
+          input.workspaceRef.path,
+          workspaceId,
+          input.submission,
+          input.materialPaths[0] ?? '',
+        )
+      } catch (error) {
+        return this.invalid(error instanceof Error ? error.message : String(error))
+      }
+      if (this.submissionExists(workspaceId, input.submission))
+        return this.invalid('同平台稿件已有投稿，请返回原投稿核对')
+    }
     if (input.phoneDelivery) {
       const phone = input.phoneDelivery
       const website = resources.websites.find((item) => item.id === accounts[0]?.websiteId)
@@ -2386,6 +2424,7 @@ export class WebAffairService {
       id: randomUUID(),
       kind: 'generic',
       ...(input.phoneDelivery && { phoneDelivery: input.phoneDelivery }),
+      ...(input.submission && { submission: input.submission }),
       workspaceId,
       title: input.title,
       objective: input.objective,
@@ -2489,9 +2528,32 @@ export class WebAffairService {
     })
   }
 
+  // Serialized with both create paths. The binding is a reference, never an execution status.
+  private submissionExists(
+    workspaceId: string,
+    ref: NonNullable<WebAffair['submission']>,
+    revisionOf?: string,
+  ) {
+    return this.snapshot?.affairs.some(
+      (item) =>
+        item.workspaceId === workspaceId &&
+        item.id !== revisionOf &&
+        (item.submission?.key === ref.key ||
+          (item.articlePublishing?.adapterId === ref.platform &&
+            item.articlePublishing.source.markdownPath === ref.markdownPath) ||
+          (item.phoneDelivery?.platform === ref.platform &&
+            item.materials[0]?.path === ref.markdownPath)) &&
+        (!revisionOf ||
+          !['cancelled', 'failed'].includes(
+            item.articlePublishing?.execution.status ?? item.status,
+          )),
+    )
+  }
+
   private async createArticlePublishingAffairNow(
     input: {
       preview: ArticlePublishingSourcePreview
+      submission?: WebAffair['submission']
       existingDraft?: { url: string; platformAccountId: string; localDraftId?: string }
       composer?: import('../../shared/article-publishing/article-publishing-types').ArticlePublishingComposer
       holdPublish?: true
@@ -2521,6 +2583,27 @@ export class WebAffairService {
     if (!account || !website) return this.resourceError('所选 CSDN 账号不存在或已归档')
     const adapterId = articlePlatformForOrigin(website.origin)
     if (!adapterId) return this.resourceError('请选择支持的图文发布平台账号')
+    if (
+      !input.submission &&
+      this.snapshot.affairs.some(
+        (item) =>
+          item.workspaceId === workspaceId &&
+          item.submission?.platform === adapterId &&
+          item.submission.markdownPath === input.preview.source.markdownPath &&
+          item.articlePublishing &&
+          hasUnknownSubmissionResult(item.articlePublishing),
+      )
+    )
+      return this.invalid('投稿结果未知，请返回原投稿只读核查')
+    if (input.submission) {
+      if (
+        input.submission.platform !== adapterId ||
+        input.submission.markdownPath !== input.preview.source.markdownPath
+      )
+        return this.invalid('投稿绑定与账号平台或原稿不一致')
+      if (this.submissionExists(workspaceId, input.submission, input.reviseDraftFromAffairId))
+        return this.invalid('同平台稿件已有投稿，请返回原投稿核对')
+    }
     if (String(adapterId) === 'xiaohongshu') {
       return this.invalid('小红书禁止自动化投稿；Studio 已停用新建、续写和提交小红书发布任务')
     }
@@ -2681,6 +2764,10 @@ export class WebAffairService {
         !original ||
         original.workspaceId !== workspaceId ||
         !originalPublishing ||
+        hasUnknownSubmissionResult(originalPublishing) ||
+        (original.submission &&
+          (original.submission.key !== input.submission?.key ||
+            original.submission.markdownPath !== input.submission.markdownPath)) ||
         !['cancelled', 'failed'].includes(originalPublishing.execution.status) ||
         originalPublishing.accountId !== input.accountId ||
         originalPublishing.fields.title !== input.fields.title ||
@@ -2796,6 +2883,7 @@ export class WebAffairService {
     const affair: WebAffair = {
       id: randomUUID(),
       kind: 'article-publishing',
+      ...(input.submission && { submission: input.submission }),
       workspaceId,
       title: input.fields.title,
       objective: `将 ${input.preview.source.markdownPath} 发布到 ${platformLabel}`,
@@ -7269,6 +7357,8 @@ export class WebAffairService {
     ) {
       return this.transitionError('副作用授权不属于当前运行代次')
     }
+    if (found.affair.submission && hasUnknownSubmissionResult(publishing))
+      return this.transitionError('投稿结果未知，仅允许只读核查')
     const activeBrowserBinding = found.attempt.runtimeBindings.find(
       (binding): binding is Extract<WebAffairRuntimeBinding, { kind: 'browser-task' }> =>
         binding.kind === 'browser-task' &&

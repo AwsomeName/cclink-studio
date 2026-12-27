@@ -168,8 +168,10 @@ export function Sidebar(): React.ReactElement {
 
   const openNewArticlePublishing = useCallback((): void => {
     if (activeWorkspaceRef.kind !== 'local') return
-    openTab(createArticlePublishingDraftTab(activeWorkspaceRef))
-  }, [activeWorkspaceRef, openTab])
+    const draft = createArticlePublishingDraftTab(activeWorkspaceRef)
+    if (activePanel === 'promotion') draft.articlePublishing.fromPromotion = true
+    openTab(draft)
+  }, [activePanel, activeWorkspaceRef, openTab])
 
   if (activePanel === 'project-bot')
     return (

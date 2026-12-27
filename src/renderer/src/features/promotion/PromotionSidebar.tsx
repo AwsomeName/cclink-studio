@@ -1,32 +1,20 @@
 import { useEffect } from 'react'
-import { isMarkdownDocumentPath } from '@shared/markdown-document'
-import { isLongtermPath } from '@shared/work-task/longterm-task-file'
-import { isProjectAffairPath } from '@shared/work-task/project-affair'
-import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { IconFolder, IconPlus, IconRefresh } from '../../components/common/Icons'
+import { isManuscript } from '@shared/article-publishing/submission'
+import { SubmissionSidebar } from './SubmissionSidebar'
+import { IconFolder, IconRefresh } from '../../components/common/Icons'
 import { FileTree } from '../../components/sidebar/FileTree'
 import { useUIStore } from '../../stores/ui-store'
+import { WritingSidebar, FinalManuscripts } from './WritingSidebar'
 import { AssetSidebar } from './AssetSidebar'
 import { openPromotionPage } from './asset-library'
 import { useFsStore } from '../../stores/fs-store'
-import {
-  ArticlePublishingSidebar,
-  NewOperationsDraftButton,
-} from '../article-publishing/ArticlePublishingSidebar'
+import { NewOperationsDraftButton } from '../article-publishing/ArticlePublishingSidebar'
 import { usePublishingHistory } from '../article-publishing/publishing-history'
 import { showProjectFiles, useActiveLocalRoot } from '../workspace-open/project-tools'
 import { promotionPage, promotionStages } from './promotion-stages'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
+import { DraftTopicContext, TopicSidebar } from './TopicSidebar'
 import './promotion.css'
-
-function isManuscript(path: string) {
-  return (
-    isMarkdownDocumentPath(path) &&
-    !isWorkTaskPath(path) &&
-    !isLongtermPath(path) &&
-    !isProjectAffairPath(path)
-  )
-}
 
 function Manuscripts() {
   const root = useActiveLocalRoot()
@@ -104,28 +92,28 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
           ))}
         </nav>
         <div className="promotion-stage-content">
-          {stage === 'drafts' && <Manuscripts />}
+          {stage === 'topics' && <TopicSidebar workspace={workspaceRef} />}
+          {stage === 'drafts' && (
+            <>
+              <DraftTopicContext workspace={workspaceRef} />
+              <WritingSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
+              <Manuscripts />
+            </>
+          )}
           {stage === 'publish' && (
             <>
-              <div className="promotion-toolbar">
-                <strong>发布记录</strong>
-                <button
-                  type="button"
-                  className="sidebar-header-action"
-                  title="新建文章发布"
-                  aria-label="新建文章发布"
-                  onClick={onNewPublishing}
-                >
-                  <IconPlus size={14} />
-                </button>
-              </div>
-              <ArticlePublishingSidebar workspaceRef={workspaceRef} showDraftAction={false} />
+              <SubmissionSidebar
+                key={workspaceRef.path}
+                workspaceRef={workspaceRef}
+                onNewPublishing={onNewPublishing}
+              />
+              <FinalManuscripts workspaceRef={workspaceRef} />
             </>
           )}
           {stage === 'assets' && (
             <AssetSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
           )}
-          {info && info.id !== 'assets' && (
+          {info && 'unavailable' in info && (
             <section className="promotion-info">
               <strong>{info.label}</strong>
               <p>{info.unavailable}</p>

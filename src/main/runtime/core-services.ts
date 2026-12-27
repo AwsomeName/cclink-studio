@@ -115,6 +115,7 @@ import { GitHubReleaseProvider } from '../update/github-release-provider'
 import { NoopUpdateProvider } from '../update/noop-update-provider'
 import { UpdateService } from '../update/update-service'
 import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
+import { registerPromotionTopics } from '../promotion/topic-ipc'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
 import { ownerToolAuthority } from '../owner/owner-tool-authority'
 import { selectedProjectSubdir } from '../owner/owner-write-directories'
@@ -1698,6 +1699,19 @@ export async function bootstrapMainProcessServices(
   }
 
   try {
+    registerPromotionTopics(
+      runtime.workspaceStateService!,
+      runtime.scheduledTaskService!,
+      runtime.fileService,
+      runtime.trustedRendererGuard,
+      runtime.mainWindow,
+      runtime.localIdentityService?.currentOwnerKey ?? null,
+    )
+  } catch (error) {
+    console.error('[CCLink Studio] 选题与排期初始化失败，其他本地能力继续启动:', error)
+  }
+
+  try {
     runtime.officialIntegration = await loadOfficialIntegration()
     await runtime.officialIntegration.registerMainServices?.({
       isDev: runtime.isDev,
@@ -2058,6 +2072,43 @@ export async function bootstrapMainProcessServices(
           runtime.webAffairService,
           undefined,
           {
+            confirmSubmission: async (publishing, path) => {
+              const win = runtime.mainWindow
+              const context = runtime.workspaceStateService?.getActiveLocalWorkspace()
+              const catalog = runtime.webResourceService?.getSnapshot()
+              if (!win || win.isDestroyed() || context?.workspacePath !== path || !catalog?.success)
+                return false
+              const account = catalog.data.accounts.find(
+                (item) =>
+                  item.id === publishing.accountId && !item.archivedAt && !item.mergedIntoAccountId,
+              )
+              const website = catalog.data.websites.find((site) => site.id === account?.websiteId)
+              if (!account || !website) return false
+              const result = await dialog.showMessageBox(win, {
+                type: 'question',
+                title: '授权公开发布',
+                message: '允许 Studio 在核验后公开发布这篇稿件？',
+                detail: [
+                  website.name + ' · ' + account.label,
+                  '《' + publishing.fields.title + '》',
+                  publishing.source.markdownPath,
+                  publishing.assets.length + ' 个正文图片资源',
+                  '仅限此账号与已保存的稿件及平台字段。',
+                ].join('\n'),
+                buttons: ['取消', '本人授权本次公开发布'],
+                defaultId: 0,
+                cancelId: 0,
+              })
+              const current = runtime.workspaceStateService?.getActiveLocalWorkspace()
+              const latest = runtime.webResourceService?.getSnapshot()
+              return (
+                result.response === 1 &&
+                current?.workspacePath === path &&
+                current.generation === context.generation &&
+                !!latest?.success &&
+                latest.data.revision === catalog.data.revision
+              )
+            },
             getAgentBridge: () => runtime.agentBridge,
             getBrowserManager: () => runtime.browserManager,
             getBrowserTaskRuntime: () => runtime.browserTaskRuntime,

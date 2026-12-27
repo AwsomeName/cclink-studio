@@ -99,14 +99,17 @@ export function defaultSerial(options: Array<{ serial: string }>): string {
 /** 从 articlePublishing.inspectSource 结果提取定稿与本地配图。 */
 export function phoneMaterialsFromInspect(data: {
   source: { markdownPath: string }
+  phoneImagePaths?: string[]
   assets: Array<{ kind: string; sourcePath?: string }>
   blockers?: Array<string | { message?: string }>
 }): { markdownPath: string; imagePaths: string[]; blockers: string[] } {
   return {
     markdownPath: data.source.markdownPath,
-    imagePaths: data.assets
-      .filter((asset) => asset.kind === 'local' && typeof asset.sourcePath === 'string')
-      .map((asset) => asset.sourcePath as string),
+    imagePaths:
+      data.phoneImagePaths ??
+      data.assets
+        .filter((asset) => asset.kind === 'local' && typeof asset.sourcePath === 'string')
+        .map((asset) => asset.sourcePath as string),
     blockers: (data.blockers ?? []).map((item) =>
       typeof item === 'string' ? item : (item.message ?? '定稿存在阻塞问题'),
     ),

@@ -4,7 +4,7 @@ import type {
   AndroidPhoneDeliveryResult,
   AndroidPhoneOpenAppResult,
 } from '../../shared/ipc/android'
-import { phoneAppByPackage } from '../../shared/ipc/android-phone-apps'
+import { isPhoneDeliveryImage, phoneAppByPackage } from '../../shared/ipc/android-phone-apps'
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
 import {
   isDeviceGoneError,
@@ -26,7 +26,6 @@ export const PHONE_DELIVERY_MAX_FILES = 20
 export const PHONE_DELIVERY_MAX_BYTES = 50 * 1024 * 1024
 
 const MARKDOWN_EXT = new Set(['.md', '.markdown'])
-const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.bmp'])
 
 export interface PhoneDeliveryFile {
   localPath: string
@@ -73,7 +72,7 @@ export async function planPhoneDelivery(input: {
   let total = 0
   for (const [index, material] of materials.entries()) {
     const ext = path.extname(material.path).toLowerCase()
-    const allowed = index === 0 ? MARKDOWN_EXT.has(ext) : IMAGE_EXT.has(ext)
+    const allowed = index === 0 ? MARKDOWN_EXT.has(ext) : isPhoneDeliveryImage(material.path)
     if (!allowed) throw new PhoneDeliveryError(`素材类型不允许传送：${material.name}`)
     let real: string
     try {

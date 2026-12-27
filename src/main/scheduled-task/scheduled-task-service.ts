@@ -406,13 +406,19 @@ export class ScheduledTaskService {
   }
 
   /** Registers a built-in daily flow (ADR 0029); planned with startup catch-up once ready. */
-  registerBuiltInFlow(flow: BuiltInDailyFlow): void {
+  registerBuiltInFlow(flow: BuiltInDailyFlow): () => void {
     this.builtInFlows.set(flow.id, { flow, plan: null })
-    if (this.runtimeState !== 'ready') return
-    void this.enqueue(async () => {
-      await this.planBuiltInFlows(true, flow.id)
+    if (this.runtimeState === 'ready') {
+      void this.enqueue(async () => {
+        await this.planBuiltInFlows(true, flow.id)
+        this.armScheduler()
+      })
+    }
+    return () => {
+      if (this.builtInFlows.get(flow.id)?.flow !== flow) return
+      this.builtInFlows.delete(flow.id)
       this.armScheduler()
-    })
+    }
   }
 
   /**

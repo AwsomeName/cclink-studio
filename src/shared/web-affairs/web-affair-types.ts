@@ -1,5 +1,6 @@
 import type { WorkspaceRef } from '../workspace-ref'
 import type { WebServiceStartupFailure } from '../web-service-startup'
+import type { SubmissionRef } from '../article-publishing/submission'
 import type { ArticlePublishingState } from '../article-publishing/article-publishing-types'
 import type { PhoneAppPackage, PhoneAppPlatform } from '../ipc/android-phone-apps'
 
@@ -351,6 +352,7 @@ export interface WebAffair {
   waitPlans: WebAffairWaitPlan[]
   flowProposals: WebAffairFlowProposal[]
   templateRef?: WebAffairTemplateRef
+  submission?: SubmissionRef
   /** Bound physical device. Account and original files stay in the affair's references. */
   phoneDelivery?: WebAffairPhoneDelivery
   articlePublishing?: ArticlePublishingState
@@ -398,6 +400,7 @@ export interface WebAffairChangedPayload {
 }
 
 export interface CreateWebAffairInput {
+  submission?: SubmissionRef
   phoneDelivery?: WebAffairPhoneDelivery
   title: string
   objective: string

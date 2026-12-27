@@ -2,6 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { TopicSnapshot, TopicCommand } from '@shared/promotion-topics'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { ActivityBar } from '../../components/activity-bar/ActivityBar'
 import { Sidebar } from '../../components/sidebar/Sidebar'
@@ -11,11 +12,48 @@ import { PublishingHistoryProvider } from '../article-publishing/publishing-hist
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { PromotionInfoTab } from './PromotionInfoTab'
+import { goToTopics, takeTopicSource, topicSourceEvent } from './asset-library'
 
 const workspace = localWorkspaceRef('/demo')
 const container = document.createElement('div')
 let root: ReturnType<typeof createRoot>
 const getSnapshot = vi.fn()
+const topics = vi.fn()
+let topicChanged: (path: string) => void
+const candidate = {
+  id: 'first',
+  title: '预览指南',
+  feature: '预览',
+  angle: '先看结果',
+  reason: '近期提交',
+  platforms: ['掘金'] as ['掘金'],
+}
+function snapshotPlan(): TopicSnapshot {
+  return {
+    version: 1,
+    enabled: false,
+    time: '09:00',
+    today: '2026-12-31',
+    generation: 1,
+    lastGeneratedDate: '2026-12-31',
+    lastSource: 'daily',
+    summary: '已读取 README',
+    candidates: [candidate, { ...candidate, feature: '导出', id: 'second', title: '导出指南' }],
+    scheduled: [],
+    draftTopicId: null,
+    features: [
+      { name: '预览', count: 2, available: { image: 1, gif: 1, video: 0 }, outdatedCount: 1 },
+      { name: '导出', count: 0, available: { image: 0, gif: 0, video: 0 }, outdatedCount: 0 },
+    ],
+  }
+}
+const reply = (data: TopicSnapshot) => ({ ok: true, data })
+const byText = (selector: string, label: string) =>
+  [...container.querySelectorAll<HTMLElement>(selector)].find((el) =>
+    el.textContent?.includes(label),
+  )!
+const press = async (label: string, selector = '.topic-page button') =>
+  act(async () => byText(selector, label).click())
 const unsubscribe = vi.fn()
 let changed: () => Promise<void>
 const file = (name: string) => ({ type: 'file' as const, name, path: '/demo/' + name })
@@ -63,7 +101,21 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn()
   getSnapshot.mockReset().mockResolvedValue(snapshot())
   unsubscribe.mockClear()
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+  }
+  topics.mockReset().mockResolvedValue(reply(snapshotPlan()))
   vi.stubGlobal('cclinkStudio', {
+    promotionTopics: {
+      command: topics,
+      onChanged: (fn: typeof topicChanged) => {
+        topicChanged = fn
+        return () => {}
+      },
+    },
     webAffairs: {
       getSnapshot,
       onChanged: (listener: typeof changed) => {
@@ -81,6 +133,17 @@ beforeEach(() => {
       readDir: vi.fn(async (path: string) =>
         path === '/demo/运营' ? [{ name: '原稿', path: '/demo/运营/原稿', type: 'directory' }] : [],
       ),
+      promotionWriting: async () => ({
+        success: true,
+        index: {
+          version: 1,
+          topics: [
+            { id: 'local:old', title: '先前主题', scheduled: false },
+            { id: 'schedule:first', title: '预览指南', scheduled: true, featureFolder: '预览' },
+          ],
+          drafts: [],
+        },
+      }),
       promotionAssets: async () => ({
         success: true,
         warnings: [],
@@ -245,8 +308,12 @@ it('switches all five stages, project navigation and the shared file tree withou
 it('opens one information tab per unavailable stage only on request, alongside the original editor', async () => {
   await act(async () => root.render(<Shell />))
   await click(entry)
-  for (const n of [1, 5, 1]) {
+  for (const n of [1, 4]) {
     await stage(n)
+    expect(find('.promotion-info')).toBeNull()
+  }
+  await stage(5)
+  for (let i = 0; i < 2; i++) {
     expect(find('.promotion-info').textContent).toContain('暂未')
     await click('.promotion-info button')
     expect(find('.promotion-page h1').textContent).toBe(active()?.title)
@@ -254,10 +321,9 @@ it('opens one information tab per unavailable stage only on request, alongside t
   }
   expect(useTabStore.getState().tabs.map((tab) => tab.promotionStage)).toEqual([
     undefined,
-    'topics',
     'insights',
   ])
-  expect(active()?.promotionStage).toBe('topics')
+  expect(active()?.promotionStage).toBe('insights')
 })
 
 it('counts only actionable article executions, updates from WebAffair and opens real publishing tabs', async () => {
@@ -288,7 +354,7 @@ it('counts only actionable article executions, updates from WebAffair and opens 
     workspaceRef: workspace,
   })
   await click('[aria-label="新建文章发布"]')
-  expect(active()?.articlePublishing?.affairId).toBeNull()
+  expect(active()?.articlePublishing).toMatchObject({ affairId: null, fromPromotion: true })
   getSnapshot.mockResolvedValueOnce(snapshot('published'))
   await act(async () => changed())
   expect(find(badge)).toBeNull()
@@ -335,4 +401,213 @@ it('drops out-of-order changes and late results from the previous workspace', as
     await request
   })
   expect(find(badge)).toBeNull()
+})
+
+async function enterTopics() {
+  await act(async () => root.render(<Shell />))
+  await click(entry)
+  await stage(1)
+  expect(active()?.type).toBe('editor')
+  await press('今日自动出题', '.topic-side nav button')
+  expect(active()?.promotionStage).toBe('topics')
+}
+
+it('keeps both selectors on one tab, reflects real command replies and carries a topic to manuscripts', async () => {
+  const plan = snapshotPlan()
+  await enterTopics()
+  expect(find('.topic-count').textContent).toBe('2')
+  expect(find('.topic-page').textContent).toContain('未调用模型')
+  await press('预览', '.topic-side nav button')
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(1)
+  await press('全部功能', '.topic-side nav button')
+  await press('立即生成今日题目')
+  expect(topics).toHaveBeenLastCalledWith('/demo', { type: 'generate' })
+  const scheduled = { ...candidate, status: 'ready' as const, date: '2026-12-30' }
+  plan.candidates = plan.candidates.slice(1)
+  plan.scheduled = [scheduled]
+  topics.mockResolvedValueOnce(reply(plan))
+  await press('采纳并排期')
+  expect(topics).toHaveBeenLastCalledWith('/demo', { type: 'adopt', id: 'first' })
+  expect(find('.topic-count').textContent).toBe('1')
+  topics.mockResolvedValue(reply({ ...plan, candidates: [] }))
+  await press('跳过')
+  expect(topics).toHaveBeenLastCalledWith('/demo', { type: 'skip', id: 'second' })
+  await press('已排期主题', '.topic-side nav button')
+  expect(find('.topic-item').textContent).toContain('已延期')
+  expect(find('.topic-form').textContent).toContain('独立文案')
+  const edited = { ...scheduled, platforms: ['掘金', '知乎'] as ['掘金', '知乎'] }
+  topics.mockResolvedValue(reply({ ...plan, scheduled: [edited] }))
+  await click('.topic-form input[type=checkbox]')
+  expect(topics).toHaveBeenLastCalledWith('/demo', {
+    type: 'edit',
+    id: 'first',
+    date: scheduled.date,
+    platforms: edited.platforms,
+  })
+  await press('排期日历')
+  expect(find('.topic-warning').textContent).toContain('排期只做节奏提醒，不自动公开发布')
+  expect(container.querySelectorAll('.topic-grid section')).toHaveLength(7)
+  await press('月视图')
+  expect(container.querySelectorAll('.topic-grid section')).toHaveLength(35)
+  await click('.topic-grid button')
+  const moved = { ...edited, date: '2027-01-01' }
+  topics.mockResolvedValue(reply({ ...plan, scheduled: [moved] }))
+  await press('明天', 'dialog button')
+  expect(topics).toHaveBeenLastCalledWith('/demo', {
+    type: 'edit',
+    id: 'first',
+    date: '2027-01-01',
+    platforms: edited.platforms,
+  })
+  await press('完成并查看排期')
+  expect(find('.topic-grid section[aria-label="2027-01-01"]').textContent).toContain('预览指南')
+  await press('已排期主题')
+  topics.mockResolvedValue(
+    reply({ ...plan, scheduled: [{ ...moved, status: 'handed' }], draftTopicId: moved.id }),
+  )
+  await press('去写各平台文案')
+  expect(topics).toHaveBeenCalledWith('/demo', { type: 'handoff', id: 'first' })
+  expect(useUIStore.getState().promotionStage).toBe('drafts')
+  expect(find('.topic-context').textContent).toMatch(/预览指南.*先看结果.*2027-01-01.*掘金.*知乎/)
+  expect(active()?.promotionStage).toBe('drafts')
+  expect(find('.pw-current').textContent).toContain('预览指南')
+  expect(find('.pw-box').textContent).toContain('预览')
+  expect(find('.topic-actions').textContent).toContain('新建知乎稿件')
+  expect(useTabStore.getState().tabs.map((t) => t.type)).toEqual([
+    'editor',
+    'promotion',
+    'promotion',
+  ])
+  await press('返回排期', '.topic-context button')
+  expect(find('.topic-item').textContent).toContain('已转稿件')
+})
+
+it('consumes a live library handoff once, filters both views and keeps the feature on generate and create', async () => {
+  await enterTopics()
+  await press('排期日历')
+  await act(async () => goToTopics(workspace, '预览'))
+  expect(takeTopicSource(workspace)).toBeUndefined()
+  expect(find('.topic-source').textContent).toContain('宣发素材库/预览')
+  expect(find('.topic-source').textContent).toMatch(
+    /2 份可用素材.*效果图 1.*动图 1.*视频 0.*已跳过 1 份过期素材/,
+  )
+  expect(find('.topic-count').textContent).toBe('1')
+  expect(find('[aria-label="核心功能"] [aria-pressed=true]').textContent).toContain('预览')
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(1)
+  await press('基于此功能生成选题')
+  expect(topics).toHaveBeenLastCalledWith('/demo', { type: 'generate', feature: '预览' })
+  expect(find('.topic-card').textContent).toContain('预览指南')
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(1)
+  await press('基于此功能新建主题')
+  expect(container.querySelector<HTMLSelectElement>('dialog select')!.value).toBe('预览')
+  const manual = { title: '新预览', feature: '预览', date: '2027-01-01', angle: '', platforms: [] }
+  topics.mockResolvedValueOnce(
+    reply({ ...snapshotPlan(), scheduled: [{ ...manual, id: 'new', status: 'ready' }] }),
+  )
+  await act(async () => {
+    container.querySelector<HTMLInputElement>('[name=title]')!.value = manual.title
+    find('dialog form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(topics).toHaveBeenLastCalledWith('/demo', { type: 'create', topic: manual })
+  expect(find('.topic-item').textContent).toContain('新预览')
+  expect(find('.topic-source').textContent).toContain('预览')
+  await act(async () => goToTopics(workspace, '导出'))
+  expect(find('.topic-card').textContent).toContain('导出指南')
+  expect(find('.topic-source').textContent).toContain('0 份可用素材')
+  await press('全部功能', '.topic-side nav button')
+  expect(find('.topic-source')).toBeNull()
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent(topicSourceEvent, { detail: { featureId: '伪造' } }))
+  })
+  expect(find('.topic-source')).toBeNull()
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(2)
+})
+
+it('disables a missing source and discards the handoff on same-path reactivation', async () => {
+  await enterTopics()
+  await act(async () => goToTopics(workspace, '已移走'))
+  expect(find('.topic-source').textContent).toContain('功能目录已移动')
+  expect(byText('.topic-page button', '基于此功能生成选题').hasAttribute('disabled')).toBe(true)
+  expect(find('.topic-source button').hasAttribute('disabled')).toBe(true)
+  await act(async () => {
+    useWorkspaceStore.setState((s) => ({ generation: s.generation + 1 }))
+  })
+  expect(find('.topic-source')).toBeNull()
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(2)
+})
+
+it('sets local auto generation and creates a topic even without an asset library', async () => {
+  const plan: TopicSnapshot = {
+    ...snapshotPlan(),
+    features: [],
+    candidates: [],
+    assetNotice: '未找到宣发素材库/',
+  }
+  topics.mockResolvedValue(reply(plan))
+  await enterTopics()
+  expect(find('.topic-page').textContent).toContain('未找到宣发素材库/')
+  topics.mockResolvedValue(reply({ ...plan, enabled: true }))
+  await click('.topic-side [role=switch]')
+  expect(topics).toHaveBeenLastCalledWith('/demo', {
+    type: 'settings',
+    time: '09:00',
+    enabled: true,
+  })
+  const time = find('.topic-side input[type=time]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(time, '10:30')
+    time.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(topics).toHaveBeenLastCalledWith('/demo', {
+    type: 'settings',
+    time: '10:30',
+    enabled: true,
+  })
+  await press('手动新建主题', '.topic-side button')
+  const manual = {
+    title: '本地主题',
+    angle: '离线操作',
+    date: '2027-01-01',
+    feature: null,
+    platforms: [],
+  }
+  topics.mockResolvedValue(
+    reply({ ...plan, scheduled: [{ ...manual, id: 'manual', status: 'ready' }] }),
+  )
+  await act(async () => {
+    container.querySelector<HTMLInputElement>('[name=title]')!.value = manual.title
+    container.querySelector<HTMLTextAreaElement>('[name=angle]')!.value = manual.angle
+    find('dialog form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(topics).toHaveBeenLastCalledWith('/demo', {
+    type: 'create',
+    topic: manual,
+  } satisfies TopicCommand)
+  expect(find('.topic-item').textContent).toContain('本地主题')
+  expect(find('dialog')).toBeNull()
+})
+
+it('ignores foreign events and stale replies, and refreshes both views after an automatic batch', async () => {
+  await enterTopics()
+  const count = topics.mock.calls.length
+  await act(async () => topicChanged('/other'))
+  expect(topics).toHaveBeenCalledTimes(count)
+  topics.mockResolvedValueOnce(reply({ ...snapshotPlan(), candidates: [candidate] }))
+  await act(async () => topicChanged('/demo'))
+  expect(find('.topic-count').textContent).toBe('1')
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(1)
+  let finish!: (result: unknown) => void
+  topics.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  await press('立即生成今日题目')
+  topics.mockResolvedValue(reply({ ...snapshotPlan(), candidates: [], features: [] }))
+  await act(async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+  })
+  await act(async () => finish(reply(snapshotPlan())))
+  expect(find('.topic-count').textContent).toBe('0')
+  expect(find('.topic-page').textContent).not.toContain(candidate.title)
 })

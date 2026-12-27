@@ -8,6 +8,7 @@ export const articlePublishingApi: ArticlePublishingApiContract = {
   reduceTags: (input) => invokeIpcContract(articlePublishingIpc.reduceTags, input),
   verifyPublishedResult: (input) =>
     invokeIpcContract(articlePublishingIpc.verifyPublishedResult, input),
+  inspectManuscript: (input) => invokeIpcContract(articlePublishingIpc.inspectManuscript, input),
   inspectSource: (input) => invokeIpcContract(articlePublishingIpc.inspectSource, input),
   createTask: (input) => invokeIpcContract(articlePublishingIpc.createTask, input),
   startTask: (input) => invokeIpcContract(articlePublishingIpc.startTask, input),

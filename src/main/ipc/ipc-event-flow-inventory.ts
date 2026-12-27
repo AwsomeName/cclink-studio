@@ -2,6 +2,7 @@ import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
 import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
+import { promotionTopicsIpcEvents } from '../../shared/promotion-topics'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
@@ -104,6 +105,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/features/hosts/HostsRuntime.tsx'],
     payloadBoundary: 'no-payload',
     evidenceTerms: ['onUsageChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: promotionTopicsIpcEvents,
+    owner: 'PromotionTopics',
+    definitionFile: 'src/shared/promotion-topics.ts',
+    definitionName: 'promotionTopicsIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/promotion/topic-ipc.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/promotion/topic-store.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

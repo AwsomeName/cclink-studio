@@ -1,3 +1,4 @@
+import { publishingConversationId } from '@shared/article-publishing/submission'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import type {
@@ -17,6 +18,7 @@ const PLATFORM_LABEL: Record<string, string> = {
   xiaohongshu: '小红书',
   juejin: '掘金',
   zhihu: '知乎',
+  wechat: '公众号',
   csdn: 'CSDN',
 }
 
@@ -27,7 +29,7 @@ export function articlePublishingPlatformLabel(adapterId: string | undefined): s
 /** The publishing task's own Agent conversation; created (or restored) on demand. */
 export async function ensurePublishingConversation(
   workspaceRef: WorkspaceRef,
-  affair: WebAffair,
+  affair: Pick<WebAffair, 'workspaceRef' | 'title' | 'articlePublishing' | 'submission'>,
   conversationId: string,
   activate: boolean,
   revealPanel = true,
@@ -44,10 +46,13 @@ export async function ensurePublishingConversation(
     activate: false,
   })
   if (existing?.archivedAt) await agent.restoreArchivedConversation(conversationId)
-  agent.renameConversation(
-    conversationId,
-    `发布文章 · ${affair.title} · ${articlePublishingPlatformLabel(affair.articlePublishing?.adapterId)}`,
-  )
+  if (!existing || !affair.submission)
+    agent.renameConversation(
+      conversationId,
+      affair.submission && !affair.articlePublishing
+        ? affair.title
+        : `发布文章 · ${affair.title} · ${articlePublishingPlatformLabel(affair.articlePublishing?.adapterId)}`,
+    )
   if (
     activate &&
     intent.workspaceCurrent() &&
@@ -70,12 +75,13 @@ export async function launchArticlePublishing(
   affair: WebAffair,
   options: {
     retry?: Pick<StartArticlePublishingTaskInput, 'csdnRetry' | 'bilibiliRetry'>
+    fromPromotion?: true
     revealPanel?: boolean
   } = {},
 ): Promise<StartArticlePublishingTaskResult> {
   const publishing = affair.articlePublishing
   if (!publishing) throw new Error('这不是文章发布任务')
-  const conversationId = `article-publishing-${affair.id}`
+  const conversationId = publishingConversationId(affair)
   const agent = useAgentStore.getState()
   const revealPanel = options.revealPanel ?? true
   const intent = captureWorkbenchIntent(workspaceRef)
@@ -94,6 +100,7 @@ export async function launchArticlePublishing(
   const result = await window.cclinkStudio.articlePublishing.startTask({
     workspaceRef,
     affairId: affair.id,
+    ...(options.fromPromotion && { fromPromotion: true as const }),
     ...(options.retry ?? {}),
   })
   if (!result.success) {

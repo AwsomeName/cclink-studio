@@ -1,5 +1,10 @@
 import { botSupervisorApi } from './bot-supervisor-api'
 import './native-edit'
+import {
+  promotionTopicsIpcEvents,
+  promotionTopicsIpc,
+  type PromotionTopicsApi,
+} from '../shared/promotion-topics'
 import { cloudServicesIpc, type CloudServicesApi } from '../shared/ipc/cloud-services'
 import type { PlanVersion } from '../shared/owner/affair'
 import {
@@ -649,6 +654,16 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   workbenchWindow: workbenchWindowApi,
 
+  promotionTopics: {
+    command: (root, cmd) => invokeIpcContract(promotionTopicsIpc.command, root, cmd),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        if (typeof value === 'string' && value.length > 0 && value.length <= 32768) listener(value)
+      }
+      ipcRenderer.on(promotionTopicsIpcEvents.changed, handler)
+      return () => ipcRenderer.removeListener(promotionTopicsIpcEvents.changed, handler)
+    },
+  } satisfies PromotionTopicsApi,
   scheduledTasks: scheduledTasksApi,
   ownerDirectories: {
     list: () => invokeIpcContract(ownerDirectoryIpc.list),

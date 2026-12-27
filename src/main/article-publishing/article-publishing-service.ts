@@ -1,3 +1,12 @@
+import {
+  canVerifySubmissionOnly,
+  hasUnknownSubmissionResult,
+  publishingConversationId,
+  type InspectManuscriptInput,
+  type Manuscript,
+} from '../../shared/article-publishing/submission'
+import { isPhoneDeliveryImage } from '../../shared/ipc/android-phone-apps'
+import { checkedManuscriptFile, inspectManuscript, verifyManuscript } from './manuscript'
 import { MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from './publishing-media'
 import { finalDraftBody, readFinalDraftFields } from '../../shared/article-publishing/final-draft'
 import {
@@ -109,6 +118,10 @@ interface ImageReference {
 }
 
 interface ArticlePublishingRuntimeDependencies {
+  confirmSubmission?: (
+    publishing: ArticlePublishingState,
+    workspacePath: string,
+  ) => Promise<boolean>
   getAgentBridge: () => AgentBridge | null
   getBrowserManager: () => BrowserManager | null
   getBrowserTaskRuntime: () => BrowserTaskRuntime | null
@@ -256,18 +269,47 @@ export class ArticlePublishingService {
     if (pending) await pending
   }
 
+  async inspectManuscript(
+    input: InspectManuscriptInput,
+    workspaceId: string,
+  ): Promise<WebAffairOperationResult<Manuscript>> {
+    const { workspaceRef, path, platform } = input
+    if (
+      workspaceRef.kind !== 'local' ||
+      workspaceRef.path !== this.fileService.getCurrentAccessRoot()
+    )
+      return invalid('请选择当前本地项目的稿件')
+    try {
+      const data = await inspectManuscript(workspaceRef.path, workspaceId, path, platform)
+      if (workspaceRef.path !== this.fileService.getCurrentAccessRoot())
+        return invalid('项目已切换，请重新选择')
+      return { success: true, data }
+    } catch (error) {
+      return invalid(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   async inspectSource(
     rawInput: InspectArticlePublishingSourceInput,
+    workspaceId?: string,
   ): Promise<WebAffairOperationResult<ArticlePublishingSourcePreview>> {
     const parsed = inspectArticlePublishingSourceInputSchema.safeParse(rawInput)
     if (!parsed.success || parsed.data.workspaceRef.kind !== 'local') {
       return invalid('请先在本地工作空间选择 Markdown')
     }
     try {
-      return {
-        success: true,
-        data: await this.buildPreview(parsed.data.markdownPath, parsed.data.workspaceRef.path),
-      }
+      const { submission, markdownPath, workspaceRef } = parsed.data
+      if (
+        submission &&
+        (!workspaceId || workspaceRef.path !== this.fileService.getCurrentAccessRoot())
+      )
+        return invalid('投稿必须属于当前项目')
+      const manuscript =
+        submission && workspaceId
+          ? await verifyManuscript(workspaceRef.path, workspaceId, submission, markdownPath)
+          : undefined
+      const data = await this.buildPreview(markdownPath, workspaceRef.path, manuscript)
+      return { success: true, data }
     } catch (error) {
       return invalid(error instanceof Error ? error.message : String(error))
     }
@@ -1126,7 +1168,7 @@ export class ArticlePublishingService {
         if (!verified.success) throw new Error(verified.error.message)
       }
 
-      const conversationId = `article-publishing-${input.affair.id}`
+      const conversationId = publishingConversationId(input.affair)
       const runId = `run-${attempt.launchOperationId}`
       let terminalIdentity = agentBridge.getRuntimeIdentity(conversationId)
       let bound = false
@@ -2151,10 +2193,14 @@ export class ArticlePublishingService {
     if (!parsed.success || parsed.data.workspaceRef.kind !== 'local') {
       return invalid('文章发布草稿参数无效')
     }
-    const previewResult = await this.inspectSource({
-      workspaceRef: parsed.data.workspaceRef,
-      markdownPath: parsed.data.markdownPath,
-    })
+    const previewResult = await this.inspectSource(
+      {
+        workspaceRef: parsed.data.workspaceRef,
+        markdownPath: parsed.data.markdownPath,
+        submission: parsed.data.submission,
+      },
+      workspaceId,
+    )
     if (!previewResult.success) return previewResult
     if (previewResult.data.blockers.length > 0) {
       return invalid(previewResult.data.blockers.join('；'))
@@ -2162,6 +2208,7 @@ export class ArticlePublishingService {
     return this.webAffairService.createArticlePublishingAffair(
       {
         preview: previewResult.data,
+        submission: parsed.data.submission,
         existingDraft: parsed.data.existingDraft,
         composer: parsed.data.composer,
         ...(parsed.data.holdPublish ? { holdPublish: true as const } : {}),
@@ -2376,6 +2423,18 @@ export class ArticlePublishingService {
     )
     let publishing = affair?.articlePublishing
     if (!affair || !publishing) return notFound('文章发布事务不存在')
+    const projectSubmission = !!affair.submission || parsed.data.fromPromotion
+    if (projectSubmission && (parsed.data.csdnRetry || parsed.data.bilibiliRetry))
+      return invalid('投稿结果未知时只能只读核查，不能重发')
+    if (
+      projectSubmission &&
+      hasUnknownSubmissionResult(publishing) &&
+      !canVerifySubmissionOnly(
+        publishing,
+        affair.attempts.find((item) => item.id === publishing!.execution.currentAttemptId),
+      )
+    )
+      return invalid('网页操作结果未知，不能启动写入。请打开原网页进行只读核对')
     if (publishing.adapterId === 'xiaohongshu') {
       return invalid('小红书禁止自动化投稿；Studio 已停用该平台任务的启动与续接')
     }
@@ -2389,10 +2448,24 @@ export class ArticlePublishingService {
         },
       }
     }
-    let preview = await this.buildPreview(
-      publishing.source.markdownPath,
-      parsed.data.workspaceRef.path,
-    ).catch(() => null)
+    let preview: ArticlePublishingSourcePreview | null
+    if (affair.submission) {
+      const checked = await this.inspectSource(
+        {
+          workspaceRef: parsed.data.workspaceRef,
+          markdownPath: publishing.source.markdownPath,
+          submission: affair.submission,
+        },
+        workspaceId,
+      )
+      if (!checked.success) return checked
+      preview = checked.data
+    } else {
+      preview = await this.buildPreview(
+        publishing.source.markdownPath,
+        parsed.data.workspaceRef.path,
+      ).catch(() => null)
+    }
     if (!preview && publishing.adapterId === 'bilibili') {
       const relocated = await findGitRelocatedArticleSource({
         workspacePath: parsed.data.workspaceRef.path,
@@ -2499,10 +2572,30 @@ export class ArticlePublishingService {
           return invalid(
             '已核验到公开动态图片数量与冻结稿不符；旧任务已失败结束，可创建干净的新任务',
           )
-        return invalid('公开动态列表已读到末尾且未发现本稿；请使用“接受可能重复”按钮继续')
+        return invalid(
+          projectSubmission
+            ? '尚未核验到公开动态，保留原任务，不会重发'
+            : '公开动态列表已读到末尾且未发现本稿；请使用“接受可能重复”按钮继续',
+        )
       }
       if (eligibleBilibiliRetryEffect(publishing))
-        return invalid('公开结果核验已完成；请使用“接受可能重复”按钮继续')
+        return invalid(
+          projectSubmission
+            ? '尚未核验到公开动态，保留原任务，不会重发'
+            : '公开结果核验已完成；请使用“接受可能重复”按钮继续',
+        )
+    }
+    if (
+      projectSubmission &&
+      !publishing.publishHold &&
+      publishing.composer?.allowPublish !== false &&
+      publishing.publication.status === 'not-started'
+    ) {
+      const allowed = await this.runtimeDependencies?.confirmSubmission?.(
+        publishing,
+        parsed.data.workspaceRef.path,
+      )
+      if (!allowed) return invalid('未授权公开发布，已保留本地投稿')
     }
     const resumed = Boolean(
       publishing.draft?.platformDraftId ||
@@ -2513,6 +2606,7 @@ export class ArticlePublishingService {
       affair.id,
       workspaceId,
       parsed.data.csdnRetry ?? parsed.data.bilibiliRetry,
+      projectSubmission ? affair.updatedAt : undefined,
     )
     if (!result.success) return result
     const attemptId = result.data.articlePublishing?.execution.currentAttemptId
@@ -2815,6 +2909,8 @@ export class ArticlePublishingService {
       ? snapshot.data.affairs.find((a) => a.id === parsed.data.affairId)
       : undefined
     const state = affair?.articlePublishing
+    if (affair?.submission && state && hasUnknownSubmissionResult(state))
+      return invalid('投稿结果未知，只允许只读核查')
     const workspacePath = parsed.data.workspaceRef.path
     let access: PublishingPageAccess | undefined
     const reviewPage = (tabId: string) =>
@@ -3168,6 +3264,7 @@ export class ArticlePublishingService {
   private async buildPreview(
     markdownPath: string,
     workspacePath: string,
+    manuscript?: Manuscript,
   ): Promise<ArticlePublishingSourcePreview> {
     if (!/\.(?:md|markdown)$/iu.test(markdownPath)) throw new Error('只支持 Markdown 文件')
     const [realWorkspacePath, realMarkdownPath] = await Promise.all([
@@ -3209,13 +3306,18 @@ export class ArticlePublishingService {
       const rawPath = splitMarkdownDestinationSuffix(reference.destination).path
       const absolutePath = resolve(dirname(realMarkdownPath), decodeMarkdownPath(rawPath))
       const extension = extname(absolutePath).toLowerCase()
-      const mediaType = SUPPORTED_IMAGE_TYPES.get(extension)
+      const mediaType =
+        manuscript?.ref.platform === 'xiaohongshu' && extension === '.gif'
+          ? 'image/gif'
+          : SUPPORTED_IMAGE_TYPES.get(extension)
       if (!mediaType) {
         blockers.push(`不支持的图片格式：${rawPath}`)
         continue
       }
       try {
-        const realAssetPath = await this.resolveRealPath(absolutePath)
+        const realAssetPath = manuscript
+          ? (await checkedManuscriptFile(realWorkspacePath, absolutePath)).path
+          : await this.resolveRealPath(absolutePath)
         if (!isPathWithin(realWorkspacePath, realAssetPath)) {
           blockers.push(`图片超出当前工作空间：${rawPath}`)
           continue
@@ -3251,7 +3353,19 @@ export class ArticlePublishingService {
         )
       }
     }
+    const phoneImages =
+      manuscript?.ref.platform === 'xiaohongshu'
+        ? [
+            ...new Set([
+              ...Array.from(byIdentity.values())
+                .filter((a) => a.kind === 'local')
+                .map((a) => a.sourcePath),
+              ...manuscript.files.filter((f) => isPhoneDeliveryImage(f.name)).map((f) => f.path),
+            ]),
+          ]
+        : undefined
     return {
+      ...(phoneImages && { phoneImagePaths: phoneImages }),
       source: {
         markdownPath: snapshot.path,
         modifiedAt: snapshot.modifiedAt,

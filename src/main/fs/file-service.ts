@@ -1033,6 +1033,12 @@ export class FileService {
     }
   }
 
+  /** Check an existing index before creating files that would need registration. */
+  async assertReplaceable(filePath: string): Promise<void> {
+    const safe = await this.validatePath(filePath, 'write')
+    await this.replacementMode(await this.authorizedWriteTarget(safe))
+  }
+
   // A writable parent allows rename even when writing the existing file is forbidden.
   private async replacementMode(path: string): Promise<number> {
     const entry = await this.assertWritableLeaf(path)
@@ -2460,7 +2466,7 @@ export class FileService {
   }
 
   /** 复制文件或目录；目标同名时生成不覆盖的“副本”名称。 */
-  async copyEntry(input: FsCopyEntryInput): Promise<FsCopyEntryResult> {
+  async copyEntry(input: FsCopyEntryInput, checkFileCopy?: () => void): Promise<FsCopyEntryResult> {
     const sourceScope = await this.validateWorkspaceTarget(
       input.sourceWorkspacePath,
       input.sourcePath,
@@ -2477,7 +2483,7 @@ export class FileService {
       throw new Error('不能复制工作区根目录')
     }
 
-    return this.copyValidatedEntry(sourceScope.targetPath, targetScope.targetPath)
+    return this.copyValidatedEntry(sourceScope.targetPath, targetScope.targetPath, checkFileCopy)
   }
 
   private async copyValidatedEntry(

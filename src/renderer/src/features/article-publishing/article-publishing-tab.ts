@@ -1,8 +1,15 @@
+import {
+  isManuscript,
+  publishingConversationId,
+  manuscriptPlatforms,
+  type SubmissionRef,
+} from '@shared/article-publishing/submission'
 import { parsePlatformDraftAnchor } from '@shared/article-publishing/platform-draft-anchor'
 import { articlePublishingDetailDefinitions } from '@shared/article-publishing/article-publishing-plan'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { OpenDialogOptions } from '@shared/ipc/dialog'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
+import { isWorkspaceFile } from '@shared/tab-workspace'
 import type { Tab } from '../../types'
 
 export function createArticleMarkdownOpenDialogOptions(
@@ -31,7 +38,7 @@ export function getArticlePublishingRuntimeBinding(affair: WebAffair | null): {
   return attempt && affair
     ? {
         attemptId: attempt.id,
-        conversationId: attempt.conversationId ?? `article-publishing-${affair.id}`,
+        conversationId: attempt.conversationId ?? publishingConversationId(affair),
       }
     : null
 }
@@ -124,4 +131,50 @@ export function articlePublishingPreviewDefinitions(
         ? { platformDraftId: anchor.draftId, url: anchor.url }
         : undefined),
   })
+}
+
+type PublishingTab = NonNullable<Tab['articlePublishing']>
+
+export function restorablePublishingTab(tab: Tab) {
+  if (tab.type !== 'article-publishing') return true
+  const binding = tab.articlePublishing
+  if (!binding) return false
+  const ref = binding.submission
+  if (!ref) return typeof binding.affairId === 'string' && Boolean(binding.affairId)
+  return (
+    tab.workspaceRef?.kind === 'local' &&
+    manuscriptPlatforms.includes(ref.platform) &&
+    /^submission-[0-9a-f]{64}$/u.test(ref.key) &&
+    typeof ref.path === 'string' &&
+    typeof ref.markdownPath === 'string' &&
+    isManuscript(ref.markdownPath) &&
+    isWorkspaceFile(ref.path, tab.workspaceRef.path) &&
+    (ref.path === ref.markdownPath || isWorkspaceFile(ref.markdownPath, ref.path))
+  )
+}
+
+export function sameSubmission(ref: SubmissionRef, other: SubmissionRef) {
+  return (
+    ref.platform === other.platform &&
+    (ref.key === other.key || ref.markdownPath === other.markdownPath)
+  )
+}
+
+export function matchesPublishingTab(current: PublishingTab, target: PublishingTab) {
+  if (target.affairId && current.affairId === target.affairId) return true
+  if (target.submission && current.submission)
+    return sameSubmission(target.submission, current.submission)
+  return (
+    !target.submission &&
+    !current.submission &&
+    !target.affairId &&
+    !current.affairId &&
+    target.fromPromotion === current.fromPromotion
+  )
+}
+
+export function publishingTabConversation(binding: PublishingTab) {
+  return binding.affairId || binding.submission
+    ? publishingConversationId({ id: binding.affairId ?? '', submission: binding.submission })
+    : null
 }

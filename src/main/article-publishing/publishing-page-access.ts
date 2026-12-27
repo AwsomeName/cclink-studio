@@ -1,3 +1,4 @@
+import { publishingConversationId } from '../../shared/article-publishing/submission'
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
 import type { BrowserManager } from '../browser/browser-manager'
 import type {
@@ -60,9 +61,11 @@ export class PublishingPageAccess {
             launchOperationId: attempt.launchOperationId,
           })
         : null
+    this.conversationId = publishingConversationId(affair)
     this.reviewStatus = affair.articlePublishing?.execution.status
   }
 
+  private readonly conversationId: string
   private readonly reviewStatus?: string
 
   private current = () =>
@@ -128,7 +131,7 @@ export class PublishingPageAccess {
       this.mode === 'review'
         ? null
         : {
-            conversationId: 'article-publishing-' + this.lease.affairId,
+            conversationId: this.conversationId,
             agentRunId: 'run-' + this.lease.launchOperationId,
           },
     )

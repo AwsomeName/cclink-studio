@@ -1,0 +1,400 @@
+// Run after pnpm build. Only local test data. No platform login, publication or Android transfer.
+import assert from 'node:assert/strict'
+import { chmod, mkdtemp, mkdir, realpath, readFile, writeFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { makeHome } from './diary-acceptance-lib.mjs'
+
+process.env.DIARY_BUILD ??= 'out'
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-promotion-flow-')))
+console.log('Isolated home', root)
+let s
+let page
+const errors = []
+const launch = async () => {
+  page = await s.launch()
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  await s.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1480, 900),
+  )
+  assert.equal(await s.app.evaluate(({ app }) => app.getPath('userData')), s.profile)
+}
+const view = (selector) => page.locator(selector)
+const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
+const stage = (name) => view('.promotion-stages button').filter({ hasText: name }).click()
+const activeId = () =>
+  view('.tab[data-workbench-tab-id][aria-selected=true]').getAttribute('data-workbench-tab-id')
+const restore = async (id, input) => {
+  await view('.tab[data-workbench-tab-id="' + id + '"]').click()
+  await checkInput(input)
+  assert.equal(await activeId(), id)
+}
+const checkInput = (value) =>
+  page.waitForFunction((v) => document.querySelector('.agent-input')?.value === v, value)
+const read = async (path) => JSON.parse(await readFile(path, 'utf8'))
+const text = (selector, hasText) => view(selector).filter({ hasText }).first().waitFor()
+try {
+  s = await makeHome(root, 'studio', {
+    browserAutomationMode: 'legacy-cdp',
+    background: true,
+    launchTimeout: 60000,
+  })
+  const project = join(s.home, '联合验收')
+  await mkdir(project)
+  const workspaceRef = { kind: 'local', path: project }
+  const feature = '01-预览'
+  const files = ['当前.png', '旧版.png'].map((name) => join(s.home, name))
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAZkAAAAASUVORK5CYII=',
+    'base64',
+  )
+  for (const path of files) await writeFile(path, png)
+  await launch()
+  const wizard = button('关闭首次使用')
+  if (await wizard.isVisible()) await wizard.click()
+  await s.pickDirectory(project)
+  await button('新建或打开项目').click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await view('.project-strip-item[data-project-path="' + project + '"][aria-current=page]')
+    .first()
+    .waitFor()
+  const promo = button('宣发', view('.activity-bar'))
+  if ((await promo.getAttribute('aria-pressed')) !== 'true') await promo.click()
+  await stage('素材与产品资料')
+  await button('新建功能文件夹').click()
+  await page.getByLabel('功能文件夹名称').fill(feature)
+  await button('创建', view('.pa-side')).click()
+  await button('编辑说明').waitFor()
+  const doc = join(project, '宣发素材库', feature, '功能说明.md')
+  const original = await readFile(doc, 'utf8')
+  await chmod(doc, 0o444)
+  await button('编辑说明').click()
+  await page
+    .getByLabel('功能说明.md', { exact: true })
+    .fill('# 预览\n\n## 核心卖点\n实时预览\n\n## 宣发红线\n不承诺云同步')
+  await button('保存说明').click()
+  await text('.pa-warning', '只读')
+  assert.equal(await readFile(doc, 'utf8'), original)
+  await chmod(doc, 0o600)
+  await button('保存说明').click()
+  await text('.pa-doc pre', '实时预览')
+  assert.equal((await stat(doc)).mode & 0o777, 0o600)
+  console.log('S01 rejected 0444, retained the edit and saved with 0600')
+  await s.app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths })
+  }, files)
+  await button('添加素材').click()
+  await button('预览 旧版.png').click()
+  await button('标记已过期需重录').click()
+  await button('取消过期标记').waitFor()
+  await button('关闭预览').click()
+  await button('基于此功能去选题').click()
+  await text('.topic-source', '已跳过 1 份过期素材')
+  assert.match(await view('.topic-source').innerText(), /01-预览[\s\S]*1 份可用素材/)
+  assert.match(await view('nav[aria-label="核心功能"] [aria-pressed=true]').innerText(), /01-预览/)
+  console.log('S01 → S02', feature, 'one available, one outdated')
+  await button('基于此功能生成选题').click()
+  await view('.topic-card').nth(1).waitFor()
+  const title = await view('.topic-card h3').nth(1).innerText()
+  for (let n = 0; n < 2; n++) {
+    await button('采纳并排期').first().click()
+    await text('.topic-page [role=status]', '已采纳')
+  }
+  await button('已排期主题', view('.topic-page nav')).click()
+  await view('.topic-item').filter({ hasText: title }).click()
+  const planned = ['知乎', '掘金', '小红书', '公众号']
+  for (const label of planned) {
+    const control = view('.topic-form').getByLabel(label, { exact: true })
+    if (!(await control.isChecked())) await control.click()
+    await view('.topic-form label')
+      .filter({ hasText: label })
+      .locator('input:checked:enabled')
+      .waitFor()
+  }
+  await view('.topic-form button').filter({ hasText: '去写各平台文案' }).click()
+  await text('.pw-current', title)
+  await text('.pw-box', feature)
+  const plan = await read(join(project, '宣发', '选题与排期.json'))
+  assert.equal(plan.draftTopicId, plan.scheduled[1].id)
+  for (const label of planned) await button('新建' + label + '稿件').waitFor()
+  console.log('S02 → S03 selected second scheduled topic', title, plan.scheduled[1].platforms)
+  const add = async (label) => {
+    await button('新建' + label + '稿件').click()
+    await text('.pw-page header', label)
+    await page.getByLabel('主标题', { exact: true }).waitFor()
+    await checkInput('')
+  }
+  const send = async (label) => {
+    await view('.pw-page button')
+      .filter({ hasText: '定稿并送入【' + label + '】' })
+      .click()
+    await view('.submission-platforms [aria-label="' + label + '"][aria-pressed=true]').waitFor()
+    await text('.submission-pick .submission-files', '正文.md')
+    const folder = await view('.submission-pick .submission-files strong').getAttribute('title')
+    assert.equal(join(project, '宣发稿件', label, folder.split('/').at(-1)), folder)
+    assert.equal(
+      await view('.submission-pick .submission-files li')
+        .filter({ hasText: '正文.md' })
+        .locator('small')
+        .first()
+        .innerText(),
+      '正文',
+    )
+    assert.equal(
+      await view('.submission-pick .submission-files li')
+        .filter({ hasText: '大纲.md' })
+        .locator('small')
+        .first()
+        .innerText(),
+      '文件',
+    )
+    await view('.submission-open').click()
+    await text('.article-publishing-page .submission-files', '正文.md')
+    await checkInput('')
+    return folder
+  }
+  await add('掘金')
+  await page.getByLabel('小标题 1').fill('操作过程')
+  await page.getByLabel('要点 1').fill('准备一个空项目')
+  await view('.pw-box .pw-draft').filter({ hasText: '当前.png' }).locator('button').click()
+  await text('.pw-node', '当前.png')
+  await view('.pw-sync button').click()
+  const body = await view('.pw-body').inputValue()
+  assert.match(body, /操作过程[\s\S]+准备一个空项目[\s\S]+当前.png/)
+  await view('.agent-input').fill('掘金写稿未发')
+  const writing = await activeId()
+  const folder = await send('掘金')
+  const submitting = await activeId()
+  assert.notEqual(writing, submitting)
+  assert.equal(await readFile(join(folder, '正文.md'), 'utf8'), body)
+  assert.deepEqual(await readFile(join(folder, '当前.png')), png)
+  await text('.article-publishing-page', '已识别 1 个去重图片资源')
+  await view('.agent-input').fill('掘金投稿未发')
+  await restore(writing, '掘金写稿未发')
+  assert.equal(await view('.pw-body').inputValue(), body)
+  await restore(submitting, '掘金投稿未发')
+  await view('.submission-open').click()
+  assert.equal(await activeId(), submitting)
+  console.log(
+    'S03 → S04 outline/body, asset, automatic folder, independent tabs',
+    writing,
+    submitting,
+  )
+  await s.close()
+  await launch()
+  await checkInput('掘金投稿未发')
+  await restore(writing, '掘金写稿未发')
+  assert.equal(await view('.pw-body').inputValue(), body)
+  await restore(submitting, '掘金投稿未发')
+  console.log('Restart restored both tabs, mode and both unsent inputs')
+  const folders = { juejin: folder }
+  for (const [label, id] of [
+    ['小红书', 'xiaohongshu'],
+    ['公众号', 'wechat'],
+    ['知乎', 'zhihu'],
+  ]) {
+    await restore(writing, '掘金写稿未发')
+    await add(label)
+    await button('正文模式').click()
+    await view('.pw-body').fill('# ' + label + '稿件\n\n联合验收正文')
+    folders[id] = await send(label)
+    if (id !== 'zhihu') {
+      await text(
+        '.article-publishing-page',
+        id === 'wechat' ? '公众号 · 手动投稿' : '小红书 · Android 真机',
+      )
+      assert.equal(await view('.article-publishing-footer').count(), 0)
+    }
+  }
+  const index = await read(join(project, '宣发', '写稿.json'))
+  assert.equal(index.drafts.length, 4)
+  assert(index.drafts.every((d) => d.final && d.topicId === 'schedule:' + plan.draftTopicId))
+  console.log(
+    'Four finalized platform folders, Android-only Xiaohongshu and manual WeChat confirmed',
+  )
+  // Local accounts with no credentials. Save drafts through the real IPC, never start publication.
+  const ids = await page.evaluate(
+    async ({ workspaceRef, folders }) => {
+      const { webResources, articlePublishing } = window.cclinkStudio
+      const ids = {}
+      const ok = (result) => {
+        if (!result.success) throw Error(result.error.message)
+        return result.data
+      }
+      for (const [platform, host, url] of [
+        ['juejin', 'juejin.cn', 'https://juejin.cn/editor/drafts/123456'],
+        ['zhihu', 'www.zhihu.com', 'https://zhuanlan.zhihu.com/p/123456/edit'],
+        ['csdn', 'www.csdn.net', null],
+      ]) {
+        const { account } = ok(
+          await webResources.createConnection({
+            workspaceRef,
+            websiteName: platform,
+            entryUrl: 'https://' + host,
+            principalKind: 'personal',
+            principalName: '联合验收',
+            accountLabel: platform + '本地验收',
+          }),
+        )
+        const { ref } = ok(
+          await articlePublishing.inspectManuscript({
+            workspaceRef,
+            platform,
+            path: folders[platform] ?? folders.zhihu,
+          }),
+        )
+        const task = ok(
+          await articlePublishing.createTask({
+            workspaceRef,
+            accountId: account.id,
+            submission: ref,
+            markdownPath: ref.markdownPath,
+            fields: { title: platform + '联测稿', summary: '', category: '', tags: [] },
+            ...(url && { existingDraft: { url, platformAccountId: 'fixture123' } }),
+          }),
+        )
+        ids[platform] = task.id
+      }
+      return ids
+    },
+    { workspaceRef, folders },
+  )
+  // Reject the native authorization prompt. No account can acquire a publishing attempt.
+  await s.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (_win, options) => {
+      if (
+        options.title !== '授权公开发布' ||
+        options.defaultId !== 0 ||
+        options.cancelId !== 0 ||
+        !options.detail.includes('csdn联测稿') ||
+        !options.detail.includes('csdn本地验收') ||
+        !options.detail.includes('正文.md')
+      )
+        throw Error('Unexpected publication prompt')
+      return { response: 0 }
+    }
+  })
+  const cancelled = await page.evaluate(
+    ({ workspaceRef, affairId }) =>
+      window.cclinkStudio.articlePublishing.startTask({ workspaceRef, affairId }),
+    { workspaceRef, affairId: ids.csdn },
+  )
+  assert.equal(cancelled.success, false)
+  assert.match(cancelled.error.message, /未授权公开发布/)
+  console.log('Native publication authorization cancelled, no execution')
+  await s.close()
+  // Reproduce offline recovery without sending to external sites. No renderer state is injected.
+  const storePath = join(s.profile, 'web-affairs', 'web-affairs.json')
+  const snapshot = await read(storePath)
+  assert.equal(snapshot.affairs.length, 3)
+  for (const item of snapshot.affairs) {
+    const p = item.articlePublishing
+    const status =
+      item.id === ids.juejin ? 'result-unknown' : item.id === ids.zhihu ? 'cancelled' : 'failed'
+    p.execution.status = status
+    if (status === 'result-unknown') p.publication.status = status
+    assert.equal(item.attempts.length, 0)
+  }
+  snapshot.revision++
+  await writeFile(storePath, JSON.stringify(snapshot))
+  await launch()
+  await stage('发布')
+  await button('掘金', view('.submission-platforms')).click()
+  await view('.submission-sidebar .article-publishing-history-row')
+    .filter({ hasText: '结果未知' })
+    .click()
+  await text('.article-publishing-footer', '只读核查')
+  assert.equal(await activeId(), submitting)
+  await checkInput('掘金投稿未发')
+  assert.equal(await view('.article-publishing-footer button').count(), 1)
+  assert.equal(await view('.article-publishing-retry-review').count(), 0)
+  const denied = await page.evaluate(
+    async ({ workspaceRef, affairId }) => {
+      const api = window.cclinkStudio
+      const result = await api.articlePublishing.startTask({ workspaceRef, affairId })
+      const snapshot = await api.webAffairs.getSnapshot({ workspaceRef })
+      return {
+        result,
+        attempts: snapshot.data.affairs.find((item) => item.id === affairId).attempts.length,
+      }
+    },
+    { workspaceRef, affairId: ids.juejin },
+  )
+  assert.equal(denied.result.success, false)
+  assert.match(denied.result.error.message, /只读/)
+  assert.equal(denied.attempts, 0)
+  await button('全部投稿记录', view('.submission-platforms')).click()
+  await view('.submission-records tbody tr').nth(1).waitFor()
+  assert.equal(await view('.submission-records tbody tr').count(), 2)
+  for (const [platform, label] of [
+    ['zhihu', '知乎'],
+    ['csdn', 'CSDN'],
+  ]) {
+    await page.getByLabel('按平台筛选').selectOption(platform)
+    assert.equal(await view('.submission-records tbody tr').count(), 1)
+    await text('.submission-records tbody tr', label)
+    await view('.submission-title').click()
+    await view('.submission-records aside').waitFor()
+  }
+  console.log(
+    'Offline WebAffair fixtures: unknown read-only, no fresh attempts, two terminal platforms with filters and evidence',
+  )
+  // A native selection belongs to the activation that received it.
+  await stage('素材与产品资料')
+  await view('.pa-folder').filter({ hasText: feature }).click()
+  await button('编辑说明').click()
+  await view('.pa-doc textarea').fill('项目 A 保留的草稿')
+  await s.pickDirectory(files[0])
+  const pick = await page.evaluate(() =>
+    window.cclinkStudio.dialog.showOpenDialog({ title: '验收素材' }),
+  )
+  assert.equal(pick.filePaths[0], files[0])
+  const other = join(s.home, '另一项目')
+  await mkdir(join(other, '宣发素材库', feature), { recursive: true })
+  await s.pickDirectory(other)
+  await button('新建或打开项目').click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await view('.project-strip-item[data-project-path="' + other + '"][aria-current=page]')
+    .first()
+    .waitFor()
+  const imported = await page.evaluate(
+    ({ workspacePath, folder, paths }) =>
+      window.cclinkStudio.fs.promotionAssets({
+        workspacePath,
+        command: { action: 'import', folder, paths },
+      }),
+    { workspacePath: other, folder: feature, paths: pick.filePaths },
+  )
+  assert.equal(imported.success, false)
+  assert.match(imported.error.message, /重新选择/)
+  await assert.rejects(stat(join(other, '宣发素材库', feature, '当前.png')), { code: 'ENOENT' })
+  await view('.project-strip-item[data-project-path="' + project + '"]')
+    .first()
+    .click()
+  await view('.project-strip-item[data-project-path="' + project + '"][aria-current=page]')
+    .first()
+    .waitFor()
+  await view('.pa-doc textarea').waitFor()
+  assert.equal(await view('.pa-doc textarea').inputValue(), '项目 A 保留的草稿')
+  console.log('Cross-project picker grant rejected and original project draft restored')
+  assert.deepEqual(errors, [])
+  console.log('promotion-flow smoke passed')
+} catch (error) {
+  console.error(
+    (
+      await page
+        ?.locator('body')
+        .innerText()
+        .catch(() => '')
+    )?.slice(0, 2800),
+    errors,
+  )
+  throw error
+} finally {
+  try {
+    await s?.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}

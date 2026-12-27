@@ -1,3 +1,5 @@
+import { runPromotionWriting } from './promotion-writing'
+import { writingResultSchema } from '../../shared/promotion-writing'
 import { runPromotionAssets } from './promotion-assets'
 import { promotionAssetsResultSchema } from '../../shared/promotion-assets'
 import { scanProduct } from './product-scan'
@@ -129,18 +131,27 @@ export function registerFsIpc(
     return group
   }
 
-  handle(fsIpc.promotionAssets, async ({ sender }, input) => {
+  const promotionGuard = (sender: WebContents, workspacePath: string, operation: string) => {
     const activation = trustedRendererGuard.workspaceActivation?.()
-    const current = () => {
+    return () => {
       if (
         sender.isDestroyed() ||
         !activation ||
         (activation.ref && activation.ref.kind !== 'local') ||
-        activation.workspacePath !== input.workspacePath ||
+        activation.workspacePath !== workspacePath ||
         activation.generation !== trustedRendererGuard.workspaceActivation?.().generation
       )
-        throw Error('请在当前本地项目中操作素材库')
+        throw Error('请在当前本地项目中' + operation)
     }
+  }
+
+  handle(fsIpc.promotionWriting, async ({ sender }, input) => {
+    const current = promotionGuard(sender, input.workspacePath, '写稿')
+    return writingResultSchema.parse(await runPromotionWriting(fs, input, current))
+  })
+
+  handle(fsIpc.promotionAssets, async ({ sender }, input) => {
+    const current = promotionGuard(sender, input.workspacePath, '操作素材库')
     const result = await runPromotionAssets(
       fs,
       input,

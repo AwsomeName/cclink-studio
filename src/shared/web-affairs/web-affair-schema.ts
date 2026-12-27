@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { absolutePathSchema } from '../ipc/input-schema'
-import { articlePublishingStateSchema } from '../article-publishing/article-publishing-schema'
+import {
+  submissionRefSchema,
+  articlePublishingStateSchema,
+} from '../article-publishing/article-publishing-schema'
 import {
   phoneAppByPackage,
   PHONE_APP_PACKAGES,
@@ -83,6 +86,7 @@ const phoneDeliverySchema = z
 
 export const createWebAffairInputSchema = z
   .object({
+    submission: submissionRefSchema.optional(),
     phoneDelivery: phoneDeliverySchema.optional(),
     title: trimmedText(160, '事务名称'),
     objective: trimmedText(4_000, '事务目标'),
@@ -599,6 +603,7 @@ const webAffairSchema = z
     waitPlans: z.array(webAffairWaitPlanSchema).max(40),
     flowProposals: z.array(webAffairFlowProposalSchema).max(500),
     templateRef: templateRefSchema.optional(),
+    submission: submissionRefSchema.optional(),
     articlePublishing: articlePublishingStateSchema.optional(),
     phoneDelivery: phoneDeliverySchema.optional(),
     imageResearch: imageResearchStateSchema.optional(),

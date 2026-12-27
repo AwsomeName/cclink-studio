@@ -509,6 +509,24 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
     return closeTerminalView(tab)
   }
 
+  if (tab.type === 'promotion' && tab.writing && tab.dirty) {
+    const { response } = await window.cclinkStudio.dialog.showMessageBox({
+      type: 'question',
+      title: '关闭稿件',
+      message: '“' + tab.title + '”有未保存的修改',
+      buttons: ['放弃修改', '继续编辑'],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    if (
+      response !== 0 ||
+      !tab.current() ||
+      useTabStore.getState().tabs.find((t) => t.id === tab.id)?.writing !== tab.writing
+    )
+      return false
+    return tab.finish()
+  }
+
   if (tab.type === 'scheduled-task') {
     return closeScheduledTaskView(tab)
   }

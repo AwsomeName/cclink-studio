@@ -1,13 +1,13 @@
 import { useState } from 'react'
-import { usePublishingHistory } from './publishing-history'
+import { usePublishingHistory, publishingHistoryTab } from './publishing-history'
 import { articlePublishingPlatformLabel } from './launch-article-publishing'
-import { runningAffairTab } from '../running-work/workspace-work'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useCommandStore } from '../../stores/command-store'
 import { WorkspaceDataLocation } from '../workspace-open/WorkspaceDataLocation'
 
-const STATUS_LABELS = {
+export const STATUS_LABELS = {
+  unverified: '凭据未核验',
   draft: '草稿',
   preparing: '正在启动',
   running: '执行中',
@@ -52,7 +52,8 @@ export function ArticlePublishingSidebar({
   showDraftAction?: boolean
 }): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
-  const { tasks, error, retry } = usePublishingHistory()
+  const { tasks: history, error, retry } = usePublishingHistory()
+  const tasks = history?.filter((item) => !item.phone)
 
   if (workspaceRef.kind !== 'local') {
     return <div className="article-publishing-sidebar-empty">请先打开本地工作空间。</div>
@@ -86,7 +87,7 @@ export function ArticlePublishingSidebar({
               type="button"
               key={affair.id}
               className="article-publishing-history-row"
-              onClick={() => openTab(runningAffairTab(workspaceRef, affair))}
+              onClick={() => openTab(publishingHistoryTab(workspaceRef, affair))}
             >
               <span className="article-publishing-history-title">{affair.title}</span>
               <span className={`article-publishing-status ${affair.status}`}>

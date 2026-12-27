@@ -1,3 +1,5 @@
+import { publishingTabConversation } from '../../features/article-publishing/article-publishing-tab'
+import { publishingConversationId as affairConversationId } from '@shared/article-publishing/submission'
 import { observeConversationBrowserTasks } from '../../features/agent-conversations/browser-task-subscription'
 import { studioToolPermissions } from './studio-tool-permissions'
 import { useBoardActivity } from '../../features/eda/board-activity'
@@ -319,10 +321,17 @@ export function LocalAgentPanelController({
     [activeTabId, tabs],
   )
   const activeBrowserTabId = activeBrowserTab?.id ?? null
-  const activePublishingAffairId = useMemo(() => {
-    const tab = tabs.find((candidate) => candidate.id === activeTabId)
-    return tab?.type === 'article-publishing' ? (tab.articlePublishing?.affairId ?? null) : null
-  }, [activeTabId, tabs])
+  const publishingTab = tabs.find(
+    (tab) =>
+      tab.id === activeTabId &&
+      tab.type === 'article-publishing' &&
+      workspaceRefKey(tab.workspaceRef ?? activeWorkspaceRef) ===
+        workspaceRefKey(activeWorkspaceRef),
+  )
+  const publication = publishingTab?.articlePublishing
+  const projectSubmission = !!publication?.submission || publication?.fromPromotion
+  const activePublishingAffairId = publication?.affairId
+  const publishingConversationId = publication ? publishingTabConversation(publication) : null
   const activeConversationBrowserTask = useMemo(
     () =>
       selectConversationBrowserTask({
@@ -380,7 +389,7 @@ export function LocalAgentPanelController({
               affairId: affair.id,
               attemptId: attempt.id,
               executionGeneration: attempt.executionGeneration,
-              conversationId: attempt.conversationId ?? `article-publishing-${affair.id}`,
+              conversationId: attempt.conversationId ?? affairConversationId(affair),
             }
           : null,
       )
@@ -396,15 +405,14 @@ export function LocalAgentPanelController({
   useEffect(() => {
     let cancelled = false
     const taskConversationId = activeTabConversationTask?.correlation?.conversationId
-    const publishingConversationId = activePublishingAffairId
-      ? `article-publishing-${activePublishingAffairId}`
-      : null
     // Clearing state in the lookup effect only takes effect on the next render.
     // Do not focus the previous Tab's conversation while this Tab's lookup is pending.
     const currentPublishingBinding =
       persistedPublishingBinding?.tabId === activeBrowserTabId ? persistedPublishingBinding : null
     const conversationId =
-      taskConversationId ?? currentPublishingBinding?.conversationId ?? publishingConversationId
+      taskConversationId ??
+      currentPublishingBinding?.conversationId ??
+      (projectSubmission ? null : publishingConversationId)
     if (!conversationId) {
       focusedTabConversationRef.current = null
       // No binding is not a request to select the global conversation. During Tab startup the
@@ -447,6 +455,9 @@ export function LocalAgentPanelController({
     }
   }, [
     activePublishingAffairId,
+    publishingConversationId,
+    publishingTab,
+    projectSubmission,
     activeBrowserTabId,
     activeConversationId,
     activeTabConversationTask,
@@ -1174,6 +1185,13 @@ export function LocalAgentPanelController({
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
   const activities = [...browserActivities, ...boardActivities]
+  // Never show or submit the previous draft while restoring an archived submission.
+  if (
+    projectSubmission &&
+    publishingConversationId &&
+    activeConversationId !== publishingConversationId
+  )
+    return <p role="status">正在恢复投稿会话…</p>
   return (
     <ProjectConversation
       session={{

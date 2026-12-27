@@ -1,3 +1,4 @@
+import { writingMessage } from '../promotion/writing-context'
 import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import type { JournalEditScope, ReadingScope } from './reading-context'
@@ -301,7 +302,10 @@ export function createConversationRunController({
       )
     ) {
       if (noTools || onlyIfIdle || delegationResume) return { status: 'ignored', reason: 'busy' }
-      const messageId = store.enqueueMessage(text, conversationId)
+      const messageId = store.enqueueMessage(
+        writingMessage(text, conversationId, conversation.runtime.workspaceRef),
+        conversationId,
+      )
       return messageId ? { status: 'queued', messageId } : { status: 'failed', error: QUEUE_FULL }
     }
     if (queued && (conversation.loading || conversation.contextCompaction.status === 'compacting'))
@@ -354,6 +358,10 @@ export function createConversationRunController({
         forceQueue)
     )
       return { status: 'ignored', reason: 'busy' }
+    const prompt =
+      !queued && !mode && !resume && !delegationResume
+        ? writingMessage(text, conversationId, conversation.runtime.workspaceRef)
+        : text
     const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
     const resources = transientMessageResources(conversation.mountedResources, images)
     const direct = !resume && !queued && !textOnly && !delegationResume
@@ -554,6 +562,7 @@ export function createConversationRunController({
         delete payload.reviewContext
       }
       if (resume) payload.resendOf = resume.resendOf
+      if (prompt !== text) payload.message = prompt
       if (noTools) payload.toolAccess = 'none'
       if (journalEdit) {
         const wsPath =
@@ -776,7 +785,7 @@ export function createConversationRunController({
       const result = await agentApi.supplement(conversationId, {
         runId,
         messageId,
-        content: text,
+        content: queued ? text : writingMessage(text, conversationId, latest.runtime.workspaceRef),
       })
       getStore().finishSupplement(messageId, result, conversationId)
       return result.status === 'received' || received()
@@ -837,7 +846,11 @@ export function createConversationRunController({
         return { status: 'ignored', reason: 'busy' }
       const runId = current.activeRunId
       const messageId = store.enqueueReplacement(
-        productMessage(text, current.productContext),
+        writingMessage(
+          productMessage(text, current.productContext),
+          conversationId,
+          current.runtime.workspaceRef,
+        ),
         conversationId,
       )
       if (!messageId)

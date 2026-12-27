@@ -12,10 +12,8 @@ import { MAX_PASTE_FILES } from '@shared/local-open'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useTabStore } from '../../stores/tab-store'
-import {
-  getWorkspaceOwnerRevision,
-  useWorkspacePersistenceStore,
-} from '../../utils/workspace-state'
+import { getWorkspaceOwnerRevision } from '../../utils/workspace-state'
+import { createPromotionProjection } from './promotion-store'
 import { promotionPage, type PromotionStage } from './promotion-stages'
 
 type Filter = AssetKind | 'all' | 'doc'
@@ -56,25 +54,38 @@ export function openPromotionPage(workspaceRef: LocalWorkspaceRef, stage: Promot
 // The receiver can mount after stage navigation. Keep only the source identity for this activation.
 export const topicSourceEvent = 'promotion:topic-source'
 export type TopicSource = { workspacePath: string; featureId: string; relativePath: string }
-const pendingSources = new WeakMap<LocalWorkspaceRef, { generation: number; source: TopicSource }>()
+const pendingSources = new WeakMap<
+  LocalWorkspaceRef,
+  { generation: number; ownerRevision: number; source: TopicSource }
+>()
 export function takeTopicSource(ref: LocalWorkspaceRef) {
   const active = useWorkspaceStore.getState().activeWorkspaceRef
   if (active.kind !== 'local' || active.path !== ref.path) return
   const pending = pendingSources.get(active)
   pendingSources.delete(active)
-  return pending && isWorkspaceTargetCurrent({ ref, generation: pending.generation })
+  return pending &&
+    isWorkspaceTargetCurrent({
+      ref,
+      generation: pending.generation,
+      ownerRevision: pending.ownerRevision,
+    })
     ? pending.source
     : undefined
 }
 export function goToTopics(ref: LocalWorkspaceRef, featureId: string) {
-  const { generation } = useWorkspaceStore.getState()
-  if (!isWorkspaceTargetCurrent({ ref, generation })) return
+  const { generation, activeWorkspaceRef } = useWorkspaceStore.getState()
+  const ownerRevision = getWorkspaceOwnerRevision()
+  if (
+    activeWorkspaceRef.kind !== 'local' ||
+    !isWorkspaceTargetCurrent({ ref, generation, ownerRevision })
+  )
+    return
   const source = {
     workspacePath: ref.path,
     featureId,
     relativePath: ASSET_LIBRARY + '/' + featureId,
   }
-  pendingSources.set(ref, { generation, source })
+  pendingSources.set(activeWorkspaceRef, { generation, ownerRevision, source })
   const ui = useUIStore.getState()
   ui.showPanel('promotion')
   ui.setPromotionStage('topics')
@@ -84,7 +95,7 @@ export function goToTopics(ref: LocalWorkspaceRef, featureId: string) {
 
 // Keep only unsaved edits in renderer memory. A new activation must rescan the disk
 // and compare it with the draft's original hash, never reuse an old IPC result.
-const retainedEdits = new Map<string, { folder: string; drafts: Map<string, Draft> }>()
+const retainedEdits = new Map<string, { folder?: string; drafts: Map<string, Draft> }>()
 
 function createLibrary(
   ref: LocalWorkspaceRef,
@@ -130,9 +141,22 @@ function createLibrary(
         const folder = command.folder ?? retainedEdits.get(key)?.folder
         const result = await request({ action: 'scan', folder })
         if (!current()) return false
-        const edits = retainedEdits.get(key)
-        if (edits && result.library?.selected) edits.folder = result.library.selected.folder
-        set({ library: result.library, error: [...warnings, ...result.warnings].join('\n') })
+        const library = result.library
+        if (!library) throw Error('素材库扫描结果缺失，请刷新重试。')
+        // A listed but unreadable directory may still have a draft. Only prune confirmed absences.
+        let drafts = get().drafts
+        if (drafts.size) {
+          const present = new Set(library.folders.map((item) => item.name))
+          for (const name of library.unreadableFolders ?? []) present.add(name)
+          drafts = new Map([...drafts].filter(([name]) => present.has(name)))
+          if (drafts.size)
+            retainedEdits.set(key, {
+              folder: library.selected?.folder ?? drafts.keys().next().value,
+              drafts,
+            })
+          else retainedEdits.delete(key)
+        }
+        set({ library, drafts, error: [...warnings, ...result.warnings].join('\n') })
         if (command.action === 'create') openPromotionPage(ref, 'assets')
         return true
       } catch (error) {
@@ -168,26 +192,9 @@ function createLibrary(
   }))
 }
 
-// Sidebar and tab mount independently. Share one projection per workspace activation.
-const libraries = new WeakMap<
-  LocalWorkspaceRef,
-  { generation: number; ownerRevision: number; store: ReturnType<typeof createLibrary> }
->()
+const useProjection = createPromotionProjection(createLibrary)
 export function useAssetLibrary(ref: LocalWorkspaceRef) {
-  const generation = useWorkspaceStore((s) => s.generation)
-  const committing = useWorkspaceStore((s) => s.committing)
-  const ownerKey = useWorkspacePersistenceStore((s) => s.ownerKey)
-  const ownerRevision = getWorkspaceOwnerRevision()
-  let entry = libraries.get(ref)
-  if (!entry || entry.generation !== generation || entry.ownerRevision !== ownerRevision) {
-    entry = {
-      generation,
-      ownerRevision,
-      store: createLibrary(ref, generation, ownerRevision, ownerKey),
-    }
-    libraries.set(ref, entry)
-  }
-  const { store } = entry
+  const { store, committing } = useProjection(ref)
   const state = useStore(store)
   useEffect(() => {
     if (!committing) {

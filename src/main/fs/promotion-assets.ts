@@ -9,6 +9,7 @@ import {
   assetNameSchema,
   featureTemplate,
   promotionAssetsInputSchema,
+  type PromotionAssetSummary,
   type PromotionAsset,
   type PromotionAssetsInput,
   type PromotionAssetsResult,
@@ -26,6 +27,155 @@ function message(error: unknown) {
   if ((error as NodeJS.ErrnoException)?.code === 'EEXIST')
     return '已有同名文件或目录，请换一个名称。'
   return error instanceof Error ? error.message : '素材库操作失败'
+}
+
+function assetReader(
+  fs: FileService,
+  root: string,
+  workspacePath: string,
+  current: () => void,
+  warnings: string[],
+) {
+  const libraryPath = join(workspacePath, ASSET_LIBRARY)
+  async function directory(folder: string) {
+    current()
+    if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY, folder], false)))
+      throw Error('功能文件夹已移动或删除，请刷新素材库')
+    return join(libraryPath, folder)
+  }
+  async function file(folder: string, name: string) {
+    current()
+    if (!(await resolveSafeFile(root, [ASSET_LIBRARY, folder], name, false)))
+      throw Error('功能文件夹已移动或删除，请刷新素材库')
+    return join(libraryPath, folder, name)
+  }
+  async function text(folder: string, name: string) {
+    const path = await file(folder, name)
+    try {
+      return await fs.readTextDocument(path, 4 * 1024 * 1024)
+    } catch (error) {
+      if (isEnoent(error)) return null
+      throw error
+    }
+  }
+  async function metadata(folder: string, entries?: { name: string }[]) {
+    const items = entries ?? (await fs.readDir(await directory(folder), { showHiddenFiles: true }))
+    const matches = items.filter((item) => item.name.toLowerCase() === ASSET_METADATA)
+    // Use the actual directory entry for both reading and marking, even on case-sensitive disks.
+    if (matches.length > 1) throw Error(metadataProblem)
+    if (!matches.length) return { name: ASSET_METADATA, outdated: [], hash: null }
+    const name = matches[0].name
+    const snapshot = await text(folder, name)
+    if (!snapshot) throw Error(changed)
+    const { outdated } = assetMetadataSchema.parse(JSON.parse(snapshot.content))
+    return { name, outdated, hash: snapshot.hash }
+  }
+  async function inspect(folder: string, name: string) {
+    const path = await file(folder, name)
+    const { size, modifiedAt, createdAt } = await fs.stat(path)
+    return { path, name, size, revision: [size, modifiedAt, createdAt].join('-') }
+  }
+  // Only the library view opens a feature document. Topic scans need summaries alone.
+  async function scan(selection?: { folder?: string }) {
+    const result: PromotionLibrary = { folders: [], selected: null }
+    const summaries: PromotionAssetSummary[] = []
+    if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false)))
+      return { library: result, summaries, exists: false }
+    const entries = (await fs.readDir(libraryPath)).filter(
+      (entry) =>
+        entry.type === 'directory' &&
+        !entry.symbolicLink &&
+        assetNameSchema.safeParse(entry.name).success,
+    )
+    const selected = !selection
+      ? undefined
+      : (entries.find(
+          (entry) => entry.name.normalize('NFC') === selection.folder?.normalize('NFC'),
+        ) ?? entries[0])
+    for (const entry of entries) {
+      const folder = entry.name
+      const counts = { image: 0, gif: 0, video: 0 }
+      const available = { ...counts }
+      const assets: PromotionAsset[] = []
+      let outdatedCount = 0
+      let metadataError: string | undefined
+      try {
+        const items = await fs.readDir(await directory(folder), { showHiddenFiles: true })
+        const marked = new Map<string, string>()
+        try {
+          for (const { name, revision } of (await metadata(folder, items)).outdated)
+            marked.set(name, revision)
+        } catch {
+          metadataError = metadataProblem
+        }
+        for (const item of items) {
+          const kind = assetKind(item.name)
+          if (
+            !kind ||
+            !item.extension ||
+            item.symbolicLink ||
+            !assetNameSchema.safeParse(item.name).success
+          )
+            continue
+          let outdated = false
+          // Only stat marked items outside the open folder. Replaced files lose their flag.
+          if (selected === entry || marked.has(item.name)) {
+            try {
+              const asset = await inspect(folder, item.name)
+              outdated = marked.get(item.name) === asset.revision
+              if (outdated) outdatedCount++
+              if (selected === entry) assets.push({ ...asset, kind, outdated })
+            } catch (error) {
+              warnings.push(`${item.name} · ${message(error)}`)
+              continue
+            }
+          }
+          counts[kind]++
+          if (!outdated && !metadataError) available[kind]++
+        }
+      } catch (error) {
+        result.unreadableFolders ??= []
+        result.unreadableFolders.push(folder)
+        warnings.push(`${folder} · ${message(error)}`)
+        continue
+      }
+      summaries.push({ name: folder, available, outdatedCount, metadataError })
+      result.folders.push({ name: folder, counts, ...(outdatedCount && { outdatedCount }) })
+      if (selected !== entry) continue
+      const detail: Selected = { folder, document: null, assets }
+      try {
+        const doc = await text(folder, FEATURE_DOCUMENT)
+        if (doc) detail.document = { hash: doc.hash, content: doc.content }
+      } catch (error) {
+        detail.documentError = message(error)
+      }
+      if (metadataError) detail.metadataError = metadataError
+      result.selected = detail
+    }
+    return { library: result, summaries, exists: true }
+  }
+  return { directory, file, metadata, inspect, scan }
+}
+
+export function readPromotionAssetSummaries(
+  fs: FileService,
+  root: string,
+  assertCurrent: () => void,
+) {
+  return fs.withAccess(
+    { trustedWorkspace: { kind: 'local', rootPath: root }, assertCurrent },
+    async () => {
+      const warnings: string[] = []
+      const { summaries, exists } = await assetReader(
+        fs,
+        root,
+        root,
+        assertCurrent,
+        warnings,
+      ).scan()
+      return { summaries, exists, warnings }
+    },
+  )
 }
 
 /** Names are single segments. Resolve the whole chain without following directory grants,
@@ -49,108 +199,13 @@ export async function runPromotionAssets(
     const root = await realpath(workspacePath)
     const libraryPath = join(workspacePath, ASSET_LIBRARY)
     const warnings: string[] = []
-    async function directory(folder: string) {
-      current()
-      if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY, folder], false)))
-        throw Error('功能文件夹已移动或删除，请刷新素材库')
-      return join(libraryPath, folder)
-    }
-    async function file(folder: string, name: string) {
-      current()
-      if (!(await resolveSafeFile(root, [ASSET_LIBRARY, folder], name, false)))
-        throw Error('功能文件夹已移动或删除，请刷新素材库')
-      return join(libraryPath, folder, name)
-    }
-    async function text(folder: string, name: string) {
-      const path = await file(folder, name)
-      try {
-        return await fs.readTextDocument(path, 4 * 1024 * 1024)
-      } catch (error) {
-        if (isEnoent(error)) return null
-        throw error
-      }
-    }
-    async function metadata(folder: string) {
-      const snapshot = await text(folder, ASSET_METADATA)
-      if (!snapshot) return { outdated: [], hash: null }
-      const { outdated } = assetMetadataSchema.parse(JSON.parse(snapshot.content))
-      return { outdated, hash: snapshot.hash }
-    }
-    async function inspect(folder: string, name: string) {
-      const path = await file(folder, name)
-      const { size, modifiedAt, createdAt } = await fs.stat(path)
-      return { path, name, size, revision: [size, modifiedAt, createdAt].join('-') }
-    }
-    async function scan(preferred?: string): Promise<PromotionLibrary> {
-      const result: PromotionLibrary = { folders: [], selected: null }
-      if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false))) return result
-      const entries = (await fs.readDir(libraryPath)).filter(
-        (entry) =>
-          entry.type === 'directory' &&
-          !entry.symbolicLink &&
-          assetNameSchema.safeParse(entry.name).success,
-      )
-      const selected =
-        entries.find((entry) => entry.name.normalize('NFC') === preferred?.normalize('NFC')) ??
-        entries[0]
-      for (const entry of entries) {
-        const folder = entry.name
-        const counts = { image: 0, gif: 0, video: 0 }
-        const assets: PromotionAsset[] = []
-        let outdatedCount = 0
-        let metadataError: string | undefined
-        try {
-          const items = await fs.readDir(await directory(folder), { showHiddenFiles: true })
-          const marked = new Map<string, string>()
-          if (items.some((item) => item.name === ASSET_METADATA)) {
-            try {
-              for (const { name, revision } of (await metadata(folder)).outdated)
-                marked.set(name, revision)
-            } catch {
-              metadataError = metadataProblem
-            }
-          }
-          for (const item of items) {
-            const kind = assetKind(item.name)
-            if (
-              !kind ||
-              !item.extension ||
-              item.symbolicLink ||
-              !assetNameSchema.safeParse(item.name).success
-            )
-              continue
-            // Only stat marked items outside the open folder. Replaced files lose their flag.
-            if (selected === entry || marked.has(item.name)) {
-              try {
-                const asset = await inspect(folder, item.name)
-                const outdated = marked.get(item.name) === asset.revision
-                if (outdated) outdatedCount++
-                if (selected === entry) assets.push({ ...asset, kind, outdated })
-              } catch (error) {
-                warnings.push(`${item.name} · ${message(error)}`)
-                continue
-              }
-            }
-            counts[kind]++
-          }
-        } catch (error) {
-          warnings.push(`${folder} · ${message(error)}`)
-          continue
-        }
-        result.folders.push({ name: folder, counts, ...(outdatedCount && { outdatedCount }) })
-        if (selected !== entry) continue
-        const detail: Selected = { folder, document: null, assets }
-        try {
-          const doc = await text(folder, FEATURE_DOCUMENT)
-          if (doc) detail.document = { hash: doc.hash, content: doc.content }
-        } catch (error) {
-          detail.documentError = message(error)
-        }
-        if (metadataError) detail.metadataError = metadataError
-        result.selected = detail
-      }
-      return result
-    }
+    const { directory, file, metadata, inspect, scan } = assetReader(
+      fs,
+      root,
+      workspacePath,
+      current,
+      warnings,
+    )
     async function save(folder: string, content: string, hash: string | null) {
       const path = await file(folder, FEATURE_DOCUMENT)
       // Preserve the exact Markdown. This document does not own a sibling .assets manifest.
@@ -202,14 +257,14 @@ export async function runPromotionAssets(
       const content = JSON.stringify({ version: 1, outdated }, null, 2) + '\n'
       await verify()
       const saved = await fs.saveTextDocument({
-        filePath: await file(folder, ASSET_METADATA),
+        filePath: await file(folder, meta.name),
         content,
         expectedHash: meta.hash,
       })
       if (saved.status !== 'saved') throw Error(changed)
     }
     if (command.action === 'scan') {
-      const library = await scan(command.folder)
+      const { library } = await scan(command)
       current()
       return { success: true, library, warnings }
     }

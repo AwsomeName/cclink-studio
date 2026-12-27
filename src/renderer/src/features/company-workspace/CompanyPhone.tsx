@@ -406,7 +406,13 @@ export function CompanyPhoneDelivery({
   account,
   markdownPath,
   onManage,
+  submission,
+  affairId,
+  onCreated,
 }: {
+  submission?: WebAffair['submission']
+  affairId?: string | null
+  onCreated?: (affair: WebAffair) => void
   workspaceRef: LocalWorkspaceRef
   account: CompanyWebAccountRow
   markdownPath: string
@@ -429,18 +435,26 @@ export function CompanyPhoneDelivery({
   const generation = useRef(0)
   const contextKey = `${workspaceRef.path}\n${accountId}\n${markdownPath}`
 
+  const lookup = useRef(0)
   const loadAffair = useCallback(
     async (token: number) => {
       try {
+        const request = ++lookup.current
         const result = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
-        if (token !== generation.current) return
+        if (token !== generation.current || request !== lookup.current) return
         if (!result.success) throw new Error(result.error.message)
-        setAffair(findPhoneDelivery(result.data.affairs, accountId, markdownPath))
+        const current = findPhoneDelivery(
+          result.data.affairs.filter((item) => !affairId || item.id === affairId),
+          accountId,
+          markdownPath,
+        )
+        if (affairId && !current) throw Error('原手机投递记录不可用')
+        setAffair(current)
       } catch (reason) {
         if (token === generation.current) setError(message(reason, '投递记录暂不可用'))
       }
     },
-    [contextKey],
+    [contextKey, affairId],
   )
 
   const loadMaterials = useCallback(
@@ -449,6 +463,7 @@ export function CompanyPhoneDelivery({
         const result = await window.cclinkStudio.articlePublishing.inspectSource({
           workspaceRef,
           markdownPath,
+          submission,
         })
         if (token !== generation.current) return
         if (!result.success) throw new Error(result.error.message)
@@ -460,7 +475,7 @@ export function CompanyPhoneDelivery({
         }
       }
     },
-    [contextKey],
+    [contextKey, submission],
   )
 
   useEffect(() => {
@@ -569,8 +584,9 @@ export function CompanyPhoneDelivery({
       const picked = materials
       await assertAndroidDeviceOnline(target.serial)
       if (token !== generation.current) return
-      const created = await window.cclinkStudio.webAffairs.createAffair(
-        buildPhoneDeliveryAffairInput({
+      const created = await window.cclinkStudio.webAffairs.createAffair({
+        ...(submission && { submission }),
+        ...buildPhoneDeliveryAffairInput({
           workspaceRef,
           accountId,
           accountLabel: accountName,
@@ -579,12 +595,16 @@ export function CompanyPhoneDelivery({
           imagePaths: picked.imagePaths,
           binding: target,
         }),
-      )
+      })
       if (!created.success) throw new Error(created.error.message)
-      if (token !== generation.current) return
+      if (token !== generation.current) return onCreated?.(created.data)
       setAffair(created.data)
       setConfirmed(false)
-      await transfer(created.data, token)
+      try {
+        await transfer(created.data, token)
+      } finally {
+        onCreated?.(created.data)
+      }
     })
 
   const original = affair?.phoneDelivery?.serial
@@ -603,7 +623,9 @@ export function CompanyPhoneDelivery({
         </button>
       </header>
       {phone.error ? <p className="company-phone__error">{phone.error}</p> : null}
-      {affair && stage ? (
+      {affairId && !affair ? (
+        <p>正在核对原手机投递…</p>
+      ) : affair && stage ? (
         <div className="company-phone-delivery__progress">
           <p>
             <strong>{PHONE_STAGE_LABEL[stage]}</strong>

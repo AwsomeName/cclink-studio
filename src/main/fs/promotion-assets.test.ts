@@ -214,6 +214,30 @@ it('serializes flags, survives reopening and never alters original media', async
   })
 })
 
+it('reads and updates a case-renamed metadata file but refuses a link at the same name', async () => {
+  await create()
+  const name = 'demo.png'
+  await writeFile(join(dir, name), 'media')
+  const revision = (await scan()).selected!.assets[0].revision
+  const mark = { action: 'mark', folder, name, revision, outdated: true } as const
+  expect(await run(mark)).toMatchObject({ success: true })
+  const upper = join(dir, '.assets-meta.JSON')
+  await rename(join(dir, ASSET_METADATA), upper)
+  expect(await scan()).toMatchObject({
+    folders: [{ name: folder, outdatedCount: 1 }],
+    selected: { assets: [{ name, outdated: true }] },
+  })
+  expect(await run({ ...mark, outdated: false })).toMatchObject({ success: true })
+  expect(JSON.parse(await readFile(upper, 'utf8')).outdated).toEqual([])
+  expect((await readdir(dir)).filter((n) => n.toLowerCase() === ASSET_METADATA)).toHaveLength(1)
+  const outside = join(temp, 'external.json')
+  await rename(upper, outside)
+  await symlink(outside, upper)
+  expect((await scan()).selected?.metadataError).toBeTruthy()
+  expect(await run(mark)).toMatchObject({ success: false })
+  expect(JSON.parse(await readFile(outside, 'utf8')).outdated).toEqual([])
+})
+
 it('requires confirmation, rechecks the displayed file and uses system trash', async () => {
   await create()
   const name = 'demo.mp4'

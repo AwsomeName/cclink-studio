@@ -1,3 +1,4 @@
+import type { WritingInput, WritingResult } from '../promotion-writing'
 import type { PromotionAssetsInput, PromotionAssetsResult } from '../promotion-assets'
 import type { LocalFileInfo, LocalFileCheckMode } from '../local-open'
 import type { PresentationPreview } from './fs-schema'
@@ -371,6 +372,7 @@ export interface ClipboardCopies {
 }
 
 export interface FsApiContract {
+  promotionWriting: (input: WritingInput) => Promise<WritingResult>
   promotionAssets: (input: PromotionAssetsInput) => Promise<PromotionAssetsResult>
   pathForFile: (file: File) => string
   fileCopyRevision: () => Promise<number>
@@ -442,6 +444,10 @@ export interface FsApiContract {
 }
 
 export const fsIpc = {
+  promotionWriting: defineIpcCall<[WritingInput], WritingResult>(
+    'fs:promotionWriting',
+    'local-root',
+  ),
   promotionAssets: defineIpcCall<[PromotionAssetsInput], PromotionAssetsResult>(
     'fs:promotionAssets',
     'local-root',

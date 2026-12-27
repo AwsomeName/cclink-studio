@@ -213,6 +213,25 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(3)
   })
 
+  it('requires the foreground local workspace receipt for manuscript operations', () => {
+    const sender = createSender()
+    const fs = withAccess({ getCurrentAccessRoot: vi.fn() }) as unknown as FileService
+    registerFsIpc(fs, {} as SettingsService, trustedRendererGuard as never)
+    const write = getHandler('fs:promotionWriting')
+    const request = { workspacePath: '/project', command: { action: 'createTopic', title: '测试' } }
+    expect(() => write({ sender }, 2, request)).toThrow('工作空间已变化')
+    expect(() => write({ sender }, 3, { ...request, workspacePath: '/other' })).toThrow(
+      '当前本地项目',
+    )
+    expect(() =>
+      write({ sender }, 3, {
+        ...request,
+        command: { action: 'open', target: { platformId: 'jike', folder: '../a' } },
+      }),
+    ).toThrow()
+    expect(fs.getCurrentAccessRoot).not.toHaveBeenCalled()
+  })
+
   it('requires a fresh native selection before importing the same file into another project', async () => {
     const temp = await realpath(await mkdtemp(join(tmpdir(), 'promotion-picker-')))
     try {

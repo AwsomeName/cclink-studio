@@ -316,6 +316,12 @@ async function resolveWorkspaceId(
 ): Promise<WebAffairOperationResult<string>> {
   if (input.workspaceRef.kind !== 'local' || !workspaceStateService) return workspaceRequired()
   try {
+    if (
+      'submission' in input &&
+      input.submission &&
+      workspaceStateService.getActiveLocalWorkspace().workspacePath !== input.workspaceRef.path
+    )
+      return workspaceRequired()
     const workspaceId = await workspaceStateService.getLocalProjectId(input.workspaceRef.path)
     return workspaceId ? { success: true, data: workspaceId } : workspaceRequired()
   } catch {

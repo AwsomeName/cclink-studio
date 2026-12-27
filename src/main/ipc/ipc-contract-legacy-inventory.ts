@@ -53,6 +53,7 @@ import { hardwareIpc } from '../../shared/ipc/hardware'
 import { identityIpc } from '../../shared/ipc/identity'
 import { officialIpc } from '../../shared/ipc/official'
 import { projectOpsIpc } from '../../shared/ipc/project-ops'
+import { promotionTopicsIpc } from '../../shared/promotion-topics'
 import { remoteIpc } from '../../shared/ipc/remote'
 import { runtimeComponentsIpc } from '../../shared/ipc/runtime-components'
 import { settingsIpc } from '../../shared/ipc/settings'
@@ -124,6 +125,14 @@ function expandInvokeGroup(group: InvokeInventoryGroup): IpcInvokeContractInvent
 
 /** P0-P4 收敛范围的现行 invoke 库存；不能用下面的 legacy allowlist 替代。 */
 export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] = [
+  ...expandInvokeGroup({
+    owner: 'PromotionTopics',
+    definitionFile: 'src/shared/promotion-topics.ts',
+    definitionName: 'promotionTopicsIpc',
+    definitions: promotionTopicsIpc,
+    handlerFiles: ['src/main/promotion/topic-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
   ...expandInvokeGroup({
     owner: 'OwnerDirectory',
     definitionFile: 'src/shared/ipc/owner-directory.ts',

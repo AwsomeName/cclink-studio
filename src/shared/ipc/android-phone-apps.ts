@@ -127,3 +127,7 @@ export function phoneAppForLegacyName(name: string): PhoneAppEntry | null {
     ) ?? null
   )
 }
+
+export function isPhoneDeliveryImage(path: string) {
+  return /\.(png|jpe?g|gif|webp|bmp|heic)$/iu.test(path)
+}

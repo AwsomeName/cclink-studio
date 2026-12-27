@@ -1,3 +1,4 @@
+import { getWritingSave } from '../../features/promotion/writing-store'
 import { updateSearch } from '../../features/global-search/search-store'
 import { macKeyboard, macShortcut } from '@shared/keybindings'
 import { runBrowserFind } from '../../features/browser/browser-find-controller'
@@ -161,6 +162,7 @@ export function createWorkbenchCommands(standard = false): Command[] {
         const enabled =
           (tab?.type === 'editor' && Boolean(getEditorContextSurface(tab.id)?.save)) ||
           (tab?.type === 'workspace-home' && Boolean(getEmbeddedEditorSurface()?.save)) ||
+          (tab?.type === 'promotion' && Boolean(getWritingSave(tab))) ||
           (tab?.type === 'remote-file' && Boolean(getRemoteFileDraft(tab.id))) ||
           (tab?.type === 'media-production' && Boolean(getMediaProjectDraft(tab.id))) ||
           (tab?.type === 'scheduled-task' && Boolean(getScheduledTaskDraft(tab.id))) ||
@@ -178,6 +180,12 @@ export function createWorkbenchCommands(standard = false): Command[] {
         if (tab?.type === 'workspace-home') {
           const save = getEmbeddedEditorSurface()?.save
           if (!save) throw new Error('当前编辑器尚未就绪')
+          await save()
+          return
+        }
+        if (tab?.type === 'promotion' && tab.writing) {
+          const save = getWritingSave(tab)
+          if (!save) throw Error('当前稿件尚未就绪')
           await save()
           return
         }

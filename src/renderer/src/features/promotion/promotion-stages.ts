@@ -1,13 +1,14 @@
+import { writingTabSchema, type WritingTabRef } from '@shared/promotion-writing'
+
 /** Stages with a dedicated promotion tab include a description. */
 export const promotionStages = [
   {
     id: 'topics',
     label: '选题与排期',
     description: '整理本项目要写的主题、目标读者和计划发布时间。',
-    unavailable: '暂未提供选题管理和排期日历。',
   },
-  { id: 'drafts', label: '稿件' },
-  { id: 'publish', label: '发布' },
+  { id: 'drafts', label: '稿件', description: '按主题与平台写稿' },
+  { id: 'publish', label: '发布', description: '全部投稿记录' },
   {
     id: 'assets',
     label: '素材与产品资料',
@@ -29,5 +30,12 @@ export function promotionPage(id: unknown) {
   return promotionStages.find(
     (stage): stage is Extract<Stage, { description: string }> =>
       stage.id === id && 'description' in stage,
+  )
+}
+
+export function validPromotion(stage: unknown, writing?: WritingTabRef) {
+  return (
+    promotionPage(stage) &&
+    (writing === undefined || (stage === 'drafts' && writingTabSchema.safeParse(writing).success))
   )
 }

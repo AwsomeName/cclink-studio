@@ -1,3 +1,4 @@
+import { useWritingContext } from '../promotion/writing-context'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -131,6 +132,42 @@ function createHarness(conversation = createConversation()) {
 }
 
 describe('conversation-run-controller', () => {
+  it('snapshots the manuscript context for immediate and queued turns without changing the input', async () => {
+    const chat = createConversation()
+    chat.runtime.workspaceRef = { kind: 'local', path: '/project' }
+    useWritingContext.setState(
+      {
+        tabId: 'tab',
+        workspacePath: '/project',
+        conversationId: chat.id,
+        topic: '新手入门',
+        platformId: 'zhihu',
+        mode: 'body',
+        folder: '宣发稿件/知乎/文章',
+      },
+      true,
+    )
+    try {
+      const { controller, agentApi, store } = createHarness(chat)
+      await controller.send('修改')
+      expect(agentApi.sendMessage).toHaveBeenCalledWith(
+        chat.id,
+        expect.objectContaining({
+          message: expect.stringMatching(/新手入门.*问答体.*正文模式.*正文\.md.*\n修改/),
+        }),
+      )
+      expect(store.submitUserMessage).toHaveBeenCalledWith('修改', chat.id, [])
+      const queued = createHarness({ ...chat, loading: true })
+      await queued.controller.send('再改')
+      expect(queued.store.enqueueMessage).toHaveBeenCalledWith(
+        expect.stringContaining('正文.md'),
+        chat.id,
+      )
+    } finally {
+      useWritingContext.setState(null, true)
+    }
+  })
+
   it('submits a local pasted file as complete text and restores the same draft on failure', async () => {
     const input = withPastedText('找原因', [
       { id: 1, text: '第一行\n' + '内容\r\n'.repeat(40) + '  ' },

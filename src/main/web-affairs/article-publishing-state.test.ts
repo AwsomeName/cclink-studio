@@ -1905,6 +1905,24 @@ describe('article publishing persistent state', () => {
     expect(await created.service.createArticlePublishingAffair(input, randomUUID())).toMatchObject({
       success: false,
     })
+    const original = (Reflect.get(created.service, 'snapshot') as WebAffairSnapshot).affairs[0]
+    const asset = original.articlePublishing!.assets[0]
+    const prior = asset.status
+    asset.status = 'result-unknown'
+    expect(await created.service.createArticlePublishingAffair(input, WORKSPACE_ID)).toMatchObject({
+      success: false,
+    })
+    asset.status = prior
+    original.submission = {
+      key: 'submission-' + 'a'.repeat(64),
+      path: directory,
+      markdownPath: sourcePath,
+      platform: 'csdn',
+    }
+    expect(await created.service.createArticlePublishingAffair(input, WORKSPACE_ID)).toMatchObject({
+      success: false,
+    })
+    delete original.submission
     const revision = await created.service.createArticlePublishingAffair(input, WORKSPACE_ID)
     expect(revision.success).toBe(true)
     if (!revision.success) throw new Error(revision.error.message)

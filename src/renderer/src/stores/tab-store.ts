@@ -1,3 +1,7 @@
+import {
+  matchesPublishingTab,
+  restorablePublishingTab,
+} from '../features/article-publishing/article-publishing-tab'
 import { hostIdFromScope } from '@shared/hosts'
 import { ownsEditorDraft } from '../utils/owns-editor-draft'
 import {
@@ -5,7 +9,8 @@ import {
   readTaskEdits,
 } from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
-import { promotionPage } from '../features/promotion/promotion-stages'
+import { manuscriptPath, type WritingTabRef } from '@shared/promotion-writing'
+import { validPromotion } from '../features/promotion/promotion-stages'
 import { fileExtension } from '@shared/file-types'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { useWorkspaceStore, workspaceSettingsTitle } from './workspace-store'
@@ -299,6 +304,10 @@ function insertNewOrdinaryTab(tabs: Tab[], activeTabId: string | null, newTab: T
   return next
 }
 
+function writingKey(writing?: WritingTabRef) {
+  return writing && manuscriptPath(writing)
+}
+
 function normalizeTabsSnapshot(
   value: unknown,
   workspaceRef?: WorkspaceRef,
@@ -320,7 +329,7 @@ function normalizeTabsSnapshot(
     .filter(
       (tab) =>
         tab.type !== 'promotion' ||
-        (tab.workspaceRef?.kind === 'local' && promotionPage(tab.promotionStage)),
+        (tab.workspaceRef?.kind === 'local' && validPromotion(tab.promotionStage, tab.writing)),
     )
     .filter(
       (tab) =>
@@ -328,12 +337,7 @@ function normalizeTabsSnapshot(
         Boolean(readTaskEdits(tab)) ||
         (typeof tab.scheduledTask?.taskId === 'string' && Boolean(tab.scheduledTask.taskId)),
     )
-    .filter(
-      (tab) =>
-        tab.type !== 'article-publishing' ||
-        (typeof tab.articlePublishing?.affairId === 'string' &&
-          Boolean(tab.articlePublishing.affairId)),
-    )
+    .filter(restorablePublishingTab)
     .filter(isRestorableMessageImageTab)
     .map((tab) =>
       tab.messageImage ? { ...tab, messageImage: normalizeMessageImage(tab.messageImage) } : tab,
@@ -359,7 +363,25 @@ function normalizeTabsSnapshot(
     const key = botKey(tab)
     if (key && (!botPages.has(key) || tab.id === parsed.activeTabId)) botPages.set(key, tab)
   }
+  const writingPages = new Map<string, Tab>()
+  const pageKey = (tab: Tab) => JSON.stringify([homeKey(tab), writingKey(tab.writing)])
+  for (const tab of restored) {
+    if (tab.type !== 'promotion' || tab.promotionStage !== 'drafts') continue
+    const key = pageKey(tab)
+    if (!writingPages.has(key) || tab.id === parsed.activeTabId) writingPages.set(key, tab)
+  }
   const tabs = restored
+    .filter(
+      (tab) =>
+        tab.type !== 'promotion' ||
+        tab.promotionStage !== 'drafts' ||
+        writingPages.get(pageKey(tab)) === tab,
+    )
+    .map((tab) =>
+      tab.type === 'promotion' && tab.writing
+        ? { ...tab, dirty: Boolean(tab.writing.outline || tab.writing.body) }
+        : tab,
+    )
     .filter((tab) => {
       const key = botKey(tab)
       return !key || botPages.get(key) === tab
@@ -399,9 +421,7 @@ function saveStoredTabs(state: TabState): void {
   try {
     if (isWorkspaceStateRestoring()) return
     const allTabs = state.tabs
-      .filter(
-        (tab) => tab.type !== 'article-publishing' || Boolean(tab.articlePublishing?.affairId),
-      )
+      .filter(restorablePublishingTab)
       .filter(isRestorableMessageImageTab)
       .filter(isRestorableBrowserTab)
       .map(normalizePersistedTab)
@@ -489,6 +509,7 @@ interface OpenTabOptions {
   /** 文章发布事务控制页 */
   articlePublishing?: Tab['articlePublishing']
   promotionStage?: Tab['promotionStage']
+  writing?: WritingTabRef
   /** 内置 Agent 角色定义详情 */
   agentRole?: Tab['agentRole']
   /** 宣发视频工程详情 */
@@ -574,6 +595,7 @@ interface TabState {
   updateTabTitle: (id: string, title: string) => void
   /** 更新 Tab dirty 状态 */
   setRemoteTextPreview: (id: string, available: boolean) => void
+  updateWriting: (id: string, update: (writing: WritingTabRef) => WritingTabRef) => void
   updateTabDirty: (id: string, dirty: boolean) => void
   setTabLayout: (id: string, layout: 'standard' | 'focus') => void
   /** 远程文件或目录重命名后同步相关 Tab。 */
@@ -725,6 +747,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       webAffair,
       articlePublishing,
       promotionStage,
+      writing,
       agentRole,
       mediaProject,
       companyWorkspace,
@@ -738,7 +761,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     const resolvedWorkspaceRef = workspaceRef ?? active
     if (
       type === 'promotion' &&
-      (resolvedWorkspaceRef.kind !== 'local' || !promotionPage(promotionStage))
+      (resolvedWorkspaceRef.kind !== 'local' || !validPromotion(promotionStage, writing))
     )
       return
     const key = workspaceRefKey(active)
@@ -856,7 +879,10 @@ export const useTabStore = create<TabState>((set, get) => ({
       // forceNew 跳过允许多开的 Tab 去重
       if (type === 'promotion') {
         const existing = scoped.find(
-          (tab) => tab.type === type && tab.promotionStage === promotionStage,
+          (tab) =>
+            tab.type === type &&
+            tab.promotionStage === promotionStage &&
+            writingKey(tab.writing) === writingKey(writing),
         )
         if (existing) return { activeTabId: existing.id }
       }
@@ -867,6 +893,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       }
       if (
         !forceNew ||
+        (type === 'article-publishing' && articlePublishing?.submission) ||
         type === 'workspace-home' ||
         type === 'app-development' ||
         type === 'workspace-apps' ||
@@ -1065,12 +1092,26 @@ export const useTabStore = create<TabState>((set, get) => ({
         } else if (type === 'article-publishing' && articlePublishing) {
           const existing = scoped.find((tab) => {
             if (tab.type !== 'article-publishing' || !tab.articlePublishing) return false
-            if (articlePublishing.affairId) {
-              return tab.articlePublishing.affairId === articlePublishing.affairId
-            }
-            return tab.articlePublishing.affairId === null
+            return matchesPublishingTab(tab.articlePublishing, articlePublishing)
           })
-          if (existing) return { activeTabId: existing.id }
+          if (existing) {
+            const bind =
+              articlePublishing.affairId &&
+              ((articlePublishing.submission &&
+                (!existing.articlePublishing?.submission ||
+                  existing.articlePublishing.affairId !== articlePublishing.affairId)) ||
+                (articlePublishing.fromPromotion &&
+                  !existing.articlePublishing?.fromPromotion &&
+                  !existing.articlePublishing?.submission))
+            return {
+              activeTabId: existing.id,
+              ...(bind && {
+                tabs: state.tabs.map((tab) =>
+                  tab.id === existing.id ? { ...tab, articlePublishing, title } : tab,
+                ),
+              }),
+            }
+          }
         } else if (type === 'media-production' && mediaProject) {
           const targetVersion = mediaProject.versionId ?? 'current'
           const existing = scoped.find(
@@ -1120,7 +1161,12 @@ export const useTabStore = create<TabState>((set, get) => ({
         webResource,
         webAffair,
         articlePublishing,
-        ...(type === 'promotion' ? { promotionStage } : {}),
+        ...(type === 'promotion'
+          ? {
+              promotionStage,
+              ...(writing ? { writing, dirty: Boolean(writing.outline || writing.body) } : {}),
+            }
+          : {}),
         agentRole,
         mediaProject,
         companyWorkspace,
@@ -1422,6 +1468,14 @@ export const useTabStore = create<TabState>((set, get) => ({
           ? { ...tab, remoteTextPreview: available || undefined }
           : tab,
       ),
+    })),
+  updateWriting: (id, update) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id || tab.type !== 'promotion' || !tab.writing) return tab
+        const writing = update(tab.writing)
+        return { ...tab, writing, dirty: Boolean(writing.outline || writing.body) }
+      }),
     })),
   updateTabDirty: (id, dirty) =>
     set((state) => ({

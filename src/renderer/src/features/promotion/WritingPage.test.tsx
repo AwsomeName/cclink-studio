@@ -1,0 +1,342 @@
+import { captureClosedTabEntry } from '../tab-recovery/recently-closed-model'
+import { closeTabWithDraftPolicy } from '../../utils/close-tab'
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { localWorkspaceRef } from '@shared/workspace-ref'
+import {
+  newNode,
+  outlineMarkdown,
+  parseOutline,
+  manuscriptPath,
+  type WritingIndex,
+  type WritingInput,
+  type WritingPacket,
+  type WritingTarget,
+} from '@shared/promotion-writing'
+import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { buildAgentConversationWorkspaceSnapshot } from '../agent-conversations/conversation-workspace-state'
+import { WritingSidebar, FinalManuscripts } from './WritingSidebar'
+import { WritingPage } from './WritingPage'
+import { useWritingContext, writingMessage } from './writing-context'
+import { handoffEvent, openManuscript } from './writing-store'
+import { setWorkspaceStateRef } from '../../utils/workspace-state'
+
+const container = document.createElement('div')
+let root: ReturnType<typeof createRoot>
+const tabs = useTabStore.getState
+const agent = useAgentStore.getState
+let ref = localWorkspaceRef('/project')
+let index: WritingIndex
+const first = { folder: '主题一', platformId: 'zhihu', topicId: '1' } as const
+const second = { folder: '主题一', platformId: 'juejin', topicId: '1' } as const
+const third = { folder: '主题二', platformId: 'zhihu', topicId: '2' } as const
+let packets: Map<string, WritingPacket>
+const writing = vi.fn()
+const assets = vi.fn()
+const find = (css: string) => container.querySelector<HTMLElement>(css)!
+const click = async (css: string) => act(async () => find(css).click())
+const press = async (text: string, scope = '.pw') =>
+  act(async () => {
+    const button = [...container.querySelectorAll<HTMLButtonElement>(scope + ' button')].find((b) =>
+      b.textContent?.includes(text),
+    )
+    expect(button, '按钮 ' + text).toBeDefined()
+    button!.click()
+  })
+const fill = async (css: string, value: string) =>
+  act(async () => {
+    const el = find(css)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+function Shell() {
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const stage = useUIStore((s) => s.promotionStage)
+  if (workspace.kind !== 'local') return null
+  return (
+    <>
+      {stage === 'drafts' ? (
+        <WritingSidebar key={workspace.path} workspaceRef={workspace} />
+      ) : (
+        <FinalManuscripts workspaceRef={workspace} />
+      )}
+      <WritingPage />
+    </>
+  )
+}
+function packet(target: WritingTarget) {
+  return packets.get(manuscriptPath(target))!
+}
+beforeEach(async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  ref = localWorkspaceRef('/project')
+  setWorkspaceStateRef(ref)
+  index = {
+    version: 1,
+    topics: [
+      { id: '1', title: '功能测试', scheduled: true, featureFolder: '功能 A' },
+      { id: '2', title: '演示视频', scheduled: true, featureFolder: '功能 B' },
+      { id: '3', title: '预告', scheduled: true },
+    ],
+    drafts: [first, second, third],
+  }
+  packets = new Map(
+    index.drafts.map((draft, i) => [
+      manuscriptPath(draft),
+      {
+        outline: {
+          content: outlineMarkdown({
+            title: draft.folder,
+            audience: '',
+            angle: '',
+            nodes: [newNode()],
+          }),
+          hash: 'b'.repeat(64),
+        },
+        body: { content: '', hash: 'a'.repeat(64) },
+        files: ['大纲.md', '正文.md'],
+        conversationId: 'writing-' + String(i).repeat(64),
+      },
+    ]),
+  )
+  writing.mockReset().mockImplementation(async ({ command }: WritingInput) => {
+    const result = { success: true, index }
+    if (command.action === 'scan') return result
+    if (command.action === 'createTopic') {
+      index = {
+        ...index,
+        topics: [...index.topics, { id: 'temp', title: command.title, scheduled: false }],
+      }
+      return { ...result, index, topicId: 'temp' }
+    }
+    if (command.action === 'create') {
+      const target = { folder: '临时稿', platformId: command.platformId }
+      index = { ...index, drafts: [...index.drafts, { ...target, topicId: command.topicId }] }
+      packets.set(manuscriptPath(target), {
+        ...packet(first),
+        conversationId: 'writing-' + 'e'.repeat(64),
+      })
+      return { ...result, index, target, packet: packet(target) }
+    }
+    const { target } = command
+    let data = packet(target)
+    if (command.action === 'insert') {
+      const inserted = data.files.includes(command.name) ? '副本-' + command.name : command.name
+      data = { ...data, files: [...data.files, inserted] }
+      packets.set(manuscriptPath(target), data)
+      return { ...result, target, packet: data, inserted }
+    }
+    if (command.action === 'save') {
+      data = { ...data, [command.mode]: { content: command.content, hash: 'c'.repeat(64) } }
+      packets.set(manuscriptPath(target), data)
+    }
+    if (command.action === 'finalize') {
+      index = {
+        ...index,
+        drafts: index.drafts.map((d) =>
+          manuscriptPath(d) === manuscriptPath(target) ? { ...d, final: command.expected } : d,
+        ),
+      }
+    }
+    return { success: true, index, target, packet: data }
+  })
+  assets.mockReset().mockImplementation(async ({ command }) => {
+    const folder = command.folder || '功能 A'
+    return {
+      success: true,
+      warnings: [],
+      library: {
+        folders: [{ name: '功能 A' }, { name: '功能 B' }],
+        selected: {
+          folder,
+          assets: [{ name: folder + '.mp4', kind: 'video', path: folder, revision: 'rev' }],
+        },
+      },
+    }
+  })
+  vi.stubGlobal('cclinkStudio', {
+    fs: { promotionWriting: writing, promotionAssets: assets },
+    dialog: { showMessageBox: vi.fn().mockResolvedValue({ response: 1 }) },
+  })
+  useWorkspaceStore.setState({ activeWorkspaceRef: ref, committing: false })
+  useUIStore.setState({
+    ...useUIStore.getInitialState(),
+    activePanel: 'promotion',
+    promotionStage: 'drafts',
+  })
+  useTabStore.setState(useTabStore.getInitialState())
+  useAgentStore.setState(useAgentStore.getInitialState())
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () => root.render(<Shell />))
+})
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
+it('filters schedule, opens the grid, creates a temporary topic and initializes one outline Tab', async () => {
+  await click('[aria-label="选择主题"]')
+  await press('待写稿', '.pw-picker')
+  expect(find('.pw-picker').textContent).toContain('预告')
+  expect(find('.pw-picker').textContent).not.toContain('功能测试')
+  await press('全部', '.pw-picker')
+  await fill('[aria-label="搜索主题"]', '功能 B')
+  await click('.pw-picker .pw-topic')
+  expect(tabs().getActiveTab()?.writing?.topicId).toBe('2')
+  expect(find('.pw-box').textContent).toContain('功能 B.mp4')
+  await press('全部主题')
+  expect(container.querySelectorAll('.pw-grid button')).toHaveLength(3)
+  await click('.pw-grid button')
+  expect(tabs().getActiveTab()?.writing?.topicId).toBe('1')
+  await press('临时主题')
+  await fill('[aria-label="临时主题标题"]', '即时写稿')
+  await press('创建主题')
+  expect(find('.pw-current').textContent).toContain('即时写稿')
+  await press('新增平台')
+  await press('小红书', '.pw-picker')
+  expect(tabs().getActiveTab()?.writing).toMatchObject({
+    mode: 'outline',
+    platformId: 'xiaohongshu',
+  })
+})
+it('binds one conversation and independent mode per folder, reverses sidebar selection and survives hydration', async () => {
+  await click('button.pw-draft')
+  const a = tabs().getActiveTab()!
+  const id = agent().activeConversationId
+  expect(id).toBe(packet(first).conversationId)
+  expect(writingMessage('润色', id, ref)).toMatch(/功能测试.*问答体.*大纲模式/)
+  await press('正文模式')
+  await fill('.pw-body', '正文草稿')
+  await act(async () => agent().setInput('半句话 A', id))
+  await act(async () => openManuscript(ref, second, '功能测试'))
+  expect(agent().activeConversationId).toBe(packet(second).conversationId)
+  expect(agent().input).toBe('')
+  expect(tabs().getActiveTab()?.writing?.mode).toBe('outline')
+  expect(writingMessage('润色', id, ref)).toBe('润色')
+  await act(async () => agent().setInput('半句话 B'))
+  await act(async () => openManuscript(ref, third, '演示视频'))
+  expect(find('.pw-box').textContent).toContain('功能 B.mp4')
+  await act(async () => tabs().activateTab(a.id))
+  expect(find('.pw-current').textContent).toContain('功能测试')
+  expect(find('.pw-box').textContent).toContain('功能 A.mp4')
+  expect(assets.mock.calls.every(([input]) => input.command.action === 'scan')).toBe(true)
+  expect(writingMessage('润色', id, ref)).toMatch(/正文模式.*正文.md/)
+  await act(async () => openManuscript(ref, first, '功能测试'))
+  expect(tabs().tabs.filter((t) => t.writing)).toHaveLength(3)
+  expect(agent().input).toBe('半句话 A')
+  expect((find('.pw-body') as HTMLTextAreaElement).value).toBe('正文草稿')
+  const saved = JSON.parse(JSON.stringify({ tabs: tabs().tabs, activeTabId: a.id }))
+  const history = JSON.parse(
+    JSON.stringify(buildAgentConversationWorkspaceSnapshot(agent(), ref.path)),
+  )
+  const other = localWorkspaceRef('/other')
+  const switchProject = (project: typeof ref) => {
+    setWorkspaceStateRef(project)
+    useWorkspaceStore.setState((s) => ({
+      activeWorkspaceRef: project,
+      generation: s.generation + 1,
+    }))
+  }
+  await act(async () => {
+    switchProject(other)
+    useAgentStore.setState(useAgentStore.getInitialState())
+    tabs().hydrateFromWorkspaceState(saved, { workspaceRef: other })
+  })
+  expect(tabs().tabs.some((t) => t.writing)).toBe(false)
+  expect(useWritingContext.getState()).toBeNull()
+  expect(writingMessage('草稿', id, other)).toBe('草稿')
+  await act(async () => {
+    switchProject(ref)
+    agent().hydrateFromWorkspaceState(history, { workspaceRef: ref })
+    tabs().hydrateFromWorkspaceState(
+      { ...saved, tabs: [...saved.tabs, { ...a, id: 'dup' }] },
+      { workspaceRef: ref },
+    )
+  })
+  expect(tabs().tabs.filter((t) => t.writing)).toHaveLength(3)
+  expect(tabs().getActiveTab()?.dirty).toBe(true)
+  expect((find('.pw-body') as HTMLTextAreaElement).value).toBe('正文草稿')
+  expect(agent().input).toBe('半句话 A')
+  expect(agent().conversations[packet(second).conversationId].input).toBe('半句话 B')
+})
+it('edits, orders, inserts at the selected node/caret, saves both files and hands off only on explicit finalization', async () => {
+  await click('button.pw-draft')
+  await fill('[aria-label="主标题"]', '标题')
+  await press('添加大纲节点')
+  await fill('[aria-label="小标题 2"]', '第二章')
+  await fill('[aria-label="要点 2"]', '正文内容')
+  await press('插入', '.pw-box')
+  await click('.pw-node:last-of-type [title="上移"]')
+  await press('生成正文框架')
+  const body = find('.pw-body') as HTMLTextAreaElement
+  expect(body.value).toContain('## 第二章')
+  expect(body.value).toContain('功能 A.mp4')
+  await fill('.pw-body', '新的正文')
+  await press('插入', '.pw-box')
+  expect(body.value).toContain('功能 A.mp4')
+  expect(find('footer').textContent).toContain('功能 A.mp4')
+  await press('保存', '.pw-page')
+  expect(tabs().getActiveTab()?.dirty).toBe(false)
+  expect(parseOutline(packet(first).outline.content)?.nodes[0]).toEqual({
+    heading: '第二章',
+    points: '正文内容',
+    assets: ['功能 A.mp4'],
+  })
+  expect(packet(first).body.content).toContain('新的正文')
+  expect(find('.pw-page').textContent).not.toMatch(/账号|登录|执行计划|发布步骤|投稿日志/)
+  const sent = vi.fn()
+  window.addEventListener(handoffEvent, sent, { once: true })
+  await press('定稿并送入')
+  expect(useUIStore.getState().promotionStage).toBe('publish')
+  expect(sent.mock.calls[0][0].detail).toEqual({
+    platformId: 'zhihu',
+    folderPath: manuscriptPath(first),
+    workspacePath: ref.path,
+  })
+  expect(find('.pw-ready').textContent).toContain(manuscriptPath(first))
+})
+it('keeps dirty Markdown on conflict, protects existing body during sync, and ignores late open responses', async () => {
+  await click('button.pw-draft')
+  await press('正文模式')
+  await fill('.pw-body', '保留草稿')
+  await press('大纲模式')
+  await press('同步正文框架')
+  await press('取消', '.pw-sync')
+  packet(first).body = { hash: 'd'.repeat(64), content: '外部版本' }
+  await press('刷新', '.pw-page')
+  await press('保存', '.pw-page')
+  expect(find('.pw-conflict').textContent).toContain('外部修改')
+  expect(tabs().getActiveTab()?.writing?.body?.content).toBe('保留草稿')
+  expect(writing.mock.calls.some(([i]) => i.command.action === 'save')).toBe(false)
+  let resolve!: () => void
+  writing.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = () => done({ success: true, index, packet: packet(second) })
+      }),
+  )
+  await act(async () => openManuscript(ref, second, '功能测试'))
+  await act(async () => openManuscript(ref, third, '演示视频'))
+  await act(async () => resolve())
+  expect(agent().activeConversationId).toBe(packet(third).conversationId)
+  expect(find('.pw-current').textContent).toContain('演示视频')
+})
+
+it('keeps a dirty tab on cancelled close and never restores discarded text from recent history', async () => {
+  await click('button.pw-draft')
+  await press('正文模式')
+  await fill('.pw-body', '待保存')
+  const tab = tabs().getActiveTab()!
+  const snapshot = captureClosedTabEntry(tab, 0, undefined)?.snapshot
+  expect(snapshot?.writing).toMatchObject({ mode: 'body', folder: first.folder })
+  expect(snapshot?.writing?.body).toBeUndefined()
+  await act(async () => {
+    expect(await closeTabWithDraftPolicy(tab.id)).toBe(false)
+  })
+  expect(tabs().getActiveTab()?.writing?.body?.content).toBe('待保存')
+  expect(window.cclinkStudio.dialog.showMessageBox).toHaveBeenCalledOnce()
+})

@@ -528,7 +528,7 @@ export function WorkbenchContent({
               <WebAffairDraftTab tab={activeTab} />
             )}
             {activeTab.type === 'article-publishing' && activeTab.articlePublishing && (
-              <ArticlePublishingTab tab={activeTab} />
+              <ArticlePublishingTab key={activeTab.id} tab={activeTab} />
             )}
             {activeTab.type === 'media-production' && activeTab.mediaProject && (
               <MediaProductionTab tab={activeTab} />

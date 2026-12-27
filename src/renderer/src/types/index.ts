@@ -193,6 +193,7 @@ export interface Tab {
   tabScope?: string
   hubPath?: string[]
   promotionStage?: PromotionPage
+  writing?: import('@shared/promotion-writing').WritingTabRef
   productSelection?: string
   /** The object whose reference is being read, when the selection was not opened at its source. */
   productVia?: string
@@ -354,6 +355,9 @@ export interface Tab {
   articlePublishing?: {
     affairId: string | null
     draftKey?: string
+    phone?: boolean
+    fromPromotion?: true
+    submission?: import('@shared/article-publishing/submission').SubmissionRef
     /** Company 宣发预填；仅新建页消费一次，仍由用户在原发布页确认后执行。 */
     prefill?: { markdownPath: string; platform: string; accountId: string }
   }

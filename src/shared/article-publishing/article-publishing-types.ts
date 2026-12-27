@@ -1,3 +1,9 @@
+import type {
+  InspectManuscriptInput,
+  Manuscript,
+  SubmissionPlatform,
+  SubmissionRef,
+} from './submission'
 import type { WorkspaceRef } from '../workspace-ref'
 import type { WebAffair, WebAffairOperationResult } from '../web-affairs/web-affair-types'
 
@@ -307,7 +313,7 @@ export interface ArticlePublishingState {
     authorizedAt: string
   }
   composer?: ArticlePublishingComposer
-  adapterId: 'csdn' | 'zhihu' | 'juejin' | 'xiaohongshu' | 'weibo' | 'toutiao' | 'bilibili' | 'jike'
+  adapterId: SubmissionPlatform
   adapterVersion: 1
   source: {
     markdownPath: string
@@ -366,6 +372,7 @@ export interface ArticlePublishingState {
 }
 
 export interface ArticlePublishingSourcePreview {
+  phoneImagePaths?: string[]
   platformFields?: Partial<Record<'csdn' | 'zhihu', import('./final-draft').FinalDraftFields>>
   source: ArticlePublishingState['source']
   title: string
@@ -376,6 +383,7 @@ export interface ArticlePublishingSourcePreview {
 }
 
 export interface InspectArticlePublishingSourceInput {
+  submission?: SubmissionRef
   workspaceRef: WorkspaceRef
   markdownPath: string
 }
@@ -391,6 +399,8 @@ export interface CreateArticlePublishingTaskInput extends InspectArticlePublishi
 }
 
 export interface StartArticlePublishingTaskInput {
+  /** Apply project confirmation to an older task opened from promotion. */
+  fromPromotion?: true
   csdnRetry?: {
     previousEffectKey: string
     observedGeneration: number
@@ -461,6 +471,7 @@ export interface ReduceArticlePublishingTagsInput extends ManageArticlePublishin
 }
 
 export interface ArticlePublishingApiContract {
+  inspectManuscript(input: InspectManuscriptInput): Promise<WebAffairOperationResult<Manuscript>>
   reduceTags(input: ReduceArticlePublishingTagsInput): Promise<WebAffairOperationResult<WebAffair>>
   verifyPublishedResult(
     input: ManageArticlePublishingRuntimeInput,

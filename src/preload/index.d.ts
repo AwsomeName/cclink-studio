@@ -141,6 +141,7 @@ export interface CCLinkStudioAPI {
 
   workbenchWindow: WorkbenchMainWindowApiContract
 
+  promotionTopics: import('../shared/promotion-topics').PromotionTopicsApi
   scheduledTasks: ScheduledTasksApiContract
   ownerDirectories: {
     list: () => Promise<{ items: import('../shared/owner/affair').Affair[]; errors: string[] }>
