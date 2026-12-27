@@ -10,7 +10,12 @@ vi.mock('electron', () => ({
   Menu: { buildFromTemplate: mocks.buildFromTemplate },
 }))
 
-import { buildBrowserContextMenuTemplate, normalizeBrowserContext } from './browser-context-menu'
+import {
+  buildBrowserContextMenuTemplate,
+  buildRendererContextMenuTemplate,
+  installRendererContextMenu,
+  normalizeBrowserContext,
+} from './browser-context-menu'
 
 function context() {
   return normalizeBrowserContext(
@@ -233,4 +238,198 @@ it('offers checked image actions and omits open-image on the direct image docume
   expect(embedded.find((i) => i.id === 'copy-image')?.enabled).toBe(false)
   expect(embedded.map((i) => i.id)).toContain('open-image')
   expect(embedded.map((i) => i.id)).not.toContain('copy-saved-image-path')
+})
+
+describe('renderer native editing context menu', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('builds standard editing items for editable inputs and respects editFlags', () => {
+    const wc = webContents()
+    const template = buildRendererContextMenuTemplate({
+      params: {
+        isEditable: true,
+        formControlType: 'text-area',
+        editFlags: {
+          canUndo: true,
+          canRedo: false,
+          canCut: true,
+          canCopy: true,
+          canPaste: false,
+          canDelete: true,
+          canSelectAll: true,
+          canEditRichly: false,
+        },
+      },
+      webContents: wc as never,
+      validate: () => true,
+    })
+
+    expect(template.filter((item) => item.type !== 'separator').map((item) => item.id)).toEqual([
+      'undo',
+      'redo',
+      'cut',
+      'copy',
+      'paste',
+      'delete',
+      'select-all',
+    ])
+    expect(template.find((item) => item.id === 'paste')?.enabled).toBe(false)
+    expect(template.find((item) => item.id === 'undo')?.enabled).toBe(true)
+
+    template.find((item) => item.id === 'paste')?.click?.({} as never, {} as never, {} as never)
+    template.find((item) => item.id === 'undo')?.click?.({} as never, {} as never, {} as never)
+    expect(wc.paste).toHaveBeenCalledOnce()
+    expect(wc.undo).toHaveBeenCalledOnce()
+  })
+
+  it('omits cut and copy for password inputs while keeping paste and select-all', () => {
+    const wc = webContents()
+    const template = buildRendererContextMenuTemplate({
+      params: {
+        isEditable: true,
+        formControlType: 'input-password',
+        editFlags: {
+          canUndo: false,
+          canRedo: false,
+          canCut: true,
+          canCopy: true,
+          canPaste: true,
+          canDelete: true,
+          canSelectAll: true,
+          canEditRichly: false,
+        },
+      },
+      webContents: wc as never,
+      validate: () => true,
+    })
+
+    const ids = template.filter((item) => item.type !== 'separator').map((item) => item.id)
+    expect(ids).toEqual(['undo', 'redo', 'paste', 'delete', 'select-all'])
+    expect(ids).not.toContain('cut')
+    expect(ids).not.toContain('copy')
+    expect(template.find((item) => item.id === 'paste')?.enabled).toBe(true)
+  })
+
+  it('offers copy and select-all for read-only text controls and nothing for plain text', () => {
+    const wc = webContents()
+    const readonlyTemplate = buildRendererContextMenuTemplate({
+      params: {
+        isEditable: false,
+        formControlType: 'text-area',
+        editFlags: {
+          canUndo: false,
+          canRedo: false,
+          canCut: false,
+          canCopy: true,
+          canPaste: false,
+          canDelete: false,
+          canSelectAll: true,
+          canEditRichly: false,
+        },
+      },
+      webContents: wc as never,
+      validate: () => true,
+    })
+    expect(readonlyTemplate.map((item) => item.id)).toEqual(['copy', 'select-all'])
+
+    const plainTextTemplate = buildRendererContextMenuTemplate({
+      params: {
+        isEditable: false,
+        formControlType: 'none',
+        editFlags: {
+          canUndo: false,
+          canRedo: false,
+          canCut: false,
+          canCopy: true,
+          canPaste: false,
+          canDelete: false,
+          canSelectAll: true,
+          canEditRichly: false,
+        },
+      },
+      webContents: wc as never,
+      validate: () => true,
+    })
+    expect(plainTextTemplate).toEqual([])
+  })
+
+  it('installs unified main-frame editing and subframe image menus with trust and lifecycle checks', () => {
+    const popup = vi.fn()
+    const closePopup = vi.fn()
+    mocks.buildFromTemplate.mockReturnValue({ popup, closePopup })
+
+    let listener: ((event: unknown, params: Record<string, unknown>) => void) | null = null
+    const mainFrame = { detached: false }
+    const subFrame = { detached: false }
+    const wc = {
+      ...webContents(),
+      mainFrame,
+      copyImageAt: vi.fn(),
+      on: vi.fn((event: string, cb: (event: unknown, params: Record<string, unknown>) => void) => {
+        if (event === 'context-menu') listener = cb
+      }),
+    }
+    const win = { isDestroyed: vi.fn(() => false), webContents: wc }
+    let trusted = false
+
+    installRendererContextMenu(win as never, wc as never, () => trusted)
+    expect(listener).not.toBeNull()
+
+    // Untrusted URL is ignored.
+    listener!(
+      {},
+      {
+        frame: mainFrame,
+        isEditable: true,
+        formControlType: 'text-area',
+        editFlags: { canPaste: true },
+      },
+    )
+    expect(popup).not.toHaveBeenCalled()
+
+    // Trusted mainFrame editable input opens menu and re-validates on click.
+    trusted = true
+    listener!(
+      {},
+      {
+        frame: mainFrame,
+        isEditable: true,
+        formControlType: 'text-area',
+        editFlags: { canPaste: true },
+      },
+    )
+    expect(popup).toHaveBeenCalledTimes(1)
+    const builtTemplate = mocks.buildFromTemplate.mock.calls[0]?.[0] as Array<{
+      id?: string
+      click?: () => void
+    }>
+    builtTemplate.find((item) => item.id === 'paste')?.click?.()
+    expect(wc.paste).toHaveBeenCalledTimes(1)
+
+    // Once trust drops or frame detaches, stale menu callbacks do nothing.
+    trusted = false
+    builtTemplate.find((item) => item.id === 'paste')?.click?.()
+    expect(wc.paste).toHaveBeenCalledTimes(1)
+
+    // Sandboxed subframe image keeps isolated image copy behavior.
+    trusted = true
+    listener!(
+      {},
+      {
+        frame: subFrame,
+        mediaType: 'image',
+        hasImageContents: true,
+        x: 12,
+        y: 34,
+      },
+    )
+    expect(popup).toHaveBeenCalledTimes(2)
+    const imageTemplate = mocks.buildFromTemplate.mock.calls[1]?.[0] as Array<{
+      id?: string
+      click?: () => void
+    }>
+    expect(imageTemplate.map((item) => item.id)).toEqual(['copy-image'])
+    imageTemplate[0]?.click?.()
+    expect(wc.copyImageAt).toHaveBeenCalledWith(12, 34)
+  })
 })

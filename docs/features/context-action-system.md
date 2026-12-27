@@ -78,7 +78,9 @@ renderer 的 `ContextMenuService` 是菜单开关、目标、坐标和焦点恢�
 
 ### 5. Renderer 与网页使用双适配器
 
-Studio renderer 区域使用 React `ContextMenuHost`。Browser `WebContentsView` 内网页由主进程监听 Electron `context-menu` 事件，并使用原生菜单适配器。两者共享命令语义和 action ID，但不强行共享渲染实现。
+Studio renderer 业务区域（文件树、Tab、编辑器正文、Terminal、会话、领域面板等）使用 React `ContextMenuHost`。Browser `WebContentsView` 内网页由主进程监听 Electron `context-menu` 事件，并使用原生菜单适配器。两者共享命令语义和 action ID，但不强行共享渲染实现。
+
+**标准文本控件例外**：主窗口和辅助窗口内的普通 `<input>` / `<textarea>`（如对话输入框、地址栏、查找框、重命名框、表单框与只读文本框）未被专用业务菜单接管时，复用同一个主进程原生菜单适配器提供标准系统编辑菜单（撤销/重做/剪切/复制/粘贴/删除/全选；密码框不渲染剪切和复制，保留粘贴；只读文本框仅提供复制与全选）。这样可直接复用 Chromium 原生撤销栈与 DOM `paste` 链路（含对话输入框的图片粘贴与长文本卡片），且不新增第二套菜单 Store 或 Host。
 
 网页菜单不得依赖 DOM 注入、preload 或 CDP。主进程只提取经过 schema 校验的选中文本、链接、图片 URL、编辑状态和坐标等允许字段。
 

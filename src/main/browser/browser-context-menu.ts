@@ -1,4 +1,10 @@
-import { clipboard, Menu, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import {
+  clipboard,
+  Menu,
+  type ContextMenuParams,
+  type MenuItemConstructorOptions,
+  type WebContents,
+} from 'electron'
 import type {
   BrowserContext,
   BrowserContextAgentRequest,
@@ -120,6 +126,154 @@ function separator(): MenuItemConstructorOptions {
   return { type: 'separator' }
 }
 
+const READONLY_TEXT_FORM_CONTROL_TYPES = new Set<ContextMenuParams['formControlType']>([
+  'text-area',
+  'input-text',
+  'input-search',
+  'input-url',
+  'input-email',
+  'input-telephone',
+  'input-number',
+])
+
+type NativeEditFlags = Pick<
+  BrowserContext['editFlags'],
+  'canUndo' | 'canRedo' | 'canCut' | 'canCopy' | 'canPaste' | 'canDelete' | 'canSelectAll'
+>
+
+function normalizeEditFlags(
+  editFlags?: Partial<BrowserContext['editFlags']>,
+): BrowserContext['editFlags'] {
+  return {
+    canUndo: editFlags?.canUndo === true,
+    canRedo: editFlags?.canRedo === true,
+    canCut: editFlags?.canCut === true,
+    canCopy: editFlags?.canCopy === true,
+    canPaste: editFlags?.canPaste === true,
+    canDelete: editFlags?.canDelete === true,
+    canSelectAll: editFlags?.canSelectAll === true,
+  }
+}
+
+function buildNativeEditMenuItems(
+  webContents: WebContents,
+  editFlags: NativeEditFlags,
+  run: (action: () => void) => () => void,
+  options: { hideCopyCut?: boolean } = {},
+): MenuItemConstructorOptions[] {
+  const items: MenuItemConstructorOptions[] = [
+    {
+      id: 'undo',
+      label: '撤销',
+      enabled: editFlags.canUndo,
+      click: run(() => webContents.undo()),
+    },
+    {
+      id: 'redo',
+      label: '重做',
+      enabled: editFlags.canRedo,
+      click: run(() => webContents.redo()),
+    },
+    separator(),
+  ]
+  if (!options.hideCopyCut) {
+    items.push(
+      {
+        id: 'cut',
+        label: '剪切',
+        enabled: editFlags.canCut,
+        click: run(() => webContents.cut()),
+      },
+      {
+        id: 'copy',
+        label: '复制',
+        enabled: editFlags.canCopy,
+        click: run(() => webContents.copy()),
+      },
+    )
+  }
+  items.push(
+    {
+      id: 'paste',
+      label: '粘贴',
+      enabled: editFlags.canPaste,
+      click: run(() => webContents.paste()),
+    },
+    {
+      id: 'delete',
+      label: '删除',
+      enabled: editFlags.canDelete,
+      click: run(() => webContents.delete()),
+    },
+    {
+      id: 'select-all',
+      label: '全选',
+      enabled: editFlags.canSelectAll,
+      click: run(() => webContents.selectAll()),
+    },
+  )
+  return items
+}
+
+export function buildRendererContextMenuTemplate({
+  params,
+  webContents,
+  validate,
+}: {
+  params: Pick<ContextMenuParams, 'isEditable' | 'formControlType' | 'editFlags'>
+  webContents: WebContents
+  validate: () => boolean
+}): MenuItemConstructorOptions[] {
+  const editFlags = normalizeEditFlags(params.editFlags)
+  const run =
+    (action: () => void): (() => void) =>
+    () => {
+      if (!validate() || webContents.isDestroyed()) return
+      action()
+    }
+  const isPassword = params.formControlType === 'input-password'
+  if (params.isEditable) {
+    return buildNativeEditMenuItems(webContents, editFlags, run, { hideCopyCut: isPassword })
+  }
+  if (
+    !isPassword &&
+    READONLY_TEXT_FORM_CONTROL_TYPES.has(params.formControlType) &&
+    (editFlags.canCopy || editFlags.canSelectAll)
+  ) {
+    return [
+      {
+        id: 'copy',
+        label: '复制',
+        enabled: editFlags.canCopy,
+        click: run(() => webContents.copy()),
+      },
+      {
+        id: 'select-all',
+        label: '全选',
+        enabled: editFlags.canSelectAll,
+        click: run(() => webContents.selectAll()),
+      },
+    ]
+  }
+  return []
+}
+
+function popupNativeContextMenu(
+  window: Electron.BrowserWindow,
+  template: MenuItemConstructorOptions[],
+): void {
+  if (template.length === 0 || window.isDestroyed()) return
+  const menu = Menu.buildFromTemplate(template)
+  menu.popup({ window })
+  if (process.env.CCLINK_STUDIO_TEST_USER_DATA_PATH) {
+    // Playwright's page-level Escape cannot dismiss a native macOS menu. The isolated smoke still
+    // proves that the real menu was built and opened, then closes it so later window checks can run.
+    setTimeout(() => {
+      if (!window.isDestroyed()) menu.closePopup(window)
+    }, 50)
+  }
+}
+
 export function buildBrowserContextMenuTemplate({
   context,
   webContents,
@@ -174,52 +328,7 @@ export function buildBrowserContextMenuTemplate({
   ]
 
   if (context.isEditable) {
-    template.push(
-      separator(),
-      {
-        id: 'undo',
-        label: '撤销',
-        enabled: context.editFlags.canUndo,
-        click: run(() => webContents.undo()),
-      },
-      {
-        id: 'redo',
-        label: '重做',
-        enabled: context.editFlags.canRedo,
-        click: run(() => webContents.redo()),
-      },
-      separator(),
-      {
-        id: 'cut',
-        label: '剪切',
-        enabled: context.editFlags.canCut,
-        click: run(() => webContents.cut()),
-      },
-      {
-        id: 'copy',
-        label: '复制',
-        enabled: context.editFlags.canCopy,
-        click: run(() => webContents.copy()),
-      },
-      {
-        id: 'paste',
-        label: '粘贴',
-        enabled: context.editFlags.canPaste,
-        click: run(() => webContents.paste()),
-      },
-      {
-        id: 'delete',
-        label: '删除',
-        enabled: context.editFlags.canDelete,
-        click: run(() => webContents.delete()),
-      },
-      {
-        id: 'select-all',
-        label: '全选',
-        enabled: context.editFlags.canSelectAll,
-        click: run(() => webContents.selectAll()),
-      },
-    )
+    template.push(separator(), ...buildNativeEditMenuItems(webContents, context.editFlags, run))
   } else if (context.selectionText) {
     template.push(separator(), {
       id: 'copy-selection',
@@ -332,9 +441,50 @@ export function installIsolatedImageMenu(
     const frame = params.frame
     if (!frame || params.mediaType !== 'image' || !params.hasImageContents) return
     if (wc === win.webContents && frame === wc.mainFrame) return
-    const current = () => !win.isDestroyed() && valid() && params.frame === frame && !frame.detached
+    const current = () =>
+      !win.isDestroyed() && !wc.isDestroyed() && valid() && params.frame === frame && !frame.detached
     if (!current()) return
-    Menu.buildFromTemplate([nativeImageCopyItem(wc, params, current)]).popup({ window: win })
+    popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
+  })
+}
+
+/**
+ * Trusted Studio renderer windows delegate business menus to ContextMenuHost.
+ * Standard text controls (<input>/<textarea>) that do not call preventDefault()
+ * fall through here for native editing (including image/long-text paste via DOM
+ * paste events), while sandboxed subframes keep isolated image copy.
+ */
+export function installRendererContextMenu(
+  win: Electron.BrowserWindow,
+  wc: WebContents,
+  valid: () => boolean,
+): void {
+  wc.on('context-menu', (_event, params) => {
+    const frame = params.frame
+    if (frame && frame !== wc.mainFrame) {
+      if (params.mediaType !== 'image' || !params.hasImageContents) return
+      const current = () =>
+        !win.isDestroyed() &&
+        !wc.isDestroyed() &&
+        valid() &&
+        params.frame === frame &&
+        !frame.detached
+      if (!current()) return
+      popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
+      return
+    }
+    const current = () =>
+      !win.isDestroyed() &&
+      !wc.isDestroyed() &&
+      valid() &&
+      (!frame || (!frame.detached && frame === wc.mainFrame))
+    if (!current()) return
+    const template = buildRendererContextMenuTemplate({
+      params,
+      webContents: wc,
+      validate: current,
+    })
+    popupNativeContextMenu(win, template)
   })
 }
 
@@ -342,11 +492,5 @@ export function showBrowserContextMenu(
   window: Electron.BrowserWindow,
   options: BrowserContextMenuOptions,
 ): void {
-  const menu = Menu.buildFromTemplate(buildBrowserContextMenuTemplate(options))
-  menu.popup({ window })
-  if (process.env.CCLINK_STUDIO_TEST_USER_DATA_PATH) {
-    // Playwright's page-level Escape cannot dismiss a native macOS menu. The isolated smoke still
-    // proves that the real menu was built and opened, then closes it so later window checks can run.
-    setTimeout(() => menu.closePopup(window), 50)
-  }
+  popupNativeContextMenu(window, buildBrowserContextMenuTemplate(options))
 }

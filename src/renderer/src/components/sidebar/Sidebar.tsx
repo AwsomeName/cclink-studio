@@ -22,6 +22,7 @@ import { useContextMenuStore } from '../../features/context-actions/context-menu
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
+  isNativeEditableInputTarget,
 } from '../../features/context-actions/context-menu-trigger'
 import type { TerminalStatus } from '@shared/terminal'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
@@ -258,6 +259,7 @@ export function Sidebar(): React.ReactElement {
         })
       }}
       onKeyDown={(event) => {
+        if (isNativeEditableInputTarget(event.target)) return
         if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
         event.preventDefault()
         showContextMenu(buildKeyboardContextMenuInput(sidebarTarget, event.currentTarget))

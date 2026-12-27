@@ -90,6 +90,7 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
+  isNativeEditableInputTarget,
 } from '../../features/context-actions/context-menu-trigger'
 import { ScheduledTaskTab } from '../../features/scheduled-tasks/ScheduledTaskTab'
 import { AgentRoleDetailTab } from '../../features/agent-roles/AgentRoleDetailTab'
@@ -1160,6 +1161,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
         showTerminalContextMenu(event.clientX, event.clientY, event.currentTarget)
       }}
       onKeyDown={(event) => {
+        if (isNativeEditableInputTarget(event.target)) return
         if (!isContextMenuKeyboardEvent(event.nativeEvent) || !terminal?.sessionId) return
         event.preventDefault()
         useContextMenuStore

@@ -10,6 +10,7 @@ import type { ContextTarget } from '../../features/context-actions/context-targe
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
+  isNativeEditableInputTarget,
 } from '../../features/context-actions/context-menu-trigger'
 import type { FileTreeNode } from '../../stores/fs-store'
 import { IconFolder, IconFile, IconPlus } from '../common/Icons'
@@ -559,6 +560,7 @@ function FileTreeNodeView({
           })
         }}
         onKeyDown={(event) => {
+          if (isNativeEditableInputTarget(event.target)) return
           if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
           event.preventDefault()
           event.stopPropagation()

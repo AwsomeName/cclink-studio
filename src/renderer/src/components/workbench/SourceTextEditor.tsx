@@ -465,6 +465,7 @@ export function SourceTextEditor({
       ) : (
         <SourceTextArea
           ref={textareaRef}
+          data-studio-custom-context-menu="true"
           value={source.value}
           onChange={(event) => editSource(event.target.value)}
           aria-label={isHtmlFilePath(filePath) ? 'HTML 源码' : '文件源码'}

@@ -1,6 +1,7 @@
 import { BrowserWindow, screen, session, type Session } from 'electron'
 import { pathToFileURL } from 'node:url'
 import type { WorkbenchWindowDropPoint } from '../../shared/ipc/workbench-window'
+import { installRendererContextMenu } from '../browser/browser-context-menu'
 import { isAllowedMainRendererUrl } from '../ipc/trusted-renderer-guard'
 import { buildMainRendererCsp } from '../runtime/main-window'
 import { appDisplayName } from '../runtime/app-metadata'
@@ -54,6 +55,9 @@ export function createAuxiliaryBrowserWindow(
       backgroundThrottling: false,
     },
   })
+  installRendererContextMenu(window, window.webContents, () =>
+    isAllowedMainRendererUrl(window.webContents.getURL(), rendererEntryUrl),
+  )
   window.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedMainRendererUrl(targetUrl, rendererEntryUrl)) event.preventDefault()
   })

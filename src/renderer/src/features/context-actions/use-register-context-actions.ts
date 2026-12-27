@@ -9,8 +9,16 @@ import {
 import { validateContextActionCatalog } from './context-action-catalog-validation'
 import { useContextActionDiagnosticsStore } from './context-action-diagnostics'
 import { useContextMenuStore } from './context-menu-store'
+import { isNativeEditableInputTarget } from './context-menu-trigger'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+
+// Standard text inputs inside Sidebar/SettingsRow/FileTree must reach Electron's native
+// editing menu instead of being swallowed by ancestor business context menus.
+export function allowNativeEditableInputMenu(event: MouseEvent): void {
+  if (!isNativeEditableInputTarget(event.target)) return
+  event.stopPropagation()
+}
 
 // Existing editor, file preview and image card menus take precedence. Pick up images
 // without a dedicated surface, including attachment previews, screenshots and remote files.
@@ -58,8 +66,10 @@ export function useRegisterContextActions(): void {
     if (issues.length > 0) console.error('[ContextActions] Catalog 校验失败', issues)
     registerCommands(contextActionCommands)
     registerContributions(contextActionContributions)
+    document.addEventListener('contextmenu', allowNativeEditableInputMenu, true)
     document.addEventListener('contextmenu', showUnhandledImageMenu)
     return () => {
+      document.removeEventListener('contextmenu', allowNativeEditableInputMenu, true)
       document.removeEventListener('contextmenu', showUnhandledImageMenu)
       contextActionCommands.forEach((command) => unregisterCommand(command.id))
       unregisterContributions(contextActionContributions.map((item) => item.id))

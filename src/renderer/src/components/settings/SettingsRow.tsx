@@ -4,6 +4,7 @@ import { useContextMenuStore } from '../../features/context-actions/context-menu
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
+  isNativeEditableInputTarget,
 } from '../../features/context-actions/context-menu-trigger'
 import { IconSettings } from '../common/Icons'
 export type AppSettingKey = Extract<keyof AppSettings, string>
@@ -51,6 +52,7 @@ export function SettingsRow({
         })
       }}
       onKeyDown={(event) => {
+        if (isNativeEditableInputTarget(event.target)) return
         if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
         event.preventDefault()
         event.stopPropagation()
