@@ -29,22 +29,24 @@ export function registerBotSupervisorIpc(options: {
   const { runtime, fileService, guard } = options
   const access = async <T>(
     event: Electron.IpcMainInvokeEvent,
-    input: BotProjectRequest,
+    input: Pick<BotProjectRequest, 'rootPath'> & { projectId?: string },
     run: (p: ReturnType<BotSupervisorRuntime['open']>) => Promise<T> | T,
   ): Promise<BotResult<T>> => {
     try {
       const current = captureForegroundWorkspace(guard, event)
       return await fileService.withAccess({ rendererId: event.sender.id }, async () => {
         const root = fileService.getCurrentAccessRoot()
+        const projectId = root === input.rootPath ? await options.projectId(root) : null
         if (
           !root ||
           root !== input.rootPath ||
-          (await options.projectId(root)) !== input.projectId ||
+          !projectId ||
+          (input.projectId !== undefined && projectId !== input.projectId) ||
           root !== fileService.getCurrentAccessRoot() ||
           !current()
         )
           throw Error('当前本地项目与请求不匹配')
-        return { success: true as const, data: await run(runtime.open(input.projectId, root)) }
+        return { success: true as const, data: await run(runtime.open(projectId, root)) }
       })
     } catch (e) {
       return {
@@ -70,6 +72,9 @@ export function registerBotSupervisorIpc(options: {
   )
   registerTrustedIpcContract(botSupervisorIpcContracts.confirmTask, guard, (e, i) =>
     access(e, i, (p) => runtime.confirm(p, i.taskId, i.expectedHash)),
+  )
+  registerTrustedIpcContract(botSupervisorIpcContracts.save, guard, (e, i) =>
+    access(e, i, (p) => runtime.saveSource(p, i.taskId, i.expectedHash, i.source)),
   )
   registerTrustedIpcContract(botSupervisorIpcContracts.command, guard, (e, i) =>
     access(e, i, (p) => runtime.command(p, i.taskId, i.expectedHash, i.action, i.instruction)),

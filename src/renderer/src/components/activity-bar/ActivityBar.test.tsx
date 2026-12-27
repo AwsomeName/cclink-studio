@@ -3,7 +3,6 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import * as ownerSignals from '../../features/owner/owner-signals'
-import { showBotList } from '../../features/owner/bot-topbar-actions'
 import { ActivityBar } from './ActivityBar'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
@@ -256,6 +255,7 @@ describe('ActivityBar', () => {
         '文件',
         '进度',
         '交办',
+        '项目 Bot',
         '终端',
         '浏览器',
         '应用',
@@ -351,6 +351,7 @@ describe('ActivityBar', () => {
       '文件',
       '进度',
       '交办',
+      '项目 Bot',
       '终端',
       '浏览器',
       '应用',
@@ -403,7 +404,7 @@ describe('ActivityBar', () => {
     expect(document.querySelector('.activity-popup')).toBeNull()
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
-    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(9)
+    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(10)
     expect(container.querySelector('[data-capability="video-creation"]')).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()
@@ -509,7 +510,7 @@ describe('ActivityBar', () => {
     expect(document.activeElement).toBe(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
-  it('restores old layouts without retired tiles and follows the top bar Bot list while folded', async () => {
+  it('restores old layouts without retired tiles and shows the project supervisor while folded', async () => {
     const retired = ['bots', 'sync', 'conversations', 'refresh']
     useUIStore.getState().hydrateFromWorkspaceState({
       activePanel: 'bots',
@@ -534,22 +535,29 @@ describe('ActivityBar', () => {
     click(button('全部'))
     for (const id of retired) expect(document.querySelector(`[data-capability="${id}"]`)).toBeNull()
     const locked = [...document.querySelectorAll<HTMLButtonElement>('.cap-locked')]
-    expect(locked.map((b) => b.textContent)).toEqual(['交办顶部直达'])
+    expect(locked.map((b) => b.textContent)).toEqual(['交办顶部直达', '项目 Bot常驻'])
     click(locked[0])
     expect(useUIStore.getState().activePanel).toBe('handoffs')
     expect(toggle.textContent).toContain('交办')
-    act(() => showBotList(true))
+    click(button('全部'))
+    click([...document.querySelectorAll<HTMLButtonElement>('.cap-locked')][1])
+    expect(useUIStore.getState().activePanel).toBe('project-bot')
     expect(toggle.textContent).toContain('Bot')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(button('全部').getAttribute('aria-pressed')).toBe('false')
   })
 
-  it('collapses the sidebar when the top bar Bot list is clicked twice', () => {
-    useUIStore.setState({ agentPanelMode: 'right' })
-    showBotList(true)
-    expect(useUIStore.getState()).toMatchObject({ activePanel: 'bots', sidebarVisible: true })
-    showBotList(true)
-    expect(useUIStore.getState()).toMatchObject({ activePanel: 'bots', sidebarVisible: false })
+  it('opens only one project supervisor without changing the Agent layout', async () => {
+    await act(async () => root.render(<ActivityBar />))
+    const mode = useUIStore.getState().agentPanelMode
+    click(button('项目 Bot'))
+    expect(useUIStore.getState()).toMatchObject({
+      activePanel: 'project-bot',
+      sidebarVisible: true,
+      agentPanelMode: mode,
+    })
+    click(button('项目 Bot'))
+    expect(useUIStore.getState().activePanel).toBe('workspace-home')
   })
   it.each([0, 1, 99, 100])(
     'shows the runtime count %d on the scheduled menu item',
@@ -705,7 +713,7 @@ describe('ActivityBar', () => {
       const popupHandoffs = lockedButtons.find((el) => el.textContent?.includes('交办'))!
       expect(popupHandoffs.disabled).toBe(true)
       expect(popupHandoffs.textContent).toContain('远程项目暂不支持运行本地交办')
-      expect(lockedButtons.find((el) => el.textContent?.includes('Bot'))).toBeUndefined()
+      expect(lockedButtons.find((el) => el.textContent?.includes('项目 Bot'))?.disabled).toBe(false)
 
       for (const name of [
         'App 开发',

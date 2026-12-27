@@ -71,9 +71,10 @@ export function rememberWorkspaceActiveConversation(
   const slot = workspaceActiveSlot(workspaceKey)
   activeConversationByWorkspace.set(slot, {
     active: conversationId,
-    ordinary: isOwnerConversationId(conversationId)
-      ? activeConversationByWorkspace.get(slot)?.ordinary
-      : conversationId,
+    ordinary:
+      isOwnerConversationId(conversationId) || workerId.safeParse(conversationId).success
+        ? activeConversationByWorkspace.get(slot)?.ordinary
+        : conversationId,
   })
 }
 

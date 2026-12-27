@@ -71,7 +71,9 @@ export function projectConversationGroups(
   const ordered = conversationOrder
     .flatMap((id, orderIndex) => {
       const conversation = conversations[id]
-      return conversation && !isOwnerConversationId(id) ? [{ conversation, orderIndex }] : []
+      return conversation && conversation.managedBy !== 'bot' && !isOwnerConversationId(id)
+        ? [{ conversation, orderIndex }]
+        : []
     })
     .sort(
       (a, b) => b.conversation.createdAt - a.conversation.createdAt || b.orderIndex - a.orderIndex,

@@ -13,7 +13,7 @@ import type {
 } from './types.js'
 import { productionCommandFor, type ProductionCommand } from './production-host-policy.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
-import { workTaskDenialFor } from './work-task-write-policy.js'
+import { workTaskDenialFor, workspaceAccessDenial } from './work-task-write-policy.js'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { isOwnerMemoryConversation, OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
@@ -423,6 +423,13 @@ export class AgentToolAuthorizationBroker {
   async authorizeInternalTool(
     request: InternalToolAuthorizationRequest,
   ): Promise<ToolAuthorizationResult> {
+    const boundary = await workspaceAccessDenial(
+      request.context,
+      request.toolName,
+      request.params,
+      request.annotations,
+    )
+    if (boundary) return { behavior: 'deny', reason: boundary }
     const denied = await sourceDenial(request)
     if (denied) return { behavior: 'deny', reason: denied }
     if (
@@ -926,7 +933,8 @@ export class AgentToolAuthorizationBroker {
   }
 
   authorizeSdkTool(request: SdkToolAuthorizationRequest): Promise<ToolAuthorizationResult> {
-    if (!request.authorizationId) return this.evaluateSdkTool(request)
+    if (!request.authorizationId || request.context.workspaceAccess)
+      return this.evaluateSdkTool(request)
     const now = Date.now()
     this.pruneSdkAuthorizations(now)
     const cacheKey = [
@@ -965,6 +973,16 @@ export class AgentToolAuthorizationBroker {
         reason: androidAccessReason(request.toolName) ?? '该操作需要本轮完全访问',
       }
 
+    // Internal MCP is classified by its registered annotations in authorizeInternalTool.
+    if (!request.toolName.startsWith('mcp__cclink_studio__')) {
+      const reason = await workspaceAccessDenial(
+        request.context,
+        request.toolName,
+        request.params,
+        sdkToolAnnotations(request.toolName, null),
+      )
+      if (reason) return { behavior: 'deny', reason }
+    }
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
     const ownerSession = isOwnerConversationId(request.context.conversationId)

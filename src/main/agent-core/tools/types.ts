@@ -54,6 +54,8 @@ export interface ScheduledSearchAccess {
 
 /** 单轮 MCP 调用的宿主归属；工具不得用当前可见项目覆盖这里的来源。 */
 export interface ToolExecutionContext {
+  /** Explicit task boundary, independent of the host's approval mode. */
+  workspaceAccess?: 'readonly' | 'workspace'
   /** Main-issued, copied to the tool session and checked even on a direct tools/call. */
   boardDesign?: {
     path?: string

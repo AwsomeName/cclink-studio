@@ -25,7 +25,7 @@ function bind<T extends { rootPath: string }, R>(
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
 const task = project.extend({ taskId: botId, expectedHash: hash })
 export const botSupervisorIpcContracts = {
-  snapshot: bind(botSupervisorIpc.snapshot, project),
+  snapshot: bind(botSupervisorIpc.snapshot, project.partial({ projectId: true })),
   setEnabled: bind(botSupervisorIpc.setEnabled, project.extend({ enabled: z.boolean() })),
   exclude: bind(botSupervisorIpc.exclude, project),
   create: bind(
@@ -36,6 +36,10 @@ export const botSupervisorIpcContracts = {
     }),
   ),
   confirmTask: bind(botSupervisorIpc.confirmTask, task),
+  save: bind(
+    botSupervisorIpc.save,
+    task.extend({ source: boundedTextSchema(2 * 1024 * 1024).min(1) }),
+  ),
   command: bind(
     botSupervisorIpc.command,
     task

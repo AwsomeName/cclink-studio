@@ -283,6 +283,7 @@ it('keeps a reviewed worktree isolated through restart, handback and exact-revis
   await bot.stop()
   restart()
   const review = await bot.diff(p, id, task().hash)
+  expect(review.exitCodes).toEqual([])
   expect(review.patch).toContain('+new')
   expect(readFileSync(join(root, 'a'), 'utf8')).toBe('base\n')
   writeFileSync(join(path, 'a'), 'manual\n')

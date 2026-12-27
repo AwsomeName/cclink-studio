@@ -71,9 +71,10 @@ export interface BotIssue {
 }
 export type BotTaskSnapshot = { file: string; hash: string } & (
   | { readOnly: false; document: BotSupervisionDocument }
-  | { readOnly: true; taskId?: string; error: BotIssue }
+  | { readOnly: true; preview?: BotSupervisionDocument; taskId?: string; error: BotIssue }
 )
 export interface BotDiffSnapshot {
+  exitCodes?: number[]
   taskId: string
   stepId: string
   files: { path: string; added: number; removed: number }[]
@@ -85,6 +86,7 @@ export interface BotSupervisorDiagnosticsSnapshot {
   activeTaskIds: string[]
   issues: BotIssue[]
   recentDecisions: {
+    taskId?: string
     trigger: 'start' | 'terminal' | 'instruction' | 'resume'
     durationMs: number
     action?: BotDecision['action']
@@ -92,4 +94,13 @@ export interface BotSupervisorDiagnosticsSnapshot {
     reason?: 'circuit_broken' | 'interrupted' | 'invalid_decision'
     worktree?: 'ready' | 'missing' | 'conflict'
   }[]
+}
+
+export interface BotProjectSnapshot {
+  projectId: string
+  enabled: boolean
+  tasks: BotTaskSnapshot[]
+  diagnostics: BotSupervisorDiagnosticsSnapshot
+  sessions: { id: string; taskId: string; stepId: string; managedBy: 'bot'; paused: boolean }[]
+  stages: Record<string, 'deciding' | 'monitoring' | 'verifying' | 'merging'>
 }

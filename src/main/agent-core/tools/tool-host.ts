@@ -131,7 +131,8 @@ export class McpToolHost {
   }
 
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
-    return this.authorizationBroker.hasFullLocalAccess(context)
+    // A full approval grant inside a task root never selects an unrestricted native sandbox.
+    return !context.workspaceAccess && this.authorizationBroker.hasFullLocalAccess(context)
   }
 
   /** Native Codex auto-runs trusted reads; disable that executor when Studio requires read confirmation. */
@@ -296,7 +297,16 @@ export class McpToolHost {
   getToolSessionTools(token: string): readonly ToolDefinition[] {
     const session = this.toolSessions.get(token)
     if (!session) throw new Error('本轮工具会话已结束')
-    return session.tools
+    return this.sessionInventory(session)
+  }
+
+  private sessionInventory(session: McpToolSession) {
+    // A disabled module revokes its tools even for a stale client. Never add
+    // new tools or re-evaluate project visibility during a running turn.
+    return session.tools.filter((t) => {
+      const module = this.toolToModule.get(t.name)
+      return !module || this.isModuleEnabled(module)
+    })
   }
 
   /** A backend may replace its MCP transport within one Agent run. */
@@ -531,7 +541,7 @@ export class McpToolHost {
 
         case 'tools/list':
           return jsonRpcResult(id, {
-            tools: session.tools.map((t) => ({
+            tools: this.sessionInventory(session).map((t) => ({
               name: t.name,
               description: t.description,
               inputSchema: t.inputSchema,

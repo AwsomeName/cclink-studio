@@ -102,7 +102,8 @@ function validToolGrant(c: ToolExecutionContext | undefined, name: string) {
     directTools.has(name) &&
     canUseTool(c, name) &&
     c.trustedWorkspace?.kind !== 'remote' &&
-    !!c.trustedWorkspace?.fullLocalAccess &&
+    (!!c.trustedWorkspace?.fullLocalAccess ||
+      (c.workspaceAccess === 'workspace' && hasFullLocalAccess(c))) &&
     !!c.confirmationGranted &&
     !c.abortSignal?.aborted &&
     !c.sessionEndSignal?.aborted

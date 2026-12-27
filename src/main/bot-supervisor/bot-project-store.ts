@@ -60,6 +60,7 @@ const sessionsSchema = z.record(
       .string()
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
+    reviewedExitCodes: z.array(z.number().int()).optional(),
     reviewedRevision: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -73,6 +74,7 @@ class ConfirmationRequired extends BotFileError {
     file: string,
     line: number,
     readonly hash: string,
+    readonly preview: BotSupervisionDocument,
   ) {
     super('PRIVILEGE_ESCALATION_BLOCKED', '门禁命令或写入范围需重新确认', line, file)
   }
@@ -305,7 +307,7 @@ export class BotProjectStateStore {
       const line = source
         .split(/\r?\n/)
         .findIndex((line) => /^(?:verify_commands:|- \[.\] )/.test(line))
-      throw new ConfirmationRequired(file, line < 0 ? 2 : line + 1, digest(source))
+      throw new ConfirmationRequired(file, line < 0 ? 2 : line + 1, digest(source), task)
     }
     return ledger
   }
@@ -322,6 +324,9 @@ export class BotProjectStateStore {
       return {
         file,
         hash: error instanceof ConfirmationRequired ? error.hash : '',
+        ...(error instanceof ConfirmationRequired
+          ? { preview: error.preview, taskId: error.preview.id }
+          : {}),
         readOnly: true,
         error: { file, code, message, line },
       }
@@ -337,11 +342,8 @@ export class BotProjectStateStore {
     const ids = new Map<string, string[]>()
     const tasks = files.map((file) => {
       const snapshot = this.readTask(file)
-      if (snapshot.hash) {
-        const id = snapshot.readOnly ? this.readLedger(file).task.id : snapshot.document.id
-        if (snapshot.readOnly) snapshot.taskId = id
-        ids.set(id, [...(ids.get(id) ?? []), file])
-      }
+      const id = snapshot.readOnly ? snapshot.taskId : snapshot.document.id
+      if (id) ids.set(id, [...(ids.get(id) ?? []), file])
       return snapshot
     })
     const conflicts = new Set([...ids.values()].filter((group) => group.length > 1).flat())
@@ -365,13 +367,28 @@ export class BotProjectStateStore {
   findTask(id: string, hash?: string) {
     for (const item of this.listTasks()) {
       if (!item.hash) continue
-      const task = item.readOnly ? this.readLedger(item.file).task : item.document
-      if (task.id !== id) continue
+      const task = item.readOnly ? item.preview : item.document
+      if (!task || task.id !== id) continue
       if (hash !== undefined && hash !== item.hash)
         throw new BotFileError('STALE_REVISION', '事务已变化')
       return { file: item.file, task }
     }
     throw new BotFileError('TASK_IDENTITY_MISMATCH', '事务缺失、损坏或身份冲突')
+  }
+  saveSource(id: string, hash: string, next: string) {
+    const { file, task } = this.findTask(id, hash)
+    if (['running', 'waiting_review', 'done', 'dropped'].includes(task.status))
+      throw Error('请先暂停督导，已结束的事务不可修改')
+    scan(file, next)
+    const result = parseBotSupervisionFile(next)
+    if (result.readOnly) throw Error('第 ' + result.error.line + ' 行 · ' + result.error.message)
+    const doc = result.document
+    if (doc.id !== id || doc.scope !== 'project' || doc.status !== task.status)
+      throw Error('不能直接更改事务编号、作用域或状态')
+    for (const command of doc.verify_commands) scan(file, command)
+    const { target, source } = this.readLedger(file)
+    if (digest(source) !== hash) throw Error('账本已变化，请刷新后重新编辑')
+    atomic(target, next, source)
   }
   createTask(goal: string, commands: string[]) {
     this.enabled()
@@ -490,14 +507,16 @@ export class BotProjectStateStore {
       session.generation++
       session.pausedAt = paused ? new Date().toISOString() : undefined
       session.reviewedRevision = undefined
+      session.reviewedExitCodes = undefined
       session.reviewedLedger = undefined
     }
     atomic(path, JSON.stringify(entries), raw)
   }
-  review(id: string, revision: string, ledger: BotSupervisionDocument) {
+  review(id: string, revision: string, ledger: BotSupervisionDocument, exitCodes: number[]) {
     const { path, raw, entries } = this.sessions()
     const session = entries[id]
     if (!session?.base || session.pausedAt) throw Error('隔离目录已失效')
+    session.reviewedExitCodes = exitCodes
     session.reviewedRevision = revision
     session.reviewedLedger = digest(ledger.source)
     atomic(path, JSON.stringify(entries), raw)

@@ -18,6 +18,10 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it('migrates retired Bot list snapshots to the project supervisor', () => {
+    useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'bots' })
+    expect(useUIStore.getState().activePanel).toBe('project-bot')
+  })
   it('restores the shortcut preference per workspace without inheriting missing or invalid heights', () => {
     const ui = useUIStore.getState()
     ui.setShortcutHeight(246.6)
@@ -242,11 +246,14 @@ describe('useUIStore', () => {
     })
 
     it('restores Bot as the project panel and returns to navigation on request', () => {
-      useUIStore.getState().showPanel('bots')
+      useUIStore.getState().showPanel('project-bot')
       const layout = normalizeWorkspaceLayout(useUIStore.getState())
       useUIStore.getState().hydrateFromWorkspaceState({})
       useUIStore.getState().hydrateFromWorkspaceState(layout)
-      expect(useUIStore.getState()).toMatchObject({ sidebarVisible: true, activePanel: 'bots' })
+      expect(useUIStore.getState()).toMatchObject({
+        sidebarVisible: true,
+        activePanel: 'project-bot',
+      })
       useUIStore.getState().toggleProjectNav()
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
     })
@@ -285,7 +292,7 @@ describe('useUIStore', () => {
       ui().toggleProjectNav()
       expect(ui()).toMatchObject({ sidebarVisible: true, activePanel: 'workspace-home' })
 
-      ui().showPanel('bots')
+      ui().showPanel('project-bot')
       ui().toggleProjectNav()
       expect(ui()).toMatchObject({ sidebarVisible: true, activePanel: 'workspace-home' })
 

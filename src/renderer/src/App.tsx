@@ -85,7 +85,9 @@ import {
   PersonalMemoryPanel,
   usePersonalMemoryPendingBadge,
 } from './features/personal-memory/PersonalMemoryPanel'
-import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
+import { HostBotTopbarEntry } from './features/bot-supervisor/HostBotTopbarEntry'
+import { BotSupervisionTaskView } from './features/bot-supervisor/BotSupervisionTaskView'
+import { BotContext, useBotSupervisor } from './features/bot-supervisor/use-bot-supervisor'
 import { cancelPendingDeskSelection } from './features/owner/owner-workbench'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
@@ -233,7 +235,7 @@ function WorkspaceSidebar({
           {inHub ? <HubSidebarContent /> : productTree ? <ProductSidebar /> : <Sidebar />}
         </section>
       )}
-      {(!inHub || hubSource) && (
+      {panel !== 'project-bot' && (!inHub || hubSource) && (
         <ProjectSessionsDock
           key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
           workspace={workspace}
@@ -405,7 +407,10 @@ function MainLayout(): React.ReactElement {
   const centerAgentAside =
     (inSettings || inMemory) && agentPanelMode === 'center' && !hubWorkspace && !inHosts
   const agentYields = useAppPageStore((s) => settingsAgentYields(s, viewportWidth))
-  const agentCovered = searchAgentOpen || agentYields
+  const supervising =
+    activePanel === 'project-bot' && sidebarVisible && appPage === 'workbench' && !ownCenter
+  const supervisor = useBotSupervisor('project', supervising ? activeWorkspaceRef : null)
+  const agentCovered = supervising || searchAgentOpen || agentYields
   const agentInRight =
     !agentCovered && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))
   const otherPage = inSettings || inWechat || inMemory
@@ -421,7 +426,6 @@ function MainLayout(): React.ReactElement {
   const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
   const botSelected = activeWorkspaceRef.kind === 'local' && !hubWorkspace && deskSelected
   const chatPanelVisible = agentPanelVisible && agentContentMode === 'chat'
-  const botVisible = chatPanelVisible && botSelected
   const chatVisible = chatPanelVisible && !botSelected
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
   const agentCollapsible = !agentInCenter || tabs.some((tab) => tab.tabScope === undefined)
@@ -615,6 +619,7 @@ function MainLayout(): React.ReactElement {
           if ((appPage === 'workbench' && !leavingSettings) || !(e.target instanceof Element))
             return
           const button = e.target.closest('button')
+          if (button?.closest('[popovertarget="host-bot-preview"],#host-bot-preview')) return
           if (
             inHub &&
             button?.closest('.app-topbar-agent-actions,[data-project-nav-button],.project-strip')
@@ -623,7 +628,7 @@ function MainLayout(): React.ReactElement {
           if (
             (leavingSettings || inMemory) &&
             button?.closest(
-              '.app-topbar-agent-actions,[data-project-nav-button],[data-bot-panel-button],.project-strip-add,.project-strip-history-button',
+              '.app-topbar-agent-actions,[data-project-nav-button],.project-strip-add,.project-strip-history-button',
             )
           )
             return
@@ -650,9 +655,7 @@ function MainLayout(): React.ReactElement {
             button.matches(
               agentContentMode === 'list'
                 ? '.app-topbar-conversation-list'
-                : botSelected
-                  ? '[data-bot-panel-button]'
-                  : '.app-topbar-conversation-current',
+                : '.app-topbar-conversation-current',
             )
           ) {
             cancelPendingDeskSelection()
@@ -664,10 +667,6 @@ function MainLayout(): React.ReactElement {
           if (button.closest('[data-project-nav-button]')) {
             e.stopPropagation()
             useUIStore.getState().showProjectNav()
-          }
-          if (button.closest('[data-bot-list-button]')) {
-            e.stopPropagation()
-            showBotList(false)
           }
         }}
       >
@@ -787,15 +786,15 @@ function MainLayout(): React.ReactElement {
             <span className="app-topbar-global-sep" aria-hidden="true" />
             <CclinkAccountEntry />
           </div>
-          <BotTopbarActions
-            reveal={() => {
-              revealSettingsAgent()
-              revealChatLayout()
+          <HostBotTopbarEntry />
+          <div
+            onClickCapture={() => {
+              if (supervising) useUIStore.getState().showProjectNav()
             }}
-            visible={botVisible}
-            collapse={collapseChatPanel}
-          />
-          <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
+            className="app-topbar-agent-actions"
+            role="group"
+            aria-label="会话操作"
+          >
             <button
               type="button"
               className="app-topbar-icon app-topbar-conversation-list"
@@ -910,70 +909,74 @@ function MainLayout(): React.ReactElement {
               />
             ) : null}
             {/* 设置与记忆页只隐藏工作台，不能卸载：编辑、终端和未保存的表单要在返回后原样保留。 */}
-            <div style={{ display: inSettings || inMemory ? 'none' : 'contents' }}>
-              <div
-                id={inSettings || inMemory ? undefined : 'workspace-sidebar'}
-                className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
-                inert={!sidebarContentVisible}
-                style={{
-                  display: 'flex',
-                  overflow: 'hidden',
-                  transition: 'width 200ms ease-out, opacity 200ms ease-out',
-                  width: panelLayout.sidebarWidth,
-                  minWidth: panelLayout.sidebarWidth,
-                  opacity: sidebarContentVisible ? 1 : 0,
-                }}
-              >
-                <ErrorBoundary
-                  fallback={(e, retry) => (
-                    <PanelErrorFallback error={e} retry={retry} title="侧栏" />
-                  )}
-                >
-                  <WorkspaceSidebar
-                    inHub={inHub}
-                    inHosts={inHosts}
-                    projectSettingsActive={projectSettingsActive}
-                    settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
-                  />
-                </ErrorBoundary>
-              </div>
-
-              {sidebarContentVisible && (
-                <ResizeHandle
-                  area="sidebar"
-                  onReset={() => {
-                    if ((!inHub && standardProject) || planTarget?.node.childElementCount)
-                      void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+            <BotContext.Provider value={supervisor}>
+              <div style={{ display: inSettings || inMemory ? 'none' : 'contents' }}>
+                <div
+                  id={inSettings || inMemory ? undefined : 'workspace-sidebar'}
+                  className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
+                  inert={!sidebarContentVisible}
+                  style={{
+                    display: 'flex',
+                    overflow: 'hidden',
+                    transition: 'width 200ms ease-out, opacity 200ms ease-out',
+                    width: panelLayout.sidebarWidth,
+                    minWidth: panelLayout.sidebarWidth,
+                    opacity: sidebarContentVisible ? 1 : 0,
                   }}
-                  side="left"
-                  onResize={previewPanelResize}
-                  onResizeStart={() => beginPanelResize('sidebar')}
-                  onResizeEnd={finishPanelResize}
-                />
-              )}
-
-              {agentInCenter ? (
-                searchAgentOpen ? null : (
-                  <div className="agent-panel-center-shell">
-                    <ErrorBoundary
-                      fallback={(e, retry) => (
-                        <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
-                      )}
-                    >
-                      <AgentWorkspace variant="center" />
-                    </ErrorBoundary>
-                  </div>
-                )
-              ) : centerAgentAside ? null : (
-                <ErrorBoundary
-                  fallback={(e, retry) => (
-                    <PanelErrorFallback error={e} retry={retry} title="主区域" />
-                  )}
                 >
-                  <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
-                </ErrorBoundary>
-              )}
-            </div>
+                  <ErrorBoundary
+                    fallback={(e, retry) => (
+                      <PanelErrorFallback error={e} retry={retry} title="侧栏" />
+                    )}
+                  >
+                    <WorkspaceSidebar
+                      inHub={inHub}
+                      inHosts={inHosts}
+                      projectSettingsActive={projectSettingsActive}
+                      settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
+                    />
+                  </ErrorBoundary>
+                </div>
+
+                {sidebarContentVisible && (
+                  <ResizeHandle
+                    area="sidebar"
+                    onReset={() => {
+                      if ((!inHub && standardProject) || planTarget?.node.childElementCount)
+                        void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+                    }}
+                    side="left"
+                    onResize={previewPanelResize}
+                    onResizeStart={() => beginPanelResize('sidebar')}
+                    onResizeEnd={finishPanelResize}
+                  />
+                )}
+
+                {supervising ? (
+                  <BotSupervisionTaskView key={activeWorkspaceKey} />
+                ) : agentInCenter ? (
+                  searchAgentOpen ? null : (
+                    <div className="agent-panel-center-shell">
+                      <ErrorBoundary
+                        fallback={(e, retry) => (
+                          <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                        )}
+                      >
+                        <AgentWorkspace variant="center" />
+                      </ErrorBoundary>
+                    </div>
+                  )
+                ) : centerAgentAside ? null : (
+                  <ErrorBoundary
+                    fallback={(e, retry) => (
+                      <PanelErrorFallback error={e} retry={retry} title="主区域" />
+                    )}
+                  >
+                    <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
+                  </ErrorBoundary>
+                )}
+              </div>
+            </BotContext.Provider>
 
             {agentInRight && (
               <ResizeHandle

@@ -1,11 +1,11 @@
 // Offline app-server peer for owner-identity-smoke. Every tool call goes to the real Electron host.
-const { createInterface } = require('node:readline')
-const { readFileSync, appendFileSync } = require('node:fs')
-const { join } = require('node:path')
-const assert = require('node:assert/strict')
-const { randomUUID } = require('node:crypto')
+const { createInterface } = process.getBuiltinModule('node:readline')
+const { readFileSync, appendFileSync } = process.getBuiltinModule('node:fs')
+const { join } = process.getBuiltinModule('node:path')
+const assert = process.getBuiltinModule('node:assert/strict')
+const { randomUUID } = process.getBuiltinModule('node:crypto')
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n')
-let thread, server, permission, developerInstructions
+let cwd, thread, server, permission, developerInstructions
 let nativeApprovalReply
 async function call(method, params) {
   const response = await fetch(server.url, {
@@ -20,6 +20,7 @@ async function call(method, params) {
 const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
+  if (setup.botSupervisor) return (await import('./bot-supervisor.cjs')).default(input, cwd)
   if (setup.projectAffair) {
     if (input.includes('交办代码执行者。') || input.includes('交办代码独立验收员。')) {
       const data = JSON.parse(input.split('\n').find((x) => x.startsWith('{"goal":')))
@@ -252,6 +253,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   if (method === 'account/read') result = { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }
   if (method === 'config/read') result = { config: {} }
   if (method === 'thread/start' || method === 'thread/resume') {
+    cwd = params.cwd
     thread = params.threadId || randomUUID()
     developerInstructions = params.developerInstructions
     server = params.config.mcp_servers.cclink_studio
@@ -268,7 +270,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         type:
           params.sandbox === 'danger-full-access'
             ? 'dangerFullAccess'
-            : params.config['features.shell_tool']
+            : params.config['features.shell_tool'] ||
+                permission?.[':workspace_roots']?.['.'] === 'write' ||
+                params.sandbox === 'workspace-write'
               ? 'workspaceWrite'
               : 'readOnly',
         networkAccess: false,
@@ -292,7 +296,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const delta = await reply(params.input[0].text, params.input)
       emit({
         method: 'item/agentMessage/delta',
-        params: { threadId: thread, turnId, itemId: 'reply', delta },
+        params: { threadId: thread, turnId, itemId: turnId, delta },
       })
       emit({
         method: 'turn/completed',

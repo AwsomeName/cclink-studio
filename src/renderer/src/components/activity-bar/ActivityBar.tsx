@@ -281,6 +281,10 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       useUIStore.getState().showProjectNav()
       return
     }
+    if (id === 'project-bot') {
+      useUIStore.getState().showPanel(id)
+      return
+    }
     if (agentPanelMode === 'center') {
       setAgentPanelMode('right', 'user')
       useUIStore.getState().showPanel(id)
@@ -500,6 +504,11 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
       ) : undefined,
   })
+  if (activeRef.kind !== 'global')
+    entries.push({
+      ...panel({ id: 'project-bot', Icon: ActivityRolesIcon, label: '项目 Bot' }),
+      locked: true,
+    })
   if (projectTools)
     entries.push({
       id: 'new-terminal',
@@ -608,9 +617,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         <CapabilityGrid
           key={workspaceRefKey(activeRef)}
           entries={entries}
-          currentPanel={
-            activePanel === 'bots' ? { label: 'Bot', Icon: ActivityRolesIcon } : undefined
-          }
           root={root}
           note={
             activeRef.kind === 'remote'

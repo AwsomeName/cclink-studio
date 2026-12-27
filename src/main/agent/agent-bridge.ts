@@ -705,7 +705,10 @@ export class AgentBridge {
         ? this.automaticTaskBinding(conversationId)
         : context?.runtimeBinding
     const effectiveRuntime = normalizeAgentRuntimeBinding(
-      requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
+      requestedRuntime ??
+        (bot
+          ? this.automaticTaskBinding(conversationId)
+          : this.conversationRuntimeBindings.get(conversationId)),
     )
     if (
       bot &&
@@ -1030,7 +1033,15 @@ export class AgentBridge {
         {
           ...(prediction ? { ephemeral: true as const } : {}),
           ...sendPlan.options,
-          ...(worker ? { verifiedBotWorker: true as const } : {}),
+          ...(worker
+            ? {
+                verifiedBotWorker: true as const,
+                workspaceAccess:
+                  dispatch && worker.mode === 'readonly'
+                    ? ('readonly' as const)
+                    : ('workspace' as const),
+              }
+            : {}),
           ...(boardDesign ? { boardDesign: {} } : {}),
           ...(pdfMounts?.length ? { pdfMounts } : {}),
           ...(terminalMounts?.length ? { terminalMounts } : {}),

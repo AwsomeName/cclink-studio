@@ -57,7 +57,7 @@ import {
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
-import { BotListPanel } from '../../features/owner/owner-contacts'
+import { BotSupervisorSidebar } from '../../features/bot-supervisor/BotSupervisorSidebar'
 import { OwnerTreeSection } from '../../features/owner/owner-tree'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
@@ -112,8 +112,8 @@ function getSidebarTitle(
       return '历史网页事务'
     case 'article-publishing':
       return '文章发布'
-    case 'bots':
-      return 'Bot'
+    case 'project-bot':
+      return '项目 Bot'
     case 'handoffs':
       return '交办'
     case 'agent-roles':
@@ -165,6 +165,12 @@ export function Sidebar(): React.ReactElement {
     openTab(createArticlePublishingDraftTab(activeWorkspaceRef))
   }, [activeWorkspaceRef, openTab])
 
+  if (activePanel === 'project-bot')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <BotSupervisorSidebar />
+      </div>
+    )
   if (activePanel === 'workspace-home') return <></>
   // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
   // 工作模式 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
@@ -412,7 +418,6 @@ function ProjectSidebarContent({
         <ArticlePublishingSidebar workspaceRef={activeWorkspaceRef} />
       )}
 
-      {activePanel === 'bots' && <BotListPanel key={workspaceRefKey(activeWorkspaceRef)} />}
       {activePanel === 'handoffs' && <OwnerTreeSection />}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>

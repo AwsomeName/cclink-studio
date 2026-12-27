@@ -30,6 +30,7 @@ export type ActivityPanel =
   | 'article-publishing'
   | 'sessions'
   | 'handoffs'
+  | 'project-bot'
   | 'bots'
   | 'agent-roles'
   | 'scheduled-tasks'

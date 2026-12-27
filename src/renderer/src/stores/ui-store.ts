@@ -181,7 +181,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'company-workspace',
   'company-accounts',
   'handoffs',
-  'bots',
+  'project-bot',
   'agent-roles',
   'browser',
   'files',
@@ -203,6 +203,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
 
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
+  if (panel === 'bots') return 'project-bot'
   if (panel === 'projects') return 'files'
   // 左侧“通讯录 / 会话”已取消（ADR 0042）：旧入口不再恢复，Bot 使用独立的项目面板。
   if (panel === 'owner' || panel === 'sessions') return UI_DEFAULTS.activePanel

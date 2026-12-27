@@ -76,6 +76,7 @@ export class AgyBackend extends AcpChatBackend {
       abortSignal: signal,
       ...(canInheritNativeMcp(o, this.scope, 'message') ? { nativeMcp: true as const } : {}),
     }
+    if (o.workspaceAccess) this.bindWorkspaceCommand(context, o, cwd, signal)
     let model = ''
     const map = this.createUpdateMapper(() => model || null)
     const denials: { reason: string; byUser: boolean }[] = []
@@ -231,6 +232,9 @@ export class AgyBackend extends AcpChatBackend {
           : `当前会话没有绑定项目，工作目录为 ${cwd}。访问其他位置请使用绝对路径。`,
         `Studio 的浏览器、编辑器、提醒等能力由 MCP 服务器 ${server} 提供，需要时直接调用。`,
         localDelegationPrompt(tools),
+        o.workspaceAccess && studioTools.has('owner_command')
+          ? '工作目录内的命令通过 Studio owner_command 执行，使用本轮工作目录沙箱。'
+          : '',
         this.scope.kind !== 'all' || o.forceVisibleBrowser
           ? '本轮用户限定了操作目标，只使用该 MCP 服务器提供的工具。'
           : this.host.hasFullLocalAccess(context)

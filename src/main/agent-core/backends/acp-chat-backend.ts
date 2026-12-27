@@ -1,3 +1,6 @@
+import { macOwnerCommandPolicy, runMacOwnerCommand } from './macos-owner-command'
+import { runOwnerShellCommand } from './owner-shell-command'
+import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { workerId } from '../../../shared/bot-supervisor/bot-supervisor-types'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
 import { ordinaryAgentChat } from '../../../shared/agent-handoff'
@@ -187,6 +190,25 @@ export abstract class AcpChatBackend implements IAgentBackend {
     })
   }
 
+  protected bindWorkspaceCommand(
+    context: ToolExecutionContext,
+    o: AgentSendOptions,
+    cwd: string,
+    signal: AbortSignal,
+  ) {
+    if (this.scope.kind === 'all' && !o.forceVisibleBrowser) {
+      context.runOwnerCommand = async (command, _confirmed, callSignal) => {
+        signal.throwIfAborted()
+        if (this.host.hasFullLocalAccess(context))
+          return runOwnerShellCommand(command, cwd, callSignal)
+        const policy = macOwnerCommandPolicy(
+          { cwd, writable: [cwd], protected: [...(o.machineAccess?.protectedRoots ?? [])] },
+          { ...process.env, ...hostEnvironmentForAgent() },
+        )
+        return runMacOwnerCommand(policy, ['/bin/sh', '-c', command], callSignal, 600000)
+      }
+    }
+  }
   /** Host-issued identity of this turn. Every backend is authorized from the same facts. */
   protected toolContext(o: AgentSendOptions, cwd: string): ToolExecutionContext {
     const local = !!backendWorkspacePath(o)
@@ -198,6 +220,7 @@ export abstract class AcpChatBackend implements IAgentBackend {
       pdfMounts: o.pdfMounts,
       terminalMounts: o.terminalMounts,
       permissionMode: o.permissionMode,
+      workspaceAccess: o.workspaceAccess,
       agentGoal: o.agentGoal,
       workspaceKey: local ? workspaceKey : null,
       trustedWorkspace: local

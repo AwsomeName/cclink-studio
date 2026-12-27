@@ -228,3 +228,25 @@ describe('project Bot state', () => {
     expect(restored.getManagedSession('agent-default')).toBeUndefined()
   })
 })
+
+it('saves the exact ledger revision, previews changed commands and rejects stale or unsafe edits', () => {
+  store.setEnabled(true)
+  const id = store.createTask('检查', [])
+  const [{ hash: revision, file: name }] = store.listTasks()
+  const path = join(root, 'Bot', '督导事务', name)
+  const source = readFileSync(path, 'utf8')
+  const next = source.replace('verify_commands: []', 'verify_commands: ["node test.js"]')
+  expect(() =>
+    store.saveSource(id, revision, source.replace('status: draft', 'status: done')),
+  ).toThrow()
+  expect(() => store.saveSource(id, revision, 'invalid')).toThrow()
+  store.saveSource(id, revision, next)
+  expect(store.listTasks()[0]).toMatchObject({
+    readOnly: true,
+    preview: { verify_commands: ['node test.js'] },
+  })
+  expect(() => store.saveSource(id, revision, source)).toThrow()
+  expect(readFileSync(path, 'utf8')).toBe(next)
+  store.confirmTask(name, hash(next))
+  expect(store.listTasks()[0].readOnly).toBe(false)
+})

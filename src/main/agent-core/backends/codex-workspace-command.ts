@@ -7,8 +7,11 @@ import type { WorkspaceCommand } from '../tools/workspace-command'
 import { withinSource } from '../tools/space-source-protection'
 
 /** Unlike a native approval, this profile cannot be replaced by a retry without sandbox. */
-export function workspaceCommandProfile(root: string, protectedPaths: string[]) {
-  const filesystem: Record<string, 'read' | 'write'> = { ':root': 'read', [root]: 'write' }
+export function workspaceCommandProfile(root: string, protectedPaths: string[], scoped = false) {
+  const filesystem: Record<string, 'read' | 'write'> = {
+    [scoped ? ':minimal' : ':root']: 'read',
+    [root]: 'write',
+  }
   if (root === resolve(root, '..') || protectedPaths.some((p) => withinSource(root, p)))
     throw Error('工作目录与受保护目录重叠，不能签发命令沙箱')
   for (const name of ['.git', '.agents', '.codex', '.aws']) filesystem[join(root, name)] = 'read'

@@ -1,3 +1,5 @@
+import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
+import { targetPaths } from './owner-affair-write-guard'
 import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolAnnotations, ToolExecutionContext } from './types.js'
@@ -85,6 +87,59 @@ function outside(policy: WorkTaskRunPolicy, paths: string[]): string | null {
   for (const path of paths) {
     const absolute = isAbsolute(path) ? resolve(path) : resolve(policy.workspaceRoot, path)
     if (!writable.has(absolute)) return absolute
+  }
+  return null
+}
+
+export async function workspaceAccessDenial(
+  context: ToolExecutionContext,
+  name: string,
+  params: Record<string, unknown>,
+  annotations?: ToolAnnotations | null,
+) {
+  if (!context.workspaceAccess) return null
+  const workspace = context.trustedWorkspace
+  if (workspace?.kind !== 'local') return '当前任务缺少本地工作目录'
+  if (
+    context.workspaceAccess === 'readonly' &&
+    (!annotations?.readOnlyHint || annotations.destructiveHint)
+  )
+    return '当前步骤只读，不能修改或执行命令'
+  if (name === 'Bash' && (context.runOwnerCommand || context.workspaceCommands))
+    return '本轮命令须通过已绑定的工作目录沙箱执行'
+  const paths = [...new Set([...pathsOf(params), ...targetPaths(name, params)])]
+  if (
+    !paths.length &&
+    (name === CODEX_FILE_CHANGE || NATIVE_WRITE_TOOLS.has(name) || EDITOR_WRITE_TOOLS.has(name))
+  )
+    return '无法核实写入位置'
+  for (const key of [
+    'workdir',
+    'dirPath',
+    'cwd',
+    'sourcePath',
+    'targetPath',
+    'destination',
+    'fromPath',
+    'toPath',
+    'outputPath',
+    'partDir',
+    'projectDir',
+  ]) {
+    const path = params[key]
+    if (typeof path === 'string') paths.push(path)
+  }
+  if (!paths.length) return null
+  try {
+    const root = await resolveProjectedSymlinkTarget(workspace.rootPath)
+    for (const path of paths) {
+      const target = await resolveProjectedSymlinkTarget(resolve(workspace.rootPath, path))
+      const rel = relative(root, target)
+      if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel))
+        return '路径超出当前任务工作目录'
+    }
+  } catch {
+    return '无法安全核实任务路径'
   }
   return null
 }

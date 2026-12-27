@@ -95,6 +95,7 @@ export interface AgentSendOptions {
   interactiveLocalMessage?: true
   /** Set only after AgentBridge verifies the private project session mapping. */
   verifiedBotWorker?: true
+  workspaceAccess?: import('../tools/types').ToolExecutionContext['workspaceAccess']
   pdfMounts?: import('../tools/types').ToolExecutionContext['pdfMounts']
   terminalMounts?: import('../tools/types').ToolExecutionContext['terminalMounts']
   /** Bound by main to the source run. Predictions can arrive after its terminal event. */

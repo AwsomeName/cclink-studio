@@ -2,8 +2,7 @@ import { z } from 'zod'
 import {
   botId,
   type BotDiffSnapshot,
-  type BotTaskSnapshot,
-  type BotSupervisorDiagnosticsSnapshot,
+  type BotProjectSnapshot,
 } from '../bot-supervisor/bot-supervisor-types'
 import { boundedIdentifierSchema } from './bounded-text-schema'
 import { defineIpcCall } from './contract'
@@ -22,12 +21,8 @@ export interface BotCommand extends BotTaskRequest {
 }
 export const botSupervisorIpc = {
   snapshot: defineIpcCall<
-    [BotProjectRequest],
-    BotResult<{
-      enabled: boolean
-      tasks: BotTaskSnapshot[]
-      diagnostics: BotSupervisorDiagnosticsSnapshot
-    }>
+    [{ rootPath: string; projectId?: string }],
+    BotResult<BotProjectSnapshot>
   >('bot-supervisor:snapshot', 'local-root'),
   setEnabled: defineIpcCall<[BotProjectRequest & { enabled: boolean }], BotResult<boolean>>(
     'bot-supervisor:setEnabled',
@@ -43,6 +38,10 @@ export const botSupervisorIpc = {
   >('bot-supervisor:create', 'local-root'),
   confirmTask: defineIpcCall<[BotTaskRequest], BotResult<void>>(
     'bot-supervisor:confirmTask',
+    'local-root',
+  ),
+  save: defineIpcCall<[BotTaskRequest & { source: string }], BotResult<void>>(
+    'bot-supervisor:save',
     'local-root',
   ),
   command: defineIpcCall<[BotCommand], BotResult<void>>('bot-supervisor:command', 'local-root'),

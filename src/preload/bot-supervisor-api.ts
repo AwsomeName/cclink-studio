@@ -12,6 +12,7 @@ export const botSupervisorApi: BotSupervisorApiContract = {
   exclude: (input) => invokeIpcContract(botSupervisorIpc.exclude, input),
   create: (input) => invokeIpcContract(botSupervisorIpc.create, input),
   confirmTask: (input) => invokeIpcContract(botSupervisorIpc.confirmTask, input),
+  save: (input) => invokeIpcContract(botSupervisorIpc.save, input),
   command: (input) => invokeIpcContract(botSupervisorIpc.command, input),
   diff: (input) => invokeIpcContract(botSupervisorIpc.diff, input),
   merge: (input) => invokeIpcContract(botSupervisorIpc.merge, input),

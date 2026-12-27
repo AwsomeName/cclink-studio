@@ -731,6 +731,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       pdfMounts: options?.pdfMounts,
       terminalMounts: options?.terminalMounts,
       permissionMode: options?.permissionMode,
+      workspaceAccess: options?.workspaceAccess,
       ownerAllowedTools: options?.ownerSession?.affairId
         ? (options.allowedTools?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
         : undefined,
@@ -764,21 +765,27 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         : undefined)
     const fullAccess = ownerBoundary?.level === 'full' && !ownerBoundary.memoryOnly
     if (abortController.signal.aborted) return
-    const sandboxFiles = fullAccess
-      ? undefined
-      : desk && (await claudeSandboxAvailable())
+    const sandboxFiles =
+      options?.workspaceAccess && workspacePath
         ? {
-            denyRead: desk.deniedRoots,
-            allowRead: desk.readRoots,
-            denyWrite: [...desk.deniedRoots, ...desk.readRoots],
+            allowWrite: options.workspaceAccess === 'workspace' ? [workspacePath] : [],
+            denyWrite: options.workspaceAccess === 'readonly' ? [workspacePath] : [],
           }
-        : workerBoundary && (await claudeSandboxAvailable())
-          ? {
-              denyRead: workerBoundary.protected,
-              denyWrite: workerBoundary.protected,
-              allowWrite: commandWritableRoots(workerBoundary),
-            }
-          : undefined
+        : fullAccess
+          ? undefined
+          : desk && (await claudeSandboxAvailable())
+            ? {
+                denyRead: desk.deniedRoots,
+                allowRead: desk.readRoots,
+                denyWrite: [...desk.deniedRoots, ...desk.readRoots],
+              }
+            : workerBoundary && (await claudeSandboxAvailable())
+              ? {
+                  denyRead: workerBoundary.protected,
+                  denyWrite: workerBoundary.protected,
+                  allowWrite: commandWritableRoots(workerBoundary),
+                }
+              : undefined
     if (abortController.signal.aborted) return
     if ((desk || options?.ownerExecutionId) && !sandboxFiles && !fullAccess)
       toolExecutionContext.ownerCommandNeedsConfirmation = true

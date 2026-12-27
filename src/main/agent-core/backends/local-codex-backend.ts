@@ -279,6 +279,7 @@ export class LocalCodexBackend implements IAgentBackend {
       pdfMounts: options.pdfMounts,
       terminalMounts: options.terminalMounts,
       permissionMode: options.permissionMode,
+      workspaceAccess: options.workspaceAccess,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
       ownerAllowedTools: options?.ownerSession?.affairId
@@ -313,6 +314,7 @@ export class LocalCodexBackend implements IAgentBackend {
       this.scope.kind === 'all' &&
       !options.forceVisibleBrowser &&
       !options.disableBuiltinTools &&
+      options.workspaceAccess !== 'readonly' &&
       unattendedReads
     const unrestrictedNative = fullLocal && this.nativeToolsAllowed
     // Codex must still announce native commands when some may target a production host.
@@ -384,7 +386,11 @@ export class LocalCodexBackend implements IAgentBackend {
         process.platform === 'darwin'
       ) {
         const root = await resolveProjectedSymlinkTarget(this.cwd)
-        const profile = workspaceCommandProfile(root, [source!, ...custom])
+        const profile = workspaceCommandProfile(
+          root,
+          [source!, ...custom],
+          !!options.workspaceAccess,
+        )
         commands = new CodexWorkspaceCommands(
           server,
           root,
@@ -576,7 +582,7 @@ export class LocalCodexBackend implements IAgentBackend {
       if (desk || restricted) {
         config['permissions.' + profileId] = {
           filesystem: {
-            ...(desk ? { ':minimal': 'read' } : { ':root': 'read' }),
+            ...(desk || options.workspaceAccess ? { ':minimal': 'read' } : { ':root': 'read' }),
             ':workspace_roots': {
               '.': this.nativeToolsAllowed ? 'write' : 'read',
               '.git': 'read',
