@@ -249,7 +249,7 @@ export function Sidebar(): React.ReactElement {
       tabIndex={0}
       aria-label={`${sidebarTitle}侧栏`}
       onContextMenu={(event) => {
-        if (event.defaultPrevented) return
+        if (event.defaultPrevented || isNativeEditableInputTarget(event.target)) return
         event.preventDefault()
         showContextMenu({
           target: sidebarTarget,

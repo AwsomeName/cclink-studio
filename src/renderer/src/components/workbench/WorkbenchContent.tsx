@@ -1156,7 +1156,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       className="terminal-pty-shell"
       tabIndex={0}
       onContextMenu={(event) => {
-        if (event.target instanceof HTMLInputElement) return
+        if (isNativeEditableInputTarget(event.target)) return
         event.preventDefault()
         showTerminalContextMenu(event.clientX, event.clientY, event.currentTarget)
       }}

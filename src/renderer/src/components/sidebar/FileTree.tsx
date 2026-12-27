@@ -550,6 +550,7 @@ function FileTreeNodeView({
         }}
         onFocus={() => setSelectedPath(node.path)}
         onContextMenu={(e) => {
+          if (isNativeEditableInputTarget(e.target)) return
           e.preventDefault()
           setSelectedPath(node.path)
           showMenu({

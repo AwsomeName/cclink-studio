@@ -42,6 +42,7 @@ export function SettingsRow({
       data-context-target="setting"
       tabIndex={-1}
       onContextMenu={(event) => {
+        if (isNativeEditableInputTarget(event.target)) return
         event.preventDefault()
         event.stopPropagation()
         showContextMenu({
