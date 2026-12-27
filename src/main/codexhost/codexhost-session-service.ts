@@ -91,6 +91,7 @@ import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-his
 import {
   CodexHostThreadDirectory,
   isUserThread,
+  UNTITLED_SESSION,
   type CodexHostThreadList,
 } from './codexhost-thread-directory'
 
@@ -511,6 +512,7 @@ export class CodexHostSessionService {
       {
         ...remote,
         ...(own ? { origin: 'studio' } : {}),
+        ...(own && remote.title === UNTITLED_SESSION ? { title: own.title } : {}),
         ...(own && remote.harness === 'external'
           ? { harness: own.harness, harnessName: own.harnessName }
           : {}),

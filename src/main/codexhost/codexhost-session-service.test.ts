@@ -1783,6 +1783,43 @@ describe('CodexHostSessionService', () => {
     }
   })
 
+  it('keeps the title Studio gave a session until the Host reports one of its own', async () => {
+    service.setChatEnabled(MACHINE, true)
+    store.upsert({
+      id: 'mine',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: '出现了未命名会话',
+      harness: 'claude-code',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    const named: Record<string, string> = {}
+    client.call.mockImplementation(async (method: string) =>
+      method === 'thread/list'
+        ? {
+            data: ['mine', 'foreign'].map((id) => ({
+              id,
+              cwd: ref.path,
+              createdAt: 1,
+              updatedAt: 1,
+              modelProvider: 'codexhost',
+              preview: '',
+              ...(named[id] ? { name: named[id] } : {}),
+            })),
+            nextCursor: null,
+          }
+        : {},
+    )
+    const titles = async () =>
+      Object.fromEntries((await service.listWorkspace(ref)).sessions.map((s) => [s.id, s.title]))
+    expect(await titles()).toEqual({ mine: '出现了未命名会话', foreign: '未命名会话' })
+
+    named['mine'] = '主机标题'
+    await service['directory'].refresh(MACHINE, ref.path)
+    expect((await titles())['mine']).toBe('主机标题')
+  })
+
   it('auto-approves a delegated child in the background when discovery lands after its approval event', async () => {
     fullAccess = true
     service.setChatEnabled(MACHINE, true)

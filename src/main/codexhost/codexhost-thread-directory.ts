@@ -127,6 +127,9 @@ interface WorkspaceThreads {
   queue: Promise<unknown>
 }
 
+/** The Host names an external AI's Thread only once its first turn is over. */
+export const UNTITLED_SESSION = '未命名会话'
+
 export interface CodexHostThreadList {
   sessions: CodexHostSessionSummary[]
   hasMore: boolean
@@ -886,7 +889,7 @@ export class CodexHostThreadDirectory {
       id,
       machineId: entry.machineId,
       workspacePath: entry.path,
-      title: firstLine(text(thread['name']) ?? '') || preview || '未命名会话',
+      title: firstLine(text(thread['name']) ?? '') || preview || UNTITLED_SESSION,
       harness,
       harnessName: Object.hasOwn(CODEXHOST_HARNESS_LABEL, harness)
         ? CODEXHOST_HARNESS_LABEL[harness]
