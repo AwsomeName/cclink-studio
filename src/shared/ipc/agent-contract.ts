@@ -6,7 +6,6 @@ import { categories } from '../mcp-directory'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
-import { sessionViewResponseSchema } from './agent-session-view'
 import { agentOpenSessionResponseSchema } from './agent-session-open'
 import {
   agentIpc,
@@ -18,6 +17,7 @@ import {
   type ExternalMcpServerInput,
 } from './agent'
 import {
+  sessionViewResponseSchema,
   supplementFields,
   agentCompactPayloadSchema,
   agentConversationConfigurationSchema,

@@ -9,6 +9,11 @@ const ipcRenderer = {
   removeAllListeners: vi.fn(),
 }
 
+// Electron's sandboxed preload cannot require Node path utilities, even transitively.
+vi.mock('node:path', () => {
+  throw new Error('Sandboxed preload imported node:path')
+})
+
 vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld },
   ipcRenderer,
