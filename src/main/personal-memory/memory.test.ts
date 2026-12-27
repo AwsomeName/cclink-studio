@@ -7,7 +7,7 @@ import { MemoryStore, editLibrary, saveNote } from './store'
 import { MemoryAgent } from './agent'
 import { MemorySync } from './sync'
 import { PersonalMemory } from './service'
-import { syncMemoryBranch, digest, type MemoryExport } from '../git/memory-branch'
+import { syncMemoryBranch, type MemoryExport, type MemoryCleanup } from '../git/memory-branch'
 import { GitExecutor } from '../git-backup/git-executor'
 import { GitBackupService } from '../git-backup/git-backup-service'
 import { GitHubClient } from '../git-backup/github-client'
@@ -18,6 +18,7 @@ import {
   remaining,
   memoryRequest,
   type RepositoryChange,
+  type PushIntent,
   type MemoryRequest,
   projectMemory,
   address,
@@ -154,6 +155,10 @@ it('isolates four combinations, recovers lost upload receipts and prioritizes a 
       saveNote(s, draft(folder.id, folder.name), '本机路径')
     }
   })
+  await store.update((s) => {
+    s.github.identity = identity
+    s.github.origin = 'independent'
+  })
   const data = await store.read()
   expect(projectMemory(data, 'github').map((e) => e.text)).toEqual(['truetrue', 'truefalse'])
   expect(projectMemory(data, 'cloudflare').map((e) => e.text)).toEqual(['truetrue', 'falsetrue'])
@@ -164,7 +169,9 @@ it('isolates four combinations, recovers lost upload receipts and prioritizes a 
     .mockRejectedValueOnce(Error('offline'))
   const git = vi.fn(async () => 'a'.repeat(40))
   const host = {
+    gitBackupService: { accountSnapshot } as unknown as GitBackupService,
     gitWorkspaceService: {
+      verifyMemoryBranch: vi.fn(),
       deleteMemoryBranch: vi.fn(),
       exportMemory: git,
       memoryRepository: async () => undefined,
@@ -216,22 +223,38 @@ it('uses the shared Git engine, verifies a dedicated branch, handles a lost rece
     'diary',
   )
   const main = git('-C', repo, 'rev-parse', 'main')
+  let intent: PushIntent | undefined
   const input = {
     repository: 'test/notes',
     branch: 'studio-memory-' + 'a'.repeat(16),
     body: '[{"title":"写作"}]',
-    attempts: [] as string[],
+    repositoryId: 12,
+    recordAttempt: async (value: PushIntent) => {
+      intent = value
+    },
     valid: () => true,
   }
   const ctx = { runner: new GitExecutor({ isolatedConfig: true, askPassDirectory: root }) }
   const head = await syncMemoryBranch(input, repo, ctx)
   expect(git('-C', repo, 'show', input.branch + ':memory.json')).toBe(input.body)
   await expect(syncMemoryBranch({ ...input, body: '[]' }, repo, ctx)).rejects.toThrow(/远端/)
-  const next = await syncMemoryBranch(
-    { ...input, attempts: [digest(input.body)], body: '[]' },
-    repo,
-    ctx,
-  )
+  expect(intent).toEqual({
+    repositoryId: 12,
+    ref: 'refs/heads/' + input.branch,
+    previous: null,
+    commit: head,
+  })
+  for (const partial of [
+    { repositoryId: 13 },
+    { ref: 'refs/heads/other' },
+    { previous: 'a'.repeat(40) },
+    { commit: 'c'.repeat(40) },
+  ]) {
+    await expect(
+      syncMemoryBranch({ ...input, intent: { ...intent!, ...partial }, body: '[]' }, repo, ctx),
+    ).rejects.toThrow(/未核实/)
+  }
+  const next = await syncMemoryBranch({ ...input, intent, body: '[]' }, repo, ctx)
   expect(next).not.toBe(head)
   expect(git('-C', repo, 'show', input.branch + ':memory.json')).toBe('[]')
   expect(git('-C', repo, 'rev-parse', 'main')).toBe(main)
@@ -281,6 +304,15 @@ it('uses one store for direct saves and proposals without granting search or syn
   await expect(save('结束后')).rejects.toThrow()
 })
 
+const identity = { account: 'alice', accountId: 10, repositoryId: 11 }
+const accountSnapshot = () => ({
+  generation: '1/1',
+  username: 'alice',
+  token: 'fixture-only',
+  verify: async () => 10,
+  assertCurrent: () => {},
+  expectAccount: () => {},
+})
 const oldRepo = 'alice/my-space'
 const newRepo = 'alice/my-memory'
 const head = 'a'.repeat(40)
@@ -301,6 +333,8 @@ async function legacy(explicit = false) {
     if (explicit) s.githubRepository = oldRepo
     s.github = {
       destination: oldRepo,
+      identity,
+      origin: 'diary',
       copies: [{ id: note.id, version: 1, at: 1 }],
       pending: [note.id],
       error: '旧错误',
@@ -318,16 +352,20 @@ async function legacy(explicit = false) {
 }
 function fixture(personal: string | null = oldRepo, accountService?: GitBackupService) {
   const git = {
+    verifyMemoryBranch: vi.fn(async () => {}),
     exportMemory: vi.fn(async (input: MemoryExport) =>
       input.body === '[]' && !input.head ? null : 'b'.repeat(40),
     ),
-    deleteMemoryBranch: vi.fn(async () => {}),
+    deleteMemoryBranch: vi.fn(async (input: MemoryCleanup) => {
+      await input.beforeDelete?.()
+    }),
     memoryRepository: async () =>
       personal
         ? { repository: personal, root: '/space', url: 'https://github.com/' + personal }
         : undefined,
   }
   const backup = {
+    accountSnapshot,
     getAccountStatus: vi.fn(async () => ({
       tokenConfigured: true,
       username: 'alice',
@@ -338,22 +376,40 @@ function fixture(personal: string | null = oldRepo, accountService?: GitBackupSe
     createPrivateRepository: vi.fn(async () => ({
       success: true,
       fullName: newRepo,
+      repositoryId: 12,
       cloneUrl: 'https://github.com/' + newRepo + '.git',
     })),
-    assertPrivateRepository: vi.fn(async () => ({ fullName: newRepo })),
+    assertPrivateRepository: vi.fn<GitBackupService['assertPrivateRepository']>(async () => ({
+      fullName: newRepo,
+      repositoryId: 12,
+      accountId: 10,
+    })),
   }
   const service = new PersonalMemory(file, { listLocalWorkspaces: () => [] } as never, {
     gitWorkspaceService: git,
     gitBackupService: accountService ?? backup,
     agentBridge: null,
   })
-  const call = (input: MemoryRequest) => service.handle(memoryRequest.parse(input), '', () => true)
+  const raw = (input: MemoryRequest) => service.handle(memoryRequest.parse(input), '', () => true)
+  const call = async (input: MemoryRequest) => {
+    if (input.op === 'githubRepo' && input.target && !input.previewId) {
+      const result = await raw({
+        op: 'githubPreview',
+        revision: input.revision,
+        account: input.target.account,
+        repository: input.target.kind === 'existing' ? input.target.repository : undefined,
+      })
+      if (!('githubPreview' in result)) return result
+      return raw({ ...input, previewId: result.githubPreview.id })
+    }
+    return raw(input)
+  }
   const view = async (input: MemoryRequest = { op: 'list' }) => {
     const result = await call(input)
     if (!('view' in result)) throw Error(JSON.stringify(result))
     return result.view
   }
-  return { ...git, ...backup, view, call, sync: service.sync }
+  return { ...git, ...backup, git, view, call, raw, sync: service.sync }
 }
 
 it.each([oldRepo, null])(
@@ -393,6 +449,7 @@ it.each([oldRepo, null])(
         'https://github.com/alice/my-memory.git',
         undefined,
         'alice',
+        expect.objectContaining({ username: 'alice' }),
       )
       expect(f.createPrivateRepository).not.toHaveBeenCalled()
       await f.view({ op: 'save', revision: 2, draft: draft(folder.id) })
@@ -439,7 +496,12 @@ it('detaches the pinned legacy destination with exclusive creation, fresh receip
     f.sync.sync('github')
     resume()
     const after = await pending
-    expect(f.createPrivateRepository).toHaveBeenCalledWith('my-memory', true, 'alice')
+    expect(f.createPrivateRepository).toHaveBeenCalledWith(
+      'my-memory',
+      true,
+      'alice',
+      expect.any(Object),
+    )
     expect(f.assertPrivateRepository).toHaveBeenCalledBefore(f.exportMemory)
     expect(f.exportMemory).toHaveBeenCalledOnce()
     expect(f.exportMemory).toHaveBeenCalledWith(
@@ -505,7 +567,12 @@ it('keeps the source byte-for-byte unchanged on rejected targets, collisions, mi
     expect(await f.call({ ...change, revision: 2 })).toHaveProperty('error')
     expect(await f.call({ ...change, folders: [crypto.randomUUID()] })).toHaveProperty('error')
     expect(f.createPrivateRepository).not.toHaveBeenCalled()
-    f.createPrivateRepository.mockResolvedValueOnce({ success: false, fullName: '', cloneUrl: '' })
+    f.createPrivateRepository.mockResolvedValueOnce({
+      success: false,
+      fullName: '',
+      cloneUrl: '',
+      repositoryId: 0,
+    })
     expect(await f.call(change)).toHaveProperty('error')
     f.assertPrivateRepository.mockRejectedValueOnce(Error('private details'))
     expect(await existing(newRepo)).toEqual({ error: '请核对私有仓库、写入权限与网络' })
@@ -535,6 +602,9 @@ it.each([
   'cancels creation without changing memory if the account changes during the name lookup (%s)',
   async (mutation) => {
     const folder = await legacy()
+    await store.update((s) => {
+      s.github.identity!.account = 'tester'
+    })
     const before = await readFile(file, 'utf8')
     const disk = new PlaintextCredentialStore()
     const credentials = new CredentialService(disk)
@@ -554,7 +624,7 @@ it.each([
       githubClientFactory: (token) =>
         new GitHubClient(token, async (url, init) => {
           const path = new URL(url).pathname
-          if (path === '/user') return Response.json({ login: 'tester' })
+          if (path === '/user') return Response.json({ login: 'tester', id: 10 })
           if (path === '/repos/tester/my-memory' && init?.method === 'GET') {
             startLookup()
             return lookup
@@ -689,7 +759,7 @@ it.each(['retry', 'ignore'] as const)(
       const after = await f.view({ ...change, folders: [id] })
       expect(after.repository).toBe(newRepo)
       expect(after.github.copies).toHaveLength(1)
-      expect(after.pendingCleanup).toEqual([
+      expect(after.pendingCleanup).toMatchObject([
         { repository: oldRepo, head, error: expect.any(String) },
       ])
     } finally {
@@ -703,6 +773,7 @@ it.each(['retry', 'ignore'] as const)(
       expect(after.pendingCleanup).toBeUndefined()
       expect(after.repository).toBe(newRepo)
       expect(restored.exportMemory).not.toHaveBeenCalled()
+      expect(restored.verifyMemoryBranch).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0)
       expect(restored.deleteMemoryBranch).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0)
       expect(await restored.call(input)).toHaveProperty('error')
     } finally {
@@ -789,7 +860,7 @@ it('handles failed deletion on unbind without reactivating the diary or losing a
 })
 
 it.each([true, false])(
-  'repairs an abandoned cleanup dependency at restart (current target verified=%s)',
+  'quarantines an unprovable legacy cleanup dependency at restart (current target verified=%s)',
   async (verified) => {
     await store.update((s) => {
       s.githubRepository = s.github.destination = newRepo
@@ -799,23 +870,369 @@ it.each([true, false])(
     const f = fixture()
     try {
       const restored = await f.view()
-      expect(restored.pendingCleanup?.[0].waitingFor).toBe(verified ? undefined : newRepo)
+      expect(restored.pendingCleanup?.[0].manual).toBe(true)
       const retry = {
         op: 'githubCleanup',
         revision: restored.revision,
         repository: oldRepo,
         action: 'retry',
       } as const
-      if (!verified) {
-        expect(await f.call(retry)).toHaveProperty('error')
-        expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
-        f.sync.sync('github')
-        await f.sync.drain()
-      }
-      expect((await f.view(retry)).pendingCleanup).toBeUndefined()
-      expect(f.deleteMemoryBranch).toHaveBeenCalledOnce()
+      expect(await f.call(retry)).toHaveProperty('error')
+      expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+      expect((await f.view({ ...retry, action: 'ignore' })).pendingCleanup).toBeUndefined()
     } finally {
       f.sync.stop()
     }
   },
 )
+
+it.each(['before', 'after', 'unrelated', 'revoked reuse', 'public'] as const)(
+  'guards repository POST, visibility, and final result (%s)',
+  async (mode) => {
+    const credentials = new CredentialService(new PlaintextCredentialStore())
+    const settings = new SettingsService(credentials)
+    await settings.loadState()
+    const post = vi.fn()
+    const modelChange = async () => {
+      const before = credentials.getMutationState('git:github')
+      await credentials.updateConnections(['agent:default'], (records) => {
+        records['agent:default'] = {
+          kind: 'api-key',
+          fields: { apiKey: 'model-fixture' },
+          updatedAt: new Date().toISOString(),
+        }
+      })
+      expect(credentials.getMutationState('git:github')).toEqual(before)
+      await expect(
+        credentials.updateConnections(['agent:default'], (records) => {
+          delete records['git:github']
+        }),
+      ).rejects.toThrow('其他凭证')
+      await expect(credentials.updateConnections(['git:github'], () => {})).rejects.toThrow('范围')
+    }
+    const repo = {
+      id: 12,
+      name: 'my-memory',
+      private: mode !== 'public',
+      permissions: { push: true },
+      full_name: newRepo,
+      clone_url: 'https://github.com/' + newRepo + '.git',
+    }
+    let valid = true
+    const backup = new GitBackupService(settings, {} as never, credentials, {
+      githubClientFactory: (token) =>
+        new GitHubClient(token, async (url, init) => {
+          const path = new URL(url).pathname
+          if (path === '/user') return Response.json({ login: 'alice', id: 10 })
+          if (path === '/repos/' + newRepo) {
+            if (mode === 'before') valid = false
+            if (mode === 'unrelated') await modelChange()
+            if (mode === 'revoked reuse') {
+              await credentials.removeCredential('git:github')
+              return Response.json(repo)
+            }
+            return Response.json({}, { status: 404 })
+          }
+          if (path === '/user/repos' && init?.method === 'POST') {
+            post()
+            if (mode === 'after') valid = false
+            return Response.json(repo, { status: 201 })
+          }
+          throw Error('unexpected GitHub endpoint')
+        }),
+    })
+    await backup.saveAccount({ username: 'alice', token: 'fixture-only' })
+    const result = await backup.createPrivateRepository(
+      'my-memory',
+      mode !== 'revoked reuse',
+      'alice',
+      { authorization: backup.accountSnapshot('alice'), valid: () => valid },
+    )
+    expect(post).toHaveBeenCalledTimes(['before', 'revoked reuse'].includes(mode) ? 0 : 1)
+    expect(result.success).toBe(mode === 'unrelated')
+    if (mode === 'after') expect(result.error).toContain('已新建 alice/my-memory，尚未绑定')
+    if (mode === 'before') expect(result.error).toContain('重新预览')
+    if (mode === 'public') expect(result.error).toContain('私有')
+    if (mode === 'revoked reuse') expect(result.errorCode).toBe('ACCOUNT_NOT_CONFIGURED')
+  },
+)
+
+it('refuses missing Git or oversized projections before creating or switching', async () => {
+  const folder = await legacy()
+  const f = fixture()
+  try {
+    const request = { ...change, folders: [folder] }
+    f.getAccountStatus.mockResolvedValueOnce({
+      username: 'alice',
+      tokenConfigured: true,
+      connected: false,
+      gitAvailable: false,
+      gitVersion: null,
+    })
+    expect(await f.call(request)).toMatchObject({ error: expect.stringContaining('Git 不可用') })
+    await f.sync.drain()
+    f.sync.stop()
+    await store.update((s) => {
+      for (let i = 0; i < 16; i++) saveNote(s, draft(folder, '字'.repeat(32000)), '手写')
+    })
+    const full = fixture()
+    try {
+      expect(await full.call(request)).toMatchObject({ error: expect.stringContaining('1.5 MB') })
+      expect(full.createPrivateRepository).not.toHaveBeenCalled()
+      expect((await full.view()).repository).toBe(oldRepo)
+    } finally {
+      full.sync.stop()
+    }
+    expect(f.createPrivateRepository).not.toHaveBeenCalled()
+    const offline = new PersonalMemory(file, { listLocalWorkspaces: () => [] } as never, {
+      agentBridge: null,
+      gitWorkspaceService: null,
+    })
+    try {
+      expect(await offline.handle(change, '', () => true)).toMatchObject({
+        error: expect.stringContaining('Git 服务未就绪'),
+      })
+    } finally {
+      offline.sync.stop()
+    }
+  } finally {
+    f.sync.stop()
+  }
+})
+
+it('requires explicit upgrade of old identities and never grants deletion from legacy attempts', async () => {
+  await legacy(true)
+  await store.update((s) => {
+    delete s.github.identity
+    delete s.github.origin
+  })
+  const f = fixture(null)
+  try {
+    f.sync.sync('github')
+    await f.sync.drain()
+    expect(f.exportMemory).not.toHaveBeenCalled()
+    expect(await f.call(change)).toHaveProperty('error')
+    expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+    const result = await f.view({ ...change, deleteBranch: false })
+    expect(result.github.identity?.repositoryId).toBe(12)
+    expect(result.pendingCleanup).toBeUndefined()
+    expect((await new MemoryStore(file).read()).retained).toBeUndefined()
+  } finally {
+    f.sync.stop()
+  }
+})
+
+it('retains the admission generation through asynchronous diary reads, unbind persistence and cleanup retry', async () => {
+  const folder = await legacy()
+  const credentials = new CredentialService(new PlaintextCredentialStore())
+  const settings = new SettingsService(credentials)
+  await settings.loadState()
+  const backup = new GitBackupService(settings, {} as never, credentials, {
+    gitClient: { detect: async () => ({ available: true, version: 'test' }) } as never,
+    githubClientFactory: (token) =>
+      new GitHubClient(token, async (url) => {
+        if (new URL(url).pathname === '/user') return Response.json({ login: 'alice', id: 10 })
+        return Response.json({
+          id: 12,
+          full_name: newRepo,
+          private: true,
+          permissions: { push: true },
+        })
+      }),
+  })
+  const account = { username: 'alice', token: 'fixture-only' }
+  expect((await backup.saveAccount(account)).success).toBe(true)
+  const f = fixture(oldRepo, backup)
+  const restore = async () => {
+    await credentials.removeCredential('git:github')
+    await credentials.setCredential({
+      id: 'git:github',
+      kind: 'token',
+      fields: { token: account.token },
+    })
+  }
+  try {
+    const preview = await f.raw({
+      op: 'githubPreview',
+      account: 'alice',
+      revision: 1,
+      repository: newRepo,
+    })
+    if (!('githubPreview' in preview)) throw Error('missing preview')
+    const diary = f.git.memoryRepository
+    vi.spyOn(f.git, 'memoryRepository').mockImplementationOnce(async () => {
+      await restore()
+      return diary()
+    })
+    expect(
+      await f.raw({
+        ...change,
+        target: { kind: 'existing', account: 'alice', repository: newRepo },
+        folders: [folder],
+        previewId: preview.githubPreview.id,
+      }),
+    ).toMatchObject({ error: expect.stringContaining('账号') })
+    expect((await f.view()).repository).toBe(oldRepo)
+    expect(f.exportMemory).not.toHaveBeenCalled()
+    expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+
+    const update = MemoryStore.prototype.update
+    vi.spyOn(MemoryStore.prototype, 'update').mockImplementationOnce(async function (
+      this: MemoryStore,
+      edit,
+      check,
+    ) {
+      const saved = await update.call(this, edit, check)
+      await restore()
+      return saved
+    })
+    const unbound = await f.view({ ...change, target: null })
+    expect(unbound.repository).toBeUndefined()
+    expect(unbound.pendingCleanup?.[0].error).toContain('账号')
+    expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+    const read = MemoryStore.prototype.read
+    vi.spyOn(MemoryStore.prototype, 'read').mockImplementationOnce(async function (
+      this: MemoryStore,
+    ) {
+      await restore()
+      return read.call(this)
+    })
+    const retry = {
+      op: 'githubCleanup',
+      action: 'retry',
+      repository: oldRepo,
+      revision: unbound.revision,
+    } as const
+    expect(await f.raw(retry)).toMatchObject({ error: expect.stringContaining('账号') })
+    expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+    expect((await f.view(retry)).pendingCleanup).toBeUndefined()
+    expect(f.deleteMemoryBranch).toHaveBeenCalledOnce()
+  } finally {
+    vi.restoreAllMocks()
+    f.sync.stop()
+  }
+})
+
+it('does not reacquire credentials during the first sync read and keeps offline local unbind available', async () => {
+  await legacy(true)
+  await store.update((data) => {
+    data.github.origin = 'independent'
+    data.github.copies = []
+  })
+  const credentials = new CredentialService(new PlaintextCredentialStore())
+  const settings = new SettingsService(credentials)
+  await settings.loadState()
+  const backup = new GitBackupService(settings, {} as never, credentials, {
+    gitClient: { detect: async () => ({ available: true, version: 'test' }) } as never,
+  })
+  await backup.saveAccount({ username: 'alice', token: 'fixture-only' })
+  const f = fixture(null, backup)
+  try {
+    const read = MemoryStore.prototype.read
+    vi.spyOn(MemoryStore.prototype, 'read').mockImplementationOnce(async function (
+      this: MemoryStore,
+    ) {
+      await credentials.removeCredential('git:github')
+      await credentials.setCredential({
+        id: 'git:github',
+        kind: 'token',
+        fields: { token: 'fixture-only' },
+      })
+      return read.call(this)
+    })
+    f.sync.sync('github')
+    await f.sync.drain()
+    expect((await f.view()).github.error).toContain('账号')
+    expect(f.exportMemory).not.toHaveBeenCalled()
+    await credentials.removeCredential('git:github')
+    const capture = vi.spyOn(backup, 'accountSnapshot')
+    const local = await f.view({ ...change, target: null, deleteBranch: false })
+    expect(local.repository).toBeUndefined()
+    expect(capture).not.toHaveBeenCalled()
+    expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+  } finally {
+    vi.restoreAllMocks()
+    f.sync.stop()
+  }
+})
+
+it('does not invalidate an in-flight Cloudflare snapshot or Agent rights on local GitHub detach', async () => {
+  await legacy(true)
+  await store.update((data) => {
+    data.deploy = d
+    data.cloudflare.copies = []
+    data.entries[0].workspace = 'A'
+    data.entries[0].agent = 'codex'
+  })
+  const agent = new MemoryAgent(
+    store,
+    async (path) => path,
+    () => true,
+  )
+  const turn = { conversation: 'chat', root: 'A', run: 'turn', agent: 'codex' as const }
+  const ctx = {
+    conversationId: turn.conversation,
+    agentRunId: turn.run,
+    trustedWorkspace: { kind: 'local' as const, rootPath: 'A', workspaceKey: 'A' },
+  }
+  const initial = await agent.prepare(turn, turn.conversation, '')
+  const publish = vi.fn(
+    async (_d: Deployment, revision: number, _body: string, valid: () => boolean) => {
+      await sync.changeRepository(
+        { ...change, revision, target: null, deleteBranch: false },
+        () => true,
+        async () => ({}),
+      )
+      expect(valid()).toBe(true)
+    },
+  )
+  const sync = new MemorySync(store, {
+    gitWorkspaceService: null,
+    cloudService: { memoryAccount: () => ({ publish }) as unknown as MemoryAccount },
+  })
+  sync.sync('cloudflare')
+  await sync.drain()
+  expect(publish).toHaveBeenCalledOnce()
+  const after = await store.read()
+  expect(after.github.destination).toBeUndefined()
+  expect(after.cloudflare.copies[0]?.id).toBe(after.entries[0].id)
+  expect(await agent.execute('personal_memory_search', { query: '周报' }, ctx)).toHaveLength(1)
+  expect((await agent.prepare(turn, turn.conversation, '')).prompt).toEqual(initial.prompt)
+  expect((await agent.prepare({ ...turn, root: 'B' }, turn.conversation, '')).prompt).toBe('')
+})
+
+it('recovers a failed empty migration after restart without using the source success receipt', async () => {
+  await legacy()
+  const f = fixture()
+  try {
+    f.exportMemory.mockRejectedValueOnce(Error('offline'))
+    const after = await f.view(change)
+    expect(after.github.absentAt).toBeUndefined()
+    expect(after.pendingCleanup?.[0].waitingFor).toBe(newRepo)
+    expect(f.deleteMemoryBranch).not.toHaveBeenCalled()
+  } finally {
+    f.sync.stop()
+  }
+  const restored = fixture()
+  try {
+    restored.sync.sync('github')
+    await restored.sync.drain()
+    const latest = await restored.view()
+    expect(latest.github.absentAt).toBeTruthy()
+    expect(latest.pendingCleanup?.[0].migration?.absentAt).toBe(latest.github.absentAt)
+    expect(restored.deleteMemoryBranch).not.toHaveBeenCalled()
+    expect(
+      (
+        await restored.view({
+          op: 'githubCleanup',
+          repository: oldRepo,
+          action: 'retry',
+          revision: latest.revision,
+        })
+      ).pendingCleanup,
+    ).toBeUndefined()
+    expect(restored.verifyMemoryBranch).toHaveBeenCalledOnce()
+  } finally {
+    restored.sync.stop()
+  }
+})

@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   address,
+  pendingMemory,
   memoryAgents,
   remaining,
   isLegacyRepository,
+  isPersonalRepository,
   needsGithubVerification,
   hasLegacySelection,
+  githubVerified,
+  repositoryProgress,
+  type RepositoryProgress,
   type MemoryView,
   type Draft,
   type Folder,
@@ -15,8 +20,9 @@ import {
 } from '@shared/personal-memory'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { GithubPanel } from './GithubPanel'
-import { useMemoryLink, scope } from './MemoryProposal'
+import { GithubPanel, EntryPreview, emptyRepoDraft, type RepoDraft } from './GithubPanel'
+import { DialogHeader, MemoryDialog } from './MemoryDialog'
+import { useMemoryLink, scope, updateMemoryBadge } from './MemoryProposal'
 import { DeploymentPanel, type Run } from './DeploymentPanel'
 import './memory.css'
 
@@ -30,35 +36,6 @@ const labels = {
 }
 const targets = ['github', 'cloudflare'] as const
 const date = (n: number) => new Date(n).toLocaleString()
-function Modal({
-  close,
-  children,
-  error,
-  customHeader,
-}: {
-  close: () => void
-  children: ReactNode
-  error: string
-  customHeader?: boolean
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const el = ref.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
-  return (
-    <dialog className="pm pm-modal" ref={ref} onCancel={close}>
-      {!customHeader && (
-        <button className="pm-close" onClick={close}>
-          关闭
-        </button>
-      )}
-      {children}
-      {error && <p role="alert">{error}</p>}
-    </dialog>
-  )
-}
 function status(data: MemoryView, target: Target, note?: Note) {
   const state = data[target]
   const last = state.copies.find((c) => c.id === note?.id)
@@ -71,12 +48,27 @@ function status(data: MemoryView, target: Target, note?: Note) {
     return <span className="warn">原目标待核对 · 已暂停同步</span>
   if (
     target === 'github' &&
+    configured &&
+    (isLegacyRepository(data) ||
+      isPersonalRepository(data.repository, data) ||
+      data.personalUnavailable)
+  )
+    return <span className="warn">已暂停同步 · 仓库待核对</span>
+  if (
+    target === 'github' &&
     needsGithubVerification(data) &&
     !deleting &&
     !waiting &&
     (!note || selected)
   )
-    return <span className="warn">待核实{state.error && ' · 失败'}</span>
+    return (
+      <span className="warn">
+        待核实{state.error && ' · 失败'}
+        {last && ' · 上次 v' + last.version + ' · ' + date(last.at)}
+      </span>
+    )
+  if (target === 'github' && !note && githubVerified(data))
+    return <span className="good">已核实 {state.copies.length} 条</span>
   const text = deleting
     ? target === 'github'
       ? '待移除'
@@ -113,15 +105,20 @@ function TargetRow({
 }) {
   const state = data[target],
     diff = remaining(data, target)
-  const paused = target === 'github' && hasLegacySelection(data)
   const dest = target === 'github' ? data.repository : address(data.deploy)
   const legacy = isLegacyRepository(data)
+  const paused =
+    target === 'github' &&
+    (legacy ||
+      !data.github.identity ||
+      data.personalUnavailable ||
+      isPersonalRepository(dest, data))
   return (
     <section>
       <div className="pm-row">
         <strong>{names[target]}</strong>
         {status(data, target, note)}
-        {target === 'github' && (dest || paused) && !note && (
+        {target === 'github' && (dest || legacy) && !note && (
           <span className={'pm-repo-badge ' + (legacy ? 'warn' : 'good')}>
             {legacy ? '历史沿用「我的空间」' : '独立记忆仓库'}
           </span>
@@ -145,7 +142,13 @@ function TargetRow({
         {target === 'github' && dest && (
           <>
             {' '}
-            · 私有仓库 / <code>{data.branch}</code>
+            ·{' '}
+            {state.error || !data.github.identity
+              ? '仓库待核对'
+              : legacy
+                ? '私有仓库'
+                : '独立私有仓库'}{' '}
+            / <code>{data.branch}</code>
             {note && legacy && ' · 历史沿用「我的空间」'}
           </>
         )}
@@ -192,7 +195,10 @@ function FolderEdit({
   }
   return (
     <>
-      <h3>{remove ? '删除文件夹' : original ? '文件夹设置' : '新建文件夹'}</h3>
+      <DialogHeader
+        close={close}
+        title={remove ? '删除文件夹' : original ? '文件夹设置' : '新建文件夹'}
+      />
       {remove ? (
         <p>保留以下条目，移入「未分类」。全局注入将关闭。</p>
       ) : (
@@ -239,17 +245,7 @@ function FolderEdit({
       {(original?.cloudflare || dest.cloudflare) && (
         <p>Cloudflare 仅本人可读。取消后将撤回，联网核实前旧副本仍可能可见。</p>
       )}
-      <details open>
-        <summary>影响 {entries.length} 条记忆</summary>
-        {entries.map((e) => (
-          <details key={e.id}>
-            <summary>
-              {e.title} · v{e.version}
-            </summary>
-            <pre>{e.text}</pre>
-          </details>
-        ))}
-      </details>
+      <EntryPreview entries={entries} expanded />
       <div className="pm-row">
         <button className="primary" disabled={!f.name.trim()} onClick={() => void save()}>
           {remove ? '确认移入并删除' : '确认保存范围'}
@@ -300,7 +296,10 @@ function Editor({
   }
   return (
     <>
-      <h3>{remove ? '删除记忆' : file ? '导入预览' : note ? '编辑记忆' : '新建记忆'}</h3>
+      <DialogHeader
+        close={() => close()}
+        title={remove ? '删除记忆' : file ? '导入预览' : note ? '编辑记忆' : '新建记忆'}
+      />
       {remove ? (
         <p>
           删除「{note?.title}」的本机正文，并撤回已同步副本。Git 历史和已发出的对话仍可能保留内容。
@@ -424,7 +423,17 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const [folder, select] = useState('')
   const [query, find] = useState('')
   const [filter, toggle] = useState('全部')
-  const [panel, open] = useState<Panel>()
+  const [panel, setPanel] = useState<Panel>()
+  const [repoDraft, setRepoDraft] = useState<RepoDraft>(emptyRepoDraft)
+  const [submitting, setSubmitting] = useState<RepositoryProgress>()
+  const progress = data?.githubProgress ?? submitting
+  const [backgroundError, setBackgroundError] = useState('')
+  const interaction = useRef(0)
+  const open = (next?: Panel) => {
+    interaction.current++
+    if (next?.type !== 'sync') setRepoDraft(emptyRepoDraft)
+    setPanel(next)
+  }
   const [id, pick] = useState('')
   const link = useMemoryLink((s) => s.id)
   const focusNoteId = useAppPageStore((s) => s.memoryFocusNoteId)
@@ -437,34 +446,46 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         ? `← 返回 ${activeWorkspaceRef.label || activeWorkspaceRef.path.split('/').filter(Boolean).at(-1) || '工作台'}`
         : '返回工作台'
   const file = useRef<HTMLInputElement>(null)
-  const epoch = useRef(0)
+  const order = useRef(0)
+  const shown = useRef({ revision: 0, sequence: 0 })
   const run: Run = async (input) => {
-    const seq = ++epoch.current
+    const list = input.op === 'list'
+    const ticket = list ? interaction.current : ++interaction.current
+    const request = ++order.current
+    const active = () => ticket === interaction.current
+    const changing = input.op === 'githubRepo'
+    if (changing && data) {
+      setBackgroundError('')
+      setSubmitting(repositoryProgress(data, input))
+    }
+    const fail = (message: string) => {
+      if (active() && (!list || !shown.current.revision)) notify(message)
+      else if (changing && input.revision === shown.current.revision) setBackgroundError(message)
+      return false
+    }
     try {
       const result = await window.cclinkStudio.personalApp.memory(input)
-      if ('error' in result) {
-        notify(result.error)
-        return false
+      if ('error' in result) return fail(result.error)
+      if ('view' in result) {
+        const { revision, sequence = request } = result.view
+        const last = shown.current
+        // Polling can observe a completed write before its own response arrives.
+        if (revision > last.revision || (revision === last.revision && sequence >= last.sequence)) {
+          if (active() && !last.revision) notify('')
+          shown.current = { revision, sequence }
+          // The local submission only bridges the gap until the first main-process snapshot.
+          if (result.view.githubProgress) setSubmitting(undefined)
+          display(result.view)
+          updateMemoryBadge(result.view)
+        }
       }
-      // A list poll may have started while a repository operation was in flight.
-      // Its snapshot must not overwrite the final verified state.
-      const repositoryOperation = input.op === 'githubRepo' || input.op === 'githubCleanup'
-      if ('view' in result && (seq === epoch.current || repositoryOperation)) {
-        if (repositoryOperation) ++epoch.current
-        display(result.view)
-        const pendingIds = new Set(
-          targets.flatMap((t) => {
-            const diff = remaining(result.view, t)
-            return [...diff.remove, ...diff.send.map((e) => e.id)]
-          }),
-        )
-        useMemoryLink.setState({ pendingCount: pendingIds.size })
-      }
-      if (input.op !== 'list') notify('')
+      if (!active()) return false
+      if (!list) notify('')
       return true
     } catch {
-      notify('记忆服务暂时不可用')
-      return false
+      return fail('记忆服务暂时不可用')
+    } finally {
+      if (changing) setSubmitting(undefined)
     }
   }
   useEffect(() => {
@@ -478,11 +499,34 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       if (focusNoteId) useAppPageStore.getState().clearMemoryFocusNote()
     }
   }, [link, focusNoteId])
+  const reschedule = useRef<(interval: number) => void>(undefined)
   useEffect(() => {
-    void run({ op: 'list' })
-    const timer = setInterval(() => void run({ op: 'list' }), 2500)
-    return () => clearInterval(timer)
+    let stopped = false
+    let timer: number | undefined
+    let delay = 2500
+    const poll = async () => {
+      timer = undefined
+      await run({ op: 'list' })
+      if (!stopped) timer = window.setTimeout(poll, delay)
+    }
+    reschedule.current = (interval) => {
+      delay = interval
+      if (timer === undefined) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(poll, delay)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      interaction.current++
+      reschedule.current = undefined
+      window.clearTimeout(timer)
+    }
   }, [])
+  const migrating = !!progress
+  useEffect(() => {
+    reschedule.current?.(migrating ? 500 : 2500)
+  }, [migrating])
   if (!data) {
     return (
       <div className="pm pm-loading">
@@ -493,6 +537,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   }
   const close = () => {
     open(undefined)
+    if (panel?.type === 'sync' && panel.target === 'github') setBackgroundError('')
     notify('')
   }
   const current = data.folders.find((f) => f.id === folder)
@@ -501,12 +546,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
     open({ type: 'sync', target })
   }
   const edit = (f: Folder) => open({ type: 'folder', folder: f })
-  const pending = new Set(
-    targets.flatMap((t) => {
-      const diff = remaining(data, t)
-      return [...diff.remove, ...diff.send.map((e) => e.id)]
-    }),
-  )
+  const { entries: pending, cleanup, count } = pendingMemory(data)
   const list = data.entries.filter(
     (e) =>
       (!current || e.folder === current.id) &&
@@ -518,7 +558,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const parent = data.folders.find((f) => f.id === note?.folder) ?? data.folders[0]
   const syncHeader = panel?.type === 'sync' && (
     <>
-      <h3>同步管理</h3>
+      <DialogHeader title="同步管理" close={close} />
       <div className="pm-row">
         {targets.map((t) => (
           <button key={t} aria-pressed={panel.target === t} onClick={() => manage(t)}>
@@ -531,6 +571,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const folderList = panel?.type === 'sync' && (
     <section>
       <h3>选择文件夹</h3>
+      {panel.target === 'github' && !data.repository && (
+        <p>请先新建或绑定独立 GitHub 私有仓库，再选择同步文件夹。</p>
+      )}
       {data.folders.map((f) => (
         <div key={f.id} className="pm-row">
           <b>{f.name}</b>
@@ -638,7 +681,9 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
               }
             }}
           />
-          <button onClick={() => manage('github')}>同步管理 {pending.size || ''}</button>
+          <button aria-pressed={panel?.type === 'sync'} onClick={() => manage('github')}>
+            同步管理 {count || ''}
+          </button>
           {data.deploy?.step === 5 && (
             <button onClick={() => void run({ op: 'open' })}>手机只读预览</button>
           )}
@@ -652,6 +697,19 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
           {data.entries.length} 条本机 · GitHub {data.github.copies.length} · Cloudflare{' '}
           {data.cloudflare.copies.length} · 同步与 Agent 授权相互独立
         </small>
+        {progress ? (
+          <button className="pm-repo-notice" onClick={() => manage('github')}>
+            {progress.target ? '正在切换记忆仓库' : '正在解绑记忆仓库'} · 查看进度
+          </button>
+        ) : (
+          cleanup > 0 && (
+            <button className="pm-repo-notice warn" onClick={() => manage('github')}>
+              GitHub 有 {cleanup} 个原仓分支待处理 · {data.pendingCleanup?.[0].repository} ·
+              查看并处理
+            </button>
+          )
+        )}
+        {backgroundError && !panel && <p role="alert">GitHub 仓库操作未完成 · {backgroundError}</p>}
         {error && !panel && <p role="alert">{error}</p>}
         <div className="pm-grid">
           <aside>
@@ -754,10 +812,11 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         </div>
       </div>
       {panel && (
-        <Modal
+        <MemoryDialog
           close={close}
-          error={error}
-          customHeader={panel.type === 'sync' && panel.target === 'github'}
+          error={
+            error || (panel.type === 'sync' && panel.target === 'github' ? backgroundError : '')
+          }
         >
           {panel.type === 'folder' ? (
             <FolderEdit data={data} folder={panel.folder} run={run} close={close} />
@@ -779,10 +838,16 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
             />
           ) : panel.target === 'github' ? (
             <GithubPanel
+              draft={repoDraft}
+              setDraft={setRepoDraft}
               data={data}
               run={run}
               close={close}
-              notify={notify}
+              notify={(message) => {
+                setBackgroundError('')
+                notify(message)
+              }}
+              progress={progress}
               header={syncHeader}
               summary={<TargetRow target="github" data={data} run={run} />}
             >
@@ -796,7 +861,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
               {folderList}
             </>
           )}
-        </Modal>
+        </MemoryDialog>
       )}
     </div>
   )

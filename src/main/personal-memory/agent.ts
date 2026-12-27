@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { isInteractiveRun, requireToolGrant } from '../agent-core/tools/run-access'
 import { memoryDraft, type Agent, type Library, type Note } from '../../shared/personal-memory'
@@ -156,17 +157,25 @@ export class MemoryAgent implements ToolModule {
     const { query } = z.strictObject({ query: z.string().trim().min(1).max(300) }).parse(params)
     const result = await this.store.update((data) => {
       check(this.binding(c) === b, '会话已结束')
+      const visible = allowed(data, b)
       const rows = withinBudget(
-        searchMemory(allowed(data, b), query, (e) => e.title + ' ' + e.text),
+        searchMemory(visible, query, (e) => e.title + ' ' + e.text),
         40000,
         line,
         true,
       )
       record(data, b, rows, '搜索')
-      return { rows: rows.map((e) => JSON.parse(line(e)) as unknown), revision: data.revision }
+      return {
+        rows: rows.map((e) => JSON.parse(line(e)) as unknown),
+        revision: data.revision,
+        visible,
+      }
     })
     check(
-      this.binding(c) === b && !this.store.changed(result.revision),
+      this.binding(c) === b &&
+        !this.store.changed(result.revision, (s) =>
+          isDeepStrictEqual(result.visible, allowed(s, b)),
+        ),
       '记忆范围已变化，请重新搜索',
     )
     return result.rows
@@ -183,12 +192,13 @@ export class MemoryAgent implements ToolModule {
     const data = await this.store.read()
     const prior = data.sessions[key] ?? []
     const visible = b ? allowed(data, b) : []
+    const unchanged = (s: Library) => !!b && isDeepStrictEqual(visible, allowed(s, b))
     const reset = prior.some((r) => !visible.some((e) => r.id === e.id && e.version === r.version))
     const candidates = visible.filter((e) => e.inject).sort((a, b) => b.updatedAt - a.updatedAt)
     const selected = withinBudget(candidates, 3500, line, true)
     if (reset || candidates.length)
       await this.store.update((s) => {
-        check(data.revision === s.revision, '记忆已变化，请重试')
+        check(data.revision === s.revision || unchanged(s), '记忆已变化，请重试')
         if (reset) delete s.sessions[key]
         if (b) {
           record(s, b, selected, '注入')
@@ -200,7 +210,7 @@ export class MemoryAgent implements ToolModule {
           )
         }
       })
-    if (!b || !this.live(b) || this.store.changed(data.revision))
+    if (!b || !this.live(b) || this.store.changed(data.revision, unchanged))
       return { reset: reset || !!prior.length }
     this.active.set(conversation, b)
     const text = message

@@ -1,5 +1,7 @@
 import {
   deleteMemoryBranch,
+  verifyMemoryBranch,
+  MemoryBranchError,
   syncMemoryBranch,
   type MemoryExport,
   type MemoryCleanup,
@@ -46,7 +48,11 @@ import {
 } from 'node:fs/promises'
 import { PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { PROJECT_SYNC_SECTION, parseGitHubHttpsRepository } from '../../shared/git/project-sync'
+import {
+  PROJECT_SYNC_SECTION,
+  githubRepositoryName,
+  parseGitHubHttpsRepository,
+} from '../../shared/git/project-sync'
 import type { SyncScope } from './sync-diary'
 import {
   isProjectSyncRepository,
@@ -70,11 +76,18 @@ import type {
 } from '../../shared/git'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { GitBackupError } from '../git-backup/git-backup-error'
-import { GitExecutor } from '../git-backup/git-executor'
+import {
+  isPersonalRepository,
+  diaryRepositories,
+  type GithubIdentity,
+} from '../../shared/personal-memory'
+import type { GithubAuthorization, GitBackupService } from '../git-backup/git-backup-service'
+import { GitExecutor, type GitAuthentication } from '../git-backup/git-executor'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import { parseGitNumstat, parseGitStatusPorcelainV2 } from './git-status-parser'
 import {
   findForbiddenCclinkStudioPaths,
+  assertGithubPushUrl,
   inspectCclinkStudioIndex,
   inspectCclinkStudioOutgoingHistory,
   inspectSharedTaskIndexDefinitions,
@@ -111,21 +124,19 @@ interface GitCommandRunner {
   ): Promise<{ stdout: string; stderr: string }>
 }
 
+type MemoryAccess = { identity: GithubIdentity; authorization: GithubAuthorization }
 interface GitWorkspaceServiceOptions {
+  assertDiaryDestination?: (names: string[]) => Promise<void>
   decide?: (prompt: string) => Promise<string>
   runner?: GitCommandRunner
   now?: () => Date
-  resolveAuthentication?: (remoteUrl: string) => Promise<{ username: string; token: string } | null>
+  resolveAuthentication?: (remoteUrl: string) => Promise<GitAuthentication | null>
   /** Company projects: row counts shown in 第一次会上传什么. */
   companyPreview?: (root: string) => Promise<Array<{ label: string; count: number }> | undefined>
   /** The GitHub HTTPS address Studio's manual Git backup is bound to for this project, if any. */
   backupRemote?: (root: string) => Promise<string | null>
   /** ADR 0026: throws unless the saved GitHub account sees this repository as private. */
-  assertPrivateRepository?: (
-    remoteUrl: string,
-    oneOffToken?: string,
-    expectedAccount?: string,
-  ) => Promise<{ fullName: string }>
+  assertPrivateRepository?: GitBackupService['assertPrivateRepository']
   /** Company export/import around a project sync round; undefined for other projects. */
   projectHooks?: (
     root: string,
@@ -147,6 +158,7 @@ export class GitWorkspaceService {
   private readonly journalExcludesChecked = new Set<string>()
   /** My Space: the round under way, so enter / foreground / hourly / quit never push twice. */
   private readonly personalRounds = new Map<string, Promise<GitTransferSnapshot>>()
+  private readonly diaryTargets = new Map<string, string>()
   private readonly processStartedAt = Date.now() - process.uptime() * 1000
   readonly syncEvents: GitSyncEventLog
 
@@ -732,6 +744,15 @@ export class GitWorkspaceService {
         if (saved?.conflict && !input.feedback && input.trigger !== 'manual') return saved
         await this.checkSyncDestination(key, input, saved, options.deadline)
         repository = await this.verifyDiaryRepository(input, options)
+        if (input.url) {
+          const target = githubRepositoryName(repository ?? input.url)
+          if (target) this.diaryTargets.set(key, target)
+          await this.assertDiaryDestination(
+            input.url,
+            repository,
+            input.changeRepository ? undefined : saved?.repository,
+          )
+        }
         if (!input.url)
           return {
             workspacePath: key,
@@ -856,6 +877,7 @@ export class GitWorkspaceService {
       }
       return result
     } finally {
+      this.diaryTargets.delete(key)
       this.activeOperations.delete(key)
     }
   }
@@ -950,72 +972,132 @@ export class GitWorkspaceService {
     await prepareSyncOrigin(root, run, branch, input.url, input, saved ?? undefined)
   }
 
+  private async assertDiaryDestination(...addresses: (string | undefined)[]) {
+    const names = addresses.map(githubRepositoryName).filter((name): name is string => !!name)
+    if (!names.length) return
+    if (
+      names.some((name) => this.activeOperations.has('personal-memory:write:' + name.toLowerCase()))
+    )
+      throw Error('该仓库正在同步个人记忆，请选择独立日记仓库')
+    await this.options.assertDiaryDestination?.(names)
+  }
+
   /** Read only to identify historical shared bindings and exclude the diary from new targets. */
   async memoryRepository(): Promise<
-    { repository?: string; pendingRepository?: string } | undefined
+    | {
+        repository?: string
+        pendingRepository?: string
+        canonicalRepository?: string
+        changingRepository?: string
+      }
+    | undefined
   > {
     const space = this.workspaceStateService.getFixedSpaces().personal
     if (!space?.diaryRootConfirmed) return
-    const saved = (await this.workspaceStateService.getSnapshot(space.workspacePath)).sections[
-      'personal-diary-sync'
-    ] as GitTransferSnapshot | undefined
-    const name = (url?: string) => {
-      const repo = url && parseGitHubHttpsRepository(url)
-      return repo ? repo.owner + '/' + repo.name : undefined
-    }
+    const saved = (await this.workspaceStateService.getWorkbenchSnapshot(space.workspacePath, null))
+      .sections['personal-diary-sync'] as GitTransferSnapshot | undefined
     return {
-      repository: name(saved?.remoteUrl),
-      pendingRepository: name(saved?.pendingRemoteUrl),
+      repository: githubRepositoryName(saved?.remoteUrl),
+      pendingRepository: githubRepositoryName(saved?.pendingRemoteUrl),
+      canonicalRepository: githubRepositoryName(saved?.repository),
+      changingRepository: this.diaryTargets.get(space.workspacePath),
     }
   }
 
-  exportMemory(input: MemoryExport) {
+  verifyMemoryBranch(
+    input: MemoryAccess & Pick<MemoryExport, 'repository' | 'branch' | 'head' | 'valid'>,
+  ) {
+    return this.withMemoryRepository(input, (url, context) =>
+      verifyMemoryBranch(input, url, context),
+    )
+  }
+
+  exportMemory(input: MemoryExport & MemoryAccess) {
     return this.withMemoryRepository(input, (url, context) => syncMemoryBranch(input, url, context))
   }
 
-  deleteMemoryBranch(input: MemoryCleanup) {
+  deleteMemoryBranch(input: MemoryCleanup & MemoryAccess) {
     return this.withMemoryRepository(input, (url, context) =>
       deleteMemoryBranch(input, url, context),
     )
   }
 
   private async withMemoryRepository<T>(
-    input: MemoryExport | MemoryCleanup,
+    input: MemoryAccess &
+      (
+        | MemoryExport
+        | MemoryCleanup
+        | Pick<MemoryExport, 'repository' | 'branch' | 'head' | 'valid'>
+      ),
     execute: (url: string, context: TransferContext) => Promise<T>,
   ) {
     const repo = parseGitHubHttpsRepository('https://github.com/' + input.repository)
-    const key = 'personal-memory:' + input.repository.toLowerCase()
+    const upload = 'body' in input
+    const destination = !('installation' in input)
+    const key =
+      'personal-memory:' + (destination ? 'write:' : 'read:') + input.repository.toLowerCase()
     if (
       !repo ||
       repo.owner + '/' + repo.name !== input.repository ||
       this.activeOperations.has(key)
     )
-      throw Error('同步目标已变化或正在使用')
+      throw new MemoryBranchError('同步目标已变化或正在使用')
     this.activeOperations.add(key)
     try {
-      const authentication = await this.resolveAuthentication(repo.url)
-      if (!authentication?.username || !authentication.token) throw Error('请先连接 GitHub')
-      const check = async () => {
+      const { authorization, identity } = input
+      const check = async (writing = false) => {
+        authorization.assertCurrent()
+        if (destination) {
+          const diary = await this.memoryRepository().catch(() => {
+            throw new MemoryBranchError('暂时无法核实日记仓库，请检查「我的空间」目录')
+          })
+          if (isPersonalRepository(input.repository, diaryRepositories(diary)))
+            throw new MemoryBranchError('记忆仓库与日记仓库重合，已暂停上传，请更换独立仓库')
+        }
         const verified = await this.options.assertPrivateRepository?.(
           repo.url,
-          authentication.token,
-          authentication.username,
+          undefined,
+          identity.account,
+          authorization,
+          upload && !writing,
         )
-        const saved = await this.resolveAuthentication(repo.url)
+        authorization.assertCurrent()
         if (
-          verified?.fullName.toLowerCase() !== input.repository.toLowerCase() ||
-          saved?.username !== authentication.username ||
-          saved.token !== authentication.token ||
-          !input.valid()
+          authorization.username !== identity.account ||
+          verified?.accountId !== identity.accountId
         )
-          throw Error('请重新核对记忆目标')
+          throw new MemoryBranchError('GitHub 账号已变化，请切回原账号并重新核对')
+        if (
+          verified.repositoryId !== identity.repositoryId ||
+          verified.fullName.toLowerCase() !== input.repository.toLowerCase()
+        )
+          throw new MemoryBranchError('GitHub 仓库身份已变化，请重新确认仓库和同步范围')
+        if (writing && 'installation' in input && !verified.defaultBranch)
+          throw new MemoryBranchError('无法核实 GitHub 默认分支，已保留原分支，请稍后重试')
+        if (writing && 'installation' in input && verified.defaultBranch === input.branch)
+          throw new MemoryBranchError(
+            '这是 GitHub 默认分支。请先在 GitHub 创建或选择其他默认分支，再重试删除，或保留本机分支。',
+          )
+        if (!input.valid()) throw new MemoryBranchError('同步目标或范围已变化')
+        if (upload && verified.objectFormat === 'sha256') input.objectFormat = 'sha256'
       }
       await check()
-      return await execute(repo.url, {
+      const result = await execute(repo.url, {
         runner: this.transferRunner,
-        authentication,
-        beforeSyncWrite: check,
+        authentication: {
+          username: authorization.username,
+          token: authorization.token,
+          githubUrl: repo.url,
+          assertCurrent(args) {
+            authorization.assertCurrent()
+            if (args.includes('push') && !input.valid())
+              throw new MemoryBranchError('同步目标或范围已变化')
+          },
+        },
+        beforeSyncWrite: () => check(true),
       })
+      authorization.assertCurrent()
+      return result
     } finally {
       this.activeOperations.delete(key)
     }
@@ -1074,6 +1156,7 @@ export class GitWorkspaceService {
       }
     }
     const repository = await this.verifyDiaryRepository(input, {})
+    await this.assertDiaryDestination(input.url, repository)
     const authentication = input.token
       ? { username: 'git', token: input.token }
       : ((await this.resolveAuthentication(input.url)) ?? undefined)
@@ -2022,6 +2105,7 @@ export class GitWorkspaceService {
             `${input.expectedHeadOid}:${mergeRef}`,
           ]
         : ['push', '--no-follow-tags', '--', remote, `${input.expectedHeadOid}:${mergeRef}`]
+      await assertGithubPushUrl(networkRunner, repositoryRoot, remote, authentication ?? undefined)
       await networkRunner.run(repositoryRoot, pushArgs, authentication ?? undefined)
       snapshot = await this.getSnapshot(input.workspacePath)
       return { success: true, message: 'Push 成功', snapshot }

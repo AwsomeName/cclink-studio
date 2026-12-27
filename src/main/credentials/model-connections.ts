@@ -338,19 +338,24 @@ export class ModelConnections {
     await this.commit(
       resetSearch,
       () =>
-        this.credentials.updateConnections((records) => {
-          const secrets = new Map(entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]))
-          for (const { source } of entries) delete records[source]
-          for (const item of normalizedItems) {
-            const key = secrets.get(item.id)
-            if (!key) throw Error('密钥已变更')
-            records[item.id] = {
-              kind: 'api-key',
-              fields: { apiKey: key, connection: JSON.stringify(storedConnection.parse(item)) },
-              updatedAt: new Date().toISOString(),
+        this.credentials.updateConnections(
+          [...entries.map((e) => e.source), ...normalizedItems.map((i) => i.id)],
+          (records) => {
+            const secrets = new Map(
+              entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]),
+            )
+            for (const { source } of entries) delete records[source]
+            for (const item of normalizedItems) {
+              const key = secrets.get(item.id)
+              if (!key) throw Error('密钥已变更')
+              records[item.id] = {
+                kind: 'api-key',
+                fields: { apiKey: key, connection: JSON.stringify(storedConnection.parse(item)) },
+                updatedAt: new Date().toISOString(),
+              }
             }
-          }
-        }),
+          },
+        ),
       false,
       false,
     )
@@ -512,20 +517,23 @@ export class ModelConnections {
       }
     }
     await this.commit(resetSearch, () =>
-      this.credentials.updateConnections((records) => {
-        check()
-        const secrets = new Map(entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]))
-        for (const { source } of entries) delete records[source]
-        for (const item of items) {
-          const key = item.id === target.id && 'key' in input ? input.key : secrets.get(item.id)
-          if (!key) throw Error('密钥已变更')
-          records[item.id] = {
-            kind: 'api-key',
-            fields: { apiKey: key, connection: JSON.stringify(storedConnection.parse(item)) },
-            updatedAt: new Date().toISOString(),
+      this.credentials.updateConnections(
+        [...entries.map((e) => e.source), ...items.map((i) => i.id)],
+        (records) => {
+          check()
+          const secrets = new Map(entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]))
+          for (const { source } of entries) delete records[source]
+          for (const item of items) {
+            const key = item.id === target.id && 'key' in input ? input.key : secrets.get(item.id)
+            if (!key) throw Error('密钥已变更')
+            records[item.id] = {
+              kind: 'api-key',
+              fields: { apiKey: key, connection: JSON.stringify(storedConnection.parse(item)) },
+              updatedAt: new Date().toISOString(),
+            }
           }
-        }
-      }),
+        },
+      ),
     )
     if (oldRev && (input.action === 'remove' || input.action === 'replace'))
       this.quotas.delete(oldRev)

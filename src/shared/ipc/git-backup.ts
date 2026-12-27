@@ -15,6 +15,7 @@ export type GitBackupErrorCode =
   | 'UNKNOWN'
 
 export interface GitBackupAccountStatus {
+  generation?: string
   gitAvailable: boolean
   gitVersion: string | null
   username: string
@@ -72,6 +73,7 @@ export interface GitBackupCreateRepositoryResult {
 
 /** A private repository under the saved GitHub account (project download list). */
 export interface GitHubPrivateRepositorySummary {
+  repositoryId: number
   fullName: string
   name: string
   cloneUrl: string
@@ -81,6 +83,8 @@ export interface GitHubPrivateRepositorySummary {
 
 export interface GitBackupListRepositoriesResult {
   success: boolean
+  accountId?: number
+  generation?: string
   repositories?: GitHubPrivateRepositorySummary[]
   username?: string
   error?: string

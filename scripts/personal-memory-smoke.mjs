@@ -11,12 +11,25 @@ console.log('隔离目录', root)
 let session
 try {
   const bare = join(root, 'empty.git')
+  const old = join(root, 'old.git')
+  execFileSync('git', ['init', '--bare', '--initial-branch=main', old])
+  const git = (repo, args, input) =>
+    execFileSync('git', ['-C', repo, ...args], {
+      encoding: 'utf8',
+      input,
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    }).trim()
   execFileSync('git', ['init', '--bare', '--initial-branch=main', bare])
   // Exercise Git over the local filesystem only. Refuse any unrecognised transport.
   await writeFile(
     join(root, 'git'),
     `#!/bin/sh
-exec /usr/bin/git -c protocol.allow=never -c protocol.file.allow=always -c "url.$MEMORY_BARE.insteadOf=https://github.com/tester/my-memory.git" "$@"
+case " $* " in
+  *" fetch "*|*" push "*|*" ls-remote "*)
+    test "$CCLINK_GIT_USERNAME" = tester && test -n "$CCLINK_GIT_TOKEN" || exit 2
+    exec /usr/bin/git -c "url.$MEMORY_OLD.insteadOf=https://github.com/tester/my-space.git" -c protocol.allow=never -c protocol.file.allow=always -c "url.$MEMORY_BARE.insteadOf=https://github.com/tester/my-memory.git" "$@" ;;
+  *) exec /usr/bin/git -c protocol.allow=never "$@" ;;
+esac
 `,
     { mode: 0o700 },
   )
@@ -25,17 +38,31 @@ exec /usr/bin/git -c protocol.allow=never -c protocol.file.allow=always -c "url.
     background: true,
     launchTimeout: 60000,
   })
-  const start = () =>
-    session.launch({
+  const issues = []
+  const start = async () => {
+    const window = await session.launch({
       HOME: session.home,
       PATH: root + delimiter + process.env.PATH,
       MEMORY_BARE: bare,
+      MEMORY_OLD: old,
       CFFIXED_USER_HOME: session.home,
       CODEX_HOME: join(root, 'codex'),
       CCLINK_STUDIO_PACKAGED_SMOKE: '1',
     })
+    window.on('pageerror', (error) => issues.push(error.message))
+    window.on('console', (message) => {
+      if (['warning', 'error'].includes(message.type())) issues.push(message.text())
+    })
+    return window
+  }
   let page = await start()
   const click = async (name) => page.getByRole('button', { name, exact: true }).first().click()
+  const checkDialog = async (name) => {
+    const dialog = page.getByRole('dialog', { name, exact: true })
+    await dialog.waitFor()
+    assert.equal(await page.locator('dialog.pm[open]').count(), 1)
+    assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), '弹窗内容横向溢出')
+  }
   const enter = async () => {
     await page.locator('.app-topbar-global-group .app-topbar-memory').waitFor()
     await page.locator('.app-topbar-global-group .app-topbar-memory').click()
@@ -83,6 +110,7 @@ exec /usr/bin/git -c protocol.allow=never -c protocol.file.allow=always -c "url.
     .getByRole('button', { name: /同步管理/ })
     .click()
   await page.locator('dialog.pm').getByText('先连接 GitHub 账号').waitFor()
+  await checkDialog('同步管理')
   assert(
     await page
       .locator('dialog.pm')
@@ -92,89 +120,274 @@ exec /usr/bin/git -c protocol.allow=never -c protocol.file.allow=always -c "url.
   )
   await page.locator('dialog.pm').getByRole('button', { name: 'Cloudflare', exact: true }).click()
   assert.ok(await page.locator('dialog.pm').getByText('一键部署私人阅读服务').isDisabled())
-  await click('关闭')
-  await session.close()
+  await click('GitHub')
+  await click('配置 GitHub 连接')
+  const settings = page.locator('section[aria-label="Git 备份"]')
+  await settings.getByLabel('GitHub 用户名').waitFor()
   const file = join(session.profile, 'personal-memory.json')
   assert.equal((await stat(file)).mode & 0o777, 0o600)
   const legacy = JSON.parse(await readFile(file, 'utf8'))
   assert.equal(legacy.entries.length, 2)
-  // Select an empty folder to exercise the legacy migration against a real empty bare repository.
-  legacy.folders.push({
-    id: crypto.randomUUID(),
-    name: '归档',
-    search: false,
-    github: true,
-    cloudflare: false,
-  })
-  legacy.github.destination = 'tester/my-space'
+  const folder = legacy.folders.find((f) => f.name === '写作')
+  const branch = 'studio-memory-' + legacy.installation.replaceAll('-', '').slice(0, 16)
+  const ref = 'refs/heads/' + branch
+  const installGithub = async (scenario) =>
+    session.app.evaluate(
+      (_, { scenario, branch }) => {
+        const original = globalThis.fetch
+        let created = scenario === 'retry'
+        // Hold real service requests at each phase until the renderer has observed it.
+        const stages = [1, 2, 3].map(() => Promise.withResolvers())
+        globalThis.releaseStage = (stage) => stages[stage - 1].resolve()
+        globalThis.memoryRequests = []
+        globalThis.fetch = async (url, init) => {
+          const base = 'https://api.github.com'
+          if (!String(url).startsWith(base)) return original(url, init)
+          const path = String(url).slice(base.length)
+          const method = init?.method ?? 'GET'
+          globalThis.memoryRequests.push(method + ' ' + path)
+          if (path === '/user' && method === 'GET') return Response.json({ id: 1, login: 'tester' })
+          if (method === 'GET' && path === '/repos/tester/my-memory/hash-algorithm' && created) {
+            if (scenario === 'migrate') await stages[1].promise
+            return Response.json({ hash_algorithm: 'sha1' })
+          }
+          const origin = path === '/repos/tester/my-space'
+          const name = origin ? 'my-space' : 'my-memory'
+          const repo = {
+            id: origin ? 10 : 20,
+            name,
+            full_name: 'tester/' + name,
+            private: true,
+            permissions: { push: true },
+            default_branch: origin ? 'main' : branch,
+            clone_url: 'https://github.com/tester/' + name + '.git',
+          }
+          if (method === 'GET' && path.startsWith('/user/repos?'))
+            return Response.json(created ? [repo] : [])
+          if (path === '/user/repos' && method === 'POST') {
+            const body = JSON.parse(init.body)
+            if (
+              !created &&
+              body.private === true &&
+              body.name === name &&
+              body.auto_init === false
+            ) {
+              if (scenario === 'migrate') await stages[0].promise
+              created = true
+              return Response.json(repo, { status: 201 })
+            }
+          }
+          if (method === 'GET' && origin) {
+            // The preflight is allowed. The actual creation event starts the offline cleanup phase.
+            if (created && scenario === 'migrate') {
+              await stages[2].promise
+              return Response.json({}, { status: 403 })
+            }
+            return Response.json(repo)
+          }
+          if (method === 'GET' && path === '/repos/tester/my-memory' && created)
+            return Response.json(repo)
+          return Response.json({}, { status: 404 })
+        }
+      },
+      { scenario, branch },
+    )
+  await installGithub('fresh')
+  await settings.getByLabel('GitHub 用户名').fill('tester')
+  const token = settings.locator('input[type=password]')
+  await token.fill('fixture-only')
+  await settings.getByRole('button', { name: '仅保存' }).click()
+  await settings.getByText('已保存', { exact: true }).first().waitFor()
+  assert.equal(await token.inputValue(), '')
+  await click('返回工作台')
+  await settings.waitFor({ state: 'detached' })
+  await enter()
+  await page
+    .getByRole('button', { name: /同步管理/ })
+    .first()
+    .click()
+  const freshDialog = page.locator('dialog.pm')
+  await freshDialog.getByText('未绑定独立仓库').waitFor()
+  assert.equal(await freshDialog.getByLabel('新私有仓库名').inputValue(), 'my-memory')
+  await click('一键新建并绑定')
+  await freshDialog.getByText(/已绑定独立私有仓库 tester\/my-memory/).waitFor()
+  const fresh = JSON.parse(await readFile(file, 'utf8'))
+  assert(fresh.github.absentAt && fresh.folders.every((f) => !f.github))
+  assert.equal(git(bare, ['for-each-ref']), '')
+  assert.deepEqual(
+    await session.app.evaluate(() =>
+      globalThis.memoryRequests.filter((r) => !r.startsWith('GET ')),
+    ),
+    ['POST /user/repos'],
+  )
+  await session.close()
+
+  // Restore the pre-binding fixture as a historical shared installation.
+  folder.github = folder.cloudflare = true
+  const selected = legacy.entries.filter((e) => e.folder === folder.id)
+  const rows = selected.map(({ id, title, text, version }) => ({
+    id,
+    title,
+    text,
+    version,
+    folder: folder.name,
+  }))
+  assert(rows.length && rows.some((e) => e.text === '先写结论'))
+  const blob = git(old, ['hash-object', '-w', '--stdin'], JSON.stringify(rows))
+  const tree = git(old, ['mktree'], '100644 blob ' + blob + '\tmemory.json\n')
+  const ident = 'Test <fixture@example.org> 1700000000 +0000'
+  const head = git(
+    old,
+    ['hash-object', '-t', 'commit', '-w', '--stdin'],
+    'tree ' + tree + '\nauthor ' + ident + '\ncommitter ' + ident + '\n\nfixture\n',
+  )
+  git(old, ['update-ref', ref, head])
+  const diary = git(old, ['hash-object', '-w', '--stdin'], 'private diary')
+  const diaryTree = git(old, ['mktree'], '100644 blob ' + diary + '\tdiary.md\n')
+  const main = git(
+    old,
+    ['hash-object', '-t', 'commit', '-w', '--stdin'],
+    'tree ' + diaryTree + '\nauthor ' + ident + '\ncommitter ' + ident + '\n\ndiary\n',
+  )
+  const other = 'refs/heads/studio-memory-ffffffffffffffff'
+  git(old, ['update-ref', 'refs/heads/main', main])
+  git(old, ['update-ref', other, head])
+  legacy.github = {
+    ...legacy.github,
+    head,
+    destination: 'tester/my-space',
+    origin: 'diary',
+    identity: { account: 'tester', accountId: 1, repositoryId: 10 },
+    copies: rows.map(({ id, version }) => ({ id, version, at: 1 })),
+  }
+  legacy.cloudflare.copies = legacy.github.copies
   await writeFile(file, JSON.stringify(legacy))
   page = await start()
   await page.locator('.main-window').waitFor()
-  await session.app.evaluate(() => {
-    const fetch = globalThis.fetch
-    const repo = {
-      name: 'my-memory',
-      full_name: 'tester/my-memory',
-      private: true,
-      permissions: { push: true },
-      clone_url: 'https://github.com/tester/my-memory.git',
-    }
-    let created = false
-    let targetChecks = 0
-    globalThis.fetch = async (url, init) => {
-      const base = 'https://api.github.com'
-      if (!String(url).startsWith(base)) return fetch(url, init)
-      const path = String(url).slice(base.length)
-      // Change the token owner after binding and verifying the empty destination.
-      if (path === '/user')
-        return Response.json({ login: targetChecks >= 2 ? 'different-user' : 'tester' })
-      if (path === '/user/repos' && init.method === 'POST') {
-        const body = JSON.parse(init.body)
-        if (!created && body.private === true && body.name === repo.name) {
-          created = true
-          return Response.json(repo, { status: 201 })
-        }
-      }
-      if (path === '/repos/tester/my-memory' && created) {
-        targetChecks++
-        return Response.json(repo)
-      }
-      // Old repository is inaccessible. Cleanup must not reach Git or undo the new binding.
-      return Response.json({}, { status: 404 })
-    }
-  })
-  const saved = await page.evaluate(() =>
-    window.cclinkStudio.gitBackup.saveAccount({ username: 'tester', token: 'fixture-only' }),
-  )
-  assert(saved.success)
+  await installGithub('migrate')
   await enter()
-  const dialog = page.locator('dialog.pm')
-  await click('同步管理')
+  let dialog = page.locator('dialog.pm')
+  await page
+    .getByRole('button', { name: /同步管理/ })
+    .first()
+    .click()
   await dialog.getByText('历史沿用「我的空间」').waitFor()
+  await checkDialog('同步管理')
   await click('一键剥离并新建独立仓库')
+  await checkDialog('一键剥离并新建独立仓库')
+  await dialog.locator('#pm-dialog-title:focus').waitFor()
   assert.equal(await dialog.getByLabel('新独立仓库名').inputValue(), 'my-memory')
-  assert(await dialog.getByRole('checkbox', { name: /归档/ }).isChecked())
+  assert(await dialog.getByRole('checkbox', { name: /写作/ }).isChecked())
+  await dialog.locator('input[type=radio]:checked:not(:disabled)').first().waitFor()
+  await dialog.locator('input[type=radio]').first().locator('xpath=..').getByText(/推荐/).waitFor()
   assert(await dialog.getByRole('radio').first().isChecked())
+  await dialog.getByRole('radio').last().check()
+  await checkDialog('更换并新建独立私有仓库')
+  assert(!(await dialog.innerText()).includes('剥离'))
+  await dialog.getByRole('button', { name: '确认新建并切换' }).waitFor()
+  await dialog.getByRole('radio').first().check()
+  const affected = dialog.locator('details').filter({ hasText: '先写结论' }).first()
+  await affected.locator('summary').first().click()
+  await affected.locator('details summary').filter({ hasText: '周报' }).click()
+  await affected.locator('pre').filter({ hasText: '先写结论' }).waitFor()
   await click('确认新建并剥离迁移')
+  for (const stage of [1, 2, 3]) {
+    await dialog
+      .locator('[aria-current=step]')
+      .filter({ hasText: '阶段 ' + stage + '/3' })
+      .waitFor()
+    assert.equal(git(old, ['rev-parse', ref]), head)
+    if (stage === 3) assert.deepEqual(JSON.parse(git(bare, ['show', ref + ':memory.json'])), rows)
+    await session.app.evaluate((_, stage) => globalThis.releaseStage(stage), stage)
+  }
   await dialog.getByText('原仓库记忆分支未清理成功').waitFor()
+  await checkDialog('同步管理')
+  await dialog.getByText(/不会回滚新仓库/).waitFor()
+  await page.locator('.pm-page .pm-repo-notice').filter({ hasText: 'tester/my-space' }).waitFor()
+  await page
+    .locator('.pm-grid article')
+    .getByText(/tester\/my-memory · 独立私有仓库/)
+    .waitFor()
+  assert.equal(await page.locator('.app-topbar-memory-badge').textContent(), '1')
   const migrated = JSON.parse(await readFile(file, 'utf8'))
   assert.equal(migrated.githubRepository, 'tester/my-memory')
-  assert(migrated.github.absentAt && !migrated.github.head)
-  assert.equal(execFileSync('git', ['-C', bare, 'for-each-ref'], { encoding: 'utf8' }), '')
-  await dialog.getByText('已核实 0 条').waitFor()
-  assert.match(migrated.pendingCleanup[0].error, /账号或权限校验失败/)
-  assert(migrated.folders.find((f) => f.name === '归档').github)
-  assert.equal(migrated.pendingCleanup[0].repository, 'tester/my-space')
-  await click('忽略，我自行在 GitHub 处理')
+  assert.equal(migrated.github.identity.repositoryId, 20)
+  assert.deepEqual(migrated.cloudflare, legacy.cloudflare)
+  assert.deepEqual(migrated.folders, legacy.folders)
+  assert.deepEqual(migrated.entries, legacy.entries)
+  assert.equal(migrated.github.head, git(bare, ['rev-parse', ref]))
+  assert.deepEqual(JSON.parse(git(bare, ['show', ref + ':memory.json'])), rows)
+  assert.equal(git(old, ['rev-parse', ref]), head)
+  assert.match(migrated.pendingCleanup[0].error, /权限/)
+  assert.equal(migrated.pendingCleanup[0].migration.head, migrated.github.head)
+  const requests = await session.app.evaluate(() => globalThis.memoryRequests)
+  assert.deepEqual(
+    requests.filter((r) => !r.startsWith('GET ')),
+    ['POST /user/repos'],
+  )
+  assert(requests.includes('GET /repos/tester/my-memory/hash-algorithm'))
+  assert(requests.lastIndexOf('GET /repos/tester/my-space') > requests.indexOf('POST /user/repos'))
+  await session.close()
+  page = await start()
+  await page.locator('.main-window').waitFor()
+  await installGithub('retry')
+  await enter()
+  await page.getByRole('button', { name: /原仓分支待处理/ }).click()
+  dialog = page.locator('dialog.pm')
+  await click('重试删除原仓分支')
   await dialog.getByText('原仓库记忆分支未清理成功').waitFor({ state: 'detached' })
+  assert.equal(git(old, ['for-each-ref', ref]), '')
+  assert.equal(git(old, ['rev-parse', 'main']), main)
+  assert.equal(git(old, ['show', 'main:diary.md']), 'private diary')
+  assert.equal(git(old, ['rev-parse', other]), head)
+  assert.equal(migrated.github.head, git(bare, ['rev-parse', ref]))
+  const retryRequests = await session.app.evaluate(() => globalThis.memoryRequests)
+  assert(
+    retryRequests.includes('GET /repos/tester/my-memory') &&
+      retryRequests.includes('GET /repos/tester/my-space'),
+  )
+  await dialog.getByText(/已核实原仓 tester\/my-space/).waitFor()
+  assert.equal(await page.locator('.app-topbar-memory-badge').count(), 0)
+  await click('更换仓库（可一键新建）')
+  await checkDialog('更换并新建独立私有仓库')
+  assert.equal(await dialog.getByLabel('新独立仓库名').inputValue(), 'my-memory-2')
+  await click('← 返回')
   await click('解绑仓库')
-  await dialog.getByRole('radio').last().check()
+  await checkDialog('解绑 GitHub 记忆仓库')
+  await dialog.getByText(/这是 GitHub 默认分支/).waitFor()
+  assert(await dialog.getByRole('radio').last().isChecked())
   await click('确认解绑')
   await dialog.getByText('未绑定独立仓库').waitFor()
+  await checkDialog('同步管理')
+  assert.equal(await dialog.getByLabel('新私有仓库名').inputValue(), 'my-memory')
+  await dialog.getByLabel('新私有仓库名').fill('notes-' + 'x'.repeat(94))
+  await checkDialog('同步管理')
+  await dialog.getByRole('button', { name: '绑定已有私有仓库' }).click()
+  await dialog.getByLabel('从已有私有仓库中选择').selectOption('tester/my-memory')
+  await dialog.getByText(/仓库 ID 20/).waitFor()
+  const input = dialog.getByLabel('选择或输入已有 GitHub 私有仓库')
+  assert.equal(await input.inputValue(), 'tester/my-memory')
+  await input.fill('https://github.com/tester/my-memory.git')
+  await click('Cloudflare')
+  await click('GitHub')
+  assert.equal(await input.inputValue(), 'https://github.com/tester/my-memory.git')
+  await dialog.getByText(/仓库 ID 20/).waitFor()
+  assert(await dialog.getByRole('button', { name: '校验并绑定' }).isEnabled())
   const unbound = JSON.parse(await readFile(file, 'utf8'))
   assert(!unbound.githubRepository && !unbound.github.destination && !unbound.pendingCleanup)
   assert(unbound.folders.every((f) => !f.github))
+  assert.deepEqual(
+    unbound.folders,
+    legacy.folders.map((f) => ({ ...f, github: false })),
+  )
+  assert.deepEqual(unbound.cloudflare, legacy.cloudflare)
   assert.deepEqual(unbound.entries, legacy.entries)
+  assert(!JSON.stringify(unbound).includes('fixture-only'))
+  assert(
+    !JSON.stringify(
+      await page.evaluate(() => window.cclinkStudio.personalApp.memory({ op: 'list' })),
+    ).includes('fixture-only'),
+  )
   await click('关闭')
   await page.locator('.pm-item').filter({ hasText: '周报' }).click()
   await page
@@ -193,8 +406,9 @@ exec /usr/bin/git -c protocol.allow=never -c protocol.file.allow=always -c "url.
   await click('确认删除')
   await page.locator('.pm-grid pre').filter({ hasText: '第二条' }).waitFor()
   assert.ok(!(await readFile(file, 'utf8')).includes('先写结论'))
+  assert.deepEqual(issues, [])
   console.log(
-    'PASS 个人记忆 · 本机编辑与授权、重启、模拟 GitHub 建仓剥离、裸仓零条目核实、账号不符拦截清理、解绑、未授权部署拦截',
+    'PASS 个人记忆 · 本机编辑与授权、未配 Token 引导、首次建仓、历史剥离三阶段、裸仓核实、清理失败重启重试、默认分支保护与解绑、日记及其他设备分支、Cloudflare 与 Agent 隔离',
   )
 } catch (e) {
   if (session?.page && !session.page.isClosed())

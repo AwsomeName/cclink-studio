@@ -51,6 +51,9 @@ describe('PersonalMemoryPanel standalone entry', () => {
 
   const accountStatus = vi.fn()
   const listRepos = vi.fn()
+  const previewId = '77777777-7777-4777-8777-777777777777'
+  const verify =
+    vi.fn<(input: Extract<MemoryRequest, { op: 'githubPreview' }>) => Promise<MemoryReply>>()
   const button = (label: string) => {
     const found = Array.from(container!.querySelectorAll('button')).find((b) =>
       b.textContent?.trim().startsWith(label),
@@ -60,7 +63,9 @@ describe('PersonalMemoryPanel standalone entry', () => {
   }
   const click = async (label: string) => act(async () => button(label).click())
   const openSync = async (view: MemoryView) => {
-    memoryMock.mockResolvedValue({ view })
+    memoryMock.mockImplementation(async (input) =>
+      input.op === 'githubInspect' ? { defaultBranch: false } : { view },
+    )
     useAppPageStore.getState().openMemory()
     await act(async () => {
       root!.render(createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 }))
@@ -77,6 +82,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
   const legacy = () => {
     const view = sampleView({ repository: 'alice/my-space', personalRepository: 'alice/my-space' })
     view.github.destination = view.repository
+    view.github.identity = { account: 'alice', accountId: 1, repositoryId: 10 }
     view.folders[0].github = true
     view.folders.push({
       ...view.folders[0],
@@ -91,7 +97,12 @@ describe('PersonalMemoryPanel standalone entry', () => {
     listRepos.mockReset().mockResolvedValue({
       success: true,
       username: 'alice',
-      repositories: [{ fullName: 'alice/my-space' }, { fullName: 'alice/private-memory' }],
+      accountId: 1,
+      generation: '1/1',
+      repositories: [
+        { fullName: 'alice/my-space', repositoryId: 10 },
+        { fullName: 'alice/private-memory', repositoryId: 11 },
+      ],
     })
     vi.stubGlobal('React', React)
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -101,16 +112,28 @@ describe('PersonalMemoryPanel standalone entry', () => {
     HTMLDialogElement.prototype.close = function () {
       this.removeAttribute('open')
     }
+    verify.mockReset().mockImplementation(async (input) => ({
+      githubPreview: {
+        accountId: 1,
+        generation: '1/1',
+        id: previewId,
+        repositoryId: input.repository ? (input.repositoryId ?? 23) : undefined,
+      },
+    }))
     memoryMock.mockReset()
     memoryMock.mockResolvedValue({ view: sampleView() })
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
-      personalApp: { memory: memoryMock },
+      personalApp: {
+        memory: (input: MemoryRequest) =>
+          input.op === 'githubPreview' ? verify(input) : memoryMock(input),
+      },
+      cloudServices: { settings: async () => ({ ok: true, value: { accounts: [] } }) },
       gitBackup: { getAccountStatus: accountStatus, listPrivateRepositories: listRepos },
     }
     useAppPageStore.setState(useAppPageStore.getInitialState(), true)
     useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
     useFixedSpacesStore.setState(useFixedSpacesStore.getInitialState(), true)
-    useMemoryLink.setState({ id: undefined, pendingCount: 0 })
+    useMemoryLink.setState(useMemoryLink.getInitialState(), true)
 
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -124,6 +147,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       })
       root = null
     }
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     container?.remove()
     container = null
@@ -157,6 +181,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
     await click('校验并绑定')
     expect(memoryMock).toHaveBeenCalledWith({
       op: 'githubRepo',
+      previewId,
       revision: 3,
       previous: null,
       deleteBranch: false,
@@ -217,6 +242,10 @@ describe('PersonalMemoryPanel standalone entry', () => {
   it('creates my-memory by default, keeps errors in the same dialog and never offers the diary', async () => {
     const dialog = await openSync(sampleView({ personalRepository: 'alice/my-space' }))
     expect(dialog.textContent).toContain('未绑定独立仓库')
+    expect(button('一键新建私有仓库（推荐）').getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.textContent).toContain('同名已存在时不会自动复用或覆盖')
+    expect(dialog.textContent).toContain('请先新建或绑定独立 GitHub 私有仓库')
+    expect(button('预览并设置').disabled).toBe(true)
     expect(dialog.textContent).toContain('alice/my-memory')
     expect(dialog.textContent).not.toContain('沿用我的空间仓库')
     expect(dialog.textContent).not.toContain('打开我的空间同步设置')
@@ -224,6 +253,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
     await click('一键新建并绑定')
     expect(memoryMock).toHaveBeenLastCalledWith({
       op: 'githubRepo',
+      previewId,
       revision: 3,
       previous: null,
       deleteBranch: false,
@@ -247,6 +277,8 @@ describe('PersonalMemoryPanel standalone entry', () => {
       else data.personalRepository = undefined
       const dialog = await openSync(data)
       expect(dialog.textContent).toContain('历史沿用「我的空间」')
+      expect(dialog.textContent).toContain('不删除原仓库，不改动日记')
+      expect(dialog.textContent).not.toMatch(/沿用我的空间仓库|打开我的空间同步设置|立即同步/)
       expect(button('一键剥离并新建独立仓库').classList.contains('primary')).toBe(true)
       expect(button('剥离并绑定已有仓库').classList.contains('primary')).toBe(false)
       expect(button('解绑并剥离')).toBeTruthy()
@@ -264,7 +296,9 @@ describe('PersonalMemoryPanel standalone entry', () => {
       expect(Array.from(folders, (x) => x.checked)).toEqual([true, false])
       await act(async () => folders[0].click())
       await click('取消')
-      expect(memoryMock).toHaveBeenCalledTimes(1)
+      expect(
+        memoryMock.mock.calls.every(([input]) => ['list', 'githubInspect'].includes(input.op)),
+      ).toBe(true)
       await click('一键剥离并新建独立仓库')
       await act(async () =>
         dialog.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1].click(),
@@ -272,6 +306,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       await click('确认新建并剥离迁移')
       expect(memoryMock).toHaveBeenLastCalledWith({
         op: 'githubRepo',
+        previewId,
         revision: 3,
         previous: data.repository,
         deleteBranch: true,
@@ -297,9 +332,21 @@ describe('PersonalMemoryPanel standalone entry', () => {
     await typeRepository('alice/private-memory')
     await act(async () => dialog.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click())
     expect(dialog.textContent).not.toContain('确认切换并剥离迁移')
+    const switched = structuredClone(data)
+    switched.revision++
+    switched.repository =
+      switched.githubRepository =
+      switched.github.destination =
+        'alice/private-memory'
+    switched.github.identity!.repositoryId = 11
+    switched.github.head = 'b'.repeat(40)
+    switched.github.copies = [{ id: switched.entries[0].id, version: 1, at: 1 }]
+    memoryMock.mockResolvedValueOnce({ view: switched })
     await click('确认切换仓库')
+    expect(dialog.textContent).toContain('已切换至独立仓库 alice/private-memory')
     expect(memoryMock).toHaveBeenLastCalledWith({
       op: 'githubRepo',
+      previewId,
       revision: 3,
       previous: data.repository,
       deleteBranch: false,
@@ -313,8 +360,8 @@ describe('PersonalMemoryPanel standalone entry', () => {
     await click('确认解绑')
     expect(memoryMock).toHaveBeenLastCalledWith({
       op: 'githubRepo',
-      revision: 3,
-      previous: data.repository,
+      revision: switched.revision,
+      previous: switched.repository,
       deleteBranch: false,
       folders: [],
       target: null,
@@ -332,6 +379,9 @@ describe('PersonalMemoryPanel standalone entry', () => {
       const dialog = await openSync(data)
       expect(dialog.textContent).toContain('原仓库记忆分支未清理成功')
       expect(dialog.textContent).toContain('alice/my-memory')
+      expect(dialog.textContent).toContain('不会回滚新仓库')
+      expect(button('GitHub 有 1 个原仓分支待处理').textContent).toContain('alice/my-space')
+      expect(useMemoryLink.getState().pendingCount).toBe(1)
       expect(button('更换仓库').disabled).toBe(false)
       memoryMock.mockResolvedValueOnce({ view: { ...data, pendingCleanup: undefined } })
       await click(action === 'retry' ? '重试删除原仓分支' : '忽略，我自行在 GitHub 处理')
@@ -343,6 +393,13 @@ describe('PersonalMemoryPanel standalone entry', () => {
       })
       expect(dialog.textContent).not.toContain('原仓库记忆分支未清理成功')
       expect(dialog.textContent).toContain('alice/my-memory')
+      expect(dialog.querySelector('[role=status]')?.textContent).toContain(
+        action === 'retry'
+          ? '已核实原仓 alice/my-space'
+          : '已忽略清理提示，可在 GitHub 的 alice/my-space',
+      )
+      expect(container!.querySelector('.pm-repo-notice')).toBeNull()
+      expect(useMemoryLink.getState().pendingCount).toBe(0)
     },
   )
 
@@ -356,12 +413,13 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(dialog.textContent).not.toContain('立即同步')
     await click('一键剥离并新建独立仓库')
     expect(dialog.textContent).toContain('原同步目标缺失')
+    expect(dialog.querySelector('input[type=radio]')).toBeNull()
     expect(dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(true)
     expect(memoryMock).toHaveBeenCalledTimes(1)
     await click('确认新建并切换')
     expect(memoryMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        previous: 'alice/my-space',
+        previous: null,
         folders: [data.folders[0].id],
         deleteBranch: false,
       }),
@@ -416,6 +474,8 @@ describe('PersonalMemoryPanel standalone entry', () => {
       githubRepository: 'alice/my-memory',
       github: {
         destination: 'alice/my-memory',
+        origin: 'independent',
+        identity: { account: 'alice', accountId: 1, repositoryId: 11 },
         error: '请核对网络',
         copies: [],
         attempts: [],
@@ -448,6 +508,439 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(dialog.querySelector('[aria-current=step]')?.textContent).toContain('阶段 2/3')
     expect(dialog.textContent).toContain('2 个已选文件夹（3 条）')
     expect(dialog.textContent).toContain('不删除原仓库')
+  })
+
+  it('retains the draft across tabs, refreshes the account on focus and keeps cleanup visible', async () => {
+    const view = sampleView({ pendingCleanup: [{ repository: 'alice/archive' }] })
+    const dialog = await openSync(view)
+    expect(useMemoryLink.getState().pendingCount).toBe(1)
+    expect(container!.textContent).toContain('1 个原仓分支待处理')
+    await typeRepository('my-draft')
+    await click('Cloudflare')
+    await click('GitHub')
+    expect(dialog.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe('my-draft')
+    accountStatus.mockResolvedValueOnce({ username: 'bob', tokenConfigured: true })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(dialog.textContent).toContain('bob/my-draft')
+  })
+
+  it('locks the selected list ID and waits for verification of a manually typed URL before binding', async () => {
+    vi.useFakeTimers()
+    const dialog = await openSync(sampleView())
+    await click('绑定已有私有仓库')
+    await typeRepository('alice/private-memory')
+    expect(verify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        parentId: previewId,
+        account: 'alice',
+        repository: 'alice/private-memory',
+        repositoryId: 11,
+      }),
+    )
+    const pending = Promise.withResolvers<MemoryReply>()
+    verify.mockReturnValueOnce(pending.promise)
+    await typeRepository('https://github.com/team/notes.git')
+    expect(button('校验并绑定').disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    expect(verify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ parentId: previewId, repository: 'team/notes' }),
+    )
+    const manualId = '88888888-8888-4888-8888-888888888888'
+    await act(async () =>
+      pending.resolve({
+        githubPreview: { id: manualId, accountId: 1, repositoryId: 23, generation: '1/1' },
+      }),
+    )
+    expect(dialog.textContent).toContain('仓库 ID 23')
+    await click('校验并绑定')
+    expect(memoryMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ op: 'githubRepo', previewId: manualId }),
+    )
+  })
+
+  it('does not accept candidates listed under a different account generation', async () => {
+    listRepos.mockResolvedValueOnce({
+      success: true,
+      username: 'alice',
+      accountId: 1,
+      generation: '1/3',
+      repositories: [{ fullName: 'alice/other', repositoryId: 25 }],
+    })
+    const dialog = await openSync(sampleView())
+    await click('绑定已有私有仓库')
+    await typeRepository('alice/other')
+    expect(dialog.querySelector('option[value="alice/other"]')).toBeNull()
+    expect(dialog.textContent).toContain('账号已变化')
+    expect(button('校验并绑定').disabled).toBe(true)
+  })
+  it('blocks a still-open preview on same-login credential replacement until explicitly refreshed', async () => {
+    accountStatus.mockResolvedValue({ username: 'alice', tokenConfigured: true, generation: '1/1' })
+    const dialog = await openSync(sampleView())
+    expect(button('一键新建并绑定').disabled).toBe(false)
+    accountStatus.mockResolvedValue({ username: 'alice', tokenConfigured: true, generation: '1/2' })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(button('一键新建并绑定').disabled).toBe(true)
+    expect(dialog.textContent).toContain('账号已变化')
+    verify.mockResolvedValueOnce({
+      githubPreview: { generation: '1/2', accountId: 1, id: previewId },
+    })
+    await click('重新核对')
+    expect(button('一键新建并绑定').disabled).toBe(false)
+  })
+  it.each(['conflict', 'failed'] as const)(
+    'does not show verified copies after a %s recheck',
+    async (kind) => {
+      const data = legacy()
+      data.repository = data.githubRepository = data.github.destination = 'alice/notes'
+      data.github.origin = 'independent'
+      data.github.head = 'b'.repeat(40)
+      data.github.copies = [{ id: data.entries[0].id, version: 1, at: 1 }]
+      if (kind === 'failed') data.github.error = '远端分支已变化'
+      else data.pendingPersonalRepository = 'Alice/NOTES'
+      const dialog = await openSync(data)
+      expect(dialog.textContent).not.toContain('已核实 1 条')
+      expect(dialog.textContent).toContain(kind === 'failed' ? '待核实' : '已暂停同步')
+      if (kind === 'failed') expect(button('重试').disabled).toBe(false)
+    },
+  )
+
+  it('advances an active migration on a late success without replacing the newer poll snapshot', async () => {
+    vi.useFakeTimers()
+    const data = legacy()
+    const dialog = await openSync(data)
+    await click('一键剥离并新建独立仓库')
+    const pending = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(pending.promise)
+    await click('确认新建并剥离迁移')
+    const current = structuredClone(data)
+    current.revision = 11
+    current.sequence = 3
+    current.repository = current.githubRepository = current.github.destination = 'alice/my-memory'
+    current.github.identity!.repositoryId = 11
+    current.github.head = 'b'.repeat(40)
+    current.github.copies = [{ id: current.entries[0].id, version: 1, at: 1 }]
+    memoryMock.mockResolvedValueOnce({ view: current })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    await act(async () =>
+      pending.resolve({
+        view: { ...current, sequence: 2, github: { ...current.github, error: '旧快照' } },
+      }),
+    )
+    expect(dialog.textContent).toContain('已切换至独立仓库 alice/my-memory')
+    expect(dialog.textContent).not.toContain('旧快照')
+    expect(dialog.textContent).not.toContain('账号或记忆已变化')
+    expect(button('更换仓库')).toBeTruthy()
+  })
+
+  it('does not starve the first slow list and serializes subsequent polls', async () => {
+    vi.useFakeTimers()
+    const slow = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(slow.promise)
+    useAppPageStore.getState().openMemory()
+    await act(async () => {
+      root!.render(createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 }))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(memoryMock).toHaveBeenCalledOnce()
+    await act(async () => slow.resolve({ view: sampleView() }))
+    expect(container!.textContent).toContain('周报先写结论')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(memoryMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['error', 'success'])(
+    'isolates late %s after progress polling and closing the dialog',
+    async (outcome) => {
+      vi.useFakeTimers()
+      const data = legacy()
+      const dialog = await openSync(data)
+      await click('一键剥离并新建独立仓库')
+      expect(dialog.textContent).toContain('先给结论再列阻塞项')
+      const pending = Promise.withResolvers<MemoryReply>()
+      memoryMock.mockReturnValueOnce(pending.promise)
+      await click('确认新建并剥离迁移')
+      expect(dialog.textContent).toContain('关闭并在后台继续')
+      memoryMock.mockResolvedValueOnce({
+        view: {
+          ...data,
+          sequence: 5,
+          githubProgress: {
+            stage: 2,
+            previous: data.repository!,
+            target: 'alice/my-memory',
+            create: true,
+            deleteBranch: true,
+            folders: 1,
+            entries: 1,
+          },
+        },
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+      expect(dialog.querySelector('[aria-current=step]')?.textContent).toContain('阶段 2/3')
+      await click('关闭并在后台继续')
+      memoryMock.mockResolvedValueOnce({ view: { ...data, revision: 5, sequence: 7 } })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2500)
+      })
+      await click('同步管理')
+      await click('Cloudflare')
+      await act(async () =>
+        pending.resolve(
+          outcome === 'error'
+            ? { error: '迟到的迁移错误' }
+            : { view: sampleView({ sequence: 6, revision: 4, entries: [] }) },
+        ),
+      )
+      expect(container!.querySelector('dialog')!.textContent).not.toContain('迟到的迁移错误')
+      expect(container!.textContent).toContain('周报先写结论')
+    },
+  )
+
+  it('previews default branch protection and allows retaining the branch', async () => {
+    const dialog = await openSync(legacy())
+    memoryMock.mockResolvedValueOnce({ defaultBranch: true })
+    await click('解绑并剥离')
+    expect(dialog.textContent).toContain('默认分支，暂不能删除')
+    expect(dialog.querySelector<HTMLInputElement>('input[type=radio]')!.disabled).toBe(true)
+    await click('确认解绑')
+    expect(memoryMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target: null, deleteBranch: false }),
+    )
+  })
+
+  it('keeps both inputs across modes, back and sync tabs, using a single named, focused dialog', async () => {
+    const dialog = await openSync(legacy())
+    const checkTitle = (expected: string) => {
+      expect(container!.querySelectorAll('dialog')).toHaveLength(1)
+      expect(container!.querySelector('dialog')).toBe(dialog)
+      const heading = dialog.querySelector('#' + dialog.getAttribute('aria-labelledby'))
+      expect(heading?.textContent).toBe(expected)
+      expect(document.activeElement).toBe(heading)
+    }
+    checkTitle('同步管理')
+    await click('一键剥离并新建独立仓库')
+    checkTitle('一键剥离并新建独立仓库')
+    expect(dialog.textContent).toMatch(/1. 目标新仓库.*2. 保留并迁移.*3. 原仓库/)
+    expect(dialog.querySelectorAll('.pm-migration-folder > details')).toHaveLength(1)
+    expect(dialog.querySelector('.pm-migration-folder summary')?.getAttribute('aria-label')).toBe(
+      '查看「未分类」的 1 条记忆',
+    )
+    await typeRepository('notes-work')
+    await click('绑定已有私有仓库')
+    const select = dialog.querySelector('select')!
+    expect(Array.from(select.options, (o) => o.value)).toEqual(['', 'alice/private-memory'])
+    await act(async () => {
+      select.value = 'alice/private-memory'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(verify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ repository: 'alice/private-memory', repositoryId: 11 }),
+    )
+    const input = () => dialog.querySelector<HTMLInputElement>('#pm-repo-name')!
+    expect(input().value).toBe('alice/private-memory')
+    await act(async () => dialog.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click())
+    expect(dialog.textContent).not.toContain('剥离')
+    expect(button('确认切换仓库').disabled).toBe(false)
+    await click('一键新建私有仓库')
+    expect(input().value).toBe('notes-work')
+    expect(dialog.textContent).not.toContain('剥离')
+    await click('← 返回')
+    checkTitle('同步管理')
+    await click('Cloudflare')
+    await click('GitHub')
+    await click('剥离并绑定已有仓库')
+    checkTitle('剥离并绑定已有私有仓库')
+    expect(input().value).toBe('alice/private-memory')
+    await click('一键新建私有仓库')
+    expect(input().value).toBe('notes-work')
+    expect(dialog.querySelector<HTMLInputElement>('input[type=radio]')?.checked).toBe(true)
+    expect(memoryMock.mock.calls.some(([r]) => r.op === 'githubRepo')).toBe(false)
+  })
+
+  it.each(['alice', 'bob'])(
+    'restores a draft after GitHub settings only for the same account (%s)',
+    async (username) => {
+      await openSync(sampleView())
+      await typeRepository('my-draft')
+      await click('配置 GitHub 连接')
+      expect(useAppPageStore.getState().page).toBe('settings')
+      accountStatus.mockResolvedValue({ username, tokenConfigured: true })
+      await act(async () => useAppPageStore.getState().openMemory())
+      await click('同步管理')
+      expect(container!.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe(
+        username === 'alice' ? 'my-draft' : 'my-memory',
+      )
+      expect(useMemoryLink.getState().settingsReturnDraft).toBeUndefined()
+      expect(verify).toHaveBeenLastCalledWith(expect.objectContaining({ account: username }))
+    },
+  )
+
+  it('suggests my-memory-2 on replacement and blocks invalid, current and pending targets inline', async () => {
+    const view = legacy()
+    view.repository = view.githubRepository = view.github.destination = 'alice/My-Memory'
+    view.pendingCleanup = [{ repository: 'alice/private-memory' }]
+    const dialog = await openSync(view)
+    await click('更换仓库')
+    expect(dialog.querySelector<HTMLInputElement>('#pm-repo-name')?.value).toBe('my-memory-2')
+    expect(dialog.textContent).toContain('alice/my-memory-2')
+    await typeRepository('my-memory')
+    expect(dialog.textContent).toContain('新目标仓库与当前仓库相同')
+    expect(button('确认新建并剥离迁移').disabled).toBe(true)
+    await typeRepository('invalid/name')
+    expect(dialog.querySelector('#pm-repo-name')?.getAttribute('aria-invalid')).toBe('true')
+    expect(dialog.textContent).not.toContain('alice/invalid/name')
+    await click('绑定已有私有仓库')
+    expect(dialog.textContent).toContain('没有可选的私有仓库')
+    await typeRepository('https://github.com/ALICE/private-memory.git')
+    expect(button('确认切换并剥离迁移').disabled).toBe(true)
+    expect(dialog.textContent).toContain('该仓库仍待清理')
+    expect(verify).toHaveBeenCalledOnce()
+  })
+
+  it('keeps manual verification usable after a failed repository list and rejects unverified inputs', async () => {
+    vi.useFakeTimers()
+    listRepos.mockRejectedValueOnce(Error('offline'))
+    const dialog = await openSync(sampleView())
+    await click('绑定已有私有仓库')
+    expect(dialog.textContent).toContain('未能获取仓库列表，可手动输入')
+    await typeRepository('https://example.org/alice/test')
+    expect(dialog.textContent).toContain('请输入或选择有效的 GitHub 私有仓库')
+    expect(button('校验并绑定').disabled).toBe(true)
+    verify.mockResolvedValueOnce({ error: '仓库不是私有仓库' })
+    await typeRepository('alice/public')
+    await act(async () => vi.advanceTimersByTimeAsync(400))
+    expect(dialog.textContent).toContain('仓库不是私有仓库')
+    expect(button('校验并绑定').disabled).toBe(true)
+    await typeRepository('team/private')
+    await act(async () => vi.advanceTimersByTimeAsync(400))
+    expect(dialog.textContent).not.toContain('仓库不是私有仓库')
+    expect(button('校验并绑定').disabled).toBe(false)
+    expect(memoryMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes an unavailable account service from missing Git and recovers on focus', async () => {
+    accountStatus.mockRejectedValueOnce(Error('offline'))
+    const dialog = await openSync(sampleView())
+    expect(dialog.textContent).toContain('暂时无法读取 GitHub 连接')
+    expect(dialog.textContent).not.toContain('请先安装')
+    expect(button('配置 GitHub 连接').disabled).toBe(false)
+    accountStatus.mockResolvedValueOnce({
+      username: 'alice',
+      tokenConfigured: true,
+      gitAvailable: false,
+    })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(button('一键新建并绑定').disabled).toBe(true)
+    expect(dialog.textContent).toContain('Git 不可用')
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(button('一键新建并绑定').disabled).toBe(false)
+  })
+
+  it('keeps the background request visible before the first poll and reports a failed first step', async () => {
+    const data = legacy()
+    await openSync(data)
+    await click('一键剥离并新建独立仓库')
+    const change = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(change.promise)
+    await click('确认新建并剥离迁移')
+    await click('关闭并在后台继续')
+    expect(container!.querySelector('dialog')).toBeNull()
+    await click('正在切换记忆仓库')
+    const dialog = container!.querySelector('dialog')!
+    expect(dialog.querySelector('[aria-current=step]')?.textContent).toContain('阶段 1/3')
+    expect(dialog.querySelectorAll('.pm-repo-card')).toHaveLength(3)
+    await act(async () => change.resolve({ error: '同名仓库已存在' }))
+    expect(dialog.textContent).toContain('同名仓库已存在')
+    expect(dialog.textContent).toContain('历史沿用「我的空间」')
+    expect(container!.querySelector('article')?.textContent).toContain('alice/my-space')
+  })
+
+  it('follows actual stages without stealing focus and updates detail, counts, badge and actions together', async () => {
+    vi.useFakeTimers()
+    const old = legacy()
+    const dialog = await openSync(old)
+    await click('一键剥离并新建独立仓库')
+    const change = Promise.withResolvers<MemoryReply>()
+    memoryMock.mockReturnValueOnce(change.promise)
+    await click('确认新建并剥离迁移')
+    const close = button('关闭并在后台继续')
+    close.focus()
+    const next = structuredClone(old)
+    next.revision++
+    next.repository = next.githubRepository = next.github.destination = 'alice/my-memory'
+    next.github.origin = 'independent'
+    next.github.identity!.repositoryId = 11
+    for (const stage of [2, 3] as const) {
+      if (stage === 3) {
+        next.github.head = 'b'.repeat(40)
+        next.github.copies = [{ id: next.entries[0].id, version: 1, at: 1 }]
+      }
+      memoryMock.mockResolvedValueOnce({
+        view: {
+          ...structuredClone(next),
+          sequence: stage,
+          githubProgress: {
+            stage,
+            previous: old.repository!,
+            target: next.repository,
+            create: true,
+            deleteBranch: true,
+            folders: 1,
+            entries: 1,
+          },
+        },
+      })
+      await act(async () => vi.advanceTimersByTimeAsync(500))
+      expect(dialog.querySelector('[aria-current=step]')?.textContent).toContain(
+        '阶段 ' + stage + '/3',
+      )
+      expect(document.activeElement).toBe(close)
+    }
+    await act(async () => change.resolve({ view: { ...next, sequence: 4 } }))
+    expect(dialog.textContent).toContain('独立记忆仓库')
+    expect(dialog.textContent).toContain('已核实 1 条')
+    expect(container!.querySelector('.pm-page > small')?.textContent).toContain('GitHub 1')
+    expect(container!.querySelector('article')?.textContent).toContain(
+      'alice/my-memory · 独立私有仓库',
+    )
+    expect(container!.querySelector('article')?.textContent).not.toContain('alice/my-space')
+    expect(useMemoryLink.getState().pendingCount).toBe(0)
+    expect(button('更换仓库（可一键新建）').disabled).toBe(false)
+    expect(button('配置 GitHub 连接').disabled).toBe(false)
+    expect(button('解绑仓库').disabled).toBe(false)
+  })
+
+  it('never claims a failed retry deleted the old branch and allows manual handling', async () => {
+    const dialog = await openSync(sampleView({ pendingCleanup: [{ repository: 'alice/archive' }] }))
+    memoryMock.mockResolvedValueOnce({ error: '网络中断，请重试' })
+    await click('重试删除原仓分支')
+    expect(dialog.textContent).toContain('网络中断，请重试')
+    expect(dialog.textContent).not.toContain('已移除')
+    expect(button('忽略，我自行在 GitHub 处理').disabled).toBe(false)
+    expect(useMemoryLink.getState().pendingCount).toBe(1)
+    memoryMock.mockResolvedValueOnce({ view: sampleView() })
+    await click('忽略，我自行在 GitHub 处理')
+    expect(dialog.textContent).toContain('已忽略清理提示')
+    expect(dialog.textContent).not.toContain('网络中断')
+    expect(useMemoryLink.getState().pendingCount).toBe(0)
   })
 
   it('ignores Escape during IME composition or inside the right-side agent chat shell', async () => {

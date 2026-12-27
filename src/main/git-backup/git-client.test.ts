@@ -92,3 +92,45 @@ describe('GitClient', () => {
     expect(await client.knownRemoteBase(workspacePath, 'cclink-backup', branch)).toBeNull()
   })
 })
+
+it('refuses an alternate push URL before handing the saved GitHub credential to Git', async () => {
+  const git = new GitExecutor({ askPassDirectory: tempDir })
+  const client = new GitClient(git)
+  const githubUrl = 'https://github.com/me/repo.git'
+  const run = vi
+    .spyOn(git, 'run')
+    .mockResolvedValueOnce({ stdout: githubUrl + '\nhttps://example.org/other.git\n', stderr: '' })
+  await expect(
+    client.push(tempDir, 'cclink-backup', 'main', 'a'.repeat(40), {
+      username: 'me',
+      token: 'fixture-only',
+      githubUrl,
+    }),
+  ).rejects.toThrow('推送地址')
+  expect(run).toHaveBeenCalledOnce()
+  expect(run.mock.calls[0][2]).toBeUndefined()
+})
+
+it.skipIf(process.platform === 'win32')(
+  'keeps credentials out of local Git commands and scrubs network output',
+  async () => {
+    const gitPath = join(tempDir, 'test-git')
+    await writeFile(
+      gitPath,
+      '#!/bin/sh\nif test -n "$CCLINK_GIT_TOKEN"; then echo "authenticated $CCLINK_GIT_TOKEN"; else echo local; fi\n',
+      { mode: 0o700 },
+    )
+    const git = new GitExecutor({ gitPath, askPassDirectory: tempDir })
+    const auth = { username: 'me', token: 'fixture-only' }
+    expect(
+      (
+        await git.run(tempDir, ['-c', 'user.name=Studio', 'config', '--get', 'push'], auth)
+      ).stdout.trim(),
+    ).toBe('local')
+    expect(
+      (
+        await git.run(tempDir, ['--literal-pathspecs', '-c', 'user.name=Studio', 'ls-remote'], auth)
+      ).stdout.trim(),
+    ).toBe('authenticated [REDACTED]')
+  },
+)

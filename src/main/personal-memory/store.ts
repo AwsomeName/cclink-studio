@@ -8,6 +8,9 @@ import {
   type Note,
   projectMemory,
   needsGithubVerification,
+  githubVerified,
+  projectionLimit,
+  sameRepository,
   remaining,
   address,
 } from '../../shared/personal-memory'
@@ -43,13 +46,21 @@ function fresh(): Library {
 }
 export class MemoryStore {
   private data?: Library
+  private writing?: Library
   private queue = Promise.resolve()
   constructor(private file: string) {}
   private async load() {
     if (!this.data) {
       try {
         this.data = library.parse(JSON.parse(await readFile(this.file, 'utf8')))
-        // Older builds could leave a cleanup waiting on an abandoned intermediate target.
+        // Never infer a stable account, repository ID or branch ownership from old names.
+        const state = this.data.github
+        if (state.destination) {
+          state.origin ??= this.data.githubRepository ? 'independent' : 'diary'
+          if (!state.identity)
+            state.error =
+              '历史绑定缺少账号与仓库身份，请重新核对并绑定。原分支请在 GitHub 手动核实。'
+        }
         reconcileCleanup(this.data)
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
@@ -59,13 +70,14 @@ export class MemoryStore {
     }
     return this.data!
   }
-  private async persist(next: Library) {
+  private async persist(next: Library, beforeReplace?: () => void) {
     const tmp = this.file + '.' + randomUUID()
     try {
       const data = library.parse(next)
       const json = JSON.stringify(data)
       check(Buffer.byteLength(json) < 16 * 1024 * 1024, '个人记忆已达本机容量上限')
       await writeFile(tmp, json, { flag: 'wx', mode: 0o600 })
+      beforeReplace?.()
       await rename(tmp, this.file)
       this.data = data
     } finally {
@@ -80,14 +92,22 @@ export class MemoryStore {
     )
     return job
   }
-  changed(revision: number) {
-    return this.data?.revision !== revision
+  changed(revision: number, unchanged?: (snapshot: Library) => boolean) {
+    // Check both sides of the atomic replacement. Independent readers may revalidate
+    // their exact selection instead of being canceled by an unrelated repository edit.
+    const changed = (state: Library) => state.revision !== revision && !unchanged?.(state)
+    return !this.data || changed(this.data) || (!!this.writing && changed(this.writing))
   }
-  update<T>(edit: (data: Library) => T) {
+  update<T>(edit: (data: Library) => T, beforeReplace?: () => void) {
     const job = this.queue.then(async () => {
       const data = structuredClone(await this.load())
       const result = edit(data)
-      await this.persist(data)
+      this.writing = data
+      try {
+        await this.persist(data, beforeReplace)
+      } finally {
+        this.writing = undefined
+      }
       return result
     })
     this.queue = job.then(
@@ -121,19 +141,35 @@ export function saveNote(data: Library, draft: Draft, source: string, id?: strin
 export function boundRepository(data: Library) {
   return data.githubRepository ?? data.github.destination
 }
-export function githubVerified(data: Library) {
-  if (!data.github.destination || data.github.error || needsGithubVerification(data)) return false
-  const { send, remove } = remaining(data, 'github')
-  return !send.length && !remove.length
-}
 export function reconcileCleanup(data: Library) {
-  const { destination } = data.github
-  if (!destination || destination !== boundRepository(data) || !data.pendingCleanup?.length) return
-  const verified = githubVerified(data)
-  for (const item of data.pendingCleanup) {
-    if (!item.waitingFor) continue
-    if (verified) delete item.waitingFor
-    else item.waitingFor = destination
+  const state = data.github
+  for (const item of data.pendingCleanup ?? []) {
+    if (item.manual) continue
+    const migration = item.migration
+    if (!item.identity || (item.waitingFor && !migration)) {
+      item.manual = true
+      item.error = '旧清理记录缺少身份或核实范围。已保留原分支，请在 GitHub 自行核对。'
+      delete item.waitingFor
+      continue
+    }
+    if (!migration) continue
+    const selected = new Set(data.folders.filter((f) => f.github).map((f) => f.id))
+    const desired = new Map(projectMemory(data, 'github').map((e) => [e.id, e.version]))
+    if (
+      !sameRepository(migration.repository, state.destination) ||
+      migration.identity.repositoryId !== state.identity?.repositoryId ||
+      migration.identity.accountId !== state.identity?.accountId ||
+      !migration.folders.every((id) => selected.has(id)) ||
+      !migration.entries.every((e) => (desired.get(e.id) ?? 0) >= e.version)
+    ) {
+      item.manual = true
+      item.error = '原迁移已中止或范围缩小。原分支已保留，请在 GitHub 核对后自行处理。'
+      delete item.waitingFor
+    } else if (githubVerified(data)) {
+      delete item.waitingFor
+      migration.head = state.head
+      migration.absentAt = state.absentAt
+    } else item.waitingFor = migration.repository
   }
 }
 export function editLibrary(data: Library, input: MemoryRequest, source?: string) {
@@ -188,6 +224,7 @@ export function editLibrary(data: Library, input: MemoryRequest, source?: string
   else if (input.op === 'decide' && input.draft && source) saveNote(data, input.draft, source)
   else throw new MemoryError('操作无效')
   data.revision++
+  reconcileCleanup(data)
   for (const t of ['github', 'cloudflare'] as const) {
     const diff = remaining(data, t)
     if (
@@ -206,7 +243,7 @@ export function projection(data: Library, target: 'github' | 'cloudflare') {
   const prior = new Set(state.copies.map((e) => e.id))
   const rows = remove.length ? desired.filter((e) => prior.has(e.id)) : desired
   const body = JSON.stringify(rows)
-  if (Buffer.byteLength(body) > 1500000) {
+  if (Buffer.byteLength(body) > projectionLimit) {
     if (remove.length) return { rows: [], body: '[]' }
     throw new MemoryError('单个目标超过 1.5 MB，请减少勾选范围')
   }

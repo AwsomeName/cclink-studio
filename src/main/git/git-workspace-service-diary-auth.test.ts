@@ -14,6 +14,7 @@ vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { GitWorkspaceService } from './git-workspace-service'
+import { diaryRemoteTip } from './sync-diary'
 import { GitBackupError } from '../git-backup/git-backup-error'
 
 let root = ''
@@ -26,7 +27,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function service(saved: { username: string; token: string } | null) {
+function service(
+  saved: { username: string; token: string } | null,
+  assertDiaryDestination?: (names: string[]) => Promise<void>,
+) {
   const state = {
     listLocalWorkspaces: () => [{ workspacePath: root, projectId: 'p' }],
     verifyLocalIdentity: async () => undefined,
@@ -37,10 +41,60 @@ function service(saved: { username: string; token: string } | null) {
     setSection: async () => undefined,
   } as unknown as WorkspaceStateService
   const resolveAuthentication = vi.fn(async () => saved)
-  return { svc: new GitWorkspaceService(state, { resolveAuthentication }), resolveAuthentication }
+  return {
+    svc: new GitWorkspaceService(state, { resolveAuthentication, assertDiaryDestination }),
+    resolveAuthentication,
+  }
 }
 
 describe('My Space sync authentication', () => {
+  it('rejects memory refs at diary preview and sync, preserving the diary upstream and normal project refs', async () => {
+    const url = 'https://github.com/me/my-space.git'
+    const ref = 'refs/heads/studio-memory-0123456789abcdef'
+    const head = 'a'.repeat(40)
+    const main = 'b'.repeat(40)
+    const git = vi.fn(async ([command]: string[]) =>
+      command === 'ls-remote'
+        ? `ref: ${ref}\tHEAD\n${head}\t${ref}\n${main}\trefs/heads/main\n`
+        : '',
+    )
+    await expect(diaryRemoteTip(git, url, 'main')).rejects.toThrow('记忆专用分支')
+    await expect(diaryRemoteTip(git, url, 'main', ref, 'diary')).rejects.toThrow('记忆专用分支')
+    await expect(diaryRemoteTip(git, url, 'main', 'refs/heads/main')).resolves.toEqual({
+      ref: 'refs/heads/main',
+      target: main,
+    })
+    await expect(diaryRemoteTip(git, url, 'main', ref, 'project')).resolves.toEqual({
+      ref,
+      target: head,
+    })
+  })
+
+  it('checks the independent memory target before preview and automatic diary transfer, without blocking stop', async () => {
+    const deny = vi.fn(async (names: string[]) => {
+      if (names.includes('me/my-space')) throw Error('请选择独立日记仓库')
+    })
+    const { svc, resolveAuthentication } = service(null, deny)
+    for (const url of [
+      'git@github.com:me/my-space.git',
+      'ssh://git@ssh.github.com:443/me/my-space.git',
+    ])
+      await expect(svc.previewDiaryRepository({ url })).rejects.toThrow('独立日记仓库')
+    await expect(svc.transfer({ action: 'diary-sync', workspacePath: root })).rejects.toThrow(
+      '独立日记仓库',
+    )
+    expect(transferRepository).not.toHaveBeenCalled()
+    expect(resolveAuthentication).not.toHaveBeenCalled()
+    await expect(
+      svc.transfer({
+        action: 'diary-sync',
+        workspacePath: root,
+        trigger: 'manual',
+        stop: true,
+        url: 'https://github.com/me/my-space.git',
+      }),
+    ).resolves.toMatchObject({ remoteUrl: '' })
+  })
   it('uses the saved GitHub account when no one-off credential is given', async () => {
     const { svc, resolveAuthentication } = service({ username: 'me', token: 'saved' })
     await svc.transfer({ action: 'diary-sync', workspacePath: root })

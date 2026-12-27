@@ -1,6 +1,8 @@
 import { shell } from 'electron'
 import {
   address,
+  sameRepository,
+  diaryRepositories,
   type PersonalRepositories,
   type MemoryReply,
   type MemoryRequest,
@@ -16,6 +18,7 @@ export class PersonalMemory {
   readonly agent: MemoryAgent
   readonly sync: MemorySync
   private store: MemoryStore
+  private sequence = 0
   constructor(
     file: string,
     private spaces: WorkspaceStateService,
@@ -37,11 +40,23 @@ export class PersonalMemory {
     return id
   }
   private async personalRepositories(): Promise<PersonalRepositories> {
-    const diary = await this.host.gitWorkspaceService?.memoryRepository()
-    return {
-      personalRepository: diary?.repository,
-      pendingPersonalRepository: diary?.pendingRepository,
-    }
+    const diary = await this.host.gitWorkspaceService?.memoryRepository().catch(() => null)
+    return diary === null ? { personalUnavailable: true } : diaryRepositories(diary)
+  }
+  async assertDiaryDestination(names: string[]) {
+    const data = await this.store.read()
+    const independent =
+      data.github.origin === 'independent' && data.github.identity
+        ? boundRepository(data)
+        : undefined
+    check(
+      !names.some(
+        (name) =>
+          sameRepository(name, independent) ||
+          sameRepository(name, this.sync.githubProgress?.target),
+      ),
+      '该仓库已用于个人记忆，请选择独立日记仓库',
+    )
   }
   async handle(input: MemoryRequest, root: string, current: () => boolean): Promise<MemoryReply> {
     try {
@@ -93,6 +108,9 @@ export class PersonalMemory {
         return { empty: true }
       }
       check(current(), '记忆视图已关闭')
+      if (input.op === 'githubPreview')
+        return await this.sync.preview(input, () => this.personalRepositories())
+      if (input.op === 'githubInspect') return await this.sync.inspect(input.revision)
       if (input.op === 'deploy' || input.op === 'retry') await this.sync.deploy(input, current)
       else if (input.op === 'githubRepo' || input.op === 'githubCleanup')
         await this.sync.changeRepository(input, current, () => this.personalRepositories())
@@ -116,6 +134,7 @@ export class PersonalMemory {
       check(current(), '记忆视图已关闭')
       const repository = boundRepository(data)
       const view: MemoryView = {
+        sequence: ++this.sequence,
         revision: data.revision,
         format: data.format,
         folders: data.folders,

@@ -1,3 +1,4 @@
+import { gitHubRepositoryNameSchema } from './ipc/git-backup-schema'
 import { z } from 'zod'
 import { parseGitHubHttpsRepository } from './git/project-sync'
 
@@ -27,7 +28,7 @@ function parseMemoryRepository(value: string) {
 export function memoryRepositoryName(target: z.infer<typeof githubTarget>) {
   if (target.kind === 'existing') return parseMemoryRepository(target.repository)
   const name = target.repository.trim()
-  if (!/^[a-z0-9_.-]{1,100}$/i.test(name) || /\.git$/i.test(name)) return
+  if (!gitHubRepositoryNameSchema.safeParse(name).success || /\.git$/i.test(name)) return
   return parseMemoryRepository(target.account + '/' + name)
 }
 export function sameRepository(a?: string, b?: string) {
@@ -84,15 +85,39 @@ export const deployment = z.strictObject({
   challenge: id.optional(),
   existing: z.boolean(),
 })
+export const gitObjectId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+const githubIdentity = z.strictObject({
+  account: z.string().min(1).max(39),
+  accountId: version,
+  repositoryId: version,
+})
+export type GithubIdentity = z.infer<typeof githubIdentity>
+const pushIntent = z.strictObject({
+  repositoryId: version,
+  ref: z.string().regex(/^refs\/heads\/studio-memory-[a-f0-9]{16}$/),
+  previous: gitObjectId.nullable(),
+  commit: gitObjectId,
+})
+export type PushIntent = z.infer<typeof pushIntent>
+const ownership = {
+  identity: githubIdentity.optional(),
+  head: gitObjectId.optional(),
+  intent: pushIntent.optional(),
+}
+const migration = z.strictObject({
+  repository,
+  identity: githubIdentity,
+  folders: z.array(id),
+  entries: z.array(z.strictObject({ id, version })),
+  head: gitObjectId.optional(),
+  absentAt: version.optional(),
+})
 export const memoryTarget = z.strictObject({
   destination: key.optional(),
   copies: z.array(receipt),
   pending: z.array(id),
   error: key.optional(),
-  head: z
-    .string()
-    .regex(/^[a-f0-9]{40}$/)
-    .optional(),
+  head: gitObjectId.optional(),
   attempts: z.array(z.string().regex(/^[a-f0-9]{64}$/)).default([]),
 })
 const session = { conversation: key, run: key }
@@ -116,13 +141,21 @@ export const library = z.strictObject({
     .array(
       z.strictObject({
         repository,
-        head: memoryTarget.shape.head,
+        ...ownership,
+        migration: migration.optional(),
+        manual: z.boolean().optional(),
         waitingFor: repository.optional(),
         error: key.optional(),
       }),
     )
     .optional(),
-  github: memoryTarget.extend({ absentAt: version.optional() }),
+  retained: z.array(z.strictObject({ repository, ...ownership, ref: key })).optional(),
+  github: memoryTarget.extend({
+    ...ownership,
+    origin: z.enum(['diary', 'independent']).optional(),
+    retainedHead: gitObjectId.optional(),
+    absentAt: version.optional(),
+  }),
   cloudflare: memoryTarget,
   deploy: deployment.optional(),
   uses: z.array(memoryUse).max(500),
@@ -131,8 +164,18 @@ export const library = z.strictObject({
 const revision = { revision: version }
 export const memoryRequest = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list') }),
+  z.strictObject({ op: z.literal('githubInspect'), ...revision }),
+  z.strictObject({
+    op: z.literal('githubPreview'),
+    ...revision,
+    account: githubTarget.shape.account,
+    parentId: id.optional(),
+    repository: githubTarget.shape.repository.optional(),
+    repositoryId: version.optional(),
+  }),
   z.strictObject({
     op: z.literal('githubRepo'),
+    previewId: id.optional(),
     ...revision,
     previous: repository.nullable(),
     target: githubTarget.nullable(),
@@ -201,42 +244,65 @@ export type Projection = Pick<Note, 'id' | 'title' | 'text' | 'version' | 'folde
 export type PersonalRepositories = {
   personalRepository?: string
   pendingPersonalRepository?: string
+  canonicalPersonalRepository?: string
+  changingPersonalRepository?: string
+  personalUnavailable?: boolean
 }
-export type MemoryView = Omit<Library, 'sessions' | 'installation'> &
+export type MemoryView = Omit<Library, 'sessions' | 'installation' | 'retained'> &
   PersonalRepositories & {
     repository?: string
+    sequence?: number
     githubProgress?: RepositoryProgress
     branch: string
     running: string[]
     workspaces: { id: string; path: string }[]
   }
+export function diaryRepositories(diary?: {
+  repository?: string
+  pendingRepository?: string
+  canonicalRepository?: string
+  changingRepository?: string
+}): PersonalRepositories {
+  return {
+    personalRepository: diary?.repository,
+    pendingPersonalRepository: diary?.pendingRepository,
+    canonicalPersonalRepository: diary?.canonicalRepository,
+    changingPersonalRepository: diary?.changingRepository,
+  }
+}
 export function isPersonalRepository(name: string | undefined, spaces: PersonalRepositories) {
   return (
     sameRepository(name, spaces.personalRepository) ||
-    sameRepository(name, spaces.pendingPersonalRepository)
+    sameRepository(name, spaces.pendingPersonalRepository) ||
+    sameRepository(name, spaces.changingPersonalRepository) ||
+    sameRepository(name, spaces.canonicalPersonalRepository)
   )
 }
 type GithubSelection = Pick<Library, 'githubRepository' | 'github' | 'folders'>
 export function hasLegacySelection(data: GithubSelection) {
   return !data.githubRepository && !data.github.destination && data.folders.some((f) => f.github)
 }
-// The diary is a preview hint only. Never use it as an upload destination or a deletion receipt.
-export function previewRepository(data: GithubSelection, spaces: PersonalRepositories) {
-  return (
-    data.githubRepository ??
-    data.github.destination ??
-    (hasLegacySelection(data) ? spaces.personalRepository : undefined)
-  )
-}
 export function isLegacyRepository(data: MemoryView) {
   return (
     hasLegacySelection(data) ||
-    (!!data.repository && (!data.githubRepository || isPersonalRepository(data.repository, data)))
+    (!!data.repository &&
+      (data.github.origin === 'diary' ||
+        ((!data.github.origin || !data.github.identity) &&
+          (!data.githubRepository || isPersonalRepository(data.repository, data)))))
   )
 }
 export function needsGithubVerification(data: Pick<Library, 'github'>) {
-  const { destination, head, absentAt } = data.github
-  return !!destination && !head && !absentAt
+  const { destination, head, absentAt, copies, identity, intent, retainedHead, error } = data.github
+  // An unacknowledged withdrawal can leave the old manifest looking up to date
+  // after a folder is reselected. Always resolve its exact commit first.
+  return (
+    !!destination &&
+    (!identity ||
+      !!intent ||
+      !!retainedHead ||
+      !!error ||
+      (head ? !!absentAt : !absentAt || !!copies.length))
+  )
 }
 export function repositoryProgress(
   data: Pick<Library, 'entries'>,
@@ -260,7 +326,15 @@ export type MemoryReview = {
   uses: (Library['uses'][number] & { title: string })[]
   proposal?: { ticket: string; text: string; source: string }
 }
+export type GithubPreview = {
+  id: string
+  generation: string
+  accountId: number
+  repositoryId?: number
+}
 export type MemoryReply =
+  | { githubPreview: GithubPreview }
+  | { defaultBranch: boolean }
   | { review: MemoryReview }
   | { error: string }
   | { view: MemoryView }
@@ -295,4 +369,40 @@ export function remaining(data: Pick<Library, 'folders' | 'entries' | Target>, t
     remove,
     send: desired.filter((e) => previous.get(e.id) !== e.version || state.pending.includes(e.id)),
   }
+}
+
+export function pendingMemory(data: MemoryView) {
+  const entries = new Set(
+    (['github', 'cloudflare'] as const).flatMap((t) => {
+      const diff = remaining(data, t)
+      return [...diff.remove, ...diff.send.map((e) => e.id)]
+    }),
+  )
+  const cleanup = data.pendingCleanup?.length ?? 0
+  return { entries, cleanup, count: entries.size + cleanup }
+}
+export function githubVerified(
+  data: Pick<Library, 'github' | 'cloudflare' | 'entries' | 'folders'> & PersonalRepositories,
+) {
+  if (
+    !data.github.destination ||
+    data.github.origin === 'diary' ||
+    data.personalUnavailable ||
+    isPersonalRepository(data.github.destination, data) ||
+    needsGithubVerification(data)
+  )
+    return false
+  const { send, remove } = remaining(data, 'github')
+  return !send.length && !remove.length
+}
+export const projectionLimit = 1500000
+export function migrationProjection(
+  data: Pick<Library, 'folders' | 'entries'>,
+  selected: string[],
+) {
+  const ids = new Set(selected)
+  return projectMemory(
+    { ...data, folders: data.folders.map((f) => ({ ...f, github: ids.has(f.id) })) },
+    'github',
+  )
 }

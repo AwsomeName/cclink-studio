@@ -5,6 +5,7 @@ import type { GitAuthentication, GitCommandResult } from './git-executor'
 import { GitExecutor } from './git-executor'
 import {
   inspectCclinkStudioIndex,
+  assertGithubPushUrl,
   inspectCclinkStudioOutgoingHistory,
   inspectSharedTaskIndexDefinitions,
   inspectSharedTaskIndexSecrets,
@@ -224,13 +225,14 @@ export class GitClient {
     }
   }
 
-  push(
+  async push(
     workspacePath: string,
     remoteName: string,
     branch: string,
     head: string,
     authentication?: GitAuthentication,
   ): Promise<GitCommandResult> {
+    await assertGithubPushUrl(this.executor, workspacePath, remoteName, authentication)
     return this.executor.run(
       workspacePath,
       ['push', '--no-follow-tags', '--', remoteName, `${head}:refs/heads/${branch}`],

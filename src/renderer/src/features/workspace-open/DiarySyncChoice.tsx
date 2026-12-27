@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { gitHubRepositoryNameSchema } from '@shared/ipc/git-backup-schema'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { useGithubAccount as useDiaryGitHubAccount } from '../use-github-account'
 import { useTabStore } from '../../stores/tab-store'
 
 export type DiarySyncChoiceValue = { mode: 'none' | 'create' | 'url'; name: string; url: string }
@@ -43,30 +43,7 @@ export async function resolveDiarySyncUrl(
   return result.cloneUrl
 }
 
-export function useDiaryGitHubAccount() {
-  const page = useAppPageStore((s) => s.page)
-  const [account, setAccount] = useState<{ username: string; token: boolean } | null>(null)
-  useEffect(() => {
-    let disposed = false
-    // Re-read when the window comes back, e.g. after saving the token in Settings.
-    const load = (): void =>
-      void window.cclinkStudio.gitBackup
-        .getAccountStatus()
-        .then((status) => {
-          if (disposed) return
-          const ready = status.tokenConfigured && Boolean(status.username.trim())
-          setAccount({ username: status.username.trim(), token: ready })
-        })
-        .catch(() => !disposed && setAccount({ username: '', token: false }))
-    load()
-    window.addEventListener('focus', load)
-    return () => {
-      disposed = true
-      window.removeEventListener('focus', load)
-    }
-  }, [page])
-  return account
-}
+export { useDiaryGitHubAccount }
 
 /** Sync section of mockup docs/design/github-new-repo-2026-11-24. */
 export function DiarySyncChoice({

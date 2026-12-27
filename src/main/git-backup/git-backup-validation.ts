@@ -22,7 +22,7 @@ export function normalizeGitHubUsername(value: string): string {
 
 export function parseRepositoryInput(value: string): ParsedRepositoryInput {
   const input = value.trim()
-  if (!input || input.length > 2048 || /[\u0000-\u001f\u007f]/.test(input)) {
+  if (!input || input.length > 2048 || /[?#\u0000-\u001f\u007f]/.test(input)) {
     throw new GitBackupError('INVALID_INPUT', '请输入有效的远程仓库地址或项目名')
   }
 

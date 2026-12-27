@@ -1,16 +1,30 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
-import { remaining, type MemoryReview, type Folder } from '@shared/personal-memory'
+import {
+  pendingMemory,
+  type MemoryView,
+  type MemoryReview,
+  type Folder,
+} from '@shared/personal-memory'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import type { RepoDraft } from './GithubPanel'
 import './memory.css'
 
-const targets = ['github', 'cloudflare'] as const
-
-export const useMemoryLink = create<{ id?: string; pendingCount: number }>(() => ({
+export const useMemoryLink = create<{
+  id?: string
+  pendingCount: number
+  sequence?: number
+  settingsReturnDraft?: { account: string; draft: RepoDraft }
+}>(() => ({
   pendingCount: 0,
 }))
+export function updateMemoryBadge(view: MemoryView) {
+  const { sequence } = useMemoryLink.getState()
+  if (view.sequence && sequence && view.sequence < sequence) return
+  useMemoryLink.setState({ pendingCount: pendingMemory(view).count, sequence: view.sequence })
+}
 
 export function refreshMemoryPendingBadge(): void {
   if (!window.cclinkStudio?.personalApp?.memory) return
@@ -18,13 +32,7 @@ export function refreshMemoryPendingBadge(): void {
     .memory({ op: 'list' })
     .then((res) => {
       if (!('view' in res)) return
-      const ids = new Set(
-        targets.flatMap((t) => {
-          const diff = remaining(res.view, t)
-          return [...diff.remove, ...diff.send.map((e) => e.id)]
-        }),
-      )
-      useMemoryLink.setState({ pendingCount: ids.size })
+      updateMemoryBadge(res.view)
     })
     .catch(() => {})
 }

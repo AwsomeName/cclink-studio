@@ -5,6 +5,9 @@ import {
   consumerNames,
   providerNames,
 } from '../../shared/model-connections'
+import { isDeepStrictEqual } from 'node:util'
+import { OPEN_CODE_KEY } from '../../shared/opencode'
+import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
 import { app, clipboard, shell } from 'electron'
 import { access, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -95,12 +98,25 @@ export class CredentialService {
 
   /** Commit provider records and the binding changes in one v1 store write. */
   async updateConnections(
+    ids: string[],
     change: (records: CredentialFileState['records']) => void,
   ): Promise<CredentialServiceStatus> {
-    await this.mutateRecords(null, async () => {
+    const allowed = new Set(ids)
+    if (
+      ids.some(
+        (id) =>
+          !id.startsWith(linkPrefix) &&
+          !['agent:default', OPEN_CODE_KEY, WEB_SEARCH_OWN_CREDENTIAL_ID].includes(id),
+      )
+    )
+      throw Error('模型连接凭证范围无效')
+    await this.mutateRecords([...allowed], async () => {
       this.assertWritable()
       const next = cloneRecords(this.records)
       change(next)
+      for (const key of new Set([...Object.keys(this.records), ...Object.keys(next)]))
+        if (!allowed.has(key) && !isDeepStrictEqual(this.records[key], next[key]))
+          throw Error('模型连接不能修改其他凭证')
       await this.save(next)
     })
     return this.getStatus()
@@ -266,16 +282,22 @@ export class CredentialService {
     return found.sort()
   }
 
-  private async mutateRecords(id: string | null, operation: () => Promise<void>): Promise<void> {
+  private async mutateRecords(
+    id: string | null | string[],
+    operation: () => Promise<void>,
+  ): Promise<void> {
     // Invalidate readers synchronously, even if another write is ahead of this one.
-    const state = this.mutations.get(id) ?? { revision: 0, pending: 0 }
-    this.mutations.set(id, state)
-    state.revision++
-    state.pending++
+    const states = (Array.isArray(id) ? id : [id]).map((key) => {
+      const state = this.mutations.get(key) ?? { revision: 0, pending: 0 }
+      this.mutations.set(key, state)
+      state.revision++
+      state.pending++
+      return state
+    })
     try {
       await this.enqueueMutation(operation)
     } finally {
-      state.pending--
+      for (const state of states) state.pending--
     }
   }
 

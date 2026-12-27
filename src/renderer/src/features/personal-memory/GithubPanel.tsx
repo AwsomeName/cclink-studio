@@ -1,12 +1,17 @@
+import { useRepositoryPreview } from './use-repository-preview'
+import { useGithubAccount } from '../use-github-account'
 import { useEffect, useState, type ReactNode } from 'react'
+import { DialogHeader } from './MemoryDialog'
+import { useMemoryLink } from './MemoryProposal'
 import {
   memoryRepositoryName,
-  repositoryProgress,
   isLegacyRepository,
   isPersonalRepository,
   hasLegacySelection,
-  previewRepository,
-  needsGithubVerification,
+  githubVerified,
+  migrationProjection,
+  projectionLimit,
+  type Note,
   sameRepository,
   type MemoryView,
   type RepositoryChange,
@@ -16,7 +21,37 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import type { Run } from './DeploymentPanel'
 
 type Mode = 'create' | 'existing'
+export type RepoDraft = { mode: Mode; name?: string; existing: string }
+export const emptyRepoDraft: RepoDraft = { mode: 'create', existing: '' }
+export function EntryPreview({
+  entries,
+  expanded = false,
+  folder,
+}: {
+  entries: Note[]
+  expanded?: boolean
+  folder?: string
+}) {
+  return (
+    <details open={expanded}>
+      <summary aria-label={folder ? `查看「${folder}」的 ${entries.length} 条记忆` : undefined}>
+        {folder ? '查看条目' : `影响 ${entries.length} 条记忆`}
+      </summary>
+      {entries.map((e) => (
+        <details key={e.id}>
+          <summary>
+            {e.title} · v{e.version}
+          </summary>
+          <pre>{e.text}</pre>
+        </details>
+      ))}
+    </details>
+  )
+}
 type Preview = {
+  protection?: 'checking' | 'default' | 'unknown' | 'normal'
+  keep?: boolean
+  account?: string
   unbind: boolean
   revision: number
   previous: string | null
@@ -38,8 +73,7 @@ function Progress({ step, branch }: { step: RepositoryProgress; branch: string }
         : `停止向原仓 ${step.previous} 写入，保留原分支快照`),
   ]
   return (
-    <div role="status">
-      <h3>{step.target ? '正在切换记忆仓库…' : '正在解绑记忆仓库…'}</h3>
+    <div role="status" aria-live="polite" aria-atomic="true">
       {step.previous && step.target && (
         <p>先确保新仓库就绪，再处理原仓库本机分支，不会删除原仓库。</p>
       )}
@@ -51,7 +85,9 @@ function Progress({ step, branch }: { step: RepositoryProgress; branch: string }
               key={i}
               aria-current={step.stage === i + 1 ? 'step' : undefined}
             >
-              {step.stage > i + 1 ? '✓' : step.stage === i + 1 ? '◌' : '·'}{' '}
+              <span className={step.stage > i + 1 ? 'good' : 'pm-step-state'}>
+                {step.stage > i + 1 ? '✓ 已完成' : step.stage === i + 1 ? '进行中' : '等待'}
+              </span>{' '}
               {step.previous && step.target && `阶段 ${i + 1}/3 · `}
               {text}
             </div>
@@ -73,16 +109,28 @@ function CleanupOptions({
   const { unbind } = preview
   return (
     <>
+      {preview.protection === 'checking' && <p>正在核实默认分支，可直接保留原分支。</p>}
+      {preview.protection === 'default' && (
+        <p className="warn">
+          这是 GitHub 默认分支，暂不能删除。可直接保留，或先在 GitHub
+          创建或选择其他默认分支，再重新预览。
+        </p>
+      )}
+      {preview.protection === 'unknown' && (
+        <p className="warn">暂时无法核实默认分支。建议保留，删除前将再次核实权限与分支。</p>
+      )}
       <label className="pm-repo-choice">
         <input
           type="radio"
           name="cleanup"
+          disabled={preview.protection === 'checking' || preview.protection === 'default'}
           checked={preview.deleteBranch}
           onChange={() => update({ ...preview, deleteBranch: true })}
         />
         <span>
           <b>
-            {unbind && '同时'}删除原仓库的本机记忆分支 <code>{branch}</code>（推荐）
+            {unbind && '同时'}删除原仓库的本机记忆分支 <code>{branch}</code>
+            {preview.protection === 'normal' && '（推荐）'}
           </b>
           <small>
             仅删除本机专用分支，不删除原仓库，不改动 main、日记、计划和其他设备分支。Git
@@ -94,8 +142,8 @@ function CleanupOptions({
         <input
           type="radio"
           name="cleanup"
-          checked={!preview.deleteBranch}
-          onChange={() => update({ ...preview, deleteBranch: false })}
+          checked={!preview.deleteBranch && (preview.protection !== 'checking' || !!preview.keep)}
+          onChange={() => update({ ...preview, deleteBranch: false, keep: true })}
         />
         <span>
           <b>{unbind ? '仅解绑，保留远端分支快照' : '仅切换新仓库，保留原仓分支不动'}</b>
@@ -112,7 +160,7 @@ function changeNotice(data: MemoryView, request: RepositoryChange) {
     return
   if (
     data.github.error ||
-    needsGithubVerification(data) ||
+    (target && !githubVerified(data)) ||
     data.pendingCleanup?.some((item) => item.repository === previous)
   )
     return
@@ -127,34 +175,41 @@ function changeNotice(data: MemoryView, request: RepositoryChange) {
 }
 
 export function GithubPanel({
+  draft,
+  setDraft,
   data,
   run,
   close,
   notify,
+  progress,
   header,
   summary,
   children,
 }: {
+  draft: RepoDraft
+  setDraft: (draft: RepoDraft) => void
   data: MemoryView
   run: Run
   close: () => void
   notify: (text: string) => void
+  progress?: RepositoryProgress
   header: ReactNode
   summary: ReactNode
   children: ReactNode
 }) {
-  const [account, setAccount] = useState<string>()
-  const [repos, setRepos] = useState<string[]>([])
+  const status = useGithubAccount()
+  const account = status ? (status.token ? status.username : '') : undefined
+  const { mode, existing } = draft
+  const defaultName = sameRepository(data.repository, account + '/my-memory')
+    ? 'my-memory-2'
+    : 'my-memory'
+  const name = draft.name ?? defaultName
   const [preview, setPreview] = useState<Preview>()
-  const [mode, setMode] = useState<Mode>('create')
-  const [name, setName] = useState('my-memory')
-  const [existing, setExisting] = useState('')
-  const [submitting, setSubmitting] = useState<RepositoryProgress>()
   const [cleaning, setCleaning] = useState(false)
-  const [message, setMessage] = useState('')
+  const [cleaned, setCleaned] = useState<{ repository: string; action: 'retry' | 'ignore' }>()
   const [completed, setCompleted] = useState<RepositoryChange>()
   const { branch } = data
-  const repository = data.repository ?? previewRepository(data, data) ?? null
+  const repository = data.repository ?? null
   const missingDestination = hasLegacySelection(data)
   const legacy = isLegacyRepository(data)
   const busy = cleaning || data.running.includes('github')
@@ -166,74 +221,107 @@ export function GithubPanel({
     repository: (create ? name : existing).trim(),
   }
   const fullName = memoryRepositoryName(target)
+  const picking = !unbind && (!!preview || (!repository && !missingDestination))
+  const unavailable = (candidate: string) => {
+    if (sameRepository(candidate, repository ?? undefined) && (create || !!data.github.identity))
+      return '新目标仓库与当前仓库相同，请更换其他仓库名或目标'
+    if (isPersonalRepository(candidate, data)) return '请选择独立于「我的空间」的私有仓库'
+    if (data.pendingCleanup?.some((item) => sameRepository(item.repository, candidate)))
+      return '该仓库仍待清理，请先重试或忽略清理'
+  }
+  const invalid = fullName
+    ? unavailable(fullName)
+    : target.repository && account
+      ? create
+        ? '请输入有效的仓库名（仅字母、数字、点、横线或下划线，不能以 .git 结尾）'
+        : '请输入或选择有效的 GitHub 私有仓库（owner/repo 或 HTTPS 地址）'
+      : undefined
+  const { repos, listState, verified, error, refresh } = useRepositoryPreview(
+    picking ? account : undefined,
+    preview?.revision ?? data.revision,
+    create,
+    invalid ? undefined : fullName,
+    status?.generation,
+  )
+  const candidates = repos.filter((repo) => !unavailable(repo.fullName))
+  const ready = !!account && !!fullName && !invalid && !!verified
+  const inspecting = preview?.protection === 'checking'
   useEffect(() => {
+    if (!inspecting || !preview) return
     let live = true
-    void window.cclinkStudio.gitBackup
-      .getAccountStatus()
-      .then((status) => {
-        if (live) setAccount(status.tokenConfigured ? status.username : '')
-      })
-      .catch(() => {
-        if (live) setAccount('')
-      })
+    const finish = (protection: Preview['protection']) => {
+      if (live)
+        setPreview(
+          (p) => p && { ...p, protection, deleteBranch: protection === 'normal' && !p.keep },
+        )
+    }
+    void window.cclinkStudio.personalApp
+      .memory({ op: 'githubInspect', revision: preview.revision })
+      .then((result) =>
+        finish(
+          'defaultBranch' in result ? (result.defaultBranch ? 'default' : 'normal') : 'unknown',
+        ),
+      )
+      .catch(() => finish('unknown'))
     return () => {
       live = false
     }
-  }, [])
-  useEffect(() => {
-    if (!account || create) return
-    let live = true
-    void window.cclinkStudio.gitBackup
-      .listPrivateRepositories()
-      .then((result) => {
-        if (live && result.success && result.username?.toLowerCase() === account.toLowerCase())
-          setRepos(result.repositories?.map((r) => r.fullName) ?? [])
-      })
-      .catch(() => {
-        /* The input still accepts a full repository address. */
-      })
-    return () => {
-      live = false
-    }
-  }, [account, create])
+  }, [inspecting, preview?.revision])
   const reset = () => {
     setPreview(undefined)
-    setMode('create')
-    setName('my-memory')
-    setExisting('')
-    setMessage('')
+    setCleaned(undefined)
     setCompleted(undefined)
     notify('')
   }
   const open = (choice: Mode | 'unbind') => {
     if (!repository && !missingDestination) return
     reset()
-    if (choice !== 'unbind') setMode(choice)
+    if (choice !== 'unbind') setDraft({ ...draft, mode: choice })
+    const canInspect =
+      !!repository &&
+      !missingDestination &&
+      !!data.github.identity &&
+      account === data.github.identity.account
     setPreview({
       unbind: choice === 'unbind',
-      previous: repository,
+      previous: missingDestination ? null : repository,
       revision: data.revision,
-      deleteBranch: !!repository && !missingDestination,
+      deleteBranch: false,
+      account,
+      protection: canInspect ? 'checking' : undefined,
       folders: data.folders.filter((f) => f.github).map((f) => f.id),
     })
   }
+  useEffect(() => {
+    if (!account) return
+    const saved = useMemoryLink.getState().settingsReturnDraft
+    if (!saved) return
+    useMemoryLink.setState({ settingsReturnDraft: undefined })
+    if (saved.account === account) setDraft(saved.draft)
+  }, [account, setDraft])
   const settings = () => {
+    // Carry only repository fields back from Settings, never credentials or prior verification.
+    if (account) {
+      const validAddress = memoryRepositoryName({ account, kind: 'existing', repository: existing })
+      const validName = memoryRepositoryName({ account, kind: 'create', repository: name })
+      useMemoryLink.setState({
+        settingsReturnDraft: {
+          account,
+          draft: {
+            mode,
+            name: validName ? draft.name : undefined,
+            existing: validAddress ? existing : '',
+          },
+        },
+      })
+    }
     close()
     useAppPageStore.getState().openSettings('connections:github')
   }
   const submit = async () => {
-    if (!unbind) {
-      if (!fullName)
-        return notify(
-          create
-            ? '请输入有效的仓库名（仅字母、数字、点、横线或下划线）'
-            : '请输入或选择有效的 GitHub 私有仓库（owner/repo 或 HTTPS 地址）',
-        )
-      if (sameRepository(fullName, repository ?? undefined))
-        return notify('新目标仓库与当前仓库相同，请更换其他仓库名或目标')
-      if (isPersonalRepository(fullName, data)) return notify('请选择独立于「我的空间」的私有仓库')
-    }
+    if (busy || (!unbind && !ready)) return
     const request: RepositoryChange = {
+      ...(!unbind && verified ? { previewId: verified.id } : {}),
       op: 'githubRepo',
       revision: preview?.revision ?? data.revision,
       previous: preview?.previous ?? null,
@@ -242,35 +330,65 @@ export function GithubPanel({
       deleteBranch: preview?.deleteBranch ?? false,
     }
     notify('')
-    setSubmitting(repositoryProgress(data, request))
-    const ok = await run(request)
-    setSubmitting(undefined)
-    if (!ok) return
+    if (!(await run(request))) return
     reset()
+    setDraft(emptyRepoDraft)
     setCompleted(request)
   }
   const cleanup = async (repo: string, action: 'retry' | 'ignore') => {
     setCleaning(true)
-    setMessage('')
+    setCleaned(undefined)
     setCompleted(undefined)
+    notify('')
     if (await run({ op: 'githubCleanup', repository: repo, revision: data.revision, action }))
-      setMessage(
-        action === 'retry'
-          ? `已核实原仓 ${repo} 的本机记忆分支 ${branch} 已移除。`
-          : `已忽略清理提示，可在 GitHub 的 ${repo} 中手动删除分支 ${branch}。`,
-      )
+      setCleaned({ repository: repo, action })
     setCleaning(false)
   }
-  const result = completed ? changeNotice(data, completed) : message
-  const progress = data.githubProgress ?? submitting
-  if (progress) return <Progress step={progress} branch={branch} />
+  const result = completed
+    ? changeNotice(data, completed)
+    : cleaned &&
+        !data.pendingCleanup?.some((item) => sameRepository(item.repository, cleaned.repository))
+      ? cleaned.action === 'retry'
+        ? `已核实原仓 ${cleaned.repository} 的本机记忆分支 ${branch} 已移除。`
+        : `已忽略清理提示，可在 GitHub 的 ${cleaned.repository} 中手动删除分支 ${branch}。`
+      : undefined
+  if (progress)
+    return (
+      <>
+        <DialogHeader
+          key="progress"
+          title={progress.target ? '正在切换记忆仓库…' : '正在解绑记忆仓库…'}
+          close={close}
+          background
+        />
+        <Progress step={progress} branch={branch} />
+      </>
+    )
+  const tooLarge =
+    preview &&
+    !unbind &&
+    new TextEncoder().encode(JSON.stringify(migrationProjection(data, preview.folders)))
+      .byteLength > projectionLimit
+  const blocked =
+    !unbind &&
+    (status?.gitAvailable === false
+      ? 'Git 不可用，请先安装或恢复 Git'
+      : data.personalUnavailable
+        ? '暂时无法核实日记仓库，请检查「我的空间」目录'
+        : tooLarge
+          ? '单个目标超过 1.5 MB，请减少勾选范围'
+          : undefined)
+  const changeInput = (value: string) => {
+    notify('')
+    setDraft({ ...draft, [create ? 'name' : 'existing']: value })
+  }
   const picker = (
     <>
       <div className="pm-repo-tabs">
         <button
           aria-pressed={create}
           onClick={() => {
-            setMode('create')
+            setDraft({ ...draft, mode: 'create' })
             notify('')
           }}
         >
@@ -280,7 +398,7 @@ export function GithubPanel({
         <button
           aria-pressed={!create}
           onClick={() => {
-            setMode('existing')
+            setDraft({ ...draft, mode: 'existing' })
             notify('')
           }}
         >
@@ -298,69 +416,119 @@ export function GithubPanel({
               : '选择或输入已有 GitHub 私有仓库'}
           </label>
         </small>
+        {!create &&
+          (candidates.length ? (
+            <select
+              aria-label="从已有私有仓库中选择"
+              value={
+                candidates.find((repo) => sameRepository(repo.fullName, fullName))?.fullName ?? ''
+              }
+              onChange={(e) => changeInput(e.target.value)}
+            >
+              <option value="">选择私有仓库或在下方手动输入</option>
+              {candidates.map((repo) => (
+                <option value={repo.fullName} key={repo.repositoryId}>
+                  {repo.fullName}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <small role="status">
+              {listState === 'failed'
+                ? '未能获取仓库列表，可手动输入仓库地址。'
+                : listState === 'loaded'
+                  ? '没有可选的私有仓库，可手动输入仓库地址。'
+                  : !error && '正在读取私有仓库列表…'}
+            </small>
+          ))}
         <div className="pm-row pm-github-repo">
           <input
             id="pm-repo-name"
             maxLength={create ? 100 : 200}
-            list={create ? undefined : 'pm-private-repos'}
+            aria-invalid={!!invalid || !!error}
+            aria-describedby="pm-repo-hint"
+            spellCheck={false}
+            autoComplete="off"
             placeholder={create ? 'my-memory' : 'owner/repo 或 https://github.com/owner/repo'}
             value={create ? name : existing}
-            onChange={(e) => {
-              notify('')
-              if (create) setName(e.target.value)
-              else setExisting(e.target.value)
-            }}
+            onChange={(e) => changeInput(e.target.value)}
           />
-          {!create && (
-            <datalist id="pm-private-repos">
-              {repos
-                .filter(
-                  (repo) =>
-                    !isPersonalRepository(repo, data) &&
-                    !sameRepository(repo, repository ?? undefined),
-                )
-                .map((repo) => (
-                  <option value={repo} key={repo} />
-                ))}
-            </datalist>
-          )}
           {!preview && (
             <button
               className="primary"
-              disabled={busy || !target.repository}
+              disabled={busy || !!blocked || !ready}
               onClick={() => void submit()}
             >
               {create ? '一键新建并绑定' : '校验并绑定'}
             </button>
           )}
         </div>
-        <small>
-          {create ? (
-            <>
-              将创建私有仓库{' '}
-              <b>
-                {account}/{name.trim()}
-              </b>{' '}
-              · 同名已存在时不会自动复用
-            </>
+        <div id="pm-repo-hint">
+          {invalid ? (
+            <p role="alert">{invalid}</p>
+          ) : error ? (
+            <p role="alert">
+              {error} <button onClick={refresh}>重新核对</button>
+            </p>
+          ) : fullName && !verified ? (
+            <small>正在核实 GitHub 账号和目标…</small>
           ) : (
-            <>将核验{fullName && <b> {fullName} </b>}仓库私有性与写入权限，公开仓库将被拒绝</>
+            ready &&
+            verified && (
+              <small>
+                已核实账号 ID {verified.accountId}
+                {verified.repositoryId && ' · 仓库 ID ' + verified.repositoryId}{' '}
+                <button
+                  onClick={() => {
+                    notify('')
+                    refresh()
+                  }}
+                >
+                  重新核对
+                </button>
+              </small>
+            )
           )}
-          {preview && (
-            <>
-              {' '}
-              · 写入分支 <code>{branch}</code>
-            </>
-          )}
-          。仓库读者可见。
-        </small>
+          <small>
+            {create ? (
+              <>
+                {fullName && !invalid && (
+                  <>
+                    将创建私有仓库 <b>{fullName}</b> ·{' '}
+                  </>
+                )}
+                同名已存在时不会自动复用或覆盖
+              </>
+            ) : (
+              <>
+                {ready ? '已核验' : '将核验'}
+                {fullName && !invalid && <b> {fullName} </b>}仓库私有性与写入权限，公开仓库将被拒绝
+              </>
+            )}
+            {preview && (
+              <>
+                {' '}
+                · 写入分支 <code>{branch}</code>
+              </>
+            )}
+            。仓库读者可见。{preview && '空仓首次推送将自动设为默认分支。'}
+            {!create && '重新绑定保留分支会按本次范围更新，未选内容将从当前快照移除。'}
+          </small>
+        </div>
       </div>
     </>
   )
   if (preview) {
-    const stale = preview.revision !== data.revision || preview.previous !== repository
-    const options = preview.previous && (
+    const stale =
+      ((!unbind || preview.deleteBranch) && preview.account !== account) ||
+      preview.revision !== data.revision ||
+      preview.previous !== (missingDestination ? null : repository)
+    const options = preview.protection ? (
       <CleanupOptions branch={branch} preview={preview} update={setPreview} />
+    ) : (
+      <p className="warn">
+        原目标或授权账号未核实，仅停止同步。原分支可能仍可见，请自行在 GitHub 核对。
+      </p>
     )
     const confirm = preview.deleteBranch
       ? create
@@ -369,25 +537,18 @@ export function GithubPanel({
       : create
         ? '确认新建并切换'
         : '确认切换仓库'
+    const title = unbind
+      ? '解绑 GitHub 记忆仓库'
+      : legacy && (preview.deleteBranch || (inspecting && !preview.keep))
+        ? create
+          ? '一键剥离并新建独立仓库'
+          : '剥离并绑定已有私有仓库'
+        : create
+          ? '更换并新建独立私有仓库'
+          : '更换为已有私有仓库'
     return (
       <>
-        <button className="pm-close" onClick={reset}>
-          关闭
-        </button>
-        <div className="pm-row">
-          <button onClick={reset}>← 返回</button>
-          <h3>
-            {unbind
-              ? '解绑 GitHub 记忆仓库'
-              : legacy
-                ? create
-                  ? '一键剥离并新建独立仓库'
-                  : '剥离并绑定已有私有仓库'
-                : create
-                  ? '更换并新建独立私有仓库'
-                  : '更换并绑定已有私有仓库'}
-          </h3>
-        </div>
+        <DialogHeader key="preview" title={title} close={close} back={reset} />
         {unbind ? (
           <>
             <p>
@@ -406,9 +567,9 @@ export function GithubPanel({
             {missingDestination ? (
               <p>
                 原同步目标缺失，已暂停上传。
-                {repository && (
+                {data.personalRepository && (
                   <>
-                    请核对「我的空间」仓库 <code>{repository}</code> 是否为原仓库。
+                    请核对「我的空间」仓库 <code>{data.personalRepository}</code> 是否为原仓库。
                   </>
                 )}
               </p>
@@ -418,60 +579,77 @@ export function GithubPanel({
                 <b>不会被删除</b>）
               </p>
             )}
+            <b>1. 目标新仓库</b>
             {picker}
             <div className="pm-repo-card">
               <div className="pm-row">
-                <b>1. 保留并迁移到新仓库的文件夹（已选 {preview.folders.length} 个）</b>
+                <b>2. 保留并迁移到新仓库的文件夹（已选 {preview.folders.length} 个）</b>
                 <span className="spacer" />
                 <small>无需先取消再重选</small>
               </div>
-              {data.folders.map((f) => (
-                <label key={f.id} className="pm-repo-folder">
-                  <input
-                    type="checkbox"
-                    checked={preview.folders.includes(f.id)}
-                    onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        folders: e.target.checked
-                          ? [...preview.folders, f.id]
-                          : preview.folders.filter((id) => id !== f.id),
-                      })
-                    }
-                  />
-                  <b>{f.name}</b>
-                  <small>
-                    {data.entries.filter((e) => e.folder === f.id).length} 条
-                    {f.github && ' · 原已勾选'}
-                  </small>
-                </label>
-              ))}
+              {data.folders.map((f) => {
+                const entries = data.entries.filter((e) => e.folder === f.id)
+                return (
+                  <div className="pm-migration-folder" key={f.id}>
+                    <label className="pm-repo-folder">
+                      <input
+                        type="checkbox"
+                        checked={preview.folders.includes(f.id)}
+                        onChange={(e) =>
+                          setPreview({
+                            ...preview,
+                            folders: e.target.checked
+                              ? [...preview.folders, f.id]
+                              : preview.folders.filter((id) => id !== f.id),
+                          })
+                        }
+                      />
+                      <b>{f.name}</b>
+                      <small>
+                        {entries.length} 条{f.github && ' · 原已勾选'}
+                      </small>
+                    </label>
+                    {entries.length > 0 && <EntryPreview entries={entries} folder={f.name} />}
+                  </div>
+                )
+              })}
               <small>新仓库核验通过后，按以上范围重新同步并核实，不沿用原仓库的旧成功记录。</small>
             </div>
             {preview.previous && (
               <div className="pm-repo-card">
                 <b>
-                  2. 原仓库 <code>{preview.previous}</code> 处理方式
+                  3. 原仓库 <code>{preview.previous}</code> 处理方式
                 </b>
                 {options}
               </div>
             )}
           </>
         )}
-        {stale && <p role="alert">记忆已变化，请返回后重新预览。</p>}
+        {blocked && <p role="alert">{blocked}</p>}
+        {stale && <p role="alert">账号或记忆已变化，请返回后重新预览。</p>}
         <div className="pm-row">
           {!unbind && (
             <small>
-              {preview.deleteBranch
-                ? '先建仓或校验并核实同步，再清理原仓分支'
-                : '绑定新仓库并核实同步，保留原仓分支'}
+              {inspecting && !preview.keep
+                ? '正在核实原仓库默认分支'
+                : preview.deleteBranch
+                  ? '先建仓或校验并核实同步，再清理原仓分支'
+                  : preview.previous
+                    ? '绑定新仓库并核实同步，保留原仓分支'
+                    : '绑定新仓库并核实同步'}
             </small>
           )}
           <span className="spacer" />
           <button onClick={reset}>取消</button>
           <button
             className={unbind ? 'pm-danger' : 'primary'}
-            disabled={busy || stale || (!unbind && !target.repository)}
+            disabled={
+              busy ||
+              (inspecting && !preview.keep) ||
+              stale ||
+              !!blocked ||
+              (!unbind && (!ready || !account))
+            }
             onClick={() => void submit()}
           >
             {unbind ? '确认解绑' : confirm}
@@ -482,17 +660,32 @@ export function GithubPanel({
   }
   return (
     <>
-      <button className="pm-close" onClick={close}>
-        关闭
-      </button>
       {header}
       {(repository || missingDestination) && summary}
+      {blocked && <p role="alert">{blocked}</p>}
+      {account !== undefined &&
+        data.github.identity &&
+        data.github.identity.account !== account && (
+          <p className="warn">
+            原授权账号为 {data.github.identity.account}，请切回并重新核对。也可仅解绑并保留原分支。
+          </p>
+        )}
+      {data.github.origin === 'independent' && isPersonalRepository(data.repository, data) && (
+        <p className="warn">与日记仓库重合，已暂停上传，请更换记忆仓库。</p>
+      )}
       {data.pendingCleanup?.map((item) => (
         <div key={item.repository} className="pm-repo-card pm-repo-warning">
           <b>{item.waitingFor ? '新仓库尚未核实，原仓分支已保留' : '原仓库记忆分支未清理成功'}</b>
           <p>
-            {data.repository ? `当前仓库 ${data.repository} 已生效。` : '已停止同步。'}
-            原仓库 <code>{item.repository}</code> 的分支 <code>{branch}</code> 可能仍可见。
+            {data.repository
+              ? item.waitingFor
+                ? `已绑定 ${data.repository}，同步尚未核实。`
+                : githubVerified(data)
+                  ? `当前仓库 ${data.repository} 已生效，清理失败不会回滚新仓库。`
+                  : `当前已绑定 ${data.repository}，清理失败不会回滚新仓库，请核对同步状态。`
+              : '已停止同步。'}
+            {item.identity && <>原授权账号 {item.identity.account}。</>}原仓库{' '}
+            <code>{item.repository}</code> 的分支 <code>{branch}</code> 可能仍可见。
             {item.waitingFor
               ? `请先核实 ${item.waitingFor} 的同步结果。`
               : (item.error ??
@@ -501,7 +694,13 @@ export function GithubPanel({
           <div className="pm-row">
             <button
               className="primary"
-              disabled={busy || !!item.waitingFor || !account}
+              disabled={
+                busy ||
+                item.manual ||
+                !!item.waitingFor ||
+                !account ||
+                (!!item.identity && item.identity.account !== account)
+              }
               onClick={() => void cleanup(item.repository, 'retry')}
             >
               重试删除原仓分支
@@ -518,6 +717,7 @@ export function GithubPanel({
         <>
           <div className="pm-repo-card">
             <b>先连接 GitHub 账号</b> <span className="pm-repo-badge">未连接账号</span>
+            {status?.error && <p role="alert">{status.error}</p>}
             <p>
               个人记忆使用独立的 GitHub 私有仓库单向备份，不复用「我的空间」仓库。配置 GitHub Token
               后即可一键新建私有仓库。
@@ -549,9 +749,16 @@ export function GithubPanel({
             </p>
           ) : (
             <p>
-              当前记忆仍寄存在「我的空间」仓库的专用分支里。可一步新建独立私有仓库（默认{' '}
-              <code>my-memory</code>），保留已选文件夹并自动迁移。原仓库<b>不会被删除</b>
-              ，仅摘除本机记忆分支 <code>{branch}</code>。
+              记忆仍在「我的空间」仓库的专用分支，已暂停上传。可一步新建独立私有仓库（默认{' '}
+              <code>{defaultName}</code>），保留已选文件夹并自动迁移。
+              <b>不删除原仓库，不改动日记。</b>
+              {data.github.identity ? (
+                <>
+                  可单独清理本机记忆分支 <code>{branch}</code>。
+                </>
+              ) : (
+                '历史授权无法核实，原分支将保留，请自行核对。'
+              )}
             </p>
           )}
           <div className="pm-row">
@@ -567,6 +774,17 @@ export function GithubPanel({
         <p>单向备份至独立私有仓库的本机专用分支。仓库读者可见，移除后 Git 历史仍可能保留。</p>
       )}
       <div className="pm-row">
+        {account && repository && !legacy && !data.github.identity && (
+          <button
+            disabled={busy}
+            onClick={() => {
+              open('existing')
+              setDraft({ ...draft, mode: 'existing', existing: repository })
+            }}
+          >
+            重新核对并绑定
+          </button>
+        )}
         {account && repository && !legacy && (
           <button className="primary" disabled={busy} onClick={() => open('create')}>
             更换仓库（可一键新建）

@@ -24,7 +24,13 @@ export type ScopedGit = (args: string[], cwd?: string) => Promise<string>
 /** What one synced folder shares. My Space and projects use the same engine (ADR 0026). */
 export interface SyncScope {
   /** A device-owned projection uses a separate ref and never merges workspaces. */
-  projection?: { ref: string; prepare: (git: ScopedGit, tip: string) => Promise<void> }
+  projection?: {
+    ref: string
+    objectFormat?: 'sha1' | 'sha256'
+    beforePush: (head: string, previous: string) => Promise<void>
+    assertCurrent: () => void
+    prepare: (git: ScopedGit, tip: string) => Promise<void>
+  }
   /** Used in user-facing errors: “空间” or “项目”. */
   noun: string
   commitMessage: string
@@ -82,15 +88,18 @@ export async function diaryRemoteTip(
   url: string,
   branch: string,
   upstream?: string,
-  allowNewBranch = false,
+  scope: 'diary' | 'project' | 'projection' = 'diary',
 ) {
   const refs = await git(['ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*'])
   const ref =
     upstream || refs.match(/^ref: (refs\/heads\/[^\s]+)\s+HEAD$/m)?.[1] || 'refs/heads/' + branch
   if (!ref.startsWith('refs/heads/')) throw Error('项目分支无效')
+  if (scope === 'diary' && /^refs\/heads\/studio-memory-[a-f0-9]{16}$/.test(ref))
+    throw Error('日记不能同步到个人记忆专用分支，请核对仓库及默认分支')
   await git(['check-ref-format', ref])
   const remoteLine = refs.split('\n').find((l) => l.split('\t')[1] === ref)
-  if (!remoteLine && refs.trim() && !allowNewBranch) throw Error('同步分支已变化，请核对项目地址')
+  if (!remoteLine && refs.trim() && scope !== 'projection')
+    throw Error('同步分支已变化，请核对项目地址')
   const target = remoteLine?.split('\t')[0] || ''
   return { ref, target }
 }
@@ -159,7 +168,8 @@ export async function syncScoped(
     if (ctx.savedSync?.originRef) throw Error('未能读取本机仓库，请检查空间目录。')
     if (await value(['rev-parse', '--show-toplevel'], dirname(root)).catch(() => ''))
       throw Error(`${scope.noun}文件夹位于另一个 Git 仓库内`)
-    await git(['init', '--initial-branch=main'])
+    const format = scope.projection?.objectFormat
+    await git(['init', '--initial-branch=main', ...(format ? ['--object-format=' + format] : [])])
   }
   if ((await realpath(await value(['rev-parse', '--show-toplevel']))) !== root)
     throw Error(`${scope.noun}文件夹发生变化`)
@@ -172,7 +182,7 @@ export async function syncScoped(
     url,
     branch,
     scope.projection?.ref ?? origin.upstream,
-    !!scope.projection,
+    scope.projection ? 'projection' : ctx.diary ? 'diary' : 'project',
   )
   if (
     target &&
@@ -473,12 +483,16 @@ export async function syncScoped(
         '待上传历史包含私密或无效的共享设置：' +
           [...new Set([...checked.sensitive, ...checked.invalid])].join('、'),
       )
+    await scope.projection?.beforePush(head, target)
     await beforeWrite()
-    await git(['push', '--no-follow-tags', '--', url, head + ':' + ref])
+    // For an unborn projection the empty expected value means the ref must still be absent.
+    const lease = scope.projection ? ['--force-with-lease=' + ref + ':' + target] : []
+    scope.projection?.assertCurrent()
+    await git(['push', '--no-follow-tags', ...lease, '--', url, head + ':' + ref])
   }
   const verified = await value(['ls-remote', '--', url, ref])
   if (
-    verified.split('\t')[0] !== head ||
+    verified !== head + '\t' + ref ||
     (await value(['rev-parse', 'HEAD'])) !== head ||
     (await changed()).length ||
     (await staged())

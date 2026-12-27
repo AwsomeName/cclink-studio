@@ -108,3 +108,18 @@ export function parseGitHubHttpsRepository(
   if (!match || match[2] === '.' || match[2] === '..') return null
   return { owner: match[1], name: match[2], url: `https://github.com/${match[1]}/${match[2]}.git` }
 }
+
+/** Compare diary addresses only. This never authorizes a transport or rewrites a Git remote. */
+export function githubRepositoryName(value?: string) {
+  if (!value) return
+  const address = value
+    .trim()
+    .replace(
+      /^(?:git@github\.com:|ssh:\/\/(?:git@)?(?:github\.com(?::22)?|ssh\.github\.com:443)\/)\/*/i,
+      'https://github.com/',
+    )
+  const parsed = parseGitHubHttpsRepository(
+    /^[\w-]+\/[\w.-]+$/.test(address) ? 'https://github.com/' + address : address,
+  )
+  return parsed ? parsed.owner + '/' + parsed.name : undefined
+}

@@ -7,6 +7,8 @@ import { GitBackupError } from './git-backup-error'
 export interface GitAuthentication {
   username: string
   token: string
+  githubUrl?: string
+  assertCurrent?: (args: string[]) => void
 }
 
 export interface GitCommandResult {
@@ -94,7 +96,8 @@ export class GitExecutor {
     }
     // Explicit authentication settings must take precedence over inherited Git and SSH settings.
     for (const key of Object.keys(env))
-      if (key.startsWith('GIT_') || key === 'SSH_ASKPASS') delete env[key]
+      if (key.startsWith('GIT_') || key.startsWith('CCLINK_GIT_') || key === 'SSH_ASKPASS')
+        delete env[key]
     env.GIT_NO_REPLACE_OBJECTS = '1'
     // A background status refresh must not compete with a foreground merge for index.lock.
     if (args[0] === 'status') env.GIT_OPTIONAL_LOCKS = '0'
@@ -106,18 +109,31 @@ export class GitExecutor {
       env.GIT_CONFIG_NOSYSTEM = '1'
       env.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null'
     }
-    if (authentication) {
+    // The shared transfer runner also executes local commands and scans. Do not pass
+    // a token to those processes, even if the enclosing operation is authenticated.
+    let first = 0
+    while (args[first]?.startsWith('-') && args[first] !== '--')
+      first += ['-c', '-C'].includes(args[first]) ? 2 : 1
+    const network = ['clone', 'fetch', 'push', 'ls-remote', 'pull'].includes(args[first])
+    const authenticated = network && authentication
+    if (authenticated) {
       env.GIT_ASKPASS = await this.ensureAskPass()
-      env.CCLINK_GIT_USERNAME = authentication.username
-      env.CCLINK_GIT_TOKEN = authentication.token
+      env.CCLINK_GIT_USERNAME = authenticated.username
+      env.CCLINK_GIT_TOKEN = authenticated.token
     }
 
     return new Promise((resolve, reject) => {
+      // The askpass preparation above can yield even when the helper already exists.
+      authentication?.assertCurrent?.(args)
       execFile(
         this.gitPath,
         [
           '-c',
           'credential.helper=',
+          ...(authenticated
+            ? ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null')]
+            : []),
+          ...(authenticated && authenticated.githubUrl ? ['-c', 'http.followRedirects=false'] : []),
           '-c',
           'core.sshCommand=ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentityAgent=none -o AddKeysToAgent=no -o IgnoreUnknown=UseKeychain -o UseKeychain=no',
           ...args,

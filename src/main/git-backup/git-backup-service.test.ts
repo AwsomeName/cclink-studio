@@ -54,6 +54,43 @@ describe('GitBackupService', () => {
     return { credentials, settings, service, getRepositoryVisibility }
   }
 
+  it('recovers authorization and candidate IDs after reloading a failed credential store', async () => {
+    const store = new PlaintextCredentialStore(
+      join(mockPaths.userData, 'credentials/credentials.json'),
+    )
+    const credentials = new CredentialService(store)
+    const settings = new SettingsService(credentials)
+    await settings.loadState()
+    const service = new GitBackupService(settings, {} as WorkspaceStateService, credentials, {
+      gitClient: { detect: async () => ({ available: true, version: 'test' }) } as GitClient,
+      githubClientFactory: () =>
+        ({
+          verifyIdentity: async () => ({ login: 'user', id: 17 }),
+          listPrivateRepositories: async () => [{ fullName: 'user/project', repositoryId: 23 }],
+        }) as unknown as GitHubClient,
+    })
+    expect((await service.saveAccount({ username: 'user', token: 'fixture-only' })).success).toBe(
+      true,
+    )
+    const old = service.accountSnapshot()
+    vi.spyOn(store, 'load').mockRejectedValueOnce(Error('temporarily unreadable'))
+    await credentials.reload()
+    await service.load()
+    expect((await service.getAccountStatus()).tokenConfigured).toBe(false)
+    expect(() => service.accountSnapshot()).toThrow()
+    expect((await credentials.reload()).status).toBe('ready')
+    expect((await service.getAccountStatus()).tokenConfigured).toBe(true)
+    expect(old.assertCurrent).toThrow()
+    const list = await service.listPrivateRepositories()
+    expect(list).toMatchObject({
+      success: true,
+      accountId: 17,
+      generation: service.accountSnapshot().generation,
+      repositories: [{ repositoryId: 23 }],
+    })
+    expect(JSON.stringify(list)).not.toContain('fixture-only')
+  })
+
   it('checks the previewed GitHub account, visibility and write access and refuses a changed token', async () => {
     const verify = vi.fn(async (username: string) => username)
     const { service, credentials, getRepositoryVisibility } = await accountFixture(verify)
@@ -124,6 +161,37 @@ describe('GitBackupService', () => {
     })
     expect(settings.getAll().gitBackupUsername).toBe('old-user')
     expect(credentials.resolveCredential('git:github')?.token).toBe('old-token')
+  })
+  it('never resurrects a removed credential when settings persistence loses a race', async () => {
+    const { credentials, settings, service } = await accountFixture()
+    await service.saveAccount({ username: 'old-user', token: 'old-token' })
+    vi.spyOn(settings, 'set').mockImplementationOnce(async () => {
+      await credentials.removeCredential('git:github')
+      throw Error('write failed')
+    })
+    expect(await service.saveAccount({ username: 'new-user', token: 'new-token' })).toMatchObject({
+      success: false,
+      errorCode: 'ACCOUNT_NOT_CONFIGURED',
+    })
+    expect(credentials.resolveCredential('git:github')).toBeNull()
+  })
+
+  it('invalidates connected status after restoring identical bytes and limits saved authentication to repository URLs', async () => {
+    const { credentials, service } = await accountFixture()
+    await service.saveAccount({ username: 'user', token: 'test-token' })
+    const old = (await service.testAccount()).account!
+    await credentials.reload()
+    const next = await service.getAccountStatus()
+    expect(next.connected).toBe(false)
+    expect(next.generation).not.toBe(old.generation)
+    for (const address of [
+      'https://github.com:8888/user/repo',
+      'https://github.com/user/repo?token=demo',
+      'https://github.com/login',
+      'https://example.com/user/repo',
+      'https://me@github.com/user/repo',
+    ])
+      expect(await service.getAuthenticationForRemote(address)).toBeNull()
   })
   it('backs up manually without force operations and blocks tracked secrets', async () => {
     const workspacePath = join(tempDir, 'project')
@@ -218,59 +286,99 @@ describe('GitBackupService', () => {
     })
   }, 15_000)
 
-  it('does not persist a first-time remote binding before push succeeds', async () => {
-    const workspacePath = join(tempDir, 'failed-project')
-    await mkdir(workspacePath)
-    const credentialService = createCredentialService()
-    const settingsService = new SettingsService(credentialService)
-    await settingsService.loadState()
-    const workspaceStateService = new WorkspaceStateService()
-    await workspaceStateService.loadState()
-    const projectId = await workspaceStateService.getLocalProjectId(workspacePath)
-    const projectStore = new GitBackupProjectStore()
-    const failingGitClient = {
-      detect: async () => ({ available: true, version: 'git version test' }),
-      repositoryRoot: async (root: string) => root,
-      isRepository: async () => false,
-      initialize: async () => undefined,
-      ensureLocalExcludes: async () => undefined,
-      listCandidateFiles: async () => [],
-      hasChanges: async () => true,
-      hasHead: async () => false,
-      stageAll: async () => ({ stdout: '', stderr: '' }),
-      inspectCclinkStudioIndex: async () => [],
-      inspectSharedTaskIndexSecrets: async () => [],
-      inspectSharedTaskIndexDefinitions: async () => [],
-      inspectCclinkStudioOutgoingHistory: async () => [],
-      inspectSharedTaskOutgoingContent: async () => ({ invalid: [], sensitive: [] }),
-      commit: async () => ({ stdout: '', stderr: '' }),
-      setRemote: async () => undefined,
-      currentBranch: async () => 'main',
-      branchHead: async () => 'a'.repeat(40),
-      knownRemoteBase: async () => null,
-      push: async () => {
-        throw new GitBackupError('NETWORK_ERROR', 'network unavailable')
-      },
-    } as unknown as GitClient
-    const service = new GitBackupService(
-      settingsService,
-      workspaceStateService,
-      credentialService,
-      {
-        projectStore,
-        gitClient: failingGitClient,
-      },
-    )
-    await service.load()
-
-    expect(
-      await service.backup({
+  it.each([
+    'failed push',
+    'switch during scan',
+    'switch during history',
+    'switch during workspace resolution',
+  ] as const)(
+    'keeps one backup authorization and does not persist a failed first binding (%s)',
+    async (scenario) => {
+      const workspacePath = join(tempDir, 'failed-project')
+      await mkdir(workspacePath)
+      const credentialService = createCredentialService()
+      const settingsService = new SettingsService(credentialService)
+      await settingsService.loadState()
+      const workspaceStateService = new WorkspaceStateService()
+      await workspaceStateService.loadState()
+      const projectId = await workspaceStateService.getLocalProjectId(workspacePath)
+      const projectStore = new GitBackupProjectStore()
+      const changeAccount = async () => {
+        expect(
+          (await service.saveAccount({ username: 'other', token: 'other-fixture' })).success,
+        ).toBe(true)
+      }
+      const failingGitClient = {
+        detect: async () => ({ available: true, version: 'git version test' }),
+        repositoryRoot: async (root: string) => root,
+        isRepository: async () => false,
+        initialize: async () => undefined,
+        ensureLocalExcludes: async () => undefined,
+        listCandidateFiles: async () => {
+          if (scenario === 'switch during scan') await changeAccount()
+          return []
+        },
+        hasChanges: async () => true,
+        hasHead: async () => false,
+        stageAll: async () => ({ stdout: '', stderr: '' }),
+        inspectCclinkStudioIndex: async () => [],
+        inspectSharedTaskIndexSecrets: async () => [],
+        inspectSharedTaskIndexDefinitions: async () => [],
+        inspectCclinkStudioOutgoingHistory: async () => [],
+        inspectSharedTaskOutgoingContent: async () => {
+          if (scenario === 'switch during history') await changeAccount()
+          return { invalid: [], sensitive: [] }
+        },
+        commit: async () => ({ stdout: '', stderr: '' }),
+        setRemote: async () => undefined,
+        currentBranch: async () => 'main',
+        branchHead: async () => 'a'.repeat(40),
+        knownRemoteBase: async () => null,
+        push: async () => {
+          throw new GitBackupError('NETWORK_ERROR', 'network unavailable')
+        },
+      } as unknown as GitClient
+      const service = new GitBackupService(
+        settingsService,
+        workspaceStateService,
+        credentialService,
+        {
+          projectStore,
+          gitClient: failingGitClient,
+          githubClientFactory: () =>
+            ({
+              verifyIdentity: async (login: string) => ({ login, id: login === 'user' ? 1 : 2 }),
+              getOrCreatePrivateRepository: async (username: string) => ({
+                private: true,
+                name: 'project',
+                fullName: username + '/project',
+                cloneUrl: 'https://github.com/' + username + '/project.git',
+              }),
+            }) as unknown as GitHubClient,
+        },
+      )
+      await service.load()
+      const anonymous = scenario === 'failed push'
+      if (!anonymous)
+        expect(
+          (await service.saveAccount({ username: 'user', token: 'fixture-only' })).success,
+        ).toBe(true)
+      const capture = vi.spyOn(service, 'accountSnapshot')
+      const push = vi.spyOn(failingGitClient, 'push')
+      const running = service.backup({
         workspacePath,
-        repositoryInput: 'https://github.com/user/project.git',
-      }),
-    ).toMatchObject({ success: false, errorCode: 'NETWORK_ERROR' })
-    expect(await projectStore.get(projectId!)).toBeNull()
-  })
+        repositoryInput: anonymous ? 'https://github.com/user/project.git' : 'project',
+      })
+      if (scenario === 'switch during workspace resolution') await changeAccount()
+      expect(await running).toMatchObject({
+        success: false,
+        errorCode: anonymous ? 'NETWORK_ERROR' : 'ACCOUNT_NOT_CONFIGURED',
+      })
+      expect(push).toHaveBeenCalledTimes(anonymous ? 1 : 0)
+      if (!anonymous) expect(capture).toHaveBeenCalledOnce()
+      expect(await projectStore.get(projectId!)).toBeNull()
+    },
+  )
 })
 
 function createCredentialService(): CredentialService {

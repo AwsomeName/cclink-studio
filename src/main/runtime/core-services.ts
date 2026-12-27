@@ -1894,6 +1894,10 @@ export async function bootstrapMainProcessServices(
 
   try {
     runtime.gitWorkspaceService = new GitWorkspaceService(runtime.workspaceStateService!, {
+      assertDiaryDestination: async (names) => {
+        if (!runtime.personalApp) throw Error('暂时无法核对个人记忆仓库')
+        await runtime.personalApp.memory.assertDiaryDestination(names)
+      },
       decide: async (prompt) => {
         if (!runtime.agentBridge) throw Error('AI 未就绪，请稍后继续同步')
         return runtime.agentBridge.requestInternalText({
@@ -1902,19 +1906,8 @@ export async function bootstrapMainProcessServices(
           timeoutMs: 90000,
         })
       },
-      resolveAuthentication: async (remoteUrl) => {
-        try {
-          const parsed = new URL(remoteUrl)
-          if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') {
-            return null
-          }
-          const username = runtime.settingsService?.getAll().gitBackupUsername.trim() ?? ''
-          const token = runtime.credentialService?.resolveCredential('git:github')?.token ?? ''
-          return username && token ? { username, token } : null
-        } catch {
-          return null
-        }
-      },
+      resolveAuthentication: async (remoteUrl) =>
+        runtime.gitBackupService?.getAuthenticationForRemote(remoteUrl) ?? null,
       companyPreview: async (root) => {
         const { settings } = await readWorkspaceSettings(root)
         if (settings.type !== 'company') return undefined
@@ -1962,13 +1955,9 @@ export async function bootstrapMainProcessServices(
         const status = await runtime.gitBackupService?.getProjectStatus(root)
         return status?.bound && !status.error ? status.remoteUrl : null
       },
-      assertPrivateRepository: async (remoteUrl, oneOffToken, expectedAccount) => {
+      assertPrivateRepository: async (...args) => {
         if (!runtime.gitBackupService) throw Error('GitHub 账号服务未就绪')
-        return runtime.gitBackupService.assertPrivateRepository(
-          remoteUrl,
-          oneOffToken,
-          expectedAccount,
-        )
+        return runtime.gitBackupService.assertPrivateRepository(...args)
       },
     })
     registerGitIpc(runtime.gitWorkspaceService, runtime.trustedRendererGuard, runtime.fileService)

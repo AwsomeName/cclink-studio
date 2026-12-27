@@ -307,7 +307,12 @@ function MainLayout(): React.ReactElement {
     prevSettingsWorkspaceRef.current = settingsWorkspace
     const prevWorkspaceKey = prevWorkspaceKeyRef.current
     prevWorkspaceKeyRef.current = activeWorkspaceKey
-    if (prevWorkspaceKey !== activeWorkspaceKey && appPage === 'memory') {
+    // Opening Settings activates its fixed workspace before the requested section is shown.
+    if (
+      prevWorkspaceKey !== activeWorkspaceKey &&
+      appPage === 'memory' &&
+      !(settingsWorkspace && settingsIntent === 'settings')
+    ) {
       useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
       return
     }
@@ -332,6 +337,9 @@ function MainLayout(): React.ReactElement {
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   const memoryPendingCount = usePersonalMemoryPendingBadge(workspaceReady && !inMemory)
+  const memoryPendingLabel = memoryPendingCount
+    ? `${memoryPendingCount} 项待同步、撤回或清理原仓分支`
+    : undefined
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
   const activePanel = useUIStore((s) => currentSidebarPanel(s, inHub))
@@ -755,8 +763,9 @@ function MainLayout(): React.ReactElement {
             <button
               type="button"
               className={`app-topbar-memory ${inMemory ? 'active' : ''}`}
-              title="个人记忆"
+              title={memoryPendingLabel ? '个人记忆 · ' + memoryPendingLabel : '个人记忆'}
               aria-label="个人记忆"
+              aria-description={memoryPendingLabel}
               aria-expanded={inMemory}
               aria-controls="studio-memory-page"
               onClick={() => {
@@ -767,10 +776,7 @@ function MainLayout(): React.ReactElement {
               <IconBookmark size={14} />
               <span className="app-topbar-memory-label">记忆</span>
               {memoryPendingCount > 0 && (
-                <span
-                  className="app-topbar-memory-badge"
-                  aria-label={`${memoryPendingCount} 条待同步或待撤回`}
-                >
+                <span className="app-topbar-memory-badge" aria-hidden="true">
                   {memoryPendingCount > 99 ? '99+' : memoryPendingCount}
                 </span>
               )}

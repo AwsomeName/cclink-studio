@@ -280,6 +280,18 @@ export async function inspectSharedTaskOutgoingContent(
   return { invalid: [...invalid].slice(0, 20), sensitive: [...sensitive].slice(0, 20) }
 }
 
+export async function assertGithubPushUrl(
+  runner: GitPathPolicyRunner,
+  root: string,
+  remote: string,
+  authentication?: GitAuthentication,
+) {
+  if (!authentication?.githubUrl) return
+  const target = await runner.run(root, ['remote', 'get-url', '--push', '--all', '--', remote])
+  if (target.stdout.trim() !== authentication.githubUrl)
+    throw Error('推送地址与核实的 GitHub 仓库不一致')
+}
+
 export async function resolveKnownRemoteBaseRef(
   runner: GitPathPolicyRunner,
   repositoryRoot: string,
@@ -304,6 +316,7 @@ export async function resolveKnownRemoteBaseRef(
       await runner.run(repositoryRoot, ['remote', 'get-url', '--push', '--all', '--', remote])
     ).stdout.trim()
     if (!fetchUrl || fetchUrl !== pushUrls || fetchUrl.includes('[REDACTED]')) return null
+    if (authentication?.githubUrl && authentication.githubUrl !== fetchUrl) return null
     // Tracking refs survive changes of remote address. Exclude history only when
     // the single push destination still advertises this exact branch and object.
     const advertised = await runner.run(

@@ -25,6 +25,38 @@ import {
 } from './git-backup-validation'
 import { isSettingsFixedWorkspaceRepository } from '../git/settings-workspace-git-policy'
 
+export type GithubAuthorization = {
+  generation: string
+  username: string
+  token: string
+  assertCurrent: () => void
+  expectAccount: (account: string, id: number) => void
+  verify: () => Promise<number>
+}
+// Capture synchronously even when the destination or the need for GitHub is known only after I/O.
+// Preserve a failed capture as well: the operation may never adopt a later login.
+export type CapturedAuthorization = () => GithubAuthorization | undefined
+export function captureAuthorization(snapshot?: () => GithubAuthorization): CapturedAuthorization {
+  try {
+    const auth = snapshot?.()
+    return () => {
+      auth?.assertCurrent()
+      return auth
+    }
+  } catch (error) {
+    return () => {
+      throw error
+    }
+  }
+}
+export type VerifiedRepository = {
+  fullName: string
+  repositoryId?: number
+  accountId?: number
+  defaultBranch?: string
+  objectFormat?: string
+}
+
 interface GitBackupServiceOptions {
   projectStore?: GitBackupProjectStore
   gitClient?: GitClient
@@ -42,7 +74,6 @@ export class GitBackupService {
   private connectedIdentity: string | null = null
   private accountChangePending = false
   private accountRevision = 0
-  private credentialLoadError: GitBackupError | null = null
 
   constructor(
     private readonly settingsService: SettingsService,
@@ -61,35 +92,28 @@ export class GitBackupService {
     try {
       await this.credentialService.ensureLoaded()
       this.credentialService.resolveCredential('git:github')
-      this.credentialLoadError = null
-    } catch (error: unknown) {
-      this.credentialLoadError = toGitBackupError(error)
-      console.warn(
-        '[GitBackupService] Git 凭证不可用，备份功能降级:',
-        this.credentialLoadError.message,
-      )
+    } catch {
+      console.warn('[GitBackupService] Git 凭证不可用，备份功能降级')
     }
   }
 
   async getAccountStatus(): Promise<GitBackupAccountStatus> {
     const git = await this.gitClient.detect()
-    if (this.credentialLoadError) {
-      return {
-        gitAvailable: git.available,
-        gitVersion: git.version,
-        username: this.settingsService.getAll().gitBackupUsername,
-        tokenConfigured: false,
-        connected: false,
-        error: this.credentialLoadError.message,
-        errorCode: this.credentialLoadError.code,
-      }
-    }
     try {
+      if (
+        this.credentialService.getStatus().status !== 'ready' ||
+        this.credentialService.getMutationState('git:github').pending
+      )
+        throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 凭证尚未就绪，请检查凭证状态')
       const connected =
         Boolean(this.connectedLogin) &&
         this.connectedIdentity !== null &&
         this.connectedIdentity === this.accountIdentity()
       return {
+        generation:
+          this.accountRevision +
+          '/' +
+          this.credentialService.getMutationState('git:github').revision,
         gitAvailable: git.available,
         gitVersion: git.version,
         username: this.settingsService.getAll().gitBackupUsername,
@@ -124,6 +148,17 @@ export class GitBackupService {
         throw new GitBackupError('INVALID_INPUT', 'Git 备份账号输入无效')
       }
       const username = normalizeGitHubUsername(input.username)
+      const initial = this.credentialService.getMutationState('git:github')
+      if (initial.pending)
+        throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 凭证正在更新，请稍后重试')
+      const checkWrite = () => {
+        const state = this.credentialService.getMutationState('git:github')
+        if (state.pending || state.revision !== initial.revision + (input.token?.trim() ? 1 : 0))
+          throw new GitBackupError(
+            'ACCOUNT_NOT_CONFIGURED',
+            'GitHub 凭证已另行修改，请重新核对账号和 Token',
+          )
+      }
       const currentUsername = this.settingsService.getAll().gitBackupUsername
       const previousToken = this.getToken()
       if (!input.token?.trim() && username !== currentUsername && this.hasToken()) {
@@ -137,12 +172,15 @@ export class GitBackupService {
           fields: { token: input.token },
         })
       }
+      checkWrite()
       if (!this.hasToken()) {
         throw new GitBackupError('INVALID_INPUT', '请输入 GitHub Token')
       }
       try {
         await this.settingsService.set({ gitBackupUsername: username })
       } catch {
+        // Never restore an earlier token over a subsequent explicit edit or removal.
+        checkWrite()
         if (input.token?.trim()) {
           try {
             if (previousToken) {
@@ -160,7 +198,7 @@ export class GitBackupService {
         }
         throw new Error('GitHub 账号保存失败，原账号和 Token 已保留。请检查设置文件的写入权限。')
       }
-      this.credentialLoadError = null
+      checkWrite()
       this.connectedLogin = null
       return {
         success: true,
@@ -183,7 +221,6 @@ export class GitBackupService {
       await this.credentialService.removeCredential('git:github')
       await this.settingsService.set({ gitBackupUsername: '' })
       this.connectedLogin = null
-      this.credentialLoadError = null
       return {
         success: true,
         message: 'Git 备份账号已清除',
@@ -208,10 +245,12 @@ export class GitBackupService {
       const username = normalizeGitHubUsername(
         input.username?.trim() || this.settingsService.getAll().gitBackupUsername,
       )
-      const token = input.token?.trim() || this.getToken()
-      if (!token) throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先填写 GitHub Token')
+      const provided = input.token?.trim()
+      const authorization = provided ? undefined : this.accountSnapshot(username)
+      const token = provided || authorization!.token
       const identity = this.accountIdentity(username, token)
       const login = await this.githubClientFactory(token).verifyAccount(username)
+      authorization?.assertCurrent()
       this.connectedLogin = login
       this.connectedIdentity = identity
       return {
@@ -221,8 +260,67 @@ export class GitBackupService {
       }
     } catch (error: unknown) {
       this.connectedLogin = null
-      return operationFailure(error)
+      return { ...operationFailure(error), account: await this.getAccountStatus() }
     }
+  }
+
+  /** Captured once per operation. Never serialize this object or pass it to IPC. */
+  accountSnapshot(expectedAccount?: string, expectedId?: number): GithubAuthorization {
+    const revision = this.accountRevision
+    const credentials = () => this.credentialService.getMutationState('git:github')
+    const generation = credentials().revision
+    const username = this.settingsService.getAll().gitBackupUsername
+    const token = this.getToken()
+    if (!token || !username)
+      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
+    const assertCurrent = () => {
+      const state = credentials()
+      if (
+        this.accountChangePending ||
+        revision !== this.accountRevision ||
+        state.pending ||
+        state.revision !== generation ||
+        this.credentialService.getStatus().status !== 'ready' ||
+        (expectedAccount && username !== expectedAccount) ||
+        username !== this.settingsService.getAll().gitBackupUsername ||
+        token !== this.getToken()
+      )
+        throw new GitBackupError(
+          'ACCOUNT_NOT_CONFIGURED',
+          'GitHub 账号或 Token 已变化或不可用，请切回原账号并重新确认仓库和范围',
+        )
+    }
+    assertCurrent()
+    let accountId = expectedId
+    // A binding read from disk can narrow the original snapshot, never replace it.
+    const expectAccount = (account: string, id: number) => {
+      assertCurrent()
+      if (
+        username !== account ||
+        !Number.isSafeInteger(id) ||
+        id < 1 ||
+        (accountId !== undefined && accountId !== id)
+      )
+        throw new GitBackupError(
+          'AUTHENTICATION_FAILED',
+          'GitHub 账号身份已变化或无法核实，请切回原账号并重新确认',
+        )
+      accountId = id
+    }
+    const verify = async () => {
+      assertCurrent()
+      const { id = 0 } = await this.githubClientFactory(token).verifyIdentity(username)
+      expectAccount(username, id)
+      return id
+    }
+    return Object.freeze({
+      username,
+      token,
+      generation: revision + '/' + generation,
+      assertCurrent,
+      expectAccount,
+      verify,
+    })
   }
 
   /** Create a private repository under the saved GitHub account. */
@@ -230,10 +328,21 @@ export class GitBackupService {
     name: string,
     exclusive = false,
     expectedAccount?: string,
-  ): Promise<GitBackupCreateRepositoryResult> {
+    operation?: { authorization: GithubAuthorization; valid: () => boolean },
+  ): Promise<GitBackupCreateRepositoryResult & { repositoryId?: number }> {
     try {
-      const repository = await this.resolvePrivateRepository(name, exclusive, expectedAccount)
-      return { success: true, cloneUrl: repository.cloneUrl, fullName: repository.fullName }
+      const repository = await this.resolvePrivateRepository(
+        name,
+        exclusive,
+        expectedAccount,
+        operation,
+      )
+      return {
+        success: true,
+        cloneUrl: repository.cloneUrl,
+        fullName: repository.fullName,
+        ...(operation ? { repositoryId: repository.id } : {}),
+      }
     } catch (error: unknown) {
       const failure = toGitBackupError(error)
       return { success: false, error: failure.message, errorCode: failure.code }
@@ -244,53 +353,57 @@ export class GitBackupService {
     name: string,
     exclusive: boolean,
     expectedAccount?: string,
+    operation?: { authorization: GithubAuthorization; valid?: () => boolean },
   ) {
-    const revision = this.accountRevision
-    const { revision: credentialRevision } = this.credentialService.getMutationState('git:github')
-    const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
-    const token = this.getToken()
-    if (!token)
-      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
-    if (expectedAccount && username !== expectedAccount)
-      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 账号已变化，请重新核对')
-    // Both account settings and generic credential edits can revoke a request, even
-    // if the same token is restored before the repository lookup completes.
-    const checkAccount = () => {
-      const credential = this.credentialService.getMutationState('git:github')
-      if (
-        this.accountChangePending ||
-        revision !== this.accountRevision ||
-        credential.pending ||
-        credential.revision !== credentialRevision ||
-        this.credentialLoadError ||
-        this.credentialService.getStatus().status !== 'ready' ||
-        username !== this.settingsService.getAll().gitBackupUsername ||
-        token !== this.getToken()
-      )
-        throw new GitBackupError(
-          'ACCOUNT_NOT_CONFIGURED',
-          'GitHub 账号或 Token 已变化或不可用，已停止建仓，请重新核对',
-        )
+    const auth = operation?.authorization ?? this.accountSnapshot(expectedAccount)
+    const { username, token, assertCurrent } = auth
+    const check = () => {
+      assertCurrent()
+      if (operation?.valid && !operation.valid())
+        throw new GitBackupError('INVALID_INPUT', '记忆已变化，请重新预览')
     }
-    checkAccount()
+    check()
     const github = this.githubClientFactory(token)
-    await github.verifyAccount(username)
-    checkAccount()
-    return github.getOrCreatePrivateRepository(username, name, exclusive, checkAccount)
+    if (operation) await auth.verify()
+    else await github.verifyAccount(username)
+    check()
+    const repository = await github.getOrCreatePrivateRepository(username, name, exclusive, check)
+    try {
+      check()
+      if (
+        !repository.private ||
+        repository.fullName.toLowerCase() !== (username + '/' + name).toLowerCase() ||
+        repository.cloneUrl.toLowerCase() !==
+          ('https://github.com/' + username + '/' + name + '.git').toLowerCase()
+      )
+        throw new GitBackupError('INVALID_REPOSITORY', '仓库地址或私有性与预览不一致')
+    } catch (error) {
+      if (!repository.created) throw error
+      throw new GitBackupError(
+        'INVALID_REPOSITORY',
+        '已新建 ' +
+          username +
+          '/' +
+          name +
+          '，尚未绑定。请重新核对账号和范围，再选择绑定已有私有仓库。',
+      )
+    }
+    return repository
   }
 
   async listPrivateRepositories(): Promise<GitBackupListRepositoriesResult> {
     try {
-      const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
-      const token = this.getToken()
-      if (!token)
-        throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
-      const github = this.githubClientFactory(token)
-      const login = await github.verifyAccount(username)
+      const auth = this.accountSnapshot()
+      const accountId = await auth.verify()
+      auth.assertCurrent()
+      const repositories = await this.githubClientFactory(auth.token).listPrivateRepositories()
+      auth.assertCurrent()
       return {
         success: true,
-        username: login,
-        repositories: await github.listPrivateRepositories(),
+        username: auth.username,
+        accountId,
+        generation: auth.generation,
+        repositories,
       }
     } catch (error: unknown) {
       const failure = toGitBackupError(error)
@@ -306,26 +419,27 @@ export class GitBackupService {
     remoteUrl: string,
     oneOffToken?: string,
     expectedAccount?: string,
-  ): Promise<{ fullName: string }> {
+    authorization?: GithubAuthorization,
+    readHashAlgorithm = false,
+  ): Promise<VerifiedRepository> {
     const parsed = parseGitHubHttpsRepository(remoteUrl)
     if (!parsed)
       throw new GitBackupError(
         'INVALID_REPOSITORY',
         '项目同步只支持 GitHub 私有仓库地址，例如 https://github.com/你的账号/仓库.git',
       )
-    const token = oneOffToken || this.getToken()
-    if (!token)
-      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
-    const github = this.githubClientFactory(token)
-    if (expectedAccount) await github.verifyAccount(expectedAccount)
-    const visibility = await github.getRepositoryVisibility(parsed.owner, parsed.name)
-    if (
-      expectedAccount &&
-      (this.accountChangePending ||
-        expectedAccount !== this.settingsService.getAll().gitBackupUsername ||
-        token !== this.getToken())
-    )
+    const auth =
+      authorization ??
+      (oneOffToken && !expectedAccount ? undefined : this.accountSnapshot(expectedAccount))
+    auth?.assertCurrent()
+    if (oneOffToken && auth && auth.token !== oneOffToken)
       throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 账号已变化，请重新核对')
+    const github = this.githubClientFactory(auth?.token ?? oneOffToken!)
+    const accountId = authorization ? await authorization.verify() : undefined
+    if (!authorization && auth) await github.verifyAccount(auth.username)
+    auth?.assertCurrent()
+    const visibility = await github.getRepositoryVisibility(parsed.owner, parsed.name)
+    auth?.assertCurrent()
     if (!visibility)
       throw new GitBackupError(
         'REPOSITORY_NOT_PRIVATE',
@@ -334,26 +448,47 @@ export class GitBackupService {
     if (!visibility.private)
       throw new GitBackupError(
         'REPOSITORY_NOT_PRIVATE',
-        `仓库 ${visibility.fullName} 是公开的。为保护项目和公司记录，同步已暂停；改回私有后再继续。`,
+        `仓库 ${visibility.fullName} 不是私有仓库，已暂停同步。请改为私有后再继续。`,
       )
     if (!visibility.push)
       throw new GitBackupError(
         'AUTHENTICATION_FAILED',
         `已保存的 GitHub 账号对 ${visibility.fullName} 没有写入权限`,
       )
-    return { fullName: visibility.fullName }
+    if (!authorization) return { fullName: visibility.fullName }
+    const objectFormat = readHashAlgorithm
+      ? await github.getHashAlgorithm(parsed.owner, parsed.name)
+      : undefined
+    authorization.assertCurrent()
+    return {
+      fullName: visibility.fullName,
+      repositoryId: visibility.id,
+      accountId,
+      defaultBranch: visibility.defaultBranch,
+      objectFormat,
+    }
   }
 
   async assertEmptyPrivateOrigin(remoteUrl: string): Promise<void> {
-    const { fullName } = await this.assertPrivateRepository(remoteUrl)
+    const auth = this.accountSnapshot()
+    const { fullName } = await this.assertPrivateRepository(
+      remoteUrl,
+      undefined,
+      auth.username,
+      auth,
+    )
     const parsed = parseGitHubHttpsRepository(remoteUrl)!
-    const token = this.getToken()
+    auth.assertCurrent()
     if (
-      !token ||
       fullName.toLowerCase() !== (parsed.owner + '/' + parsed.name).toLowerCase() ||
-      (await this.githubClientFactory(token).hasBranchesOrTags(parsed.owner, parsed.name))
+      (await this.githubClientFactory(auth.token).hasBranchesOrTags(
+        parsed.owner,
+        parsed.name,
+        auth.assertCurrent,
+      ))
     )
       throw new GitBackupError('INVALID_REPOSITORY', '请使用没有分支和标签的空私有仓库')
+    auth.assertCurrent()
   }
 
   async getProjectStatus(workspacePath: string): Promise<GitBackupProjectStatus> {
@@ -385,7 +520,7 @@ export class GitBackupService {
   }
 
   async backup(input: GitBackupRunInput): Promise<GitBackupRunResult> {
-    let workspacePath = ''
+    let activePath: string | undefined
     try {
       if (
         !input ||
@@ -394,22 +529,26 @@ export class GitBackupService {
       ) {
         throw new GitBackupError('INVALID_INPUT', 'Git 备份请求无效')
       }
-      workspacePath = input.workspacePath
-      workspacePath = await this.resolveWorkspace(input.workspacePath)
+      const captured = captureAuthorization(
+        this.settingsService.getAll().gitBackupUsername ? () => this.accountSnapshot() : undefined,
+      )
+      const workspacePath = await this.resolveWorkspace(input.workspacePath)
       if (this.activeBackups.has(workspacePath)) {
         throw new GitBackupError('BACKUP_IN_PROGRESS', '当前项目正在备份，请稍候')
       }
       this.activeBackups.add(workspacePath)
-      return await this.runBackup(workspacePath, input.repositoryInput)
+      activePath = workspacePath
+      return await this.runBackup(workspacePath, captured, input.repositoryInput)
     } catch (error: unknown) {
       return backupFailure(error)
     } finally {
-      if (workspacePath) this.activeBackups.delete(workspacePath)
+      if (activePath) this.activeBackups.delete(activePath)
     }
   }
 
   private async runBackup(
     workspacePath: string,
+    captured: CapturedAuthorization,
     repositoryInput?: string,
   ): Promise<GitBackupRunResult> {
     const git = await this.gitClient.detect()
@@ -428,9 +567,10 @@ export class GitBackupService {
       if (!repositoryInput?.trim()) {
         throw new GitBackupError('INVALID_INPUT', '首次备份请输入远程仓库地址或项目名')
       }
-      binding = await this.createBinding(projectId, repositoryInput)
+      binding = await this.createBinding(projectId, repositoryInput, captured)
     }
 
+    const authentication = await this.getAuthenticationForRemote(binding.remoteUrl, captured)
     if (!(await this.gitClient.isRepository(workspacePath))) {
       await this.gitClient.initialize(workspacePath)
     }
@@ -500,7 +640,7 @@ export class GitBackupService {
     await this.gitClient.setRemote(workspacePath, binding.remoteName, binding.remoteUrl)
     const branch = await this.gitClient.currentBranch(workspacePath)
     const head = await this.gitClient.branchHead(workspacePath, branch)
-    const authentication = await this.getAuthenticationForRemote(binding.remoteUrl)
+    authentication?.assertCurrent()
     const base = await this.gitClient.knownRemoteBase(
       repositoryRoot,
       binding.remoteName,
@@ -557,6 +697,8 @@ export class GitBackupService {
         )
       }
     }
+    await authentication?.verify()
+    authentication?.assertCurrent()
     const pushResult = await this.gitClient.push(
       workspacePath,
       binding.remoteName,
@@ -565,6 +707,7 @@ export class GitBackupService {
       authentication ?? undefined,
     )
 
+    authentication?.assertCurrent()
     const lastBackupAt = this.now().toISOString()
     binding = { ...binding, lastBackupAt }
     await this.projectStore.set(binding)
@@ -582,6 +725,7 @@ export class GitBackupService {
   private async createBinding(
     projectId: string,
     repositoryInput: string,
+    captured: CapturedAuthorization,
   ): Promise<GitBackupProjectBinding> {
     const parsed = parseRepositoryInput(repositoryInput)
     if (parsed.kind === 'remote-url') {
@@ -594,7 +738,15 @@ export class GitBackupService {
       }
     }
 
-    const repository = await this.resolvePrivateRepository(parsed.name, false)
+    const authorization = captured()
+    if (!authorization)
+      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
+    const repository = await this.resolvePrivateRepository(
+      parsed.name,
+      false,
+      authorization.username,
+      { authorization },
+    )
     return {
       projectId,
       remoteUrl: repository.cloneUrl,
@@ -604,19 +756,17 @@ export class GitBackupService {
     }
   }
 
-  private async getAuthenticationForRemote(
-    remoteUrl: string,
-  ): Promise<{ username: string; token: string } | null> {
-    let parsed: URL
-    try {
-      parsed = new URL(remoteUrl)
-    } catch {
-      return null
-    }
-    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return null
-    const username = this.settingsService.getAll().gitBackupUsername.trim()
-    const token = this.getToken()
-    return username && token ? { username, token } : null
+  async getAuthenticationForRemote(remoteUrl: string, captured?: CapturedAuthorization) {
+    if (!parseGitHubHttpsRepository(remoteUrl)) return null
+    const auth = captured
+      ? captured()
+      : this.settingsService.getAll().gitBackupUsername.trim() && this.getToken()
+        ? this.accountSnapshot()
+        : null
+    if (!auth) return null
+    await auth.verify()
+    auth.assertCurrent()
+    return { ...auth, githubUrl: remoteUrl }
   }
 
   private getToken(): string | null {
@@ -633,7 +783,8 @@ export class GitBackupService {
   ): string | null {
     if (!token || this.credentialService.getStatus().status !== 'ready') return null
     // An ephemeral result fingerprint, never persisted or sent to the renderer.
-    return createHash('sha256').update(`${username}\0${token}`).digest('hex')
+    const generation = this.credentialService.getMutationState('git:github').revision
+    return createHash('sha256').update(`${generation}\0${username}\0${token}`).digest('hex')
   }
 
   private async resolveWorkspace(workspacePath: string): Promise<string> {
