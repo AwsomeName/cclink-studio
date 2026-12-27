@@ -145,6 +145,28 @@ describe('StudioSessionToolModule unified authorization regression', () => {
     expect(local.startStudioRun).toHaveBeenCalledTimes(3)
   })
 
+  it('runs every listed delegation operation with full access and no extra confirmation', async () => {
+    const token = host!.createToolSession(makeContext('full'))
+    const call = async (verb: string, args: Record<string, unknown>) => {
+      const result = await callMcp(port, token, 'tools/call', {
+        name: 'studio_delegate_' + verb,
+        arguments: args,
+      })
+      expect(result.result?.isError).not.toBe(true)
+      return JSON.parse(result.result!.content![0].text!)
+    }
+    const { sessionId } = await call('start', { task: '检查', wait: false })
+    expect(await call('interrupt', { sessionId })).toMatchObject({ status: 'interrupted' })
+    expect(await call('wait', { sessionIds: [sessionId] })).toMatchObject({ allSettled: true })
+    expect(await call('send', { sessionId, message: '请继续', wait: false })).toMatchObject({
+      status: 'running',
+      sessionId,
+    })
+    expect(await call('read', { sessionId })).toMatchObject({ status: 'running', sessionId })
+    expect(local.startStudioRun).toHaveBeenCalledTimes(2)
+    expect(requestConfirmation).not.toHaveBeenCalled()
+  })
+
   it('executes directly in full access mode without confirmation', async () => {
     mode = 'full'
     const token = host!.createToolSession(makeContext('full'))

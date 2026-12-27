@@ -59,6 +59,7 @@ const terminalMountsSchema = z
 export function registerCodexHostSessionIpc(
   getService: () => CodexHostSessionService | null,
   guard: TrustedRendererGuard,
+  onUserMessage?: (id: string) => void,
 ): void {
   async function result<T>(
     action: (service: CodexHostSessionService) => T | Promise<T>,
@@ -307,7 +308,12 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.sendMessage(input)),
+    (_event, input) =>
+      result(async (service) => {
+        const receipt = await service.sendMessage(input)
+        onUserMessage?.(input.sessionId)
+        return receipt
+      }),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -380,7 +386,12 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.steer(input)),
+    (_event, input) =>
+      result(async (service) => {
+        const receipt = await service.steer(input)
+        if (receipt.status === 'received') onUserMessage?.(input.sessionId)
+        return receipt
+      }),
   )
   registerTrustedIpcContract(
     bindIpcParser(codexHostWorkspaceIpc.interrupt, one(z.object(turnTarget).strict()), invalid),

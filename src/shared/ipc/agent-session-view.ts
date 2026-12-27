@@ -1,5 +1,9 @@
 import { z } from 'zod'
-import { agentConversationConfigurationSchema, agentRuntimeBindingSchema } from './agent-schema'
+import {
+  agentConversationConfigurationSchema,
+  agentRuntimeBindingSchema,
+  agentSkillRefsSchema,
+} from './agent-schema'
 import { ordinaryAgentChat } from '../agent-handoff'
 
 export const sessionViewRequestSchema = z.strictObject({
@@ -12,6 +16,7 @@ export const sessionViewResponseSchema = z.strictObject({
   view: z
     .strictObject({
       runtimeBinding: agentRuntimeBindingSchema,
+      skills: agentSkillRefsSchema.optional(),
       configuration: agentConversationConfigurationSchema,
       modelId: z.string().max(512).nullable().optional(),
       lastRunId: z.string().max(512).optional(),

@@ -6,12 +6,14 @@ import { agentIpcEvents } from '../../shared/ipc/agent'
 import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
 import { LocalDelegation } from './local'
 
-export async function fixture() {
+export async function fixture(recordsFile?: string) {
+  const notify = vi.fn()
+  let sequence = 0
   const c = { id: 'agent-1-source', runId: 'run-1', path: '/workspace/demo' }
   const state = new AgentRuntimeStateStore()
   await state.beginRun({ conversationId: c.id, runId: c.runId, workspaceKey: c.path })
   const startStudioRun = vi.fn(async ({ conversationId, context }) => {
-    const { runId, workspaceRef } = context
+    const { runId = 'wake-' + ++sequence, workspaceRef } = context
     await state.beginRun({ conversationId, runId, workspaceKey: workspaceRef.path })
     return { runId }
   })
@@ -22,6 +24,8 @@ export async function fixture() {
   const bridge = () => ({ startStudioRun, abort }) as never
   const open = new SessionOpenCoordinator({
     state: () => state,
+    notify,
+    recordsFile,
     bridge,
     getWindow: () =>
       ({
@@ -43,5 +47,5 @@ export async function fixture() {
     lastRunId: state.latestRunId(id),
   }))
   const service = new LocalDelegation(open.records, state, open, bridge)
-  return { c, open, service, state, inspect, startStudioRun, abort }
+  return { c, open, service, state, inspect, startStudioRun, abort, notify }
 }

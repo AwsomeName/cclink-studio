@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   applyAgentExternalRunToStore,
+  applyAgentRunStatusToStore,
   localSessionView,
 } from '../../bootstrap/use-agent-stream-events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -165,6 +166,48 @@ describe('handleAgentOpenSessionRequest', () => {
       expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(activeWorkspaceRef)
     },
   )
+
+  it('keeps wake links and reconciles a lost runtime as an interruption', () => {
+    const conversationId = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(localRef),
+      runtimeBinding: { kind: 'codex' },
+    })
+    const runId = 'wake1'
+    applyAgentExternalRunToStore({
+      origin: 'session-delegation',
+      workspacePath: localKey,
+      conversationId,
+      runId,
+      managedBy: 'user',
+      text: '委派进展',
+      title: '汇总',
+      delegationLinks: ['agent-1-child'],
+    })
+    const record = {
+      conversationId,
+      runId,
+      workspaceKey: localKey,
+      startedAt: 1,
+      updatedAt: 2,
+      completedAt: null,
+    }
+    applyAgentRunStatusToStore({ ...record, status: 'running' })
+    applyAgentRunStatusToStore({
+      ...record,
+      status: 'failed',
+      errorCode: 'runtime_owner_lost',
+      errorMessage: '进程已退出',
+      completedAt: 2,
+    })
+    const chat = useAgentStore.getState().conversations[conversationId]
+    expect(chat.messages.find((m) => m.role === 'user')?.delegationLinks).toEqual(['agent-1-child'])
+    expect(chat.messages.at(-1)?.rawText).toContain('已中断')
+    expect(chat).toMatchObject({
+      runStatus: 'interrupted',
+      loading: false,
+      lastRunTerminalReason: 'runtime-lost',
+    })
+  })
 
   it('does not steal focus when user already switched to another local conversation', async () => {
     const sourceId = useAgentStore.getState().createConversation({

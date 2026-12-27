@@ -1,13 +1,12 @@
 import { z } from 'zod'
-import { ordinaryAgentChat } from '../../../../shared/agent-handoff'
 import { normalizeAgentOpenSessionHarness } from '../../../../shared/ipc/agent-session-open'
-import { isLocalProjectRun } from '../../../agent-core/tools/run-access'
 import {
+  DelegationRefusal,
   MAX_DELEGATE_TASK_LENGTH,
   MAX_DELEGATE_PARALLEL_SESSIONS,
   isTerminalOrActionable,
 } from '../../../session-delegation/delegation'
-import type { LocalDelegation } from '../../../session-delegation/local'
+import { localCaller, type LocalDelegation } from '../../../session-delegation/local'
 import type { ToolDefinition, ToolExecutionContext } from '../../types'
 
 const sessionId = z.string().trim().min(1).max(512)
@@ -41,6 +40,7 @@ const descriptions: Record<Name, string> = {
   studio_delegate_wait: '等待一个或多个本项目会话完成或进入待用户处理状态，超时返回当前进度。',
   studio_delegate_interrupt: '中断本项目指定会话的当前运行。',
 }
+export { localCaller } from '../../../session-delegation/local'
 export const delegateNames = Object.keys(schemas) as Name[]
 export const delegateTools: ToolDefinition[] = delegateNames.map((name) => {
   const { properties, required } = z.toJSONSchema(schemas[name])
@@ -54,26 +54,6 @@ export const delegateTools: ToolDefinition[] = delegateNames.map((name) => {
     },
   }
 })
-export function localCaller(context?: ToolExecutionContext) {
-  const ws = context?.trustedWorkspace
-  if (
-    !context?.agentBackend ||
-    !context.agentRunId ||
-    !context.conversationId ||
-    !ordinaryAgentChat(context.conversationId) ||
-    !isLocalProjectRun(context) ||
-    ws?.kind !== 'local' ||
-    !ws.rootPath ||
-    ws.rootPath !== ws.workspaceKey
-  )
-    return
-  return {
-    path: ws.rootPath,
-    id: context.conversationId,
-    runId: context.agentRunId,
-    signal: context.abortSignal,
-  }
-}
 export async function delegate(
   service: LocalDelegation,
   name: string,
@@ -124,7 +104,11 @@ export async function delegate(
       parent: c.id,
       origin: 'local',
       operation: name,
-      reason: invalid ? 'invalid-input' : 'rejected',
+      reason: invalid
+        ? 'invalid-input'
+        : error instanceof DelegationRefusal
+          ? error.reason
+          : 'execution-failed',
     })
     return {
       ok: false,

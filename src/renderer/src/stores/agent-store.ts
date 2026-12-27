@@ -282,6 +282,7 @@ interface AgentState {
     content: string,
     conversationId?: string,
     resources?: AgentMountedResource[],
+    delegationLinks?: string[],
   ) => void
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
   addSystemMessage: (
@@ -2201,12 +2202,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   projectDelegation: (id, parentId) =>
     set((state) => updateConversation(state, id, (c) => ({ ...c, delegationParentId: parentId }))),
-  addUserMessage: (content, conversationId, resources) =>
+  addUserMessage: (content, conversationId, resources, delegationLinks) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) =>
-        appendUserMessage(
-          conversation,
-          submissionMessage(
+        appendUserMessage(conversation, {
+          ...(delegationLinks ? { delegationLinks } : {}),
+          ...submissionMessage(
             {
               id: 'user-' + crypto.randomUUID(),
               text: content,
@@ -2214,7 +2215,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             },
             { resources },
           ),
-        ),
+        }),
       ),
     ),
 
@@ -2510,6 +2511,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           }
         }
         const failed = record.status === 'failed'
+        const interrupted = failed && record.errorCode === 'runtime_owner_lost'
         if (failed) conversation = recoverFailedImageDraft(conversation, record.runId)
         return {
           ...conversation,
@@ -2526,8 +2528,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           streamingMessageId: null,
           loading: false,
           backendState: failed ? 'error' : ('connected' as AgentBackendState),
-          runStatus:
-            record.status === 'succeeded'
+          runStatus: interrupted
+            ? 'interrupted'
+            : record.status === 'succeeded'
               ? 'completed'
               : record.status === 'cancelled'
                 ? 'cancelled'
@@ -2537,8 +2540,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           lastRunStartedAt: record.startedAt,
           activeImageDraft: undefined,
           lastRunEventAt: now,
-          lastRunTerminalReason:
-            record.status === 'succeeded'
+          lastRunTerminalReason: interrupted
+            ? 'runtime-lost'
+            : record.status === 'succeeded'
               ? 'completed'
               : record.status === 'cancelled'
                 ? 'cancelled'

@@ -519,6 +519,7 @@ export function localSessionView(
   return {
     runtimeBinding: chat.runtimeBinding,
     configuration: chat.configuration,
+    skills: chat.mountedSkills,
     modelId: chat.modelOverride,
     lastRunId: chat.lastRunId,
     busy: !!(
@@ -553,12 +554,12 @@ export function applyAgentExternalRunToStore(
       return
     if (event.failed) {
       store.addSystemMessage('会话启动失败：' + event.failed, chat.id)
-      if (!chat.input) store.setInput(event.text, chat.id)
+      if (!chat.input && !event.delegationLinks) store.setInput(event.text, chat.id)
     } else {
       if (event.parentId) store.projectDelegation(chat.id, event.parentId)
       if (chat.input === event.text && !chat.messages.some((m) => m.role === 'user'))
         store.setInput('', chat.id)
-      store.addUserMessage(event.text, chat.id)
+      store.addUserMessage(event.text, chat.id, undefined, event.delegationLinks)
     }
     return
   }
@@ -595,7 +596,8 @@ export function applyAgentRunStatusToStore(
   if (record.status === 'cancelled') {
     store.addSystemMessage('已确认 Runtime 停止，当前任务已取消', record.conversationId)
   } else if (record.status === 'failed' && record.errorMessage) {
-    store.addSystemMessage(`任务失败: ${record.errorMessage}`, record.conversationId)
+    const label = record.errorCode === 'runtime_owner_lost' ? '任务已中断' : '任务失败'
+    store.addSystemMessage(`${label}: ${record.errorMessage}`, record.conversationId)
   }
 }
 

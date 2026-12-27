@@ -67,6 +67,7 @@ export class PermissionManager {
     mainWindow: BrowserWindow,
     readonly reviews?: import('../agent-core/tools/ai-review').AiReviews,
     private readonly notifications?: import('../scheduled-task/studio-notifications').StudioNotifications,
+    private readonly onWaiting?: (id: string, runId: string, question: boolean) => void,
   ) {
     this.mainWindow = mainWindow
   }
@@ -196,6 +197,8 @@ export class PermissionManager {
         pending.resolve('window-closed')
         return
       }
+      if (req.conversationId && req.runId)
+        this.onWaiting?.(req.conversationId, req.runId, req.toolName === 'AskUserQuestion')
       this.notifyConfirmationRequested(req, !!command)
     })
   }

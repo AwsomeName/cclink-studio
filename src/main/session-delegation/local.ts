@@ -1,3 +1,5 @@
+import type { ToolExecutionContext } from '../agent-core/tools/types'
+import { isLocalProjectRun } from '../agent-core/tools/run-access'
 import { randomUUID } from 'node:crypto'
 import { handoffKindOf, ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentOpenSessionHarness } from '../../shared/ipc/agent-session-open'
@@ -6,6 +8,7 @@ import type { AgentBridge } from '../agent/agent-bridge'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import type { DelegationRecords } from './records'
 import {
+  DelegationRefusal,
   followSubmitted,
   formatSnapshot,
   sessionIds,
@@ -14,6 +17,26 @@ import {
   type WaitOptions,
 } from './delegation'
 
+export function localCaller(context?: ToolExecutionContext) {
+  const ws = context?.trustedWorkspace
+  if (
+    !context?.agentBackend ||
+    !context.agentRunId ||
+    !context.conversationId ||
+    !ordinaryAgentChat(context.conversationId) ||
+    !isLocalProjectRun(context) ||
+    ws?.kind !== 'local' ||
+    !ws.rootPath ||
+    ws.rootPath !== ws.workspaceKey
+  )
+    return
+  return {
+    path: ws.rootPath,
+    id: context.conversationId,
+    runId: context.agentRunId,
+    signal: context.abortSignal,
+  }
+}
 export interface LocalCaller {
   id: string
   runId: string
@@ -41,7 +64,7 @@ export class LocalDelegation {
       run.status !== 'running' ||
       run.workspaceKey !== c.path
     )
-      throw Error('发起会话或本轮项目授权已变化')
+      throw new DelegationRefusal('source', '发起会话或本轮项目授权已变化')
   }
   private async target(c: LocalCaller, id: string) {
     this.check(c)
@@ -54,20 +77,22 @@ export class LocalDelegation {
       (run && run.workspaceKey !== c.path) ||
       (stored && stored.workspaceKey !== c.path)
     )
-      throw Error('无法核验同一项目的目标会话')
+      throw new DelegationRefusal('workspace', '无法核验同一项目的目标会话')
     const view = await this.open.inspect(id, c.path)
     this.check(c)
-    if (!view) throw Error('目标已关闭、已归档或不属于本项目普通用户会话')
+    if (!view)
+      throw new DelegationRefusal('unavailable', '目标已关闭、已归档或不属于本项目普通用户会话')
     if (
       this.state.latestRunId(id) !== runId ||
       (runId && view.lastRunId && view.lastRunId !== runId)
     )
-      throw Error('目标会话轮次已变化，请核对')
+      throw new DelegationRefusal('stale', '目标会话轮次已变化，请核对')
     return { view, run, harness: handoffKindOf(view.runtimeBinding) }
   }
-  async read(c: LocalCaller, id: string, expected?: string) {
+  async read(c: LocalCaller, id: string, expected?: string, consume = true) {
     const { view, run, harness } = await this.target(c, id)
-    if (expected && run?.runId !== expected) throw Error('目标会话已进入下一轮')
+    if (expected && run?.runId !== expected)
+      throw new DelegationRefusal('stale', '目标会话已进入下一轮')
     const active = run?.status === 'running' || run?.status === 'cancelling'
     const status =
       active && view.waiting
@@ -82,6 +107,8 @@ export class LocalDelegation {
                   : (run?.status ?? 'unknown'),
             'local',
           )
+    if (consume) this.open.wake.read(c.id, id, run?.runId, status)
+    else if (run) this.open.wake.status(id, run.runId, status)
     return formatSnapshot(meta(id, c.path, harness), {
       status,
       link: 'local',
@@ -111,7 +138,7 @@ export class LocalDelegation {
       if (!result?.accepted && result?.run?.status !== 'cancelled')
         throw Error(result?.error ?? '中断未确认')
     }
-    return this.read(c, id)
+    return this.read(c, id, undefined, false)
   }
   async submit(
     c: LocalCaller,
@@ -147,7 +174,7 @@ export class LocalDelegation {
       id = child
       this.check(c)
       if (this.sending.has(id) || this.state.hasActiveRuns(id))
-        throw Error('目标会话正忙，请稍后追问')
+        throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
       this.sending.add(id)
       reserved = true
       rollback = await this.records.reserve({ parent: c.id, child: id, turn })
@@ -156,16 +183,16 @@ export class LocalDelegation {
     try {
       if (id) {
         const target = await this.target(c, id)
-        if (target.view.busy) throw Error('目标会话正忙，请稍后追问')
-        if (!target.harness) throw Error('目标 AI 已停用')
+        if (target.view.busy) throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
+        if (!target.harness) throw new DelegationRefusal('unavailable', '目标 AI 已停用')
         harness = target.harness
         await prepare(id)
-        const { runtimeBinding, configuration, modelId } = target.view
+        const { runtimeBinding, configuration, modelId, skills } = target.view
         await this.open.startLocalRun(
           id,
           c.path,
           text,
-          { runId: turn, runtimeBinding, configuration, modelId },
+          { runId: turn, runtimeBinding, configuration, modelId, skills },
           '会话委派',
           c.id,
         )
@@ -191,6 +218,7 @@ export class LocalDelegation {
     } finally {
       if (reserved) this.sending.delete(id)
     }
+    await this.open.wake.track(c, id, turn, 'local')
     const parallel = this.state
       .activeRuns()
       .filter((r) => r.workspaceKey === c.path)
@@ -199,7 +227,7 @@ export class LocalDelegation {
     const result = await followSubmitted(
       meta(id, c.path, harness),
       input,
-      () => this.read(c, id, turn),
+      () => this.read(c, id, turn, false),
       () => this.wait(c, [id], input, turn),
       true,
     )

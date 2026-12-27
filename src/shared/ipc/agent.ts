@@ -377,6 +377,7 @@ export interface AgentExternalRunEvent {
   conversationId: string
   runId: string
   origin: 'owner' | 'bot-supervisor' | 'session-delegation'
+  delegationLinks?: string[]
   parentId?: string
   managedBy?: 'user' | 'bot'
   supervisorRef?: SupervisorRef
@@ -390,6 +391,15 @@ export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEven
   if (!isAgentEventObject(value)) return null
   return isBoundedIpcEventString(value['conversationId'], 512) &&
     isBoundedIpcEventString(value['runId'], 512) &&
+    (value.delegationLinks === undefined ||
+      (value.origin === 'session-delegation' &&
+        Array.isArray(value.delegationLinks) &&
+        value.delegationLinks.length <= 500 &&
+        value.delegationLinks.every(
+          (id) =>
+            isBoundedIpcEventString(id, 512) &&
+            (ordinaryAgentChat(id) || /^ch1:[\w-]{43}$/.test(id)),
+        ))) &&
     (value.parentId === undefined ||
       (value.origin === 'session-delegation' &&
         isBoundedIpcEventString(value.parentId, 512) &&

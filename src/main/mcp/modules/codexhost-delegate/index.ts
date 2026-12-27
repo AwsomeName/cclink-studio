@@ -1,3 +1,4 @@
+import { localCaller } from '../../../session-delegation/local'
 import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { isInteractiveRun } from '../../../agent-core/tools/run-access'
 import { productionCodexHost } from '../../../hosts/host-agent-exposure'
@@ -383,6 +384,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 task 必须是非空字符串' }
           }
           const snapshot = await this.service.startTask({
+            caller: localCaller(context),
             host: params.host,
             project: params.project,
             task: params.task,
@@ -403,6 +405,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 message 必须是非空字符串' }
           }
           const snapshot = await this.service.sendFollowUp({
+            caller: localCaller(context),
             sessionId: params.sessionId,
             message: params.message,
             wait: params.wait === false ? false : true,
@@ -417,6 +420,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 sessionId 必须是非空字符串' }
           }
           const snapshot = await this.service.readSessionSnapshot({
+            caller: localCaller(context),
             sessionId: params.sessionId,
             signal,
           })
@@ -435,6 +439,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             }
           }
           const results = await this.service.waitSessions({
+            caller: localCaller(context),
             sessionIds: params.sessionIds,
             timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
             signal,

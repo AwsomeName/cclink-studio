@@ -129,7 +129,9 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           syncAddressContext: async (path) => runtime.gitWorkspaceService?.syncAddressContext(path),
           getWorkspacePath: () =>
             runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
+          onUserMessage: (id) => runtime.sessionOpenCoordinator?.wake.takeover(id),
           onRunStatus: (run) => {
+            runtime.sessionOpenCoordinator?.wake.run(run)
             runtime.sessionOpenCoordinator?.runChanged()
             runtime.scheduledTaskService?.reminders?.notifications.run(run)
             if (run.status !== 'running' && run.status !== 'cancelling') {

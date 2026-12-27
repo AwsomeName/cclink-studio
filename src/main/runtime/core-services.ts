@@ -757,6 +757,18 @@ export async function bootstrapMainProcessServices(
     })
   const sessionOpenCoordinator = new SessionOpenCoordinator({
     recordsFile: join(app.getPath('userData'), 'session-delegation.json'),
+    enabled: (origin) =>
+      runtime.toolHost?.isModuleEnabled(
+        origin === 'local' ? 'studio-session' : 'codexhost-delegate',
+      ) === true,
+    notify: (parent, count) => {
+      runtime.scheduledTaskService?.reminders?.notifications.send(
+        'notifyMessage',
+        '会话委派有新进展',
+        count + ' 项委派需要查看，未自动继续。',
+        { kind: 'conversation', id: parent.id, workspaceKey: parent.path },
+      )
+    },
     bridge: () => runtime.agentBridge,
     state: () => runtime.agentRuntimeStateStore,
     issueAccess: issueMachineAccess,
@@ -896,7 +908,11 @@ export async function bootstrapMainProcessServices(
     runtime.trustedRendererGuard,
     (id) => runtime.codexHostSessionService?.prepareMachine(id),
   )
-  registerCodexHostSessionIpc(() => runtime.codexHostSessionService, runtime.trustedRendererGuard)
+  registerCodexHostSessionIpc(
+    () => runtime.codexHostSessionService,
+    runtime.trustedRendererGuard,
+    (id) => sessionOpenCoordinator.wake.takeover(id),
+  )
   registerRemoteProviderIpc(
     (transport) =>
       transport === 'codexhost' ? runtime.codexHostRemoteProvider : runtime.cclinkRemoteService,
@@ -1960,6 +1976,14 @@ export async function bootstrapMainProcessServices(
       },
     ),
     runtime.scheduledTaskService?.reminders?.notifications,
+    (id, turn, question) => {
+      sessionOpenCoordinator.wake.status(
+        id,
+        turn,
+        question ? 'waiting_question' : 'waiting_approval',
+      )
+      sessionOpenCoordinator.runChanged()
+    },
   )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
 

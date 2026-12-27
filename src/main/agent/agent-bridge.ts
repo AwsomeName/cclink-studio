@@ -176,7 +176,7 @@ type StudioRun = {
   context?: AgentSendMessageContext
 } & (
   | { origin: 'owner' }
-  | { origin: 'session-delegation'; parentId?: string }
+  | { origin: 'session-delegation'; parentId?: string; delegationLinks?: string[] }
   | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>)
 )
 
@@ -184,6 +184,7 @@ export interface AgentBridgeOptions {
   refreshOwnerSessionSnapshots?: (workspaceKey: string | null) => Promise<void>
   /** Observes every run status the renderer sees (e.g. to refresh quotas after a run ends). */
   onRunStatus?: (run: AgentRuntimeRunRecord) => void
+  onUserMessage?: (id: string) => void
   /** 主进程角色定义唯一事实源；包含内置与 userData 本地不可变版本。 */
   roleRegistry?: AgentRoleRegistry
   agentEngine?: 'local-claude-code'
@@ -283,6 +284,7 @@ export class AgentBridge {
     usageLedgerService?: UsageLedgerService
   }
   private readonly getWorkspacePath?: () => string
+  private readonly onUserMessage?: AgentBridgeOptions['onUserMessage']
   private readonly onRunStatus?: (run: AgentRuntimeRunRecord) => void
   private readonly claudeConfigDir: string
   private readonly acpWorkspaceRoot: string
@@ -342,6 +344,7 @@ export class AgentBridge {
     }
     this.refreshOwnerSessionSnapshots = options?.refreshOwnerSessionSnapshots
     this.getWorkspacePath = options?.getWorkspacePath
+    this.onUserMessage = options?.onUserMessage
     this.onRunStatus = options?.onRunStatus
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.acpWorkspaceRoot = options?.acpWorkspaceRoot ?? join(tmpdir(), 'cclink-acp-workspaces')
@@ -585,6 +588,7 @@ export class AgentBridge {
               managedBy: 'user' as const,
               workspacePath: input.context.workspaceRef.path,
               parentId: input.parentId,
+              delegationLinks: input.delegationLinks,
             }
           : {}),
         ...(dispatch && input.context?.workspaceRef?.kind === 'local'
@@ -615,12 +619,15 @@ export class AgentBridge {
         : null
     const trusted =
       stored &&
-      this.resolveRestorableSessionId(
-        input.conversationId,
-        stored.sessionId,
-        stored.compatibilityFingerprint,
-        input.context?.workspaceRef ? workspaceRefKey(input.context.workspaceRef) : null,
-      )
+      // Delegated local runs bind their runtime and configuration inside sendLocalMessage,
+      // which validates this exact stored id and fingerprint after binding, including cold starts.
+      (input.origin === 'session-delegation' ||
+        this.resolveRestorableSessionId(
+          input.conversationId,
+          stored.sessionId,
+          stored.compatibilityFingerprint,
+          input.context?.workspaceRef ? workspaceRefKey(input.context.workspaceRef) : null,
+        ))
         ? stored
         : null
     try {
@@ -776,6 +783,8 @@ export class AgentBridge {
         },
         prediction,
       )
+      if (context?.interactiveLocalMessage && context.reviewUserMessages?.length)
+        this.onUserMessage?.(conversationId)
       if (context?.workspaceRef?.kind === 'local')
         await this.runObserver
           ?.beforeRun({
@@ -1430,6 +1439,7 @@ export class AgentBridge {
     if (!backend.supplement) return { status: 'rejected', error: '当前 Runtime 不支持补充当前任务' }
     const result = await backend.supplement(input)
     if (result.status === 'received') {
+      this.onUserMessage?.(conversationId)
       this.permissionManager.reviews?.remember(conversationId, input.content)
       const runtime = this.deps.browserTaskRuntime
       const task = runtime?.getTaskForAgentRun(conversationId, input.runId, run.workspaceKey)

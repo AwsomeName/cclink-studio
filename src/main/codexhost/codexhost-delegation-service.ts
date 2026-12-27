@@ -1,3 +1,4 @@
+import type { Initiator, DelegationWake } from '../session-delegation/wake'
 import { hostname } from 'node:os'
 import type { CodexHostPolicy } from '../../shared/hosts'
 import type {
@@ -104,6 +105,7 @@ export interface CodexHostDelegationProviderPort {
 }
 
 export interface CodexHostDelegationServiceOptions {
+  wake?: DelegationWake
   provider: () => CodexHostDelegationProviderPort | null
   sessions: () => CodexHostDelegationSessionsPort | null
   hosts: () => CodexHostDelegationHostPolicyPort | null
@@ -611,6 +613,7 @@ export class CodexHostDelegationService {
    * optionally waiting until completion / user interaction / timeout.
    */
   async startTask(input: {
+    caller?: Initiator
     host: string
     project: string
     task: string
@@ -689,6 +692,7 @@ export class CodexHostDelegationService {
 
   /** Sends a follow-up prompt to an existing remote session on an authorized host. */
   async sendFollowUp(input: {
+    caller?: Initiator
     sessionId: string
     message: string
     wait?: boolean
@@ -730,12 +734,18 @@ export class CodexHostDelegationService {
   private async followSubmitted(
     session: TrackedDelegation,
     turnId: string | undefined,
-    input: { wait?: boolean; timeoutMs?: number; signal?: AbortSignal },
+    input: { caller?: Initiator; wait?: boolean; timeoutMs?: number; signal?: AbortSignal },
   ): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
     const meta: TrackedDelegation = { ...session, pendingTurnId: turnId }
     this.rememberSession(meta)
-    return followSubmitted(
+    const wake = this.options.wake
+    if (wake && input.caller && turnId) {
+      await wake.track(input.caller, meta.sessionId, turnId, 'codexhost', (update) =>
+        this.subscribeTurn(sessions, meta, turnId, update),
+      )
+    }
+    const snapshot = await followSubmitted(
       meta,
       input,
       async () =>
@@ -747,6 +757,74 @@ export class CodexHostDelegationService {
           expectedTurns: turnId ? { [meta.sessionId]: turnId } : undefined,
         }),
     )
+    if (turnId) wake?.status(meta.sessionId, turnId, snapshot.status)
+    return snapshot
+  }
+
+  private subscribeTurn(
+    sessions: CodexHostDelegationSessionsPort,
+    meta: TrackedDelegation,
+    turn: string,
+    update: (status: DelegatedSessionStatus) => void,
+  ) {
+    const unpin = sessions.pinMachine(meta.machineId)
+    let stopped = false,
+      reading = false,
+      dirty = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      if (stopped || timer || reading) return
+      timer = setTimeout(() => {
+        timer = undefined
+        void refresh()
+      }, 400)
+      timer.unref?.()
+    }
+    const refresh = async () => {
+      if (stopped) return
+      reading = true
+      dirty = false
+      try {
+        try {
+          this.authorizedMachineById(meta.machineId)
+        } catch {
+          this.options.wake?.cancel(meta.sessionId, turn)
+          return
+        }
+        const view = await sessions.readSession(meta.sessionId, false, true)
+        if (stopped) return
+        const target = view.turns.find((t) => t.id === turn)
+        if (target && target.items.filter((i) => i.kind === 'user').length > 1) {
+          this.options.wake?.takeover(meta.sessionId)
+          return
+        }
+        if (target || view.removed) update(deriveStatus(view, turn))
+      } catch (error) {
+        if (error instanceof CodexHostSessionError && error.code === 'STALE') dirty = true
+        // Offline is not a failed turn. A reconnect emits an 'all' change.
+      } finally {
+        reading = false
+        if (dirty) schedule()
+      }
+    }
+    const off = sessions.subscribe((event) => {
+      if (
+        event.machineId !== meta.machineId ||
+        (event.contentOnly && !event.urgent) ||
+        (event.sessionIds !== 'all' && !event.sessionIds.includes(meta.sessionId))
+      )
+        return
+      dirty = true
+      schedule()
+    })
+    // Cover a completion between submission and subscription even if the first read fails.
+    schedule()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      off()
+      unpin()
+    }
   }
 
   /** Formats a view and forgets the pending turn once the remote has listed it. */
@@ -754,15 +832,25 @@ export class CodexHostDelegationService {
     meta: TrackedDelegation,
     view: CodexHostSessionView,
     expectedTurnId = this.tracked.get(meta.sessionId)?.pendingTurnId,
+    caller?: Initiator,
   ): DelegatedSessionSnapshot {
     const current = this.tracked.get(meta.sessionId)
     if (current?.pendingTurnId && view.turns.some((turn) => turn.id === current.pendingTurnId))
       current.pendingTurnId = undefined
-    return this.formatSessionView(view, meta.machineName, false, expectedTurnId)
+    const snapshot = this.formatSessionView(view, meta.machineName, false, expectedTurnId)
+    if (caller)
+      this.options.wake?.read(
+        caller.id,
+        meta.sessionId,
+        expectedTurnId ?? view.activeTurnId ?? view.turns.at(-1)?.id,
+        snapshot.status,
+      )
+    return snapshot
   }
 
   /** Reads the latest authoritative snapshot of a remote session on an authorized host. */
   async readSessionSnapshot(input: {
+    caller?: Initiator
     sessionId: string
     signal?: AbortSignal
   }): Promise<DelegatedSessionSnapshot> {
@@ -771,7 +859,7 @@ export class CodexHostDelegationService {
     const release = sessions.pinMachine(meta.machineId)
     try {
       const view = await sessions.readSession(meta.sessionId, false, true)
-      return this.settlePending(meta, view)
+      return this.settlePending(meta, view, undefined, input.caller)
     } finally {
       release()
     }
@@ -782,6 +870,7 @@ export class CodexHostDelegationService {
    * reach a terminal or user-actionable state, timeout expires, or abort signal fires.
    */
   async waitSessions(input: {
+    caller?: Initiator
     sessionIds: string[]
     expectedTurns?: Record<string, string>
     timeoutMs?: number
@@ -802,6 +891,7 @@ export class CodexHostDelegationService {
     try {
       for (const id of machineIds) releases.push(sessions.pinMachine(id))
       return await waitForSessions(metas, input, {
+        submitted: !!input.expectedTurns,
         now: this.now,
         subscribe: (notify) =>
           sessions.subscribe((event) => {
@@ -811,7 +901,7 @@ export class CodexHostDelegationService {
         read: async (meta) => {
           this.authorizedMachineById(meta.machineId)
           const view = await sessions.readSession(meta.sessionId, false, true)
-          return this.settlePending(meta, view, input.expectedTurns?.[meta.sessionId])
+          return this.settlePending(meta, view, input.expectedTurns?.[meta.sessionId], input.caller)
         },
       })
     } finally {

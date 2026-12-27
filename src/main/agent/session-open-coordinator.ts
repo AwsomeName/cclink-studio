@@ -1,4 +1,5 @@
 import type { SessionViewResponse } from '../../shared/ipc/agent-session-view'
+import { DelegationWake, type Initiator } from '../session-delegation/wake'
 import { DelegationRecords } from '../session-delegation/records'
 import { randomUUID } from 'node:crypto'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
@@ -29,6 +30,8 @@ export interface SessionOpenCoordinatorOptions {
     id: string,
     ref: LocalWorkspaceRef,
   ) => Promise<AgentSendMessageContext['machineAccess']>
+  enabled?: (origin: 'local' | 'codexhost') => boolean
+  notify?: (parent: Initiator, count: number) => void
   recordsFile?: string
   timeoutMs?: number
 }
@@ -42,9 +45,16 @@ export class SessionOpenCoordinator {
   private readonly pending = new Map<string, PendingOpenSession>()
   private readonly timeoutMs: number
 
+  readonly wake: DelegationWake
   readonly records: DelegationRecords
   constructor(private readonly options: SessionOpenCoordinatorOptions) {
     this.records = new DelegationRecords(options.recordsFile)
+    this.wake = new DelegationWake(
+      this,
+      () => options.state?.() ?? null,
+      (origin) => options.enabled?.(origin) ?? true,
+      (parent, count) => options.notify?.(parent, count),
+    )
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 
@@ -54,6 +64,19 @@ export class SessionOpenCoordinator {
   ): Promise<AgentOpenSessionResult> {
     if (input.workspaceKind !== 'local' || !input.send || !input.prompt?.trim())
       return this.open(input)
+    const initial = this.options.state?.()?.getActiveRun(input.sourceConversationId)
+    if (
+      !initial ||
+      initial.status !== 'running' ||
+      initial.workspaceKey !== input.workspaceKey ||
+      !ordinaryAgentChat(input.sourceConversationId)
+    )
+      return {
+        requestId: randomUUID(),
+        ok: false,
+        code: 'CREATE_FAILED',
+        message: '无法核验发起方的项目或身份',
+      }
     const result = await this.open(input)
     if (!result.ok) return result
     try {
@@ -62,7 +85,7 @@ export class SessionOpenCoordinator {
         !source ||
         source.status !== 'running' ||
         source.workspaceKey !== input.workspaceKey ||
-        !ordinaryAgentChat(input.sourceConversationId) ||
+        source.runId !== initial.runId ||
         result.sessionId !== 'agent-' + result.requestId
       )
         throw Error('无法核验发起方的项目或新会话身份')
@@ -106,11 +129,13 @@ export class SessionOpenCoordinator {
     >,
     title = '新会话',
     parentId?: string,
+    wake?: { links: string[]; current: () => boolean },
   ): Promise<string> {
     const workspaceRef = { kind: 'local', path } as const
     const machineAccess = await this.options.issueAccess?.(id, workspaceRef)
     const bridge = this.options.bridge?.()
     if (!bridge) throw Error('本机 AI 尚未就绪')
+    if (wake && !wake.current()) throw Error('委派送达条件已变化')
     // Some backends resolve sendMessage only at completion. Return on preparation so
     // the initiating tool can wait, interrupt, or continue independently.
     return new Promise<string>((resolve, reject) => {
@@ -118,6 +143,7 @@ export class SessionOpenCoordinator {
         .startStudioRun({
           origin: 'session-delegation',
           parentId,
+          delegationLinks: wake?.links,
           conversationId: id,
           title,
           text,
@@ -228,6 +254,7 @@ export class SessionOpenCoordinator {
   }
 
   dispose(): void {
+    this.wake.dispose()
     this.listeners.clear()
     for (const finish of this.views.values()) finish()
     for (const [requestId, entry] of this.pending) {

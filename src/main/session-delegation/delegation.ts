@@ -6,6 +6,23 @@ const MAX_REPLY_CHARS = 24_000
 const POLL_FALLBACK_MS = 3_000
 /** A streaming turn emits many events; never turn each one into a remote read. */
 const MIN_REFRESH_GAP_MS = 400
+// Only fixed rejection codes are suitable for diagnostics. Backend errors can contain content.
+export class DelegationRefusal extends Error {
+  constructor(
+    readonly reason:
+      | 'special-session'
+      | 'cycle'
+      | 'depth'
+      | 'source'
+      | 'workspace'
+      | 'unavailable'
+      | 'stale'
+      | 'busy',
+    message: string,
+  ) {
+    super(message)
+  }
+}
 export type DelegatedSessionStatus =
   | 'running'
   | 'completed'
@@ -170,6 +187,7 @@ export async function waitForSessions(
     subscribe: (notify: () => void) => () => void
     errorCode?: (error: unknown) => string | undefined
     now?: () => number
+    submitted?: boolean
     local?: boolean
   },
 ): Promise<DelegatedSessionSnapshot[]> {
@@ -204,7 +222,7 @@ export async function waitForSessions(
         })
         return
       }
-      if (port.local) throw error
+      if (port.local || port.submitted) throw error
       latest.set(meta.sessionId, emptySnapshot(meta, { status: 'failed', error: message }))
       settledIds.add(meta.sessionId)
     }

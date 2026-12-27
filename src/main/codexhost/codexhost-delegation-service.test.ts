@@ -1,3 +1,4 @@
+import { fixture } from '../session-delegation/local-test-fixture'
 import { describe, expect, it, vi } from 'vitest'
 import type {
   CodexHostSessionChangedEvent,
@@ -16,7 +17,12 @@ const MAC_B = '11111111-1111-4111-8111-111111111111'
 const LINUX_C = '22222222-2222-4222-8222-222222222222'
 const LOCAL_LOOP = '33333333-3333-4333-8333-333333333333'
 
-function createHarness(options: { isThisMachine?: (id: string) => boolean } = {}) {
+function createHarness(
+  options: {
+    wake?: import('../session-delegation/wake').DelegationWake
+    isThisMachine?: (id: string) => boolean
+  } = {},
+) {
   const machines: CodexHostMachine[] = [
     { id: MAC_B, name: '副Mac-Pro', originKind: 'lan' },
     { id: LINUX_C, name: '编译机 Linux', originKind: 'https' },
@@ -477,4 +483,92 @@ describe('CodexHostDelegationService', () => {
     provider.listMachines().splice(0, 1, { id: LINUX_C, name: MAC_B, originKind: 'lan' })
     await expect(service.readSessionSnapshot({ sessionId })).rejects.toThrow('已移除')
   })
+})
+
+it('pins and subscribes to the submitted remote turn, merging it into a local wake only once', async () => {
+  const { open, c, state, startStudioRun } = await fixture()
+  const { service, views, emit, pinned } = createHarness({ wake: open.wake })
+  try {
+    const remote = await service.startTask({
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '检查',
+      wait: false,
+      caller: c,
+    })
+    expect(pinned.get(MAC_B)).toBe(1)
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    const view = views.get(remote.sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0].state = 'completed'
+    for (let i = 0; i < 3; i++)
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [remote.sessionId] })
+    await vi.waitFor(() => expect(startStudioRun).toHaveBeenCalledOnce(), { timeout: 2500 })
+    expect(startStudioRun.mock.calls[0][0]).toMatchObject({
+      conversationId: c.id,
+      text: expect.stringContaining('codexhost_delegate_read ' + remote.sessionId),
+    })
+    expect(pinned.size).toBe(0)
+  } finally {
+    open.dispose()
+  }
+})
+it('releases the background subscription when the initiator already read the remote result', async () => {
+  const { open, c, state, startStudioRun } = await fixture()
+  const { service, views, pinned } = createHarness({ wake: open.wake })
+  try {
+    const { sessionId } = await service.startTask({
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '检查',
+      wait: false,
+      caller: c,
+    })
+    const view = views.get(sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0].state = 'completed'
+    await service.readSessionSnapshot({ sessionId, caller: c })
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    expect(pinned.size).toBe(0)
+    expect(startStudioRun).not.toHaveBeenCalled()
+  } finally {
+    open.dispose()
+  }
+})
+
+it('stops observing a remote turn when machine access is revoked', async () => {
+  const { open, c, state, startStudioRun } = await fixture()
+  const { service, sessions, emit, allowed, pinned } = createHarness({ wake: open.wake })
+  try {
+    const { sessionId } = await service.startTask({
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '检查',
+      wait: false,
+      caller: c,
+    })
+    allowed.delete(MAC_B)
+    vi.mocked(sessions.readSession).mockClear()
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    emit({
+      machineId: MAC_B,
+      link: 'online',
+      sessionIds: [sessionId],
+      urgent: true,
+      contentOnly: true,
+    })
+    await vi.waitFor(() => expect(pinned.size).toBe(0), { timeout: 2000 })
+    expect(sessions.readSession).not.toHaveBeenCalled()
+    expect(startStudioRun).not.toHaveBeenCalled()
+  } finally {
+    open.dispose()
+  }
+})
+
+it('keeps the accepted id when the initial wait cannot read a remote turn', async () => {
+  const { service, sessions } = createHarness()
+  vi.mocked(sessions.readSession).mockRejectedValueOnce(Error('读进度失败'))
+  const result = await service.startTask({ host: '副 Mac', project: 'cclink-studio', task: '检查' })
+  expect(result).toMatchObject({ status: 'unknown', sessionId: expect.stringMatching(/^ch1:/) })
+  expect(sessions.createSession).toHaveBeenCalledOnce()
 })

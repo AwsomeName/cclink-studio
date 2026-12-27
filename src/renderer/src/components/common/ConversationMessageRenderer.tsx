@@ -254,6 +254,34 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         {!hasAuthor && actions}
         {isUserImageMessage && imageList}
         <div className="agent-message-body">
+          {!detached &&
+            message.role === 'user' &&
+            Array.isArray(message.delegationLinks) &&
+            message.delegationLinks.slice(0, 500).map(
+              (id, i) =>
+                typeof id === 'string' && (
+                  <button
+                    className="conversation-markdown-file-link"
+                    key={i}
+                    type="button"
+                    title={id}
+                    onClick={() => {
+                      void import('../../features/agent-conversations/delegation-link')
+                        .then((m) => m.visitDelegation(id, workspaceKey))
+                        .catch((error) =>
+                          useToastStore
+                            .getState()
+                            .show(
+                              error instanceof Error ? error.message : '打开会话失败',
+                              'warning',
+                            ),
+                        )
+                    }}
+                  >
+                    打开{id.startsWith('ch1:') ? '远程' : '本地'}会话 {i + 1}
+                  </button>
+                ),
+            )}
           {message.supplement ? (
             <div className="agent-supplement-receipt" role="status">
               补充当前任务 ·{' '}

@@ -73,6 +73,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     runtime.toolHost.registerModule(terminalReadModule(runtime))
     runtime.toolHost.registerModule(pdfReadModule(runtime.fileService))
     const codexHostDelegation = new CodexHostDelegationService({
+      wake: runtime.sessionOpenCoordinator?.wake,
       provider: () => runtime.codexHostRemoteProvider,
       sessions: () => runtime.codexHostSessionService,
       hosts: () => runtime.hostService,
@@ -381,7 +382,10 @@ export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeStat
   agyDelegationServices.delete(runtime)
   await runShutdownStep('AgyDelegationService', () => agyDelegationService?.dispose())
   await runShutdownStep('EditorModule', () => runtime.editorModule?.destroy())
-  await runShutdownStep('SessionOpenCoordinator', () => runtime.sessionOpenCoordinator?.dispose())
+  await runShutdownStep('SessionOpenCoordinator', async () => {
+    runtime.sessionOpenCoordinator?.dispose()
+    await runtime.sessionOpenCoordinator?.records.flush()
+  })
   await runShutdownStep('AgentDeviceManager', () => runtime.agentDeviceManager?.destroy())
   runtime.cclinkRemoteService?.setToolAuthorizationHost(null)
   await runShutdownStep('McpToolHost', () => runtime.toolHost?.stop())
