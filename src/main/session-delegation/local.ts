@@ -65,7 +65,10 @@ export interface LocalSessionListItem {
   updatedAt: number
 }
 
-function statusOf(run: AgentRuntimeRunRecord, waiting: Summary['waiting']): DelegatedSessionStatus {
+export function localTurnStatus(
+  run: AgentRuntimeRunRecord,
+  waiting?: Summary['waiting'],
+): DelegatedSessionStatus {
   if (run.status === 'running' || run.status === 'cancelling') return waiting ?? 'running'
   return turnStatus(
     run.status === 'succeeded'
@@ -173,7 +176,7 @@ export class LocalDelegation {
           .slice(0, 80)
           .join(''),
         harness: handoffKindOf(row.runtimeBinding) ?? '',
-        status: run ? statusOf(run, row.waiting) : 'idle',
+        status: run ? localTurnStatus(run, row.waiting) : 'idle',
         busy: row.busy || this.sending.has(id) || this.state.hasActiveRuns(id),
         ...(parent && owned.has(parent) ? { parentSessionId: parent } : {}),
         isSelf: id === c.id,
@@ -223,7 +226,7 @@ export class LocalDelegation {
     { view, run, harness }: Awaited<ReturnType<LocalDelegation['target']>>,
   ) {
     const active = run?.status === 'running' || run?.status === 'cancelling'
-    const status = run ? statusOf(run, view.waiting) : 'unknown'
+    const status = run ? localTurnStatus(run, view.waiting) : 'unknown'
     return formatSnapshot(meta(id, c.path, harness), {
       status,
       link: 'local',
@@ -243,33 +246,58 @@ export class LocalDelegation {
     this.check(c)
     const ids = sessionIds(input.sessionIds)
     if (input.unwatch) {
-      const unwatched = await this.open.wake.unwatch(c, ids)
+      const unwatched = await this.open.wake.unwatch(c, ids, () => this.check(c))
       return { registered: 0, unwatched, sessions: [] }
     }
+    const initial = ids.map((id) => this.latest(id))
     const targets = await Promise.all(ids.map((id) => this.target(c, id)))
-    // A slow sibling's renderer lookup may have outlived an earlier target's turn.
-    const owned = await this.owned(ids, c.path)
-    this.check(c)
+    // A view fetched before a sibling finished can still contain partial text.
+    // Refresh each such view at most once, never following a replacement turn.
+    const refresh = new Set(
+      initial.flatMap((run, i) => (run && localTurnStatus(run) === 'running' ? [i] : [])),
+    )
+    let owned = await this.owned(ids, c.path)
+    while (refresh.size) {
+      const ended = [...refresh].filter((i) => {
+        const run = this.latest(ids[i])
+        return run && run.runId === initial[i]?.runId && localTurnStatus(run) !== 'running'
+      })
+      if (!ended.length) break
+      await Promise.all(
+        ended.map(async (i) => {
+          refresh.delete(i)
+          targets[i] = await this.target(c, ids[i])
+        }),
+      )
+      owned = await this.owned(ids, c.path)
+    }
+    const validate = () => {
+      this.check(c)
+      ids.forEach((id, index) => {
+        const run = this.latest(id)
+        if (
+          !owned.has(id) ||
+          (run && run.workspaceKey !== c.path) ||
+          (this.state.getSession(id)?.workspaceKey ?? c.path) !== c.path
+        )
+          throw new DelegationRefusal('workspace', '目标不属于当前项目')
+        if (initial[index]?.runId !== run?.runId || targets[index].run?.runId !== run?.runId)
+          throw new DelegationRefusal('stale', '目标会话状态已变化，请重新核对')
+      })
+    }
+    validate()
     const running: { child: string; turn: string }[] = []
     const finished: { child: string; turn: string; status: DelegatedSessionStatus }[] = []
     const sessions = targets.map((target, index) => {
       const id = ids[index]
-      const run = this.latest(id)
-      if (
-        !owned.has(id) ||
-        (run && run.workspaceKey !== c.path) ||
-        (this.state.getSession(id)?.workspaceKey ?? c.path) !== c.path
-      )
-        throw new DelegationRefusal('workspace', '目标不属于当前项目')
-      if (target.run?.runId !== run?.runId || target.run?.status !== run?.status)
-        throw new DelegationRefusal('stale', '目标会话状态已变化，请重新核对')
+      const run = target.run
       const snapshot = this.snapshot(c, id, target)
       if (snapshot.activeTurnId) running.push({ child: id, turn: snapshot.activeTurnId })
       else if (run) finished.push({ child: id, turn: run.runId, status: snapshot.status })
       return run ? snapshot : { ...snapshot, status: 'idle' as const }
     })
     const result = running.length
-      ? await this.open.wake.observe(c, running, input.mode ?? 'all', finished)
+      ? await this.open.wake.observe(c, running, input.mode ?? 'all', finished, validate)
       : { registered: 0 }
     // Returning a terminal snapshot is a read. Only consume after the whole
     // request succeeds, so a rejected overlap leaves the original group intact.

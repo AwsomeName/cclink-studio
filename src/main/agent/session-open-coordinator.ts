@@ -76,8 +76,13 @@ export class SessionOpenCoordinator {
   private offPermissions?: () => void
   connectPermissions(manager: Pick<PermissionManager, 'subscribePending' | 'pendingFor'>) {
     this.offPermissions?.()
+    this.offPermissions = undefined
     this.permissions = manager
-    this.offPermissions = manager.subscribePending((event) => {
+    this.listenForPermissions()
+  }
+  private listenForPermissions() {
+    if (this.offPermissions || !this.permissions) return
+    this.offPermissions = this.permissions.subscribePending((event) => {
       this.wake.permission(event)
       this.runChanged(event)
     })
@@ -88,11 +93,14 @@ export class SessionOpenCoordinator {
 
   private localLifetime = new AbortController()
   get localSignal() {
+    this.listenForPermissions()
     return this.localLifetime.signal
   }
   disableLocal() {
     this.localLifetime.abort()
     this.localLifetime = new AbortController()
+    this.offPermissions?.()
+    this.offPermissions = undefined
     this.wake.disable('local')
   }
 
@@ -192,7 +200,7 @@ export class SessionOpenCoordinator {
     source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
     title = '新会话',
     parentId?: string,
-    wake?: { links: string[]; current: () => boolean; prepared: () => void },
+    wake?: { links: string[]; current: (preparing?: string) => boolean; prepared: () => void },
   ): Promise<string> {
     const workspaceRef = { kind: 'local', path } as const
     const machineAccess = await this.options.issueAccess?.(id, workspaceRef)
@@ -204,6 +212,16 @@ export class SessionOpenCoordinator {
         }
       : context.assertSessionSource
     assertSessionSource?.()
+    if (wake) {
+      // A paused renderer queue does not have a corresponding active Run.
+      const view = await this.inspect(id, path)
+      assertSessionSource?.()
+      if (!view || (view.lastRunId && view.lastRunId !== this.options.state?.()?.latestRunId(id)))
+        throw new DelegationRefusal('unavailable', '发起会话已关闭或已变化')
+      if (view.busy) throw new DelegationRefusal('busy', '发起会话正忙')
+      const { runtimeBinding, configuration, modelId, skills, continuity } = view
+      context = { ...context, runtimeBinding, configuration, modelId, skills, continuity }
+    }
     // Some backends resolve sendMessage only at completion. Return on preparation so
     // the initiating tool can wait, interrupt, or continue independently.
     return new Promise<string>((resolve, reject) => {
@@ -225,8 +243,10 @@ export class SessionOpenCoordinator {
             onRunPrepared: async ({ runId }) => {
               // Wake delivery needs the actual receipt: rejection after preparation
               // leaves a durable claim. Interactive submitters still return early.
-              if (wake) wake.prepared()
-              else resolve(runId)
+              if (wake) {
+                if (!wake.current(runId)) throw Error('委派送达条件已变化')
+                wake.prepared()
+              } else resolve(runId)
             },
           },
         })
@@ -352,7 +372,9 @@ export class SessionOpenCoordinator {
   }
 
   dispose(): void {
+    this.localLifetime.abort()
     this.offPermissions?.()
+    this.offPermissions = undefined
     this.permissions = undefined
     this.wake.dispose()
     this.listeners.clear()

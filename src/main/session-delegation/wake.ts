@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PermissionEvent, PendingPermission } from '../mcp/permission'
 import { CollaborationGuard, WAITING_GRACE_MS } from './collaboration'
+import { localTurnStatus } from './local'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
@@ -54,11 +55,16 @@ interface Watch {
   waiting?: { kind: Waiting; requests: Set<string | number> }
   off?: () => void
 }
+// External turn IDs are opaque data. Keep ordinary IDs readable without
+// allowing control characters or free-form instructions into the wake prompt.
+function displayTurn(turn: string) {
+  return /^[\w.:-]+$/.test(turn) ? turn : 'base64url:' + Buffer.from(turn).toString('base64url')
+}
 function audit(w: Watch, outcome: string) {
   console.info('[SessionDelegation]', {
     parent: w.caller.id,
     child: w.child,
-    turn: w.turn,
+    turn: displayTurn(w.turn),
     record: w.record?.id,
     group: w.record?.group,
     generation: w.record?.generation,
@@ -68,6 +74,7 @@ function audit(w: Watch, outcome: string) {
   })
 }
 const BUSY_RETRY_MS = 5_000
+const MAX_DELIVERY_ATTEMPTS = 3
 
 // Only live submissions install watches. No persisted record can start an Agent.
 export class DelegationWake {
@@ -75,6 +82,8 @@ export class DelegationWake {
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private flushing = new Set<string>()
   private readonly guard = new CollaborationGuard()
+  // Reminder attempts belong to the group, independently of its final results.
+  private readonly attempts = new WeakMap<Watch | Group, number>()
   private readonly edits = new Map<string, Promise<unknown>>()
   private disposed = false
   constructor(
@@ -134,8 +143,9 @@ export class DelegationWake {
     }
   }
 
-  unwatch(caller: Initiator, ids: string[]) {
+  unwatch(caller: Initiator, ids: string[], validate?: () => void) {
     return this.edit(caller, async () => {
+      validate?.()
       const items = [...this.watches.values()].filter(
         (w) =>
           w.caller.id === caller.id &&
@@ -155,8 +165,10 @@ export class DelegationWake {
     targets: { child: string; turn: string }[],
     mode: 'all' | 'each',
     finished: { child: string; turn: string }[],
+    validate: () => void,
   ) {
     return this.edit(caller, async () => {
+      validate()
       const items: Watch[] = targets.map(({ child, turn }) => {
         const key = watchKey({ parent: caller.id, origin: 'local', child, turn })
         return (
@@ -180,7 +192,7 @@ export class DelegationWake {
         }
       }
       for (const w of items) this.verifyTurn(w)
-      const result = await this.register(items, mode)
+      const result = await this.register(items, mode, undefined, validate)
       return { ...result, registered: Math.min(result.registered, targets.length) }
     })
   }
@@ -213,6 +225,7 @@ export class DelegationWake {
     items: Watch[],
     mode?: 'all' | 'each',
     subscribe?: (update: UpdateDelegation) => () => void,
+    validate?: () => void,
   ) {
     const first = items[0]
     const parent = first.caller.id
@@ -256,6 +269,7 @@ export class DelegationWake {
       }
       if (this.disposed || items.some((w) => w.ended === 'disabled'))
         throw new DelegationRefusal('unavailable', '盯防已停用')
+      validate?.()
       const runs = items.map((w) => this.verifyTurn(w))
       let group = items.find((w) => w.group)?.group
       let registered = 0
@@ -316,6 +330,7 @@ export class DelegationWake {
         if (pending?.since !== request.since) continue
         clearTimeout(pending.timer)
         w.approvals?.delete(request.id)
+        this.clearIdleTimer(w.caller.id)
       }
     }
   }
@@ -354,15 +369,7 @@ export class DelegationWake {
   run(run: AgentRuntimeRunRecord) {
     const { conversationId: id, runId } = run
     if (run.status === 'running' || run.status === 'cancelling') return
-    this.status(
-      id,
-      runId,
-      run.status === 'succeeded'
-        ? 'completed'
-        : run.status === 'cancelled'
-          ? 'interrupted'
-          : 'failed',
-    )
+    this.status(id, runId, localTurnStatus(run))
     this.schedule(id)
   }
   status(child: string, turn: string, status: DelegatedSessionStatus) {
@@ -452,6 +459,7 @@ export class DelegationWake {
     w.group?.members.delete(w)
     this.clearApprovals(w)
     w.ended = outcome
+    this.clearIdleTimer(w.caller.id)
     this.schedule(w.caller.id)
     w.off?.()
     if (outcome) audit(w, outcome)
@@ -467,11 +475,20 @@ export class DelegationWake {
     const from: Outcome[] = outcome === 'delivered' ? ['claimed'] : ['pending']
     void this.transition(items, from, outcome).catch(() => audit(items[0], 'record-failed'))
   }
-  private ready(parent: string) {
+  private ready(parent: string, state?: AgentRuntimeStateStore) {
     const batch: Delivery[] = []
     const groups = new Set<Group>()
     for (const w of this.watches.values()) {
       if (w.caller.id !== parent || !w.record) continue
+      // finishRun updates runtime state before the terminal event is forwarded.
+      // Reconcile the exact turn at each delivery barrier, including preparation.
+      if (state && !w.status && w.origin === 'local') {
+        const run = state.getRun(w.child, w.turn)
+        if (run?.workspaceKey === w.caller.path && localTurnStatus(run) !== 'running') {
+          this.clearApprovals(w)
+          w.status = localTurnStatus(run)
+        }
+      }
       if (w.group) groups.add(w.group)
       else if (w.status) batch.push({ watch: w, generation: w.record.generation, trigger: 'each' })
     }
@@ -490,6 +507,12 @@ export class DelegationWake {
       }
     }
     return batch
+  }
+
+  private clearIdleTimer(parent: string) {
+    if (!this.timers.has(parent) || this.ready(parent).length) return
+    clearTimeout(this.timers.get(parent))
+    this.timers.delete(parent)
   }
 
   private schedule(parent: string, delay = 60) {
@@ -515,9 +538,11 @@ export class DelegationWake {
   }
 
   private message(batch: Delivery[], state: AgentRuntimeStateStore) {
-    const lines = ['〔委派进展〕请核验后向用户汇总。审批卡和提问卡仅可由用户在子会话处理。']
+    const lines = [
+      '〔委派进展〕有 read 指令时，请先读取对应回复，核验后再向用户汇总。审批卡和提问卡仅可由用户在子会话处理。',
+    ]
     for (const { watch: w, trigger } of batch.slice(0, 20)) {
-      const entry = w.child + ' · 轮次 ' + w.turn + ' · '
+      const entry = w.child + ' · 轮次 ' + displayTurn(w.turn) + ' · '
       if (trigger === 'early-waiting') {
         lines.push('提前提醒：' + entry + '请用户前往子会话处理')
         continue
@@ -527,7 +552,9 @@ export class DelegationWake {
         continue
       }
       if (w.origin === 'codexhost') {
-        lines.push('codexhost_delegate_read ' + w.child + ' ' + w.status + ' · 轮次 ' + w.turn)
+        lines.push(
+          'codexhost_delegate_read ' + w.child + ' ' + w.status + ' · 轮次 ' + displayTurn(w.turn),
+        )
         continue
       }
       lines.push(
@@ -544,22 +571,26 @@ export class DelegationWake {
   private async flush(parent: string) {
     const state = this.state()
     if (!state || this.disposed || this.flushing.has(parent) || state.hasActiveRuns(parent)) return
-    const batch = this.ready(parent)
+    const batch = this.ready(parent, state)
     if (!batch.length) return
     this.flushing.add(parent)
     const caller = batch[0].watch.caller
     const latest = state.latestRunId(parent)
     const finals = batch.filter((item) => !item.reminder).map((item) => item.watch)
     const reminders = new Set(batch.flatMap((item) => (item.reminder ? [item.reminder] : [])))
-    const current = () => {
+    const runId = 'run-' + randomUUID()
+    const current = (phase: 'idle' | 'preparing' | 'failed' = 'idle') => {
+      const head = state.latestRunId(parent)
+      const ownRun = phase !== 'idle' && head === runId
       if (
         this.disposed ||
         this.edits.has(parent) ||
-        latest !== state.latestRunId(parent) ||
-        state.hasActiveRuns(parent)
+        (ownRun
+          ? state.getRun(parent, runId)?.status !== (phase === 'preparing' ? 'running' : 'failed')
+          : latest !== head || state.hasActiveRuns(parent))
       )
         return false
-      const now = this.ready(parent)
+      const now = this.ready(parent, state)
       return (
         now.length === batch.length &&
         batch.every(
@@ -571,14 +602,12 @@ export class DelegationWake {
         )
       )
     }
-    const settleReminders = (used: boolean) => {
-      for (const group of reminders) {
-        group.early = used ? 'used' : 'available'
-        if (used) for (const w of group.members) this.clearApprovals(w)
-      }
+    const settleReminder = (group: Group, used: boolean) => {
+      group.early = used ? 'used' : 'available'
+      if (used) for (const w of group.members) this.clearApprovals(w)
     }
     const notify = (reason: WakeNotificationReason) => {
-      settleReminders(true)
+      for (const group of reminders) settleReminder(group, true)
       this.finish(finals, 'notified')
       this.notify(caller, batch.length, reason)
     }
@@ -620,6 +649,7 @@ export class DelegationWake {
       let claimed: Watch[] = []
       let prepared = false
       let started = false
+      let failed = false
       try {
         if (finals.length) {
           const rows = await this.transition(finals, ['pending'], 'claimed')
@@ -638,14 +668,14 @@ export class DelegationWake {
           parent,
           caller.path,
           text,
-          { runtimeBinding, configuration, modelId, skills, continuity },
+          { runId, runtimeBinding, configuration, modelId, skills, continuity },
           { kind: 'wake' },
           '委派进展',
           undefined,
           {
             links: [...new Set(batch.map((item) => item.watch.child))],
-            current: () =>
-              current() &&
+            current: (preparing) =>
+              current(preparing ? 'preparing' : 'idle') &&
               (state.getSession(parent)?.workspaceKey ?? caller.path) === caller.path &&
               this.message(batch, state) === text,
             prepared: () => {
@@ -654,21 +684,41 @@ export class DelegationWake {
           },
         )
         started = true
-      } catch {
-        if (!prepared && current()) retry = BUSY_RETRY_MS
+      } catch (error) {
+        if (!prepared && current('failed')) {
+          retry = BUSY_RETRY_MS
+          failed = !(error instanceof DelegationRefusal && error.reason === 'busy')
+        }
         audit(batch[0].watch, prepared ? 'start-unknown' : 'not-started')
       } finally {
         if (started || prepared) {
           reservation.confirm()
-          settleReminders(true)
+          for (const group of reminders) settleReminder(group, true)
           if (started) this.finish(claimed, 'delivered')
           else for (const w of claimed) this.remove(w)
         } else {
           reservation.release()
-          settleReminders(false)
+          for (const group of reminders) settleReminder(group, false)
           if (claimed.length) {
             await this.transition(claimed, ['claimed'], 'pending')
             for (const w of claimed) if (w.ended) await this.transition([w], ['pending'], w.ended)
+          }
+          if (failed && current('failed')) {
+            // Count only actual failures, never a busy parent or a changed batch.
+            // A newly joined result must not inherit another result's retries.
+            const exhausted = (item: Watch | Group) => {
+              const count = (this.attempts.get(item) ?? 0) + 1
+              this.attempts.set(item, count)
+              return count >= MAX_DELIVERY_ATTEMPTS
+            }
+            const stopped = finals.filter(exhausted)
+            const early = new Set([...reminders].filter(exhausted))
+            for (const group of early) settleReminder(group, true)
+            this.finish(stopped, 'notified')
+            const count =
+              stopped.length +
+              batch.filter((item) => item.reminder && early.has(item.reminder)).length
+            if (count) this.notify(caller, count, 'unavailable')
           }
         }
       }
@@ -686,11 +736,6 @@ export class DelegationWake {
     void this.open.records
       .disable(origin)
       .catch(() => console.warn('[SessionDelegation]', { origin, outcome: 'disable-failed' }))
-    for (const parent of new Set(removed.map((w) => w.caller.id))) {
-      if (this.ready(parent).length) continue
-      clearTimeout(this.timers.get(parent))
-      this.timers.delete(parent)
-    }
   }
   dispose() {
     this.disposed = true

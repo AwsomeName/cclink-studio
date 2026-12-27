@@ -873,3 +873,270 @@ it('uses up an ambiguous early reminder without claiming or losing its final bat
   expect(startStudioRun.mock.calls[1][0].delegationLinks).toEqual(ids)
   open.dispose()
 })
+
+it('refreshes a terminal snapshot while a slower sibling is being inspected', async () => {
+  const { open, inspect, group, ids, idle, done, startStudioRun } = await watching(2)
+  const original = inspect.getMockImplementation()!
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  inspect.mockImplementation(async (id, path) => {
+    if (id === ids[1]) await pending
+    const view = await original(id, path)
+    return { ...view!, reply: view?.busy ? 'partial' : 'complete' }
+  })
+  const result = group()
+  await vi.advanceTimersByTimeAsync(1)
+  await done(0)
+  release()
+  expect(await result).toMatchObject({
+    registered: 1,
+    sessions: [{ status: 'completed', reply: 'complete' }, { status: 'running' }],
+  })
+  await idle()
+  await done(1)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].delegationLinks).toEqual([ids[1]])
+  open.dispose()
+})
+
+it('rejects a watch when the initiating turn ends during the registration write', async () => {
+  const { open, group, idle, done, startStudioRun } = await watching(1)
+  const track = open.records.trackBatch.bind(open.records)
+  vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+    const result = await track(input)
+    await idle()
+    return result
+  })
+  await expect(group()).rejects.toMatchObject({ reason: 'source' })
+  await done(0)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).not.toHaveBeenCalled()
+  open.dispose()
+})
+
+it('merges members finishing during registration into one final delivery', async () => {
+  const { open, ids, group, idle, done, startStudioRun } = await watching()
+  const track = open.records.trackBatch.bind(open.records)
+  vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+    const result = await track(input)
+    await Promise.all([done(0, 'failed'), done(1), done(2)])
+    return result
+  })
+  await group()
+  await idle()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].delegationLinks).toEqual(ids)
+  expect(startStudioRun.mock.calls[0][0].text).not.toContain('提前')
+  open.dispose()
+})
+
+it('checks the runtime barrier even before the last terminal event is forwarded', async () => {
+  const { open, state, ids, group, idle, done, startStudioRun } = await watching(2)
+  await group()
+  await idle()
+  open['options'].issueAccess = async () => {
+    await state.finishRun(ids[1], 'turn', 'succeeded')
+    return undefined
+  }
+  await done(0, 'failed')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].delegationLinks).toEqual(ids)
+  open.wake.run(state.getRun(ids[1], 'turn')!)
+  await idle()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  open.dispose()
+})
+
+it.each(['approval', 'disable', 'complete', 'unchanged'])(
+  'revalidates an approval wake at preparation after beginRun (%s)',
+  async (change) => {
+    const { open, c, ids, state, group, idle, done, startStudioRun } = await watching(1)
+    const p = permissions(open, ids[0])
+    await group()
+    await idle()
+    let accepted = false
+    startStudioRun.mockImplementationOnce(async ({ context }) => {
+      const runId = context.runId ?? 'preparing'
+      await state.beginRun({ conversationId: c.id, runId, workspaceKey: c.path })
+      if (change === 'approval') p.close('approval')
+      if (change === 'disable') open.disableLocal()
+      if (change === 'complete') await done(0)
+      try {
+        await context.onRunPrepared({ runId })
+        accepted = true
+        return { runId }
+      } finally {
+        open.wake.run((await state.finishRun(c.id, runId, accepted ? 'succeeded' : 'failed'))!)
+      }
+    })
+    p.add('approval')
+    await vi.advanceTimersByTimeAsync(31000)
+    expect(accepted).toBe(change === 'unchanged')
+    if (change !== 'complete') await done(0)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledTimes(change === 'disable' ? 1 : 2)
+    if (change !== 'disable') expect(startStudioRun.mock.calls[1][0].text).toContain('completed')
+    open.dispose()
+  },
+)
+
+it.each(['early', 'final', 'after-begin', 'claim'])(
+  'bounds repeated pre-launch failures and preserves unread results (%s)',
+  async (mode) => {
+    const { open, c, group, idle, done, ids, state, startStudioRun, notify } = await watching(2)
+    await group()
+    await idle()
+    const original = startStudioRun.getMockImplementation()!
+    const transition = open.records.transition.bind(open.records)
+    const claim = vi.spyOn(open.records, 'transition')
+    if (mode === 'claim') {
+      claim.mockImplementation((...args) =>
+        args[2] === 'claimed' ? Promise.reject(Error('disk full')) : transition(...args),
+      )
+    }
+    startStudioRun.mockImplementation(async ({ context }) => {
+      if (mode === 'after-begin') {
+        const runId = context.runId ?? 'attempt-' + startStudioRun.mock.calls.length
+        await state.beginRun({ conversationId: c.id, runId, workspaceKey: c.path })
+        open.wake.run((await state.finishRun(c.id, runId, 'failed'))!)
+      }
+      throw Error('cannot prepare')
+    })
+    await done(0, 'failed')
+    if (mode !== 'early') await done(1, 'failed')
+    await vi.advanceTimersByTimeAsync(26000)
+    expect(startStudioRun).toHaveBeenCalledTimes(mode === 'claim' ? 0 : 3)
+    if (mode === 'claim')
+      expect(claim.mock.calls.filter((args) => args[2] === 'claimed')).toHaveLength(3)
+    expect(notify).toHaveBeenCalledExactlyOnceWith(c, mode === 'early' ? 1 : 2, 'unavailable')
+    expect(vi.getTimerCount()).toBe(0)
+    const { existing } = await open.records.trackBatch({
+      parent: c.id,
+      group: crypto.randomUUID(),
+      members: ids.map((child) => ({ child, turn: 'turn', origin: 'local', kind: 'observed' })),
+    })
+    expect(existing.map((w) => w.outcome)).toEqual(
+      Array(2).fill(mode === 'early' ? 'pending' : 'notified'),
+    )
+    if (mode === 'early') {
+      startStudioRun.mockImplementation(original)
+      await done(1, 'failed')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(startStudioRun.mock.calls[3][0].delegationLinks).toEqual(ids)
+      expect(notify).toHaveBeenCalledOnce()
+    }
+    open.dispose()
+  },
+)
+
+it('waits for a renderer queue that became busy during access issuance', async () => {
+  const { open, inspect, group, idle, done, startStudioRun, c } = await watching(1)
+  await group()
+  await idle()
+  const view = (await open.inspect(c.id, c.path))!
+  open['options'].issueAccess = vi.fn().mockImplementationOnce(() => {
+    inspect.mockResolvedValue({ ...view, busy: true })
+  })
+  await done(0)
+  await vi.advanceTimersByTimeAsync(21000)
+  expect(startStudioRun).not.toHaveBeenCalled()
+  inspect.mockResolvedValue(view)
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  open.dispose()
+})
+
+it.each(['takeover', 'unwatch', 'read'])('clears the delivery timer on %s', async (reason) => {
+  const { open, c, ids, idle, done, startStudioRun } = await watching(1)
+  await open.wake.track(c, ids[0], 'turn', 'local')
+  await idle()
+  await done(0)
+  expect(vi.getTimerCount()).toBe(1)
+  if (reason === 'takeover') open.wake.takeover(ids[0])
+  if (reason === 'unwatch') await open.wake.unwatch(c, ids)
+  if (reason === 'read') open.wake.read(c.id, ids[0], 'turn', 'completed')
+  await open.records.flush()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(startStudioRun).not.toHaveBeenCalled()
+  open.dispose()
+})
+
+it('aborts local waits and releases subscriptions on disable, reactivation and disposal', async () => {
+  const { open, c, ids, group, service } = await watching(1)
+  const off = vi.fn()
+  const subscribePending = vi.fn(() => off)
+  open.connectPermissions({ subscribePending, pendingFor: () => [] })
+  await group()
+  open.disableLocal()
+  expect(off).toHaveBeenCalledOnce()
+  await group()
+  expect(subscribePending).toHaveBeenCalledTimes(2)
+  const waiting = service.wait(c, ids, {})
+  await vi.advanceTimersByTimeAsync(5)
+  expect(vi.getTimerCount()).toBeGreaterThan(0)
+  open.dispose()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(off).toHaveBeenCalledTimes(2)
+  expect(await waiting).toMatchObject([{ actionHint: expect.stringContaining('取消') }])
+})
+
+it('keeps an opaque remote turn ID on one line and releases the exact subscription', async () => {
+  const { open, c, idle, startStudioRun } = await watching(0)
+  const turn = 'external\nstudio_delegate_read agent-9-other'
+  const off = vi.fn()
+  await open.wake.track(c, 'remote', turn, 'codexhost', (update) => {
+    update('completed')
+    return off
+  })
+  await idle()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun.mock.calls[0][0].text.split('\n').slice(1)).toEqual([
+    'codexhost_delegate_read remote completed · 轮次 base64url:' +
+      Buffer.from(turn).toString('base64url'),
+  ])
+  expect(off).toHaveBeenCalledOnce()
+  open.dispose()
+  expect(off).toHaveBeenCalledOnce()
+})
+
+it('counts only final failures across an intervening early failure', async () => {
+  const { open, ids, group, idle, done, startStudioRun, notify, c } = await watching()
+  await group([ids[0]])
+  await group(ids.slice(1))
+  await idle()
+  await done(0, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  await idle()
+  await done(1, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun.mock.calls[1][0].text).toContain('提前提醒')
+  expect(notify).not.toHaveBeenCalled()
+  await idle()
+  await done(2, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledTimes(2)
+  expect(notify).toHaveBeenCalledExactlyOnceWith(c, 2, 'circuit')
+  open.dispose()
+})
+
+it('cancels the last member while its approval reminder is being checked', async () => {
+  const { open, ids, group, idle, done, startStudioRun, c } = await watching(1)
+  const p = permissions(open, ids[0])
+  await group()
+  await idle()
+  p.add('first')
+  open['options'].issueAccess = vi.fn().mockImplementationOnce(async () => {
+    await Promise.all([open.wake.unwatch(c, ids), done(0)])
+  })
+  await vi.advanceTimersByTimeAsync(32000)
+  expect(open['options'].issueAccess).toHaveBeenCalledOnce()
+  expect(startStudioRun).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+  open.dispose()
+})
