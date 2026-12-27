@@ -1,5 +1,16 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, open, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  open,
+  readdir,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -91,6 +102,20 @@ describe('legacy Markdown asset cleanup', () => {
 
   const save = (content = source) =>
     service.saveTextDocument({ filePath: documentPath, content, force: true })
+
+  it('rechecks write permissions before replacing a file even during a forced save', async () => {
+    afterMigration(() => chmod(documentPath, 0o444))
+    await expect(save('changed')).rejects.toMatchObject({ code: 'EACCES' })
+    expect(await readFile(documentPath, 'utf8')).toBe(source)
+    expect((await stat(documentPath)).mode & 0o777).toBe(0o444)
+    expect(await leftovers()).toEqual([])
+  })
+
+  it('preserves group and execute permissions across an atomic replacement', async () => {
+    await chmod(documentPath, 0o760)
+    expect((await save('changed')).status).toBe('saved')
+    expect((await stat(documentPath)).mode & 0o777).toBe(0o760)
+  })
 
   /** The migrated originals saving put away, by file name. */
   async function retired(): Promise<Record<string, string>> {

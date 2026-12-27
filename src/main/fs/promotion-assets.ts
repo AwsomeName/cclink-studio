@@ -97,8 +97,20 @@ export async function runPromotionAssets(
         const folder = entry.name
         const counts = { image: 0, gif: 0, video: 0 }
         const assets: PromotionAsset[] = []
+        let outdatedCount = 0
+        let metadataError: string | undefined
         try {
-          for (const item of await fs.readDir(await directory(folder))) {
+          const items = await fs.readDir(await directory(folder), { showHiddenFiles: true })
+          const marked = new Map<string, string>()
+          if (items.some((item) => item.name === ASSET_METADATA)) {
+            try {
+              for (const { name, revision } of (await metadata(folder)).outdated)
+                marked.set(name, revision)
+            } catch {
+              metadataError = metadataProblem
+            }
+          }
+          for (const item of items) {
             const kind = assetKind(item.name)
             if (
               !kind ||
@@ -107,9 +119,13 @@ export async function runPromotionAssets(
               !assetNameSchema.safeParse(item.name).success
             )
               continue
-            if (selected === entry) {
+            // Only stat marked items outside the open folder. Replaced files lose their flag.
+            if (selected === entry || marked.has(item.name)) {
               try {
-                assets.push({ ...(await inspect(folder, item.name)), kind, outdated: false })
+                const asset = await inspect(folder, item.name)
+                const outdated = marked.get(item.name) === asset.revision
+                if (outdated) outdatedCount++
+                if (selected === entry) assets.push({ ...asset, kind, outdated })
               } catch (error) {
                 warnings.push(`${item.name} · ${message(error)}`)
                 continue
@@ -121,7 +137,7 @@ export async function runPromotionAssets(
           warnings.push(`${folder} · ${message(error)}`)
           continue
         }
-        result.folders.push({ name: folder, counts })
+        result.folders.push({ name: folder, counts, ...(outdatedCount && { outdatedCount }) })
         if (selected !== entry) continue
         const detail: Selected = { folder, document: null, assets }
         try {
@@ -130,12 +146,7 @@ export async function runPromotionAssets(
         } catch (error) {
           detail.documentError = message(error)
         }
-        try {
-          const state = new Map((await metadata(folder)).outdated.map((a) => [a.name, a.revision]))
-          for (const asset of assets) asset.outdated = state.get(asset.name) === asset.revision
-        } catch {
-          detail.metadataError = metadataProblem
-        }
+        if (metadataError) detail.metadataError = metadataError
         result.selected = detail
       }
       return result

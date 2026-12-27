@@ -12,6 +12,10 @@ import { MAX_PASTE_FILES } from '@shared/local-open'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useTabStore } from '../../stores/tab-store'
+import {
+  getWorkspaceOwnerRevision,
+  useWorkspacePersistenceStore,
+} from '../../utils/workspace-state'
 import { promotionPage, type PromotionStage } from './promotion-stages'
 
 type Filter = AssetKind | 'all' | 'doc'
@@ -78,8 +82,18 @@ export function goToTopics(ref: LocalWorkspaceRef, featureId: string) {
   window.dispatchEvent(new CustomEvent(topicSourceEvent, { detail: source }))
 }
 
-function createLibrary(ref: LocalWorkspaceRef, generation: number) {
-  const current = () => isWorkspaceTargetCurrent({ ref, generation })
+// Keep only unsaved edits in renderer memory. A new activation must rescan the disk
+// and compare it with the draft's original hash, never reuse an old IPC result.
+const retainedEdits = new Map<string, { folder: string; drafts: Map<string, Draft> }>()
+
+function createLibrary(
+  ref: LocalWorkspaceRef,
+  generation: number,
+  ownerRevision: number,
+  ownerKey: string | null,
+) {
+  const key = JSON.stringify([ownerKey, ref.path])
+  const current = () => isWorkspaceTargetCurrent({ ref, generation, ownerRevision })
   const request = async (command: Command) => {
     const result = await window.cclinkStudio.fs.promotionAssets({
       workspacePath: ref.path,
@@ -89,13 +103,16 @@ function createLibrary(ref: LocalWorkspaceRef, generation: number) {
     return result
   }
   return createStore<LibraryState>((set, get) => ({
-    drafts: new Map(),
+    drafts: retainedEdits.get(key)?.drafts ?? new Map(),
     filter: 'all',
     busy: false,
     edit(folder, draft) {
+      if (!current()) return
       const drafts = new Map(get().drafts)
       if (draft) drafts.set(folder, draft)
       else drafts.delete(folder)
+      if (drafts.size) retainedEdits.set(key, { folder, drafts })
+      else retainedEdits.delete(key)
       set({ drafts })
     },
     async run(command) {
@@ -110,8 +127,11 @@ function createLibrary(ref: LocalWorkspaceRef, generation: number) {
           if (command.action === 'save') get().edit(command.folder)
           if (command.action === 'create' || command.action === 'import') set({ filter: 'all' })
         }
-        const result = await request({ action: 'scan', folder: command.folder })
+        const folder = command.folder ?? retainedEdits.get(key)?.folder
+        const result = await request({ action: 'scan', folder })
         if (!current()) return false
+        const edits = retainedEdits.get(key)
+        if (edits && result.library?.selected) edits.folder = result.library.selected.folder
         set({ library: result.library, error: [...warnings, ...result.warnings].join('\n') })
         if (command.action === 'create') openPromotionPage(ref, 'assets')
         return true
@@ -148,17 +168,23 @@ function createLibrary(ref: LocalWorkspaceRef, generation: number) {
   }))
 }
 
-// Sidebar and tab mount independently. Share one projection and drafts per workspace activation.
+// Sidebar and tab mount independently. Share one projection per workspace activation.
 const libraries = new WeakMap<
   LocalWorkspaceRef,
-  { generation: number; store: ReturnType<typeof createLibrary> }
+  { generation: number; ownerRevision: number; store: ReturnType<typeof createLibrary> }
 >()
 export function useAssetLibrary(ref: LocalWorkspaceRef) {
   const generation = useWorkspaceStore((s) => s.generation)
   const committing = useWorkspaceStore((s) => s.committing)
+  const ownerKey = useWorkspacePersistenceStore((s) => s.ownerKey)
+  const ownerRevision = getWorkspaceOwnerRevision()
   let entry = libraries.get(ref)
-  if (!entry || entry.generation !== generation) {
-    entry = { generation, store: createLibrary(ref, generation) }
+  if (!entry || entry.generation !== generation || entry.ownerRevision !== ownerRevision) {
+    entry = {
+      generation,
+      ownerRevision,
+      store: createLibrary(ref, generation, ownerRevision, ownerKey),
+    }
     libraries.set(ref, entry)
   }
   const { store } = entry

@@ -254,6 +254,7 @@
   margin-bottom: 3px;
 }
 .pa-columns > div:last-child strong,
+.pa-side .pa-folder .pa-outdated-count,
 .pa-main .pa-warning,
 .pa-side .pa-warning {
   color: var(--pa-warn);

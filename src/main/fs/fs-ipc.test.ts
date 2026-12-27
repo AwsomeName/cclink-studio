@@ -1,11 +1,17 @@
 import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FileService } from './file-service'
+import { ASSET_LIBRARY } from '../../shared/promotion-assets'
+import { registerDialogIpc } from '../ipc/dialog-ipc'
+import { FileService } from './file-service'
 import type { SettingsService } from '../settings/settings-service'
 
 const mockIpcMain = vi.hoisted(() => ({
   handle: vi.fn(),
   showMessageBox: vi.fn(),
+  showOpenDialog: vi.fn(),
   fromWebContents: vi.fn(),
 }))
 const trustedRendererGuard = {
@@ -17,7 +23,10 @@ const trustedRendererGuard = {
 vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
   shell: { openPath: vi.fn() },
-  dialog: { showMessageBox: mockIpcMain.showMessageBox },
+  dialog: {
+    showMessageBox: mockIpcMain.showMessageBox,
+    showOpenDialog: mockIpcMain.showOpenDialog,
+  },
   BrowserWindow: { fromWebContents: mockIpcMain.fromWebContents },
 }))
 
@@ -202,6 +211,49 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     ).toThrow()
     expect(fs.getCurrentAccessRoot).not.toHaveBeenCalled()
     expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(3)
+  })
+
+  it('requires a fresh native selection before importing the same file into another project', async () => {
+    const temp = await realpath(await mkdtemp(join(tmpdir(), 'promotion-picker-')))
+    try {
+      const sender = createSender()
+      const a = join(temp, 'a')
+      const b = join(temp, 'b')
+      const source = join(temp, 'demo.png')
+      const target = join(b, ASSET_LIBRARY, 'demo', 'demo.png')
+      await mkdir(a)
+      await mkdir(join(b, ASSET_LIBRARY, 'demo'), { recursive: true })
+      await writeFile(source, 'chosen')
+      let activation = { workspacePath: a, generation: 1 }
+      const guard = { ...trustedRendererGuard, workspaceActivation: () => activation }
+      const fs = new FileService({
+        getActiveWorkspace: () => activation.workspacePath,
+        machineBrowse: { protectedRoots: [] },
+      })
+      registerFsIpc(fs, {} as SettingsService, guard as never)
+      registerDialogIpc({ isDestroyed: () => false } as never, guard as never, () => fs)
+      const pick = () => {
+        mockIpcMain.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [source] })
+        return getHandler('dialog:showOpenDialog')({ sender }, {})
+      }
+      const importInB = () =>
+        getHandler('fs:promotionAssets')({ sender }, 2, {
+          workspacePath: b,
+          command: { action: 'import', folder: 'demo', paths: [source] },
+        })
+      await pick()
+      activation = { workspacePath: b, generation: 2 }
+      await expect(importInB()).resolves.toMatchObject({
+        success: false,
+        error: { message: expect.stringContaining('重新选择') },
+      })
+      await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' })
+      await pick()
+      await expect(importInB()).resolves.toEqual({ success: true, warnings: [] })
+      expect(await readFile(target, 'utf8')).toBe('chosen')
+    } finally {
+      await rm(temp, { recursive: true, force: true })
+    }
   })
 
   it('only scans the active local product, dropping results after a workspace switch', async () => {

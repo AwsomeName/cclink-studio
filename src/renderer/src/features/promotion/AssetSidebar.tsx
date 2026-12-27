@@ -78,7 +78,7 @@ export function AssetSidebar({ workspaceRef }: { workspaceRef: LocalWorkspaceRef
       <div className="pa-caption">
         核心功能 <span>{folders.length}</span>
       </div>
-      {folders.map(({ name, counts }) => (
+      {folders.map(({ name, counts, outdatedCount }) => (
         <button
           type="button"
           key={name}
@@ -92,6 +92,7 @@ export function AssetSidebar({ workspaceRef }: { workspaceRef: LocalWorkspaceRef
           <span>
             <strong>{name}/</strong>
             <small>{stats(counts)}</small>
+            {outdatedCount && <small className="pa-outdated-count">{outdatedCount} 项需重录</small>}
             {drafts.has(name) && <small>说明未保存</small>}
           </span>
         </button>

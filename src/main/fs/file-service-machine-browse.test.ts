@@ -428,6 +428,18 @@ it('only lets the local workbench follow file aliases in the same project from i
   expect(agent.find((entry) => entry.name === 'internal')?.symbolicLink?.error).toBeTruthy()
 })
 
+it('revokes file selections even on a return to the same project, keeping directory grants', async () => {
+  const fs = service()
+  const source = join(outside, 'note.md')
+  fs.registerPickerSelection(7, [source], 'file-read')
+  fs.registerPickerSelection(7, [outside], 'workspace')
+  fs.invalidateFilePickerGrants()
+  expect(fs.canActivateWorkspace(7, outside)).toBe(true)
+  await expect(
+    fs.withAccess({ rendererId: 7 }, () => fs.importPickedFiles(workspace, workspace, [source])),
+  ).rejects.toThrow('重新选择')
+})
+
 it('rejects a changed canonical picker target and an expired workspace selection', async () => {
   const fs = service()
   const path = join(outside, 'planned.md')
@@ -440,7 +452,7 @@ it('rejects a changed canonical picker target and an expired workspace selection
   await expect(save()).rejects.toThrow('LINK_CHANGED')
   expect(await readFile(path, 'utf8')).toBe('# note')
   const other = await fs.captureEditorSaveTarget(7, join(outside, 'other.md'))
-  fs.invalidatePickerWrites()
+  fs.invalidateFilePickerGrants()
   await expect(
     fs.withAccess({ rendererId: 7 }, () =>
       fs.saveTextDocument({

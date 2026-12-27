@@ -1,10 +1,13 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises'
@@ -68,6 +71,32 @@ it('does not write on scan, initializes once and preserves exact Markdown with c
   expect(await readFile(join(dir, FEATURE_DOCUMENT), 'utf8')).toBe(save.content)
   expect((await scan()).selected?.document?.content).toBe(save.content)
 })
+
+it.each([FEATURE_DOCUMENT, ASSET_METADATA])(
+  'rejects replacing read-only %s and preserves private permissions on save',
+  async (name) => {
+    await create()
+    const path = join(dir, name)
+    await writeFile(join(dir, 'demo.png'), 'image')
+    await writeFile(join(dir, ASSET_METADATA), '{"version":1,"outdated":[]}')
+    const { document, assets } = (await scan()).selected!
+    const command: PromotionAssetsInput['command'] =
+      name === FEATURE_DOCUMENT
+        ? { action: 'save', folder, content: 'updated', expectedHash: document!.hash }
+        : { action: 'mark', folder, name: 'demo.png', revision: assets[0].revision, outdated: true }
+    const original = await readFile(path, 'utf8')
+    await chmod(path, 0o444)
+    expect(await run(command)).toMatchObject({ success: false, error: { code: 'EACCES' } })
+    expect(await readFile(path, 'utf8')).toBe(original)
+    expect((await stat(path)).mode & 0o777).toBe(0o444)
+    expect((await readdir(dir)).filter((entry) => entry.endsWith('.tmp'))).toEqual([])
+
+    await chmod(path, 0o600)
+    expect(await run(command)).toMatchObject({ success: true })
+    expect(await readFile(path, 'utf8')).not.toBe(original)
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+  },
+)
 
 it('rejects other workspaces, traversal, internal and external symlinks at every level', async () => {
   expect(await run({ action: 'scan' }, temp)).toMatchObject({ success: false })
@@ -166,12 +195,23 @@ it('serializes flags, survives reopening and never alters original media', async
   }))
   await Promise.all(mark.map((cmd) => run(cmd)))
   files = new FileService({ getActiveWorkspace: () => root })
-  expect((await scan()).selected!.assets.map((a) => a.outdated)).toEqual([true, true])
+  const reopened = await scan()
+  expect(reopened.selected!.assets.map((a) => a.outdated)).toEqual([true, true])
+  expect(reopened.folders[0].outdatedCount).toBe(2)
   await run({ ...mark[0], outdated: false })
   expect((await scan()).selected!.assets.map((a) => a.outdated)).toEqual([false, true])
   expect(await readFile(join(dir, 'a.gif'), 'utf8')).toBe('media')
+  await run({ action: 'create', folder: '00-other' })
+  const other = await scan()
+  expect(other.selected!.folder).toBe('00-other')
+  expect(other.folders.find((item) => item.name === folder)?.outdatedCount).toBe(1)
   await writeFile(join(dir, 'b.mp4'), 'new capture')
-  expect((await scan()).selected!.assets[1].outdated).toBe(false)
+  expect((await scan()).folders.some((item) => item.outdatedCount)).toBe(false)
+  const refreshed = await run({ action: 'scan', folder })
+  expect(refreshed).toMatchObject({
+    success: true,
+    library: { selected: { assets: [{ outdated: false }, { outdated: false }] } },
+  })
 })
 
 it('requires confirmation, rechecks the displayed file and uses system trash', async () => {

@@ -20,6 +20,7 @@ import { machineEntryProtected, machineWriteProtected } from './machine-access'
 import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import {
+  access,
   cp,
   lstat,
   mkdir,
@@ -169,6 +170,8 @@ export interface AuthorizedFileSnapshot {
 }
 
 interface PickerCapability {
+  /** File reads belong to the local project active at native selection time. */
+  workspacePath?: string | null
   saveAsId?: string
   selectedPath?: string
   expectedHash?: string | null
@@ -250,6 +253,7 @@ export class FileService {
     kind: PickerCapability['kind'],
   ): void {
     const expiresAt = this.now() + FILE_PICKER_CAPABILITY_TTL_MS
+    const workspacePath = kind === 'file-read' ? this.getActiveWorkspace() : undefined
     const existing = this.getLivePickerCapabilities(rendererId)
     for (const selectedPath of paths) {
       const path = resolve(selectedPath)
@@ -264,6 +268,7 @@ export class FileService {
         existing.push({
           path,
           kind,
+          workspacePath,
           expiresAt,
           remainingUses: FILE_PICKER_CAPABILITY_MAX_USES,
         })
@@ -278,11 +283,11 @@ export class FileService {
     this.activatedWorkspacePaths.set(rendererId, known)
   }
 
-  invalidatePickerWrites(): void {
+  invalidateFilePickerGrants(): void {
     for (const [rendererId, grants] of this.pickerCapabilities) {
       this.pickerCapabilities.set(
         rendererId,
-        grants.filter((item) => item.kind !== 'file-write'),
+        grants.filter((item) => item.kind === 'workspace'),
       )
     }
   }
@@ -793,7 +798,10 @@ export class FileService {
 
   private getLivePickerCapabilities(rendererId: number): PickerCapability[] {
     const live = (this.pickerCapabilities.get(rendererId) ?? []).filter(
-      (capability) => capability.expiresAt > this.now() && capability.remainingUses > 0,
+      (capability) =>
+        capability.expiresAt > this.now() &&
+        capability.remainingUses > 0 &&
+        (capability.kind !== 'file-read' || capability.workspacePath === this.getActiveWorkspace()),
     )
     this.pickerCapabilities.set(rendererId, live)
     return live
@@ -1013,14 +1021,26 @@ export class FileService {
     return canonical
   }
 
-  private async assertWritableLeaf(path: string): Promise<void> {
+  private async assertWritableLeaf(path: string) {
     try {
-      if ((await lstat(path)).isSymbolicLink()) {
+      const entry = await lstat(path)
+      if (entry.isSymbolicLink()) {
         throw new Error('LINK_NOT_FILE: 不支持直接写入文件符号链接')
       }
+      return entry
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
+  }
+
+  // A writable parent allows rename even when writing the existing file is forbidden.
+  private async replacementMode(path: string): Promise<number> {
+    const entry = await this.assertWritableLeaf(path)
+    if (!entry?.isFile()) throw Error('保存目标已变化，请重新读取文件')
+    if (!(entry.mode & 0o222))
+      throw Object.assign(Error('文件为只读，无法保存'), { code: 'EACCES' })
+    await access(path, fsConstants.W_OK)
+    return entry.mode & 0o777
   }
 
   private canOpenTreeFileLink(target: string, root: string | null): boolean {
@@ -1707,6 +1727,7 @@ export class FileService {
         return { status: 'conflict', current }
       }
 
+      const mode = current ? await this.replacementMode(diskPath) : undefined
       // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
       // its metadata comment in front of them and create an asset manifest beside the task.
       const prepared =
@@ -1718,8 +1739,15 @@ export class FileService {
           : null
       const content = prepared?.content ?? input.content
       const tempPath = join(dirname(diskPath), `.${basename(safe)}.${randomUUID()}.tmp`)
+      const temp = await open(tempPath, 'wx', mode === undefined ? 0o666 : 0o600)
       try {
-        await writeFile(tempPath, content, 'utf-8')
+        try {
+          await temp.writeFile(content, 'utf8')
+          // fchmod restores the exact permission bits even under a restrictive umask.
+          if (mode !== undefined) await temp.chmod(mode)
+        } finally {
+          await temp.close()
+        }
         await this.validatePath(safe, 'write')
         if ((await realpath(dirname(safe))) !== (await realpath(dirname(diskPath)))) {
           throw new Error('LINK_CHANGED: 保存期间目录目标发生变化')
@@ -1733,13 +1761,16 @@ export class FileService {
             return { status: 'conflict', current: latest }
           }
         }
-        if (!input.force && input.expectedHash === null) {
+        if (mode === undefined) {
           const published = await publishNewFile(tempPath, diskPath)
           await unlink(tempPath).catch(() => {})
           if (!published) {
             return { status: 'conflict', current: await readTextDocumentIfExists(safe) }
           }
         } else {
+          if ((await this.replacementMode(diskPath)) !== mode)
+            throw Error('保存期间文件权限已变化，请重新确认后再保存')
+          callerContext?.assertCurrent?.()
           await rename(tempPath, diskPath)
         }
         if (prepared) await this.markdownDocuments.finalizeSave(prepared)
@@ -2339,7 +2370,12 @@ export class FileService {
       paths.some(
         (path) =>
           !isAbsolute(path) ||
-          !grants.some((grant) => grant.kind === 'file-read' && grant.path === resolve(path)),
+          !grants.some(
+            (grant) =>
+              grant.kind === 'file-read' &&
+              grant.workspacePath === workspacePath &&
+              grant.path === resolve(path),
+          ),
       )
     )
       throw Error('请通过系统文件选择器重新选择素材')

@@ -73,6 +73,7 @@ export const promotionAssetsInputSchema = z.strictObject({
 const folderSummary = z.object({
   name: folder,
   counts: z.object({ image: z.number(), gif: z.number(), video: z.number() }),
+  outdatedCount: z.number().int().positive().optional(),
 })
 const asset = z.object({
   name: mediaName,

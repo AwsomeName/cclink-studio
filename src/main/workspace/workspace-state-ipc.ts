@@ -92,7 +92,7 @@ export function registerWorkspaceStateIpc(
   }
   const memory = new WorkspaceMemory()
   const unsubscribe = workspaceStateService.onActiveWorkspaceChanged?.(() => {
-    fileService?.invalidatePickerWrites()
+    fileService?.invalidateFilePickerGrants()
     memory.dispose()
   })
   trustedRendererGuard.ipcRegistrations?.onDispose(() => {

@@ -8,7 +8,7 @@ import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { PromotionSidebar } from './PromotionSidebar'
 import { PromotionInfoTab } from './PromotionInfoTab'
-import { takeTopicSource, topicSourceEvent } from './asset-library'
+import { openPromotionPage, takeTopicSource, topicSourceEvent } from './asset-library'
 
 const container = document.createElement('div')
 let root: ReturnType<typeof createRoot>
@@ -164,6 +164,64 @@ it('keeps unsaved drafts separate, submits the original hash and retains the dra
   expect(find('textarea')).toBeNull()
 })
 
+it('restores the edited folder and original draft per project, including external conflicts', async () => {
+  let hashA = 'a'.repeat(64)
+  const hashB = 'b'.repeat(64)
+  promotionAssets.mockImplementation(async ({ workspacePath, command }: PromotionAssetsInput) => {
+    if (command.action !== 'scan') return { success: true, warnings: [] }
+    const data = library(command.folder)
+    data.selected!.document!.hash = workspacePath === '/a' ? hashA : hashB
+    return response(data)
+  })
+  const activate = async (path: string) => {
+    await act(async () => {
+      const ref = localWorkspaceRef(path)
+      useTabStore.setState(useTabStore.getInitialState())
+      useWorkspaceStore.setState((state) => ({
+        activeWorkspaceRef: ref,
+        generation: state.generation + 1,
+      }))
+      openPromotionPage(ref, 'assets')
+    })
+  }
+  const value = () => (find('.pa-doc textarea') as HTMLTextAreaElement).value
+  await activate('/a')
+  await mount()
+  for (const path of ['/a', '/b']) {
+    if (path === '/b') await activate(path)
+    await click('.pa-folder[aria-pressed=false]')
+    expect(find('.pa-doc textarea')).toBeNull()
+    await click('.pa-doc .pa-end')
+    await fill('.pa-doc textarea', 'draft ' + path)
+  }
+  await activate('/a')
+  expect(find('.pa-path').textContent).toContain(second)
+  expect(value()).toBe('draft /a')
+  expect(find('.pa-doc [type=submit]').hasAttribute('disabled')).toBe(false)
+  await activate('/b')
+  expect(value()).toBe('draft /b')
+  hashA = 'c'.repeat(64)
+  await click('.pa-doc [type=submit]')
+  expect(find('.pa-doc textarea')).toBeNull()
+  await activate('/a')
+  expect(value()).toBe('draft /a')
+  expect(find('.pa-doc [role=alert]').textContent).toContain('磁盘上的说明已变化')
+  expect(find('.pa-doc [type=submit]').hasAttribute('disabled')).toBe(true)
+  await click('.pa-doc .pa-end')
+  await activate('/b')
+  expect(find('.pa-doc textarea')).toBeNull()
+  await activate('/a')
+  expect(find('.pa-doc textarea')).toBeNull()
+  expect(promotionAssets.mock.calls.filter(([input]) => input.command.action === 'save')).toEqual([
+    [
+      {
+        workspacePath: '/b',
+        command: { action: 'save', folder: second, content: 'draft /b', expectedHash: hashB },
+      },
+    ],
+  ])
+})
+
 it('loads real preview URLs lazily, filters, copies a relative reference and requests guarded actions', async () => {
   await mount()
   await click('.pa-folder')
@@ -180,11 +238,14 @@ it('loads real preview URLs lazily, filters, copies a relative reference and req
   expect(copy).toHaveBeenCalledWith('宣发素材库/' + first + '/演示.mp4')
   const marked = library()
   marked.selected!.assets[2].outdated = true
+  marked.folders[0].outdatedCount = 1
   promotionAssets
     .mockResolvedValueOnce({ success: true, warnings: [] })
     .mockResolvedValueOnce(response(marked))
   await click('.pa-drawer > button:not(.pa-primary):not(.pa-delete)')
   expect(find('.pa-expired').textContent).toBe('已过期需重录')
+  expect(find('.pa-folder .pa-outdated-count').textContent).toBe('1 项需重录')
+  expect(find('.pa-folder[aria-pressed=false] .pa-outdated-count')).toBeNull()
   expect(find('.pa-drawer').textContent).toContain('取消过期标记')
   await click('.pa-delete')
   expect(promotionAssets).toHaveBeenCalledWith({
