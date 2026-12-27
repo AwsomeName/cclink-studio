@@ -1,3 +1,4 @@
+import { DelegationRefusal } from '../../../session-delegation/delegation'
 import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { isInteractiveRun } from '../../../agent-core/tools/run-access'
@@ -555,6 +556,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
         ok: false,
         code: 'CODEXHOST_DELEGATE_FAILED',
         ...(remote ? { reason: remote.code } : {}),
+        ...(error instanceof DelegationRefusal ? { reason: error.reason } : {}),
         message: error instanceof Error ? error.message : String(error),
         ...(remote?.delivery?.createdSessionId
           ? { sessionId: remote.delivery.createdSessionId }

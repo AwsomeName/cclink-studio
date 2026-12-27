@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { PermissionEvent, PendingPermission } from '../mcp/permission'
-import { CollaborationGuard, WAITING_GRACE_MS } from './collaboration'
+import { CollaborationGuard, remoteNode, type Initiator, WAITING_GRACE_MS } from './collaboration'
 import { localTurnStatus } from './local'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
@@ -9,11 +9,7 @@ import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import { DelegationRefusal, isDelegationTerminal, type DelegatedSessionStatus } from './delegation'
 import { watchKey, type WatchRecord, type Outcome } from './records'
 
-export interface Initiator {
-  id: string
-  path: string
-  runId: string
-}
+export type { Initiator } from './collaboration'
 type Waiting = 'waiting_approval' | 'waiting_question'
 export type RemoteWaitingNotification = (sessionId: string, status: Waiting) => void
 export type UpdateDelegation = (
@@ -21,6 +17,7 @@ export type UpdateDelegation = (
   requests?: (string | number)[],
 ) => void
 export type WakeNotificationReason =
+  | 'fanout'
   | 'budget'
   | 'burst'
   | 'circuit'
@@ -81,7 +78,7 @@ export class DelegationWake {
   private watches = new Map<string, Watch>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private flushing = new Set<string>()
-  private readonly guard = new CollaborationGuard()
+  readonly guard: CollaborationGuard
   // Reminder attempts belong to the group, independently of its final results.
   private readonly attempts = new WeakMap<Watch | Group, number>()
   private readonly edits = new Map<string, Promise<unknown>>()
@@ -92,7 +89,16 @@ export class DelegationWake {
     private enabled: (origin: Watch['origin']) => boolean,
     private notify: (parent: Initiator, count: number, reason: WakeNotificationReason) => void,
     private notifyRemoteWaiting?: RemoteWaitingNotification,
-  ) {}
+  ) {
+    this.guard = new CollaborationGuard(notify)
+  }
+  checkRemoteCaller(caller: Initiator) {
+    this.verifyCaller(caller, 'codexhost')
+    const active = this.state()?.getActiveRun(caller.id)
+    if (active?.runId !== caller.runId || active.status !== 'running')
+      throw new DelegationRefusal('source', '发起会话或本轮项目授权已变化')
+  }
+
   private verifyCaller(caller: Initiator, origin: Watch['origin']) {
     if (this.disposed || !this.enabled(origin))
       throw new DelegationRefusal('unavailable', '盯防已停用')
@@ -369,6 +375,7 @@ export class DelegationWake {
   run(run: AgentRuntimeRunRecord) {
     const { conversationId: id, runId } = run
     if (run.status === 'running' || run.status === 'cancelling') return
+    this.guard.ended(id, runId)
     this.status(id, runId, localTurnStatus(run))
     this.schedule(id)
   }
@@ -448,10 +455,16 @@ export class DelegationWake {
     if (w) this.finish([w], outcome)
   }
   takeover(id: string, origin: Watch['origin'] = 'local') {
-    if (origin === 'local') this.guard.reset(id)
     for (const w of this.watches.values())
       if (w.origin === origin && w.child === id && w.kind === 'delegated')
         this.finish([w], 'takeover')
+    if (origin === 'local') {
+      const edges = this.open.waitEdges()
+      for (const w of this.watches.values())
+        if (w.kind === 'delegated')
+          edges.push([w.caller.id, w.origin === 'local' ? w.child : remoteNode(w.child)])
+      this.guard.reset(id, edges)
+    }
   }
   private remove(w: Watch, outcome?: Outcome) {
     if (this.watches.get(w.key) !== w) return
@@ -609,6 +622,11 @@ export class DelegationWake {
     const notify = (reason: WakeNotificationReason) => {
       for (const group of reminders) settleReminder(group, true)
       this.finish(finals, 'notified')
+      if (
+        (reason === 'budget' || reason === 'burst' || reason === 'circuit') &&
+        !this.guard.notifyOnce(parent, reason)
+      )
+        return
       this.notify(caller, batch.length, reason)
     }
     let retry = 300
@@ -640,6 +658,9 @@ export class DelegationWake {
         : finals.length && finals.every((w) => w.status === 'failed')
           ? 'failed'
           : 'neutral'
+      // Different parents can flush in parallel. Wait for an earlier failure
+      // to be confirmed or released before deciding whether this is the second.
+      if (outcome === 'failed' && this.guard.pendingFailure(parent)) return
       const reservation = this.guard.reserve(parent, 'wake', outcome)
       if ('refused' in reservation) {
         notify(reservation.refused)
@@ -664,6 +685,7 @@ export class DelegationWake {
         if (!current()) return
         const text = this.message(batch, state)
         const { runtimeBinding, configuration, modelId, skills, continuity } = view
+        this.guard.waking(parent, runId)
         await this.open.startLocalRun(
           parent,
           caller.path,
@@ -697,6 +719,7 @@ export class DelegationWake {
           if (started) this.finish(claimed, 'delivered')
           else for (const w of claimed) this.remove(w)
         } else {
+          this.guard.ended(parent, runId)
           reservation.release()
           for (const group of reminders) settleReminder(group, false)
           if (claimed.length) {

@@ -972,3 +972,177 @@ it('shares the parent failure circuit across a local batch and a remote submissi
     vi.useRealTimers()
   }
 })
+
+it('shares live slots with offline remote turns and releases them on revocation without restarting', async () => {
+  const { open, c, service: local, state, notify } = await fixture()
+  const { service, sessions, views, emit, pinned } = createHarness({ wake: open.wake })
+  const start = () =>
+    service.startTask({
+      ...authorized,
+      caller: c,
+      host: MAC_B,
+      project: 'cclink-studio',
+      task: '任务',
+      wait: false,
+    })
+  try {
+    const result = await start()
+    const view = views.get(result.sessionId)!
+    view.link = 'offline'
+    await service.readSessionSnapshot({ caller: c, sessionId: result.sessionId })
+    const children = await Promise.all(
+      Array.from({ length: 7 }, () => local.submit(c, { task: '占位', wait: false, watch: false })),
+    )
+    await expect(start()).rejects.toMatchObject({ reason: 'fanout' })
+    expect(sessions.ensureMachineOnline).toHaveBeenCalledOnce()
+    expect(sessions.createSession).toHaveBeenCalledOnce()
+    open.wake.takeover(c.id)
+    await expect(local.submit(c, { task: '第九次' })).rejects.toMatchObject({ reason: 'fanout' })
+    service.accessChanged(MAC_B, c.id)
+    expect(pinned.size).toBe(0)
+    expect(service.usage()).toEqual([])
+    await expect(
+      service.sendFollowUp({
+        ...authorized,
+        caller: c,
+        sessionId: result.sessionId,
+        message: '追加',
+      }),
+    ).rejects.toThrow('失效')
+    emit({ machineId: MAC_B, link: 'online', sessionIds: 'all' })
+    await local.submit(c, { task: '可用', wait: false, watch: false })
+    expect(sessions.sendMessage).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledTimes(2)
+    open.wake.run(
+      (await state.finishRun(children[0].sessionId, children[0].activeTurnId!, 'succeeded'))!,
+    )
+    await start()
+  } finally {
+    service.dispose()
+    open.dispose()
+  }
+})
+
+it('charges automatic remote follow-ups and reuse together, releasing explicit rejection but consuming an unknown receipt', async () => {
+  const { open, c, service: local, state } = await fixture()
+  const { service, sessions, views } = createHarness({ wake: open.wake })
+  try {
+    const first = await local.submit(c, { task: '委派', watch: false, wait: false })
+    const caller = { ...c, id: first.sessionId, runId: first.activeTurnId! }
+    const start = (reuseSession = false) =>
+      service.startTask({
+        ...authorized,
+        caller,
+        host: MAC_B,
+        project: 'cclink-studio',
+        task: '任务',
+        wait: false,
+        reuseSession,
+      })
+    const { sessionId } = await start()
+    const send = () =>
+      service.sendFollowUp({ ...authorized, caller, sessionId, message: '追加', wait: false })
+    const complete = async () => {
+      const view = views.get(sessionId)!
+      view.activeTurnId = undefined
+      view.turns.at(-1)!.state = 'completed'
+      await service.readSessionSnapshot({ caller, sessionId })
+    }
+    await complete()
+    vi.mocked(sessions.sendMessage).mockRejectedValueOnce(new CodexHostSessionError('BUSY', '忙'))
+    await expect(send()).rejects.toThrow('忙')
+    for (let i = 0; i < 3; i++) {
+      expect((await (i % 2 ? send() : start(true))).sessionId).toBe(sessionId)
+      await complete()
+    }
+    vi.mocked(sessions.sendMessage).mockRejectedValueOnce(
+      new CodexHostSessionError('DELIVERY_UNKNOWN', '结果不明'),
+    )
+    await expect(send()).rejects.toThrow('结果不明')
+    await expect(send()).rejects.toMatchObject({ reason: 'burst' })
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    await expect(local.submit(caller, { sessionId: c.id, message: '回问' })).rejects.toMatchObject({
+      reason: 'burst',
+    })
+    await expect(start()).rejects.toMatchObject({ reason: 'burst' })
+    expect(sessions.createSession).toHaveBeenCalledOnce()
+    expect(sessions.sendMessage).toHaveBeenCalledTimes(5)
+  } finally {
+    service.dispose()
+    open.dispose()
+  }
+})
+
+it('rejects an automatic ninth creation before connecting and refuses stale remote callers after reset', async () => {
+  const { open, c, state, service: local } = await fixture()
+  const { service, sessions } = createHarness({ wake: open.wake })
+  try {
+    const first = await local.submit(c, { task: '首轮', wait: false, watch: false })
+    const caller = { ...c, id: first.sessionId, runId: first.activeTurnId! }
+    const pin = vi.spyOn(sessions, 'pinMachine')
+    const start = (reuseSession = false) =>
+      service.startTask({
+        ...authorized,
+        caller,
+        reuseSession,
+        host: MAC_B,
+        project: 'cclink-studio',
+        task: '新建',
+        wait: false,
+      })
+    for (let i = 0; i < 8; i++) {
+      const child = await local.submit(caller, { task: '任务', wait: false, watch: false })
+      open.wake.run((await state.finishRun(child.sessionId, child.activeTurnId!, 'succeeded'))!)
+    }
+    await expect(start()).rejects.toMatchObject({ reason: 'fanout' })
+    await expect(start(true)).rejects.toMatchObject({ reason: 'fanout' })
+    expect(pin).not.toHaveBeenCalled()
+    open.wake.run((await state.finishRun(caller.id, caller.runId, 'succeeded'))!)
+    await state.beginRun({ conversationId: caller.id, runId: 'user', workspaceKey: c.path })
+    open.wake.takeover(caller.id)
+    await expect(start()).rejects.toMatchObject({ reason: 'source' })
+    expect(sessions.createSession).not.toHaveBeenCalled()
+    expect(sessions.ensureMachineOnline).not.toHaveBeenCalled()
+  } finally {
+    service.dispose()
+    open.dispose()
+  }
+})
+
+it('returns a pending slot immediately when revoked during connection and never submits on reconnect', async () => {
+  const { open, c, service: local } = await fixture()
+  const { service, sessions, pinned } = createHarness({ wake: open.wake })
+  let resume!: () => void
+  const online = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const request = service.request(c, { host: MAC_B })
+  try {
+    vi.mocked(sessions.ensureMachineOnline).mockReturnValueOnce(online)
+    const pending = service.startTask({
+      ...authorized,
+      caller: c,
+      host: MAC_B,
+      project: 'cclink-studio',
+      task: '待连接',
+      wait: false,
+      check: request.check,
+      signal: request.signal,
+      afterSubmit: request.afterSubmit,
+    })
+    const launch = () => local.submit(c, { task: '本地', watch: false, wait: false })
+    await Promise.all(Array.from({ length: 7 }, launch))
+    await expect(launch()).rejects.toMatchObject({ reason: 'fanout' })
+    service.accessChanged(MAC_B, c.id)
+    expect((await launch()).status).toBe('running')
+    resume()
+    await expect(pending).rejects.toThrow('取消')
+    expect(sessions.createSession).not.toHaveBeenCalled()
+    expect(pinned.size).toBe(0)
+  } finally {
+    resume()
+    request.dispose()
+    service.dispose()
+    open.dispose()
+  }
+})

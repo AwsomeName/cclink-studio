@@ -15,7 +15,8 @@ import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
 import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
 import { agentIpcEvents, parseAgentExternalRunEvent } from '../../shared/ipc/agent'
-import { AgentBridge } from './agent-bridge'
+import { AgentBridge, type AgentBridgeOptions } from './agent-bridge'
+import { SessionOpenCoordinator } from './session-open-coordinator'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import { registerHostAgentExposure } from '../hosts/host-agent-exposure'
 
@@ -98,6 +99,7 @@ function createBridge(
   syncAddressContext?: (path: string) => Promise<string | undefined>,
   personalMemory?: MemoryAgent,
   onUserMessage?: (id: string) => void,
+  reserveReplay?: AgentBridgeOptions['reserveReplay'],
 ): {
   bridge: AgentBridge
   send: ReturnType<typeof vi.fn>
@@ -124,6 +126,7 @@ function createBridge(
         syncAddressContext,
         personalMemory,
         onUserMessage,
+        reserveReplay,
         claudeConfigDir,
         sessionCompatibilityFingerprint: 'runtime-fingerprint',
         ...(runtimeStateStore ? { runtimeStateStore } : {}),
@@ -942,6 +945,7 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
     const remember = vi.spyOn(reviews, 'remember')
     const begin = vi.spyOn(reviews, 'begin')
     const takeover = vi.fn()
+    const open = new SessionOpenCoordinator({ getWindow: () => null, state: () => state })
     const memory = new MemoryAgent(
       new MemoryStore(join(claudeConfigDir, 'replay-memory.json')),
       async () => 'workspace',
@@ -955,6 +959,7 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
       undefined,
       memory,
       takeover,
+      open.reserveReplay.bind(open),
     )
     const runtime = bridge['runtime']
     const sent = vi.spyOn(runtime, 'sendMessage').mockResolvedValue(undefined)
@@ -1023,10 +1028,15 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
       )
       expect(state.latestRunId(id)).toBe('quota')
       expect(sent).toHaveBeenCalledOnce()
+      const guard = open.wake.guard
+      guard.merge(from, id)
+      guard.reserve(id, 'wake')
       await bridge.sendMessage('  ' + text, id, {
         ...replay,
         resendOf: kind === 'omitted' ? undefined : 'quota',
       })
+      expect(guard.automatic(id, 'retry')).toBe(kind !== 'user')
+      expect(guard['scopes'].get(id)?.advances.size).toBe(1)
       expect(sent).toHaveBeenCalledTimes(2)
       for (const [message] of sent.mock.calls)
         expect(message.includes(DELEGATED_TURN_GUIDANCE)).toBe(delegated)
@@ -1039,6 +1049,7 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
       await state.finishRun(id, 'retry', 'succeeded')
       await expect(bridge.sendMessage(text, id, replay)).rejects.toThrow('现场已变化')
     } finally {
+      open.dispose()
       choose.mockRestore()
       sent.mockRestore()
       await bridge.destroy()

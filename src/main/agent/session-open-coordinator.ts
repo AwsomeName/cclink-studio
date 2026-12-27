@@ -92,7 +92,7 @@ export class SessionOpenCoordinator {
       (parent, runId) => options.state?.()?.getRun(parent, runId)?.status === 'succeeded',
     )
     this.wake = new SessionWake(this, options, (id) => {
-      for (const listener of this.takeovers) listener(id)
+      for (const listener of this.takeovers.keys()) listener(id)
       this.runChanged()
     })
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -118,7 +118,17 @@ export class SessionOpenCoordinator {
   }
 
   readonly waits = new WaitGraph()
-  private readonly takeovers = new Set<(id: string) => void>()
+  private readonly takeovers = new Map<
+    (id: string) => void,
+    { from: WaitNode; nodes: Map<string, WaitNode> }
+  >()
+  waitEdges() {
+    const edges: [string, string][] = []
+    for (const { nodes, from } of this.takeovers.values())
+      for (const node of nodes.values())
+        if (this.waits.waitsFor(from, node)) edges.push([from.id, node.id])
+    return edges
+  }
   reserveWait(from: WaitNode, targets: WaitNode[], signal: AbortSignal): LocalWaitLease {
     signal.throwIfAborted()
     const leases = [this.waits.reserve(from, targets)]
@@ -168,7 +178,7 @@ export class SessionOpenCoordinator {
       }
     }
     this.listeners.add(onChange)
-    this.takeovers.add(onTakeover)
+    this.takeovers.set(onTakeover, { from, nodes })
     signal.addEventListener('abort', release, { once: true })
     return {
       signal: cancelled.signal,
@@ -194,6 +204,25 @@ export class SessionOpenCoordinator {
     this.offPermissions?.()
     this.offPermissions = undefined
     this.wake.disable('local')
+  }
+
+  reserveReplay(
+    id: string,
+    turn: string,
+    path: string,
+    source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
+  ) {
+    if (source.kind === 'wake') {
+      this.wake.guard.waking(id, turn)
+      return { confirm: () => {}, release: () => this.wake.guard.ended(id, turn) }
+    }
+    // The original advance/creation is already charged. A replacement run
+    // still needs its own slot and the original initiator edge.
+    return this.wake.guard.reserveFor(
+      { id: source.from, runId: turn, path },
+      { target: id, turn },
+      true,
+    )
   }
 
   async requestOpenSession(
@@ -223,8 +252,28 @@ export class SessionOpenCoordinator {
         message: '无法核验发起方的项目或身份',
       }
     if (!input.send || !input.prompt?.trim()) return this.open(input)
-    const result = await this.open(input)
-    if (!result.ok) return result
+    const requestId = randomUUID()
+    const runId = delegation?.runId ?? 'run-' + randomUUID()
+    const caller = {
+      id: input.sourceConversationId,
+      runId: initial.runId,
+      path: input.workspaceKey,
+    }
+    delegation?.check()
+    const slot = this.wake.guard.reserveFor(caller, {
+      target: 'agent-' + requestId,
+      turn: runId,
+      create: true,
+      advance: delegation ? undefined : 'new-session',
+    })
+    const result = await this.open(input, requestId).catch((error) => {
+      slot.release()
+      throw error
+    })
+    if (!result.ok) {
+      slot.release()
+      return result
+    }
     try {
       signal.throwIfAborted()
       const source = this.options.state?.()?.getActiveRun(input.sourceConversationId)
@@ -249,7 +298,7 @@ export class SessionOpenCoordinator {
         {
           runtimeBinding,
           sessionId: null,
-          runId: delegation?.runId,
+          runId,
           assertSessionSource: () => {
             signal.throwIfAborted()
             delegation?.check()
@@ -266,8 +315,10 @@ export class SessionOpenCoordinator {
         input.title,
         delegation ? source.conversationId : undefined,
       )
+      slot.confirm()
       return { ...result, mode: 'started' }
     } catch (error) {
+      slot.release()
       if (delegation && error instanceof DelegationRefusal) throw error
       return {
         ...result,
@@ -351,8 +402,10 @@ export class SessionOpenCoordinator {
     })
   }
 
-  private open(input: Omit<AgentOpenSessionRequest, 'requestId'>): Promise<AgentOpenSessionResult> {
-    const requestId = randomUUID()
+  private open(
+    input: Omit<AgentOpenSessionRequest, 'requestId'>,
+    requestId = randomUUID(),
+  ): Promise<AgentOpenSessionResult> {
     const window = this.options.getWindow()
     if (!window || window.isDestroyed()) {
       return Promise.resolve({

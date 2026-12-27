@@ -8,6 +8,7 @@ import type { SessionListResponse } from '../../shared/ipc/agent-session-view'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import type { AgentBridge } from '../agent/agent-bridge'
 import type { LocalWaitLease, SessionOpenCoordinator } from '../agent/session-open-coordinator'
+import type { RunReservation } from './collaboration'
 import type { DelegationRecords } from './records'
 import {
   DelegationRefusal,
@@ -164,7 +165,7 @@ export class LocalDelegation {
       const run = this.latest(id)
       let reason: string | undefined
       try {
-        this.records.assertSendTarget(c.id, id)
+        if (c.id === id) throw new DelegationRefusal('cycle', '不能以自己为目标')
         this.verifyView(run, row)
       } catch (error) {
         if (!(error instanceof DelegationRefusal)) throw error
@@ -403,6 +404,7 @@ export class LocalDelegation {
     if (creating) await this.records.assertNewChild(c.id)
     this.check(c)
     let rollback: (() => Promise<void> | void) | undefined
+    let slot: RunReservation | undefined
     let reserved = false
     let lease: LocalWaitLease | undefined
     const from = { id: c.id, turn: c.runId }
@@ -413,15 +415,18 @@ export class LocalDelegation {
       if (active && this.open.waits.waitsFor({ id, turn: active.runId }, from))
         throw new DelegationRefusal('busy', '对方正在等你，请直接结束本轮并给出结论。')
       if (busy || this.sending.has(id) || active) {
-        if (!creating) this.records.assertSendTarget(c.id, id)
         throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
       }
       if (input.wait !== false) lease = this.open.reserveWait(from, [{ id, turn: runId }], c.signal)
       this.sending.add(id)
       reserved = true
-      rollback = creating
-        ? await this.records.reserve({ parent: c.id, child: id, turn: runId })
-        : this.records.reserveSend(c.id, id)
+      if (creating) rollback = await this.records.reserve({ parent: c.id, child: id, turn: runId })
+      else
+        slot = this.open.wake.guard.reserveFor(c, {
+          target: id,
+          turn: runId,
+          advance: this.records.isCreatedDescendant(c.id, id) ? undefined : 'reverse-send',
+        })
       this.check(c)
     }
     try {
@@ -450,6 +455,7 @@ export class LocalDelegation {
           { kind: 'delegation', from: c.id },
           '会话委派',
         )
+        slot?.confirm()
       } else {
         const created = await this.open.requestOpenSession(
           {
@@ -468,6 +474,7 @@ export class LocalDelegation {
       }
     } catch (error) {
       lease?.release()
+      slot?.release()
       await rollback?.()
       throw error
     } finally {

@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import {
+  CollaborationGuard,
+  remoteNode,
+  type RunReservation,
+} from '../session-delegation/collaboration'
 import type { Initiator, DelegationWake, UpdateDelegation } from '../session-delegation/wake'
 import { hostname } from 'node:os'
 import type { CodexHostPolicy, CodexHostUsage } from '../../shared/hosts'
@@ -282,9 +287,11 @@ export class CodexHostDelegationService {
   }>()
   private readonly inFlightSessions = new Set<string>()
   private readonly now: () => number
+  private readonly guard: CollaborationGuard
 
   constructor(private readonly options: CodexHostDelegationServiceOptions) {
     this.now = options.now ?? Date.now
+    this.guard = options.wake?.guard ?? new CollaborationGuard()
   }
 
   private requirePorts() {
@@ -741,6 +748,16 @@ export class CodexHostDelegationService {
     )
   }
 
+  private reusable(machineId: string, caller: Initiator) {
+    return [...this.tracked.values()].filter(
+      (t) =>
+        t.machineId === machineId &&
+        t.result &&
+        t.usage.conversationId === caller.id &&
+        t.usage.callerPath === caller.path,
+    )
+  }
+
   async resolveStart(
     machineId: string,
     project: string,
@@ -759,17 +776,9 @@ export class CodexHostDelegationService {
     const runtime = await this.resolveHarness(machineId, harness, options.check)
     // Reuse only a thread for which this caller already received a result.
     const previous = reuse
-      ? [...this.tracked.values()]
+      ? this.reusable(machineId, caller)
           .reverse()
-          .find(
-            (t) =>
-              t.machineId === machineId &&
-              t.workspacePath === workspacePath &&
-              t.harness === runtime &&
-              t.usage.conversationId === caller.id &&
-              t.usage.callerPath === caller.path &&
-              t.result,
-          )
+          .find((t) => t.workspacePath === workspacePath && t.harness === runtime)
       : undefined
     return {
       workspacePath,
@@ -777,6 +786,32 @@ export class CodexHostDelegationService {
       sessionId: previous?.sessionId,
       previousTurn: previous?.turn,
     }
+  }
+
+  private reserveSubmission(input: Submission, sessionId?: string) {
+    const action = sessionId
+      ? { target: remoteNode(sessionId), advance: 'reverse-send' as const }
+      : { create: true }
+    const slot = this.guard.reserveFor(input.caller, action)
+    // Revocation can precede the receipt. Never retain the slot until a
+    // disconnected transport comes back; settle any charges on the receipt.
+    input.afterSubmit?.invalidated.addEventListener('abort', slot.end, { once: true })
+    return slot
+  }
+
+  // A lost receipt consumes the advance/creation. Without a verified grant
+  // there is no authorized turn to keep pinned or to poll for completion.
+  private failedSubmission(slot: RunReservation | undefined, error: unknown) {
+    if (!slot) return
+    if (
+      error instanceof CodexHostSessionError &&
+      (error.code === 'DELIVERY_UNKNOWN' ||
+        error.code === 'THREAD_UNKNOWN' ||
+        error.delivery?.createdSessionId)
+    ) {
+      slot.confirm()
+      slot.end()
+    } else slot.release()
   }
 
   async startTask(
@@ -800,12 +835,25 @@ export class CodexHostDelegationService {
     const prompt = buildDelegatedTaskPrompt(task)
     if (input.approvedPrompt !== undefined && input.approvedPrompt !== prompt)
       throw Error('任务内容与申请不符，未发送')
-    const release = sessions.pinMachine(machine.id)
+    const wake = this.options.wake
+    let release: (() => void) | undefined
+    let slot: RunReservation | undefined
     const check = (sessionId?: string) => {
+      wake?.checkRemoteCaller(input.caller)
       this.assertMaySubmit(machine.id, input.signal)
       input.check(sessionId)
     }
     try {
+      check()
+      // A reuse request needs the resolved project and harness. Plain
+      // starts can be refused even before connecting to the remote host.
+      const canReuse =
+        input.reuseSession &&
+        (input.expected
+          ? !!input.expected.sessionId
+          : this.reusable(machine.id, input.caller).length > 0)
+      if (!canReuse) slot = this.reserveSubmission(input)
+      release = sessions.pinMachine(machine.id)
       await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
       check()
       const target = await this.resolveStart(
@@ -822,9 +870,11 @@ export class CodexHostDelegationService {
       const { workspacePath, harness, sessionId, previousTurn } = target
       if (sessionId) {
         const prior = this.owned(sessionId, input.caller)
+        slot?.release()
         return await this.submitExisting(prior, prompt, previousTurn!, input)
       }
       const ref = remoteRefFor(machine.id, workspacePath)
+      slot ??= this.reserveSubmission(input)
       const created = await sessions.createSession({ ref, harness, text: prompt, check })
       const id = scopedSessionId(created.id) ? created.id : sessionKey(created)
       if (
@@ -832,16 +882,23 @@ export class CodexHostDelegationService {
         created.workspacePath !== workspacePath ||
         created.harness !== harness ||
         this.tracked.has(id)
-      )
+      ) {
+        slot.confirm()
+        slot.end()
         throw Error('远端返回的目标不匹配，请在远程会话核对送达情况')
+      }
       return await this.followSubmitted(
         { sessionId: id, machineId: machine.id, machineName: machine.name, workspacePath, harness },
         created.turnId,
         task,
         input,
+        slot,
       )
+    } catch (error) {
+      this.failedSubmission(slot, error)
+      throw error
     } finally {
-      release()
+      release?.()
     }
   }
 
@@ -878,24 +935,34 @@ export class CodexHostDelegationService {
     input: Submission & { wait?: boolean; timeoutMs?: number },
   ) {
     const { sessions } = this.requirePorts()
-    const release = sessions.pinMachine(meta.machineId)
+    const wake = this.options.wake
+    let release: (() => void) | undefined
+    let slot: RunReservation | undefined
     const check = () => {
+      wake?.checkRemoteCaller(input.caller)
       input.check(meta.sessionId)
       this.assertMaySubmit(meta.machineId, input.signal)
       if (this.owned(meta.sessionId, input.caller) !== meta || meta.turn !== previousTurn)
         throw Error('原任务已变化，未追加')
     }
     try {
+      check()
+      if (meta.result) slot = this.reserveSubmission(input, meta.sessionId)
+      release = sessions.pinMachine(meta.machineId)
       await sessions.ensureMachineOnline(meta.machineId, { timeoutMs: 15000, signal: input.signal })
       check()
       await this.requireCompleted(meta.sessionId, input.caller)
       check()
+      slot ??= this.reserveSubmission(input, meta.sessionId)
       const receipt = await this.sendInFlightGuarded(meta.sessionId, () =>
         sessions.sendMessage({ sessionId: meta.sessionId, text: message, check, previousTurn }),
       )
-      return await this.followSubmitted(meta, receipt.turnId, message, input)
+      return await this.followSubmitted(meta, receipt.turnId, message, input, slot)
+    } catch (error) {
+      this.failedSubmission(slot, error)
+      throw error
     } finally {
-      release()
+      release?.()
     }
   }
 
@@ -904,6 +971,7 @@ export class CodexHostDelegationService {
     turnId: string | undefined,
     task: string,
     input: Submission & { wait?: boolean; timeoutMs?: number },
+    slot: RunReservation,
   ): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
     const { caller } = input
@@ -920,11 +988,15 @@ export class CodexHostDelegationService {
         throw Error('授权已失效')
       if (!turnId || previous?.turn === turnId) throw Error('未核实新任务编号')
     } catch {
+      slot.confirm()
+      slot.end()
       return formatSnapshot(facts, {
         status: 'unknown',
         actionHint: '远端可能已收到任务，授权已失效或任务编号未核实，请本人在远程会话核对。',
       })
     }
+    slot.bind(remoteNode(sessionId), turnId)
+    slot.confirm()
     const meta: Task = {
       ...facts,
       turn: turnId,
@@ -940,6 +1012,7 @@ export class CodexHostDelegationService {
         task,
       },
     }
+    meta.active.signal.addEventListener('abort', slot.end, { once: true })
     const wake = this.options.wake
     // Only a verified replacement supersedes the prior turn's pending completion wake.
     if (previous?.result)

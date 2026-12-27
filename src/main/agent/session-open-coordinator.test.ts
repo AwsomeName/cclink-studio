@@ -155,3 +155,42 @@ it('runs prepare with the issued session and turn before launch and propagates a
     open.dispose()
   }
 })
+
+it('charges automatic windows before opening, exempts drafts, and preserves slots across takeover', async () => {
+  const { fixture } = await import('../session-delegation/local-test-fixture')
+  const { open, c, state, startStudioRun, notify } = await fixture()
+  const opened = vi.spyOn(open, 'resolveOpenSession')
+  const request = {
+    workspaceKind: 'local',
+    workspaceKey: c.path,
+    sourceConversationId: c.id,
+    send: true,
+    prompt: '执行',
+    focus: false,
+    harness: 'codex',
+  } as const
+  try {
+    const first = await open.requestOpenSession(request)
+    const auto = { ...request, sourceConversationId: first.sessionId! }
+    startStudioRun.mockRejectedValueOnce(Error('未启动'))
+    expect(await open.requestOpenSession(auto)).toMatchObject({ ok: false })
+    for (let i = 0; i < 4; i++)
+      expect(await open.requestOpenSession(auto)).toMatchObject({ mode: 'started' })
+    await expect(open.requestOpenSession(auto)).rejects.toMatchObject({ reason: 'burst' })
+    expect(opened).toHaveBeenCalledTimes(6)
+    await open.requestOpenSession({ ...auto, send: false })
+    expect(opened).toHaveBeenCalledTimes(7)
+    expect(startStudioRun).toHaveBeenCalledTimes(6)
+    open.wake.takeover(c.id)
+    for (let i = 0; i < 3; i++) await open.requestOpenSession(request)
+    for (const req of [auto, request])
+      await expect(open.requestOpenSession(req)).rejects.toMatchObject({ reason: 'fanout' })
+    expect(notify).toHaveBeenCalledTimes(2)
+    expect(opened).toHaveBeenCalledTimes(10)
+    const id = first.sessionId!
+    open.wake.run((await state.finishRun(id, state.latestRunId(id)!, 'succeeded'))!)
+    expect(await open.requestOpenSession(request)).toMatchObject({ mode: 'started' })
+  } finally {
+    open.dispose()
+  }
+})

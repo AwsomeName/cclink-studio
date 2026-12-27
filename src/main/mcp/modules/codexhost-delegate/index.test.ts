@@ -724,4 +724,45 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
     await call(t, 'delegate_start', start)
     expect(cards[1].summary).toContainEqual({ label: '主机标识', value: MAC_NORMAL })
   })
+
+  it.each(['full', 'auto', 'strict'] as const)(
+    'shares local fan-out after %s approval and keeps the remote failure contract',
+    async (m) => {
+      const { open, c, service: local } = await fixture()
+      try {
+        service.dispose()
+        mount(open.wake)
+        mode = m
+        const t = token({
+          conversationId: c.id,
+          agentRunId: c.runId,
+          trustedWorkspace: { kind: 'local', rootPath: c.path, workspaceKey: c.path },
+        })
+        await Promise.all(
+          Array.from({ length: 8 }, () =>
+            local.submit(c, { task: '任务', wait: false, watch: false }),
+          ),
+        )
+        expect(await call(t, 'delegate_start', start)).toMatchObject({
+          ok: false,
+          code: 'CODEXHOST_DELEGATE_FAILED',
+          reason: 'fanout',
+        })
+        expect(remote.sessions.createSession).not.toHaveBeenCalled()
+        expect(cards).toHaveLength(mode === 'full' ? 0 : 1)
+        expect(service.usage()).toEqual([])
+        host.finishRun(c.id, c.runId)
+        open.wake.takeover(c.id)
+        expect(
+          await callMcp(port, t, 'tools/call', {
+            name: 'codexhost_delegate_start',
+            arguments: start,
+          }),
+        ).toMatchObject({ error: { code: -32001 } })
+        expect(remote.sessions.createSession).not.toHaveBeenCalled()
+      } finally {
+        open.dispose()
+      }
+    },
+  )
 })

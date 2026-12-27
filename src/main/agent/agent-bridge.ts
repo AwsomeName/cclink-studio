@@ -192,6 +192,12 @@ export interface AgentBridgeOptions {
   /** Observes every run status the renderer sees (e.g. to refresh quotas after a run ends). */
   onRunStatus?: (run: AgentRuntimeRunRecord) => void
   onUserMessage?: (id: string) => void
+  reserveReplay?: (
+    id: string,
+    turn: string,
+    path: string,
+    source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
+  ) => { confirm(): void; release(): void }
   /** 主进程角色定义唯一事实源；包含内置与 userData 本地不可变版本。 */
   roleRegistry?: AgentRoleRegistry
   agentEngine?: 'local-claude-code'
@@ -293,6 +299,7 @@ export class AgentBridge {
   }
   private readonly getWorkspacePath?: () => string
   private readonly turnSources = new TurnSources()
+  private readonly reserveReplay?: AgentBridgeOptions['reserveReplay']
   private readonly onUserMessage?: AgentBridgeOptions['onUserMessage']
   private readonly onRunStatus?: (run: AgentRuntimeRunRecord) => void
   private readonly botDataRoot?: string
@@ -356,6 +363,7 @@ export class AgentBridge {
     this.refreshOwnerSessionSnapshots = options?.refreshOwnerSessionSnapshots
     this.getWorkspacePath = options?.getWorkspacePath
     this.onUserMessage = options?.onUserMessage
+    this.reserveReplay = options?.reserveReplay
     this.onRunStatus = options?.onRunStatus
     this.botDataRoot = options?.botDataRoot
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
@@ -826,6 +834,11 @@ export class AgentBridge {
       dispatch || context?.automaticRuntime || isOwnerConversationId(conversationId)
         ? this.createRunPreparation(conversationId, runId)
         : null
+    // Only the verified replay can re-enter outside the session coordinator.
+    const replaySlot =
+      replay && workspaceKey && source.kind !== 'user' && source.kind !== 'automation'
+        ? this.reserveReplay?.(conversationId, runId, workspaceKey, source)
+        : undefined
     try {
       if (dispatch) this.botRuns.set(conversationId, runId)
       const startedRun = await this.runtimeStateStore.beginRun(
@@ -837,6 +850,7 @@ export class AgentBridge {
         },
         prediction,
       )
+      replaySlot?.confirm()
       if (context?.ownerSession?.affairId) reviews?.forget(conversationId)
       if (newUserMessage) {
         reviews?.remember(conversationId, message)
@@ -1142,6 +1156,7 @@ export class AgentBridge {
         },
       )
     } catch (error) {
+      replaySlot?.release()
       if (dispatch && this.botRuns.get(conversationId) === runId)
         this.botRuns.delete(conversationId)
       if (workTaskRunId)

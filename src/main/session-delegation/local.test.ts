@@ -226,8 +226,7 @@ it('deduplicates and limits after validation, scrubs titles and separates busy f
   })
   expect(result.sessions[1]).toMatchObject({
     sessionId: ancestor,
-    addressable: false,
-    reason: 'cycle',
+    addressable: true,
   })
   expect(new Set(result.sessions.map((r) => r.sessionId)).size).toBe(200)
 })
@@ -504,13 +503,14 @@ it('retains both sibling parents, original depth and reuse candidates after a fo
   expect(abort).toHaveBeenCalledExactlyOnceWith(d.id, d.runId)
   await state.finishRun(a.id, a.runId, 'succeeded')
   await state.finishRun(b.id, b.runId, 'succeeded')
-  for (const sessionId of [a.id, b.id])
-    for (const wait of [true, false])
-      await expect(
-        service.submit(c, { sessionId, message: '反向', wait, watch: false }),
-      ).rejects.toMatchObject({ reason: 'cycle' })
-  expect(startStudioRun).toHaveBeenCalledTimes(2)
   expect((await service.read(c, a.id)).status).toBe('completed')
+  for (const sessionId of [a.id, b.id])
+    expect(
+      (await service.submit(c, { sessionId, message: '反向', wait: false, watch: false })).status,
+    ).toBe('running')
+  expect(startStudioRun).toHaveBeenCalledTimes(4)
+  expect(await open.records.parentOf(c.id)).toBe(a.id)
+  expect(await open.records.parentOf(a.id)).toBeUndefined()
   open.dispose()
 })
 
@@ -655,7 +655,7 @@ it.each(['create', 'send'])(
     const [{ conversationId, context }] = startStudioRun.mock.calls[0]
     open.waits.reserve({ id: conversationId, turn: context.runId }, [node(a)]).release()
     expect(await open.records.children(a.id)).toEqual([])
-    expect(() => open.records.assertSendTarget(conversationId, a.id)).not.toThrow()
+    await open.records.assertPeer(conversationId, a.id)
     open.dispose()
   },
 )
@@ -716,12 +716,12 @@ it('rejects a closing edge before a send can launch, register a watch or retain 
   expect(startStudioRun).not.toHaveBeenCalled()
   expect(track).not.toHaveBeenCalled()
   expect(await open.records.parentOf(b.id)).toBeUndefined()
-  expect(() => open.records.assertSendTarget(b.id, a.id)).not.toThrow()
+  await open.records.assertPeer(b.id, a.id)
   expect((await service.submit(a, { ...args, wait: false, watch: false })).status).toBe('running')
   open.dispose()
 })
 
-it('blocks sibling and cousin interrupts while preserving parent and independent root access', async () => {
+it('allows sibling and cousin interrupts while protecting self and every ancestor', async () => {
   const { a, b, c, service, open, state, abort } = await peers()
   try {
     const [d, e, other] = ['agent-4-d', 'agent-5-e', 'agent-6-other'].map((id) => ({
@@ -739,16 +739,14 @@ it('blocks sibling and cousin interrupts while preserving parent and independent
     ])
       await open.records.reserve({ parent: parent.id, child: child.id, turn: child.runId })
     for (const [from, target] of [
-      [b, c],
-      [c, b],
-      [d, e],
-      [e, d],
       [d, a],
       [d, b],
       [b, b],
     ])
       await expect(service.interrupt(from, target.id)).rejects.toMatchObject({ reason: 'cycle' })
     expect(abort).not.toHaveBeenCalled()
+    expect((await service.interrupt(b, c.id)).status).toBe('interrupted')
+    expect((await service.interrupt(d, e.id)).status).toBe('interrupted')
     expect((await service.interrupt(b, d.id)).status).toBe('interrupted')
     expect((await service.interrupt(a, other.id)).status).toBe('interrupted')
   } finally {
@@ -809,7 +807,7 @@ it('refuses a follow-up if a manual turn ran while issuing access, before announ
     ).rejects.toMatchObject({ reason: 'stale' })
     expect(startStudioRun).not.toHaveBeenCalled()
     expect(open.waits.waitsFor(node(a), reserve.mock.calls[0][1][0])).toBe(false)
-    expect(() => open.records.assertSendTarget(b.id, a.id)).not.toThrow()
+    await open.records.assertPeer(b.id, a.id)
   } finally {
     open.dispose()
   }
@@ -893,5 +891,115 @@ it('rejects opposite and multi-hop waits before inspection under concurrent tool
   } finally {
     open.dispose()
     vi.useRealTimers()
+  }
+})
+
+it.each([
+  [10_000, 4, 'burst'],
+  [40_000, 12, 'budget'],
+] as const)(
+  'halts unwatched peer ping-pong every %i ms after %i automatic sends',
+  async (interval, limit, reason) => {
+    vi.useFakeTimers()
+    const { a, b, c, open, service, state, startStudioRun, notify } = await peers()
+    try {
+      await state.finishRun(b.id, b.runId, 'succeeded')
+      const send = async (from: typeof a, to: typeof a) => {
+        const result = await service.submit(from, {
+          sessionId: to.id,
+          message: '继续',
+          watch: false,
+          wait: false,
+        })
+        to.runId = result.activeTurnId!
+        open.wake.run((await state.finishRun(from.id, from.runId, 'succeeded'))!)
+        vi.advanceTimersByTime(interval)
+      }
+      await send(a, b)
+      await service.watch(c, { sessionIds: [b.id] })
+      for (let i = 0; i < limit; i++) await send(i % 2 ? a : b, i % 2 ? b : a)
+      open.wake.takeover(c.id)
+      await expect(send(b, a)).rejects.toMatchObject({ reason })
+      await expect(service.submit(b, { task: '换个子会话', wait: false })).rejects.toMatchObject({
+        reason,
+      })
+      expect(notify).toHaveBeenCalledExactlyOnceWith(b, 1, reason)
+      expect(startStudioRun).toHaveBeenCalledTimes(limit + 1)
+      open.wake.takeover(a.id)
+      await send(b, a)
+      expect(open.wake.guard.automatic(a.id, a.runId)).toBe(true)
+    } finally {
+      open.dispose()
+      vi.useRealTimers()
+    }
+  },
+)
+
+it('charges legacy reuse but not repeated supervision of a created child, and releases failed starts', async () => {
+  const { a, b, c, open, service, state, startStudioRun } = await peers()
+  try {
+    await state.finishRun(b.id, b.runId, 'succeeded')
+    await state.finishRun(c.id, c.runId, 'succeeded')
+    const child = await service.submit(a, { task: '新建', watch: false, wait: false })
+    const auto = { ...a, id: child.sessionId, runId: child.activeTurnId! }
+    const finish = async (id: string, turn: string) =>
+      open.wake.run((await state.finishRun(id, turn, 'succeeded'))!)
+    for (let i = 0; i < 7; i++) {
+      const result = await service.submit(auto, {
+        task: '督导',
+        reuseSession: true,
+        wait: false,
+        watch: false,
+      })
+      await finish(result.sessionId, result.activeTurnId!)
+    }
+    expect(await open.records.children(auto.id)).toHaveLength(1)
+    open.records['data'].relations.push({
+      parent: auto.id,
+      child: b.id,
+      source: 'legacy',
+      turn: b.runId,
+    })
+    const reuse = () =>
+      service.submit(auto, { task: '复用', reuseSession: true, wait: false, watch: false })
+    for (let i = 0; i < 4; i++) {
+      startStudioRun.mockRejectedValueOnce(Error('未启动'))
+      await expect(reuse()).rejects.toThrow('未启动')
+      const result = await reuse()
+      expect(result.sessionId).toBe(b.id)
+      await expect(service.submit(auto, { sessionId: b.id, message: '忙' })).rejects.toMatchObject({
+        reason: 'busy',
+      })
+      await finish(result.sessionId, result.activeTurnId!)
+    }
+    await expect(reuse()).rejects.toMatchObject({ reason: 'burst' })
+  } finally {
+    open.dispose()
+  }
+})
+
+it('counts automatic creations across descendants and blocks the ninth before opening a draft', async () => {
+  const { c, open, service, state, startStudioRun } = await fixture()
+  const opened = vi.spyOn(open, 'resolveOpenSession')
+  try {
+    const auto = await service.submit(c, { task: '发起', wait: false, watch: false })
+    const caller = { ...c, id: auto.sessionId, runId: auto.activeTurnId! }
+    for (let i = 0; i < 8; i++) {
+      const result = await service.submit(caller, { task: '派发', wait: false, watch: false })
+      open.wake.run((await state.finishRun(result.sessionId, result.activeTurnId!, 'succeeded'))!)
+    }
+    await expect(service.submit(caller, { task: '第九次' })).rejects.toMatchObject({
+      reason: 'fanout',
+      message: expect.stringContaining('请用户'),
+    })
+    expect(opened).toHaveBeenCalledTimes(9)
+    expect(startStudioRun).toHaveBeenCalledTimes(9)
+    expect(await open.records.children(caller.id)).toHaveLength(8)
+    open.wake.takeover(c.id)
+    expect(open.wake.guard.automatic(caller.id, caller.runId)).toBe(true)
+    await service.submit(caller, { task: '继续', wait: false, watch: false })
+    expect(await open.records.children(caller.id)).toHaveLength(9)
+  } finally {
+    open.dispose()
   }
 })

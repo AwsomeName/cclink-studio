@@ -130,6 +130,10 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           syncAddressContext: async (path) => runtime.gitWorkspaceService?.syncAddressContext(path),
           getWorkspacePath: () =>
             runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
+          reserveReplay: (id, turn, path, source) => {
+            if (!runtime.sessionOpenCoordinator) throw Error('会话委派尚未就绪')
+            return runtime.sessionOpenCoordinator.reserveReplay(id, turn, path, source)
+          },
           onUserMessage: (id) => runtime.sessionOpenCoordinator?.wake.takeover(id),
           onRunStatus: (run) => {
             runtime.botSupervisor?.onRunStatus(run)

@@ -783,6 +783,7 @@ export async function bootstrapMainProcessServices(
     },
     notify: (parent, count, reason) => {
       const explanation = {
+        fanout: '委派数量已达上限，请等待已有任务结束或发一条消息继续。',
         budget: '自动推进次数已用完，请查看后发一条消息继续。',
         burst: '自动推进过于频繁，请查看后发一条消息继续。',
         circuit: '连续两批失败，请查看后发一条消息继续。',

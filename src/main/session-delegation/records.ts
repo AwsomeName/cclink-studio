@@ -181,28 +181,15 @@ function checkPeer(parent: string, child: string) {
   if (parent === child) throw new DelegationRefusal('cycle', '不能以自己为目标')
 }
 
-// Walk both creation and (temporarily, for send only) follow-up edges backwards.
-// A follow-up cannot hide an existing parent or a previous sender.
-function checkDirection(
-  relations: Relation[],
-  parent: string,
-  child: string,
-  senders?: Map<string, Set<string>>,
-) {
+function checkDirection(relations: Relation[], parent: string, child: string) {
   checkPeer(parent, child)
   const parents = new Map(relations.map((r) => [r.child, r.parent]))
-  const pending = [parent]
   const seen = new Set<string>()
-  while (pending.length) {
-    const id = pending.pop()!
-    if (id === child) throw new DelegationRefusal('cycle', '不能反向操作或委派给上级会话')
-    if (seen.has(id)) continue
+  for (let id = parents.get(parent); id; id = parents.get(id)) {
+    if (id === child) throw new DelegationRefusal('cycle', '不能中断上级会话或形成创建环')
+    if (seen.has(id)) break
     seen.add(id)
-    const creator = parents.get(id)
-    if (creator) pending.push(creator)
-    for (const sender of senders?.get(id) ?? []) pending.push(sender)
   }
-  return parents
 }
 
 // The root is level one. Admission is serialized with the durable update.
@@ -424,36 +411,18 @@ export class DelegationRecords {
   }
   async assertInterruptTarget(parent: string, child: string) {
     await this.load()
-    const parents = checkDirection(this.data.relations, parent, child)
-    // Independent roots have no common creator. Siblings and cousins in the
-    // same generation meet when walking their creation chains in lockstep.
-    let left = parents.get(parent)
-    let right = parents.get(child)
+    checkDirection(this.data.relations, parent, child)
+  }
+  // Only a complete path of actual creations qualifies for free supervision.
+  isCreatedDescendant(parent: string, child: string) {
+    const parents = new Map(this.data.relations.map((r) => [r.child, r]))
     const seen = new Set<string>()
-    while (left && right) {
-      if (left === right || seen.has(left))
-        throw new DelegationRefusal('cycle', '不能中断同一创建树中的同级会话')
-      seen.add(left)
-      left = parents.get(left)
-      right = parents.get(right)
+    for (let edge = parents.get(child); edge; edge = parents.get(edge.parent)) {
+      if (edge.source !== 'created' || seen.has(edge.child)) return false
+      if (edge.parent === parent) return true
+      seen.add(edge.child)
     }
-  }
-  // Until shared budgets are enforced, retain successful directions in memory.
-  // Called synchronously after assertPeer / list have loaded the creation tree.
-  private readonly senders = new Map<string, Set<string>>()
-  assertSendTarget(parent: string, child: string) {
-    checkDirection(this.data.relations, parent, child, this.senders)
-  }
-  reserveSend(parent: string, child: string) {
-    this.assertSendTarget(parent, child)
-    const senders = this.senders.get(child) ?? new Set<string>()
-    const added = !senders.has(parent)
-    senders.add(parent)
-    this.senders.set(child, senders)
-    return () => {
-      if (added) senders.delete(parent)
-      if (!senders.size) this.senders.delete(child)
-    }
+    return false
   }
   async parentOf(child: string) {
     await this.load()

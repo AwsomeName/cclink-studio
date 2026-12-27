@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DelegationRefusal } from '../../../session-delegation/delegation'
 import { delegate, delegateNames, delegateTools, localCaller, watchSchema } from './delegate'
 import type { LocalDelegation } from '../../../session-delegation/local'
 import { isInteractiveRun, isLocalProjectRun } from '../../../agent-core/tools/run-access'
@@ -217,15 +218,25 @@ export class StudioSessionToolModule implements ToolModule {
     const send = typeof params['send'] === 'boolean' ? params['send'] && !!prompt : !!prompt
     const focus = typeof params['focus'] === 'boolean' ? params['focus'] : true
 
-    return this.coordinator.requestOpenSession({
-      workspaceKind: 'local',
-      workspaceKey,
-      sourceConversationId: context.conversationId,
-      ...(title ? { title } : {}),
-      ...(prompt ? { prompt } : {}),
-      send,
-      ...(harness ? { harness } : {}),
-      focus,
-    })
+    try {
+      return await this.coordinator.requestOpenSession({
+        workspaceKind: 'local',
+        workspaceKey,
+        sourceConversationId: context.conversationId,
+        ...(title ? { title } : {}),
+        ...(prompt ? { prompt } : {}),
+        send,
+        ...(harness ? { harness } : {}),
+        focus,
+      })
+    } catch (error) {
+      if (!(error instanceof DelegationRefusal)) throw error
+      return {
+        ok: false,
+        code: 'STUDIO_DELEGATE_FAILED',
+        reason: error.reason,
+        message: error.message,
+      }
+    }
   }
 }

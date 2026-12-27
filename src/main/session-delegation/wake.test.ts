@@ -642,7 +642,7 @@ it('keeps observed turns across takeover and isolates two parents while one canc
 })
 
 it.each(['budget', 'burst', 'circuit'])(
-  'notifies once per blocked batch for %s and resets only on a local user message',
+  'notifies once per chain for %s and resets only on a local user message',
   async (reason) => {
     const limit = reason === 'budget' ? 12 : reason === 'burst' ? 4 : 1
     const { open, c, ids, done, idle, startStudioRun, notify } = await watching(limit + 3)
@@ -663,7 +663,7 @@ it.each(['budget', 'burst', 'circuit'])(
       } else await idle()
     }
     expect(startStudioRun).toHaveBeenCalledTimes(limit + 1)
-    expect(notify).toHaveBeenCalledTimes(2)
+    expect(notify).toHaveBeenCalledTimes(1)
     open.dispose()
   },
 )
@@ -1139,4 +1139,101 @@ it('cancels the last member while its approval reminder is being checked', async
   expect(startStudioRun).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
   open.dispose()
+})
+
+it('starts six user submissions and charges their watch(all) delivery only once', async () => {
+  vi.useFakeTimers()
+  const { open, c, service, state, notify, startStudioRun } = await fixture()
+  try {
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        service.submit(c, { task: '并行', wait: false, watch: false }),
+      ),
+    )
+    expect(results.every((r) => r.status === 'running')).toBe(true)
+    const ids = results.map((r) => r.sessionId)
+    expect(await service.watch(c, { sessionIds: ids, mode: 'all' })).toMatchObject({
+      registered: 6,
+    })
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    for (const result of results)
+      open.wake.run((await state.finishRun(result.sessionId, result.activeTurnId!, 'succeeded'))!)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledTimes(7)
+    expect(startStudioRun.mock.calls[6][0].delegationLinks).toEqual(ids)
+    expect(open.wake.guard['scopes'].get(c.id)?.advances.size).toBe(1)
+    expect(notify).not.toHaveBeenCalled()
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('rebuilds live delegated and wait edges but drops historical and observed links', async () => {
+  const { open, c, state, service } = await fixture()
+  const guard = open.wake.guard
+  try {
+    const [delegated, historical, observed, waiting] = await Promise.all(
+      [true, false, false, false].map((watch) =>
+        service.submit(c, { task: '任务', watch, wait: false }),
+      ),
+    )
+    await service.watch(c, { sessionIds: [observed.sessionId] })
+    for (const result of [delegated, historical, observed, waiting])
+      open.wake.run((await state.finishRun(result.sessionId, result.activeTurnId!, 'succeeded'))!)
+    await state.beginRun({
+      conversationId: waiting.sessionId,
+      runId: 'independent',
+      workspaceKey: c.path,
+    })
+    const wait = open.reserveWait(
+      { id: c.id, turn: c.runId },
+      [{ id: waiting.sessionId, turn: 'independent' }],
+      open.localSignal,
+    )
+    open.wake.takeover(historical.sessionId)
+    for (const id of [delegated.sessionId, waiting.sessionId])
+      expect(guard['scopes'].get(id)).toBe(guard['scopes'].get(c.id))
+    for (const id of [observed.sessionId, historical.sessionId])
+      expect(guard['scopes'].get(id)).not.toBe(guard['scopes'].get(c.id))
+    wait.release()
+    open.wake.takeover(c.id)
+    expect(guard['scopes'].get(waiting.sessionId)).not.toBe(guard['scopes'].get(c.id))
+  } finally {
+    open.dispose()
+  }
+})
+
+it('defers a concurrent second failure in the same chain until the first delivery is confirmed', async () => {
+  const { open, c, ids, service, idle, done, state, startStudioRun, notify } = await watching(2)
+  const peer = { ...c, id: 'agent-3-peer' }
+  let resume!: () => void
+  const ready = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  try {
+    await state.beginRun({ conversationId: peer.id, runId: peer.runId, workspaceKey: peer.path })
+    open.wake.guard.merge(c.id, peer.id)
+    await service.watch(c, { sessionIds: [ids[0]] })
+    await service.watch(peer, { sessionIds: [ids[1]] })
+    await idle()
+    await idle(peer.id)
+    const run = startStudioRun.getMockImplementation()!
+    startStudioRun.mockImplementationOnce(async (input) => {
+      await ready
+      return run(input)
+    })
+    await done(0, 'failed')
+    await done(1, 'failed')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(notify).not.toHaveBeenCalled()
+    resume()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(notify).toHaveBeenCalledExactlyOnceWith(peer, 1, 'circuit')
+  } finally {
+    resume()
+    open.dispose()
+  }
 })

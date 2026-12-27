@@ -354,16 +354,15 @@ it('preserves legacy links and writes only creations, even across follow-ups and
     const records = new DelegationRecords(file)
     const sibling = 'agent-3-sibling'
     await records.assertPeer(child, parent)
-    expect(() => records.reserveSend(child, parent)).toThrow('上级')
+    expect(records.isCreatedDescendant(parent, child)).toBe(false)
     const undo = await records.reserve({ parent, child: sibling, turn: 'new' })
     const before = await readFile(file, 'utf8')
     expect(JSON.parse(before).relations).toEqual([
       { parent, child, turn: 'old', source: 'legacy' },
       { parent, child: sibling, turn: 'new', source: 'created' },
     ])
-    records.reserveSend(child, sibling)
-    records.reserveSend(child, sibling)()
-    expect(() => records.reserveSend(sibling, child)).toThrow('反向')
+    expect(records.isCreatedDescendant(parent, sibling)).toBe(true)
+    await records.assertPeer(sibling, child)
     await expect(
       records.reserve({ parent: child, child: sibling, turn: 'replacement' }),
     ).rejects.toMatchObject({ reason: 'stale' })
@@ -375,17 +374,18 @@ it('preserves legacy links and writes only creations, even across follow-ups and
     expect(await new DelegationRecords(file).parentOf(child)).toBe(parent)
   }))
 
-it('checks combined creation and follow-up paths without counting follow-ups as depth', async () => {
+it('counts only creation edges as depth and permits peer follow-ups', async () => {
   const r = new DelegationRecords()
   const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((n) => 'agent-' + n + '-chat')
   await r.reserve({ parent: a, child: b, turn: 'b' })
   await r.reserve({ parent: c, child: d, turn: 'd' })
-  r.reserveSend(b, c)
-  r.reserveSend(e, c)
-  expect(() => r.reserveSend(d, a)).toThrow('反向')
-  expect(() => r.reserveSend(d, e)).toThrow('反向')
+  await r.assertPeer(b, c)
+  await r.assertPeer(e, c)
+  await r.assertPeer(d, a)
+  await r.assertPeer(d, e)
   const last = 'agent-6-last'
   await r.reserve({ parent: d, child: last, turn: 'last' })
+  expect(r.isCreatedDescendant(c, last)).toBe(true)
   await expect(r.assertNewChild(last)).rejects.toMatchObject({ reason: 'depth' })
   await expect(r.assertInterruptTarget(d, c)).rejects.toMatchObject({ reason: 'cycle' })
   await r.assertInterruptTarget(d, a)
@@ -402,8 +402,9 @@ it('retains legacy and created ancestry across restart without promoting a follo
     const sibling = 'agent-4-sibling'
     await r.reserve({ parent: child, child: grandchild, turn: 'third' })
     await r.reserve({ parent, child: sibling, turn: 'other' })
-    r.reserveSend(child, sibling)
-    expect(() => r.assertSendTarget(sibling, child)).toThrow('反向')
+    const cousin = 'agent-5-cousin'
+    await r.reserve({ parent: sibling, child: cousin, turn: 'cousin' })
+    await r.assertPeer(sibling, child)
     const restored = new DelegationRecords(file)
     await restored.load()
     expect(await restored.parentOf(child)).toBe(parent)
@@ -413,13 +414,13 @@ it('retains legacy and created ancestry across restart without promoting a follo
       await expect(restored.assertInterruptTarget(grandchild, id)).rejects.toMatchObject({
         reason: 'cycle',
       })
-      expect(() => restored.assertSendTarget(grandchild, id)).toThrow('上级')
+      await restored.assertPeer(grandchild, id)
     }
-    await expect(restored.assertInterruptTarget(child, sibling)).rejects.toMatchObject({
+    await restored.assertInterruptTarget(child, sibling)
+    await restored.assertInterruptTarget(grandchild, cousin)
+    await expect(restored.assertInterruptTarget(child, child)).rejects.toMatchObject({
       reason: 'cycle',
     })
-    // Section 8.3 scopes follow-up directions to the live process. No AI
-    // is resumed from disk, and a fresh chain cannot ping-pong either.
-    restored.reserveSend(sibling, child)
-    expect(() => restored.reserveSend(child, sibling)).toThrow('反向')
+    expect(restored.isCreatedDescendant(parent, grandchild)).toBe(false)
+    expect(restored.isCreatedDescendant(parent, cousin)).toBe(true)
   }))

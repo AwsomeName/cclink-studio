@@ -290,7 +290,7 @@ it('accepts watch=false for both submissions and rejects forged watch scope and 
   }))
 
 it.each(['full', 'auto', 'strict'] as const)(
-  'enforces direction and interrupt boundaries after %s authorization',
+  'allows upward sends but protects ancestor interrupts after %s authorization',
   (mode) =>
     withAuthorization(async (f) => {
       const token = f.issue(mode)
@@ -299,16 +299,21 @@ it.each(['full', 'auto', 'strict'] as const)(
       await f.prepare('studio_delegate_send')
       await f.open.records.reserve({ parent, child: f.c.id, turn: f.c.runId })
       const before = await f.effects()
-      for (const name of ['studio_delegate_send', 'studio_delegate_interrupt'] as const)
-        expect(await f.call(token, name)).toMatchObject({
-          ok: false,
-          code: 'STUDIO_DELEGATE_FAILED',
-          reason: 'cycle',
-        })
+      expect(
+        await f.call(token, 'studio_delegate_send', {
+          ...toolCases.studio_delegate_send,
+          watch: false,
+        }),
+      ).toMatchObject({ ok: true, status: 'running' })
+      expect(await f.call(token, 'studio_delegate_interrupt')).toMatchObject({
+        ok: false,
+        code: 'STUDIO_DELEGATE_FAILED',
+        reason: 'cycle',
+      })
       expect(await f.effects()).toMatchObject({
         records: before.records,
         created: 0,
-        started: 0,
+        started: 1,
         interrupted: 0,
         branches: '',
         worktrees: [],
@@ -316,7 +321,7 @@ it.each(['full', 'auto', 'strict'] as const)(
       })
       expect(await f.call(token, 'studio_delegate_read')).toMatchObject({
         ok: true,
-        status: 'completed',
+        status: 'running',
       })
       expect(f.cards).toHaveLength(mode === 'strict' ? 3 : 0)
     }),
@@ -355,4 +360,78 @@ it('refuses a cyclic wait before inspecting any target and leaves the full-acces
       status: 'interrupted',
     })
     expect(f.cards).toHaveLength(0)
+  }))
+
+it.each(['full', 'auto', 'strict'] as const)(
+  'refuses excess fan-out before any window or durable changes under %s',
+  (mode) =>
+    withAuthorization(async (f) => {
+      const token = f.issue(mode)
+      f.decide('allow')
+      const launch = () =>
+        f.call(token, 'studio_delegate_start', { task: '工作', watch: false, wait: false })
+      const results = await Promise.all(Array.from({ length: 8 }, launch))
+      expect(results.every((r) => r.ok)).toBe(true)
+      await f.prepare('studio_delegate_send')
+      const before = await f.effects()
+      for (const name of [
+        'studio_delegate_start',
+        'studio_delegate_send',
+        'studio_new_session',
+      ] as const)
+        expect(await f.call(token, name)).toMatchObject({
+          ok: false,
+          code: 'STUDIO_DELEGATE_FAILED',
+          reason: 'fanout',
+        })
+      expect(await f.effects()).toMatchObject({
+        created: 8,
+        started: 8,
+        records: before.records,
+        branches: '',
+        directories: before.directories,
+        worktrees: [],
+      })
+      expect(f.cards).toHaveLength(mode === 'strict' ? 11 : 0)
+      expect(f.notify).toHaveBeenCalledTimes(1)
+      const [{ sessionId, activeTurnId }] = results
+      f.open.wake.run(
+        (await f.state.finishRun(String(sessionId), String(activeTurnId), 'succeeded'))!,
+      )
+      const next = await f.nextTurn('full')
+      f.open.wake.takeover(f.c.id)
+      expect(await launch()).toMatchObject({ denied: true })
+      expect(await f.call(next, 'studio_new_session')).toMatchObject({ ok: true, mode: 'started' })
+      expect(f.created).toHaveBeenCalledTimes(9)
+    }),
+)
+
+it('uses the same advance limit for reverse sends and new windows, without charging rejected strict cards', () =>
+  withAuthorization(async (f) => {
+    const source = f.issue('full')
+    const result = await f.call(source, 'studio_delegate_start', {
+      task: '执行',
+      wait: false,
+      watch: false,
+    })
+    const token = f.issue('strict', {
+      conversationId: String(result.sessionId),
+      agentRunId: String(result.activeTurnId),
+    })
+    for (let i = 0; i < 4; i++) {
+      f.decide('deny')
+      expect(await f.call(token, 'studio_new_session')).toMatchObject({ denied: true })
+      f.decide('allow')
+      await f.prepare('studio_delegate_send')
+      expect(
+        await f.call(token, 'studio_delegate_send', {
+          ...toolCases.studio_delegate_send,
+          watch: false,
+        }),
+      ).toMatchObject({ ok: true })
+    }
+    expect(await f.call(token, 'studio_new_session')).toMatchObject({ ok: false, reason: 'burst' })
+    expect(f.created).toHaveBeenCalledOnce()
+    expect(f.startStudioRun).toHaveBeenCalledTimes(5)
+    expect(f.cards).toHaveLength(9)
   }))
