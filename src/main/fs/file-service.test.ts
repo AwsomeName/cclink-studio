@@ -2228,3 +2228,125 @@ it.each(['strict', 'auto', 'automaticProject', 'full'] as const)(
     expect(await readdir(userData)).toEqual([])
   },
 )
+
+it.each(['strict', 'auto', 'automaticProject', 'full'] as const)(
+  'checks real hardware report destinations with the same file grant (%s)',
+  async (mode) => {
+    const { HardwareService } = await import('../hardware/hardware-service')
+    const { HardwareToolModule } = await import('../mcp/modules/hardware')
+    const home = await realpath(tempDir)
+    electronMock.home = home
+    const workspaceKey = join(home, 'project'),
+      rootPath = join(home, 'tree'),
+      userData = join(home, 'data')
+    await Promise.all([workspaceKey, rootPath, userData].map((p) => mkdir(p)))
+    const protectedRoots = [userData]
+    const files = new FileService({
+      getActiveWorkspace: () => workspaceKey,
+      machineBrowse: { protectedRoots },
+    })
+    const hardware = new HardwareService()
+    const scan = vi.spyOn(hardware, 'scanWorkspace')
+    const module = new HardwareToolModule(hardware, files)
+    const report = (workspacePath: string) =>
+      module.execute(
+        'hardware_write_production_report',
+        { workspacePath },
+        {
+          permissionMode: mode === 'automaticProject' ? 'auto' : mode,
+          trustedWorkspace: {
+            kind: 'local',
+            workspaceKey,
+            rootPath,
+            execution: 'session-worktree',
+            ...(mode === 'full' ? { fullLocalAccess: true as const } : {}),
+            ...(mode === 'automaticProject'
+              ? { machineAccess: { automaticProject: true as const, protectedRoots } }
+              : {}),
+          },
+        },
+      )
+    await report(rootPath)
+    expect(await readdir(join(rootPath, 'hardware', 'reports'))).toHaveLength(1)
+    await symlink(workspaceKey, join(rootPath, 'linked'))
+    for (const path of [workspaceKey, join(rootPath, 'linked')]) {
+      if (mode === 'automaticProject' || mode === 'full') {
+        await report(path)
+        expect((await readdir(join(workspaceKey, 'hardware', 'reports'))).length).toBeGreaterThan(0)
+      } else {
+        await expect(report(path)).rejects.toThrow()
+        expect(await readdir(workspaceKey)).toEqual([])
+      }
+    }
+    const nested = join(rootPath, 'nested')
+    await mkdir(nested)
+    await symlink(userData, join(nested, 'hardware'))
+    scan.mockClear()
+    for (const path of [nested, userData]) await expect(report(path)).rejects.toThrow()
+    expect(scan).not.toHaveBeenCalled()
+    expect(await readdir(userData)).toEqual([])
+  },
+)
+
+it.each(['strict', 'auto', 'full'] as const)(
+  'protects Studio data for native edits and patch moves through the host (%s)',
+  async (mode) => {
+    const { McpToolHost } = await import('../agent-core/tools/tool-host')
+    const { codexPatch } = await import('../agent-core/tools/codex-approval')
+    const home = await realpath(tempDir)
+    const project = join(home, 'project'),
+      tree = join(home, 'tree'),
+      data = join(home, 'data')
+    await Promise.all([project, tree, data].map((p) => mkdir(p)))
+    const files = new FileService({
+      getActiveWorkspace: () => project,
+      machineBrowse: { protectedRoots: [data] },
+    })
+    const confirmation = vi.fn(async () => true)
+    const host = new McpToolHost(
+      {
+        getMode: () => mode,
+        needsConfirmation: () => mode === 'strict',
+        requestConfirmation: confirmation,
+      },
+      undefined,
+      files.assertMachineBrowsable,
+    )
+    const context = {
+      conversationId: 'agent-default',
+      agentRunId: 'run',
+      agentBackend: 'claude-code' as const,
+      permissionMode: mode,
+      trustedWorkspace: {
+        kind: 'local' as const,
+        rootPath: tree,
+        workspaceKey: project,
+        execution: 'session-worktree' as const,
+      },
+    }
+    const link = join(tree, 'alias')
+    await symlink(project, link)
+    const edit = () =>
+      host.authorizeSdkTool({
+        context,
+        toolName: 'Write',
+        params: { file_path: 'alias/a.md' },
+        authorizationId: 'same',
+      })
+    if (mode === 'full') expect((await edit()).behavior).toBe('allow')
+    await rm(link)
+    await symlink(data, link)
+    expect((await edit()).behavior).toBe('deny')
+    expect(
+      (
+        await host.authorizeClassifiedTool({
+          ...codexPatch([
+            { path: 'file', kind: { type: 'update', move_path: join(data, 'settings') } },
+          ]),
+          context: { ...context, agentBackend: 'codex' },
+        })
+      ).behavior,
+    ).toBe('deny')
+    expect(confirmation).not.toHaveBeenCalled()
+  },
+)

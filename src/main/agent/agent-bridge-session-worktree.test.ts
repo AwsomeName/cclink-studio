@@ -319,3 +319,108 @@ it('releases only the unsaved inherited branch and rolls back failed inheritance
       await bridge.destroy()
     }
   }))
+
+it(
+  'rejects registration changes during preparation before notifying the caller or sending',
+  () =>
+    withAuthorization(async (f) => {
+      const { id, root, data, live, workspaceRef } = await setup(f)
+      const file = join(data, 'session-worktrees', hashText(id) + '.json')
+      const prepared = vi.fn()
+      try {
+        live.beforeRun.mockImplementationOnce(() => unlink(file))
+        await expect(
+          live.bridge.sendMessage('go', id, {
+            workspaceRef,
+            runId: 'race',
+            interactiveLocalMessage: true,
+            onRunPrepared: prepared,
+          }),
+        ).rejects.toMatchObject({ reason: 'worktree' })
+        expect(prepared).not.toHaveBeenCalled()
+        expect(live.sent).not.toHaveBeenCalled()
+        expect(live.state.getRun(id, 'race')?.status).toBe('failed')
+        expect(await readdir(root)).toEqual(['.git'])
+      } finally {
+        await live.bridge.destroy()
+      }
+    }),
+  30000,
+)
+
+it(
+  'rejects switching to another valid checkout in a preparation callback',
+  () =>
+    withAuthorization(async (f) => {
+      const { id, root, data, live, workspaceRef } = await setup(f)
+      try {
+        const requestId = randomUUID()
+        const other = await live.registry.create(
+          { sourceId: f.c.id, requestId, projectRoot: root, worktree: 'other' },
+          async () => ({ ok: true, requestId, sessionId: 'agent-' + requestId }),
+        )
+        const file = join(data, 'session-worktrees', hashText(id) + '.json')
+        const binding = JSON.parse(await readFile(file, 'utf8'))
+        await expect(
+          live.bridge.sendMessage('go', id, {
+            workspaceRef,
+            runId: 'swapped',
+            interactiveLocalMessage: true,
+            onRunPrepared: async () =>
+              writeFile(file, JSON.stringify({ ...binding, tree: other.tree })),
+          }),
+        ).rejects.toMatchObject({ reason: 'worktree' })
+        expect(live.sent).not.toHaveBeenCalled()
+        expect(await readdir(root)).toEqual(['.git'])
+      } finally {
+        await live.bridge.destroy()
+      }
+    }),
+  30000,
+)
+
+it(
+  'keeps the registered directory through wake, quota handoff and replay',
+  () =>
+    withAuthorization(async (f) => {
+      const { id, tree, live, workspaceRef } = await setup(f)
+      const { bridge, sent, state } = live
+      try {
+        sent.mockImplementationOnce(async () => {})
+        await bridge.startStudioRun({
+          origin: 'session-delegation',
+          source: { kind: 'wake' },
+          conversationId: id,
+          text: 'results',
+          title: 'wake',
+          context: {
+            workspaceRef,
+            runId: 'quota',
+            runtimeBinding: { kind: 'claude-code' },
+            interactiveLocalMessage: true,
+          },
+        })
+        const failure = await state.finishRun(id, 'quota', 'failed', { code: 'quota_exhausted' })
+        bridge['forwardRunStatus'](failure!)
+        await bridge.handoff(
+          id,
+          { workspaceRef, from: 'claude-code', targets: ['codex'], quotaRunId: 'quota' },
+          () => true,
+        )
+        await bridge.sendMessage('results', id, {
+          workspaceRef,
+          runId: 'replay',
+          runtimeBinding: { kind: 'codex' },
+          resendOf: 'quota',
+          interactiveLocalMessage: true,
+        })
+        expect(sent).toHaveBeenCalledTimes(2)
+        for (const [, , options] of sent.mock.calls)
+          expect(options).toMatchObject({ workspacePath: tree.path, execution: 'session-worktree' })
+        expect(await readFile(join(tree.path, 'replay'), 'utf8')).toBe('done')
+      } finally {
+        await bridge.destroy()
+      }
+    }),
+  30000,
+)

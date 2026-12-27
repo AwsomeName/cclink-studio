@@ -194,13 +194,19 @@ export class SessionWorktreeRegistry {
   // a split workspace. Every run still re-reads the file and checks Git.
   treeFor(id: string, root: string) {
     const entry = this.entries.get(filename(id))
-    if (entry?.state === 'ready' && entry.projectRoot === root && entry.tree)
+    if (
+      entry?.state === 'ready' &&
+      entry.projectRoot === root &&
+      entry.tree &&
+      entry.tree.path !== root
+    )
       return { ...entry.tree }
     return undefined
   }
 
   matches(id: string, root: string, cwd: string) {
-    return this.treeFor(id, root)?.path === cwd
+    const turn = this.turns.get(id)
+    return this.treeFor(id, root)?.path === cwd && (!turn || turn.tree.path === cwd)
   }
 
   private readonly turns = new Map<

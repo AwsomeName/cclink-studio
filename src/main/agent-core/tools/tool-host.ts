@@ -116,8 +116,9 @@ export class McpToolHost {
   constructor(
     private readonly permissionManager: ToolPermissionController,
     private readonly configuredMcp?: McpClientManager,
+    checkFileTarget?: (path: string) => Promise<string>,
   ) {
-    this.authorizationBroker = new AgentToolAuthorizationBroker(permissionManager)
+    this.authorizationBroker = new AgentToolAuthorizationBroker(permissionManager, checkFileTarget)
   }
 
   authorizeRemoteTurn(input: RemoteTurnRequest) {

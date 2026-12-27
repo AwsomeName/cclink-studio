@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { hasFullLocalAccess, canUseTool, directToolTarget } from './run-access'
 import { containsCredentials } from './ai-review'
 import { automaticAccessRisk } from './automatic-access-policy'
@@ -20,6 +21,7 @@ import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
 import { deskPathAccess } from '../../owner/owner-desk-files'
 import { effectiveOwnerAuthority, ownerToolPlan } from './owner-tool-policy'
 import {
+  targetPaths,
   ownerWriteHost,
   ownerAffairConflicts,
   pauseOwnerAffair,
@@ -190,7 +192,39 @@ export class AgentToolAuthorizationBroker {
   private readonly externalReads = new Set<string>()
   private readonly sdkAuthorizations = new Map<string, CachedSdkAuthorization>()
 
-  constructor(private readonly permissionController: ToolPermissionController) {}
+  constructor(
+    private readonly permissionController: ToolPermissionController,
+    private readonly checkFileTarget?: (path: string) => Promise<string>,
+  ) {}
+
+  // Native file calls do not pass through FileService. Apply its protected-root
+  // check even on cached approvals, and again after any asynchronous review.
+  private async authorizeNativeWrite(
+    request: SdkToolAuthorizationRequest,
+    decide: () => Promise<ToolAuthorizationResult>,
+  ): Promise<ToolAuthorizationResult> {
+    const workspace = request.context.trustedWorkspace
+    const check = this.checkFileTarget
+    if (!check || workspace?.kind !== 'local' || request.toolName.startsWith('mcp__'))
+      return decide()
+    const paths = targetPaths(request.toolName, request.params)
+    if (!paths.length) return decide()
+    const allowed = async () => {
+      try {
+        for (const path of paths) await check(resolve(workspace.rootPath, path))
+        return true
+      } catch {
+        return false
+      }
+    }
+    const denied = {
+      behavior: 'deny' as const,
+      reason: '不能修改 Studio 自身数据，或无法核实写入目标',
+    }
+    if (!(await allowed())) return denied
+    const decision = await decide()
+    return decision.behavior === 'allow' && !(await allowed()) ? denied : decision
+  }
   private async confirm(
     input: ToolConfirmationInput,
     automatic = this.currentMode(input) === 'auto',
@@ -918,21 +952,27 @@ export class AgentToolAuthorizationBroker {
     request: ClassifiedToolAuthorizationRequest,
   ): Promise<ToolAuthorizationResult> {
     const { toolName, params, context, riskLevel, reason } = request
-    return this.authorizeInternalTool({
-      toolName,
-      params,
-      context,
-      annotations: annotationsForRiskLevel(riskLevel),
-      executionPolicy: this.classifiedPolicy(
-        riskLevel,
-        deleteKillReasonFor(toolName, params),
-        reason,
-        context.permissionMode,
-      ),
-    })
+    return this.authorizeNativeWrite(request, () =>
+      this.authorizeInternalTool({
+        toolName,
+        params,
+        context,
+        annotations: annotationsForRiskLevel(riskLevel),
+        executionPolicy: this.classifiedPolicy(
+          riskLevel,
+          deleteKillReasonFor(toolName, params),
+          reason,
+          context.permissionMode,
+        ),
+      }),
+    )
   }
 
   authorizeSdkTool(request: SdkToolAuthorizationRequest): Promise<ToolAuthorizationResult> {
+    return this.authorizeNativeWrite(request, () => this.sdkDecision(request))
+  }
+
+  private sdkDecision(request: SdkToolAuthorizationRequest): Promise<ToolAuthorizationResult> {
     if (!request.authorizationId || request.context.workspaceAccess)
       return this.evaluateSdkTool(request)
     const now = Date.now()

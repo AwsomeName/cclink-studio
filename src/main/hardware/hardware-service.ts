@@ -1,3 +1,4 @@
+import type { FileService } from '../fs/file-service'
 import { app } from 'electron'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -567,17 +568,25 @@ export class HardwareService {
 
   async writeProductionReportMarkdown(
     workspacePath: string,
+    files?: Pick<FileService, 'assertWritableTarget' | 'writeFile'>,
   ): Promise<HardwareReportMarkdownResult> {
     const workspace = this.validateWorkspacePath(workspacePath)
-    const report = await this.inspectProductionPackage(workspace)
     const filePath = this.resolveWithinWorkspace(
       workspace,
       'hardware',
       'reports',
       `${formatTimestamp()}-production-report.md`,
     )
-    await mkdir(dirname(filePath), { recursive: true })
-    await writeFile(filePath, this.formatReportMarkdown(workspace, report), 'utf-8')
+    // Check the actual destination (including directory links) before scanning,
+    // then let the host revalidate and pin it at write time.
+    await files?.assertWritableTarget(filePath)
+    const report = await this.inspectProductionPackage(workspace)
+    const markdown = this.formatReportMarkdown(workspace, report)
+    if (files) await files.writeFile(filePath, markdown)
+    else {
+      await mkdir(dirname(filePath), { recursive: true })
+      await writeFile(filePath, markdown, 'utf-8')
+    }
     return { filePath, report }
   }
 

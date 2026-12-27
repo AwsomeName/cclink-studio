@@ -1,4 +1,8 @@
-import type { SessionWorktreeRegistry } from '../session-delegation/session-worktrees'
+import { isDeepStrictEqual } from 'node:util'
+import type {
+  SessionWorktreeRegistry,
+  SessionWorktreeBinding,
+} from '../session-delegation/session-worktrees'
 import { DelegationRefusal } from '../session-delegation/delegation'
 import { TurnSources, type TurnSource } from './turn-source'
 import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
@@ -155,6 +159,8 @@ interface ManualPrediction {
   controller: AbortController
   done: Promise<PromptSuggestionResult>
 }
+type ExecutionTree = NonNullable<SessionWorktreeBinding['tree']>
+
 interface AgentRunPreparation {
   runId: string
   controller: AbortController
@@ -327,7 +333,12 @@ export class AgentBridge {
   private readonly worktrees?: SessionWorktreeRegistry
   private readonly inheritedBranches = new Map<string, { root: string; source: string }>()
 
-  private async executionTree(id: string, root?: string | null, runId?: string) {
+  private async executionTree(
+    id: string,
+    root?: string | null,
+    runId?: string,
+    expected?: ExecutionTree | null,
+  ) {
     if (!ordinaryAgentChat(id)) return
     if (!this.worktrees) {
       if (this.runtimeStateStore.hasWorktree(id))
@@ -335,6 +346,11 @@ export class AgentBridge {
       return
     }
     const result = await this.worktrees.resolve(id, root ?? '')
+    if (
+      expected !== undefined &&
+      !isDeepStrictEqual(expected, result.kind === 'bound' ? result.tree : null)
+    )
+      throw new DelegationRefusal('worktree', '启动期间独立目录登记已变化，已停止运行')
     if (result.kind === 'bound') {
       if (runId) await this.worktrees.beginTurn(id, runId, root!, result.tree)
       return result.tree
@@ -663,11 +679,13 @@ export class AgentBridge {
       }
       this.mainWindow.webContents.send(agentIpcEvents.externalRun, event)
     }
+    let announced: ExecutionTree | null | undefined
     if (input.origin === 'session-delegation') {
-      await this.executionTree(
+      const tree = await this.executionTree(
         id,
         input.context?.workspaceRef?.kind === 'local' ? input.context.workspaceRef.path : null,
       )
+      announced = tree ?? null
       input.context?.assertSessionSource?.()
       if (this.runtimeStateStore.hasActiveRuns(id) || this.isBusy(id)) throw Error('目标会话正忙')
     }
@@ -713,6 +731,7 @@ export class AgentBridge {
         },
         dispatch,
         input.origin === 'session-delegation' ? input.source : { kind: 'automation' },
+        announced,
       )
       return { runId, receipt }
     } catch (error) {
@@ -737,6 +756,7 @@ export class AgentBridge {
     source: TurnSource = context?.interactiveLocalMessage
       ? { kind: 'user' }
       : { kind: 'automation' },
+    announced?: ExecutionTree | null,
   ): Promise<AgentRunConfigurationReceipt> {
     if (conversationId.startsWith('bot-decide-') && bot !== 'decision')
       throw Error('内部决策会话不接受用户消息')
@@ -866,7 +886,10 @@ export class AgentBridge {
     let workTaskRunId: string | null = null
     let ownerNotes = context?.ownerNotes
     const preparation =
-      dispatch || context?.automaticRuntime || isOwnerConversationId(conversationId)
+      dispatch ||
+      context?.automaticRuntime ||
+      isOwnerConversationId(conversationId) ||
+      this.worktrees?.isBound(conversationId)
         ? this.createRunPreparation(conversationId, runId)
         : null
     // Only the verified replay can re-enter outside the session coordinator.
@@ -887,7 +910,7 @@ export class AgentBridge {
       )
       const project =
         context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined
-      const tree = await this.executionTree(conversationId, project, runId)
+      const tree = await this.executionTree(conversationId, project, runId, announced)
       this.inheritedBranches.delete(conversationId)
       replaySlot?.confirm()
       if (context?.ownerSession?.affairId) reviews?.forget(conversationId)
@@ -1031,12 +1054,16 @@ export class AgentBridge {
           ? undefined
           : grant
       this.conversationFileScopes.set(conversationId, machineAccess ? 'machine' : 'workspace')
-      await context?.onRunPrepared?.({
-        conversationId,
-        runId,
-        browserTaskRunId: browserTask?.id ?? null,
-      })
-      this.finishRunPreparation(conversationId, preparation, true)
+      const prepared = () =>
+        context?.onRunPrepared?.({
+          conversationId,
+          runId,
+          browserTaskRunId: browserTask?.id ?? null,
+        })
+      if (!tree) {
+        await prepared()
+        this.finishRunPreparation(conversationId, preparation, true)
+      }
       const terminalMounts = planTerminalMounts(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
         hasWorkTask: !!workTask,
@@ -1110,6 +1137,19 @@ export class AgentBridge {
           run: runId.slice(-8),
           reason: skipReason,
         })
+      }
+      // Snapshotting, memory and task preparation can outlive the registration.
+      // Verify the exact directory again before acknowledging or starting a turn.
+      if (tree) {
+        await this.executionTree(conversationId, project, undefined, tree)
+        preparation?.controller.signal.throwIfAborted()
+        if (context?.onRunPrepared) {
+          await prepared()
+          await this.executionTree(conversationId, project, undefined, tree)
+        }
+        this.finishRunPreparation(conversationId, preparation, true)
+      } else if (this.worktrees && ordinaryAgentChat(conversationId)) {
+        await this.executionTree(conversationId, project, undefined, null)
       }
       if (dispatch) this.requireBotWorker(conversationId, dispatch)
       await this.runtime.sendMessage(
@@ -1449,9 +1489,10 @@ export class AgentBridge {
     const workspaceKey = payload.workspaceRef ? workspaceRefKey(payload.workspaceRef) : null
     const runId = payload.runId?.trim() || `compact-${randomUUID()}`
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
-    const preparation = isOwnerConversationId(conversationId)
-      ? this.createRunPreparation(conversationId, runId)
-      : null
+    const preparation =
+      isOwnerConversationId(conversationId) || this.worktrees?.isBound(conversationId)
+        ? this.createRunPreparation(conversationId, runId)
+        : null
     try {
       const startedRun = await this.runtimeStateStore.beginRun({
         conversationId,
@@ -1479,6 +1520,8 @@ export class AgentBridge {
               settings: this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS,
             })
           : undefined
+      if (this.worktrees && ordinaryAgentChat(conversationId))
+        await this.executionTree(conversationId, workspacePath, undefined, tree ?? null)
       this.finishRunPreparation(conversationId, preparation, true)
       if (tree && resourceContext) resourceContext.workspace.rootPath = tree.path
       this.runtime.restoreConversation(conversationId, compatibleSessionId)
@@ -1838,9 +1881,9 @@ export class AgentBridge {
       return { success: false, error: '请等待当前任务结束' }
     this.switching.add(id)
     try {
-      if (!current()) return { success: false, error: '项目已切换，未创建分支' }
       const root = input.workspaceRef.path
       const tree = await this.executionTree(id, root)
+      if (!current()) return { success: false, error: '项目已切换，未创建分支' }
       const fork = await forkNativeConversation(
         source,
         input.runId,
@@ -1860,8 +1903,8 @@ export class AgentBridge {
       try {
         if (tree) {
           const inherited = await this.worktrees!.inherit(id, conversationId, root)
-          if (inherited.kind !== 'bound' || inherited.cwd !== tree.path) throw Error()
-        }
+          if (inherited.kind !== 'bound' || !isDeepStrictEqual(inherited.tree, tree)) throw Error()
+        } else await this.executionTree(id, root, undefined, null)
         await this.runtimeStateStore.rememberSession(child)
         if (!current()) throw Error()
         this.runtime.setScope(structuredClone(this.runtime.getScope(id)), conversationId)

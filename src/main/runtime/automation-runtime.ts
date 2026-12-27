@@ -68,7 +68,11 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   }
 
   try {
-    runtime.toolHost = new McpToolHost(runtime.permissionManager, runtime.mcpClientMgr ?? undefined)
+    runtime.toolHost = new McpToolHost(
+      runtime.permissionManager,
+      runtime.mcpClientMgr ?? undefined,
+      runtime.fileService.assertMachineBrowsable,
+    )
     runtime.toolHost.registerModule(ownerCodexCommand)
     runtime.toolHost.registerModule(workspaceCommandModule)
     runtime.toolHost.registerModule(terminalReadModule(runtime))
@@ -301,7 +305,11 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   registerToolModule(
     runtime,
     'hardware',
-    () => new HardwareToolModule(requireService(runtime.hardwareService)),
+    () =>
+      new HardwareToolModule(
+        requireService(runtime.hardwareService),
+        requireService(runtime.fileService),
+      ),
   )
   // KiCad schematic tools (ADR 0054). Registered only with their document service, and kept
   // apart from the hardware capability so a failure here never disables the hardware tools.

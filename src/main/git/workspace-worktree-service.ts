@@ -507,6 +507,7 @@ export class WorkspaceWorktreeService {
     root: string,
     tree: WorktreeRef,
     read: (diff: (...flags: string[]) => Promise<string>) => Promise<T>,
+    indexBase = tree.base,
   ) {
     return this.withScratch(root, 'index', async (scratch) => {
       // Read from the pinned base even if the worker staged or committed changes.
@@ -522,7 +523,7 @@ export class WorkspaceWorktreeService {
           GIT_OBJECT_DIRECTORY: objects,
           GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(source),
         })
-      await run('read-tree', tree.base)
+      await run('read-tree', indexBase)
       await run(
         'add',
         '-A',
@@ -540,14 +541,21 @@ export class WorkspaceWorktreeService {
   }
 
   async snapshot(root: string, tree: WorktreeRef): Promise<Map<string, string>> {
-    await this.assertTree(root, tree)
-    return this.withDiff(root, tree, async (diff) => {
-      // Raw entries pair a mode/object-id change with a NUL-delimited path.
-      const rows = (await diff('--raw', '--no-abbrev', '-z')).split('\0')
-      const result = new Map<string, string>()
-      for (let i = 0; i < rows.length - 1; i += 2) result.set(rows[i + 1], hashText(rows[i]))
-      return result
-    })
+    // Start with the tracked files at HEAD, including new files which now
+    // match ignore rules. The comparison still uses the initial pinned base.
+    const { head } = await this.checkedTree(root, tree)
+    return this.withDiff(
+      root,
+      tree,
+      async (diff) => {
+        // Raw entries pair a mode/object-id change with a NUL-delimited path.
+        const rows = (await diff('--raw', '--no-abbrev', '-z')).split('\0')
+        const result = new Map<string, string>()
+        for (let i = 0; i < rows.length - 1; i += 2) result.set(rows[i + 1], hashText(rows[i]))
+        return result
+      },
+      head,
+    )
   }
 
   // Existing ignored build output isn't source. For a non-Git project protect

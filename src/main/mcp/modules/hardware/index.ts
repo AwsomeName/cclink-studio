@@ -1,3 +1,4 @@
+import type { FileService } from '../../../fs/file-service'
 import type { ToolDefinition, ToolModule, ToolExecutionContext } from '../../types'
 import type { HardwareService } from '../../../hardware/hardware-service'
 
@@ -116,7 +117,10 @@ export class HardwareToolModule implements ToolModule {
   readonly name = 'hardware'
   readonly tools = HARDWARE_TOOL_DEFINITIONS
 
-  constructor(private readonly hardwareService: HardwareService) {}
+  constructor(
+    private readonly hardwareService: HardwareService,
+    private readonly files?: FileService,
+  ) {}
 
   async execute(
     toolName: string,
@@ -137,6 +141,14 @@ export class HardwareToolModule implements ToolModule {
       case 'hardware_inspect_production_package':
         return this.hardwareService.inspectProductionPackage(workspacePath)
       case 'hardware_write_production_report':
+        if (trusted?.kind === 'local') {
+          const files = this.files
+          if (!files) throw Error('本机文件服务未就绪')
+          return files.withAccess(
+            { trustedWorkspace: trusted, ownerDeskFiles: context?.ownerDeskFiles },
+            () => this.hardwareService.writeProductionReportMarkdown(workspacePath, files),
+          )
+        }
         return this.hardwareService.writeProductionReportMarkdown(workspacePath)
       case 'hardware_prepare_fpc_shape_context':
         return this.hardwareService.prepareFpcShapeContext(workspacePath)

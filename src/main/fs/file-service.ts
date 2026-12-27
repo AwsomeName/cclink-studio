@@ -203,7 +203,7 @@ export class FileService {
   private readonly pendingLinkApprovals = new Set<string>()
   private readonly textSaveQueues = new Map<string, Promise<void>>()
   private readonly kicad: KicadCli
-  private readonly assertMachineBrowsable?: ReturnType<typeof machineBrowseGuard>
+  readonly assertMachineBrowsable?: ReturnType<typeof machineBrowseGuard>
   private readonly hasInactiveEditorDraft?: FileServiceOptions['hasInactiveEditorDraft']
   private readonly confirmExternalWrite?: FileServiceOptions['confirmExternalWrite']
   private readonly saveCapabilities = new WeakMap<FileAccessContext, PickerCapability>()

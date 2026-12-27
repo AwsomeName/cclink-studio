@@ -711,3 +711,44 @@ test('counts cumulative edits and only this turn, including reversions, commits 
     fail.mockRestore()
   }
 })
+
+test('reports committed ignored paths and hidden edits without copying contents to turn facts', async ({
+  repo,
+}) => {
+  const { registry, root } = repo
+  const { id, tree } = await repo.create()
+  const cwd = tree.path
+  await registry.beginTurn(id, 'commit', root, tree)
+  writeFileSync(join(cwd, '.env'), 'private-sample')
+  git(cwd, 'add', '-f', '.env')
+  git(cwd, 'commit', '-qm', 'tracked')
+  await registry.finishTurn(id, 'commit')
+  expect(registry.turnFacts(id, root, 'commit')).toMatchObject({
+    changedFiles: ['.env'],
+    totalChangedFiles: 1,
+  })
+  git(cwd, 'update-index', '--skip-worktree', 'a')
+  git(cwd, 'update-index', '--assume-unchanged', '.env')
+  const flags = git(cwd, 'ls-files', '-v')
+  await registry.beginTurn(id, 'edit', root, tree)
+  writeFileSync(join(cwd, 'a'), 'private-sample'.repeat(700000))
+  writeFileSync(join(cwd, '.env'), 'private-sample-edited')
+  expect(git(cwd, 'status', '--porcelain')).toBe('')
+  await registry.finishTurn(id, 'edit')
+  const facts = registry.turnFacts(id, root, 'edit')
+  expect(facts).toMatchObject({ changedFiles: ['.env', 'a'], totalChangedFiles: 2 })
+  expect(JSON.stringify(facts)).not.toContain('private-sample')
+  expect(git(cwd, 'ls-files', '-v')).toBe(flags)
+})
+
+test('never accepts the project itself as a split execution root even from a malformed ready entry', async ({
+  repo,
+}) => {
+  const { id, tree } = await repo.create()
+  repo.put(id, { ...repo.read(id), tree: { ...tree, path: repo.root } })
+  const { registry } = await repo.restart()
+  expect(registry.isBound(id)).toBe(true)
+  expect(registry.matches(id, repo.root, repo.root)).toBe(false)
+  await expect(registry.resolve(id, repo.root)).rejects.toMatchObject({ reason: 'worktree' })
+  expect(registry.matches(id, repo.root, repo.root)).toBe(false)
+})
