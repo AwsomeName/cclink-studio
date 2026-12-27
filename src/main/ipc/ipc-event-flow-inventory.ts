@@ -1,3 +1,4 @@
+import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
 import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
@@ -552,6 +553,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/bootstrap/use-main-process-events.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onOpenFileRequest'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: botSupervisorIpcEvents,
+    owner: 'BotSupervisor',
+    definitionFile: 'src/shared/ipc/bot-supervisor.ts',
+    definitionName: 'botSupervisorIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/bot-supervisor/bot-supervisor-ipc.ts'],
+    bridgeFiles: ['src/preload/bot-supervisor-api.ts'],
+    consumerFiles: ['src/renderer/src/bootstrap/use-main-process-events.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

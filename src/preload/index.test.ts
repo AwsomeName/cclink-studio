@@ -30,6 +30,11 @@ describe('preload API surface', () => {
     expect(name).toBe('cclinkStudio')
     expect(api).toEqual(
       expect.objectContaining({
+        botSupervisor: expect.objectContaining({
+          command: expect.any(Function),
+          onChanged: expect.any(Function),
+          merge: expect.any(Function),
+        }),
         reportWorkbenchBounds: expect.any(Function),
         window: expect.any(Object),
         browser: expect.any(Object),

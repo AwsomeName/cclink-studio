@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { defineBotSupervisorIpc } from '../ipc/bot-supervisor'
-import { bindBotSupervisorIpc, botSupervisorChangedSchema } from '../ipc/bot-supervisor-contract'
+import { botSupervisorIpc, botSupervisorChangedSchema } from '../ipc/bot-supervisor'
+import { botSupervisorIpcContracts as contracts } from '../ipc/bot-supervisor-contract'
 import { botSupervisorDecisionSchema } from './bot-supervisor-decision'
 import { parseBotSupervisionFile, serializeBotSupervisionFile } from './bot-supervision-file'
 
@@ -101,20 +101,14 @@ describe('bot-supervision/1', () => {
   })
   it('rejects extra IPC arguments and renderer supplied ownership', () => {
     const project = { projectId: 'p', rootPath: '/project' }
-    const ipc = defineBotSupervisorIpc({
-      snapshot: 'bot-supervisor:snapshot',
-      setEnabled: 'bot-supervisor:setEnabled',
-      exclude: 'bot-supervisor:exclude',
-      confirmTask: 'bot-supervisor:confirmTask',
-      changed: 'bot-supervisor:changed',
-    })
-    const contracts = bindBotSupervisorIpc(ipc)
-    expect(Object.keys(contracts)).toEqual(Object.keys(ipc.botSupervisorIpc))
+    expect(Object.keys(contracts)).toEqual(Object.keys(botSupervisorIpc))
     expect(botSupervisorChangedSchema.safeParse({ scope: 'host', projectId: 'p' }).success).toBe(
       false,
     )
     const parser = contracts.setEnabled.parseArgs
-    expect(parser([{ ...project, enabled: true }])).toEqual([{ ...project, enabled: true }])
+    expect(parser([{ ...project, enabled: true }])).toEqual([
+      { ...project, enabled: true, workspacePath: project.rootPath },
+    ])
     expect(() => parser([{ ...project, enabled: true, managedBy: 'bot' }])).toThrow()
     expect(() => parser([{ ...project, enabled: true }, {}])).toThrow()
   })

@@ -193,6 +193,7 @@ export interface CclinkStudioRuntimeState {
   scheduledTaskService: ScheduledTaskService | null
   diaryChangeTracker: DiaryChangeTracker | null
   workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
+  botSupervisor: import('../bot-supervisor/bot-supervisor-runtime').BotSupervisorRuntime | null
   workTaskCleanup: (() => Promise<void>) | null
   ownerRuntime: import('../owner/owner-runtime').OwnerRuntime | null
   ownerArchiveTimer: ReturnType<typeof setInterval> | null
@@ -314,6 +315,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     diaryChangeTracker: null,
     workTaskAgentBinding: null,
     ownerIdentity: null,
+    botSupervisor: null,
     workTaskCleanup: null,
     ownerRuntime: null,
     ownerArchiveTimer: null,

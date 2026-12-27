@@ -1,3 +1,4 @@
+import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
 import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
 import { hostsIpc } from '../../shared/ipc/hosts'
 import { desktopIpc } from '../../shared/ipc/remote-desktop'
@@ -504,6 +505,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: personalizationIpc,
     handlerFiles: ['src/main/personalization/personalization-runtime.ts'],
     preloadFiles: ['src/preload/personalization-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'BotSupervisor',
+    definitionFile: 'src/shared/ipc/bot-supervisor.ts',
+    definitionName: 'botSupervisorIpc',
+    definitions: botSupervisorIpc,
+    handlerFiles: ['src/main/bot-supervisor/bot-supervisor-ipc.ts'],
+    preloadFiles: ['src/preload/bot-supervisor-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'WorkTask',

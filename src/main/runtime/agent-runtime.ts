@@ -131,6 +131,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
             runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
           onUserMessage: (id) => runtime.sessionOpenCoordinator?.wake.takeover(id),
           onRunStatus: (run) => {
+            runtime.botSupervisor?.onRunStatus(run)
             runtime.sessionOpenCoordinator?.wake.run(run)
             runtime.sessionOpenCoordinator?.runChanged()
             runtime.scheduledTaskService?.reminders?.notifications.run(run)
@@ -239,6 +240,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           agentBridge: runtime.agentBridge,
         }
       if (runtime.ownerIdentity) runtime.agentBridge.setOwnerIdentity(runtime.ownerIdentity)
+      runtime.botSupervisor?.attach(runtime.agentBridge)
       if (runtime.workTaskAgentBinding) {
         runtime.agentBridge.setWorkTaskHook(runtime.workTaskAgentBinding)
         runtime.workTaskAgentBinding.setRunCanceller(
@@ -267,6 +269,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
       await runtime.scheduledTaskService?.markRuntimeUnavailable(
         error instanceof Error ? error.message : String(error),
       )
+      runtime.botSupervisor?.attach()
       runtime.agentBridge = null
       const runtimeState = runtime.claudeRuntimeManager?.getStatus().state
       const reason =
@@ -314,6 +317,7 @@ function parseExperimentalPort(value: string | undefined): number | undefined {
 
 export async function shutdownAgentRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
   try {
+    await runtime.botSupervisor?.stop()
     await runtime.scheduledTaskService?.stopRuntime()
     await runtime.agentBridge?.destroy({ waitForActiveRuns: false })
   } finally {

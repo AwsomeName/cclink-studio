@@ -8,12 +8,14 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { isSeq, parseDocument } from 'yaml'
 import { z } from 'zod'
 import {
   BotFileError,
@@ -47,7 +49,22 @@ const filename = z
   .regex(/^[^/\\\0\r\n]+\.bot\.md$/)
 const sessionsSchema = z.record(
   workerId,
-  managedSessionSchema.extend({ scope: z.literal('project'), file: filename }),
+  managedSessionSchema.extend({
+    scope: z.literal('project'),
+    file: filename,
+    base: z
+      .string()
+      .regex(/^[a-f0-9]{40,64}$/)
+      .optional(),
+    reviewedLedger: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    reviewedRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  }),
 )
 type State = z.infer<typeof stateSchema>
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -310,6 +327,187 @@ export class BotProjectStateStore {
       }
     }
   }
+  listTasks() {
+    if (!this.getState().enabled) return []
+    const dir = join(this.root, 'Bot', '督导事务')
+    if (!directory(dir)) unsafe(dir)
+    const files = readdirSync(dir)
+      .filter((name) => name.endsWith('.bot.md'))
+      .sort()
+    const ids = new Map<string, string[]>()
+    const tasks = files.map((file) => {
+      const snapshot = this.readTask(file)
+      if (snapshot.hash) {
+        const id = snapshot.readOnly ? this.readLedger(file).task.id : snapshot.document.id
+        if (snapshot.readOnly) snapshot.taskId = id
+        ids.set(id, [...(ids.get(id) ?? []), file])
+      }
+      return snapshot
+    })
+    const conflicts = new Set([...ids.values()].filter((group) => group.length > 1).flat())
+    return tasks.map(
+      (item): BotTaskSnapshot =>
+        conflicts.has(item.file)
+          ? {
+              file: item.file,
+              hash: '',
+              readOnly: true,
+              error: {
+                code: 'TASK_IDENTITY_MISMATCH',
+                message: '重复的事务编号',
+                file: item.file,
+                line: 2,
+              },
+            }
+          : item,
+    )
+  }
+  findTask(id: string, hash?: string) {
+    for (const item of this.listTasks()) {
+      if (!item.hash) continue
+      const task = item.readOnly ? this.readLedger(item.file).task : item.document
+      if (task.id !== id) continue
+      if (hash !== undefined && hash !== item.hash)
+        throw new BotFileError('STALE_REVISION', '事务已变化')
+      return { file: item.file, task }
+    }
+    throw new BotFileError('TASK_IDENTITY_MISMATCH', '事务缺失、损坏或身份冲突')
+  }
+  createTask(goal: string, commands: string[]) {
+    this.enabled()
+    const id = randomUUID()
+    const file = id + '.bot.md'
+    const source = [
+      '---',
+      'cclink: bot-supervision/1',
+      'id: ' + id,
+      'scope: project',
+      'status: draft',
+      'verify_commands: ' + JSON.stringify(commands),
+      'updated: ' + new Date().toISOString(),
+      '---',
+      '## 目标与约束',
+      goal,
+      '<!-- bot:steps -->',
+      '<!-- /bot:steps -->',
+      '<!-- bot:log -->',
+      '<!-- /bot:log -->',
+      '',
+    ].join('\n')
+    scan(file, source)
+    if (parseBotSupervisionFile(source).readOnly)
+      throw new BotFileError('INVALID_LEDGER', '目标或门禁命令无效')
+    atomic(join(this.root, 'Bot', '督导事务', file), source, undefined)
+    return id
+  }
+  current(file: string, expected: BotSupervisionDocument) {
+    const ledger = this.task(file)
+    if (ledger.source !== expected.source)
+      throw new BotFileError('STALE_REVISION', '督导事务已被修改，请重新确认')
+    return ledger
+  }
+  update(
+    file: string,
+    expected: BotSupervisionDocument,
+    patch: Parameters<typeof serializeBotSupervisionFile>[1],
+    message: string,
+  ) {
+    const { task, source, target } = this.current(file, expected)
+    const now = new Date().toISOString()
+    const next = serializeBotSupervisionFile(task, {
+      ...patch,
+      updated: now,
+      log: [...task.log, '- ' + now + ' ' + message.replace(/[\r\n]+/g, ' ').slice(0, 1600)],
+    })
+    scan(file, next)
+    const parsed = parseBotSupervisionFile(next)
+    if (parsed.readOnly) throw new BotFileError('INVALID_LEDGER', '更新后的账本无效')
+    atomic(target, next, source)
+    // A subsequent edit must never become part of a host-issued target confirmation.
+    return parsed.document
+  }
+  // Only a main-created target can replace a placeholder without another authority prompt.
+  bindTarget(file: string, task: BotSupervisionDocument, stepId: string, target: string) {
+    const next = this.update(
+      file,
+      task,
+      { steps: task.steps.map((s) => (s.id === stepId ? { ...s, target } : s)) },
+      '[' + stepId + '] 已关联 ' + target,
+    )
+    if (authority(file, next).hash !== authority(file, task).hash)
+      this.confirmTask(file, digest(next.source))
+    return next
+  }
+  memory(tags: string) {
+    const soul = this.readMarkdown('SOUL.md').slice(0, 800)
+    const rules = this.readMarkdown('记忆/工作规则.md').slice(0, 1000)
+    const cards: string[] = []
+    const dir = join(this.root, 'Bot', '记忆/经验卡')
+    if (!directory(dir)) unsafe(dir)
+    for (const name of readdirSync(dir).sort()) {
+      if (!name.endsWith('.md')) continue
+      const card = this.readMarkdown('记忆/经验卡/' + name)
+      const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(card)
+      if (!header) continue
+      const doc = parseDocument(header[1])
+      const tagsNode = doc.get('tags', true)
+      if (!isSeq(tagsNode)) continue
+      const keys = z.array(z.string().min(1)).safeParse(tagsNode.toJSON())
+      if (!doc.errors.length && keys.success && keys.data.some((tag) => tags.includes(tag)))
+        cards.push(card)
+      if (cards.length === 2) break
+    }
+    return { soul, rules, cards }
+  }
+  recap(task: BotSupervisionDocument, reason: string) {
+    this.enabled()
+    const file = '记忆/复盘日志/' + task.updated.slice(0, 7) + '.md'
+    const path = join(this.root, 'Bot', file)
+    const old = read(path)
+    const next =
+      (old ?? '') +
+      '- ' +
+      task.updated +
+      ' ' +
+      task.id +
+      '\n  结果 ' +
+      reason +
+      '\n  已完成 ' +
+      task.steps.filter((s) => s.done).length +
+      '/' +
+      task.steps.length +
+      '\n'
+    scan(file, next)
+    atomic(path, next, old)
+  }
+  managed(taskId?: string) {
+    return Object.entries(this.sessions().entries).filter(([, s]) => !taskId || s.taskId === taskId)
+  }
+  fence(taskId: string, paused: boolean) {
+    const { path, raw, entries } = this.sessions()
+    for (const session of Object.values(entries)) {
+      if (session.taskId !== taskId) continue
+      session.generation++
+      session.pausedAt = paused ? new Date().toISOString() : undefined
+      session.reviewedRevision = undefined
+      session.reviewedLedger = undefined
+    }
+    atomic(path, JSON.stringify(entries), raw)
+  }
+  review(id: string, revision: string, ledger: BotSupervisionDocument) {
+    const { path, raw, entries } = this.sessions()
+    const session = entries[id]
+    if (!session?.base || session.pausedAt) throw Error('隔离目录已失效')
+    session.reviewedRevision = revision
+    session.reviewedLedger = digest(ledger.source)
+    atomic(path, JSON.stringify(entries), raw)
+  }
+  retireTree(id: string) {
+    const { path, raw, entries } = this.sessions()
+    if (entries[id]?.mode !== 'worktree') return
+    delete entries[id]
+    atomic(path, JSON.stringify(entries), raw)
+  }
   private sessions() {
     const { state } = this.load()
     const path = join(this.data, 'sessions.json')
@@ -327,7 +525,7 @@ export class BotProjectStateStore {
     )
       unsafe(path ?? 'worktree')
   }
-  createManagedSession(file: string, stepId: string, worktreePath?: string) {
+  createManagedSession(file: string, stepId: string, worktreePath?: string, base?: string) {
     const { task } = this.task(file)
     const step = task.steps.find((step) => step.id === stepId)
     const mode = step?.mode
@@ -354,6 +552,7 @@ export class BotProjectStateStore {
       stepId,
       mode,
       worktreePath,
+      base,
       generation: Math.max(0, ...siblings.map((s) => s.generation)),
     }
     atomic(path, JSON.stringify(entries), raw)

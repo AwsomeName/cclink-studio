@@ -220,6 +220,7 @@ export function runMacOwnerCommand(
   argv: string[],
   signal?: AbortSignal,
   timeoutMs = 50_000,
+  capture: 'head' | 'tail' = 'head',
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
@@ -259,6 +260,12 @@ export function runMacOwnerCommand(
     const stderr: Buffer[] = []
     let remaining = 32_768
     const collect = (target: Buffer[], chunk: Buffer) => {
+      if (capture === 'tail') {
+        // A long test log often prints its actionable failure only at the end.
+        const end = chunk.subarray(-16384)
+        target[0] = target.length ? Buffer.concat([target[0], end]).subarray(-16384) : end
+        return
+      }
       if (!remaining) return
       const bytes = chunk.subarray(0, remaining)
       target.push(bytes)

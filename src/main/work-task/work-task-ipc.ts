@@ -1,7 +1,6 @@
 import { listShortWork, projectCatalog } from './project-catalog'
 import type { PeriodScheduler } from './project-period'
-import { ProjectAffairHarness } from './project-affair-harness'
-import type { GenerateAffair } from './project-research'
+import type { ProjectAffairHarness } from './project-affair-harness'
 import { reviewChat } from './review-chat'
 import { savedSteps } from '../../shared/cad/speaker-fit'
 import { designStep } from './step-design'
@@ -55,11 +54,15 @@ export async function assertPartVerified(
     throw new Error('零件的新外形没有通过核验（实体无效或尚未生成），不能提交')
 }
 
+export function notifyWorkTask(window: Electron.BrowserWindow | null, root: string) {
+  if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
+}
+
 export function registerWorkTaskIpc(options: {
   migrate?: (root: string, id: string, revision: number) => Promise<string>
   scheduler?: PeriodScheduler
-  generateAffair?: GenerateAffair
-  receiptDir?: string
+  affairs?: ProjectAffairHarness
+  notify?: (root: string) => void
   generateReview?: (prompt: string, signal: AbortSignal) => Promise<string>
   service: WorkTaskService
   fileService: FileService
@@ -74,19 +77,10 @@ export function registerWorkTaskIpc(options: {
   const { service, fileService, guard, binding } = options
   const notify = (root: string): void => {
     if (stopped) return
-    const window = options.getMainWindow()
-    if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
+    if (options.notify) options.notify(root)
+    else notifyWorkTask(options.getMainWindow(), root)
   }
-  const affairs =
-    options.generateAffair && options.receiptDir
-      ? new ProjectAffairHarness(
-          service.affairs,
-          options.receiptDir,
-          options.generateAffair,
-          notify,
-          options.scheduler,
-        )
-      : null
+  const affairs = options.affairs
   const { longterm } = options
   const reconcile = async (path: string, root: string) => {
     const snapshot = await service.read(path, root)

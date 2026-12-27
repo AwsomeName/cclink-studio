@@ -85,6 +85,7 @@ export interface CCLinkStudioAPI {
   codexHostWorkspace: CodexHostWorkspaceApiContract
   techDaily: TechDailyApiContract
   diet: DietApiContract
+  botSupervisor: import('../shared/ipc/bot-supervisor').BotSupervisorApiContract
   workTask: WorkTaskApiContract
   companyWorkspace: CompanyWorkspaceApiContract
 

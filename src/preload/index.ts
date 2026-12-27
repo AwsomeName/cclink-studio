@@ -1,3 +1,4 @@
+import { botSupervisorApi } from './bot-supervisor-api'
 import './native-edit'
 import { cloudServicesIpc, type CloudServicesApi } from '../shared/ipc/cloud-services'
 import type { PlanVersion } from '../shared/owner/affair'
@@ -627,6 +628,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   } satisfies CodexHostWorkspaceApiContract,
   techDaily: techDailyApi,
   diet: dietApi,
+  botSupervisor: botSupervisorApi,
   workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,
 

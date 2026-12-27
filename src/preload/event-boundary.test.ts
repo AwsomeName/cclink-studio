@@ -1,3 +1,4 @@
+import { botSupervisorIpcEvents } from '../shared/ipc/bot-supervisor'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentIpcEvents } from '../shared/ipc/agent'
 import { authIpcEvents, type AuthApiContract } from '../shared/ipc/auth'
@@ -39,6 +40,23 @@ describe('preload event boundaries', () => {
     exposeInMainWorld.mockClear()
     ipcRenderer.invoke.mockReset()
     ipcRenderer.on.mockClear()
+  })
+
+  it('filters project supervisor events and releases only its own listener', async () => {
+    const { botSupervisorApi } = await import('./bot-supervisor-api')
+    const callback = vi.fn()
+    const off = botSupervisorApi.onChanged(callback)
+    const listener = listeners.get(botSupervisorIpcEvents.changed)!
+    const payload = { projectId: 'project', scope: 'project', taskId: 's1' }
+    listener({}, { ...payload, scope: 'host' })
+    listener({}, { ...payload, managedBy: 'bot' })
+    listener({}, payload)
+    expect(callback).toHaveBeenCalledExactlyOnceWith(payload)
+    off()
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
+      botSupervisorIpcEvents.changed,
+      listener,
+    )
   })
 
   it('drops malformed Agent and Browser events before invoking renderer callbacks', async () => {

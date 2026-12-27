@@ -221,7 +221,13 @@ import { registerDietIpc } from '../diet/diet-ipc'
 import type { AiText } from '../techdaily/ai-json'
 import { DiaryDietExtractor } from '../diet/diary-diet-extractor'
 import { FoodPurchaseService } from '../diet/food-purchase-service'
-import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
+import { BotSupervisorRuntime } from '../bot-supervisor/bot-supervisor-runtime'
+import { BotWorktreeManager } from '../bot-supervisor/bot-worktree-manager'
+import { BotAffairBridge } from '../bot-supervisor/bot-affair-bridge'
+import { BotDecisionRunner } from '../bot-supervisor/bot-decision-runner'
+import { registerBotSupervisorIpc, notifySupervisor } from '../bot-supervisor/bot-supervisor-ipc'
+import { ProjectAffairHarness } from '../work-task/project-affair-harness'
+import { notifyWorkTask, registerWorkTaskIpc } from '../work-task/work-task-ipc'
 import { LongtermTaskService } from '../work-task/longterm-task-service'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
 import { WorkTaskService } from '../work-task/work-task-service'
@@ -1696,17 +1702,15 @@ export async function bootstrapMainProcessServices(
     () => runtime.scheduledTaskService ?? null,
   )
   const taskFiles = runtime.fileService
-  runtime.workTaskCleanup = registerWorkTaskIpc({
-    migrate: async (root, id, revision) => {
-      const path = await ownerAffairs.migrateProject(root, id, revision, (source) =>
-        migrateLegacyAffair(taskFiles, source),
-      )
-      await ownerRuntime.reload()
-      return path
-    },
-    scheduler: runtime.scheduledTaskService ?? undefined,
-    receiptDir: join(app.getPath('userData'), 'project-affair-receipts'),
-    generateAffair: (role, prompt, signal) => {
+  const userData = app.getPath('userData')
+  const notifyAffair = (root: string) => {
+    affairBridge.changed(root)
+    notifyWorkTask(runtime.mainWindow ?? null, root)
+  }
+  const affairs = new ProjectAffairHarness(
+    workTaskService.affairs,
+    join(userData, 'project-affair-receipts'),
+    (role, prompt, signal) => {
       if (!runtime.agentBridge) throw Error('AI 尚未就绪')
       return runtime.agentBridge.requestInternalText({
         purpose: 'affair-' + role,
@@ -1715,6 +1719,53 @@ export async function bootstrapMainProcessServices(
         timeoutMs: 120000,
       })
     },
+    notifyAffair,
+    runtime.scheduledTaskService ?? undefined,
+  )
+  const affairBridge = new BotAffairBridge(workTaskService, affairs, runtime.workTaskAgentBinding)
+  const supervisor = (runtime.botSupervisor = new BotSupervisorRuntime({
+    scope: 'project',
+    userData,
+    trees: new BotWorktreeManager(app.getPath('temp'), userData),
+    decisions: new BotDecisionRunner(() => {
+      if (!runtime.agentBridge) throw Error('AI 尚未就绪')
+      return runtime.agentBridge
+    }),
+    affairs: affairBridge,
+    changed: (id, task) => notifySupervisor(runtime.mainWindow ?? null, id, task),
+  }))
+  if (runtime.agentBridge) supervisor.attach(runtime.agentBridge)
+  const workspace = runtime.workspaceStateService!
+  const activateBot = () => {
+    const root = workspace.getActiveLocalWorkspace().workspacePath
+    if (!root) return
+    const id = workspace
+      .listLocalWorkspaces()
+      .find((entry) => entry.workspacePath === root)?.projectId
+    if (id)
+      try {
+        supervisor.open(id, root)
+      } catch {
+        console.warn('[Bot] 项目身份或本机状态异常，未恢复督导')
+      }
+  }
+  registerBotSupervisorIpc({
+    runtime: supervisor,
+    fileService: taskFiles,
+    guard: runtime.trustedRendererGuard,
+    projectId: (root) => workspace.getLocalProjectId(root),
+  })
+  const stopWorkTask = registerWorkTaskIpc({
+    migrate: async (root, id, revision) => {
+      const path = await ownerAffairs.migrateProject(root, id, revision, (source) =>
+        migrateLegacyAffair(taskFiles, source),
+      )
+      await ownerRuntime.reload()
+      return path
+    },
+    scheduler: runtime.scheduledTaskService ?? undefined,
+    affairs,
+    notify: notifyAffair,
     generateReview: (prompt, signal) => {
       if (!runtime.agentBridge) throw Error('AI 尚未就绪，请稍后再试或使用本地操作')
       return runtime.agentBridge.requestInternalText({
@@ -1733,6 +1784,13 @@ export async function bootstrapMainProcessServices(
     getMainWindow: () => runtime.mainWindow ?? null,
     guard: runtime.trustedRendererGuard,
   })
+  const offBot = workspace.onActiveWorkspaceChanged(activateBot)
+  activateBot()
+  runtime.workTaskCleanup = async () => {
+    offBot()
+    await supervisor.stop()
+    await stopWorkTask()
+  }
   longtermTaskService.start()
 
   try {
@@ -2287,6 +2345,7 @@ export async function shutdownMainProcessServices(
   runtime.ownerIdentity = null
   await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
   runtime.workTaskCleanup = null
+  runtime.botSupervisor = null
   runtime.workTaskAgentBinding = null
   runtime.publishingTaskFollower = null
   await runShutdownStep('CodexDiagnostics', () => runtime.diagnosticsIpcCleanup?.())

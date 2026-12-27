@@ -1,3 +1,4 @@
+import { useFsStore } from '../stores/fs-store'
 import { useBoardActivity } from '../features/eda/board-activity'
 import { useEffect } from 'react'
 import { fileTabDraft } from '../features/local-browse/local-file-draft'
@@ -12,6 +13,14 @@ import { useUpdateStore } from '../stores/update-store'
 
 /** 订阅主进程推送事件，并写入 renderer stores。 */
 export function useMainProcessEvents(): void {
+  useEffect(
+    () =>
+      window.cclinkStudio.botSupervisor.onChanged((event) => {
+        // Enabling the project creates Bot/ outside the renderer file operations.
+        if (!event.taskId) void useFsStore.getState().refreshWorkspace()
+      }),
+    [],
+  )
   useEffect(() => {
     const setStoreInstall = useAndroidStore.getState().setStoreInstall
     const offProgress = window.cclinkStudio.android.onStoreInstallProgress((msg) => {
