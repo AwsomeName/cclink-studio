@@ -1,6 +1,8 @@
 import { DelegationRefusal } from './delegation'
-import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { join, dirname } from 'node:path'
+import { link, open, readFile, rename, unlink, lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 
@@ -22,14 +24,138 @@ const wake = z.strictObject({
     'failed',
   ]),
 })
-export type WakeRecord = z.infer<typeof wake>
-const schema = z.strictObject({
+const v1 = z.strictObject({
   version: z.literal(1),
   relations: z.array(relation),
   wakes: z.array(wake).default([]),
 })
-type Data = z.infer<typeof schema>
-type Relation = z.infer<typeof relation>
+const relationV2 = relation.extend({ source: z.enum(['created', 'legacy']) })
+const member = wake.pick({ origin: true, child: true, turn: true }).extend({
+  kind: z.enum(['delegated', 'observed']),
+})
+const batch = z.strictObject({
+  parent: chat,
+  members: z.array(member).min(1),
+  group: z.string().uuid().optional(),
+})
+const watchV2 = member.extend({
+  parent: chat,
+  id: z.string().uuid(),
+  group: z.string().uuid().optional(),
+  generation: z.number().int().positive(),
+  at: z.number().int().nonnegative().optional(),
+  resumeRun: z.string().max(512).optional(),
+  outcome: z.enum([
+    ...wake.shape.outcome.options,
+    'resuming',
+    'resume-unknown',
+    'unwatched',
+    'disabled',
+    'lost',
+    'resumed',
+    'dismissed',
+  ]),
+})
+export type WatchRecord = z.infer<typeof watchV2>
+export type Outcome = WatchRecord['outcome']
+type WatchKey = Pick<WatchRecord, 'parent' | 'origin' | 'child' | 'turn'>
+export const watchKey = (w: WatchKey) => JSON.stringify([w.parent, w.origin, w.child, w.turn])
+const limit = 500
+const protectedStates = new Set<Outcome>([
+  'pending',
+  'claimed',
+  'restart',
+  'resuming',
+  'resume-unknown',
+])
+const reactivatable = new Set<Outcome>(['unwatched', 'takeover', 'disabled'])
+const v2 = z.strictObject({
+  version: z.literal(2),
+  relations: z.array(relationV2),
+  wakes: z
+    .array(watchV2)
+    .max(limit)
+    .refine(
+      (rows) =>
+        new Set(rows.map(watchKey)).size === rows.length &&
+        new Set(rows.map((w) => w.id)).size === rows.length,
+    ),
+})
+type Data = z.infer<typeof v2>
+type Relation = z.infer<typeof relationV2>
+
+function migrate(old: z.infer<typeof v1>): Data {
+  // v1 could grow past the limit when every turn was unprocessed. All of
+  // these rows are evictable after migration. Keep the original in the backup.
+  return v2.parse({
+    version: 2,
+    relations: old.relations.map((r) => ({ ...r, source: 'legacy' })),
+    wakes: old.wakes.slice(-limit).map((w) => ({
+      ...w,
+      id: randomUUID(),
+      kind: 'delegated',
+      generation: 1,
+      outcome: protectedStates.has(w.outcome) ? 'lost' : w.outcome,
+    })),
+  })
+}
+
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+async function withTemporaryFile(
+  base: string,
+  bytes: Buffer,
+  publish: (tmp: string) => Promise<'renamed' | void>,
+) {
+  const tmp = base + '.' + randomUUID() + '.tmp'
+  const handle = await open(tmp, 'wx', 0o600)
+  let renamed = false
+  try {
+    try {
+      await handle.writeFile(bytes)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    renamed = (await publish(tmp)) === 'renamed'
+  } finally {
+    // The v2 rename consumes the temporary name, the backup hard link does not.
+    if (!renamed) await unlink(tmp)
+  }
+}
+
+async function backupV1(file: string, original: Buffer) {
+  const hash = digest(original)
+  const base = join(dirname(file), 'session-delegation.v1')
+  await withTemporaryFile(base, original, async (tmp) => {
+    if (digest(await readFile(tmp)) !== hash) throw Error('备份校验失败')
+    for (const target of [base + '.bak', base + '.' + hash.slice(0, 8) + '.bak']) {
+      try {
+        await link(tmp, target)
+        return
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        if ((await lstat(target)).isFile() && digest(await readFile(target)) === hash) return
+      }
+    }
+    throw Error('备份冲突')
+  })
+}
+
+function updateRows(
+  data: Data,
+  matches: (row: WatchRecord) => boolean,
+  from: readonly Outcome[],
+  to: Outcome,
+) {
+  const updated: WatchRecord[] = []
+  for (const w of data.wakes) {
+    if (!from.includes(w.outcome) || w.outcome === to || !matches(w)) continue
+    w.outcome = to
+    if (!['resuming', 'resume-unknown', 'resumed'].includes(to)) delete w.resumeRun
+    updated.push(w)
+  }
+  return updated
+}
 
 // The root is level one. Check both ends so moving an existing subtree cannot
 // create a fourth level. Admission is serialized with the durable update.
@@ -52,65 +178,195 @@ function check(relations: Relation[], parent: string, child: string, submit: boo
 }
 
 export class DelegationRecords {
-  private data: Data = { version: 1, relations: [], wakes: [] }
+  private data: Data = { version: 2, relations: [], wakes: [] }
   private queue = Promise.resolve()
   private loaded?: Promise<void>
-  constructor(private readonly file?: string) {}
+  private original?: Buffer
+  private diskHash?: string
+  constructor(
+    private readonly file?: string,
+    private readonly succeeded?: (parent: string, runId: string) => boolean,
+  ) {}
   load() {
     return (this.loaded ??= this.restore())
   }
   private async restore() {
     if (!this.file) return
     try {
-      this.data = schema.parse(JSON.parse(await readFile(this.file, 'utf8')))
+      const bytes = await readFile(this.file)
+      const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+      this.diskHash = digest(bytes)
+      if (input?.version === 1) {
+        this.data = migrate(v1.parse(input))
+        this.original = bytes
+        return
+      }
+      this.data = v2.parse(input)
       // Records are evidence, never startup jobs.
-      for (const w of this.data.wakes) if (w.outcome === 'pending') w.outcome = 'restart'
+      for (const w of this.data.wakes) {
+        if (w.outcome === 'pending') w.outcome = 'restart'
+        else if (w.outcome === 'claimed') w.outcome = 'lost'
+        else if (w.outcome === 'resuming')
+          w.outcome =
+            w.resumeRun && this.succeeded?.(w.parent, w.resumeRun) ? 'resumed' : 'resume-unknown'
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw Error('委派记录不可读，已暂停委派')
     }
   }
-  private change(update: (draft: Data) => void) {
+  private async persist(file: string, next: Data) {
+    if (this.original) {
+      try {
+        await backupV1(file, this.original)
+      } catch {
+        throw Error('委派记录 v1 备份失败，未写入新记录')
+      }
+    }
+    const bytes = Buffer.from(JSON.stringify(next))
+    try {
+      await withTemporaryFile(file, bytes, async (tmp) => {
+        const current = await readFile(file).catch((error) => {
+          if (error.code !== 'ENOENT') throw error
+          return undefined
+        })
+        if ((current && digest(current)) !== this.diskHash) throw Error('外部修改')
+        await rename(tmp, file)
+        return 'renamed' as const
+      })
+      this.diskHash = digest(bytes)
+      this.original = undefined
+    } catch {
+      throw Error('委派记录写入失败，请检查文件是否变化或磁盘空间是否充足')
+    }
+  }
+  private change<T>(update: (draft: Data) => T) {
     const task = this.queue.then(async () => {
       await this.load()
-      const next = structuredClone(this.data)
-      update(next)
-      if (this.file) {
-        const tmp = this.file + '.' + randomUUID()
-        try {
-          await writeFile(tmp, JSON.stringify(schema.parse(next)), { mode: 0o600, flag: 'wx' })
-          await rename(tmp, this.file)
-        } finally {
-          await rm(tmp, { force: true })
-        }
+      const draft = structuredClone(this.data)
+      const result = update(draft)
+      if (!isDeepStrictEqual(draft, this.data)) {
+        const next = v2.parse(draft)
+        if (this.file) await this.persist(this.file, next)
+        this.data = next
       }
-      this.data = next
+      return structuredClone(result)
     })
-    this.queue = task.catch(() => {})
+    this.queue = task.then(
+      () => {},
+      () => {},
+    )
     return task
   }
-  async track(input: Omit<WakeRecord, 'outcome'>) {
-    let added = false
-    await this.change((d) => {
-      if (d.wakes.some((w) => w.child === input.child && w.turn === input.turn)) return
-      d.wakes.push({ ...input, outcome: 'pending' })
-      if (d.wakes.length > 500) {
-        const i = d.wakes.findIndex((w) => w.outcome !== 'pending' && w.outcome !== 'claimed')
-        if (i >= 0) d.wakes.splice(i, 1)
-      }
-      added = true
-    })
-    return added
-  }
-  mark(items: readonly { child: string; turn: string }[], outcome: WakeRecord['outcome']) {
+  trackBatch(input: z.infer<typeof batch>) {
     return this.change((d) => {
-      for (const item of items) {
-        const w = d.wakes.find((row) => row.child === item.child && row.turn === item.turn)
-        if (!w) throw Error('委派轮次未登记')
-        if (outcome === 'claimed' && w.outcome !== 'pending') throw Error('此轮已处理')
-        w.outcome = outcome
+      const { parent, members, group } = batch.parse(input)
+      const targets = new Map(members.map((m) => [watchKey({ parent, ...m }), m]))
+      const index = new Map(d.wakes.map((w) => [watchKey(w), w]))
+      const added: WatchRecord[] = [],
+        existing: WatchRecord[] = [],
+        reactivated: WatchRecord[] = []
+      const active = d.wakes.filter(
+        (w) => w.group && (w.outcome === 'pending' || w.outcome === 'claimed'),
+      )
+      const overlap = active.find((w) => targets.has(watchKey(w)) || w.group === group)
+      if (overlap) {
+        const original = active.filter((w) => w.group === overlap.group)
+        if (
+          !group ||
+          original.length !== targets.size ||
+          original.some((w) => !targets.has(watchKey(w))) ||
+          active.some((w) => w.group === group && w.group !== overlap.group)
+        )
+          throw new DelegationRefusal(
+            'overlap',
+            '与已登记组重叠，请先解除原组盯防：' +
+              original
+                .filter((w) => w.parent === parent)
+                .map((w) => w.child)
+                .join('、'),
+          )
+        return { added, existing: original, reactivated }
       }
+      for (const [key, m] of targets) {
+        const row = index.get(key)
+        if (!row) {
+          added.push({
+            ...m,
+            parent,
+            id: randomUUID(),
+            generation: 1,
+            at: Date.now(),
+            outcome: 'pending',
+            ...(group ? { group } : {}),
+          })
+        } else if (reactivatable.has(row.outcome)) {
+          row.generation++
+          row.outcome = 'pending'
+          row.kind = m.kind
+          row.at = Date.now()
+          if (group) row.group = group
+          else delete row.group
+          reactivated.push(row)
+        } else {
+          if (group && row.outcome === 'pending') row.group = group
+          existing.push(row)
+        }
+      }
+      const excess = d.wakes.length + added.length - limit
+      if (excess > 0) {
+        const evict = d.wakes
+          .filter((w) => !protectedStates.has(w.outcome) && !targets.has(watchKey(w)))
+          .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+          .slice(0, excess)
+        if (evict.length < excess)
+          throw new DelegationRefusal('capacity', '委派记录已满，请先处理未完成的续接')
+        const removed = new Set(evict)
+        d.wakes = d.wakes.filter((w) => !removed.has(w))
+      }
+      d.wakes.push(...added)
+      return { added, existing, reactivated }
     })
+  }
+  transition(
+    ids: readonly string[],
+    from: readonly Outcome[],
+    to: Outcome,
+    generation?: number | ReadonlyMap<string, number>,
+  ) {
+    const selected = new Set(ids)
+    return this.change((d) =>
+      updateRows(
+        d,
+        (w) =>
+          selected.has(w.id) &&
+          (generation === undefined ||
+            w.generation === (typeof generation === 'number' ? generation : generation.get(w.id))),
+        from,
+        to,
+      ),
+    )
+  }
+  consume(key: WatchKey, generation?: number) {
+    const target = watchKey(key)
+    return this.change((d) =>
+      updateRows(
+        d,
+        (w) => watchKey(w) === target && (generation === undefined || w.generation === generation),
+        ['pending', 'restart', 'resume-unknown'],
+        'read',
+      ),
+    )
+  }
+  disable(origin: WatchRecord['origin']) {
+    return this.change((d) =>
+      updateRows(
+        d,
+        (w) => w.origin === origin,
+        ['pending', 'claimed', 'restart', 'resume-unknown', 'resuming'],
+        'disabled',
+      ),
+    )
   }
   flush() {
     return this.queue
@@ -134,13 +390,13 @@ export class DelegationRecords {
       .reverse()
       .map((r) => r.child)
   }
-  async reserve(input: Relation) {
+  async reserve(input: z.infer<typeof relation> & { source?: Relation['source'] }) {
     let previous: Relation | undefined
     await this.change((d) => {
       check(d.relations, input.parent, input.child, true)
       previous = d.relations.find((r) => r.child === input.child)
       d.relations = d.relations.filter((r) => r.child !== input.child)
-      d.relations.push(relation.parse(input))
+      d.relations.push(relationV2.parse({ source: 'legacy', ...input }))
     })
     return () =>
       this.change((d) => {

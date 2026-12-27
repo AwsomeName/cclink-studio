@@ -1,3 +1,5 @@
+import { withAuthorization } from '../mcp/modules/session/authorization-fixture'
+import { DelegationRefusal } from './delegation'
 import { describe, expect, it, vi } from 'vitest'
 import { DelegationRecords } from './records'
 import { fixture } from './local-test-fixture'
@@ -262,3 +264,107 @@ it('marks stale and retired runtimes unaddressable and skips unverified drafts o
   ])
   await expect(service.read(c, unknown)).rejects.toMatchObject({ reason: 'workspace' })
 })
+
+it('returns the submitted turn without retry or raw diagnostics when registration fails', async () => {
+  const { open, service, c, startStudioRun, state } = await fixture()
+  vi.spyOn(open.records, 'trackBatch').mockRejectedValueOnce(Error('ENOSPC private path'))
+  const result = await service.submit(c, { task: 'check' })
+  expect(result).toMatchObject({
+    status: 'running',
+    sessionId: expect.stringMatching(/^agent-/),
+    watchError: 'execution-failed',
+    actionHint: expect.stringMatching(/不要重新发起.*studio_delegate_read/),
+  })
+  expect(JSON.stringify(result)).not.toContain('private path')
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(state.latestRunId(result.sessionId)).toBe(result.activeTurnId)
+  expect(await service.read(c, result.sessionId)).toMatchObject({ status: 'running' })
+})
+it('keeps a capacity refusal after submission distinct from failure before starting', async () => {
+  const { open, service, c, startStudioRun } = await fixture()
+  await open.records.trackBatch({
+    parent: c.id,
+    members: Array.from({ length: 500 }, (_, i) => ({
+      child: 'agent-2-other',
+      turn: String(i),
+      kind: 'delegated',
+      origin: 'local',
+    })),
+  })
+  await expect(service.submit(c, { task: 'check' })).resolves.toMatchObject({
+    status: 'running',
+    watchError: 'capacity',
+    actionHint: expect.stringContaining('已满'),
+  })
+  vi.spyOn(open.records, 'reserve').mockRejectedValueOnce(new DelegationRefusal('depth', '3 层'))
+  await expect(service.submit(c, { task: 'check' })).rejects.toMatchObject({ reason: 'depth' })
+  expect(startStudioRun).toHaveBeenCalledOnce()
+})
+it.each(['done', 'advanced'])(
+  'rechecks the original turn after a registration race (%s)',
+  async (scenario) => {
+    vi.useFakeTimers()
+    try {
+      const { open, service, c, startStudioRun, state } = await fixture()
+      const register = open.records.trackBatch.bind(open.records)
+      vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+        const { child, turn } = input.members[0]
+        const done = (await state.finishRun(child, turn, 'succeeded'))!
+        open.wake.run(done)
+        if (scenario === 'advanced')
+          await state.beginRun({ conversationId: child, workspaceKey: c.path, runId: 'other' })
+        return register(input)
+      })
+      const result = await service.submit(c, { task: 'check', wait: false })
+      if (scenario === 'advanced')
+        expect(result).toMatchObject({ watchError: 'stale', status: 'unknown' })
+      else expect(result).toMatchObject({ status: 'completed' })
+      open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(startStudioRun).toHaveBeenCalledTimes(scenario === 'done' ? 2 : 1)
+      open.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
+
+vi.mock('electron', () => ({
+  Notification: { isSupported: () => false },
+  shell: { beep: vi.fn() },
+}))
+it('uses real broker decisions and persists disabled watches without restoring them on re-enable', () =>
+  withAuthorization(async (f) => {
+    const token = f.issue('strict')
+    const before = await f.effects()
+    expect(await f.call(token, 'studio_delegate_start')).toMatchObject({ denied: true })
+    expect(await f.effects()).toEqual(before)
+    f.decide('allow')
+    const submitted = await f.call(token, 'studio_delegate_start')
+    expect(submitted.ok).toBe(true)
+    const pending = JSON.parse((await f.effects()).records!)
+    expect(pending).toMatchObject({
+      version: 2,
+      relations: [{ source: 'created' }],
+      wakes: [{ outcome: 'pending', generation: 1 }],
+    })
+    f.host.setModuleEnabled('studio-session', false)
+    f.host.setModuleEnabled('studio-session', true)
+    const disabled = JSON.parse((await f.effects()).records!)
+    expect(disabled.wakes).toMatchObject([{ id: pending.wakes[0].id, outcome: 'disabled' }])
+    const full = await f.nextTurn('full')
+    await f.prepare('studio_delegate_send')
+    vi.spyOn(f.open.records, 'trackBatch').mockRejectedValueOnce(Error('private failure'))
+    expect(await f.call(full, 'studio_delegate_send')).toMatchObject({
+      ok: true,
+      status: 'running',
+      sessionId: 'agent-2-target',
+      watchError: 'execution-failed',
+    })
+    expect(JSON.parse((await f.effects()).records!).relations).toMatchObject([
+      { source: 'created' },
+      { source: 'legacy' },
+    ])
+    expect(f.cards).toHaveLength(2)
+    expect(f.startStudioRun).toHaveBeenCalledTimes(2)
+  }))

@@ -1,3 +1,4 @@
+import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -478,3 +479,165 @@ it.each(['release', 'cancel', 'disconnect', 'approve', 'approve-after-ai-denial'
     }
   },
 )
+
+describe('pending permission lifecycle', () => {
+  const input = {
+    conversationId: 'chat',
+    runId: 'turn',
+    toolName: 'AskUserQuestion',
+    params: { command: 'private-command' },
+    riskLevel: 'write' as const,
+  }
+  it('queries existing cards, isolates parallel requests and starts a fresh clock for the next request', async () => {
+    const manager = createManager()
+    const first = manager.requestConfirmation(input)
+    const [a] = manager.pendingFor('chat', 'turn')
+    expect(a).toEqual({
+      id: expect.any(String),
+      since: expect.any(Number),
+      conversationId: 'chat',
+      runId: 'turn',
+      question: true,
+    })
+    expect(manager.pendingFor('chat', 'else')).toEqual([])
+    expect(manager.pendingFor('other', 'turn')).toEqual([])
+    const listener = vi.fn()
+    const off = manager.subscribePending(listener)
+    const second = manager.requestConfirmation({ ...input, toolName: 'Bash' })
+    const [, b] = manager.pendingFor('chat', 'turn')
+    expect(b.question).toBe(false)
+    expect(b.id).not.toBe(a.id)
+    b.since = 0
+    manager.resolveConfirmation(a.id, true)
+    await expect(first).resolves.toBe(true)
+    const remaining = manager.pendingFor('chat', 'turn')
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0].since).toBeGreaterThan(0)
+    manager.cancelForRun('chat', 'turn')
+    await expect(second).resolves.toBe(false)
+    expect(listener.mock.calls.map(([event]) => event)).toEqual([
+      { type: 'opened', request: remaining[0] },
+      { type: 'closed', request: a, outcome: 'approved' },
+      { type: 'closed', request: remaining[0], outcome: 'cancelled' },
+    ])
+    off()
+    const third = manager.requestConfirmation(input)
+    expect(manager.pendingFor('chat', 'turn')[0].id).not.toBe(a.id)
+    manager.destroy()
+    await expect(third).resolves.toBe(false)
+    expect(listener).toHaveBeenCalledTimes(3)
+  })
+  it.each([
+    'approved',
+    'denied',
+    'timeout',
+    'cancelForRun',
+    'abort',
+    'send-failed',
+    'destroy',
+  ] as const)('emits one redacted pair even with throwing observers on %s', async (path) => {
+    vi.useFakeTimers()
+    const signal = new AbortController()
+    const send = vi.fn(() => {
+      if (path === 'send-failed') throw Error('window gone')
+    })
+    const waiting = vi.fn(() => {
+      throw Error('listener')
+    })
+    const manager = new PermissionManager(
+      { isDestroyed: () => false, webContents: { send } } as never,
+      undefined,
+      undefined,
+      waiting,
+    )
+    const listener = vi.fn()
+    manager.subscribePending((event) => {
+      event.request.id = 'forged'
+      throw Error('observer')
+    })
+    manager.subscribePending(listener)
+    try {
+      const since = Date.now()
+      const decision = manager.requestDecision({ ...input, abortSignal: signal.signal })
+      const request = listener.mock.calls[0][0].request
+      expect(request).toEqual({
+        id: expect.any(String),
+        conversationId: 'chat',
+        runId: 'turn',
+        question: true,
+        since,
+      })
+      expect(request.id).not.toBe('forged')
+      if (path !== 'send-failed') expect(waiting).toHaveBeenCalledWith('chat', 'turn', true)
+      if (path === 'approved' || path === 'denied')
+        manager.resolveConfirmation(request.id, path === 'approved')
+      if (path === 'timeout') await vi.advanceTimersByTimeAsync(60_000)
+      if (path === 'cancelForRun') manager.cancelForRun('chat', 'turn')
+      if (path === 'abort') signal.abort()
+      if (path === 'destroy') manager.destroy()
+      expect(manager.pendingFor('chat', 'turn')).toEqual([])
+      signal.abort()
+      manager.destroy()
+      await vi.advanceTimersByTimeAsync(65_000)
+      const outcome =
+        path === 'send-failed' || path === 'destroy'
+          ? 'window-closed'
+          : path === 'abort' || path === 'cancelForRun'
+            ? 'cancelled'
+            : path
+      expect(listener.mock.calls.map(([event]) => event)).toEqual([
+        { type: 'opened', request },
+        { type: 'closed', request, outcome },
+      ])
+      await expect(decision).resolves.toBe(
+        path === 'approved' || path === 'timeout' ? path : 'denied',
+      )
+    } finally {
+      manager.destroy()
+      vi.useRealTimers()
+    }
+  })
+})
+
+it('forwards only pending metadata to the coordinator and detaches on dispose', async () => {
+  const open = new SessionOpenCoordinator({ getWindow: () => null })
+  const manager = createManager()
+  open.connectPermissions(manager)
+  const listener = vi.fn()
+  open.subscribe(listener)
+  const pending = manager.requestConfirmation({
+    conversationId: 'chat',
+    runId: 'run',
+    toolName: 'Bash',
+    params: { command: 'private' },
+    riskLevel: 'write',
+  })
+  const [request] = open.pendingFor('chat', 'run')
+  expect(request).toEqual({
+    id: expect.any(String),
+    since: expect.any(Number),
+    conversationId: 'chat',
+    runId: 'run',
+    question: false,
+  })
+  manager.resolveConfirmation(request.id, true)
+  await expect(pending).resolves.toBe(true)
+  expect(listener.mock.calls).toEqual([
+    [{ type: 'opened', request }],
+    [{ type: 'closed', request, outcome: 'approved' }],
+  ])
+  expect(open.pendingFor('chat', 'run')).toEqual([])
+  open.dispose()
+  const changed = vi.spyOn(open, 'runChanged')
+  const another = manager.requestConfirmation({
+    conversationId: 'chat',
+    runId: 'run',
+    toolName: 'Bash',
+    params: {},
+    riskLevel: 'write',
+  })
+  expect(open.pendingFor('chat', 'run')).toEqual([])
+  manager.destroy()
+  await expect(another).resolves.toBe(false)
+  expect(changed).not.toHaveBeenCalled()
+})

@@ -778,3 +778,122 @@ it('only notifies once and releases remote subscriptions when the latest parent 
     vi.useRealTimers()
   }
 })
+
+it('returns the exact remote receipt and retains read access when wake registration fails', async () => {
+  const { open, c } = await fixture()
+  const { service, sessions, pinned } = createHarness({ wake: open.wake })
+  try {
+    vi.spyOn(open.records, 'trackBatch').mockRejectedValueOnce(Error('private error'))
+    const result = await service.startTask({
+      ...authorized,
+      caller: c,
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: 'check',
+    })
+    expect(result).toMatchObject({
+      status: 'running',
+      activeTurnId: 'turn-1',
+      watchError: 'execution-failed',
+      actionHint: expect.stringMatching(/不要重新发起.*codexhost_delegate_read/),
+    })
+    expect(JSON.stringify(result)).not.toContain('private error')
+    expect(
+      await service.readSessionSnapshot({ caller: c, sessionId: result.sessionId }),
+    ).toMatchObject({ activeTurnId: 'turn-1' })
+    expect(sessions.createSession).toHaveBeenCalledOnce()
+  } finally {
+    service.dispose()
+    open.dispose()
+    expect(pinned.size).toBe(0)
+  }
+})
+it('disables only the remote watch on module disposal and releases the grant', async () => {
+  const { open, c } = await fixture()
+  const { service, pinned } = createHarness({ wake: open.wake })
+  const remote = await service.startTask({
+    ...authorized,
+    caller: c,
+    host: '副 Mac',
+    project: 'cclink-studio',
+    task: 'check',
+    wait: false,
+  })
+  service.dispose()
+  await open.records.flush()
+  expect(service.usage()).toEqual([])
+  expect(pinned.size).toBe(0)
+  const result = await open.records.trackBatch({
+    parent: c.id,
+    members: [
+      {
+        child: remote.sessionId,
+        turn: remote.activeTurnId!,
+        origin: 'codexhost',
+        kind: 'delegated',
+      },
+    ],
+  })
+  expect(result.reactivated).toMatchObject([{ generation: 2 }])
+  open.dispose()
+})
+
+it('releases the remote pin if the listener cannot be installed after submission', async () => {
+  const { open, c } = await fixture()
+  const { service, pinned, sessions } = createHarness({ wake: open.wake })
+  vi.spyOn(sessions, 'subscribe').mockImplementationOnce(() => {
+    throw Error('offline')
+  })
+  try {
+    const result = await service.startTask({
+      ...authorized,
+      caller: c,
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: 'check',
+    })
+    expect(result).toMatchObject({ watchError: 'execution-failed', status: 'running' })
+    expect(sessions.createSession).toHaveBeenCalledOnce()
+    expect(pinned.size).toBe(0)
+  } finally {
+    service.dispose()
+    open.dispose()
+  }
+})
+
+it('does not follow a later remote turn that appeared during registration', async () => {
+  const { open, c, state, startStudioRun } = await fixture()
+  const { service, views } = createHarness({ wake: open.wake })
+  const register = open.records.trackBatch.bind(open.records)
+  vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+    const view = views.get(input.members[0].child)!
+    view.turns[0].state = 'completed'
+    view.activeTurnId = 'turn-2'
+    view.turns.push({
+      id: 'turn-2',
+      state: 'running',
+      items: [{ id: 'later', kind: 'assistant', text: 'private reply' }],
+    })
+    return register(input)
+  })
+  vi.useFakeTimers()
+  try {
+    const result = await service.startTask({
+      ...authorized,
+      caller: c,
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: 'check',
+      wait: false,
+    })
+    expect(result).toMatchObject({ watchError: 'stale', status: 'completed', reply: '' })
+    expect(JSON.stringify(result)).not.toContain('private reply')
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(startStudioRun).not.toHaveBeenCalled()
+  } finally {
+    service.dispose()
+    open.dispose()
+    vi.useRealTimers()
+  }
+})

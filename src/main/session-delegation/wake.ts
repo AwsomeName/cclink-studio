@@ -2,8 +2,8 @@ import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
-import { isDelegationTerminal, type DelegatedSessionStatus } from './delegation'
-import type { WakeRecord } from './records'
+import { DelegationRefusal, isDelegationTerminal, type DelegatedSessionStatus } from './delegation'
+import { watchKey, type WatchRecord, type Outcome } from './records'
 
 export interface Initiator {
   id: string
@@ -20,23 +20,28 @@ interface Watch {
   caller: Initiator
   child: string
   turn: string
-  origin: WakeRecord['origin']
+  origin: WatchRecord['origin']
+  key: string
+  record?: WatchRecord
+  ended?: Outcome
   status?: DelegatedSessionStatus
   waiting?: { kind: Waiting; requests: Set<string | number> }
   off?: () => void
 }
-type Outcome = WakeRecord['outcome']
 function audit(w: Watch, outcome: string) {
   console.info('[SessionDelegation]', {
     parent: w.caller.id,
     child: w.child,
+    turn: w.turn,
+    record: w.record?.id,
+    group: w.record?.group,
+    generation: w.record?.generation,
     origin: w.origin,
     status: w.status,
     outcome,
   })
 }
 const BUSY_RETRY_MS = 5_000
-const key = (child: string, turn: string) => JSON.stringify([child, turn])
 
 // Only live submissions install watches. No persisted record can start an Agent.
 export class DelegationWake {
@@ -59,40 +64,73 @@ export class DelegationWake {
     origin: Watch['origin'],
     subscribe?: (update: UpdateDelegation) => () => void,
   ) {
+    if (this.disposed || !this.enabled(origin))
+      throw new DelegationRefusal('unavailable', '盯防已停用')
     if (
-      this.disposed ||
       !ordinaryAgentChat(caller.id) ||
       !caller.path ||
       this.state()?.getRun(caller.id, caller.runId)?.workspaceKey !== caller.path
     )
-      return
-    const id = key(child, turn)
-    if (this.watches.has(id)) return
+      throw new DelegationRefusal('source', '发起会话已变化')
+    const verify = () => {
+      if (origin !== 'local') return
+      const state = this.state()
+      if (!ordinaryAgentChat(child) || child === caller.id)
+        throw new DelegationRefusal('special-session', '目标不是其他普通会话')
+      if (state?.latestRunId(child) !== turn)
+        throw new DelegationRefusal('stale', '目标会话轮次已变化')
+      const run = state.getRun(child, turn)
+      if (
+        run?.workspaceKey !== caller.path ||
+        (state.getSession(child)?.workspaceKey ?? caller.path) !== caller.path
+      )
+        throw new DelegationRefusal('workspace', '目标不属于当前项目')
+      return run
+    }
+    verify()
+    const key = watchKey({ parent: caller.id, child, turn, origin })
+    if (this.watches.has(key)) return
     const w: Watch = {
       caller: { id: caller.id, runId: caller.runId, path: caller.path },
       child,
       turn,
       origin,
+      key,
     }
-    this.watches.set(id, w)
+    this.watches.set(key, w)
     try {
-      const added = await this.open.records.track({ parent: caller.id, child, turn, origin })
-      if (!added || this.watches.get(id) !== w) {
-        if (this.watches.get(id) === w) this.watches.delete(id)
+      // Buffer events immediately. Only a committed record may become ready.
+      w.off = subscribe?.((status, requests) => {
+        if (this.watches.get(key) === w) this.update(w, status, requests)
+      })
+      if (this.watches.get(key) !== w) {
+        w.off?.()
+        throw new DelegationRefusal('unavailable', '盯防已取消')
+      }
+      const result = await this.open.records.trackBatch({
+        parent: caller.id,
+        members: [{ child, turn, origin, kind: 'delegated' }],
+      })
+      w.record = result.added[0] ?? result.reactivated[0]
+      if (!w.record) {
+        this.remove(w)
         return
       }
-      audit(w, 'pending')
-      if (subscribe) {
-        const off = subscribe((status, requests) => this.status(child, turn, status, requests))
-        if (this.watches.has(id)) w.off = off
-        else off()
-      } else {
-        const run = this.state()?.getRun(child, turn)
-        if (run) this.run(run)
+      if (this.watches.get(key) !== w) {
+        if (w.ended) await this.transition([w], ['pending'], w.ended)
+        if (w.ended === 'disabled' || this.disposed)
+          throw new DelegationRefusal('unavailable', '盯防已停用')
+        return
       }
-    } catch {
-      this.watches.delete(id)
+      const run = verify()
+      audit(w, 'pending')
+      if (run) this.run(run)
+      if (w.status) this.schedule(caller.id)
+    } catch (error) {
+      this.remove(w)
       audit(w, 'registration-failed')
+      if (w.record && !w.ended && !this.disposed) await this.transition([w], ['pending'], 'failed')
+      throw error
     }
   }
   run(run: AgentRuntimeRunRecord) {
@@ -109,14 +147,14 @@ export class DelegationWake {
     )
     this.schedule(id)
   }
-  status(
-    child: string,
-    turn: string,
-    status: DelegatedSessionStatus,
-    requests: (string | number)[] = [],
-  ) {
-    const w = this.watches.get(key(child, turn))
-    if (!w || w.status) return
+  status(child: string, turn: string, status: DelegatedSessionStatus) {
+    // Local runtime events belong to the turn and reach each parent independently.
+    for (const w of this.watches.values()) {
+      if (w.origin === 'local' && w.child === child && w.turn === turn) this.update(w, status)
+    }
+  }
+  private update(w: Watch, status: DelegatedSessionStatus, requests: (string | number)[] = []) {
+    if (w.status) return
     if (status === 'running') w.waiting = undefined
     if (status === 'waiting_approval' || status === 'waiting_question') {
       // PermissionManager already notifies for local cards. Remote snapshots can
@@ -129,7 +167,7 @@ export class DelegationWake {
         (previous.requests.size > 0 && requests.some((id) => !previous.requests.has(id)))
       if (changed) w.waiting = { kind: status, requests: new Set(requests) }
       else for (const id of requests) previous.requests.add(id)
-      if (changed) this.notifyRemoteWaiting?.(child, status)
+      if (changed) this.notifyRemoteWaiting?.(w.child, status)
       return
     }
     if (!isDelegationTerminal(status)) return
@@ -137,35 +175,73 @@ export class DelegationWake {
     audit(w, 'ready')
     this.schedule(w.caller.id)
   }
-  read(parent: string, child: string, turn: string | undefined, status: DelegatedSessionStatus) {
+  read(
+    parent: string,
+    child: string,
+    turn: string | undefined,
+    status: DelegatedSessionStatus,
+    origin: Watch['origin'] = 'local',
+  ) {
     if (!turn || !isDelegationTerminal(status)) return
-    // An older finished turn is part of the history the parent has just read past.
-    this.finish(
-      [...this.watches.values()].filter(
-        (w) => w.caller.id === parent && w.child === child && (w.turn === turn || w.status),
-      ),
-      'read',
-    )
+    const target = { parent, child, turn, origin }
+    const w = this.watches.get(watchKey(target))
+    // A late read must not withdraw a claim that won the race.
+    void this.open.records
+      .consume(target, w?.record?.generation)
+      .then((rows) => {
+        if (
+          w &&
+          rows.some((row) => row.id === w.record?.id && row.generation === w.record.generation)
+        )
+          this.remove(w, 'read')
+      })
+      .catch(() =>
+        console.warn('[SessionDelegation]', {
+          parent,
+          child,
+          turn,
+          origin,
+          outcome: 'record-failed',
+        }),
+      )
   }
-  cancel(child: string, turn: string, outcome: 'failed' | 'notified' = 'failed') {
-    const w = this.watches.get(key(child, turn))
+  cancel(
+    parent: string,
+    origin: Watch['origin'],
+    child: string,
+    turn: string,
+    outcome: 'failed' | 'notified' = 'failed',
+  ) {
+    const w = this.watches.get(watchKey({ parent, origin, child, turn }))
     if (w) this.finish([w], outcome)
   }
-  takeover(id: string) {
-    this.counts.delete(id)
-    for (const w of this.watches.values()) if (w.child === id) this.finish([w], 'takeover')
+  takeover(id: string, origin: Watch['origin'] = 'local') {
+    if (origin === 'local') this.counts.delete(id)
+    for (const w of this.watches.values())
+      if (w.origin === origin && w.child === id) this.finish([w], 'takeover')
+  }
+  private remove(w: Watch, outcome?: Outcome) {
+    if (this.watches.get(w.key) !== w) return
+    this.watches.delete(w.key)
+    w.ended = outcome
+    w.off?.()
+    if (outcome) audit(w, outcome)
+  }
+  private transition(items: Watch[], from: Outcome[], to: Outcome) {
+    const generations = new Map<string, number>()
+    for (const { record } of items) if (record) generations.set(record.id, record.generation)
+    return this.open.records.transition([...generations.keys()], from, to, generations)
   }
   private finish(items: Watch[], outcome: Outcome) {
     if (!items.length) return
-    for (const w of items) {
-      this.watches.delete(key(w.child, w.turn))
-      w.off?.()
-      audit(w, outcome)
-    }
-    void this.open.records.mark(items, outcome).catch(() => audit(items[0], 'record-failed'))
+    for (const w of items) this.remove(w, outcome)
+    const from: Outcome[] = outcome === 'delivered' ? ['claimed'] : ['pending']
+    if (outcome === 'failed' || outcome === 'takeover' || outcome === 'notified')
+      from.push('claimed')
+    void this.transition(items, from, outcome).catch(() => audit(items[0], 'record-failed'))
   }
   private ready(parent: string) {
-    return [...this.watches.values()].filter((w) => w.caller.id === parent && w.status)
+    return [...this.watches.values()].filter((w) => w.caller.id === parent && w.record && w.status)
   }
   private schedule(parent: string, delay = 60) {
     if (
@@ -187,7 +263,7 @@ export class DelegationWake {
     const batch = this.ready(parent)
     if (!batch.length || this.disposed) return
     const caller = batch[0].caller
-    const live = () => batch.filter((w) => this.watches.get(key(w.child, w.turn)) === w)
+    const live = () => batch.filter((w) => this.watches.get(w.key) === w)
     const state = this.state()
     if (!state || state.hasActiveRuns(parent)) return
     this.flushing.add(parent)
@@ -217,11 +293,12 @@ export class DelegationWake {
         return
       }
       // Persist before sending. A crash after the claim deliberately loses this wake.
-      await this.open.records.mark(items, 'claimed')
+      const claimed = await this.transition(items, ['pending'], 'claimed')
+      for (const w of items) if (!claimed.some((row) => row.id === w.record?.id)) this.remove(w)
       items = live()
       if (!items.length) return
       if (this.disposed || state.hasActiveRuns(parent) || latest !== state.latestRunId(parent)) {
-        await this.open.records.mark(items, 'pending')
+        await this.transition(items, ['claimed'], 'pending')
         return
       }
       const text = [
@@ -266,7 +343,7 @@ export class DelegationWake {
       // Only retry surviving watches if the pre-start check rejected the message.
       if (batchChangedBeforeStart && items.length) {
         try {
-          await this.open.records.mark(items, 'pending')
+          await this.transition(items, ['claimed'], 'pending')
           return
         } catch {
           // Fall through to the existing failure notification.
@@ -281,7 +358,11 @@ export class DelegationWake {
   }
   disable(origin: Watch['origin']) {
     const removed = [...this.watches.values()].filter((w) => w.origin === origin)
-    this.finish(removed, 'notified')
+    if (this.disposed) return
+    for (const w of removed) this.remove(w, 'disabled')
+    void this.open.records
+      .disable(origin)
+      .catch(() => console.warn('[SessionDelegation]', { origin, outcome: 'disable-failed' }))
     for (const parent of new Set(removed.map((w) => w.caller.id))) {
       if (this.ready(parent).length) continue
       clearTimeout(this.timers.get(parent))

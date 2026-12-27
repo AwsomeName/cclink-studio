@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Initiator, DelegationWake } from '../session-delegation/wake'
+import type { Initiator, DelegationWake, UpdateDelegation } from '../session-delegation/wake'
 import { hostname } from 'node:os'
 import type { CodexHostPolicy, CodexHostUsage } from '../../shared/hosts'
 import type {
@@ -28,6 +28,7 @@ import {
   formatSnapshot,
   isDelegationTerminal,
   followSubmitted,
+  watchFailure,
   waitForSessions,
   sessionIds,
   turnStatus,
@@ -61,6 +62,8 @@ interface Task extends TrackedDelegation {
   missingSince?: number
   result?: DelegatedSessionSnapshot
   stop?: () => void
+  updateWake?: UpdateDelegation
+  verifyWakeTurn?: boolean
   active: AbortController
   cancelled: AbortController
 }
@@ -407,7 +410,13 @@ export class CodexHostDelegationService {
     t.active.abort()
     t.cancelled.abort(reason)
     t.stop?.()
-    this.options.wake?.cancel(t.sessionId, t.turn, reason ? 'notified' : 'failed')
+    this.options.wake?.cancel(
+      t.usage.conversationId,
+      'codexhost',
+      t.sessionId,
+      t.turn,
+      reason ? 'notified' : 'failed',
+    )
     this.options.changed?.()
     if (reason) this.options.notifyUnreadable?.(t.sessionId, reason)
   }
@@ -449,6 +458,7 @@ export class CodexHostDelegationService {
   }
 
   dispose() {
+    this.options.wake?.disable('codexhost')
     for (const p of this.pending) p.invalidated.abort()
     for (const t of this.tracked.values()) this.forget(t)
   }
@@ -931,19 +941,32 @@ export class CodexHostDelegationService {
     }
     const wake = this.options.wake
     // Only a verified replacement supersedes the prior turn's pending completion wake.
-    if (previous?.result) wake?.read(caller.id, sessionId, previous.turn, previous.result.status)
+    if (previous?.result)
+      wake?.read(caller.id, sessionId, previous.turn, previous.result.status, 'codexhost')
     this.tracked.delete(sessionId)
     this.tracked.set(sessionId, meta)
     this.options.changed?.()
-    if (wake) await wake.track(caller, sessionId, turnId, 'codexhost', () => () => meta.stop?.())
+    let watchError: DelegatedSessionSnapshot['watchError']
+    try {
+      // Keep the grant's own lifecycle even if writing the wake fails.
+      meta.stop = this.subscribeTurn(sessions, meta)
+      await wake?.track(caller, sessionId, turnId, 'codexhost', (update) => {
+        meta.verifyWakeTurn = true
+        meta.updateWake = update
+        return () => {
+          meta.updateWake = undefined
+        }
+      })
+    } catch (error) {
+      watchError = watchFailure(error)
+    }
     if (this.tracked.get(sessionId) !== meta) {
-      wake?.cancel(sessionId, turnId)
+      wake?.cancel(caller.id, 'codexhost', sessionId, turnId)
       return formatSnapshot(facts, {
         status: 'unknown',
         actionHint: '任务已提交，授权已失效。请本人核对远程会话。',
       })
     }
-    if (!meta.result) meta.stop = this.subscribeTurn(sessions, meta)
     const waitOptions = {
       wait: input.wait,
       timeoutMs: input.timeoutMs,
@@ -954,6 +977,8 @@ export class CodexHostDelegationService {
       waitOptions,
       () => this.readTask(meta),
       () => this.waitSessions({ ...waitOptions, caller, sessionIds: [sessionId], submitted: true }),
+      false,
+      watchError,
     )
   }
 
@@ -992,29 +1017,40 @@ export class CodexHostDelegationService {
         else if (backoff) schedule(backoff)
       }
     }
-    const off = sessions.subscribe((event) => {
-      if (
-        event.machineId !== meta.machineId ||
-        (event.contentOnly && !event.urgent) ||
-        (event.sessionIds !== 'all' && !event.sessionIds.includes(meta.sessionId))
-      )
-        return
-      dirty = true
-      if (backoff && timer) {
-        backoff = 0
-        clearTimeout(timer)
-        timer = undefined
-      }
-      schedule()
-    })
+    let off: () => void
+    try {
+      off = sessions.subscribe((event) => {
+        if (
+          event.machineId !== meta.machineId ||
+          (event.contentOnly && !event.urgent) ||
+          (event.sessionIds !== 'all' && !event.sessionIds.includes(meta.sessionId))
+        )
+          return
+        dirty = true
+        if (backoff && timer) {
+          backoff = 0
+          clearTimeout(timer)
+          timer = undefined
+        }
+        schedule()
+      })
+    } catch (error) {
+      stopped = true
+      clearTimeout(timer)
+      unpin()
+      throw error
+    }
     // Cover a completion between submission and subscription even if the first read fails.
     schedule()
     return () => {
       if (stopped) return
       stopped = true
       clearTimeout(timer)
-      off()
-      unpin()
+      try {
+        off()
+      } finally {
+        unpin()
+      }
     }
   }
 
@@ -1052,18 +1088,28 @@ export class CodexHostDelegationService {
       throw Error('远端任务授权已失效')
     }
     if (meta.result) {
-      if (caller) this.options.wake?.read(caller.id, sessionId, turn, meta.result.status)
+      if (caller)
+        this.options.wake?.read(caller.id, sessionId, turn, meta.result.status, 'codexhost')
       return meta.result
     }
     if (
       (view.turns.find((t) => t.id === turn)?.items.filter((i) => i.kind === 'user').length ?? 0) >
       1
     ) {
-      this.options.wake?.takeover(meta.sessionId)
+      this.options.wake?.takeover(meta.sessionId, 'codexhost')
       this.forget(meta)
       throw Error('任务已被接管，授权已失效')
     }
     const snapshot = this.formatSessionView(view, meta.machineName, false, turn)
+    // A stale cache may not include the receipt yet. Only an ordered snapshot
+    // containing both turns proves the remote session has already advanced.
+    if (meta.updateWake && meta.verifyWakeTurn && view.turns.some((t) => t.id === turn)) {
+      meta.verifyWakeTurn = false
+      if (view.turns.at(-1)?.id !== turn) {
+        this.options.wake?.cancel(meta.usage.conversationId, 'codexhost', sessionId, turn)
+        snapshot.watchError = 'stale'
+      }
+    }
     if (isDelegationTerminal(snapshot.status)) {
       meta.result = snapshot
       meta.active.abort()
@@ -1075,8 +1121,8 @@ export class CodexHostDelegationService {
         if (oldest) this.forget(oldest)
       }
     }
-    if (caller) this.options.wake?.read(caller.id, sessionId, turn, snapshot.status)
-    this.options.wake?.status(sessionId, turn, snapshot.status, waitingRequests(view, turn))
+    if (caller) this.options.wake?.read(caller.id, sessionId, turn, snapshot.status, 'codexhost')
+    meta.updateWake?.(snapshot.status, waitingRequests(view, turn))
     return snapshot
   }
 
@@ -1118,7 +1164,8 @@ export class CodexHostDelegationService {
       if (meta.cancelled.signal.reason === UNREADABLE) return this.unreadableSnapshot(meta)
     }
     if (!meta.result || this.tracked.get(meta.sessionId) !== meta) throw Error('授权已失效')
-    if (caller) this.options.wake?.read(caller.id, meta.sessionId, meta.turn, meta.result.status)
+    if (caller)
+      this.options.wake?.read(caller.id, meta.sessionId, meta.turn, meta.result.status, 'codexhost')
     return meta.result
   }
 

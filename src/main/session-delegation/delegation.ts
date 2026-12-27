@@ -17,7 +17,14 @@ export class DelegationRefusal extends Error {
       | 'workspace'
       | 'unavailable'
       | 'stale'
-      | 'busy',
+      | 'busy'
+      | 'overlap'
+      | 'capacity'
+      | 'budget'
+      | 'burst'
+      | 'fanout'
+      | 'circuit'
+      | 'worktree',
     message: string,
   ) {
     super(message)
@@ -65,6 +72,7 @@ export interface DelegatedSessionSnapshot {
   pendingInteractions: DelegatedInteractionSummary[]
   error?: string
   actionHint?: string
+  watchError?: DelegationRefusal['reason'] | 'execution-failed'
 }
 
 export interface TrackedDelegation {
@@ -147,12 +155,48 @@ export interface WaitOptions {
   signal?: AbortSignal
   wait?: boolean
 }
+export function watchFailure(error: unknown): NonNullable<DelegatedSessionSnapshot['watchError']> {
+  return error instanceof DelegationRefusal ? error.reason : 'execution-failed'
+}
 export async function followSubmitted(
   meta: TrackedDelegation,
   input: WaitOptions,
   read: () => Promise<DelegatedSessionSnapshot>,
   wait: () => Promise<DelegatedSessionSnapshot[]>,
   local = false,
+  watchError?: DelegatedSessionSnapshot['watchError'],
+): Promise<DelegatedSessionSnapshot> {
+  const result = await submittedSnapshot(
+    meta,
+    watchError ? { ...input, wait: false } : input,
+    read,
+    wait,
+    local,
+  )
+  watchError ??= result.watchError
+  if (!watchError) return result
+  const tool = local ? 'studio_delegate_read' : 'codexhost_delegate_read'
+  return {
+    ...result,
+    watchError,
+    actionHint: [
+      watchError === 'capacity' ? '委派记录已满，请先处理未完成的续接。' : '盯防登记失败。',
+      (result.status === 'running' ? '任务已在运行' : '任务已提交') +
+        '，不要重新发起；请用 ' +
+        tool +
+        ' 查看进度。',
+      result.actionHint,
+    ]
+      .filter(Boolean)
+      .join(''),
+  }
+}
+async function submittedSnapshot(
+  meta: TrackedDelegation,
+  input: WaitOptions,
+  read: () => Promise<DelegatedSessionSnapshot>,
+  wait: () => Promise<DelegatedSessionSnapshot[]>,
+  local: boolean,
 ) {
   try {
     if (input.wait === false) return await read()

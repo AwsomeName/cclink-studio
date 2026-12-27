@@ -1,0 +1,252 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile, link, rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { expect, it, vi } from 'vitest'
+import { DelegationRecords, type WatchRecord } from './records'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, link: vi.fn(fs.link), rename: vi.fn(fs.rename) }
+})
+const parent = 'agent-1-source',
+  child = 'agent-2-child'
+const member = (turn: string) => ({
+  child,
+  turn,
+  origin: 'local' as const,
+  kind: 'delegated' as const,
+})
+const track = (records: DelegationRecords, ...turns: string[]) =>
+  records.trackBatch({ parent, members: turns.map(member) })
+const name = 'session-delegation.json',
+  backup = 'session-delegation.v1.bak'
+const legacy =
+  JSON.stringify(
+    {
+      version: 1,
+      relations: [{ parent, child, turn: 'old' }],
+      wakes: ['pending', 'claimed', 'restart', 'read'].map((outcome) => ({
+        parent,
+        child,
+        turn: outcome,
+        origin: 'local',
+        outcome,
+      })),
+    },
+    null,
+    2,
+  ) + '\n'
+async function onDisk(test: (file: string, dir: string) => Promise<void>, content = legacy) {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-records-'))
+  try {
+    const file = join(dir, name)
+    await writeFile(file, content)
+    await test(file, dir)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+    await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+}
+async function disk(file: string) {
+  return JSON.parse(await readFile(file, 'utf8')) as { version: number; wakes: WatchRecord[] }
+}
+
+it('reads v1 without writing until the first actual change and serializes concurrent upgrades', () =>
+  onDisk(async (file, dir) => {
+    const r = new DelegationRecords(file)
+    expect(await r.children(parent)).toEqual([child])
+    await expect(r.assertTarget(child, parent)).rejects.toMatchObject({ reason: 'cycle' })
+    const rows = await track(r, 'pending', 'claimed', 'restart', 'read')
+    expect(rows.existing.map((w) => w.outcome)).toEqual(['lost', 'lost', 'lost', 'read'])
+    expect(await r.transition([rows.existing[0].id], ['pending'], 'read')).toEqual([])
+    expect(await readdir(dir)).toEqual([name])
+    expect(await readFile(file, 'utf8')).toBe(legacy)
+    await Promise.all([track(r, 'one'), track(r, 'two')])
+    const result = await disk(file)
+    expect(result).toMatchObject({ version: 2, relations: [{ parent, child, source: 'legacy' }] })
+    expect(result.wakes.map((w) => w.outcome)).toEqual([
+      'lost',
+      'lost',
+      'lost',
+      'read',
+      'pending',
+      'pending',
+    ])
+    expect(result.wakes.every((w) => w.generation === 1 && w.kind === 'delegated')).toBe(true)
+    expect(new Set(result.wakes.map((w) => w.id)).size).toBe(6)
+    expect(await readFile(join(dir, backup))).toEqual(Buffer.from(legacy))
+    expect((await stat(join(dir, backup))).mode & 0o777).toBe(0o600)
+    expect((await readdir(dir)).sort()).toEqual([name, backup].sort())
+  }))
+it.each(['', 'unrelated', legacy])('preserves existing backup bytes (case %#)', (content) =>
+  onDisk(async (file, dir) => {
+    await writeFile(join(dir, backup), content, { mode: 0o600 })
+    await track(new DelegationRecords(file), 'next')
+    expect(await readFile(join(dir, backup), 'utf8')).toBe(content)
+    const alternate =
+      'session-delegation.v1.' +
+      createHash('sha256').update(legacy).digest('hex').slice(0, 8) +
+      '.bak'
+    if (content !== legacy) expect(await readFile(join(dir, alternate), 'utf8')).toBe(legacy)
+    expect(await readdir(dir)).toHaveLength(content === legacy ? 2 : 3)
+  }),
+)
+it.each(['interrupted', 'ENOSPC', 'rename'])(
+  'keeps v1 and the in-memory draft intact after %s',
+  (failure) =>
+    onDisk(async (file, dir) => {
+      const records = new DelegationRecords(file)
+      const error = Object.assign(Error('private path'), {
+        code: failure === 'ENOSPC' ? 'ENOSPC' : 'EIO',
+      })
+      if (failure === 'rename') vi.mocked(rename).mockRejectedValueOnce(error)
+      else vi.mocked(link).mockRejectedValueOnce(error)
+      await expect(track(records, 'new')).rejects.toThrow(
+        failure === 'rename' ? '写入失败' : '备份失败',
+      )
+      expect(await readFile(file, 'utf8')).toBe(legacy)
+      expect((await readdir(dir)).every((entry) => entry === name || entry === backup)).toBe(true)
+      expect((await track(records, 'new')).added).toHaveLength(1)
+      expect(await readFile(join(dir, backup), 'utf8')).toBe(legacy)
+    }),
+)
+it.each([
+  '{',
+  '{"version":3}',
+  '{"version":1,"relations":[],"extra":1}',
+  '{"version":2,"relations":[],"wakes":[{}]}',
+])('never overwrites malformed or unknown records (case %#)', (content) =>
+  onDisk(async (file, dir) => {
+    const r = new DelegationRecords(file)
+    await expect(r.load()).rejects.toThrow('不可读')
+    await expect(track(r, 'new')).rejects.toThrow('不可读')
+    expect(await readFile(file, 'utf8')).toBe(content)
+    expect(await readdir(dir)).toEqual([name])
+  }, content),
+)
+it('detects external file changes after loading', () =>
+  onDisk(async (file) => {
+    const r = new DelegationRecords(file)
+    await r.load()
+    await writeFile(file, '{"version":99}')
+    await expect(track(r, 'new')).rejects.toThrow('写入失败')
+    expect(await readFile(file, 'utf8')).toBe('{"version":99}')
+  }))
+
+it('protects all 500 outstanding rows, including restart, and evicts only the oldest settled row', async () => {
+  const r = new DelegationRecords()
+  const turns = Array.from({ length: 500 }, (_, i) => String(i))
+  const { added } = await track(r, ...turns)
+  for (const [i, outcome] of (
+    ['claimed', 'restart', 'resuming', 'resume-unknown'] as const
+  ).entries())
+    await r.transition([added[i].id], ['pending'], outcome)
+  await expect(track(r, '501')).rejects.toMatchObject({ reason: 'capacity' })
+  expect((await track(r, ...turns)).existing.map((w) => w.id)).toEqual(added.map((w) => w.id))
+  await r.transition([added[4].id, added[5].id], ['pending'], 'delivered')
+  await expect(track(r, 'a', 'b', 'c')).rejects.toMatchObject({ reason: 'capacity' })
+  expect((await track(r, 'a')).added).toHaveLength(1)
+  expect(
+    await r.transition(
+      added.slice(4, 6).map((w) => w.id),
+      ['delivered'],
+      'dismissed',
+    ),
+  ).toMatchObject([{ turn: '5' }])
+  expect((await track(r, '1')).existing[0].outcome).toBe('restart')
+})
+it('merges ungrouped members atomically, reuses identical groups and refuses partial overlap', async () => {
+  const r = new DelegationRecords()
+  const first = (await track(r, 'a')).added[0]
+  const group = randomUUID()
+  const members = [member('a'), member('b')]
+  const merged = await r.trackBatch({ parent, members, group })
+  expect(merged).toMatchObject({
+    existing: [{ id: first.id, group }],
+    added: [{ turn: 'b', group }],
+  })
+  expect(
+    (await r.trackBatch({ parent, members: [...members].reverse(), group: randomUUID() })).existing,
+  ).toMatchObject([{ group }, { group }])
+  await expect(track(r, 'a')).rejects.toMatchObject({ reason: 'overlap' })
+  await expect(
+    r.trackBatch({ parent, members: [member('c'), member('a')], group: randomUUID() }),
+  ).rejects.toMatchObject({ reason: 'overlap' })
+  await expect(track(r, 'c', '')).rejects.toThrow()
+  expect((await track(r, 'c', 'c')).added).toHaveLength(1)
+})
+it.each(['unwatched', 'takeover', 'disabled'] as const)(
+  'reactivates %s with a new generation and rejects old callbacks',
+  async (outcome) => {
+    const r = new DelegationRecords()
+    const [row] = (await track(r, 'a')).added
+    await r.transition([row.id], ['pending'], outcome)
+    expect(await track(r, 'a')).toMatchObject({
+      reactivated: [{ id: row.id, generation: 2, outcome: 'pending' }],
+    })
+    expect(await r.transition([row.id], ['pending'], 'claimed', 1)).toEqual([])
+    expect(await r.transition([row.id], ['pending'], 'claimed', 2)).toHaveLength(1)
+    expect(await r.transition([row.id], ['pending'], 'read')).toEqual([])
+  },
+)
+it.each([true, false])(
+  'only one of read/claim wins, independently per parent, origin and turn (read first %s)',
+  async (readFirst) => {
+    const r = new DelegationRecords()
+    const [a, b] = (await track(r, 'a', 'b')).added
+    const other = (await r.trackBatch({ parent: 'agent-3-peer', members: [member('a')] })).added[0]
+    const remote = (
+      await r.trackBatch({ parent, members: [{ ...member('a'), origin: 'codexhost' }] })
+    ).added[0]
+    const read = () => r.consume(a),
+      claim = () => r.transition([a.id], ['pending'], 'claimed')
+    const [win, lose] = await Promise.all(readFirst ? [read(), claim()] : [claim(), read()])
+    expect(win).toMatchObject([{ id: a.id, outcome: readFirst ? 'read' : 'claimed' }])
+    expect(lose).toEqual([])
+    for (const row of [b, other, remote])
+      expect(await r.consume(row)).toMatchObject([{ id: row.id }])
+    expect((await track(r, 'b')).existing[0].outcome).toBe('read')
+  },
+)
+it('restores pending and uncertain rows without replay and releases them on an exact terminal read', () => {
+  const outcomes = [
+    'pending',
+    'claimed',
+    'restart',
+    'resuming',
+    'resuming',
+    'resuming',
+    'resume-unknown',
+    'disabled',
+  ]
+  const wakes = outcomes.map((outcome, i) => ({
+    ...member(String(i)),
+    parent,
+    id: randomUUID(),
+    outcome,
+    generation: 1,
+    ...(i >= 3 && i <= 6 ? { resumeRun: 'r' + i } : {}),
+  }))
+  const content = JSON.stringify({ version: 2, relations: [], wakes })
+  return onDisk(async (file) => {
+    const r = new DelegationRecords(
+      file,
+      (id, run) => id === parent && (run === 'r3' || run === 'r6'),
+    )
+    const { existing } = await track(r, '0', '1', '2', '3', '4', '5', '6')
+    expect(existing.map((w) => w.outcome)).toEqual([
+      'restart',
+      'lost',
+      'restart',
+      'resumed',
+      'resume-unknown',
+      'resume-unknown',
+      'resume-unknown',
+    ])
+    expect(await readFile(file, 'utf8')).toBe(content)
+    for (const i of [0, 4]) expect(await r.consume(wakes[i])).toMatchObject([{ outcome: 'read' }])
+    expect((await disk(file)).wakes[4]).not.toHaveProperty('resumeRun')
+    expect((await track(r, '7')).reactivated).toMatchObject([{ generation: 2 }])
+  }, content)
+})

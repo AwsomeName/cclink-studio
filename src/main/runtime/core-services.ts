@@ -934,7 +934,7 @@ export async function bootstrapMainProcessServices(
     () => runtime.codexHostSessionService,
     runtime.trustedRendererGuard,
     (id) => {
-      sessionOpenCoordinator.wake.takeover(id)
+      sessionOpenCoordinator.wake.takeover(id, 'codexhost')
       runtime.codexHostDelegation?.takeover(id)
     },
   )
@@ -2063,8 +2063,8 @@ export async function bootstrapMainProcessServices(
       },
     ),
     runtime.scheduledTaskService?.reminders?.notifications,
-    () => sessionOpenCoordinator.runChanged(),
   )
+  sessionOpenCoordinator.connectPermissions(runtime.permissionManager)
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
 
   runtime.mcpClientMgr = new McpClientManager(runtime.credentialService, undefined, {

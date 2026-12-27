@@ -1,3 +1,5 @@
+import type { PermissionEvent, PermissionManager } from '../mcp/permission'
+import { DelegationRefusal } from '../session-delegation/delegation'
 import type { TurnSource } from './turn-source'
 import type { SessionListResponse, SessionViewResponse } from '../../shared/ipc/agent-session-view'
 import {
@@ -55,7 +57,10 @@ export class SessionOpenCoordinator {
   readonly wake: DelegationWake
   readonly records: DelegationRecords
   constructor(private readonly options: SessionOpenCoordinatorOptions) {
-    this.records = new DelegationRecords(options.recordsFile)
+    this.records = new DelegationRecords(
+      options.recordsFile,
+      (parent, runId) => options.state?.()?.getRun(parent, runId)?.status === 'succeeded',
+    )
     this.wake = new DelegationWake(
       this,
       () => options.state?.() ?? null,
@@ -64,6 +69,17 @@ export class SessionOpenCoordinator {
       options.notifyRemoteWaiting,
     )
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  }
+
+  private permissions?: Pick<PermissionManager, 'subscribePending' | 'pendingFor'>
+  private offPermissions?: () => void
+  connectPermissions(manager: Pick<PermissionManager, 'subscribePending' | 'pendingFor'>) {
+    this.offPermissions?.()
+    this.permissions = manager
+    this.offPermissions = manager.subscribePending((event) => this.runChanged(event))
+  }
+  pendingFor(conversationId: string, runId: string) {
+    return this.permissions?.pendingFor(conversationId, runId) ?? []
   }
 
   private localLifetime = new AbortController()
@@ -143,6 +159,7 @@ export class SessionOpenCoordinator {
       )
       return { ...result, mode: 'started' }
     } catch (error) {
+      if (delegation && error instanceof DelegationRefusal) throw error
       return {
         ...result,
         ok: false,
@@ -264,15 +281,15 @@ export class SessionOpenCoordinator {
     entry.resolve(result)
   }
 
-  private readonly listeners = new Set<() => void>()
-  subscribe(listener: () => void) {
+  private readonly listeners = new Set<(event?: PermissionEvent) => void>()
+  subscribe(listener: (event?: PermissionEvent) => void) {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
     }
   }
-  runChanged() {
-    for (const listener of this.listeners) listener()
+  runChanged(event?: PermissionEvent) {
+    for (const listener of this.listeners) listener(event)
   }
   indexed(path: string, ids: readonly string[]) {
     return this.options.indexed?.(path, ids) ?? Promise.resolve(new Set<string>())
@@ -326,6 +343,8 @@ export class SessionOpenCoordinator {
   }
 
   dispose(): void {
+    this.offPermissions?.()
+    this.permissions = undefined
     this.wake.dispose()
     this.listeners.clear()
     for (const finish of this.views.values()) finish()

@@ -16,6 +16,7 @@ import {
   sessionIds,
   turnStatus,
   waitForSessions,
+  watchFailure,
   type DelegatedSessionStatus,
   type WaitOptions,
 } from './delegation'
@@ -281,7 +282,8 @@ export class LocalDelegation {
         }
       }
     }
-    if (!id) await this.records.assertNewChild(c.id)
+    const creating = !id
+    if (creating) await this.records.assertNewChild(c.id)
     this.check(c)
     let rollback: (() => Promise<void>) | undefined
     let reserved = false
@@ -292,7 +294,12 @@ export class LocalDelegation {
         throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
       this.sending.add(id)
       reserved = true
-      rollback = await this.records.reserve({ parent: c.id, child: id, turn })
+      rollback = await this.records.reserve({
+        parent: c.id,
+        child: id,
+        turn,
+        source: creating ? 'created' : 'legacy',
+      })
       this.check(c)
     }
     try {
@@ -340,7 +347,9 @@ export class LocalDelegation {
     } finally {
       if (reserved) this.sending.delete(id)
     }
-    if (!c.signal?.aborted) await this.open.wake.track(c, id, turn, 'local')
+    const watchError = c.signal?.aborted
+      ? 'unavailable'
+      : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
     const parallel = this.state
       .activeRuns()
       .filter((r) => r.workspaceKey === c.path)
@@ -352,6 +361,7 @@ export class LocalDelegation {
       () => this.read(c, id, turn, false),
       () => this.wait(c, [id], input, turn),
       true,
+      watchError,
     )
     return {
       ...result,

@@ -43,10 +43,22 @@ interface PermissionConfirmationInput {
 
 /** 等待中的确认 */
 type Decision = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'mode-changed' | 'window-closed'
+export interface PendingPermission {
+  id: string
+  conversationId: string
+  runId: string
+  question: boolean
+  since: number
+}
+type CloseOutcome = Exclude<Decision, 'mode-changed'>
+export type PermissionEvent =
+  | { type: 'opened'; request: PendingPermission }
+  | { type: 'closed'; request: PendingPermission; outcome: CloseOutcome }
 interface PendingConfirmation {
+  info: PendingPermission
   expiresAt?: number
   /** Promise resolve 回调 */
-  resolve: (decision: Decision) => void
+  resolve: (decision: CloseOutcome) => void
   /** 超时定时器 */
   timeout?: ReturnType<typeof setTimeout>
   /** 关联的确认请求 */
@@ -60,6 +72,37 @@ export class PermissionManager {
   private mode: PermissionMode = 'auto'
   private mainWindow: BrowserWindow | null = null
   private pending: Map<string, PendingConfirmation> = new Map()
+  private readonly listeners = new Set<(event: PermissionEvent) => void>()
+
+  pendingFor(conversationId: string, runId: string): PendingPermission[] {
+    return [...this.pending.values()]
+      .filter(({ info }) => info.conversationId === conversationId && info.runId === runId)
+      .map(({ info }) => ({ ...info }))
+  }
+  subscribePending(listener: (event: PermissionEvent) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private emitPending(event: PermissionEvent) {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener({ ...event, request: { ...event.request } })
+      } catch {
+        // Observers never own the decision or the lifetime of the request.
+      }
+    }
+  }
+  private close(id: string, outcome: CloseOutcome) {
+    const pending = this.pending.get(id)
+    if (!pending) return false
+    this.pending.delete(id)
+    clearTimeout(pending.timeout)
+    pending.resolve(outcome)
+    this.emitPending({ type: 'closed', request: pending.info, outcome })
+    return true
+  }
   /** 用户选择了"始终允许"的工具集合 */
   private alwaysAllowed: Set<string> = new Set()
 
@@ -173,7 +216,15 @@ export class PermissionManager {
       }
 
       const cancel = () => this.withdrawConfirmation(id, 'cancelled')
+      const info: PendingPermission = {
+        id,
+        conversationId: req.conversationId ?? '',
+        runId: req.runId ?? '',
+        question: req.toolName === 'AskUserQuestion',
+        since: Date.now(),
+      }
       const pending: PendingConfirmation = {
+        info,
         request,
         resolve: (decision) => {
           signal?.removeEventListener('abort', cancel)
@@ -189,32 +240,41 @@ export class PermissionManager {
         )
       }
       this.pending.set(id, pending)
+      this.emitPending({ type: 'opened', request: info })
+      if (!this.pending.has(id)) return
       try {
         window.webContents.send(agentIpcEvents.requestConfirmation, request)
       } catch {
-        clearTimeout(pending.timeout)
-        this.pending.delete(id)
-        pending.resolve('window-closed')
+        this.close(id, 'window-closed')
         return
       }
-      if (req.conversationId && req.runId)
-        this.onWaiting?.(req.conversationId, req.runId, req.toolName === 'AskUserQuestion')
-      this.notifyConfirmationRequested(req, !!command)
+      if (!this.pending.has(id)) return
+      try {
+        if (req.conversationId && req.runId)
+          this.onWaiting?.(req.conversationId, req.runId, info.question)
+      } catch {
+        // A waiting observer cannot veto a confirmation.
+      }
+      try {
+        if (this.pending.has(id)) this.notifyConfirmationRequested(req, !!command)
+      } catch {
+        // The confirmation card is already live even if system notifications fail.
+      }
     })
   }
 
   private withdrawConfirmation(id: string, outcome: 'timeout' | 'cancelled') {
-    const pending = this.pending.get(id)
-    if (!pending) return
-    clearTimeout(pending.timeout)
-    this.pending.delete(id)
-    pending.resolve(outcome)
+    if (!this.close(id, outcome)) return
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const event: AgentConfirmationsInvalidatedEvent = {
         ids: [id],
         reason: outcome === 'timeout' ? '60 秒无回应，已按拒绝处理' : '本次请求已结束，审批已撤销',
       }
-      this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
+      try {
+        this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
+      } catch {
+        // The renderer may disappear while withdrawing multiple requests.
+      }
     }
   }
 
@@ -272,9 +332,6 @@ export class PermissionManager {
     if (pending.expiresAt !== undefined && Date.now() >= pending.expiresAt)
       return this.withdrawConfirmation(id, 'timeout')
 
-    clearTimeout(pending.timeout)
-    this.pending.delete(id)
-
     // "始终允许"
     if (approved && alwaysAllow && pending.request.allowAlways !== false) {
       this.alwaysAllowed.add(pending.request.toolName)
@@ -284,7 +341,7 @@ export class PermissionManager {
     console.log(
       `[PermissionManager] 确认结果: ${pending.request.toolName} → ${approved ? '允许' : '拒绝'}`,
     )
-    pending.resolve(approved ? 'approved' : 'denied')
+    this.close(id, approved ? 'approved' : 'denied')
   }
 
   /**
@@ -299,12 +356,9 @@ export class PermissionManager {
 
   /** 销毁资源 */
   destroy(): void {
-    for (const [, pending] of this.pending) {
-      clearTimeout(pending.timeout)
-      pending.resolve('window-closed')
-    }
-    this.pending.clear()
     this.mainWindow = null
+    for (const id of this.pending.keys()) this.close(id, 'window-closed')
+    this.listeners.clear()
     this.reviews?.cancel()
   }
 }
