@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
 import { ipcRenderer } from 'electron'
-import { nativeEditChannel } from '../shared/ipc/native-edit'
+import { nativeEditIpcEvents } from '../shared/ipc/native-edit'
 import { invalidateNativeEdit } from '../shared/native-edit-target'
 import { installNativeEditTarget } from './native-edit'
 
@@ -32,7 +32,7 @@ it('binds a trusted right click to the active control without sending its conten
     expect(ipcRenderer.send).not.toHaveBeenCalled()
     click()
     expect(preventDefault).toHaveBeenCalledTimes(2)
-    expect(ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(nativeEditChannel, {
+    expect(ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(nativeEditIpcEvents.target, {
       sensitive: true,
       readOnly: false,
       credentialMouse: {
@@ -46,16 +46,16 @@ it('binds a trusted right click to the active control without sending its conten
       },
     })
     other.focus()
-    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditChannel, 'cancel')
+    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditIpcEvents.target, 'cancel')
     input.focus()
     click()
     window.dispatchEvent(new Event(invalidateNativeEdit))
     expect(ipcRenderer.send).toHaveBeenCalledTimes(4)
-    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditChannel, 'cancel')
+    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditIpcEvents.target, 'cancel')
     input.removeAttribute('data-studio-credential')
     click()
     expect(preventDefault).toHaveBeenCalledTimes(3)
-    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditChannel, {
+    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditIpcEvents.target, {
       sensitive: false,
       readOnly: false,
     })

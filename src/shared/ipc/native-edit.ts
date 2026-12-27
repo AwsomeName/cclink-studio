@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { browserContextSchema } from './browser-schema'
 
 // Internal to the two Studio preloads. Never carry field contents or selected text.
-export const nativeEditChannel = 'studio:native-edit-target'
+export const nativeEditIpcEvents = { target: 'studio:native-edit-target' } as const
 export const nativeEditSchema = z.union([
   z.literal('cancel'),
   z

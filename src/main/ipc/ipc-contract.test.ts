@@ -897,12 +897,14 @@ describe('IPC invoke contracts', () => {
         'src/preload/rogue-helper.ts',
         `function subscribe(channel: string, listener: () => void) {
           ipcRenderer.on(channel, listener)
+          wc.ipc.on(channel, listener)
         }
         registerOwnedEditorListener(channel, listener)`,
         inventoriedReferences,
       ),
     ).toEqual([
       'src/preload/rogue-helper.ts:ipcRenderer.on:channel',
+      'src/preload/rogue-helper.ts:wc.ipc.on:channel',
       'src/preload/rogue-helper.ts:registerOwnedEditorListener:channel',
     ])
     expect(
@@ -1421,6 +1423,14 @@ function collectEventReferenceViolations(
   })
 }
 
+function isMainEventListener(expression: string): boolean {
+  return (
+    expression === 'registerTrustedIpcListener' ||
+    expression === 'ipcMain.on' ||
+    expression.endsWith('.ipc.on')
+  )
+}
+
 function collectEventBoundaryReferences(sourceFile: ts.SourceFile): EventBoundaryReference[] {
   const references: EventBoundaryReference[] = []
   const visit = (node: ts.Node): void => {
@@ -1433,8 +1443,7 @@ function collectEventBoundaryReferences(sourceFile: ts.SourceFile): EventBoundar
       /ipcRenderer\.(?:on|once|send|removeListener|removeAllListeners)$/u.test(expressionText) ||
       /(?:^|\.)webContents\??\.send$/u.test(expressionText) ||
       expressionText === 'sender.send' ||
-      expressionText === 'registerTrustedIpcListener' ||
-      expressionText === 'ipcMain.on'
+      isMainEventListener(expressionText)
     const isChannelHelper =
       /(?:^|\.)(?:sendToOwner|sendToTabOwner)$/u.test(expressionText) ||
       expressionText === 'registerOwnedEditorListener'
@@ -1461,7 +1470,7 @@ function classifyEventBoundary(expressionText: string): EventBoundaryKind {
   if (expressionText === 'registerOwnedEditorListener') return 'owned-subscription'
   if (/ipcRenderer\.(?:on|once)$/u.test(expressionText)) return 'subscribe'
   if (/ipcRenderer\.removeListener$/u.test(expressionText)) return 'unsubscribe'
-  if (expressionText === 'registerTrustedIpcListener' || expressionText === 'ipcMain.on') {
+  if (isMainEventListener(expressionText)) {
     return 'receive'
   }
   return 'send'

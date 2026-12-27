@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron'
-import { nativeEditChannel, type NativeEditTarget } from '../shared/ipc/native-edit'
+import { nativeEditIpcEvents, type NativeEditTarget } from '../shared/ipc/native-edit'
 import {
   invalidateNativeEdit,
   isContextMenuKeyboardEvent,
@@ -11,7 +11,7 @@ import {
 export function installNativeEditTarget(): () => void {
   let active = false
   const cancel = () => {
-    if (active) ipcRenderer.send(nativeEditChannel, 'cancel')
+    if (active) ipcRenderer.send(nativeEditIpcEvents.target, 'cancel')
     active = false
   }
   const trigger = (event: MouseEvent | KeyboardEvent) => {
@@ -55,7 +55,7 @@ export function installNativeEditTarget(): () => void {
       }
     }
     active = true
-    ipcRenderer.send(nativeEditChannel, target)
+    ipcRenderer.send(nativeEditIpcEvents.target, target)
   }
   window.addEventListener('contextmenu', trigger, true)
   window.addEventListener('keydown', trigger, true)

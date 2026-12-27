@@ -18,7 +18,7 @@ import {
   imageDocumentRequestSchema,
 } from '../../shared/ipc/browser-schema'
 import {
-  nativeEditChannel,
+  nativeEditIpcEvents,
   nativeEditSchema,
   type NativeEditTarget,
 } from '../../shared/ipc/native-edit'
@@ -457,6 +457,15 @@ export function installIsolatedImageMenu(
   })
 }
 
+function subscribeNativeEdit(
+  wc: WebContents,
+  listener: (event: Electron.IpcMainEvent, value: unknown) => void,
+): () => void {
+  const ipc = wc.ipc
+  wc.ipc.on(nativeEditIpcEvents.target, listener)
+  return () => ipc.removeListener(nativeEditIpcEvents.target, listener)
+}
+
 /**
  * Trusted Studio renderer windows delegate business menus to ContextMenuHost.
  * Standard text controls (<input>/<textarea>) that do not call preventDefault()
@@ -526,7 +535,7 @@ export function installRendererContextMenu(
   }
 
   // Scoped to this shell, with no API exposed to the page or Browser WebContentsViews.
-  wc.ipc.on(nativeEditChannel, (event, value: unknown) => {
+  const unsubscribeNativeEdit = subscribeNativeEdit(wc, (event, value) => {
     if (event.sender !== wc || !trusted() || event.senderFrame !== wc.mainFrame) return
     invalidate()
     const result = nativeEditSchema.safeParse(value)
@@ -548,7 +557,10 @@ export function installRendererContextMenu(
   wc.on('did-start-navigation', (details) => {
     if (details.isMainFrame) invalidate()
   })
-  wc.on('destroyed', invalidate)
+  wc.once('destroyed', () => {
+    unsubscribeNativeEdit()
+    invalidate()
+  })
   wc.on('context-menu', (_event, params) => {
     const frame = params.frame
     const target = pending

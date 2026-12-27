@@ -1,3 +1,4 @@
+import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
@@ -235,6 +236,21 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/bootstrap/use-agent-stream-events.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onOpenSessionRequest'],
+  }),
+  ...expandEventGroup({
+    keys: ['target'],
+    definitions: nativeEditIpcEvents,
+    owner: 'Native Edit',
+    definitionFile: 'src/shared/ipc/native-edit.ts',
+    definitionName: 'nativeEditIpcEvents',
+    direction: 'renderer-to-main',
+    producerFiles: ['src/preload/native-edit.ts'],
+    bridgeFiles: ['src/preload/native-edit.ts'],
+    consumerFiles: ['src/main/browser/browser-context-menu.ts'],
+    disposerFiles: ['src/main/browser/browser-context-menu.ts'],
+    disposerEvidenceTerms: { 'src/main/browser/browser-context-menu.ts': ['subscribeNativeEdit'] },
+    payloadBoundary: 'bounded-main-parser',
+    evidenceTerms: ['installNativeEditTarget'],
   }),
   ...expandEventGroup({
     keys: ['workbenchBounds'],

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { nativeEditChannel } from '../../shared/ipc/native-edit'
+import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -380,7 +380,7 @@ describe('renderer native editing context menu', () => {
     const trusted = vi.fn(() => true)
     installRendererContextMenu(win as never, wc as never, trusted)
     const signal = (value: unknown, senderFrame = mainFrame) =>
-      wc.ipc.emit(nativeEditChannel, { sender: wc, senderFrame }, value)
+      wc.ipc.emit(nativeEditIpcEvents.target, { sender: wc, senderFrame }, value)
     const editFlags = {
       canUndo: true,
       canRedo: true,
@@ -415,6 +415,15 @@ describe('renderer native editing context menu', () => {
       editFlags,
     }
   }
+
+  it('removes only the owned native edit listener when the shell is destroyed', () => {
+    const { wc } = shell()
+    const other = vi.fn()
+    wc.ipc.on(nativeEditIpcEvents.target, other)
+    expect(wc.ipc.listenerCount(nativeEditIpcEvents.target)).toBe(2)
+    wc.emit('destroyed')
+    expect(wc.ipc.listeners(nativeEditIpcEvents.target)).toEqual([other])
+  })
 
   it('requires a trusted one-shot preload gesture and a live, focused main frame', () => {
     const { menu, signal, trigger, open, subFrame, trusted, popup, wc } = shell()
