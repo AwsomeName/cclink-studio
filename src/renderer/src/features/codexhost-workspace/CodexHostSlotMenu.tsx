@@ -122,7 +122,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
   }, [page])
 
   const inSession = mode === 'session'
-  const startNewMode = inSession && Boolean(props.canStartNew)
+  const startNewMode = inSession && Boolean(props.canStartNew) && !props.hasPreviousSegment
   const isCore = (id: string) => CORE.some((core) => core === id)
   const extra =
     inSession && !startNewMode
@@ -153,7 +153,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     ) {
       close()
     } else if (startNewMode) {
-      if (props.needsAcknowledgement(option)) {
+      if (option.id !== props.originalHarness && props.needsAcknowledgement(option)) {
         setPage({ kind: 'unverified', option })
       } else {
         props.onStartNewSession?.(option, false)
@@ -208,10 +208,10 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
         : known && !ready
           ? '未就绪'
           : startNewMode && pickable
-            ? unverified
-              ? '未验证'
-              : props.originalHarness === id
-                ? '恢复原 AI'
+            ? props.originalHarness === id
+              ? '恢复原 AI'
+              : unverified
+                ? '未验证'
                 : '切换'
             : pickable && inSession && props.returnTarget === id
               ? '返回原段'
@@ -508,18 +508,16 @@ function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
       text: mode === 'session' ? '正在核对主机交接能力' : '正在读取其他 AI…',
     }
   if (probe === 'failed') return { tone: 'error', text: props.probeError || '无法读取远端 AI 状态' }
-  if (mode === 'new') {
+  if (mode === 'new' || (props.canStartNew && props.originalHarness)) {
     const option = props.options.find((item) => item.id === props.selected.id)
     if (option?.ready && props.needsAcknowledgement(option))
       return { tone: 'warning', text: '请重新确认使用 ' + option.name + '，确认前不能发送' }
-    return
+    if (mode === 'new') return
   }
-  if (props.canStartNew)
+  if (props.canStartNew && !props.hasPreviousSegment)
     return {
       tone: 'info',
-      text: props.hasPreviousSegment
-        ? '尚无已完成轮次；切换其他 AI 将保留当前页面，不继承前段交接历史'
-        : '尚无已完成轮次；切换 AI 将保留当前页面，下次发送由新 AI 执行并收起原中断记录',
+      text: '尚无已完成轮次；切换 AI 将保留当前页面，下次发送由新 AI 执行并收起原中断记录',
     }
   if (!props.canSwitch)
     return {

@@ -779,6 +779,12 @@ describe('CodexHost remote Threads', () => {
       updatedAt = 205
       await dir.refresh(MACHINE, '/w/proj')
 
+      dir.inspectOpen(MACHINE)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(
+        call.mock.calls.filter(([method]) => method === 'codexhost/thread/inspect'),
+      ).toHaveLength(1)
+      changed.mockClear()
       releaseInspect({
         harnessId: 'codex',
         handoff: {
@@ -799,6 +805,106 @@ describe('CodexHost remote Threads', () => {
         sourceHarness: 'claude-code',
         boundary: 1,
       })
+      expect(changed).toHaveBeenCalledTimes(1)
+      expect(dir.attach(after.sessions[0]!, after.sessions[0]!.handoff!)).toBe(true)
+      expect(changed).toHaveBeenCalledTimes(1)
     })
+
+    it('does not treat a tree-named handoff as standalone before inspect and retries a missing edge', async () => {
+      let named = false
+      const controller = new AbortController()
+      const inspect = vi.fn().mockResolvedValue({})
+      const call = async (method: string) => {
+        if (method === 'thread/list')
+          return {
+            data: [{ id: 'one', cwd: '/w/proj', preview: 'hello', updatedAt: 1 }],
+            nextCursor: null,
+          }
+        if (method === 'codexhost/thread/tree/read')
+          return { parents: {}, handoffs: named ? { one: {} } : {} }
+        if (method === 'codexhost/thread/inspect') return inspect()
+        throw new CodexHostError('incompatible', 'unexpected')
+      }
+      const dir = new CodexHostThreadDirectory({
+        client: () => ({ call }) as unknown as CodexHostClient,
+        reachable: () => true,
+        handoffSignal: () => controller.signal,
+        changed: vi.fn(),
+        describeError: () => 'err',
+      })
+      await dir.list(MACHINE, '/w/proj')
+      dir.inspectOpen(MACHINE)
+      await vi.advanceTimersByTimeAsync(0)
+      named = true
+      expect((await dir.refresh(MACHINE, '/w/proj')).sessions[0]?.handoffUnavailable).toBe(true)
+      dir.inspectOpen(MACHINE)
+      await vi.advanceTimersByTimeAsync(0)
+      dir.inspectOpen(MACHINE)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inspect).toHaveBeenCalledTimes(3)
+      const row = dir.get('one')!
+      dir.attach(row, {
+        sourceId: scoped('prev'),
+        sourceHarness: 'claude-code',
+        boundary: 1,
+        included: 1,
+        omitted: 0,
+        createdAt: 1,
+      })
+      expect(dir.get('one')?.handoffUnavailable).toBeUndefined()
+      dir.dispose()
+    })
+
+    it.each(['reject', 'abort', 'close'])(
+      'retries a replaced row after %s without re-inspecting negative results',
+      async (mode) => {
+        let controller = new AbortController()
+        let updatedAt = 1
+        let settle!: () => void
+        const inspect = vi
+          .fn()
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve, reject) => {
+                settle = () => (mode === 'reject' ? reject(new Error('offline')) : resolve({}))
+              }),
+          )
+          .mockResolvedValue({})
+        const call = async (method: string) => {
+          if (method === 'thread/list')
+            return {
+              data: [{ id: 'one', cwd: '/w/proj', preview: 'hello', updatedAt }],
+              nextCursor: null,
+            }
+          if (method === 'codexhost/thread/inspect') return inspect()
+          throw new CodexHostError('incompatible', 'no tree')
+        }
+        const dir = new CodexHostThreadDirectory({
+          client: () => ({ call }) as unknown as CodexHostClient,
+          reachable: () => true,
+          handoffSignal: () => controller.signal,
+          changed: vi.fn(),
+          describeError: () => 'err',
+        })
+        await dir.list(MACHINE, '/w/proj')
+        dir.inspectOpen(MACHINE)
+        updatedAt++
+        await dir.refresh(MACHINE, '/w/proj')
+        if (mode === 'abort') controller.abort()
+        if (mode === 'close') dir.keepOpen([])
+        settle()
+        await vi.advanceTimersByTimeAsync(0)
+        controller = new AbortController()
+        await dir.list(MACHINE, '/w/proj')
+        dir.inspectOpen(MACHINE)
+        await vi.advanceTimersByTimeAsync(0)
+        updatedAt++
+        await dir.refresh(MACHINE, '/w/proj')
+        dir.inspectOpen(MACHINE)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(inspect).toHaveBeenCalledTimes(2)
+        dir.dispose()
+      },
+    )
   })
 })

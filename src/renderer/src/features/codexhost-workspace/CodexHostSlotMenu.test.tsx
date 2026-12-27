@@ -451,8 +451,15 @@ it('switches runtime in place when no turn has completed yet', async () => {
   expect(onStartNewSession).toHaveBeenLastCalledWith(CURSOR, true)
 
   await press(button('返回'))
+  await show({ selected: CURSOR, originalHarness: 'codex' })
+  expect(banner()).toContain('请重新确认使用 Cursor CLI')
+  await press(slot('cursor-cli'))
+  await press(button('继续使用'))
+  expect(onStartNewSession).toHaveBeenLastCalledWith(CURSOR, true)
+  await press(button('返回'))
   await show({ canStartNew: true, hasPreviousSegment: true })
-  expect(banner()).toContain('不继承前段交接历史')
+  expect(container.textContent).not.toContain('原位切换其他 AI')
+  expect(slot('codex')!.disabled).toBe(true)
 })
 
 it('offers returning to predecessor or re-handoffing on an empty handed-off segment', async () => {

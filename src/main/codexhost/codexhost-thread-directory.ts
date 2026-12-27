@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { inspectHandoff } from './codexhost-handoff'
 import { sessionKey, scopedSessionId } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
@@ -51,6 +52,8 @@ const LIST_EVENTS = new Set([
   'turn/start',
   'turn/started',
   'turn/completed',
+  'thread/title/updated',
+  'thread/title/set',
   'codexhost/thread/tree/changed',
 ])
 /** Of those, the ones after which a delegation edge may be new or gone. */
@@ -90,6 +93,8 @@ interface Row {
   /** Cached `sessionKey(session)` so matching and listing never re-hash every row. */
   key: string
   inspected?: boolean
+  inspecting?: { signal: AbortSignal }
+  inspectAttempts?: number
   /** Set only for a delegated Thread that works in a managed worktree of this project. */
   worktreeCwd?: string
   session: CodexHostSessionSummary
@@ -229,8 +234,11 @@ export class CodexHostThreadDirectory {
       this.setRow(entry, target.id, row)
     }
     if (!row || row.session.harness !== target.harness) return false
+    row.inspecting = undefined
     row.inspected = true
-    row.session = { ...row.session, handoff }
+    if (row.session.handoff) return isDeepStrictEqual(row.session.handoff, handoff)
+    const { handoffUnavailable: _, ...session } = row.session
+    row.session = { ...session, handoff }
     this.indexRow(row)
     if (row.signature === 'unlisted-codex') this.persist()
     this.options.changed(entry.machineId, [target.id])
@@ -249,29 +257,45 @@ export class CodexHostThreadDirectory {
     if (!signal || signal.aborted) return
     const entry = this.entry(machineId, path)
     if (!entry.open || entry.cursor === undefined || entry.error) return
-    const rows = [...entry.rows.values()]
-      .filter((r) => !r.inspected && Object.hasOwn(CODEXHOST_HARNESS_LABEL, r.session.harness))
-      .sort((a, b) => newestFirst(a.session, b.session))
-    const named = rows.filter((row) => entry.tree?.handoffs.has(row.session.id)).slice(0, 12)
-    const next = [...named, ...rows.filter((row) => !named.includes(row))]
-    for (const row of next.slice(0, Math.max(4, named.length))) {
-      row.inspected = true
+    const rows = [...entry.rows.values()].filter(
+      (row) => !row.inspected && Object.hasOwn(CODEXHOST_HARNESS_LABEL, row.session.harness),
+    )
+    const named = (row: Row) => Boolean(entry.tree?.handoffs.has(row.session.id))
+    const limit = Math.min(12, Math.max(4, rows.filter(named).length))
+    const pending = rows.filter((row) => row.inspecting && !row.inspecting.signal.aborted)
+    if (pending.length >= limit) return
+    // Count in-flight reads across repeated probes. Failed rows must not starve older threads.
+    const next = rows
+      .filter((row) => !row.inspecting || row.inspecting.signal.aborted)
+      .sort(
+        (a, b) =>
+          (a.inspectAttempts ?? 0) - (b.inspectAttempts ?? 0) ||
+          Number(named(b)) - Number(named(a)) ||
+          newestFirst(a.session, b.session),
+      )
+    for (const row of next.slice(0, limit - pending.length)) {
+      row.inspectAttempts = (row.inspectAttempts ?? 0) + 1
+      const inspection = { signal }
+      row.inspecting = inspection
       const target = row.session
       void Promise.resolve()
         .then(() => inspectHandoff(this.options.client(machineId), target, signal))
         .then((edge) => {
           const current = entry.rows.get(target.id)
+          if (current?.inspecting !== inspection) return
+          current.inspecting = undefined
           if (
-            !signal.aborted &&
-            entry.open &&
-            current &&
-            current.session.harness === target.harness &&
-            edge
+            signal.aborted ||
+            !entry.open ||
+            this.workspaces.get(keyOf(machineId, path)) !== entry
           )
-            this.attach(current.session, edge)
+            return
+          if (edge) this.attach(current.session, edge)
+          else if (!named(current)) current.inspected = true
         })
         .catch(() => {
-          if (entry.rows.get(target.id) === row) row.inspected = undefined
+          const current = entry.rows.get(target.id)
+          if (current?.inspecting === inspection) current.inspecting = undefined
         })
     }
   }
@@ -546,6 +570,11 @@ export class CodexHostThreadDirectory {
     } else if (page.cursor === null) entry.cursor = null
     for (const [id, row] of page.rows) {
       const previous = entry.rows.get(id)
+      if (previous?.session.harness === row.session.harness) {
+        row.inspectAttempts = previous.inspectAttempts
+        row.inspecting = previous.inspecting
+        row.inspected = previous.inspected
+      }
       if (
         !row.session.handoff &&
         previous?.session.handoff &&
@@ -787,12 +816,23 @@ export class CodexHostThreadDirectory {
           ? sessionKey({ ...row.session, id: parent })
           : undefined
       const previous = row.session.delegation
-      if (previous?.parentId === parentId && previous?.client === client) continue
-      const { delegation: _, ...session } = row.session
-      row.session =
-        parentId || client
-          ? { ...session, delegation: { ...(parentId ? { parentId } : { client }) } }
-          : session
+      // The tree already rules out a standalone thread, even before inspect verifies its source.
+      const unavailable = !row.session.handoff && entry.tree.handoffs.has(id)
+      if (
+        previous?.parentId === parentId &&
+        previous?.client === client &&
+        !!row.session.handoffUnavailable === unavailable
+      )
+        continue
+      const { delegation: _, handoffUnavailable: _unavailable, ...session } = row.session
+      if (unavailable) {
+        row.inspected = undefined
+      }
+      row.session = {
+        ...session,
+        ...(unavailable ? { handoffUnavailable: true } : {}),
+        ...(parentId || client ? { delegation: parentId ? { parentId } : { client } } : {}),
+      }
       this.indexRow(row)
       changed.push(id)
     }

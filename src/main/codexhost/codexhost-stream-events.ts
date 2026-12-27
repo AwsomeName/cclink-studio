@@ -6,7 +6,12 @@ const MAX_EVENT_LINE_LENGTH = 8 * 1024 * 1024
 
 /** Discrete lifecycle/title notifications that should bypass the 100 ms streaming cooldown. */
 const IMMEDIATE_STREAM_METHODS = new Set([
+  'error',
+  'turn/error',
+  'thread/error',
+  'turn/start',
   'turn/started',
+  'turn/canceled',
   'turn/completed',
   'turn/failed',
   'turn/interrupted',
@@ -14,6 +19,9 @@ const IMMEDIATE_STREAM_METHODS = new Set([
   'turn/aborted',
   'turn/stopped',
   'thread/started',
+  'thread/closed',
+  'thread/title/set',
+  'thread/title/updated',
   'thread/deleted',
   'thread/archived',
   'thread/archive',
@@ -116,7 +124,9 @@ export function decideCodexHostStreamEvent(
   }
   const threadId = text(event['threadId'])
   const method = text(event['method'])
-  const isApprovalEvent = /approval|interaction|request|question/i.test(method ?? '')
+  const isApprovalEvent =
+    /approval|interaction|request|question/i.test(method ?? '') &&
+    !/\/(?:[^/]*delta|progress|tokenUsage\/updated)$/i.test(method ?? '')
   const isFollowUpEvent =
     method === 'turn/completed' || method === 'turn/started' || isApprovalEvent
   return {
