@@ -22,7 +22,10 @@ import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { isElementShown } from '../markdown/markdown-navigation'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { VOICE_INPUT_TOGGLE_COMMAND } from '../voice-input/voice-input-commands'
-import { isAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
+import {
+  isAnyFloatingSurfaceOpen,
+  onlyPageSurfaceOpen,
+} from '../../components/common/floating-surface-registry'
 import { resolveEffectiveKeybindings } from './keybinding-resolver'
 import type { EffectiveKeybinding } from './keybinding-resolver'
 import { menuCommandIds, type MenuKeys } from '@shared/ipc/window'
@@ -143,6 +146,20 @@ function isShortcutCommandAvailable(commandId: string): boolean {
   }
 }
 
+const REOPEN_TAB = 'workbench.reopenClosedTab'
+
+// 个人微信整页也会登记浮层。恢复可离开该页面，但不能穿过其上的菜单或弹窗。
+function blocksFloatingShortcut(commandId: string, open: boolean): boolean {
+  return (
+    open &&
+    !(
+      commandId === REOPEN_TAB &&
+      useAppPageStore.getState().page === 'wechat' &&
+      onlyPageSurfaceOpen()
+    )
+  )
+}
+
 export function shouldSuppressShortcutForUi(input: {
   commandId: string
   paletteOpen: boolean
@@ -151,11 +168,16 @@ export function shouldSuppressShortcutForUi(input: {
   dialogOpen: boolean
 }): boolean {
   if (input.paletteOpen && input.commandId !== 'workbench.showCommands') return true
-  return input.contextMenuOpen || input.floatingSurfaceOpen || input.dialogOpen
+  return (
+    input.contextMenuOpen ||
+    blocksFloatingShortcut(input.commandId, input.floatingSurfaceOpen) ||
+    input.dialogOpen
+  )
 }
 
-/** Studio 设置与记忆页里能用的快捷键：只操作左右栏和右侧对话，不动被隐藏的工作台 Tab。 */
+/** Studio 设置与记忆页里能用的快捷键：允许恢复并展示 Tab，其他隐藏 Tab 的操作仍拦截。 */
 const SETTINGS_PAGE_COMMANDS = new Set([
+  REOPEN_TAB,
   'workbench.toggleSidebar',
   'workbench.toggleAgentPanel',
   'agent.newConversation',
@@ -290,7 +312,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         isCommandBlockedBySettings(id) ||
         useCommandStore.getState().paletteOpen ||
         useContextMenuStore.getState().open ||
-        isAnyFloatingSurfaceOpen() ||
+        blocksFloatingShortcut(id, isAnyFloatingSurfaceOpen()) ||
         document.querySelector('[role="dialog"],[aria-modal="true"]')
       )
         return

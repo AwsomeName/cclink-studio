@@ -1,34 +1,35 @@
 import { useEffect, useSyncExternalStore } from 'react'
 
-let activeSurfaceCount = 0
+type SurfaceKind = 'overlay' | 'page'
+const activeSurfaces = new Set<{ kind: SurfaceKind }>()
 const listeners = new Set<() => void>()
 
-export function registerFloatingSurface(): () => void {
-  activeSurfaceCount += 1
+export function registerFloatingSurface(kind: SurfaceKind = 'overlay'): () => void {
+  const surface = { kind }
+  activeSurfaces.add(surface)
   emitChange()
-  let registered = true
-
   return () => {
-    if (!registered) return
-    registered = false
-    activeSurfaceCount = Math.max(0, activeSurfaceCount - 1)
-    emitChange()
+    if (activeSurfaces.delete(surface)) emitChange()
   }
+}
+
+export function onlyPageSurfaceOpen(): boolean {
+  return activeSurfaces.size === 1 && activeSurfaces.values().next().value?.kind === 'page'
 }
 
 export function useAnyFloatingSurfaceOpen(): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }
 
-export function useFloatingSurfaceRegistration(open: boolean): void {
+export function useFloatingSurfaceRegistration(open: boolean, kind: SurfaceKind = 'overlay'): void {
   useEffect(() => {
     if (!open) return
-    return registerFloatingSurface()
-  }, [open])
+    return registerFloatingSurface(kind)
+  }, [open, kind])
 }
 
 export function isAnyFloatingSurfaceOpen(): boolean {
-  return activeSurfaceCount > 0
+  return activeSurfaces.size > 0
 }
 
 export function subscribeFloatingSurfaces(listener: () => void): () => void {
@@ -41,7 +42,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 function getSnapshot(): boolean {
-  return activeSurfaceCount > 0
+  return activeSurfaces.size > 0
 }
 
 function getServerSnapshot(): boolean {

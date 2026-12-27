@@ -8,8 +8,6 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
-import { ensureBrowserTabBinding } from '../../features/web-resources/open-default-browser-tab'
-import { getBrowserTabMode } from '../../features/browser/browser-tab-mode'
 import { isBrowserNewTabUrl } from '../../features/browser/browser-new-tab'
 import {
   slotBrowserTabFor,
@@ -24,7 +22,6 @@ export function useBrowserViewLifecycle(
   enabled = true,
 ): void {
   const ensureBrowserTab = useBrowserStore((s) => s.ensureTab)
-  const setBrowserTabReady = useBrowserStore((s) => s.setReady)
   const generation = useWorkspaceStore((s) => s.generation)
   const activeWorkspaceKey = workspaceRefKey(workspaceRef)
   // A short work may show an existing browser Tab's page inside itself (browser-host-slot).
@@ -109,18 +106,8 @@ export function useBrowserViewLifecycle(
       if (isBrowserTab && activeTabId) {
         const currentTab = useTabStore.getState().tabs.find((tab) => tab.id === activeTabId)
         if (!currentTab?.workspaceRef) return
-        if (
-          !currentTab.localExternal &&
-          getBrowserTabMode(currentTab) === 'ordinary' &&
-          !currentTab.browserSaveError &&
-          !useBrowserStore.getState().tabs[activeTabId]?.ready
-        ) {
-          await ensureBrowserTabBinding(activeTabId, currentTab.workspaceRef)
-          return
-        }
         await createBrowserTabView(currentTab, generation, activeWorkspaceKey)
         if (cancelled) return
-        setBrowserTabReady(activeTabId)
         await window.cclinkStudio.browser.reconcileViews({
           generation,
           workspaceKey: activeWorkspaceKey,
@@ -153,7 +140,6 @@ export function useBrowserViewLifecycle(
     enabled,
     ensureBrowserTab,
     isBrowserTab,
-    setBrowserTabReady,
     showNativeBrowserView,
   ])
 

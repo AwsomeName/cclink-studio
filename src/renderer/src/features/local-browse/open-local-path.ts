@@ -143,7 +143,11 @@ export async function openLocalFile(
     workspaceOnly = false,
     retryTabId,
     restoreHtmlView,
+    background,
+    current: stillCurrent,
   }: {
+    background?: (id: string, created: boolean) => void
+    current?: () => boolean
     restoreHtmlView?: RestoreHtmlView
     switchToMatchedWorkspace?: boolean
     workspaceOnly?: boolean
@@ -227,6 +231,7 @@ export async function openLocalFile(
         if (!isWorkspaceTargetCurrent(destination)) return
         existing = lookup()
       }
+      if (stillCurrent && !stillCurrent()) return
       // A retry belongs to this view, even when the same HTML file also has a preview.
       if (retryTabId && !existing) {
         failures.push({ path, error: Error('原标签或文件路径已变化，请重新打开') })
@@ -275,16 +280,20 @@ export async function openLocalFile(
         continue
       }
       const draft = localFileDraft(checked, inside ? root : null, restoreHtmlView)
-      revealTabScope()
+      if (!background) revealTabScope()
       useTabStore.getState().openTab({
         ...draft,
+        background,
         ...(inside && root ? { workspaceRef: { kind: 'local', path: root } } : ownership),
       })
-      const id = useTabStore.getState().activeTabId
-      if (id) opened.push(id)
+      if (!background) {
+        const id = useTabStore.getState().activeTabId
+        if (id) opened.push(id)
+      }
     }
     const first = opened[0]
-    if (first) await activateOrFocusTab(first, revealLocalTab)
+    if (first && background) background(first, false)
+    else if (first) await activateOrFocusTab(first, revealLocalTab)
     if (!isWorkspaceTargetCurrent(destination)) return
     if (failures.length && (!switched || !first)) {
       if (workspaceOnly)

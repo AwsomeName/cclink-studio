@@ -422,6 +422,8 @@ function saveStoredTabs(state: TabState): void {
 
 /** 打开 Tab 的选项 */
 interface OpenTabOptions {
+  /** 复用正常去重和插入逻辑，仅返回命中的 Tab，不切换选中项。 */
+  background?: (id: string, created: boolean) => void
   hubPath?: string[]
   type: TabType
   title: string
@@ -515,6 +517,8 @@ interface TabState {
   openTab: (options: OpenTabOptions) => void
   /** 按已分配的 ID 接纳网页，允许先登记后台 Tab，再激活。 */
   adoptBrowserRuntimeTab: (options: {
+    filePath?: string
+    icon?: string
     id: string
     title: string
     initialUrl: string
@@ -755,7 +759,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     // 与原先设置 Tab 的行为一致：从设置页里打开其它 Tab 时回到工作台显示它。
     const scope = get().tabScope
     if ((type === 'project-hub' || hubPath) && scope === undefined) return
-    if (!restore) {
+    if (!restore && !input.background) {
       const app = useAppPageStore.getState()
       if (scope !== undefined && hostIdFromScope(scope) === undefined) {
         if (app.page !== 'project-hub') app.openProjectHub()
@@ -782,7 +786,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     ) {
       throw new Error('拒绝创建 Browser Profile 与账号归属不一致的本地 Tab')
     }
-    set((state) => {
+    const resolveTab = (state: TabState): Partial<TabState> => {
       // Detached windows may keep another project's descriptors alive.
       const tabScope = state.tabScope
       const scoped = state.tabs.filter((tab) => belongsToWorkspace(tab, key, tabScope))
@@ -1113,10 +1117,18 @@ export const useTabStore = create<TabState>((set, get) => ({
               : insertNewOrdinaryTab(state.tabs, state.activeTabId, newTab),
         activeTabId: newTab.id,
       }
+    }
+    set((state) => {
+      const next = resolveTab(state)
+      if (!input.background || next === state || !next.activeTabId) return next
+      input.background(next.activeTabId, !state.tabs.some((t) => t.id === next.activeTabId))
+      return { ...next, activeTabId: state.activeTabId }
     })
   },
 
   adoptBrowserRuntimeTab: ({
+    filePath,
+    icon,
     id,
     title,
     initialUrl,
@@ -1156,7 +1168,8 @@ export const useTabStore = create<TabState>((set, get) => ({
         ...(tabScope !== undefined ? { tabScope } : {}),
         type: 'browser',
         title,
-        icon: '🌐',
+        icon: icon ?? '🌐',
+        ...(filePath ? { filePath } : {}),
         initialUrl,
         browserProfile,
         browserSaveError,

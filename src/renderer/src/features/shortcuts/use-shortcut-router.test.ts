@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { EffectiveKeybinding } from './keybinding-resolver'
-import { selectShortcutBinding, shouldSuppressShortcutForUi } from './use-shortcut-router'
+import { useAppPageStore } from '../../stores/app-page-store'
+import {
+  registerFloatingSurface,
+  isAnyFloatingSurfaceOpen,
+} from '../../components/common/floating-surface-registry'
+import {
+  isCommandBlockedBySettings,
+  selectShortcutBinding,
+  shouldSuppressShortcutForUi,
+} from './use-shortcut-router'
 
 const chord = { code: 'KeyB', modifiers: ['primary'] as const }
 
@@ -115,4 +124,47 @@ describe('shortcut UI suppression', () => {
       }),
     ).toBe(false)
   })
+})
+
+it.each(['settings', 'memory'] as const)(
+  'allows only the restore shortcut among tab actions from %s',
+  (page) => {
+    const previous = useAppPageStore.getState()
+    try {
+      useAppPageStore.setState({ page })
+      expect(isCommandBlockedBySettings('workbench.reopenClosedTab')).toBe(false)
+      expect(isCommandBlockedBySettings('workbench.closeTab')).toBe(true)
+      expect(isCommandBlockedBySettings('workbench.newTab')).toBe(true)
+    } finally {
+      useAppPageStore.setState(previous, true)
+    }
+  },
+)
+
+it('allows reopening from WeChat but not through another overlay or dialog', () => {
+  const previous = useAppPageStore.getState()
+  const leave = registerFloatingSurface('page')
+  const blocked = (commandId = 'workbench.reopenClosedTab', dialogOpen = false) =>
+    shouldSuppressShortcutForUi({
+      commandId,
+      paletteOpen: false,
+      contextMenuOpen: false,
+      floatingSurfaceOpen: isAnyFloatingSurfaceOpen(),
+      dialogOpen,
+    })
+  try {
+    useAppPageStore.setState({ page: 'wechat' })
+    expect(blocked()).toBe(false)
+    expect(blocked('workbench.closeTab')).toBe(true)
+    expect(blocked(undefined, true)).toBe(true)
+    const close = registerFloatingSurface()
+    try {
+      expect(blocked()).toBe(true)
+    } finally {
+      close()
+    }
+  } finally {
+    leave()
+    useAppPageStore.setState(previous, true)
+  }
 })

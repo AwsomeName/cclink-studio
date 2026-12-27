@@ -17,32 +17,41 @@ export interface BrowserTaskCardActionDescriptor {
 }
 
 const dismissalKey = 'cclink.browser.dismissedTasks'
-const dismissalLimit = 200
+const sessionTaskLimit = 200
 
-function readDismissedTaskIds(): ReadonlySet<string> {
+export function readSessionTaskIds(key: string): ReadonlySet<string> {
   try {
-    const ids: unknown = JSON.parse(window.sessionStorage.getItem(dismissalKey) ?? '[]')
+    const ids: unknown = JSON.parse(window.sessionStorage.getItem(key) ?? '[]')
     if (Array.isArray(ids))
-      return new Set(ids.filter((id) => typeof id === 'string').slice(-dismissalLimit))
+      return new Set(ids.filter((id) => typeof id === 'string').slice(-sessionTaskLimit))
   } catch {
     // 存储不可访问或数据损坏时，仍支持当前窗口内手动关闭。
   }
   return new Set()
 }
 
-let dismissedBrowserTaskIdsSnapshot = readDismissedTaskIds()
+let dismissedBrowserTaskIdsSnapshot = readSessionTaskIds(dismissalKey)
 const dismissedListeners = new Set<() => void>()
 
-export function dismissBrowserTask(taskId: string): void {
-  if (!taskId || dismissedBrowserTaskIdsSnapshot.has(taskId)) return
-  const next = new Set(dismissedBrowserTaskIdsSnapshot)
+export function rememberSessionTask(
+  key: string,
+  ids: ReadonlySet<string>,
+  taskId: string,
+): ReadonlySet<string> {
+  const next = new Set(ids)
   next.add(taskId)
-  if (next.size > dismissalLimit) next.delete(next.values().next().value!)
+  if (next.size > sessionTaskLimit) next.delete(next.values().next().value!)
   try {
-    window.sessionStorage.setItem(dismissalKey, JSON.stringify([...next]))
+    window.sessionStorage.setItem(key, JSON.stringify([...next]))
   } catch {
     // sessionStorage 不可写时保留内存快照。
   }
+  return next
+}
+
+export function dismissBrowserTask(taskId: string): void {
+  if (!taskId || dismissedBrowserTaskIdsSnapshot.has(taskId)) return
+  const next = rememberSessionTask(dismissalKey, dismissedBrowserTaskIdsSnapshot, taskId)
   dismissedBrowserTaskIdsSnapshot = next
   for (const listener of dismissedListeners) {
     listener()

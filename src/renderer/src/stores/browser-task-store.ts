@@ -1,6 +1,11 @@
+import {
+  readSessionTaskIds,
+  rememberSessionTask,
+} from '../features/agent-conversations/browser-task-visibility'
 import { create } from 'zustand'
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 
+const restoredKey = 'cclink.browser.restoredTasks'
 const FINAL_TASK_STATUSES = new Set<BrowserTaskRun['status']>(['completed', 'failed', 'cancelled'])
 
 interface BrowserTaskState {
@@ -17,10 +22,10 @@ interface BrowserTaskState {
 
 export const useBrowserTaskStore = create<BrowserTaskState>((set, get) => ({
   tasks: {},
-  restoredTaskIds: new Set(),
+  restoredTaskIds: readSessionTaskIds(restoredKey),
   markRestored: (taskId) =>
     set((state) => ({
-      restoredTaskIds: new Set([...state.restoredTaskIds, taskId].slice(-200)),
+      restoredTaskIds: rememberSessionTask(restoredKey, state.restoredTaskIds, taskId),
     })),
   actionLogs: {},
 

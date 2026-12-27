@@ -43,8 +43,6 @@ import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbe
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { findClosedTabBatch } from '../../features/tab-recovery/recently-closed-model'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
-import { captureWorkbenchIntent } from '../../utils/workbench-intent'
-import { browserTarget } from '../../features/agent-conversations/tab-mounts'
 import { canRestoreBatch, restoreClosedTab } from '../../features/tab-recovery/tab-recovery'
 import { workspaceRefKey } from '../../../../shared/workspace-ref'
 import {
@@ -59,7 +57,6 @@ import { createCompactionRecoveryConversation } from '../../features/agent-conve
 import { agentFailurePresentation } from '../../features/agent-conversations/agent-failure-presentation'
 import {
   buildResourceCandidates,
-  tabResourceCandidate,
   buildSlashCandidates,
   type AgentSlashCandidate,
   createConversationRuntimeForWorkspace,
@@ -838,41 +835,12 @@ export function LocalAgentPanelController({
     (s) => !!activeBrowserTask && s.restoredTaskIds.has(activeBrowserTask.id),
   )
   const restoreTaskTab = async (task: BrowserTaskRun): Promise<void> => {
-    const origin = task.correlation
+    const { tabId } = await restoreClosedTab(task.tabId, !!pinnedId)
     if (
-      !origin ||
-      origin.conversationId !== activeConversationId ||
-      origin.workspaceKey !== workspaceRefKey(visibleWorkspace)
-    )
-      return
-    const intent = captureWorkbenchIntent(visibleWorkspace)
-    const previousTarget = browserTarget(activeConversation.mountedResources)
-    const { tabId } = await restoreClosedTab(task.tabId, intent.current)
-    if (!tabId || !intent.workspaceCurrent()) return
-    const store = useAgentStore.getState()
-    const conversation = store.conversations[activeConversationId]
-    const tab = useTabStore.getState().tabs.find((t) => t.id === tabId)
-    if (
-      !conversation ||
-      !tab ||
-      tab.type !== 'browser' ||
-      !belongsToWorkspace(tab, origin.workspaceKey)
-    )
-      return
-    if (
-      !origin.affairId &&
-      !origin.accountId &&
-      !conversation.archivedAt &&
-      browserTarget(conversation.mountedResources) === previousTarget
-    ) {
-      const resource = tabResourceCandidate(tab)
-      if (resource) store.addMountedResource(toMountedResource(resource), activeConversationId)
-    }
-    // 只标记网页已恢复。卡片是否显示由本轮最新的中断消息决定。
-    useBrowserTaskStore.getState().markRestored(task.id)
-    if (
+      tabId &&
       useTabStore.getState().activeTabId === tabId &&
-      (pinnedId || store.activeConversationId === activeConversationId)
+      !pinnedId &&
+      useAgentStore.getState().activeConversationId === activeConversationId
     ) {
       useAppPageStore.getState().showWorkbench()
       revealTabFromConversation()

@@ -480,7 +480,7 @@ export function WechatInbox({
     useAppPageStore.getState().showWorkbench()
     requestAnimationFrame(() => entryRef.current?.focus({ preventScroll: true }))
   }, [entryRef])
-  useFloatingSurfaceRegistration(visible)
+  useFloatingSurfaceRegistration(visible, 'page')
   useEffect(() => {
     if (!visible) return
     back.current?.focus({ preventScroll: true })

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setWorkspaceStateRef } from '../../utils/workspace-state'
 import type { Tab } from '../../types'
+import { createBrowserTabView } from '../browser/create-browser-tab-view'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { registerSettingsWorkspaceDriver, useAppPageStore } from '../../stores/app-page-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useEditorStore } from '../../stores/editor-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -51,6 +55,7 @@ beforeEach(() => {
   useEditorStore.setState(useEditorStore.getInitialState(), true)
   useBrowserStore.setState({ tabs: {} })
   useToastStore.setState({ message: '', type: 'info', visible: false, action: null })
+  setWorkspaceStateRef(WORKSPACE)
   useWorkspaceStore.setState({ activeWorkspaceRef: WORKSPACE })
   useRecentlyClosedStore.getState().hydrate(null, '/ws')
   existingFiles = new Set(['/ws/a.md'])
@@ -554,4 +559,355 @@ it.each(['timeout', 'close', 'switch'])('stops waiting for view creation on %s',
   finish()
   await vi.advanceTimersByTimeAsync(0)
   expect(window.cclinkStudio.browser.destroyView).toHaveBeenCalledWith(tab.id)
+})
+
+function holdView() {
+  let finish!: () => void
+  vi.mocked(window.cclinkStudio.browser.createView).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+  )
+  return () => finish()
+}
+
+it('does not close an existing external preview when its view fails', async () => {
+  const filePath = '/outside/site.html'
+  const preview: Tab = {
+    ...browserTab('old', 'file:///outside/site.html'),
+    filePath,
+    localExternal: true,
+  }
+  useTabStore.setState({ tabs: [home, preview], activeTabId: 'old' })
+  await closeTabWithDraftPolicy('old')
+  useTabStore.setState({ tabs: [home, { ...preview, id: 'existing' }], activeTabId: 'home' })
+  Object.assign(window.cclinkStudio.fs, {
+    resolveLocalFile: async () => ({ path: filePath, workspacePath: null, size: 4 }),
+  })
+  vi.mocked(window.cclinkStudio.browser.createView).mockRejectedValueOnce(Error('failed'))
+  expect((await reopenLastClosedTabs()).missing).toBe(1)
+  expect(window.cclinkStudio.browser.createView).toHaveBeenCalledWith(
+    'existing',
+    expect.anything(),
+    expect.anything(),
+  )
+  expect(useTabStore.getState().tabs.map((t) => t.id)).toContain('existing')
+})
+
+it.each(['project', 'scope'])(
+  'settles background tabs before the pending page loses its %s',
+  async (change) => {
+    await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'])
+    const finish = holdView()
+    const pending = reopenLastClosedTabs()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useRecentlyClosedStore.getState().batches[0].entries.map((e) => e.id)).toEqual(['jlc-2'])
+    if (change === 'project')
+      useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+    else useTabStore.getState().selectScope('hub:x')
+    expect((await pending).restored).toBe(1)
+    expect(useTabStore.getState().tabs.map((t) => t.title)).toContain('jlc-1')
+    expect(useTabStore.getState().tabs.map((t) => t.title)).not.toContain('jlc-2')
+    expect(useRecentlyClosedStore.getState().restoring.size).toBe(0)
+    useTabStore.getState().selectScope()
+    finish()
+  },
+)
+
+it('serializes overlapping single entries and only subtracts absent siblings', async () => {
+  const order = () => useTabStore.getState().tabs.map((t) => t.title)
+  const original = order()
+  await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'])
+  const finish = holdView()
+  const first = restoreClosedTab('jlc-1')
+  const last = restoreClosedTab('jlc-2')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(order()).not.toContain('jlc-2')
+  finish()
+  await Promise.all([first, last])
+  expect(order()).toEqual(original)
+  expect(useTabStore.getState().getActiveTab()?.title).toBe('jlc-2')
+  expect(useRecentlyClosedStore.getState().batches).toHaveLength(0)
+})
+
+it('respects manual selection while shortcut undo waits for creation', async () => {
+  await closeTabWithDraftPolicy('jlc-2')
+  const finish = holdView()
+  const pending = reopenLastClosedTabs()
+  await vi.advanceTimersByTimeAsync(0)
+  useTabStore.getState().activateTab('home')
+  finish()
+  expect((await pending).restored).toBe(1)
+  expect(useTabStore.getState().activeTabId).toBe('home')
+})
+
+it.each([false, true])(
+  'releases a failed shell draft after history clear only if unreferenced (shared %s)',
+  async (shared) => {
+    if (!shared) await closeTabWithDraftPolicy('jlc-1')
+    await closeTabWithDraftPolicy('jlc-2')
+    const finish = holdView()
+    const pending = reopenLastClosedTabs()
+    await vi.advanceTimersByTimeAsync(0)
+    useRecentlyClosedStore.getState().clear()
+    expect(cancelDraft).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10100)
+    expect((await pending).missing).toBe(1)
+    expect(cancelDraft).toHaveBeenCalledTimes(shared ? 0 : 1)
+    finish()
+  },
+)
+
+it.each(['file:///ws/site.html', ''])(
+  'keeps project HTML identity with stored URL "%s"',
+  async (url) => {
+    const filePath = '/ws/site.html'
+    const file = { ...browserTab('html', url, 'draft-html'), filePath }
+    useTabStore.setState({ tabs: [home, file], activeTabId: file.id })
+    await closeTabWithDraftPolicy(file.id)
+    const { tabId } = await reopenLastClosedTabs()
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      filePath,
+      initialUrl: 'file:///ws/site.html',
+      webResourceDraftRef: { draftId: 'draft-html' },
+    })
+    useTabStore.getState().openTab({
+      type: 'browser',
+      filePath,
+      initialUrl: 'file:///ws/site.html',
+      title: 'site',
+      icon: '',
+      workspaceRef: WORKSPACE,
+    })
+    expect(useTabStore.getState().activeTabId).toBe(tabId)
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+  },
+)
+
+it.each(['timeout', 'switch', 'new draft'])(
+  'cancels login verification without late insertion on %s',
+  async (reason) => {
+    const id = reason === 'new draft' ? 'book' : 'jlc-2'
+    await closeTabWithDraftPolicy(id)
+    const api = window.cclinkStudio.webResources
+    const resolve = vi.mocked(api.resolveSiteLogin).getMockImplementation()!
+    let finish!: () => void
+    vi.mocked(api.resolveSiteLogin).mockImplementationOnce(async (arg) => {
+      await new Promise<void>((done) => {
+        finish = done
+      })
+      return resolve(arg)
+    })
+    const pending = reopenLastClosedTabs()
+    await vi.advanceTimersByTimeAsync(0)
+    if (reason === 'switch')
+      useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+    await vi.advanceTimersByTimeAsync(reason === 'switch' ? 0 : 10100)
+    expect(useRecentlyClosedStore.getState().restoring.size).toBe(0)
+    finish()
+    await pending
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useTabStore.getState().tabs).toHaveLength(4)
+    expect(window.cclinkStudio.browser.createView).not.toHaveBeenCalled()
+    expect(cancelDraft).toHaveBeenCalledTimes(reason === 'new draft' ? 1 : 0)
+  },
+)
+
+it('shares the deadline between login and view creation and ignores the old receipt after retry', async () => {
+  await closeTabWithDraftPolicy('jlc-2')
+  const login = vi.mocked(window.cclinkStudio.webResources.resolveSiteLogin)
+  const resolve = login.getMockImplementation()!
+  login.mockImplementationOnce(async (arg) => {
+    await new Promise((done) => setTimeout(done, 8000))
+    return resolve(arg)
+  })
+  const finish = holdView()
+  const pending = reopenLastClosedTabs()
+  await vi.advanceTimersByTimeAsync(8500)
+  const stale = useTabStore.getState().tabs.find((t) => t.title === 'jlc-2')!
+  await vi.advanceTimersByTimeAsync(1600)
+  expect(useRecentlyClosedStore.getState().restoring.size).toBe(0)
+  expect((await pending).missing).toBe(1)
+  const next = await reopenLastClosedTabs()
+  expect(next.tabId).toBeTruthy()
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(window.cclinkStudio.browser.destroyView).toHaveBeenCalledWith(stale.id)
+  expect(window.cclinkStudio.browser.destroyView).not.toHaveBeenCalledWith(next.tabId)
+  expect(useBrowserStore.getState().tabs[next.tabId!]?.ready).toBe(true)
+})
+
+it('keeps the current selection and retries only the failed focus tab after a partial undo', async () => {
+  const order = () => useTabStore.getState().tabs.map((t) => t.title)
+  const original = order()
+  await closeTabsWithDraftPolicy(['jlc-1', 'doc', 'jlc-2'])
+  const keep = useTabStore.getState().activeTabId
+  vi.mocked(window.cclinkStudio.browser.createView).mockRejectedValueOnce(Error('view failure'))
+  expect(await reopenLastClosedTabs()).toMatchObject({ restored: 2, missing: 1 })
+  expect(useTabStore.getState().activeTabId).toBe(keep)
+  expect(useRecentlyClosedStore.getState().batches[0].entries.map((e) => e.id)).toEqual(['jlc-2'])
+  await reopenLastClosedTabs()
+  expect(order()).toEqual(original)
+})
+
+describe('late native view receipts', () => {
+  it.each([true, false])(
+    'only cleans up a view created by this request on close (already live %s)',
+    async (existed) => {
+      const tab = useTabStore.getState().getActiveTab()!
+      const api = window.cclinkStudio.browser
+      if (!existed)
+        api.getRuntimeIdentity = vi.fn(api.getRuntimeIdentity).mockResolvedValueOnce(null)
+      const finish = holdView()
+      const pending = createBrowserTabView(
+        tab,
+        useWorkspaceStore.getState().generation,
+        WORKSPACE.path,
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      useTabStore.getState().closeTab(tab.id)
+      finish()
+      await expect(pending).rejects.toThrow()
+      expect(api.destroyView).toHaveBeenCalledTimes(existed ? 0 : 1)
+    },
+  )
+
+  it.each(['createView', 'getRuntimeIdentity'] as const)(
+    'keeps a ready view when switching projects during %s',
+    async (stage) => {
+      const tab = useTabStore.getState().getActiveTab()!
+      const browser = useBrowserStore.getState()
+      browser.ensureTab(tab.id, tab.initialUrl)
+      browser.setReady(tab.id)
+      let release!: () => void
+      const gate = new Promise<void>((done) => {
+        release = done
+      })
+      const api = window.cclinkStudio.browser
+      if (stage === 'createView') vi.mocked(api.createView).mockReturnValueOnce(gate)
+      else {
+        const identity = api.getRuntimeIdentity
+        api.getRuntimeIdentity = async (id) => {
+          await gate
+          return identity(id)
+        }
+      }
+      const pending = createBrowserTabView(
+        tab,
+        useWorkspaceStore.getState().generation,
+        WORKSPACE.path,
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+      useTabStore.setState({ tabs: [], activeTabId: null })
+      browser.removeTab(tab.id)
+      release()
+      await Promise.allSettled([pending])
+      expect(api.destroyView).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['abandoned', 'returned', 'returned then switched again'])(
+    'checks ownership before cleanup of a late restore (%s)',
+    async (returned) => {
+      await closeTabWithDraftPolicy('jlc-2')
+      const finish = holdView()
+      const pending = reopenLastClosedTabs()
+      await vi.advanceTimersByTimeAsync(0)
+      const shell = useTabStore.getState().tabs.find((t) => t.title === 'jlc-2')!
+      useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+      useTabStore.setState({ tabs: [], activeTabId: null })
+      expect((await pending).restored).toBe(0)
+      if (returned !== 'abandoned') {
+        useWorkspaceStore.getState().commitActiveWorkspace(WORKSPACE)
+        useTabStore.setState({ tabs: [shell], activeTabId: shell.id })
+        await createBrowserTabView(shell, useWorkspaceStore.getState().generation, WORKSPACE.path)
+        if (returned === 'returned then switched again') {
+          useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+          useTabStore.setState({ tabs: [], activeTabId: null })
+          useBrowserStore.getState().removeTab(shell.id)
+        }
+      }
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+      if (returned !== 'abandoned')
+        expect(window.cclinkStudio.browser.destroyView).not.toHaveBeenCalled()
+      else expect(window.cclinkStudio.browser.destroyView).toHaveBeenCalledWith(shell.id)
+    },
+  )
+})
+
+describe('restoring across app pages', () => {
+  afterEach(() => {
+    registerSettingsWorkspaceDriver(null)
+    useFixedSpacesStore.setState({ spaces: null })
+    useAppPageStore.setState(useAppPageStore.getInitialState(), true)
+  })
+  it.each(['wechat', 'memory'] as const)('reveals the shortcut target from %s', async (page) => {
+    await closeTabWithDraftPolicy('jlc-2')
+    useAppPageStore.setState({ page })
+    const { tabId } = await reopenLastClosedTabs()
+    expect(useTabStore.getState().activeTabId).toBe(tabId)
+    expect(useAppPageStore.getState().page).toBe('workbench')
+  })
+  it('keeps a new page and selection while the undo request waits', async () => {
+    await closeTabWithDraftPolicy('jlc-2')
+    const keep = useTabStore.getState().activeTabId
+    const finish = holdView()
+    const pending = reopenLastClosedTabs()
+    await vi.advanceTimersByTimeAsync(0)
+    useAppPageStore.getState().openMemory()
+    finish()
+    expect((await pending).restored).toBe(1)
+    expect(useTabStore.getState().activeTabId).toBe(keep)
+    expect(useAppPageStore.getState().page).toBe('memory')
+  })
+  it('does not leave the current app page for a pinned conversation', async () => {
+    await closeTabWithDraftPolicy('jlc-2')
+    const keep = useTabStore.getState().activeTabId
+    useAppPageStore.getState().openWechat()
+    expect((await restoreClosedTab('jlc-2', true)).restored).toBe(1)
+    expect(useTabStore.getState().activeTabId).toBe(keep)
+    expect(useAppPageStore.getState().page).toBe('wechat')
+  })
+  it('reveals a settings-owned file in that fixed space and keeps the return target', async () => {
+    await closeTabWithDraftPolicy('doc')
+    const target = { kind: 'local' as const, path: '/other' }
+    useFixedSpacesStore.setState({
+      spaces: {
+        version: 1,
+        settings: { workspacePath: '/ws', projectId: 'settings-id' },
+        company: null,
+        personal: null,
+        legacyDefaultPath: '',
+      },
+    })
+    const leave = vi.fn(async () => {
+      useWorkspaceStore.getState().commitActiveWorkspace(target)
+      return true
+    })
+    registerSettingsWorkspaceDriver({
+      canDriveWorkspace: () => true,
+      captureReturnTarget: () => target,
+      openSettingsWorkspace: async () => true,
+      restoreReturnWorkspace: leave,
+    })
+    useAppPageStore.setState({
+      page: 'settings',
+      settingsIntent: 'settings',
+      settingsReturnTarget: target,
+    })
+    const { tabId } = await reopenLastClosedTabs()
+    expect(leave).not.toHaveBeenCalled()
+    expect(useAppPageStore.getState()).toMatchObject({
+      page: 'workbench',
+      settingsReturnTarget: target,
+      editingSettingsWorkspaceFile: true,
+    })
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      id: tabId,
+      filePath: '/ws/a.md',
+      workspaceRef: WORKSPACE,
+    })
+  })
 })

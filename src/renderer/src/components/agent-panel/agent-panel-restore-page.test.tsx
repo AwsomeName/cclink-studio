@@ -20,6 +20,21 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel, LocalAgentPanelController } from './AgentPanel'
 
+import { useBrowserViewLifecycle } from '../workbench/use-browser-view-lifecycle'
+import { reopenLastClosedTabs } from '../../features/tab-recovery/tab-recovery'
+
+function WorkbenchViews() {
+  const { tabs, activeTabId } = useTabStore()
+  useBrowserViewLifecycle(
+    tabs.find((t) => t.id === activeTabId),
+    tabs,
+    WORKSPACE,
+  )
+  return null
+}
+
+const navigate = vi.fn().mockResolvedValue(undefined)
+const views = new Set<string>()
 const createView = vi.fn<() => Promise<void>>()
 const sendMessage = vi.fn().mockResolvedValue({ success: true })
 const resolveSiteLogin = vi.fn()
@@ -47,15 +62,17 @@ function emptyApi(): unknown {
                     return async () => useSettingsStore.getState().settings
                   if (group === 'webResources' && method === 'resolveSiteLogin')
                     return resolveSiteLogin
+                  if (group === 'browser' && method === 'navigate') return navigate
                   if (group === 'browser' && method === 'listTasks')
                     return async () => Object.values(useBrowserTaskStore.getState().tasks)
-                  if (group === 'browser' && method === 'createView') return createView
+                  if (group === 'browser' && method === 'createView')
+                    return async (tabId: string) => {
+                      await createView()
+                      views.add(tabId)
+                    }
                   if (group === 'browser' && method === 'getRuntimeIdentity')
-                    return async (tabId: string) => ({
-                      tabId,
-                      workspaceKey: '/ws',
-                      runtimeGeneration: 1,
-                    })
+                    return async (tabId: string) =>
+                      views.has(tabId) ? { tabId, workspaceKey: '/ws', runtimeGeneration: 1 } : null
                   return String(method).startsWith('on') ? () => noop : async () => []
                 },
               },
@@ -102,7 +119,9 @@ beforeEach(async () => {
       disconnect(): void {}
     },
   )
+  window.sessionStorage.clear()
   resetDismissedBrowserTasksForTests()
+  views.clear()
   createView.mockReset().mockResolvedValue(undefined)
   resolveSiteLogin.mockReset().mockResolvedValue({
     success: true,
@@ -351,6 +370,8 @@ it('mounts the page only to the pinned conversation and hides restore in a diffe
   await restore()
   const state = useAgentStore.getState()
   expect(state.activeConversationId).toBe('side')
+  expect(useTabStore.getState().activeTabId).toBeNull()
+  expect(navigate).toHaveBeenCalledWith(useTabStore.getState().tabs[0].id, 'https://x.test/')
   expect(state.conversations.side.mountedResources).toEqual([])
   expect(browserTarget(state.conversations[conversationId].mountedResources)).toBe(
     useTabStore.getState().tabs[0].id,
@@ -369,4 +390,83 @@ it('keeps restore out of a read-only conversation', async () => {
   )
   expect(host.textContent).toContain('浏览器标签页已关闭')
   expect(button('恢复网页')).toBeUndefined()
+})
+
+it('joins workbench activation to the pending restore for the same binding', async () => {
+  await React.act(async () =>
+    root.render(
+      <>
+        <AgentPanel />
+        <WorkbenchViews />
+      </>,
+    ),
+  )
+  const finish = delayView()
+  await restore()
+  const id = useTabStore.getState().tabs[0].id
+  await React.act(async () => useTabStore.getState().activateTab(id))
+  expect(createView).toHaveBeenCalledTimes(1)
+  await finish()
+  expect(useBrowserStore.getState().tabs[id].ready).toBe(true)
+  expect(useRecentlyClosedStore.getState().batches).toHaveLength(0)
+})
+
+it('navigates before mounting when the user leaves during login verification', async () => {
+  await React.act(async () =>
+    root.render(
+      <>
+        <AgentPanel />
+        <WorkbenchViews />
+      </>,
+    ),
+  )
+  let finish!: () => void
+  const previous = resolveSiteLogin.getMockImplementation()!
+  resolveSiteLogin.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    return previous()
+  })
+  await interrupt()
+  await restore()
+  await React.act(async () => {
+    useAgentStore.getState().createConversation({
+      id: 'side',
+      activate: true,
+      runtime: { location: 'local', transport: 'local', workspaceRef: WORKSPACE },
+    })
+    finish()
+  })
+  const id = useTabStore.getState().tabs[0].id
+  expect(useTabStore.getState().activeTabId).toBeNull()
+  expect(useBrowserStore.getState().tabs[id].ready).toBe(true)
+  expect(navigate).toHaveBeenCalledWith(id, 'https://x.test/')
+  await React.act(async () => useAgentStore.getState().switchConversation(conversationId))
+  await React.act(async () => button('重试')!.click())
+  expectSentTo(id)
+})
+
+it('binds keyboard undo to retry and remembers restore independently of dismissal across reload', async () => {
+  await React.act(async () => {
+    await reopenLastClosedTabs()
+  })
+  const id = useTabStore.getState().activeTabId!
+  expect(button('恢复网页')).toBeUndefined()
+  expect(host.textContent).not.toContain('浏览器标签页已关闭')
+  expect(JSON.parse(window.sessionStorage.getItem('cclink.browser.restoredTasks')!)).toEqual([
+    'task-1',
+  ])
+  await interrupt()
+  await React.act(async () => button('重试')!.click())
+  expectSentTo(id)
+})
+
+it('does not attach to an archived conversation on shared undo', async () => {
+  await React.act(async () => {
+    const chat = useAgentStore.getState().conversations[conversationId]
+    useAgentStore.setState({ conversations: { [conversationId]: { ...chat, archivedAt: 1000 } } })
+    await reopenLastClosedTabs()
+  })
+  expect(useAgentStore.getState().conversations[conversationId].mountedResources).toEqual([])
 })

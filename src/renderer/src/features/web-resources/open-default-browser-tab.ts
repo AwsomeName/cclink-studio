@@ -27,6 +27,8 @@ export interface OpenDefaultBrowserTabOptions {
   newTabId?: string
   /** 恢复时由整批结果决定最终激活的网页。 */
   background?: boolean
+  current?: () => boolean
+  releaseUnopened?: (draftId: string) => void
   reuseSiteLogin?: boolean
   blankTabId?: string
   /** 仅在用户仍停留在发起连接的标签时打开应用。 */
@@ -128,6 +130,7 @@ async function openBrowserTab(
 ): Promise<OpenBrowserTabResult> {
   const scope = useTabStore.getState().tabScope
   const current = () =>
+    (options.current?.() ?? true) &&
     workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef) &&
     useTabStore.getState().tabScope === scope &&
     (options.sourceTabId === undefined ||
@@ -154,7 +157,7 @@ async function openBrowserTab(
       fields = resolved
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      useToastStore.getState().show(message, 'error')
+      if (current() && !options.background) useToastStore.getState().show(message, 'error')
       return { tabId: '', saveable: false, error: message }
     }
   } else {
@@ -182,6 +185,8 @@ async function openBrowserTab(
     (newTabId && !store.adoptBrowserRuntimeTab({ ...tab, id: newTabId, activate: false }))
   ) {
     if (ownedDraft) discardUnopened(workspaceRef, ownedDraft)
+    else if ('webResourceDraftRef' in fields && fields.webResourceDraftRef)
+      options.releaseUnopened?.(fields.webResourceDraftRef.draftId)
     return stale
   }
   if (blankId && (fields.browserProfile === blank?.browserProfile || !fields.browserProfile)) {
