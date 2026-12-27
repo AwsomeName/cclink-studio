@@ -7,8 +7,7 @@ import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { SessionListResponse } from '../../shared/ipc/agent-session-view'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import type { AgentBridge } from '../agent/agent-bridge'
-import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
-import type { WaitLease } from './wait-graph'
+import type { LocalWaitLease, SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import type { DelegationRecords } from './records'
 import {
   DelegationRefusal,
@@ -195,10 +194,11 @@ export class LocalDelegation {
       throw new DelegationRefusal('workspace', '无法核验同一项目的目标会话')
     this.check(c)
   }
-  private async target(c: LocalCaller, id: string) {
+  private async target(c: LocalCaller, id: string, interrupt = false) {
     this.check(c)
     await this.records.assertPeer(c.id, id)
     await this.requireOwned(c, id)
+    if (interrupt) await this.records.assertInterruptTarget(c.id, id)
     const runId = this.state.latestRunId(id)
     const view = await this.open.inspect(id, c.path)
     this.check(c)
@@ -214,6 +214,7 @@ export class LocalDelegation {
   async read(c: LocalCaller, id: string, expected?: string | null, consume = true) {
     c = this.scoped(c)
     const { view, run, harness } = await this.target(c, id)
+    this.check(c)
     if (expected !== undefined && (run?.runId ?? null) !== expected)
       throw new DelegationRefusal('stale', '目标会话已进入下一轮')
     const snapshot = this.snapshot(c, id, { view, run, harness })
@@ -305,11 +306,19 @@ export class LocalDelegation {
     for (const { child, turn, status } of finished) this.open.wake.read(c.id, child, turn, status)
     return { ...result, sessions }
   }
+  private waitTarget(c: LocalCaller, id: string, turn: string | null) {
+    return turn &&
+      ordinaryAgentChat(id) &&
+      this.state.getRun(id, turn)?.workspaceKey === c.path &&
+      (this.state.getSession(id)?.workspaceKey ?? c.path) === c.path
+      ? { id, turn }
+      : undefined
+  }
   async wait(caller: LocalCaller, ids: string[], options: WaitOptions) {
     const c = this.scoped(caller)
     this.check(c)
     const turns = new Map(sessionIds(ids).map((id) => [id, this.state.latestRunId(id) ?? null]))
-    const targets = [...turns].flatMap(([id, turn]) => (turn ? [{ id, turn }] : []))
+    const targets = [...turns].flatMap(([id, turn]) => this.waitTarget(c, id, turn) ?? [])
     const lease = this.open.reserveWait({ id: c.id, turn: c.runId }, targets, c.signal)
     try {
       return await this.waitReserved(c, turns, options, lease)
@@ -321,14 +330,26 @@ export class LocalDelegation {
     c: LocalCaller,
     turns: Map<string, string | null>,
     options: WaitOptions,
-    lease: WaitLease,
+    lease: LocalWaitLease,
   ) {
     return waitForSessions(
       [...turns.keys()].map((id) => meta(id, c.path)),
-      { ...options, signal: c.signal },
+      { ...options, signal: lease.signal },
       {
         local: true,
-        read: (m) => this.read(c, m.sessionId, turns.get(m.sessionId)),
+        takeoverSignal: lease.takeoverSignal,
+        read: ({ sessionId }, signal) => {
+          // An indexed draft has no turn to reserve yet. Preserve wait's
+          // polling behavior, then bind once, before inspecting its first run.
+          if (turns.get(sessionId) === null) {
+            const node = this.waitTarget(c, sessionId, this.state.latestRunId(sessionId) ?? null)
+            if (node) {
+              lease.bind(node)
+              turns.set(sessionId, node.turn)
+            }
+          }
+          return this.read({ ...c, signal }, sessionId, turns.get(sessionId))
+        },
         subscribe: (notify) => this.open.subscribe(notify),
         settle: lease.settle,
       },
@@ -337,8 +358,8 @@ export class LocalDelegation {
   async interrupt(c: LocalCaller, id: string) {
     c = this.scoped(c)
     this.check(c)
-    await this.records.assertInterruptTarget(c.id, id)
-    const { run } = await this.target(c, id)
+    const { run } = await this.target(c, id, true)
+    this.check(c)
     if (run && (run.status === 'running' || run.status === 'cancelling')) {
       const result = await this.bridge()?.abort(id, run.runId)
       // A natural completion can win the race with abort. Only a confirmed
@@ -383,7 +404,7 @@ export class LocalDelegation {
     this.check(c)
     let rollback: (() => Promise<void> | void) | undefined
     let reserved = false
-    let lease: WaitLease | undefined
+    let lease: LocalWaitLease | undefined
     const from = { id: c.id, turn: c.runId }
     const prepare = async (child: string, runId: string, busy = false) => {
       id = child
@@ -420,7 +441,11 @@ export class LocalDelegation {
             modelId,
             skills,
             continuity,
-            assertSessionSource: () => this.check(c),
+            assertSessionSource: () => {
+              this.check(c)
+              if (this.state.latestRunId(id) !== target.run?.runId)
+                throw new DelegationRefusal('stale', '目标会话轮次已变化，请核对')
+            },
           },
           { kind: 'delegation', from: c.id },
           '会话委派',
@@ -454,7 +479,9 @@ export class LocalDelegation {
           ? undefined
           : c.signal?.aborted
             ? 'unavailable'
-            : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
+            : lease?.takeoverSignal(id).aborted
+              ? 'stale'
+              : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
       if (watchError) lease?.release()
       const parallel = this.state
         .activeRuns()

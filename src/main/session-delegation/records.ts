@@ -202,6 +202,7 @@ function checkDirection(
     if (creator) pending.push(creator)
     for (const sender of senders?.get(id) ?? []) pending.push(sender)
   }
+  return parents
 }
 
 // The root is level one. Admission is serialized with the durable update.
@@ -423,7 +424,19 @@ export class DelegationRecords {
   }
   async assertInterruptTarget(parent: string, child: string) {
     await this.load()
-    checkDirection(this.data.relations, parent, child)
+    const parents = checkDirection(this.data.relations, parent, child)
+    // Independent roots have no common creator. Siblings and cousins in the
+    // same generation meet when walking their creation chains in lockstep.
+    let left = parents.get(parent)
+    let right = parents.get(child)
+    const seen = new Set<string>()
+    while (left && right) {
+      if (left === right || seen.has(left))
+        throw new DelegationRefusal('cycle', '不能中断同一创建树中的同级会话')
+      seen.add(left)
+      left = parents.get(left)
+      right = parents.get(right)
+    }
   }
   // Until shared budgets are enforced, retain successful directions in memory.
   // Called synchronously after assertPeer / list have loaded the creation tree.

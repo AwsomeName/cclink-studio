@@ -720,3 +720,178 @@ it('rejects a closing edge before a send can launch, register a watch or retain 
   expect((await service.submit(a, { ...args, wait: false, watch: false })).status).toBe('running')
   open.dispose()
 })
+
+it('blocks sibling and cousin interrupts while preserving parent and independent root access', async () => {
+  const { a, b, c, service, open, state, abort } = await peers()
+  try {
+    const [d, e, other] = ['agent-4-d', 'agent-5-e', 'agent-6-other'].map((id) => ({
+      id,
+      path: a.path,
+      runId: id + '-run',
+    }))
+    for (const { id, runId } of [d, e, other])
+      await state.beginRun({ conversationId: id, runId, workspaceKey: a.path })
+    for (const [parent, child] of [
+      [a, b],
+      [a, c],
+      [b, d],
+      [c, e],
+    ])
+      await open.records.reserve({ parent: parent.id, child: child.id, turn: child.runId })
+    for (const [from, target] of [
+      [b, c],
+      [c, b],
+      [d, e],
+      [e, d],
+      [d, a],
+      [d, b],
+      [b, b],
+    ])
+      await expect(service.interrupt(from, target.id)).rejects.toMatchObject({ reason: 'cycle' })
+    expect(abort).not.toHaveBeenCalled()
+    expect((await service.interrupt(b, d.id)).status).toBe('interrupted')
+    expect((await service.interrupt(a, other.id)).status).toBe('interrupted')
+  } finally {
+    open.dispose()
+  }
+})
+
+it('stops only the taken-over waits, including same-turn supplements and wait without watch', async () => {
+  vi.useFakeTimers()
+  const { a, b, c, state, open, service, node } = await peers()
+  try {
+    const waiting = service.wait(a, [b.id, c.id], {})
+    await vi.advanceTimersByTimeAsync(1)
+    open.wake.takeover(b.id, 'codexhost')
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(true)
+    open.wake.takeover(b.id)
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(false)
+    expect(open.waits.waitsFor(node(a), node(c))).toBe(true)
+    await state.finishRun(c.id, c.runId, 'succeeded')
+    open.runChanged()
+    await vi.advanceTimersByTimeAsync(401)
+    expect(await waiting).toMatchObject([
+      { actionHint: expect.stringContaining('接管') },
+      { status: 'completed' },
+    ])
+    const second = service.wait(a, [b.id], {})
+    await vi.advanceTimersByTimeAsync(1)
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(true)
+    open.wake.takeover(a.id)
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(false)
+    expect(await second).toMatchObject([{ actionHint: expect.stringContaining('取消') }])
+    const submitted = service.submit(a, { task: '交办', watch: false })
+    await vi.advanceTimersByTimeAsync(1)
+    const [child] = await open.records.children(a.id)
+    open.wake.takeover(child)
+    expect(open.waits.waitsFor(node(a), { id: child, turn: state.latestRunId(child)! })).toBe(false)
+    await vi.advanceTimersByTimeAsync(401)
+    expect(await submitted).toMatchObject({ actionHint: expect.stringContaining('接管') })
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('refuses a follow-up if a manual turn ran while issuing access, before announcement', async () => {
+  const { a, b, state, open, service, startStudioRun, node } = await peers()
+  try {
+    await state.finishRun(b.id, b.runId, 'succeeded')
+    const reserve = vi.spyOn(open.waits, 'reserve')
+    open['options'].issueAccess = async () => {
+      await state.beginRun({ conversationId: b.id, runId: 'manual', workspaceKey: a.path })
+      await state.finishRun(b.id, 'manual', 'succeeded')
+      return undefined
+    }
+    await expect(
+      service.submit(a, { sessionId: b.id, message: '旧问题', timeoutMs: 1000 }),
+    ).rejects.toMatchObject({ reason: 'stale' })
+    expect(startStudioRun).not.toHaveBeenCalled()
+    expect(open.waits.waitsFor(node(a), reserve.mock.calls[0][1][0])).toBe(false)
+    expect(() => open.records.assertSendTarget(b.id, a.id)).not.toThrow()
+  } finally {
+    open.dispose()
+  }
+})
+
+it('expires even a stalled initial inspection and ignores its late result', async () => {
+  vi.useFakeTimers()
+  const { a, b, state, open, service, inspect, node } = await peers()
+  try {
+    const consume = vi.spyOn(open.wake, 'read')
+    let finish!: () => void
+    const view = await open.inspect(b.id, b.path)
+    inspect.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      return view
+    })
+    const result = service.wait(a, [b.id], { timeoutMs: 1000 })
+    await vi.advanceTimersByTimeAsync(1001)
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(false)
+    expect(await result).toMatchObject([
+      { status: 'unknown', actionHint: expect.stringContaining('超时') },
+    ])
+    await state.finishRun(b.id, b.runId, 'succeeded')
+    finish()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(consume).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps waiting for an indexed draft to get its first run, then pins that run', async () => {
+  vi.useFakeTimers()
+  const { a, state, open, service, indexed, node } = await peers()
+  const id = 'agent-4-draft'
+  try {
+    indexed.add(id)
+    const waiting = service.wait(a, [id], {})
+    await vi.advanceTimersByTimeAsync(1)
+    await state.beginRun({ conversationId: id, runId: 'first', workspaceKey: a.path })
+    open.runChanged()
+    await vi.advanceTimersByTimeAsync(401)
+    expect(open.waits.waitsFor(node(a), { id, turn: 'first' })).toBe(true)
+    await state.finishRun(id, 'first', 'succeeded')
+    open.runChanged()
+    await vi.advanceTimersByTimeAsync(401)
+    expect(await waiting).toMatchObject([{ status: 'completed' }])
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('rejects opposite and multi-hop waits before inspection under concurrent tool calls', async () => {
+  vi.useFakeTimers()
+  const { a, b, c, node, open, service, inspect } = await peers()
+  const controller = new AbortController()
+  try {
+    const first = service.wait({ ...a, signal: controller.signal }, [b.id], {})
+    const reverse = service.wait(b, [a.id], {})
+    const second = service.wait(b, [c.id], {})
+    const indirect = service.wait(c, [a.id, b.id], {})
+    await Promise.all(
+      [reverse, indirect, service.wait(a, [a.id], {})].map((p) =>
+        expect(p).rejects.toMatchObject({ reason: 'cycle' }),
+      ),
+    )
+    await vi.advanceTimersByTimeAsync(1)
+    expect(inspect).toHaveBeenCalledTimes(2)
+    controller.abort()
+    await first
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(false)
+    expect(open.waits.waitsFor(node(b), node(c))).toBe(true)
+    open.disableLocal()
+    await second
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})

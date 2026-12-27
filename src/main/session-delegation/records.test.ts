@@ -394,3 +394,32 @@ it('checks combined creation and follow-up paths without counting follow-ups as 
     await expect(r.assertInterruptTarget(a, id)).rejects.toThrow()
   }
 })
+
+it('retains legacy and created ancestry across restart without promoting a follow-up', () =>
+  onDisk(async (file) => {
+    const r = new DelegationRecords(file)
+    const grandchild = 'agent-3-grandchild'
+    const sibling = 'agent-4-sibling'
+    await r.reserve({ parent: child, child: grandchild, turn: 'third' })
+    await r.reserve({ parent, child: sibling, turn: 'other' })
+    r.reserveSend(child, sibling)
+    expect(() => r.assertSendTarget(sibling, child)).toThrow('反向')
+    const restored = new DelegationRecords(file)
+    await restored.load()
+    expect(await restored.parentOf(child)).toBe(parent)
+    expect(await restored.parentOf(sibling)).toBe(parent)
+    await expect(restored.assertNewChild(grandchild)).rejects.toMatchObject({ reason: 'depth' })
+    for (const id of [parent, child]) {
+      await expect(restored.assertInterruptTarget(grandchild, id)).rejects.toMatchObject({
+        reason: 'cycle',
+      })
+      expect(() => restored.assertSendTarget(grandchild, id)).toThrow('上级')
+    }
+    await expect(restored.assertInterruptTarget(child, sibling)).rejects.toMatchObject({
+      reason: 'cycle',
+    })
+    // Section 8.3 scopes follow-up directions to the live process. No AI
+    // is resumed from disk, and a fresh chain cannot ping-pong either.
+    restored.reserveSend(sibling, child)
+    expect(() => restored.reserveSend(child, sibling)).toThrow('反向')
+  }))

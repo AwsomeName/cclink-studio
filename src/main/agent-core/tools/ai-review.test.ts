@@ -273,6 +273,11 @@ it('reviews forwarded tasks, result wakes and sibling follow-ups using only real
       [c, 'c'],
     ])
       bridge['forwardRunStatus']((await state.finishRun(id, turn, 'succeeded'))!)
+    for (const [id, run] of [
+      [b, 'b'],
+      [c, 'c'],
+    ])
+      expect(reviews.inherit(id, run, 'next').messages).toEqual([])
     await submit(b, 'wake', 'AI 生成 C 结果通知', ['B 限制'])
     await submit(d, 'sibling', 'AI 生成兄弟追问', ['兄弟限制', 'B 限制'], b)
     expect(model).toHaveBeenCalledTimes(4)

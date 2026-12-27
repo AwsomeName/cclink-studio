@@ -227,7 +227,8 @@ export async function waitForSessions<T extends TrackedDelegation>(
   metas: T[],
   input: WaitOptions,
   port: {
-    read: (meta: T) => Promise<DelegatedSessionSnapshot>
+    read: (meta: T, signal?: AbortSignal) => Promise<DelegatedSessionSnapshot>
+    takeoverSignal?: (id: string) => AbortSignal | undefined
     subscribe: (notify: () => void) => () => void
     errorCode?: (error: unknown) => string | undefined
     now?: () => number
@@ -246,12 +247,46 @@ export async function waitForSessions<T extends TrackedDelegation>(
   const latest = new Map<string, DelegatedSessionSnapshot>()
   const settledIds = new Set<string>()
 
+  // A renderer query has its own timeout, which may exceed the remaining
+  // local wait. Cancel the read too so a late reply cannot consume a wake.
+  const readLocal = async (meta: T) => {
+    const takeover = port.takeoverSignal?.(meta.sessionId)
+    const timeout = new AbortController()
+    const signal = AbortSignal.any([
+      timeout.signal,
+      ...(input.signal ? [input.signal] : []),
+      ...(takeover ? [takeover] : []),
+    ])
+    const remaining = deadline - now()
+    if (signal.aborted || remaining <= 0) return
+    const timer = setTimeout(() => timeout.abort(), remaining)
+    let stop!: () => void
+    const stopped = new Promise<undefined>((resolve) => {
+      stop = () => resolve(undefined)
+      signal.addEventListener('abort', stop, { once: true })
+    })
+    try {
+      return await Promise.race([port.read(meta, signal), stopped])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
+  }
+
   const refreshOne = async (meta: T): Promise<void> => {
     try {
-      const snap = await port.read(meta)
-      latest.set(meta.sessionId, snap)
-      if (isTerminalOrActionable(snap.status) || (port.local && snap.status === 'unknown'))
+      const snap = port.local ? await readLocal(meta) : await port.read(meta)
+      if (port.takeoverSignal?.(meta.sessionId)?.aborted) {
+        latest.set(
+          meta.sessionId,
+          emptySnapshot(meta, { link: 'local', actionHint: '用户已接管，已停止等待。' }),
+        )
         settledIds.add(meta.sessionId)
+        return
+      }
+      if (!snap) return
+      latest.set(meta.sessionId, snap)
+      if (isTerminalOrActionable(snap.status)) settledIds.add(meta.sessionId)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const code = port.errorCode?.(error)
@@ -268,7 +303,12 @@ export async function waitForSessions<T extends TrackedDelegation>(
         })
         return
       }
-      if (port.submitted || (port.local && metas.length === 1)) throw error
+      if (
+        port.submitted ||
+        (port.local &&
+          (metas.length === 1 || (error instanceof DelegationRefusal && error.reason === 'cycle')))
+      )
+        throw error
       // A read failure does not prove that a remote or local turn failed.
       latest.set(meta.sessionId, emptySnapshot(meta, { status: 'unknown', error: message }))
       settledIds.add(meta.sessionId)
@@ -293,6 +333,11 @@ export async function waitForSessions<T extends TrackedDelegation>(
   const timedOut = settledIds.size < metas.length && !input.signal?.aborted
   return metas.map((meta) => {
     const snap = latest.get(meta.sessionId)
+    if (!snap && port.local)
+      return emptySnapshot(meta, {
+        link: 'local',
+        actionHint: input.signal?.aborted ? '等待已取消。' : '等待超时，未能读取会话状态。',
+      })
     if (!snap) return emptySnapshot(meta, { actionHint: '未能读取远程会话状态，请稍后重试。' })
     if (timedOut && snap.status === 'offline') {
       return {

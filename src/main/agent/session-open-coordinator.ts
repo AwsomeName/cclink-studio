@@ -47,6 +47,34 @@ export interface SessionOpenCoordinatorOptions {
   timeoutMs?: number
 }
 
+// The runtime reports both new human turns and accepted in-turn supplements
+// through wake.takeover. Forward that same event to active local waits only.
+class SessionWake extends DelegationWake {
+  constructor(
+    coordinator: SessionOpenCoordinator,
+    options: SessionOpenCoordinatorOptions,
+    private readonly cancelWaits: (id: string) => void,
+  ) {
+    super(
+      coordinator,
+      () => options.state?.() ?? null,
+      (origin) => options.enabled?.(origin) ?? true,
+      (parent, count, reason) => options.notify?.(parent, count, reason),
+      options.notifyRemoteWaiting,
+    )
+  }
+  override takeover(id: string, origin: 'local' | 'codexhost' = 'local') {
+    if (origin === 'local') this.cancelWaits(id)
+    super.takeover(id, origin)
+  }
+}
+
+export interface LocalWaitLease extends WaitLease {
+  signal: AbortSignal
+  takeoverSignal: (id: string) => AbortSignal
+  bind: (node: WaitNode) => void
+}
+
 /**
  * Single main-process coordinator that routes "open a new Studio session"
  * requests (from both local MCP tools and CodexHost remote turn actions)
@@ -63,13 +91,10 @@ export class SessionOpenCoordinator {
       options.recordsFile,
       (parent, runId) => options.state?.()?.getRun(parent, runId)?.status === 'succeeded',
     )
-    this.wake = new DelegationWake(
-      this,
-      () => options.state?.() ?? null,
-      (origin) => options.enabled?.(origin) ?? true,
-      (parent, count, reason) => options.notify?.(parent, count, reason),
-      options.notifyRemoteWaiting,
-    )
+    this.wake = new SessionWake(this, options, (id) => {
+      for (const listener of this.takeovers) listener(id)
+      this.runChanged()
+    })
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 
@@ -93,32 +118,69 @@ export class SessionOpenCoordinator {
   }
 
   readonly waits = new WaitGraph()
-  reserveWait(from: WaitNode, targets: WaitNode[], signal: AbortSignal): WaitLease {
+  private readonly takeovers = new Set<(id: string) => void>()
+  reserveWait(from: WaitNode, targets: WaitNode[], signal: AbortSignal): LocalWaitLease {
     signal.throwIfAborted()
-    const lease = this.waits.reserve(from, targets)
+    const leases = [this.waits.reserve(from, targets)]
+    const nodes = new Map(targets.map((node) => [node.id, node]))
+    const cancelled = new AbortController()
+    const takeovers = new Map<string, AbortController>()
+    const takeover = (id: string) => {
+      let controller = takeovers.get(id)
+      if (!controller) {
+        controller = new AbortController()
+        takeovers.set(id, controller)
+      }
+      return controller
+    }
+    const settle = (id: string) => {
+      nodes.delete(id)
+      for (const lease of leases) lease.settle(id)
+    }
     const release = () => {
       signal.removeEventListener('abort', release)
       this.listeners.delete(onChange)
-      lease.release()
+      this.takeovers.delete(onTakeover)
+      for (const lease of leases) lease.release()
+      cancelled.abort()
+    }
+    const onTakeover = (id: string) => {
+      if (from.id === id) release()
+      else if (nodes.has(id)) {
+        takeover(id).abort()
+        settle(id)
+      }
     }
     const onChange = () => {
       const state = this.options.state?.()
-      if (state?.getActiveRun(from.id)?.runId !== from.turn) {
-        this.waits.turnEnded(from)
+      const caller = state?.getActiveRun(from.id)
+      if (!state || caller?.runId !== from.turn || caller.status !== 'running') {
+        if (caller?.runId !== from.turn) this.waits.turnEnded(from)
         release()
         return
       }
-      for (const node of targets) {
-        // A default wait already exists while its new turn is being prepared.
-        // An unrelated runtime event must not remove that reservation.
+      for (const node of nodes.values()) {
+        // A prepared turn may not exist yet. Only a known terminal run can
+        // retire all leases for this exact node.
         const run = state.getRun(node.id, node.turn)
         if (run && run.status !== 'running' && run.status !== 'cancelling')
           this.waits.turnEnded(node)
       }
     }
     this.listeners.add(onChange)
+    this.takeovers.add(onTakeover)
     signal.addEventListener('abort', release, { once: true })
-    return { settle: lease.settle, release }
+    return {
+      signal: cancelled.signal,
+      takeoverSignal: (id) => takeover(id).signal,
+      bind: (node) => {
+        cancelled.signal.throwIfAborted()
+        leases.push(this.waits.reserve(from, [node]))
+        nodes.set(node.id, node)
+      },
+      settle,
+      release,
+    }
   }
 
   private localLifetime = new AbortController()
