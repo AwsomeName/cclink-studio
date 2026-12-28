@@ -1,6 +1,8 @@
 import { app, clipboard, type Input } from 'electron'
 import { createConnection, type Socket } from 'node:net'
 import { join } from 'node:path'
+import { remoteHostFromKey, remoteHostKeyFromWorkspaceKey } from '../../shared/workspace-ref'
+import { desktopHostCandidates } from './host-candidates'
 import { desktopIpc, type RemoteDesktopDevice } from '../../shared/ipc/remote-desktop'
 import {
   registerTrustedIpcContract,
@@ -12,6 +14,15 @@ import { packClipboardImage } from './apple-image-clipboard'
 import { RemoteDesktopDeviceStore, type StoredDesktopDevice } from './device-store'
 
 import { pasteboardRevision } from '../fs/file-clipboard'
+
+function optionalSource<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch {
+    // Independent, optional local snapshots. Never refresh a missing provider.
+    return undefined
+  }
+}
 
 interface Session {
   remoteCopy?: { sequence: number; expires: number; baseline: Promise<number | null> }
@@ -125,6 +136,39 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         wc.removeListener('destroyed', reset)
         registrations.dispose()
       }
+      registerTrustedIpcContract(desktopIpc.hostTarget, guard, async (_event, key) => {
+        const { transport, endpointId } = remoteHostFromKey(key)!
+        const device = await devices.boundDevice(key)
+        const connections = transport === 'codexhost' ? runtime.codexHostConnections : null
+        return {
+          device: device ? project(device) : null,
+          ...desktopHostCandidates({
+            addresses: optionalSource(() => connections?.addresses(endpointId)),
+            loopback: optionalSource(
+              () =>
+                connections?.listPersisted().find((row) => row.id === endpointId)?.originKind ===
+                'loopback',
+            ),
+            sshAddresses: optionalSource(() =>
+              runtime.hostService
+                ?.list()
+                .hosts.filter((item) => item.links[transport] === endpointId)
+                .map((item) => item.address),
+            ),
+            hostname:
+              transport === 'cclink'
+                ? optionalSource(() => runtime.cclinkRemoteService?.cachedHostname(endpointId))
+                : undefined,
+          }),
+        }
+      })
+      registerTrustedIpcContract(desktopIpc.bindHost, guard, async (event, id) => {
+        const session = sessions.get(id)
+        if (!session?.verified || session.senderId !== event.sender.id) return false
+        const key = remoteHostKeyFromWorkspaceKey(session.workspaceKey)
+        if (!key) return false
+        return devices.bindHost(key, session.deviceId)
+      })
       registerTrustedIpcContract(desktopIpc.listDevices, guard, async () =>
         (await devices.list()).sort((a, b) => b.updatedAt - a.updatedAt).map(project),
       )

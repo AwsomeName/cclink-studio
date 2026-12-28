@@ -295,3 +295,35 @@
   border: none;
   cursor: pointer;
 }
+
+.remote-desktop-launch {
+  position: relative;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 92px;
+  height: 24px;
+  gap: 5px;
+  padding: 0;
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.remote-desktop-launch.compact {
+  flex-basis: 32px;
+}
+.remote-desktop-launch:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: var(--border-color);
+}
+.remote-desktop-launch.compact .remote-desktop-dot {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+}

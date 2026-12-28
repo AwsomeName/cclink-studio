@@ -3,12 +3,12 @@ import { defineIpcInvoke, defineNoArgsIpc, ipcArgs } from './contract'
 
 const id = z.uuid()
 const deviceName = z.string().trim().min(1).max(80)
-const host = z.union([z.hostname(), z.ipv4(), z.ipv6()])
+export const host = z.union([z.hostname(), z.ipv4(), z.ipv6()])
 const port = z.number().int().min(5900).max(5999)
 
 /**
  * A remote desktop device is a machine-local fact (LAN addresses differ per network), so the
- * catalog lives in Studio's userData. Workbench Tabs only keep `deviceId`; host, port and any
+ * catalog lives in Studio's userData. Workbench Tabs only keep `deviceId` and optional `hostKey`; host, port and any
  * saved credential never enter project/workspace state.
  */
 export interface RemoteDesktopDevice {
@@ -63,7 +63,24 @@ export type DesktopImagePasteResult =
   | 'cancelled'
   | 'failed'
 
+export const desktopHostKey = z
+  .string()
+  .max(512)
+  .regex(/^(?:codexhost|cclink):\S.*$/)
+export type DesktopHostReason = 'relay' | 'public' | 'loopback' | 'unknown'
+export interface DesktopHostTarget {
+  device: RemoteDesktopDevice | null
+  candidates: string[]
+  reason: DesktopHostReason | null
+}
+
 export const desktopIpc = {
+  hostTarget: defineIpcInvoke<[string], DesktopHostTarget>('remoteDesktop:hostTarget', (args) =>
+    ipcArgs(desktopHostKey.parse(args[0])),
+  ),
+  bindHost: defineIpcInvoke<[string], boolean>('remoteDesktop:bindHost', (args) =>
+    ipcArgs(id.parse(args[0])),
+  ),
   listDevices: defineNoArgsIpc<RemoteDesktopDevice[]>('remoteDesktop:listDevices'),
   saveDevice: defineIpcInvoke<[SaveRemoteDesktopDeviceInput], RemoteDesktopDevice>(
     'remoteDesktop:saveDevice',
@@ -121,6 +138,8 @@ export const desktopIpc = {
   ),
 }
 export interface DesktopApi {
+  hostTarget(hostKey: string): Promise<DesktopHostTarget>
+  bindHost(sessionId: string): Promise<boolean>
   listDevices(): Promise<RemoteDesktopDevice[]>
   saveDevice(input: SaveRemoteDesktopDeviceInput): Promise<RemoteDesktopDevice>
   forgetCredential(deviceId: string): Promise<RemoteDesktopDevice | null>

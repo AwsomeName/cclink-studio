@@ -23,8 +23,10 @@ import { scopeWorkspaceEditorDraftSnapshot, workspaceRefFromKey } from './conver
 import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { syncWorkbenchTabProjectionNow } from './workbench-tab-model'
 import { syncWorkbenchBookmarksNow, syncWorkbenchBrowserStateNow } from './workbench-browser-state'
+import { workContextFromTab } from '../bootstrap/use-agent-work-context'
 import { applyAgentRunStatusToStore } from '../bootstrap/use-agent-stream-events'
 import {
+  useDesktopKeepAliveStore,
   parkLiveDesktopTabs,
   unparkDesktopTabs,
 } from '../features/remote-desktop/desktop-keep-alive'
@@ -135,6 +137,16 @@ export function hydrateRuntimeSections(
       traceSwitchSyncStep('保留/恢复远程桌面连接', () => {
         const after = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
         parkLiveDesktopTabs(tabsBefore.filter((tab) => !after.has(tab.id)))
+        // A new project's default center layout unmounts the Workbench before
+        // useAgentWorkContext can put it back. Resolve that same system layout
+        // during restore so live canvases survive the very first switch too.
+        if (
+          options.restoreLayout !== false &&
+          Object.keys(useDesktopKeepAliveStore.getState().parked).length
+        ) {
+          const active = useTabStore.getState().getActiveTab()
+          if (active) useUIStore.getState().applySystemWorkContext(workContextFromTab(active))
+        }
         unparkDesktopTabs(after)
       })
     },

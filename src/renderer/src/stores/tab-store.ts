@@ -450,6 +450,7 @@ function saveStoredTabs(state: TabState): void {
 interface OpenTabOptions {
   /** 复用正常去重和插入逻辑，仅返回命中的 Tab，不切换选中项。 */
   background?: (id: string, created: boolean) => void
+  desktopTarget?: Tab['desktopTarget']
   hubPath?: string[]
   type: TabType
   title: string
@@ -1131,6 +1132,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         title,
         icon,
         workspaceRef: resolvedWorkspaceRef,
+        ...(type === 'remote-desktop' && input.desktopTarget
+          ? { desktopTarget: input.desktopTarget }
+          : {}),
         ...(tabScope !== undefined &&
         (type === 'browser' || hubPath || hostIdFromScope(tabScope) !== undefined)
           ? { tabScope, hubPath }

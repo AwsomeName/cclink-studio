@@ -4,7 +4,7 @@ import { useUIStore, type WorkContext } from '../stores/ui-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import type { Tab } from '../types'
 
-function workContextFromTab(tab: Tab | undefined): WorkContext {
+export function workContextFromTab(tab: Tab | undefined): WorkContext {
   if (!tab) return 'empty'
   if (
     tab.type === 'browser' ||

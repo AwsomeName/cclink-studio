@@ -21,7 +21,7 @@ import './remote-desktop.css'
 
 export const DESKTOP_FULLSCREEN_SHORTCUT = '⌃⌥⌘F'
 
-function dotState(view: DesktopSessionView): string {
+export function dotState(view: DesktopSessionView): string {
   if (view.phase === 'connected') return 'connected'
   if (isDesktopSessionLive(view)) return 'pending'
   return view.interrupted ? 'interrupted' : 'idle'

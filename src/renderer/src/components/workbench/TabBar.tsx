@@ -21,6 +21,7 @@ import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
 import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
 import { hasExceededTabDragThreshold, shouldRequestTabDetach } from './tab-detach-drag'
+import { RemoteDesktopLaunchButton } from '../../features/remote-desktop/RemoteDesktopLaunchButton'
 import { RemoteDesktopTabControls } from '../../features/remote-desktop/desktop-controls'
 import { useWebAccountLabels } from '../../features/tab-identity/TabIdentityIcon'
 import {
@@ -32,6 +33,7 @@ import { measureTabOverflow, scrollTabsOnWheel, shouldKeepActiveTab } from './ta
 import { TabCreateMenu, type TabCreateHandlers } from './TabCreateMenu'
 import { buildTabDisplayLabels } from './tab-labels'
 import { useAgentStore } from '../../stores/agent-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { hostTabMounts } from '../../features/codexhost-workspace/codexhost-terminal-target'
@@ -88,6 +90,8 @@ interface TabBarProps {
   browserControlsSlotRef?: (element: HTMLDivElement | null) => void
   /** 正在标签行内编辑网址：挂载点加宽，标签区让出空间。 */
   browserControlsEditing?: boolean
+  /** 仅远程项目最右侧的标签栏显示桌面入口。 */
+  showRemoteDesktop?: boolean
   /** 是否在切页栏显示「＋」新建按钮（分栏时每组都显示）。 */
   showCreateActions?: boolean
   /** 点击该组「＋」前先聚焦该组，确保新标签落在本组。 */
@@ -125,6 +129,7 @@ export function TabBar({
   folded,
   browserControlsSlotRef,
   browserControlsEditing = false,
+  showRemoteDesktop,
   showCreateActions = true,
   onFocusGroup,
   groupActions,
@@ -253,10 +258,12 @@ export function TabBar({
     return () => observer.disconnect()
   }, [detachedTabs.length])
   // Reserve space for an ordinary tab, the + create button, and the overflow menu in a narrow group.
+  const compactDesktop = shellWidth < 560
   const slots = Math.max(
     1,
     Math.floor(
       (shellWidth -
+        (showRemoteDesktop ? (compactDesktop ? 32 : 92) : 0) -
         (detachedTabs.length ? detachedButtonWidth : 0) -
         (ordinary.length ? 170 : 36)) /
         40,
@@ -756,6 +763,14 @@ export function TabBar({
             onActivate={onActivate}
             onClose={onClose}
           />
+          {showRemoteDesktop && workspaceRef.kind === 'remote' && (
+            <RemoteDesktopLaunchButton
+              key={workspaceRefKey(workspaceRef)}
+              workspace={workspaceRef}
+              compact={compactDesktop}
+              onFocusGroup={onFocusGroup}
+            />
+          )}
           {showCreateActions && hostId !== undefined && (
             <HostTabActions
               hostId={hostId}

@@ -1,3 +1,4 @@
+import type { RemoteDesktopDevice } from '@shared/ipc/remote-desktop'
 import { create } from 'zustand'
 import type { DisplayPreference, RemoteDisplay } from './desktop-displays'
 
@@ -29,24 +30,42 @@ export interface DesktopSessionController {
   setFullscreen(fullscreen: boolean): void
   setPointerSize(size: PointerSize): void
   setDisplay(display: DisplayPreference): void
+  hostLookupFailed?(): void
   reconnect(): void
   disconnect(): void
 }
 
 interface DesktopSessionState {
   sessions: Record<string, DesktopSessionView>
+  connectRequests: Record<string, RemoteDesktopDevice>
+  requestConnect(tabId: string, device: RemoteDesktopDevice): void
+  takeRequest(tabId: string): RemoteDesktopDevice | undefined
   publish(tabId: string, view: DesktopSessionView | null): void
 }
 
-export const useDesktopSessionStore = create<DesktopSessionState>((set) => ({
+export const useDesktopSessionStore = create<DesktopSessionState>((set, get) => ({
   sessions: {},
+  connectRequests: {},
+  requestConnect: (tabId, device) =>
+    set((state) => ({ connectRequests: { ...state.connectRequests, [tabId]: device } })),
+  takeRequest: (tabId) => {
+    const connectRequests = { ...get().connectRequests }
+    const device = connectRequests[tabId]
+    if (device) {
+      delete connectRequests[tabId]
+      set({ connectRequests })
+    }
+    return device
+  },
   publish: (tabId, view) =>
     set((state) => {
       if (!view) {
-        if (!(tabId in state.sessions)) return state
+        if (!(tabId in state.sessions) && !(tabId in state.connectRequests)) return state
+        const connectRequests = { ...state.connectRequests }
+        delete connectRequests[tabId]
         const next = { ...state.sessions }
         delete next[tabId]
-        return { sessions: next }
+        return { sessions: next, connectRequests }
       }
       const current = state.sessions[tabId]
       if (

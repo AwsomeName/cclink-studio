@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -66,5 +67,69 @@ describe('remote desktop credential ids', () => {
     expect(() =>
       parseSetCredentialInput({ id: 'remote-desktop:../x', kind: 'basic', fields: { a: 'b' } }),
     ).toThrow()
+  })
+})
+
+describe('host bindings', () => {
+  const key = 'codexhost:a'
+  const input = { id: null, host: 'mac.local', name: 'Mac', port: 5900 }
+  const legacy = z.object({
+    version: z.literal(1),
+    devices: z
+      .array(
+        z
+          .object({
+            id: z.uuid(),
+            name: z.string().min(1).max(80),
+            host: z.string().min(1).max(253),
+            port: z.number().int().min(5900).max(5999),
+            createdAt: z.number(),
+            updatedAt: z.number(),
+          })
+          .strict(),
+      )
+      .max(64),
+  })
+  it('reads legacy, damaged and dangling bindings without losing devices', async () => {
+    const device = await new RemoteDesktopDeviceStore(dir).save(input)
+    for (const hostBindings of [
+      undefined,
+      42,
+      { [key]: 'not a uuid' },
+      { [key]: crypto.randomUUID() },
+    ]) {
+      await writeFile(
+        join(dir, 'devices.json'),
+        JSON.stringify({ version: 1, devices: [device], hostBindings }),
+      )
+      const store = new RemoteDesktopDeviceStore(dir)
+      expect(await store.list()).toEqual([device])
+      expect(await store.boundDevice(key)).toBeNull()
+    }
+  })
+  it('persists across saves and instances, allows shared devices and rebinds independently', async () => {
+    const store = new RemoteDesktopDeviceStore(dir)
+    const first = await store.save(input)
+    await Promise.all([store.bindHost(key, first.id), store.bindHost('cclink:b', first.id)])
+    const second = await store.save({ ...input, port: 5901 })
+    const reopened = new RemoteDesktopDeviceStore(dir)
+    expect(await reopened.boundDevice(key)).toEqual(first)
+    await reopened.bindHost(key, second.id)
+    const again = new RemoteDesktopDeviceStore(dir)
+    expect(await again.boundDevice(key)).toEqual(second)
+    expect(await again.boundDevice('cclink:b')).toEqual(first)
+    const json = JSON.parse(await readFile(join(dir, 'devices.json'), 'utf8'))
+    expect(legacy.parse(json).devices).toEqual([first, second])
+  })
+  it('evicts the oldest write above 256 even after restart', async () => {
+    const store = new RemoteDesktopDeviceStore(dir)
+    const device = await store.save(input)
+    await Promise.all(
+      Array.from({ length: 257 }, (_, i) => store.bindHost('cclink:' + i, device.id)),
+    )
+    const again = new RemoteDesktopDeviceStore(dir)
+    expect(await again.boundDevice('cclink:0')).toBeNull()
+    expect(await again.boundDevice('cclink:1')).toEqual(device)
+    expect(await again.boundDevice('cclink:256')).toEqual(device)
   })
 })

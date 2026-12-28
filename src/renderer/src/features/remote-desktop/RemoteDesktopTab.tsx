@@ -1,6 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useId, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type RFB from '@novnc/novnc'
-import type { DesktopCredential, RemoteDesktopDevice } from '@shared/ipc/remote-desktop'
+import type {
+  DesktopHostReason,
+  DesktopCredential,
+  RemoteDesktopDevice,
+} from '@shared/ipc/remote-desktop'
 import type { Tab } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
 import { getWorkspaceStateKey, getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
@@ -23,6 +27,7 @@ import {
   type RemoteDisplay,
 } from './desktop-displays'
 import {
+  getDesktopController,
   registerDesktopController,
   useDesktopSessionStore,
   type DesktopPhase,
@@ -30,6 +35,14 @@ import {
   type DesktopSessionController,
 } from './desktop-session-store'
 import './remote-desktop.css'
+
+const lookupFailure = '未能读取主机信息，请手动填写地址。'
+const reasonText: Record<DesktopHostReason, string> = {
+  relay: '当前主机通过中转连接，无法直达 VNC 5900。可手动填写该主机的局域网或 Tailscale 地址。',
+  public: '当前主机通过公网地址连接，不会自动用于 VNC。可手动填写该主机的局域网或 Tailscale 地址。',
+  loopback: '当前主机使用本机回环地址，可能是本机或隧道。请手动填写目标主机地址。',
+  unknown: '未找到这台主机的直连地址，请手动填写局域网或 Tailscale 地址。',
+}
 
 type Phase = DesktopPhase
 const NEW_DEVICE = ''
@@ -43,9 +56,25 @@ export function RemoteDesktopTab({
   tab: Tab
   active: boolean
 }): React.ReactElement {
+  const hostKey = tab.desktopTarget?.hostKey
+  const hostName =
+    tab.workspaceRef?.kind === 'remote'
+      ? tab.workspaceRef.endpointName || tab.workspaceRef.endpointId
+      : ''
+  const edited = useRef(false)
+  const listId = useId()
+  const [candidates, setCandidates] = useState<string[]>([])
+  const [hostHint, setHostHint] = useState('')
+  const request = useDesktopSessionStore((state) => state.connectRequests[tab.id])
   const [devices, setDevices] = useState<RemoteDesktopDevice[] | null>(null)
   const [deviceId, setDeviceId] = useState(tab.desktopTarget?.deviceId ?? NEW_DEVICE)
-  const [name, setName] = useState(tab.title === '远程桌面' ? '' : tab.title)
+  const [name, setName] = useState(
+    hostKey && !tab.desktopTarget?.deviceId
+      ? hostName.slice(0, 80)
+      : tab.title === '远程桌面'
+        ? ''
+        : tab.title,
+  )
   const [host, setHost] = useState(tab.desktopTarget?.host ?? '')
   const [port, setPort] = useState(tab.desktopTarget?.port ?? 5900)
   const [phase, setPhase] = useState<Phase>('idle')
@@ -120,6 +149,7 @@ export function RemoteDesktopTab({
     void (async () => {
       try {
         let list = await api().listDevices()
+        if (cancelled) return
         const legacy = tab.desktopTarget
         if (!legacy?.deviceId && legacy?.host) {
           try {
@@ -129,27 +159,53 @@ export function RemoteDesktopTab({
               host: legacy.host,
               port: legacy.port ?? 5900,
             })
-            useTabStore
-              .getState()
-              .setDesktopTarget(tab.id, migrated.name, { deviceId: migrated.id })
+            useTabStore.getState().setDesktopTarget(tab.id, migrated.name, {
+              deviceId: migrated.id,
+              ...(hostKey ? { hostKey } : {}),
+            })
             list = await api().listDevices()
-            if (!cancelled) fillFrom(migrated)
+            if (!cancelled && !edited.current) fillFrom(migrated)
           } catch (error) {
             // Keep the legacy address in the form so the user can correct it and connect.
             console.warn('[RemoteDesktop] 旧标签地址迁移失败', String(error))
           }
         } else if (legacy?.deviceId) {
           const known = list.find((device) => device.id === legacy.deviceId)
-          if (!cancelled && known) fillFrom(known)
-          else if (!cancelled) {
+          if (known && !edited.current) fillFrom(known)
+          else if (!known && !edited.current) {
             setDeviceId(NEW_DEVICE)
             setMessage('本机未配置这台设备，请填写地址后连接。')
           }
         }
         if (!cancelled) setDevices(list)
+        if (!cancelled && hostKey) {
+          try {
+            const info = await api().hostTarget(hostKey)
+            if (cancelled) return
+            setCandidates(info.candidates)
+            setHostHint(info.reason ? reasonText[info.reason] : '')
+            if (edited.current || legacy?.host || list.some((item) => item.id === legacy?.deviceId))
+              return
+            const match =
+              info.device ??
+              info.candidates
+                .map((address) => list.find((item) => item.host === address))
+                .find(Boolean)
+            if (match) fillFrom(match)
+            else {
+              setName(hostName.slice(0, 80))
+              setHost(info.candidates[0] ?? '')
+            }
+          } catch {
+            if (!cancelled) setHostHint(lookupFailure)
+          }
+        }
       } catch (error) {
         console.warn('[RemoteDesktop] 读取远程设备列表失败', String(error))
-        if (!cancelled) setDevices([])
+        if (!cancelled) {
+          setDevices([])
+          if (hostKey) setHostHint(lookupFailure)
+        }
       }
     })()
     return () => {
@@ -212,12 +268,13 @@ export function RemoteDesktopTab({
     }
   }
 
-  const connect = async (event?: FormEvent): Promise<void> => {
+  const connect = async (event?: FormEvent, bound?: RemoteDesktopDevice): Promise<void> => {
     event?.preventDefault()
-    if (!host.trim()) {
+    if (!bound && !host.trim()) {
       setMessage('请填写主机名或 IP。')
       return
     }
+    edited.current = true
     stop()
     const attempt = generation.current
     setInterrupted(false)
@@ -233,12 +290,14 @@ export function RemoteDesktopTab({
     }
     let device: RemoteDesktopDevice
     try {
-      device = await api().saveDevice({
-        id: deviceId || null,
-        name: name.trim() || host.trim(),
-        host: host.trim(),
-        port,
-      })
+      device =
+        bound ??
+        (await api().saveDevice({
+          id: deviceId || null,
+          name: name.trim() || host.trim(),
+          host: host.trim(),
+          port,
+        }))
     } catch {
       fail('设备地址无效，请检查主机名、IP 和端口。')
       return
@@ -246,7 +305,10 @@ export function RemoteDesktopTab({
     if (generation.current !== attempt) return
     fillFrom(device)
     void refreshDevices()
-    useTabStore.getState().setDesktopTarget(tab.id, device.name, { deviceId: device.id })
+    useTabStore.getState().setDesktopTarget(tab.id, device.name, {
+      deviceId: device.id,
+      ...(hostKey ? { hostKey } : {}),
+    })
     const sessionId = crypto.randomUUID()
     const input = {
       sessionId,
@@ -419,6 +481,14 @@ export function RemoteDesktopTab({
         diag.stage(
           `connected appleImageClipboard=${rfb.capabilities.appleImageClipboard ?? 'unavailable'} framebuffer=${canvas?.width}x${canvas?.height} viewOnly=${rfb.viewOnly}`,
         )
+        if (hostKey) {
+          void api()
+            .bindHost(sessionId)
+            .then((ok) => {
+              if (!ok) diag.stage('host binding declined')
+            })
+            .catch(() => diag.stage('host binding failed'))
+        }
         const remember = pendingRemember.current
         pendingRemember.current = null
         if (remember) {
@@ -443,6 +513,18 @@ export function RemoteDesktopTab({
       fail('无法启动远程桌面，请重新连接。')
     }
   }
+
+  useEffect(() => {
+    if (!request || devices === null) return
+    const device = useDesktopSessionStore.getState().takeRequest(tab.id)
+    if (
+      device &&
+      active &&
+      useTabStore.getState().activeTabId === tab.id &&
+      (phase === 'idle' || phase === 'ended')
+    )
+      void connect(undefined, device)
+  }, [request, devices, active, tab.id, phase])
 
   function armAuthTimeout(): void {
     window.clearTimeout(handshakeTimer.current)
@@ -527,6 +609,7 @@ export function RemoteDesktopTab({
         setFullscreen: (on) => controllerImpl.current?.setFullscreen(on),
         setPointerSize: (size) => controllerImpl.current?.setPointerSize(size),
         setDisplay: (display) => controllerImpl.current?.setDisplay(display),
+        hostLookupFailed: () => setHostHint(lookupFailure),
         reconnect: () => controllerImpl.current?.reconnect(),
         disconnect: () => controllerImpl.current?.disconnect(),
       }),
@@ -571,7 +654,14 @@ export function RemoteDesktopTab({
     const timer = window.setTimeout(() => setDisplayNotice(''), 5000)
     return () => window.clearTimeout(timer)
   }, [displayNotice])
-  useEffect(() => () => publish(tab.id, null), [publish, tab.id])
+  // StrictMode immediately re-registers the controller on its simulated remount.
+  useEffect(
+    () => () =>
+      queueMicrotask(() => {
+        if (!getDesktopController(tab.id)) publish(tab.id, null)
+      }),
+    [publish, tab.id],
+  )
 
   // Leave fullscreen whenever the session is no longer usable or the Tab is hidden.
   useEffect(() => {
@@ -678,7 +768,13 @@ export function RemoteDesktopTab({
         hidden={phase !== 'connected'}
       />
       {!busy && (
-        <form className="remote-desktop-form" onSubmit={(event) => void connect(event)}>
+        <form
+          className="remote-desktop-form"
+          onChange={() => {
+            edited.current = true
+          }}
+          onSubmit={(event) => void connect(event)}
+        >
           <h2>连接 VNC 桌面</h2>
           <p>
             在远端开启 VNC 服务，通过可信网络连接。Mac 可在「系统设置 → 通用 →
@@ -722,12 +818,22 @@ export function RemoteDesktopTab({
             主机名或 IP
             <input
               required
+              list={candidates.length ? listId : undefined}
               value={host}
               placeholder="mac-mini.local"
               maxLength={253}
               onChange={(e) => setHost(e.target.value)}
             />
           </label>
+          {candidates.length > 0 && (
+            <datalist id={listId}>
+              {candidates
+                .filter((value) => value !== host)
+                .map((value) => (
+                  <option key={value} value={value} />
+                ))}
+            </datalist>
+          )}
           <details>
             <summary>端口 · {port}</summary>
             <input
@@ -749,6 +855,13 @@ export function RemoteDesktopTab({
             </p>
           )}
           {message && <p role="status">{message}</p>}
+          {hostKey && hostHint && <p>{hostHint}</p>}
+          {hostKey && (
+            <p>
+              连接成功后，会记为『{hostName}
+              』的远程桌面，同主机的项目共用。选择其他设备并连接成功后会替换原绑定。
+            </p>
+          )}
           <button className="desktop-primary">{phase === 'ended' ? '重新连接' : '连接'}</button>
         </form>
       )}

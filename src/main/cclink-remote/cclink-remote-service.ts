@@ -528,6 +528,10 @@ export class CclinkRemoteService implements RemoteProvider {
     )
   }
 
+  cachedHostname(id: string): string | undefined {
+    return this.servers.get(id)?.hostname
+  }
+
   private serverForBrowse(serverId: string): CclinkServer | undefined {
     if (this.serverListUnavailable || this.status.state !== 'online') return
     const server = this.servers.get(serverId)

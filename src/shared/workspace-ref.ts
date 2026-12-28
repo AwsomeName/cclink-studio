@@ -87,3 +87,36 @@ export function sameWorkspaceIdentity(a: WorkspaceRef, b: WorkspaceRef): boolean
     (a.kind !== 'remote' || (b.kind === 'remote' && a.path === b.path))
   )
 }
+
+export type RemoteHost = Pick<RemoteWorkspaceRef, 'transport' | 'endpointId'>
+
+export function remoteHostKey({ transport, endpointId }: RemoteHost): string {
+  return transport + ':' + endpointId
+}
+
+/** 主机条使用带通道前缀的键。只解第一层，保留端点本身的大小写和冒号。 */
+export function remoteHostFromKey(key: string): RemoteHost | undefined {
+  const separator = key.indexOf(':')
+  const transport = key.slice(0, separator)
+  if (separator < 0 || (transport !== 'codexhost' && transport !== 'cclink')) return
+  return { transport, endpointId: key.slice(separator + 1) }
+}
+
+export function remoteHostKeyFromWorkspaceKey(key: string | null): string | null {
+  const match = key?.match(/^(codexhost|cclink):\/\/([^/]+)\/([^/]+)$/)
+  if (!match) return null
+  try {
+    const endpointId = decodeURIComponent(match[2])
+    const workspaceId = decodeURIComponent(match[3])
+    if (
+      !endpointId.trim() ||
+      !workspaceId.trim() ||
+      encodeURIComponent(endpointId) !== match[2] ||
+      encodeURIComponent(workspaceId) !== match[3]
+    )
+      return null
+    return remoteHostKey({ transport: match[1] as RemoteWorkspaceTransport, endpointId })
+  } catch {
+    return null
+  }
+}

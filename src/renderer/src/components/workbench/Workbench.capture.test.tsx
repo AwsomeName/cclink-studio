@@ -4,6 +4,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { focusedWorkbenchViewport } from '@shared/workbench-viewport'
+import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { useEditorGroupsStore } from '../../features/editor-groups/editor-groups-store'
@@ -24,6 +26,7 @@ vi.mock('./WorkbenchAgentConversation', () => ({
 let session: ProjectSession
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
+const savedWorkspace = useWorkspaceStore.getState()
 const savedTabs = useTabStore.getState()
 const savedWindows = useWorkbenchWindowStore.getState()
 const savedGroups = useEditorGroupsStore.getState()
@@ -59,6 +62,9 @@ beforeEach(() => {
   Object.defineProperty(window, 'cclinkStudio', {
     configurable: true,
     value: {
+      remoteDesktop: {
+        hostTarget: async () => ({ device: null, candidates: [], reason: 'unknown' }),
+      },
       window: { captureWorkbenchTab: capture, focusRenderer: async () => {} },
       browser: { capturePage: async () => null, onDownloadChanged: () => () => {} },
       workbenchWindow: { onTabDetachReleased: () => () => {} },
@@ -102,6 +108,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   cancelImageImport('local:chat')
+  useWorkspaceStore.setState(savedWorkspace, true)
   useTabStore.setState(savedTabs, true)
   useWorkbenchWindowStore.setState(savedWindows, true)
   useEditorGroupsStore.setState(savedGroups, true)
@@ -196,4 +203,44 @@ it('rebinds the side composer to the live viewport after pin, unpin and detachin
   )
   await check('left')
   expect(capture).toHaveBeenCalledTimes(4)
+})
+
+const remote = remoteWorkspaceRef(
+  { endpointId: 'mac', endpointName: '工作机', workspaceId: 'repo', path: '/repo' },
+  'codexhost',
+)
+it.each(['hub:sales', 'host:mac', 'local'])(
+  'hides the desktop launch button in %s',
+  async (scope) => {
+    const workspaceRef = scope === 'local' ? { kind: 'local' as const, path: '/repo' } : remote
+    const tabScope = scope === 'local' ? undefined : scope
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspaceRef })
+    useTabStore.setState({
+      tabScope,
+      tabs: [{ ...file, tabScope, workspaceRef }],
+      activeTabId: file.id,
+    })
+    await act(async () => root.render(<Workbench />))
+    expect(host.querySelector('.tab-bar')).toBeTruthy()
+    expect(host.querySelector('.remote-desktop-launch')).toBeNull()
+  },
+)
+it('shows one desktop shortcut on an empty remote strip and only on the right in split view', async () => {
+  useWorkspaceStore.setState({ activeWorkspaceRef: remote })
+  useTabStore.setState({ tabs: [], activeTabId: null, tabScope: undefined })
+  await act(async () => root.render(<Workbench />))
+  expect(host.querySelectorAll('.remote-desktop-launch')).toHaveLength(1)
+  const left = { ...file, tabScope: undefined, workspaceRef: remote }
+  const right = { ...left, id: 'other' }
+  await act(async () => {
+    useTabStore.setState({ tabs: [left, right], activeTabId: left.id })
+    useEditorGroupsStore.setState({
+      layouts: { [workspaceRefKey(remote)!]: { right: [right.id], other: right.id, ratio: 0.5 } },
+    })
+  })
+  expect(host.querySelectorAll('.remote-desktop-launch')).toHaveLength(1)
+  const launch = host.querySelector('[data-group-side=right] .remote-desktop-launch')!
+  expect(launch.getAttribute('aria-label')).toContain('工作机')
+  expect(launch.textContent).toBe('')
+  expect(launch.nextElementSibling?.className).toBe('tab-strip-plus')
 })

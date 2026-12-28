@@ -1,20 +1,12 @@
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { remoteHostFromKey, remoteHostKey, type RemoteHost } from '@shared/workspace-ref'
 import { identityColorIndex } from './identity-color'
 
-export type RemoteHost = Pick<RemoteWorkspaceRef, 'transport' | 'endpointId'>
+export { remoteHostFromKey, type RemoteHost }
 
 const STORAGE_KEY = 'cclink-studio:remote-host-tones:v1'
 const MAX_HOSTS = 128
 const tones = ['blue', 'amber', 'violet', 'mint', 'pink', 'cyan', 'orange', 'lime'] as const
 type Tone = (typeof tones)[number]
-
-/** 主机条使用带通道前缀的键。只解第一层，保留端点本身的大小写和冒号。 */
-export function remoteHostFromKey(key: string): RemoteHost | undefined {
-  const separator = key.indexOf(':')
-  const transport = key.slice(0, separator)
-  if (separator < 0 || (transport !== 'codexhost' && transport !== 'cclink')) return
-  return { transport, endpointId: key.slice(separator + 1) }
-}
 
 // Map 和持久化对象均按最近使用顺序排列，最旧在前。
 let cache: Map<string, Tone> | undefined
@@ -50,7 +42,7 @@ function allocate(key: string, table: Map<string, Tone>): Tone {
 
 export function remoteHostColor({ transport, endpointId }: RemoteHost): string | undefined {
   if (!endpointId.trim()) return
-  const key = `${transport}:${endpointId}`
+  const key = remoteHostKey({ transport, endpointId })
   const table = (cache ??= loadTones())
   let tone = table.get(key)
   if (tone) {

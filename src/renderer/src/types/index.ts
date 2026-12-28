@@ -177,7 +177,7 @@ export interface WebAffairDraftState {
 /** Workbench Tab */
 export interface Tab {
   /** Remote desktop Tabs reference a Studio-local device; host/port are legacy, migrated on open. */
-  desktopTarget?: { deviceId?: string; host?: string; port?: number }
+  desktopTarget?: { hostKey?: string; deviceId?: string; host?: string; port?: number }
   /** 远程桌面标签上手动设的简称和颜色；缺省时按设备名和设备 ID 自动算。 */
   desktopIdentity?: { shortName?: string; color?: TabIdentityColor }
   /** Remote desktop scaling, persisted per Tab. Fullscreen is session-only and never persisted. */

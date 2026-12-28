@@ -1,4 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { remoteWorkspaceRef } from '@shared/workspace-ref'
+import { useUIStore } from '../stores/ui-store'
+import {
+  unparkDesktopTabs,
+  useDesktopKeepAliveStore,
+} from '../features/remote-desktop/desktop-keep-alive'
+import {
+  useDesktopSessionStore,
+  type DesktopSessionView,
+} from '../features/remote-desktop/desktop-session-store'
 import { useAgentStore } from '../stores/agent-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { useEditorStore } from '../stores/editor-store'
@@ -104,6 +114,34 @@ afterEach(() => {
 })
 
 describe('workspace-runtime', () => {
+  it('首次切入另一远程项目时同步恢复工作台布局，保留已连接的后台桌面', () => {
+    const ref = remoteWorkspaceRef(
+      { endpointId: 'mac', workspaceId: '/a', path: '/a' },
+      'codexhost',
+    )
+    const previous = useUIStore.getState()
+    const desktop = {
+      id: 'desk',
+      type: 'remote-desktop' as const,
+      title: 'Mac',
+      icon: '',
+      workspaceRef: ref,
+    }
+    useTabStore.setState({ tabs: [desktop], activeTabId: desktop.id })
+    useDesktopSessionStore
+      .getState()
+      .publish(desktop.id, { phase: 'connected' } as DesktopSessionView)
+    try {
+      hydrateRuntimeSections(null, { ...ref, workspaceId: '/b', path: '/b' })
+      expect(useDesktopKeepAliveStore.getState().parked[desktop.id]).toBe(desktop)
+      expect(useUIStore.getState().agentPanelMode).toBe('right')
+      expect(useUIStore.getState().agentPanelModeSource).toBe('system')
+    } finally {
+      unparkDesktopTabs([desktop.id])
+      useDesktopSessionStore.getState().publish(desktop.id, null)
+      useUIStore.setState(previous, true)
+    }
+  })
   it('恢复旧会话时移除已关闭网页，保留尚未加载的标签及后台工作空间挂载', () => {
     const snapshot = legacyConversationSnapshot('旧会话', 10)
     const saved = snapshot.conversations as Record<string, Record<string, unknown>>

@@ -601,6 +601,11 @@ export function Workbench({
       >
         <TabBar
           tabBarRef={focused ? tabBarRef : otherTabBarRef}
+          showRemoteDesktop={
+            activeWorkspaceRef.kind === 'remote' &&
+            tabScope === undefined &&
+            (!groups.split || group.side === 'right')
+          }
           tabs={group.tabs}
           detachedTabs={group.side === 'left' ? detachedTabs : []}
           activeTabId={current?.id ?? null}

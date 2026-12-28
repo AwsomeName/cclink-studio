@@ -66,7 +66,7 @@
 - `docs/features/company-accounts-development-plan.md`：公司账目最小开发计划与真实业务退出条件。
 - `docs/testing/company-accounts-v1-acceptance.md`：公司账目代表性桌面样本、自动门禁和仍待真实资料关闭的业务验收。
 - `docs/features/robotics-remote-simulation-workbench.md`：通过 frp 连接远程 Ubuntu Robot Runner，在 Studio 启动仿真、推理和训练并查看画面、日志与运行证据的低优先级讨论稿，尚未实现。
-- `docs/features/remote-mac-workspace-discussion.md`：美国 Mac 远程桌面与简化接入讨论；noVNC 远程桌面标签页试验已实现（v0.2.7 起，见 `src/main/remote-desktop`），面向普通用户的网络方案未定。
+- `docs/features/remote-mac-workspace-discussion.md`：美国 Mac 远程桌面与简化接入讨论；noVNC 远程桌面标签页试验已实现（v0.2.7 起，见 `src/main/remote-desktop`），面向普通用户的网络方案未定。远程项目可从标签栏「+」左侧打开或切回主机桌面，首次确认地址并连接成功后，同主机项目共用本机绑定。
 - `docs/features/workbench-personalization.md`：工作台名称、图标与 macOS 桌面替身；含系统菜单和固定 Dock 图标的限制，替身图标已真人确认，Dock 图标外观待确认。
 - `docs/features/component-management-settings.md`：组件管理配置页、首次安装自动打开、清单字段、状态所有权和页面验收标准。
 - `docs/features/runtime-components-and-capability-plugins-development-plan.md`：已暂停的参考计划；只有重启门禁成立并提交新 ADR 后才可恢复。
