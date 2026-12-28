@@ -19,7 +19,7 @@ import { inspectManuscript } from '../article-publishing/manuscript'
 import { isEnoent, withFeatureLock, readRegularTextStrict } from '../fs/product-fs-guard'
 import {
   binary,
-  collectPublication,
+  recheckPublication,
   freezePublication,
   publicationsDir,
   sha,
@@ -130,18 +130,26 @@ export function registerRemotePromotion(
       z
         .tuple([
           anyRemoteWorkspaceRefSchema,
-          z.strictObject({ path, platform: z.enum(manuscriptPlatforms) }),
+          z.strictObject({
+            path,
+            platform: z.enum(manuscriptPlatforms),
+            version: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional(),
+          }),
         ])
         .parse(args),
     ),
     guard,
     async (event, ref, selection) => {
       const { check, project, provider } = scope(event, ref)
-      const data = await collectPublication(provider(), ref, selection.path, check)
       const { root, id } = await project(true)
       if (!id) throw Error('快照目录不可用')
-      const target = await freezePublication(root, data, check)
-      const manuscript = await inspectManuscript(root, id, target, selection.platform)
+      const data = selection.version
+        ? await recheckPublication(root, provider(), ref, selection.path, selection.version, check)
+        : await freezePublication(root, provider(), ref, selection.path, check)
+      const manuscript = await inspectManuscript(root, id, data.target, selection.platform)
       check()
       return { root, manuscript, source: data.source, version: data.version }
     },
@@ -199,9 +207,6 @@ export function registerRemotePromotion(
     check()
     const provider = resolve(ref.transport)
     if (!provider) throw Error('远程服务不可用，无法复核原稿')
-    const latest = await collectPublication(provider, ref, source, check)
-    check()
-    if (latest.version !== version)
-      throw Error('远程稿件或图片已更新，原快照已保留。请回到远程项目重新选择并核对。')
+    await recheckPublication(root, provider, ref, source, version, check)
   }
 }

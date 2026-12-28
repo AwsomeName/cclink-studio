@@ -7,7 +7,7 @@ export type RemotePublication = {
   source: string
   version: string
 }
-export type RemoteSelection = { path: string; platform: ManuscriptPlatform }
+export type RemoteSelection = { path: string; platform: ManuscriptPlatform; version?: string }
 import { z } from 'zod'
 import { assetNameSchema, type PromotionAssetSummary } from './promotion-assets'
 import { defineIpcCall } from './ipc/contract'

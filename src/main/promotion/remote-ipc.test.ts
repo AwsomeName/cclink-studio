@@ -92,6 +92,37 @@ it('projects only the original project records and checks its remote source agai
     active = localWorkspaceRef(result.root)
     const recheck = () => check(result.root, result.source, result.version)
     await expect(recheck()).resolves.toBeUndefined()
+    active = ref
+    const folder = '/project/draft'
+    const node = (name: string) => ({
+      name,
+      id: name,
+      path: folder + '/' + name,
+      type: 'file' as const,
+      modifiedByAgent: false,
+    })
+    provider.listFileTree = async () => ({
+      success: true,
+      tree: {
+        ...node('draft'),
+        path: folder,
+        type: 'directory',
+        children: [node('draft.md'), node('demo.mp4')],
+      },
+    })
+    let video = 'demo'
+    provider.readDocumentAsset = async () => Buffer.from(video)
+    const media = await snapshot(ref, { platform: 'zhihu', path: folder })
+    const reopen = () =>
+      snapshot(ref, { platform: 'zhihu', path: media.source, version: media.version })
+    expect((await reopen()).manuscript).toEqual(media.manuscript)
+    await expect(
+      snapshot(ref, { platform: 'zhihu', path: 'other.md', version: media.version }),
+    ).rejects.toThrow('不匹配')
+    video = 'edit'
+    await expect(reopen()).rejects.toThrow('draft/demo.mp4')
+    active = localWorkspaceRef(result.root)
+    await expect(check(media.root, media.source, media.version)).rejects.toThrow('draft/demo.mp4')
     content = '# 更新'
     await expect(recheck()).rejects.toThrow('已更新')
     owner.currentOwnerKey = 'second'

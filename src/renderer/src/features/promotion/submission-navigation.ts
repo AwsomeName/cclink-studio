@@ -74,6 +74,7 @@ async function openFrozen(ref: RemoteWorkspaceRef, target: PublishingRow | Submi
     try {
       const latest = await window.cclinkStudio.promotionTopics.snapshot(ref, {
         path: original.source,
+        ...(ref.transport === 'codexhost' && { version: original.version }),
         platform: submission.platform,
       })
       intent.assertCurrent()
