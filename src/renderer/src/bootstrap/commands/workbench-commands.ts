@@ -5,7 +5,6 @@ import { runBrowserFind } from '../../features/browser/browser-find-controller'
 import { getKicadSurface } from '../../features/eda/kicad-surface'
 import type { Command } from '../../stores/command-store'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { getActiveEditorSurface } from '../../features/context-actions/editor-context-surface'
 import { getTerminalContextSurface } from '../../features/context-actions/terminal-context-surface'
@@ -107,15 +106,7 @@ export function createWorkbenchCommands(standard = false): Command[] {
       label: '个人微信',
       category: '工作台',
       risk: 'read',
-      enabled: () => ({
-        enabled: useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local',
-        reason: '请先打开本地项目',
-      }),
-      action: () => {
-        if (useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local') {
-          useAppPageStore.getState().openWechat()
-        }
-      },
+      action: () => useAppPageStore.getState().openWechat(),
     },
     {
       id: 'workbench.globalSearch',

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { DiarySetupWizard } from './DiarySetupWizard'
@@ -24,6 +25,9 @@ export function PersonalFirstUseOverlay({
     return useWorkspaceStore.subscribe(
       ({ activeWorkspaceRef: next }, { activeWorkspaceRef: previous }) => {
         if (next.kind === 'global' || workspaceRefKey(next) === workspaceRefKey(previous)) return
+        // Restoring the project behind WeChat or Settings is not a dismissal.
+        const app = useAppPageStore.getState()
+        if (app.navigating && app.settingsIntent === 'workbench') return
         const spaces = useFixedSpacesStore.getState().spaces
         if (
           next.kind === 'local' &&

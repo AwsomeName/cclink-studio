@@ -206,15 +206,38 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
     const driver = workspaceDriver
     const intent = intentOf(destination)
     const from = intentOf(state.page)
+    const fromWechat = state.page === 'wechat'
     const source =
-      state.navigating && state.settingsIntent !== 'workbench' ? state.settingsIntent : from
+      state.navigating && state.settingsIntent !== 'workbench'
+        ? state.settingsIntent
+        : fromWechat
+          ? (driver?.workspacePage?.() ?? from)
+          : from
     const ticket = ++request
+    // WeChat covers the current workspace. Opening it must not depend on
+    // reactivating a remote project. Leave the fixed-page return chain intact.
+    if (destination === 'wechat') {
+      const show = () => {
+        if (ticket !== request) return
+        set({
+          ...(state.editingSettingsWorkspaceFile ? {} : clearSettings),
+          page: 'wechat',
+          settingsIntent: 'workbench',
+          navigating: false,
+          returnToWechat: false,
+        })
+      }
+      if (state.navigating) return enqueuePageNavigation(async () => show())
+      show()
+      return
+    }
     if (!driver?.canDriveWorkspace() || (intent === 'workbench' && source === 'workbench')) {
       set({
         page: destination,
         settingsIntent: intent,
         navigating: false,
         ...(destination === 'settings' ? {} : clearSettings),
+        ...(destination === 'workbench' ? clearTargets : {}),
       })
       return
     }
@@ -227,18 +250,24 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
     let ancestor = source
     let target: WorkspaceRef | undefined
     const parents = new Set<FixedPage>()
-    while (ancestor !== 'workbench' && !parents.has(ancestor) && (back || ancestor !== intent)) {
+    while (
+      ancestor !== 'workbench' &&
+      !parents.has(ancestor) &&
+      (back || fromWechat || ancestor !== intent)
+    ) {
       parents.add(ancestor)
       target = state[targetKeys[ancestor]]
       ancestor = pageOf(target)
-      if (back && destination !== 'wechat') break
+      if (back && !fromWechat) break
     }
     if (back || ancestor === intent) {
       for (const page of parents) changes[targetKeys[page]] = undefined
       if (parents.has('memory')) changes.memoryReturnLabel = undefined
     } else if (intent !== 'workbench') {
       const key = targetKeys[intent]
-      const origin = driver.captureReturnTarget(state[key])
+      // When opening Settings again over a covered fixed page, carry its
+      // original workbench through instead of capturing the fixed page itself.
+      const origin = fromWechat && parents.size ? target : driver.captureReturnTarget(state[key])
       if (pageOf(origin) !== intent) {
         changes[key] = origin
         if (intent === 'memory')
@@ -284,11 +313,7 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
       if (ticket !== request) return
       if (!opened) return failed()
       const actual = back ? (driver.workspacePage?.() ?? 'workbench') : intent
-      const page =
-        actual === 'workbench' &&
-        (destination === 'wechat' || (state.returnToWechat && target?.kind === 'local'))
-          ? 'wechat'
-          : actual
+      const page = actual === 'workbench' && state.returnToWechat ? 'wechat' : actual
       set({
         ...changes,
         ...(actual === 'workbench' ? clearTargets : {}),
@@ -313,7 +338,7 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
     clearMemoryFocusNote: () => set({ memoryFocusNoteId: undefined }),
     openWechat: () => {
       if (leaveBlocked(() => get().openWechat())) return
-      navigate('wechat', true)
+      navigate('wechat')
     },
     openHubWorkspace: () => {
       if (leaveBlocked(() => get().openHubWorkspace())) return
@@ -351,7 +376,19 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
       if (state.page === 'workbench' && state.settingsIntent === 'workbench' && !state.navigating)
         return
       if (leaveBlocked(() => get().showWorkbench(options))) return
+      // Settings files are already in a workbench. Keep its editor and the
+      // original project target when dismissing the inbox over that editor.
+      if (
+        state.page === 'wechat' &&
+        state.editingSettingsWorkspaceFile &&
+        !state.navigating &&
+        options?.restoreWorkspace !== false
+      ) {
+        set({ page: 'workbench' })
+        return
+      }
       const fixed =
+        state.page === 'wechat' ||
         state.page === 'settings' ||
         state.page === 'memory' ||
         state.settingsIntent === 'settings' ||

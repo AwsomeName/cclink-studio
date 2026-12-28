@@ -16,8 +16,8 @@ const descriptions: Record<InboxComponent, string> = {
   unavailable:
     '当前版本没有适用于这台电脑的微信只读组件，暂时无法建立新连接。无需自行下载或选择程序。',
   install:
-    '这是第三方开源工具，下载前请阅读风险。点「下载并启用」后，Studio 会从官方源下载并校验只读组件。',
-  repair: '只读组件需要修复。Studio 会重新下载并校验组件，然后请求读取权限。',
+    '这是第三方开源工具，下载前请阅读风险。点「下载组件」后，Studio 会从官方源下载并校验只读组件。',
+  repair: '只读组件需要修复。Studio 会重新下载并校验组件，完成后请手动连接。',
   managed: 'Studio 已下载并校验只读组件。首次使用需按下方说明在终端初始化一次，然后再连接。',
   external: '已检测到本机已有的微信读取程序。仅适用于已完成首次授权的账号，连接时请核对程序来源。',
 }
@@ -30,35 +30,28 @@ function LocalConnection({
   const { handle, status, message, busy, connect, end, refresh } = useStore(connection)
   const [component, setComponent] = useState<InboxComponent | 'checking' | 'failed'>('checking')
   const [checks, recheck] = useState(0)
-  const [riskOpen, setRiskOpen] = useState(false)
+  const [riskAction, setRiskAction] = useState<'install' | 'repair' | null>(null)
   const [initPath, setInitPath] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const issue = status === '读取异常'
+  const showGuide = busy === 'idle' && (!handle || issue)
   useEffect(() => {
-    if (handle || busy !== 'idle') return
+    if (!showGuide) return
     let live = true
     setComponent('checking')
-    void invoke({ action: 'inspect' }).then((result) => {
-      if (live) setComponent(result.kind === 'component' ? result.state : 'failed')
+    setInitPath(null)
+    void invoke({ action: 'inspect' }).then(async (result) => {
+      if (!live) return
+      setComponent(result.kind === 'component' ? result.state : 'failed')
+      // Only resolve the managed path for the guide. Never run the program here.
+      if (result.kind !== 'component' || result.state !== 'managed') return
+      const location = await invoke({ action: 'locate' })
+      if (live && location.kind === 'located') setInitPath(location.path)
     })
     return () => {
       live = false
     }
-  }, [handle, busy, checks])
-
-  // 已下载组件：解析可执行路径，用于首次初始化引导（不执行该程序）。
-  useEffect(() => {
-    if (component !== 'managed') {
-      setInitPath(null)
-      return
-    }
-    let live = true
-    void invoke({ action: 'locate' }).then((result) => {
-      if (live) setInitPath(result.kind === 'located' ? result.path : null)
-    })
-    return () => {
-      live = false
-    }
-  }, [component])
+  }, [showGuide, checks])
 
   const initCommand = initPath ? `sudo "${initPath}" init` : ''
   const copyInit = () => {
@@ -70,11 +63,18 @@ function LocalConnection({
   }
 
   const open = useAppPageStore((s) => s.openWechat)
-  const issue = status === '读取异常'
-  const badge = busy === 'preparing' ? '准备中' : busy === 'confirming' ? '等待确认' : status
+  const connectLabel = message ? '重试连接' : '连接微信'
+  const badge =
+    busy === 'preparing'
+      ? '准备中'
+      : busy === 'confirming'
+        ? '等待确认'
+        : !handle && component === 'managed'
+          ? '已下载'
+          : status
   const reason =
     busy === 'preparing'
-      ? 'Studio 正在准备并校验组件。取消连接不会启动微信读取。'
+      ? 'Studio 正在下载并校验组件，完成后不会自动连接。'
       : busy === 'confirming'
         ? '请在系统对话框中确认本次读取权限。'
         : handle
@@ -95,7 +95,7 @@ function LocalConnection({
         </span>
       </div>
       <p role={message ? 'alert' : undefined}>{message || reason}</p>
-      {component === 'managed' && initCommand && (
+      {showGuide && component === 'managed' && initCommand && (
         <div className="wx-init-guide">
           <strong>首次使用：在终端初始化一次</strong>
           <p>
@@ -115,7 +115,7 @@ function LocalConnection({
               开发者工具」勾选你的终端后重试。初始化只需一次。
             </li>
           </ul>
-          <p>完成后点「重新检查」，再点「连接微信」。</p>
+          <p>完成后点「{handle ? '重试读取' : connectLabel}」。</p>
         </div>
       )}
       <div className="wx-settings-actions">
@@ -135,10 +135,6 @@ function LocalConnection({
               断开连接
             </button>
           </>
-        ) : busy === 'preparing' ? (
-          <button type="button" className="settings-secondary-btn" onClick={() => end()}>
-            取消连接
-          </button>
         ) : busy === 'idle' && component !== 'checking' ? (
           <>
             {component !== 'unavailable' && component !== 'failed' && (
@@ -147,17 +143,15 @@ function LocalConnection({
                 className="settings-secondary-btn"
                 onClick={() =>
                   component === 'install' || component === 'repair'
-                    ? setRiskOpen(true)
+                    ? setRiskAction(component)
                     : void connect(component)
                 }
               >
                 {component === 'install'
-                  ? '下载并启用'
+                  ? '下载组件'
                   : component === 'repair'
-                    ? '修复并连接'
-                    : message
-                      ? '重试连接'
-                      : '连接微信'}
+                    ? '修复组件'
+                    : connectLabel}
               </button>
             )}
             <button
@@ -173,15 +167,15 @@ function LocalConnection({
           </>
         ) : null}
       </div>
-      {riskOpen && (
+      {riskAction && (
         <div
           className="wx-risk-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="下载并启用个人微信只读工具"
+          aria-label="下载个人微信只读工具"
         >
           <div className="wx-risk-modal">
-            <strong>下载并启用「个人微信只读」工具</strong>
+            <strong>下载「个人微信只读」工具</strong>
             <p>
               Studio 将从开源项目 wx-cli-again（官方 GitHub Release）下载只读查询工具（约 9
               MB），下载后校验文件指纹防止被篡改。它会读取你本机微信进程、提取数据库密钥，解密并只读你自己的聊天记录、好友和群。
@@ -197,7 +191,7 @@ function LocalConnection({
               <button
                 type="button"
                 className="settings-secondary-btn"
-                onClick={() => setRiskOpen(false)}
+                onClick={() => setRiskAction(null)}
               >
                 取消
               </button>
@@ -205,11 +199,11 @@ function LocalConnection({
                 type="button"
                 className="settings-secondary-btn wx-risk-confirm"
                 onClick={() => {
-                  setRiskOpen(false)
-                  void connect(component as InboxComponent)
+                  setRiskAction(null)
+                  void connect(riskAction)
                 }}
               >
-                我已了解，下载并启用
+                我已了解，{riskAction === 'repair' ? '修复组件' : '下载组件'}
               </button>
             </div>
           </div>
@@ -246,7 +240,7 @@ export function WechatSettings() {
       {connection ? (
         <LocalConnection connection={connection} />
       ) : (
-        <div className="wx-settings-card">请先切换到本地项目，再设置个人微信。</div>
+        <div className="wx-settings-card">微信连接暂不可用，请重新加载工作台。</div>
       )}
       <h3>读取范围</h3>
       <dl>
@@ -260,7 +254,9 @@ export function WechatSettings() {
         </div>
         <div>
           <dt>授权期限</dt>
-          <dd>只在当前本地项目有效。切换项目或重载工作台后需重新确认，微信换号前请先断开。</dd>
+          <dd>
+            本次授权在这台电脑上跨项目有效。断开连接、重载工作台、关闭窗口或退出应用后需重新确认。微信换号前请先断开。
+          </dd>
         </div>
       </dl>
     </section>

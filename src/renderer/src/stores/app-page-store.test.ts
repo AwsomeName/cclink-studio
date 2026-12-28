@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { localWorkspaceRef } from '@shared/workspace-ref'
+import { localWorkspaceRef, remoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import {
   reconcileFixedWorkspacePage,
   registerSettingsWorkspaceDriver,
+  registerSettingsLeaveGuard,
   useAppPageStore,
   waitForSettingsNavigationIdle,
 } from './app-page-store'
@@ -105,4 +106,107 @@ it('preserves the actual memory origin when a queued settings activation fails',
   app().showWorkbench()
   await waitForSettingsNavigationIdle()
   expect(restoreReturnWorkspace).toHaveBeenCalledExactlyOnceWith(origin)
+})
+
+it('opens WeChat over Settings without a remote reconnect, respects drafts and returns to the remote origin', async () => {
+  const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'fixture', path: '/remote' })
+  const settings = localWorkspaceRef('/settings')
+  let active: WorkspaceRef = remote
+  const restoreReturnWorkspace = vi.fn(async (target?: WorkspaceRef) => {
+    active = target!
+    return true
+  })
+  registerSettingsWorkspaceDriver({
+    canDriveWorkspace: () => true,
+    captureReturnTarget: () => active,
+    workspacePage: (ref = active) => (ref === settings ? 'settings' : 'workbench'),
+    openFixedWorkspace: async () => {
+      active = settings
+      return true
+    },
+    restoreReturnWorkspace,
+  })
+  app().openSettings()
+  await waitForSettingsNavigationIdle()
+  let retry!: () => void
+  const remove = registerSettingsLeaveGuard((proceed) => {
+    retry = proceed
+    return true
+  })
+  try {
+    app().openWechat()
+    expect(app().page).toBe('settings')
+  } finally {
+    remove()
+  }
+  retry()
+  expect(app().page).toBe('wechat')
+  expect(restoreReturnWorkspace).not.toHaveBeenCalled()
+  app().showWorkbench()
+  await waitForSettingsNavigationIdle()
+  expect(restoreReturnWorkspace).toHaveBeenCalledExactlyOnceWith(remote)
+  expect(app().page).toBe('workbench')
+  app().openWechat()
+  app().openSettings()
+  await waitForSettingsNavigationIdle()
+  app().showWorkbench()
+  await waitForSettingsNavigationIdle()
+  expect(active).toEqual(remote)
+  expect(app().page).toBe('wechat')
+})
+
+it('serializes WeChat clicks during a pending fixed workspace activation', async () => {
+  const memory = localWorkspaceRef('/memory')
+  let active = origin
+  let finish!: (value: boolean) => void
+  const activation = new Promise<boolean>((resolve) => {
+    finish = resolve
+  })
+  const restoreReturnWorkspace = vi.fn(async () => {
+    active = origin
+    return true
+  })
+  registerSettingsWorkspaceDriver({
+    canDriveWorkspace: () => true,
+    captureReturnTarget: () => active,
+    workspacePage: (ref = active) => (ref === memory ? 'memory' : 'workbench'),
+    openFixedWorkspace: async () => {
+      active = memory
+      return activation
+    },
+    restoreReturnWorkspace,
+  })
+  app().openMemory()
+  await Promise.resolve()
+  app().openWechat()
+  app().openWechat()
+  reconcileFixedWorkspacePage('memory', 'workbench')
+  finish(true)
+  await waitForSettingsNavigationIdle()
+  expect(app().page).toBe('wechat')
+  expect(restoreReturnWorkspace).not.toHaveBeenCalled()
+  app().showWorkbench()
+  await waitForSettingsNavigationIdle()
+  expect(restoreReturnWorkspace).toHaveBeenCalledExactlyOnceWith(origin)
+  expect(app().page).toBe('workbench')
+})
+
+it('returns to the open settings file without losing its project return target', () => {
+  const restoreReturnWorkspace = vi.fn(async () => true)
+  registerSettingsWorkspaceDriver({
+    canDriveWorkspace: () => true,
+    captureReturnTarget: () => origin,
+    workspacePage: () => 'settings',
+    openFixedWorkspace: async () => true,
+    restoreReturnWorkspace,
+  })
+  useAppPageStore.setState({ editingSettingsWorkspaceFile: true, settingsReturnTarget: origin })
+  app().openWechat()
+  app().showWorkbench()
+  expect(app()).toMatchObject({
+    page: 'workbench',
+    editingSettingsWorkspaceFile: true,
+    settingsReturnTarget: origin,
+  })
+  expect(restoreReturnWorkspace).not.toHaveBeenCalled()
 })

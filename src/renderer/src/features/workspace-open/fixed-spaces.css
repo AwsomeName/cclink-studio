@@ -2,13 +2,7 @@
 .main-window[data-fixed-setup] > .status-bar,
 .main-window[data-fixed-setup]
   .app-topbar
-  :is(
-    [data-project-nav-button],
-    .gs-entry,
-    .wx-entry,
-    .app-topbar-bot-actions,
-    .app-topbar-agent-actions
-  ) {
+  :is([data-project-nav-button], .gs-entry, .app-topbar-bot-actions, .app-topbar-agent-actions) {
   display: none;
 }
 .fixed-space-entries {

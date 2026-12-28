@@ -103,6 +103,21 @@ const expired: InboxResult = {
   disconnected: true,
 }
 
+// A subframe loading a preview does not replace the trusted workbench document.
+function watchWorkbench(sender: WebContents, invalidate: () => void) {
+  const navigate = (event: Electron.WebContentsDidStartNavigationEventParams) => {
+    if (event.isMainFrame && !event.isSameDocument) invalidate()
+  }
+  sender.on('did-start-navigation', navigate)
+  sender.once('render-process-gone', invalidate)
+  sender.once('destroyed', invalidate)
+  return () => {
+    sender.off('did-start-navigation', navigate)
+    sender.off('render-process-gone', invalidate)
+    sender.off('destroyed', invalidate)
+  }
+}
+
 export class InboxReader {
   private leases = new Map<string, Lease>()
   private connecting = false
@@ -155,11 +170,10 @@ export class InboxReader {
     this.connecting = true
     let releaseComponent: (() => void) | undefined
     let retained = false
-    let navigated = false
-    const invalidate = () => {
-      navigated = true
-    }
-    sender.once('did-start-loading', invalidate)
+    let invalidated = false
+    const stopWatching = watchWorkbench(sender, () => {
+      invalidated = true
+    })
     try {
       const managed = this.managed()
       let executable: string | undefined
@@ -175,7 +189,7 @@ export class InboxReader {
         if (!executable) return unavailable
       }
       const stamp = await fingerprint(executable)
-      if (navigated || sender.isDestroyed() || this.disposed) return { kind: 'cancelled' }
+      if (invalidated || sender.isDestroyed() || this.disposed) return { kind: 'cancelled' }
       const result = await dialog.showMessageBox({
         type: 'question',
         title: '个人微信',
@@ -184,12 +198,12 @@ export class InboxReader {
           (managed
             ? 'Studio 已校验本机只读组件。'
             : '将运行本机已有的外部程序。请仅在信任此程序时允许。\n' + executable) +
-          '\n\n读取好友、会话、群成员和消息。返回工作台后仅刷新会话摘要。可在个人微信设置中断开，切换项目后停止读取。',
+          '\n\n读取好友、会话、群成员和消息。返回工作台后仅刷新会话摘要。本次授权在这台电脑上跨项目有效。在个人微信设置中断开、重载工作台、关闭窗口或退出应用后失效。',
         buttons: ['取消', '允许本次读取'],
         defaultId: 0,
         cancelId: 0,
       })
-      if (result.response !== 1 || navigated || sender.isDestroyed() || this.disposed)
+      if (result.response !== 1 || invalidated || sender.isDestroyed() || this.disposed)
         return { kind: 'cancelled' }
       const handle = randomUUID()
       const abort = new AbortController()
@@ -197,8 +211,7 @@ export class InboxReader {
         if (!this.leases.delete(handle)) return
         abort.abort()
         releaseComponent?.()
-        sender.off('destroyed', release)
-        sender.off('did-start-loading', release)
+        stopLeaseWatch()
       }
       this.leases.set(handle, {
         sender,
@@ -210,14 +223,13 @@ export class InboxReader {
         sessions: new Map(),
         release,
       })
-      sender.once('destroyed', release)
-      sender.once('did-start-loading', release)
+      const stopLeaseWatch = watchWorkbench(sender, release)
       retained = true
       return { kind: 'connected', handle }
     } catch {
       return { kind: 'error', message: '微信组件不可用，请在个人微信设置中重新检查。' }
     } finally {
-      sender.off('did-start-loading', invalidate)
+      stopWatching()
       if (!retained) releaseComponent?.()
       this.connecting = false
     }

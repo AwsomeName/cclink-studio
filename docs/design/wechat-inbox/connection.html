@@ -320,7 +320,7 @@
         </div>
         <div>
           <dt>授权期限</dt>
-          <dd>只在当前本地项目有效。切换项目或重载工作台后需重新确认。</dd>
+          <dd>本机跨项目有效。断开、重载工作台、关闭窗口或退出后需重新确认。</dd>
         </div>
       </dl>
       <details>
@@ -346,8 +346,8 @@
   <footer>
     <label for="scene">预览场景</label
     ><select id="scene">
-      <option value="blocked">当前 Mac · 首次授权受限</option>
-      <option value="ready">可连接 · 缺少组件</option>
+      <option value="blocked">无可用组件</option>
+      <option value="ready">尚未下载</option>
       <option value="consent">组件就绪 · 等待确认</option>
       <option value="failed">组件下载失败</option>
       <option value="connected">已连接</option>
@@ -361,15 +361,8 @@
     let page = 'config',
       state = 'blocked'
     const states = {
-      blocked: [
-        '未连接',
-        '当前版本暂不支持在这台 Mac 上完成首次微信授权。无需自行下载或选择程序。',
-      ],
-      ready: [
-        '未连接',
-        '连接时，Studio 会自动准备所需组件。你可以在读取前确认权限。',
-        ['连接微信', 'prepare'],
-      ],
+      blocked: ['未连接', '本机暂无可用组件。'],
+      ready: ['未连接', '下载并校验后，请按说明自行初始化，再手动连接。', ['下载组件', 'prepare']],
       prepare: ['准备中', '正在准备并校验微信组件。此时不会读取微信数据。', ['取消', 'ready']],
       failed: [
         '准备失败',
@@ -382,7 +375,7 @@
         ['允许本次读取', 'query'],
         ['取消', 'prepared'],
       ],
-      prepared: ['未连接', '微信组件已就绪。连接前需要确认本次读取范围。', ['连接微信', 'consent']],
+      prepared: ['已下载', '首次使用请先完成初始化，再点「连接微信」。', ['连接微信', 'consent']],
       query: ['正在检查', '正在检查能否读取会话和联系人。', ['断开连接', 'prepared']],
       connected: [
         '已连接',
@@ -390,7 +383,7 @@
         ['打开收件箱', 'inbox'],
         ['断开连接', 'prepared'],
       ],
-      remote: ['不可用', '请先切换到本地项目，再设置个人微信。', ['返回工作台', 'home']],
+      remote: ['已下载', '远程项目也使用这台电脑的个人微信。', ['连接微信', 'consent']],
     }
     function show(target) {
       if (target in states) {
@@ -400,7 +393,6 @@
       const config = page === 'config',
         connected = state === 'connected'
       for (const id of ['config', 'inbox', 'home']) el(id).hidden = page !== id
-      el('wechat').hidden = state === 'remote'
       el('nav').hidden = !config
       el('bar').hidden = page === 'home'
       el('heading').textContent = config ? 'Studio 设置' : '个人微信'
@@ -428,7 +420,7 @@
       el('advance').hidden = !config || !['prepare', 'query'].includes(state)
       el('advance').textContent = state === 'prepare' ? '预览校验通过' : '预览读取成功'
     }
-    el('advance').onclick = () => show(state === 'prepare' ? 'consent' : 'connected')
+    el('advance').onclick = () => show(state === 'prepare' ? 'prepared' : 'connected')
     el('scene').onchange = () => show(el('scene').value)
     el('manage').onclick = () => show('config')
     el('settings').onclick = () => show(page === 'config' ? 'home' : 'config')

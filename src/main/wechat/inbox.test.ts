@@ -111,8 +111,46 @@ describe('WeChat component and consent', () => {
     expect(release).toHaveBeenCalledTimes(2)
     await reader.request(window, { action: 'connect' })
     window.emit('did-start-loading')
-    reader.dispose()
+    window.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+    window.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+    expect(release).toHaveBeenCalledTimes(2)
+    window.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
     expect(release).toHaveBeenCalledTimes(3)
+    for (const event of ['render-process-gone', 'destroyed']) {
+      await reader.request(window, { action: 'connect' })
+      window.emit(event)
+      expect(window.listenerCount('did-start-navigation')).toBe(0)
+      expect(window.listenerCount('destroyed')).toBe(0)
+      expect(window.listenerCount('render-process-gone')).toBe(0)
+    }
+    expect(release).toHaveBeenCalledTimes(5)
+    reader.dispose()
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
   })
+  it.for(['preview', 'reload', 'render-process-gone', 'destroyed'])(
+    'checks %s while consent is pending',
+    async (event, { onTestFinished }) => {
+      const dir = await mkdtemp(join(tmpdir(), 'inbox-pending-'))
+      onTestFinished(() => rm(dir, { recursive: true, force: true }))
+      const executable = join(dir, 'reader')
+      await writeFile(executable, '', { mode: 0o700 })
+      const { reader, release } = setup('healthy', executable)
+      const window = sender()
+      dialog.showMessageBox.mockImplementationOnce(async () => {
+        window.emit('did-start-loading')
+        window.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+        window.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+        if (event === 'reload')
+          window.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+        else if (event !== 'preview') window.emit(event)
+        return { response: 1 }
+      })
+      const result = await reader.request(window, { action: 'connect' })
+      expect(result.kind).toBe(event === 'preview' ? 'connected' : 'cancelled')
+      expect(release).toHaveBeenCalledTimes(event === 'preview' ? 0 : 1)
+      reader.dispose()
+      expect(release).toHaveBeenCalledOnce()
+      expect(window.listenerCount('did-start-navigation')).toBe(0)
+    },
+  )
 })

@@ -1,4 +1,4 @@
-import { createContext } from 'react'
+import { createContext, useLayoutEffect, useState } from 'react'
 import { createStore } from 'zustand/vanilla'
 import type { InboxComponent, InboxRequest, InboxResult } from '@shared/wechat-inbox'
 
@@ -13,14 +13,15 @@ export const WECHAT_RISK_POINTS = [
 ] as const
 
 export const WECHAT_RISK_CONFIRM =
-  '下载并启用「个人微信只读」工具？\n\n' +
+  '下载「个人微信只读」工具？\n\n' +
   WECHAT_RISK_POINTS.map((p, i) => `${i + 1}. ${p}`).join('\n\n') +
   '\n\n只在你信任该工具、且用于读取自己的数据时继续。'
 export async function invoke(request: InboxRequest): Promise<InboxResult> {
   try {
     return await window.cclinkStudio.wechat.inbox(request)
   } catch {
-    return { kind: 'error', message: '工作台连接中断，请重新检查。', disconnected: true }
+    // Only the reader can report an expired handle. A failed call can be retried.
+    return { kind: 'error', message: '工作台请求失败，请重试。' }
   }
 }
 
@@ -38,7 +39,13 @@ type Connection = {
 
 const release = (handle: string) => void invoke({ action: 'disconnect', handle })
 
-// One ephemeral connection per local workspace. No message content enters the store.
+// One ephemeral connection per workbench window. No message content enters the store.
+export function useWechatConnection() {
+  const [connection] = useState(createWechatConnection)
+  useLayoutEffect(() => () => connection.getState().end(), [connection])
+  return connection
+}
+
 export function createWechatConnection() {
   let generation = 0
   return createStore<Connection>((set, get) => ({
@@ -69,6 +76,9 @@ export function createWechatConnection() {
             })
             return
           }
+          // Installation does not establish consent. Settings re-inspects the component.
+          set({ busy: 'idle' })
+          return
         } catch {
           if (generation === current)
             set({ busy: 'idle', message: '组件管理暂不可用，请稍后重试。' })

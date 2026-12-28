@@ -8,7 +8,7 @@ import {
   runNewConversationCommand,
 } from './features/agent-conversations/project-conversations'
 import { useStore } from 'zustand'
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import {
   useAgentStore,
@@ -105,7 +105,7 @@ import { HostAgentBanner } from './features/hosts/HostAgentBanner'
 import { HubProvider, useHub } from './features/project-hub/hub-context'
 import { HubTools, HubSidebarContent } from './features/project-hub/ProjectHub'
 import {
-  createWechatConnection,
+  useWechatConnection,
   WechatConnectionContext,
 } from './features/wechat-inbox/wechat-connection'
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
@@ -328,14 +328,9 @@ function MainLayout(): React.ReactElement {
   const executeCommand = useCommandStore((s) => s.executeCommand)
   const workspaceOpen = useWorkspaceOpenStore((s) => s.open)
   const closeWorkspaceOpen = useWorkspaceOpenStore((s) => s.close)
-  const wechatScope = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
-  const wechat = useMemo(() => createWechatConnection(), [wechatScope])
+  const wechat = useWechatConnection()
   const wechatStatus = useStore(wechat, (s) => s.status)
-  useLayoutEffect(() => () => wechat.getState().end(), [wechat])
-  const inWechat = appPage === 'wechat' && activeWorkspaceRef.kind === 'local'
-  useEffect(() => {
-    if (appPage === 'wechat' && !inWechat) useAppPageStore.getState().showWorkbench()
-  }, [appPage, inWechat])
+  const inWechat = appPage === 'wechat'
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = isProjectNavPanel(activePanel)
@@ -419,11 +414,11 @@ function MainLayout(): React.ReactElement {
   const agentCovered = supervising || searchAgentOpen || agentYields
   const agentInRight =
     !agentCovered && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))
-  const otherPage = inSettings || inWechat || inMemory
   // Unbound spaces cover the whole project until their normal workspace transition commits.
   const fixedSetup = useFixedSpacesStore((s) => {
+    if (inWechat) return
     if (s.setup) return 'company'
-    if (s.firstUse && !otherPage) return 'personal'
+    if (s.firstUse && !inSettings && !inMemory) return 'personal'
   })
   const firstUseBusy = useFixedSpacesStore((s) => s.firstUseBusy)
   const workbenchCovered = inWechat || !!fixedSetup
@@ -658,7 +653,7 @@ function MainLayout(): React.ReactElement {
           // Project buttons own their transition. Reconcile only after it commits,
           // so a cancelled open keeps the current page and its return chain.
           if (
-            (leavingSettings || inMemory) &&
+            (leavingSettings || inMemory || (inWechat && fixedPage !== 'workbench')) &&
             button.closest('.project-strip-item,.project-history-item')
           )
             return
@@ -734,9 +729,7 @@ function MainLayout(): React.ReactElement {
         />
         <SearchEntry />
         <div className="app-topbar-right">
-          {activeWorkspaceRef.kind === 'local' && (
-            <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
-          )}
+          <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
           <div className="app-topbar-global-group" role="group" aria-label="记忆、设置与账号">
             <button
               type="button"
@@ -876,16 +869,9 @@ function MainLayout(): React.ReactElement {
       )}
       <OwnerBackground />
       <HostsRuntime />
-      <WechatConnectionContext.Provider value={wechatScope === null ? null : wechat}>
-        {wechatScope !== null && (
-          <WechatInbox
-            key={wechatScope}
-            visible={inWechat}
-            entryRef={wechatEntry}
-            connection={wechat}
-          />
-        )}
-        <CompanySpaceDialog />
+      <WechatConnectionContext.Provider value={wechat}>
+        <WechatInbox visible={inWechat} entryRef={wechatEntry} connection={wechat} />
+        <CompanySpaceDialog suspended={inWechat} />
         <PersonalFirstUseOverlay visible={fixedSetup === 'personal'} />
         <HubProvider active={hubWorkspace}>
           <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>

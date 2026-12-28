@@ -10,7 +10,11 @@ import { useFloatingSurfaceRegistration } from '../../components/common/floating
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import './fixed-spaces.css'
 
-export function CompanySpaceDialog(): React.ReactElement | null {
+export function CompanySpaceDialog({
+  suspended = false,
+}: {
+  suspended?: boolean
+}): React.ReactElement | null {
   const request = useFixedSpacesStore((state) => state.setup)
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const [candidates, setCandidates] = useState<CompanySpaceCandidate[]>([])
@@ -25,8 +29,8 @@ export function CompanySpaceDialog(): React.ReactElement | null {
   const close = (): void => {
     if (!busy) useFixedSpacesStore.setState({ setup: null })
   }
-  useFloatingSurfaceRegistration(Boolean(request))
-  useEscapeDismiss(Boolean(request), close)
+  useFloatingSurfaceRegistration(Boolean(request) && !suspended)
+  useEscapeDismiss(Boolean(request) && !suspended, close)
   useEffect(() => {
     if (!request) return
     let disposed = false
@@ -62,7 +66,7 @@ export function CompanySpaceDialog(): React.ReactElement | null {
       }
     }
   }, [request])
-  if (!request) return null
+  if (!request || suspended) return null
   const candidate = candidates.find((item) => item.workspacePath === selected)
   const replacingPersonal = Boolean(
     candidate?.projectId && candidate.projectId === spaces?.personal?.projectId,

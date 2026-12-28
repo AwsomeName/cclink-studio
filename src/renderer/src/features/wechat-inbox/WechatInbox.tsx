@@ -526,7 +526,13 @@ export function WechatInbox({
         ) : (
           <div className="wx-welcome">
             <IconConversation size={40} />
-            <h2>{busy === 'idle' ? '微信尚未连接' : '正在连接微信'}</h2>
+            <h2>
+              {busy === 'preparing'
+                ? '正在准备微信组件'
+                : busy === 'idle'
+                  ? '微信尚未连接'
+                  : '正在连接微信'}
+            </h2>
             <span>请在 Studio 设置中管理个人微信连接和读取权限。</span>
             <div>
               <button type="button" className="wx-primary" onClick={openSettings}>

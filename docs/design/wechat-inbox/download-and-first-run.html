@@ -68,34 +68,34 @@
           <div class="desc">从官方开源项目按需下载 · 约 9 MB</div>
         </div>
         <span class="spacer"></span>
-        <button class="btn-primary btn-sm">下载并启用</button>
+        <button class="btn-primary btn-sm">下载组件</button>
       </div>
 
       <div class="row">
         <span class="dot"></span>
         <div>
-          <div class="name">个人微信只读组件 <span class="tag">已下载 · 待初始化</span></div>
+          <div class="name">个人微信只读组件 <span class="tag">已下载</span></div>
           <div class="desc">请在终端完成一次 sudo wx init</div>
         </div>
         <span class="spacer"></span>
-        <button class="btn-ghost btn-sm">重新检查</button>
+        <button class="btn-ghost btn-sm">连接微信</button>
       </div>
 
       <div class="row">
         <span class="dot ok"></span>
         <div>
-          <div class="name">个人微信只读组件 <span class="tag" style="color:var(--ok);border-color:var(--ok)">已就绪</span></div>
-          <div class="desc">wx 0.6.4 · 已校验 · 密钥可用</div>
+          <div class="name">个人微信只读组件 <span class="tag" style="color:var(--ok);border-color:var(--ok)">已连接</span></div>
+          <div class="desc">会话与联系人均读取成功</div>
         </div>
         <span class="spacer"></span>
-        <button class="btn-primary btn-sm">连接微信</button>
+        <button class="btn-primary btn-sm">打开收件箱</button>
       </div>
-      <div class="note">点「下载并启用」弹出右侧风险卡片；下载成功后显示首次初始化面板。</div>
+      <div class="note">点「下载组件」弹出右侧风险卡片；下载成功后显示首次初始化面板。</div>
     </div>
 
     <!-- 中列：风险确认卡片 -->
     <div class="card">
-      <div class="card-head">⚠️ 下载并启用「个人微信只读」工具</div>
+      <div class="card-head">⚠️ 下载「个人微信只读」工具</div>
       <div class="card-body">
         <p>Studio 将从开源项目 <code>wx-cli-again</code>（官方 GitHub Release）下载只读查询工具 <code>wx</code>（约 9 MB），下载后校验文件指纹防止被篡改。它会读取你<b>本机</b>微信进程、提取数据库密钥，解密并<b>只读你自己</b>的聊天记录、好友和群。</p>
         <p class="muted">使用前请了解：</p>
@@ -109,7 +109,7 @@
       </div>
       <div class="actions">
         <button class="btn-ghost">取消</button>
-        <button class="btn-primary">我已了解，下载并启用</button>
+        <button class="btn-primary">我已了解，下载组件</button>
       </div>
     </div>
 
@@ -125,11 +125,11 @@
           <li>若失败：到「系统设置 → 隐私与安全性 → 开发者工具」勾选你的终端后重试。</li>
           <li>初始化只需一次；之后 Studio 查询不再需要管理员密码。</li>
         </ol>
-        <p class="muted">完成后点「重新检查」，就绪会显示「已就绪」，再点「连接微信」。</p>
+        <p class="muted">完成后点「连接微信」。若已有授权，点「重试读取」。</p>
       </div>
       <div class="actions">
         <button class="btn-ghost">查看帮助</button>
-        <button class="btn-primary">重新检查</button>
+        <button class="btn-primary">连接微信</button>
       </div>
     </div>
 
