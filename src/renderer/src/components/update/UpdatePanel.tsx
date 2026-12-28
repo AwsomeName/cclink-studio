@@ -244,7 +244,11 @@ export function UpdatePanel(): React.ReactElement | null {
           {(manualInstallerError || (snapshot.phase === 'readyToInstall' && snapshot.error)) && (
             <div className="update-error" role="alert">
               <strong>{manualInstallerError ?? snapshot.error?.userMessage}</strong>
-              <span>当前版本不会被替换；可以直接重试。</span>
+              <span>
+                {snapshot.error?.retryable === false
+                  ? '当前版本不会被替换。'
+                  : '当前版本不会被替换；可以直接重试。'}
+              </span>
             </div>
           )}
 

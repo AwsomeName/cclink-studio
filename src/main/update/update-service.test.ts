@@ -1453,7 +1453,11 @@ describe('current App identity does not determine downloaded asset validity', ()
         expect(service.getSnapshot()).toMatchObject({
           phase: 'readyToInstall',
           availableRelease: summary,
-          error: { code: 'install_blocked', userMessage: expect.stringContaining('官方基线') },
+          error: {
+            code: 'install_blocked',
+            userMessage: expect.stringContaining('没有官方签名'),
+            retryable: mode !== 'manual',
+          },
         })
         await expect(fs.readFile(join(directory, 'studio-arm64.dmg'))).resolves.toEqual(data)
         await expect(fs.stat(join(directory, 'verified.json'))).resolves.toBeDefined()

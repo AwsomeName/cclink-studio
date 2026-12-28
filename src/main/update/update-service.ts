@@ -647,7 +647,9 @@ export class UpdateService {
       const mapped = new UpdateOperationError(
         failure.code,
         failure.message,
-        !invalidAsset || failure.code === 'download_corrupt',
+        // A build without the official signature fails identically on every attempt.
+        failure.code !== 'install_blocked' &&
+          (!invalidAsset || failure.code === 'download_corrupt'),
       )
       if (invalidAsset) {
         await this.updateCache.invalidate(candidate).catch(() => undefined)

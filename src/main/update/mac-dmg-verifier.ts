@@ -114,7 +114,7 @@ export class MacDmgVerifier implements VerifiedDmgInspector {
       ) {
         throw new UpdateAssetVerificationError(
           'install_blocked',
-          '当前安装无法作为可信更新来源，请先手工安装官方基线后再更新',
+          '当前 Studio 没有官方签名（可能是本地打包版），无法在应用内更新。请从 GitHub Release 下载官方安装包，手工安装一次',
         )
       }
       return identity

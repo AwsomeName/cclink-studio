@@ -57,6 +57,20 @@ import { UpdatePanel } from './UpdatePanel'
 
 vi.stubGlobal('React', React)
 
+describe('UpdatePanel installer error hint', () => {
+  it.each([true, false])('只在可重试时提示直接重试 retryable=%s', (retryable) => {
+    updateState.panelOpen = true
+    updateState.snapshot = {
+      ...updateState.snapshot,
+      phase: 'readyToInstall',
+      error: { code: 'install_blocked', userMessage: '当前 Studio 没有官方签名', retryable },
+    }
+    const html = renderToStaticMarkup(<UpdatePanel />)
+    expect(html).toContain('当前版本不会被替换')
+    expect(html.includes('可以直接重试')).toBe(retryable)
+  })
+})
+
 describe('UpdatePanel native browser occlusion', () => {
   beforeEach(() => {
     useEscapeDismiss.mockClear()
