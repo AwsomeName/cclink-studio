@@ -2923,10 +2923,19 @@ async function main() {
       .locator('.web-resource-row-open')
       .evaluate((element) => element.click())
     await showBrowserToolbar(page)
-    const activeBrowserTabId = await page.evaluate(async () => {
-      const { useTabStore } = await import('/src/stores/tab-store.ts')
-      return useTabStore.getState().activeTabId
-    })
+    const activeBrowserTabHandle = await waitForAsyncFunction(
+      page,
+      async () => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        const state = useTabStore.getState()
+        const tab = state.tabs.find((candidate) => candidate.id === state.activeTabId)
+        return tab?.type === 'browser' && tab.webResourceRef?.accountId ? tab.id : false
+      },
+      undefined,
+      { timeout: 10_000 },
+    )
+    const activeBrowserTabId = await activeBrowserTabHandle.jsonValue()
+    await activeBrowserTabHandle.dispose()
     assert(activeBrowserTabId, 'saved account Browser Tab is not active')
     // The floating options menu detaches the native View. Measure the live page first.
     const waitForAttached = async () => {

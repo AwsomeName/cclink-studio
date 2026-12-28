@@ -51,7 +51,10 @@ it.each([true, false])(
         }),
     )
     const data = { sessions: [], machineName: 'demo', chatEnabled: true, link: 'online' as const }
-    const harnesses = [{ id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false }]
+    const harnesses = [
+      { id: 'codex', name: 'Codex', ready: true, verified: true },
+      { id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false },
+    ]
     const confirm = vi.spyOn(window, 'confirm')
     Object.defineProperty(window, 'cclinkStudio', {
       configurable: true,
