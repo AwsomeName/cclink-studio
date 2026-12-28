@@ -22,7 +22,7 @@
 
 - **相同定位的产品逻辑禁止维护两套代码。** 提方案、画原型或修 bug 前，先查同类功能的实际调用链，明确哪些逻辑已有实现、哪些是业务差异。发现同一操作在不同入口表现不一致，先查实现在哪里分叉。
 - 共同行为必须走同一条执行路径，复用同一套状态管理、生命周期、持久化和恢复机制。现有实现缺少能力时，扩展或提取共用逻辑。业务差异通过参数、配置或策略表达，保留各自的数据和权限边界。禁止只复用界面、在底层另写一套流程。
-- 例如「我的空间」「我的公司」「项目管理」作为固定入口，必须共用工作空间激活、切换、会话绑定和现场恢复机制。项目管理的汇总来源、只读问答和远程隔离属于业务差异，不能让用户先切到另一个本地项目才能使用。
+- 例如「我的空间」「我的公司」「项目管理」「主机」「Studio 设置」等固定入口，必须共用工作空间激活、切换、会话绑定和现场恢复机制。项目管理的汇总来源、只读问答和远程隔离属于业务差异，不能让用户先切到另一个本地项目才能使用。
 - 发现已有重复实现时，本次涉及的共同行为应收敛到同一实现，禁止在两处长期同步打补丁。验收时用同一组操作覆盖各入口，核对共同行为一致、各自数据隔离、权限未扩大。
 
 ## 产品交付纪律
@@ -82,7 +82,7 @@
 - `docs/architecture.md` 的“架构宪法”是所有方案、实现和评审的最高工程约束。
 - `docs/stabilization.md` 定义的 S0-S4 已关闭，当前 `main` 是稳定基线。允许按模块受控开发新功能，但不得重新引入跨能力硬依赖、第二状态所有者、生命周期分叉、重复 IPC 契约或未经验证的权限扩张。
 - 新功能开始实现前，必须明确能力边界、失败降级、状态所有者、生命周期、权限面、人工确认点、诊断方式和验证方式。
-- 统一上下文操作遵守 `docs/features/context-action-system.md`；M1 完成前不得继续为新区域添加独立右键菜单实现。
+- 统一上下文操作遵守 `docs/features/context-action-system.md`（M1–M5 已完成）；禁止为新区域添加独立右键菜单实现。
 - 需要违反架构宪法时，先在 `docs/decisions/` 提交 ADR；没有 ADR 不得把例外实现成新默认模式。
 - **Codex 可以编写 ADR**（2026-12-15 用户决定）。需要新 ADR 时，Codex 可直接在 `docs/decisions/` 起草并更新索引。未定稿的方案标记为 `proposed`，不得自行将提案当作已接受的架构例外。未经用户确认，不得删除已有 ADR、改写已接受的结论或移除已确认的入口和能力。
 - `pnpm verify` 或受影响 smoke 未通过时，不得宣称功能完成或可交付。
@@ -115,11 +115,12 @@
 - VSCode 风格布局：Activity Bar、Sidebar、Workbench、Agent Panel、Status Bar。
 - 内嵌浏览器和 Playwright 自动化。
 - Markdown/Tiptap 编辑器和本地文件读写。
-- 本地 Agent：默认本机 Codex，另有 Studio 内置 Claude 和本机 Claude；MCP 工具系统和权限确认。
-- Bot 与交办：Bot 归属项目，持续负责交办，可用本机 agy 处理部分步骤（代码里叫 Owner，ADR 0038–0056）。
-- 工作模式：五种短工作（`.work.md`）和长期任务（`.longterm.md`）（ADR 0035）。
-- KiCad 原理图与电路板编辑，以及 Altium、Gerber 只读预览。
-- 我的空间、我的公司、项目首页与项目日志、项目同步、科技日报、语音输入与本地朗读。
+- 本地 Agent：默认本机 Codex，另有 Studio 内置 Claude、本机 Claude（ADR 0050）、OpenCode（ADR 0067）和本机 agy 普通会话算力位（ADR 0092）；支持 MCP 工具系统、统一权限确认与本地会话委派／共享 worktree 并行（ADR 0099）。
+- Bot 与交办：独立项目交办底座（ADR 0097）与统一无状态督导 Bot 内核（ADR 0096，`BotSupervisorRuntime`，含项目级 Bot 与主机级全局 Bot，旧实现兼容保留 Owner 命名）。
+- 工作模式与内容生产：五种短工作（`.work.md`）、长期任务（`.longterm.md`）（ADR 0035）、自定义工作模式、文章发布中心、AI 视频与媒体制作。
+- 硬件与工程视图：KiCad 原理图与电路板编辑，Altium、Gerber 只读预览，以及 3D 结构／零件设计（STEP/CAD 预览与编辑）。
+- 固定入口与工作台能力：「我的空间」「我的公司」「项目管理」「主机」「Studio 设置」（ADR 0094）及自定义侧栏能力（ADR 0083）；项目首页与项目日志、项目同步、科技日报、定时任务、可配置快捷键、语音输入与本地朗读。
+- 多主机算力与连接：多主机算力位与额度看板、局域网目录共享、noVNC 远程桌面标签页试验。
 - 本地 Terminal，本地工作区和标签页恢复。
 - 本地数据源只读查询，凭证只由用户本机配置和管理。
 - Android 真机连接：只支持用户自有 USB 或 Wi-Fi ADB 真机。
@@ -141,10 +142,10 @@
 
 除 CCLink 外，Studio 也能连接用户自己的 CodexHost（ADR 0045），不需要 CCLink 登录：
 
-- 已实现：配对和连接、打开远程项目、浏览／搜索／预览／下载文件、新建会话、发消息和图片、停止、审批、
-  回答提问、断线恢复、底栏显示远端额度。
-- 限制：远程文件只读（要改只能让远端 Agent 改），没有远程 Terminal，Bot 不能使用 CodexHost 算力位。
-- 会话和运行状态归 CodexHost，Studio 只做投影。真机验收范围和未验项见
+- 已实现：配对连接与多路由／Relay v2／本机远程访问、打开远程项目与远程目录 Git 克隆（ADR 0090）、浏览／搜索／预览／下载文件、只读 Git 状态／差异／提交历史（ADR 0085）、远端项目全部既有会话接续（ADR 0058）、新建会话、发消息和图片、选择并切换远端多 AI 算力位（ADR 0086）、停止、审批、回答提问、断线恢复、底栏显示远端额度、**直连主机远程交互 Terminal（ADR 0091）**及会话挂载终端上下文，以及本地会话按次委派 CodexHost（ADR 0100）。
+- 限制：远程文件只读（Host 无写 API，修改由远端 Agent 或远程 Terminal 执行）；Relay v2 和 Studio 共享文件夹不提供远程 Terminal；Bot 仍不能使用 CodexHost 算力位（ADR 0043 §4）。
+- 会话和运行状态归 CodexHost，Studio 只做投影。现行能力、限制与真机验收边界见
+  [CodexHost 远程项目与对话](docs/features/codexhost-integration.md)与
   [P2–P4 实现记录](docs/design/codexhost-conversation-2026-12-06/p4-implementation.md)。
 
 ## 不迁移范围
@@ -216,7 +217,7 @@ cclink-studio/
 - 命名：文件名 kebab-case，组件 PascalCase，函数/变量 camelCase。
 - Electron 安全：禁用 `nodeIntegration`，启用 `contextIsolation`。
 - 文件读写：渲染进程不得直连 Node.js，统一通过主进程 IPC。
-- Agent 后端：默认本机 Codex（用其自己的登录）；Claude 两套并行：Studio 内置 Claude 只用 Studio API Key，本机 Claude 用用户自己的登录（ADR 0050，已实现，待真人验收）。官方 runtime 通过官方集成层接入。
+- Agent 后端：默认本机 Codex（用其自己的登录）；Claude 两套并行：Studio 内置 Claude 只用 Studio API Key，本机 Claude 用用户自己的登录（ADR 0050，已实现，待真人验收）；另支持本机 OpenCode（ADR 0067）与本机 agy 普通会话算力位（ADR 0092，已实现，待真人验收）。官方 runtime 通过官方集成层接入。
 - UI：遵循 VSCode 风格工作台精神，优先键盘、清晰状态、可审计操作。
 
 ## 常用命令
@@ -229,6 +230,8 @@ pnpm lint
 pnpm test
 pnpm build
 pnpm verify
+pnpm deliver -- -m "说明" -- <files...>
+pnpm studio
 bash scripts/restart.sh restart
 bash scripts/restart.sh status
 ```
