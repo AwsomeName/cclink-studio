@@ -14,7 +14,7 @@ const fixture = vi.hoisted(() => ({
 }))
 vi.mock('../../stores/agent-store', () => ({ useAgentStore: () => fixture.conversations }))
 vi.mock('../../stores/tab-store', () => ({
-  useTabStore: { getState: () => ({ openTab: fixture.tab }) },
+  useTabStore: { getState: () => ({ openTab: fixture.tab }), subscribe: vi.fn(() => () => {}) },
 }))
 vi.mock('../../features/workspace-open/workspace-open-controller', () => ({
   openWorkspaceRef: fixture.open,

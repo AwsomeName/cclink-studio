@@ -95,7 +95,7 @@ useOpenProjectsStore.subscribe((next, previous) => {
 })
 
 // Scoped tabs survive hydration. Update parking synchronously before React can commit a new scope.
-useTabStore.subscribe((next, previous) => {
+useTabStore.subscribe?.((next, previous) => {
   if (next.tabScope === previous.tabScope && next.tabs === previous.tabs) return
   const scoped = next.tabs.filter(
     (tab) => tab.type === 'remote-desktop' && hostIdFromScope(tab.tabScope),
