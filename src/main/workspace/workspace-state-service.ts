@@ -4479,14 +4479,15 @@ export class WorkspaceStateService {
     workspacePath: string,
     edit?: CentralEdit,
   ): Promise<ProjectContext> {
-    this.assertProjectPath(await realpath(workspacePath), await realpath(app.getPath('home')))
+    const resolvedPath = await realpath(workspacePath)
+    this.assertProjectPath(resolvedPath, await realpath(app.getPath('home')))
     const disk = workspaceDirectoryIdentity(workspacePath)
     const previous = this.roots.get(workspacePath)
     if (!disk || (previous && previous.disk !== disk))
       throw Error('项目目录已被替换或不可用，已保留原记录')
     // Startup lookups and owner-specific snapshots can both create the same manifest.
     // Keep the original directory binding while waiting, then recheck before any write.
-    return this.enqueueWorkspaceMutation(`identity:${workspacePath}`, async () => {
+    return this.enqueueWorkspaceMutation(`identity:${resolvedPath}`, async () => {
       if (workspaceDirectoryIdentity(workspacePath) !== disk)
         throw Error('项目目录已被替换或不可用，已保留原记录')
       const context = await this.resolveProjectContext(workspacePath, edit)

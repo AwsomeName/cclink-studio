@@ -279,6 +279,80 @@ describe('WorkspaceStateService', () => {
     expect(await restarted.getLocalProjectId(a)).toBe(identity)
   })
 
+  it.each(['new project', 'copied project'])(
+    'settles one identity when a %s is first opened by concurrent requests',
+    async (kind) => {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      const metadata = join(workspaceB, '.cclink-studio')
+      let originalId: string | null = null
+      if (kind === 'copied project') {
+        await service.setSection(workspaceA, 'tabs', { activeTabId: 'original' })
+        originalId = await service.getLocalProjectId(workspaceA)
+        await mkdir(metadata)
+        await cp(join(workspaceA, '.cclink-studio', 'project.json'), join(metadata, 'project.json'))
+      }
+      const alias = join(await realpath(tempDir), 'alias-b')
+      await symlink(workspaceB, alias)
+      const [ids] = await Promise.all([
+        Promise.all(
+          Array.from({ length: 12 }, (_, i) =>
+            service.getLocalProjectId(i % 2 ? workspaceB : alias),
+          ),
+        ),
+        service.getSnapshot(workspaceB),
+        service.setSection(workspaceB, 'tabs', { activeTabId: 'first' }),
+        service.setSection(workspaceB, 'agentConversations', null, 'owner'),
+      ])
+      expect(new Set(ids).size).toBe(1)
+      expect(ids[0]).toBeTruthy()
+      expect(ids[0]).not.toBe(originalId)
+      const manifest = JSON.parse(await readFile(join(metadata, 'project.json'), 'utf8'))
+      expect(manifest.projectId).toBe(ids[0])
+      const files = await readdir(metadata)
+      expect(files.filter((name) => name.endsWith('.tmp'))).toEqual([])
+      if (originalId) {
+        expect(manifest.forkedFromProjectId).toBe(originalId)
+        // The only backup is the copied identity, never a second generated one.
+        const backup = JSON.parse(await readFile(join(metadata, 'project.json.bak'), 'utf8'))
+        expect(backup.projectId).toBe(originalId)
+      } else expect(files).not.toContain('project.json.bak')
+      await service.flush()
+      const restarted = new WorkspaceStateService()
+      await restarted.loadState()
+      expect(await restarted.getLocalProjectId(workspaceB)).toBe(ids[0])
+      expect((await restarted.getSnapshot(workspaceB)).sections.tabs).toEqual({
+        activeTabId: 'first',
+      })
+    },
+  )
+
+  it('retries first-open initialization after concurrent failures', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const metadata = join(workspaceA, '.cclink-studio')
+    const path = join(metadata, 'project.json')
+    const open = () =>
+      Promise.allSettled(Array.from({ length: 3 }, () => service.getLocalProjectId(workspaceA)))
+    await mkdir(metadata)
+    await writeFile(path, '{broken')
+    for (const result of await open())
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { message: expect.stringContaining('项目身份文件损坏') },
+      })
+    await rm(path)
+
+    // An unwritable folder opens without an identity, then recovers once it is writable.
+    fault.rename = path
+    for (const result of await open()) expect(result).toEqual({ status: 'fulfilled', value: null })
+    fault.rename = ''
+    const ids = (await open()).map((result) => result.status === 'fulfilled' && result.value)
+    expect(new Set(ids).size).toBe(1)
+    expect(ids[0]).toBe(JSON.parse(await readFile(path, 'utf8')).projectId)
+    await expect(stat(path + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('locates a project at its path, after a move by its id, or reports it missing (ADR 0042)', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
