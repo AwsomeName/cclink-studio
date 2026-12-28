@@ -39,7 +39,7 @@ import {
   hashMarkdownSnapshot,
   mapTopLevelSelectionToSource,
   type MarkdownDiagnostic,
-  type MarkdownSourceRange,
+  type MarkdownSelectionRange,
 } from '../../features/markdown/markdown-codec'
 import {
   MARKDOWN_REVEAL_RANGE_EVENT,
@@ -271,7 +271,7 @@ function MarkdownEditorSession({
       ? fileState.error
       : null
   const linkGrantVersion = useFsStore((state) => state.linkGrantVersion)
-  const [selectionRange, setSelectionRange] = useState<MarkdownSourceRange | null>(null)
+  const [selectionRange, setSelectionRange] = useState<MarkdownSelectionRange | null>(null)
   // ProseMirror keeps a selection after the editor loses focus, but nothing shows it any more;
   // the 添加到会话 bar only belongs to a selection the user can see.
   const [editorFocused, setEditorFocused] = useState(false)
@@ -563,22 +563,31 @@ function MarkdownEditorSession({
     )
   }, [editor, fileKey])
 
-  const currentWysiwygSelection = useCallback((): MarkdownSourceRange | null => {
+  const currentWysiwygSelection = useCallback((): MarkdownSelectionRange | null => {
     if (!editor) return null
     const { from, to } = editor.state.selection
     if (from === to) return null
-    let startIndex = 0
-    let endIndex = 0
-    let foundStart = false
-    editor.state.doc.forEach((node, offset, index) => {
-      const nodeStart = offset
-      const nodeEnd = offset + node.nodeSize
-      if (!foundStart && to > nodeStart && from < nodeEnd) {
-        startIndex = index
-        foundStart = true
+    // scanMarkdownBlocks skips blank lines. Neither the cursor paragraph
+    // appended after a table nor editable spacer paragraphs own a source block.
+    let blockCount = 0
+    let startIndex = -1
+    let endIndex = -1
+    let first = 0
+    let last = 0
+    const { doc } = editor.state
+    doc.forEach((node, offset) => {
+      if (node.type.name === 'paragraph' && !node.content.size) return
+      if (to > offset && from < offset + node.nodeSize) {
+        if (startIndex === -1) {
+          startIndex = blockCount
+          first = offset
+        }
+        endIndex = blockCount
+        last = offset + node.nodeSize
       }
-      if (to > nodeStart && from < nodeEnd) endIndex = index
+      blockCount++
     })
+    if (startIndex === -1) return null
     const reference = useEditorStore.getState().files[fileKeyRef.current]?.currentContent
     const markdown = serializeMarkdownEditorDocument(editor, reference)
     const selectedText = markdownSelectionText(editor.state.selection.content())
@@ -587,7 +596,8 @@ function MarkdownEditorSession({
       startIndex,
       endIndex,
       selectedText,
-      editor.state.doc.childCount,
+      blockCount,
+      () => serializeMarkdownEditorDocument(editor, undefined, doc.cut(first, last).toJSON()),
     )
     const mappingWarning = mapped.diagnostics.find(
       (diagnostic) => diagnostic.code === 'source-map-mismatch',
@@ -605,7 +615,7 @@ function MarkdownEditorSession({
         ])
       }
     }
-    if (!mapped.range) return null
+    if (!mapped.range || mapped.range.textOnly) return mapped.range
     const sourceLineOffset =
       useEditorStore.getState().files[fileKeyRef.current]?.sourceLineOffset ?? 0
     return sourceLineOffset > 0
@@ -709,7 +719,7 @@ function MarkdownEditorSession({
         save: () => saveRef.current(),
         runMarkdownAction: (action) => runMarkdownEditorAction(editor, action, openLinkEditor),
       },
-      { embedded },
+      { embedded, element: () => wrapperRef.current },
     )
   }, [
     closeFind,
@@ -1148,7 +1158,7 @@ function MarkdownEditorSession({
   )
 
   const sendSelectionToConversation = useCallback(
-    (range: MarkdownSourceRange) => {
+    (range: MarkdownSelectionRange) => {
       const workspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
       void executeCommand(SEND_SELECTION_COMMAND_ID, {
         source: 'toolbar',
@@ -1722,7 +1732,9 @@ function MarkdownEditorSession({
         // Pressing the bar must not blur the editor, or the bar would vanish before its click.
         <div className="markdown-selection-toolbar" onMouseDown={(event) => event.preventDefault()}>
           <span>
-            L{selectionRange.startLine}-L{selectionRange.endLine}
+            {selectionRange.textOnly
+              ? '仅选区文字'
+              : `L${selectionRange.startLine}-L${selectionRange.endLine}`}
           </span>
           {editor?.state.selection instanceof CellSelection && editor.isEditable && (
             <>

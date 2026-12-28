@@ -40,6 +40,10 @@ describe('workbench.save', () => {
 
 describe('workbench.find', () => {
   it('delegates editor find to the existing editor surface', () => {
+    useTabStore.setState({
+      tabs: [{ id: 'editor-1', type: 'editor', title: 'test', icon: '' }],
+      activeTabId: 'editor-1',
+    })
     const openFind = vi.fn()
     const unregister = registerEditorContextSurface('editor-1', {
       getSelectionText: () => '',
@@ -69,6 +73,8 @@ describe('workbench.find', () => {
     expect(command.enabled?.(context)).toMatchObject({ enabled: true })
     command.action(context)
     expect(openFind).toHaveBeenCalledOnce()
+    useTabStore.setState({ tabs: [], activeTabId: null })
+    expect(command.enabled?.(context)).toMatchObject({ enabled: false })
     unregister()
   })
 

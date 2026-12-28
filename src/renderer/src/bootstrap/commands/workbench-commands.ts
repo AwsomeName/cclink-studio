@@ -7,10 +7,7 @@ import type { Command } from '../../stores/command-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
-import {
-  getEditorContextSurface,
-  getEmbeddedEditorSurface,
-} from '../../features/context-actions/editor-context-surface'
+import { getActiveEditorSurface } from '../../features/context-actions/editor-context-surface'
 import { getTerminalContextSurface } from '../../features/context-actions/terminal-context-surface'
 import type { CommandContext } from '../../features/context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
@@ -23,15 +20,15 @@ import { getScheduledTaskDraft } from '../../features/scheduled-tasks/scheduled-
 function resolveFindSurface(
   context?: CommandContext,
 ): { openFind: () => void; moveFind?: (direction: 1 | -1) => void } | null | undefined {
-  if (context?.target?.kind === 'editor') {
-    return getEditorContextSurface(context.target.tabId)
+  if (context?.target?.kind === 'editor' || context?.target?.kind === 'markdown-selection') {
+    return getActiveEditorSurface(context.target.tabId)
   }
   if (context?.target?.kind === 'terminal') {
     return getTerminalContextSurface(context.target.sessionId)
   }
   const tab = useTabStore.getState().getActiveTab()
-  if (tab?.type === 'workspace-home') return getEmbeddedEditorSurface()
-  if (tab?.type === 'editor') return getEditorContextSurface(tab.id)
+  const editor = getActiveEditorSurface()
+  if (editor) return editor
   if (tab?.type === 'terminal' && tab.terminal?.sessionId) {
     return getTerminalContextSurface(tab.terminal.sessionId)
   }
@@ -160,8 +157,7 @@ export function createWorkbenchCommands(standard = false): Command[] {
       enabled: () => {
         const tab = useTabStore.getState().getActiveTab()
         const enabled =
-          (tab?.type === 'editor' && Boolean(getEditorContextSurface(tab.id)?.save)) ||
-          (tab?.type === 'workspace-home' && Boolean(getEmbeddedEditorSurface()?.save)) ||
+          Boolean(getActiveEditorSurface()?.save) ||
           (tab?.type === 'promotion' && Boolean(getWritingSave(tab))) ||
           (tab?.type === 'remote-file' && Boolean(getRemoteFileDraft(tab.id))) ||
           (tab?.type === 'media-production' && Boolean(getMediaProjectDraft(tab.id))) ||
@@ -171,16 +167,10 @@ export function createWorkbenchCommands(standard = false): Command[] {
       },
       action: async () => {
         const tab = useTabStore.getState().getActiveTab()
-        if (tab?.type === 'editor') {
-          const save = getEditorContextSurface(tab.id)?.save
-          if (!save) throw new Error('当前编辑器尚未就绪')
-          await save()
-          return
-        }
-        if (tab?.type === 'workspace-home') {
-          const save = getEmbeddedEditorSurface()?.save
-          if (!save) throw new Error('当前编辑器尚未就绪')
-          await save()
+        const editor = getActiveEditorSurface()
+        if (editor) {
+          if (!editor.save) throw new Error('当前编辑器尚未就绪')
+          await editor.save()
           return
         }
         if (tab?.type === 'promotion' && tab.writing) {

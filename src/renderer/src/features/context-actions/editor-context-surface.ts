@@ -1,3 +1,5 @@
+import { useTabStore } from '../../stores/tab-store'
+import { isElementShown } from '../markdown/markdown-navigation'
 import type { ContextTarget } from './context-target'
 
 export type MarkdownEditorAction =
@@ -76,38 +78,61 @@ export interface EditorContextSurface {
   runMarkdownAction?: (action: MarkdownEditorAction) => boolean
 }
 
-const surfaces = new Map<string, EditorContextSurface>()
-/** Editors embedded in a diary page (今天 / 主页 / 日记 / 计划), not in a tab of their own. */
-const embedded: EditorContextSurface[] = []
+interface RegisteredEditor {
+  surface: EditorContextSurface
+  active: (tabId: string, type: string) => boolean
+}
+
+const surfaces = new Map<string, RegisteredEditor>()
 
 export function registerEditorContextSurface(
   tabId: string,
   surface: EditorContextSurface,
-  options: { embedded?: boolean } = {},
+  options: { embedded?: boolean; element?: () => HTMLElement | null } = {},
 ): () => void {
-  surfaces.set(tabId, surface)
-  if (options.embedded) embedded.push(surface)
+  // Each split has its own WorkbenchContent. A parked home can mount hidden while
+  // another tab owns that container, so only bind it while the editor is shown.
+  let ownerTabId: string | undefined
+  function visibleOwner() {
+    const node = options.element?.()
+    if (options.element && (!node?.isConnected || !isElementShown(node))) return
+    if (!options.embedded) return tabId
+    const host = node?.closest<HTMLElement>('[data-workbench-content-tab]')?.dataset
+      .workbenchContentTab
+    ownerTabId ??= host
+    return ownerTabId === host ? host : undefined
+  }
+  visibleOwner()
+  const entry: RegisteredEditor = {
+    surface,
+    active: (id, type) => (options.embedded || type === 'editor') && visibleOwner() === id,
+  }
+  surfaces.set(tabId, entry)
   return () => {
-    if (surfaces.get(tabId) === surface) surfaces.delete(tabId)
-    const index = embedded.indexOf(surface)
-    if (index >= 0) embedded.splice(index, 1)
+    if (surfaces.get(tabId) === entry) surfaces.delete(tabId)
   }
 }
 
-/**
- * The editor embedded in the page shown by the home tab, if any. Markdown shortcuts and ⌘S use it
- * when the active tab is that home page, exactly as they use a Markdown tab's editor.
- */
-export function getEmbeddedEditorSurface(): EditorContextSurface | null {
-  return embedded.at(-1) ?? null
-}
-
 export function getEditorContextSurface(tabId: string): EditorContextSurface | null {
-  return surfaces.get(tabId) ?? null
+  return surfaces.get(tabId)?.surface ?? null
 }
 
-/** The editor that currently has keyboard focus, whether it is a tab or embedded in a page. */
+/** Explicit targets never fall through to a different editor. Without a target,
+ * the palette and side panel can still address a single visible, blurred editor. */
+export function getActiveEditorSurface(tabId?: string): EditorContextSurface | null {
+  const tab = useTabStore.getState().getActiveTab()
+  if (!tab) return null
+  if (tabId !== undefined) {
+    const entry = surfaces.get(tabId)
+    return entry?.active(tab.id, tab.type) ? entry.surface : null
+  }
+  const candidates = [...surfaces.values()].filter((entry) => entry.active(tab.id, tab.type))
+  if (candidates.length === 1) return candidates[0].surface
+  const focused = candidates.filter((entry) => entry.surface.isFocused?.())
+  return focused.length === 1 ? focused[0].surface : null
+}
+
 export function getFocusedEditorSurface(): EditorContextSurface | null {
-  for (const surface of surfaces.values()) if (surface.isFocused?.()) return surface
-  return null
+  const surface = getActiveEditorSurface()
+  return surface?.isFocused?.() ? surface : null
 }

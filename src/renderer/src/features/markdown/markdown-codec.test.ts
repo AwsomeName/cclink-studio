@@ -762,3 +762,20 @@ describe('untouched blocks keep their original spelling', () => {
     expect(normalizeMarkdownEditorOutput('quote  shortcut\n', plain)).toBe('quote  shortcut\n')
   })
 })
+
+it('never treats a neighboring image block as the selected text on a block mismatch', () => {
+  const mapped = mapTopLevelSelectionToSource('目标\n\n![其他](secret.png)', 1, 1, '目标', 3)
+  expect(mapped.range).toEqual({ textOnly: true, selectedText: '目标', sourceSnapshot: '目标' })
+  expect(mapped.diagnostics[0]?.code).toBe('source-map-mismatch')
+})
+
+it('retains a verified whole table despite a mismatch elsewhere, but rejects ambiguous matches', () => {
+  const table = '| A | B |\n| --- | --- |\n| x | y |'
+  const verified = mapTopLevelSelectionToSource(table + '\n\n## 后续', 0, 0, 'x', 3, () => table)
+  expect(verified.range).toMatchObject({ sourceSnapshot: table, startLine: 1, endLine: 3 })
+  expect(verified.diagnostics).toEqual([])
+  expect(
+    mapTopLevelSelectionToSource(table + '\n\n' + table, 0, 0, 'x', 3, () => table).range?.textOnly,
+  ).toBe(true)
+  expect(mapTopLevelSelectionToSource(table, 1, 1, 'x', 2, () => table).range?.textOnly).toBe(true)
+})

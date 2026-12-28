@@ -351,7 +351,7 @@ export function MarkdownSourceView({
         },
         save: () => save.current?.(),
       },
-      { embedded },
+      { embedded, element: () => host.current },
     )
     return () => {
       cancelRestore?.()

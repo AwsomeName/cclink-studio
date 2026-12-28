@@ -82,7 +82,20 @@ export interface MarkdownRoundTripInspection {
   differences: MarkdownRoundTripDifference[]
 }
 
+export type MarkdownSelectionRange =
+  | MarkdownSourceRange
+  | {
+      textOnly: true
+      startLine?: never
+      endLine?: never
+      startColumn?: never
+      endColumn?: never
+      selectedText: string
+      sourceSnapshot: string
+    }
+
 export interface MarkdownSourceRange {
+  textOnly?: false
   startLine: number
   endLine: number
   startColumn: number
@@ -1658,38 +1671,44 @@ export function mapTopLevelSelectionToSource(
   endIndex: number,
   selectedText: string,
   expectedBlockCount?: number,
-): { range: MarkdownSourceRange | null; diagnostics: MarkdownDiagnostic[] } {
+  selectedBlocks?: () => string,
+): { range: MarkdownSelectionRange | null; diagnostics: MarkdownDiagnostic[] } {
   const normalized = normalizeMarkdownSource(markdown)
   const blocks = scanMarkdownBlocks(normalized)
-  const diagnostics: MarkdownDiagnostic[] = []
-  if (
-    typeof expectedBlockCount === 'number' &&
-    expectedBlockCount > 0 &&
-    blocks.length !== expectedBlockCount
-  ) {
-    diagnostics.push({
-      code: 'source-map-mismatch',
-      severity: 'warning',
-      message: `Markdown 源码块数量 ${blocks.length} 与编辑器顶层节点 ${expectedBlockCount} 不一致，选区采用邻近块映射。`,
-    })
-  }
-  if (blocks.length === 0) return { range: null, diagnostics }
-
-  const safeStart = clamp(startIndex, 0, blocks.length - 1)
-  const safeEnd = clamp(Math.max(startIndex, endIndex), safeStart, blocks.length - 1)
-  const startBlock = blocks[safeStart]
-  const endBlock = blocks[safeEnd]
+  const start = blocks[startIndex]
+  const end = blocks[endIndex]
   const lines = normalized.split('\n')
+  const snapshot = start && end ? lines.slice(start.startLine - 1, end.endLine).join('\n') : ''
+  if (!snapshot || (expectedBlockCount !== undefined && blocks.length !== expectedBlockCount)) {
+    // Compare whole selected editor blocks, not a substring of a neighboring
+    // block. Repeated candidates cannot establish the original line numbers.
+    const unique = snapshot && normalized.indexOf(snapshot) === normalized.lastIndexOf(snapshot)
+    const expected = unique && selectedBlocks ? selectedBlocks() : selectedText
+    if (!unique || !expected || renderedBlockKey(snapshot) !== renderedBlockKey(expected)) {
+      return {
+        range: selectedText.trim()
+          ? { textOnly: true, selectedText, sourceSnapshot: selectedText }
+          : null,
+        diagnostics: [
+          {
+            code: 'source-map-mismatch',
+            severity: 'warning',
+            message: `Markdown 源码块数量 ${blocks.length} 与编辑器正文块 ${expectedBlockCount} 不一致，无法核对源码位置，仅附选区文字。`,
+          },
+        ],
+      }
+    }
+  }
   return {
     range: {
-      startLine: startBlock.startLine,
-      endLine: endBlock.endLine,
+      startLine: start.startLine,
+      endLine: end.endLine,
       startColumn: 1,
-      endColumn: (lines[endBlock.endLine - 1]?.length ?? 0) + 1,
+      endColumn: (lines[end.endLine - 1]?.length ?? 0) + 1,
       selectedText,
-      sourceSnapshot: lines.slice(startBlock.startLine - 1, endBlock.endLine).join('\n'),
+      sourceSnapshot: snapshot,
     },
-    diagnostics,
+    diagnostics: [],
   }
 }
 

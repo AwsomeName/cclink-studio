@@ -1,15 +1,15 @@
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMountedResource } from '../../../types'
 import {
-  getEmbeddedEditorSurface,
+  getActiveEditorSurface,
+  getEditorContextSurface,
   getFocusedEditorSurface,
   SEND_SELECTION_COMMAND_ID,
-  type EditorContextSurface,
   type MarkdownEditorAction,
 } from '../editor-context-surface'
 import { useAgentStore } from '../../../stores/agent-store'
-import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
+import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { Command } from '../../../stores/command-store'
 import { useToastStore } from '../../../components/common/Toast'
@@ -22,11 +22,15 @@ import {
 } from '../../workspace-open/diary-record-capture'
 import { MAX_FILE_RANGE_BYTES, MAX_FILE_RANGE_LINES } from '../../agent-conversations/payload'
 import { hashMarkdownSnapshotSha256 } from '../../markdown/markdown-codec'
-import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
+import {
+  revealAgentChatAndFocus,
+  revealChatLayout,
+  selectedProjectConversation,
+  selectionMountConversation,
+} from '../../agent-conversations/project-conversations'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { copyRenderedImage } from '../../../utils/image-clipboard'
 import type { CommandContext, ContextTarget } from '../context-target'
-import { getEditorContextSurface } from '../editor-context-surface'
 import type { MenuContribution } from '../menu-contribution-registry'
 import type { MarkdownTableTarget } from '../../markdown/markdown-table-ops'
 import { MARKDOWN_TABLE_COMMANDS } from './markdown-table-commands'
@@ -43,33 +47,20 @@ function editorTarget(context?: CommandContext): EditorTarget | null {
   return target?.kind === 'editor' || target?.kind === 'markdown-selection' ? target : null
 }
 
-function targetRange(target: EditorTarget) {
-  return target.kind === 'editor' ? target.range : target.range
-}
-
-function activeEditorSurface(tabId: string) {
-  const tabState = useTabStore.getState()
-  const tab = tabState.tabs.find((item) => item.id === tabId)
-  if (tab) {
-    if (tabState.activeTabId !== tabId || tab.type !== 'editor') {
-      throw new Error('编辑器 Tab 已切换')
-    }
-  } else {
-    // Editors embedded in the diary workspace pages (今天 / 主页 / 日记 / 计划) have no tab of their own;
-    // their id is page-scoped, so the home tab hosting them must be the active one.
-    const active = tabState.tabs.find((item) => item.id === tabState.activeTabId)
-    if (active?.type !== 'workspace-home') throw new Error('编辑器 Tab 已切换')
+function requireActiveEditorSurface(tabId: string) {
+  const surface = getActiveEditorSurface(tabId)
+  if (!surface) {
+    if (!getEditorContextSurface(tabId)) throw new Error('编辑器操作面已销毁')
+    throw new Error('编辑器 Tab 已切换')
   }
-  const surface = getEditorContextSurface(tabId)
-  if (!surface) throw new Error('编辑器操作面已销毁')
   return surface
 }
 
 function resolveSurface(context?: CommandContext) {
   const target = editorTarget(context)
   if (!target) throw new Error('编辑器目标已失效')
-  const surface = activeEditorSurface(target.tabId)
-  const expected = targetRange(target)?.selectedText ?? ''
+  const surface = requireActiveEditorSurface(target.tabId)
+  const expected = target.range?.selectedText ?? ''
   if (expected && surface.getSelectionText() !== expected) throw new Error('编辑器选区已变化')
   return { target, surface }
 }
@@ -87,66 +78,124 @@ function imageTarget(context?: CommandContext) {
 function resolveImageSource(context?: CommandContext): string {
   const target = imageTarget(context)
   if (!target?.imageSrc) throw new Error('图片目标已失效')
-  if (target.kind !== 'altium-drawing' && target.tabId) activeEditorSurface(target.tabId)
+  if (target.kind !== 'altium-drawing' && target.tabId) requireActiveEditorSurface(target.tabId)
   return target.imageSrc
 }
 
 function canUseSelection(context?: CommandContext): boolean {
   const target = editorTarget(context)
-  return Boolean(target && targetRange(target)?.selectedText)
+  return Boolean(target && target.range?.selectedText)
+}
+
+function selectionLimit(range: NonNullable<EditorTarget['range']>) {
+  const lines = range.textOnly
+    ? range.selectedText.split('\n').length
+    : range.endLine - range.startLine + 1
+  const bytes = new TextEncoder().encode(range.sourceSnapshot).byteLength
+  return {
+    enabled: lines <= MAX_FILE_RANGE_LINES && bytes <= MAX_FILE_RANGE_BYTES,
+    reason: `选区最多 ${MAX_FILE_RANGE_LINES} 行且不超过 ${MAX_FILE_RANGE_BYTES / 1024}KB`,
+  }
+}
+
+function mountWorkspace(target: EditorTarget) {
+  const { activeWorkspaceRef, committing } = useWorkspaceStore.getState()
+  if (committing || target.workspaceKey !== workspaceRefKey(activeWorkspaceRef)) {
+    throw new Error('当前会话已切换到其他项目')
+  }
+  return activeWorkspaceRef
 }
 
 async function mountSelection(context?: CommandContext): Promise<void> {
-  const { target } = resolveSurface(context)
-  const range = targetRange(target)
+  const { target, surface } = resolveSurface(context)
+  const range = target.range
   if (!range) throw new Error('编辑器选区已失效')
-  const lineCount = range.endLine - range.startLine + 1
-  const bytes = new TextEncoder().encode(range.sourceSnapshot).byteLength
-  if (lineCount > MAX_FILE_RANGE_LINES || bytes > MAX_FILE_RANGE_BYTES) {
-    throw new Error(`选区最多 ${MAX_FILE_RANGE_LINES} 行且不超过 ${MAX_FILE_RANGE_BYTES / 1024}KB`)
+  const limit = selectionLimit(range)
+  if (!limit.enabled) throw new Error(limit.reason)
+
+  const checkSelection = () => {
+    if (resolveSurface(context).surface !== surface) throw new Error('编辑器已切换')
+    // Equal text can occur at different positions, or in a table whose other
+    // rows changed while the menu was open. Only attach the verified snapshot.
+    if (surface.getSelectionTarget) {
+      const current = surface.getSelectionTarget()
+      if (
+        !current?.range ||
+        current.filePath !== target.filePath ||
+        current.range.startLine !== range.startLine ||
+        current.range.endLine !== range.endLine ||
+        current.range.sourceSnapshot !== range.sourceSnapshot
+      )
+        throw new Error('编辑器选区已变化')
+    }
   }
 
-  const agentStore = useAgentStore.getState()
-  const conversationId = agentStore.activeConversationId
-  const activeConversation = agentStore.conversations[agentStore.activeConversationId]
-  const activeWorkspaceKey = activeConversation?.runtime.workspaceRef
-    ? workspaceRefKey(activeConversation.runtime.workspaceRef)
-    : null
-  if (target.workspaceKey !== activeWorkspaceKey) throw new Error('当前会话已切换到其他项目')
-  const snapshotHash = await hashMarkdownSnapshotSha256(range.sourceSnapshot)
-  resolveSurface(context)
-  if (useAgentStore.getState().activeConversationId !== conversationId) {
-    throw new Error('当前会话已切换')
+  const workspace = mountWorkspace(target)
+  let destination = selectionMountConversation(workspace)
+  if (!destination) {
+    // A collapsed panel has no composer. Reveal without taking focus from the
+    // editor until React has committed the chat and the selection is verified.
+    const expectedId = selectedProjectConversation(useAgentStore.getState(), workspace)?.id
+    const ui = useUIStore.getState()
+    if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
+    revealChatLayout()
+    ui.showAgentChat()
+    for (let frame = 0; frame < 60 && !destination; frame++) {
+      await new Promise(requestAnimationFrame)
+      const { agentPanelMode, agentContentMode } = useUIStore.getState()
+      if (agentPanelMode !== 'right' || agentContentMode !== 'chat') break
+      destination = selectionMountConversation(mountWorkspace(target))
+    }
+    if (!destination) throw new Error('请先在右侧打开当前项目的可编辑会话，再添加选区。')
+    if (expectedId && destination.id !== expectedId) throw new Error('当前会话已切换')
+    checkSelection()
   }
+
+  const conversationId = destination.id
+  const snapshotHash = await hashMarkdownSnapshotSha256(range.sourceSnapshot)
+  checkSelection()
+  const chat = selectionMountConversation(mountWorkspace(target))
+  if (chat?.id !== conversationId) throw new Error('当前会话已切换')
   const name = target.filePath.split('/').pop() ?? '未命名'
-  const label = `${name}:L${range.startLine}-L${range.endLine}`
-  const alreadyMounted = useAgentStore
-    .getState()
-    .conversations[
-      conversationId
-    ]?.mountedResources?.some((item) => item.kind === 'file-range' && item.label === label && item.ref.type === 'file-range' && item.ref.snapshotHash === snapshotHash && item.ref.selectedText === range.selectedText)
+  const label = range.textOnly
+    ? `${name} · 选区文字`
+    : `${name}:L${range.startLine}-L${range.endLine}`
+  const alreadyMounted = chat.mountedResources.some(
+    (item) =>
+      item.kind === 'file-range' &&
+      item.label === label &&
+      item.ref.type === 'file-range' &&
+      item.ref.path === (target.filePath || undefined) &&
+      item.ref.snapshotHash === snapshotHash &&
+      item.ref.selectedText === range.selectedText,
+  )
   if (alreadyMounted) {
-    useUIStore.getState().setAgentPanelMode('right', 'user')
     useToastStore.getState().show('这段内容已在会话中', 'info')
-    revealAgentChatAndFocus()
+    revealAgentChatAndFocus({ conversationId })
     return
   }
   const resource: AgentMountedResource = {
-    id: `file-range:${target.filePath || target.tabId}:${range.startLine}:${range.endLine}:${Date.now()}`,
+    id: `file-range:${target.filePath || target.tabId}:${range.textOnly ? 'text' : range.startLine + ':' + range.endLine}:${Date.now()}`,
     kind: 'file-range',
     label,
-    detail: `${target.filePath || '未保存文档'} 第 ${range.startLine}-${range.endLine} 行`,
+    detail: range.textOnly
+      ? '仅选中的文字'
+      : `${target.filePath || '未保存文档'} 第 ${range.startLine}-${range.endLine} 行`,
     ref: {
       type: 'file-range',
       path: target.filePath || undefined,
       tabId: target.tabId,
-      ...(target.kind === 'editor' && target.editorKind === 'markdown'
-        ? { format: 'markdown' as const }
-        : {}),
-      startLine: range.startLine,
-      endLine: range.endLine,
-      startColumn: range.startColumn,
-      endColumn: range.endColumn,
+      ...(range.textOnly
+        ? {}
+        : {
+            ...(target.kind === 'editor' && target.editorKind === 'markdown'
+              ? { format: 'markdown' as const }
+              : {}),
+            startLine: range.startLine,
+            endLine: range.endLine,
+            startColumn: range.startColumn,
+            endColumn: range.endColumn,
+          }),
       selectedText: range.selectedText,
       sourceSnapshot: range.sourceSnapshot,
       snapshotHash,
@@ -154,10 +203,9 @@ async function mountSelection(context?: CommandContext): Promise<void> {
     },
   }
   useAgentStore.getState().addMountedResource(resource, conversationId)
-  useUIStore.getState().setAgentPanelMode('right', 'user')
   // Pictures in the selection go along as images, not just as paths in the text.
   const images =
-    target.filePath && isMarkdownDocumentPath(target.filePath)
+    !range.textOnly && target.filePath && isMarkdownDocumentPath(target.filePath)
       ? await attachMarkdownImages({
           conversationId,
           markdown: range.sourceSnapshot,
@@ -167,26 +215,16 @@ async function mountSelection(context?: CommandContext): Promise<void> {
       : null
   const extra = images ? describeMarkdownImageAttach(images) : ''
   useToastStore.getState().show(extra ? `已添加到会话，${extra}` : '已添加到会话', 'success')
-  revealAgentChatAndFocus()
+  revealAgentChatAndFocus({ conversationId })
 }
 
 /**
  * ⌘L and the command palette carry no target: use the focused editor's own selection. Problems
  * surface as a toast here because a shortcut has no menu to show a disabled reason in.
  */
-function selectionSurface(): EditorContextSurface | null {
-  const focused = getFocusedEditorSurface()
-  if (focused) return focused
-  // The palette takes focus away; the active editor still holds its selection.
-  const tab = useTabStore.getState().getActiveTab()
-  if (tab?.type === 'editor') return getEditorContextSurface(tab.id)
-  if (tab?.type === 'workspace-home') return getEmbeddedEditorSurface()
-  return null
-}
-
 async function sendSelection(context?: CommandContext): Promise<void> {
   if (editorTarget(context)) return mountSelection(context)
-  const target = selectionSurface()?.getSelectionTarget?.() ?? null
+  const target = getActiveEditorSurface()?.getSelectionTarget?.() ?? null
   if (!target?.range?.selectedText) {
     useToastStore.getState().show('先在编辑器里选中要添加到会话的内容', 'info')
     return
@@ -218,7 +256,7 @@ export const RECORD_TO_HOME_COMMAND_ID = 'diary.recordToHome'
 function resolveRecordToHomeContext(context?: CommandContext) {
   const target = editorTarget(context)
   if (!target || !target.filePath) return null
-  const range = targetRange(target)
+  const range = target.range
   if (!range?.selectedText?.trim()) return null
 
   const page = useDiaryNavigation.getState().page
@@ -394,14 +432,9 @@ export function createEditorContextCommands(): Command[] {
         const target = editorTarget(context)
         // Without a target (⌘L, palette) the action reads the editor's selection itself.
         if (!target) return true
-        const range = targetRange(target)
+        const range = target.range
         if (!range) return false
-        const lineCount = range.endLine - range.startLine + 1
-        const bytes = new TextEncoder().encode(range.sourceSnapshot).byteLength
-        return {
-          enabled: lineCount <= MAX_FILE_RANGE_LINES && bytes <= MAX_FILE_RANGE_BYTES,
-          reason: `选区最多 ${MAX_FILE_RANGE_LINES} 行且不超过 ${MAX_FILE_RANGE_BYTES / 1024}KB`,
-        }
+        return selectionLimit(range)
       },
       action: sendSelection,
     },

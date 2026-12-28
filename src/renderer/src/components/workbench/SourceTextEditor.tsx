@@ -263,7 +263,7 @@ export function SourceTextEditor({
         closeFind,
         save: handleSave,
       },
-      { embedded },
+      { embedded, element: () => textareaRef.current },
     )
   }, [
     closeFind,

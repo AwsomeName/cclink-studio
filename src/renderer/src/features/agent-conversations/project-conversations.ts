@@ -11,7 +11,11 @@ import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import { conversationWorkspaceKey, lastOrdinaryConversation } from './conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from './view-model'
-import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
+import {
+  findAgentComposer,
+  isElementShown,
+  scheduleAgentComposerFocus,
+} from '../markdown/markdown-navigation'
 
 type AgentState = ReturnType<typeof useAgentStore.getState>
 
@@ -37,6 +41,24 @@ export function selectedProjectConversation(
   const id = source ? state.selectedHubConversationId : state.activeConversationId
   const chat = id ? state.conversations[id] : undefined
   return chat && !chat.archivedAt && belongsToProject(chat, workspace, source) ? chat : undefined
+}
+
+// A source-scoped reading panel leaves the ordinary conversation selected in
+// the store. Only the visible side composer can confirm the mount destination.
+export function selectionMountConversation(workspace: WorkspaceRef) {
+  const { agentPanelMode, agentContentMode } = useUIStore.getState()
+  if (agentPanelMode !== 'right' || agentContentMode !== 'chat') return undefined
+  const reading = document.querySelector<HTMLElement>('.agent-side-shell [data-hub-reading]')
+  if (reading && isElementShown(reading)) {
+    throw new Error(
+      reading.dataset.hubReading === 'switchable'
+        ? '研发只读问答不能添加选区，请点右侧「编辑规则」切回编辑会话。'
+        : '研发只读问答不能添加选区，请将选中的文字粘贴到输入框。',
+    )
+  }
+  const chat = selectedProjectConversation(useAgentStore.getState(), workspace)
+  const input = chat && findAgentComposer((id) => id === chat.id)
+  return input?.closest('.agent-side-shell') ? chat : undefined
 }
 
 export function selectProjectConversation(

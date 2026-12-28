@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { getRendererDiagnosticLogSnapshot } from '../../features/diagnostics/renderer-diagnostic-log'
 import React, { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { CellSelection } from '@tiptap/pm/tables'
 import { syntaxTree } from '@codemirror/language'
 import { undoDepth, redoDepth } from '@tiptap/pm/history'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
@@ -10,6 +12,7 @@ import type { Editor } from '@tiptap/core'
 import { webcrypto } from 'node:crypto'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { MarkdownEditor } from './MarkdownEditor'
 import { WorkbenchContent } from './WorkbenchContent'
 import { ReadonlyMarkdownDocument } from '../../features/markdown/markdown-document-view'
 import { findSourceTextMatches } from './source-text-surface'
@@ -38,6 +41,13 @@ const save = vi.fn(async ({ filePath, content }: { filePath: string; content: st
   disk = content
   return { status: 'saved', snapshot: { path: filePath, content, hash: 'saved', modifiedAt: 2 } }
 })
+
+function sideComposer(id: string) {
+  const side = document.body.appendChild(document.createElement('div'))
+  side.className = 'agent-side-shell'
+  side.innerHTML = `<div class="agent-panel agent-panel-side"><div data-agent-landmark="composer" data-agent-command-conversation="${id}"><textarea class="agent-input"></textarea></div></div>`
+  return side
+}
 
 function ActiveWorkbench() {
   useShortcutRouter()
@@ -302,6 +312,7 @@ it.each([
         },
       },
     })
+    const side = sideComposer(id)
     await mount(path)
     const ed = host.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
     let pos = -1
@@ -332,6 +343,7 @@ it.each([
       })
     }
     await run('markdown.sendSelectionToConversation', true)
+    side.remove()
     expect(useAgentStore.getState().conversations[id].mountedResources?.at(-1)?.ref).toMatchObject({
       selectedText: selected,
       sourceSnapshot: source,
@@ -1058,4 +1070,150 @@ it('opens the Markdown selection menu from the keyboard without moving the caret
   })
   expect(useContextMenuStore.getState().focusReturn).toBe(editor)
   await act(async () => useContextMenuStore.getState().hide('execute'))
+})
+
+it('maps a table in a 15-block journal without counting the trailing cursor paragraph', async () => {
+  const table = '| 名称 | 进度 |\n| --- | --- |\n| 任务 | 完成 |\n| 第二项 | 待定 |'
+  disk = [...Array.from({ length: 14 }, (_, i) => '## 小节' + i), table].join('\n\n')
+  await mount('/notes/journal.md')
+  const ed = host.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
+  const doc = ed.state.doc
+  expect(doc.childCount).toBe(16)
+  expect(doc.lastChild?.type.name).toBe('paragraph')
+  expect(doc.lastChild?.content.size).toBe(0)
+  let pos = -1
+  doc.descendants((node, at) => {
+    if (node.text === '完成') pos = at
+  })
+  expect(pos).toBeGreaterThan(0)
+  const warnings = () =>
+    getRendererDiagnosticLogSnapshot().entries.filter((e) =>
+      e.message.includes('选区源码映射已降级'),
+    )
+  const before = warnings().length
+  await act(async () => {
+    ed.commands.setTextSelection({ from: pos, to: pos + 2 })
+  })
+  expect(getEditorContextSurface(tabId)?.getSelectionTarget?.()?.range).toMatchObject({
+    selectedText: '完成',
+    sourceSnapshot: table,
+    startLine: 29,
+    endLine: 32,
+  })
+  expect(warnings().slice(before)).toEqual([])
+})
+
+it('routes real journal shortcuts only to the shown editor when rules remain mounted', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+  useTabStore.setState({
+    activeTabId: tabId,
+    tabs: [
+      { id: tabId, type: 'project-hub', title: '项目', icon: '', hubPath: ['home', 'journal'] },
+    ],
+  })
+  useContextMenuStore.getState().hide('outside')
+  useCommandStore
+    .getState()
+    .registerCommands([...createWorkbenchCommands(), ...createEditorContextCommands()])
+  const state = useAgentStore.getState()
+  const id = state.activeConversationId
+  const chat = state.conversations[id]
+  useAgentStore.setState({
+    conversations: {
+      ...state.conversations,
+      [id]: {
+        ...chat,
+        mountedResources: [],
+        runtime: { ...chat.runtime, workspaceRef: useWorkspaceStore.getState().activeWorkspaceRef },
+      },
+    },
+  })
+  const side = sideComposer(id)
+  function Journal() {
+    useShortcutRouter()
+    return (
+      <div data-workbench-content-tab={tabId}>
+        <MarkdownEditor tabId="journal:/notes/doc.md" filePath="/notes/doc.md" compact />
+        <div hidden>
+          <MarkdownEditor
+            tabId="journal-rules:/notes/rules.md"
+            filePath="/notes/rules.md"
+            compact
+          />
+        </div>
+      </div>
+    )
+  }
+  const table = '| 名称 | 状态 |\n| --- | --- |\n| 甲 | 进行中 |\n| 乙 | 完成 |'
+  disk = '今日进度，今日进度\n\n' + table
+  try {
+    await act(async () => root.render(<Journal />))
+    const ed = richEditor()
+    const press = async (key: string, target: HTMLElement = ed.view.dom) => {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        code: 'Key' + key.toUpperCase(),
+        bubbles: true,
+        cancelable: true,
+        metaKey: true,
+      })
+      await act(async () => {
+        target.dispatchEvent(event)
+      })
+      expect(event.defaultPrevented).toBe(true)
+    }
+    await act(async () => {
+      ed.view.focus()
+      ed.commands.insertContentAt(5, '更新')
+      ed.commands.setTextSelection({ from: 1, to: 5 })
+    })
+    await press('s')
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ filePath: '/notes/doc.md' }))
+    await press('l')
+    await vi.waitFor(() =>
+      expect(useAgentStore.getState().conversations[id].mountedResources[0]?.ref).toMatchObject({
+        path: '/notes/doc.md',
+        selectedText: '今日进度',
+      }),
+    )
+    const cells: number[] = []
+    ed.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'tableCell') cells.push(pos)
+    })
+    expect(cells).toHaveLength(4)
+    await act(async () => {
+      ed.view.focus()
+      ed.view.dispatch(
+        ed.state.tr.setSelection(CellSelection.create(ed.state.doc, cells[0], cells[3])),
+      )
+    })
+    const button = host.querySelector<HTMLButtonElement>(
+      '.markdown-selection-toolbar button:last-child',
+    )!
+    expect(button.textContent).toContain('添加到会话')
+    await act(async () => button.click())
+    await vi.waitFor(() =>
+      expect(useAgentStore.getState().conversations[id].mountedResources[1]?.ref).toMatchObject({
+        path: '/notes/doc.md',
+        selectedText: '甲\n进行中\n乙\n完成',
+        sourceSnapshot: table,
+        startLine: 3,
+        endLine: 6,
+      }),
+    )
+    await act(async () => ed.view.focus())
+    await press('f')
+    expect(host.querySelector('.markdown-find-bar')?.closest('[hidden]')).toBeNull()
+    const input = host.querySelector<HTMLInputElement>('.markdown-find-bar input')!
+    await act(async () => {
+      getEditorContextSurface('journal:/notes/doc.md')!.openFind('今日进度')
+    })
+    expect(host.querySelector('.markdown-find-count')?.textContent).toBe('1/2')
+    await press('g', input)
+    expect(host.querySelector('.markdown-find-count')?.textContent).toBe('2/2')
+  } finally {
+    side.remove()
+  }
 })

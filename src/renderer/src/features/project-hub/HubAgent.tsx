@@ -111,7 +111,7 @@ function ReadingPanel({
       ? '哪些项目还有阻塞或跨仓联调？请列出依据和下一步。'
       : '梳理' + reading.label + '的最新进展、未验收事项和下一步，标明依据。'
   const header = (
-    <div className="hub-context">
+    <div className="hub-context" data-hub-reading={onSwitchJournalEdit ? 'switchable' : 'readonly'}>
       <div className="hub-flex">
         <select value={scope} aria-label="AI 资料范围" onChange={(e) => setScope(e.target.value)}>
           <option value="auto">跟随页面 · {scope === 'auto' ? reading.label : '当前资料'}</option>

@@ -1,6 +1,15 @@
+// @vitest-environment jsdom
+import { agentSendMessageInputSchema } from '@shared/ipc/agent-schema'
+import { toSendResources } from '../../agent-conversations/payload'
+import * as attachments from '../../agent-conversations/markdown-image-attachments'
+import { mapTopLevelSelectionToSource } from '../../markdown/markdown-codec'
+import { webcrypto } from 'node:crypto'
+import { createWorkbenchCommands } from '../../../bootstrap/commands/workbench-commands'
+import { createMarkdownCommands } from '../../../bootstrap/commands/markdown-commands'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../../stores/agent-store'
+import { useUIStore } from '../../../stores/ui-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { CommandContext } from '../context-target'
@@ -72,6 +81,12 @@ function selectionContext(tabId: string): CommandContext {
   } as CommandContext
 }
 
+function embeddedOptions() {
+  const element = document.body.appendChild(document.createElement('div'))
+  element.dataset.workbenchContentTab = useTabStore.getState().activeTabId!
+  return { embedded: true, element: () => element }
+}
+
 function openHome(): void {
   useTabStore.getState().openTab({ type: 'workspace-home', title: '我的空间', icon: '⌂' })
 }
@@ -79,6 +94,8 @@ function openHome(): void {
 let unregister: (() => void) | null = null
 
 beforeEach(() => {
+  useUIStore.setState(useUIStore.getInitialState(), true)
+  useUIStore.getState().setAgentPanelMode('right')
   useTabStore.setState(useTabStore.getInitialState(), true)
   useAgentStore.setState(useAgentStore.getInitialState(), true)
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
@@ -101,12 +118,23 @@ beforeEach(() => {
       },
     },
   })
+  useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/diary') })
+  vi.stubGlobal('crypto', webcrypto)
+  document.body.innerHTML = `<div class="agent-side-shell">
+    <div class="agent-panel agent-panel-side">
+      <div data-agent-landmark="composer" data-agent-command-conversation="${activeConversationId}">
+        <textarea class="agent-input"></textarea>
+      </div>
+    </div>
+  </div>`
   vi.stubGlobal('requestAnimationFrame', () => 0)
 })
 
 afterEach(() => {
+  document.body.replaceChildren()
   unregister?.()
   unregister = null
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -118,7 +146,7 @@ describe('editor context commands on page-embedded editors', () => {
     unregister = registerEditorContextSurface(
       EMBEDDED_ID,
       { ...editor, isFocused },
-      { embedded: true },
+      embeddedOptions(),
     )
     const select = command('editor.selectAll')
     select.action({ source: 'shortcut' })
@@ -133,7 +161,7 @@ describe('editor context commands on page-embedded editors', () => {
   it('copies the right-clicked picture independently of a diary text selection', async () => {
     openHome()
     const embedded = surface()
-    unregister = registerEditorContextSurface(EMBEDDED_ID, embedded, { embedded: true })
+    unregister = registerEditorContextSurface(EMBEDDED_ID, embedded, embeddedOptions())
     const write = vi.fn()
     vi.stubGlobal('navigator', { clipboard: { write } })
     vi.stubGlobal(
@@ -172,7 +200,7 @@ describe('editor context commands on page-embedded editors', () => {
       imageSrc: 'https://example.com/photo.png',
     }
     const context: CommandContext = { source: 'context-menu', target }
-    const dispose = registerEditorContextSurface(EMBEDDED_ID, surface(), { embedded: true })
+    const dispose = registerEditorContextSurface(EMBEDDED_ID, surface(), embeddedOptions())
     unregister = dispose
     const copyContextImage = vi.fn().mockResolvedValue({ success: true })
     vi.stubGlobal('window', { cclinkStudio: { window: { copyContextImage } } })
@@ -188,7 +216,7 @@ describe('editor context commands on page-embedded editors', () => {
   it('copies from an editor embedded in the active home page', async () => {
     openHome()
     const embedded = surface()
-    unregister = registerEditorContextSurface(EMBEDDED_ID, embedded, { embedded: true })
+    unregister = registerEditorContextSurface(EMBEDDED_ID, embedded, embeddedOptions())
 
     await command('editor.copy').action(selectionContext(EMBEDDED_ID))
     expect(embedded.copy).toHaveBeenCalledTimes(1)
@@ -196,7 +224,7 @@ describe('editor context commands on page-embedded editors', () => {
 
   it('mounts the selection of an embedded editor on the active conversation', async () => {
     openHome()
-    unregister = registerEditorContextSurface(EMBEDDED_ID, surface(), { embedded: true })
+    unregister = registerEditorContextSurface(EMBEDDED_ID, surface(), embeddedOptions())
 
     await command('markdown.sendSelectionToConversation').action(selectionContext(EMBEDDED_ID))
 
@@ -212,13 +240,13 @@ describe('editor context commands on page-embedded editors', () => {
 
   it('rejects an embedded editor once the home page is no longer the active tab', async () => {
     openHome()
+    unregister = registerEditorContextSurface(EMBEDDED_ID, surface(), embeddedOptions())
     useTabStore.getState().openTab({
       type: 'agent-role',
       title: '角色配置',
       icon: '◇',
       agentRole: { roleId: 'fact-checker', version: 1 },
     })
-    unregister = registerEditorContextSurface(EMBEDDED_ID, surface(), { embedded: true })
 
     await expect(
       Promise.resolve().then(() => command('editor.copy').action(selectionContext(EMBEDDED_ID))),
@@ -230,7 +258,7 @@ describe('editor context commands on page-embedded editors', () => {
       type: 'editor',
       title: 'a.md',
       icon: '📝',
-      filePath: '/a.md',
+      filePath: '/diary/a.md',
       forceNew: true,
     })
     const editorTabId = useTabStore.getState().tabs[0].id
@@ -342,7 +370,7 @@ describe('Markdown table context commands', () => {
     unregister = registerEditorContextSurface(
       EMBEDDED_ID,
       { ...surface(), getSelectionText: () => '', runMarkdownAction },
-      { embedded: true },
+      embeddedOptions(),
     )
     await command('markdown.table.deleteRow').action(editorContext(table()))
     expect(runMarkdownAction).toHaveBeenCalledWith('table-delete-row')
@@ -401,9 +429,11 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
 
   it('mounts the focused editor selection when the shortcut carries no target', async () => {
     openHome()
-    unregister = registerEditorContextSurface(EMBEDDED_ID, focusedSurface(SELECTED), {
-      embedded: true,
-    })
+    unregister = registerEditorContextSurface(
+      EMBEDDED_ID,
+      focusedSurface(SELECTED),
+      embeddedOptions(),
+    )
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'shortcut' })
     expect(mounted()).toHaveLength(1)
     expect(mounted()[0]).toMatchObject({ label: '1125_周三.md:L142-L142' })
@@ -411,9 +441,11 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
 
   it('does not add the same selection twice', async () => {
     openHome()
-    unregister = registerEditorContextSurface(EMBEDDED_ID, focusedSurface(SELECTED), {
-      embedded: true,
-    })
+    unregister = registerEditorContextSurface(
+      EMBEDDED_ID,
+      focusedSurface(SELECTED),
+      embeddedOptions(),
+    )
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'shortcut' })
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'shortcut' })
     expect(mounted()).toHaveLength(1)
@@ -421,9 +453,7 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
 
   it('asks for a selection instead of sending anything when nothing is selected', async () => {
     openHome()
-    unregister = registerEditorContextSurface(EMBEDDED_ID, focusedSurface(null), {
-      embedded: true,
-    })
+    unregister = registerEditorContextSurface(EMBEDDED_ID, focusedSurface(null), embeddedOptions())
     const show = vi.spyOn(useToastStore.getState(), 'show')
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'shortcut' })
     expect(mounted()).toHaveLength(0)
@@ -632,7 +662,7 @@ describe('记到主页… (diary.recordToHome) context menu visibility & capture
         getSelectionText: () => '推掉城南教培机构的 4.5 万定制外包单',
         getSelectionRect: () => ({ left: 310, top: 520, bottom: 546 }),
       },
-      { embedded: true },
+      embeddedOptions(),
     )
 
     await command(RECORD_TO_HOME_COMMAND_ID).action(
@@ -654,5 +684,356 @@ describe('记到主页… (diary.recordToHome) context menu visibility & capture
     })
     captured?.returnFocus?.()
     expect(focusFn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('active editor ownership', () => {
+  function host(type: 'workspace-home' | 'project-hub' | 'work-task') {
+    useTabStore.setState({
+      tabs: ['left', 'right'].map((id) => ({ id, type, title: id, icon: '' })),
+      activeTabId: 'left',
+    })
+    const element = document.createElement('div')
+    element.dataset.workbenchContentTab = 'left'
+    document.body.append(element)
+    return element
+  }
+
+  it.each([
+    ['workspace-home', 'today'],
+    ['workspace-home', 'plan'],
+    ['workspace-home', 'day'],
+    ['workspace-home', 'long-plan'],
+    ['workspace-home', 'techdaily'],
+    ['project-hub', 'journal'],
+    ['project-hub', 'journal-rules'],
+    ['work-task', 'work-task'],
+    ['work-task', 'longterm'],
+  ] as const)('routes %s / %s even after the palette takes focus', async (type, prefix) => {
+    const element = host(type)
+    const id = prefix + ':/diary/note.md'
+    const ctx = selectionContext(id)
+    const target = ctx.target!
+    if (target.kind !== 'markdown-selection') throw Error()
+    const editor = {
+      ...surface(),
+      save: vi.fn(),
+      runMarkdownAction: vi.fn(() => true),
+      getSelectionTarget: () => ({
+        ...target,
+        kind: 'editor' as const,
+        editorKind: 'markdown' as const,
+      }),
+    }
+    unregister = registerEditorContextSurface(id, editor, {
+      embedded: true,
+      element: () => element,
+    })
+    await command('editor.copy').action(ctx)
+    await command('editor.paste').action(ctx)
+    expect(editor.copy).toHaveBeenCalledOnce()
+    expect(editor.paste).toHaveBeenCalledOnce()
+    for (const id of ['workbench.save', 'workbench.find', 'markdown.bold']) {
+      const action = [...createWorkbenchCommands(), ...createMarkdownCommands()].find(
+        (c) => c.id === id,
+      )!
+      expect(action.enabled?.({ source: 'palette' })).toMatchObject({ enabled: true })
+      await action.action({ source: 'palette' })
+    }
+    expect(editor.save).toHaveBeenCalledOnce()
+    expect(editor.openFind).toHaveBeenCalledOnce()
+    expect(editor.runMarkdownAction).toHaveBeenCalledWith('bold')
+    document.querySelector('textarea')!.focus()
+    await command(SEND_SELECTION_COMMAND_ID).action({ source: 'palette' })
+    const state = useAgentStore.getState()
+    expect(state.conversations[state.activeConversationId].mountedResources).toHaveLength(1)
+    useTabStore.setState({ activeTabId: 'right' })
+    expect(() => command('editor.copy').action(ctx)).toThrow('编辑器 Tab 已切换')
+  })
+
+  it('routes a split to its active host and refuses ambiguity when focus leaves', async () => {
+    const left = host('work-task')
+    const right = document.body.appendChild(document.createElement('div'))
+    right.dataset.workbenchContentTab = 'right'
+    const a = vi.fn()
+    const b = vi.fn()
+    const save = createWorkbenchCommands().find((c) => c.id === 'workbench.save')!
+    unregister = registerEditorContextSurface(
+      'a',
+      { ...surface(), save: a },
+      { embedded: true, element: () => left },
+    )
+    const dispose = registerEditorContextSurface(
+      'b',
+      { ...surface(), save: b },
+      { embedded: true, element: () => right },
+    )
+    try {
+      await save.action({ source: 'palette' })
+      expect(a).toHaveBeenCalledOnce()
+      expect(b).not.toHaveBeenCalled()
+      useTabStore.setState({ activeTabId: 'right' })
+      await save.action({ source: 'palette' })
+      expect(b).toHaveBeenCalledOnce()
+      const extra = registerEditorContextSurface('ambiguous', surface(), {
+        embedded: true,
+        element: () => right,
+      })
+      try {
+        expect(save.enabled?.({ source: 'palette' })).toMatchObject({ enabled: false })
+      } finally {
+        extra()
+      }
+    } finally {
+      dispose()
+    }
+  })
+
+  it('limits text-only snapshots by UTF-8 bytes and lines', () => {
+    const ctx = selectionContext(EMBEDDED_ID)
+    if (ctx.target?.kind !== 'markdown-selection') throw Error()
+    const target = ctx.target
+    const enabled = (text: string) =>
+      command(SEND_SELECTION_COMMAND_ID).enabled?.({
+        ...ctx,
+        target: { ...target, range: { textOnly: true, selectedText: text, sourceSnapshot: text } },
+      })
+    expect(enabled('中'.repeat(10922) + 'ab')).toMatchObject({ enabled: true })
+    expect(enabled('中'.repeat(10923))).toMatchObject({ enabled: false })
+    expect(enabled('a\n'.repeat(199) + 'a')).toMatchObject({ enabled: true })
+    expect(enabled('a\n'.repeat(200) + 'a')).toMatchObject({ enabled: false })
+  })
+
+  it('never uses the last registered hidden rules editor, including after a panel switch', async () => {
+    const root = host('project-hub')
+    const doc = root.appendChild(document.createElement('div'))
+    const rules = root.appendChild(document.createElement('div'))
+    rules.hidden = true
+    const save = vi.fn()
+    const hiddenSave = vi.fn()
+    unregister = registerEditorContextSurface(
+      'doc',
+      { ...surface(), save },
+      { embedded: true, element: () => doc },
+    )
+    const dispose = registerEditorContextSurface(
+      'rules',
+      { ...surface(), save: hiddenSave, isFocused: () => true },
+      { embedded: true, element: () => rules },
+    )
+    try {
+      const action = createWorkbenchCommands().find((c) => c.id === 'workbench.save')!
+      await action.action({ source: 'shortcut' })
+      expect(save).toHaveBeenCalledOnce()
+      expect(hiddenSave).not.toHaveBeenCalled()
+      expect(() => command('editor.copy').action(selectionContext('rules'))).toThrow()
+      doc.hidden = true
+      rules.hidden = false
+      await action.action({ source: 'shortcut' })
+      expect(hiddenSave).toHaveBeenCalledOnce()
+      doc.hidden = false
+      rules.style.display = 'none'
+      const pending = command(SEND_SELECTION_COMMAND_ID).action(selectionContext('doc'))
+      doc.hidden = true
+      await expect(pending).rejects.toThrow()
+    } finally {
+      dispose()
+    }
+  })
+
+  it('mounts only verified text, without source coordinates or image imports', async () => {
+    openHome()
+    const content = '目标'
+    const attach = vi.spyOn(attachments, 'attachMarkdownImages')
+    const ctx = selectionContext(EMBEDDED_ID)
+    if (ctx.target?.kind !== 'markdown-selection') throw Error()
+    ctx.target.range = mapTopLevelSelectionToSource(
+      '目标\n\n![其他](secret.png)',
+      1,
+      1,
+      content,
+      3,
+    ).range!
+    unregister = registerEditorContextSurface(
+      EMBEDDED_ID,
+      { ...surface(), getSelectionText: () => content },
+      embeddedOptions(),
+    )
+    await command(SEND_SELECTION_COMMAND_ID).action(ctx)
+    const state = useAgentStore.getState()
+    const [item] = toSendResources(state.conversations[state.activeConversationId].mountedResources)
+    expect(item.ref).toMatchObject({ selectedText: content, sourceSnapshot: content })
+    expect(() =>
+      agentSendMessageInputSchema.parse({ message: '查看选区', resources: [item] }),
+    ).not.toThrow()
+    expect(item.label).not.toContain(':L')
+    for (const field of ['startLine', 'endLine', 'startColumn', 'endColumn', 'format'])
+      expect(item.ref).not.toHaveProperty(field)
+    expect(attach).not.toHaveBeenCalled()
+  })
+
+  function delayedSidePanel(
+    mode: 'hidden' | 'list' | 'center',
+    onRender?: (panel: HTMLElement) => void,
+  ) {
+    const element = host('project-hub')
+    const editor = surface()
+    unregister = registerEditorContextSurface('doc', editor, {
+      embedded: true,
+      element: () => element,
+    })
+    const panel = document.querySelector<HTMLElement>('.agent-side-shell')!
+    // The same session may already have a visible composer in a workbench tab.
+    const other = panel.cloneNode(true) as HTMLElement
+    other.className = 'workbench-content'
+    other.firstElementChild!.classList.replace('agent-panel-side', 'agent-panel-center')
+    document.body.append(other)
+    const ui = useUIStore.getState()
+    if (mode === 'list') {
+      ui.showAgentSessions()
+      panel.firstElementChild!.setAttribute('hidden', '')
+    } else {
+      ui.setAgentPanelMode(mode)
+      if (mode === 'hidden') useTabStore.getState().setTabLayout('left', 'focus')
+      panel.remove()
+    }
+    let frames = 0
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const frame = ++frames
+      if (frame > 100) throw new Error('unbounded frame wait')
+      queueMicrotask(() => {
+        const { agentPanelMode, agentContentMode } = useUIStore.getState()
+        if (frame === 2 && agentPanelMode === 'right' && agentContentMode === 'chat') {
+          panel.firstElementChild!.removeAttribute('hidden')
+          if (!panel.isConnected) document.body.append(panel)
+          onRender?.(panel)
+        }
+        cb(frame)
+      })
+      return frame
+    })
+    return { editor, frames: () => frames }
+  }
+
+  it.each(['hidden', 'list', 'center'] as const)(
+    'reveals the side chat from %s before mounting',
+    async (mode) => {
+      const { activeConversationId: id } = useAgentStore.getState()
+      delayedSidePanel(mode)
+      await command(SEND_SELECTION_COMMAND_ID).action(selectionContext('doc'))
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'right',
+        agentContentMode: 'chat',
+        agentPanelModeSource: 'user',
+      })
+      if (mode === 'hidden') expect(useTabStore.getState().tabs[0].workbenchLayout).toBe('standard')
+      expect(useAgentStore.getState().conversations[id].mountedResources).toMatchObject([
+        { ref: { selectedText: SELECTED } },
+      ])
+    },
+  )
+
+  it('rejects reading mode revealed after expanding, even with an ordinary tab composer', async () => {
+    const state = useAgentStore.getState()
+    state.createConversation({
+      hubSource: 'repo',
+      runtime: state.conversations[state.activeConversationId].runtime,
+    })
+    delayedSidePanel('hidden', (panel) => {
+      panel.innerHTML = '<div data-hub-reading="switchable"><button>编辑规则</button></div>'
+    })
+    await expect(
+      command(SEND_SELECTION_COMMAND_ID).action(selectionContext('doc')),
+    ).rejects.toThrow('编辑规则')
+    for (const chat of Object.values(useAgentStore.getState().conversations))
+      expect(chat.mountedResources).toHaveLength(0)
+  })
+
+  it('stops waiting if only the tab composer remains usable', async () => {
+    const { frames } = delayedSidePanel('hidden', (panel) => panel.remove())
+    await expect(
+      command(SEND_SELECTION_COMMAND_ID).action(selectionContext('doc')),
+    ).rejects.toThrow('请先在右侧打开')
+    expect(frames()).toBeGreaterThanOrEqual(2)
+    expect(frames()).toBeLessThanOrEqual(100)
+  })
+
+  it.each(['tab', 'workspace', 'selection', 'conversation'])(
+    'rejects %s changes during reveal',
+    async (change) => {
+      const { editor } = delayedSidePanel('hidden', (panel) => {
+        if (change === 'tab') useTabStore.setState({ activeTabId: 'right' })
+        else if (change === 'workspace')
+          useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+        else if (change === 'selection') editor.getSelectionText = () => '其他选区'
+        else {
+          const state = useAgentStore.getState()
+          const next = state.createConversation({
+            runtime: state.conversations[state.activeConversationId].runtime,
+          })
+          panel.querySelector<HTMLElement>(
+            '[data-agent-landmark]',
+          )!.dataset.agentCommandConversation = next
+        }
+      })
+      await expect(
+        command(SEND_SELECTION_COMMAND_ID).action(selectionContext('doc')),
+      ).rejects.toThrow(/已切换|已变化/)
+      for (const chat of Object.values(useAgentStore.getState().conversations))
+        expect(chat.mountedResources).toHaveLength(0)
+    },
+  )
+
+  it.each([
+    'reading',
+    'hidden',
+    'collapsed',
+    'different',
+    'workspace',
+    'destroyed',
+    'selection',
+    'tab',
+    'conversation',
+    'snapshot',
+  ])('blocks %s changes while hashing', async (change) => {
+    openHome()
+    const editor = surface()
+    unregister = registerEditorContextSurface(EMBEDDED_ID, editor, embeddedOptions())
+    const state = useAgentStore.getState()
+    const id = state.activeConversationId
+    const reading = state.createConversation({
+      hubSource: 'repo',
+      runtime: state.conversations[id].runtime,
+    })
+    const pending = command(SEND_SELECTION_COMMAND_ID).action(selectionContext(EMBEDDED_ID))
+    const panel = document.querySelector<HTMLElement>('.agent-side-shell')!
+    if (change === 'reading') {
+      panel.innerHTML = '<div data-hub-reading="switchable"><button>编辑规则</button></div>'
+    } else if (change === 'hidden') panel.hidden = true
+    else if (change === 'collapsed') useUIStore.getState().setAgentPanelMode('hidden')
+    else if (change === 'different')
+      panel.querySelector<HTMLElement>('[data-agent-landmark]')!.dataset.agentCommandConversation =
+        reading
+    else if (change === 'workspace')
+      useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+    else if (change === 'tab') useTabStore.setState({ activeTabId: null })
+    else if (change === 'selection') editor.getSelectionText = () => '其他选区'
+    else if (change === 'snapshot') {
+      const target = selectionContext(EMBEDDED_ID).target!
+      if (target.kind !== 'markdown-selection') throw Error()
+      editor.getSelectionTarget = () => ({
+        ...target,
+        kind: 'editor',
+        editorKind: 'markdown',
+        range: { ...target.range, sourceSnapshot: 'another row' },
+      })
+    } else if (change === 'conversation') {
+      const next = state.createConversation({ runtime: state.conversations[id].runtime })
+      panel.querySelector<HTMLElement>('[data-agent-landmark]')!.dataset.agentCommandConversation =
+        next
+    } else unregister()
+    await expect(pending).rejects.toThrow(change === 'reading' ? '编辑规则' : undefined)
+    for (const chat of Object.values(useAgentStore.getState().conversations))
+      expect(chat.mountedResources).toHaveLength(0)
   })
 })

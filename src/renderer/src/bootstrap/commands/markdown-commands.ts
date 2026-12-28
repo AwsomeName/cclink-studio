@@ -1,11 +1,7 @@
 import type { KeyChord } from '@shared/keybindings'
 import type { MarkdownEditorAction } from '../../features/context-actions/editor-context-surface'
-import {
-  getEditorContextSurface,
-  getEmbeddedEditorSurface,
-} from '../../features/context-actions/editor-context-surface'
+import { getActiveEditorSurface } from '../../features/context-actions/editor-context-surface'
 import type { Command } from '../../stores/command-store'
-import { useTabStore } from '../../stores/tab-store'
 
 interface MarkdownCommandDefinition {
   id: string
@@ -143,13 +139,7 @@ const definitions: MarkdownCommandDefinition[] = [
 ]
 
 function getActiveMarkdownSurface(definition: MarkdownCommandDefinition, shortcut: boolean) {
-  const tab = useTabStore.getState().getActiveTab()
-  const surface =
-    tab?.type === 'editor'
-      ? getEditorContextSurface(tab.id)
-      : tab?.type === 'workspace-home'
-        ? getEmbeddedEditorSurface()
-        : null
+  const surface = getActiveEditorSurface()
   if (surface?.supportsMarkdownAction && !surface.supportsMarkdownAction(definition.action))
     return null
   if (

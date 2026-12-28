@@ -1,4 +1,4 @@
-import type { MarkdownSourceRange } from '../markdown/markdown-codec'
+import type { MarkdownSelectionRange } from '../markdown/markdown-codec'
 import type { MarkdownTableTarget } from '../markdown/markdown-table-ops'
 
 export type ContextTarget =
@@ -107,7 +107,7 @@ export type ContextTarget =
       tabId: string
       filePath: string
       editorKind: 'markdown' | 'source'
-      range: MarkdownSourceRange | null
+      range: MarkdownSelectionRange | null
       dirty: boolean
       linkUrl?: string | null
       imageSrc?: string | null
@@ -204,7 +204,7 @@ export type ContextTarget =
       workspaceKey: string | null
       tabId: string
       filePath: string
-      range: MarkdownSourceRange
+      range: MarkdownSelectionRange
       dirty: boolean
     }
 

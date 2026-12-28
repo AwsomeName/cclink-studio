@@ -13,8 +13,7 @@ import { useCommandStore } from '../../stores/command-store'
 import { useResolvedOverrides } from './use-resolved-overrides'
 import { useTabStore } from '../../stores/tab-store'
 import {
-  getEditorContextSurface,
-  getEmbeddedEditorSurface,
+  getActiveEditorSurface,
   getFocusedEditorSurface,
 } from '../context-actions/editor-context-surface'
 import { terminalContextTarget } from '../context-actions/terminal-context-surface'
@@ -53,12 +52,7 @@ function activeShortcutScopes(target: EventTarget | null): Set<ShortcutScope> {
       !!target.closest('.editor-group.focused,.browser-toolbar-shell,.browser-strip-controls'))
   const scopes = new Set<ShortcutScope>(['global', web ? 'browser' : 'interface'])
   if (!tab) return scopes
-  const surface =
-    tab.type === 'editor'
-      ? getEditorContextSurface(tab.id)
-      : tab.type === 'workspace-home'
-        ? getEmbeddedEditorSurface()
-        : null
+  const surface = getActiveEditorSurface()
   const inEditor = surface?.isFocused?.() ?? false
   const inManuscript =
     tab.type === 'promotion' &&
@@ -473,9 +467,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       // Source Markdown exposes only a subset of the rich editor actions. Leave unused
       // shortcuts (especially undo/redo) to the focused CodeMirror instance.
       if (binding.scope === 'markdown' && !isShortcutBindingAvailable(binding)) {
-        const tab = useTabStore.getState().getActiveTab()
-        const surface =
-          tab?.type === 'editor' ? getEditorContextSurface(tab.id) : getEmbeddedEditorSurface()
+        const surface = getActiveEditorSurface()
         if (surface?.supportsMarkdownAction) return
       }
       const commandState = useCommandStore.getState()
