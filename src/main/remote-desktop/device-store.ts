@@ -84,24 +84,30 @@ export class RemoteDesktopDeviceStore {
     return this.serial(async () => (await this.load()).devices.find((device) => device.id === id))
   }
 
-  boundDevice(hostKey: string): Promise<StoredDesktopDevice | null> {
+  boundDevice(keys: string | readonly string[]): Promise<StoredDesktopDevice | null> {
     return this.serial(async () => {
       const { devices, hostBindings } = await this.load()
-      return devices.find((device) => device.id === hostBindings[hostKey]) ?? null
+      for (const key of typeof keys === 'string' ? [keys] : keys) {
+        const match = devices.find((device) => device.id === hostBindings[key])
+        if (match) return match
+      }
+      return null
     })
   }
 
-  bindHost(hostKey: string, deviceId: string): Promise<boolean> {
+  bindHost(keys: string | readonly string[], deviceId: string): Promise<boolean> {
     return this.serial(async () => {
       const catalog = await this.load()
+      const group = typeof keys === 'string' ? [keys] : keys
       if (
-        !desktopHostKey.safeParse(hostKey).success ||
+        !group.length ||
+        !group.every((key) => desktopHostKey.safeParse(key).success) ||
         !catalog.devices.some((device) => device.id === deviceId)
       )
         return false
       const bindings = { ...catalog.hostBindings }
-      delete bindings[hostKey]
-      bindings[hostKey] = deviceId
+      for (const key of group) delete bindings[key]
+      bindings[group[0]] = deviceId
       await this.persist({ ...catalog, hostBindings: trimBindings(bindings) })
       return true
     })

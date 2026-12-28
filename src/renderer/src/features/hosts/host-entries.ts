@@ -4,6 +4,7 @@ import type { CclinkServer } from '@shared/cclink'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import type { PairedDevice } from '@shared/ipc/studio-pairing'
 import {
+  remoteHostFromKey,
   workspaceRefKey,
   type LocalWorkspaceRef,
   type RemoteWorkspaceRef,
@@ -98,6 +99,18 @@ function inferTransport(serial: string, transport?: AndroidTransport): AndroidTr
 
 export function androidSerialFromHostId(id: string): string | null {
   return id.startsWith('android:') ? id.slice('android:'.length) : null
+}
+
+export function currentRemoteHost(id: string) {
+  const { snapshot, collab } = useHostsStore.getState()
+  const ssh = snapshot?.hosts.find((host) => host.id === id)
+  if (ssh) return { hostKey: 'ssh:' + ssh.id, hostName: ssh.name }
+  const remote = remoteHostFromKey(id)
+  if (!remote) return
+  const source =
+    remote.transport === 'codexhost' ? collab.machines : useCclinkStore.getState().servers
+  const entry = source.find((item) => item.id === remote.endpointId)
+  if (entry) return { hostKey: id, hostName: entry.name }
 }
 
 export function sshTarget(host: SshHost): string {

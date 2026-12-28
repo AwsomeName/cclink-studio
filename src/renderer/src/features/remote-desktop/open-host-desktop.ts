@@ -2,8 +2,17 @@ import {
   remoteHostKey,
   sameWorkspaceIdentity,
   workspaceRefKey,
+  workspaceRefLabel,
+  type WorkspaceRef,
   type RemoteWorkspaceRef,
 } from '@shared/workspace-ref'
+import { hostIdFromScope, hostScope } from '@shared/hosts'
+import { useToastStore } from '../../components/common/Toast'
+import { openHostsWorkbench, selectHost } from '../hosts/navigation'
+import { currentRemoteHost } from '../hosts/host-entries'
+import { isHostsWorkspace } from '../workspace-open/fixed-spaces-store'
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { useDesktopKeepAliveStore } from './desktop-keep-alive'
 import { useTabStore } from '../../stores/tab-store'
 import {
   captureActiveWorkspaceTarget,
@@ -17,24 +26,49 @@ import {
   type DesktopSessionView,
 } from './desktop-session-store'
 
+export interface DesktopLaunchTarget {
+  hostKey: string
+  hostName: string
+  workspaceRef: WorkspaceRef
+  tabScope?: string
+}
+
+export function projectDesktopTarget(ref: RemoteWorkspaceRef): DesktopLaunchTarget {
+  return {
+    hostKey: remoteHostKey(ref),
+    hostName: ref.endpointName || ref.endpointId,
+    workspaceRef: ref,
+  }
+}
+
+export function hostDesktopTarget(
+  id: string,
+  workspaceRef: WorkspaceRef,
+): DesktopLaunchTarget | undefined {
+  const host = currentRemoteHost(id)
+  if (host) return { ...host, workspaceRef, tabScope: hostScope(id) }
+}
+
+function sameEntry(tab: Tab, target: DesktopLaunchTarget) {
+  return (
+    tab.tabScope === target.tabScope &&
+    tab.workspaceRef &&
+    sameWorkspaceIdentity(tab.workspaceRef, target.workspaceRef)
+  )
+}
+
 export function findHostDesktopTab(
-  ref: RemoteWorkspaceRef,
+  target: DesktopLaunchTarget,
   tabs: readonly Tab[],
   activeId: string | null,
   sessions: Record<string, DesktopSessionView>,
   deviceId?: string,
 ): Tab | undefined {
-  const key = remoteHostKey(ref)
+  const key = target.hostKey
   let best: Tab | undefined
   let bestScore = -1
   for (const tab of tabs) {
-    if (
-      tab.type !== 'remote-desktop' ||
-      tab.tabScope !== undefined ||
-      !tab.workspaceRef ||
-      !sameWorkspaceIdentity(tab.workspaceRef, ref)
-    )
-      continue
+    if (tab.type !== 'remote-desktop' || !sameEntry(tab, target)) continue
     const hostMatch = tab.desktopTarget?.hostKey === key
     if (!hostMatch && (!deviceId || tab.desktopTarget?.deviceId !== deviceId)) continue
     const score =
@@ -49,30 +83,94 @@ export function findHostDesktopTab(
   return best
 }
 
+function live(tab: Tab) {
+  return isDesktopSessionLive(useDesktopSessionStore.getState().sessions[tab.id])
+}
+
+function findOtherSession(target: DesktopLaunchTarget, keys: string[], deviceId?: string) {
+  const { parked } = useDesktopKeepAliveStore.getState()
+  const hosts = useTabStore
+    .getState()
+    .tabs.filter(
+      (tab) =>
+        hostIdFromScope(tab.tabScope) && tab.workspaceRef && isHostsWorkspace(tab.workspaceRef),
+    )
+  const projects = Object.values(parked).filter(
+    (tab) => !tab.tabScope && tab.workspaceRef?.kind === 'remote',
+  )
+  return [...hosts, ...projects].find(
+    (tab) =>
+      tab.type === 'remote-desktop' &&
+      !sameEntry(tab, target) &&
+      live(tab) &&
+      (keys.includes(tab.desktopTarget?.hostKey ?? '') ||
+        (deviceId && tab.desktopTarget?.deviceId === deviceId)),
+  )
+}
+
+async function returnToSession(tab: Tab) {
+  const toast = useToastStore.getState().show
+  const ref = tab.workspaceRef!
+  const hostId = hostIdFromScope(tab.tabScope)
+  const name = tab.desktopTarget?.hostName || tab.title
+  const controller = getDesktopController(tab.id)
+  try {
+    if (hostId) {
+      if (!(await openHostsWorkbench())) throw Error('主机页打开失败')
+    } else await openWorkspaceRef(ref)
+    const current = useTabStore
+      .getState()
+      .tabs.some(
+        (item) =>
+          item.id === tab.id &&
+          item.type === 'remote-desktop' &&
+          item.workspaceRef &&
+          sameWorkspaceIdentity(item.workspaceRef, ref) &&
+          item.tabScope === tab.tabScope,
+      )
+    if (
+      !sameWorkspaceIdentity(captureActiveWorkspaceTarget().ref, ref) ||
+      !current ||
+      !live(tab) ||
+      getDesktopController(tab.id) !== controller
+    ) {
+      toast('远程桌面已断开或标签已关闭，请重新选择。', 'info')
+      return
+    }
+    if (hostId) selectHost(hostId, name)
+    useTabStore.getState().activateTab(tab.id)
+    if (useTabStore.getState().activeTabId !== tab.id) throw Error('目标标签已不可用')
+    toast(
+      '已切回' + (hostId ? '主机「' + name : '项目「' + workspaceRefLabel(ref)) + '」的远程桌面',
+      'info',
+    )
+  } catch (error) {
+    toast('切回远程桌面失败：' + (error instanceof Error ? error.message : String(error)), 'error')
+  }
+}
+
 const pending = new Set<string>()
 export async function openHostDesktop(
-  ref: RemoteWorkspaceRef,
+  target: DesktopLaunchTarget,
   onFocusGroup?: () => void,
   knownDeviceId?: string,
 ): Promise<void> {
+  const { workspaceRef: ref, hostKey, tabScope } = target
   const workspace = captureActiveWorkspaceTarget()
   const current = () =>
-    isWorkspaceTargetCurrent(workspace) && useTabStore.getState().tabScope === undefined
-  const key = workspaceRefKey(ref)!
+    isWorkspaceTargetCurrent(workspace) && useTabStore.getState().tabScope === tabScope
+  const key = JSON.stringify([workspaceRefKey(ref), tabScope])
   if (pending.has(key) || !sameWorkspaceIdentity(workspace.ref, ref) || !current()) return
-  const hostKey = remoteHostKey(ref)
   const find = (deviceId?: string) => {
     const { tabs, activeTabId } = useTabStore.getState()
     return findHostDesktopTab(
-      ref,
+      target,
       tabs,
       activeTabId,
       useDesktopSessionStore.getState().sessions,
       deviceId,
     )
   }
-  const live = (tab: Tab) =>
-    isDesktopSessionLive(useDesktopSessionStore.getState().sessions[tab.id])
   const existing = find(knownDeviceId)
   if (
     existing &&
@@ -92,6 +190,11 @@ export async function openHostDesktop(
     if (!current()) return
     const device = result?.device
     let tab = find(device?.id)
+    // An ended Tab here must not reconnect over a session that is still live elsewhere.
+    if (!tab || !live(tab)) {
+      const other = findOtherSession(target, result?.hostKeys ?? [hostKey], device?.id)
+      if (other) return await returnToSession(other)
+    }
     if (tab) {
       useTabStore.getState().activateTab(tab.id)
       if (!result) getDesktopController(tab.id)?.hostLookupFailed?.()
@@ -104,7 +207,11 @@ export async function openHostDesktop(
         icon: '🖥',
         forceNew: true,
         workspaceRef: ref,
-        desktopTarget: device ? { hostKey, deviceId: device.id } : { hostKey },
+        desktopTarget: {
+          hostKey,
+          ...(tabScope ? { hostName: target.hostName } : {}),
+          ...(device ? { deviceId: device.id } : {}),
+        },
       })
       tab = find(device?.id)
     }

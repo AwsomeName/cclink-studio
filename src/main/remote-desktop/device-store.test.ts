@@ -121,6 +121,20 @@ describe('host bindings', () => {
     const json = JSON.parse(await readFile(join(dir, 'devices.json'), 'utf8'))
     expect(legacy.parse(json).devices).toEqual([first, second])
   })
+  it('reads the first valid alias and replaces all aliases in one canonical binding', async () => {
+    const store = new RemoteDesktopDeviceStore(dir)
+    const one = await store.save(input)
+    const two = await store.save({ ...input, port: 5901 })
+    const keys = [key, 'cclink:b', 'ssh:c']
+    await store.bindHost('ssh:c', one.id)
+    expect(await new RemoteDesktopDeviceStore(dir).boundDevice(keys)).toEqual(one)
+    await store.bindHost('cclink:b', two.id)
+    expect(await store.boundDevice(keys)).toEqual(two)
+    await store.bindHost(keys, one.id)
+    expect(JSON.parse(await readFile(join(dir, 'devices.json'), 'utf8')).hostBindings).toEqual({
+      [key]: one.id,
+    })
+  })
   it('evicts the oldest write above 256 even after restart', async () => {
     const store = new RemoteDesktopDeviceStore(dir)
     const device = await store.save(input)

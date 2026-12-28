@@ -2,7 +2,7 @@ import {
   matchesPublishingTab,
   restorablePublishingTab,
 } from '../features/article-publishing/article-publishing-tab'
-import { hostIdFromScope } from '@shared/hosts'
+import { hostIdFromScope, hostScope, linkedHostKeys, type SshHost } from '@shared/hosts'
 import { ownsEditorDraft } from '../utils/owns-editor-draft'
 import {
   discardTaskEdits,
@@ -133,7 +133,7 @@ export function currentTabWorkspace(): WorkspaceRef {
 export function inTabScope(tab: Tab, scope?: string): boolean {
   return (
     tab.tabScope === scope ||
-    // A host shows its own overview and terminals only; other hosts keep running unseen.
+    // A host shows its own overview, terminals and desktops only; other hosts keep running unseen.
     (tab.tabScope === undefined &&
       scope !== undefined &&
       hostIdFromScope(scope) === undefined &&
@@ -542,6 +542,7 @@ interface OpenTabOptions {
 interface TabState {
   tabScope?: string
   selections: Map<string | undefined, string | null>
+  mergeHostScopes: (host: Pick<SshHost, 'id' | 'name' | 'links'>) => void
   /** `homeTitle` names the overview Tab of a host scope. */
   selectScope: (scope?: string, homeTitle?: string) => void
   /** 打开的 Tab 列表 */
@@ -696,6 +697,57 @@ export const useTabStore = create<TabState>((set, get) => ({
   tabs: DEFAULT_TABS,
   tabScope: undefined,
   selections: new Map(),
+  mergeHostScopes: (host) =>
+    set((state) => {
+      const into = hostScope(host.id)
+      const from = linkedHostKeys(host.links).map(hostScope)
+      if (!from.length) return state
+      const migrating = (scope?: string) => !!scope && from.includes(scope)
+      if (
+        !migrating(state.tabScope) &&
+        !state.tabs.some((tab) => migrating(tab.tabScope)) &&
+        !from.some((scope) => state.selections.has(scope))
+      )
+        return state
+      const home =
+        state.tabs.find((tab) => tab.tabScope === into && tab.type === 'workspace-home') ??
+        state.tabs.find((tab) => migrating(tab.tabScope) && tab.type === 'workspace-home')
+      const tabs = state.tabs.flatMap((tab) => {
+        if (!migrating(tab.tabScope)) return [tab]
+        if (tab.type === 'workspace-home' && tab !== home) return []
+        return [
+          {
+            ...tab,
+            tabScope: into,
+            ...(tab.type === 'remote-desktop'
+              ? {
+                  desktopTarget: {
+                    ...tab.desktopTarget,
+                    hostKey: 'ssh:' + host.id,
+                    hostName: host.name,
+                  },
+                }
+              : {}),
+          },
+        ]
+      })
+      const resolve = (id?: string | null) =>
+        tabs.find((tab) => tab.id === id)?.id ?? home?.id ?? null
+      const selections = new Map(state.selections)
+      const tabScope = migrating(state.tabScope) ? into : state.tabScope
+      for (const scope of from) {
+        if (tabScope !== into && !selections.has(into) && selections.has(scope))
+          selections.set(into, resolve(selections.get(scope)))
+        selections.delete(scope)
+      }
+      if (tabScope === into) selections.delete(into)
+      return {
+        tabs,
+        tabScope,
+        selections,
+        activeTabId: migrating(state.tabScope) ? resolve(state.activeTabId) : state.activeTabId,
+      }
+    }),
   selectScope: (scope, homeTitle) => {
     const state = get()
     if (state.tabScope === scope) return
@@ -1467,7 +1519,13 @@ export const useTabStore = create<TabState>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((tab) =>
         tab.id === id && tab.type === 'remote-desktop'
-          ? { ...tab, title, desktopTarget: target }
+          ? {
+              ...tab,
+              title,
+              desktopTarget: tab.desktopTarget?.hostName
+                ? { hostName: tab.desktopTarget.hostName, ...target }
+                : target,
+            }
           : tab,
       ),
     })),

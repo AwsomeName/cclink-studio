@@ -12,7 +12,7 @@
   display: none;
 }
 /* 远程桌面本页栏显示时占顶部 36px，非全屏桌面容器从 36px 起铺满剩余区域。 */
-.page-bar-shell:has(> .remote-desktop-page-bar) ~ .remote-desktop:not(.fullscreen) {
+.page-bar-shell:has(> .remote-desktop-page-bar) ~ .desktop-mount .remote-desktop:not(.fullscreen) {
   top: 36px;
 }
 .remote-desktop-form {

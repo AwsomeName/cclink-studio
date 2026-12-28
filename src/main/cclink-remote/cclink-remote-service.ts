@@ -548,6 +548,10 @@ export class CclinkRemoteService implements RemoteProvider {
     )
   }
 
+  hasCachedServer(id: string): boolean {
+    return this.servers.has(id)
+  }
+
   cachedHostname(id: string): string | undefined {
     return this.servers.get(id)?.hostname
   }

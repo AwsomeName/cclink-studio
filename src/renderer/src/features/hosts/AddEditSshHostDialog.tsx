@@ -4,6 +4,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { HostDialog } from './HostDialog'
 import { hostErrorText, loadHosts, openHostDialog, probeHost, useHostsStore } from './hosts-store'
+import { openHostTerminal } from './host-terminals'
 import { selectHost } from './navigation'
 
 type Environment = 'lan' | 'normal' | 'production'
@@ -17,10 +18,14 @@ export function AddEditSshHostDialog({
   id,
   name: initialName,
   links: initialLinks,
+  address: initialAddress,
+  connect,
 }: {
   id?: string
   name?: string
   links?: SshHost['links']
+  address?: string
+  connect?: boolean
 }): React.ReactElement {
   const hosts = useHostsStore((s) => s.snapshot?.hosts) ?? []
   const sshpass = useHostsStore((s) => s.snapshot?.sshpass.available)
@@ -28,13 +33,15 @@ export function AddEditSshHostDialog({
   const servers = useCclinkStore((s) => s.servers)
   const [host] = useState(() => hosts.find((item) => item.id === id))
   const [name, setName] = useState(host?.name ?? initialName ?? '')
-  const [address, setAddress] = useState(host?.address ?? '')
+  const [address, setAddress] = useState(host?.address ?? initialAddress ?? '')
   const [user, setUser] = useState(host?.user ?? '')
   const [port, setPort] = useState(String(host?.port ?? 22))
   const [auth, setAuth] = useState(host?.auth ?? 'key')
   const [password, setPassword] = useState('')
   const [clearPassword, setClearPassword] = useState(false)
-  const [environment, setEnvironment] = useState<Environment>(host ? environmentOf(host) : 'normal')
+  const [environment, setEnvironment] = useState<Environment>(
+    host ? environmentOf(host) : isLanAddress(address) ? 'lan' : 'normal',
+  )
   const [note, setNote] = useState(host?.note ?? '')
   const [links, setLinks] = useState<SshHost['links']>(host?.links ?? initialLinks ?? {})
   const [busy, setBusy] = useState(false)
@@ -121,7 +128,15 @@ export function AddEditSshHostDialog({
       await loadHosts()
       openHostDialog(null)
       selectHost(saved.id, saved.name)
-      if (host) {
+      if (connect && !host) {
+        try {
+          await openHostTerminal(saved.id, saved.name)
+        } catch (reason) {
+          useToastStore
+            .getState()
+            .show('主机已保存，终端打开失败：' + hostErrorText(reason), 'error')
+        }
+      } else if (host) {
         void probeHost(saved.id)
         useToastStore.getState().show(`已保存 ${saved.name}`, 'success')
       } else {
@@ -158,7 +173,7 @@ export function AddEditSshHostDialog({
               className="primary"
               disabled={!ready || busy}
             >
-              {busy ? '正在保存…' : host ? '保存' : '保存并查看'}
+              {busy ? '正在保存…' : host ? '保存' : connect ? '保存并连接' : '保存并查看'}
             </button>
           </span>
         </>

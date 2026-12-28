@@ -1,14 +1,16 @@
 import { create } from 'zustand'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { hostIdFromScope } from '@shared/hosts'
+import { useTabStore } from '../../stores/tab-store'
 import type { Tab } from '../../types'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { isDesktopSessionLive, useDesktopSessionStore } from './desktop-session-store'
 
-/** How long a live remote desktop survives after its project is switched away. */
+/** How long a live remote desktop survives outside its workspace or host scope. */
 export const DESKTOP_KEEP_ALIVE_MS = 10 * 60_000
 
 /**
- * Remote desktop Tabs whose project was switched away while connected. The Workbench keeps
+ * Remote desktop Tabs whose project or host was switched away while connected. The Workbench keeps
  * their component mounted (hidden, view-only) so the VNC session survives; switching back
  * restores the same Tab id and the same connection. Closing a Tab is not parking: it still
  * unmounts and disconnects at once, and closing a project disconnects its parked desktops.
@@ -90,4 +92,45 @@ useOpenProjectsStore.subscribe((next, previous) => {
       ...previous.openRemoteWorkspaceRefs.map((ref) => workspaceRefKey(ref)),
     ].filter((key): key is string => key !== null && !open.has(key)),
   )
+})
+
+// Scoped tabs survive hydration. Update parking synchronously before React can commit a new scope.
+useTabStore.subscribe((next, previous) => {
+  if (next.tabScope === previous.tabScope && next.tabs === previous.tabs) return
+  const scoped = next.tabs.filter(
+    (tab) => tab.type === 'remote-desktop' && hostIdFromScope(tab.tabScope),
+  )
+  const parked = useDesktopKeepAliveStore.getState().parked
+  const byId = new Map(scoped.map((tab) => [tab.id, tab]))
+  const returning: string[] = []
+  for (const tab of Object.values(parked)) {
+    if (!hostIdFromScope(tab.tabScope)) continue
+    const current = byId.get(tab.id)
+    if (!current || current.tabScope === next.tabScope) returning.push(tab.id)
+    else if (current !== tab) {
+      // Linking SSH can change the scope without changing the socket or its deadline.
+      useDesktopKeepAliveStore.setState((state) => ({
+        parked: { ...state.parked, [tab.id]: current },
+      }))
+    }
+  }
+  if (hostIdFromScope(previous.tabScope) && next.tabScope !== previous.tabScope) {
+    const leaving = previous.tabs.filter(
+      (tab) =>
+        tab.tabScope === previous.tabScope &&
+        byId.has(tab.id) &&
+        byId.get(tab.id)?.tabScope !== next.tabScope,
+    )
+    parkLiveDesktopTabs(leaving)
+  }
+  if (returning.length) unparkDesktopTabs(returning)
+})
+
+// A remote disconnect ends the lease even if the user stays in another workspace.
+useDesktopSessionStore.subscribe(({ sessions }, previous) => {
+  if (sessions === previous.sessions) return
+  const ended = Object.keys(useDesktopKeepAliveStore.getState().parked).filter(
+    (id) => isDesktopSessionLive(previous.sessions[id]) && !isDesktopSessionLive(sessions[id]),
+  )
+  if (ended.length) release(ended)
 })

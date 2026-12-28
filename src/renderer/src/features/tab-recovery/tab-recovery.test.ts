@@ -109,6 +109,19 @@ afterEach(() => {
 })
 
 describe('批量关闭后的撤销与恢复', () => {
+  it('does not record scoped host terminals or desktops as project tabs', async () => {
+    const store = useTabStore.getState()
+    store.selectScope('host:a')
+    for (const type of ['remote-desktop', 'terminal'] as const) {
+      store.openTab({ type, title: type, icon: '', forceNew: true })
+      const tab = store.getActiveTab()!
+      expect(tab.tabScope).toBe('host:a')
+      await closeTabWithDraftPolicy(tab.id)
+      expect(useTabStore.getState().tabs.some((item) => item.id === tab.id)).toBe(false)
+    }
+    store.selectScope()
+    expect(useRecentlyClosedStore.getState().batches).toEqual([])
+  })
   it('keeps project management pages out of project history without cancelling the shared login', async () => {
     await closeTabWithDraftPolicy('doc')
     const store = useTabStore.getState()

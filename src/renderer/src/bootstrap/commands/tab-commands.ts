@@ -2,6 +2,9 @@ import {
   pickAndOpenLocalFiles,
   pickAndBrowseLocalFolder,
 } from '../../features/local-browse/open-local-path'
+import { currentHostId } from '../../features/hosts/navigation'
+import { isHostsWorkspace } from '../../features/workspace-open/fixed-spaces-store'
+import { hostDesktopTarget, openHostDesktop } from '../../features/remote-desktop/open-host-desktop'
 import { useCommandStore } from '../../stores/command-store'
 import {
   cycleTab,
@@ -93,10 +96,19 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
       id: 'desktop.newTab',
       label: '新建远程桌面',
       category: 'Tab',
-      action: () =>
-        useTabStore
+      action: () => {
+        const ref = useWorkspaceStore.getState().activeWorkspaceRef
+        const id = currentHostId()
+        if (id !== undefined || isHostsWorkspace(ref)) {
+          const target = id && hostDesktopTarget(id, ref)
+          if (!target)
+            throw Error('当前主机或设备不支持远程桌面，请选择 SSH、CodexHost 或 CCLink 主机。')
+          return openHostDesktop(target)
+        }
+        return useTabStore
           .getState()
-          .openTab({ type: 'remote-desktop', title: '远程桌面', icon: '🖥', forceNew: true }),
+          .openTab({ type: 'remote-desktop', title: '远程桌面', icon: '🖥', forceNew: true })
+      },
     },
     {
       id: 'terminal.newTab',

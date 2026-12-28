@@ -147,7 +147,12 @@ export function hydrateRuntimeSections(
           const active = useTabStore.getState().getActiveTab()
           if (active) useUIStore.getState().applySystemWorkContext(workContextFromTab(active))
         }
-        unparkDesktopTabs(after)
+        const { tabs, tabScope } = useTabStore.getState()
+        unparkDesktopTabs(
+          tabs
+            .filter((tab) => belongsToWorkspace(tab, workspaceRefKey(workspaceRef), tabScope))
+            .map((tab) => tab.id),
+        )
       })
     },
     hydrateRecentlyClosedTabs,

@@ -1,3 +1,4 @@
+import { hostIdFromScope } from '@shared/hosts'
 import { useId, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type RFB from '@novnc/novnc'
 import type {
@@ -38,6 +39,8 @@ import './remote-desktop.css'
 
 const lookupFailure = '未能读取主机信息，请手动填写地址。'
 const reasonText: Record<DesktopHostReason, string> = {
+  'ssh-public':
+    '这是 SSH 登记的地址。VNC 通常不加密，请确认使用可信网络，或改填局域网或 Tailscale 地址。',
   relay: '当前主机通过中转连接，无法直达 VNC 5900。可手动填写该主机的局域网或 Tailscale 地址。',
   public: '当前主机通过公网地址连接，不会自动用于 VNC。可手动填写该主机的局域网或 Tailscale 地址。',
   loopback: '当前主机使用本机回环地址，可能是本机或隧道。请手动填写目标主机地址。',
@@ -60,7 +63,8 @@ export function RemoteDesktopTab({
   const hostName =
     tab.workspaceRef?.kind === 'remote'
       ? tab.workspaceRef.endpointName || tab.workspaceRef.endpointId
-      : ''
+      : (tab.desktopTarget?.hostName ?? '')
+  const scoped = hostIdFromScope(tab.tabScope) !== undefined
   const edited = useRef(false)
   const listId = useId()
   const [candidates, setCandidates] = useState<string[]>([])
@@ -115,6 +119,17 @@ export function RemoteDesktopTab({
   const rejectedSaved = useRef(new Set<string>())
   const activeRef = useRef(active)
   activeRef.current = active
+  const focused = useTabStore((state) => state.activeTabId === tab.id)
+  const reportActive = () => {
+    if (scoped && sessionRef.current)
+      void api()
+        .setActive(
+          sessionRef.current,
+          activeRef.current && useTabStore.getState().activeTabId === tab.id,
+        )
+        .catch(() => {})
+  }
+  useLayoutEffect(reportActive, [active, focused, scoped])
   const selected = devices?.find((device) => device.id === deviceId)
 
   const stop = (): void => {
@@ -313,6 +328,7 @@ export function RemoteDesktopTab({
     const input = {
       sessionId,
       tabId: tab.id,
+      ...(scoped ? { hostKey } : {}),
       workspaceKey: getWorkspaceStateKey(),
       ownerKey: getWorkspaceStateOwnerKey(),
       deviceId: device.id,
@@ -372,7 +388,7 @@ export function RemoteDesktopTab({
         console.warn('[RemoteDesktop] 无法校正 Mac 修饰键映射')
       }
       rfb.scaleViewport = fit
-      rfb.viewOnly = !active
+      rfb.viewOnly = !activeRef.current
       const on = (name: string, fn: (e: Event) => void): void => {
         rfb.addEventListener(name, (e) => {
           if (generation.current === attempt) fn(e)
@@ -508,7 +524,7 @@ export function RemoteDesktopTab({
         client.current = null
         fail(disconnectMessage)
       })
-      void channel.start()
+      void channel.start(reportActive)
     } catch {
       fail('无法启动远程桌面，请重新连接。')
     }
@@ -859,7 +875,7 @@ export function RemoteDesktopTab({
           {hostKey && (
             <p>
               连接成功后，会记为『{hostName}
-              』的远程桌面，同主机的项目共用。选择其他设备并连接成功后会替换原绑定。
+              』的远程桌面，主机页和同主机的项目共用。选择其他设备并连接成功后会替换原绑定。
             </p>
           )}
           <button className="desktop-primary">{phase === 'ended' ? '重新连接' : '连接'}</button>

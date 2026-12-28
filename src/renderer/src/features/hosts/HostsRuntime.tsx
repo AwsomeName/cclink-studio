@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo } from 'react'
-import { hostIdFromScope, hostScope, LOCAL_HOST_ID } from '@shared/hosts'
+import { hostIdFromScope, hostScope, linkedHostKeys, LOCAL_HOST_ID } from '@shared/hosts'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { belongsToWorkspace, currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 import { useSettingsStore } from '../../stores/settings-store'
@@ -29,7 +29,7 @@ import {
   setSelectedHost,
   useHostsStore,
 } from './hosts-store'
-import { hostTabTitle } from './navigation'
+import { hostTabTitle, selectHost } from './navigation'
 
 const PROBE_INTERVAL_MS = 60_000
 
@@ -55,6 +55,14 @@ function ActiveHosts(): React.ReactElement {
     (s) => s.fileSyncCounters['remote-and-hosts.json'] ?? 0,
   )
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const hosts = useHostsStore((s) => s.snapshot?.hosts)
+  useLayoutEffect(() => {
+    for (const host of hosts ?? []) {
+      useTabStore.getState().mergeHostScopes(host)
+      const selected = useHostsStore.getState().selectedId
+      if (linkedHostKeys(host.links).includes(selected)) selectHost(host.id, host.name)
+    }
+  }, [hosts])
   useHostTabScope(selected, selectedId)
 
   useEffect(() => {
@@ -123,7 +131,7 @@ function ActiveHosts(): React.ReactElement {
       <CodexHostSource key={'codexhost' + revision} />
       <ShareSource key={'share' + revision} />
       <AndroidSource key={'android' + revision} />
-      {dialog?.kind === 'add' && <AddEditSshHostDialog name={dialog.name} links={dialog.links} />}
+      {dialog?.kind === 'add' && <AddEditSshHostDialog {...dialog} />}
       {dialog?.kind === 'edit' && <AddEditSshHostDialog key={dialog.id} id={dialog.id} />}
       {dialog?.kind === 'import' && <ImportSshConfigDialog />}
       {dialog?.kind === 'confirm-ai' && <HostAiConfirmDialog id={dialog.id} />}
@@ -161,6 +169,9 @@ function useHostTabScope(selected: HostEntry | undefined, selectedId: string): v
   const title = hostTabTitle(selected?.name ?? '主机')
   useLayoutEffect(() => {
     const reconcile = (): void => {
+      // Hydration publishes before the old HostsRuntime unmounts. Never restore a
+      // host scope over the incoming project's selection or undo its parking.
+      if (!isHostsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)) return
       const { tabs, tabScope, selectScope, openTab } = useTabStore.getState()
       const shown = hostIdFromScope(tabScope)
       if (shown === undefined) return selectScope(hostScope(selectedId), title)

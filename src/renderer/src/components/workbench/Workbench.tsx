@@ -1,3 +1,10 @@
+import { createPortal } from 'react-dom'
+import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
+import {
+  mountedDesktopTabs,
+  useDesktopKeepAliveStore,
+} from '../../features/remote-desktop/desktop-keep-alive'
+import { ErrorBoundary } from '../common/ErrorBoundary'
 import { LocalFileBar } from '../../features/local-browse/LocalFileBar'
 import { isRegisteredSite } from '@shared/registered-application'
 import { belongsToWorkspace } from '../../stores/tab-store'
@@ -132,12 +139,53 @@ function stripSideAt(x: number, y: number): GroupSide | null {
   return (bar?.closest<HTMLElement>('[data-group-side]')?.dataset.groupSide as GroupSide) ?? null
 }
 
+// Keep the portal target stable across group changes. Moving the container preserves
+// the noVNC canvas and socket even when the right group disappears during parking.
+function DesktopMount({
+  tab,
+  active,
+  destination,
+  side,
+  focused,
+}: {
+  tab: Tab
+  active: boolean
+  destination: React.RefObject<HTMLDivElement | null>
+  side: GroupSide
+  focused: boolean
+}) {
+  const [container] = useState(() => {
+    const node = document.createElement('div')
+    node.className = 'desktop-mount'
+    return node
+  })
+  useLayoutEffect(() => {
+    const parent = destination.current
+    if (parent && container.parentElement !== parent) parent.appendChild(container)
+  })
+  useLayoutEffect(() => () => container.remove(), [container])
+  return createPortal(
+    <div
+      style={{ display: 'contents' }}
+      onPointerDownCapture={() => {
+        if (!focused) focusSide(side)
+      }}
+    >
+      <ErrorBoundary>
+        <RemoteDesktopTab tab={tab} active={active} />
+      </ErrorBoundary>
+    </div>,
+    container,
+  )
+}
+
 export function Workbench({
   shortcutHelp = null,
 }: {
   shortcutHelp?: ShortcutHelpContext | null
 }): React.ReactElement {
   const tabScope = useTabStore((s) => s.tabScope)
+  const parked = useDesktopKeepAliveStore((s) => s.parked)
   const allTabs = useTabStore((s) => s.tabs)
   const placements = useWorkbenchWindowStore((s) => s.placements)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
@@ -708,7 +756,6 @@ export function Workbench({
           }}
           contentRef={focused ? contentRef : otherContentRef}
           groupTabs={groups.split ? group.tabs : undefined}
-          hostsParkedDesktops={group.side === 'left'}
           overlay={
             !focused && currentIsBrowser && current ? (
               <BrowserSnapshot tabId={current.id} title={current.title} />
@@ -758,6 +805,22 @@ export function Workbench({
         {renderGroup(groupList[0])}
         {groups.split && <GroupSash containerRef={groupsRef} />}
         {groups.split && renderGroup(groupList[1])}
+        {mountedDesktopTabs(tabs, parked).map((tab) => {
+          const group =
+            groupList.find((item) => item.tabs.some((candidate) => candidate.id === tab.id)) ??
+            groupList[0]
+          const focused = !groups.split || groups.focused === group.side
+          return (
+            <DesktopMount
+              key={tab.id}
+              tab={tab}
+              active={group.current?.id === tab.id}
+              side={group.side}
+              focused={focused}
+              destination={focused ? contentRef : otherContentRef}
+            />
+          )
+        })}
         <DropOverlay zone={dropZone} hostRef={groupsRef} />
       </div>
     </div>

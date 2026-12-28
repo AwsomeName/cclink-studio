@@ -68,6 +68,10 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.hosts-buttons .remote-desktop-launch {
+  align-self: stretch;
+  height: auto;
+}
 .hosts-filters {
   gap: 2px;
 }
@@ -449,7 +453,10 @@
   margin: auto 4px;
 }
 .hosts-tab-background {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 205px;
   align-self: center;
   padding: 0 10px;
   color: var(--text-secondary);

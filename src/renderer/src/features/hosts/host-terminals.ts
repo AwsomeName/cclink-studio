@@ -2,19 +2,23 @@ import { useMemo } from 'react'
 import { hostIdFromScope, hostScope, LOCAL_HOST_ID } from '@shared/hosts'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { isTerminalFinalStatus } from '@shared/terminal'
-import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
+import { remoteHostFromKey, sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import type { Tab } from '../../types'
 import { useAndroidStore } from '../../stores/android-store'
 import { useTabStore } from '../../stores/tab-store'
 import { isTerminalAccessEnded, useTerminalStore } from '../../stores/terminal-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from '../../stores/workspace-store'
 import { isHostsWorkspace } from '../workspace-open/fixed-spaces-store'
 import { ensureTerminalAvailable } from '../workspace-open/project-tools'
 import { buildTerminalTabDraft, buildTerminalTabDraftFromSession } from '../../utils/terminal-tab'
 import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
-import { androidSerialFromHostId } from './host-entries'
+import { androidSerialFromHostId, currentRemoteHost } from './host-entries'
 import { currentHostId, selectHost } from './navigation'
-import { useHostsStore } from './hosts-store'
+import { openHostDialog, useHostsStore } from './hosts-store'
 
 function terminalTitle(name: string, tabs: Tab[], mode: 'local' | 'ssh' | 'android'): string {
   const suffix = mode === 'local' ? '终端' : mode === 'android' ? 'ADB Shell' : 'SSH'
@@ -60,9 +64,29 @@ export async function openHostTerminal(id: string, name: string): Promise<void> 
   void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
 }
 
-export async function openCurrentHostTerminal(): Promise<void> {
+export async function openCurrentHostTerminal(connect = true): Promise<void> {
   const id = currentHostId()
   if (id === undefined) throw new Error('请先选择主机')
+  const remote = currentRemoteHost(id)
+  const link = remoteHostFromKey(id)
+  if (remote && link) {
+    const workspace = captureActiveWorkspaceTarget()
+    let address: string | undefined
+    try {
+      address = (await window.cclinkStudio.remoteDesktop.hostTarget(id)).candidates[0]
+    } catch {
+      // Address lookup is optional. The user can enter it in the SSH dialog.
+    }
+    if (!isWorkspaceTargetCurrent(workspace) || currentHostId() !== id) return
+    openHostDialog({
+      kind: 'add',
+      name: remote.hostName,
+      address,
+      connect,
+      links: { [link.transport]: link.endpointId },
+    })
+    return
+  }
   const androidSerial = androidSerialFromHostId(id)
   if (androidSerial) {
     const android = useAndroidStore.getState()
@@ -71,8 +95,7 @@ export async function openCurrentHostTerminal(): Promise<void> {
     await openHostTerminal(id, known?.name || live?.model || androidSerial)
     return
   }
-  const host = useHostsStore.getState().snapshot?.hosts.find((item) => item.id === id)
-  await openHostTerminal(id, id === LOCAL_HOST_ID ? '本机' : (host?.name ?? ''))
+  await openHostTerminal(id, id === LOCAL_HOST_ID ? '本机' : (remote?.hostName ?? ''))
 }
 
 type Access = ReturnType<typeof useTerminalStore.getState>['accessBySessionId']

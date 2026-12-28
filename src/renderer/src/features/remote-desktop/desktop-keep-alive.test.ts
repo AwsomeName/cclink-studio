@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useTabStore } from '../../stores/tab-store'
 import type { Tab } from '../../types'
 import {
   DESKTOP_KEEP_ALIVE_MS,
@@ -39,7 +40,44 @@ describe('desktop keep-alive', () => {
   })
   afterEach(() => {
     unparkDesktopTabs(Object.keys(useDesktopKeepAliveStore.getState().parked))
+    useTabStore.setState(useTabStore.getInitialState(), true)
     vi.useRealTimers()
+  })
+
+  it('parks only the host left, preserves the deadline through project hydration and releases on close', () => {
+    const a = { ...desktop('a', '/hosts'), tabScope: 'host:a' }
+    const b = { ...desktop('b', '/hosts'), tabScope: 'host:b' }
+    const tabs = [a, b]
+    useTabStore.setState({ tabs, tabScope: a.tabScope })
+    setPhase('a', 'connected')
+    useTabStore.setState({ tabScope: b.tabScope })
+    const parked = () => useDesktopKeepAliveStore.getState().parked
+    expect(parked()).toEqual({ a })
+    expect(mountedDesktopTabs([b], parked())).toEqual([b, a])
+    vi.advanceTimersByTime(5000)
+    setPhase('b', 'connected')
+    useTabStore.setState({ tabScope: undefined, tabs: [...tabs, desktop('project')] })
+    expect(parked()).toEqual({ a, b })
+    vi.advanceTimersByTime(DESKTOP_KEEP_ALIVE_MS - 5000)
+    expect(parked()).toEqual({ b })
+    expect(useTabStore.getState().tabs).toContain(a)
+    useTabStore.getState().closeTab('b')
+    expect(parked()).toEqual({})
+  })
+  it('cancels host expiry on return and updates a parked scope without resetting the timer', () => {
+    const tab = { ...desktop('a', '/hosts'), tabScope: 'host:cclink:c' }
+    useTabStore.setState({ tabs: [tab], tabScope: tab.tabScope })
+    setPhase('a', 'connected')
+    useTabStore.setState({ tabScope: undefined })
+    vi.advanceTimersByTime(100)
+    useTabStore.setState({ tabScope: tab.tabScope })
+    expect(useDesktopKeepAliveStore.getState().parked).toEqual({})
+    useTabStore.setState({ tabScope: 'host:b' })
+    vi.advanceTimersByTime(DESKTOP_KEEP_ALIVE_MS - 1)
+    useTabStore.setState({ tabs: [{ ...tab, tabScope: 'host:ssh' }] })
+    expect(useDesktopKeepAliveStore.getState().parked.a.tabScope).toBe('host:ssh')
+    vi.advanceTimersByTime(1)
+    expect(useDesktopKeepAliveStore.getState().parked).toEqual({})
   })
 
   it('parks only live remote desktops when their project is switched away', () => {
@@ -55,6 +93,14 @@ describe('desktop keep-alive', () => {
       editor,
     ])
     expect(Object.keys(useDesktopKeepAliveStore.getState().parked).sort()).toEqual(['auth', 'live'])
+  })
+
+  it('releases an interrupted background desktop immediately', () => {
+    setPhase('lost', 'connected')
+    parkLiveDesktopTabs([desktop('lost')])
+    setPhase('lost', 'ended')
+    expect(useDesktopKeepAliveStore.getState().parked).toEqual({})
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('keeps a parked desktop for ten minutes, then lets it disconnect', () => {

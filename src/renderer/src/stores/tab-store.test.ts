@@ -1530,3 +1530,55 @@ describe('media-production multi-version tabs', () => {
     expect(useTabStore.getState().activeTabId).toBe(tab1Id)
   })
 })
+
+it.each([true, false])(
+  'merges linked host scopes with one home, preserving desktop selection (active=%s)',
+  (active) => {
+    const host = { id: 's', name: 'Mac', links: { codexhost: 'a', cclink: 'b' } }
+    const scope = 'host:codexhost:a'
+    const home = {
+      id: 'home',
+      type: 'workspace-home' as const,
+      icon: '',
+      title: 'Mac',
+      tabScope: scope,
+    }
+    const desk = {
+      ...home,
+      id: 'desk',
+      type: 'remote-desktop' as const,
+      desktopTarget: { hostKey: 'codexhost:a', deviceId: 'd' },
+    }
+    const prev = useTabStore.getState()
+    try {
+      useTabStore.setState({
+        tabs: [
+          home,
+          desk,
+          { ...home, id: 'other', tabScope: 'host:cclink:b' },
+          { ...home, id: 'final', tabScope: 'host:s' },
+        ],
+        tabScope: active ? scope : undefined,
+        activeTabId: active ? 'desk' : null,
+        selections: new Map([
+          [scope, 'desk'],
+          ['host:cclink:b', 'other'],
+        ]),
+      })
+      prev.mergeHostScopes(host)
+      const next = useTabStore.getState()
+      expect(next.tabs.map((t) => t.id)).toEqual(['desk', 'final'])
+      expect(next.tabs[0]).toMatchObject({
+        tabScope: 'host:s',
+        desktopTarget: { deviceId: 'd', hostKey: 'ssh:s', hostName: 'Mac' },
+      })
+      expect(next.tabScope).toBe(active ? 'host:s' : undefined)
+      expect(next.selections).toEqual(active ? new Map() : new Map([['host:s', 'desk']]))
+      if (active) expect(next.activeTabId).toBe('desk')
+      next.setDesktopTarget('desk', 'Other', { hostKey: 'ssh:s', deviceId: 'new' })
+      expect(useTabStore.getState().tabs[0].desktopTarget?.hostName).toBe('Mac')
+    } finally {
+      useTabStore.setState(prev, true)
+    }
+  },
+)

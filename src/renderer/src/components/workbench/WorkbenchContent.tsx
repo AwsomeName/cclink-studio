@@ -12,13 +12,8 @@ import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSe
 import { StudioHome } from '../../features/workspace-open/StudioHome'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
 import { OwnerTabView } from '../../features/owner/owner-panel'
-import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
 import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-controls'
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
-import {
-  mountedDesktopTabs,
-  useDesktopKeepAliveStore,
-} from '../../features/remote-desktop/desktop-keep-alive'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { HostingPage, FrontendTab } from '../../features/personal-app/HostingPage'
@@ -122,10 +117,8 @@ interface WorkbenchContentProps {
   onRetryBrowserNavigation: (url: string) => void
   onCancelBrowserNavigation: () => void
   contentRef: RefObject<HTMLDivElement | null>
-  /** Split view: the Tabs of this group, so each remote desktop is mounted in one group only. */
+  /** Split view: the Tabs belonging to this group. */
   groupTabs?: Tab[]
-  /** Split view: only one group keeps desktops parked from other projects alive. */
-  hostsParkedDesktops?: boolean
   /** Drawn over the content (split view: the unfocused group's web page picture). */
   overlay?: React.ReactNode
 }
@@ -142,11 +135,9 @@ export function WorkbenchContent({
   onCancelBrowserNavigation,
   contentRef,
   groupTabs,
-  hostsParkedDesktops = true,
   overlay,
 }: WorkbenchContentProps): React.ReactElement {
   const tabs = useTabStore((s) => s.tabs)
-  const parkedDesktops = useDesktopKeepAliveStore((s) => s.parked)
   const conversationTarget = activeTab ? resolveConversationTab(activeTab) : null
   const contextMenuOpen = useContextMenuStore((state) => state.open)
   const browserPreviewDataUrl = useContextMenuStore((state) => state.browserPreviewDataUrl)
@@ -193,12 +184,6 @@ export function WorkbenchContent({
       >
         {activeTab?.hubPath && <ProjectHub key={activeTab.id} path={activeTab.hubPath} />}
         {activeTab?.type === 'remote-desktop' && <RemoteDesktopPageBar tab={activeTab} />}
-        {/* One keyed list so a parked desktop keeps its connection when its project returns. */}
-        {mountedDesktopTabs(groupTabs ?? tabs, hostsParkedDesktops ? parkedDesktops : {}).map(
-          (tab) => (
-            <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
-          ),
-        )}
         {inHosts && showHome && <HostOverview />}
         {!inHosts &&
           (showHome ||

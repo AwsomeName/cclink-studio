@@ -1,6 +1,7 @@
 import { app, clipboard, type Input } from 'electron'
 import { createConnection, type Socket } from 'node:net'
 import { join } from 'node:path'
+import { desktopHostKeys } from '../../shared/hosts'
 import { remoteHostFromKey, remoteHostKeyFromWorkspaceKey } from '../../shared/workspace-ref'
 import { desktopHostCandidates } from './host-candidates'
 import { desktopIpc, type RemoteDesktopDevice } from '../../shared/ipc/remote-desktop'
@@ -25,6 +26,8 @@ function optionalSource<T>(read: () => T): T | undefined {
 }
 
 interface Session {
+  hostKey?: string
+  active?: boolean
   remoteCopy?: { sequence: number; expires: number; baseline: Promise<number | null> }
 
   socket: Socket
@@ -136,38 +139,73 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         wc.removeListener('destroyed', reset)
         registrations.dispose()
       }
+      const sshHosts = () => optionalSource(() => runtime.hostService?.list().hosts) ?? []
+      const knownHost = (key: string) => {
+        const remote = remoteHostFromKey(key)
+        if (!remote) return sshHosts().some((item) => 'ssh:' + item.id === key)
+        return optionalSource(() =>
+          remote.transport === 'codexhost'
+            ? runtime.codexHostConnections
+                ?.listPersisted()
+                .some((item) => item.id === remote.endpointId)
+            : runtime.cclinkRemoteService?.hasCachedServer(remote.endpointId),
+        )
+      }
+      const isSessionActive = async (session: Session) => {
+        if (session.hostKey) return session.active === true
+        const projection = await runtime.workbenchTabModel?.getProjection(
+          session.workspaceKey,
+          session.ownerKey,
+        )
+        return projection?.activeTabId === session.tabId
+      }
+      registerTrustedIpcContract(desktopIpc.setActive, guard, (event, id, active) => {
+        const session = sessions.get(id)
+        if (!session?.hostKey || session.senderId !== event.sender.id) return false
+        session.active = active
+        if (!active) session.remoteCopy = undefined
+        return true
+      })
       registerTrustedIpcContract(desktopIpc.hostTarget, guard, async (_event, key) => {
-        const { transport, endpointId } = remoteHostFromKey(key)!
-        const device = await devices.boundDevice(key)
-        const connections = transport === 'codexhost' ? runtime.codexHostConnections : null
+        const hosts = sshHosts()
+        const hostKeys = desktopHostKeys(hosts, key)
+        const device = await devices.boundDevice(hostKeys)
+        const connections = runtime.codexHostConnections
+        const remote = hostKeys.flatMap((item) => remoteHostFromKey(item) ?? [])
+        const machines = remote.filter((item) => item.transport === 'codexhost')
         return {
+          hostKeys,
           device: device ? project(device) : null,
           ...desktopHostCandidates({
-            addresses: optionalSource(() => connections?.addresses(endpointId)),
-            loopback: optionalSource(
-              () =>
-                connections?.listPersisted().find((row) => row.id === endpointId)?.originKind ===
-                'loopback',
+            addresses: machines.flatMap(
+              ({ endpointId }) => optionalSource(() => connections?.addresses(endpointId)) ?? [],
             ),
-            sshAddresses: optionalSource(() =>
-              runtime.hostService
-                ?.list()
-                .hosts.filter((item) => item.links[transport] === endpointId)
-                .map((item) => item.address),
+            loopback: machines.some(({ endpointId }) =>
+              optionalSource(() =>
+                connections
+                  ?.listPersisted()
+                  .some((row) => row.id === endpointId && row.originKind === 'loopback'),
+              ),
             ),
-            hostname:
-              transport === 'cclink'
-                ? optionalSource(() => runtime.cclinkRemoteService?.cachedHostname(endpointId))
-                : undefined,
+            sshAddresses: hosts
+              .filter((host) => hostKeys.includes('ssh:' + host.id))
+              .map((host) => host.address),
+            hostname: remote
+              .filter((item) => item.transport === 'cclink')
+              .flatMap(
+                ({ endpointId }) =>
+                  optionalSource(() => runtime.cclinkRemoteService?.cachedHostname(endpointId)) ??
+                  [],
+              ),
           }),
         }
       })
       registerTrustedIpcContract(desktopIpc.bindHost, guard, async (event, id) => {
         const session = sessions.get(id)
         if (!session?.verified || session.senderId !== event.sender.id) return false
-        const key = remoteHostKeyFromWorkspaceKey(session.workspaceKey)
+        const key = session.hostKey ?? remoteHostKeyFromWorkspaceKey(session.workspaceKey)
         if (!key) return false
-        return devices.bindHost(key, session.deviceId)
+        return devices.bindHost(desktopHostKeys(sshHosts(), key), session.deviceId)
       })
       registerTrustedIpcContract(desktopIpc.listDevices, guard, async () =>
         (await devices.list()).sort((a, b) => b.updatedAt - a.updatedAt).map(project),
@@ -183,23 +221,37 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
       })
       registerTrustedIpcContract(desktopIpc.open, guard, async (event, input) => {
         const revision = generation
-        const projection = await runtime.workbenchTabModel?.getProjection(
-          input.workspaceKey,
-          input.ownerKey,
-        )
-        const tab = projection?.tabs.find(
-          (t) => t.id === input.tabId && t.type === 'remote-desktop',
-        )
-        const target = tab?.desktopTarget
-        if (
-          generation !== revision ||
-          projection?.activeTabId !== input.tabId ||
-          !target ||
-          typeof target !== 'object' ||
-          Array.isArray(target) ||
-          target.deviceId !== input.deviceId
-        )
-          return { ok: false, reason: 'tab-mismatch' } as const
+        const hostKey =
+          input.hostKey &&
+          input.workspaceKey &&
+          input.workspaceKey ===
+            optionalSource(
+              () => runtime.workspaceStateService?.getFixedSpaces().hosts?.workspacePath,
+            )
+            ? input.hostKey
+            : undefined
+        if (hostKey) {
+          if (event.sender.id !== wc.id || !knownHost(hostKey))
+            return { ok: false, reason: 'tab-mismatch' } as const
+        } else {
+          const projection = await runtime.workbenchTabModel?.getProjection(
+            input.workspaceKey,
+            input.ownerKey,
+          )
+          const tab = projection?.tabs.find(
+            (t) => t.id === input.tabId && t.type === 'remote-desktop',
+          )
+          const target = tab?.desktopTarget
+          if (
+            generation !== revision ||
+            projection?.activeTabId !== input.tabId ||
+            !target ||
+            typeof target !== 'object' ||
+            Array.isArray(target) ||
+            target.deviceId !== input.deviceId
+          )
+            return { ok: false, reason: 'tab-mismatch' } as const
+        }
         const device = await devices.get(input.deviceId)
         if (!device) return { ok: false, reason: 'device-missing' } as const
         if (
@@ -215,6 +267,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         socket.on('error', () => socket.destroy())
         const session: Session = {
           socket,
+          hostKey,
           chunks: socket[Symbol.asyncIterator](),
           workspaceKey: input.workspaceKey,
           ownerKey: input.ownerKey,
@@ -303,6 +356,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         if (text === null) {
           if (Date.now() > copyGestureUntil || !wc.isFocused()) return false
           copyGestureUntil = 0
+          if (!(await isSessionActive(s)) || sessions.get(id) !== s || !wc.isFocused()) return false
           s.remoteCopy = { sequence, expires: Date.now() + 8000, baseline: pasteboardRevision() }
           return true
         }
@@ -311,16 +365,9 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         copy.expires = 0 // consume this gesture before awaiting validation
         const original = await copy.baseline
         if (original === null) return false
-        const [current, revision] = await Promise.all([
-          runtime.workbenchTabModel?.getProjection(s.workspaceKey, s.ownerKey),
-          pasteboardRevision(),
-        ])
-        if (
-          s.remoteCopy !== copy ||
-          sessions.get(id) !== s ||
-          current?.activeTabId !== s.tabId ||
-          original !== revision
-        )
+        const revision = await pasteboardRevision()
+        const current = await isSessionActive(s)
+        if (s.remoteCopy !== copy || sessions.get(id) !== s || !current || original !== revision)
           return false
         clipboard.writeText(text)
         // Writing text replaces the old image. Any subsequent local image is new.
@@ -339,13 +386,13 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         pasteGestureUntil = 0
         const revision = focusRevision
         const isCurrent = async (): Promise<boolean> => {
-          const view = await runtime.workbenchTabModel?.getProjection(s.workspaceKey, s.ownerKey)
+          const active = await isSessionActive(s)
           return (
             sessions.get(id) === s &&
             !s.socket.destroyed &&
             wc.isFocused() &&
             focusRevision === revision &&
-            view?.activeTabId === s.tabId
+            active
           )
         }
         s.sendingImage = true

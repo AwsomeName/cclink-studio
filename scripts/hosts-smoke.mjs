@@ -2,7 +2,8 @@
 //   npx electron-vite build --outDir .cache/hosts-build && DIARY_BUILD=.cache/hosts-build node scripts/hosts-smoke.mjs [screenshot-dir]
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { installFakeSsh } from './hosts-smoke-fixture.mjs'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -38,11 +39,7 @@ try {
   const bin = join(root, 'bin')
   const sshDir = join(session.home, '.ssh')
   await Promise.all([project, bin, sshDir].map((path) => mkdir(path, { recursive: true })))
-  await writeFile(
-    join(bin, 'ssh'),
-    `#!/bin/sh\necho "start $$ $*" >> '${log}'\necho "fake ssh $$: $*"\nwhile IFS= read -r line; do echo "input $$ $line" >> '${log}'; echo "got $line"; done\n`,
-  )
-  await chmod(join(bin, 'ssh'), 0o755)
+  await installFakeSsh(bin, log)
   const config = join(sshDir, 'config')
   await writeFile(
     config,
@@ -154,7 +151,7 @@ try {
 
   await row('demo-nas').click()
   await overview.waitFor()
-  await page.getByText(/其他主机 1 个终端后台保活/).waitFor()
+  await page.getByText(/其他 1 个终端保活/).waitFor()
   assert.equal((await tabTexts()).length, 1, (await tabTexts()).join('|'))
   await shot('5-other-host')
   await page

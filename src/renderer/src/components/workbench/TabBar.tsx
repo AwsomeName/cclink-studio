@@ -21,6 +21,7 @@ import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
 import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
 import { hasExceededTabDragThreshold, shouldRequestTabDetach } from './tab-detach-drag'
+import { projectDesktopTarget } from '../../features/remote-desktop/open-host-desktop'
 import { RemoteDesktopLaunchButton } from '../../features/remote-desktop/RemoteDesktopLaunchButton'
 import { RemoteDesktopTabControls } from '../../features/remote-desktop/desktop-controls'
 import { useWebAccountLabels } from '../../features/tab-identity/TabIdentityIcon'
@@ -272,6 +273,7 @@ export function TabBar({
     1,
     Math.floor(
       (shellWidth -
+        (hostId && showCreateActions ? (compactDesktop ? 76 : 420) : 0) -
         (showRemoteDesktop ? (compactDesktop ? 32 : 92) : 0) -
         (detachedTabs.length ? detachedButtonWidth : 0) -
         (ordinary.length ? 170 : 36)) /
@@ -775,7 +777,7 @@ export function TabBar({
           {showRemoteDesktop && workspaceRef.kind === 'remote' && (
             <RemoteDesktopLaunchButton
               key={workspaceRefKey(workspaceRef)}
-              workspace={workspaceRef}
+              target={projectDesktopTarget(workspaceRef)}
               compact={compactDesktop}
               onFocusGroup={onFocusGroup}
             />
@@ -783,6 +785,7 @@ export function TabBar({
           {showCreateActions && hostId !== undefined && (
             <HostTabActions
               hostId={hostId}
+              compact={compactDesktop}
               onNewTerminal={onNewTerminal}
               onFocusGroup={onFocusGroup}
             />

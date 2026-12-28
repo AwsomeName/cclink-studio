@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { remoteHostKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteDesktopDevice } from '@shared/ipc/remote-desktop'
 import { IconMonitor } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
@@ -9,23 +8,23 @@ import {
   isDesktopSessionLive,
   useDesktopSessionStore,
 } from './desktop-session-store'
-import { findHostDesktopTab, openHostDesktop } from './open-host-desktop'
+import { findHostDesktopTab, openHostDesktop, type DesktopLaunchTarget } from './open-host-desktop'
 
 export function RemoteDesktopLaunchButton({
-  workspace,
+  target,
   compact,
   onFocusGroup,
 }: {
-  workspace: RemoteWorkspaceRef
+  target: DesktopLaunchTarget
   compact: boolean
   onFocusGroup?: () => void
 }): React.ReactElement {
-  const key = remoteHostKey(workspace)
+  const key = target.hostKey
   const [device, setDevice] = useState<RemoteDesktopDevice | null>(null)
   const tabs = useTabStore((s) => s.tabs)
   const active = useTabStore((s) => s.activeTabId)
   const sessions = useDesktopSessionStore((s) => s.sessions)
-  const tab = findHostDesktopTab(workspace, tabs, active, sessions, device?.id)
+  const tab = findHostDesktopTab(target, tabs, active, sessions, device?.id)
   const view = tab && sessions[tab.id]
   const revision = useRef(0)
   const refresh = useCallback(async () => {
@@ -44,7 +43,7 @@ export function RemoteDesktopLaunchButton({
       revision.current++
     }
   }, [refresh, connected])
-  const name = '「' + (workspace.endpointName || workspace.endpointId) + '」远程桌面'
+  const name = '「' + target.hostName + '」远程桌面'
   const hint =
     view && isDesktopSessionLive(view)
       ? '切回' + name + ' · ' + view.endpoint + ' · ' + desktopStatusLabel(view)
@@ -57,12 +56,16 @@ export function RemoteDesktopLaunchButton({
   return (
     <button
       type="button"
-      className={'remote-desktop-launch' + (compact ? ' compact' : '')}
+      className={
+        (target.tabScope ? 'hosts-btn ' : '') +
+        'remote-desktop-launch' +
+        (compact ? ' compact' : '')
+      }
       title={hint}
       aria-label={hint}
       onMouseEnter={() => void refresh()}
       onFocus={() => void refresh()}
-      onClick={() => void openHostDesktop(workspace, onFocusGroup, device?.id)}
+      onClick={() => void openHostDesktop(target, onFocusGroup, device?.id)}
     >
       <IconMonitor size={15} />
       {!compact && '远程桌面'}

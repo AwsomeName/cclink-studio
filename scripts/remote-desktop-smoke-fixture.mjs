@@ -75,7 +75,8 @@ export async function withDesktopSmoke(scenario) {
   try {
     s = await makeHome(root, 'desktop', { browserAutomationMode: 'legacy-cdp', background: true })
     vnc = await startFakeVnc()
-    const launch = () => s.launch({ HOME: s.home, CODEX_HOME: join(root, 'codex'), TMPDIR: root })
+    const launch = (env = {}) =>
+      s.launch({ ...env, HOME: s.home, CODEX_HOME: join(root, 'codex'), TMPDIR: root })
     await scenario({ s, launch, ...vnc })
   } finally {
     try {

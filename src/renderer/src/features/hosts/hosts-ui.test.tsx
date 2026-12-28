@@ -12,6 +12,12 @@ import { AddEditSshHostDialog } from './AddEditSshHostDialog'
 import { ConnectAndroidDialog } from './ConnectAndroidDialog'
 import { HostAgentBanner } from './HostAgentBanner'
 import { HostAiConfirmDialog } from './HostAiConfirmDialog'
+import { createTabCommands } from '../../bootstrap/commands/tab-commands'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useDesktopKeepAliveStore } from '../remote-desktop/desktop-keep-alive'
+import { HostTabActions } from './HostTabActions'
+import * as terminals from './host-terminals'
 import { HostOverview } from './HostOverview'
 import { ImportSshConfigDialog } from './ImportSshConfigDialog'
 import { SetupPasswordlessDialog } from './SetupPasswordlessDialog'
@@ -90,6 +96,9 @@ afterEach(async () => {
   await act(async () => root.unmount())
   container.remove()
   vi.restoreAllMocks()
+  useCclinkStore.setState({ servers: [] })
+  useTabStore.setState(useTabStore.getInitialState(), true)
+  useDesktopKeepAliveStore.setState({ parked: {} })
   useAgentStore.setState(useAgentStore.getInitialState())
   vi.unstubAllGlobals()
 })
@@ -450,5 +459,161 @@ describe('hosts page', () => {
     })
     // 配对后一次性配对码自动清空
     expect(field('配对码').value).toBe('')
+  })
+})
+
+describe('host connection shortcuts', () => {
+  const hostTarget = vi.fn()
+  beforeEach(() => {
+    hostTarget.mockReset().mockResolvedValue({ candidates: ['10.0.1.4'], device: null })
+    Object.assign(window.cclinkStudio, { remoteDesktop: { hostTarget } })
+    useHostsStore.setState({
+      collab: {
+        machines: [{ id: 'a', name: 'Mac', originKind: 'lan' }],
+        shares: [{ id: 'd', name: 'Share', online: true } as never],
+        probes: {},
+        error: null,
+      },
+    })
+    useCclinkStore.setState({
+      servers: [
+        {
+          id: 'b',
+          name: 'Server',
+          hostname: 's.local',
+          os: 'mac',
+          status: 'offline',
+          agentVersion: '',
+          lastSeen: 0,
+          workspaces: [],
+        },
+      ],
+    })
+    useAndroidStore.getState().applyHostsSnapshot({
+      adbAvailable: true,
+      activeSerial: null,
+      devices: [
+        {
+          serial: 'phone',
+          state: 'offline',
+          isEmulator: false,
+          transport: 'usb',
+          model: 'Pixel',
+        },
+      ],
+      knownDevices: [],
+    })
+  })
+  async function show(hostId: string) {
+    useHostsStore.setState({ selectedId: hostId })
+    useTabStore.setState({ tabScope: 'host:' + hostId })
+    await render(
+      <>
+        <HostOverview />
+        <HostTabActions
+          hostId={hostId}
+          onNewTerminal={() => void terminals.openCurrentHostTerminal()}
+        />
+      </>,
+    )
+  }
+  it.each([id, 'codexhost:a', 'cclink:b', 'local', 'share:d', 'android:phone'])(
+    'agrees on SSH and desktop for %s',
+    async (hostId) => {
+      await show(hostId)
+      const remote = [id, 'codexhost:a', 'cclink:b'].includes(hostId)
+      expect(container.querySelectorAll('.remote-desktop-launch')).toHaveLength(remote ? 2 : 0)
+      expect(container.textContent?.includes('打开 SSH 终端')).toBe(remote)
+      expect(container.textContent?.includes('新建 SSH 终端')).toBe(remote)
+      if (hostId === 'local') expect(container.textContent).toContain('新建本机终端')
+    },
+  )
+  it.each([true, false])(
+    'prefills SSH and closes the saved dialog even if terminal fails (%s)',
+    async (fail) => {
+      const launch = vi.spyOn(terminals, 'openHostTerminal').mockResolvedValue(undefined)
+      if (fail) launch.mockRejectedValue(Error('PTY unavailable'))
+      await show('codexhost:a')
+      await click(button(fail ? '新建 SSH 终端' : '>_ 打开 SSH 终端'))
+      const dialog = useHostsStore.getState().dialog
+      expect(dialog).toEqual({
+        kind: 'add',
+        address: '10.0.1.4',
+        name: 'Mac',
+        links: { codexhost: 'a' },
+        connect: true,
+      })
+      if (dialog?.kind !== 'add') throw Error('missing dialog')
+      await render(<AddEditSshHostDialog {...dialog} />)
+      expect(field('环境标注').value).toBe('lan')
+      api.create.mockResolvedValue({ ...host, name: 'Saved' })
+      await click(button('保存并连接'))
+      expect(api.create).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ lan: true, address: '10.0.1.4', links: { codexhost: 'a' } }),
+      )
+      expect(launch).toHaveBeenCalledExactlyOnceWith(id, 'Saved')
+      expect(useHostsStore.getState().dialog).toBeNull()
+      if (fail)
+        expect(useToastStore.getState().message).toContain(
+          '主机已保存，终端打开失败：PTY unavailable',
+        )
+    },
+  )
+  it('routes the desktop command to the selected host and rejects unsupported scopes', async () => {
+    const command = createTabCommands().find((item) => item.id === 'desktop.newTab')!
+    for (const hostId of ['local', 'share:d', 'android:phone']) {
+      useTabStore.setState({ tabScope: 'host:' + hostId })
+      expect(() => command.action()).toThrow('不支持远程桌面')
+    }
+    useTabStore.setState({ tabs: [], tabScope: 'host:codexhost:a' })
+    await command.action()
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      type: 'remote-desktop',
+      tabScope: 'host:codexhost:a',
+      desktopTarget: { hostName: 'Mac', hostKey: 'codexhost:a' },
+    })
+  })
+  it('prefills a CCLink address for save only and abandons late terminal prompts', async () => {
+    await show('cclink:b')
+    await click(button('补充 SSH 信息'))
+    expect(useHostsStore.getState().dialog).toMatchObject({
+      address: '10.0.1.4',
+      connect: false,
+      links: { cclink: 'b' },
+    })
+    await act(async () => {
+      useHostsStore.setState({ dialog: null })
+      const pending = terminals.openCurrentHostTerminal()
+      useTabStore.setState({ tabScope: 'host:local' })
+      await pending
+    })
+    expect(useHostsStore.getState().dialog).toBeNull()
+  })
+  it('counts parked desktops only on other hosts together with running terminals', async () => {
+    const other = {
+      type: 'remote-desktop' as const,
+      id: 'o',
+      tabScope: 'host:other',
+      title: 'desk',
+      icon: '',
+    }
+    useTabStore.setState({
+      tabs: [
+        other,
+        {
+          ...other,
+          id: 't',
+          type: 'terminal',
+          terminal: { status: 'running', sessionId: 's' } as never,
+        },
+      ],
+    })
+    await show(id)
+    await act(async () =>
+      useDesktopKeepAliveStore.setState({
+        parked: { o: other, project: { ...other, id: 'project', tabScope: undefined } },
+      }),
+    )
+    expect(container.textContent).toContain('其他 1 个终端、1 个桌面保活')
   })
 })

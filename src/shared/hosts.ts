@@ -128,3 +128,26 @@ export function hostScope(hostId: string): string {
 export function hostIdFromScope(scope: string | undefined): string | undefined {
   return scope?.startsWith(HOST_SCOPE_PREFIX) ? scope.slice(HOST_SCOPE_PREFIX.length) : undefined
 }
+
+export function linkedHostKeys(links: HostLinks): string[] {
+  return [
+    ...(links.codexhost ? ['codexhost:' + links.codexhost] : []),
+    ...(links.cclink ? ['cclink:' + links.cclink] : []),
+  ]
+}
+
+/** Follow explicit links only. Several SSH profiles may refer to the same endpoint. */
+export function desktopHostKeys(hosts: readonly SshHost[], key: string): string[] {
+  const groups = hosts.map(({ id, links }) => [...linkedHostKeys(links), 'ssh:' + id])
+  const keys = new Set([key])
+  let size
+  do {
+    size = keys.size
+    for (const group of groups) {
+      if (group.some((item) => keys.has(item))) for (const item of group) keys.add(item)
+    }
+  } while (keys.size !== size)
+  const rank = (item: string) =>
+    item.startsWith('codexhost:') ? 0 : item.startsWith('cclink:') ? 1 : 2
+  return [...keys].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0))
+}

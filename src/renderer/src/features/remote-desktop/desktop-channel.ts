@@ -15,7 +15,7 @@ export class DesktopChannel {
   private readonly api = window.cclinkStudio.remoteDesktop
   private pointerMessages?: Uint8Array[]
   constructor(private readonly input: DesktopConnection) {}
-  async start(): Promise<void> {
+  async start(onOpened?: () => void): Promise<void> {
     const id = this.input.sessionId
     try {
       const opened = await this.api.open(this.input)
@@ -28,6 +28,7 @@ export class DesktopChannel {
         return
       }
       this.readyState = 'open'
+      onOpened?.()
       this.onopen?.()
       while (this.readyState === 'open') {
         const bytes = await this.api.read(id)

@@ -44,6 +44,8 @@ it('prefers selected direct, LAN, Tailscale, Serve, linked SSH, then mDNS and dr
       'work.ts.net',
       'mini.local',
       'cc.local',
+      '8.8.8.8',
+      '100.128.1.1',
     ],
     reason: null,
   })
@@ -72,4 +74,24 @@ it('explains unavailable routes', () => {
     'public',
   )
   expect(desktopHostCandidates({}).reason).toBe('unknown')
+})
+
+it('warns for public SSH only and excludes invalid and loopback addresses', () => {
+  expect(
+    desktopHostCandidates({
+      sshAddresses: [
+        'localhost',
+        '127.123.1.4',
+        '::1',
+        '[::1]',
+        '0:0:0:0:0:0:0:1',
+        '::ffff:127.0.0.1',
+        '999.0.0.1',
+        'bad value',
+        'bad:port',
+        'host.example.org',
+        '8.8.8.8',
+      ],
+    }),
+  ).toEqual({ candidates: ['host.example.org', '8.8.8.8'], reason: 'ssh-public' })
 })

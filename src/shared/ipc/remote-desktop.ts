@@ -31,9 +31,15 @@ const saveDeviceInput = z
   .strict()
 export type SaveRemoteDesktopDeviceInput = z.infer<typeof saveDeviceInput>
 
+export const desktopHostKey = z
+  .string()
+  .max(512)
+  .regex(/^(?:codexhost|cclink|ssh):\S.*$/)
+
 const connection = z
   .object({
     sessionId: id,
+    hostKey: desktopHostKey.optional(),
     tabId: z.string().min(1).max(200),
     workspaceKey: z.string().max(4096).nullable(),
     ownerKey: z.string().max(512).nullable(),
@@ -63,12 +69,9 @@ export type DesktopImagePasteResult =
   | 'cancelled'
   | 'failed'
 
-export const desktopHostKey = z
-  .string()
-  .max(512)
-  .regex(/^(?:codexhost|cclink):\S.*$/)
-export type DesktopHostReason = 'relay' | 'public' | 'loopback' | 'unknown'
+export type DesktopHostReason = 'ssh-public' | 'relay' | 'public' | 'loopback' | 'unknown'
 export interface DesktopHostTarget {
+  hostKeys: string[]
   device: RemoteDesktopDevice | null
   candidates: string[]
   reason: DesktopHostReason | null
@@ -77,6 +80,9 @@ export interface DesktopHostTarget {
 export const desktopIpc = {
   hostTarget: defineIpcInvoke<[string], DesktopHostTarget>('remoteDesktop:hostTarget', (args) =>
     ipcArgs(desktopHostKey.parse(args[0])),
+  ),
+  setActive: defineIpcInvoke<[string, boolean], boolean>('remoteDesktop:setActive', (args) =>
+    ipcArgs(id.parse(args[0]), z.boolean().parse(args[1])),
   ),
   bindHost: defineIpcInvoke<[string], boolean>('remoteDesktop:bindHost', (args) =>
     ipcArgs(id.parse(args[0])),
@@ -139,6 +145,7 @@ export const desktopIpc = {
 }
 export interface DesktopApi {
   hostTarget(hostKey: string): Promise<DesktopHostTarget>
+  setActive(sessionId: string, active: boolean): Promise<boolean>
   bindHost(sessionId: string): Promise<boolean>
   listDevices(): Promise<RemoteDesktopDevice[]>
   saveDevice(input: SaveRemoteDesktopDeviceInput): Promise<RemoteDesktopDevice>

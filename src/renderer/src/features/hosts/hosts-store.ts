@@ -12,7 +12,7 @@ import type { MachineProbeState } from '../codexhost-workspace/codexhost-workspa
 const SELECTED_KEY = 'cclink.hosts.selected.v1'
 
 export type HostDialog =
-  | { kind: 'add'; name?: string; links?: SshHost['links'] }
+  | { kind: 'add'; name?: string; address?: string; connect?: boolean; links?: SshHost['links'] }
   | { kind: 'edit'; id: string }
   | { kind: 'import' }
   | { kind: 'confirm-ai'; id: string }

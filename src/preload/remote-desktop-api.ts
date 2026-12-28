@@ -2,6 +2,7 @@ import { desktopIpc, type DesktopApi } from '../shared/ipc/remote-desktop'
 import { invokeIpcContract } from './ipc-contract-client'
 export const desktopApi: DesktopApi = {
   hostTarget: (key) => invokeIpcContract(desktopIpc.hostTarget, key),
+  setActive: (id, active) => invokeIpcContract(desktopIpc.setActive, id, active),
   bindHost: (id) => invokeIpcContract(desktopIpc.bindHost, id),
   listDevices: () => invokeIpcContract(desktopIpc.listDevices),
   saveDevice: (input) => invokeIpcContract(desktopIpc.saveDevice, input),

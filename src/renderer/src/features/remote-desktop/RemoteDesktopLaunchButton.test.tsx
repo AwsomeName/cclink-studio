@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
+import { projectDesktopTarget } from './open-host-desktop'
 import { RemoteDesktopLaunchButton } from './RemoteDesktopLaunchButton'
 import { useDesktopSessionStore, type DesktopSessionView } from './desktop-session-store'
 
@@ -33,7 +34,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 it('keeps an accessible icon and refreshes the binding on focus and hover', async () => {
-  await act(async () => root.render(<RemoteDesktopLaunchButton workspace={workspace} compact />))
+  await act(async () =>
+    root.render(<RemoteDesktopLaunchButton target={projectDesktopTarget(workspace)} compact />),
+  )
   const button = host.querySelector('button')!
   expect(button.querySelector('svg')).toBeTruthy()
   expect(button.textContent).toBe('')
@@ -63,7 +66,9 @@ it('projects live and interrupted states and refreshes after connection', async 
     ],
   })
   await act(async () =>
-    root.render(<RemoteDesktopLaunchButton workspace={workspace} compact={false} />),
+    root.render(
+      <RemoteDesktopLaunchButton target={projectDesktopTarget(workspace)} compact={false} />,
+    ),
   )
   const button = host.querySelector('button')!
   expect(button.textContent).toBe('远程桌面')

@@ -1,3 +1,8 @@
+import { hostScope } from '@shared/hosts'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { RemoteDesktopLaunchButton } from '../remote-desktop/RemoteDesktopLaunchButton'
+import { hostDesktopTarget } from '../remote-desktop/open-host-desktop'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
 import { useEffect, useRef, useState } from 'react'
@@ -10,7 +15,7 @@ import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { visitConversation } from '../agent-conversations/visit-conversation'
 import { AndroidHostOverview } from './AndroidHostOverview'
 import { sshTarget, useHostProjects, useSelectedHostEntry, type HostEntry } from './host-entries'
-import { closeHostTerminals, openHostTerminal, useHostTerminalCounts } from './host-terminals'
+import { closeHostTerminals, openCurrentHostTerminal } from './host-terminals'
 import { hostErrorText, loadHosts, openHostDialog, probeHost, useHostsStore } from './hosts-store'
 import { selectHost } from './navigation'
 import './hosts.css'
@@ -59,20 +64,24 @@ export function HostOverview(): React.ReactElement {
 
 function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
   const { ssh, codexhost, cclink, share } = entry
-  const terminals = useHostTerminalCounts()[entry.id] ?? 0
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const target = hostDesktopTarget(entry.id, ref)
   const [busy, run] = useAction()
   if (entry.android) {
     return <AndroidHostOverview entry={entry} busy={busy} run={run} />
   }
-  const terminal = () => run(() => openHostTerminal(entry.id, entry.name))
+  const terminal = () => run(() => openCurrentHostTerminal())
 
   async function remove(): Promise<void> {
+    const tabs = useTabStore.getState().tabs.filter((tab) => tab.tabScope === hostScope(entry.id))
+    const terminals = tabs.filter((tab) => tab.type === 'terminal').length
+    const desktops = tabs.filter((tab) => tab.type === 'remote-desktop')
     const { response } = await window.cclinkStudio.dialog.showMessageBox({
       type: 'warning',
       title: '移除主机',
       message: `从列表移除“${entry.name}”吗？`,
       detail:
-        (terminals ? `这台主机的 ${terminals} 个终端会一并结束。` : '') +
+        `将一并关闭这台主机的 ${terminals} 个终端和 ${desktops.length} 个远程桌面。` +
         (ssh?.hasPassword ? '已保存的密码会同时删除。' : '') +
         '不会改动 ~/.ssh/config 和远端主机。',
       buttons: ['移除', '取消'],
@@ -82,6 +91,7 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
     if (response !== 0) return
     await closeHostTerminals(entry.id)
     await window.cclinkStudio.hosts.remove(entry.id)
+    for (const tab of desktops) useTabStore.getState().closeTab(tab.id)
     await loadHosts()
     selectHost('local', '本机')
     toast(`已移除 ${entry.name}`, 'success')
@@ -104,11 +114,12 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
           <p className="hosts-muted">{ssh ? ssh.note || '未填写用途备注' : entry.subtitle}</p>
         </div>
         <div className="hosts-buttons">
-          {(ssh || entry.local) && (
+          {(target || entry.local) && (
             <button type="button" className="hosts-btn primary" disabled={busy} onClick={terminal}>
-              &gt;_ {ssh ? '打开 SSH 终端' : '打开本机终端'}
+              &gt;_ {target ? '打开 SSH 终端' : '打开本机终端'}
             </button>
           )}
+          {target && <RemoteDesktopLaunchButton target={target} compact={false} />}
           {ssh && (
             <>
               <button
@@ -167,16 +178,8 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
             <button
               type="button"
               className="hosts-btn"
-              onClick={() =>
-                openHostDialog({
-                  kind: 'add',
-                  name: entry.name,
-                  links: {
-                    ...(codexhost ? { codexhost: codexhost.machine.id } : {}),
-                    ...(cclink ? { cclink: cclink.server.id } : {}),
-                  },
-                })
-              }
+              disabled={busy}
+              onClick={() => run(() => openCurrentHostTerminal(false))}
             >
               补充 SSH 信息
             </button>

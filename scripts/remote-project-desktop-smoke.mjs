@@ -207,24 +207,27 @@ await withDesktopSmoke(async ({ s, launch, port, stats }) => {
     await shot('05-reopened')
     await select(1)
     await button().click()
-    await connected(3)
+    await page.locator('.project-strip-item.active').filter({ hasText: refs[0].label }).waitFor()
+    await connected(2)
     assert.equal(await page.locator('section.remote-desktop').count(), 2)
     assert.equal(stats.closed, 1)
     await shot('06-second-project')
-    console.log('PASS reopen and second project on same host with independent sockets')
+    console.log(
+      'PASS reopen and second project returns to the first project on the original socket',
+    )
     await s.close()
-    await until(() => stats.closed === 3, 'quit did not close sockets')
+    await until(() => stats.closed === 2, 'quit did not close sockets')
     page = await launch()
-    await select(1)
+    await select(0)
     await desk().getByText('连接 VNC 桌面').waitFor()
     await until(
       async () => (await desk().getByLabel('主机名或 IP').inputValue()) === '127.0.0.1',
       'restored form missing address',
     )
-    assert.equal(stats.opened, 3)
+    assert.equal(stats.opened, 2)
     await shot('07-restored')
     await button().click()
-    await connected(4)
+    await connected(3)
     await shot('08-reconnected')
     console.log('PASS restart restores idle form and waits for explicit click')
   } catch (error) {

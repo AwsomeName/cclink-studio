@@ -31,7 +31,9 @@ it.each([
   expect(remoteHostKeyFromWorkspaceKey(key)).toBeNull()
 })
 it('bounds desktop lookup keys and accepts only a session UUID for binding', () => {
-  for (const key of ['ssh:x', 'cclink:', 'codexhost:' + 'a'.repeat(503)])
+  expect(desktopIpc.hostTarget.parseArgs(['ssh:x'])).toEqual(['ssh:x'])
+  expect(remoteHostFromKey('ssh:x')).toBeUndefined()
+  for (const key of ['ssh:', 'cclink:', 'codexhost:' + 'a'.repeat(503)])
     expect(() => desktopIpc.hostTarget.parseArgs([key])).toThrow()
   expect(() => desktopIpc.bindHost.parseArgs(['cclink:host'])).toThrow()
 })
