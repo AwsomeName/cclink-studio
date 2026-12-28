@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { IconPin } from '../../components/common/Icons'
 
 export type SessionSidebarStatusKind = 'active' | 'running' | 'closed' | 'error' | 'idle'
@@ -122,6 +122,22 @@ export function SessionSidebarRow({
 
 export function sessionTimeMs(timestamp: number): number {
   return timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp
+}
+
+/** Renders again when the calendar day changes, also after the computer slept through midnight. */
+export function useToday(): Date {
+  const [today, setToday] = useState(() => new Date())
+  useEffect(() => {
+    const refresh = () => setToday(new Date())
+    const midnight = new Date(today).setHours(24, 0, 0, 0)
+    const timer = window.setTimeout(refresh, Math.max(0, midnight - Date.now()))
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [today])
+  return today
 }
 
 export function formatRelativeSessionTime(timestamp: number): string {

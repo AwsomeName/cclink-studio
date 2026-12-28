@@ -41,7 +41,9 @@ import { conversationWorkspaceKey } from './conversation-workspace-state'
 import type { SessionRowActions } from './local-session-sidebar'
 import { selectedProjectConversation } from './project-conversations'
 import type { LogicalSession, SessionGroup, SessionNode } from './session-groups'
+import { localSessionSortTime } from './session-order'
 import { sessionPinKey } from './session-pins'
+import { useToday } from './session-sidebar-primitives'
 
 type ArchiveCandidate = SessionNode & {
   /** Populated on CodexHost rows once `readSession`/`refreshActivity` has landed. */
@@ -87,7 +89,7 @@ async function runWithScopeLock(key: string, task: () => Promise<void>): Promise
 
 /**
  * CodexHost sessions must have loaded activity and must not have a live running/waiting state
- * (even when the link is temporarily offline) before one-click read archiving can touch them.
+ * (even when the link is temporarily offline) before one-click archiving can touch them.
  */
 function isCodexHostActivityReadyToArchive(
   activity: CodexHostSessionActivity | undefined,
@@ -105,10 +107,28 @@ function hostSegmentsReady(session: LogicalSession<ArchiveCandidate>) {
   )
 }
 
-function isSessionReadArchivable<T extends ArchivableSessionNode>(
+/**
+ * An unread result does not keep a finished delegated task, or a session from before today, in the
+ * list. `sortedAt` is the time the list groups by, so this matches its「今天」heading.
+ */
+function canArchiveUnread(delegated: boolean, sortedAt: number, now = new Date()): boolean {
+  return delegated || sortedAt < new Date(now).setHours(0, 0, 0, 0)
+}
+
+/** Read, or unread but no longer worth keeping. Running and waiting sessions never qualify. */
+function isBadgeArchivable(session: LogicalSession<ArchiveCandidate>, now?: Date): boolean {
+  if (session.badge === null) return true
+  if (session.badge !== '新完成') return false
+  const delegated = session.segments.some((node) => node.relation?.delegation)
+  return canArchiveUnread(delegated, session.sortedAt, now)
+}
+
+function isSessionArchivable<T extends ArchivableSessionNode>(
   session: LogicalSession<T>,
+  now?: Date,
 ): boolean {
-  if (session.archived || session.badge !== null || session.pinOrder || session.active) return false
+  if (session.archived || session.pinOrder || session.active || !isBadgeArchivable(session, now))
+    return false
   return session.row.actions.target.kind !== 'codexhost-thread' || hostSegmentsReady(session)
 }
 
@@ -118,29 +138,38 @@ export interface ReadArchivableGroup {
 }
 
 /**
- * Selects all unarchived read session groups that can be safely archived in one click.
- * Skips running, waiting, unread, pinned and currently active sessions.
- * Delegated groups are archived as a whole unit (children first, root last) so active/unread/pinned
- * sub-tasks are never orphaned.
+ * Selects the sessions one click archives: read ones, finished delegated tasks, and those from
+ * before today. Skips running, waiting, pinned and currently active sessions.
+ * A session that stays keeps its ancestors, never its siblings or descendants. Each result is a
+ * whole subtree, children first, so no remaining task is orphaned.
  */
 export function selectReadArchivableGroups<T extends ArchivableSessionNode>(
   groups: readonly SessionGroup<T>[],
+  now?: Date,
 ): ReadArchivableGroup[] {
-  const selected: ReadArchivableGroup[] = []
-  for (const group of groups) {
-    if (group.root.archived) continue
-    if (
-      !isSessionReadArchivable(group.root) ||
-      !group.children.every((child) => isSessionReadArchivable(child))
-    ) {
-      continue
+  return groups.flatMap((group) => {
+    if (group.root.archived) return []
+    // `children` is deepest first, so a session is reached after everything below it.
+    const sessions = [...group.children, group.root]
+    const kept = new Set<LogicalSession<T>>()
+    for (const session of sessions) {
+      if (!kept.has(session) && isSessionArchivable(session, now)) continue
+      kept.add(session)
+      if (session.parent) kept.add(session.parent)
     }
-    selected.push({
-      root: group.root.row.actions.target,
-      children: group.children.map((child) => child.row.actions.target),
-    })
-  }
-  return selected
+    const subtrees = new Map<LogicalSession<T>, ReadArchivableGroup>()
+    for (const session of sessions) {
+      if (!kept.has(session) && (!session.parent || kept.has(session.parent)))
+        subtrees.set(session, { root: session.row.actions.target, children: [] })
+    }
+    for (const session of sessions) {
+      if (kept.has(session) || subtrees.has(session)) continue
+      let top = session
+      while (!subtrees.has(top)) top = top.parent!
+      subtrees.get(top)!.children.push(session.row.actions.target)
+    }
+    return [...subtrees.values()]
+  })
 }
 
 export function selectReadArchivableSessions<T extends ArchivableSessionNode>(
@@ -172,7 +201,8 @@ async function archiveSingleReadTarget(
       return { status: 'skipped' }
     if (
       conversationBusyStatus(item, state.pendingConfirmations) ||
-      unseenCompletionAt(item) ||
+      (unseenCompletionAt(item) &&
+        !canArchiveUnread(Boolean(item.delegationParentId), localSessionSortTime(item))) ||
       selectedProjectConversation(state, workspace.ref, item.hubSource ?? undefined)?.id === item.id
     )
       return { status: 'skipped' }
@@ -216,7 +246,7 @@ async function archiveSingleReadTarget(
       if (projection.sessions.some((item) => item.parent === logical)) return
       const pins = useUIStore.getState().sessionPins
       if (
-        logical.badge !== null ||
+        !isBadgeArchivable(logical) ||
         logical.active ||
         !hostSegmentsReady(logical) ||
         logical.segments.some(({ id }) => Boolean(pins[sessionPinKey(ref, id)]))
@@ -342,7 +372,7 @@ export async function archiveReadSessions(
     'root' in item ? item : { root: item, children: [] },
   )
   if (!groups.length) {
-    useToastStore.getState().show('暂无可归档的已读会话', 'info')
+    useToastStore.getState().show('暂无可归档的会话', 'info')
     return { archived: 0, failed: 0 }
   }
 
@@ -398,11 +428,11 @@ export async function archiveReadSessions(
     useToastStore
       .getState()
       .show(
-        '归档已读会话失败：' + (lastError instanceof Error ? lastError.message : String(lastError)),
+        '归档会话失败：' + (lastError instanceof Error ? lastError.message : String(lastError)),
         'error',
       )
   } else if (isCurrent()) {
-    useToastStore.getState().show('暂无可归档的已读会话', 'info')
+    useToastStore.getState().show('暂无可归档的会话', 'info')
   }
 
   return { archived: undoEntries.length, failed }
@@ -426,18 +456,19 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
     () => inFlightScopes.has(lockKey),
     () => false,
   )
-  const archivableGroups = useMemo(() => selectReadArchivableGroups(groups), [groups])
+  const today = useToday()
+  const archivableGroups = useMemo(() => selectReadArchivableGroups(groups, today), [groups, today])
   const count = archivableGroups.reduce((sum, group) => sum + 1 + group.children.length, 0)
   const label = archiving
-    ? '正在归档已读会话…'
+    ? '正在归档会话…'
     : count > 0
-      ? `归档全部已读会话（${count} 个）`
-      : '归档全部已读会话'
+      ? `一键归档会话（${count} 个）`
+      : '一键归档会话'
   const title = archiving
-    ? '正在归档已读会话…'
+    ? '正在归档会话…'
     : count > 0
-      ? `一键归档全部已读会话（${count} 个，跳过置顶与当前会话）`
-      : '暂无可归档的已读会话（跳过置顶、当前、未读、运行中与未加载）'
+      ? `一键归档 ${count} 个会话：已读、已结束的派生会话、今天之前的会话（跳过置顶、当前、运行中与待确认）`
+      : '暂无可归档的会话（跳过置顶、当前、运行中、待确认、未加载，以及今天未读的原生会话）'
 
   return (
     <button

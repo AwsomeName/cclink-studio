@@ -163,11 +163,11 @@ describe('archive read sessions', () => {
 
     const btn = bySelector('.dock-archive-read')!
     expect(btn.disabled).toBe(false)
-    expect(btn.getAttribute('aria-label')).toBe('归档全部已读会话（2 个）')
+    expect(btn.getAttribute('aria-label')).toBe('一键归档会话（2 个）')
 
     await click('.dock-archive-read')
     expect(archivedIds).toEqual(['read-2', 'read-1'])
-    expect(useToastStore.getState().message).toBe('已归档 2 个已读会话')
+    expect(useToastStore.getState().message).toBe('已归档 2 个会话')
     expect(useToastStore.getState().action?.label).toBe('撤销')
     expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
 
@@ -179,6 +179,56 @@ describe('archive read sessions', () => {
     expect(bySelector('.dock-archive-read')!.disabled).toBe(false)
   })
 
+  it('archives unread finished tasks and unread sessions from before today, and nothing that still matters', async () => {
+    const today = new Date().setHours(0, 0, 0, 0)
+    const unread = {
+      runStatus: 'completed' as const,
+      lastRunEventAt: today + 5,
+      viewedCompletionAt: 0,
+    }
+    const running = { loading: true, activeRunId: 'run' }
+    seedLocal(
+      'current',
+      { id: 'current', createdAt: today - 9 },
+      { id: 'today-unread', createdAt: today, ...unread },
+      { id: 'old-unread', createdAt: today - 1, ...unread },
+      { id: 'old-running', createdAt: today - 2, ...running },
+      { id: 'old-pinned', createdAt: today - 3, ...unread },
+      { id: 'pinned-task', createdAt: today + 1, delegationParentId: 'old-pinned', ...unread },
+      { id: 'old-parent', createdAt: today - 4, ...unread },
+      { id: 'done-task', createdAt: today + 2, delegationParentId: 'old-parent', ...unread },
+      { id: 'busy-task', createdAt: today + 3, delegationParentId: 'old-parent', ...running },
+      { id: 'orphan-task', createdAt: today + 4, delegationParentId: 'gone', ...unread },
+    )
+    const setArchived = (id: string, archivedAt: number | null) =>
+      useAgentStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          [id]: { ...state.conversations[id], archivedAt },
+        },
+      }))
+    useAgentStore.setState({
+      archiveConversation: vi.fn(async (id: string) => setArchived(id, 999)),
+      restoreArchivedConversation: vi.fn(async (id: string) => setArchived(id, null)),
+    })
+    useUIStore.setState({ sessionPins: { [sessionPinKey(localWorkspace, 'old-pinned')]: 1 } })
+    mountDock(localWorkspace)
+    const archived = () =>
+      Object.values(useAgentStore.getState().conversations)
+        .filter((item) => item.archivedAt)
+        .map((item) => item.id)
+        .sort()
+
+    await click('.dock-archive-read')
+    expect(archived()).toEqual(['done-task', 'old-unread', 'orphan-task', 'pinned-task'])
+    expect(useToastStore.getState().message).toBe('已归档 4 个会话')
+    await act(async () => {
+      useToastStore.getState().action!.run()
+    })
+    expect(archived()).toEqual([])
+    expect(useAgentStore.getState().conversations['old-unread'].viewedCompletionAt).toBe(0)
+  })
+
   it('hides the button when the dock is collapsed', () => {
     seedLocal('', { id: 'read-1', title: '已读一', updatedAt: 20 })
     useUIStore.setState({ leftSessionsExpanded: false })
@@ -186,7 +236,7 @@ describe('archive read sessions', () => {
     expect(bySelector('.dock-archive-read')).toBeNull()
   })
 
-  it('archives CodexHost delegated groups children-first, skips groups with busy/unread/pinned children, and restores root-first on undo', async () => {
+  it('archives CodexHost delegated groups children-first, keeps busy and pinned groups, and restores root-first on undo', async () => {
     const baseThread = {
       machineId: ref.endpointId,
       workspacePath: ref.path,
@@ -203,11 +253,11 @@ describe('archive read sessions', () => {
         createdAt: 11,
         delegation: { parentId: 'root-ok' },
       },
-      { ...baseThread, id: 'root-busy-child', title: '含未读子的父会话', createdAt: 20 },
+      { ...baseThread, id: 'root-busy-child', title: '含运行中子的父会话', createdAt: 20 },
       {
         ...baseThread,
-        id: 'child-unread',
-        title: '未读子会话',
+        id: 'child-busy',
+        title: '运行中子会话',
         createdAt: 21,
         delegation: { parentId: 'root-busy-child' },
       },
@@ -227,7 +277,7 @@ describe('archive read sessions', () => {
         'root-ok': readActivity,
         'child-ok': readActivity,
         'root-busy-child': readActivity,
-        'child-unread': { state: 'completed', turnId: 't-unread', waiting: false, preview: '' },
+        'child-busy': { state: 'running', turnId: 't-run', waiting: false, preview: '' },
         'pinned-host': readActivity,
       },
       seenTurns: {
@@ -271,7 +321,7 @@ describe('archive read sessions', () => {
     mountDock(hostWorkspace)
 
     expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toBe(
-      '归档全部已读会话（2 个）',
+      '一键归档会话（2 个）',
     )
     await click('.dock-archive-read')
     // Child archived before root so it is never orphaned.
@@ -279,7 +329,7 @@ describe('archive read sessions', () => {
       { sessionId: 'child-ok', archived: true },
       { sessionId: 'root-ok', archived: true },
     ])
-    expect(useToastStore.getState().message).toBe('已归档 2 个已读会话')
+    expect(useToastStore.getState().message).toBe('已归档 2 个会话')
 
     await act(async () => {
       useToastStore.getState().action!.run()
@@ -336,7 +386,8 @@ describe('archive read sessions', () => {
         },
       })
       mountDock(hostWorkspace)
-      const blocked = status === 'unread' || status === 'running'
+      // An unread result does not keep finished delegated work.
+      const blocked = status === 'running'
       expect(bySelector('.dock-archive-read')!.disabled).toBe(blocked)
       await click('.dock-archive-read')
       expect(attempts).toEqual(
@@ -462,7 +513,7 @@ describe('archive read sessions', () => {
     },
   )
 
-  it('excludes a whole group for an old pin, pending segment or active tab even during search', async () => {
+  it('keeps ancestors of an old pin, pending segment or active tab even during search', async () => {
     const { calls, store } = mountFourLevels()
     const pin = sessionPinKey(hostWorkspace, 'old')
     act(() => useUIStore.getState().setSessionPin(pin, 8))
@@ -475,13 +526,14 @@ describe('archive read sessions', () => {
       )
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
+    // Only the finished task below the pinned one can go.
+    expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toContain('1 个')
     expect(useUIStore.getState().sessionPins[pin]).toBe(8)
     act(() => {
       useUIStore.getState().setSessionPin(pin, null)
       store.setState({ pendingActions: { old: { kind: 'submit' } } })
     })
-    expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
+    expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toContain('1 个')
     act(() => store.setState({ pendingActions: {} }))
     expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toContain('4 个')
     act(() =>
@@ -577,7 +629,7 @@ describe('archive read sessions', () => {
     await click('.dock-archive-read')
 
     expect(attempted).toEqual(['solo', 'failing-child'])
-    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话，1 个归档失败')
+    expect(useToastStore.getState().message).toBe('已归档 1 个会话，1 个归档失败')
     expect(useToastStore.getState().type).toBe('warning')
   })
 
@@ -625,11 +677,11 @@ describe('archive read sessions', () => {
     })
     const rightBtn = bySelector('.agent-list-archive-read')!
     expect(rightBtn.disabled).toBe(false)
-    expect(rightBtn.getAttribute('aria-label')).toBe('归档全部已读会话（1 个）')
+    expect(rightBtn.getAttribute('aria-label')).toBe('一键归档会话（1 个）')
 
     await click('.agent-list-archive-read')
     expect(setSessionArchived).toHaveBeenCalledWith('idle-read', true)
-    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话')
+    expect(useToastStore.getState().message).toBe('已归档 1 个会话')
 
     await act(async () => {
       useToastStore.getState().action!.run()
@@ -775,7 +827,7 @@ describe('archive read sessions', () => {
     mountDock(hostWorkspace)
     await click('.dock-archive-read')
     expect(archived).toEqual(['first'])
-    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话')
+    expect(useToastStore.getState().message).toBe('已归档 1 个会话')
   })
 
   it('stops archiving and suppresses stale toast when switching Project Hub source mid-batch', async () => {
@@ -847,15 +899,13 @@ describe('archive read sessions', () => {
     })
     expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
     expect(bySelector('.agent-list-archive-read')!.disabled).toBe(true)
-    expect(bySelector('.agent-list-archive-read')!.getAttribute('aria-label')).toBe(
-      '正在归档已读会话…',
-    )
+    expect(bySelector('.agent-list-archive-read')!.getAttribute('aria-label')).toBe('正在归档会话…')
 
     await act(async () => {
       release()
       await Promise.resolve()
     })
-    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话')
+    expect(useToastStore.getState().message).toBe('已归档 1 个会话')
   })
 
   it('reports tab reopen failure separately without counting a restored session as failed', async () => {
@@ -873,7 +923,7 @@ describe('archive read sessions', () => {
       ],
       { closedTabs: true },
     )
-    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话并关闭关联标签页')
+    expect(useToastStore.getState().message).toBe('已归档 1 个会话并关闭关联标签页')
     await act(async () => {
       useToastStore.getState().action!.run()
       await Promise.resolve()
@@ -971,7 +1021,7 @@ describe('archive read sessions', () => {
     mountDock(hostWorkspace)
 
     expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toBe(
-      '归档全部已读会话（1 个）',
+      '一键归档会话（1 个）',
     )
     await click('.dock-archive-read')
     expect(archived).toEqual(['loaded-read'])

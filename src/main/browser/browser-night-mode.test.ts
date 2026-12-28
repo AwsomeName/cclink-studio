@@ -162,6 +162,38 @@ describe('web page night mode', () => {
     h.mode.dispose()
   })
 
+  it.each([
+    ['oklch(0.985 0 0)', 'none', [250, 250, 250, 255], true],
+    ['oklch(0.2 0 0)', 'none', [22, 22, 22, 255], false],
+    ['oklab(0 0 0 / 0)', 'none', [0, 0, 0, 0], true],
+    [
+      transparent,
+      'linear-gradient(in oklab, oklch(0.2 0 0), oklch(0.2 0 0))',
+      [22, 22, 22, 255],
+      false,
+    ],
+  ] as const)('converts modern color %s with image %s', async (css, image, data, expected) => {
+    const h = page()
+    const context = {
+      fillStyle: '',
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      getImageData: () => ({ data }),
+    }
+    Object.assign(h.world, {
+      OffscreenCanvas: class {
+        getContext = () => context
+      },
+    })
+    h.body.backgroundColor = white
+    h.document.elementsFromPoint.mockReturnValue([layer(css, image), h.body, h.html])
+    h.mode.setEnabled(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(context.fillStyle).toMatch(/^okl/)
+    expect(h.wc.insertCSS).toHaveBeenCalledTimes(expected ? 2 : 0)
+    h.mode.dispose()
+  })
+
   const viewport = { left: 0, top: 0, right: 700, bottom: 700 }
   const mask = 'rgba(0, 0, 0, 0.5)'
   it.each([

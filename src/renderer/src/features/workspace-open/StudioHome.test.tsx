@@ -306,3 +306,38 @@ it('reads the project rules through the same remote workspace and degrades to a 
   expect(el.querySelector('table')?.textContent).toContain('新闻')
   expect(el.textContent).toContain('已用默认展示')
 })
+
+it('does not flag remote v2 relative evidence links as missing when remote stat is unavailable', async () => {
+  const { show, write, el } = await mount(cc)
+  write(
+    [
+      '---',
+      'schema: studio-home/v2',
+      'project: demo',
+      'updated: 2026-12-28',
+      'phase: 开发',
+      '---',
+      '',
+      '# Demo',
+      '',
+      '远程工作台测试。',
+      '',
+      '## 研发进度',
+      '',
+      '| ID | 工作项 | 类别 | 优先级 | 状态 | 下一步 | 依据 |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+      '| W1 | 远程项目测试 | 工作 | P1 | 进行中 | 验证链接不误报缺失。 | [文档](docs/README.md) |',
+      '',
+      '## 质量与风险',
+      '',
+      '### 测试',
+      '',
+      '| 日期 | ID | 结果 | 范围与结论 | 依据 |',
+      '| --- | --- | --- | --- | --- |',
+      '| 2026-12-28 | W1 | 部分通过 | 仅远程读取。 | [记录](docs/testing/sample.md) |',
+    ].join('\n'),
+  )
+  await show(host)
+  expect(el.textContent).toContain('远程项目测试')
+  expect(el.textContent).not.toContain('依据缺失或不可用')
+})

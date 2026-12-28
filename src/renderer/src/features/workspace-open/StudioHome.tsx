@@ -186,7 +186,10 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
     }
   }, [workspace, reload, revision, pending, remoteDraft?.sessionId])
   const v2 = useMemo(
-    () => (source && hasV2Header(source) ? readProjectHome(source, new Set(evidence)) : undefined),
+    () =>
+      source && hasV2Header(source)
+        ? readProjectHome(source, evidence ? new Set(evidence) : undefined)
+        : undefined,
     [source, evidence],
   )
   const { doc, dynamic } = useMemo(() => {

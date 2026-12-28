@@ -47,10 +47,23 @@ function probePage(): PageColors | null {
 
   // Premultiplied luma allows top-down composition to stop at the first opaque layer.
   type Layer = { luma: number; alpha: number }
+  // Computed values keep oklch(), lab(), color() etc. as authored. Let Chromium
+  // convert them to sRGB bytes instead of mistaking modern light themes for black.
+  let context: OffscreenCanvasRenderingContext2D | null | undefined
+  const convert = (css: string): number[] | undefined => {
+    context ??= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
+    if (!context) return undefined
+    context.fillStyle = '#000'
+    context.fillStyle = css
+    context.clearRect(0, 0, 1, 1)
+    context.fillRect(0, 0, 1, 1)
+    const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data
+    return [r, g, b, alpha / 255]
+  }
   const color = (css: string): Layer => {
     if (css === 'transparent') return { luma: 0, alpha: 0 }
-    const channels = css.match(/[\d.]+/g)?.map(Number)
-    if (!css.startsWith('rgb') || !channels || channels.length < 3) return { luma: 0, alpha: 1 }
+    const channels = css.startsWith('rgb') ? css.match(/[\d.]+/g)?.map(Number) : convert(css)
+    if (!channels || channels.length < 3) return { luma: 0, alpha: 1 }
     const [r, g, b, alpha = 1] = channels
     return { luma: (0.2126 * r + 0.7152 * g + 0.0722 * b) * alpha, alpha }
   }
@@ -66,7 +79,7 @@ function probePage(): PageColors | null {
       // establish a light vote, even if the fallback color is white.
       const stops =
         image.includes('gradient(') && !image.includes('url(')
-          ? image.match(/rgba?\([^)]+\)/g)?.map(color)
+          ? image.match(/(?:rgba?|oklch|oklab|lch|lab|color)\([^()]+\)/g)?.map(color)
           : null
       if (stops?.length) {
         const alpha = stops.reduce((sum, stop) => sum + stop.alpha, 0) / stops.length

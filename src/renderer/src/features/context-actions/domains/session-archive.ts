@@ -93,10 +93,10 @@ export function offerBatchArchiveUndo(
   const count = entries.length
   const message =
     failed > 0
-      ? `已归档 ${count} 个已读会话，${failed} 个归档失败`
+      ? `已归档 ${count} 个会话，${failed} 个归档失败`
       : closedTabs
-        ? `已归档 ${count} 个已读会话并关闭关联标签页`
-        : `已归档 ${count} 个已读会话`
+        ? `已归档 ${count} 个会话并关闭关联标签页`
+        : `已归档 ${count} 个会话`
 
   const undoBody = async () => {
     if (!isCurrent()) {

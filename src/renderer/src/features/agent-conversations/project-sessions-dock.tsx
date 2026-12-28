@@ -23,7 +23,7 @@ import {
   sessionRowActions,
   SESSION_ACTIVITY_LABELS,
 } from './local-session-sidebar'
-import { formatRelativeSessionTime, sessionTimeMs } from './session-sidebar-primitives'
+import { formatRelativeSessionTime, sessionTimeMs, useToday } from './session-sidebar-primitives'
 import { CodexRecoveryDialog } from './codex-recovery-dialog'
 import { useRemoteSessionRows } from '../cclink-remote/remote-session-rows'
 import { cclinkSessionRowActions } from '../cclink-remote/cclink-session-list'
@@ -100,17 +100,7 @@ function SessionRows({
   groups: DockGroup[]
   afterOpen: (archived: boolean, shouldFocus: () => boolean) => void
 }) {
-  const [today, setToday] = useState(() => new Date())
-  useEffect(() => {
-    const refresh = () => setToday(new Date())
-    const midnight = new Date(today).setHours(24, 0, 0, 0)
-    const timer = window.setTimeout(refresh, Math.max(0, midnight - Date.now()))
-    window.addEventListener('focus', refresh)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [today])
+  const today = useToday()
   const calendar = sessionCalendar(today)
   const pinnedCount = groups.filter((group) => group.pinOrder).length
   let previous: string | null = null
