@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { watch, type FSWatcher } from 'node:fs'
 import { personalAppIpcContracts } from '../../shared/ipc/personal-app-contract'
 import {
-  personalAppEvents,
+  personalAppIpcEvents,
   type PersonalAppRequest,
   type PersonalAppStatus,
 } from '../../shared/ipc/personal-app'
@@ -93,7 +93,7 @@ export class PersonalAppRuntime {
       runtime,
       () => {
         if (!this.disposed && !win.isDestroyed() && !win.webContents.isDestroyed())
-          win.webContents.send(personalAppEvents.memoryChanged)
+          win.webContents.send(personalAppIpcEvents.memoryChanged)
       },
     )
     registerTrustedIpcContract(personalAppIpcContracts.memory, guard, (event, input) => {

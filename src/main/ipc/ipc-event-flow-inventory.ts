@@ -1,3 +1,4 @@
+import { personalAppIpcEvents } from '../../shared/ipc/personal-app'
 import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
 import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
@@ -93,6 +94,22 @@ function expandEventGroup(group: EventInventoryGroup): IpcEventFlowInventory[] {
 
 /** 全部生产事件库存；shared 新增或删除事件时，完整性测试要求同步这里的真实 flow。 */
 export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
+  ...expandEventGroup({
+    keys: ['memoryChanged'],
+    definitions: personalAppIpcEvents,
+    owner: 'PersonalApp',
+    definitionFile: 'src/shared/ipc/personal-app.ts',
+    definitionName: 'personalAppIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/personal-app/personal-app-runtime.ts'],
+    bridgeFiles: ['src/preload/personal-app-api.ts'],
+    consumerFiles: [
+      'src/renderer/src/features/personal-memory/MemoryPage.tsx',
+      'src/renderer/src/features/personal-memory/PersonalMemoryPanel.tsx',
+    ],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onMemoryChanged'],
+  }),
   ...expandEventGroup({
     keys: ['usageChanged'],
     definitions: hostsIpcEvents,

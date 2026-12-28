@@ -195,7 +195,7 @@ export interface FrontendStatus {
   edit?: CustomStatus['edit']
   error?: string
 }
-export const personalAppEvents = { memoryChanged: 'personal-app:memory-changed' } as const
+export const personalAppIpcEvents = { memoryChanged: 'personal-app:memory-changed' } as const
 export const personalAppIpc = {
   memory: defineIpcCall<[MemoryRequest], MemoryReply>('personal-app:memory'),
   frontend: defineIpcCall<[FrontendRequest], FrontendStatus>('personal-app:frontend'),

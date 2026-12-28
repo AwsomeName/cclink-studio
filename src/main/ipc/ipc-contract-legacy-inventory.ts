@@ -130,7 +130,7 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/promotion-topics.ts',
     definitionName: 'promotionTopicsIpc',
     definitions: promotionTopicsIpc,
-    handlerFiles: ['src/main/promotion/topic-ipc.ts'],
+    handlerFiles: ['src/main/promotion/topic-ipc.ts', 'src/main/promotion/remote-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
