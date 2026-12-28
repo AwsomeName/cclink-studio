@@ -227,7 +227,8 @@ export class RestartResume {
 
   async dismiss(scope: ResumeScope, ids: string[]) {
     const verify = await this.parent(scope)
-    await this.open.records.dismiss(scope.id, ids, verify)
+    if (!(await this.open.records.dismiss(scope.id, ids, verify)))
+      throw new DelegationRefusal('stale', '委派记录已变化，请重新核对')
   }
 
   send(scope: ResumeScope, runId: string, request: Resume, submit: Submission) {
@@ -317,7 +318,8 @@ export class RestartResume {
       await records.settleResume(id, ids, runId, outcome)
     } catch {
       console.warn('[SessionDelegation]', { parent: id, runId, outcome: 'resume-write-failed' })
-      if (outcome === 'restart') return failure(Error('续接记录保存失败，请核对会话'))
+      if (outcome === 'restart')
+        return { success: false, reason: 'unknown' as const, error: '续接记录保存失败，请核对会话' }
     }
     return result
   }

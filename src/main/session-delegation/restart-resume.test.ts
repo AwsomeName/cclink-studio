@@ -136,6 +136,20 @@ it('advances only the current binding after a successful follow-up and drops it 
   expect(resume.expected(scope.id, runId, child)).toBeUndefined()
 })
 
+it('does not acknowledge dismissal or allow a retry when the reservation cannot be released', async () => {
+  const { open, resume, scope, request, old } = await setup()
+  vi.spyOn(open.records, 'settleResume').mockRejectedValueOnce(Error('full'))
+  const result = await resume.send(scope, runId, request, async () => {
+    throw Error('before dispatch')
+  })
+  expect(result).toMatchObject({ success: false, reason: 'unknown' })
+  await expect(resume.dismiss(scope, [old.id, ...request.ids])).rejects.toMatchObject({
+    reason: 'stale',
+  })
+  expect(await open.records.interrupted(scope.id)).toMatchObject([{ id: old.id }])
+  open.dispose()
+})
+
 it('leaves a reserved row protected on settlement failure', async () => {
   const { open, resume, scope, request, submit, current } = await setup()
   vi.spyOn(open.records, 'settleResume').mockRejectedValueOnce(Error('full'))

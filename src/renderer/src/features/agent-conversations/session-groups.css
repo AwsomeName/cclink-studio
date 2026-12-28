@@ -261,7 +261,7 @@
 }
 
 /* Let the title use its own line when tags and row tools compete for space. */
-.dock-session-row:has(.session-worktree-tag) {
+.project-sessions-dock .dock-session-row:has(> .dock-session-open > .session-worktree-tag) {
   height: auto;
   min-height: 32px;
 }

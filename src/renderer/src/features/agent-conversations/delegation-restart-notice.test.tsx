@@ -16,6 +16,7 @@ import {
   type ConversationRunController,
 } from './conversation-run-controller'
 import { DelegationRestartNotice } from './delegation-restart-notice'
+import { cancelImageImport, startImageImport } from './image-import-jobs'
 import { visitConversation } from './visit-conversation'
 
 vi.mock('./visit-conversation', () => ({ visitConversation: vi.fn(() => true) }))
@@ -316,4 +317,94 @@ it('ignores a response without a task list', async () => {
   await show()
   expect(host.innerHTML).toBe('')
   expect(send).not.toHaveBeenCalled()
+})
+
+it('blocks while an image is being prepared, then observes cancellation', async () => {
+  await show()
+  const scope = 'local:' + sessionId
+  try {
+    act(() => {
+      void startImageImport(
+        scope,
+        [],
+        () => [],
+        () => {},
+        () => new Promise(() => {}),
+      )
+    })
+    expect(buttons('继续汇总')[0].disabled).toBe(true)
+    expect(host.textContent).toContain('图片正在处理')
+    await click('继续汇总')
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    act(() => cancelImageImport(scope))
+  }
+  expect(buttons('继续汇总')[0].disabled).toBe(false)
+})
+
+it('rechecks a draft entered before the button has repainted', async () => {
+  await show()
+  const button = buttons('继续汇总')[0]
+  act(() => {
+    useAgentStore.getState().setInput('刚输入的文字', sessionId)
+    button.click()
+  })
+  expect(send).not.toHaveBeenCalled()
+  expect(parent().input).toBe('刚输入的文字')
+})
+
+it('keeps both views review-only on a rejected send promise', async () => {
+  send.mockRejectedValueOnce(Error('lost reply'))
+  await show([ready], true)
+  await click('继续汇总')
+  expect(buttons('继续汇总')).toHaveLength(0)
+  expect(buttons('打开会话核对')).toHaveLength(2)
+  expect(host.textContent).toContain('上次续接结果不明')
+})
+
+it('retracts refused attempts and leaves exactly one user message after a retry', async () => {
+  const sendMessage = vi
+    .fn()
+    .mockResolvedValueOnce({ success: false, reason: 'busy' })
+    .mockResolvedValueOnce({ success: false, error: '明确未提交' })
+    .mockImplementation(async (conversationId, { runId }) => ({
+      success: true,
+      configurationReceipt: {
+        conversationId,
+        runId,
+        roleRef: parent().configuration.roleRef,
+        configurationRevision: parent().configuration.revision,
+        skills: [],
+      },
+    }))
+  send.mockImplementation(
+    createConversationRunController({
+      conversationId: sessionId,
+      agentApi: {
+        sendMessage,
+        saveMessageImages: vi.fn(),
+        abort: vi.fn(),
+        compactConversation: vi.fn(),
+      },
+    }).send,
+  )
+  await show([ready, review], true)
+  const messages = () => parent().messages.filter((m) => m.role === 'user')
+  for (const reason of ['会话正忙', '明确未提交']) {
+    await click('继续汇总')
+    expect(host.textContent).toContain(reason)
+    expect(messages()).toHaveLength(0)
+    expect(buttons('继续汇总')).toHaveLength(2)
+  }
+  await act(async () => {
+    const [a, b] = buttons('继续汇总')
+    a.click()
+    b.click()
+    useAgentStore.getState().setInput('稍后发送', sessionId)
+  })
+  expect(sendMessage).toHaveBeenCalledTimes(3)
+  expect(messages()).toMatchObject([{ rawText: '续接委派并汇总结果' }])
+  expect(parent().input).toBe('稍后发送')
+  expect(buttons('继续汇总')).toHaveLength(0)
+  expect(buttons('打开会话核对')).toHaveLength(2)
 })

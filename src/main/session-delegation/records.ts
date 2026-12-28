@@ -377,12 +377,13 @@ export class DelegationRecords {
     const selected = new Set(ids)
     return this.change((d) => {
       check()
-      updateRows(
-        d,
-        (w) => w.parent === parent && selected.has(w.id),
-        ['restart', 'resume-unknown'],
-        'dismissed',
+      const matches = (w: WatchRecord) => w.parent === parent && selected.has(w.id)
+      const eligible = d.wakes.filter(
+        (w) => matches(w) && (w.outcome === 'restart' || w.outcome === 'resume-unknown'),
       )
+      if (!eligible.length || eligible.length !== ids.length) return false
+      updateRows(d, matches, ['restart', 'resume-unknown'], 'dismissed')
+      return true
     })
   }
 

@@ -357,6 +357,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         payload.reviewContext ||
         payload.toolAccess ||
         payload.inputMode ||
+        payload.skills?.length ||
         payload.resources?.length ||
         payload.images?.length)
     )

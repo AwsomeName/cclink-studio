@@ -792,7 +792,7 @@ it.each([
   { messageQueuePauseReason: 'paused' },
 ])('never enqueues an idle-only send when busy %j', async (busy) => {
   const { controller, agentApi, store } = createHarness(
-    createConversation(busy as Partial<AgentConversationState>),
+    createConversation({ input: '', ...busy } as Partial<AgentConversationState>),
   )
   const queue = store.conversations['agent-1'].queuedMessages?.slice()
   expect(await controller.send('continue', undefined, idleResume)).toEqual({
@@ -806,7 +806,7 @@ it.each([
 })
 
 it('passes only resume ids and refuses another send during pending acceptance', async () => {
-  const { controller, agentApi, store } = createHarness()
+  const { controller, agentApi, store } = createHarness(createConversation({ input: '' }))
   let release!: () => void
   agentApi.sendMessage.mockImplementationOnce(
     () =>
@@ -831,7 +831,7 @@ it('passes only resume ids and refuses another send during pending acceptance', 
 })
 
 it('accepts an idle resume using the ordinary configuration receipt', async () => {
-  const { controller, store } = createHarness()
+  const { controller, store } = createHarness(createConversation({ input: '' }))
   expect(await controller.send('', undefined, idleResume)).toEqual({
     status: 'accepted',
     runId: 'run-1',
@@ -840,7 +840,7 @@ it('accepts an idle resume using the ordinary configuration receipt', async () =
 })
 
 it('recognizes an idempotent receipt from a second window without aborting the first run', async () => {
-  const { controller, agentApi, store } = createHarness()
+  const { controller, agentApi, store } = createHarness(createConversation({ input: '' }))
   agentApi.sendMessage.mockResolvedValueOnce({
     success: true,
     resumeOperationId: idleResume.delegationResume.operationId,
@@ -858,6 +858,7 @@ it('recognizes an idempotent receipt from a second window without aborting the f
 it('keeps renderer history and the draft out of a resume IPC payload', async () => {
   const { controller, agentApi } = createHarness(
     createConversation({
+      input: '',
       messages: [
         { id: 'previous', role: 'user', rawText: 'previous-user-text', content: [], timestamp: 1 },
       ],
@@ -867,4 +868,42 @@ it('keeps renderer history and the draft out of a resume IPC payload', async () 
   const payload = agentApi.sendMessage.mock.calls[0][1]
   expect(payload).not.toHaveProperty('continuity')
   expect(JSON.stringify(payload)).not.toMatch(/unsent-draft|previous-user-text/)
+})
+
+it.each([
+  { input: '  draft  ' },
+  { pendingImages: [{ id: 'pic', dataUrl: 'data:image/png;base64,AA==' }] },
+  { mountedResources: [{ id: 'ref' }] },
+  { mountedSkills: [{ skillId: 'example', version: 1 }] },
+])('rechecks composer content at resume dispatch: %j', async (draft) => {
+  const chat = createConversation({ input: '', ...draft } as Partial<AgentConversationState>)
+  const { controller, store, agentApi } = createHarness(chat)
+  const before = structuredClone(chat)
+  expect(await controller.send('', undefined, idleResume)).toEqual({
+    status: 'ignored',
+    reason: 'busy',
+  })
+  expect(store.conversations['agent-1']).toEqual(before)
+  expect(store.beginRun).not.toHaveBeenCalled()
+  expect(store.addUserMessage).not.toHaveBeenCalled()
+  expect(agentApi.sendMessage).not.toHaveBeenCalled()
+})
+
+it('treats a lost reply after cancellation and an invalid resume receipt as unknown', async () => {
+  const { controller, store, agentApi } = createHarness(createConversation({ input: '' }))
+  agentApi.sendMessage.mockImplementationOnce(async () => {
+    store.conversations['agent-1'].runStatus = 'cancelled'
+    throw Error('disconnected')
+  })
+  expect(await controller.send('', undefined, idleResume)).toMatchObject({
+    status: 'failed',
+    reason: 'unknown',
+  })
+  store.conversations['agent-1'].activeRunId = null
+  store.setRunConfigurationReceipt.mockReturnValueOnce(false)
+  expect(await controller.send('', undefined, idleResume)).toMatchObject({
+    status: 'failed',
+    reason: 'unknown',
+  })
+  expect(agentApi.abort).toHaveBeenCalledOnce()
 })

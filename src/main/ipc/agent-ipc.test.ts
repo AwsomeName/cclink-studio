@@ -919,6 +919,9 @@ it('checks trusted project, bounded ids, and issues only the main-generated resu
   expect(await send(sender, c.id, { ...payload, resendOf: 'anything' })).toMatchObject({
     success: false,
   })
+  expect(
+    await send(sender, c.id, { ...payload, skills: [{ skillId: 'example', version: 1 }] }),
+  ).toMatchObject({ success: false })
   expect(sendMessage).not.toHaveBeenCalled()
   const a = await send(sender, c.id, payload)
   expect(a).toMatchObject({ success: true })

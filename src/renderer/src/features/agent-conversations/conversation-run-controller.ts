@@ -183,6 +183,26 @@ export function isConversationSendPending(conversationId: string): boolean {
   return pendingSends.has(conversationId)
 }
 
+function idleSendBlockReason(chat: AgentConversationState, sending: boolean) {
+  if (chat.queuedMessages?.length || chat.queuedMessageDispatchId || chat.messageQueuePauseReason)
+    return '请先处理排队消息'
+  if (chat.handoff?.switching) return '正在切换 AI'
+  if (chat.contextCompaction.status === 'compacting') return '正在压缩上下文'
+  if (chat.loading || chat.activeRunId || chat.remoteReview || sending) return '正在发送或运行'
+}
+
+// Recheck the same composer snapshot at dispatch. The controller already owns its send guard.
+export function delegationResumeBlockReason(
+  chat: AgentConversationState | undefined,
+  sending = !!chat && isConversationSendPending(chat.id),
+) {
+  if (!chat || chat.archivedAt) return '会话已关闭'
+  if (chat.input) return '输入框有文字，请先处理草稿'
+  if (chat.pendingImages?.length) return '输入框有图片，请先处理图片'
+  if (chat.mountedResources.length || chat.mountedSkills.length) return '请先移除挂载资源或技能'
+  return imageImportBlockReason('local:' + chat.id) ?? idleSendBlockReason(chat, sending)
+}
+
 export function createConversationRunController({
   conversationId,
   getStore = useAgentStore.getState,
@@ -211,22 +231,11 @@ export function createConversationRunController({
         : current
     if (!conversation) return { status: 'ignored', reason: 'missing' }
     if (
-      (onlyIfIdle || delegationResume) &&
-      (forceQueue ||
-        conversation.loading ||
-        conversation.activeRunId ||
-        conversation.contextCompaction.status === 'compacting' ||
-        conversation.queuedMessages?.length ||
-        conversation.queuedMessageDispatchId ||
-        conversation.handoff?.switching ||
-        conversation.remoteReview)
+      delegationResume
+        ? mode || delegationResumeBlockReason(conversation, forceQueue)
+        : onlyIfIdle && idleSendBlockReason(conversation, forceQueue)
     )
       return { status: 'ignored', reason: 'busy' }
-    if (
-      delegationResume &&
-      (mode || conversation.pendingImages?.length || conversation.mountedResources.length)
-    )
-      return { status: 'failed', error: '请先移除附件和挂载资源再续接' }
     if (!queued && !resume && conversation.productContext?.checking)
       return { status: 'failed', error: '正在核对产品目录，草稿已保留，请稍后发送' }
     if (conversation.remoteReview)
@@ -434,6 +443,11 @@ export function createConversationRunController({
       !resume && preview?.runId === runId
         ? { messageId: preview.messageId, previousTitle: conversation.title }
         : undefined
+    const resumeRow = delegationResume && sendSnapshot.messages.findLast((m) => m.role === 'user')
+    const resumePreview =
+      resumeRow && resumeRow.rawText === displayText
+        ? { messageId: resumeRow.id, previousTitle: conversation.title }
+        : undefined
     // Stream events can settle or replace a run before the IPC call returns.
     // A late transport error must never restore an already completed request.
     const settledResult = (
@@ -618,16 +632,7 @@ export function createConversationRunController({
         if (duplicate || (!result.success && result.reason === 'busy')) {
           // A second window may have optimistically added its own message.
           // Retract only this window's row, never abort the original Run.
-          const row = sendSnapshot.messages.findLast((m) => m.role === 'user')
-          if (!stale)
-            store.cancelStreaming(
-              conversationId,
-              'cancelled',
-              runId,
-              row && row.rawText === displayText
-                ? { messageId: row.id, previousTitle: conversation.title }
-                : undefined,
-            )
+          if (!stale) store.cancelStreaming(conversationId, 'cancelled', runId, resumePreview)
           return duplicate
             ? { status: 'accepted', runId: receipt.runId }
             : { status: 'ignored', reason: 'busy' }
@@ -642,11 +647,18 @@ export function createConversationRunController({
           runId,
         }
       }
+      if (stale && delegationResume)
+        return result.success &&
+          result.configurationReceipt?.conversationId === conversationId &&
+          result.configurationReceipt.runId === runId
+          ? { status: 'accepted', runId }
+          : { status: 'failed', reason: 'unknown', error: result.error ?? '请核对续接结果', runId }
       if (stale) return stale
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
         restoreDraft(result.invalidAffairIds)
-        store.cancelStreaming(conversationId, 'error', runId)
+        if (resumePreview) store.cancelStreaming(conversationId, 'error', runId, resumePreview)
+        else store.cancelStreaming(conversationId, 'error', runId)
         if (claudeRuntimeFailureOffersManaged(result.runtimeErrorCode)) {
           store.addSystemMessage(`发送失败: ${error}`, conversationId, {
             remedy: 'enable-managed-claude',
@@ -673,7 +685,12 @@ export function createConversationRunController({
         } else {
           store.addSystemMessage(`${error}；但未能确认停止 Runtime`, conversationId)
         }
-        return { status: 'failed', error, runId }
+        return {
+          status: 'failed',
+          error,
+          runId,
+          ...(delegationResume ? { reason: 'unknown' as const } : {}),
+        }
       }
       if (
         (images.length || files.length) &&
@@ -686,6 +703,8 @@ export function createConversationRunController({
       return { status: 'accepted', runId }
     } catch (cause) {
       const stale = settledResult('rejected')
+      if (stale && delegationResume)
+        return { status: 'failed', reason: 'unknown', error: errorMessage(cause), runId }
       if (stale) return stale
       const error = errorMessage(cause)
       restoreDraft()

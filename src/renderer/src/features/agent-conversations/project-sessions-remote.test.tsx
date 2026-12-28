@@ -429,7 +429,7 @@ function mountNestedDock() {
             task('task', '子任务', 'one'),
             { ...task('deep', '孙任务', 'task'), harness: 'antigravity' },
             task('fourth', '第四层', 'deep'),
-            task('leaf', '并列任务', 'one'),
+            { ...task('leaf', '并列任务', 'one'), harness: 'codex' },
             task('lost', '孤儿', 'gone'),
           ],
         },
@@ -546,14 +546,29 @@ it.each(['dark', 'light'])(
         setExpanded('one', true)
         setExpanded('task', true)
       })
+      act(() =>
+        root.render(
+          <>
+            <ProjectSessionsDock
+              workspace={hostWorkspace}
+              defaultExpanded
+              revealChatLayout={reveal}
+            />
+            <CodexHostSessionsList workspaceRef={hostWorkspace} />
+          </>,
+        ),
+      )
       for (const [harness, name, title, dark, light] of [
+        ['codex', 'Codex', 'Codex · CodexHost', '#93c5fd', '#0061ad'],
         ['claude-code', 'Claude', 'Claude Code · CodexHost', '#fbbf24', '#8a5700'],
         ['antigravity', 'agy', 'agy · CodexHost', '#c4b5fd', '#6841c0'],
       ]) {
-        const tag = bySelector(`.session-harness-tag[data-harness="${harness}"]`)
-        expect(tag.textContent).toBe(name)
-        expect(tag.title).toBe(title)
-        expect(ink(tag)).toBe(theme === 'dark' ? dark : light)
+        for (const row of ['.dock-session-open', '.session-sidebar-row']) {
+          const tag = bySelector(`${row} .session-harness-tag[data-harness="${harness}"]`)
+          expect(tag.textContent).toBe(name)
+          expect(tag.title).toBe(title)
+          expect(ink(tag)).toBe(theme === 'dark' ? dark : light)
+        }
       }
     } finally {
       style.remove()
@@ -668,37 +683,42 @@ it('keeps the AI in the footer, the preview for content and the details availabl
   expect(bySelector('.session-sidebar-row-activity')).toBeNull()
 })
 
-it('reveals external selections and bound workbench tabs only on a change, without changing side selection', () => {
-  const store = mountNestedDock()
-  foldPath()
-  act(() => store.getState().select(hostWorkspace, 'deep'))
-  expect(bySelector('.depth-2')).toBeTruthy()
-  foldPath()
-  const tab = {
-    id: 'tab',
-    type: 'remote-conversation' as const,
-    title: 'deep',
-    icon: '',
-    workspaceRef: hostWorkspace,
-    remoteConversation: { sessionId: 'fourth' },
-  }
-  act(() =>
-    useTabStore.setState({
-      tabs: [{ ...tab, workspaceRef: { ...hostWorkspace, path: '/other' } }],
-      activeTabId: 'tab',
-    }),
-  )
-  expect(bySelector('.depth-1')).toBeNull()
-  act(() => useTabStore.setState({ tabs: [tab] }))
-  expect(bySelector('.depth-2')).toBeTruthy()
-  expect(store.getState().workspaces[key].selectedSessionId).toBe('deep')
-  foldPath()
-  act(() => store.setState({ activities: {} }))
-  expect(bySelector('.depth-1')).toBeNull()
-  act(() => useTabStore.setState({ activeTabId: null }))
-  act(() => useTabStore.setState({ activeTabId: 'tab' }))
-  expect(bySelector('.depth-2')).toBeTruthy()
-})
+it.each(['dock', 'right'])(
+  'reveals external selections and bound workbench tabs in the %s only on a change, without changing side selection',
+  (surface) => {
+    const store = mountNestedDock()
+    if (surface === 'right')
+      act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
+    foldPath()
+    act(() => store.getState().select(hostWorkspace, 'deep'))
+    expect(bySelector('.depth-2')).toBeTruthy()
+    foldPath()
+    const tab = {
+      id: 'tab',
+      type: 'remote-conversation' as const,
+      title: 'deep',
+      icon: '',
+      workspaceRef: hostWorkspace,
+      remoteConversation: { sessionId: 'fourth' },
+    }
+    act(() =>
+      useTabStore.setState({
+        tabs: [{ ...tab, workspaceRef: { ...hostWorkspace, path: '/other' } }],
+        activeTabId: 'tab',
+      }),
+    )
+    expect(bySelector('.depth-1')).toBeNull()
+    act(() => useTabStore.setState({ tabs: [tab] }))
+    expect(bySelector('.depth-2')).toBeTruthy()
+    expect(store.getState().workspaces[key].selectedSessionId).toBe('deep')
+    foldPath()
+    act(() => store.setState({ activities: {} }))
+    expect(bySelector('.depth-1')).toBeNull()
+    act(() => useTabStore.setState({ activeTabId: null }))
+    act(() => useTabStore.setState({ activeTabId: 'tab' }))
+    expect(bySelector('.depth-2')).toBeTruthy()
+  },
+)
 
 it('shares original handoff keys across both lists while opening the latest segment', async () => {
   const store = mountNestedDock()
@@ -1671,12 +1691,11 @@ it.each([false, true])(
 it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
   'keeps worktree badges, AI tags and titles readable across narrow lists in Chrome',
   async () => {
-    mountWorktrees(false)
     const { chromium } = await import('playwright-core')
     const browser = await chromium.launch({ channel: 'chrome' })
     try {
       const page = await browser.newPage()
-      await page.setContent('<!doctype html>' + host.innerHTML)
+      await page.setContent('<!doctype html><body></body>')
       for (const path of [
         'assets/main.css',
         'components/agent-panel/agent-workspace.css',
@@ -1684,55 +1703,80 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
         'features/agent-conversations/project-sessions-dock.css',
       ])
         await page.addStyleTag({ path: 'src/renderer/src/' + path })
-      for (const theme of ['dark', 'light'])
-        for (const width of [205, 320, 400]) {
-          const result = await page.evaluate(
-            ({ theme, width }) => {
-              document.body.dataset.theme = theme
-              for (const list of document.querySelectorAll<HTMLElement>(
-                '#project-sessions,.agent-navigation-list',
-              )) {
-                list.style.width = width + 'px'
-                list.style.height = '800px'
-              }
-              const badges = Array.from(
-                document.querySelectorAll<HTMLElement>('.session-worktree-tag'),
-              )
-              const overlaps = (a: DOMRect, b: DOMRect) =>
-                a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
-              const clipped = badges
-                .filter((badge) => {
-                  const row = badge.closest('button')!
-                  const title = row
-                    .querySelector('.dock-session-title,.session-title-text')!
-                    .getBoundingClientRect()
-                  const box = row.getBoundingClientRect()
-                  const tags = row.querySelectorAll<HTMLElement>(
-                    '.session-worktree-tag,.session-harness-tag',
-                  )
-                  return (
-                    title.width < 45 ||
-                    title.right > box.right ||
-                    Array.from(tags).some((tag) => {
-                      const rect = tag.getBoundingClientRect()
-                      return (
-                        !rect.width ||
-                        tag.scrollWidth > tag.clientWidth ||
-                        rect.right > box.right ||
-                        rect.bottom > box.bottom ||
-                        overlaps(rect, title) ||
-                        (tag !== badge && overlaps(rect, badge.getBoundingClientRect()))
-                      )
-                    })
-                  )
-                })
-                .map((tag) => tag.closest('button')!.dataset.conversationId)
-              return { count: badges.length, clipped }
-            },
-            { theme, width },
-          )
-          expect(result, theme + ' ' + width).toEqual({ count: 8, clipped: [] })
-        }
+      for (const remote of [false, true]) {
+        act(() => root.render(null))
+        mountWorktrees(remote)
+        await page.evaluate((html) => {
+          document.body.innerHTML = html
+        }, host.innerHTML)
+        for (const theme of ['dark', 'light'])
+          for (const width of [205, 320, 400]) {
+            const result = await page.evaluate(
+              ({ theme, width }) => {
+                document.body.dataset.theme = theme
+                for (const list of document.querySelectorAll<HTMLElement>(
+                  '#project-sessions,.agent-navigation-list',
+                )) {
+                  list.style.width = width + 'px'
+                  list.style.height = '800px'
+                }
+                const badges = Array.from(
+                  document.querySelectorAll<HTMLElement>('.session-worktree-tag'),
+                )
+                const overlaps = (a: DOMRect, b: DOMRect) =>
+                  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+                const clipped = badges
+                  .filter((badge) => {
+                    const row = badge.closest('button')!
+                    const title = row
+                      .querySelector('.dock-session-title,.session-title-text')!
+                      .getBoundingClientRect()
+                    const box = row.getBoundingClientRect()
+                    const tags = row.querySelectorAll<HTMLElement>(
+                      '.session-worktree-tag,.session-harness-tag,.session-via-tag',
+                    )
+                    const outer = row.closest('.dock-session-row,.conversation-managed-row')!
+                    const bounds = outer.getBoundingClientRect()
+                    const tools = outer
+                      .querySelector('.dock-more,.conversation-row-tools')!
+                      .getBoundingClientRect()
+                    return (
+                      box.top < bounds.top ||
+                      box.bottom > bounds.bottom ||
+                      title.top < box.top ||
+                      title.bottom > box.bottom ||
+                      overlaps(title, tools) ||
+                      title.width < 45 ||
+                      title.right > box.right ||
+                      Array.from(tags).some((tag) => {
+                        const rect = tag.getBoundingClientRect()
+                        if (tag.classList.contains('session-via-tag') && width < 240)
+                          return !!rect.width
+                        return (
+                          !rect.width ||
+                          rect.top < box.top ||
+                          rect.left < box.left ||
+                          overlaps(rect, tools) ||
+                          Array.from(tags).some(
+                            (other) =>
+                              other !== tag && overlaps(rect, other.getBoundingClientRect()),
+                          ) ||
+                          tag.scrollWidth > tag.clientWidth ||
+                          rect.right > box.right ||
+                          rect.bottom > box.bottom ||
+                          overlaps(rect, title)
+                        )
+                      })
+                    )
+                  })
+                  .map((tag) => tag.closest('button')!.dataset.conversationId)
+                return { count: badges.length, clipped }
+              },
+              { theme, width },
+            )
+            expect(result, [remote, theme, width].join(' ')).toEqual({ count: 8, clipped: [] })
+          }
+      }
     } finally {
       await browser.close()
     }

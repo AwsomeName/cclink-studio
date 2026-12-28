@@ -1,25 +1,14 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { InterruptedDelegation } from '@shared/agent-protocol'
 import { visitDelegation } from './delegation-link'
-import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
+import { useAgentStore } from '../../stores/agent-store'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import {
+  delegationResumeBlockReason,
   waitForSendAcceptance,
   type ConversationRunController,
 } from './conversation-run-controller'
-
-function blocked(chat: AgentConversationState | undefined) {
-  if (!chat || chat.archivedAt) return '会话已关闭'
-  if (chat.input) return '输入框有文字，请先处理草稿'
-  if (chat.pendingImages?.length) return '输入框有图片，请先处理图片'
-  if (chat.mountedResources.length || chat.mountedSkills.length) return '请先移除挂载资源或技能'
-  if (chat.queuedMessages?.length || chat.queuedMessageDispatchId || chat.messageQueuePauseReason)
-    return '请先处理排队消息'
-  if (chat.handoff?.switching) return '正在切换 AI'
-  if (chat.contextCompaction.status === 'compacting') return '正在压缩上下文'
-  if (chat.loading || chat.activeRunId || chat.remoteReview || waitForSendAcceptance(chat.id))
-    return '正在发送或运行'
-}
+import { useImageImportJobs } from './image-import-jobs'
 
 function remoteSession(state: ReturnType<typeof useCodexHostSessionStore.getState>, id: string) {
   const view = state.views[id]
@@ -104,6 +93,7 @@ export function DelegationRestartNotice({
   const key = JSON.stringify([workspaceKey, sessionId])
   const notice = useNotice(key, sessionId)
   const chat = useAgentStore((state) => state.conversations[sessionId])
+  useImageImportJobs((state) => state.jobs['local:' + sessionId])
   const acceptance = notice?.items.length && waitForSendAcceptance(sessionId)
   const [, refresh] = useState(0)
   useEffect(() => {
@@ -112,14 +102,18 @@ export function DelegationRestartNotice({
   if (!notice?.items.length) return null
   const { items, pending, error } = notice
   const ready = items.filter((item) => item.action === 'ready')
-  const reason = blocked(chat)
+  const reason = delegationResumeBlockReason(chat)
   const reviews = items.filter((item) => item.action === 'review')
 
   async function actOn(action: 'resume' | 'dismiss' | 'review', selected: InterruptedDelegation[]) {
     const view = views.get(key)
     if (!view || view.notice !== notice || pending) return
     const ids = selected.map(({ id }) => id)
-    if (action === 'resume' && blocked(useAgentStore.getState().conversations[sessionId])) return
+    if (
+      action === 'resume' &&
+      delegationResumeBlockReason(useAgentStore.getState().conversations[sessionId])
+    )
+      return
     update(view, { items, pending: true })
     try {
       if (action === 'review') {
@@ -132,8 +126,8 @@ export function DelegationRestartNotice({
         const result = await send('', undefined, {
           onlyIfIdle: true,
           delegationResume: { operationId: crypto.randomUUID(), ids },
-        })
-        if (result.status === 'failed' && result.reason === 'unknown') {
+        }).catch(() => undefined)
+        if (!result || (result.status === 'failed' && result.reason === 'unknown')) {
           return update(view, {
             items: items.map((item) =>
               selected.includes(item) ? { ...item, action: 'review', reason: 'unknown' } : item,
