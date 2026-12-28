@@ -48,6 +48,7 @@ import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import type { PermissionManager } from '../mcp/permission'
+import type { ResumeAttempt } from '../session-delegation/restart-resume'
 import type { IAgentBackend, BackendConfig, AgentSendOptions } from './backend/types'
 import {
   AgentRuntime,
@@ -324,6 +325,7 @@ export class AgentBridge {
   /** 最近一次读取的 Claude Code 命令目录；目录中未审阅的内置命令同样不透传。 */
   private readonly claudeNativeCommandNames = new Map<string, ReadonlySet<string>>()
   private readonly cclinkAgentService: CclinkAgentService | null
+  private readonly resumeDispatches = new Map<string, ResumeAttempt>()
   private readonly runtimeListeners = new Set<(event: AgentRuntimeEvent) => void>()
   private manualPrediction?: ManualPrediction
   private predictionConversationId?: string
@@ -744,7 +746,7 @@ export class AgentBridge {
   async sendMessage(
     message: string,
     conversationId = DEFAULT_CONVERSATION_ID,
-    context?: AgentSendMessageContext,
+    context?: AgentSendMessageContext & { resumeAttempt?: ResumeAttempt },
   ): Promise<AgentRunConfigurationReceipt> {
     return this.sendLocalMessage(message, conversationId, context)
   }
@@ -752,7 +754,7 @@ export class AgentBridge {
   private async sendLocalMessage(
     message: string,
     conversationId: string,
-    context?: AgentSendMessageContext,
+    context?: AgentSendMessageContext & { resumeAttempt?: ResumeAttempt },
     bot?: BotDispatch | 'decision',
     source: TurnSource = context?.interactiveLocalMessage
       ? { kind: 'user' }
@@ -838,7 +840,7 @@ export class AgentBridge {
       throw Error('OpenCode 仅用于普通本地项目会话')
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
     const replay =
-      source.kind === 'user' || context?.resendOf !== undefined
+      !context?.resumeAttempt && (source.kind === 'user' || context?.resendOf !== undefined)
         ? this.turnSources.resolve(
             conversationId,
             workspaceKey,
@@ -893,12 +895,27 @@ export class AgentBridge {
       this.worktrees?.isBound(conversationId)
         ? this.createRunPreparation(conversationId, runId)
         : null
+    const receipt = (): AgentRunConfigurationReceipt => ({
+      conversationId,
+      runId,
+      roleRef: binding.configuration.roleRef,
+      configurationRevision: binding.configuration.revision,
+      configurationFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
+      runtimeSessionMode,
+      ...(ownerNotes ? { ownerMemoryUsed: ownerNotes.used } : {}),
+      skills: resolvedSkills.map((skill) => ({
+        ref: { skillId: skill.skillId, version: skill.version },
+        contentHash: skill.contentHash,
+      })),
+    })
+    const attempt = context?.resumeAttempt
     // Only the verified replay can re-enter outside the session coordinator.
     const replaySlot =
       replay && workspaceKey && source.kind !== 'user' && source.kind !== 'automation'
         ? this.reserveReplay?.(conversationId, runId, workspaceKey, source)
         : undefined
     try {
+      attempt?.check()
       if (dispatch) this.botRuns.set(conversationId, runId)
       const startedRun = await this.runtimeStateStore.beginRun(
         {
@@ -1153,7 +1170,7 @@ export class AgentBridge {
         await this.executionTree(conversationId, project, undefined, null)
       }
       if (dispatch) this.requireBotWorker(conversationId, dispatch)
-      await this.runtime.sendMessage(
+      const args: Parameters<AgentRuntime['sendMessage']> = [
         buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
           pdfMounts,
@@ -1238,8 +1255,27 @@ export class AgentBridge {
           ...(machineAccess ? { machineAccess } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
         },
-      )
+      ]
+      if (attempt) {
+        const kind = handoffKindOf(bound)
+        if (
+          !kind ||
+          this.runtime.getBackendType(conversationId) === 'cclink-agent' ||
+          this.runtimeStateStore.getRun(conversationId, runId)?.status !== 'running'
+        )
+          throw Error('续接运行或本机算力位已变化')
+        attempt.dispatch(kind, receipt())
+        this.resumeDispatches.set(conversationId, attempt)
+      }
+      await this.runtime.sendMessage(...args)
+      if (attempt) {
+        // A cancelled backend may also resolve its send without submitting.
+        if (this.runtimeStateStore.getRun(conversationId, runId)?.status === 'running')
+          attempt.returned()
+        else attempt.failed()
+      }
     } catch (error) {
+      attempt?.failed(error)
       replaySlot?.release()
       if (dispatch && this.botRuns.get(conversationId) === runId)
         this.botRuns.delete(conversationId)
@@ -1264,21 +1300,11 @@ export class AgentBridge {
       if (terminal) this.forwardRunStatus(terminal)
       throw error
     } finally {
+      if (attempt && this.resumeDispatches.get(conversationId) === attempt)
+        this.resumeDispatches.delete(conversationId)
       this.finishRunPreparation(conversationId, preparation)
     }
-    return {
-      conversationId,
-      runId,
-      roleRef: binding.configuration.roleRef,
-      configurationRevision: binding.configuration.revision,
-      configurationFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
-      runtimeSessionMode,
-      ...(ownerNotes ? { ownerMemoryUsed: ownerNotes.used } : {}),
-      skills: resolvedSkills.map((skill) => ({
-        ref: { skillId: skill.skillId, version: skill.version },
-        contentHash: skill.contentHash,
-      })),
-    }
+    return receipt()
   }
 
   async sendScheduledTaskMessage(input: {
@@ -2585,6 +2611,7 @@ export class AgentBridge {
   }
 
   private handleRuntimeEvent(event: AgentRuntimeEvent): void {
+    this.resumeDispatches.get(event.conversationId)?.event(event)
     const data = event.data as { type?: string; uuid?: string; parent_tool_use_id?: string } | null
     if (
       event.type === 'stream' &&

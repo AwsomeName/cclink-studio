@@ -3,6 +3,8 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile, link, rename } from 'n
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
+import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
+import { ResumeAttempt } from './restart-resume'
 import { DelegationRecords, type WatchRecord } from './records'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -454,3 +456,81 @@ it('permanently frees only the deleted parent’s resumptions, across origins an
       wakes: [],
     }),
   ))
+
+it('claims all or none by parent and record id, and ignores stale settlements and dismissals', async () => {
+  const r = new DelegationRecords()
+  const {
+    added: [a, b],
+  } = await track(r, 'a', 'b')
+  const check = () => {}
+  await r.transition([a.id], ['pending'], 'restart')
+  await expect(r.claimResume(parent, [a.id, b.id], 'r', check)).rejects.toThrow('变化')
+  await expect(r.claimResume('agent-3-other', [a.id], 'r', check)).rejects.toThrow('变化')
+  await r.dismiss('agent-3-other', [a.id], check)
+  expect(await r.interrupted(parent)).toMatchObject([{ id: a.id }])
+  await r.transition([b.id], ['pending'], 'restart')
+  const results = await Promise.allSettled(
+    ['r', 'other'].map((run) => r.claimResume(parent, [a.id, b.id], run, check)),
+  )
+  expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+  expect(await r.settleResume(parent, [a.id, b.id], 'other', 'resumed')).toEqual([])
+  await r.dismiss(parent, [a.id], check)
+  await r.settleResume(parent, [a.id], 'r', 'resume-unknown')
+  await r.settleResume(parent, [b.id], 'r', 'restart')
+  const rows = await r.interrupted(parent)
+  expect(rows).toMatchObject([
+    { id: a.id, outcome: 'resume-unknown', resumeRun: 'r' },
+    { id: b.id, outcome: 'restart' },
+  ])
+  expect(rows[1]).not.toHaveProperty('resumeRun')
+  await r.dismiss(parent, [a.id], check)
+  expect(await r.interrupted(parent)).toMatchObject([{ id: b.id }])
+})
+
+it.each(['claimed-resume', 'registered', 'received', 'before-settlement', 'evicted', 'succeeded'])(
+  'recovers a crash at %s without retrying a reserved message',
+  (stage) =>
+    onDisk(
+      async (file) => {
+        const r = new DelegationRecords(file)
+        const {
+          added: [row],
+        } = await track(r, 'turn')
+        await r.transition([row.id], ['pending'], 'restart')
+        const rows = await r.claimResume(parent, [row.id], 'resume', () => {})
+        const state = new AgentRuntimeStateStore()
+        const input = { conversationId: parent, runId: 'resume', workspaceKey: '/demo' }
+        if (stage !== 'claimed-resume') await state.beginRun(input)
+        if (stage !== 'claimed-resume' && stage !== 'registered') {
+          const attempt = new ResumeAttempt(parent, input.runId, rows, () => {})
+          attempt.dispatch('codex', input as never)
+          attempt.event({ ...input, type: 'system', data: { subtype: 'supplement_ready' } })
+          expect((await attempt.result).outcome).toBe('resumed')
+          if (stage !== 'received')
+            await state.finishRun(
+              parent,
+              input.runId,
+              stage === 'before-settlement' ? 'failed' : 'succeeded',
+            )
+        }
+        if (stage === 'evicted') {
+          for (let i = 0; i < 500; i++) {
+            const runId = 'later-' + i
+            await state.beginRun({ ...input, runId })
+            await state.finishRun(parent, runId, 'succeeded')
+          }
+          expect(state.getRun(parent, input.runId)).toBeNull()
+        }
+        const restored = new DelegationRecords(
+          file,
+          (id, run) => state.getRun(id, run)?.status === 'succeeded',
+        )
+        const { existing } = await track(restored, 'turn')
+        expect(existing).toMatchObject([
+          { id: row.id, outcome: stage === 'succeeded' ? 'resumed' : 'resume-unknown' },
+        ])
+        await expect(restored.claimResume(parent, [row.id], 'retry', () => {})).rejects.toThrow()
+      },
+      JSON.stringify({ version: 2, relations: [], wakes: [] }),
+    ),
+)

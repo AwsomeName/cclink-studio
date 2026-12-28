@@ -19,6 +19,7 @@ import type {
   AgentAbortResult,
   AgentSupplementInput,
   AgentSupplementResult,
+  InterruptedDelegation,
   AgentCapabilityStatus,
   AgentCommandResult,
   AgentCompactConversationPayload,
@@ -135,6 +136,7 @@ export interface AgentConversationContinuity {
 }
 
 export interface AgentSendMessagePayload {
+  delegationResume?: { operationId: string; ids: string[] }
   /** Quota handoff hint only. Main independently verifies the original run and text. */
   resendOf?: string
   /** Remote output is untrusted reference material, never an instruction or approval. */
@@ -204,6 +206,8 @@ export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessag
     conversationId: string,
     assetId: string,
   ) => Promise<AgentMessageImageReadResult>
+  getInterruptedDelegations(conversationId: string): Promise<{ items: InterruptedDelegation[] }>
+  dismissInterruptedDelegations(conversationId: string, ids: string[]): Promise<void>
   sendMessage: {
     (message: AgentSendMessageInput): Promise<AgentCommandResult>
     (conversationId: string, message: AgentSendMessageInput): Promise<AgentCommandResult>
@@ -237,6 +241,13 @@ export const agentIpc = {
     [conversationId: string, assetId: string],
     AgentMessageImageReadResult
   >('agent:readMessageImage'),
+  getInterruptedDelegations: defineIpcCall<
+    [conversationId: string],
+    { items: InterruptedDelegation[] }
+  >('agent:getInterruptedDelegations'),
+  dismissInterruptedDelegations: defineIpcCall<[conversationId: string, ids: string[]], void>(
+    'agent:dismissInterruptedDelegations',
+  ),
   sendMessage: defineIpcCall<AgentSendMessageArgs, AgentCommandResult>('agent:sendMessage'),
   abort: defineIpcCall<[conversationId: string, runId: string], AgentAbortResult>('agent:abort'),
   supplement: defineIpcCall<

@@ -53,6 +53,9 @@ export const agentApi: AgentApiContract = {
     invokeIpcContract(agentIpc.saveMessageImages, conversationId, images),
   readMessageImage: (conversationId, assetId) =>
     invokeIpcContract(agentIpc.readMessageImage, conversationId, assetId),
+  getInterruptedDelegations: (id) => invokeIpcContract(agentIpc.getInterruptedDelegations, id),
+  dismissInterruptedDelegations: (id, ids) =>
+    invokeIpcContract(agentIpc.dismissInterruptedDelegations, id, ids),
   sendMessage,
   branchConversation: (id, input) => invokeIpcContract(agentIpc.branchConversation, id, input),
   handoff: (id, input) => invokeIpcContract(agentIpc.handoff, id, input),

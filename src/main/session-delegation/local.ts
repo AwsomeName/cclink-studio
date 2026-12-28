@@ -90,6 +90,18 @@ export function localTurnStatus(
   )
 }
 
+// Only sessions without runtime evidence may fall back to the local index.
+export function localOwnership(state: AgentRuntimeStateStore, id: string, path: string) {
+  if (!ordinaryAgentChat(id)) return false
+  const last = state.latestRunId(id)
+  const session = state.getSession(id)
+  if (!last && !session) return undefined
+  return (
+    (!last || state.getRun(id, last)?.workspaceKey === path) &&
+    (!session || session.workspaceKey === path)
+  )
+}
+
 export class LocalDelegation {
   caller(context?: ToolExecutionContext) {
     return localCaller(context, this.open.worktrees)
@@ -134,18 +146,12 @@ export class LocalDelegation {
   }
   private async owned(ids: readonly string[], path: string) {
     const candidates = [...new Set(ids.filter(ordinaryAgentChat))]
-    const missing = candidates.filter((id) => !this.latest(id) && !this.state.getSession(id))
+    const missing = candidates.filter((id) => localOwnership(this.state, id, path) === undefined)
     const indexed = missing.length
       ? await this.open.indexed(path, missing).catch(() => new Set<string>())
       : new Set<string>()
     return new Set(
-      candidates.filter((id) => {
-        const run = this.latest(id),
-          stored = this.state.getSession(id)
-        return run || stored
-          ? (!run || run.workspaceKey === path) && (!stored || stored.workspaceKey === path)
-          : indexed.has(id)
-      }),
+      candidates.filter((id) => localOwnership(this.state, id, path) ?? indexed.has(id)),
     )
   }
   private verifyView(
@@ -211,30 +217,48 @@ export class LocalDelegation {
       throw new DelegationRefusal('workspace', '无法核验同一项目的目标会话')
     this.check(c)
   }
-  private async target(c: LocalCaller, id: string, interrupt = false) {
+  private async target(c: LocalCaller, id: string, interrupt = false, expected?: string | null) {
     this.check(c)
     await this.records.assertPeer(c.id, id)
     await this.requireOwned(c, id)
     if (interrupt) await this.records.assertInterruptTarget(c.id, id)
     const runId = this.state.latestRunId(id)
+    this.checkTurn(id, expected)
     const view = await this.open.inspect(id, c.path)
     this.check(c)
+    this.checkTurn(id, expected)
     if (!view)
       throw new DelegationRefusal('unavailable', '目标已关闭、已归档或不属于本项目普通用户会话')
     // A restored session or a changed draft index need not advance the run id.
     await this.requireOwned(c, id)
-    if (this.state.latestRunId(id) !== runId)
+    if (expected !== undefined && this.expected(c, id) !== undefined && view.lastRunId !== expected)
+      throw new DelegationRefusal('stale', '子会话已进入下一轮，请打开会话核对')
+    if (this.state.latestRunId(id) !== runId) {
+      this.checkTurn(id, expected)
       throw new DelegationRefusal('stale', '目标会话轮次已变化，请核对')
+    }
     const run = this.latest(id)
     return { view, run, harness: this.verifyView(run, view) }
   }
-  async read(c: LocalCaller, id: string, expected?: string | null, consume = true) {
+  expected(c: LocalCaller, id: string) {
+    return this.open.wake.resumptions.expected(c.id, c.runId, id)
+  }
+  private checkTurn(id: string, expected?: string | null) {
+    if (expected !== undefined && (this.state.latestRunId(id) ?? null) !== expected)
+      throw new DelegationRefusal('stale', '子会话已进入下一轮，请打开会话核对')
+  }
+  async read(
+    c: LocalCaller,
+    id: string,
+    expected: string | null | undefined = this.expected(c, id),
+    consume = true,
+  ) {
     c = this.scoped(c)
-    const { view, run, harness } = await this.target(c, id)
+    const { view, run, harness } = await this.target(c, id, false, expected)
     this.check(c)
-    if (expected !== undefined && (run?.runId ?? null) !== expected)
-      throw new DelegationRefusal('stale', '目标会话已进入下一轮')
+    this.checkTurn(id, expected)
     const snapshot = this.snapshot(c, id, { view, run, harness })
+    this.checkTurn(id, expected)
     if (consume) this.open.wake.read(c.id, id, run?.runId, snapshot.status)
     else if (run) this.open.wake.status(id, run.runId, snapshot.status)
     return snapshot
@@ -335,11 +359,22 @@ export class LocalDelegation {
   async wait(caller: LocalCaller, ids: string[], options: WaitOptions) {
     const c = this.scoped(caller)
     this.check(c)
-    const turns = new Map(sessionIds(ids).map((id) => [id, this.state.latestRunId(id) ?? null]))
+    const turns = new Map(
+      sessionIds(ids).map((id) => {
+        const expected = this.expected(c, id)
+        this.checkTurn(id, expected)
+        return [id, expected ?? this.state.latestRunId(id) ?? null] as const
+      }),
+    )
     const targets = [...turns].flatMap(([id, turn]) => this.waitTarget(c, id, turn) ?? [])
     const lease = this.open.reserveWait({ id: c.id, turn: c.runId }, targets, c.signal)
     try {
-      return await this.waitReserved(c, turns, options, lease)
+      const snapshots = await this.waitReserved(c, turns, options, lease)
+      // A takeover can cancel an outstanding inspect, or a sibling can
+      // finish after this member has already returned its terminal snapshot.
+      for (const [id, turn] of turns)
+        if (this.expected(c, id) !== undefined) this.checkTurn(id, turn)
+      return snapshots
     } finally {
       lease.release()
     }
@@ -355,6 +390,17 @@ export class LocalDelegation {
       { ...options, signal: lease.signal },
       {
         local: true,
+        // A stale bound member must fail the whole wait, even in a batch.
+        // Preserve partial results for unrelated unavailable sessions.
+        errorCode: (error) => {
+          if (
+            error instanceof DelegationRefusal &&
+            error.reason === 'stale' &&
+            [...turns.keys()].some((id) => this.expected(c, id) !== undefined)
+          )
+            throw error
+          return undefined
+        },
         takeoverSignal: lease.takeoverSignal,
         read: ({ sessionId }, signal) => {
           // An indexed draft has no turn to reserve yet. Preserve wait's
@@ -490,6 +536,7 @@ export class LocalDelegation {
           '会话委派',
         )
         slot?.confirm()
+        if ('sessionId' in input) this.open.wake.resumptions.submitted(c.id, c.runId, id, turn)
       } else {
         const created = await this.open.requestOpenSession(
           {

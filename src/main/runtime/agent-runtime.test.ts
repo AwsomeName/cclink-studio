@@ -217,3 +217,25 @@ describe('bootstrapAgentRuntime', () => {
     },
   )
 })
+
+it('awaits wake suspension before stopping any Agent', async () => {
+  const runtime = createRuntimeState(true)
+  let release!: () => void
+  const suspend = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+  )
+  const stop = vi.fn()
+  runtime.sessionOpenCoordinator = { wake: { suspend } } as never
+  runtime.botSupervisor = { stop } as never
+  runtime.scheduledTaskService = { stopRuntime: stop } as never
+  runtime.agentBridge = { destroy: stop } as never
+  const closing = shutdownAgentRuntime(runtime)
+  expect(suspend).toHaveBeenCalledOnce()
+  expect(stop).not.toHaveBeenCalled()
+  release()
+  await closing
+  expect(stop).toHaveBeenCalledTimes(3)
+})

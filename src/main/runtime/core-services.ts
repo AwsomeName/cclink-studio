@@ -843,6 +843,11 @@ export async function bootstrapMainProcessServices(
     issueAccess: issueMachineAccess,
     getWindow: () => runtime.mainWindow,
   })
+  // Reconcile interrupted claims against the startup run history before any new run
+  // can reuse an id or evict the last success. A bad file disables delegation only.
+  await sessionOpenCoordinator.records.load().catch(() => {
+    console.warn('[SessionDelegation]', { outcome: 'restore-failed' })
+  })
   runtime.sessionOpenCoordinator = sessionOpenCoordinator
   runtime.workspaceStateService?.onConversationDeleted(
     ({ workspaceKey, ownerKey, conversationId }) => {
@@ -2136,6 +2141,7 @@ export async function bootstrapMainProcessServices(
   await runtime.mcpClientMgr.loadFromConfig()
 
   registerAgentIpc({
+    resumptions: sessionOpenCoordinator.wake.resumptions,
     onConversationClosed: (id) => runtime.codexHostDelegation?.closeConversation(id),
     getHubWorkspacePath: () => runtime.workspaceStateService?.getFixedSpaces().hub?.workspacePath,
     messageImageRoot: join(app.getPath('userData'), 'agent-message-images'),

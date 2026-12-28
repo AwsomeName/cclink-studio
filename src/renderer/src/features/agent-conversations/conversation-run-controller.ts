@@ -18,6 +18,7 @@ import type {
 import type {
   AgentImageAttachment,
   AgentSendMessageInput,
+  AgentSendMessagePayload,
   AgentApiContract,
 } from '@shared/ipc/agent'
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
@@ -58,7 +59,7 @@ export type ConversationCommandResult =
   | { status: 'accepted'; runId?: string }
   | { status: 'queued'; messageId: string }
   | { status: 'ignored'; reason: ConversationCommandIgnoreReason }
-  | { status: 'failed'; error: string; runId?: string }
+  | { status: 'failed'; error: string; runId?: string; reason?: 'unknown' }
 
 interface ConversationRunAgentApi {
   supplement?: AgentApiContract['supplement']
@@ -136,10 +137,16 @@ function getDefaultAgentApi(): ConversationRunAgentApi {
   return window.cclinkStudio.agent
 }
 
+interface SendConditions {
+  onlyIfIdle?: boolean
+  delegationResume?: AgentSendMessagePayload['delegationResume']
+}
+
 export interface ConversationRunController {
   send: (
     content: string,
     mode?: 'text-only-now' | ReadingScope | JournalEditScope,
+    conditions?: SendConditions,
   ) => Promise<ConversationCommandResult>
   resumeHandoff: (
     text: string,
@@ -180,7 +187,7 @@ export function createConversationRunController({
   getStore = useAgentStore.getState,
   agentApi = getDefaultAgentApi(),
 }: ConversationRunControllerOptions): ConversationRunController {
-  type SendOptions = {
+  type SendOptions = SendConditions & {
     queued?: QueuedAgentMessage
     selected?: boolean
     mode?: 'text-only-now' | ReadingScope | JournalEditScope
@@ -188,7 +195,7 @@ export function createConversationRunController({
   }
   const send = async (
     content: string,
-    { queued, selected, mode, resume }: SendOptions,
+    { queued, selected, mode, resume, onlyIfIdle, delegationResume }: SendOptions,
     forceQueue: boolean,
   ): Promise<ConversationCommandResult> => {
     const store = getStore()
@@ -202,6 +209,23 @@ export function createConversationRunController({
           }
         : current
     if (!conversation) return { status: 'ignored', reason: 'missing' }
+    if (
+      (onlyIfIdle || delegationResume) &&
+      (forceQueue ||
+        conversation.loading ||
+        conversation.activeRunId ||
+        conversation.contextCompaction.status === 'compacting' ||
+        conversation.queuedMessages?.length ||
+        conversation.queuedMessageDispatchId ||
+        conversation.handoff?.switching ||
+        conversation.remoteReview)
+    )
+      return { status: 'ignored', reason: 'busy' }
+    if (
+      delegationResume &&
+      (mode || conversation.pendingImages?.length || conversation.mountedResources.length)
+    )
+      return { status: 'failed', error: '请先移除附件和挂载资源再续接' }
     if (!queued && !resume && conversation.productContext?.checking)
       return { status: 'failed', error: '正在核对产品目录，草稿已保留，请稍后发送' }
     if (conversation.remoteReview)
@@ -248,8 +272,11 @@ export function createConversationRunController({
     if (isRetiredRuntimeBinding(conversation.runtimeBinding))
       return { status: 'failed', error: RETIRED_ACP_MESSAGE }
     const resolved = resolveAgentMessageText(content, conversation.mountedResources, images)
-    const text =
-      !mode && !queued && !resume ? productMessage(resolved, conversation.productContext) : resolved
+    const text = delegationResume
+      ? '续接委派并汇总结果'
+      : !mode && !queued && !resume
+        ? productMessage(resolved, conversation.productContext)
+        : resolved
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
     const files = conversation.mountedResources.filter(isMessageFile)
@@ -273,7 +300,7 @@ export function createConversationRunController({
         noTools ? null : conversation.messageQueuePauseReason,
       )
     ) {
-      if (noTools) return { status: 'ignored', reason: 'busy' }
+      if (noTools || onlyIfIdle || delegationResume) return { status: 'ignored', reason: 'busy' }
       const messageId = store.enqueueMessage(text, conversationId)
       return messageId ? { status: 'queued', messageId } : { status: 'failed', error: QUEUE_FULL }
     }
@@ -329,7 +356,7 @@ export function createConversationRunController({
       return { status: 'ignored', reason: 'busy' }
     const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
     const resources = transientMessageResources(conversation.mountedResources, images)
-    const direct = !resume && !queued && !textOnly
+    const direct = !resume && !queued && !textOnly && !delegationResume
     if (direct) store.submitUserMessage(displayText, conversationId, resources)
     if (!resume && !direct) store.addUserMessage(displayText, conversationId, resources)
     // A queued item owns its resource snapshot; a later draft must not become this Run's context.
@@ -430,7 +457,7 @@ export function createConversationRunController({
         store.restoreQueuedMessage({ ...queued, ...liveDraft() }, conversationId)
     }
     const restoreDraft = (invalidAffairIds?: string[], stopped = false): void => {
-      if (resume || textOnly || attachmentRecoveryHandled()) return
+      if (resume || delegationResume || textOnly || attachmentRecoveryHandled()) return
       const draft = liveDraft()
       const restored = invalidAffairIds?.length
         ? {
@@ -521,6 +548,10 @@ export function createConversationRunController({
         },
         runId,
       )
+      if (delegationResume) {
+        payload.delegationResume = delegationResume
+        delete payload.reviewContext
+      }
       if (resume) payload.resendOf = resume.resendOf
       if (noTools) payload.toolAccess = 'none'
       if (journalEdit) {
@@ -567,6 +598,40 @@ export function createConversationRunController({
       pendingSends.set(conversationId, runId)
       const result = await agentApi.sendMessage(conversationId, payload)
       const stale = settledResult(result.success ? 'accepted' : 'rejected')
+      if (delegationResume) {
+        const receipt = result.configurationReceipt
+        const duplicate =
+          result.success &&
+          result.resumeOperationId === delegationResume.operationId &&
+          receipt?.conversationId === conversationId &&
+          receipt.runId !== runId
+        if (duplicate || (!result.success && result.reason === 'busy')) {
+          // A second window may have optimistically added its own message.
+          // Retract only this window's row, never abort the original Run.
+          const row = sendSnapshot.messages.findLast((m) => m.role === 'user')
+          if (!stale)
+            store.cancelStreaming(
+              conversationId,
+              'cancelled',
+              runId,
+              row && row.rawText === displayText
+                ? { messageId: row.id, previousTitle: conversation.title }
+                : undefined,
+            )
+          return duplicate
+            ? { status: 'accepted', runId: receipt.runId }
+            : { status: 'ignored', reason: 'busy' }
+        }
+      }
+      if (delegationResume && !result.success && result.reason === 'unknown') {
+        if (!stale) store.cancelStreaming(conversationId, 'error', runId)
+        return {
+          status: 'failed',
+          reason: 'unknown',
+          error: result.error ?? '续接结果不明，请核对会话',
+          runId,
+        }
+      }
       if (stale) return stale
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
@@ -619,7 +684,12 @@ export function createConversationRunController({
       else store.cancelStreaming(conversationId, 'error', runId)
       store.addSystemMessage(`发送失败: ${error}`, conversationId)
       store.setBackendState('error', conversationId)
-      return { status: 'failed', error, runId }
+      return {
+        status: 'failed',
+        error,
+        runId,
+        ...(delegationResume ? { reason: 'unknown' as const } : {}),
+      }
     }
   }
   const guardedSend = async (
@@ -723,7 +793,7 @@ export function createConversationRunController({
     }
   }
   return {
-    send: (content, mode) => guardedSend(content, { mode }),
+    send: (content, mode, conditions) => guardedSend(content, { mode, ...conditions }),
     resumeHandoff: (text, resendOf, images = []) =>
       guardedSend(text, { resume: { resendOf, images } }),
     sendQueued: (item) => guardedSend(item.content, { queued: item }),

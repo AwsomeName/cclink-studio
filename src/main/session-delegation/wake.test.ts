@@ -1265,3 +1265,94 @@ it('holds a slot through wait timeout and cancellation, releasing once on the ex
     open.dispose()
   }
 })
+
+it('freezes before shutdown cancellation, approval and remote events, leaving both pending turns for restart', async () => {
+  vi.useRealTimers()
+  const dir = await mkdtemp(join(tmpdir(), 'studio-wake-freeze-'))
+  try {
+    const file = join(dir, 'records.json')
+    const { open, c, state, service, startStudioRun, notifyRemoteWaiting } = await fixture(file)
+    const child = 'agent-2-child'
+    await state.beginRun({ conversationId: child, runId: 'child', workspaceKey: c.path })
+    await service.watch(c, { sessionIds: [child] })
+    let remote!: import('./wake').UpdateDelegation
+    const off = vi.fn()
+    await open.wake.track(c, 'remote', 'turn', 'codexhost', (update) => {
+      remote = update
+      return off
+    })
+    const frozen = open.wake.suspend()
+    expect(open.wake.suspend()).toBe(frozen)
+    await frozen
+    open.wake.run((await state.finishRun(child, 'child', 'cancelled'))!)
+    open.wake.read(c.id, child, 'child', 'interrupted')
+    open.wake.permission({
+      type: 'opened',
+      request: { id: '1', conversationId: child, runId: 'child', since: 0 },
+    } as never)
+    remote('waiting_approval')
+    remote('failed')
+    open.wake.cancel(c.id, 'codexhost', 'remote', 'turn')
+    open.wake.disable('codexhost')
+    await expect(open.wake.track(c, 'other', 'turn', 'codexhost')).rejects.toThrow('停用')
+    await open.records.flush()
+    expect(off).toHaveBeenCalledOnce()
+    expect(notifyRemoteWaiting).not.toHaveBeenCalled()
+    expect(startStudioRun).not.toHaveBeenCalled()
+    const restored = await fixture(file)
+    expect((await restored.open.records.interrupted(c.id)).map((w) => w.outcome)).toEqual([
+      'restart',
+      'restart',
+    ])
+    expect(restored.startStudioRun).not.toHaveBeenCalled()
+    restored.open.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+    await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+})
+
+it.each(['before-claim', 'claimed', 'timeout'])(
+  'freezes a flush at %s without reverting claims',
+  async (phase) => {
+    const { open, c, state, inspect, startStudioRun } = await fixture()
+    const child = 'agent-2-child'
+    await state.beginRun({ conversationId: child, runId: 'turn', workspaceKey: c.path })
+    await open.wake.track(c, child, 'turn', 'local')
+    open.wake.run((await state.finishRun(child, 'turn', 'succeeded'))!)
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    if (phase === 'before-claim')
+      inspect.mockImplementationOnce(async () => {
+        await blocked
+        return null
+      })
+    else
+      startStudioRun.mockImplementationOnce(async () => {
+        await blocked
+        throw Error('shutdown')
+      })
+    await vi.advanceTimersByTimeAsync(100)
+    const done = vi.fn()
+    const suspended = open.wake.suspend().then(done)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(done).not.toHaveBeenCalled()
+    if (phase === 'timeout') {
+      await vi.advanceTimersByTimeAsync(1)
+      expect(done).toHaveBeenCalledOnce()
+    }
+    release()
+    await suspended
+    await vi.advanceTimersByTimeAsync(10000)
+    const { existing } = await open.records.trackBatch({
+      parent: c.id,
+      members: [{ child, turn: 'turn', origin: 'local', kind: 'delegated' }],
+    })
+    expect(existing[0].outcome).toBe(phase === 'before-claim' ? 'pending' : 'claimed')
+    expect(startStudioRun).toHaveBeenCalledTimes(phase === 'before-claim' ? 0 : 1)
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)

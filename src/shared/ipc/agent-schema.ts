@@ -231,6 +231,12 @@ const resourcesSchema = z
 
 const skillsSchema = agentSkillRefsSchema
 
+export const interruptedIdsSchema = z
+  .array(z.string().uuid())
+  .min(1)
+  .max(500)
+  .refine((ids) => new Set(ids).size === ids.length)
+
 export const agentSendMessageInputSchema = z.union([
   boundedTextSchema(MAX_MESSAGE_LENGTH).trim().min(1),
   z
@@ -251,6 +257,12 @@ export const agentSendMessageInputSchema = z.union([
       profileRef: agentProfileRefSchema.optional(),
       workspaceRef: workspaceRefSchema.optional(),
       continuity: agentContinuitySchema.optional(),
+      delegationResume: z
+        .strictObject({
+          operationId: boundedIdentifierSchema(),
+          ids: interruptedIdsSchema,
+        })
+        .optional(),
       resendOf: boundedIdentifierSchema().optional(),
       reviewContext: boundedTextSchema(12_000).trim().min(1).optional(),
     })

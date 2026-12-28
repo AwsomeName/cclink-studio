@@ -24,6 +24,7 @@ import {
   agentConversationConfigurationSchema,
   agentConfirmationIdSchema,
   agentConversationIdSchema,
+  interruptedIdsSchema,
   agentImagesSchema,
   agentPermissionModeSchema,
   agentRoleDraftSchema,
@@ -120,6 +121,11 @@ export const agentIpcContracts = {
         .regex(/^[a-f0-9]{64}\.(png|jpg|gif|webp)$/)
         .parse(args[1]),
     )
+  }),
+  getInterruptedDelegations: bindConversation(agentIpc.getInterruptedDelegations),
+  dismissInterruptedDelegations: bindIpcParser(agentIpc.dismissInterruptedDelegations, (args) => {
+    requireArgs(args, 2, agentIpc.dismissInterruptedDelegations.channel)
+    return ipcArgs(agentConversationIdSchema.parse(args[0]), interruptedIdsSchema.parse(args[1]))
   }),
   sendMessage: bindIpcParser(
     agentIpc.sendMessage,

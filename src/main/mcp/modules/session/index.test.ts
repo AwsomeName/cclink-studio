@@ -550,3 +550,60 @@ it(
     }),
   30000,
 )
+
+it.each(['studio_delegate_read', 'studio_delegate_wait'] as const)(
+  'keeps the host-bound turn through real authorization and rejects model overrides for %s',
+  (name) =>
+    withAuthorization(async (f) => {
+      await f.prepare(name)
+      const child = 'agent-2-target'
+      const { c, state, open } = f
+      const turn = state.latestRunId(child)!
+      const {
+        added: [row],
+      } = await open.records.trackBatch({
+        parent: c.id,
+        members: [{ child, turn, origin: 'local', kind: 'delegated' }],
+      })
+      await open.records.transition([row.id], ['pending'], 'restart')
+      await state.finishRun(c.id, c.runId, 'succeeded')
+      c.runId = 'resume'
+      const result = await open.wake.resumptions.send(
+        { ...c, check: () => {} },
+        c.runId,
+        { ids: [row.id], operationId: 'op' },
+        async (_, attempt) => {
+          await state.beginRun({ conversationId: c.id, runId: c.runId, workspaceKey: c.path })
+          const receipt = { conversationId: c.id, runId: c.runId } as never
+          attempt.dispatch('codex', receipt)
+          return receipt
+        },
+      )
+      expect(result.success).toBe(true)
+      const full = f.issue('full')
+      expect(await f.call(full, name)).toMatchObject({ ok: true })
+      expect(f.cards).toHaveLength(0)
+      await f.prepare(name)
+      const before = await f.effects()
+      for (const field of ['expected', 'turn', 'runId'])
+        expect(
+          await f.call(full, name, { ...toolCases[name], [field]: state.latestRunId(child) }),
+        ).toMatchObject({ code: 'INVALID_INPUT' })
+      expect(await f.effects()).toMatchObject({
+        records: before.records,
+        branches: before.branches,
+        worktrees: before.worktrees,
+      })
+      const read = await f.call(full, name)
+      expect(read).toMatchObject({ ok: false, reason: 'stale' })
+      expect(JSON.stringify(read)).not.toContain('结果')
+      const strict = f.issue('strict')
+      const effects = await f.effects()
+      expect(await f.call(strict, name)).toMatchObject({ denied: true })
+      expect(await f.effects()).toEqual(effects)
+      f.decide('allow')
+      expect(await f.call(strict, name)).toMatchObject({ reason: 'stale' })
+      f.host.setModuleEnabled('studio-session', false)
+      expect(await f.call(full, name)).toMatchObject({ denied: true })
+    }),
+)

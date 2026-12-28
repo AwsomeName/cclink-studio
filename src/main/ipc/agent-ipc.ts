@@ -11,6 +11,7 @@ import { supportsAgentImages } from '../../shared/agent-runtime'
 import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
 import type { IpcMainInvokeEvent } from 'electron'
+import type { RestartResume, ResumeAttempt } from '../session-delegation/restart-resume'
 import type { AgentBridge } from '../agent/agent-bridge'
 import { AgentMessageImageStore } from '../agent/agent-message-image-store'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
@@ -47,6 +48,7 @@ import {
 import { legacyAgentProfileRefToRoleRef } from '../../shared/agent-profile'
 
 interface AgentIpcDeps {
+  resumptions?: RestartResume
   onConversationClosed?: (id: string) => void
   getHubWorkspacePath: () => string | undefined
   messageImageRoot?: string
@@ -105,6 +107,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
       : undefined
   return {
     message: input.message,
+    delegationResume: input.delegationResume,
     resendOf: input.resendOf,
     toolAccess: input.toolAccess,
     inputMode: input.inputMode,
@@ -300,6 +303,30 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
 
   // ─── AI 后端通信 ─────────────────────────────────
 
+  function resumeScope(id: string) {
+    const { workspacePath: path, generation } = deps.getActiveLocalWorkspace()
+    const binding = conversationWorkspaceBindings.get(id)
+    if (!path || (binding && (binding.kind !== 'local' || binding.path !== path)))
+      throw Error('请返回会话所属项目')
+    return {
+      id,
+      path,
+      check: () => {
+        const current = deps.getActiveLocalWorkspace()
+        if (current.workspacePath !== path || current.generation !== generation)
+          throw Error('项目已切换，请重新核对')
+      },
+    }
+  }
+  handle(agentIpc.getInterruptedDelegations, (_event, id) => {
+    if (!deps.resumptions) throw Error('委派服务尚未就绪')
+    return deps.resumptions.query(resumeScope(id))
+  })
+  handle(agentIpc.dismissInterruptedDelegations, (_event, id, ids) => {
+    if (!deps.resumptions) throw Error('委派服务尚未就绪')
+    return deps.resumptions.dismiss(resumeScope(id), ids)
+  })
+
   // 发送用户消息给 Claude Agent SDK 后端
   handle(agentIpc.sendMessage, async (_event, ...args) => {
     const agentBridge = requireAgentBridge()
@@ -313,6 +340,21 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         error: '远程工作区不能交给本地 Agent IPC 执行；请从该项目的远程会话面板发送。',
       }
     }
+    const resume = payload.delegationResume
+    if (
+      resume &&
+      (!conversationId ||
+        !payload.runId ||
+        !deps.resumptions ||
+        payload.workspaceRef?.kind !== 'local' ||
+        payload.resendOf ||
+        payload.reviewContext ||
+        payload.toolAccess ||
+        payload.inputMode ||
+        payload.resources?.length ||
+        payload.images?.length)
+    )
+      return { success: false, error: '续接仅接受普通本地会话和委派记录编号' }
     const reading = payload.inputMode === 'project-reading'
     const noTools = payload.toolAccess === 'none'
     if (reading && (!noTools || !conversationId || payload.workspaceRef?.kind !== 'local'))
@@ -389,19 +431,19 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (payload.images?.length) {
       console.info(`[AgentIPC] 图片附件已接收: ${formatImageAttachmentDiagnostics(payload.images)}`)
     }
-    const machineAccess = noTools
-      ? undefined
-      : await deps.issueMachineAccess?.(resolvedConversationId, trustedWorkspaceRef)
-    let configurationReceipt: Awaited<ReturnType<typeof agentBridge.sendMessage>>
-    try {
-      configurationReceipt = await agentBridge.sendMessage(
-        payload.message,
+    const submit = async (message: string, resumeAttempt?: ResumeAttempt) => {
+      const machineAccess = noTools
+        ? undefined
+        : await deps.issueMachineAccess?.(resolvedConversationId, trustedWorkspaceRef)
+      return agentBridge.sendMessage(
+        message,
         typeof conversationId === 'string' ? conversationId : undefined,
         {
           ...(noTools ? { allowedTools: [], disableBuiltinTools: true } : {}),
           ...(trustedWorkspaceRef.kind === 'local' || trustedWorkspaceRef.kind === 'global'
             ? { interactiveLocalMessage: true }
             : {}),
+          ...(resumeAttempt ? { resumeAttempt } : {}),
           resendOf: payload.resendOf,
           runId: payload.runId,
           runtimeBinding: payload.runtimeBinding,
@@ -418,6 +460,17 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           ...(machineAccess ? { machineAccess } : {}),
         },
       )
+    }
+    let configurationReceipt: Awaited<ReturnType<typeof agentBridge.sendMessage>>
+    try {
+      if (resume && deps.resumptions && payload.runId) {
+        const scope = resumeScope(resolvedConversationId)
+        if (trustedWorkspaceRef.kind !== 'local' || trustedWorkspaceRef.path !== scope.path)
+          throw Error('续接项目已变化')
+        const result = await deps.resumptions.send(scope, payload.runId, resume, submit)
+        return { ...result, resumeOperationId: resume.operationId }
+      }
+      configurationReceipt = await submit(payload.message)
     } catch (error) {
       if (error instanceof ClaudeRuntimeUnavailableError) {
         return { success: false, error: error.message, runtimeErrorCode: error.code }

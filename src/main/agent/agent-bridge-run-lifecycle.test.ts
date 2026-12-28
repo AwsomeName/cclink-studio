@@ -1097,3 +1097,95 @@ it('accepts only confirmed user supplements for takeover and review', async () =
     await bridge.destroy()
   }
 })
+
+it.each(['before-send', 'disconnect', 'accepted', 'returned'] as const)(
+  'settles a real resume independently of beginRun and the eventual terminal result (%s)',
+  async (phase) => {
+    const { fixture } = await import('../session-delegation/local-test-fixture')
+    const { open, c, state } = await fixture(undefined, '/tmp')
+    const takeover = vi.fn()
+    const { bridge } = createBridge(
+      { cancelForRun: vi.fn(), getMode: () => 'strict' },
+      state,
+      undefined,
+      undefined,
+      undefined,
+      takeover,
+    )
+    const runtime = bridge['runtime']
+    const child = 'agent-2-child'
+    const runId = 'resume'
+    await state.finishRun(c.id, c.runId, 'succeeded')
+    await state.beginRun({ conversationId: child, runId: 'target', workspaceKey: c.path })
+    await state.finishRun(child, 'target', 'succeeded')
+    const member = { child, turn: 'target', origin: 'local' as const, kind: 'delegated' as const }
+    const {
+      added: [row],
+    } = await open.records.trackBatch({ parent: c.id, members: [member] })
+    await open.records.transition([row.id], ['pending'], 'restart')
+    const request = { operationId: 'resume', ids: [row.id] }
+    const scope = { ...c, check: () => {} }
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const dispatch = vi.spyOn(runtime, 'sendMessage').mockImplementation(async () => {
+      if (phase === 'accepted') {
+        bridge['handleRuntimeEvent']({
+          conversationId: c.id,
+          runId,
+          type: 'system',
+          data: { subtype: 'supplement_ready' },
+        })
+        await blocked
+      }
+      if (phase !== 'returned') throw Error('disconnected')
+    })
+    const submit = (
+      message: string,
+      resumeAttempt: import('../session-delegation/restart-resume').ResumeAttempt,
+    ) =>
+      bridge.sendMessage(message, c.id, {
+        runId: resumeAttempt.runId,
+        interactiveLocalMessage: true,
+        workspaceRef: { kind: 'local', path: c.path },
+        runtimeBinding: { kind: 'codex' },
+        sessionId: null,
+        resumeAttempt,
+      })
+    try {
+      if (phase === 'before-send') vi.spyOn(runtime, 'isBusy').mockReturnValueOnce(true)
+      const resume = open.wake.resumptions
+      const result = await resume.send(scope, runId, request, submit)
+      release()
+      expect(state.getRun(c.id, runId)?.permissionMode).toBe('strict')
+      expect(takeover).toHaveBeenCalledWith(c.id)
+      expect(dispatch).toHaveBeenCalledTimes(phase === 'before-send' ? 0 : 1)
+      if (phase !== 'returned')
+        await vi.waitFor(() => expect(state.getRun(c.id, runId)?.status).toBe('failed'))
+      const { existing } = await open.records.trackBatch({ parent: c.id, members: [member] })
+      if (phase === 'before-send') {
+        expect(result.success).toBe(false)
+        expect(existing[0].outcome).toBe('restart')
+        dispatch.mockResolvedValueOnce()
+        expect(
+          (await resume.send(scope, 'retry', { ...request, operationId: 'retry' }, submit)).success,
+        ).toBe(true)
+      } else if (phase === 'disconnect') {
+        expect(result).toMatchObject({ success: false, reason: 'unknown' })
+        expect(existing[0].outcome).toBe('resume-unknown')
+        expect(
+          (await resume.send(scope, 'retry', { ...request, operationId: 'retry' }, submit)).success,
+        ).toBe(false)
+        expect(dispatch).toHaveBeenCalledOnce()
+      } else {
+        expect(result).toMatchObject({ success: true, configurationReceipt: { runId } })
+        expect(existing[0].outcome).toBe('resumed')
+      }
+    } finally {
+      release()
+      open.dispose()
+      await bridge.destroy({ waitForActiveRuns: false })
+    }
+  },
+)

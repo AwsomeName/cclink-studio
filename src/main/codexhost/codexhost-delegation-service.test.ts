@@ -1,3 +1,6 @@
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fixture } from '../session-delegation/local-test-fixture'
 import { describe, expect, it, vi } from 'vitest'
 import { createHarness, MAC_B, LINUX_C } from './codexhost-delegation-fixture'
@@ -1295,3 +1298,71 @@ it('keeps the creation charge on a post-receipt error but frees it immediately o
     open.dispose()
   }
 })
+
+it.each(['allowed', 'revoked', 'offline', 'other-project', 'advanced', 'chat-disabled'])(
+  'treats a restored or forged remote row as review only (%s)',
+  async (scenario) => {
+    const dir = await mkdtemp(join(tmpdir(), 'studio-remote-review-'))
+    try {
+      const file = join(dir, 'session-delegation.json')
+      const { open, c, startStudioRun } = await fixture(file)
+      const { service, sessions, allowed, chatEnabled, views } = createHarness({ wake: open.wake })
+      const summary = {
+        id: 'remote',
+        machineId: MAC_B,
+        workspacePath: '/project',
+        title: 'private',
+        harness: 'codex',
+        createdAt: 1,
+        updatedAt: 1,
+      }
+      const sessionId = sessionKey(summary)
+      if (scenario === 'revoked') allowed.clear()
+      if (scenario === 'chat-disabled') chatEnabled.clear()
+      views.set(sessionId, {
+        session: {
+          ...summary,
+          workspacePath: scenario === 'other-project' ? '/other' : '/project',
+        },
+        link: scenario === 'offline' ? 'offline' : 'online',
+        turns: [{ id: scenario === 'advanced' ? 'next' : 'turn', state: 'completed', items: [] }],
+        interactions: [],
+      })
+      const row = {
+        id: crypto.randomUUID(),
+        parent: c.id,
+        origin: 'codexhost',
+        child: sessionId,
+        turn: 'turn',
+        kind: 'delegated',
+        generation: 1,
+        outcome: 'pending',
+      }
+      await writeFile(file, JSON.stringify({ version: 2, relations: [], wakes: [row] }))
+      const scope = { ...c, check: () => {} }
+      const resume = open.wake.resumptions
+      expect((await resume.query(scope)).items).toMatchObject([
+        { id: row.id, action: 'review', reason: 'authorization' },
+      ])
+      const send = vi.fn()
+      expect(
+        await resume.send(scope, 'resume', { operationId: 'op', ids: [row.id] }, send),
+      ).toMatchObject({ success: false })
+      expect(send).not.toHaveBeenCalled()
+      expect(startStudioRun).not.toHaveBeenCalled()
+      const input = { ...authorized, caller: c, sessionId }
+      await expect(service.readSessionSnapshot(input)).rejects.toThrow('尚未授权')
+      await expect(service.waitSessions({ caller: c, sessionIds: [sessionId] })).rejects.toThrow(
+        '尚未授权',
+      )
+      await expect(service.sendFollowUp({ ...input, message: 'write' })).rejects.toThrow('尚未授权')
+      await expect(service.interruptSession(input)).rejects.toThrow('尚未授权')
+      expect(sessions.ensureMachineOnline).not.toHaveBeenCalled()
+      expect(sessions.readSession).not.toHaveBeenCalled()
+      open.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+      await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  },
+)

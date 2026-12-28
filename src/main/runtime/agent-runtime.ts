@@ -325,6 +325,7 @@ function parseExperimentalPort(value: string | undefined): number | undefined {
 
 export async function shutdownAgentRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
   try {
+    await runtime.sessionOpenCoordinator?.wake.suspend()
     await runtime.botSupervisor?.stop()
     await runtime.scheduledTaskService?.stopRuntime()
     await runtime.agentBridge?.destroy({ waitForActiveRuns: false })

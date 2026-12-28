@@ -225,7 +225,19 @@ export interface AgentCapabilityStatus {
   updatedAt: number
 }
 
+export interface InterruptedDelegation {
+  id: string
+  child: string
+  origin: 'local' | 'codexhost'
+  at: number
+  action: 'ready' | 'review'
+  reason?: 'advanced' | 'missing' | 'authorization' | 'offline' | 'unknown'
+}
+
 export interface AgentCommandResult {
+  /** Allows a second window to recognize a cached receipt for the original Run. */
+  resumeOperationId?: string
+  reason?: 'unknown' | 'busy'
   invalidAffairIds?: string[]
   success: boolean
   error?: string

@@ -363,6 +363,63 @@ export class DelegationRecords {
       return { added, existing, reactivated }
     })
   }
+  async interrupted(parent: string) {
+    await this.load()
+    await this.queue
+    return structuredClone(
+      this.data.wakes.filter(
+        (w) => w.parent === parent && (w.outcome === 'restart' || w.outcome === 'resume-unknown'),
+      ),
+    )
+  }
+
+  dismiss(parent: string, ids: readonly string[], check: () => void) {
+    const selected = new Set(ids)
+    return this.change((d) => {
+      check()
+      updateRows(
+        d,
+        (w) => w.parent === parent && selected.has(w.id),
+        ['restart', 'resume-unknown'],
+        'dismissed',
+      )
+    })
+  }
+
+  claimResume(parent: string, ids: readonly string[], runId: string, check: () => void) {
+    const selected = new Set(ids)
+    return this.change((d) => {
+      check()
+      const rows = updateRows(
+        d,
+        (w) => w.parent === parent && w.origin === 'local' && selected.has(w.id),
+        ['restart'],
+        'resuming',
+      )
+      if (!rows.length || rows.length !== ids.length)
+        throw new DelegationRefusal('stale', '委派记录已变化，请重新核对')
+      for (const row of rows) row.resumeRun = runId
+      return rows
+    })
+  }
+
+  settleResume(
+    parent: string,
+    ids: readonly string[],
+    runId: string,
+    to: 'restart' | 'resumed' | 'resume-unknown',
+  ) {
+    const selected = new Set(ids)
+    return this.change((d) =>
+      updateRows(
+        d,
+        (w) => w.parent === parent && selected.has(w.id) && w.resumeRun === runId,
+        ['resuming'],
+        to,
+      ),
+    )
+  }
+
   removeResumptions(parent: string) {
     return this.change((d) => {
       d.wakes = d.wakes.filter(
@@ -376,6 +433,7 @@ export class DelegationRecords {
     from: readonly Outcome[],
     to: Outcome,
     generation?: number | ReadonlyMap<string, number>,
+    current?: () => boolean,
   ) {
     const selected = new Set(ids)
     const allowed = [...from]
@@ -385,6 +443,7 @@ export class DelegationRecords {
         d,
         (w) =>
           selected.has(w.id) &&
+          (current?.() ?? true) &&
           (expected === undefined ||
             w.generation === (typeof expected === 'number' ? expected : expected.get(w.id))),
         allowed,

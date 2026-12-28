@@ -112,8 +112,10 @@ export async function delegate(
       }
       case 'studio_delegate_send':
         return { ok: true, ...(await service.submit(c, schemas[name].parse(params))) }
-      case 'studio_delegate_read':
-        return { ok: true, ...(await service.read(c, schemas[name].parse(params).sessionId)) }
+      case 'studio_delegate_read': {
+        const { sessionId } = schemas[name].parse(params)
+        return { ok: true, ...(await service.read(c, sessionId, service.expected(c, sessionId))) }
+      }
       case 'studio_delegate_interrupt':
         return { ok: true, ...(await service.interrupt(c, schemas[name].parse(params).sessionId)) }
       case 'studio_delegate_wait': {

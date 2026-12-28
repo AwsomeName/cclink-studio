@@ -740,3 +740,80 @@ it('only resumes the expected last turn and never re-adds its text as a new mess
   expect(store.submitUserMessage).not.toHaveBeenCalled()
   expect(store.addUserMessage).not.toHaveBeenCalled()
 })
+
+const idleResume = {
+  onlyIfIdle: true,
+  delegationResume: { operationId: 'op', ids: [crypto.randomUUID()] },
+}
+it.each([
+  { loading: true },
+  { activeRunId: 'existing' },
+  { contextCompaction: { status: 'compacting' } },
+  { queuedMessages: [{ id: 'first' }] },
+  { queuedMessageDispatchId: 'dispatch' },
+  { handoff: { switching: true } },
+  { messageQueuePauseReason: 'paused' },
+])('never enqueues an idle-only send when busy %j', async (busy) => {
+  const { controller, agentApi, store } = createHarness(
+    createConversation(busy as Partial<AgentConversationState>),
+  )
+  const queue = store.conversations['agent-1'].queuedMessages?.slice()
+  expect(await controller.send('continue', undefined, idleResume)).toEqual({
+    status: 'ignored',
+    reason: 'busy',
+  })
+  expect(store.conversations['agent-1'].queuedMessages).toEqual(queue)
+  expect(store.enqueueMessage).not.toHaveBeenCalled()
+  expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  expect(store.beginRun).not.toHaveBeenCalled()
+})
+
+it('passes only resume ids and refuses another send during pending acceptance', async () => {
+  const { controller, agentApi, store } = createHarness()
+  let release!: () => void
+  agentApi.sendMessage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ success: false, reason: 'unknown', error: '请核对' })
+      }),
+  )
+  const first = controller.send('', undefined, idleResume)
+  expect(agentApi.sendMessage).toHaveBeenCalledWith(
+    'agent-1',
+    expect.objectContaining({ delegationResume: idleResume.delegationResume, runId: 'run-1' }),
+  )
+  store.conversations['agent-1'].activeRunId = null
+  expect(await controller.send('again', undefined, { onlyIfIdle: true })).toEqual({
+    status: 'ignored',
+    reason: 'busy',
+  })
+  expect(store.enqueueMessage).not.toHaveBeenCalled()
+  release()
+  expect(await first).toMatchObject({ status: 'failed', reason: 'unknown' })
+  expect(store.restoreFailedMessage).not.toHaveBeenCalled()
+})
+
+it('accepts an idle resume using the ordinary configuration receipt', async () => {
+  const { controller, store } = createHarness()
+  expect(await controller.send('', undefined, idleResume)).toEqual({
+    status: 'accepted',
+    runId: 'run-1',
+  })
+  expect(store.setRunConfigurationReceipt).toHaveBeenCalledOnce()
+})
+
+it('recognizes an idempotent receipt from a second window without aborting the first run', async () => {
+  const { controller, agentApi, store } = createHarness()
+  agentApi.sendMessage.mockResolvedValueOnce({
+    success: true,
+    resumeOperationId: idleResume.delegationResume.operationId,
+    configurationReceipt: { conversationId: 'agent-1', runId: 'original' },
+  })
+  expect(await controller.send('', undefined, idleResume)).toEqual({
+    status: 'accepted',
+    runId: 'original',
+  })
+  expect(store.cancelStreaming).toHaveBeenCalledWith('agent-1', 'cancelled', 'run-1', undefined)
+  expect(agentApi.abort).not.toHaveBeenCalled()
+  expect(store.enqueueMessage).not.toHaveBeenCalled()
+})

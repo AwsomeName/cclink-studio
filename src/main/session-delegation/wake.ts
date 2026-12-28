@@ -1,3 +1,4 @@
+import { RestartResume, displayTurn } from './restart-resume'
 import { randomUUID } from 'node:crypto'
 import type { PermissionEvent, PendingPermission } from '../mcp/permission'
 import { CollaborationGuard, remoteNode, type Initiator, WAITING_GRACE_MS } from './collaboration'
@@ -52,11 +53,6 @@ interface Watch {
   waiting?: { kind: Waiting; requests: Set<string | number> }
   off?: () => void
 }
-// External turn IDs are opaque data. Keep ordinary IDs readable without
-// allowing control characters or free-form instructions into the wake prompt.
-function displayTurn(turn: string) {
-  return /^[\w.:-]+$/.test(turn) ? turn : 'base64url:' + Buffer.from(turn).toString('base64url')
-}
 function audit(w: Watch, outcome: string) {
   console.info('[SessionDelegation]', {
     parent: w.caller.id,
@@ -77,7 +73,9 @@ const MAX_DELIVERY_ATTEMPTS = 3
 export class DelegationWake {
   private watches = new Map<string, Watch>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
-  private flushing = new Set<string>()
+  private flushing = new Map<string, Promise<void>>()
+  private suspension?: Promise<void>
+  readonly resumptions: RestartResume
   readonly guard: CollaborationGuard
   // Reminder attempts belong to the group, independently of its final results.
   private readonly attempts = new WeakMap<Watch | Group, number>()
@@ -91,6 +89,7 @@ export class DelegationWake {
     private notifyRemoteWaiting?: RemoteWaitingNotification,
   ) {
     this.guard = new CollaborationGuard(notify)
+    this.resumptions = new RestartResume(open, state, () => enabled('local'))
   }
   checkRemoteCaller(caller: Initiator) {
     this.verifyCaller(caller, 'codexhost')
@@ -373,8 +372,10 @@ export class DelegationWake {
     w.approvals?.clear()
   }
   run(run: AgentRuntimeRunRecord) {
+    if (this.disposed) return
     const { conversationId: id, runId } = run
     if (run.status === 'running' || run.status === 'cancelling') return
+    this.resumptions.end(id, runId)
     this.guard.ended(id, runId)
     this.status(id, runId, localTurnStatus(run))
     this.schedule(id)
@@ -415,7 +416,7 @@ export class DelegationWake {
     status: DelegatedSessionStatus,
     origin: Watch['origin'] = 'local',
   ) {
-    if (!turn || !isDelegationTerminal(status)) return
+    if (this.disposed || !turn || !isDelegationTerminal(status)) return
     const target = { parent, child, turn, origin }
     const w = this.watches.get(watchKey(target))
     if (w && !w.record) {
@@ -455,6 +456,7 @@ export class DelegationWake {
     if (w) this.finish([w], outcome)
   }
   takeover(id: string, origin: Watch['origin'] = 'local') {
+    if (this.disposed) return
     for (const w of this.watches.values())
       if (w.origin === origin && w.child === id && w.kind === 'delegated')
         this.finish([w], 'takeover')
@@ -480,7 +482,13 @@ export class DelegationWake {
   private transition(items: Watch[], from: Outcome[], to: Outcome) {
     const generations = new Map<string, number>()
     for (const { record } of items) if (record) generations.set(record.id, record.generation)
-    return this.open.records.transition([...generations.keys()], from, to, generations)
+    return this.open.records.transition(
+      [...generations.keys()],
+      from,
+      to,
+      generations,
+      to === 'claimed' || to === 'pending' ? () => !this.disposed : undefined,
+    )
   }
   private finish(items: Watch[], outcome: Outcome) {
     if (!items.length) return
@@ -586,7 +594,14 @@ export class DelegationWake {
     if (!state || this.disposed || this.flushing.has(parent) || state.hasActiveRuns(parent)) return
     const batch = this.ready(parent, state)
     if (!batch.length) return
-    this.flushing.add(parent)
+    // Register before inspect() can re-enter shutdown.
+    let done!: () => void
+    this.flushing.set(
+      parent,
+      new Promise<void>((resolve) => {
+        done = resolve
+      }),
+    )
     const caller = batch[0].watch.caller
     const latest = state.latestRunId(parent)
     const finals = batch.filter((item) => !item.reminder).map((item) => item.watch)
@@ -716,13 +731,13 @@ export class DelegationWake {
         if (started || prepared) {
           reservation.confirm()
           for (const group of reminders) settleReminder(group, true)
-          if (started) this.finish(claimed, 'delivered')
+          if (started && !this.disposed) this.finish(claimed, 'delivered')
           else for (const w of claimed) this.remove(w)
         } else {
           this.guard.ended(parent, runId)
           reservation.release()
           for (const group of reminders) settleReminder(group, false)
-          if (claimed.length) {
+          if (!this.disposed && claimed.length) {
             await this.transition(claimed, ['claimed'], 'pending')
             for (const w of claimed) if (w.ended) await this.transition([w], ['pending'], w.ended)
           }
@@ -749,6 +764,7 @@ export class DelegationWake {
       if (current()) notify('unavailable')
     } finally {
       this.flushing.delete(parent)
+      done()
       this.schedule(parent, retry)
     }
   }
@@ -760,8 +776,30 @@ export class DelegationWake {
       .disable(origin)
       .catch(() => console.warn('[SessionDelegation]', { origin, outcome: 'disable-failed' }))
   }
+  suspend() {
+    if (this.suspension) return this.suspension
+    this.dispose()
+    const inFlight = [...this.flushing.values()]
+    this.suspension = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.allSettled(inFlight),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 2000)
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+      await this.open.records.flush()
+    })()
+    return this.suspension
+  }
   dispose() {
+    if (this.disposed) return
     this.disposed = true
+    this.resumptions.suspend()
     for (const t of this.timers.values()) clearTimeout(t)
     this.timers.clear()
     for (const w of this.watches.values()) this.remove(w)

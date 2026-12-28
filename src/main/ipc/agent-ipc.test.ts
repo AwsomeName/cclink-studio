@@ -845,3 +845,90 @@ it('only forwards a resend hint and rejects forged sources and list bodies', asy
   await list(sender, response)
   expect(resolveSessionList).toHaveBeenCalledExactlyOnceWith(response)
 })
+
+it('checks trusted project, bounded ids, and issues only the main-generated resume through normal access', async () => {
+  const { fixture } = await import('../session-delegation/local-test-fixture')
+  const deps = createDeps()
+  const { open, c, state } = await fixture(undefined, '/tmp/project')
+  const child = 'agent-2-target'
+  const turn = 'original'
+  await state.finishRun(c.id, c.runId, 'succeeded')
+  await state.beginRun({ conversationId: child, runId: turn, workspaceKey: c.path })
+  await state.finishRun(child, turn, 'succeeded')
+  const {
+    added: [row, other],
+  } = await open.records.trackBatch({
+    parent: c.id,
+    members: [turn, 'previous'].map((turn) => ({
+      child,
+      turn,
+      origin: 'local' as const,
+      kind: 'delegated' as const,
+    })),
+  })
+  await open.records.transition([row.id, other.id], ['pending'], 'restart')
+  const issueMachineAccess = vi.fn(async () => undefined)
+  const sendMessage = vi.fn(
+    async (
+      _: string,
+      id: string,
+      context: import('../agent/message-context').AgentSendMessageContext & {
+        resumeAttempt: import('../session-delegation/restart-resume').ResumeAttempt
+      },
+    ) => {
+      const receipt = { conversationId: id, runId: context.runId } as never
+      context.resumeAttempt.dispatch('codex', receipt)
+      return receipt
+    },
+  )
+  registerAgentIpc({
+    ...deps,
+    issueMachineAccess,
+    getAgentBridge: () => ({ ...deps.agentBridge, sendMessage }),
+    resumptions: open.wake.resumptions,
+  } as never)
+  const sender = { sender: 'trusted' }
+  const get = mockIpcMain.handlers.get('agent:getInterruptedDelegations')!
+  const dismiss = mockIpcMain.handlers.get('agent:dismissInterruptedDelegations')!
+  const send = mockIpcMain.handlers.get('agent:sendMessage')!
+  expect(() => get({ sender: 'other' }, c.id)).toThrow('untrusted')
+  expect(() => dismiss(sender, c.id, [child])).toThrow()
+  expect(() => dismiss(sender, c.id, [row.id, row.id])).toThrow()
+  expect((await get(sender, c.id)).items).toMatchObject([
+    { id: row.id, action: 'ready' },
+    { id: other.id, action: 'review' },
+  ])
+  deps.setCurrentWorkspacePath('/tmp/other')
+  await expect(dismiss(sender, c.id, [row.id])).rejects.toThrow('项目')
+  deps.setCurrentWorkspacePath(c.path)
+  await dismiss(sender, c.id, [other.id])
+  const delegationResume = { operationId: 'op', ids: [row.id] }
+  const payload = {
+    message: 'INJECTED',
+    workspaceRef: { kind: 'local', path: c.path },
+    runId: 'resume',
+    delegationResume,
+  }
+  for (const forged of [
+    { ...delegationResume, turn },
+    { ...delegationResume, ids: [child] },
+    { ...delegationResume, ids: [] },
+  ])
+    await expect(send(sender, c.id, { ...payload, delegationResume: forged })).rejects.toThrow()
+  expect(await send(sender, c.id, { ...payload, resendOf: 'anything' })).toMatchObject({
+    success: false,
+  })
+  expect(sendMessage).not.toHaveBeenCalled()
+  const a = await send(sender, c.id, payload)
+  expect(a).toMatchObject({ success: true })
+  expect(await send(sender, c.id, payload)).toEqual(a)
+  expect(issueMachineAccess).toHaveBeenCalledOnce()
+  expect(sendMessage).toHaveBeenCalledOnce()
+  expect(sendMessage.mock.calls[0][0]).not.toContain(payload.message)
+  expect(sendMessage.mock.calls[0][0]).toContain(
+    'studio_delegate_read ' + child + ' · 轮次 ' + turn,
+  )
+  expect(sendMessage.mock.calls[0][2].interactiveLocalMessage).toBe(true)
+  expect(await get(sender, c.id)).toEqual({ items: [] })
+  open.dispose()
+})
