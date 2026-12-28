@@ -1,5 +1,5 @@
 import React from 'react'
-import { ActivityRolesIcon } from '../../components/activity-bar/activity-bar-icons'
+import { IconBots } from '../../components/common/Icons'
 export function HostBotTopbarEntry() {
   return (
     <>
@@ -10,7 +10,7 @@ export function HostBotTopbarEntry() {
         aria-label="主机 Bot"
         title="主机 Bot · V2"
       >
-        <ActivityRolesIcon /> Bot
+        <IconBots size={15} /> Bot
       </button>
       <div className="bot-ui bot-preview" id="host-bot-preview" popover="auto">
         <header>
