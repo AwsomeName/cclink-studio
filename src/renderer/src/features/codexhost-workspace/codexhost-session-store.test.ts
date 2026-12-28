@@ -1308,6 +1308,113 @@ describe('CodexHost session store', () => {
     )
   })
 
+  describe('first session list interrupted by a reconnect', () => {
+    async function firstLoad(listOnly = false) {
+      vi.resetModules()
+      let emit!: (event: CodexHostSessionChangedEvent) => void
+      const lists: Array<(sessions: CodexHostSessionView['session'][] | Error) => void> = []
+      const listSessions = vi.fn(
+        () =>
+          new Promise((resolve, reject) => {
+            lists.push((sessions) =>
+              sessions instanceof Error
+                ? reject(sessions)
+                : resolve({
+                    success: true,
+                    value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions },
+                  }),
+            )
+          }),
+      )
+      const readSession = vi.fn(async () => ({ success: true, value: view(0) }))
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          codexHostWorkspace: {
+            listSessions,
+            readSession,
+            updateSession: vi.fn(async () => ({ success: true, value: view(0).session })),
+            watch: vi.fn(async () => ({ success: true, value: null })),
+            onSessionChanged: (cb: typeof emit) => {
+              emit = cb
+              return () => {}
+            },
+          },
+        },
+      })
+      const [{ useCodexHostSessionStore: store, startCodexHostSessionSync }, projects] =
+        await Promise.all([
+          import('./codexhost-session-store'),
+          import('../../stores/open-projects-store'),
+        ])
+      projects.useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [ref] })
+      store.setState({ links: { [ref.endpointId]: 'online' } })
+      startCodexHostSessionSync()
+      void store.getState().loadWorkspace(ref, listOnly)
+      expect(listSessions).toHaveBeenCalledTimes(1)
+      const send = (event: Partial<CodexHostSessionChangedEvent>) =>
+        emit({ machineId: ref.endpointId, link: 'online', sessionIds: 'all', ...event })
+      const entry = () => store.getState().workspaces[workspaceRefKey(ref)!]
+      return { store, lists, listSessions, readSession, send, entry }
+    }
+    const own = { ...view(0).session, origin: 'studio' as const }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+    it.each([
+      ['host reset', [{ refreshFiles: true }]],
+      ['deferred recovery', [{ refreshFiles: true, deferBackground: true }]],
+      ['drop and reconnect', [{ link: 'reconnecting', sessionIds: [] }, {}]],
+    ] as [string, Partial<CodexHostSessionChangedEvent>[]][])(
+      'redoes the whole first load once after a %s',
+      async (_name, events) => {
+        const { store, lists, listSessions, readSession, send, entry } = await firstLoad()
+        for (const event of events) send(event)
+        expect(listSessions).toHaveBeenCalledTimes(2)
+        // The interrupted answer may be from the old Host and must stay ignored.
+        lists[0]!([])
+        await settle()
+        expect(entry()).toBeUndefined()
+        lists[1]!([own])
+        await vi.waitFor(() => expect(store.getState().views.th1).toBeDefined())
+        expect(entry()?.selectedSessionId).toBe('th1')
+        expect(readSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'th1' }))
+        await settle()
+        expect(listSessions).toHaveBeenCalledTimes(2)
+      },
+    )
+
+    it('keeps a new conversation chosen while loading and does not refresh the list twice', async () => {
+      const { store, lists, listSessions, send, entry } = await firstLoad()
+      store.getState().select(ref, null)
+      send({ refreshFiles: true })
+      expect(listSessions).toHaveBeenCalledTimes(2)
+      lists[1]!([own])
+      await vi.waitFor(() => expect(entry()?.data?.sessions).toHaveLength(1))
+      expect(entry()?.selectedSessionId).toBeNull()
+    })
+
+    it('stays list-only and survives repeated resets without piling up', async () => {
+      const { lists, listSessions, send, entry } = await firstLoad(true)
+      send({ refreshFiles: true })
+      send({ refreshFiles: true })
+      expect(listSessions).toHaveBeenCalledTimes(3)
+      lists[1]!([])
+      lists[2]!([own])
+      await vi.waitFor(() => expect(entry()?.selectedSessionId).toBe('th1'))
+      // Once loaded, a reset is an ordinary refresh again.
+      send({ refreshFiles: true })
+      expect(listSessions).toHaveBeenCalledTimes(4)
+    })
+
+    it('shows the error when the redone load fails instead of retrying forever', async () => {
+      const { lists, listSessions, send, entry } = await firstLoad()
+      send({ refreshFiles: true })
+      lists[1]!(new Error('offline'))
+      await vi.waitFor(() => expect(entry()?.error).toBe('远端会话列表刷新失败，请重新刷新'))
+      await settle()
+      expect(listSessions).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('skips listSessions on contentOnly events and throttles background session refreshes until focused', async () => {
     vi.useFakeTimers()
     vi.resetModules()

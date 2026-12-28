@@ -238,6 +238,8 @@ interface CodexHostSessionState {
 
 const workspaceRefs = new Map<string, RemoteWorkspaceRef>()
 const listTickets = new Map<string, number>()
+/** First list loads that have not landed yet, with their listOnly flag, so a reconnect can redo them. */
+const firstLoads = new Map<string, boolean>()
 function listTicket(key: string) {
   const ticket = (listTickets.get(key) ?? 0) + 1
   listTickets.set(key, ticket)
@@ -1150,10 +1152,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const key = workspaceRefKey(ref)!
     workspaceRefs.set(key, ref)
     const current = listTicket(key)
+    if (!codexHostWorkspaceEntry(get(), ref)?.data) firstLoads.set(key, listOnly)
     const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref }).catch(() => ({
       success: false as const,
       error: { message: '远端会话列表刷新失败，请重新刷新' },
     }))
+    if (current()) firstLoads.delete(key)
     if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
       return
     set((state) => {
@@ -1933,12 +1937,20 @@ export function startCodexHostSessionSync(): void {
       }
     if (!hasCodexHostStream(event.link)) return
     const shown = new Set(selectedOnMachine)
+    const reloaded = new Set<string>()
     if (recovering) {
       for (const [key, ref] of workspaceRefs) {
         if (ref.endpointId === event.machineId) {
           workspaceListInFlight.delete(key)
           workspaceListDirty.delete(key)
           listTicket(key)
+          // The refresh below only updates a loaded list. Redo an interrupted first load in
+          // full: it also creates the entry and picks the session to open.
+          const listOnly = firstLoads.get(key)
+          if (listOnly !== undefined && !codexHostWorkspaceEntry(store, ref)?.data) {
+            reloaded.add(key)
+            void store.loadWorkspace(ref, listOnly)
+          }
         }
       }
       for (const id of selectedOnMachine) {
@@ -1989,7 +2001,7 @@ export function startCodexHostSessionSync(): void {
     )
       return
     for (const [key, ref] of workspaceRefs) {
-      if (ref.endpointId === event.machineId && store.workspaces[key]) {
+      if (ref.endpointId === event.machineId && store.workspaces[key] && !reloaded.has(key)) {
         scheduleWorkspaceListRefresh(key, ref)
       }
     }
@@ -2000,6 +2012,7 @@ export function startCodexHostSessionSync(): void {
     for (const key of workspaceRefs.keys()) {
       if (!keys.has(key)) {
         workspaceRefs.delete(key)
+        firstLoads.delete(key)
         workspaceListInFlight.delete(key)
         workspaceListDirty.delete(key)
         listTicket(key)
