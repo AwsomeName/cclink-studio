@@ -1,3 +1,12 @@
+import { branchTitle } from '../../shared/conversation-branch'
+import {
+  branchHistory,
+  forkErrors,
+  forkParams,
+  throughReply,
+  verifyForkConfiguration,
+  verifyForkHistory,
+} from './codexhost-branch'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentModelCatalog, AgentRuntimeModelOption } from '../../shared/agent-model'
 import { agyModelPool } from '../agent-core/backends/agy-backend'
@@ -30,6 +39,7 @@ import { approvalIdentity, hostOperation, fingerprint } from './codexhost-approv
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
 import { MAX_SUPPLEMENT_LENGTH } from '../../shared/agent-protocol'
 import type {
+  CodexHostBranchInput,
   CodexHostHandoffInput,
   CodexHostHistoryInput,
   CodexHostResponseInput,
@@ -454,6 +464,8 @@ export class CodexHostSessionService {
       userDataPath: options.userDataPath,
       now: this.now,
       client: (machineId) => this.createClient(this.connection(machineId)),
+      hasBranch: (key) => options.store.hasBranch(key),
+      worktreeForks: (machine, path) => options.store.worktreeForks(machine, path),
       isHidden: (key) => options.store.isHidden(key),
       // Existing directory reads need cancellation even before capability discovery.
       handoffSignal: (id, purpose) =>
@@ -801,7 +813,8 @@ export class CodexHostSessionService {
     check?: () => void,
   ): Promise<CodexHostHarnessOption[]> {
     return (await this.discover(machineId, undefined, refresh, undefined, check)).map(
-      ({ id, name, ready, verified, reason }) => ({
+      ({ id, name, ready, verified, reason, fork }) => ({
+        ...(fork === false ? { fork } : {}),
         id,
         name,
         ready,
@@ -1393,6 +1406,8 @@ export class CodexHostSessionService {
     if (!runtime?.delivery) return
     if (runtime.delivery.state !== 'unknown' || runtime.delivery.messageId !== messageId)
       throw new CodexHostSessionError('STALE', '消息状态已变化，请刷新原会话')
+    if (this.options.store.pendingMessageId(sessionId) === messageId)
+      this.options.store.annotate(sessionId, { pendingMessageId: undefined })
     runtime.delivery = undefined
     runtime.pendingImages = undefined
   }
@@ -1451,6 +1466,171 @@ export class CodexHostSessionService {
     }
     await this.requireOwnCwd(row, thread)
     return thread
+  }
+
+  // A read-only permission profile also occurs in ordinary, untrusted directories.
+  // Only the session's purpose determines protection from branching.
+  private protectedFromBranching(key: string, runtime: SessionRuntime) {
+    return !!runtime.home || this.options.store.participation(key) === 'protected'
+  }
+
+  async branchSession({ sessionId: key, turnId }: CodexHostBranchInput) {
+    const source = this.session(key)
+    const { store } = this.options
+    const { connection, client } = this.chatClient(source.machineId)
+    const { attempt, resets } = this.links.get(connection.id) ?? {}
+    const runtime = this.runtime(key)
+    const generation = runtime.generation
+    const current = () => {
+      this.requireChat(connection.id)
+      this.assertSendConnection(connection, attempt, '连接已变化，请核对远端会话列表')
+      const row = this.session(key)
+      if (
+        sessionKey(row) !== key ||
+        row.archivedAt ||
+        store.isHidden(key) ||
+        store.relayOwner(key) ||
+        this.protectedFromBranching(key, runtime)
+      )
+        throw new CodexHostSessionError('STALE', '仅可从未归档的普通会话创建分支')
+      if (
+        this.links.get(connection.id)?.resets !== resets ||
+        this.runtimes.get(key) !== runtime ||
+        runtime.generation !== generation ||
+        row.harness !== source.harness
+      )
+        throw new CodexHostSessionError('STALE', '原会话已变化，请刷新后核对')
+      if (
+        runtime.starting ||
+        runtime.switchingModel ||
+        runtime.stopping.size ||
+        runtime.supplements?.pending ||
+        runtime.elsewhere ||
+        runtime.unresolvedHandoff ||
+        runtime.delivery?.state === 'unknown' ||
+        store.pendingMessageId(key)
+      )
+        throw new CodexHostSessionError('BUSY', '请先核对待确认投递、运行中的操作或交接')
+    }
+    current()
+    if (runtime.submitting)
+      throw new CodexHostSessionError('BUSY', '正在提交操作，请勿重复创建分支')
+    runtime.submitting = true
+    let submitted = false
+    try {
+      const native = source.harness === 'codex'
+      const inspect = async (row: CodexHostSessionSummary) => {
+        const snapshot = await client.snapshot(row.id)
+        const thread = record(snapshot.thread)
+        const configuration = record(snapshot.configuration)
+        const parent = text(thread.parentThreadId)
+        if (
+          thread.id !== row.id ||
+          !text(thread.cwd) ||
+          thread.archived === true ||
+          thread.attachedToThreadId ||
+          !isUserThread(
+            thread,
+            true,
+            parent && row.delegation?.parentId === sessionKey({ ...row, id: parent })
+              ? parent
+              : undefined,
+          ) ||
+          (thread.modelProvider === 'codexhost') === native
+        )
+          throw Error('远端会话、目录或执行者不匹配')
+        if (heldElsewhere(text(thread.nativeSendError))) throw busyElsewhere()
+        if (
+          snapshot.activeTurnId != null ||
+          ['active', 'running'].includes(String(record(thread.status).type)) ||
+          !Array.isArray(snapshot.interactions) ||
+          snapshot.interactions.length
+        )
+          throw new CodexHostSessionError('BUSY', '请等待当前轮次、审批和提问处理完毕')
+        const queued = record(snapshot.queue).items
+        if (Array.isArray(queued) && queued.length)
+          throw new CodexHostSessionError('BUSY', '请先处理远端待发送消息')
+        if (!native && !(await this.directory.confirmHarness(client, row, attempt?.signal)))
+          throw Error('远端 AI 身份未确认')
+        return { snapshot, thread, configuration }
+      }
+      const before = await inspect(source)
+      await this.requireOwnCwd(source, before.thread)
+      if (record(before.configuration.history).fork === false) throw Error('当前远端 AI 不支持分支')
+      const expected = throughReply(
+        await branchHistory(client, source.id, before.snapshot, attempt?.signal),
+        turnId,
+      )
+      const params = forkParams(source.id, turnId, native, before.configuration)
+      current()
+      const existing = new Set([
+        ...this.directory.ids(source.machineId, source.workspacePath),
+        ...store.list(source.machineId, source.workspacePath).map((r) => r.id),
+      ])
+      submitted = true
+      const response = await client.chat('thread/fork', params).catch((error: unknown) => {
+        if (error instanceof CodexHostError && error.code === 'remote-error') {
+          submitted = false
+          const message = forkErrors.get(error.detail.rpcCode ?? 0)
+          if (message) throw new CodexHostSessionError('FAILED', message)
+        }
+        throw error
+      })
+      current()
+      const receipt = record(response.thread)
+      const id = text(receipt.id)
+      if (
+        !id ||
+        id !== receipt.id ||
+        id.length > 128 ||
+        /[\x00-\x1f\x7f]/u.test(id) ||
+        id === source.id ||
+        existing.has(id) ||
+        store.get(sessionKey({ ...source, id })) ||
+        (receipt.cwd != null && receipt.cwd !== before.thread.cwd) ||
+        (receipt.forkedFromId != null && receipt.forkedFromId !== source.id)
+      )
+        throw Error('分支编号、目录或来源核验失败')
+      const now = this.now()
+      const child: CodexHostSessionSummary = {
+        id,
+        machineId: source.machineId,
+        workspacePath: source.workspacePath,
+        title: branchTitle(source.title, store.branchCount(key, turnId) + 1),
+        harness: source.harness,
+        harnessName: source.harnessName,
+        createdAt: now,
+        updatedAt: now,
+        ...(source.worktree ? { worktree: source.worktree } : {}),
+      }
+      const after = await inspect(child)
+      if (after.thread.cwd !== before.thread.cwd || after.thread.forkedFromId !== source.id)
+        throw Error('分支目录或来源核验失败')
+      verifyForkConfiguration(before.configuration, after.configuration)
+      const boundaryTurnId = verifyForkHistory(
+        expected,
+        await branchHistory(client, id, after.snapshot, attempt?.signal),
+      )
+      current()
+      store.upsert({ ...child, title: UNTITLED_SESSION })
+      store.annotate(sessionKey(child), {
+        title: child.title,
+        branch: { sourceId: key, turnId, boundaryTurnId },
+        ...(source.worktree ? { worktreeFork: true } : {}),
+      })
+      this.directory.rememberFork(child, after.thread)
+      return this.session(sessionKey(child))
+    } catch (error) {
+      const failure = this.mapError(error, connection, attempt)
+      if (submitted)
+        throw new CodexHostSessionError(
+          'THREAD_UNKNOWN',
+          '分支可能已创建，未切换。' + failure.message + '。请先核对远端会话列表',
+        )
+      throw failure
+    } finally {
+      runtime.submitting = false
+    }
   }
 
   handoff(input: CodexHostHandoffInput) {
@@ -2541,6 +2721,11 @@ export class CodexHostSessionService {
       epoch,
       ...(projected.effectiveModel ? { effectiveModel: projected.effectiveModel } : {}),
       ...(projected.resolvedModelLabel ? { resolvedModelLabel: projected.resolvedModelLabel } : {}),
+      ...(record(record(snapshot.configuration).history).fork === false ||
+      this.protectedFromBranching(key, runtime) ||
+      this.options.store.relayOwner(key)
+        ? { fork: false }
+        : {}),
       ...(historyIncomplete ? { historyIncomplete: true } : {}),
       ...(runtime.delivery ? { delivery: runtime.delivery } : {}),
       approval,
@@ -4295,6 +4480,7 @@ function inspectSessionOption(
   return {
     id,
     name,
+    ...(record(record(inspection.capabilities).history).fork === false ? { fork: false } : {}),
     verified: Object.hasOwn(CODEXHOST_HARNESS_LABEL, id),
     ready: !reason,
     ...(reason ? { reason } : {}),

@@ -9,6 +9,7 @@ import {
   type SuggestionSource,
 } from '../../features/agent-composer/use-prompt-suggestion'
 import { getPermissionModeOption } from '../../features/agent-composer/composer-view-model'
+import { usePanelBranches } from '../../features/agent-conversations/conversation-branch'
 import { registerMessagePanel } from '../../features/context-actions/message-panel-target'
 import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
@@ -392,6 +393,7 @@ export const AgentPanelTimelineNotices = createContext<TimelineNotice[]>([])
 export function AgentPanelView({ model }: { model: AgentPanelViewModel }): ReactElement {
   const renderHeader = useContext(AgentPanelHeaderOverride)
   const mainRef = useRef<HTMLDivElement>(null)
+  const branches = usePanelBranches()
   const panelId = useId() + ':' + model.timelineKey
   useLayoutEffect(() => {
     const generation = useWorkspaceStore.getState().generation
@@ -414,6 +416,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
       const composer = model.composer
       return {
         message: item.message,
+        branches: branches(item.detached),
         quote:
           model.restoreArchived || composer.disabled
             ? undefined
@@ -427,7 +430,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
               },
       }
     })
-  }, [panelId, model])
+  }, [panelId, model, branches])
   const notices = useContext(AgentPanelTimelineNotices)
   const timeline = notices.length
     ? [...model.timeline, ...notices].sort((a, b) => timelineTime(a) - timelineTime(b))

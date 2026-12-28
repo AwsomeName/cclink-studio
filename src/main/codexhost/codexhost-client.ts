@@ -46,6 +46,7 @@ export type CodexHostReadMethod = (typeof CODEXHOST_READ_METHODS)[number]
  */
 export const CODEXHOST_CHAT_METHODS = [
   'thread/start',
+  'thread/fork',
   'turn/start',
   'turn/interrupt',
   'turn/steer',

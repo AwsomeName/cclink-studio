@@ -1,10 +1,13 @@
+import type { ConversationBranches } from '../agent-conversations/conversation-branch'
 import type { AgentMessage } from '../../types'
 import type { ContextTarget } from './context-target'
 
 type MessageTarget = Extract<ContextTarget, { kind: 'message' }>
-type ResolveMessage = (
-  target: MessageTarget,
-) => { message: AgentMessage; quote?: (text: string) => void } | null
+type ResolveMessage = (target: MessageTarget) => {
+  branches?: ConversationBranches
+  message: AgentMessage
+  quote?: (text: string) => void
+} | null
 
 // Like editor surfaces, register only a resolver for the live view. No message copies in menu targets.
 const panels = new Map<string, ResolveMessage>()

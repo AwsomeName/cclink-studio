@@ -22,6 +22,11 @@ import type {
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { TransientImageAttachment } from '../image-attachment'
 
+export interface CodexHostBranchInput {
+  sessionId: string
+  turnId: string
+}
+
 export interface CodexHostHandoffInput extends CodexHostStopInput {
   /** The newest turn and the last successful turn differ only after failure/interruption. */
   completedTurnId: string
@@ -108,6 +113,9 @@ export interface CodexHostWorkspaceApiContract {
   startReview(
     input: CodexHostReviewInput,
   ): Promise<CodexHostWorkspaceResult<{ sessionId: string; turnId?: string }>>
+  branchSession(
+    input: CodexHostBranchInput,
+  ): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
   handoff(input: CodexHostHandoffInput): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
   handoffHistory(
     input: CodexHostHistoryInput,
@@ -222,6 +230,10 @@ export const codexHostWorkspaceIpc = {
     [CodexHostReviewInput],
     CodexHostWorkspaceResult<{ sessionId: string; turnId?: string }>
   >('codexhost-workspace:start-review'),
+  branchSession: defineIpcCall<
+    [CodexHostBranchInput],
+    CodexHostWorkspaceResult<CodexHostSessionSummary>
+  >('codexhost-workspace:branch-session'),
   handoff: defineIpcCall<
     [CodexHostHandoffInput],
     CodexHostWorkspaceResult<CodexHostSessionSummary>

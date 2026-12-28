@@ -1,5 +1,7 @@
 import { hostDraftSelection } from './draft-harness'
 import { writingMessage, useWritingContext } from '../promotion/writing-context'
+import { BranchContext } from '../agent-conversations/conversation-branch'
+import { hostBranches } from './codexhost-branches'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { useToastStore } from '../../components/common/Toast'
 import { useHandoffTimeline } from './HostHandoff'
@@ -1341,16 +1343,42 @@ function CodexHostController({
   const turns = view?.turns
   const syncedIds = notice?.messageIds
   // Typing re-renders this panel; the messages only change with the session.
-  const projected = useMemo(
-    () => projectTurns(turns ?? [], sessionId ?? '', workspaceRefKey(workspaceRef), syncedIds),
-    [turns, sessionId, workspaceRef, syncedIds],
-  )
+  const { projected, replies } = useMemo(() => {
+    const replies = new Map<string, string>()
+    return {
+      projected: projectTurns(
+        turns ?? [],
+        sessionId ?? '',
+        workspaceRefKey(workspaceRef),
+        syncedIds,
+        replies,
+      ),
+      replies,
+    }
+  }, [turns, sessionId, workspaceRef, syncedIds])
   const previous = useHandoffTimeline(
     entry?.data?.sessions,
     sessionId,
     hasStream,
     openSegment,
     (items, id) => projectTurns(items, id, workspaceKey),
+  )
+  const canFork =
+    connected && !viewError && options.find((o) => o.id === session?.harness)?.fork !== false
+  // Avoid invalidating every rendered message when the composer changes. The
+  // navigation callbacks capture this selection and check it against the live stores.
+  const branches = useMemo(
+    () =>
+      hostBranches(
+        workspaceRef,
+        view,
+        replies,
+        projected.find((item) => item.kind === 'message')?.id,
+        canFork,
+        currentSwitchView,
+        openSegment,
+      ),
+    [workspaceRef, view, replies, projected, canFork, selection, tabId, entry?.data?.sessions],
   )
   const timeline = [...previous, ...projected]
   const permissions: AgentPanelPermissionModel[] = []
@@ -1764,7 +1792,9 @@ function CodexHostController({
   }
   return (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
-      <ProjectConversation session={facts} />
+      <BranchContext.Provider value={branches}>
+        <ProjectConversation session={facts} />
+      </BranchContext.Provider>
       {consent &&
         consent.draft === sourceDraft &&
         consent.mounted === mounted &&

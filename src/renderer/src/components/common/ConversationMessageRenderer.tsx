@@ -18,7 +18,7 @@ import './message-actions.css'
 import {
   BranchLinks,
   BranchOrigin,
-  canBranchHere,
+  useBranchRow,
 } from '../../features/agent-conversations/conversation-branch'
 import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, AgentMountedResource, ContentBlock } from '../../types'
@@ -113,14 +113,14 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     const conversation = state.conversations[conversationId]
     return supportsConversationCommands(conversation) && workspaceKey === activeWorkspaceKey
   })
-  const local = !!panelId && !detached && workspaceKey === activeWorkspaceKey
-  const branchable = useAgentStore(
-    (s) =>
-      local &&
-      message.role === 'assistant' &&
-      !message.isStreaming &&
-      canBranchHere(s.conversations[conversationId], message.id),
+  const { row, branchable: point } = useBranchRow(
+    !!panelId && workspaceKey === activeWorkspaceKey,
+    detached,
+    conversationId,
+    message.id,
+    surface,
   )
+  const branchable = point && message.role === 'assistant' && !message.isStreaming
   const target = {
     kind: 'message' as const,
     workspaceKey,
@@ -217,10 +217,10 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
       : undefined
   return (
     <>
-      {local && <BranchOrigin id={conversationId} messageId={message.id} surface={surface} />}
+      {row?.origin && <BranchOrigin origin={row.origin} />}
       <div
-        data-branch-chat={local ? conversationId : undefined}
-        data-branch-message={local ? message.id : undefined}
+        data-branch-chat={row ? conversationId : undefined}
+        data-branch-message={row ? message.id : undefined}
         data-scroll-message={message.id}
         className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
         tabIndex={0}
@@ -387,9 +387,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
             </div>
           )}
           {message.isStreaming && <span className="streaming-cursor" />}
-          {local && message.role === 'assistant' && (
-            <BranchLinks id={conversationId} messageId={message.id} surface={surface} />
-          )}
+          {row && message.role === 'assistant' && <BranchLinks row={row} />}
         </div>
       </div>
     </>

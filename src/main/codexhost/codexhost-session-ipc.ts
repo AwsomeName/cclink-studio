@@ -168,6 +168,26 @@ export function registerCodexHostSessionIpc(
   )
   registerTrustedIpcContract(
     bindIpcParser(
+      codexHostWorkspaceIpc.branchSession,
+      one(
+        z
+          .object({
+            sessionId: ownedSession,
+            turnId: z
+              .string()
+              .min(1)
+              .max(512)
+              .refine((id) => id.trim() === id),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.branchSession(input).then(projectSession)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
       codexHostWorkspaceIpc.handoff,
       one(
         z

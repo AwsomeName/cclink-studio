@@ -146,6 +146,8 @@ export interface CodexHostThreadList {
 
 export interface CodexHostThreadDirectoryOptions {
   userDataPath?: string
+  hasBranch?: (key: string) => boolean
+  worktreeForks?: (machineId: string, path: string) => string[]
   isHidden?: (key: string) => boolean
   handoffSignal?: (machineId: string, purpose?: 'recheck') => AbortSignal | undefined
   client: (machineId: string) => CodexHostClient
@@ -256,10 +258,22 @@ export class CodexHostThreadDirectory {
   async confirmHarness(
     client: CodexHostClient,
     target: CodexHostSessionSummary,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ) {
     const owners = await this.queryHarnesses(client, [target.id], signal)
     return owners.get(target.id) === target.harness
+  }
+
+  rememberFork(target: CodexHostSessionSummary, thread: Record<string, unknown>) {
+    const entry = this.entry(target.machineId, target.workspacePath)
+    this.harnesses.set(sessionKey(target), target.harness)
+    const row = this.row(entry, thread)
+    if (target.worktree) {
+      row.worktreeCwd = normalizeCwd(text(thread.cwd)!)
+      row.session.worktree = target.worktree
+    }
+    this.setRow(entry, target.id, row)
+    this.options.changed(target.machineId, [target.id])
   }
 
   /** Merge a verified receipt into the same directory used by polling and pagination. */
@@ -747,6 +761,7 @@ export class CodexHostThreadDirectory {
     if (
       previous?.signature === row.signature &&
       previous.session.harness === row.session.harness &&
+      previous.session.branch?.sourceId === row.session.branch?.sourceId &&
       previous.session.handoff === row.session.handoff
     )
       return false
@@ -812,11 +827,37 @@ export class CodexHostThreadDirectory {
     })
     await this.readHarnesses(entry, client, threads)
     const rows = new Map<string, Row>()
-    for (const thread of threads) {
-      entry.cwds.add(normalizeCwd(text(thread['cwd'])!))
-      const row = this.row(entry, thread)
-      rows.set(row.session.id, row)
-    }
+    const listed = await Promise.all(
+      threads.map(async (thread) => {
+        entry.cwds.add(normalizeCwd(text(thread['cwd'])!))
+        const row = this.row(entry, thread)
+        const id = row.session.id
+        // Native Codex can return forkedFromId:null even on a full list. A local
+        // anchor only justifies a metadata read, never a resume or a guessed edge.
+        if (
+          !row.session.branch &&
+          !thread.attachedToThreadId &&
+          this.options.hasBranch?.(row.key)
+        ) {
+          const previous = entry.rows.get(id)?.session.branch
+          if (previous) row.session.branch = previous
+          else {
+            try {
+              const detail = record(
+                record(await client.call('thread/read', { threadId: id, includeTurns: false }))
+                  .thread,
+              )
+              if (detail.id === id && detail.cwd === thread.cwd && detail.archived !== true)
+                row.session.branch = this.summary(entry, detail).branch
+            } catch {
+              // A missing proof disables navigation without hiding the session.
+            }
+          }
+        }
+        return row
+      }),
+    )
+    for (const row of listed) rows.set(row.session.id, row)
     const last = raw.at(-1)
     return {
       rows,
@@ -902,7 +943,16 @@ export class CodexHostThreadDirectory {
       if (row && !refresh) rows.set(id, row)
       else if (!entry.tried.has(id)) wanted.push(id)
     }
-    if (!wanted.length) return rows
+    // A fork inside a delegated worktree has no delegation record of its own.
+    // Local receipts are lookup hints only. Prove every edge and cwd below.
+    const forks = this.options.worktreeForks?.(entry.machineId, entry.path) ?? []
+    for (const id of forks) {
+      if (parents.has(id) || (known.get(id) && !known.get(id)?.worktreeCwd)) continue
+      const row = known.get(id)
+      if (row && !refresh) rows.set(id, row)
+      else if (!entry.tried.has(id)) wanted.push(id)
+    }
+    if (!wanted.length && !forks.length) return rows
     const client = this.options.client(entry.machineId)
     const threads: Record<string, unknown>[] = []
     await Promise.all(
@@ -934,6 +984,18 @@ export class CodexHostThreadDirectory {
       row.worktreeCwd = cwd
       row.session.worktree = managedWorktree(cwd, entry.path)
       rows.set(row.session.id, row)
+    }
+    const byKey = new Map([...rows.values()].map((row) => [row.key, row]))
+    for (const id of forks) {
+      let child = rows.get(id)
+      const seen = new Set<string>()
+      while (child && !parents.has(child.session.id) && !seen.has(child.session.id)) {
+        seen.add(child.session.id)
+        const source = child.session.branch?.sourceId
+        const parent: Row | undefined = source ? byKey.get(source) : undefined
+        child = parent?.worktreeCwd === child.worktreeCwd ? parent : undefined
+      }
+      if (!child || !parents.has(child.session.id)) rows.delete(id)
     }
     return rows
   }
@@ -1032,6 +1094,17 @@ export class CodexHostThreadDirectory {
       id,
       machineId: entry.machineId,
       workspacePath: entry.path,
+      ...(text(thread.forkedFromId) && thread.forkedFromId !== id && !thread.attachedToThreadId
+        ? {
+            branch: {
+              sourceId: sessionKey({
+                machineId: entry.machineId,
+                workspacePath: entry.path,
+                id: text(thread.forkedFromId)!,
+              }),
+            },
+          }
+        : {}),
       title: firstLine(text(thread['name']) ?? '') || preview || UNTITLED_SESSION,
       harness,
       harnessName: Object.hasOwn(CODEXHOST_HARNESS_LABEL, harness)

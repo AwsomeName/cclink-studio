@@ -54,6 +54,7 @@ export interface CodexHostHarnessOption {
   name: string
   ready: boolean
   reason?: string
+  fork?: boolean
   verified: boolean
 }
 
@@ -124,6 +125,8 @@ export interface CodexHostHistoryPage {
 }
 
 export interface CodexHostSessionSummary {
+  /** Host edge, scoped to this workspace. Only Studio-created forks have turn anchors. */
+  branch?: { sourceId: string; turnId?: string; boundaryTurnId?: string }
   handoff?: CodexHostHandoff
   handoffUnavailable?: boolean
   delegation?: CodexHostDelegation
@@ -247,6 +250,7 @@ export interface CodexHostDelivery {
 }
 
 export interface CodexHostSessionView {
+  fork?: boolean
   historyIncomplete?: boolean
   delivery?: CodexHostDelivery
   approval?: { mode: string; owned: boolean; outcome: string; notice?: string; protected?: boolean }

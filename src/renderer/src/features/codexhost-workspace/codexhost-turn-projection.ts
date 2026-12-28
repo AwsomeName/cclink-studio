@@ -49,6 +49,7 @@ export function projectTurns(
   conversationId: string,
   workspaceKey: string | null,
   synced?: string[],
+  replies?: Map<string, string>,
 ): AgentPanelTimelineItem[] {
   const timeline: AgentPanelTimelineItem[] = []
   for (const [index, turn] of turns.entries()) {
@@ -118,6 +119,7 @@ export function projectTurns(
         reply.content.push(...projectStep(id, item, running && item === turn.items.at(-1)))
       }
     }
+    if (reply?.rawText.trim() && turn.state === 'completed') replies?.set(turn.id, reply.id)
     if (running && reply && timeline.at(-1)?.id === reply.id) reply.isStreaming = true
     if (QUIET_STATES.has(turn.state) || turn.state === 'running') continue
     timeline.push({

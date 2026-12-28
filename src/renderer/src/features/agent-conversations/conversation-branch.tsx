@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { branchTitle } from '@shared/conversation-branch'
+import { createContext, useContext, useCallback, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { readHistoryImages } from './handoff-images'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
@@ -62,6 +64,10 @@ function navigate(id: string, surface: Surface, messageId?: string) {
     useToastStore.getState().show('会话已归档或不在当前项目中', 'warning')
     return
   }
+  revealBranchMessage(id, surface, messageId)
+}
+
+export function revealBranchMessage(id: string, surface: Surface, messageId?: string) {
   // The timeline restores its saved scroll position on mount. Reveal the
   // requested reply after that layout, in the originating surface only.
   requestAnimationFrame(() =>
@@ -168,7 +174,7 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
     const count = Object.values(store().conversations).filter(
       (child) => child.branch?.sourceId === id && child.branch.messageId === messageId,
     ).length
-    const title = '⑂ ' + c.title.replace(/^⑂ /, '').slice(0, 48) + ' · 分支 ' + (count + 1)
+    const title = branchTitle(c.title, count + 1)
     const child = store().createConversation({
       id: result.conversationId,
       activate: false,
@@ -234,37 +240,112 @@ export function BranchIcon({ size = 14 }: { size?: number }) {
   )
 }
 
-type Row = { id: string; messageId: string; surface: Surface }
+export interface BranchTarget {
+  id: string
+  title: string
+  draft?: boolean
+}
+export interface BranchRow {
+  origin?: { title?: string; open: () => void }
+  boundary?: boolean
+  children?: BranchTarget[]
+  open: (id: string) => void
+}
+export interface ConversationBranches {
+  canCreate: (id: string, messageId: string) => boolean
+  create: (id: string, messageId: string, surface: Surface) => Promise<void>
+  row: (id: string, messageId: string, surface: Surface) => BranchRow | undefined
+}
 
-export function BranchOrigin({ id, messageId, surface }: Row) {
-  const branch = useAgentStore((s) => {
-    const c = s.conversations[id]
-    return c?.branch && c.messages.find((m) => m.id !== 'welcome')?.id === messageId
-      ? c.branch
-      : undefined
-  })
-  const source = useAgentStore((s) => {
-    if (!branch) return
-    const parent = s.conversations[branch.sourceId],
-      ref = s.conversations[id]?.runtime.workspaceRef
-    if (
+export const BranchContext = createContext<ConversationBranches | undefined>(undefined)
+const localBranches: ConversationBranches = {
+  canCreate: (id, messageId) => canBranchHere(store().conversations[id], messageId),
+  create: createBranch,
+  row(id, messageId, surface) {
+    const chats = store().conversations
+    const c = chats[id]
+    if (!c) return
+    const branch = c.branch
+    const parent = branch && chats[branch.sourceId]
+    const ref = c.runtime.workspaceRef
+    const source =
+      branch &&
+      c.messages.find((m) => m.id !== 'welcome')?.id === messageId &&
       ref &&
       parent &&
       !parent.archivedAt &&
-      belongsToProject(parent, ref, s.conversations[id]?.hubSource) &&
+      belongsToProject(parent, ref, c.hubSource) &&
       ordinaryAgentChat(parent.id) &&
       parent.messages.some((m) => m.id === branch.messageId)
-    )
-      return parent.title
-  })
-  if (!branch) return null
+        ? parent.title
+        : undefined
+    const ids = childIndex(chats).get(id)?.get(messageId) ?? empty
+    return {
+      origin:
+        branch && c.messages.find((m) => m.id !== 'welcome')?.id === messageId
+          ? { title: source, open: () => navigate(branch.sourceId, surface, branch.messageId) }
+          : undefined,
+      boundary: branch?.messageId === messageId,
+      children: ids.map((key) => ({
+        id: key,
+        title: chats[key]!.title,
+        draft: !!chats[key]!.input.trim(),
+      })),
+      open: (key) => navigate(key, surface),
+    }
+  },
+}
+
+// Projected messages must never fall back to a local action, including when
+// two clients happen to use the same conversation ID.
+export function usePanelBranches() {
+  const projection = useContext(BranchContext)
+  return useCallback((detached?: boolean) => (detached ? projection : localBranches), [projection])
+}
+
+export function useBranchRow(
+  enabled: boolean,
+  detached: boolean,
+  id: string,
+  messageId: string,
+  surface: Surface,
+) {
+  const resolve = usePanelBranches()
+  const adapter = enabled ? resolve(detached) : undefined
+  // Subscribe only to the relevant local collection. Projected facts arrive with the panel.
+  useAgentStore(
+    useShallow((s) => {
+      if (adapter !== localBranches) return
+      const c = s.conversations[id]
+      const branch = c?.branch
+      const parent =
+        branch && c.messages.find((m) => m.id !== 'welcome')?.id === messageId
+          ? s.conversations[branch.sourceId]
+          : undefined
+      const ids = childIndex(s.conversations).get(id)?.get(messageId) ?? empty
+      return [
+        canBranchHere(c, messageId),
+        branch,
+        parent,
+        ...ids.map((key) => s.conversations[key]),
+      ]
+    }),
+  )
+  return {
+    row: adapter?.row(id, messageId, surface),
+    branchable: !!adapter?.canCreate(id, messageId),
+  }
+}
+
+export function BranchOrigin({ origin }: { origin: NonNullable<BranchRow['origin']> }) {
+  const source = origin.title
   return (
     <div className="branch-origin">
       <button
         type="button"
         disabled={!source}
         title={source ? '返回原回复' : '原会话已归档或原回复已移除'}
-        onClick={() => navigate(branch.sourceId, surface, branch.messageId)}
+        onClick={origin.open}
       >
         <BranchIcon />
         <span>{source ? '分支自 · ' + source : '原回复不可用'}</span> ↩
@@ -302,15 +383,9 @@ function childIndex(chats: Chats) {
   return index
 }
 
-export function BranchLinks({ id, messageId, surface }: Row) {
+export function BranchLinks({ row }: { row: BranchRow }) {
   const [open, setOpen] = useState(false)
-  const boundary = useAgentStore((s) => s.conversations[id]?.branch?.messageId === messageId)
-  const ids = useAgentStore((s) => {
-    const c = s.conversations[id],
-      ref = c?.runtime.workspaceRef
-    if (!ref) return empty
-    return childIndex(s.conversations).get(id)?.get(messageId) ?? empty
-  })
+  const { boundary, children: ids = [] } = row
   if (!boundary && !ids.length) return null
   return (
     <div className="branch-links">
@@ -322,8 +397,12 @@ export function BranchLinks({ id, messageId, surface }: Row) {
           </button>
           {open && (
             <div className="branch-list">
-              {ids.map((key) => (
-                <BranchItem key={key} id={key} surface={surface} />
+              {ids.map((child) => (
+                <button key={child.id} type="button" onClick={() => row.open(child.id)}>
+                  <BranchIcon />
+                  <span>{child.title.replace(/^⑂ /, '')}</span>
+                  {child.draft && <small>草稿</small>} →
+                </button>
               ))}
             </div>
           )}
@@ -336,16 +415,5 @@ export function BranchLinks({ id, messageId, surface }: Row) {
         </div>
       )}
     </div>
-  )
-}
-function BranchItem({ id, surface }: { id: string; surface: Surface }) {
-  const c = useAgentStore((s) => s.conversations[id])
-  if (!c) return null
-  return (
-    <button type="button" onClick={() => navigate(id, surface)}>
-      <BranchIcon />
-      <span>{c.title.replace(/^⑂ /, '')}</span>
-      {c.input.trim() && <small>草稿</small>} →
-    </button>
   )
 }

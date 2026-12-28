@@ -242,3 +242,21 @@ it('round trips canonical model references and enforces the same boundary on bot
     expect(() => create([{ ...draft, model }])).toThrow()
   }
 })
+
+it('branchSession accepts only a scoped session and bounded turn', () => {
+  registerCodexHostSessionIpc(() => null, { assert: () => {}, isTrusted: () => true })
+  const parse = contracts.get(codexHostWorkspaceIpc.branchSession.channel)!.parseArgs
+  const request = { sessionId: 'ch1:' + 'a'.repeat(43), turnId: 'turn' }
+  expect(parse([request])).toEqual([request])
+  for (const change of [
+    { sessionId: 'raw' },
+    { turnId: ' ' },
+    { turnId: 'a'.repeat(513) },
+    { cwd: '/tmp' },
+    { permissions: ':workspace' },
+    { model: 'override' },
+    { attachToSource: true },
+  ])
+    expect(() => parse([{ ...request, ...change }])).toThrow()
+  expect(() => parse([request, {}])).toThrow()
+})

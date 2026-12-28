@@ -1,7 +1,6 @@
 import {
   BranchIcon,
-  canBranchHere,
-  createBranch,
+  type ConversationBranches,
 } from '../../agent-conversations/conversation-branch'
 import { userCopyText, editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { resolvePanelMessage } from '../message-panel-target'
@@ -19,6 +18,7 @@ import type { MenuContribution } from '../menu-contribution-registry'
 function resolveMessage(context?: CommandContext): {
   conversationId: string
   message: AgentMessage
+  branches?: ConversationBranches
   quote?: (text: string) => void
 } | null {
   const target = context?.target?.kind === 'message' ? context.target : null
@@ -65,17 +65,18 @@ export function createMessageContextCommands(): Command[] {
           !!item &&
           context?.target?.kind === 'message' &&
           !!context.target.branchSurface &&
-          canBranchHere(
-            useAgentStore.getState().conversations[item.conversationId],
-            item.message.id,
-          )
+          !!item.branches?.canCreate(item.conversationId, item.message.id)
         )
       },
       action: async (context) => {
         const item = resolveMessage(context)
-        if (!item || context?.target?.kind !== 'message' || !context.target.branchSurface)
+        if (!item?.branches || context?.target?.kind !== 'message' || !context.target.branchSurface)
           throw Error('原消息已不可用')
-        await createBranch(item.conversationId, item.message.id, context.target.branchSurface)
+        await item.branches.create(
+          item.conversationId,
+          item.message.id,
+          context.target.branchSurface,
+        )
       },
     },
     {

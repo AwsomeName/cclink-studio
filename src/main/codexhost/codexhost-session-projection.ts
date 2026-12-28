@@ -77,7 +77,7 @@ export interface ProjectionHints {
   elsewhere?: string
 }
 
-function liveStatus(status: unknown) {
+export function liveStatus(status: unknown) {
   return [
     'inProgress',
     'running',
@@ -132,6 +132,26 @@ export function liveApprovalTurn(
   if (ids.size === 1) return [...ids][0]
   if (live.length === 1) return text(live[0].id)
   return ownedId && ids.has(ownedId) ? ownedId : undefined
+}
+
+export function chronologicalTurns(snapshot: Record<string, unknown>, snapshotTurnCount?: number) {
+  const recent = (
+    Array.isArray(record(snapshot['turnsPage'])['data'])
+      ? (record(snapshot['turnsPage'])['data'] as unknown[])
+      : []
+  ).map(record)
+  // History has an explicit order, even for summaries with missing or tied timestamps.
+  // Sorting those together with the snapshot can put old replies below the live turn.
+  const history = recent.splice(snapshotTurnCount ?? recent.length).reverse()
+  // Host sends newest first. Keep undated turns in their chronological slots and
+  // sort only the dated rows, retaining the original tie order.
+  const dated = recent
+    .filter((turn) => Number.isFinite(turn['startedAt']))
+    .sort((a, b) => Number(a['startedAt']) - Number(b['startedAt']))
+  let next = 0
+  return history.concat(
+    recent.reverse().map((turn) => (Number.isFinite(turn['startedAt']) ? dated[next++]! : turn)),
+  )
 }
 
 export function projectSnapshot(
@@ -234,23 +254,7 @@ export function projectSnapshot(
     })
   }
 
-  const recent = (
-    Array.isArray(record(snapshot['turnsPage'])['data'])
-      ? (record(snapshot['turnsPage'])['data'] as unknown[])
-      : []
-  ).map(record)
-  // History has an explicit order, even for summaries with missing or tied timestamps.
-  // Sorting those together with the snapshot can put old replies below the live turn.
-  const history = recent.splice(hints.snapshotTurnCount ?? recent.length).reverse()
-  // Host sends newest first. Keep undated turns in their chronological slots and
-  // sort only the dated rows, retaining the original tie order.
-  const dated = recent
-    .filter((turn) => Number.isFinite(turn['startedAt']))
-    .sort((a, b) => Number(a['startedAt']) - Number(b['startedAt']))
-  let next = 0
-  const rawTurns = history.concat(
-    recent.reverse().map((turn) => (Number.isFinite(turn['startedAt']) ? dated[next++]! : turn)),
-  )
+  const rawTurns = chronologicalTurns(snapshot, hints.snapshotTurnCount)
   let suggestion: string | undefined
   let newSession: ParsedNewSessionAction | undefined
   const liveTurnIds = new Set<string>()

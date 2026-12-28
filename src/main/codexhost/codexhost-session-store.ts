@@ -56,6 +56,14 @@ const notesSchema = z.object({
       relayOwner: z.string().max(128).optional(),
       annotation: z.string().max(200).optional(),
       archivedAt: z.number().int().nonnegative().optional(),
+      worktreeFork: z.boolean().optional(),
+      branch: z
+        .object({
+          sourceId: z.string().refine(scopedSessionId),
+          turnId: z.string().min(1).max(512),
+          boundaryTurnId: z.string().min(1).max(512),
+        })
+        .optional(),
       seenTurnId: z.string().max(512).optional(),
     }),
   ),
@@ -213,6 +221,33 @@ export class CodexHostSessionStore {
     ])
   }
 
+  hasBranch(key: string) {
+    const note = this.loadNotes()[key]
+    return !!note?.branch && !note.hidden
+  }
+
+  worktreeForks(machineId: string, path: string) {
+    this.load()
+    const notes = this.loadNotes()
+    const ids: string[] = []
+    for (const [key, row] of this.byKey) {
+      if (
+        row.machineId === machineId &&
+        row.workspacePath === path &&
+        notes[key]?.worktreeFork &&
+        this.hasBranch(key)
+      )
+        ids.push(row.id)
+    }
+    return ids
+  }
+
+  branchCount(sourceId: string, turnId: string) {
+    return Object.values(this.loadNotes()).filter(
+      (n) => n.branch?.sourceId === sourceId && n.branch.turnId === turnId,
+    ).length
+  }
+
   pendingMessageId(key: string) {
     return this.loadNotes()[key]?.pendingMessageId
   }
@@ -236,13 +271,18 @@ export class CodexHostSessionStore {
     key = sessionKey(session),
   ): CodexHostSessionSummary {
     const notes = this.loadNotes()
-    const { archivedAt, seenTurnId } = notes[key] ?? {}
+    const { archivedAt, seenTurnId, branch } = notes[key] ?? {}
     // A handoff continues the conversation, so the name the user gave it carries over.
     const line = [key, ...sources].map((entryKey) => notes[entryKey])
     const title = line.find((note) => note?.title)?.title
     const annotation = line.find((note) => note?.annotation !== undefined)?.annotation
     return {
       ...session,
+      ...(session.handoff || session.handoffUnavailable || session.delegation
+        ? { branch: undefined }
+        : branch && session.branch?.sourceId === branch.sourceId
+          ? { branch }
+          : {}),
       ...(title ? { title } : {}),
       ...(annotation ? { annotation } : {}),
       ...(archivedAt ? { archivedAt } : {}),

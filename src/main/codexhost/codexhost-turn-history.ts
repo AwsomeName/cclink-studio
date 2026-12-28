@@ -59,6 +59,7 @@ export async function readOlderTurns(
   threadId: string,
   cursor: string,
   signal?: AbortSignal,
+  strict = false,
 ): Promise<Record<string, unknown>[]> {
   const turns = new Map<string, Record<string, unknown>>()
   const seen = new Set<string>()
@@ -92,9 +93,13 @@ export async function readOlderTurns(
     for (const raw of data) {
       const turn = record(raw)
       const id = text(turn['id'])
+      if (strict && (!id || turns.has(id)))
+        throw new CodexHostError('protocol', '历史轮次缺失或重复')
       if (id && !turns.has(id)) turns.set(id, turn)
     }
     next = text(page['nextCursor'])
+    if (strict && page.nextCursor != null && !next)
+      throw new CodexHostError('protocol', '历史分页游标无效')
   }
   return [...turns.values()]
 }
