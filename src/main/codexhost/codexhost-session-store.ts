@@ -51,7 +51,7 @@ const notesSchema = z.object({
       hidden: z.boolean().optional(),
       // Scoped to machine + project + thread, never to the raw Host ID.
       pendingMessageId: z.string().uuid().optional(),
-      participation: z.enum(['sent', 'protected']).optional(),
+      participation: z.enum(['sent', 'protected', 'home']).optional(),
       // Written by the removed local relay. Still read so those threads are never handed off.
       relayOwner: z.string().max(128).optional(),
       annotation: z.string().max(200).optional(),

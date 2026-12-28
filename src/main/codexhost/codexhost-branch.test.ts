@@ -160,7 +160,7 @@ it.each(['review', 'create-home'] as const)(
       interactions: [],
     })
     const sessionId = key(thread.id)
-    expect(store.participation(sessionId)).toBe('protected')
+    expect(store.participation(sessionId)).toBe(purpose === 'review' ? 'protected' : 'home')
     expect(await service.readSession(sessionId)).toMatchObject({
       fork: false,
       turns: [{ state: 'completed' }],

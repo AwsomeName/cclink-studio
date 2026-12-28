@@ -1347,7 +1347,7 @@ export class CodexHostSessionService {
     this.options.store.upsert(session)
     this.options.store.annotate(sessionKey(session), {
       seenTurnId: '',
-      ...(home ? { participation: 'protected' as const } : {}),
+      ...(home ? { participation: 'home' as const } : {}),
     })
     if (command) this.runtime(sessionKey(session)).home = { command }
     try {
@@ -1468,10 +1468,43 @@ export class CodexHostSessionService {
     return thread
   }
 
+  private isLegacyCreateHome(key: string) {
+    return (
+      this.options.store.participation(key) === 'protected' &&
+      this.options.store.get(key)?.title === '创建项目首页 STUDIO_HOME.md'
+    )
+  }
+
+  private isUpgradableHome(key: string) {
+    return this.options.store.participation(key) === 'home' || this.isLegacyCreateHome(key)
+  }
+
+  private isProtectedParticipation(key: string) {
+    const participation = this.options.store.participation(key)
+    return participation === 'protected' || participation === 'home'
+  }
+
+  /**
+   * Read-only review sessions from older Studio runs had no persisted `participation`
+   * annotation. Keep them protected across restarts without blocking ordinary `:read-only`
+   * project sessions where the user actively sent messages from Studio.
+   */
+  private isLegacyReadOnlyReview(
+    key: string,
+    runtime: SessionRuntime | undefined,
+    mode: string | undefined,
+  ) {
+    return (
+      mode === ':read-only' &&
+      runtime?.participated !== true &&
+      this.options.store.participation(key) !== 'sent'
+    )
+  }
+
   // A read-only permission profile also occurs in ordinary, untrusted directories.
   // Only the session's purpose determines protection from branching.
   private protectedFromBranching(key: string, runtime: SessionRuntime) {
-    return !!runtime.home || this.options.store.participation(key) === 'protected'
+    return !!runtime.home || this.isProtectedParticipation(key)
   }
 
   async branchSession({ sessionId: key, turnId }: CodexHostBranchInput) {
@@ -2131,6 +2164,7 @@ export class CodexHostSessionService {
           throw new CodexHostSessionError('OFFLINE', '会话核验失败，消息未发送。' + error.message)
         throw error
       }
+      runtime.home = undefined
       turnId = await this.startTurn(connection, client, session, message, images, {
         delegatedMode: input.delegatedMode,
         check: input.check,
@@ -2489,7 +2523,7 @@ export class CodexHostSessionService {
           runtime.pendingImages = undefined
         }
         runtime.delivery = { ...runtime.delivery, state: 'accepted' }
-        if (!runtime.home) this.rememberParticipation(session)
+        if (!runtime.home) this.rememberParticipation(session, true)
         if (watched) watched.lastSend = 'confirmed-by-snapshot'
       }
     }
@@ -2645,10 +2679,11 @@ export class CodexHostSessionService {
               projected.interactions.some((item) => item.turnId === runtime.activeTurn?.id)))
         ? runtime.activeTurn.mode
         : undefined
+    const effectiveMode = text(record(snapshot.configuration).effectivePermissionModeId)
     const protectedSession =
       !!runtime.home ||
-      record(snapshot.configuration).effectivePermissionModeId === ':read-only' ||
-      this.options.store.participation(key) === 'protected'
+      this.isProtectedParticipation(key) ||
+      (!owned && this.isLegacyReadOnlyReview(key, runtime, effectiveMode))
     // Keep Host waiting facts for lifecycle/diagnostics. A UI read must never
     // turn an unverified or unconfirmed full request into a second decision path.
     const pendingFull =
@@ -3163,7 +3198,7 @@ export class CodexHostSessionService {
       if (receipt && !this.disposed && runtime.generation === generation)
         this.images.confirm(sessionKey(session), id, receipt)
       if (link) link.lastSend = 'accepted'
-      if (!home && runtime.generation === generation) this.rememberParticipation(session)
+      if (!home && runtime.generation === generation) this.rememberParticipation(session, true)
     } catch (error) {
       const mapped = this.mapError(error, connection, attempt)
       if (
@@ -3184,7 +3219,10 @@ export class CodexHostSessionService {
         // An ambiguous send alone never grants participation after a restart.
         // Persist only the receipt ID for an exact match on this scoped thread.
         const key = sessionKey(session)
-        if (!this.options.store.get(key) && !this.options.store.participation(key)) {
+        if (
+          (!this.options.store.get(key) && !this.options.store.participation(key)) ||
+          this.isUpgradableHome(key)
+        ) {
           try {
             this.options.store.annotate(key, { pendingMessageId: messageId })
           } catch {
@@ -3228,9 +3266,10 @@ export class CodexHostSessionService {
     return id
   }
 
-  private rememberParticipation(session: CodexHostSessionSummary) {
+  private rememberParticipation(session: CodexHostSessionSummary, allowHomeUpgrade = false) {
     const key = sessionKey(session)
-    if (this.options.store.participation(key) === 'protected') return
+    if (this.isProtectedParticipation(key) && !(allowHomeUpgrade && this.isUpgradableHome(key)))
+      return
     this.runtime(key).participated = true
     // Persist a confirmed external send without promoting it to a Studio-created
     // thread (which would also change the silent-Host preflight).
@@ -3249,11 +3288,11 @@ export class CodexHostSessionService {
    */
   private participatedInLineage(session: CodexHostSessionSummary): boolean {
     const key = sessionKey(session)
-    const participation = this.options.store.participation(key)
-    if (participation === 'protected' || this.options.store.isHidden(key)) return false
+    if (this.isProtectedParticipation(key) || this.options.store.isHidden(key)) return false
     const own = this.runtimes.get(key)?.participated
     if (own !== undefined) return own
-    if (participation === 'sent' || this.options.store.get(key) !== null) return true
+    if (this.options.store.participation(key) === 'sent' || this.options.store.get(key) !== null)
+      return true
     const seen = new Set([key])
     const queue: string[] = []
     const push = (id: string | undefined) => {
@@ -3271,7 +3310,7 @@ export class CodexHostSessionService {
       const participation = this.options.store.participation(ancestorKey)
       if (
         ancestorRuntime?.participated === false ||
-        participation === 'protected' ||
+        this.isProtectedParticipation(ancestorKey) ||
         this.options.store.isHidden(ancestorKey)
       )
         continue
@@ -3394,7 +3433,7 @@ export class CodexHostSessionService {
     if (runtime.elsewhere) return '由主机上的其他程序执行'
     if (runtime.stopping.has(id)) return '本轮正在停止'
     // Read-only reviews from an earlier run are indexed like any other session.
-    if (mode === ':read-only') return '只读评审'
+    if (this.isLegacyReadOnlyReview(sessionKey(session), runtime, mode)) return '只读评审'
     if (!this.participates(session)) return '会话已归档、未开启对话或仅供查看'
     // ADR 0080: only an eligible observation with a known mode binds this Host turn.
     active.mode ??= this.options.permissionMode?.()
@@ -3513,9 +3552,7 @@ export class CodexHostSessionService {
       !valid() ||
       item.questions ||
       item.turnId !== turn.id ||
-      (!runtime.home &&
-        (record(snapshot.configuration).effectivePermissionModeId === ':read-only' ||
-          this.options.store.participation(sessionKey(session)) === 'protected')) ||
+      (!runtime.home && this.isProtectedParticipation(sessionKey(session))) ||
       session.archivedAt ||
       heldElsewhere(text(record(snapshot.thread).nativeSendError))
     )
@@ -3682,7 +3719,7 @@ export class CodexHostSessionService {
               !valid() ||
               record(fresh.cursor).epoch !== epoch ||
               heldElsewhere(text(record(fresh.thread).nativeSendError)) ||
-              record(fresh.configuration).effectivePermissionModeId === ':read-only' ||
+              this.isProtectedParticipation(sessionKey(session)) ||
               liveApprovalTurn(fresh, undefined, turn.id) !== turn.id ||
               approvalIdentity(fresh, item.requestId, session.id, turn.id)?.digest !== digest
             )

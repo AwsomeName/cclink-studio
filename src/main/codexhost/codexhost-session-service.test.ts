@@ -942,6 +942,192 @@ describe('CodexHostSessionService', () => {
     expect(client.respond).toHaveBeenCalledTimes(1)
   })
 
+  it('auto-approves normal follow-up turns in a create-home session and ordinary read-only threads under full access', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    const readOnly = { effectivePermissionModeId: ':read-only' }
+    const readOnlyApproval = (turnId: string, requestId: string, threadId = 'th1') => {
+      const base = structuredApproval({ threadId, turnId })
+      const entry = base.interactions[0]!
+      return {
+        ...base,
+        thread: { id: threadId, cwd: ref.path },
+        configuration: readOnly,
+        activeTurnId: turnId,
+        turnsPage: {
+          data: [
+            {
+              id: turnId,
+              status: 'inProgress',
+              items: [{ id: 'c', type: 'commandExecution', command: 'printf hi > a', cwd: ref.path }],
+            },
+          ],
+        },
+        interactions: [
+          {
+            ...entry,
+            requestId,
+            interaction: {
+              ...entry.interaction,
+              subject: { turnId },
+            },
+          },
+        ],
+      }
+    }
+    client.snapshot.mockResolvedValueOnce({
+      thread: { id: 'th1', cwd: ref.path },
+      configuration: readOnly,
+      turnsPage: { data: [] },
+      interactions: [],
+    })
+    await service.createSession({
+      ref,
+      purpose: 'create-home',
+      harness: 'codex',
+      text: '# 测试首页',
+    })
+    expect(store.participation(sessionKey(store.get('th1')!))).toBe('home')
+    // Turn 1 completes; user then continues chatting in the same open session.
+    client.snapshot.mockResolvedValueOnce({
+      cursor: { epoch: 'e1', sequence: 2 },
+      thread: { id: 'th1', cwd: ref.path },
+      configuration: readOnly,
+      activeTurnId: null,
+      turnsPage: { data: [{ id: 't1', status: 'completed', items: [] }] },
+      interactions: [],
+    })
+    client.chat.mockResolvedValueOnce({ turn: { id: 't2' } })
+    await service.sendMessage({ sessionId: 'th1', text: '把 STUDIO_HOME.md 更新一版' })
+    expect(store.participation(sessionKey(store.get('th1')!))).toBe('sent')
+
+    client.snapshot.mockResolvedValue(readOnlyApproval('t2', 'r2'))
+    const view = await service.readSession('th1')
+    expect(view.interactions).toEqual([])
+    expect(view.approval?.protected).toBeFalsy()
+    expect(client.respond).toHaveBeenCalledTimes(1)
+
+    // After a Studio restart, the upgraded session stays covered on Host-initiated follow-ups too.
+    service.dispose()
+    service = new CodexHostSessionService({
+      permissionMode: () => (fullAccess ? 'full' : 'strict'),
+      connections: { list: () => [], get: () => connection },
+      store,
+      emit: () => {},
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    client.snapshot.mockResolvedValue(readOnlyApproval('t3', 'r3'))
+    const afterRestart = await service.readSession('th1')
+    expect(afterRestart.interactions).toEqual([])
+    expect(afterRestart.approval?.protected).toBeFalsy()
+    expect(client.respond).toHaveBeenCalledTimes(2)
+
+    // Switching to strict applies on the next turn (ADR 0080) and surfaces the approval card.
+    fullAccess = false
+    client.snapshot.mockResolvedValueOnce({
+      cursor: { epoch: 'e1', sequence: 4 },
+      thread: { id: 'th1', cwd: ref.path },
+      configuration: readOnly,
+      activeTurnId: null,
+      turnsPage: { data: [{ id: 't3', status: 'completed', items: [] }] },
+      interactions: [],
+    })
+    client.chat.mockResolvedValueOnce({ turn: { id: 't4' } })
+    await service.sendMessage({ sessionId: 'th1', text: '再检查一次' })
+    client.snapshot.mockResolvedValue(readOnlyApproval('t4', 'r4'))
+    const strictView = await service.readSession('th1')
+    expect(strictView.interactions).toHaveLength(1)
+    expect(client.respond).toHaveBeenCalledTimes(2)
+  })
+
+  it('upgrades legacy 0.3.49 protected create-home sessions on user follow-up without loosening startReview', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    const readOnly = { effectivePermissionModeId: ':read-only' }
+    const homeSession = {
+      id: 'legacy-home',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: '创建项目首页 STUDIO_HOME.md',
+      harnessName: 'Codex',
+      harness: 'codex' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    store.upsert(homeSession)
+    store.annotate(sessionKey(homeSession), { participation: 'protected' })
+
+    client.snapshot.mockResolvedValueOnce({
+      cursor: { epoch: 'e1', sequence: 2 },
+      thread: { id: 'legacy-home', cwd: ref.path },
+      configuration: readOnly,
+      activeTurnId: null,
+      turnsPage: { data: [{ id: 't1', status: 'completed', items: [] }] },
+      interactions: [],
+    })
+    client.chat.mockResolvedValueOnce({ turn: { id: 't2' } })
+    await service.sendMessage({ sessionId: 'legacy-home', text: '继续更新首页' })
+    expect(store.participation(sessionKey(homeSession))).toBe('sent')
+
+    const baseHome = structuredApproval({ threadId: 'legacy-home', turnId: 't2' })
+    client.snapshot.mockResolvedValue({
+      ...baseHome,
+      thread: { id: 'legacy-home', cwd: ref.path },
+      configuration: readOnly,
+      activeTurnId: 't2',
+      turnsPage: {
+        data: [
+          {
+            id: 't2',
+            status: 'inProgress',
+            items: [{ id: 'c', type: 'commandExecution', command: 'printf hi > a', cwd: ref.path }],
+          },
+        ],
+      },
+      interactions: [
+        {
+          ...baseHome.interactions[0]!,
+          interaction: {
+            ...baseHome.interactions[0]!.interaction,
+            subject: { turnId: 't2' },
+          },
+        },
+      ],
+    })
+    const homeView = await service.readSession('legacy-home')
+    expect(homeView.interactions).toEqual([])
+    expect(homeView.approval?.protected).toBeFalsy()
+    expect(client.respond).toHaveBeenCalledTimes(1)
+
+    // A startReview session stays protected and never auto-approves under full access.
+    client.chat.mockResolvedValueOnce({ thread: { id: 'rev1', cwd: '/scratch' } })
+    client.snapshot.mockResolvedValueOnce({ configuration: readOnly })
+    client.chat.mockResolvedValueOnce({ turn: { id: 'rt1' } })
+    await service.startReview({ machineId: MACHINE, text: 'review text' })
+    expect(store.participation(sessionKey(store.get('rev1')!))).toBe('protected')
+    const baseReview = structuredApproval({ threadId: 'rev1', turnId: 'rt1' })
+    client.snapshot.mockResolvedValue({
+      ...baseReview,
+      thread: { id: 'rev1', cwd: '/scratch' },
+      configuration: readOnly,
+      activeTurnId: 'rt1',
+      interactions: [
+        {
+          ...baseReview.interactions[0]!,
+          requestId: 'rr1',
+          interaction: {
+            ...baseReview.interactions[0]!.interaction,
+            subject: { turnId: 'rt1' },
+          },
+        },
+      ],
+    })
+    const reviewView = await service.readSession('rev1')
+    expect(reviewView.interactions).toHaveLength(1)
+    expect(reviewView.approval?.protected).toBe(true)
+    expect(client.respond).toHaveBeenCalledTimes(1)
+  })
+
   it('does not send material when cancelled during read-only thread setup', async () => {
     service.setChatEnabled(MACHINE, true)
     const controller = new AbortController()
@@ -2468,7 +2654,9 @@ describe('CodexHostSessionService', () => {
         ).mockReturnValue(session)
       }
       if (reason === 'review') {
-        // As after a restart of Studio: only the Host still knows that it is read-only.
+        // As after a restart of an older Studio: no persisted participation, only the Host
+        // still knows that the review thread is read-only.
+        store.annotate(sessionKey(store.get('th1')!), { participation: undefined })
         service.dispose()
         service = new CodexHostSessionService({
           permissionMode: () => 'full',
