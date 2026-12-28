@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CodexHostHarnessOption } from '@shared/codexhost-session'
+import { useSettingsStore } from '../../stores/settings-store'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
   CodexHostSlotMenu,
@@ -61,6 +62,7 @@ let root: Root
 let container: HTMLElement
 let props: CodexHostSlotMenuProps
 beforeEach(() => {
+  useSettingsStore.setState(useSettingsStore.getInitialState(), true)
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.body.appendChild(document.createElement('div'))
@@ -68,6 +70,7 @@ beforeEach(() => {
   props = {
     mode: 'session',
     machineName: 'Mac Studio',
+    machineId: 'mac',
     connected: true,
     linkText: '已连接',
     options: [...CORE, ...OTHERS],
@@ -118,7 +121,7 @@ it('lists only the three verified AIs, keeping one that is not ready greyed out'
       row.getAttribute('data-runtime-option'),
     ),
   ).toEqual(['codex', 'claude-code', 'antigravity'])
-  expect(slot('codex')!.textContent).toBe('Codex原生 · 支持图片当前')
+  expect(slot('codex')!.textContent).toBe('Codex默认原生 · 支持图片当前')
   expect(slot('codex')!.getAttribute('aria-current')).toBe('true')
   expect(slot('claude-code')!.disabled).toBe(false)
   expect(slot('antigravity')!.disabled).toBe(true)
@@ -513,4 +516,56 @@ it('offers returning to predecessor or re-handoffing on an empty handed-off segm
   expect(container.textContent).toContain('沿用前段 Codex 已完成的对话交接至 agy')
   await press(button('确认切换'))
   expect(props.onHandoff).toHaveBeenCalledWith(reHandoffProposal)
+})
+
+it('keeps all three controls and the blue default while checking or offline', async () => {
+  for (const connected of [true, false]) {
+    await show({ connected, probe: connected ? 'loading' : 'idle', options: [CORE[0]!] })
+    expect(container.querySelectorAll('.drag-handle:enabled')).toHaveLength(3)
+    expect(container.querySelectorAll('.move-up')).toHaveLength(3)
+    expect(button('上移 Codex').disabled).toBe(true)
+    expect(button('上移 Claude Code').disabled).toBe(false)
+    expect(button('上移 agy').disabled).toBe(false)
+    expect(slot('claude-code')!.disabled).toBe(true)
+    expect(slot('codex')!.querySelector('.default-tag:not(.warn)')?.textContent).toBe('默认')
+  }
+})
+
+it('persists a move past an unavailable first slot during a run without selecting or reserving', async () => {
+  const set = vi.fn(async (patch: object) => ({
+    success: true,
+    settings: { ...useSettingsStore.getState().settings, ...patch },
+  }))
+  vi.stubGlobal('cclinkStudio', { settings: { set } })
+  await show({ running: true, options: [...CORE, CURSOR] })
+  expect(container.querySelectorAll('.move-up')).toHaveLength(3)
+  await press(button('上移 agy'))
+  await press(button('上移 agy'))
+  expect(slot('antigravity')!.disabled).toBe(true)
+  expect(slot('antigravity')!.querySelector('.default-tag.warn')?.textContent).toBe('首位·未就绪')
+  await press(button('上移 Codex'))
+  expect(set).toHaveBeenLastCalledWith({
+    runtimeOrders: { hosts: { mac: ['codex', 'antigravity', 'claude-code'] } },
+  })
+  expect(slot('codex')!.querySelector('.default-tag')?.textContent).toBe('默认')
+  await show({ probe: 'failed', options: [CORE[0]!] })
+  expect(container.querySelectorAll('.drag-handle')).toHaveLength(3)
+  await press(button('上移 Claude Code'))
+  await press(button('上移 Claude Code'))
+  expect(slot('claude-code')!.querySelector('.default-tag.warn')?.textContent).toBe('首位·状态未知')
+  await show({ probe: 'done', options: CORE })
+  expect(slot('claude-code')?.querySelector('.default-tag')?.textContent).toBe('默认')
+  expect(slot('codex')?.getAttribute('aria-current')).toBe('true')
+  expect(props.onSelect).not.toHaveBeenCalled()
+  expect(props.onHandoff).not.toHaveBeenCalled()
+  await show({ machineId: 'other' })
+  expect(slot('codex')?.querySelector('.default-tag')).not.toBeNull()
+  await show({ machineId: 'mac' })
+  expect(slot('claude-code')?.querySelector('.default-tag')).not.toBeNull()
+})
+
+it('records a deliberate click even when the displayed default already matches the new draft', async () => {
+  await show({ mode: 'new' })
+  await press(slot('codex'))
+  expect(props.onSelect).toHaveBeenCalledWith(CORE[0], false)
 })

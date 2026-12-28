@@ -841,3 +841,28 @@ it('persists browser night mode across restarts, emits file updates and resets i
   await next.set({ browserNightMode: true })
   expect((await next.resetKey('browserNightMode')).browserNightMode).toBe(false)
 })
+
+it('normalizes and persists device and host runtime preferences independently', async () => {
+  const { parseSettingsUpdate } = await import('../../shared/ipc/settings-schema')
+  const first = createSettingsService()
+  await first.loadState()
+  expect(first.getAll().runtimeOrders).toEqual({})
+  expect(() => parseSettingsUpdate({ runtimeOrders: { local: ['opencode'] } })).toThrow()
+  expect(() => parseSettingsUpdate({ runtimeOrders: { hosts: { a: ['agy'] } } })).toThrow()
+  await first.set(
+    parseSettingsUpdate({
+      runtimeOrders: { local: ['agy', 'agy'], hosts: { a: ['claude-code'], b: ['antigravity'] } },
+    }),
+  )
+  const restarted = createSettingsService()
+  await restarted.loadState()
+  expect(restarted.getAll().runtimeOrders).toEqual({
+    local: ['agy', 'codex', 'claude-local', 'claude-code'],
+    hosts: {
+      a: ['claude-code', 'codex', 'antigravity'],
+      b: ['antigravity', 'codex', 'claude-code'],
+    },
+  })
+  await restarted.resetKey('runtimeOrders')
+  expect(restarted.getAll().runtimeOrders).toEqual({})
+})

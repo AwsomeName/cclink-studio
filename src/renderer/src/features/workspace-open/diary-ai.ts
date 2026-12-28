@@ -39,7 +39,7 @@ export function askAi(text: string, target = captureActiveWorkspaceTarget()): vo
     !current.loading &&
     !current.pendingImages?.length &&
     !current.mountedResources.length
-  const id = reuse ? current.id : startProjectConversation(ref, current?.runtimeBinding, text)
+  const id = reuse ? current.id : startProjectConversation(ref, undefined, text)
   if (reuse) {
     store.setInput(text, id)
     revealProjectChat(source)

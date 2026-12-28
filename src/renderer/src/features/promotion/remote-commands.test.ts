@@ -1,3 +1,4 @@
+import { useSettingsStore } from '../../stores/settings-store'
 // @vitest-environment jsdom
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -392,4 +393,27 @@ it('lists video metadata without downloading, hashes on demand and caches only m
   expect((await list()).library.selected!.assets[0].outdated).toBe(true)
   await list()
   expect(assetHash).toHaveBeenCalledTimes(2)
+})
+
+it('starts a new remote session with the first usable AI in this host order', async () => {
+  const before = useSettingsStore.getState().settings
+  const all = ['codex', 'claude-code', 'antigravity'].map((id) => ({
+    id,
+    name: id,
+    ready: id !== 'antigravity',
+    verified: true,
+  }))
+  useSettingsStore.setState({
+    settings: {
+      ...before,
+      runtimeOrders: { hosts: { [ref.endpointId]: ['antigravity', 'claude-code', 'codex'] } },
+    },
+  })
+  try {
+    const { createSession } = setup(true, all)
+    await remoteTopics(ref, { type: 'create', topic })
+    expect(createSession.mock.calls[0][0]).toMatchObject({ harness: 'claude-code' })
+  } finally {
+    useSettingsStore.setState({ settings: before })
+  }
 })

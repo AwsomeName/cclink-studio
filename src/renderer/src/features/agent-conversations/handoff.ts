@@ -1,8 +1,9 @@
+import { localOrder } from '@shared/runtime-order'
+import { useSettingsStore } from '../../stores/settings-store'
 import { isOpenCode, isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import {
   handoffBinding,
   handoffKindOf,
-  handoffKinds,
   handoffLabels,
   ordinaryAgentChat,
   type HandoffKind,
@@ -46,7 +47,8 @@ export function canReview(c?: AgentConversationState) {
 }
 export function nextTargets(c: AgentConversationState) {
   if (isOpenCode(c.runtimeBinding)) return []
-  const order = c.handoffOrder ?? handoffKinds
+  if (!canHandoff(c)) return []
+  const order = localOrder(useSettingsStore.getState().settings.runtimeOrders)
   return order.slice(order.findIndex((kind) => kind === handoffKindOf(c.runtimeBinding)) + 1)
 }
 export function changeHandoff(id: string, update: Partial<HandoffOptions>) {

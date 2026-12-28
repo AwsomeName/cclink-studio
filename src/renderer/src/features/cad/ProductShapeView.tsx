@@ -106,7 +106,7 @@ export function ProductShapeView({ filePath }: { filePath?: string }) {
       const binding = store.conversations[store.activeConversationId]?.runtimeBinding
       const id = store.createConversation({
         runtime: createConversationRuntimeForWorkspace(ref),
-        runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
+        runtimeBinding: !binding || binding.kind === 'acp' ? { kind: 'codex' } : binding,
         activate: true,
       })
       setRunConversation(id)

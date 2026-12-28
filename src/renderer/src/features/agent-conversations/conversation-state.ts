@@ -1,3 +1,5 @@
+import { ordinaryAgentChat } from '@shared/agent-handoff'
+import { newLocalRuntime } from './runtime-default'
 import type { QueueMessage } from './conversation-queue'
 import { isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
@@ -104,7 +106,7 @@ export interface AgentConversationState {
   surface: ConversationSurface
   runtime: ConversationRuntimeRef
   remoteReview?: import('@shared/agent-handoff').ReviewReceipt
-  handoffOrder?: import('@shared/agent-handoff').HandoffKind[]
+  defaultRuntimeNotice?: string
   handoff?: import('./handoff').HandoffOptions
   runtimeBinding?: AgentRuntimeBinding
   /** Per-conversation model override: undefined inherits runtime default; null explicitly follows tool default. */
@@ -274,11 +276,13 @@ export function createAgentConversationState(
     hubSource: options.hubSource ?? null,
     surface: options.surface ?? 'assistant-panel',
     runtime,
-    runtimeBinding:
-      options.runtimeBinding ??
-      (runtime.location === 'local'
-        ? NEW_LOCAL_AGENT_RUNTIME_BINDING
-        : DEFAULT_AGENT_RUNTIME_BINDING),
+    ...(options.runtimeBinding
+      ? { runtimeBinding: options.runtimeBinding }
+      : runtime.location !== 'local'
+        ? { runtimeBinding: DEFAULT_AGENT_RUNTIME_BINDING }
+        : runtime.workspaceRef?.kind === 'remote' || options.supervisorRef || !ordinaryAgentChat(id)
+          ? { runtimeBinding: NEW_LOCAL_AGENT_RUNTIME_BINDING }
+          : newLocalRuntime()),
     ...(options.modelOverride !== undefined ? { modelOverride: options.modelOverride } : {}),
     configuration: createDefaultAgentConversationConfiguration(now, options.roleRef),
     configurationEvents: [],

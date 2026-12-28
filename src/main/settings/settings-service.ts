@@ -28,6 +28,7 @@ import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
 import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
 import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
+import { runtimeOrdersSchema } from '../../shared/runtime-order'
 import { normalizeDefaultRuntimeModels } from '../../shared/agent-model'
 import { normalizeWorkbenchName, WORKBENCH_ICON_FILE_PATTERN } from '../../shared/workbench-name'
 import { CredentialService } from '../credentials/credential-service'
@@ -339,6 +340,7 @@ export class SettingsService {
           }
         : {}),
       defaultRuntimeModels: { ...this.store.defaultRuntimeModels },
+      runtimeOrders: structuredClone(this.store.runtimeOrders),
       macShortcutBackup:
         this.store.macShortcutBackup && structuredClone(this.store.macShortcutBackup),
       keybindingOverrides: this.store.keybindingOverrides.map((override) => ({
@@ -482,6 +484,10 @@ export class SettingsService {
         }
         continue
       }
+      if (key === 'runtimeOrders') {
+        filtered.runtimeOrders = runtimeOrdersSchema.parse(val)
+        continue
+      }
       if (key === 'defaultRuntimeModels') {
         ;(filtered as unknown as Record<string, unknown>)[key] = normalizeDefaultRuntimeModels(val)
         continue
@@ -533,6 +539,10 @@ export class SettingsService {
         if (roleRef) {
           ;(filtered as unknown as Record<string, unknown>)[key] = roleRef
         }
+        continue
+      }
+      if (key === 'runtimeOrders') {
+        filtered.runtimeOrders = runtimeOrdersSchema.parse(val)
         continue
       }
       if (key === 'defaultRuntimeModels') {
@@ -651,6 +661,10 @@ export class SettingsService {
       if (key === 'defaultAgentRoleRef') {
         const roleRef = normalizeAgentRoleRef(val)
         if (roleRef) this.store.defaultAgentRoleRef = roleRef
+        continue
+      }
+      if (key === 'runtimeOrders') {
+        this.store.runtimeOrders = runtimeOrdersSchema.safeParse(val).data ?? {}
         continue
       }
       if (key === 'defaultRuntimeModels') {

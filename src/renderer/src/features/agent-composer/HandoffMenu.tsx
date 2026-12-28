@@ -1,12 +1,16 @@
+import { localOrder, type LocalSlot } from '@shared/runtime-order'
+import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { localSlotNames, localSlotProblem } from '../agent-conversations/runtime-default'
+import { RuntimeOrderList } from './RuntimeOrderList'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { providerNames } from '@shared/model-connections'
-import { handoffKindOf, handoffKinds, handoffLabels, type HandoffKind } from '@shared/agent-handoff'
+import { handoffKindOf, handoffLabels, type HandoffKind } from '@shared/agent-handoff'
 import type { AppSettings } from '@shared/ipc/settings'
 import {
   IconError,
   IconArrowLeft,
   IconCheck,
-  IconChevronDown,
   IconChevronRight,
   IconLock,
   IconMonitor,
@@ -35,7 +39,6 @@ import './handoff.css'
 
 const titles = {
   main: '算力位',
-  sort: '算力位',
   rules: '交接规则',
   api: 'Studio Key 授权',
   review: '借用远端 Codex · 文字评审',
@@ -59,9 +62,10 @@ export function HandoffMenu({
   const c = useAgentStore((s) => s.conversations[id])
   const [page, setPage] = useState<Page>('main')
   const [request, setRequest] = useState<{ runId: string; targets: HandoffKind[] }>()
-  const [drag, setDrag] = useState<HandoffKind>()
+  const orders = useSettingsStore((state) => state.settings.runtimeOrders)
   const root = useRef<HTMLDivElement>(null)
   const { status, error } = useOpenCode()
+  const sdk = useClaudeComponentStatusStore((s) => s.claudeSdk)
   const board = useRuntimeQuotaStore((s) => s.board)
   const checking = useRuntimeQuotaStore((s) => s.busy.has('this-machine') || s.busy.has('*'))
   const agy = agySlotStatus(board, checking, Date.now())
@@ -75,7 +79,6 @@ export function HandoffMenu({
   const view = pendingSwitch ? 'schedule' : page
   const back = () => {
     setRequest(undefined)
-    setDrag(undefined)
     setPage('main')
   }
   useEscapeDismiss(view !== 'main', back)
@@ -101,7 +104,7 @@ export function HandoffMenu({
     useAppPageStore.getState().openSettings('connections:opencode')
   }
   const reviewAllowed = canReview(c)
-  const order: readonly HandoffKind[] = c.handoffOrder ?? handoffKinds
+  const order = localOrder(orders)
   const api = {
     provider: settings.provider,
     modelName: settings.modelName,
@@ -115,8 +118,10 @@ export function HandoffMenu({
     approved.apiBaseUrl === api.apiBaseUrl
   // A failed quota reading is not proof that agy cannot run; the handoff checks it again.
   const agyReady = agy.state === 'ready' || agy.state === 'failed'
-  const localTargets = nextTargets(c).filter(
-    (kind) => (kind !== 'claude-code' || allowed) && (kind !== 'agy' || agyReady),
+  const localTargets = nextTargets(c).filter((kind) =>
+    kind === 'claude-code'
+      ? allowed
+      : !localSlotProblem(kind, board, sdk?.health) && (kind !== 'agy' || agyReady),
   )
   const lockReason = c.remoteReview
     ? '远端任务待回读'
@@ -129,9 +134,9 @@ export function HandoffMenu({
           : ''
   const locked = !!lockReason
   const blocked = locked || !!runId || !!c.queuedMessages?.length
-  const sorting = view === 'sort'
+
   const glm = api.provider === 'glm' && !(current === 'claude-code' && pinned)
-  const names = { ...handoffLabels, codex: 'Codex', 'claude-code': glm ? 'GLM' : 'Claude' }
+  const names = localSlotNames(glm)
   const info: Record<HandoffKind, string> = {
     codex: 'ChatGPT 登录',
     'claude-local': '我的登录',
@@ -159,13 +164,6 @@ export function HandoffMenu({
                   ? '未选模型'
                   : [status.account, status.model].filter(Boolean).join(' · '),
   }
-  function move(kind: HandoffKind, to: number) {
-    const from = order.indexOf(kind)
-    if (locked || from < 0 || to < 0 || to >= order.length || from === to) return
-    const changed = [...order]
-    changed.splice(to, 0, ...changed.splice(from, 1))
-    useAgentStore.getState().updateHandoff(id, { handoffOrder: changed })
-  }
   function pick(targets: HandoffKind[]) {
     if (locked || !targets.length) return
     if (runId) {
@@ -182,18 +180,18 @@ export function HandoffMenu({
     else if (kind === 'agy' && !agyReady) setPage('agy')
     else pick([kind])
   }
-  function slot(kind: HandoffKind, n: number) {
+  function slot(kind: HandoffKind, tag: ReactNode) {
     const active = current === kind
     const paid = kind === 'claude-code'
     const manual = kind === 'opencode'
     const agyBlocked = kind === 'agy' && !active && !agyReady
     const label =
       kind === 'codex'
-        ? 'Codex（默认）'
+        ? 'Codex'
         : kind === 'claude-local'
           ? '本机 Claude（我的登录）'
           : paid && !glm
-            ? 'Claude（Studio Key）'
+            ? names[kind] + '（Studio Key）'
             : names[kind]
     const badge = active
       ? '当前'
@@ -229,68 +227,15 @@ export function HandoffMenu({
     const text = (
       <>
         <strong>{names[kind]}</strong>
+        {tag}
         <em>{info[kind]}</em>
       </>
     )
-    if (sorting || view === 'rules')
-      return (
-        <div
-          key={kind}
-          className={
-            'handoff-row handoff-sort' +
-            (active ? ' active' : '') +
-            (drag === kind ? ' dragging' : '')
-          }
-          draggable={!locked}
-          onDragStart={(e) => {
-            e.dataTransfer.effectAllowed = 'move'
-            setDrag(kind)
-          }}
-          onDragOver={(e) => {
-            if (drag) e.preventDefault()
-          }}
-          onDragEnd={() => setDrag(undefined)}
-          onDrop={(e) => {
-            e.preventDefault()
-            if (drag) move(drag, n)
-            setDrag(undefined)
-          }}
-        >
-          <i>{n + 1}</i>
-          {text}
-          {view === 'rules' && (
-            <small>
-              {active
-                ? '当前'
-                : n < order.findIndex((item) => item === current)
-                  ? '已跳过'
-                  : paid && !allowed
-                    ? '需授权'
-                    : kind === 'agy' && !agyReady
-                      ? agy.text
-                      : ''}
-            </small>
-          )}
-          <button
-            aria-label={'上移 ' + names[kind]}
-            disabled={locked || n === 0}
-            onClick={() => move(kind, n - 1)}
-          >
-            <IconChevronDown size={14} />
-          </button>
-          <button
-            aria-label={'下移 ' + names[kind]}
-            disabled={locked || n === order.length - 1}
-            onClick={() => move(kind, n + 1)}
-          >
-            <IconChevronDown size={14} />
-          </button>
-        </div>
-      )
     return (
-      <div className="handoff-row" key={kind}>
+      <>
         <button
-          className={active ? 'selected' : ''}
+          className={'row-main' + (active ? ' selected' : '')}
+          data-runtime-option={kind}
           disabled={disabled}
           aria-current={active || undefined}
           title={manual && error ? error : label + ' · ' + info[kind]}
@@ -329,34 +274,19 @@ export function HandoffMenu({
             <IconTool size={14} />
           </button>
         )}
-      </div>
+      </>
     )
   }
   return (
     <div className="handoff" ref={root}>
       <header>
-        {view !== 'main' && !sorting && (
+        {view !== 'main' && (
           <button aria-label="返回算力位" className="handoff-icon" onClick={back}>
             <IconArrowLeft size={15} />
           </button>
         )}
         <strong>{pendingSwitch ? '交给 ' + handoffLabels[pendingSwitch[0]] : titles[page]}</strong>
-        {(view === 'main' || sorting) && (
-          <>
-            <small>仅当前会话</small>
-            <button
-              className="handoff-order"
-              disabled={!sorting && locked}
-              onClick={() => {
-                setDrag(undefined)
-                setPage(sorting ? 'main' : 'sort')
-              }}
-            >
-              {sorting ? <IconCheck size={13} /> : <span aria-hidden>⇅</span>}
-              {sorting ? '完成' : '排序'}
-            </button>
-          </>
-        )}
+        {view === 'main' && <small>本机</small>}
       </header>
       <div className="handoff-body">
         {lockReason && (
@@ -398,8 +328,43 @@ export function HandoffMenu({
             />
           </label>
         )}
-        {sorting && <div className="handoff-note">拖动或点箭头排序，从当前项向下接手。</div>}
-        {(view === 'main' || sorting || view === 'rules') && <section>{order.map(slot)}</section>}
+        {view === 'main' && (
+          <section>
+            <RuntimeOrderList<LocalSlot>
+              caption="可切换算力位"
+              order={order}
+              name={(kind) => names[kind]}
+              sortable={() => true}
+              warning={localSlotProblem(order[0], board, sdk?.health)}
+              read={localOrder}
+              save={(local, current) => ({ ...current, local })}
+              render={slot}
+            />
+          </section>
+        )}
+        {view === 'rules' && (
+          <section>
+            {order.map((kind, n) => (
+              <div
+                key={kind}
+                className={'handoff-row handoff-rule' + (kind === current ? ' active' : '')}
+              >
+                <i>{n + 1}</i>
+                <strong>{names[kind]}</strong>
+                <em>{info[kind]}</em>
+                <small>
+                  {kind === current
+                    ? '当前'
+                    : n < order.findIndex((item) => item === current)
+                      ? '已跳过'
+                      : kind === 'claude-code' && allowed
+                        ? '已允许'
+                        : localSlotProblem(kind, board, sdk?.health)}
+                </small>
+              </div>
+            ))}
+          </section>
+        )}
         {view === 'rules' && (
           <div className="handoff-note">
             只向下查找，到末尾停止。OpenCode 仅支持手动切换。执行过工具时需手动核对。
@@ -412,7 +377,7 @@ export function HandoffMenu({
         {view === 'main' && (
           <>
             <section>
-              {canHandoff(c) && slot('opencode', -1)}
+              {canHandoff(c) && <div className="handoff-row">{slot('opencode', null)}</div>}
               {c.handoff?.pending ? (
                 <button onClick={() => changeHandoff(id, { pending: undefined })}>
                   取消预定交接

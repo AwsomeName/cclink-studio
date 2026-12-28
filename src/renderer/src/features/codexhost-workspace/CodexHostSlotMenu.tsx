@@ -1,3 +1,7 @@
+import { hostOrder, hostSlots as CORE } from '@shared/runtime-order'
+import { RuntimeOrderList } from '../agent-composer/RuntimeOrderList'
+import { useSettingsStore } from '../../stores/settings-store'
+import { hostRuntimeDefault, type HostProbe } from './host-runtime-default'
 import { useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -14,7 +18,6 @@ import {
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import '../agent-composer/handoff.css'
 
-const CORE: readonly CodexHostHandoffInput['target'][] = ['codex', 'claude-code', 'antigravity']
 /** This many AIs failing for the same reason share one heading instead of repeating it. */
 const GROUP_SIZE = 3
 
@@ -56,13 +59,14 @@ export function sameProposal(a: HostHandoffProposal, b: HostHandoffProposal): bo
 }
 
 export interface CodexHostSlotMenuProps {
+  machineId: string
   mode: 'new' | 'session'
   machineName: string
   connected: boolean
   linkText: string
   /** Codex is always listed; the others are absent until `probe` is done. */
   options: CodexHostHarnessOption[]
-  probe: 'idle' | 'loading' | 'done' | 'failed'
+  probe: HostProbe
   probeError?: string
   selected: { id: string; name: string }
   /** The Host version can hand a conversation over. */
@@ -121,6 +125,8 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
       ?.focus({ preventScroll: true })
   }, [page])
 
+  const orders = useSettingsStore((s) => s.settings.runtimeOrders)
+  const defaults = hostRuntimeDefault(orders, props.machineId, options, connected, probe)
   const inSession = mode === 'session'
   const startNewMode = inSession && Boolean(props.canStartNew) && !props.hasPreviousSegment
   const isCore = (id: string) => CORE.some((core) => core === id)
@@ -151,6 +157,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
       option.id === selected.id &&
       ((inSession && !startNewMode) || !props.needsAcknowledgement(option))
     ) {
+      if (!inSession && option.verified) props.onSelect(option, false)
       close()
     } else if (startNewMode) {
       if (option.id !== props.originalHarness && props.needsAcknowledgement(option)) {
@@ -171,7 +178,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     }
   }
 
-  function row(id: string, fallbackName: string) {
+  function row(id: string, fallbackName: string, tag?: React.ReactNode) {
     const option = options.find((item) => item.id === id)
     const current = id === selected.id
     const reserved = handoff?.phase === 'reserved' && handoff.target === id
@@ -185,7 +192,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
       (!inSession ||
         (connected &&
           probe !== 'loading' &&
-          (startNewMode ? !current : props.canSwitch && !props.blockReason)))
+          (startNewMode ? !current : !unverified && props.canSwitch && !props.blockReason)))
     const unconfirmed =
       (!inSession || startNewMode) && ready && !!option && props.needsAcknowledgement(option)
     const meta = ready
@@ -223,36 +230,35 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     const warning = reserved || (known && !ready) || (current && unconfirmed) || badge === '未验证'
     const name = option?.name ?? fallbackName
     return (
-      <div className="handoff-row" key={id}>
-        <button
-          type="button"
-          className={current ? 'selected' : reserved ? 'reserved' : ''}
-          data-runtime-option={id}
-          aria-current={current || undefined}
-          aria-label={[name, meta, badge].filter(Boolean).join(' · ')}
-          title={name + ' · ' + meta}
-          disabled={current ? !ready : !pickable}
-          onClick={() => option && pick(option)}
-        >
-          <i>
-            {current ? (
-              <IconCheck size={14} />
-            ) : (
-              <span
-                className={
-                  'handoff-dot' + (!ready || !connected ? '' : unverified ? ' warning' : ' ready')
-                }
-              />
-            )}
-          </i>
-          <strong>{name}</strong>
-          <em>{meta}</em>
-          {badge && <small className={warning ? 'warning' : ''}>{badge}</small>}
-          {pickable && (unconfirmed || (inSession && !startNewMode && !current)) && (
-            <IconChevronRight size={13} />
+      <button
+        type="button"
+        className={'row-main' + (current ? ' selected' : reserved ? ' reserved' : '')}
+        data-runtime-option={id}
+        aria-current={current || undefined}
+        aria-label={[name, meta, badge].filter(Boolean).join(' · ')}
+        title={name + ' · ' + meta}
+        disabled={current ? !ready : !pickable}
+        onClick={() => option && pick(option)}
+      >
+        <i>
+          {current ? (
+            <IconCheck size={14} />
+          ) : (
+            <span
+              className={
+                'handoff-dot' + (!ready || !connected ? '' : unverified ? ' warning' : ' ready')
+              }
+            />
           )}
-        </button>
-      </div>
+        </i>
+        <strong>{name}</strong>
+        {tag}
+        <em>{meta}</em>
+        {badge && <small className={warning ? 'warning' : ''}>{badge}</small>}
+        {pickable && (unconfirmed || (inSession && !startNewMode && !current && !reserved)) && (
+          <IconChevronRight size={13} />
+        )}
+      </button>
     )
   }
 
@@ -308,7 +314,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
         <strong>{title}</strong>
         {page.kind === 'main' && (
           <small className="handoff-scope" title={machineName}>
-            {inSession ? machineName : '新会话'}
+            {machineName}
           </small>
         )}
         {page.kind === 'unavailable' && <small>{unavailable.length} 项</small>}
@@ -319,16 +325,31 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           <div className="handoff-body">
             {banner && <Notice {...banner} />}
             <section>
-              <div className="handoff-caption">
-                {startNewMode ? '原位切换其他 AI' : inSession ? '会话内可交接' : '已验证算力位'}
-              </div>
-              {CORE.map((id) => row(id, CODEXHOST_HARNESS_LABEL[id]!))}
-              {orphan && row(selected.id, selected.name)}
+              <RuntimeOrderList
+                caption={
+                  startNewMode ? '原位切换其他 AI' : inSession ? '会话内可交接' : '已验证算力位'
+                }
+                order={defaults.order}
+                read={(saved) => hostOrder(saved, props.machineId)}
+                name={(id) => CODEXHOST_HARNESS_LABEL[id]}
+                sortable={() => true}
+                warning={defaults.pending ? undefined : defaults.reason}
+                save={(changed, current) => ({
+                  ...current,
+                  hosts: { ...current.hosts, [props.machineId]: changed },
+                })}
+                render={(id, tag) => row(id, CODEXHOST_HARNESS_LABEL[id], tag)}
+              />
+              {orphan && <div className="handoff-row">{row(selected.id, selected.name)}</div>}
             </section>
             {extra.length > 0 && (
               <section>
                 <div className="handoff-caption">其他已就绪（仅新会话 · 未经验证）</div>
-                {extra.map((option) => row(option.id, option.name))}
+                {extra.map((option) => (
+                  <div className="handoff-row" key={option.id}>
+                    {row(option.id, option.name)}
+                  </div>
+                ))}
               </section>
             )}
             {handoff?.phase === 'reserved' && (

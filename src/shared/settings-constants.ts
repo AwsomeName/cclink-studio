@@ -1,3 +1,4 @@
+import type { RuntimeOrders } from './runtime-order'
 import type { NetworkProxyMode } from './network-proxy'
 import { DEFAULT_AGENT_ROLE_REF, type AgentRoleRef } from './agent-role'
 import type { DefaultRuntimeModels } from './agent-model'
@@ -123,6 +124,8 @@ export interface AppSettings {
   defaultAgentRoleRef: AgentRoleRef
   /** 各本机算力位的默认模型偏好（不修改外部 CLI 自身配置）。 */
   defaultRuntimeModels: DefaultRuntimeModels
+  /** Device-local preferences. Never an API billing grant. */
+  runtimeOrders: RuntimeOrders
   /** Claude Code 运行时来源。 */
   claudeRuntimeSource: ClaudeRuntimeSource
   /** 自定义 Claude Code CLI 路径；仅在 claudeRuntimeSource=custom 时生效。 */
@@ -355,6 +358,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   disabledAgentToolModules: [],
   defaultAgentRoleRef: DEFAULT_AGENT_ROLE_REF,
   defaultRuntimeModels: {},
+  runtimeOrders: {},
   // 新安装默认使用 Studio 管理版本（ADR 0051）；已有安装保存的 system/custom 不改写。
   claudeRuntimeSource: 'managed',
   claudeCodePath: '',

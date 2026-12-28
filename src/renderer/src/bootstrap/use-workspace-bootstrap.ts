@@ -1,3 +1,4 @@
+import { useSettingsStore } from '../stores/settings-store'
 import { listenForExternalOpen } from '../features/local-browse/open-local-path'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useEffect, useState } from 'react'
@@ -49,7 +50,15 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
     setRestoreBlocked: setWorkspaceRestoreBlocked,
     ownerKey: getWorkspaceStateOwnerKey,
     isCurrent: () => !!target && isWorkspaceTargetCurrent(target),
-    getSettings: () => window.cclinkStudio.settings.getAll().catch(() => null),
+    getSettings: async () => {
+      const settings = await window.cclinkStudio.settings.getAll().catch(() => null)
+      // Empty workspace hydration allocates its first conversation before the panels mount.
+      if (settings && useSettingsStore.getState().loading)
+        useSettingsStore.setState((state) => ({
+          settings: { ...state.settings, runtimeOrders: settings.runtimeOrders },
+        }))
+      return settings
+    },
     ensureDefaultWorkspace: () => window.cclinkStudio.workspaceState.ensureDefaultWorkspace(),
     reportWorkspaceError: (error) => useFsStore.setState({ error }),
     resolveWorkspacePath: async (workspacePath) => {

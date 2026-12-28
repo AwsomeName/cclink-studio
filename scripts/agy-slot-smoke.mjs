@@ -94,10 +94,9 @@ try {
     timeout: 40_000,
   })
   await shot('1-menu')
-  await menu().getByRole('button', { name: '排序' }).click()
   await menu().getByRole('button', { name: '上移 本机 agy' }).click()
+  await menu().locator('[data-slot="agy"]:nth-child(2)').waitFor()
   await shot('2-sort')
-  await menu().getByRole('button', { name: '完成' }).click()
   await menu()
     .getByRole('button', { name: /自动接手/ })
     .click()

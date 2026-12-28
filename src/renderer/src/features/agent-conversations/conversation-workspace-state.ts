@@ -5,7 +5,6 @@ import { switchProductComposer } from './product-composer'
 import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
 import { reviewSchema } from '@shared/agent-handoff'
-import { handoffOrderSchema } from '@shared/agent-handoff'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
 import type { WorkspaceRef } from '@shared/workspace-ref'
@@ -155,8 +154,13 @@ export function normalizeConversationSnapshot(
 
   const conversations: Record<string, AgentConversationState> = {}
   for (const [index, id] of parsed.conversationOrder.entries()) {
-    const conversation = parsed.conversations[id]
-    if (!conversation) continue
+    const persisted = parsed.conversations[id]
+    if (!persisted) continue
+    // Old per-conversation order is intentionally retired, including malformed legacy arrays.
+    const conversation = { ...persisted } as PersistedAgentConversationState & {
+      handoffOrder?: unknown
+    }
+    delete conversation.handoffOrder
     const source = conversation.runtime?.workspaceRef
     if (workspaceRef && source && !sameWorkspaceIdentity(source, workspaceRef)) continue
     const persistedFingerprint = normalizeSessionCompatibilityFingerprint(
@@ -204,8 +208,8 @@ export function normalizeConversationSnapshot(
         : branchPointsSchema.safeParse(conversation.branchPoints).data,
       hubSource,
       handoff: undefined,
+      defaultRuntimeNotice: undefined,
       remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
-      handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
       importedFrom: origin,
       createdAt,
       updatedAt,
@@ -628,6 +632,7 @@ export function buildAgentConversationWorkspaceSnapshot(
       deskBaseDraft: undefined,
       productAttachments: undefined,
       handoff: undefined,
+      defaultRuntimeNotice: undefined,
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,

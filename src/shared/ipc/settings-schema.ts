@@ -15,6 +15,7 @@ import {
   THEME_SOURCES,
 } from '../settings-constants'
 import { MAX_BINDINGS_PER_COMMAND, MAX_KEYBINDING_OVERRIDES } from '../keybindings'
+import { runtimeOrdersSchema } from '../runtime-order'
 import { defaultRuntimeModelsSchema } from '../agent-model'
 
 const downloadDirectoryArgs = z.tuple([])
@@ -68,6 +69,7 @@ const settingsUpdateSchema = z
       })
       .strict(),
     defaultRuntimeModels: defaultRuntimeModelsSchema,
+    runtimeOrders: runtimeOrdersSchema,
     claudeRuntimeSource: z.enum(['bundled', 'managed', 'system', 'custom']),
     claudeCodePath: pathString,
     claudeManagedVersion: z

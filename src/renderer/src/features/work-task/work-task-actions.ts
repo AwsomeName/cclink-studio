@@ -97,7 +97,7 @@ export async function showWorkTaskConversation(
   const binding = agent.conversations[agent.activeConversationId]?.runtimeBinding
   const id = agent.createConversation({
     runtime: createConversationRuntimeForWorkspace(workspaceRef),
-    runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
+    runtimeBinding: !binding || binding.kind === 'acp' ? { kind: 'codex' } : binding,
     activate: false,
   })
   useAgentStore

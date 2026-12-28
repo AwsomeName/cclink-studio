@@ -1042,7 +1042,7 @@ export function LocalAgentPanelController({
           const nextId = createProjectConversation(
             activeWorkspaceRef,
             activeConversation.hubSource ?? undefined,
-            activeConversation.runtimeBinding,
+            undefined,
             undefined,
             { activate: !openInTab },
           )
@@ -1232,6 +1232,17 @@ export function LocalAgentPanelController({
             : undefined,
         context: { activeWorkspaceRef },
         notices: [
+          ...(activeConversation.defaultRuntimeNotice &&
+          !activeConversation.lastRunId &&
+          !activeConversation.activeRunId
+            ? [
+                {
+                  id: 'runtime-default',
+                  tone: 'warning' as const,
+                  title: activeConversation.defaultRuntimeNotice,
+                },
+              ]
+            : []),
           ...(!settingsLoading &&
           settings.autoProjectAccess === 'migrated' &&
           permissionMode === 'strict'

@@ -133,6 +133,11 @@ export async function dispatch(
       probe.success
         ? probe.value.harnesses
         : codexHostWorkspaceEntry(host.getState(), ref)?.data?.harnesses,
+      {
+        orders: useSettingsStore.getState().settings.runtimeOrders,
+        connected: true,
+        probe: probe.success ? 'done' : 'failed',
+      },
     )
     if (!ready) throw Error('请先在项目会话面板选择并确认可用的远程算力位')
     markSubmitted()

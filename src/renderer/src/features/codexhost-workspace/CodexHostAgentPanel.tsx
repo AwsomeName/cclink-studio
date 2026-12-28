@@ -270,6 +270,7 @@ function CodexHostController({
   }, [sessionId, unreadTurn])
   const workspaceKey = workspaceRefKey(workspaceRef)!
   const choice = useCodexHostSessionStore((state) => state.draftHarness[workspaceKey])
+  const orders = useSettingsStore((s) => s.settings.runtimeOrders)
   const pendingChoice = useCodexHostSessionStore((state) =>
     sessionId ? state.pendingHarnesses[sessionId] : undefined,
   )
@@ -281,12 +282,6 @@ function CodexHostController({
   // Asked while the link was only being checked: a "no" then says nothing about the Host.
   const [handoffUnsettled, setHandoffUnsettled] = useState(false)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
-  const { draftChoice, harness, acknowledged, options } = hostDraftSelection(
-    workspaceRef,
-    choice,
-    generation,
-    external,
-  )
   const permission = useStudioPermission()
   const fullAccess = permission.permissionMode === 'full'
   const [probeError, setProbeError] = useState('')
@@ -443,6 +438,20 @@ function CodexHostController({
     (state) => state.localOffline[workspaceRef.endpointId],
   )
   const connected = link === 'online' && !restoring
+  const probe = probeError
+    ? 'failed'
+    : connected && (probing || !external)
+      ? 'loading'
+      : external
+        ? 'done'
+        : 'idle'
+  const { draftChoice, harness, acknowledged, options, defaults } = hostDraftSelection(
+    workspaceRef,
+    choice,
+    generation,
+    external,
+    { orders, connected, probe },
+  )
   const queue = useCodexHostSessionStore((state) =>
     sessionId ? state.outboxes[sessionId] : undefined,
   )
@@ -730,10 +739,9 @@ function CodexHostController({
         if (consumed) {
           if (sessionId) {
             clearPendingHostHarness(sessionId)
-          } else if (draftChoice && (acknowledged || draftChoice.model)) {
+          } else if (draftChoice) {
             const draftHarness = { ...current.draftHarness }
-            if (acknowledged) delete draftHarness[workspaceKey]
-            else draftHarness[workspaceKey] = { ...draftChoice, model: undefined }
+            delete draftHarness[workspaceKey]
             useCodexHostSessionStore.setState({ draftHarness })
           }
         }
@@ -833,6 +841,12 @@ function CodexHostController({
         ? CODEXHOST_HARNESS_LABEL[session.harness]
         : session.harness))
   const notices: ProjectSession['notices'] = []
+  if (!sessionId && !draftChoice && defaults.notice)
+    notices.push({
+      id: 'runtime-default',
+      tone: probe === 'loading' ? 'info' : 'warning',
+      title: defaults.notice,
+    })
   const currentSwitchView = () =>
     isCurrent() && (!tabId || useTabStore.getState().activeTabId === tabId)
   const openSegment = (id: string) => {
@@ -1687,15 +1701,8 @@ function CodexHostController({
               connected={connected}
               linkText={restoring ? '正在核对原会话' : LINK_TEXT[link]}
               options={options}
-              probe={
-                probeError
-                  ? 'failed'
-                  : connected && (probing || !external)
-                    ? 'loading'
-                    : external
-                      ? 'done'
-                      : 'idle'
-              }
+              machineId={workspaceRef.endpointId}
+              probe={probe}
               probeError={probeError}
               selected={{
                 id: selectedAI,

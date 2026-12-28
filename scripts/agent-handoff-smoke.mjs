@@ -511,7 +511,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     assert.equal(await menu().locator('.handoff-sort, .agent-runtime-card, input').count(), 0)
     assert.match(await menu().locator('.handoff-row button.selected').innerText(), /Codex/)
     const bounds = await menu().evaluate((el) => [el.offsetWidth, el.offsetHeight, el.scrollWidth])
-    assert(bounds[0] <= 324 && bounds[1] < 460 && bounds[2] <= bounds[0])
+    assert(bounds[0] <= 368 && bounds[1] < 460 && bounds[2] <= bounds[0])
     const capture = async (name) => {
       if (process.env.STUDIO_HANDOFF_SCREENSHOTS) {
         await page.locator('.agent-runtime-menu').screenshot({
@@ -570,14 +570,23 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     assert(await menu().getByRole('button', { name: '允许并切换' }).isDisabled())
     await allowApi(false)
     assert((await runtime.innerText()).includes('Codex'))
-    await action('排序')
+    assert(await menu().getByRole('button', { name: '上移 Codex' }).isDisabled())
+    const rows = menu().locator('.sortable-row')
+    await rows
+      .first()
+      .locator('.drag-handle')
+      .dragTo(rows.nth(1), { targetPosition: { x: 12, y: 28 } })
+    await menu().locator('[data-slot="claude-local"] .default-tag').waitFor()
     await capture('sort')
-    const rows = menu().locator('.handoff-sort')
-    await rows.first().dragTo(rows.nth(1))
-    assert.match(await rows.nth(1).innerText(), /Codex/)
     await action('上移 Codex')
-    await page.getByRole('button', { name: /上移 GLM/ }).click()
-    await action('完成')
+    await menu().locator('[data-slot="codex"] .default-tag').waitFor()
+    for (const position of [3, 2]) {
+      await action('上移 GLM')
+      await menu()
+        .locator('[data-slot="claude-code"]:nth-child(' + position + ')')
+        .waitFor()
+    }
+    assert.match(await menu().locator('.row-main.selected').innerText(), /Codex/)
     await page.keyboard.press('Escape')
     await input.fill('不要使用工具。请记住 PEAR7162 和 MINT549。')
     await page.locator('[data-agent-action="send"]:visible').last().click()

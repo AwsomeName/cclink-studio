@@ -3,6 +3,7 @@ import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
 import { HandoffMenu } from './HandoffMenu'
@@ -57,7 +58,14 @@ const show = (modelName = 'test-model') =>
 beforeEach(() => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  useSettingsStore.setState(useSettingsStore.getInitialState(), true)
   vi.stubGlobal('cclinkStudio', {
+    settings: {
+      set: async (patch: object) => ({
+        success: true,
+        settings: { ...useSettingsStore.getState().settings, ...patch },
+      }),
+    },
     agent: { handoff },
     runtimeComponents: { openCode: async () => ({}) },
     codexHostWorkspace: { listMachines },
@@ -108,7 +116,12 @@ it('offers scheduling instead of switching a running conversation and keeps canc
   expect(state().conversations[id].handoff?.pending).toBeUndefined()
 })
 it('does not wrap the local shortcut or include an unapproved API', async () => {
-  state().updateHandoff(id, { handoffOrder: ['claude-local', 'codex', 'claude-code'] })
+  useSettingsStore.setState({
+    settings: {
+      ...DEFAULT_SETTINGS,
+      runtimeOrders: { local: ['claude-local', 'codex', 'claude-code', 'agy'] },
+    },
+  })
   agyBoard({ status: 'not-installed', accounts: [] })
   await show()
   expect(button('下一个本机算力位').disabled).toBe(true)
@@ -122,7 +135,6 @@ it('offers the same handoff and review choices in project management', async () 
   expect(button('本机 Claude').disabled).toBe(false)
   for (const label of ['借用远端', '自动接手', 'OpenCode', 'agy'])
     expect(container.textContent).toContain(label)
-  await click('排序')
   expect(container.textContent).not.toContain('CodexHost')
   expect(listMachines).not.toHaveBeenCalled()
 })
@@ -136,9 +148,6 @@ it('offers a paired host only for one-off text review, never as a slot', async (
   })
   await show()
   expect(container.textContent).not.toContain('CodexHost')
-  await click('排序')
-  expect(container.textContent).not.toContain('CodexHost')
-  await click('完成')
   await click('借用远端')
   expect(container.querySelector('textarea')?.getAttribute('aria-label')).toBe('发送材料')
   expect(state().conversations[id].handoff).toBeUndefined()
@@ -148,15 +157,13 @@ it('switches to agy in one click, shows its quota and lets it join the order', a
   await show()
   expect(button('本机 agy').textContent).toContain('Gemini 剩 45%')
   expect(refresh).not.toHaveBeenCalled()
-  await click('排序')
   await click('上移 本机 agy')
-  expect(state().conversations[id].handoffOrder).toEqual([
+  expect(useSettingsStore.getState().settings.runtimeOrders.local).toEqual([
     'codex',
     'agy',
     'claude-local',
     'claude-code',
   ])
-  await click('完成')
   expect(button('下一个本机算力位').textContent).toContain('本机 agy')
   await click('本机 agy')
   expect(handoff).toHaveBeenCalledWith(
@@ -177,4 +184,61 @@ it('explains why agy is unavailable and checks again on request', async () => {
   await React.act(async () => agyBoard({ status: 'ready' }))
   await click('切换到 agy')
   expect(handoff).toHaveBeenCalledOnce()
+})
+
+it('moves with keyboard focus, without changing the current run, and skips an unapproved paid default', async () => {
+  const run = state().beginRun(id)
+  await show()
+  expect(button('上移 Codex').disabled).toBe(true)
+  expect(container.textContent).not.toMatch(/仅当前会话|⇅/)
+  await React.act(async () => {
+    for (let i = 0; i < 3; i++) button('上移 Claude').click()
+  })
+  expect(document.activeElement?.closest('[data-slot]')?.getAttribute('data-slot')).toBe(
+    'claude-code',
+  )
+  expect(container.querySelector('.default-tag')?.textContent).toBe('首位·需授权')
+  expect(state().conversations[id]).toMatchObject({
+    activeRunId: run,
+    runtimeBinding: { kind: 'codex' },
+  })
+  expect(handoff).not.toHaveBeenCalled()
+  const next = state().createConversation({ activate: false })
+  expect(state().conversations[next].defaultRuntimeNotice).toContain('需授权，已顺延')
+  expect(state().conversations[next].runtimeBinding).toEqual({ kind: 'codex' })
+})
+
+it('leaves the last confirmed order visible on a settings write failure', async () => {
+  vi.stubGlobal('cclinkStudio', {
+    ...window.cclinkStudio,
+    settings: { set: async () => ({ success: false, error: 'write failed' }) },
+  })
+  await show()
+  await click('上移 本机 Claude')
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('保存失败')
+  expect(button('上移 Codex').disabled).toBe(true)
+  expect(state().conversations[id].runtimeBinding).toEqual({ kind: 'codex' })
+})
+
+it('drops where the pointer is released, even before the last move has rendered', async () => {
+  await show()
+  const rows = [...container.querySelectorAll<HTMLElement>('.sortable-row')]
+  rows.forEach((row, i) => {
+    row.getBoundingClientRect = () => new DOMRect(0, i * 36, 300, 36)
+  })
+  const handle = container.querySelector<HTMLElement>('[data-slot="claude-code"] .drag-handle')!
+  let captured = false
+  handle.setPointerCapture = () => void (captured = true)
+  handle.hasPointerCapture = () => captured
+  const fire = (type: string, clientY: number) => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientY })
+    Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } })
+    handle.dispatchEvent(event)
+  }
+  await React.act(async () => fire('pointerdown', 126))
+  await React.act(async () => {
+    fire('pointermove', 2)
+    fire('pointerup', 2)
+  })
+  expect(useSettingsStore.getState().settings.runtimeOrders.local?.[0]).toBe('claude-code')
 })

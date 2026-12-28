@@ -218,7 +218,6 @@ interface AgentState {
         AgentConversationState,
         | 'handoff'
         | 'remoteReview'
-        | 'handoffOrder'
         | 'runtimeBinding'
         | 'sessionId'
         | 'sessionCompatibilityFingerprint'
@@ -1703,13 +1702,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           current.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
           patch.runtimeBinding,
         )
-          ? { modelOverride: undefined }
+          ? { modelOverride: undefined, defaultRuntimeNotice: undefined }
           : {}),
         updatedAt: Date.now(),
       })),
     )
-    if (patch.runtimeBinding || patch.handoffOrder || 'remoteReview' in patch)
-      void persistConversationWorkspace(id)
+    if (patch.runtimeBinding || 'remoteReview' in patch) void persistConversationWorkspace(id)
   },
   startOwnerDeskSegment: (id, runtimeBinding) =>
     set((state) =>
@@ -1873,6 +1871,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...current,
         runtimeBinding: binding,
         modelOverride: undefined,
+        defaultRuntimeNotice: undefined,
         sessionId: null,
         sessionCompatibilityFingerprint: null,
         contextUsage: null,

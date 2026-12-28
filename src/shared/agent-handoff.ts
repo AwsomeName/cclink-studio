@@ -7,9 +7,9 @@ import {
   OPEN_CODE_BINDING,
   type AgentRuntimeBinding,
 } from './agent-runtime'
+import { localSlots as localKinds } from './runtime-order'
 import type { WorkspaceRef } from './workspace-ref'
 
-const localKinds = ['codex', 'claude-local', 'agy', 'claude-code'] as const
 export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
 export const handoffKinds = localKinds
 export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'

@@ -1,3 +1,5 @@
+import { useSettingsStore } from '../../stores/settings-store'
+import type { LocalSlot } from '@shared/runtime-order'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSendMessagePayload } from '@shared/ipc/agent'
 import { useAgentStore } from '../../stores/agent-store'
@@ -37,7 +39,13 @@ const sendMessage = vi.fn(async (conversationId: string, payload: AgentSendMessa
     skills: [],
   },
 }))
+function setOrder(local: LocalSlot[]) {
+  useSettingsStore.setState((state) => ({
+    settings: { ...state.settings, runtimeOrders: { local } },
+  }))
+}
 beforeEach(() => {
+  setOrder([])
   useAgentStore.setState(useAgentStore.getInitialState(), true)
   vi.stubGlobal('window', { cclinkStudio: { agent: { handoff, sendMessage } } })
   handoff.mockReset().mockResolvedValue({ target: 'claude-local', skipped: [] })
@@ -55,8 +63,8 @@ const failed = (runId: string, errorCode = 'quota_exhausted') => ({
   completedAt: 2,
   errorCode,
 })
-it('keeps only the order on disk, carries the initial goal across several fresh native sessions', async () => {
-  store().updateHandoff(id, { handoffOrder: ['codex', 'claude-code', 'claude-local'] })
+it('omits handoff state on disk and carries the initial goal across several fresh native sessions', async () => {
+  setOrder(['codex', 'claude-code', 'claude-local'])
   changeHandoff(id, {
     auto: true,
     api: { apiBaseUrl: 'https://example.com', provider: 'glm', modelName: 'glm-4' },
@@ -71,8 +79,7 @@ it('keeps only the order on disk, carries the initial goal across several fresh 
     buildAgentConversationWorkspaceSnapshot(store(), null),
   )!.conversations[id]
   expect(restored.handoff).toBeUndefined()
-  // Saved before agy joined: it is appended, the user's own order stays.
-  expect(restored.handoffOrder).toEqual(['codex', 'claude-code', 'claude-local', 'agy'])
+  expect(restored).not.toHaveProperty('handoffOrder')
   const recent = buildConversationContinuity(restored, '继续')!.recentMessages
   expect(recent[0].text).toContain('保留中文')
   expect(recent.some((m) => m.text === 'change 13')).toBe(true)
@@ -142,7 +149,7 @@ it('does not revisit an exhausted slot after reordering during automatic handoff
   const first = failed(store().beginRun(id))
   store().applyRuntimeRunStatus(first)
   await onHandoffTerminal(first)
-  store().updateHandoff(id, { handoffOrder: ['claude-local', 'codex', 'claude-code'] })
+  setOrder(['agy', 'claude-local', 'codex', 'claude-code'])
   const second = failed(chat().activeRunId!)
   store().applyRuntimeRunStatus(second)
   handoff.mockRejectedValueOnce(Error('API 未授权'))
@@ -278,14 +285,14 @@ function submitCard() {
 }
 it('replays a failed image only on slots with verified vision, and stops when no verified vision slot remains', async () => {
   changeHandoff(id, { auto: true })
-  store().updateHandoff(id, { handoffOrder: ['agy', 'codex', 'claude-local', 'claude-code'] })
+  setOrder(['agy', 'codex', 'claude-local', 'claude-code'])
   await onHandoffTerminal(submitCard())
   expect(handoff).not.toHaveBeenCalled()
   expect(chat().pendingImages).toEqual([card])
   store().clearTransientResources(id)
   store().setInput('', id)
+  setOrder(['claude-local', 'claude-code', 'codex', 'agy'])
   store().updateHandoff(id, {
-    handoffOrder: ['claude-local', 'claude-code', 'codex', 'agy'],
     runtimeBinding: { kind: 'claude-local' },
   })
   handoff.mockResolvedValueOnce({ target: 'codex', skipped: [] })
@@ -321,7 +328,7 @@ it('restores a session left on the removed CodexHost relay to its local slot, wi
   const restored = normalizeConversationSnapshot(snapshot)!
   const c = restored.conversations[id]
   expect(c.handoff).toBeUndefined()
-  expect(c.handoffOrder).toEqual(['claude-local', 'codex', 'claude-code', 'agy'])
+  expect(c).not.toHaveProperty('handoffOrder')
   // An unread reply can still be queried once.
   expect(c.remoteReview).toEqual(receipt)
   expect(c.messages.at(-1)?.rawText).toContain('CodexHost 接手已移除')
@@ -418,7 +425,7 @@ it('keeps the model selected by main on handoff, including a draft restored befo
 
 it('relays into agy and onwards from agy when each quota runs out', async () => {
   changeHandoff(id, { auto: true })
-  store().updateHandoff(id, { handoffOrder: ['codex', 'agy', 'claude-local', 'claude-code'] })
+  setOrder(['codex', 'agy', 'claude-local', 'claude-code'])
   handoff.mockResolvedValueOnce({ target: 'agy', skipped: [] })
   const first = failed(store().beginRun(id))
   store().applyRuntimeRunStatus(first)
