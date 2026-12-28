@@ -190,6 +190,7 @@ async function bindTrustedConversationWorkspace(
   bindings: Map<string, WorkspaceRef>,
   conversationId: string,
   requested: WorkspaceRef | undefined,
+  deferLocalBinding = false,
 ): Promise<WorkspaceRef> {
   const isDesk = conversationId.startsWith('owner-desk-')
   if (isDesk) {
@@ -255,7 +256,7 @@ async function bindTrustedConversationWorkspace(
   }
 
   const trusted = { kind: 'local' as const, path: candidate.workspacePath }
-  bindings.set(conversationId, trusted)
+  if (!deferLocalBinding) bindings.set(conversationId, trusted)
   return trusted
 }
 
@@ -305,13 +306,18 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
 
   function resumeScope(id: string) {
     const { workspacePath: path, generation } = deps.getActiveLocalWorkspace()
-    const binding = conversationWorkspaceBindings.get(id)
-    if (!path || (binding && (binding.kind !== 'local' || binding.path !== path)))
-      throw Error('请返回会话所属项目')
+    if (!path) throw Error('请返回会话所属项目')
+    const checkBinding = () => {
+      const binding = conversationWorkspaceBindings.get(id)
+      if (binding && (binding.kind !== 'local' || binding.path !== path))
+        throw Error('请返回会话所属项目')
+    }
+    checkBinding()
     return {
       id,
       path,
       check: () => {
+        checkBinding()
         const current = deps.getActiveLocalWorkspace()
         if (current.workspacePath !== path || current.generation !== generation)
           throw Error('项目已切换，请重新核对')
@@ -386,6 +392,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         conversationWorkspaceBindings,
         resolvedConversationId,
         payload.workspaceRef,
+        !!resume,
       )
       if (
         reading &&
@@ -432,6 +439,11 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       console.info(`[AgentIPC] 图片附件已接收: ${formatImageAttachmentDiagnostics(payload.images)}`)
     }
     const submit = async (message: string, resumeAttempt?: ResumeAttempt) => {
+      if (resumeAttempt) {
+        // Only bind after verifying the parent and claiming its exact records.
+        resumeAttempt.check()
+        conversationWorkspaceBindings.set(resolvedConversationId, trustedWorkspaceRef)
+      }
       const machineAccess = noTools
         ? undefined
         : await deps.issueMachineAccess?.(resolvedConversationId, trustedWorkspaceRef)
@@ -455,7 +467,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           sessionCompatibilityFingerprint: payload.sessionCompatibilityFingerprint,
           configuration: payload.configuration,
           workspaceRef: trustedWorkspaceRef,
-          continuity: payload.continuity,
+          continuity: resumeAttempt ? undefined : payload.continuity,
           ...(payload.reviewContext ? { reviewContext: payload.reviewContext } : {}),
           ...(machineAccess ? { machineAccess } : {}),
         },

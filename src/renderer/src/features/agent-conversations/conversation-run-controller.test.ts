@@ -817,3 +817,17 @@ it('recognizes an idempotent receipt from a second window without aborting the f
   expect(agentApi.abort).not.toHaveBeenCalled()
   expect(store.enqueueMessage).not.toHaveBeenCalled()
 })
+
+it('keeps renderer history and the draft out of a resume IPC payload', async () => {
+  const { controller, agentApi } = createHarness(
+    createConversation({
+      messages: [
+        { id: 'previous', role: 'user', rawText: 'previous-user-text', content: [], timestamp: 1 },
+      ],
+    }),
+  )
+  await controller.send('unsent-draft', undefined, idleResume)
+  const payload = agentApi.sendMessage.mock.calls[0][1]
+  expect(payload).not.toHaveProperty('continuity')
+  expect(JSON.stringify(payload)).not.toMatch(/unsent-draft|previous-user-text/)
+})

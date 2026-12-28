@@ -39,6 +39,14 @@ function evidence(kind: HandoffKind, { type, data }: AgentRuntimeEvent): Result 
   } | null
   const claude = kind === 'claude-code' || kind === 'claude-local'
   if (type === 'error') {
+    // Studio Key rejects a missing key before launch. Own-login can emit
+    // AUTH_REQUIRED during a query, but SDK resolution precedes prompt input.
+    if (kind === 'claude-code' && body?.code === 'AUTH_REQUIRED') return 'restart'
+    if (
+      kind === 'claude-local' &&
+      (body?.code === 'CLAUDE_SDK_MISSING' || body?.code === 'CLAUDE_SDK_INTEGRITY_FAILED')
+    )
+      return 'restart'
     if (
       claude &&
       (body?.code === 'native_scheduling_state_detected' ||
@@ -106,7 +114,9 @@ export class ResumeAttempt {
   }
 
   failed(error?: unknown) {
-    const notSubmitted = !this.backend || error instanceof ClaudeRuntimeUnavailableError
+    const notSubmitted =
+      !this.backend ||
+      (this.backend === 'claude-code' && error instanceof ClaudeRuntimeUnavailableError)
     this.finish(notSubmitted ? 'restart' : 'resume-unknown', error)
   }
 
@@ -142,6 +152,7 @@ function failure(error: unknown): AgentCommandResult {
 export class RestartResume {
   private suspended = false
   private readonly active = new Map<string, ResumeAttempt>()
+  private readonly settling = new Set<Promise<AgentCommandResult>>()
   private readonly operations = new Map<
     string,
     { key: string; result: Promise<AgentCommandResult> }
@@ -174,30 +185,42 @@ export class RestartResume {
     return verify
   }
 
-  private async item(row: WatchRecord, path: string): Promise<InterruptedDelegation> {
-    const { id, child, origin, at = 0 } = row
-    const base = { id, child, origin, at }
-    const review = (reason: InterruptedDelegation['reason']): InterruptedDelegation => ({
-      ...base,
-      action: 'review',
-      reason,
-    })
-    if (row.outcome === 'resume-unknown') return review('unknown')
+  private async items(rows: WatchRecord[], path: string): Promise<InterruptedDelegation[]> {
     // The broker has no read-only grant scoped to a remote turn.
-    if (origin === 'codexhost' || !this.enabled()) return review('authorization')
-    if (child === row.parent || !this.owned(child, path)) return review('missing')
-    const view = await this.open.inspect(child, path).catch(() => null)
-    if (!view || !this.owned(child, path)) return review('missing')
-    const latest = this.state()?.latestRunId(child)
-    if (!latest || !view.lastRunId) return review('missing')
-    if (latest !== row.turn || view.lastRunId !== row.turn) return review('advanced')
-    return { ...base, action: 'ready' }
+    const views = await Promise.all(
+      rows.map((row) =>
+        row.outcome === 'restart' &&
+        row.origin === 'local' &&
+        this.enabled() &&
+        row.child !== row.parent &&
+        this.owned(row.child, path)
+          ? this.open.inspect(row.child, path).catch(() => null)
+          : null,
+      ),
+    )
+    // Recheck all heads together after the slowest renderer response.
+    return rows.map((row, i) => {
+      const { id, child, origin, at = 0 } = row
+      const base = { id, child, origin, at }
+      const review = (reason: InterruptedDelegation['reason']): InterruptedDelegation => ({
+        ...base,
+        action: 'review',
+        reason,
+      })
+      if (row.outcome === 'resume-unknown') return review('unknown')
+      if (origin === 'codexhost' || !this.enabled()) return review('authorization')
+      const latest = this.state()?.latestRunId(child)
+      const view = views[i]
+      if (!latest || !view?.lastRunId || !this.owned(child, path)) return review('missing')
+      if (latest !== row.turn || view.lastRunId !== row.turn) return review('advanced')
+      return { ...base, action: 'ready' }
+    })
   }
 
   async query(scope: ResumeScope) {
     const verify = await this.parent(scope)
     const rows = await this.open.records.interrupted(scope.id)
-    const items = await Promise.all(rows.map((row) => this.item(row, scope.path)))
+    const items = await this.items(rows, scope.path)
     verify()
     return { items }
   }
@@ -229,9 +252,7 @@ export class RestartResume {
     if (
       !rows.length ||
       rows.length !== ids.length ||
-      (await Promise.all(rows.map((row) => this.item(row, path)))).some(
-        (item) => item.action !== 'ready',
-      )
+      (await this.items(rows, path)).some((item) => item.action !== 'ready')
     )
       throw new DelegationRefusal('stale', '请打开会话核对，无法续接所选轮次')
     const check = () => {
@@ -251,6 +272,27 @@ export class RestartResume {
         throw new DelegationRefusal('busy', '会话正忙')
       if (this.state()?.getRun(id, runId)) throw Error('续接轮次已存在')
     }
+    // A claim already writing to disk can outlive the queue snapshot taken
+    // by shutdown. Include its follow-up settlement, never a pending inspect.
+    idle()
+    const pending = this.claimAndSubmit(id, ids, runId, idle, check, submit)
+    this.settling.add(pending)
+    try {
+      return await pending
+    } finally {
+      this.settling.delete(pending)
+    }
+  }
+
+  private async claimAndSubmit(
+    id: string,
+    ids: string[],
+    runId: string,
+    idle: () => void,
+    check: () => void,
+    submit: Submission,
+  ) {
+    const records = this.open.records
     const claimed = await records.claimResume(id, ids, runId, idle)
     const attempt = new ResumeAttempt(id, runId, claimed, check)
     try {
@@ -301,5 +343,9 @@ export class RestartResume {
   suspend() {
     this.suspended = true
     for (const [id, attempt] of this.active) this.end(id, attempt.runId)
+  }
+
+  async drain() {
+    await Promise.allSettled(this.settling)
   }
 }

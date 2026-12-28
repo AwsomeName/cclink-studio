@@ -1189,3 +1189,18 @@ it.each(['before-send', 'disconnect', 'accepted', 'returned'] as const)(
     }
   },
 )
+
+it('recognizes the built-in Claude preflight refusal even when sendMessage resolves', async () => {
+  const { ResumeAttempt } = await import('../session-delegation/restart-resume')
+  const conversationId = 'agent-1-parent'
+  const runId = 'resume'
+  const attempt = new ResumeAttempt(conversationId, runId, [], () => {})
+  const backend = new LocalClaudeCodeBackend({} as never, {} as never, {} as never, {} as never, {
+    credentialMode: 'studio-api-key',
+  })
+  backend.onEvent((type, data) => attempt.event({ conversationId, runId, type, data }))
+  attempt.dispatch('claude-code', { conversationId, runId } as never)
+  await backend.sendMessage('resume', { conversationId, runId })
+  attempt.returned()
+  expect((await attempt.result).outcome).toBe('restart')
+})

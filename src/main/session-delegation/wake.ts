@@ -792,6 +792,7 @@ export class DelegationWake {
       } finally {
         clearTimeout(timer)
       }
+      await this.resumptions.drain()
       await this.open.records.flush()
     })()
     return this.suspension

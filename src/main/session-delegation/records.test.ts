@@ -534,3 +534,46 @@ it.each(['claimed-resume', 'registered', 'received', 'before-settlement', 'evict
       JSON.stringify({ version: 2, relations: [], wakes: [] }),
     ),
 )
+
+it('drains a settlement queued after shutdown started during the claim write', () =>
+  onDisk(
+    async (file) => {
+      const { fixture } = await import('./local-test-fixture')
+      const { open, c, state } = await fixture(file)
+      await state.finishRun(c.id, c.runId, 'succeeded')
+      await state.beginRun({ conversationId: child, runId: 'turn', workspaceKey: c.path })
+      await state.finishRun(child, 'turn', 'succeeded')
+      const {
+        added: [row],
+      } = await track(open.records, 'turn')
+      await open.records.transition([row.id], ['pending'], 'restart')
+      const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+      let frozen!: Promise<void>
+      const order: string[] = []
+      vi.mocked(rename)
+        .mockImplementationOnce(async (from, to) => {
+          frozen = open.wake.suspend().then(() => {
+            order.push('frozen')
+          })
+          await actual.rename(from, to)
+        })
+        .mockImplementationOnce(async (from, to) => {
+          await actual.rename(from, to)
+          order.push('settled')
+        })
+      const submit = vi.fn()
+      const result = await open.wake.resumptions.send(
+        { ...c, check: () => {} },
+        'resume',
+        { operationId: 'op', ids: [row.id] },
+        submit,
+      )
+      await frozen
+      expect(result.success).toBe(false)
+      expect(submit).not.toHaveBeenCalled()
+      expect((await disk(file)).wakes[0].outcome).toBe('restart')
+      expect(order).toEqual(['settled', 'frozen'])
+      open.dispose()
+    },
+    JSON.stringify({ version: 2, relations: [], wakes: [] }),
+  ))

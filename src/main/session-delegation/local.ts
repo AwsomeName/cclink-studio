@@ -224,7 +224,10 @@ export class LocalDelegation {
     if (interrupt) await this.records.assertInterruptTarget(c.id, id)
     const runId = this.state.latestRunId(id)
     this.checkTurn(id, expected)
-    const view = await this.open.inspect(id, c.path)
+    const view = await this.open.inspect(id, c.path).catch((error) => {
+      this.checkTurn(id, expected)
+      throw error
+    })
     this.check(c)
     this.checkTurn(id, expected)
     if (!view)
@@ -251,7 +254,7 @@ export class LocalDelegation {
     c: LocalCaller,
     id: string,
     expected: string | null | undefined = this.expected(c, id),
-    consume = true,
+    consume: boolean | 'defer' = true,
   ) {
     c = this.scoped(c)
     const { view, run, harness } = await this.target(c, id, false, expected)
@@ -259,8 +262,8 @@ export class LocalDelegation {
     this.checkTurn(id, expected)
     const snapshot = this.snapshot(c, id, { view, run, harness })
     this.checkTurn(id, expected)
-    if (consume) this.open.wake.read(c.id, id, run?.runId, snapshot.status)
-    else if (run) this.open.wake.status(id, run.runId, snapshot.status)
+    if (consume === true) this.open.wake.read(c.id, id, run?.runId, snapshot.status)
+    else if (consume === false && run) this.open.wake.status(id, run.runId, snapshot.status)
     return snapshot
   }
   private snapshot(
@@ -366,14 +369,20 @@ export class LocalDelegation {
         return [id, expected ?? this.state.latestRunId(id) ?? null] as const
       }),
     )
+    const bound = [...turns.keys()].filter((id) => this.expected(c, id) !== undefined)
     const targets = [...turns].flatMap(([id, turn]) => this.waitTarget(c, id, turn) ?? [])
     const lease = this.open.reserveWait({ id: c.id, turn: c.runId }, targets, c.signal)
     try {
-      const snapshots = await this.waitReserved(c, turns, options, lease)
+      const snapshots = await this.waitReserved(c, turns, options, lease, bound.length > 0)
       // A takeover can cancel an outstanding inspect, or a sibling can
       // finish after this member has already returned its terminal snapshot.
-      for (const [id, turn] of turns)
-        if (this.expected(c, id) !== undefined) this.checkTurn(id, turn)
+      if (bound.length) {
+        this.check(c)
+        for (const id of bound) this.checkTurn(id, turns.get(id))
+        // Commit reads only once the entire bound batch can be returned.
+        for (const { sessionId, status } of snapshots)
+          this.open.wake.read(c.id, sessionId, turns.get(sessionId) ?? undefined, status)
+      }
       return snapshots
     } finally {
       lease.release()
@@ -384,6 +393,7 @@ export class LocalDelegation {
     turns: Map<string, string | null>,
     options: WaitOptions,
     lease: LocalWaitLease,
+    deferConsumption = false,
   ) {
     return waitForSessions(
       [...turns.keys()].map((id) => meta(id, c.path)),
@@ -412,7 +422,12 @@ export class LocalDelegation {
               turns.set(sessionId, node.turn)
             }
           }
-          return this.read({ ...c, signal }, sessionId, turns.get(sessionId))
+          return this.read(
+            { ...c, signal },
+            sessionId,
+            turns.get(sessionId),
+            deferConsumption ? 'defer' : true,
+          )
         },
         subscribe: (notify) => this.open.subscribe(notify),
         settle: lease.settle,

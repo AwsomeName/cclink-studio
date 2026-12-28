@@ -296,3 +296,91 @@ it('allows an indexed ordinary parent after history eviction but rejects conflic
   await expect(resume.query({ ...scope, id })).rejects.toThrow('项目')
   open.dispose()
 })
+
+it('does not consume any terminal row when a bound member advances during a sibling read', async () => {
+  const { resume, scope, request, submit, service, caller, open, state, inspect, advance } =
+    await setup()
+  await resume.send(scope, runId, request, submit)
+  const sibling = 'agent-3-sibling'
+  await state.beginRun({ conversationId: sibling, runId: 'other', workspaceKey: scope.path })
+  await state.finishRun(sibling, 'other', 'succeeded')
+  const {
+    added: [row],
+  } = await open.records.trackBatch({
+    parent: scope.id,
+    members: [{ child: sibling, turn: 'other', origin: 'local', kind: 'delegated' }],
+  })
+  await open.records.transition([row.id], ['pending'], 'restart')
+  const original = inspect.getMockImplementation()!
+  inspect.mockImplementation(async (id, path) => {
+    if (id === sibling) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await advance('new')
+    }
+    return original(id, path)
+  })
+  const consume = vi.spyOn(open.records, 'consume')
+  await expect(service.wait(caller, [child, sibling], {})).rejects.toMatchObject({
+    reason: 'stale',
+  })
+  expect(consume).not.toHaveBeenCalled()
+  expect(await open.records.interrupted(scope.id)).toContainEqual(
+    expect.objectContaining({ id: row.id }),
+  )
+  open.dispose()
+})
+
+it.each([
+  ['claude-code', 'AUTH_REQUIRED', 'restart'],
+  ['claude-local', 'AUTH_REQUIRED', 'resume-unknown'],
+  ['claude-local', 'CLAUDE_SDK_MISSING', 'restart'],
+  ['claude-local', 'CLAUDE_SDK_INTEGRITY_FAILED', 'restart'],
+] as const)(
+  'distinguishes %s startup rejection from runtime failure (%s)',
+  async (kind, code, outcome) => {
+    const conversationId = 'agent-1-parent'
+    const attempt = new ResumeAttempt(conversationId, runId, [], () => {})
+    attempt.dispatch(kind, receipt(conversationId))
+    attempt.event({ conversationId, runId, type: 'error', data: { code, operation: 'message' } })
+    attempt.returned()
+    expect((await attempt.result).outcome).toBe(outcome)
+  },
+)
+
+it('rechecks earlier query results after a delayed sibling and rejects a changed turn even on inspect failure', async () => {
+  const { open, scope, state, resume, inspect, advance, request, submit, service, caller } =
+    await setup()
+  const sibling = 'agent-3-sibling'
+  await state.beginRun({ conversationId: sibling, runId: 'other', workspaceKey: scope.path })
+  await state.finishRun(sibling, 'other', 'succeeded')
+  const {
+    added: [row],
+  } = await open.records.trackBatch({
+    parent: scope.id,
+    members: [{ child: sibling, turn: 'other', origin: 'local', kind: 'observed' }],
+  })
+  await open.records.transition([row.id], ['pending'], 'restart')
+  const original = inspect.getMockImplementation()!
+  inspect.mockImplementation(async (id, path) => {
+    if (id === sibling) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await advance('next')
+    }
+    return original(id, path)
+  })
+  const { items } = await resume.query(scope)
+  expect(items.find((item) => item.id === request.ids[0])).toMatchObject({
+    action: 'review',
+    reason: 'advanced',
+  })
+  inspect.mockImplementation(original)
+  expect((await resume.send(scope, runId, { ...request, ids: [row.id] }, submit)).success).toBe(
+    true,
+  )
+  inspect.mockImplementationOnce(async () => {
+    await state.beginRun({ conversationId: sibling, runId: 'another', workspaceKey: scope.path })
+    throw Error('timeout')
+  })
+  await expect(service.read(caller, sibling)).rejects.toMatchObject({ reason: 'stale' })
+  open.dispose()
+})

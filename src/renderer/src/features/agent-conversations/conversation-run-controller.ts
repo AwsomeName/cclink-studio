@@ -550,6 +550,7 @@ export function createConversationRunController({
       )
       if (delegationResume) {
         payload.delegationResume = delegationResume
+        delete payload.continuity
         delete payload.reviewContext
       }
       if (resume) payload.resendOf = resume.resendOf

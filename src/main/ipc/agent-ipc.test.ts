@@ -905,6 +905,7 @@ it('checks trusted project, bounded ids, and issues only the main-generated resu
   const delegationResume = { operationId: 'op', ids: [row.id] }
   const payload = {
     message: 'INJECTED',
+    continuity: { recentMessages: [{ role: 'user', text: 'FORGED' }], tasks: [] },
     workspaceRef: { kind: 'local', path: c.path },
     runId: 'resume',
     delegationResume,
@@ -929,6 +930,43 @@ it('checks trusted project, bounded ids, and issues only the main-generated resu
     'studio_delegate_read ' + child + ' · 轮次 ' + turn,
   )
   expect(sendMessage.mock.calls[0][2].interactiveLocalMessage).toBe(true)
+  expect(sendMessage.mock.calls[0][2].continuity).toBeUndefined()
+  expect(sendMessage.mock.calls[0][2]).not.toHaveProperty('resumeOperationId')
+  expect(a.resumeOperationId).toBe(delegationResume.operationId)
   expect(await get(sender, c.id)).toEqual({ items: [] })
+  open.dispose()
+})
+
+it('does not bind a foreign conversation to the wrong project on a refused resume', async () => {
+  const { fixture } = await import('../session-delegation/local-test-fixture')
+  const deps = createDeps()
+  const { open, c, state } = await fixture(undefined, '/tmp/project')
+  await state.finishRun(c.id, c.runId, 'succeeded')
+  const {
+    added: [row],
+  } = await open.records.trackBatch({
+    parent: c.id,
+    members: [{ child: 'agent-2-other', turn: 't', origin: 'local', kind: 'observed' }],
+  })
+  await open.records.transition([row.id], ['pending'], 'restart')
+  registerAgentIpc({ ...deps, resumptions: open.wake.resumptions } as never)
+  const sender = { sender: 'trusted' }
+  const send = mockIpcMain.handlers.get('agent:sendMessage')!
+  const get = mockIpcMain.handlers.get('agent:getInterruptedDelegations')!
+  const dismiss = mockIpcMain.handlers.get('agent:dismissInterruptedDelegations')!
+  deps.setCurrentWorkspacePath('/other')
+  await expect(get(sender, c.id)).rejects.toThrow('项目')
+  await expect(dismiss(sender, c.id, [row.id])).rejects.toThrow('项目')
+  expect(
+    await send(sender, c.id, {
+      message: 'ignored',
+      workspaceRef: { kind: 'local', path: '/other' },
+      runId: 'r',
+      delegationResume: { ids: [row.id], operationId: 'op' },
+    }),
+  ).toMatchObject({ success: false })
+  expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
+  deps.setCurrentWorkspacePath(c.path)
+  expect((await get(sender, c.id)).items).toMatchObject([{ id: row.id }])
   open.dispose()
 })
