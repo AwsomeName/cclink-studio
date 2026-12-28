@@ -1,3 +1,5 @@
+import { hostDraftSelection } from './draft-harness'
+import { writingMessage, useWritingContext } from '../promotion/writing-context'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { useToastStore } from '../../components/common/Toast'
 import { useHandoffTimeline } from './HostHandoff'
@@ -26,7 +28,6 @@ import {
   CODEXHOST_HARNESS_LABEL,
   MAX_CODEXHOST_MESSAGE_LENGTH,
   CODEXHOST_IMAGE_HARNESSES,
-  NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
   hasCodexHostStream,
@@ -269,9 +270,6 @@ function CodexHostController({
   }, [sessionId, unreadTurn])
   const workspaceKey = workspaceRefKey(workspaceRef)!
   const choice = useCodexHostSessionStore((state) => state.draftHarness[workspaceKey])
-  const draftChoice = choice?.path === workspaceRef.path ? choice : undefined
-  const harness = draftChoice?.id ?? 'codex'
-  const acknowledged = draftChoice?.acknowledgedGeneration === generation
   const pendingChoice = useCodexHostSessionStore((state) =>
     sessionId ? state.pendingHarnesses[sessionId] : undefined,
   )
@@ -283,7 +281,12 @@ function CodexHostController({
   // Asked while the link was only being checked: a "no" then says nothing about the Host.
   const [handoffUnsettled, setHandoffUnsettled] = useState(false)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
-  const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
+  const { draftChoice, harness, acknowledged, options } = hostDraftSelection(
+    workspaceRef,
+    choice,
+    generation,
+    external,
+  )
   const permission = useStudioPermission()
   const fullAccess = permission.permissionMode === 'full'
   const [probeError, setProbeError] = useState('')
@@ -325,7 +328,7 @@ function CodexHostController({
             result.value.canHandoff === false && !(online && liveLink.current === 'online'),
           )
           const available = result.value.harnesses ?? []
-          setExternal(available.filter((option) => option.id !== 'codex'))
+          setExternal(available)
         })
         .catch(() => {
           if (!current) return
@@ -516,7 +519,12 @@ function CodexHostController({
       (store.terminalMounts[draftKey] ?? NO_MOUNTS) !== mounted
     )
       return
-    const message = hostDraftText(sourceDraft, mounted)
+    const context = useWritingContext.getState()
+    const message = writingMessage(
+      hostDraftText(sourceDraft, mounted),
+      sessionId ?? '',
+      workspaceRef,
+    )
     const attached = images
     if ((!message && attached.length === 0) || !canSend) return
     if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
@@ -706,6 +714,17 @@ function CodexHostController({
           isCurrent() &&
           initialSelection === sessionId &&
           codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === sessionId
+        if (
+          createdId &&
+          context?.binding &&
+          context.conversationId === '' &&
+          message.includes('〔写稿上下文') &&
+          context === useWritingContext.getState() &&
+          bind
+        ) {
+          localStorage.setItem(context.binding, createdId)
+          useWritingContext.setState({ conversationId: createdId })
+        }
         if (createdId) store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
         // A receipt can consume the submitted choice even if its tab is no longer active.
         if (consumed) {

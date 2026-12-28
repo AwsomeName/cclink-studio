@@ -1,5 +1,6 @@
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import {
   bodyFramework,
   manuscriptPath,
@@ -30,14 +31,14 @@ export function WritingPage() {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   if (
     !projectRef ||
-    tab?.workspaceRef?.kind !== 'local' ||
-    tab.workspaceRef.path !== projectRef.path ||
+    !tab?.workspaceRef ||
+    !sameWorkspaceIdentity(tab.workspaceRef, projectRef) ||
     tab.promotionStage !== 'drafts'
   )
     return null
   return <Page key={tab.id} tab={tab} workspaceRef={projectRef} />
 }
-function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: LocalWorkspaceRef }) {
+function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: ProjectRef }) {
   const { index, refresh, error, path, packet, choose, topicId } = useWriting(ref)
   const { scheduled } = useWritingPlan(ref)
   const committing = useWorkspaceStore((s) => s.committing)
@@ -121,7 +122,7 @@ function Editor({
   packet,
   topic,
 }: {
-  workspaceRef: LocalWorkspaceRef
+  workspaceRef: ProjectRef
   tab: Tab
   writing: WritingTabRef
   packet: WritingPacket
@@ -145,6 +146,10 @@ function Editor({
     if (!outline) return
     edit('body', bodyFramework(outline))
     switchMode('body')
+    if (ref.kind === 'remote') {
+      const updated = useTabStore.getState().getActiveTab()
+      if (updated?.id === tab.id) void save(updated)
+    }
   }
   const final = index?.drafts.find((d) => manuscriptPath(d) === manuscriptPath(w))?.final
   useLayoutEffect(() => {
@@ -216,6 +221,9 @@ function Editor({
         })}
       </header>
       <div className="pw-scroll">
+        {ref.kind === 'remote' && (
+          <p>远程正文只读，请在右侧远程会话中写稿或改稿。大纲保存和正文框架同步也由该会话执行。</p>
+        )}
         <fieldset disabled={busy} className="pw-sheet" data-writing-tab-id={tab.id}>
           <small>{platform.style}</small>
           {inOutline ? (
@@ -242,6 +250,7 @@ function Editor({
               className="pw-body"
               ref={area}
               aria-label="正文 Markdown"
+              readOnly={ref.kind === 'remote'}
               placeholder={'专注写' + platform.name + '正文，可从左栏插入素材…'}
               value={body}
               onSelect={(e) => point(node, e.currentTarget.selectionEnd)}
@@ -255,7 +264,12 @@ function Editor({
             <div className="pw-sync">
               {confirmedBody === body ? (
                 <>
-                  <span>正文已有内容，替换将丢弃当前正文中的手写内容。保存后才会写入文件。</span>
+                  <span>
+                    正文已有内容，替换将丢弃当前正文中的手写内容。
+                    {ref.kind === 'remote'
+                      ? '确认后将发送给远程会话写入。'
+                      : '保存后才会写入文件。'}
+                  </span>
                   <button onClick={() => setConfirmedBody(undefined)}>取消</button>
                   <button className="pw-primary" onClick={generate}>
                     替换正文框架

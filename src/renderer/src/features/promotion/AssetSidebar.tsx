@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import {
   ASSET_LIBRARY,
   FEATURE_DOCUMENT,
@@ -14,7 +14,7 @@ function stats(counts: Record<AssetKind, number>) {
   return `效果图 ${counts.image} · 动图 ${counts.gif} · 视频 ${counts.video}`
 }
 
-export function AssetSidebar({ workspaceRef }: { workspaceRef: LocalWorkspaceRef }) {
+export function AssetSidebar({ workspaceRef }: { workspaceRef: ProjectRef }) {
   const { library, busy, error, filter, drafts, run, select, showPreview, preview } =
     useAssetLibrary(workspaceRef)
   const [creating, setCreating] = useState(false)

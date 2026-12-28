@@ -1,16 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { topicPlanSchema } from '../../shared/promotion-topics'
+
 import { verifyPromotionAsset } from './promotion-assets'
 import { ASSET_LIBRARY } from '../../shared/promotion-assets'
 import {
   manuscriptPath,
   manuscriptRoot,
-  newNode,
-  outlineMarkdown,
-  scheduledWritingId,
-  topicSchema,
+  initialOutline,
+  mergeWritingTopics,
+  writingFolder,
   writingFiles,
   writingIndexSchema,
   writingInputSchema,
@@ -20,16 +19,9 @@ import {
   type WritingPacket,
   type WritingResult,
   type WritingTarget,
-  type WritingTopic,
 } from '../../shared/promotion-writing'
 import type { FileService } from './file-service'
-import {
-  isEnoent,
-  isRecord,
-  resolveSafeFile,
-  resolveSafeSubdir,
-  withFeatureLock,
-} from './product-fs-guard'
+import { isEnoent, resolveSafeFile, resolveSafeSubdir, withFeatureLock } from './product-fs-guard'
 
 const indexName = '写稿.json'
 const scheduleName = '选题与排期.json'
@@ -37,39 +29,6 @@ const limit = 8 * 1024 * 1024
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const conflict = (name: string) =>
   Object.assign(Error(name + ' 已在其他位置修改，请刷新后核对。'), { code: 'CONFLICT' })
-function schedule(content: string) {
-  const value: unknown = JSON.parse(content)
-  // Versioned plans must pass the same validation as S02. Legacy lists are read-only.
-  if (isRecord(value) && 'version' in value) topicPlanSchema.parse(value)
-  const rows = isRecord(value)
-    ? (value.scheduled ?? value.scheduledTopics ?? value.topics ?? value.themes)
-    : value
-  if (!Array.isArray(rows)) throw Error('排期格式不正确')
-  const topics: WritingTopic[] = []
-  for (const row of rows) {
-    if (!isRecord(row)) continue
-    const feature = row.feature ?? row.featureFolder ?? row.featureId ?? row.folder
-    const topic = topicSchema.safeParse({
-      id: scheduledWritingId(String(row.id ?? row.topicId ?? row.title)),
-      title: row.title,
-      scheduled: true,
-      featureFolder: feature || undefined,
-      date: row.date ?? row.scheduledDate,
-      angle: row.angle,
-    })
-    if (topic.success) topics.push(topic.data)
-  }
-  const selected =
-    isRecord(value) && typeof value.draftTopicId === 'string'
-      ? scheduledWritingId(value.draftTopicId)
-      : undefined
-  return {
-    topics,
-    skipped: rows.length - topics.length,
-    selected: topics.find((t) => t.id === selected)?.id,
-  }
-}
-
 export async function runPromotionWriting(
   fs: FileService,
   input: WritingInput,
@@ -144,29 +103,14 @@ export async function runPromotionWriting(
           throw Error('宣发/写稿.json 损坏或版本不支持。已保留原文件，请检查后重试。')
         }
       }
-      // Scheduled topics are read-only. Keep a fallback only for ones that already own a folder.
-      const topics = new Map<string, WritingTopic>()
-      const owners = new Set(index.drafts.map((d) => d.topicId))
-      for (const topic of index.topics) {
-        if (!topic.scheduled) topics.set(topic.id, topic)
-        else if (owners.has(topic.id)) {
-          // A removed schedule no longer supplies a date, but never orphan the user's files.
-          topics.set(topic.id, { ...topic, scheduled: false, date: undefined })
-        }
-      }
-      let warning: string | undefined
-      let selected: string | undefined
+      let plan: string | undefined
+      let unreadable = false
       try {
-        const plan = await optional(scheduleName)
-        if (plan) {
-          const result = schedule(plan.content)
-          selected = result.selected
-          for (const topic of result.topics) topics.set(topic.id, topic)
-          if (result.skipped) warning = '部分排期主题格式无效，已跳过。'
-        }
+        plan = (await optional(scheduleName))?.content
       } catch {
-        warning = '无法读取宣发/选题与排期.json，请检查格式与目录权限。'
+        unreadable = true
       }
+      const { topics, warning, selected } = mergeWritingTopics(index, plan, unreadable)
       const persist = async () => {
         const saved = writingIndexSchema.parse({
           ...index,
@@ -222,26 +166,13 @@ export async function runPromotionWriting(
         if (found)
           return ok({ target: { platformId, folder: found.folder }, packet: await read(found) })
         if (snapshot) await fs.assertReplaceable(await file(['宣发'], indexName))
-        const slug = Array.from(topic.title.replace(/[/\\:*?"<>|.\s]+/gu, '-'))
-          .slice(0, 36)
-          .join('')
-        const folder = slug + '-' + randomUUID().slice(0, 8)
+        const folder = writingFolder(topic, randomUUID())
         const target = { folder, platformId }
         const parts = manuscriptPath(target).split('/')
         await directory(parts.slice(0, 2))
         current()
         await fs.mkdir(join(workspacePath, ...parts), false)
-        await write(
-          parts,
-          writingFiles.outline,
-          outlineMarkdown({
-            title: topic.title,
-            audience: '',
-            angle: topic.angle?.replace(/[\r\n]+/g, ' ') ?? '',
-            nodes: [newNode()],
-          }),
-          null,
-        )
+        await write(parts, writingFiles.outline, initialOutline(topic), null)
         await write(parts, writingFiles.body, '', null)
         index.drafts.push({ ...target, topicId: topic.id })
         await persist()

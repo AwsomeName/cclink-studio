@@ -1,3 +1,4 @@
+import { topicPlanSchema } from './promotion-topics'
 import { z } from 'zod'
 import { fsPathSchema } from './ipc/fs-schema'
 import { assetKind, assetNameSchema } from './promotion-assets'
@@ -223,4 +224,82 @@ export function bodyFramework(outline: Outline) {
       ...outline.nodes.flatMap((n) => ['## ' + n.heading, n.points, ...n.assets.map(mediaLink)]),
     ].join('\n\n') + '\n'
   )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+function schedule(content: string) {
+  const value: unknown = JSON.parse(content)
+  // Versioned plans must pass the same validation as S02. Legacy lists are read-only.
+  if (isRecord(value) && 'version' in value) topicPlanSchema.parse(value)
+  const rows = isRecord(value)
+    ? (value.scheduled ?? value.scheduledTopics ?? value.topics ?? value.themes)
+    : value
+  if (!Array.isArray(rows)) throw Error('排期格式不正确')
+  const topics: WritingTopic[] = []
+  for (const row of rows) {
+    if (!isRecord(row)) continue
+    const feature = row.feature ?? row.featureFolder ?? row.featureId ?? row.folder
+    const topic = topicSchema.safeParse({
+      id: scheduledWritingId(String(row.id ?? row.topicId ?? row.title)),
+      title: row.title,
+      scheduled: true,
+      featureFolder: feature || undefined,
+      date: row.date ?? row.scheduledDate,
+      angle: row.angle,
+    })
+    if (topic.success) topics.push(topic.data)
+  }
+  const selected =
+    isRecord(value) && typeof value.draftTopicId === 'string'
+      ? scheduledWritingId(value.draftTopicId)
+      : undefined
+  return {
+    topics,
+    skipped: rows.length - topics.length,
+    selected: topics.find((t) => t.id === selected)?.id,
+  }
+}
+
+export function mergeWritingTopics(index: WritingIndex, plan?: string, unreadable = false) {
+  // Scheduled topics are read-only. Keep a fallback only for ones that already own a folder.
+  const topics = new Map<string, WritingTopic>()
+  const owners = new Set(index.drafts.map((d) => d.topicId))
+  for (const topic of index.topics) {
+    if (!topic.scheduled) topics.set(topic.id, topic)
+    else if (owners.has(topic.id)) {
+      // A removed schedule no longer supplies a date, but never orphan the user's files.
+      topics.set(topic.id, { ...topic, scheduled: false, date: undefined })
+    }
+  }
+  let warning: string | undefined
+  let selected: string | undefined
+  try {
+    if (unreadable) throw Error()
+    if (plan !== undefined) {
+      const result = schedule(plan)
+      selected = result.selected
+      for (const topic of result.topics) topics.set(topic.id, topic)
+      if (result.skipped) warning = '部分排期主题格式无效，已跳过。'
+    }
+  } catch {
+    warning = '无法读取宣发/选题与排期.json，请检查格式与目录权限。'
+  }
+  return { topics, warning, selected }
+}
+export function initialOutline(topic: WritingTopic) {
+  return outlineMarkdown({
+    title: topic.title,
+    audience: '',
+    angle: topic.angle?.replace(/[\r\n]+/g, ' ') ?? '',
+    nodes: [newNode()],
+  })
+}
+export function writingFolder(topic: WritingTopic, uuid: string) {
+  const slug = Array.from(topic.title.replace(/[/\\:*?"<>|.\s]+/gu, '-'))
+    .slice(0, 36)
+    .join('')
+  const folder = slug + '-' + uuid.slice(0, 8)
+  return folder
 }

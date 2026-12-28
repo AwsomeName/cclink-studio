@@ -1,4 +1,5 @@
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import { promotionKey } from './promotion-store'
+import type { ProjectRef } from '@shared/workspace-ref'
 import { weekdayOf } from '../workspace-open/diary-calendar-store'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { TopicCalendar, TopicStatus } from './TopicCalendar'
@@ -8,10 +9,10 @@ import './topics.css'
 
 export function TopicTab() {
   const { projectRef } = useProjectNavigationScope()
-  return projectRef ? <Plan key={projectRef.path} workspace={projectRef} /> : null
+  return projectRef ? <Plan key={promotionKey(projectRef)} workspace={projectRef} /> : null
 }
 
-function Plan({ workspace }: { workspace: LocalWorkspaceRef }) {
+function Plan({ workspace }: { workspace: ProjectRef }) {
   const state = useTopicPlan(workspace)
   const { data, view, filter, busy, error, run, change, message, creating, source, feature } = state
   const missing = !!filter && !feature

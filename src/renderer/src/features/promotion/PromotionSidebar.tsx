@@ -1,3 +1,6 @@
+import { RemoteFileTree } from '../cclink-remote/RemoteFileTree'
+import { promotionKey } from './promotion-store'
+import { RemoteOperationStatus } from './remote-operation'
 import { useEffect } from 'react'
 import { isManuscript } from '@shared/article-publishing/submission'
 import { SubmissionSidebar } from './SubmissionSidebar'
@@ -50,7 +53,7 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
   const stage = useUIStore((s) => s.promotionStage)
   const select = useUIStore((s) => s.setPromotionStage)
   const { pending, error } = usePublishingHistory()
-  if (!workspaceRef) return <div className="project-panel-empty">请先打开本地项目。</div>
+  if (!workspaceRef) return <div className="project-panel-empty">请先打开项目。</div>
 
   return (
     <>
@@ -96,23 +99,28 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
             </button>
           ))}
         </nav>
-        <div className="promotion-stage-content" key={stage}>
+        <div className="promotion-stage-content" key={promotionKey(workspaceRef) + stage}>
+          {workspaceRef.kind === 'remote' && <RemoteOperationStatus workspace={workspaceRef} />}
           {stage === 'topics' && <TopicSidebar workspace={workspaceRef} />}
           {stage === 'drafts' && (
             <>
-              <WritingSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
-              <Manuscripts />
+              <WritingSidebar key={promotionKey(workspaceRef)} workspaceRef={workspaceRef} />
+              {workspaceRef.kind === 'local' ? (
+                <Manuscripts />
+              ) : (
+                <RemoteFileTree workspaceRef={workspaceRef} filterFile={isManuscript} />
+              )}
             </>
           )}
           {stage === 'publish' && (
             <SubmissionSidebar
-              key={workspaceRef.path}
+              key={promotionKey(workspaceRef)}
               workspaceRef={workspaceRef}
               onNewPublishing={onNewPublishing}
             />
           )}
           {stage === 'assets' && (
-            <AssetSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
+            <AssetSidebar key={promotionKey(workspaceRef)} workspaceRef={workspaceRef} />
           )}
         </div>
       </div>

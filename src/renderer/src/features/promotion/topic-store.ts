@@ -1,6 +1,7 @@
+import { remoteTopics } from './remote-commands'
 import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import type { TopicCommand, TopicFeature, TopicSnapshot } from '@shared/promotion-topics'
 import { scheduledWritingId } from '@shared/promotion-writing'
 import { selectScheduledWriting } from './writing-store'
@@ -37,7 +38,7 @@ type State = UI & {
   connect(): () => void
 }
 
-function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevision: number) {
+function createTopicStore(ref: ProjectRef, generation: number, ownerRevision: number) {
   let listeners = 0
   let cleanup: (() => void) | undefined
   let sequence = 0
@@ -76,7 +77,10 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
         ...(command.type !== 'read' && { message: undefined }),
       })
       try {
-        const response = await window.cclinkStudio.promotionTopics.command(ref.path, command)
+        const response =
+          ref.kind === 'remote'
+            ? await remoteTopics(ref, command)
+            : await window.cclinkStudio.promotionTopics.command(ref.path, command)
         if (!active() || request !== sequence || (get().source && source !== get().source))
           return false
         if (!response.ok) throw Error(response.message)
@@ -150,9 +154,12 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
         const unwatch = watchPromotionFiles(ref, (changes) => {
           if (changes.has('assets') || changes.has('schedule')) refresh()
         })
-        const off = window.cclinkStudio.promotionTopics?.onChanged((path) => {
-          if (path === ref.path) refresh()
-        })
+        const off =
+          ref.kind === 'remote'
+            ? undefined
+            : window.cclinkStudio.promotionTopics?.onChanged((path) => {
+                if (path === ref.path) refresh()
+              })
         // The view rolls over locally. Only ScheduledTaskService can trigger generation.
         let midnight: number
         const roll = () => {
@@ -182,7 +189,7 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
 }
 
 const useProjection = createPromotionProjection(createTopicStore)
-export function useTopicPlan(ref: LocalWorkspaceRef) {
+export function useTopicPlan(ref: ProjectRef) {
   const { store, committing } = useProjection(ref)
   const state = useStore(store)
   useEffect(() => {
@@ -198,7 +205,7 @@ export function useTopicPlan(ref: LocalWorkspaceRef) {
   }
 }
 // Writing must use the whole plan, even when S02 is filtered to one feature.
-export function useWritingPlan(ref: LocalWorkspaceRef) {
+export function useWritingPlan(ref: ProjectRef) {
   const { data, open } = useTopicPlan(ref)
   const scheduled = new Map(data?.scheduled.map((t) => [scheduledWritingId(t.id), t]))
   return { scheduled, open }

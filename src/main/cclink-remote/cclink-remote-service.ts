@@ -3871,6 +3871,10 @@ function treeFromPage(response: CclinkFileTreeResponseMessage): CclinkTreeNode |
         type: item.type,
         path,
         modifiedByAgent: false,
+        ...(typeof item.size === 'number' && { size: item.size }),
+        ...(typeof (item.lastModified ?? item.last_modified) === 'number' && {
+          lastModified: item.lastModified ?? item.last_modified,
+        }),
         children: item.type === 'directory' && item.has_children === false ? [] : undefined,
       }
     }),

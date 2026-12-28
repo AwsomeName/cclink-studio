@@ -1,5 +1,7 @@
+import { remoteAssets } from './remote-commands'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useEffect, useState } from 'react'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import type { PromotionLibrary } from '@shared/promotion-assets'
 import {
   manuscriptPath,
@@ -30,7 +32,7 @@ import {
 } from './writing-store'
 import './writing.css'
 
-type Props = { workspaceRef: LocalWorkspaceRef }
+type Props = { workspaceRef: ProjectRef }
 export function PlatformBadge({ id }: { id: PlatformId }) {
   const p = platforms[id]
   return (
@@ -134,10 +136,13 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
     const target = captureActiveWorkspaceTarget()
     const scan = async () => {
       try {
-        const result = await window.cclinkStudio.fs.promotionAssets({
-          workspacePath: ref.path,
-          command: { action: 'scan', folder: featureFolder },
-        })
+        const result =
+          ref.kind === 'remote'
+            ? await remoteAssets(ref, { action: 'scan', folder: featureFolder })
+            : await window.cclinkStudio.fs.promotionAssets({
+                workspacePath: ref.path,
+                command: { action: 'scan', folder: featureFolder },
+              })
         if (!live || !isWorkspaceTargetCurrent(target)) return
         if (!result.success) throw Error(result.error.message)
         setLibrary(result.library)
@@ -326,8 +331,8 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
       {drafts.map((d) => {
         const opened = tabs.find(
           (t) =>
-            t.workspaceRef?.kind === 'local' &&
-            t.workspaceRef.path === ref.path &&
+            t.workspaceRef &&
+            sameWorkspaceIdentity(t.workspaceRef, ref) &&
             t.writing &&
             manuscriptPath(t.writing) === manuscriptPath(d),
         )

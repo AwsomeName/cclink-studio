@@ -1,6 +1,9 @@
+import { remoteAssets } from './remote-commands'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { promotionKey, watchPromotionFiles } from './promotion-store'
 import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import {
   ASSET_EXTENSIONS,
   ASSET_LIBRARY,
@@ -41,7 +44,7 @@ export const filters = {
   doc: '说明文档',
 } as const
 
-export function openPromotionPage(workspaceRef: LocalWorkspaceRef, stage: PromotionStage) {
+export function openPromotionPage(workspaceRef: ProjectRef, stage: PromotionStage) {
   const page = promotionPage(stage)
   if (page)
     useTabStore.getState().openTab({
@@ -57,12 +60,12 @@ export function openPromotionPage(workspaceRef: LocalWorkspaceRef, stage: Promot
 export const topicSourceEvent = 'promotion:topic-source'
 export type TopicSource = { workspacePath: string; featureId: string; relativePath: string }
 const pendingSources = new WeakMap<
-  LocalWorkspaceRef,
+  ProjectRef,
   { generation: number; ownerRevision: number; source: TopicSource }
 >()
-export function takeTopicSource(ref: LocalWorkspaceRef) {
+export function takeTopicSource(ref: ProjectRef) {
   const active = useWorkspaceStore.getState().activeWorkspaceRef
-  if (active.kind !== 'local' || active.path !== ref.path) return
+  if (active.kind === 'global' || !sameWorkspaceIdentity(active, ref)) return
   const pending = pendingSources.get(active)
   pendingSources.delete(active)
   return pending &&
@@ -74,11 +77,11 @@ export function takeTopicSource(ref: LocalWorkspaceRef) {
     ? pending.source
     : undefined
 }
-export function goToTopics(ref: LocalWorkspaceRef, featureId: string) {
+export function goToTopics(ref: ProjectRef, featureId: string) {
   const { generation, activeWorkspaceRef } = useWorkspaceStore.getState()
   const ownerRevision = getWorkspaceOwnerRevision()
   if (
-    activeWorkspaceRef.kind !== 'local' ||
+    activeWorkspaceRef.kind === 'global' ||
     !isWorkspaceTargetCurrent({ ref, generation, ownerRevision })
   )
     return
@@ -100,18 +103,21 @@ export function goToTopics(ref: LocalWorkspaceRef, featureId: string) {
 const retainedEdits = new Map<string, { folder?: string; drafts: Map<string, Draft> }>()
 
 function createLibrary(
-  ref: LocalWorkspaceRef,
+  ref: ProjectRef,
   generation: number,
   ownerRevision: number,
   ownerKey: string | null,
 ) {
-  const key = JSON.stringify([ownerKey, ref.path])
+  const key = JSON.stringify([ownerKey, promotionKey(ref)])
   const current = () => isWorkspaceTargetCurrent({ ref, generation, ownerRevision })
   const request = async (command: Command) => {
-    const result = await window.cclinkStudio.fs.promotionAssets({
-      workspacePath: ref.path,
-      command,
-    })
+    const result =
+      ref.kind === 'remote'
+        ? await remoteAssets(ref, command)
+        : await window.cclinkStudio.fs.promotionAssets({
+            workspacePath: ref.path,
+            command,
+          })
     if (!result.success) throw Error(result.error.message)
     return result
   }
@@ -180,6 +186,7 @@ function createLibrary(
       openPromotionPage(ref, 'assets')
     },
     async pick(folder) {
+      if (ref.kind === 'remote') return
       try {
         const choice = await window.cclinkStudio.dialog.showOpenDialog({
           title: '添加素材到 ' + folder,
@@ -200,14 +207,18 @@ function createLibrary(
 }
 
 const useProjection = createPromotionProjection(createLibrary)
-export function useAssetLibrary(ref: LocalWorkspaceRef) {
+export function useAssetLibrary(ref: ProjectRef) {
   const { store, committing } = useProjection(ref)
   const state = useStore(store)
   useEffect(() => {
     if (!committing) {
-      const { run, library } = store.getState()
-      void run({ action: 'scan', folder: library?.selected?.folder })
+      const refresh = () => {
+        const { run, library } = store.getState()
+        void run({ action: 'scan', folder: library?.selected?.folder })
+      }
+      refresh()
+      if (ref.kind === 'remote') return watchPromotionFiles(ref, refresh)
     }
-  }, [store, committing])
+  }, [store, committing, ref])
   return state
 }

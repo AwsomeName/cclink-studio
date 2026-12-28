@@ -76,7 +76,11 @@ export function decodeFileLinkPath(href: string): string | null {
 }
 
 /** Resolve an attachment against the referring file, never against the local process. */
-export function remoteDocumentReference(ref: RemoteWorkspaceRef, path: string, href: string) {
+export function remoteDocumentReference(
+  ref: Pick<RemoteWorkspaceRef, 'path'>,
+  path: string,
+  href: string,
+) {
   const raw = decodeFileLinkPath(href)
   if (!raw || raw.startsWith('/') || raw.includes('\\') || raw.includes(':')) return null
   const base = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)

@@ -40,6 +40,7 @@ import type { TerminalPtyStartResult, TerminalSubmitCommandResult } from '@share
 import { isTerminalFinalStatus, type TerminalExecutionEvent } from '@shared/terminal'
 import type { Tab } from '../../types'
 import {
+  sameWorkspaceIdentity,
   workspaceRefKey,
   workspaceRefLabel,
   workspaceRefSourceLabel,
@@ -322,9 +323,8 @@ export function WorkbenchContent({
               activeTab.workspaceRef?.kind === 'local' &&
               activeWorkspaceRef.path === activeTab.workspaceRef.path && <ProductDetail />}
             {activeTab.type === 'promotion' &&
-              activeWorkspaceRef.kind === 'local' &&
-              activeTab.workspaceRef?.kind === 'local' &&
-              activeWorkspaceRef.path === activeTab.workspaceRef.path && (
+              activeTab.workspaceRef &&
+              sameWorkspaceIdentity(activeTab.workspaceRef, activeWorkspaceRef) && (
                 <PromotionInfoTab stage={activeTab.promotionStage} />
               )}
             {activeTab.type === 'workspace-progress' &&

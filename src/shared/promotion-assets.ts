@@ -87,6 +87,7 @@ const asset = z.object({
   kind: z.enum(['image', 'gif', 'video']),
   path: fsPathSchema,
   size: z.number(),
+  lastModified: z.number().optional(),
   revision,
   outdated: z.boolean(),
 })
@@ -121,4 +122,113 @@ export type PromotionAsset = z.infer<typeof asset>
 
 export function featureTemplate(name: string) {
   return `# ${name}\n\n## 核心卖点\n- \n\n## 宣发红线\n- \n`
+}
+
+export const metadataProblem =
+  '无法读取 .assets-meta.json，过期状态未知。请修复或移走该文件后刷新。'
+type AssetEntry = { type: string; name: string; extension?: string; symbolicLink?: unknown }
+type Selected = NonNullable<PromotionLibrary['selected']>
+export async function scanPromotionAssets(
+  {
+    folders,
+    items: readItems,
+    metadata,
+    inspect,
+    text,
+    warnings,
+  }: {
+    folders(): Promise<AssetEntry[] | null>
+    items(folder: string): Promise<AssetEntry[]>
+    metadata(
+      folder: string,
+      items: AssetEntry[],
+    ): Promise<{ outdated: { name: string; revision: string }[] }>
+    inspect(
+      folder: string,
+      name: string,
+      marked?: string,
+    ): Promise<Omit<PromotionAsset, 'kind' | 'outdated'>>
+    text(folder: string, name: string): Promise<{ content: string; hash: string } | null>
+    warnings: string[]
+  },
+  selection?: { folder?: string },
+) {
+  const result: PromotionLibrary = { folders: [], selected: null }
+  const summaries: PromotionAssetSummary[] = []
+  const list = await folders()
+  if (!list) return { library: result, summaries, exists: false }
+  const entries = list.filter(
+    (entry) =>
+      entry.type === 'directory' &&
+      !entry.symbolicLink &&
+      assetNameSchema.safeParse(entry.name).success,
+  )
+  const selected = !selection
+    ? undefined
+    : (entries.find(
+        (entry) => entry.name.normalize('NFC') === selection.folder?.normalize('NFC'),
+      ) ?? entries[0])
+  for (const entry of entries) {
+    const folder = entry.name
+    const counts = { image: 0, gif: 0, video: 0 }
+    const available = { ...counts }
+    const assets: PromotionAsset[] = []
+    let outdatedCount = 0
+    let metadataError: string | undefined
+    try {
+      const items = await readItems(folder)
+      const marked = new Map<string, string>()
+      try {
+        for (const { name, revision } of (await metadata(folder, items)).outdated)
+          marked.set(name, revision)
+      } catch {
+        metadataError = metadataProblem
+      }
+      for (const item of items) {
+        const kind = assetKind(item.name)
+        if (
+          !kind ||
+          !item.extension ||
+          item.symbolicLink ||
+          !assetNameSchema.safeParse(item.name).success
+        )
+          continue
+        let outdated = false
+        // Only stat marked items outside the open folder. Replaced files lose their flag.
+        if (selected === entry || marked.has(item.name)) {
+          try {
+            const asset = await inspect(folder, item.name, marked.get(item.name))
+            outdated = marked.get(item.name) === asset.revision
+            if (outdated) outdatedCount++
+            if (selected === entry) assets.push({ ...asset, kind, outdated })
+          } catch (error) {
+            warnings.push(
+              `${item.name} · ${error instanceof Error ? error.message : String(error)}`,
+            )
+            continue
+          }
+        }
+        counts[kind]++
+        if (!outdated && !metadataError) available[kind]++
+      }
+    } catch (error) {
+      result.unreadableFolders ??= []
+      result.unreadableFolders.push(folder)
+      warnings.push(`${folder} · ${error instanceof Error ? error.message : String(error)}`)
+      continue
+    }
+    summaries.push({ name: folder, available, outdatedCount, metadataError })
+    result.folders.push({ name: folder, counts, ...(outdatedCount && { outdatedCount }) })
+    if (selected !== entry) continue
+    const detail: Selected = { folder, document: null, assets }
+    try {
+      const doc = await text(folder, FEATURE_DOCUMENT)
+      if (doc) detail.document = { hash: doc.hash, content: doc.content }
+    } catch (error) {
+      detail.documentError = error instanceof Error ? error.message : String(error)
+    }
+    if (metadataError) detail.metadataError = metadataError
+    result.selected = detail
+  }
+  return { library: result, summaries, exists: true }
 }

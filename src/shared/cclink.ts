@@ -46,6 +46,7 @@ export interface CclinkTreeNode {
   type: 'file' | 'directory'
   path: string
   modifiedByAgent: boolean
+  size?: number
   lastModified?: number
   children?: CclinkTreeNode[]
 }
@@ -222,7 +223,14 @@ export interface CclinkFileTreeResponseMessage extends CclinkEnvelope {
   workspace_id?: string
   tree?: CclinkTreeNode
   path?: string
-  items?: Array<{ name: string; type: 'file' | 'directory'; has_children?: boolean }>
+  items?: Array<{
+    name: string
+    type: 'file' | 'directory'
+    has_children?: boolean
+    size?: number
+    lastModified?: number
+    last_modified?: number
+  }>
   error?: string
 }
 

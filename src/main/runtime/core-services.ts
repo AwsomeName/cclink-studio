@@ -1,3 +1,4 @@
+import { registerRemotePromotion } from '../promotion/remote-ipc'
 import { migrateLegacyAffair } from '../work-task/legacy-affair'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { CloudService } from '../cloud-services/service'
@@ -1003,9 +1004,16 @@ export async function bootstrapMainProcessServices(
       runtime.codexHostDelegation?.takeover(id)
     },
   )
+  const resolveProvider = (
+    transport: import('../../shared/workspace-ref').RemoteWorkspaceTransport,
+  ) => (transport === 'codexhost' ? runtime.codexHostRemoteProvider : runtime.cclinkRemoteService)
+  const checkRemotePublication = registerRemotePromotion(
+    runtime,
+    app.getPath('home'),
+    resolveProvider,
+  )
   registerRemoteProviderIpc(
-    (transport) =>
-      transport === 'codexhost' ? runtime.codexHostRemoteProvider : runtime.cclinkRemoteService,
+    resolveProvider,
     runtime.trustedRendererGuard,
     () => runtime.browserManager?.documents,
   )
@@ -2073,6 +2081,7 @@ export async function bootstrapMainProcessServices(
           runtime.webAffairService,
           undefined,
           {
+            checkRemotePublication,
             confirmSubmission: async (publishing, path) => {
               const win = runtime.mainWindow
               const context = runtime.workspaceStateService?.getActiveLocalWorkspace()

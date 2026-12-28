@@ -981,3 +981,15 @@ describe('remote conversation message queue', () => {
     expect(store().remoteMessageQueues).toEqual({})
   })
 })
+
+it('sends a scoped command through the same queue without attaching the current draft', async () => {
+  store().setRemoteAgentDraft(key, '未提交草稿')
+  expect(store().submitRemoteAgentDraft(ref, 'session-1', false, '只改项目排期')).toBe(true)
+  await settle()
+  expect(api.sendAgentMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ ref, sessionId: 'session-1', content: '只改项目排期' }),
+  )
+  expect(store().remoteAgentDrafts[key]).toBe('未提交草稿')
+  event('completed')
+  expect(queue().lastTerminal).toBe('completed')
+})

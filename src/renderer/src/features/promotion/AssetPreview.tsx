@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useEffect, useRef, useState } from 'react'
 import type { PromotionAsset } from '@shared/promotion-assets'
 import { IconClose, IconClipboard, IconTrash } from '../../components/common/Icons'
@@ -12,7 +13,14 @@ export async function copyReference(path: string) {
   }
 }
 
+export function assetDetails(asset: PromotionAsset) {
+  return (
+    assetSize(asset.size) +
+    (asset.lastModified ? ' · ' + new Date(asset.lastModified).toLocaleString() : '')
+  )
+}
 export function assetSize(size: number) {
+  if (size < 0) return '大小未知'
   return size >= 1024 * 1024
     ? (size / 1024 / 1024).toFixed(1) + ' MB'
     : Math.ceil(size / 1024) + ' KB'
@@ -30,6 +38,7 @@ export function AssetPreview({
   gallery?: boolean
   poster?: boolean
 }) {
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const host = useRef<HTMLDivElement>(null)
   const [src, setSrc] = useState('')
   const [error, setError] = useState('')
@@ -44,8 +53,32 @@ export function AssetPreview({
       return
     }
     let live = true
+    let release: (() => void) | undefined
+    setError('')
+    setSrc('')
     const load = async () => {
       try {
+        if (workspace.kind === 'remote') {
+          const res = await window.cclinkStudio.remote.preview({ ref: workspace, path: asset.path })
+          if (!res.success) throw Error(res.error.message)
+          const value = res.value
+          if (value.kind === 'stream') {
+            const close = () =>
+              void window.cclinkStudio.remote.closeMedia({ ref: workspace, id: value.id })
+            if (!live) {
+              close()
+              return
+            }
+            release = close
+            setSrc(value.url)
+            return
+          }
+          if (!live) return
+          const rendered = value.kind === 'text' && value.complete ? value.rendered : value
+          if (rendered?.kind !== 'image') throw Error('当前连接不支持此素材预览')
+          setSrc('data:' + rendered.mimeType + ';base64,' + rendered.content)
+          return
+        }
         const result = await window.cclinkStudio.fs.renderFile(asset.path)
         if (!live) return
         if (!video && result.kind === 'image') {
@@ -61,8 +94,8 @@ export function AssetPreview({
         } else {
           setError((result.kind === 'media' && result.reason) || '无法识别该素材')
         }
-      } catch {
-        if (live) setError('读取失败，请刷新素材库')
+      } catch (e) {
+        if (live) setError(String(e))
       }
     }
     let observer: IntersectionObserver | undefined
@@ -77,9 +110,10 @@ export function AssetPreview({
     }
     return () => {
       live = false
+      release?.()
       observer?.disconnect()
     }
-  }, [asset.path, asset.revision, full, video, loadVideo])
+  }, [workspace, asset.path, asset.revision, full, video, loadVideo])
   return (
     <div className="pa-preview" ref={host}>
       {error ? (
@@ -176,7 +210,7 @@ export function AssetDrawer({
         </div>
         <AssetPreview full asset={asset} />
         <div className="pa-line">
-          {assetSize(asset.size)}
+          {assetDetails(asset)}
           <span>{asset.name.split('.').pop()?.toUpperCase()}</span>
           {asset.outdated && <span className="pa-warning">已过期需重录</span>}
         </div>

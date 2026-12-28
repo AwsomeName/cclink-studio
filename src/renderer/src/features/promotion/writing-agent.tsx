@@ -1,7 +1,13 @@
+import { remoteAgentComposerKey } from '@shared/cclink-runtime'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
+import { notifyPromotionFiles } from './promotion-store'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { bindRemote, storageKey } from './remote-session'
 import { useUIStore } from '../../stores/ui-store'
 import { useLayoutEffect, useState } from 'react'
 import { manuscriptPath, platforms, type WritingTabRef } from '@shared/promotion-writing'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -14,7 +20,7 @@ import { selectProjectConversation } from '../agent-conversations/project-conver
 import { useWritingContext } from './writing-context'
 
 export function useWritingAgent(
-  ref: LocalWorkspaceRef,
+  ref: ProjectRef,
   tabId: string,
   w: WritingTabRef,
   topic: string,
@@ -31,11 +37,30 @@ export function useWritingAgent(
     const current = () =>
       live &&
       isWorkspaceTargetCurrent(target) &&
-      target.ref.kind === 'local' &&
-      target.ref.path === ref.path &&
+      sameWorkspaceIdentity(target.ref, ref) &&
       useTabStore.getState().activeTabId === tabId
     const bind = async () => {
       if (!current()) return
+      if (ref.kind === 'remote') {
+        const id = await bindRemote(ref, folder, current)
+        if (id === undefined || !current()) return
+        useWritingContext.setState(
+          {
+            tabId,
+            workspacePath: ref.path,
+            remote: ref,
+            conversationId: id,
+            topic,
+            platformId,
+            mode,
+            folder,
+            binding: storageKey(ref, folder),
+          },
+          true,
+        )
+        setError('')
+        return
+      }
       const agent = useAgentStore.getState()
       const chat = agent.conversations[conversationId]
       if (!chat) {
@@ -72,6 +97,40 @@ export function useWritingAgent(
       if (useWritingContext.getState()?.tabId === tabId) useWritingContext.setState(null, true)
     }
   }, [ref, tabId, conversationId, topic, platformId, mode, folder, selected, archived])
+  // Ordinary edits typed into the bound remote chat have no button receipt.
+  // Refresh from disk on a terminal event without inferring what the agent wrote.
+  useLayoutEffect(() => {
+    if (ref.kind !== 'remote') return
+    const bound = () => {
+      const context = useWritingContext.getState()
+      if (context?.tabId === tabId && context.remote && sameWorkspaceIdentity(context.remote, ref))
+        return context.conversationId
+    }
+    if (ref.transport === 'codexhost')
+      return useCodexHostSessionStore.subscribe((s, previous) => {
+        const id = bound()
+        if (!id) return
+        const turn = s.views[id]?.turns.at(-1)
+        const old = previous.views[id]?.turns.at(-1)
+        if (
+          turn &&
+          ['completed', 'failed', 'interrupted'].includes(turn.state) &&
+          (old?.state !== turn.state || old.id !== turn.id)
+        )
+          notifyPromotionFiles()
+      })
+    return useCclinkStore.subscribe((s, previous) => {
+      const id = bound()
+      if (!id) return
+      const key = remoteAgentComposerKey(ref, id)
+      const queue = s.remoteMessageQueues[key]
+      if (
+        queue?.lastTerminal &&
+        previous.remoteMessageQueues[key]?.lastTerminal !== queue.lastTerminal
+      )
+        notifyPromotionFiles()
+    })
+  }, [ref, tabId])
   return error
 }
 

@@ -1,26 +1,32 @@
 import { ASSET_LIBRARY } from '@shared/promotion-assets'
 import { manuscriptRoot } from '@shared/promotion-writing'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import { workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
   getWorkspaceOwnerRevision,
   useWorkspacePersistenceStore,
 } from '../../utils/workspace-state'
 
+export function promotionKey(ref: ProjectRef) {
+  return JSON.stringify([workspaceRefKey(ref), ref.path])
+}
+export function notifyPromotionFiles() {
+  window.dispatchEvent(new Event('promotion:remote-refresh'))
+}
 // A stage's sidebar and tab mount independently but share one store per workspace activation.
 export function createPromotionProjection<T>(
   create: (
-    ref: LocalWorkspaceRef,
+    ref: ProjectRef,
     generation: number,
     ownerRevision: number,
     ownerKey: string | null,
   ) => T,
 ) {
   const projections = new WeakMap<
-    LocalWorkspaceRef,
+    ProjectRef,
     { generation: number; ownerRevision: number; store: T }
   >()
-  function getStore(ref: LocalWorkspaceRef) {
+  function getStore(ref: ProjectRef) {
     const { generation } = useWorkspaceStore.getState()
     const ownerKey = useWorkspacePersistenceStore.getState().ownerKey
     const ownerRevision = getWorkspaceOwnerRevision()
@@ -31,7 +37,7 @@ export function createPromotionProjection<T>(
     }
     return entry.store
   }
-  function useProjection(ref: LocalWorkspaceRef) {
+  function useProjection(ref: ProjectRef) {
     useWorkspaceStore((s) => s.generation)
     const committing = useWorkspaceStore((s) => s.committing)
     useWorkspacePersistenceStore((s) => s.ownerKey)
@@ -44,7 +50,7 @@ export function createPromotionProjection<T>(
 // without treating filesystem events as proof that a write succeeded.
 type Change = 'assets' | 'schedule' | 'writing'
 type Listener = (changes: ReadonlySet<Change>) => void
-function observeFiles(ref: LocalWorkspaceRef) {
+function observeFiles(ref: ProjectRef) {
   const listeners = new Set<Listener>()
   const pending = new Set<Change>()
   const prefix = ref.path.replaceAll('\\', '/').replace(/\/+$/u, '') + '/'
@@ -80,8 +86,26 @@ function observeFiles(ref: LocalWorkspaceRef) {
     }
   }
 }
-const watchers = new WeakMap<LocalWorkspaceRef, ReturnType<typeof observeFiles>>()
-export function watchPromotionFiles(ref: LocalWorkspaceRef, listener: Listener) {
+const watchers = new WeakMap<ProjectRef, ReturnType<typeof observeFiles>>()
+export function watchPromotionFiles(ref: ProjectRef, listener: Listener) {
+  if (ref.kind === 'remote') {
+    const refresh = () => listener(new Set(['writing', 'assets', 'schedule']))
+    const stop = useWorkspaceStore.subscribe((s, old) => {
+      if (
+        s.remoteStatus?.state === 'online' &&
+        old.remoteStatus?.state !== 'online' &&
+        s.activeWorkspaceRef === ref
+      )
+        refresh()
+    })
+    window.addEventListener('promotion:remote-refresh', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      stop()
+      window.removeEventListener('promotion:remote-refresh', refresh)
+      window.removeEventListener('online', refresh)
+    }
+  }
   let subscribe = watchers.get(ref)
   if (!subscribe) {
     subscribe = observeFiles(ref)

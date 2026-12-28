@@ -1,8 +1,8 @@
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import { topicViews, useTopicPlan } from './topic-store'
 import './topics.css'
 
-export function TopicSidebar({ workspace }: { workspace: LocalWorkspaceRef }) {
+export function TopicSidebar({ workspace }: { workspace: ProjectRef }) {
   const { data, view, filter, open, run, busy, error, source, feature, candidates, scheduled } =
     useTopicPlan(workspace)
   const counts = new Map(data?.features.map((f) => [f.name, f.metadataError ? '待核对' : f.count]))
@@ -48,9 +48,9 @@ export function TopicSidebar({ workspace }: { workspace: LocalWorkspaceRef }) {
               <strong>每日自动出题</strong>
               <button
                 role="switch"
-                aria-checked={data.enabled}
+                aria-checked={workspace.kind === 'local' && data.enabled}
                 aria-label="每日自动出题开关"
-                disabled={!!busy}
+                disabled={workspace.kind === 'remote' || !!busy}
                 onClick={() => run({ type: 'settings', enabled: !data.enabled, time: data.time })}
               />
             </div>
@@ -60,7 +60,7 @@ export function TopicSidebar({ workspace }: { workspace: LocalWorkspaceRef }) {
                 type="time"
                 aria-label="触发时间"
                 value={data.time}
-                disabled={!!busy}
+                disabled={workspace.kind === 'remote' || !!busy}
                 onChange={(e) =>
                   e.target.value &&
                   void run({ type: 'settings', enabled: data.enabled, time: e.target.value })

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import type { FileService } from '../fs/file-service'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import {
-  nextTopicDate,
+  applyChange,
+  emptyTopicPlan,
   topicPlanSchema,
   type TopicCommand,
   type TopicPlan,
@@ -42,18 +43,7 @@ async function load(root: string): Promise<{ plan: TopicPlan; hash: string | nul
   if (!info)
     return {
       hash: null,
-      plan: {
-        version: 1,
-        enabled: false,
-        time: '09:00',
-        lastGeneratedDate: null,
-        lastSource: null,
-        generation: 0,
-        summary: '',
-        candidates: [],
-        scheduled: [],
-        draftTopicId: null,
-      },
+      plan: emptyTopicPlan(),
     }
   if (info.size > maxBytes) throw Error('选题与排期文件超过 8 MB，已保留原文件。')
   const raw = await readRegularTextStrict(root, folder, file)
@@ -65,52 +55,6 @@ async function load(root: string): Promise<{ plan: TopicPlan; hash: string | nul
     }
   } catch {
     throw Error('宣发/选题与排期.json 损坏或版本不支持。已保留原文件，请检查后重试。')
-  }
-}
-
-function applyChange(
-  plan: TopicPlan,
-  cmd: Exclude<TopicCommand, { type: 'read' | 'generate' }>,
-  today: string,
-) {
-  switch (cmd.type) {
-    case 'settings':
-      plan.enabled = cmd.enabled
-      plan.time = cmd.time
-      return
-    case 'create':
-      plan.scheduled.push({ ...cmd.topic, id: randomUUID(), status: 'ready' })
-      return
-    case 'adopt':
-    case 'skip': {
-      const index = plan.candidates.findIndex((c) => c.id === cmd.id)
-      if (index < 0) throw Error('推荐题目已更新或处理，请刷新。')
-      const [{ id, title, angle, feature, platforms }] = plan.candidates.splice(index, 1)
-      if (cmd.type === 'adopt')
-        plan.scheduled.push({
-          id,
-          title,
-          angle,
-          feature,
-          platforms,
-          date: nextTopicDate(today, plan.scheduled),
-          status: 'ready',
-        })
-      return
-    }
-  }
-  const topic = plan.scheduled.find((t) => t.id === cmd.id)
-  if (!topic) throw Error('主题已移出排期，请刷新。')
-  if (cmd.type === 'handoff') {
-    if (!topic.platforms.length) throw Error('请先勾选目标平台。')
-    topic.status = 'handed'
-    plan.draftTopicId = topic.id
-  } else if (cmd.type === 'remove') {
-    plan.scheduled = plan.scheduled.filter((t) => t.id !== cmd.id)
-    if (plan.draftTopicId === cmd.id) plan.draftTopicId = null
-  } else {
-    topic.date = cmd.date
-    topic.platforms = cmd.platforms
   }
 }
 
@@ -253,7 +197,7 @@ export class TopicService {
           !assets.features.some((f) => f.name === cmd.topic.feature)
         )
           throw Error('功能目录已变化，请刷新。')
-        applyChange(plan, cmd, today)
+        applyChange(plan, cmd, today, randomUUID)
       }
       assertActive()
       if (cmd.type !== 'read') {

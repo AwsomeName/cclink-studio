@@ -670,3 +670,52 @@ it('ignores foreign events and stale replies, and refreshes both views after an 
   expect(find('.topic-count').textContent).toBe('0')
   expect(find('.topic-page').textContent).not.toContain(candidate.title)
 })
+
+it.each(['codexhost', 'cclink'] as const)(
+  'shows all four stages on %s without routing through local IPC',
+  async (transport) => {
+    const remote = {
+      kind: 'remote' as const,
+      transport,
+      path: '/demo',
+      endpointId: 'remote',
+      workspaceId: 'project',
+    }
+    useWorkspaceStore.setState({ activeWorkspaceRef: remote })
+    const listFileTree = vi.fn(async ({ path }) => ({
+      success: true,
+      tree: { path, name: 'demo', type: 'directory', children: [] },
+    }))
+    Object.assign(window.cclinkStudio, {
+      remote: {
+        listFileTree,
+        getStatus: async () => ({
+          state: 'online',
+          capabilities: { file: { tree: true, read: true } },
+        }),
+      },
+    })
+    Object.assign(window.cclinkStudio.promotionTopics, {
+      history: async () => ({ root: '/snap', snapshot: { affairs: [] } }),
+    })
+    await act(async () => root.render(<Shell />))
+    await click(entry)
+    expect(find('.pa-side')).toBeTruthy()
+    await stage(2)
+    expect(find('[role=switch]').hasAttribute('disabled')).toBe(true)
+    expect(container.textContent).toContain('远程项目暂不支持每日调度')
+    await click('.topic-side nav button')
+    expect(active()).toMatchObject({
+      type: 'promotion',
+      workspaceRef: remote,
+      promotionStage: 'topics',
+    })
+    await stage(3)
+    expect(find('.remote-file-tree')).toBeTruthy()
+    await stage(4)
+    expect(container.textContent).toContain('本机快照项目')
+    expect(listFileTree).toHaveBeenCalled()
+    expect(topics).not.toHaveBeenCalled()
+    expect(getSnapshot).not.toHaveBeenCalled()
+  },
+)

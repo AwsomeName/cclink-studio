@@ -1,5 +1,6 @@
+import { promotionKey } from './promotion-store'
 import { useEffect, useState } from 'react'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import {
   ASSET_LIBRARY,
   FEATURE_DOCUMENT,
@@ -18,7 +19,7 @@ import {
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { filters, goToTopics, useAssetLibrary } from './asset-library'
-import { AssetDrawer, AssetPreview, assetSize, copyReference } from './AssetPreview'
+import { AssetDrawer, AssetPreview, assetDetails, copyReference } from './AssetPreview'
 import './asset-library.css'
 
 type Detail = NonNullable<PromotionLibrary['selected']>
@@ -145,7 +146,7 @@ function FolderView({
   state,
 }: {
   detail: Detail
-  workspaceRef: LocalWorkspaceRef
+  workspaceRef: ProjectRef
   state: Library
 }) {
   const { folder, assets, metadataError } = detail
@@ -187,7 +188,8 @@ function FolderView({
           <button
             type="button"
             className="pa-primary pa-end"
-            disabled={busy}
+            disabled={busy || workspaceRef.kind === 'remote'}
+            title={workspaceRef.kind === 'remote' ? '暂不支持将本机素材上传到远程项目' : undefined}
             onClick={() => void pick(folder)}
           >
             <IconPlus size={14} /> 添加素材
@@ -197,6 +199,9 @@ function FolderView({
           <div className="pa-warning" role="alert">
             {error}
           </div>
+        )}
+        {workspaceRef.kind === 'remote' && (
+          <small>暂不支持上传本机素材，请在远程项目目录添加后刷新。</small>
         )}
         <FeatureDocument detail={detail} state={state} />
         {metadataError && (
@@ -252,7 +257,7 @@ function FolderView({
                   {item.outdated && <span className="pa-expired">已过期需重录</span>}
                   <span className="pa-label">
                     <strong title={item.name}>{item.name}</strong>
-                    <small>{assetSize(item.size)}</small>
+                    <small>{assetDetails(item)}</small>
                   </span>
                 </button>
               ))}
@@ -306,7 +311,7 @@ function FolderView({
   )
 }
 
-function LibraryView({ workspaceRef }: { workspaceRef: LocalWorkspaceRef }) {
+function LibraryView({ workspaceRef }: { workspaceRef: ProjectRef }) {
   const state = useAssetLibrary(workspaceRef)
   const selected = state.library?.selected
   return (
@@ -336,5 +341,7 @@ function LibraryView({ workspaceRef }: { workspaceRef: LocalWorkspaceRef }) {
 
 export function AssetLibraryTab() {
   const { projectRef } = useProjectNavigationScope()
-  return projectRef ? <LibraryView key={projectRef.path} workspaceRef={projectRef} /> : null
+  return projectRef ? (
+    <LibraryView key={promotionKey(projectRef)} workspaceRef={projectRef} />
+  ) : null
 }

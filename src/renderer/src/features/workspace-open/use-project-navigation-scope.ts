@@ -13,9 +13,10 @@ export function useProjectNavigationScope() {
     (s) => ref.kind === 'local' && isFixedSpacePath(s.spaces, ref.path),
   )
   const projectRef =
-    ref.kind === 'local' &&
-    !fixed &&
-    (workspaceType === 'general' || workspaceType === 'electronics')
+    ref.kind === 'remote' ||
+    (ref.kind === 'local' &&
+      !fixed &&
+      (workspaceType === 'general' || workspaceType === 'electronics'))
       ? ref
       : null
   return { activeRef: ref, workspaceType, fixed, projectRef }

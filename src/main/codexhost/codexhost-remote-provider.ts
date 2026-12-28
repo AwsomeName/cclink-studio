@@ -988,13 +988,26 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       const base = normalizeRoot(directory) ?? directory
       const children: CclinkTreeNode[] = []
       for (const entry of entries.slice(0, MAX_TREE_ENTRIES)) {
-        const item = entry as { name?: unknown; type?: unknown }
+        const item = entry as {
+          name?: unknown
+          type?: unknown
+          size?: unknown
+          bytes?: unknown
+          lastModified?: unknown
+          mtimeMs?: unknown
+          modifiedAt?: unknown
+        }
         const name = typeof item.name === 'string' ? item.name : ''
         // Symlinks are listed as `other`; they could point outside the workspace (§5).
         if (item.type !== 'file' && item.type !== 'directory') continue
         const path = childPath(base, name)
         if (!path) continue
+        const size = item.bytes ?? item.size
+        const lastModified = item.lastModified ?? item.mtimeMs ?? item.modifiedAt
         children.push({
+          ...(typeof size === 'number' && Number.isSafeInteger(size) && size >= 0 && { size }),
+          ...(typeof lastModified === 'number' &&
+            Number.isFinite(lastModified) && { lastModified }),
           id: path,
           name,
           type: item.type,

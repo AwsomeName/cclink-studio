@@ -339,7 +339,9 @@ function normalizeTabsSnapshot(
     .filter(
       (tab) =>
         tab.type !== 'promotion' ||
-        (tab.workspaceRef?.kind === 'local' && validPromotion(tab.promotionStage, tab.writing)),
+        (tab.workspaceRef &&
+          tab.workspaceRef.kind !== 'global' &&
+          validPromotion(tab.promotionStage, tab.writing)),
     )
     .filter(
       (tab) =>
@@ -772,7 +774,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     const resolvedWorkspaceRef = workspaceRef ?? active
     if (
       type === 'promotion' &&
-      (resolvedWorkspaceRef.kind !== 'local' || !validPromotion(promotionStage, writing))
+      (resolvedWorkspaceRef.kind === 'global' || !validPromotion(promotionStage, writing))
     )
       return
     const key = workspaceRefKey(active)

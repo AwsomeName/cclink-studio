@@ -1,3 +1,13 @@
+import type { RemoteWorkspaceRef } from './workspace-ref'
+import type { Manuscript, ManuscriptPlatform } from './article-publishing/submission'
+import type { WebAffairProjectSnapshot } from './web-affairs/web-affair-types'
+export type RemotePublication = {
+  root: string
+  manuscript: Manuscript
+  source: string
+  version: string
+}
+export type RemoteSelection = { path: string; platform: ManuscriptPlatform }
 import { z } from 'zod'
 import { assetNameSchema, type PromotionAssetSummary } from './promotion-assets'
 import { defineIpcCall } from './ipc/contract'
@@ -73,6 +83,18 @@ export type TopicResult =
   | { ok: true; data: TopicSnapshot }
   | { ok: false; code: 'invalid' | 'unavailable'; message: string }
 export const promotionTopicsIpc = {
+  assetHash: defineIpcCall<[RemoteWorkspaceRef, string], { hash: string; size: number }>(
+    'promotion:assetHash',
+    'workspace',
+  ),
+  snapshot: defineIpcCall<[RemoteWorkspaceRef, RemoteSelection], RemotePublication>(
+    'promotion:snapshot',
+    'workspace',
+  ),
+  history: defineIpcCall<
+    [RemoteWorkspaceRef],
+    { root: string; snapshot: WebAffairProjectSnapshot }
+  >('promotion:history', 'workspace'),
   command: defineIpcCall<[string, TopicCommand], TopicResult>(
     'promotionTopics:command',
     'local-root',
@@ -80,6 +102,9 @@ export const promotionTopicsIpc = {
 } as const
 export const promotionTopicsIpcEvents = { changed: 'promotionTopics:changed' } as const
 export interface PromotionTopicsApi {
+  assetHash(ref: RemoteWorkspaceRef, path: string): Promise<{ hash: string; size: number }>
+  snapshot(ref: RemoteWorkspaceRef, selection: RemoteSelection): Promise<RemotePublication>
+  history(ref: RemoteWorkspaceRef): Promise<{ root: string; snapshot: WebAffairProjectSnapshot }>
   command(workspacePath: string, command: TopicCommand): Promise<TopicResult>
   onChanged(listener: (workspacePath: string) => void): () => void
 }
@@ -95,4 +120,65 @@ export function nextTopicDate(today: string, topics: ScheduledTopic[]) {
   let day = shiftTopicDay(today, 1)
   while (taken.has(day)) day = shiftTopicDay(day, 1)
   return day
+}
+
+export function emptyTopicPlan(): TopicPlan {
+  return {
+    version: 1,
+    enabled: false,
+    time: '09:00',
+    lastGeneratedDate: null,
+    lastSource: null,
+    generation: 0,
+    summary: '',
+    candidates: [],
+    scheduled: [],
+    draftTopicId: null,
+  }
+}
+export function applyChange(
+  plan: TopicPlan,
+  cmd: Exclude<TopicCommand, { type: 'read' | 'generate' }>,
+  today: string,
+  randomUUID: () => string,
+) {
+  switch (cmd.type) {
+    case 'settings':
+      plan.enabled = cmd.enabled
+      plan.time = cmd.time
+      return
+    case 'create':
+      plan.scheduled.push({ ...cmd.topic, id: randomUUID(), status: 'ready' })
+      return
+    case 'adopt':
+    case 'skip': {
+      const index = plan.candidates.findIndex((c) => c.id === cmd.id)
+      if (index < 0) throw Error('推荐题目已更新或处理，请刷新。')
+      const [{ id, title, angle, feature, platforms }] = plan.candidates.splice(index, 1)
+      if (cmd.type === 'adopt')
+        plan.scheduled.push({
+          id,
+          title,
+          angle,
+          feature,
+          platforms,
+          date: nextTopicDate(today, plan.scheduled),
+          status: 'ready',
+        })
+      return
+    }
+  }
+  const topic = plan.scheduled.find((t) => t.id === cmd.id)
+  if (!topic) throw Error('主题已移出排期，请刷新。')
+  if (cmd.type === 'handoff') {
+    if (!topic.platforms.length) throw Error('请先勾选目标平台。')
+    topic.status = 'handed'
+    plan.draftTopicId = topic.id
+  } else if (cmd.type === 'remove') {
+    plan.scheduled = plan.scheduled.filter((t) => t.id !== cmd.id)
+    if (plan.draftTopicId === cmd.id) plan.draftTopicId = null
+  } else {
+    topic.date = cmd.date
+    topic.platforms = cmd.platforms
+  }
 }

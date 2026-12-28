@@ -1,6 +1,9 @@
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
+import { localWorkspaceRef, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { createStore, useStore } from 'zustand'
 import { createPromotionProjection } from './promotion-store'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import type {
   Manuscript,
   SubmissionRef,
@@ -31,12 +34,12 @@ const useFilters = createPromotionProjection(() =>
     keyword: string
   }>(() => ({ platform: '', status: '', keyword: '' })),
 )
-export function useRecordFilters(workspaceRef: LocalWorkspaceRef) {
+export function useRecordFilters(workspaceRef: ProjectRef) {
   const { store } = useFilters(workspaceRef)
   return { ...useStore(store), change: store.setState }
 }
 
-export function openRecords(workspaceRef: LocalWorkspaceRef) {
+export function openRecords(workspaceRef: ProjectRef) {
   useTabStore.getState().openTab({
     type: 'promotion',
     promotionStage: 'publish',
@@ -54,10 +57,51 @@ export function matchingRow(rows: PublishingRow[], ref: SubmissionRef) {
   )
 }
 
-export function openSubmission(
-  workspaceRef: LocalWorkspaceRef,
-  target: PublishingRow | SubmissionRef,
-) {
+export function frozenSource(path: string) {
+  const match = /[/\\]快照-([a-f0-9]{64})[/\\](.+)$/.exec(path)
+  if (match) return { version: match[1], source: match[2].replaceAll('\\', '/') }
+}
+async function openFrozen(ref: RemoteWorkspaceRef, target: PublishingRow | SubmissionRef) {
+  const intent = captureWorkbenchIntent(ref)
+  try {
+    const { root, snapshot } = await window.cclinkStudio.promotionTopics.history(ref)
+    intent.assertCurrent()
+    const submission =
+      'id' in target ? snapshot.affairs.find((a) => a.id === target.id)?.submission : target
+    const original = submission && frozenSource(submission.markdownPath)
+    if (!submission || !original || !submission.markdownPath.startsWith(root + '/'))
+      throw Error('此投稿不属于当前远程项目')
+    try {
+      const latest = await window.cclinkStudio.promotionTopics.snapshot(ref, {
+        path: original.source,
+        platform: submission.platform,
+      })
+      intent.assertCurrent()
+      if (latest.version !== original.version) {
+        if (!('id' in target)) throw Error('远程稿件或图片已更新，请重新选择后核对。')
+        if (!window.confirm('远程稿件或图片已更新，当前记录仍使用原快照。继续查看原投稿？')) return
+      }
+    } catch (e) {
+      intent.assertCurrent()
+      if (!('id' in target)) throw e
+      if (!window.confirm('无法复核远程原稿：' + String(e) + '。是否查看已固定的本机记录？')) return
+    }
+    intent.assertCurrent()
+    const local = await openWorkspaceRef(localWorkspaceRef(root))
+    if (local.kind !== 'local' || local.path !== root) throw Error('本机快照工作空间已变化')
+    useUIStore.getState().showPanel('promotion')
+    useUIStore.getState().setPromotionStage('publish')
+    openSubmission(local, target)
+  } catch (e) {
+    useToastStore.getState().show(String(e), 'error')
+  }
+}
+
+export function openSubmission(workspaceRef: ProjectRef, target: PublishingRow | SubmissionRef) {
+  if (workspaceRef.kind === 'remote') {
+    void openFrozen(workspaceRef, target)
+    return
+  }
   const tab =
     'id' in target
       ? publishingHistoryTab(workspaceRef, target)
@@ -80,10 +124,13 @@ export function openSubmission(
 }
 
 export async function readManuscript(
-  workspaceRef: LocalWorkspaceRef,
+  workspaceRef: ProjectRef,
   path: string,
   platform: ManuscriptPlatform,
 ): Promise<Manuscript> {
+  if (workspaceRef.kind === 'remote')
+    return (await window.cclinkStudio.promotionTopics.snapshot(workspaceRef, { path, platform }))
+      .manuscript
   const result = await window.cclinkStudio.articlePublishing.inspectManuscript({
     workspaceRef,
     path,
@@ -94,12 +141,17 @@ export async function readManuscript(
 }
 
 export async function openOriginal(
-  workspaceRef: LocalWorkspaceRef,
+  workspaceRef: ProjectRef,
   markdownPath: string,
   platform: ManuscriptPlatform,
 ) {
   const intent = captureWorkbenchIntent(workspaceRef)
   try {
+    if (workspaceRef.kind === 'remote') {
+      const original = frozenSource(markdownPath)
+      if (!original || !openRemoteFile(workspaceRef, original.source)) throw Error('原稿路径不可用')
+      return
+    }
     const { ref } = await readManuscript(workspaceRef, markdownPath, platform)
     if (!intent.current()) return
     const { workspaceRelativePath } = getArticlePublishingFileDetails(

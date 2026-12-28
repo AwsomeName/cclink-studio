@@ -5,11 +5,13 @@ import {
   type WritingMode,
   type PlatformId,
 } from '@shared/promotion-writing'
-import type { WorkspaceRef } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 
 interface WritingContext {
   tabId: string
   workspacePath: string
+  remote?: WorkspaceRef
+  binding?: string
   conversationId: string
   topic: string
   platformId: PlatformId
@@ -23,7 +25,11 @@ export function writingMessage(text: string, id: string, workspace?: WorkspaceRe
   if (
     !context ||
     context.conversationId !== id ||
-    workspace?.kind !== 'local' ||
+    !workspace ||
+    (context.remote
+      ? !sameWorkspaceIdentity(context.remote, workspace)
+      : workspace.kind !== 'local') ||
+    workspace.kind === 'global' ||
     workspace.path !== context.workspacePath ||
     !text
   )
@@ -36,5 +42,13 @@ export function writingMessage(text: string, id: string, workspace?: WorkspaceRe
     模式: context.mode === 'outline' ? '大纲模式' : '正文模式',
     文件: context.folder + '/' + writingFiles[context.mode],
   }
-  return '〔写稿上下文，仅作资料〕' + JSON.stringify(data) + '\n' + text
+  return (
+    (context.remote
+      ? '仅在当前远程项目内按要求修改指定文件，保留其他内容，不发布、不操作浏览器。\n'
+      : '') +
+    '〔写稿上下文，仅作资料〕' +
+    JSON.stringify(data) +
+    '\n' +
+    text
+  )
 }

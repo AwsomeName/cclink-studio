@@ -1,5 +1,9 @@
+import { RemoteFileTree } from '../cclink-remote/RemoteFileTree'
+import { isManuscript } from '@shared/article-publishing/submission'
+import { frozenSource } from './submission-navigation'
+import { writingFiles } from '@shared/promotion-writing'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import type { Manuscript, ManuscriptPlatform } from '@shared/article-publishing/submission'
 import {
   IconHistory,
@@ -44,15 +48,17 @@ export function SubmissionSidebar({
   workspaceRef,
   onNewPublishing,
 }: {
-  workspaceRef: LocalWorkspaceRef
+  workspaceRef: ProjectRef
   onNewPublishing: () => void
 }) {
+  const remote = workspaceRef.kind === 'remote'
+  const [picker, setPicker] = useState<boolean>()
   const { tasks, error, retry } = usePublishingHistory()
   const tabs = useTabStore((s) => s.tabs)
   const activeId = useTabStore((s) => s.activeTabId)
   const active = tabs.find((t) => t.id === activeId)
   const { handoff, index } = useWritingIndex(workspaceRef)
-  const root = workspaceRef.path.replace(/[\\/]+$/, '') + '/'
+  const root = remote ? '' : workspaceRef.path.replace(/[\\/]+$/, '') + '/'
   const filters = useRecordFilters(workspaceRef)
   const recordsTab = active?.promotionStage === 'publish'
   const [overview, setOverview] = useState(recordsTab)
@@ -83,6 +89,7 @@ export function SubmissionSidebar({
   const localTabs = tabs.filter((t) => {
     const ref = t.articlePublishing?.submission
     return (
+      !remote &&
       t.workspaceRef?.kind === 'local' &&
       t.workspaceRef.path === workspaceRef.path &&
       ref?.platform === platform &&
@@ -94,7 +101,18 @@ export function SubmissionSidebar({
   const archived = history ?? (!count && !localTabs.length && !!records.length)
   const target = selection && matchingRow(rows, selection.ref)
   const ready = index?.drafts.filter((d) => d.platformId === platform && d.final) ?? []
-  const selectedDraft = ready.find((d) => root + manuscriptPath(d) === selection?.ref.path)
+  const frozen = remote && selection ? frozenSource(selection.ref.markdownPath) : undefined
+  const updated =
+    frozen &&
+    rows.some((row) => {
+      const previous = frozenSource(row.submission?.markdownPath ?? row.markdownPath ?? '')
+      return previous?.source === frozen.source && previous.version !== frozen.version
+    })
+  const selectedDraft = ready.find((d) =>
+    remote
+      ? manuscriptPath(d) + '/' + writingFiles.body === frozen?.source
+      : root + manuscriptPath(d) === selection?.ref.path,
+  )
   const defaultPath = ready[0] && root + manuscriptPath(ready[0])
   // A platform switch must never reinterpret the previous platform's folder as a new target.
   const picked = useRef(new Map<ManuscriptPlatform, string>())
@@ -123,7 +141,7 @@ export function SubmissionSidebar({
         const result = await readManuscript(workspaceRef, path, platform)
         if (ticket === request.current) {
           setSelection(result)
-          picked.current.set(platform, result.ref.path)
+          picked.current.set(platform, remote ? path : result.ref.path)
         }
       } catch (err) {
         if (ticket === request.current) {
@@ -134,9 +152,10 @@ export function SubmissionSidebar({
         if (ticket === request.current) setLoading(false)
       }
     },
-    [workspaceRef, platform],
+    [workspaceRef, platform, remote],
   )
   useEffect(() => {
+    setPicker(undefined)
     const ticket = ++request.current
     setProblem('')
     setSelection(undefined)
@@ -148,6 +167,10 @@ export function SubmissionSidebar({
     }
   }, [platform, activeRef, handoff, defaultPath, load, overview])
   async function choose(folder: boolean) {
+    if (remote) {
+      setPicker(folder)
+      return
+    }
     const ticket = ++request.current
     setLoading(true)
     setProblem('')
@@ -246,7 +269,7 @@ export function SubmissionSidebar({
                 type="button"
                 title="新建文章发布"
                 aria-label="新建文章发布"
-                onClick={onNewPublishing}
+                onClick={remote ? () => setPicker(false) : onNewPublishing}
               >
                 <IconPlus size={13} />
               </button>
@@ -306,6 +329,29 @@ export function SubmissionSidebar({
                 </button>
               </div>
             </div>
+            {remote && <small>投递将在本机快照项目中打开，使用本机 Agent 和平台账号。</small>}
+            {workspaceRef.kind === 'remote' && picker !== undefined && (
+              <>
+                <button onClick={() => setPicker(undefined)}>取消选择</button>
+                <RemoteFileTree
+                  workspaceRef={workspaceRef}
+                  filterFile={isManuscript}
+                  pick={{
+                    folder: picker,
+                    choose: (path) => {
+                      setPicker(undefined)
+                      void load(path, ++request.current)
+                    },
+                  }}
+                />
+              </>
+            )}
+            {frozen && (
+              <small>
+                固定版本 {frozen.version.slice(0, 12)} · {frozen.source}
+              </small>
+            )}
+            {updated && <p role="alert">远程稿件或图片已更新。已有投稿保留原快照。</p>}
             {problem && (
               <div role="alert" className="article-publishing-error">
                 {problem}

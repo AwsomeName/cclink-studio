@@ -134,10 +134,15 @@ function historySource(workspaceRef: WorkspaceRef | null) {
     for (const notify of listeners) notify()
   }
   const refresh = async () => {
-    if (!listeners.size || workspaceRef?.kind !== 'local') return
+    if (!listeners.size || !workspaceRef || workspaceRef.kind === 'global') return
     const ticket = ++request
     try {
       unsubscribe ??= window.cclinkStudio.webAffairs.onChanged(refresh)
+      if (workspaceRef.kind === 'remote') {
+        const { snapshot } = await window.cclinkStudio.promotionTopics.history(workspaceRef)
+        if (ticket === request) publish({ ...publishingHistory(snapshot), snapshot })
+        return
+      }
       const result = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
       if (ticket !== request) return
       if (!result.success) throw Error(result.error.message)

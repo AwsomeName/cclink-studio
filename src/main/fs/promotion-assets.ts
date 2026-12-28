@@ -9,18 +9,16 @@ import {
   assetNameSchema,
   featureTemplate,
   promotionAssetsInputSchema,
-  type PromotionAssetSummary,
-  type PromotionAsset,
+  scanPromotionAssets,
+  metadataProblem,
   type PromotionAssetsInput,
   type PromotionAssetsResult,
-  type PromotionLibrary,
 } from '../../shared/promotion-assets'
 import type { FileService } from './file-service'
 import { isEnoent, resolveSafeFile, resolveSafeSubdir, withFeatureLock } from './product-fs-guard'
 
 type Command = PromotionAssetsInput['command']
-type Selected = NonNullable<PromotionLibrary['selected']>
-const metadataProblem = '无法读取 .assets-meta.json，过期状态未知。请修复或移走该文件后刷新。'
+
 const changed = '文件已变化，请刷新素材库后重试。'
 
 function message(error: unknown) {
@@ -75,85 +73,23 @@ function assetReader(
     const { size, modifiedAt, createdAt } = await fs.stat(path)
     return { path, name, size, revision: [size, modifiedAt, createdAt].join('-') }
   }
-  // Only the library view opens a feature document. Topic scans need summaries alone.
-  async function scan(selection?: { folder?: string }) {
-    const result: PromotionLibrary = { folders: [], selected: null }
-    const summaries: PromotionAssetSummary[] = []
-    if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false)))
-      return { library: result, summaries, exists: false }
-    const entries = (await fs.readDir(libraryPath)).filter(
-      (entry) =>
-        entry.type === 'directory' &&
-        !entry.symbolicLink &&
-        assetNameSchema.safeParse(entry.name).success,
+  const scan = (selection?: { folder?: string }) =>
+    scanPromotionAssets(
+      {
+        async folders() {
+          if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false))) return null
+          return fs.readDir(libraryPath)
+        },
+        async items(folder) {
+          return fs.readDir(await directory(folder), { showHiddenFiles: true })
+        },
+        metadata,
+        inspect,
+        text,
+        warnings,
+      },
+      selection,
     )
-    const selected = !selection
-      ? undefined
-      : (entries.find(
-          (entry) => entry.name.normalize('NFC') === selection.folder?.normalize('NFC'),
-        ) ?? entries[0])
-    for (const entry of entries) {
-      const folder = entry.name
-      const counts = { image: 0, gif: 0, video: 0 }
-      const available = { ...counts }
-      const assets: PromotionAsset[] = []
-      let outdatedCount = 0
-      let metadataError: string | undefined
-      try {
-        const items = await fs.readDir(await directory(folder), { showHiddenFiles: true })
-        const marked = new Map<string, string>()
-        try {
-          for (const { name, revision } of (await metadata(folder, items)).outdated)
-            marked.set(name, revision)
-        } catch {
-          metadataError = metadataProblem
-        }
-        for (const item of items) {
-          const kind = assetKind(item.name)
-          if (
-            !kind ||
-            !item.extension ||
-            item.symbolicLink ||
-            !assetNameSchema.safeParse(item.name).success
-          )
-            continue
-          let outdated = false
-          // Only stat marked items outside the open folder. Replaced files lose their flag.
-          if (selected === entry || marked.has(item.name)) {
-            try {
-              const asset = await inspect(folder, item.name)
-              outdated = marked.get(item.name) === asset.revision
-              if (outdated) outdatedCount++
-              if (selected === entry) assets.push({ ...asset, kind, outdated })
-            } catch (error) {
-              warnings.push(`${item.name} · ${message(error)}`)
-              continue
-            }
-          }
-          counts[kind]++
-          if (!outdated && !metadataError) available[kind]++
-        }
-      } catch (error) {
-        result.unreadableFolders ??= []
-        result.unreadableFolders.push(folder)
-        warnings.push(`${folder} · ${message(error)}`)
-        continue
-      }
-      summaries.push({ name: folder, available, outdatedCount, metadataError })
-      result.folders.push({ name: folder, counts, ...(outdatedCount && { outdatedCount }) })
-      if (selected !== entry) continue
-      const detail: Selected = { folder, document: null, assets }
-      try {
-        const doc = await text(folder, FEATURE_DOCUMENT)
-        if (doc) detail.document = { hash: doc.hash, content: doc.content }
-      } catch (error) {
-        detail.documentError = message(error)
-      }
-      if (metadataError) detail.metadataError = metadataError
-      result.selected = detail
-    }
-    return { library: result, summaries, exists: true }
-  }
   return { directory, file, metadata, inspect, scan }
 }
 

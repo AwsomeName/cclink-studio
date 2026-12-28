@@ -1,7 +1,8 @@
+import { remoteWriting } from './remote-commands'
 import { revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
 import type { PromotionAsset } from '@shared/promotion-assets'
 import {
   manuscriptPath,
@@ -51,7 +52,7 @@ export function editWriting(
       content === original.content ? undefined : { content, hash: w[mode]?.hash ?? original.hash },
   }))
 }
-export function writingOverview(ref: LocalWorkspaceRef) {
+export function writingOverview(ref: ProjectRef) {
   revealTabFromConversation()
   useTabStore.getState().openTab({
     type: 'promotion',
@@ -61,7 +62,7 @@ export function writingOverview(ref: LocalWorkspaceRef) {
     workspaceRef: ref,
   })
 }
-export function openManuscript(ref: LocalWorkspaceRef, draft: Manuscript, title: string) {
+export function openManuscript(ref: ProjectRef, draft: Manuscript, title: string) {
   revealTabFromConversation()
   const ui = useUIStore.getState()
   ui.showPanel('promotion')
@@ -103,15 +104,18 @@ interface WritingState {
   insert: (tab: Tab, folder: string, asset: PromotionAsset) => Promise<boolean>
   save: (tab: Tab, finalize?: boolean) => Promise<boolean>
 }
-function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision: number) {
+function createWriting(ref: ProjectRef, generation: number, ownerRevision: number) {
   const current = () => isWorkspaceTargetCurrent({ ref, generation, ownerRevision })
   const active = (tab: Tab) => current() && useTabStore.getState().activeTabId === tab.id
   const request = async (command: WritingCommand) => {
     if (!current()) throw Error('项目已切换')
-    const result = await window.cclinkStudio.fs.promotionWriting({
-      workspacePath: ref.path,
-      command,
-    })
+    const result =
+      ref.kind === 'remote'
+        ? await remoteWriting(ref, command)
+        : await window.cclinkStudio.fs.promotionWriting({
+            workspacePath: ref.path,
+            command,
+          })
     if (!current()) throw Error('项目已切换')
     if (!result.success) throw Error(result.error.message)
     return result
@@ -187,7 +191,7 @@ function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision
           const result = await request(command)
           set({ index: result.index, warning: result.warning })
           if (id !== useTabStore.getState().activeTabId) return
-          if (result.topicId) get().choose(result.topicId)
+          if (result.topicId && !result.target) get().choose(result.topicId)
           if (result.target) {
             const draft = result.index.drafts.find(
               (d) => manuscriptPath(d) === manuscriptPath(result.target!),
@@ -205,28 +209,45 @@ function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision
           const content = w[w.mode]?.content ?? original.content
           const outline = w.mode === 'outline' ? parseOutline(content) : undefined
           if (!outline && w.mode === 'outline') throw Error('请先检查大纲格式')
-          const result = await request({
+          const command = {
             action: 'insert',
             target: writingTarget(w),
             featureFolder,
             name: asset.name,
             revision: asset.revision,
             outdated: asset.outdated,
-          })
-          const name = result.inserted
-          if (!name || !result.packet) throw Error('未能复制素材')
+          } as const
+
+          const insertedContent = (name: string) => {
+            let next: string
+            if (outline) {
+              if (!outline.nodes.length) outline.nodes.push(newNode())
+              const selected = outline.nodes[Math.min(node, outline.nodes.length - 1)]
+              selected.assets.push(name)
+              next = outlineMarkdown(outline)
+            } else {
+              const pos = caret ?? content.length
+              next = content.slice(0, pos) + '\n' + mediaLink(name) + '\n' + content.slice(pos)
+            }
+
+            return next
+          }
+          if (ref.kind === 'remote') {
+            if (tab.dirty) throw Error('请先保存大纲再插入素材')
+            const result = await remoteWriting(ref, command, {
+              mode: w.mode,
+              content: insertedContent(asset.name),
+              expectedHash: original.hash,
+            })
+            if (!current() || !result.success) return
+            if (get().path === path) set({ packet: result.packet, index: result.index })
+            return
+          }
+          const result = await request(command)
+          if (!result.inserted || !result.packet) throw Error('未能复制素材')
           if (get().path === path) set({ packet: result.packet })
           set({ index: result.index })
-          let next: string
-          if (outline) {
-            if (!outline.nodes.length) outline.nodes.push(newNode())
-            const selected = outline.nodes[Math.min(node, outline.nodes.length - 1)]
-            selected.assets.push(name)
-            next = outlineMarkdown(outline)
-          } else {
-            const pos = caret ?? content.length
-            next = content.slice(0, pos) + '\n' + mediaLink(name) + '\n' + content.slice(pos)
-          }
+          const next = insertedContent(result.inserted)
           editWriting(tab.id, w.mode, next, original)
           if (w.mode === 'body' && active(tab))
             set({ caret: (caret ?? content.length) + next.length - content.length })
@@ -295,7 +316,7 @@ function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision
 
 const useProjection = createPromotionProjection(createWriting)
 
-export function selectScheduledWriting(ref: LocalWorkspaceRef, id: string) {
+export function selectScheduledWriting(ref: ProjectRef, id: string) {
   const state = useProjection.getStore(ref).getState()
   state.choose(scheduledWritingId(id))
 }
@@ -304,9 +325,9 @@ export function getWritingSave(tab: Tab) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (
     !tab.writing ||
-    ref.kind !== 'local' ||
-    tab.workspaceRef?.kind !== 'local' ||
-    tab.workspaceRef.path !== ref.path
+    ref.kind === 'global' ||
+    !tab.workspaceRef ||
+    !sameWorkspaceIdentity(tab.workspaceRef, ref)
   )
     return
   const state = useProjection.getStore(ref).getState()
@@ -328,10 +349,10 @@ export function getWritingSave(tab: Tab) {
     return saved
   }
 }
-export function useWriting(ref: LocalWorkspaceRef) {
+export function useWriting(ref: ProjectRef) {
   return useStore(useProjection(ref).store)
 }
-export function useWritingIndex(ref: LocalWorkspaceRef) {
+export function useWritingIndex(ref: ProjectRef) {
   const state = useWriting(ref)
   const committing = useWorkspaceStore((s) => s.committing)
   const { refresh } = state

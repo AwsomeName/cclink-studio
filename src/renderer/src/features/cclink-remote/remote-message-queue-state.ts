@@ -1,3 +1,4 @@
+import { writingMessage } from '../promotion/writing-context'
 import {
   submissionPreview,
   type SubmissionPreview,
@@ -47,6 +48,7 @@ export interface RemoteMessageQueue {
   acceptedSubmission?: SubmissionPreview
   projectedDispatch?: boolean
   /** A projection of the existing main-process conversation lifecycle, never a timer. */
+  lastTerminal?: string
   awaitingCompletion: boolean
   /** A disconnect may have hidden the terminal event. Wait for an online snapshot. */
   needsReconcile?: boolean
@@ -83,6 +85,7 @@ export interface RemoteMessageQueueSlice {
     ref: RemoteWorkspaceRef,
     sessionId: string | null,
     forceQueue?: boolean,
+    instruction?: string,
   ): boolean
   enqueueRemoteAgentDraft(ref: RemoteWorkspaceRef, sessionId: string | null): boolean
   editRemoteQueuedMessage(key: string, id: string): boolean
@@ -125,6 +128,7 @@ export function projectRemoteQueueEvent(
         ? { acceptedSubmission: undefined }
         : {}),
       awaitingCompletion: active,
+      lastTerminal: terminal ? event.phase : undefined,
       needsReconcile: false,
       pauseReason: editingLastQueuedMessage(queue)
         ? EDIT_PAUSE
@@ -174,11 +178,13 @@ export const createRemoteMessageQueueSlice: StateCreator<
   remoteTerminalMounts: {},
   remoteMessageQueues: {},
   enqueueRemoteAgentDraft: (ref, sessionId) => get().submitRemoteAgentDraft(ref, sessionId, true),
-  submitRemoteAgentDraft: (ref, sessionId, forceQueue = false) => {
+  submitRemoteAgentDraft: (ref, sessionId, forceQueue = false, instruction) => {
     const key = remoteAgentComposerKey(ref, sessionId)
     const state = get()
-    const content = (state.remoteAgentDrafts[key] ?? '').trim()
-    const pendingImages = [...(state.remoteAgentImages[key] ?? [])]
+    const content =
+      instruction ??
+      writingMessage((state.remoteAgentDrafts[key] ?? '').trim(), sessionId ?? '', ref)
+    const pendingImages = instruction ? [] : [...(state.remoteAgentImages[key] ?? [])]
     const imageBlock = imageImportBlockReason(`remote:${key}`)
     if (imageBlock) {
       set({ error: imageBlock })
@@ -219,15 +225,17 @@ export const createRemoteMessageQueueSlice: StateCreator<
       return false
     }
     const { item: submitted } = submitConversationDraft({ text: content, images: pendingImages })
-    const keys = terminalMountKeys(state.remoteTerminalMounts[key])
+    const keys = instruction ? [] : terminalMountKeys(state.remoteTerminalMounts[key])
     const item = {
       ...submitted,
       ...(keys.length ? { terminalMounts: keys } : {}),
     }
     set({
       error: null,
-      remoteAgentDrafts: omitKey(state.remoteAgentDrafts, key),
-      remoteAgentImages: omitKey(state.remoteAgentImages, key),
+      ...(!instruction && {
+        remoteAgentDrafts: omitKey(state.remoteAgentDrafts, key),
+        remoteAgentImages: omitKey(state.remoteAgentImages, key),
+      }),
       remoteMessageQueues: {
         ...state.remoteMessageQueues,
         [key]: {

@@ -1,5 +1,6 @@
 /** CCLink Studio 工作空间引用。产品侧称“工作空间”，工程侧继续使用 workspace。 */
-export type WorkspaceRef = LocalWorkspaceRef | RemoteWorkspaceRef | GlobalWorkspaceRef
+export type ProjectRef = LocalWorkspaceRef | RemoteWorkspaceRef
+export type WorkspaceRef = ProjectRef | GlobalWorkspaceRef
 
 /** ADR 0009：CCLink；ADR 0045：CodexHost（只读文件 + 外部宿主会话）。 */
 export type RemoteWorkspaceTransport = 'cclink' | 'codexhost'

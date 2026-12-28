@@ -691,7 +691,7 @@ describe('ActivityBar', () => {
       await act(async () => root.render(<ActivityBar />))
 
       const handoffs = button('交办')
-      expect(button('宣发')).toBeNull()
+      expect(button('宣发').disabled).toBe(false)
       const terminal = button('终端')
       expect(handoffs.disabled).toBe(true)
       expect(handoffs.title).toBe('远程项目暂不支持运行本地交办')

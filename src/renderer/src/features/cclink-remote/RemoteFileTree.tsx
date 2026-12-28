@@ -25,7 +25,11 @@ import {
 
 export function RemoteFileTree({
   workspaceRef,
+  filterFile,
+  pick,
 }: {
+  filterFile?: (path: string) => boolean
+  pick?: { folder: boolean; choose: (path: string) => void }
   workspaceRef: RemoteWorkspaceRef
 }): React.ReactElement {
   const [root, setRoot] = useState<CclinkTreeNode | null>(null)
@@ -37,6 +41,8 @@ export function RemoteFileTree({
   const [capabilities, setCapabilities] = useState<RemoteCapabilitySet | null>(null)
   // ADR 0045: a provider that cannot write at all hides the write actions instead of greying them.
   const readOnly =
+    !!filterFile ||
+    !!pick ||
     !capabilities ||
     (capabilities !== null &&
       !capabilities.file.write &&
@@ -148,6 +154,10 @@ export function RemoteFileTree({
 
   const openFile = (node: CclinkTreeNode, line?: number): void => {
     setSelected(node)
+    if (pick) {
+      if (!pick.folder) pick.choose(node.path)
+      return
+    }
     if (!openRemoteFile(workspaceRef, node.path, line, getFileIcon(node)))
       setError('无法打开此项目外的文件')
   }
@@ -257,6 +267,7 @@ export function RemoteFileTree({
   const renderNode = (node: CclinkTreeNode, depth: number): React.ReactNode => {
     const open = expanded.has(node.path)
     const directory = node.type === 'directory'
+    if (!directory && filterFile && !filterFile(node.path)) return null
     const active = selected?.path === node.path
     return (
       <div key={node.path} className="file-tree-node">
@@ -310,7 +321,15 @@ export function RemoteFileTree({
           诊断
         </button>
       </div>
-      {capabilities?.file.search && (
+      {pick?.folder && (
+        <button
+          disabled={selected?.type !== 'directory' || selected.path === workspaceRef.path}
+          onClick={() => selected && pick.choose(selected.path)}
+        >
+          选择当前文件夹
+        </button>
+      )}
+      {!filterFile && !pick && capabilities?.file.search && (
         <CodexHostFileSearch
           key={JSON.stringify(workspaceRef)}
           workspaceRef={workspaceRef}

@@ -1,5 +1,6 @@
+import { promotionKey } from './promotion-store'
 import { useState } from 'react'
-import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import { submissionPlatforms } from '@shared/article-publishing/submission'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
@@ -106,13 +107,13 @@ async function copyLink(url: string) {
 export function SubmissionRecords() {
   const { projectRef } = useProjectNavigationScope()
   return projectRef ? (
-    <Records key={projectRef.path} projectRef={projectRef} />
+    <Records key={promotionKey(projectRef)} projectRef={projectRef} />
   ) : (
-    <p>请先打开本地项目。</p>
+    <p>请先打开项目。</p>
   )
 }
 
-function Records({ projectRef }: { projectRef: LocalWorkspaceRef }) {
+function Records({ projectRef }: { projectRef: ProjectRef }) {
   const [id, select] = useState<string>()
   const { platform, status, keyword, change } = useRecordFilters(projectRef)
   const { tasks, selected, error, retry } = usePublishingSnapshot(projectRef, id)

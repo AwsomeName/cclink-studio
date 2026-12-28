@@ -655,6 +655,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   workbenchWindow: workbenchWindowApi,
 
   promotionTopics: {
+    assetHash: (ref, path) => invokeIpcContract(promotionTopicsIpc.assetHash, ref, path),
+    snapshot: (ref, selection) => invokeIpcContract(promotionTopicsIpc.snapshot, ref, selection),
+    history: (ref) => invokeIpcContract(promotionTopicsIpc.history, ref),
     command: (root, cmd) => invokeIpcContract(promotionTopicsIpc.command, root, cmd),
     onChanged: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
