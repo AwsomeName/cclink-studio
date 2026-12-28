@@ -959,7 +959,9 @@ describe('CodexHostSessionService', () => {
             {
               id: turnId,
               status: 'inProgress',
-              items: [{ id: 'c', type: 'commandExecution', command: 'printf hi > a', cwd: ref.path }],
+              items: [
+                { id: 'c', type: 'commandExecution', command: 'printf hi > a', cwd: ref.path },
+              ],
             },
           ],
         },
