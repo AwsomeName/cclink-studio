@@ -166,7 +166,7 @@ export function createAgentCommands(): Command[] {
     },
     {
       id: 'agent.captureActiveTab',
-      ...macShortcut('global', { code: 'KeyS', modifiers: ['primary', 'alt'] }),
+      ...macShortcut('global', { code: 'KeyA', modifiers: ['primary', 'shift'] }),
       label: '截取当前标签页到对话输入框',
       category: 'Agent',
       enabled: () => {

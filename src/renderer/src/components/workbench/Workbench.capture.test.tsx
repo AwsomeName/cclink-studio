@@ -217,10 +217,10 @@ it('captures through the shortcut, shows its key and explains why it cannot run'
     act(async () => {
       document.body.dispatchEvent(
         new KeyboardEvent('keydown', {
-          code: 'KeyS',
-          key: 'ß',
+          code: 'KeyA',
+          key: 'a',
           metaKey: true,
-          altKey: true,
+          shiftKey: true,
           bubbles: true,
           cancelable: true,
         }),
@@ -242,7 +242,7 @@ it('captures through the shortcut, shows its key and explains why it cannot run'
         ),
       )
     await render(true)
-    expect(button().title).toBe('截取当前标签页：left.md（⌥⌘S）')
+    expect(button().title).toBe('截取当前标签页：left.md（⇧⌘A）')
     await press()
     expect(capture).toHaveBeenCalledExactlyOnceWith('file')
     await act(async () => useTabStore.setState({ tabs: [], activeTabId: null }))

@@ -76,7 +76,7 @@
 | 显示项目会话列表<br>`agent.showConversations` | — | — | 工作台 | 可配置 | 沿用当前工作空间会话列表。 |
 | 补充当前任务<br>`agent.supplementCurrentRun` | <kbd>⌘↩</kbd> | <kbd>⌘↩</kbd> | Agent 输入 | 沿用 | 只补充目标运行。目标过期或不支持则保留草稿，不降级为发送或中断。 |
 | 添加选区到会话<br>`markdown.sendSelectionToConversation` | <kbd>⌘L</kbd> | <kbd>⌘L</kbd> | 编辑器 | 沿用 | 只在编辑器选区有效时添加。沿用大小和权限限制，不发送消息。 |
-| 截取当前标签页到输入框<br>`agent.captureActiveTab` | — | <kbd>⌥⌘S</kbd> | 工作台、网页 | 新增 | 等同输入框工具栏的截图按钮，只加入草稿，不发送。没有可用输入框或标签页不可截取时提示原因。 |
+| 截取当前标签页到输入框<br>`agent.captureActiveTab` | — | <kbd>⇧⌘A</kbd> | 工作台、网页 | 新增 | 等同输入框工具栏的截图按钮，只加入草稿，不发送。没有可用输入框或标签页不可截取时提示原因。 |
 | 开始或完成语音输入<br>`voiceInput.toggle` | <kbd>⇧⌘M</kbd> | <kbd>⇧⌘M</kbd> | 工作台 | 沿用 | 遵循麦克风授权，完成只落字，不发送。 |
 
 ## Markdown
