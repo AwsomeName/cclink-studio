@@ -26,7 +26,7 @@ import type {
   RemoteToolAuthorizationPlan,
 } from '../agent-core/tools/agent-tool-authorization-broker'
 import { homeCommand, matchesHomeCommand } from './codexhost-home'
-import { hostOperation, fingerprint } from './codexhost-approval'
+import { approvalIdentity, hostOperation, fingerprint } from './codexhost-approval'
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
 import { MAX_SUPPLEMENT_LENGTH } from '../../shared/agent-protocol'
 import type {
@@ -87,7 +87,11 @@ import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
 import { CodexHostMessageImages } from './codexhost-message-images'
-import { projectSnapshot, withTerminalContext } from './codexhost-session-projection'
+import {
+  liveApprovalTurn,
+  projectSnapshot,
+  withTerminalContext,
+} from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
 import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-history'
 import {
@@ -204,7 +208,7 @@ interface OwnedTurn {
   mode: PermissionMode
   messages: string[]
   controller: AbortController
-  replies: Map<CodexHostRequestId, { digest: string; result: Promise<boolean> }>
+  replies: Map<CodexHostRequestId, { digest: string; result: Promise<boolean>; remaining?: number }>
   /** Reads started before this turn was bound; only a later one can prove that it is gone. */
   boundAtRead: number
   /** A snapshot has shown this turn running. */
@@ -259,6 +263,7 @@ interface SessionRuntime {
   approval?: CodexHostSessionView['approval']
   refresh?: ReturnType<typeof setTimeout>
   retrying?: boolean
+  recovery?: { key: string; reads: number }
   refreshRevision: number
   readsStarted: number
   readsLanded: number
@@ -818,6 +823,7 @@ export class CodexHostSessionService {
     runtime.automaticTurn?.controller.abort()
     runtime.starting = undefined
     runtime.automaticTurn = undefined
+    runtime.recovery = undefined
     if (runtime.refreshRevision === refreshRevision) {
       clearTimeout(runtime.refresh)
       runtime.refresh = undefined
@@ -1055,8 +1061,9 @@ export class CodexHostSessionService {
     if (current.origin !== connection.origin || current.token !== connection.token)
       throw new CodexHostSessionError('FAILED', '主机已变化，请重新确认')
     const now = this.now()
-    this.runtime(sessionKey({ id, machineId: connection.id, workspacePath: cwd })).participated =
-      false
+    const key = sessionKey({ id, machineId: connection.id, workspacePath: cwd })
+    this.runtime(key).participated = false
+    this.options.store.annotate(key, { participation: 'protected' })
     this.options.store.upsert({
       id,
       machineId: connection.id,
@@ -1207,6 +1214,7 @@ export class CodexHostSessionService {
   }
 
   async createSession(input: {
+    delegatedMode?: PermissionMode
     onAccepted?: () => void
     check?: (sessionId?: string) => void
     purpose?: 'create-home'
@@ -1324,7 +1332,10 @@ export class CodexHostSessionService {
     await this.requireOwnCwd(session, record(started.thread))
     // Saved before the first turn: a failed send still leaves a session the user can retry in.
     this.options.store.upsert(session)
-    this.options.store.annotate(sessionKey(session), { seenTurnId: '' })
+    this.options.store.annotate(sessionKey(session), {
+      seenTurnId: '',
+      ...(home ? { participation: 'protected' as const } : {}),
+    })
     if (command) this.runtime(sessionKey(session)).home = { command }
     try {
       // The renderer moves grants to createdSessionId even if the first turn fails preflight.
@@ -1334,6 +1345,7 @@ export class CodexHostSessionService {
       if (this.links.get(connection.id)?.resets !== resets)
         throw new CodexHostSessionError('STALE', '主机状态已重置，首句未发送')
       const turnId = await this.startTurn(connection, client, session, message, images, {
+        delegatedMode: input.delegatedMode,
         check: input.check,
         home: command,
         terminalMounts: input.terminalMounts,
@@ -1728,7 +1740,7 @@ export class CodexHostSessionService {
       }
       if (signal.aborted || conflict() || !this.directory.attach(row, edge, thread)) return
       const verified = this.ordinaryThread(key)
-      if (pending.receipt && pending.targetId === id) this.runtime(key).participated = true
+      if (pending.receipt && pending.targetId === id) this.rememberParticipation(verified)
       return verified
     } finally {
       stop()
@@ -1881,6 +1893,7 @@ export class CodexHostSessionService {
   }
 
   async sendMessage(input: {
+    delegatedMode?: PermissionMode
     onAccepted?: () => void
     check?: (sessionId?: string) => void
     previousTurn?: string
@@ -1919,7 +1932,14 @@ export class CodexHostSessionService {
       if (input.allowUnattended) runtime.unattendedAccepted = true
       if (link) link.lastSend = 'checking-thread'
       try {
-        await this.requireFree(connection, client, session, input.afterStop, input.previousTurn)
+        await this.requireFree(
+          connection,
+          client,
+          session,
+          input.afterStop,
+          input.previousTurn,
+          input.check && input.delegatedMode,
+        )
         this.assertSendConnection(connection, attempt)
         if (link?.resets !== resets)
           throw new CodexHostSessionError('STALE', '主机状态已重置，消息未发送，请核对原会话')
@@ -1932,6 +1952,7 @@ export class CodexHostSessionService {
         throw error
       }
       turnId = await this.startTurn(connection, client, session, message, images, {
+        delegatedMode: input.delegatedMode,
         check: input.check,
         terminalMounts: input.terminalMounts,
         terminalSelections: input.terminalSelections,
@@ -1972,6 +1993,7 @@ export class CodexHostSessionService {
     session: CodexHostSessionSummary,
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
     previousTurn?: string,
+    delegatedMode?: PermissionMode,
   ): Promise<void> {
     // A replacement must inspect the actual interruption, even on a cache hit.
     const known =
@@ -1986,7 +2008,10 @@ export class CodexHostSessionService {
     const thread = record(snapshot['thread'])
     await this.requireOwnCwd(session, thread)
     if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
-    if (text(snapshot['activeTurnId']))
+    if (
+      liveApprovalTurn(snapshot) ||
+      (Array.isArray(snapshot.interactions) && snapshot.interactions.length)
+    )
       throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
     if (snapshot.activeTurnId != null || !Array.isArray(record(snapshot.turnsPage).data))
       throw new CodexHostSessionError('FAILED', '远端会话快照不完整，消息未发送，请刷新会话')
@@ -2009,12 +2034,13 @@ export class CodexHostSessionService {
         throw new CodexHostSessionError('STALE', '停止状态已变化，新消息保留在队列')
       runtime.confirmedStop = undefined
     }
-    this.requireConversationPermission(session, snapshot)
+    this.requireConversationPermission(session, snapshot, delegatedMode)
   }
 
   private requireConversationPermission(
     session: CodexHostSessionSummary,
     snapshot: Record<string, unknown>,
+    permissionMode = this.options.permissionMode?.(),
   ) {
     const mode = text(record(snapshot['configuration'])['effectivePermissionModeId'])
     const own = !session.handoff && this.options.store.get(sessionKey(session)) !== null
@@ -2027,7 +2053,7 @@ export class CodexHostSessionService {
         : own || (mode !== undefined && !/bypass|danger|full|yolo|never|auto/i.test(mode))
     if (
       !confined &&
-      (this.options.permissionMode?.() !== 'full' || (session.handoff && mode === undefined)) &&
+      (permissionMode !== 'full' || (session.handoff && mode === undefined)) &&
       !this.runtime(sessionKey(session)).unattendedAccepted
     )
       throw new CodexHostSessionError(
@@ -2231,13 +2257,23 @@ export class CodexHostSessionService {
           // An unloaded thread can return. Delegation must retry without ending its grant.
           if (mode === 'delegation')
             throw new CodexHostSessionError('STALE', '远端线程暂未加载，请稍后重试')
-        } else this.clearRuntime(key)
+        } else {
+          if (
+            this.options.store.participation(key) === 'sent' ||
+            this.options.store.pendingMessageId(key)
+          )
+            this.options.store.annotate(key, {
+              participation: undefined,
+              pendingMessageId: undefined,
+            })
+          this.clearRuntime(key)
+        }
         return { session, link, turns: [], interactions: [], removed: true }
       }
       throw this.mapError(error, connection, attempt)
     }
     if (stale()) throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
-    if (runtime.retrying && runtime.refreshRevision === refreshRevision) {
+    if (runtime.retrying && !runtime.recovery && runtime.refreshRevision === refreshRevision) {
       clearTimeout(runtime.refresh)
       runtime.refresh = undefined
     }
@@ -2251,6 +2287,9 @@ export class CodexHostSessionService {
     }
     // A turn Studio knows was stopped here, or cut off by a Host restart, runs nowhere.
     runtime.elsewhere = elsewhere && !runtime.reasons.has(elsewhere) ? elsewhere : undefined
+    const pendingMessageId = this.options.store.pendingMessageId(key)
+    if (pendingMessageId && !runtime.delivery && !runtime.home && !runtime.starting)
+      runtime.delivery = { messageId: pendingMessageId, state: 'unknown' }
     // Host 0.55 can include clientId on the original user item. Only that exact
     // receipt on this thread can settle an ambiguous submit. Text is not evidence.
     if (runtime.delivery?.state === 'unknown') {
@@ -2270,6 +2309,7 @@ export class CodexHostSessionService {
           runtime.pendingImages = undefined
         }
         runtime.delivery = { ...runtime.delivery, state: 'accepted' }
+        if (!runtime.home) this.rememberParticipation(session)
         if (watched) watched.lastSend = 'confirmed-by-snapshot'
       }
     }
@@ -2400,7 +2440,7 @@ export class CodexHostSessionService {
     ) {
       turn.epoch = epoch
       const handled = new Set<CodexHostRequestId>()
-      for (const item of projected.interactions) {
+      const answer = async (item: CodexHostInteractionView) => {
         if (
           await this.answerOwned(session, connection, client, runtime, turn, epoch, item, snapshot)
         )
@@ -2412,7 +2452,87 @@ export class CodexHostSessionService {
         )
           throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
       }
+      if (turn.mode === 'full') await Promise.all(projected.interactions.map(answer))
+      else for (const item of projected.interactions) await answer(item)
       if (handled.size) projected = projectSnapshot(snapshot, hints, handled)
+    }
+    const owned = !!turn && turn.id === projected.activeTurnId && runtime.automaticTurn === turn
+    const activeMode = owned
+      ? turn.mode
+      : runtime.activeTurn &&
+          (runtime.activeTurn.id === projected.activeTurnId ||
+            (!projected.activeTurnId &&
+              projected.interactions.some((item) => item.turnId === runtime.activeTurn?.id)))
+        ? runtime.activeTurn.mode
+        : undefined
+    const protectedSession =
+      !!runtime.home ||
+      record(snapshot.configuration).effectivePermissionModeId === ':read-only' ||
+      this.options.store.participation(key) === 'protected'
+    // Keep Host waiting facts for lifecycle/diagnostics. A UI read must never
+    // turn an unverified or unconfirmed full request into a second decision path.
+    const pendingFull =
+      mode === true &&
+      !protectedSession &&
+      (activeMode ?? this.options.permissionMode?.()) === 'full' &&
+      projected.interactions.some((item) => !item.questions)
+    // A Host waiting for an answer need not emit another event. Revisit
+    // transient gaps even if the original read came from delegation or IPC.
+    const pending = projected.interactions.filter((item) => !item.questions)
+    const recoverable =
+      pending.length &&
+      automatic &&
+      !protectedSession &&
+      (activeMode ?? this.options.permissionMode?.()) === 'full' &&
+      !runtime.elsewhere &&
+      !session.archivedAt &&
+      this.options.store.isChatEnabled(connection.id) &&
+      !runtime.stopping.has(projected.activeTurnId ?? '') &&
+      (runtime.supplements?.pending ||
+        unadopted === '上一轮尚未确认结束' ||
+        !epoch ||
+        !projected.activeTurnId ||
+        (owned &&
+          pending.some((item) => {
+            const reply = turn.replies.get(item.requestId)
+            return !reply || !!reply.remaining
+          })))
+    if (recoverable) {
+      const identity = fingerprint([
+        epoch,
+        projected.activeTurnId,
+        pending.map((item) => JSON.stringify(item.requestId)).sort(),
+      ])
+      if (runtime.recovery?.key !== identity) runtime.recovery = { key: identity, reads: 0 }
+      if (runtime.recovery.reads < 2 && !runtime.refresh)
+        this.schedulePendingRead(key, connection.id, true, runtime.recovery.reads + 1)
+    } else if (automatic) {
+      if (runtime.recovery && runtime.retrying && runtime.refreshRevision === refreshRevision) {
+        clearTimeout(runtime.refresh)
+        runtime.refresh = undefined
+        runtime.retrying = false
+      }
+      runtime.recovery = undefined
+    }
+    const approval = {
+      mode: activeMode ?? '未知',
+      owned,
+      outcome: unadopted ? '未自动应答：' + unadopted : '尚未自动应答',
+      ...((owned || !projected.activeTurnId) && runtime.approval),
+      ...(protectedSession ? { protected: true } : {}),
+      ...(pendingFull
+        ? {
+            mode: 'full',
+            owned,
+            outcome: unadopted ? '未自动应答：' + unadopted : '应答未确认',
+            notice:
+              unadopted === '会话已归档、未开启对话或仅供查看'
+                ? '未核实本机参与记录或对话授权，请在 CodexHost 核对当前请求。查看记录和备注不授予代答权限。'
+                : unadopted
+                  ? '未自动应答：' + unadopted
+                  : '远端操作尚未确认，请核对主机状态',
+          }
+        : {}),
     }
     const seenTurnId = this.options.store.withNotes(session).seenTurnId
     return {
@@ -2423,18 +2543,11 @@ export class CodexHostSessionService {
       ...(projected.resolvedModelLabel ? { resolvedModelLabel: projected.resolvedModelLabel } : {}),
       ...(historyIncomplete ? { historyIncomplete: true } : {}),
       ...(runtime.delivery ? { delivery: runtime.delivery } : {}),
-      approval: (projected.activeTurnId && projected.activeTurnId !== runtime.automaticTurn?.id
-        ? undefined
-        : runtime.approval) ?? {
-        mode:
-          projected.activeTurnId && projected.activeTurnId === runtime.automaticTurn?.id
-            ? runtime.automaticTurn.mode
-            : '未知',
-        owned: !!runtime.automaticTurn && projected.activeTurnId === runtime.automaticTurn.id,
-        outcome: unadopted ? '未自动应答：' + unadopted : '尚未自动应答',
-      },
+      approval,
       turns: projected.turns,
-      interactions: projected.interactions,
+      interactions: pendingFull
+        ? projected.interactions.filter((item) => item.questions)
+        : projected.interactions,
       ...(projected.activeTurnId ? { activeTurnId: projected.activeTurnId } : {}),
     }
   }
@@ -2519,7 +2632,7 @@ export class CodexHostSessionService {
       if (external && thread['codexhostSupportsStrictSteer'] !== true)
         throw new CodexHostSessionError('FAILED', '远端版本无法锁定目标任务，请升级 CodexHost')
       assertTarget()
-      this.requireConversationPermission(session, snapshot)
+      this.requireConversationPermission(session, snapshot, runtime.activeTurn?.mode)
       this.requireChat(connection.id)
       const owned = runtime.automaticTurn
       const inheritedMode = runtime.activeTurn?.mode
@@ -2537,14 +2650,17 @@ export class CodexHostSessionService {
           ...(external ? { codexhostSteerStrictTarget: true } : {}),
         })
         const accepted = text(result['turnId'])
-        if (accepted && runtime.generation === generation) runtime.participated = true
         if (accepted === turnId && (!result['delivery'] || result['delivery'] === 'activeTurn')) {
+          if (!runtime.home && runtime.generation === generation)
+            this.rememberParticipation(session)
           const owned = runtime.automaticTurn
           if (owned?.id === turnId && owned.epoch === epoch)
             owned.messages = [...owned.messages, input.content].slice(-3)
           return { status: 'received' }
         }
         if (external && result['delivery'] === 'newTurn' && accepted && accepted !== turnId) {
+          if (!runtime.home && runtime.generation === generation)
+            this.rememberParticipation(session)
           // A supplement keeps the permission of the turn it continues, even in a new turn.
           if (
             owned?.id === turnId &&
@@ -2669,6 +2785,8 @@ export class CodexHostSessionService {
     if (!interaction || !interaction.epoch || (input.epoch && input.epoch !== interaction.epoch)) {
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
     }
+    if (!interaction.questions && view.approval?.mode === 'full' && !view.approval.protected)
+      throw new CodexHostSessionError('STALE', '完全访问下的请求由主进程处理')
     const automatic = runtime.automaticTurn?.replies.get(input.requestId)
     if (automatic && (await automatic.result))
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
@@ -2783,12 +2901,14 @@ export class CodexHostSessionService {
     images: CodexHostImageInput[],
     {
       home,
+      delegatedMode,
       check,
       terminalMounts,
       terminalSelections,
     }: {
       check?: (sessionId?: string) => void
       home?: string
+      delegatedMode?: PermissionMode
       terminalMounts?: string[]
       terminalSelections?: string[]
     },
@@ -2821,7 +2941,8 @@ export class CodexHostSessionService {
     this.invalidate(runtime)
     runtime.approval = undefined
     const generation = runtime.generation
-    const mode = this.options.permissionMode?.()
+    // Only the main-process delegation port supplies a check and a captured mode.
+    const mode = (check && delegatedMode) || this.options.permissionMode?.()
     const epoch = this.links.get(connection.id)?.cursor?.epoch
     const messageId = randomUUID()
     const link = this.links.get(connection.id)
@@ -2857,7 +2978,7 @@ export class CodexHostSessionService {
       if (receipt && !this.disposed && runtime.generation === generation)
         this.images.confirm(sessionKey(session), id, receipt)
       if (link) link.lastSend = 'accepted'
-      runtime.participated = true
+      if (!home && runtime.generation === generation) this.rememberParticipation(session)
     } catch (error) {
       const mapped = this.mapError(error, connection, attempt)
       if (
@@ -2873,7 +2994,20 @@ export class CodexHostSessionService {
         link.lastSend = 'unconfirmed-' + (error instanceof CodexHostError ? error.code : 'error')
       runtime.pendingImages = receipt
       runtime.delivery = { messageId, state: 'unknown' }
-      runtime.participated = true
+      if (!home && runtime.generation === generation) {
+        runtime.participated = true
+        // An ambiguous send alone never grants participation after a restart.
+        // Persist only the receipt ID for an exact match on this scoped thread.
+        const key = sessionKey(session)
+        if (!this.options.store.get(key) && !this.options.store.participation(key)) {
+          try {
+            this.options.store.annotate(key, { pendingMessageId: messageId })
+          } catch {
+            recordMainDiagnosticLog('warn', ['[CodexHost] 未能保存送达核对编号'])
+          }
+        }
+        this.schedulePendingRead(sessionKey(session), session.machineId, true)
+      }
       throw new CodexHostSessionError(
         'DELIVERY_UNKNOWN',
         '送达待核对，请查看原会话，避免重复执行。',
@@ -2909,15 +3043,32 @@ export class CodexHostSessionService {
     return id
   }
 
+  private rememberParticipation(session: CodexHostSessionSummary) {
+    const key = sessionKey(session)
+    if (this.options.store.participation(key) === 'protected') return
+    this.runtime(key).participated = true
+    // Persist a confirmed external send without promoting it to a Studio-created
+    // thread (which would also change the silent-Host preflight).
+    if (this.options.store.participation(key) !== 'sent') {
+      try {
+        this.options.store.annotate(key, { participation: 'sent', pendingMessageId: undefined })
+      } catch {
+        recordMainDiagnosticLog('warn', ['[CodexHost] 未能保存会话参与记录'])
+      }
+    }
+  }
+
   /**
    * Whether this session, or an ancestor it was delegated or handed off from in the same
    * workspace, was created or worked in from Studio (ADR 0080).
    */
   private participatedInLineage(session: CodexHostSessionSummary): boolean {
     const key = sessionKey(session)
+    const participation = this.options.store.participation(key)
+    if (participation === 'protected' || this.options.store.isHidden(key)) return false
     const own = this.runtimes.get(key)?.participated
     if (own !== undefined) return own
-    if (this.options.store.get(key) !== null) return true
+    if (participation === 'sent' || this.options.store.get(key) !== null) return true
     const seen = new Set([key])
     const queue: string[] = []
     const push = (id: string | undefined) => {
@@ -2932,7 +3083,13 @@ export class CodexHostSessionService {
       const ancestorKey = queue.shift()!
       const ancestorRuntime = this.runtimes.get(ancestorKey)
       // Explicit read-only review sessions never grant full-access lineage to descendants.
-      if (ancestorRuntime?.participated === false) continue
+      const participation = this.options.store.participation(ancestorKey)
+      if (
+        ancestorRuntime?.participated === false ||
+        participation === 'protected' ||
+        this.options.store.isHidden(ancestorKey)
+      )
+        continue
       const ancestor = this.directory.get(ancestorKey) ?? this.options.store.get(ancestorKey)
       if (
         ancestor &&
@@ -2940,7 +3097,7 @@ export class CodexHostSessionService {
           ancestor.workspacePath !== session.workspacePath)
       )
         continue
-      if (ancestorRuntime?.participated === true) return true
+      if (ancestorRuntime?.participated === true || participation === 'sent') return true
       const stored = this.options.store.get(ancestorKey)
       if (
         stored &&
@@ -3041,7 +3198,10 @@ export class CodexHostSessionService {
     const owned = runtime.automaticTurn
     if (runtime.activeTurn?.id !== id) runtime.activeTurn = { id, epoch }
     const active = runtime.activeTurn
-    if (owned?.id === id) return
+    if (owned?.id === id) {
+      active.mode = owned.mode
+      return
+    }
     if (runtime.starting) return '新消息正在发送'
     if (runtime.supplements?.pending && runtime.supplements.epoch === epoch)
       return '补充消息等待确认'
@@ -3049,19 +3209,21 @@ export class CodexHostSessionService {
     if (runtime.elsewhere) return '由主机上的其他程序执行'
     if (runtime.stopping.has(id)) return '本轮正在停止'
     // Read-only reviews from an earlier run are indexed like any other session.
-    if (runtime.participated === undefined && mode === ':read-only') return '只读评审'
+    if (mode === ':read-only') return '只读评审'
     if (!this.participates(session)) return '会话已归档、未开启对话或仅供查看'
     // ADR 0080: only an eligible observation with a known mode binds this Host turn.
     active.mode ??= this.options.permissionMode?.()
     if (active.mode !== 'full') return '本轮未绑定完全访问'
     if (!automatic) return '本次读取不处理审批'
-    if (owned && !view.unknownOutcomes.has(owned.id)) {
+    if (owned && owned.mode !== 'full') {
       const previous = view.turns.find((turn) => turn.id === owned.id)
-      // The Host runs one turn at a time and may store an ended one under a new ID. A read
-      // started after `owned` was bound therefore proves by its absence that it is over.
+      // A new active ID is sufficient across full turns, including while
+      // history still describes the old one as running. Never upgrade a
+      // different, still-live strict/auto turn on ambiguous evidence.
       if (
         previous
-          ? !['completed', 'failed', 'interrupted'].includes(previous.state)
+          ? view.liveTurnIds.has(owned.id) ||
+            !['completed', 'failed', 'interrupted', 'unknown'].includes(previous.state)
           : ticket <= owned.boundAtRead
       )
         return '上一轮尚未确认结束'
@@ -3086,10 +3248,12 @@ export class CodexHostSessionService {
     const turn = runtime?.automaticTurn
     if (!runtime || !(followUp || turn || runtime.hasPendingWork || runtime.stopping.size)) return
     const machineId = turn?.machineId ?? this.machineOf(id)
+    const recovery = runtime.recovery
     if (
       !machineId ||
       (sourceMachineId && machineId !== sourceMachineId) ||
-      !hasCodexHostStream(this.links.get(machineId)?.state)
+      (!hasCodexHostStream(this.links.get(machineId)?.state) &&
+        !(recovery && !this.links.has(machineId)))
     )
       return
     // Coalesce events without moving the deadline. An in-flight read covers only prior events.
@@ -3106,10 +3270,13 @@ export class CodexHostSessionService {
       const link = this.links.get(machineId)
       if (retry && (link?.attempt !== attempt || attempt?.signal.aborted || link?.rateLimited))
         return
+      if (retry && recovery && runtime.recovery === recovery) recovery.reads++
       void this.readSession(
         id,
         false,
-        !!runtime.automaticTurn || this.options.permissionMode?.() === 'full',
+        !!runtime.automaticTurn ||
+          runtime.activeTurn?.mode === 'full' ||
+          this.options.permissionMode?.() === 'full',
       ).catch((error) => {
         // Retry reads only. A successful read, new event or replacement link wins.
         if (
@@ -3121,11 +3288,11 @@ export class CodexHostSessionService {
           runtime.generation === generation &&
           runtime.refreshRevision === refreshRevision &&
           runtime.readsLanded === readsLanded &&
-          link &&
+          (link || recovery) &&
           this.links.get(machineId) === link &&
-          link.attempt === attempt &&
+          link?.attempt === attempt &&
           !attempt?.signal.aborted &&
-          !link.rateLimited
+          !link?.rateLimited
         )
           this.schedulePendingRead(id, machineId, followUp, retry + 1)
       })
@@ -3146,6 +3313,7 @@ export class CodexHostSessionService {
       !this.disposed &&
       this.runtimes.get(sessionKey(session)) === runtime &&
       runtime.automaticTurn === turn &&
+      runtime.activeTurn?.id === turn.id &&
       !runtime.elsewhere &&
       !turn.controller.signal.aborted &&
       !runtime.stopping.has(turn.id) &&
@@ -3158,11 +3326,19 @@ export class CodexHostSessionService {
         this.links.get(connection.id)?.cursor?.epoch === epoch)
     if (
       !valid() ||
+      item.questions ||
       item.turnId !== turn.id ||
+      (!runtime.home &&
+        (record(snapshot.configuration).effectivePermissionModeId === ':read-only' ||
+          this.options.store.participation(sessionKey(session)) === 'protected')) ||
       session.archivedAt ||
       heldElsewhere(text(record(snapshot.thread).nativeSendError))
     )
       return false
+    const full = turn.mode === 'full'
+    const identity = full
+      ? approvalIdentity(snapshot, item.requestId, session.id, turn.id)
+      : undefined
     const operation = hostOperation(
       snapshot,
       item.requestId,
@@ -3183,39 +3359,65 @@ export class CodexHostSessionService {
         ))
     )
       return false
-    const full = turn.mode === 'full'
     if (
       !full &&
-      (session.harness !== 'codex' ||
-        item.questions ||
-        !item.native ||
-        !operation ||
-        !this.options.authorize)
+      (session.harness !== 'codex' || !item.native || !operation || !this.options.authorize)
     ) {
-      if (!item.questions)
-        runtime.approval = { mode: turn.mode, owned: true, outcome: '请求信息不完整或需要本人确认' }
+      runtime.approval = { mode: turn.mode, owned: true, outcome: '请求信息不完整或需要本人确认' }
       return false
     }
-    const digest = fingerprint([item.actions, operation, item.questions])
+    const digest = full ? identity?.digest : fingerprint([item.actions, operation, item.questions])
+    if (!digest) return false
     const previous = turn.replies.get(item.requestId)
-    if (previous) return previous.digest === digest && previous.result
+    if (previous && (previous.digest !== digest || !previous.remaining))
+      return previous.digest === digest && previous.result
+    let remaining = previous?.remaining ?? 3
+    let retryOnRead = false
     const decide = async () => {
       let result: Record<string, unknown>
       let outcome = '完全访问'
       let notice: string | undefined
-      if (full) result = unattendedResponse(item)
-      else {
-        if (!operation || !this.options.authorize) return false
-        const allow = item.actions.find((a) => a.effect === 'allowOnce' && a.id === 'accept')
-        if (!allow) return false
-        const decision = await this.options.authorize({
-          operation,
+      const authorize = (candidate = operation) =>
+        candidate &&
+        this.options.authorize?.({
+          operation: candidate,
           conversationId: 'codexhost-' + fingerprint([session.machineId, session.id]),
           runId: turn.id,
           permissionMode: turn.mode,
           messages: [...turn.messages],
           signal: turn.controller.signal,
         })
+      if (full) {
+        const candidates = identity?.commands.map((command) => ({
+          toolName: 'Bash' as const,
+          params: { command, cwd: session.workspacePath },
+          workspacePath: session.workspacePath,
+        }))
+        const decisions = candidates?.length
+          ? await Promise.all(candidates.map((candidate) => authorize(candidate)))
+          : [await authorize()]
+        const decision = decisions.find((value) => value && value.behavior !== 'allow')
+        if (decision) {
+          const deny = item.actions.find(
+            (a) => a.effect === 'deny' && (!item.native || a.id === 'decline' || a.id === 'cancel'),
+          )
+          if (!deny) return false
+          result = approvalResponse(item, deny)
+          outcome = '策略拒绝'
+          notice = decision.reason
+        } else {
+          if (!identity?.allowId) return false
+          result = approvalResponse(item, {
+            id: identity.allowId,
+            effect: 'allowOnce',
+          })
+        }
+      } else {
+        if (!operation || !this.options.authorize) return false
+        const allow = item.actions.find((a) => a.effect === 'allowOnce' && a.id === 'accept')
+        if (!allow) return false
+        const decision = await authorize()
+        if (!decision) return false
         if (!valid()) return false
         if (decision.behavior === 'confirm') {
           runtime.approval = {
@@ -3265,7 +3467,44 @@ export class CodexHostSessionService {
       const restore =
         result.decision === 'cancel' ? this.tentativeReason(runtime, turn.id, 'denied') : undefined
       try {
-        await client.respond({ epoch, threadId: session.id, requestId: item.requestId, result })
+        for (;;) {
+          remaining--
+          try {
+            await client.respond({ epoch, threadId: session.id, requestId: item.requestId, result })
+            break
+          } catch (error) {
+            // An ambiguous transport failure is never a reason to replay blindly.
+            // Only the exact same still-pending Host request can be retried.
+            if (
+              !full ||
+              runtime.home ||
+              !valid() ||
+              !remaining ||
+              (error instanceof CodexHostError &&
+                !['timeout', 'unreachable', 'not-ready'].includes(error.code))
+            )
+              throw error
+            const fresh = await client.snapshot(session.id).catch((error) => {
+              // A disconnect may also prevent the verification read. Only a later
+              // snapshot matching this digest may consume the remaining attempts.
+              retryOnRead =
+                error instanceof CodexHostError &&
+                ['timeout', 'unreachable', 'not-ready'].includes(error.code)
+              throw error
+            })
+            await this.requireOwnCwd(session, record(fresh.thread))
+            if (
+              !valid() ||
+              record(fresh.cursor).epoch !== epoch ||
+              heldElsewhere(text(record(fresh.thread).nativeSendError)) ||
+              record(fresh.configuration).effectivePermissionModeId === ':read-only' ||
+              liveApprovalTurn(fresh, undefined, turn.id) !== turn.id ||
+              approvalIdentity(fresh, item.requestId, session.id, turn.id)?.digest !== digest
+            )
+              throw error
+            this.requireChat(connection.id)
+          }
+        }
       } catch (error) {
         restore?.()
         throw error
@@ -3274,7 +3513,7 @@ export class CodexHostSessionService {
       if (!this.disposed) this.emitSession(session)
       return true
     }
-    const result = decide().catch((error) => {
+    const result: Promise<boolean> = decide().catch((error) => {
       this.mapError(error, connection)
       if (valid())
         runtime.approval = {
@@ -3283,7 +3522,8 @@ export class CodexHostSessionService {
           outcome: '应答未确认',
           notice: '应答未确认，请核对主机状态',
         }
-      // Never retry an uncertain response. A fresh read can still show a pending manual action.
+      const cached = turn.replies.get(item.requestId)
+      if (retryOnRead && valid() && cached?.result === result) cached.remaining = remaining
       return false
     })
     turn.replies.set(item.requestId, { digest, result })
@@ -4016,30 +4256,9 @@ function disconnectReasonOf(stage: string, reason: unknown, error: unknown): str
   return `${stage}-error`
 }
 
-// Delegate decisions without inventing a user's preferences, passwords or consent.
-function unattendedResponse(item: CodexHostInteractionView): Record<string, unknown> {
-  if (item.questions) {
-    return {
-      answers: Object.fromEntries(
-        item.questions
-          .filter((q) => q.freeText)
-          .map((q) => [
-            q.id,
-            { answers: ['请依据原任务自行决定并继续，不要追问。缺少本人信息时跳过并说明。'] },
-          ]),
-      ),
-    }
-  }
-  const allow = item.actions.find(
-    (a) => a.effect === 'allowOnce' && (!item.native || a.id === 'accept'),
-  )
-  if (!allow) throw new CodexHostSessionError('FAILED', '远端没有提供允许选项，已停止自动应答')
-  return approvalResponse(item, allow)
-}
-
 function approvalResponse(
   item: CodexHostInteractionView,
-  action: CodexHostInteractionView['actions'][number],
+  action: Pick<CodexHostInteractionView['actions'][number], 'id' | 'effect'>,
 ) {
   if (item.native) return { decision: action.id }
   if (item.actionIdSchema) return { action: 'accept', content: { actionId: action.id } }

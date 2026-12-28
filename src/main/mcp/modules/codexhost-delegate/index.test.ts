@@ -146,6 +146,9 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
         )
         const result = await call(t, 'delegate_start', start)
         expect(result).toMatchObject({ ok: true, status: 'running' })
+        expect(remote.sessions.createSession).toHaveBeenLastCalledWith(
+          expect.objectContaining({ delegatedMode: mode }),
+        )
         expect(cards).toHaveLength(mode === 'full' ? 0 : 1)
         expect(service.usage().at(-1)?.source).toBe(mode === 'full' ? 'full' : 'once')
         const ref = { sessionId: result.sessionId }
@@ -251,9 +254,9 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
     expect(remote.sessions.readSession).not.toHaveBeenCalled()
     expect(remote.sessions.interrupt).not.toHaveBeenCalled()
     await flag('production', true)
-    await call(t, 'delegate_interrupt', { sessionId, host: 'unrelated' })
-    expect(cards[0].guard).toContain('生产主机')
-    expect(remote.sessions.interrupt).toHaveBeenCalledOnce()
+    expect((await call(t, 'delegate_interrupt', { sessionId, host: 'unrelated' })).ok).toBe(false)
+    expect(cards).toHaveLength(0)
+    expect(remote.sessions.interrupt).not.toHaveBeenCalled()
   })
 
   it('keeps only the original result and requires fresh approval for an additional task', async () => {
@@ -293,16 +296,17 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
     expect(remote.sessions.interrupt).not.toHaveBeenCalled()
     expect((await call(t, 'delegate_read', { sessionId })).ok).toBe(false)
     expect((await call(other, 'delegate_read', { sessionId: another.sessionId })).ok).toBe(true)
-    await call(t, 'delegate_start', start)
-    await call(t, 'delegate_start', start)
-    await call(other, 'delegate_start', start)
-    expect(cards).toHaveLength(2)
+    expect((await call(t, 'delegate_start', start)).ok).toBe(false)
+    expect((await call(other, 'delegate_start', start)).ok).toBe(true)
+    expect(cards).toHaveLength(0)
     await restart()
     expect(service.usage()).toEqual([])
     expect((await call(other, 'delegate_read', { sessionId: another.sessionId })).ok).toBe(false)
-    expect((await call(t, 'delegate_start', start)).ok).toBe(true)
-    expect(cards).toHaveLength(3)
-    expect(cards[2].guard).toContain('撤销')
+    expect((await call(t, 'delegate_start', start)).ok).toBe(false)
+    expect(cards).toHaveLength(0)
+    mode = 'strict'
+    expect((await call(token({ agentRunId: 'renew' }), 'delegate_start', start)).ok).toBe(true)
+    expect(cards[0].guard).toContain('撤销')
     expect(remote.views.get(sessionId)?.activeTurnId).toBe('turn-1')
   })
 
@@ -311,7 +315,18 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
     async (m) => {
       mode = m
       const t = token()
-      const { sessionId } = await call(t, 'delegate_start', { ...start, host: MAC_PROD })
+      const result = await call(t, 'delegate_start', { ...start, host: MAC_PROD })
+      if (m === 'full') {
+        expect(result.ok).toBe(false)
+        expect(cards).toHaveLength(0)
+        expect(remote.sessions.createSession).not.toHaveBeenCalled()
+        await flag('blockAi', true, MAC_PROD)
+        expect((await call(t, 'delegate_start', { ...start, host: MAC_PROD })).message).toContain(
+          '已禁止',
+        )
+        return
+      }
+      const { sessionId } = result
       expect(cards).toHaveLength(1)
       expect(cards[0].guard).toContain('生产主机')
       await flag('blockAi', true, MAC_PROD)
@@ -506,7 +521,7 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
   it.each(['terminal', 'takeover', 'revoke'])(
     'R06 withdraws production interrupt on %s',
     async (event) => {
-      mode = 'full'
+      mode = 'strict'
       const t = token()
       const { sessionId } = await call(t, 'delegate_start', { ...start, host: MAC_PROD })
       decide = (card) =>
@@ -681,11 +696,9 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
       expect(result.status).toBe('running')
       expect(service.usage()).toHaveLength(1)
       expect(cards).toHaveLength(0)
-      expect((await call(t, 'delegate_interrupt', { sessionId: result.sessionId })).status).toBe(
-        'interrupted',
-      )
-      expect(cards).toHaveLength(1)
-      expect(cards[0].guard).toContain('生产主机')
+      expect((await call(t, 'delegate_interrupt', { sessionId: result.sessionId })).ok).toBe(false)
+      expect(cards).toHaveLength(0)
+      expect(remote.sessions.interrupt).not.toHaveBeenCalled()
     },
   )
 

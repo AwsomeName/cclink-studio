@@ -953,6 +953,40 @@ describe('useAgentStore', () => {
   })
 
   describe('权限管理', () => {
+    it('matches full receipts in either event order, keeping questions and strict runs', () => {
+      const state = useAgentStore.getState()
+      const conversationId = state.activeConversationId
+      const runId = state.beginRun(conversationId)
+      const req = {
+        id: 'bash',
+        conversationId,
+        runId,
+        toolName: 'Bash',
+        summary: [],
+        riskLevel: 'write' as const,
+      }
+      state.addPendingConfirmation(req)
+      state.applyRuntimeRunStatus({
+        conversationId,
+        runId,
+        workspaceKey: null,
+        status: 'running',
+        permissionMode: 'full',
+        startedAt: 1,
+        updatedAt: 1,
+        completedAt: null,
+      })
+      state.setPermissionMode('strict')
+      state.addPendingConfirmation(req)
+      state.addPendingConfirmation({ ...req, id: 'question', toolName: 'AskUserQuestion' })
+      state.setPermissionMode('full')
+      state.addPendingConfirmation({ ...req, id: 'strict', runId: 'other' })
+      expect(useAgentStore.getState().pendingConfirmations.map((r) => r.id)).toEqual([
+        'question',
+        'strict',
+      ])
+    })
+
     it('addPendingConfirmation / removePendingConfirmation', () => {
       const req = {
         id: 'conf-1',

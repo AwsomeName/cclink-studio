@@ -26,7 +26,13 @@ import { summarizeToolConfirmation } from './tool-confirmation-summary'
 
 export type { ToolConfirmationRequest } from '../../shared/ipc/agent'
 
+type RunModeReader = (
+  conversationId: string,
+  runId?: string,
+) => { runId: string; permissionMode?: PermissionMode } | null
+
 interface PermissionConfirmationInput {
+  permissionMode?: PermissionMode
   abortSignal?: AbortSignal
   summary?: ToolConfirmationRequest['summary']
   conversationId?: string
@@ -70,6 +76,16 @@ const CONFIRMATION_TIMEOUT = 60_000
 
 export class PermissionManager {
   private mode: PermissionMode = 'auto'
+  private runMode?: RunModeReader
+
+  /** Owner and legacy callbacks can carry run IDs without copying the permission snapshot. */
+  bindRunMode(read: RunModeReader) {
+    this.runMode = read
+    return () => {
+      if (this.runMode === read) this.runMode = undefined
+    }
+  }
+
   private mainWindow: BrowserWindow | null = null
   private pending: Map<string, PendingConfirmation> = new Map()
   private readonly listeners = new Set<(event: PermissionEvent) => void>()
@@ -203,6 +219,16 @@ export class PermissionManager {
   ): Promise<Decision> {
     const signal = command?.signal ?? req.abortSignal
     if (signal?.aborted) return Promise.resolve('cancelled')
+    // Broker decisions precede IPC. An unexpected full-mode fallback must neither open
+    // a card/notification nor mint an authorization that the broker did not issue.
+    const captured = req.conversationId ? this.runMode?.(req.conversationId, req.runId) : undefined
+    if (captured && !req.runId) req = { ...req, runId: captured.runId }
+
+    if (
+      (captured?.permissionMode ?? req.permissionMode ?? this.mode) === 'full' &&
+      req.toolName !== 'AskUserQuestion'
+    )
+      return Promise.resolve('denied')
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return Promise.resolve('window-closed')
     const window = this.mainWindow
     return new Promise((settle) => {
@@ -268,7 +294,7 @@ export class PermissionManager {
         // A waiting observer cannot veto a confirmation.
       }
       try {
-        if (this.pending.has(id)) this.notifyConfirmationRequested(req, !!command)
+        if (this.pending.has(id) && !info.question) this.notifyConfirmationRequested(req, !!command)
       } catch {
         // The confirmation card is already live even if system notifications fail.
       }

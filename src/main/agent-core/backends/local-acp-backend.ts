@@ -488,6 +488,11 @@ export class LocalAcpBackend implements IAgentBackend {
 
   /** Text-only turns never grant a tool; project delegation decides per ADR 0047. */
   private async handlePermission(params: RequestPermissionRequest) {
+    const prompt = this.currentPrompt
+    const current = () =>
+      !!prompt && this.currentPrompt === prompt && this.sessionId === params.sessionId
+    const cancelled = { outcome: { outcome: 'cancelled' as const } }
+    if (!current()) return cancelled
     const delegation = this.options.delegation
     if (delegation) {
       const decision = await decideAcpDelegationPermission({
@@ -497,6 +502,7 @@ export class LocalAcpBackend implements IAgentBackend {
         fullAccess: delegation.fullAccess,
         projectRoot: delegation.projectRoot,
       })
+      if (!current()) return cancelled
       if (decision.allowed) {
         const allowOnce = params.options.find((option) => option.kind === 'allow_once')
         if (allowOnce) {

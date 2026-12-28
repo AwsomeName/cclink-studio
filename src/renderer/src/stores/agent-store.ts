@@ -2585,10 +2585,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         }
       }),
       pendingConfirmations:
-        record.status === 'cancelled' || record.status === 'failed'
+        record.status === 'cancelled' ||
+        record.status === 'failed' ||
+        record.status === 'succeeded' ||
+        record.permissionMode === 'full'
           ? state.pendingConfirmations.filter(
               (request) =>
-                request.conversationId !== record.conversationId || request.runId !== record.runId,
+                request.conversationId !== record.conversationId ||
+                request.runId !== record.runId ||
+                (request.toolName === 'AskUserQuestion' &&
+                  (record.status === 'running' || record.status === 'cancelling')),
             )
           : state.pendingConfirmations,
     })),
@@ -2828,9 +2834,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     changeConversationHistory(conversationId ?? get().activeConversationId, 'clear'),
 
   addPendingConfirmation: (req) =>
-    set((state) => ({
-      pendingConfirmations: [...state.pendingConfirmations, req],
-    })),
+    set((state) => {
+      // Match the main-process run receipt, never the next-turn toolbar selection.
+      const grant = req.conversationId
+        ? state.conversations[req.conversationId]?.runPermission
+        : undefined
+      if (grant?.mode === 'full' && grant.runId === req.runId && req.toolName !== 'AskUserQuestion')
+        return state
+      if (state.pendingConfirmations.some((current) => current.id === req.id)) return state
+      return { pendingConfirmations: [...state.pendingConfirmations, req] }
+    }),
 
   removePendingConfirmation: (id) =>
     set((state) => ({

@@ -99,3 +99,72 @@ export function hostOperation(
 export function fingerprint(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
+
+// Cross-check every identity supplied by a harness. A missing interaction turn is
+// valid only when the enclosing snapshot identifies the single active turn.
+export function approvalIdentity(
+  snapshot: Snapshot,
+  requestId: CodexHostRequestId,
+  threadId: string,
+  turnId: string,
+) {
+  const matches = entries(snapshot.interactions).filter((row) => row.requestId === requestId)
+  if (matches.length !== 1) return
+  const entry = matches[0]!
+  const interaction = record(entry.interaction)
+  const params = record(record(entry.request).params)
+  const subject = record(interaction.subject)
+  const rows = [entry, interaction, params, subject]
+  const conflicts = (value: unknown, expected: string) =>
+    value != null &&
+    value !== '' &&
+    (typeof value !== 'string' || (value.trim() && value !== expected))
+  if (
+    entry.kind !== 'approval' ||
+    conflicts(record(snapshot.thread).id, threadId) ||
+    rows.some((row) => conflicts(row.threadId, threadId) || conflicts(row.turnId, turnId))
+  )
+    return
+  const live = entries(record(snapshot.turnsPage).data).find((row) => row.id === turnId)
+  if (
+    live &&
+    ['failed', 'completed', 'interrupted', 'cancelled', 'canceled'].includes(String(live.status))
+  )
+    return
+  // Even when the native classification is incomplete, forward any structured
+  // command to the broker for the production-host check. Never use display text.
+  const commands = new Set<string>()
+  for (const candidate of [params.command, subject.command, record(params.input).command]) {
+    if (typeof candidate === 'string' && candidate.trim()) commands.add(candidate.trim())
+    if (Array.isArray(candidate) && candidate.every((value) => typeof value === 'string')) {
+      const joined = candidate.join(' ').trim()
+      if (joined) commands.add(joined)
+      // A shell's script is one operand, even if it contains spaces or quotes.
+      const flag = candidate.findIndex((arg) => /^-[a-z]*c$/.test(arg))
+      if (flag >= 0 && candidate[flag + 1]?.trim()) commands.add(candidate[flag + 1].trim())
+    }
+  }
+  const actions = entries(interaction.actions)
+  const allow = actions.find(isSingleUseAllow)
+  return {
+    digest: fingerprint([entry.request, interaction, entry.turnId, entry.threadId]),
+    allowId: text(allow?.id),
+    commands: [...commands],
+  }
+}
+
+function isSingleUseAllow(action: Record<string, unknown>) {
+  if (!text(action.id)) return false
+  const normalize = (value: unknown) => text(value)?.replace(/[-_ ]/g, '').toLowerCase() ?? ''
+  const [effect, kind, id] = [action.effect, action.kind, action.id].map(normalize)
+  if (
+    [effect, kind, id].some((value) =>
+      /session|always|remember|permanent|persistent|forever|^deny|^reject|^decline|^cancel|execpolicyamendment/.test(
+        value,
+      ),
+    )
+  )
+    return false
+  const single = (value: string) => ['allowonce', 'allow', 'accept', 'acceptonce'].includes(value)
+  return single(effect) || single(kind) || (!effect && !kind && single(id))
+}

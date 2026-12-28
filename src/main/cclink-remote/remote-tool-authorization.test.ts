@@ -127,14 +127,8 @@ async function setup(
 }
 
 describe('remote tools use the Studio authorization broker', () => {
-  it('returns a delegation instead of waiting for the user and deduplicates question replay', async () => {
+  it('preserves genuine questions in full mode and deduplicates replay', async () => {
     const { handle, request, runId, service } = await setup('full')
-    request.mockResolvedValueOnce({
-      ...createCclinkEnvelope('question_answer_ack'),
-      session_id: 'session',
-      tool_use_id: 'q1',
-      status: 'accepted',
-    })
     const question = {
       ...createCclinkEnvelope('user_question', { request_id: runId, trace_id: runId }),
       session_id: 'session',
@@ -144,18 +138,10 @@ describe('remote tools use the Studio authorization broker', () => {
     }
     await handle(question)
     await handle(question)
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(request).toHaveBeenCalledWith(
-      'agent',
-      expect.objectContaining({
-        answers: { '采用哪个方案？': expect.stringContaining('自行决定') },
-      }),
-      ['question_answer_ack'],
-      15000,
-    )
-    expect(service.listMessages('session').find((m) => m.type === 'userQuestion')).toMatchObject({
-      answered: true,
-    })
+    expect(request).not.toHaveBeenCalled()
+    const questions = service.listMessages('session').filter((m) => m.type === 'userQuestion')
+    expect(questions).toHaveLength(1)
+    expect(questions[0]?.answered).not.toBe(true)
   })
 
   it('does not restore a full grant when the same request returns after logout', async () => {
@@ -174,13 +160,13 @@ describe('remote tools use the Studio authorization broker', () => {
     } as CclinkProtocolMessage)
     await handle(event())
     expect(request).not.toHaveBeenCalled()
-    expect(tool()).toMatchObject({ tool: { requiresApproval: true } })
+    expect(tool()).toMatchObject({ tool: { requiresApproval: false, managedApproval: true } })
   })
 
   it.each(['disconnect', 'stop', 'shutdown'] as const)(
-    'rechecks automatic question ownership after a pending capability check: %s',
+    'rechecks full tool ownership after a pending capability check: %s',
     async (action) => {
-      const { service, request, handle, runId } = await setup('full')
+      const { service, request, handle, event, tool } = await setup('full')
       const online = await service.getStatus(ref)
       vi.mocked(service.getStatus).mockImplementationOnce(async () => {
         if (action === 'disconnect') await service.disconnect()
@@ -188,16 +174,242 @@ describe('remote tools use the Studio authorization broker', () => {
         if (action === 'shutdown') service.setToolAuthorizationHost(null)
         return online
       })
-      await handle({
-        ...createCclinkEnvelope('user_question', { request_id: runId, trace_id: runId }),
-        session_id: 'session',
-        msg_id: 'q-msg',
-        tool_use_id: 'q-tool',
-        questions: [{ id: 'q', question: '继续吗？' }],
-      })
+      await handle(event())
       expect(request).not.toHaveBeenCalled()
+      expect(tool()).toMatchObject({ tool: { requiresApproval: false } })
     },
   )
+
+  it.each([
+    'recover',
+    'exhaust',
+    'stop',
+    'cancel',
+    'replacement',
+    'disconnect',
+    'revoke',
+    'permanent',
+  ])(
+    'recovers tool and file replies without another event and bounds cancellation (%s)',
+    async (action) => {
+      const { service, request, runId, handle, event, tool } = await setup('full')
+      vi.useFakeTimers()
+      try {
+        const error = action === 'permanent' ? 'invalid response' : 'timeout'
+        request.mockRejectedValueOnce(Error(error))
+        const reply = vi
+          .spyOn(service, 'respondPermission')
+          .mockResolvedValueOnce({ success: false, error })
+          .mockResolvedValue({ success: true })
+        if (action === 'exhaust') {
+          request.mockRejectedValue(Error(error))
+          reply.mockResolvedValue({ success: false, error })
+        }
+        await handle(event())
+        await handle({
+          ...createCclinkEnvelope('permission_request', { request_id: 'file', trace_id: runId }),
+          path: ref.path,
+          operation: 'read',
+        })
+        expect(request).toHaveBeenCalledOnce()
+        expect(reply).toHaveBeenCalledOnce()
+        if (action === 'stop') service.stopTrackingAgentRun(ref, 'session')
+        if (action === 'disconnect') await service.disconnect()
+        if (action === 'revoke') service.setToolAuthorizationHost(null)
+        if (action === 'cancel') {
+          request.mockResolvedValueOnce({
+            ...createCclinkEnvelope('cancel_generation_ack'),
+            session_id: 'session',
+            target_request_id: runId,
+            status: 'accepted',
+          })
+          expect(await service.stopAgentRun(ref, 'session')).toEqual({ success: true })
+          request.mockClear()
+          await handle(event())
+        }
+        if (action === 'replacement')
+          await handle({
+            ...createCclinkEnvelope('session_sync_response'),
+            sessions: [
+              {
+                session_id: 'session',
+                workspace_id: ref.workspaceId,
+                workspace_path: ref.path,
+                active_turn: { request_id: 'other', status: 'running' },
+              },
+            ],
+          } as CclinkProtocolMessage)
+        await vi.advanceTimersByTimeAsync(30_000)
+        const count = ['recover', 'exhaust'].includes(action) ? 2 : 1
+        expect(request).toHaveBeenCalledTimes(action === 'cancel' ? 0 : count)
+        expect(reply).toHaveBeenCalledTimes(count)
+        if (action === 'recover')
+          expect(tool()).toMatchObject({
+            tool: { approvalResolved: true, requiresApproval: false },
+          })
+        if (action === 'exhaust')
+          expect(
+            service
+              .listMessages('session')
+              .some((m) => m.type === 'system' && m.content.includes('未确认')),
+          ).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('cancels a stale file retry when the same request now refers to a new path', async () => {
+    const { service, handle, runId } = await setup('full')
+    vi.useFakeTimers()
+    try {
+      const reply = vi
+        .spyOn(service, 'respondPermission')
+        .mockResolvedValueOnce({ success: false, error: 'timeout' })
+        .mockResolvedValue({ success: true })
+      const ask = {
+        ...createCclinkEnvelope('permission_request', { request_id: 'file', trace_id: runId }),
+        operation: 'read',
+      }
+      await handle({ ...ask, path: ref.path + '/a' })
+      await handle({ ...ask, path: ref.path + '/b' })
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(reply).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not turn an unconfirmed file response into a manual card, deduplicates and retries on replay', async () => {
+    const { service, handle, runId } = await setup('full')
+    const reply = vi
+      .spyOn(service, 'respondPermission')
+      .mockResolvedValueOnce({ success: false, error: 'timeout' })
+      .mockResolvedValue({ success: true })
+    const events: string[] = []
+    service.onRealtimeEvent((value) => events.push(value.type))
+    const ask = {
+      ...createCclinkEnvelope('permission_request', { request_id: 'file', trace_id: runId }),
+      path: ref.path,
+      operation: 'read',
+    }
+    await Promise.all([handle(ask), handle(ask)])
+    expect(reply).toHaveBeenCalledOnce()
+    await handle(ask)
+    await handle(ask)
+    expect(reply).toHaveBeenCalledTimes(2)
+    expect(events).not.toContain('permission')
+    expect(
+      service
+        .listMessages('session')
+        .some((m) => m.type === 'system' && m.content.includes('未确认')),
+    ).toBe(false)
+  })
+
+  it('bounds repeated file failures without emitting a manual permission', async () => {
+    const { service, handle, runId } = await setup('full')
+    const reply = vi
+      .spyOn(service, 'respondPermission')
+      .mockResolvedValue({ success: false, error: 'offline' })
+    const realtime = vi.fn()
+    service.onRealtimeEvent(realtime)
+    for (let i = 0; i < 4; i++)
+      await handle({
+        ...createCclinkEnvelope('permission_request', { request_id: 'file', trace_id: runId }),
+        path: ref.path,
+        operation: 'read',
+      })
+    expect(reply).toHaveBeenCalledTimes(2)
+    expect(realtime).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'permission' }))
+  })
+
+  it('does not mark the replacement as approved when a late ACK arrives', async () => {
+    const { request, handle, event, tool } = await setup('full')
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    request.mockImplementationOnce(async () => {
+      await gate
+      return {
+        ...createCclinkEnvelope('tool_approval_ack'),
+        session_id: 'session',
+        tool_use_id: 'tool',
+        approved: true,
+        status: 'accepted',
+      }
+    })
+    const first = handle(event())
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
+    await handle(event({ input: { command: 'different' } }))
+    release()
+    await first
+    expect(tool()).not.toMatchObject({ tool: { approvalResolved: true } })
+    expect(tool()).toMatchObject({
+      tool: { input: { command: 'different' }, requiresApproval: false },
+    })
+  })
+
+  it('does not reuse a full decision after an ACK loss and input replacement', async () => {
+    const { request, handle, event, tool } = await setup('full')
+    request.mockRejectedValueOnce(Error('timeout'))
+    await handle(event())
+    await handle(event({ input: { command: 'different' } }))
+    expect(request).toHaveBeenCalledOnce()
+    expect(tool()).toMatchObject({
+      tool: { requiresApproval: false, policyReason: '远端请求内容已变化，未复用原授权' },
+    })
+  })
+
+  it.each(['full', 'strict'] as const)(
+    'keeps file replies scoped if the host shuts down during %s',
+    async (mode) => {
+      const { service, handle, runId } = await setup(mode)
+      const realtime = vi.fn()
+      service.onRealtimeEvent(realtime)
+      service.setToolAuthorizationHost(null)
+      await handle({
+        ...createCclinkEnvelope('permission_request', { request_id: 'file', trace_id: runId }),
+        path: ref.path,
+        operation: 'read',
+      })
+      if (mode === 'full') expect(realtime).not.toHaveBeenCalled()
+      else
+        expect(realtime).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'permission', sessionId: 'session' }),
+        )
+    },
+  )
+
+  it('keeps full history and realtime free of cards while awaiting ACK and on bounded replay', async () => {
+    const { service, request, handle, event, tool, permissions } = await setup('full')
+    const events: boolean[] = []
+    service.onRealtimeEvent((v) => {
+      if (v.message?.type === 'agentTool') events.push(!!v.message.tool.requiresApproval)
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    request
+      .mockImplementationOnce(async () => {
+        await gate
+        throw Error('timeout')
+      })
+      .mockRejectedValueOnce(Error('timeout'))
+    const pending = handle(event())
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
+    permissions.setMode('strict')
+    expect(tool()).toMatchObject({ tool: { requiresApproval: false } })
+    release()
+    await pending
+    await handle(event())
+    await handle(event())
+    expect(events).not.toContain(true)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(tool()).toMatchObject({ tool: { requiresApproval: false, policyReason: 'timeout' } })
+    expect(tool()).not.toMatchObject({ tool: { approvalResolved: true } })
+  })
 
   it('keeps full access only for a verified turn across a preference change and session sync', async () => {
     const { handle, service, permissions, runId } = await setup('full')

@@ -558,6 +558,7 @@ function activityOf(
   previous?: CodexHostSessionActivity,
 ): CodexHostSessionActivity {
   const last = view.turns.at(-1)
+  const managed = view.approval?.mode === 'full' && !view.approval.protected
   const message = view.turns
     .flatMap((turn) => turn.items)
     .filter((item) => item.kind === 'user' || item.kind === 'assistant')
@@ -567,8 +568,12 @@ function activityOf(
     epoch: view.epoch,
     turnId: view.activeTurnId ?? last?.id,
     // A new turn can be active before it appears in the history snapshot.
-    state: view.activeTurnId && view.activeTurnId !== last?.id ? 'running' : last?.state,
-    waiting: view.interactions.length > 0,
+    state:
+      (view.activeTurnId && view.activeTurnId !== last?.id) ||
+      (managed && last?.state === 'waiting-approval')
+        ? 'running'
+        : last?.state,
+    waiting: view.interactions.some((item) => !managed || item.questions !== undefined),
     preview: messageSummary(message?.text ?? '')
       .replace(/\s+/g, ' ')
       .trim()

@@ -236,12 +236,12 @@ export class AgentToolAuthorizationBroker {
     const allow = { behavior: 'allow' as const, confirmationGranted: true }
     if (input.conversationId?.startsWith('internal-ai-review-'))
       return { behavior: 'deny', reason: '审核会话不可请求确认' }
-    if (workspaceCommand) return this.confirmWorkspaceCommand(input, signal)
     if (this.currentMode(input) === 'full') {
       return humanOnly
         ? { behavior: 'deny', reason: input.reason ?? '此操作需要本人完成，完全访问下不弹出审批' }
         : allow
     }
+    if (workspaceCommand) return this.confirmWorkspaceCommand(input, signal)
     if (automatic && !humanOnly) {
       const result = await this.permissionController.reviews?.review(input, signal, messages)
       return result?.decision === 'allow'
@@ -354,7 +354,11 @@ export class AgentToolAuthorizationBroker {
   /** Remote transport owns the pending request/card; the same broker owns the decision. */
   planRemoteTool(request: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {
     const production = productionCommandFor(request.toolName, request.params)
-    if (production) return { behavior: 'confirm', reason: production.reason }
+    if (production)
+      return {
+        behavior: this.currentMode(request) === 'full' ? 'deny' : 'confirm',
+        reason: production.reason,
+      }
     if (this.currentMode(request) === 'full') return { behavior: 'allow' }
     const androidDenial = androidAccessReason(request.toolName)
     if (androidDenial) return { behavior: 'deny', reason: androidDenial }
@@ -386,7 +390,11 @@ export class AgentToolAuthorizationBroker {
     const { operation, signal, messages, conversationId, runId } = input
     const { toolName, params, workspacePath } = operation
     const production = productionCommandFor(toolName, params)
-    if (production) return { behavior: 'confirm', reason: production.reason }
+    if (production)
+      return {
+        behavior: this.currentMode(input) === 'full' ? 'deny' : 'confirm',
+        reason: production.reason,
+      }
     if (this.currentMode(input) === 'full') return { behavior: 'allow' }
     const guard = remoteToolConfirmationReason({ toolName, params, workspacePath })
     if (guard) return { behavior: 'confirm', reason: guard }
@@ -515,11 +523,18 @@ export class AgentToolAuthorizationBroker {
   ): Promise<ToolAuthorizationResult> {
     const production = productionCommandFor(request.toolName, request.params)
     if (production) {
+      if (this.currentMode(request.context) === 'full')
+        return { behavior: 'deny', reason: production.reason + '，完全访问不代替本人确认，未执行' }
       const answer = await this.confirmProduction(request, production)
       return answer.behavior === 'allow'
         ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
         : answer
     }
+    if (request.executionPolicy?.confirmEvenInFull && this.currentMode(request.context) === 'full')
+      return {
+        behavior: 'deny',
+        reason: (request.executionPolicy.guard ?? '此操作需要本人确认') + '，未执行',
+      }
     if (request.executionPolicy?.singleUse) {
       const { singleUse, confirmEvenInFull } = request.executionPolicy
       const { conversationId, agentRunId } = request.context
@@ -547,6 +562,8 @@ export class AgentToolAuthorizationBroker {
         singleUse.grant('full')
         return { behavior: 'allow', confirmationGranted: true }
       }
+      if (this.currentMode(request.context) === 'full')
+        return { behavior: 'deny', reason: '本轮没有该目标的执行授权' }
       this.personalDecisions.set(key, decisions)
       decisions.set(singleUse.target, 'pending')
       try {

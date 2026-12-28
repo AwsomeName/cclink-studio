@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import type { TerminalPermissionPolicy, TerminalRuntimeRef } from '../../shared/terminal'
 import { TerminalSessionRegistry } from './terminal-session-registry'
-import { TerminalCommandOrchestrator } from './terminal-command-orchestrator'
+import {
+  TerminalCommandOrchestrator,
+  type TerminalCommandOrchestratorOptions,
+} from './terminal-command-orchestrator'
 import { NoopTerminalExecutionAdapter } from './terminal-noop-execution-adapter'
 import type { TerminalExecutionAdapter } from './terminal-execution-adapter'
 
@@ -30,7 +33,7 @@ const readOnlyPolicy: TerminalPermissionPolicy = {
 function createOrchestrator(
   options: {
     assertWorkspaceOrigin?: (path: string) => Promise<void>
-    fullAgentAccess?: () => boolean
+    activeRun?: TerminalCommandOrchestratorOptions['activeRun']
     registry?: TerminalSessionRegistry
     requestConfirmation?: ReturnType<typeof vi.fn>
     recordEvent?: ReturnType<typeof vi.fn>
@@ -48,7 +51,7 @@ function createOrchestrator(
   const orchestrator = new TerminalCommandOrchestrator({
     sessionRegistry: registry,
     assertWorkspaceOrigin: options.assertWorkspaceOrigin,
-    fullAgentAccess: options.fullAgentAccess,
+    activeRun: options.activeRun,
     confirmationService: { requestConfirmation },
     executionAdapter: options.executionAdapter,
     auditStore: { recordEvent },
@@ -240,23 +243,72 @@ describe('TerminalCommandOrchestrator', () => {
     })
   })
 
-  it('submits agent commands without a confirmation in full access', async () => {
-    const adapter = { start: vi.fn(), write: vi.fn() }
-    const { registry, orchestrator, requestConfirmation } = createOrchestrator({
-      fullAgentAccess: () => true,
-      executionAdapter: adapter,
-    })
-    registry.register({ sessionId: 'terminal-1', runtime })
-    const result = await orchestrator.submitCommand({
-      terminalSessionId: 'terminal-1',
-      command: 'rm test-file',
-      actor: 'agent',
-      permissionPolicy: askRiskyPolicy,
-    })
-    expect(result.success).toBe(true)
-    expect(adapter.write).toHaveBeenCalledTimes(1)
-    expect(requestConfirmation).not.toHaveBeenCalled()
-  })
+  it.each(['strict', 'auto', 'full'] as const)(
+    'binds agent commands to the %s run through preference changes',
+    async (permissionMode) => {
+      const adapter = { start: vi.fn(), write: vi.fn() }
+      const activeRun = vi.fn(() => ({
+        runId: 'r',
+        permissionMode,
+        status: 'running' as const,
+        workspaceKey: '/workspace',
+      }))
+      const { registry, orchestrator, requestConfirmation } = createOrchestrator({
+        activeRun,
+        executionAdapter: adapter,
+      })
+      registry.register({ sessionId: 'terminal-1', runtime })
+      const input = {
+        terminalSessionId: 'terminal-1',
+        command: 'rm test-file',
+        actor: 'agent' as const,
+        permissionPolicy: askRiskyPolicy,
+        permissionMode: permissionMode === 'full' ? 'strict' : 'full',
+      }
+      const result = await orchestrator.submitCommand(input, undefined, {
+        conversationId: 'c',
+        runId: 'r',
+      })
+      expect(result.success).toBe(true)
+      expect(activeRun).toHaveBeenCalledWith('c')
+      expect(adapter.write).toHaveBeenCalledOnce()
+      expect(requestConfirmation).toHaveBeenCalledTimes(permissionMode === 'full' ? 0 : 1)
+    },
+  )
+
+  it.each(['unbound', 'foreign', 'replaced', 'readonly'] as const)(
+    'does not borrow a full terminal grant: %s',
+    async (scenario) => {
+      let runId = 'r'
+      const adapter = { start: vi.fn(), write: vi.fn() }
+      const { registry, orchestrator, requestConfirmation } = createOrchestrator({
+        activeRun: () => ({
+          runId,
+          status: 'running',
+          permissionMode: 'full',
+          workspaceKey: scenario === 'foreign' ? '/other' : '/workspace',
+        }),
+        recordEvent: vi.fn(async () => {
+          runId = 'other'
+        }),
+        executionAdapter: adapter,
+      })
+      registry.register({ sessionId: 'terminal-1', runtime })
+      const result = await orchestrator.submitCommand(
+        {
+          terminalSessionId: 'terminal-1',
+          command: 'rm test-file',
+          actor: 'agent',
+          permissionPolicy: scenario === 'readonly' ? readOnlyPolicy : askRiskyPolicy,
+        },
+        undefined,
+        scenario === 'unbound' ? undefined : { conversationId: 'c', runId: 'r' },
+      )
+      expect(result.success).toBe(false)
+      expect(adapter.write).not.toHaveBeenCalled()
+      expect(requestConfirmation).not.toHaveBeenCalled()
+    },
+  )
 
   it('blocks active sessions while waiting for risky command confirmation', async () => {
     let approveCommand = (_approved: boolean): void => {

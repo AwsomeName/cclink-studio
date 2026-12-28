@@ -18,6 +18,9 @@ import { evaluateTerminalPermission } from './terminal-permission'
 import type { TerminalSessionRegistry } from './terminal-session-registry'
 import type { TerminalSessionState } from './terminal-session-state'
 
+import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
+
+type AgentRun = Pick<AgentRuntimeRunRecord, 'conversationId' | 'runId'>
 type CurrentWorkspace = (ref: WorkspaceRef) => boolean
 const staleCommand = (): TerminalSubmitCommandResult => ({
   success: false,
@@ -27,7 +30,12 @@ const staleCommand = (): TerminalSubmitCommandResult => ({
 
 export interface TerminalCommandOrchestratorOptions {
   assertWorkspaceOrigin?: (path: string) => Promise<void>
-  fullAgentAccess?: () => boolean
+  activeRun?: (
+    conversationId: string,
+  ) =>
+    | Pick<AgentRuntimeRunRecord, 'runId' | 'workspaceKey' | 'permissionMode' | 'status'>
+    | null
+    | undefined
   sessionRegistry: Pick<TerminalSessionRegistry, 'get' | 'transition'>
   confirmationService: Pick<TerminalConfirmationService, 'requestConfirmation'>
   executionAdapter?: Pick<TerminalExecutionAdapter, 'start' | 'write'>
@@ -48,11 +56,11 @@ export class TerminalCommandOrchestrator {
   private readonly idFactory: () => string
 
   private readonly assertWorkspaceOrigin?: (path: string) => Promise<void>
-  private readonly fullAgentAccess?: () => boolean
+  private readonly activeRun?: TerminalCommandOrchestratorOptions['activeRun']
 
   constructor(options: TerminalCommandOrchestratorOptions) {
     this.assertWorkspaceOrigin = options.assertWorkspaceOrigin
-    this.fullAgentAccess = options.fullAgentAccess
+    this.activeRun = options.activeRun
     this.sessionRegistry = options.sessionRegistry
     this.confirmationService = options.confirmationService
     this.executionAdapter = options.executionAdapter
@@ -64,13 +72,14 @@ export class TerminalCommandOrchestrator {
   async submitCommand(
     input: TerminalSubmitCommandInput,
     current?: CurrentWorkspace,
+    agent?: AgentRun,
   ): Promise<TerminalSubmitCommandResult> {
     if (this.pendingSubmissions.has(input.terminalSessionId)) {
       return { success: false, status: 'rejected', error: '该 Terminal 命令正在提交，请勿重复运行' }
     }
     this.pendingSubmissions.add(input.terminalSessionId)
     try {
-      return await this.submitOnce(input, current)
+      return await this.submitOnce(input, current, agent)
     } finally {
       this.pendingSubmissions.delete(input.terminalSessionId)
     }
@@ -79,6 +88,7 @@ export class TerminalCommandOrchestrator {
   private async submitOnce(
     input: TerminalSubmitCommandInput,
     current?: CurrentWorkspace,
+    agent?: AgentRun,
   ): Promise<TerminalSubmitCommandResult> {
     const session = this.sessionRegistry.get(input.terminalSessionId)
     if (!session) {
@@ -91,10 +101,27 @@ export class TerminalCommandOrchestrator {
 
     const ref = session.runtime.workspaceRef
     const bound = () => this.sessionRegistry.get(session.sessionId)?.runtime === session.runtime
-    const valid = () => bound() && (!current || current(ref))
+    // The run binding is main-only. Never trust a renderer-supplied actor,
+    // permission mode or guessed conversation ID to authorize a command.
+    const activeMode = () => {
+      if (input.actor !== 'agent' || !agent) return
+      const run = this.activeRun?.(agent.conversationId)
+      if (
+        run &&
+        run.status === 'running' &&
+        run.runId === agent.runId &&
+        run.workspaceKey === workspaceRefKey(ref)
+      )
+        return run.permissionMode
+      return
+    }
+    const mode = activeMode()
+    const valid = () =>
+      bound() &&
+      (!current || current(ref)) &&
+      (input.actor !== 'agent' || (!!mode && activeMode() === mode))
     if (
       !terminalRuntimeMatchesWorkspace(session.runtime) ||
-      !valid() ||
       (input.workspaceKey != null && input.workspaceKey !== workspaceRefKey(ref))
     )
       return staleCommand()
@@ -116,6 +143,7 @@ export class TerminalCommandOrchestrator {
       }
     }
 
+    if (!valid()) return staleCommand()
     if (session.codeBlockSource) {
       if (input.actor !== 'user' || session.status !== 'idle') {
         return {
@@ -150,7 +178,7 @@ export class TerminalCommandOrchestrator {
       }
     }
 
-    if (decision.action === 'confirm' && !(input.actor === 'agent' && this.fullAgentAccess?.())) {
+    if (decision.action === 'confirm' && mode !== 'full') {
       const previousStatus = session.status
       this.sessionRegistry.transition(input.terminalSessionId, 'blocked', {
         lastCommand: input.command,

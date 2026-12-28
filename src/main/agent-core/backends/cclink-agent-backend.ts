@@ -64,6 +64,7 @@ export class CclinkAgentBackend implements IAgentBackend {
     const done = this.runRequest({
       message,
       requestId,
+      mode: options?.permissionMode,
       conversationId: options?.conversationId ?? 'agent-default',
       workspacePath,
     }).finally(() => {
@@ -123,6 +124,7 @@ export class CclinkAgentBackend implements IAgentBackend {
   private async runRequest(input: {
     message: string
     requestId: string
+    mode: AgentSendOptions['permissionMode']
     conversationId: string
     workspacePath: string
   }): Promise<void> {
@@ -178,7 +180,13 @@ export class CclinkAgentBackend implements IAgentBackend {
         })
         return
       }
-      if (event.type === 'approval_request') {
+      if (event.type === 'approval_request' || message.event === 'approval_request') {
+        // ADR 0018: this text-only transport has no tool response endpoint.
+        if (input.mode === 'full')
+          throw new CclinkAgentProtocolError(
+            'cclink_agent_approval_unsupported',
+            '实验 HTTP/SSE 服务不支持工具应答。已停止读取本轮，远端执行状态请在服务端核对。',
+          )
         this.emit('stream', {
           protocol: 'studio-agent-event-v1',
           event: {

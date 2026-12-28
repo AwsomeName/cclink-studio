@@ -1,3 +1,4 @@
+import { needsApproval } from './remote-control-state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
@@ -139,4 +140,30 @@ it('isolates permission decisions for identical request IDs on different devices
   ])
   expect(respondPermission).toHaveBeenCalledTimes(1)
   expect(store().pendingPermissions.map((p) => p.serverId)).toEqual(['two'])
+})
+
+it('keeps the session for file approvals and never reopens a managed tool card', () => {
+  store().handleRealtimeEvent({
+    type: 'permission',
+    serverId: ref.endpointId,
+    sessionId: session.id,
+    permission: { requestId: 'manual', operation: 'read', path: '/test' },
+  })
+  expect(store().pendingPermissions[0]?.sessionId).toBe(session.id)
+  const message = {
+    type: 'agentTool',
+    id: 'test',
+    timestamp: 1,
+    tool: {
+      id: 'tool',
+      name: 'Bash',
+      state: 'pending',
+      requestId: 'request',
+      requiresApproval: true,
+    },
+  } as const
+  expect(needsApproval(message)).toBe(true)
+  expect(needsApproval({ ...message, tool: { ...message.tool, managedApproval: true } })).toBe(
+    false,
+  )
 })

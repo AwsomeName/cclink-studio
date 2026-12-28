@@ -282,6 +282,7 @@ export class AgentBridge {
   private mainWindow: BrowserWindow | null
   private readonly runtime: AgentRuntime
   private readonly permissionManager: PermissionManager
+  private readonly unbindRunMode?: () => void
   private readonly activeBrowserTaskIds = new Map<string, string>()
   private readonly sessionDiagnosticRefs = new SessionDiagnosticReferenceStore()
   private readonly roleRegistry: BuiltinAgentRoleRegistry | AgentRoleRegistry
@@ -388,6 +389,9 @@ export class AgentBridge {
     this.mainWindow = mainWindow
     mainWindow.once?.('closed', this.onSuggestionWindowClosed)
     this.permissionManager = permissionManager
+    this.unbindRunMode = permissionManager.bindRunMode?.((id, runId) =>
+      runId ? this.runtimeStateStore.getRun(id, runId) : this.runtimeStateStore.getActiveRun(id),
+    )
     this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
       personalMemory: options?.personalMemory,
@@ -2419,6 +2423,7 @@ export class AgentBridge {
     this.cancellingRuns.clear()
     this.claudeReplies.clear()
     this.trustedClaudeSessions.clear()
+    this.unbindRunMode?.()
   }
 
   /** Keep the normal runtime guard authoritative even when cancellation stalls. */

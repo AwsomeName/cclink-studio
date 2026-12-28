@@ -645,6 +645,14 @@ it('notifies once per remote approval or question and still wakes after read and
     const request = { requestId: 1, title: '审批', description: '', native: true, actions: [] }
     view.interactions = [request]
     view.turns[0].state = 'waiting-approval'
+    view.approval = { mode: 'full', owned: true, outcome: '应答未确认' }
+    await refresh()
+    expect(notifyRemoteWaiting).not.toHaveBeenCalled()
+    expect(await service.readSessionSnapshot({ sessionId, caller: c })).toMatchObject({
+      status: 'running',
+      pendingInteractions: [],
+    })
+    view.approval = { mode: 'strict', owned: true, outcome: '需确认' }
     await refresh()
     expect(notifyRemoteWaiting).toHaveBeenCalledWith(sessionId, 'waiting_approval')
     expect((await service.readSessionSnapshot({ sessionId, caller: c })).status).toBe(
@@ -656,6 +664,7 @@ it('notifies once per remote approval or question and still wakes after read and
     view.interactions = [{ ...request, requestId: '1' }]
     await refresh()
     expect(notifyRemoteWaiting).toHaveBeenCalledTimes(2)
+    view.approval = { mode: 'full', owned: true, outcome: '完全访问' }
     view.interactions = [{ ...request, requestId: 2, questions: [] }]
     view.turns[0].state = 'waiting-question'
     expect((await service.waitSessions({ sessionIds: [sessionId], caller: c }))[0].status).toBe(

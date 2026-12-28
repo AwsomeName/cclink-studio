@@ -651,12 +651,17 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
 
   handleRealtimeEvent: (event) => {
     if (event.type === 'permission' && event.permission) {
-      const next = { serverId: event.serverId, ...event.permission }
+      const next = { serverId: event.serverId, sessionId: event.sessionId, ...event.permission }
       set((state) => {
         const previous = state.pendingPermissions.find(
           (p) => p.serverId === next.serverId && p.requestId === next.requestId,
         )
-        if (previous && previous.operation === next.operation && previous.path === next.path)
+        if (
+          previous &&
+          previous.sessionId === next.sessionId &&
+          previous.operation === next.operation &&
+          previous.path === next.path
+        )
           return state
         return {
           pendingPermissions: [...state.pendingPermissions.filter((p) => p !== previous), next],

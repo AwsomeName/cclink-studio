@@ -49,6 +49,9 @@ const notesSchema = z.object({
     z.object({
       title: z.string().min(1).max(200).optional(),
       hidden: z.boolean().optional(),
+      // Scoped to machine + project + thread, never to the raw Host ID.
+      pendingMessageId: z.string().uuid().optional(),
+      participation: z.enum(['sent', 'protected']).optional(),
       // Written by the removed local relay. Still read so those threads are never handed off.
       relayOwner: z.string().max(128).optional(),
       annotation: z.string().max(200).optional(),
@@ -208,6 +211,14 @@ export class CodexHostSessionStore {
       ...remoteIds,
       ...file.sessions.filter((session) => session.machineId === machineId).map(sessionKey),
     ])
+  }
+
+  pendingMessageId(key: string) {
+    return this.loadNotes()[key]?.pendingMessageId
+  }
+
+  participation(key: string) {
+    return this.loadNotes()[key]?.participation
   }
 
   relayOwner(id: string) {

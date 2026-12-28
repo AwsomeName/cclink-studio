@@ -1391,18 +1391,28 @@ export async function bootstrapMainProcessServices(
   runtime.ownerAffairTools = new OwnerAffairTools(
     ownerAffairs,
     (a) => ownerRuntime.saved(a, true),
-    async (title, context) =>
-      (context.permissionMode ?? runtime.permissionManager?.getMode()) === 'full' ||
-      (await runtime.permissionManager?.requestConfirmation({
+    async (title, context) => {
+      const permissions = runtime.permissionManager
+      if (!permissions) return false
+      const run = context.conversationId
+        ? context.agentRunId
+          ? runtime.agentRuntimeStateStore?.getRun(context.conversationId, context.agentRunId)
+          : runtime.agentRuntimeStateStore?.getActiveRun(context.conversationId)
+        : undefined
+      const permissionMode = run?.permissionMode ?? context.permissionMode ?? permissions.getMode()
+      if (permissionMode === 'full') return true
+      return permissions.requestConfirmation({
         conversationId: context.conversationId,
-        runId: context.agentRunId ?? undefined,
+        runId: context.agentRunId ?? run?.runId,
+        permissionMode,
         toolName: 'owner_affair_propose_revision',
         params: {},
         riskLevel: 'write',
         allowAlways: false,
         guard: '先暂停「' + title + '」并提交修订提议？',
         summary: [{ label: '操作', value: '停止在途执行；修订内容仍须在交办页采纳。' }],
-      })) === true,
+      })
+    },
     async (id) => {
       await stopOwnerAffairRuns(id)
       await ownerRuntime.waitForPausedWork(id)
@@ -1520,6 +1530,7 @@ export async function bootstrapMainProcessServices(
     return permissions.requestDecision({
       conversationId: req.conversationId,
       runId: run?.runId,
+      permissionMode: run?.permissionMode,
       toolName: 'owner_read_local_file',
       params: { path: req.path },
       riskLevel: 'read',
@@ -1538,6 +1549,7 @@ export async function bootstrapMainProcessServices(
       return permissions.requestDecision({
         conversationId: req.conversationId,
         runId: run?.runId,
+        permissionMode: run?.permissionMode,
         toolName: 'owner_web_more',
         params: { used: req.used, limit: req.limit, extra: OWNER_WEB_EXTRA },
         riskLevel: 'read',

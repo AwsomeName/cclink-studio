@@ -116,6 +116,35 @@ describe('CclinkAgentBackend', () => {
     await backend.destroy()
   })
 
+  it('ends an unsupported full SSE approval with an explicit error and never signals success', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end(
+        'event: approval_request\ndata: {"runtime_session_id":"s"}\n\nevent: done\ndata: {"done":true}\n\n',
+      )
+    })
+    const backend = new CclinkAgentBackend({
+      baseUrl: await listen(server),
+      token: 'mock',
+      runtimeId: 'test',
+    })
+    const emit = vi.fn()
+    backend.onEvent(emit)
+    await backend.sendMessage('test', {
+      permissionMode: 'full',
+      runId: 'run',
+      workspacePath: '/tmp',
+    })
+    await vi.waitFor(() =>
+      expect(emit).toHaveBeenCalledWith(
+        'error',
+        expect.objectContaining({ code: 'cclink_agent_approval_unsupported' }),
+      ),
+    )
+    expect(emit).not.toHaveBeenCalledWith('complete', expect.anything())
+    await backend.destroy()
+  })
+
   it('fails closed when a completed first turn has no runtime session id', async () => {
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'text/event-stream' })

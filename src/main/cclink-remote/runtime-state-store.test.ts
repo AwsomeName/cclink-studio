@@ -142,7 +142,9 @@ describe('CclinkRuntimeStateStore', () => {
         name: 'ExitPlanMode',
         state: 'executing',
         requestId: `request-${index}`,
-        ...(approvalResolved ? { approvalResolved: true } : {}),
+        ...(approvalResolved
+          ? { approvalResolved: true }
+          : { managedApproval: true, requiresApproval: true }),
       },
     }))
     await store.save({

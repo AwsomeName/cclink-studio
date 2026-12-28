@@ -53,13 +53,14 @@ export interface ProjectedSnapshot {
   effectiveModel?: string
   resolvedModelLabel?: string
   activeTurnId?: string
-  /** Host-reported unknown outcomes only. Missing status also renders as unknown. */
-  unknownOutcomes: Set<string>
+  /** An older plugin row can still claim to be live after the active ID changed. */
+  liveTurnIds: Set<string>
   turns: CodexHostTurnView[]
   interactions: CodexHostInteractionView[]
 }
 
 export interface ProjectionHints {
+  automaticTurn?: { id: string }
   /** Rows from snapshot, followed by thread/turns/list pages in descending order. */
   snapshotTurnCount?: number
   projectImages?: (
@@ -76,12 +77,76 @@ export interface ProjectionHints {
   elsewhere?: string
 }
 
+function liveStatus(status: unknown) {
+  return [
+    'inProgress',
+    'running',
+    'waiting-approval',
+    'waitingApproval',
+    'waiting-question',
+    'waitingQuestion',
+  ].includes(String(status))
+}
+
+// A live interaction can arrive before the corresponding history row. Never
+// borrow an ID from a different request or from an older page.
+export function liveApprovalTurn(
+  snapshot: Record<string, unknown>,
+  count?: number,
+  ownedId?: string,
+) {
+  const active = text(snapshot.activeTurnId)
+  if (active || !Array.isArray(snapshot.interactions) || !snapshot.interactions.length)
+    return active
+  const data = record(snapshot.turnsPage).data
+  const rows = Array.isArray(data) ? data.slice(0, count ?? data.length).map(record) : []
+  const live = rows.filter((row) => liveStatus(row.status))
+  const ids = new Set<string>()
+  const threadId = text(record(snapshot.thread).id)
+  for (const entry of snapshot.interactions.map(record)) {
+    if (entry.kind !== 'approval' && entry.kind !== 'question') continue
+    const interaction = record(entry.interaction)
+    const sources = [
+      entry,
+      interaction,
+      record(interaction.subject),
+      record(record(entry.request).params),
+    ]
+    if (threadId && sources.some((row) => text(row.threadId) && text(row.threadId) !== threadId))
+      continue
+    const candidates = new Set(sources.map((row) => text(row.turnId)).filter(Boolean))
+    const [id] = candidates
+    if (
+      id &&
+      candidates.size === 1 &&
+      !rows.some(
+        (row) =>
+          row.id === id &&
+          ['completed', 'failed', 'interrupted', 'cancelled', 'canceled'].includes(
+            String(row.status),
+          ),
+      )
+    )
+      ids.add(id)
+  }
+  if (ids.size === 1) return [...ids][0]
+  if (live.length === 1) return text(live[0].id)
+  return ownedId && ids.has(ownedId) ? ownedId : undefined
+}
+
 export function projectSnapshot(
   snapshot: Record<string, unknown>,
   hints: ProjectionHints,
   handled?: ReadonlySet<CodexHostRequestId>,
 ) {
   const cursor = record(snapshot['cursor'])
+  const inferred = liveApprovalTurn(snapshot, hints.snapshotTurnCount)
+  // When several requests name different turns, only match an explicit
+  // interaction on our existing turn. Never attribute ID-less peers to it.
+  const activeTurnId =
+    inferred ??
+    (hints.automaticTurn &&
+      liveApprovalTurn(snapshot, hints.snapshotTurnCount, hints.automaticTurn.id))
   const interactions: CodexHostInteractionView[] = []
   const waitingTurns = new Set<string>()
   for (const raw of Array.isArray(snapshot['interactions']) ? snapshot['interactions'] : []) {
@@ -96,7 +161,9 @@ export function projectSnapshot(
     const turnId =
       text(interaction['turnId']) ??
       text(record(interaction['subject'])['turnId']) ??
-      text(params['turnId'])
+      text(params['turnId']) ??
+      text(entry['turnId']) ??
+      inferred
     const isQuestion = entry['kind'] === 'question'
     const fields = interaction['questions']
     const questions = Array.isArray(fields)
@@ -186,7 +253,7 @@ export function projectSnapshot(
   )
   let suggestion: string | undefined
   let newSession: ParsedNewSessionAction | undefined
-  const unknownOutcomes = new Set<string>()
+  const liveTurnIds = new Set<string>()
   const turns = rawTurns
     .filter((turn) => text(turn['id']))
     .map((turn): CodexHostTurnView => {
@@ -194,9 +261,9 @@ export function projectSnapshot(
       let state =
         hints.elsewhere === id
           ? 'running-elsewhere'
-          : turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
-      if (state === 'unknown' && record(turn.codexhostTurnOutcome).status === 'unknown')
-        unknownOutcomes.add(id)
+          : turnState(turn, waitingTurns.has(id), hints.stopping.has(id), id === activeTurnId)
+      if (liveStatus(turn.status) && record(turn.codexhostTurnOutcome).status !== 'unknown')
+        liveTurnIds.add(id)
       if (state === 'waiting-approval' && interactions.some((i) => i.turnId === id && i.questions))
         state = 'waiting-question'
       const reason = state === 'interrupted' ? hints.reasons.get(id) : undefined
@@ -258,7 +325,6 @@ export function projectSnapshot(
       }
     })
 
-  const activeTurnId = text(snapshot['activeTurnId'])
   const configuration = record(snapshot['configuration'])
   const effectiveModelRef = parseCodexHostModelRef(configuration['effectiveModel'])
   const effectiveModel = effectiveModelRef ? formatCodexHostModelRef(effectiveModelRef) : undefined
@@ -269,7 +335,7 @@ export function projectSnapshot(
     ...(resolvedModelLabel ? { resolvedModelLabel } : {}),
     ...(activeTurnId ? { activeTurnId } : {}),
     turns,
-    unknownOutcomes,
+    liveTurnIds,
     interactions,
     ...(suggestion ? { suggestion } : {}),
     ...(newSession ? { newSession } : {}),
@@ -280,9 +346,10 @@ function turnState(
   turn: Record<string, unknown>,
   waiting: boolean,
   stopping: boolean,
+  active: boolean,
 ): CodexHostTurnState {
   const status = text(turn['status'])
-  if (status === 'inProgress')
+  if (status === 'inProgress' || (active && liveStatus(status)))
     return stopping ? 'stopping' : waiting ? 'waiting-approval' : 'running'
   // An explicit unknown outcome wins over every Desktop-compatible status: CodexHost could not
   // tell how the turn ended, so it is neither a success nor a known interruption or failure.

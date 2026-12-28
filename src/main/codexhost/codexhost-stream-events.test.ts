@@ -148,9 +148,9 @@ describe('changed', () => {
 
   it.each([
     ['turn/started', false, true, true],
-    ['turn/start', false, false, true],
-    ['turn/canceled', false, false, true],
-    ['turn/error', false, false, true],
+    ['turn/start', false, true, true],
+    ['turn/canceled', false, true, true],
+    ['turn/error', false, true, true],
     ['error', false, false, true],
     ['thread/error', false, false, true],
     ['thread/title/updated', false, false, true],
@@ -162,8 +162,8 @@ describe('changed', () => {
     ['interaction/progress', false, false, false],
     ['request/tokenUsage/updated', false, false, false],
     ['turn/completed', false, true, true],
-    ['turn/interrupted', false, false, true],
-    ['turn/failed', false, false, true],
+    ['turn/interrupted', false, true, true],
+    ['turn/failed', false, true, true],
     ['item/requestApproval', true, true, true],
     ['interaction/updated', true, true, true],
     ['askQuestion', true, true, true],

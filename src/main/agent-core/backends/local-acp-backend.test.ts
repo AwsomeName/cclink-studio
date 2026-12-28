@@ -13,7 +13,7 @@ afterEach(async () => {
   )
 })
 
-async function fakeBackend(agentName = AGY_PROFILE.agentName) {
+async function fakeBackend(agentName = AGY_PROFILE.agentName, delegate = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-acp-fake-')))
   temporaryDirectories.push(root)
   const executable = join(root, 'fake-agy.mjs')
@@ -21,12 +21,28 @@ async function fakeBackend(agentName = AGY_PROFILE.agentName) {
   const events: Array<{ type: string; data: unknown }> = []
   const backend = new LocalAcpBackend({
     profile: AGY_PROFILE,
+    delegation: delegate ? { mode: 'edit', fullAccess: true, projectRoot: root } : undefined,
     workspaceRoot: join(root, 'workspaces'),
     resolveExecutable: async () => executable,
   })
   backend.onEvent((type, data) => events.push({ type, data }))
   return { backend, events, root }
 }
+
+it.each(['WRITE', 'FOREIGN_WRITE', 'PERMANENT_WRITE'])(
+  'binds full ACP delegation to the active session and one-shot option for %s',
+  async (command) => {
+    const { backend, events } = await fakeBackend(AGY_PROFILE.agentName, true)
+    try {
+      await backend.sendMessage(command)
+      expect(events.find((e) => e.type === 'complete')?.data).toMatchObject({
+        result: command === 'WRITE' ? 'allow' : 'cancelled',
+      })
+    } finally {
+      await backend.destroy()
+    }
+  },
+)
 
 describe('text-only ACP runtime (agy)', () => {
   it('refuses turns that would carry tools', async () => {
@@ -143,10 +159,11 @@ lines.on('line', (line) => {
     }
     if (text.includes('WRITE')) {
       send({ jsonrpc: '2.0', id: 'permission-1', method: 'session/request_permission', params: {
-        sessionId: sid,
+        sessionId: text.includes('FOREIGN') ? 'different' : sid,
         toolCall: { toolCallId: 't2', kind: 'edit', title: 'File probe.txt' },
         options: [
-          { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'always', name: 'Allow always', kind: 'allow_always' },
+          ...(text.includes('PERMANENT') ? [] : [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }]),
           { optionId: 'reject', name: 'Reject once', kind: 'reject_once' }
         ]
       } })
@@ -159,7 +176,10 @@ lines.on('line', (line) => {
     send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'end_turn' } })
     pendingPromptId = null
   } else if (message.id === 'permission-1') {
-    if (message.result?.outcome?.optionId === 'allow') process.exit(9)
+    if (pendingPromptId === null) return
+    update('fake-session-1', {sessionUpdate:'agent_message_chunk',content:{type:'text',text:message.result?.outcome?.optionId ?? message.result?.outcome?.outcome}})
+    send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'end_turn' } })
+    pendingPromptId = null
   } else if (message.method === 'session/cancel' && pendingPromptId !== null) {
     send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'cancelled' } })
     pendingPromptId = null

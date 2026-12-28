@@ -235,6 +235,7 @@ function sanitizeMessage(value: unknown): CclinkRemoteMessage | null {
           ? { output: redactString(String(tool['output'] ?? tool['result'])) }
           : {}),
         ...(typeof tool['error'] === 'string' ? { error: redactString(tool['error']) } : {}),
+        ...(tool['managedApproval'] === true ? { managedApproval: true } : {}),
         ...(tool['requiresApproval'] === true ? { requiresApproval: true } : {}),
         ...(tool['approvalResolved'] === true && typeof tool['requestId'] === 'string'
           ? { approvalResolved: true }

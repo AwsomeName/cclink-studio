@@ -128,7 +128,7 @@ export function decideCodexHostStreamEvent(
     /approval|interaction|request|question/i.test(method ?? '') &&
     !/\/(?:[^/]*delta|progress|tokenUsage\/updated)$/i.test(method ?? '')
   const isFollowUpEvent =
-    method === 'turn/completed' || method === 'turn/started' || isApprovalEvent
+    (method?.startsWith('turn/') && IMMEDIATE_STREAM_METHODS.has(method)) || isApprovalEvent
   return {
     kind: 'changed',
     cursorToSet: cursor,

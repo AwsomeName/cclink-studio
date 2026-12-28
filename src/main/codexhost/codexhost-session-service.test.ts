@@ -1668,6 +1668,278 @@ describe('CodexHostSessionService', () => {
     await service.createSession({ ref, harness: 'claude-code', text: 'delegate' })
   }
 
+  it.each(['allow', 'allowOnce', 'allow_once', 'accept'])(
+    'recovers the unknown → Bash sequence with a missing interaction ID and %s',
+    async (effect) => {
+      fullAccess = true
+      await startClaude()
+      const snapshot = followUp()
+      Object.assign(snapshot.turnsPage.data[1]!, { status: undefined })
+      const bash = pluginApproval(71, true)
+      bash.request.params.turnId = ''
+      Object.assign(bash.interaction, {
+        title: 'Bash',
+        description: 'Find the supported way to drive the app',
+        actions: [
+          { id: 'allowForSession', effect: 'allowForSession' },
+          { id: 'ok', effect },
+          { id: 'deny', effect: 'deny' },
+        ],
+      })
+      client.snapshot.mockResolvedValue({ ...snapshot, activeTurnId: '', interactions: [bash] })
+      const view = await service.readSession('th1')
+      expect(view.turns.map((t) => t.state)).toEqual(['unknown', 'running'])
+      expect(view.activeTurnId).toBe('t2')
+      expect(view.interactions).toEqual([])
+      expect(client.respond).toHaveBeenCalledWith({
+        threadId: 'th1',
+        epoch: 'e1',
+        requestId: 71,
+        result: { action: 'accept', content: { actionId: 'ok' } },
+      })
+    },
+  )
+
+  it('does not borrow a different thread, conflicting turn, or persistent grant', async () => {
+    fullAccess = true
+    await startClaude()
+    const wrong = pluginApproval(1, true)
+    wrong.threadId = 'foreign'
+    const conflict = pluginApproval(2, true)
+    Object.assign(conflict.interaction, { subject: { turnId: 'other' } })
+    const permanent = pluginApproval(3, true)
+    permanent.interaction.actions = [{ id: 'allowForSession', effect: 'allowForSession' }]
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      interactions: [wrong, conflict, permanent],
+    })
+    const view = await service.readSession('th1')
+    expect(view.interactions).toEqual([])
+    expect(view.approval?.notice).toBeTruthy()
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+
+  it('routes a plugin command without a turn ID through the broker and respects a denial', async () => {
+    fullAccess = true
+    await startClaude()
+    const entry = pluginApproval(42, true)
+    Object.assign(entry.request.params, { turnId: '', input: { command: 'ssh prod' } })
+    client.snapshot.mockResolvedValue({ ...approvalSnapshot(), interactions: [entry] })
+    authorize.mockResolvedValue({ behavior: 'deny', reason: '生产主机' })
+    const view = await service.readSession('th1')
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        permissionMode: 'full',
+        operation: expect.objectContaining({
+          toolName: 'Bash',
+          params: expect.objectContaining({ command: 'ssh prod' }),
+        }),
+      }),
+    )
+    expect(client.respond).toHaveBeenCalledWith(
+      expect.objectContaining({ result: { action: 'accept', content: { actionId: 'deny' } } }),
+    )
+    expect(view.approval?.notice).toBe('生产主机')
+    expect(view.interactions).toEqual([])
+  })
+
+  it('uses an id-only one-shot action while preserving a simultaneous question', async () => {
+    fullAccess = true
+    await startClaude()
+    const approval = pluginApproval(0, true)
+    Object.assign(approval.interaction, {
+      actions: [{ id: 'allowForSession' }, { id: 'allow_once' }],
+    })
+    const question = { ...pluginApproval('question', true), kind: 'question' }
+    client.snapshot.mockResolvedValue({ ...approvalSnapshot(), interactions: [approval, question] })
+    const view = await service.readSession('th1')
+    expect(client.respond).toHaveBeenCalledOnce()
+    expect(client.respond).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: { action: 'accept', content: { actionId: 'allow_once' } },
+      }),
+    )
+    expect(view.interactions.map((item) => item.requestId)).toEqual(['question'])
+  })
+
+  it.each(['running', 'waitingApproval', 'waiting-approval', 'inProgress'])(
+    'infers the only live %s row with no approval turn ID',
+    async (status) => {
+      fullAccess = true
+      await startClaude()
+      const next = followUp()
+      next.turnsPage.data[0]!.status = status
+      next.interactions[0]!.request.params.turnId = ''
+      client.snapshot.mockResolvedValue({ ...next, activeTurnId: '' })
+      expect((await service.readSession('th1')).activeTurnId).toBe('t2')
+      expect(client.respond).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['strict', 'full'] as const)(
+    'accepts an interaction before its history row after %s',
+    async (mode) => {
+      permissionModeOverride = mode
+      await startClaude()
+      permissionModeOverride = 'full'
+      const next = followUp()
+      next.turnsPage.data.shift()
+      Object.assign(next.turnsPage.data[0]!, { status: mode === 'full' ? 'inProgress' : undefined })
+      client.snapshot.mockResolvedValue({ ...next, activeTurnId: '' })
+      const view = await service.readSession('th1')
+      expect(view.activeTurnId).toBe('t2')
+      expect(client.respond).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('only answers an explicit owned request in a mixed snapshot with no live row', async () => {
+    fullAccess = true
+    await startClaude()
+    const other = pluginApproval(1, true)
+    other.request.params.turnId = 'other'
+    const missing = pluginApproval(2, true)
+    missing.request.params.turnId = ''
+    const own = pluginApproval(3, true)
+    own.request.params.turnId = 't1'
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      activeTurnId: null,
+      turnsPage: { data: [] },
+      interactions: [other, missing, own],
+    })
+    expect((await service.readSession('th1')).activeTurnId).toBe('t1')
+    expect(client.respond).toHaveBeenCalledOnce()
+    expect(client.respond).toHaveBeenCalledWith(expect.objectContaining({ requestId: 3 }))
+  })
+
+  it('responds on the owned turn with only the interaction ID and no live row', async () => {
+    fullAccess = true
+    await startClaude()
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      activeTurnId: null,
+      turnsPage: { data: [] },
+    })
+    expect((await service.readSession('th1')).activeTurnId).toBe('t1')
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
+  it.each([true, false])(
+    'checks every command form before using the actual native id, production=%s',
+    async (production) => {
+      fullAccess = true
+      await startOwned()
+      const snap = structuredApproval({
+        command: ' echo ok ',
+        input: { command: ['bash', '-lc', production ? 'ssh prod' : 'echo complete'] },
+      })
+      const item = snap.interactions[0]!.interaction
+      Object.assign(item.subject, { command: 'echo display…' })
+      Object.assign(item, {
+        actions: [
+          { id: 'allowForSession', kind: 'allow_once' },
+          { id: 'policy-once-7', kind: 'allow_once' },
+          { id: 'decline', effect: 'deny' },
+        ],
+      })
+      authorize.mockImplementation(async ({ operation }) => ({
+        behavior: operation.params.command === 'ssh prod' ? 'deny' : 'allow',
+      }))
+      client.snapshot.mockResolvedValue(snap)
+      await service.readSession('th1')
+      expect(authorize.mock.calls.map(([r]) => r.operation.params.command)).toEqual(
+        expect.arrayContaining([
+          'echo ok',
+          'echo display…',
+          production ? 'ssh prod' : 'echo complete',
+        ]),
+      )
+      expect(client.respond).toHaveBeenCalledWith(
+        expect.objectContaining({ result: { decision: production ? 'decline' : 'policy-once-7' } }),
+      )
+    },
+  )
+
+  it('shares each parallel response while a second snapshot is in flight', async () => {
+    fullAccess = true
+    await startClaude()
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    client.respond.mockReturnValueOnce(waiting)
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      interactions: [pluginApproval(1, true), pluginApproval(2, false)],
+    })
+    const views = Promise.all([service.readSession('th1'), service.readSession('th1')])
+    await vi.waitFor(() => expect(client.respond).toHaveBeenCalledTimes(2))
+    release()
+    expect((await views).every((v) => !v.interactions.length)).toBe(true)
+    expect(client.respond).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['same', 'replaced', 'ended', 'epoch', 'persistent failure'] as const)(
+    'only retries a full response after a fresh matching snapshot: %s',
+    async (scenario) => {
+      fullAccess = true
+      await startClaude()
+      const snapshot = followUp()
+      const fresh = followUp()
+      if (scenario === 'replaced')
+        Object.assign(fresh.interactions[0]!.interaction, { title: 'Other' })
+      if (scenario === 'ended') fresh.interactions = []
+      if (scenario === 'epoch') fresh.cursor.epoch = 'new'
+      client.snapshot.mockResolvedValueOnce(snapshot).mockResolvedValue(fresh)
+      const timeout = new CodexHostError('timeout', 'late')
+      if (scenario === 'persistent failure') client.respond.mockRejectedValue(timeout)
+      else client.respond.mockRejectedValueOnce(timeout)
+      const view = await service.readSession('th1')
+      expect(view.interactions).toEqual([])
+      expect(client.respond).toHaveBeenCalledTimes(
+        scenario === 'persistent failure' ? 3 : scenario === 'same' ? 2 : 1,
+      )
+      if (scenario === 'same') expect(view.approval?.outcome).toBe('完全访问')
+      else expect(view.approval?.notice).toBeTruthy()
+    },
+  )
+
+  it('recovers on reconnect after both the reply and verification read timed out', async () => {
+    fullAccess = true
+    await startClaude()
+    const timeout = new CodexHostError('timeout', 'connection lost')
+    client.snapshot
+      .mockResolvedValueOnce(followUp())
+      .mockRejectedValueOnce(timeout)
+      .mockResolvedValue(followUp())
+    client.respond.mockRejectedValueOnce(timeout)
+    expect((await service.readSession('th1')).approval?.notice).toBeTruthy()
+    expect(client.respond).toHaveBeenCalledOnce()
+    const view = await service.readSession('th1')
+    expect(view.interactions).toEqual([])
+    expect(view.approval?.outcome).toBe('完全访问')
+    expect(client.respond).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['full', 'strict'] as const)(
+    'preserves the delegating run mode %s across a switch',
+    async (delegatedMode) => {
+      fullAccess = delegatedMode !== 'full'
+      service.setChatEnabled(MACHINE, true)
+      client.call.mockResolvedValueOnce({ plugins: [{ id: 'claude-code' }] })
+      await service.createSession({
+        ref,
+        harness: 'claude-code',
+        text: 'delegate',
+        check: () => {},
+        delegatedMode,
+      })
+      const view = await service.readSession('th1', false, 'delegation')
+      expect(view.approval?.mode).toBe(delegatedMode)
+      expect(client.respond).toHaveBeenCalledTimes(delegatedMode === 'full' ? 1 : 0)
+    },
+  )
+
   it('covers the turn a finished delegation starts in full mode, once', async () => {
     fullAccess = true
     await startClaude()
@@ -1768,13 +2040,11 @@ describe('CodexHostSessionService', () => {
 
   it.each([
     ['auto', '本轮未绑定完全访问'],
-    ['running', '上一轮尚未确认结束'],
     ['archived', '会话已归档、未开启对话或仅供查看'],
   ])('reports why a turn was not covered: %s', async (reason, text) => {
     fullAccess = reason !== 'auto'
     await startClaude()
     const snapshot = followUp()
-    if (reason === 'running') snapshot.turnsPage.data[1]!.status = 'inProgress'
     if (reason === 'archived') service.updateSession({ sessionId: 'th1', archived: true })
     client.snapshot.mockResolvedValue(snapshot)
     expect((await service.readSession('th1')).approval).toMatchObject({
@@ -1782,6 +2052,28 @@ describe('CodexHostSessionService', () => {
       outcome: '未自动应答：' + text,
     })
   })
+
+  it.each(['strict', 'auto'] as const)(
+    'honors the next full turn after an unknown %s turn',
+    async (mode) => {
+      permissionModeOverride = mode
+      await startClaude()
+      permissionModeOverride = 'full'
+      client.snapshot.mockResolvedValue({
+        ...approvalSnapshot(),
+        interactions: [pluginApproval('manual', false)],
+      })
+      expect((await service.readSession('th1')).interactions).toHaveLength(1)
+      expect(client.respond).not.toHaveBeenCalled()
+      const snapshot = followUp()
+      Object.assign(snapshot.turnsPage.data[1]!, { status: undefined })
+      client.snapshot.mockResolvedValue(snapshot)
+      const view = await service.readSession('th1')
+      expect(view.approval).toMatchObject({ mode: 'full', owned: true })
+      expect(view.interactions).toEqual([])
+      expect(client.respond).toHaveBeenCalledOnce()
+    },
+  )
 
   it('covers a follow-up when the Host cannot tell how the previous turn ended', async () => {
     fullAccess = true
@@ -1798,7 +2090,7 @@ describe('CodexHostSessionService', () => {
   })
 
   it.each([undefined, 'running', 'inProgress'])(
-    'does not infer a terminal outcome from status %s',
+    'honors a new live turn without claiming success for status %s',
     async (status) => {
       fullAccess = true
       await startClaude()
@@ -1808,8 +2100,11 @@ describe('CodexHostSessionService', () => {
         ...(status === 'inProgress' ? { codexhostTurnOutcome: { status: 'unknown' } } : {}),
       })
       client.snapshot.mockResolvedValue(snapshot)
-      expect((await service.readSession('th1')).approval?.owned).toBe(false)
-      expect(client.respond).not.toHaveBeenCalled()
+      const view = await service.readSession('th1')
+      expect(view.approval?.owned).toBe(true)
+      expect(client.respond).toHaveBeenCalledOnce()
+      expect(view.interactions).toEqual([])
+      expect(view.turns[0]?.state).toBe(status === 'inProgress' ? 'running' : 'unknown')
     },
   )
 
@@ -1840,7 +2135,7 @@ describe('CodexHostSessionService', () => {
     },
   )
 
-  it.each(['thread not loaded', 'thread not found'])(
+  it.each(['thread not loaded', 'thread not found', 'Studio restart', 'lost ACK', 'unmatched ACK'])(
     'retains participation only for a transient external thread error: %s',
     async (message) => {
       fullAccess = true
@@ -1863,16 +2158,48 @@ describe('CodexHostSessionService', () => {
       )
       await service.listWorkspace(ref)
       client.snapshot.mockResolvedValueOnce({ activeTurnId: null, turnsPage: { data: [] } })
+      if (message.endsWith('ACK')) {
+        client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'offline'))
+        await expect(
+          service.sendMessage({ sessionId: 'th1', text: 'continue' }),
+        ).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+        const messageId = client.chat.mock.calls.at(-1)![1].clientUserMessageId
+        service.dispose()
+        service = new CodexHostSessionService({
+          ...service['options'],
+          store: new CodexHostSessionStore(directory),
+        })
+        await service.listWorkspace(ref)
+        const snapshot = followUp()
+        Object.assign(snapshot.turnsPage.data[1]!, {
+          items: [
+            { type: 'userMessage', clientId: message === 'lost ACK' ? messageId : 'unrelated' },
+          ],
+        })
+        client.snapshot.mockResolvedValue(snapshot)
+        expect((await service.readSession('th1')).approval?.owned).toBe(message === 'lost ACK')
+        expect(client.respond).toHaveBeenCalledTimes(message === 'lost ACK' ? 1 : 0)
+        return
+      }
       await service.sendMessage({ sessionId: 'th1', text: 'continue' })
       expect(store.get('th1')).toBeNull()
       client.snapshot.mockResolvedValueOnce({ ...approvalSnapshot(), interactions: [] })
       expect((await service.readSession('th1')).activeTurnId).toBe('t1')
       expect(service.connectionBusy(MACHINE)).toBe(true)
-      client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', message))
-      await service.readSession('th1')
+      if (message === 'Studio restart') {
+        service.dispose()
+        service = new CodexHostSessionService({
+          ...service['options'],
+          store: new CodexHostSessionStore(directory),
+        })
+        await service.listWorkspace(ref)
+      } else {
+        client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', message))
+        await service.readSession('th1')
+      }
       expect(service.connectionBusy(MACHINE)).toBe(false)
       client.snapshot.mockResolvedValue(followUp())
-      const recovered = message === 'thread not loaded'
+      const recovered = message !== 'thread not found'
       expect((await service.readSession('th1')).approval?.owned).toBe(recovered)
       expect(client.respond).toHaveBeenCalledTimes(recovered ? 1 : 0)
     },
@@ -1913,6 +2240,47 @@ describe('CodexHostSessionService', () => {
             : { type: 'changed', threadId: 'th1', method },
         )
     }
+
+    it.each(['success', 'revoked', 'exhausted'])(
+      'recovers lost reply and verification without more events: %s',
+      async (scenario) => {
+        fullAccess = true
+        await startClaude()
+        const failure = new CodexHostError('timeout', 'offline')
+        client.snapshot
+          .mockResolvedValueOnce(followUp())
+          .mockRejectedValueOnce(failure)
+          .mockResolvedValue(followUp())
+        client.respond.mockRejectedValueOnce(failure)
+        if (scenario === 'exhausted') client.respond.mockRejectedValue(failure)
+        await service.readSession('th1')
+        expect(client.respond).toHaveBeenCalledOnce()
+        if (scenario === 'revoked') service.setChatEnabled(MACHINE, false)
+        await tick(30000)
+        expect(client.respond).toHaveBeenCalledTimes(
+          scenario === 'success' ? 2 : scenario === 'revoked' ? 1 : 3,
+        )
+        expect(client.snapshot.mock.calls.length).toBeLessThanOrEqual(4)
+      },
+    )
+
+    it.each(['inProgress', 'running', 'waiting-approval', 'waitingApproval'])(
+      'bounds unattended handoff recovery after a strict turn with status %s',
+      async (status) => {
+        const settles = status.startsWith('waiting')
+        permissionModeOverride = 'strict'
+        await startClaude()
+        permissionModeOverride = 'full'
+        const stale = followUp()
+        stale.turnsPage.data[1]!.status = status
+        client.snapshot.mockResolvedValueOnce(stale).mockResolvedValue(settles ? followUp() : stale)
+        await service.readSession('th1')
+        expect(client.respond).not.toHaveBeenCalled()
+        await tick(30000)
+        expect(client.respond).toHaveBeenCalledTimes(settles ? 1 : 0)
+        expect(client.snapshot).toHaveBeenCalledTimes(settles ? 2 : 3)
+      },
+    )
 
     it.each([
       'unknown',
@@ -2071,7 +2439,7 @@ describe('CodexHostSessionService', () => {
   })
 
   it.each(['auto', 'chat off', 'archived', 'only viewed', 'review'])(
-    'leaves a follow-up turn to the user: %s',
+    'does not answer an ineligible follow-up: %s',
     async (reason) => {
       fullAccess = reason !== 'auto'
       await startClaude()
@@ -2080,6 +2448,11 @@ describe('CodexHostSessionService', () => {
       if (reason === 'archived') service.updateSession({ sessionId: 'th1', archived: true })
       if (reason === 'only viewed') {
         const session = store.get('th1')!
+        store.annotate(sessionKey(session), {
+          participation: undefined,
+          seenTurnId: 'old',
+          annotation: 'seen',
+        })
         service.dispose()
         vi.spyOn(store, 'get').mockReturnValue(null)
         service = new CodexHostSessionService({
@@ -2107,7 +2480,9 @@ describe('CodexHostSessionService', () => {
         Object.assign(snapshot, { configuration: { effectivePermissionModeId: ':read-only' } })
       }
       client.snapshot.mockResolvedValue(snapshot)
-      expect((await service.readSession('th1')).interactions).toHaveLength(1)
+      const view = await service.readSession('th1')
+      expect(view.interactions).toHaveLength(reason === 'auto' || reason === 'review' ? 1 : 0)
+      expect((await service.readSession('th1', false, false)).interactions).toHaveLength(1)
       expect(client.respond).not.toHaveBeenCalled()
     },
   )
@@ -2642,7 +3017,8 @@ describe('CodexHostSessionService', () => {
     // 2) User already opened `handed` while waiting for approval BEFORE its handoff edge was attached.
     const handedKey = sessionKey({ id: 'handed', machineId: MACHINE, workspacePath: ref.path })
     const parentKey = sessionKey({ id: 'parent', machineId: MACHINE, workspacePath: ref.path })
-    expect((await service.readSession(handedKey)).interactions).toHaveLength(1)
+    expect((await service.readSession(handedKey)).interactions).toEqual([])
+    expect((await service.readSession(handedKey, false, false)).interactions).toHaveLength(1)
     const dir = (
       service as unknown as {
         directory: {
@@ -2775,7 +3151,8 @@ describe('CodexHostSessionService', () => {
       ],
     })
     const view = await service.readSession(keyOf('child'))
-    expect(view.interactions).toHaveLength(1)
+    expect(view.interactions).toHaveLength(mode === 'full' ? 0 : 1)
+    expect((await service.readSession(keyOf('child'), false, false)).interactions).toHaveLength(1)
     expect(client.respond).not.toHaveBeenCalled()
   })
 
@@ -2823,7 +3200,8 @@ describe('CodexHostSessionService', () => {
         result: { action: 'accept', content: {} },
       })
       for (const view of views) {
-        expect(view.interactions.map((i) => i.requestId)).toEqual(['-1000004'])
+        expect(view.interactions).toEqual([])
+        expect(view.approval?.notice).toContain('尚未确认')
         expect(view.turns[0]?.state).toBe('waiting-approval')
       }
     },
@@ -3015,7 +3393,7 @@ describe('CodexHostSessionService', () => {
     await expect(service.sendMessage(input)).rejects.toMatchObject({ code: 'STALE' })
   })
 
-  it('delegates questions without inventing user answers or answering another client', async () => {
+  it('keeps questions visible without inventing answers or answering another client', async () => {
     fullAccess = true
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'test' })
@@ -3032,15 +3410,12 @@ describe('CodexHostSessionService', () => {
         },
       ],
     })
-    expect((await service.readSession('th1')).interactions).toEqual([])
-    expect(client.respond).toHaveBeenCalledWith(
-      expect.objectContaining({
-        result: { answers: { request: { answers: [expect.stringContaining('自行决定')] } } },
-      }),
-    )
+    const view = await service.readSession('th1')
+    expect(view.interactions[0]?.questions?.[0]?.prompt).toBe('Why?')
+    expect(view.turns[0]?.state).toBe('waiting-question')
     client.snapshot.mockResolvedValue({ ...approvalSnapshot(), activeTurnId: 'other' })
     await service.readSession('th1')
-    expect(client.respond).toHaveBeenCalledTimes(1)
+    expect(client.respond).not.toHaveBeenCalled()
   })
 
   it('projects approvals and labels a denied turn as stopped by the denial', async () => {

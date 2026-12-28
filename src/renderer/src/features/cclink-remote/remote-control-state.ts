@@ -16,6 +16,7 @@ export function needsApproval(message: CclinkRemoteMessage): message is ToolMess
     message.type === 'agentTool' &&
     Boolean(
       message.tool.requiresApproval &&
+      !message.tool.managedApproval &&
       !message.tool.approvalResolved &&
       message.tool.requestId &&
       (message.tool.state === 'pending' || message.tool.state === 'executing'),
@@ -35,6 +36,7 @@ export interface RemoteControlSlice {
   ): Promise<void>
   pendingPermissions: Array<{
     serverId: string
+    sessionId?: string
     requestId: string
     path: string
     operation: string

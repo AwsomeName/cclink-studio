@@ -127,7 +127,7 @@ describe('production confirmation in the shared broker', () => {
     }
   }
 
-  it.each<PermissionMode>(['full', 'auto', 'strict'])(
+  it.each<PermissionMode>(['auto', 'strict'])(
     'asks once per call in %s mode and runs after approval',
     async (mode) => {
       const s = setup(mode)
@@ -145,7 +145,7 @@ describe('production confirmation in the shared broker', () => {
   )
 
   it.each(['codex', 'opencode', 'claude-code', 'agy'])(
-    'treats %s the same in full access: production asks, other hosts run',
+    'treats %s the same in full access: production stays protected without a card, other hosts run',
     async (agentBackend) => {
       const s = setup('full', 'denied')
       expect((await s.run('ssh lab uptime', { agentBackend })).behavior).toBe('allow')
@@ -153,8 +153,10 @@ describe('production confirmation in the shared broker', () => {
       expect(s.requestCommandDecision).not.toHaveBeenCalled()
       expect(await s.run('ssh prod uptime', { agentBackend })).toMatchObject({
         behavior: 'deny',
-        reason: expect.stringContaining('USER_DECLINED'),
+        reason: expect.stringContaining('本人确认'),
       })
+      expect(s.requestCommandDecision).not.toHaveBeenCalled()
+      expect(s.requestConfirmation).not.toHaveBeenCalled()
     },
   )
 
@@ -171,11 +173,11 @@ describe('production confirmation in the shared broker', () => {
   })
 
   it.each(['denied', 'expired'] as const)('does not run when the answer is %s', async (answer) => {
-    expect((await setup('full', answer).run('ssh prod')).behavior).toBe('deny')
+    expect((await setup('strict', answer).run('ssh prod')).behavior).toBe('deny')
   })
 
   it('needs a new decision after the mode changes while the card is open', async () => {
-    const s = setup('full')
+    const s = setup('auto')
     s.requestCommandDecision.mockImplementationOnce(async () => {
       s.switchTo('strict')
       return 'approved'
@@ -220,7 +222,7 @@ describe('production confirmation in the shared broker', () => {
     async (mode) => {
       const s = setup(mode)
       expect(await s.broker.authorizeRemoteTurn(remote('ssh prod ls'))).toMatchObject({
-        behavior: 'confirm',
+        behavior: mode === 'full' ? 'deny' : 'confirm',
         reason: expect.stringContaining('线上'),
       })
       if (mode === 'full')

@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../shared/settings-constants'
 import { randomUUID } from 'node:crypto'
 import {
   CollaborationGuard,
@@ -77,6 +78,7 @@ interface Task extends TrackedDelegation {
 }
 
 export interface Submission {
+  permissionMode?: PermissionMode
   caller: Initiator
   source: CodexHostUsage['source']
   check: (sessionId?: string) => void
@@ -103,6 +105,7 @@ export interface CodexHostDelegationSessionsPort {
     listError?: string
   }>
   createSession(input: {
+    delegatedMode?: PermissionMode
     onAccepted?: () => void
     ref: RemoteWorkspaceRef
     harness: string
@@ -110,6 +113,7 @@ export interface CodexHostDelegationSessionsPort {
     check?: (sessionId?: string) => void
   }): Promise<CodexHostSessionSummary & { turnId?: string }>
   sendMessage(input: {
+    delegatedMode?: PermissionMode
     onAccepted?: () => void
     sessionId: string
     text: string
@@ -921,6 +925,7 @@ export class CodexHostDelegationService {
       slot.submitting = true
       const submitted = slot
       const created = await sessions.createSession({
+        delegatedMode: input.permissionMode,
         ref,
         harness,
         text: prompt,
@@ -1017,6 +1022,7 @@ export class CodexHostDelegationService {
       const submitted = slot
       const receipt = await this.sendInFlightGuarded(meta.sessionId, () =>
         sessions.sendMessage({
+          delegatedMode: input.permissionMode,
           sessionId: meta.sessionId,
           text: message,
           check,
@@ -1292,6 +1298,17 @@ export class CodexHostDelegationService {
       )
       if (!view.removed) {
         meta.missingSince = undefined
+        // The raw Host can be waiting during automatic delivery/recovery. It
+        // must not wake the parent or notify the desktop for a manual approval.
+        if (view.approval?.mode === 'full' && !view.approval.protected) {
+          return {
+            ...view,
+            interactions: view.interactions.filter((item) => item.questions !== undefined),
+            turns: view.turns.map((turn) =>
+              turn.state === 'waiting-approval' ? { ...turn, state: 'running' as const } : turn,
+            ),
+          }
+        }
         return view
       }
     } catch (error) {

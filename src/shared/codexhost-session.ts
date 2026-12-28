@@ -249,7 +249,7 @@ export interface CodexHostDelivery {
 export interface CodexHostSessionView {
   historyIncomplete?: boolean
   delivery?: CodexHostDelivery
-  approval?: { mode: string; owned: boolean; outcome: string; notice?: string }
+  approval?: { mode: string; owned: boolean; outcome: string; notice?: string; protected?: boolean }
   epoch?: string
   /** Effective model reported by CodexHost snapshot configuration (`id` or `id tier`). */
   effectiveModel?: string

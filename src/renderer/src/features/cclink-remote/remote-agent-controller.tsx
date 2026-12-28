@@ -461,7 +461,8 @@ export function RemoteAgentController({
     ),
   )
   const toolPermissions: AgentPanelPermissionModel[] = activeMessages.flatMap((message) => {
-    if (!activeSession || !needsApproval(message)) return []
+    if (!activeSession || activeSession.permissionMode === 'full' || !needsApproval(message))
+      return []
     const state = controlStates[approvalKey(remoteWorkspaceKey, message)]
     const decide = (approved: boolean) => {
       if (canRespond()) void decideToolApproval(workspaceRef, activeSession.id, message, approved)
@@ -502,7 +503,12 @@ export function RemoteAgentController({
     ]
   })
   const filePermissions: AgentPanelPermissionModel[] = pendingPermissions
-    .filter((permission) => permission.serverId === workspaceRef.endpointId)
+    .filter(
+      (permission) =>
+        (activeSession?.permissionMode ?? permissionMode) !== 'full' &&
+        permission.serverId === workspaceRef.endpointId &&
+        (!permission.sessionId || permission.sessionId === activeSession?.id),
+    )
     .map((permission) => ({
       id: `file:${permission.requestId}`,
       title: '远程设备请求文件权限',
@@ -549,6 +555,21 @@ export function RemoteAgentController({
         diagnostics,
         context: { activeWorkspaceRef: workspaceRef },
         notices: [
+          ...activeMessages.flatMap((message) =>
+            message.type === 'agentTool' &&
+            message.tool.managedApproval &&
+            !message.tool.approvalResolved &&
+            message.tool.policyReason &&
+            ['pending', 'executing'].includes(message.tool.state)
+              ? [
+                  {
+                    id: 'remote-decision-' + message.id,
+                    tone: 'warning' as const,
+                    title: message.tool.policyReason,
+                  },
+                ]
+              : [],
+          ),
           ...(terminals.revoking
             ? [
                 {

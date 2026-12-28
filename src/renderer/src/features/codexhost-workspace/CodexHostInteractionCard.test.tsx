@@ -37,6 +37,31 @@ it('keeps question IDs, free text and multi-select answers across the controller
   question.question.onSubmit({ one: ['A,B', 'other'] })
   expect(respond).toHaveBeenCalledWith('answer', { one: ['A,B', 'other'] })
 })
+it.each([
+  ['full', false, false],
+  ['strict', false, true],
+  ['auto', false, true],
+  ['full', true, true],
+] as const)(
+  'uses the Host turn receipt %s, protected=%s when projecting a Bash card',
+  (mode, protectedSession, visible) => {
+    const card = projectInteraction(
+      {
+        requestId: 2,
+        title: 'Bash',
+        description: 'Find the supported way to drive the app',
+        native: false,
+        actions: [{ id: 'allow', label: 'Allow', effect: 'allowOnce', stopsTurn: false }],
+      },
+      's',
+      false,
+      vi.fn(),
+      { error: null, approval: { mode, protected: protectedSession } },
+    )
+    expect(!!card.permission).toBe(visible)
+  },
+)
+
 it.each([true, false])('preserves denial semantics (native=%s)', (native) => {
   const respond = vi.fn()
   const { permission } = projectInteraction(

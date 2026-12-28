@@ -50,6 +50,21 @@ afterEach(() => {
 })
 
 describe('CodexHost session store', () => {
+  it('does not advertise a managed approval as waiting for the user, but still flags questions', async () => {
+    const current = view(1)
+    current.approval = { mode: 'full', owned: true, outcome: '应答未确认' }
+    current.turns = [{ id: 't', state: 'waiting-approval', items: [] }]
+    const readSession = vi.fn().mockResolvedValue({ success: true, value: current })
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    const get = useCodexHostSessionStore.getState
+    const badge = () => codexHostActivityBadge(get().activities.th1, undefined, 'online')
+    await get().refreshActivity('th1')
+    expect(badge()).toBe('运行中')
+    current.interactions[0]!.questions = []
+    await get().refreshActivity('th1')
+    expect(badge()).toBe('待确认')
+  })
+
   it('omits an unchanged editor title from IPC and forwards an explicit rename', async () => {
     const { current } = activeSession()
     const updateSession = vi.fn().mockResolvedValue({ success: true, value: current.session })

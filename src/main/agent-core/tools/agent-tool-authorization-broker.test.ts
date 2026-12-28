@@ -78,7 +78,7 @@ describe('AgentToolAuthorizationBroker', () => {
       }
     },
   )
-  it.each(['codex', 'opencode'] as const)(
+  it.each(['codex', 'opencode', 'claude-code', 'agy'] as const)(
     'full mode on %s runs destructive commands without a review or card, and stops human-only actions without prompting',
     async (agentBackend) => {
       const { broker, requestConfirmation } = createBroker({
@@ -417,6 +417,30 @@ describe('AgentToolAuthorizationBroker', () => {
 })
 
 describe('AgentToolAuthorizationBroker approval floors', () => {
+  it('does not enter the command-card fallback for a full human-only operation', async () => {
+    const requestCommandDecision = vi.fn()
+    const broker = new AgentToolAuthorizationBroker({
+      getMode: () => 'strict',
+      needsConfirmation: () => true,
+      requestConfirmation: vi.fn(),
+      requestCommandDecision,
+    })
+    const result = await broker.authorizeInternalTool({
+      toolName: 'workspace_command',
+      params: { command: 'pwd' },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      context: {
+        ...context,
+        agentBackend: 'codex',
+        permissionMode: 'full',
+        workspaceCommands: { run: vi.fn() },
+      },
+      executionPolicy: { humanOnly: true, requireConfirmation: true },
+    })
+    expect(result.behavior).toBe('deny')
+    expect(requestCommandDecision).not.toHaveBeenCalled()
+  })
+
   it('auto-allows ordinary Bash in auto mode', async () => {
     const { broker, requestConfirmation } = createBroker({ mode: 'auto' })
     await expect(

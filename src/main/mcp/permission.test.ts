@@ -215,6 +215,96 @@ describe('PermissionManager confirmation IPC boundary', () => {
     await expect(pending).resolves.toBe(false)
   })
 
+  it('never enqueues a full fallback, including command notifications, and respects the captured strict turn', async () => {
+    const send = vi.fn()
+    const manager = new PermissionManager({
+      isDestroyed: () => false,
+      webContents: { send },
+    } as never)
+    const input = { toolName: 'Bash', params: {}, riskLevel: 'write' as const }
+    mockNotificationShow.mockClear()
+    manager.setMode('strict')
+    expect(await manager.requestCommandDecision({ ...input, permissionMode: 'full' })).toBe(
+      'denied',
+    )
+    manager.setMode('full')
+    expect(await manager.requestConfirmation(input)).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(mockNotificationShow).not.toHaveBeenCalled()
+    const pending = manager.requestConfirmation({ ...input, permissionMode: 'strict' })
+    expect(send).toHaveBeenCalledOnce()
+    manager.resolveConfirmation(send.mock.calls[0]![1].id, true)
+    expect(await pending).toBe(true)
+  })
+
+  it('reads the original run for callbacks that only pass IDs across a mode switch', async () => {
+    const send = vi.fn()
+    const manager = new PermissionManager({
+      isDestroyed: () => false,
+      webContents: { send },
+    } as never)
+    const input = {
+      conversationId: 'owner',
+      toolName: 'owner_web_more',
+      params: {},
+      riskLevel: 'read' as const,
+    }
+    const unbind = manager.bindRunMode((_id, runId) => ({
+      runId: runId ?? 'b',
+      permissionMode: runId === 'a' ? 'full' : 'strict',
+    }))
+    manager.setMode('strict')
+    expect(await manager.requestConfirmation({ ...input, runId: 'a' })).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    manager.setMode('full')
+    const pending = manager.requestConfirmation({ ...input, runId: 'b' })
+    expect(send).toHaveBeenCalledOnce()
+    manager.resolveConfirmation(send.mock.calls[0]![1].id, true)
+    expect(await pending).toBe(true)
+    unbind()
+    expect(await manager.requestConfirmation({ ...input, runId: 'b' })).toBe(false)
+  })
+
+  it.each(['strict', 'auto', 'full'] as const)(
+    'recovers the active %s turn when the caller supplies only a conversation',
+    async (permissionMode) => {
+      const send = vi.fn()
+      const approval = vi.fn()
+      const manager = new PermissionManager(
+        { isDestroyed: () => false, webContents: { send } } as never,
+        undefined,
+        { approval } as never,
+      )
+      manager.setMode(permissionMode === 'full' ? 'strict' : 'full')
+      manager.bindRunMode((id, runId) =>
+        id === 'owner' && !runId ? { runId: 'captured', permissionMode } : null,
+      )
+      const input = {
+        conversationId: 'owner',
+        toolName: 'Bash',
+        params: {},
+        riskLevel: 'write' as const,
+      }
+      const pending = manager.requestDecision(input)
+      if (permissionMode === 'full') {
+        expect(await pending).toBe('denied')
+        expect(send).not.toHaveBeenCalled()
+        expect(approval).not.toHaveBeenCalled()
+        expect(manager.pendingFor('owner', 'captured')).toHaveLength(0)
+        const question = manager.requestConfirmation({ ...input, toolName: 'AskUserQuestion' })
+        expect(send).toHaveBeenCalledOnce()
+        expect(approval).not.toHaveBeenCalled()
+        manager.resolveConfirmation(send.mock.calls[0]![1].id, true)
+        expect(await question).toBe(true)
+      } else {
+        expect(send.mock.calls[0]![1].runId).toBe('captured')
+        expect(approval).toHaveBeenCalledWith('owner', false, 'captured')
+        manager.cancelForRun('owner', 'captured')
+        expect(await pending).toBe('denied')
+      }
+    },
+  )
+
   it('retains a pending approval across a mode change until the user responds', async () => {
     const send = vi.fn()
     const manager = new PermissionManager({

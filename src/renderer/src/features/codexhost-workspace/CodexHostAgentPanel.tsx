@@ -1356,7 +1356,7 @@ function CodexHostController({
       sessionId!,
       busy || !connected || !entry?.data?.chatEnabled,
       respond,
-      { pendingKey: pendingAction?.questionKey, error: questionError },
+      { pendingKey: pendingAction?.questionKey, error: questionError, approval: view?.approval },
     )
     if (card.question) timeline.push(card.question)
     if (card.permission) permissions.push(card.permission)
@@ -1763,8 +1763,14 @@ export function projectInteraction(
   sessionId: string,
   disabled: boolean,
   respond: (actionId: string, answers?: Record<string, string[]>) => void,
-  feedback?: { pendingKey?: string; error: { questionKey: string; message: string } | null },
+  feedback?: {
+    pendingKey?: string
+    error: { questionKey: string; message: string } | null
+    approval?: { mode: string; protected?: boolean }
+  },
 ): { question?: AgentPanelTimelineItem; permission?: AgentPanelPermissionModel } {
+  if (!interaction.questions && feedback?.approval?.mode === 'full' && !feedback.approval.protected)
+    return {}
   const id = JSON.stringify([
     sessionId,
     interaction.epoch,

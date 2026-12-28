@@ -229,7 +229,7 @@ async function bootstrapTerminalServices(runtime: CclinkStudioRuntimeState): Pro
     assertWorkspaceOrigin: (root) => runtime.workspaceStateService!.assertWorkspaceOrigin(root),
     sessionRegistry: runtime.terminalSessionRegistry,
     confirmationService: runtime.terminalConfirmationService,
-    fullAgentAccess: () => runtime.permissionManager?.getMode() === 'full',
+    activeRun: (id) => runtime.agentRuntimeStateStore?.getActiveRun(id),
     executionAdapter: runtime.terminalExecutionAdapter,
     auditStore: runtime.terminalAuditStore,
   })

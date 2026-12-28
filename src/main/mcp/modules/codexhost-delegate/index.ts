@@ -444,6 +444,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
       return {
         caller,
         source: prepared.source,
+        permissionMode: context.permissionMode,
         check: prepared.check,
         signal,
         afterSubmit: prepared.afterSubmit,
