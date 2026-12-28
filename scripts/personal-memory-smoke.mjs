@@ -420,9 +420,66 @@ esac
   await click('确认删除')
   await page.locator('.pm-grid pre').filter({ hasText: '第二条' }).waitFor()
   assert.ok(!(await readFile(file, 'utf8')).includes('先写结论'))
+  // AI Search-only account. The mock sees every Cloudflare request in this disposable profile.
+  await session.app.evaluate(() => {
+    const original = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      if (!String(url).startsWith('https://api.cloudflare.com/')) return original(url, init)
+      const path = new URL(url).pathname
+      if (!path.includes('/ai-search/')) return new Response(null, { status: 403 })
+      const ok = (result) => Response.json({ success: true, result })
+      if (path.endsWith('/instances'))
+        return ok(init.method === 'POST' ? JSON.parse(init.body) : [])
+      if (path.endsWith('/items') && init.method === 'POST')
+        return ok({ id: 'fixture-item', key: init.body.get('file').name, status: 'completed' })
+      if (path.endsWith('/items/fixture-item') && init.method === 'DELETE') {
+        globalThis.withdrawn = true
+        return new Response(null, { status: 204 })
+      }
+      return new Response(null, { status: 400 })
+    }
+  })
+  const connected = await page.evaluate(() =>
+    window.cclinkStudio.cloudServices.settings({
+      action: 'save',
+      account: 'a'.repeat(32),
+      alias: '知识库测试',
+      token: 'fixture-only',
+      verify: true,
+    }),
+  )
+  assert(connected.ok)
+  assert.deepEqual(connected.value.accounts[0].access, ['AISearch'])
+  const openCloud = async () => {
+    await page
+      .locator('.pm-page')
+      .getByRole('button', { name: /同步管理/ })
+      .first()
+      .click()
+    await click('Cloudflare')
+  }
+  await openCloud()
+  await click('启用知识库')
+  await dialog.getByText(/已就绪 · studio-memory-/).waitFor()
+  await click('关闭')
+  const folderSettings = () => page.locator('.pm-grid article').getByText('文件夹设置').click()
+  await folderSettings()
+  assert(await dialog.getByLabel(/加入 Cloudflare 知识库/).isDisabled())
+  await dialog.getByLabel('允许 Agent 搜索', { exact: true }).check()
+  await dialog.getByLabel(/加入 Cloudflare 知识库/).check()
+  await click('确认保存范围')
+  await openCloud()
+  await dialog.getByText(/已索引 1/).waitFor()
+  await click('关闭')
+  await folderSettings()
+  await dialog.getByLabel(/加入 Cloudflare 知识库/).uncheck()
+  await click('确认保存范围')
+  await openCloud()
+  await dialog.getByText(/已索引 0 .*待撤回 0/).waitFor()
+  assert.equal(await session.app.evaluate(() => globalThis.withdrawn), true)
   assert.deepEqual(issues, [])
   console.log(
-    'PASS 个人记忆 · 本机编辑与授权、未配 Token 引导、首次建仓、历史剥离三阶段、裸仓核实、清理失败重启重试、默认分支保护与解绑、日记及其他设备分支、Cloudflare 与 Agent 隔离',
+    'PASS 个人记忆 · 本机编辑与授权、未配 Token 引导、首次建仓、历史剥离三阶段、裸仓核实、清理失败重启重试、默认分支保护与解绑、日记及其他设备分支、Cloudflare 与 Agent 隔离、知识库启用与撤回',
   )
 } catch (e) {
   if (session?.page && !session.page.isClosed())

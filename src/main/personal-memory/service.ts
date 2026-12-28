@@ -1,6 +1,7 @@
 import { shell } from 'electron'
 import {
   address,
+  knowledgeView,
   sameRepository,
   diaryRepositories,
   type PersonalRepositories,
@@ -39,6 +40,7 @@ export class PersonalMemory {
         workspaces: () => this.workspaces(),
         changed: () => this.changed(),
       },
+      (account, instance) => host.cloudService?.memoryAccount(account).knowledge(instance),
     )
     this.sync.start()
   }
@@ -129,7 +131,8 @@ export class PersonalMemory {
       if (input.op === 'githubPreview')
         return await this.sync.preview(input, () => this.personalRepositories())
       if (input.op === 'githubInspect') return await this.sync.inspect(input.revision)
-      if (input.op === 'deploy' || input.op === 'retry') await this.sync.deploy(input, current)
+      if (input.op === 'knowledge') await this.sync.knowledge(input, current)
+      else if (input.op === 'deploy' || input.op === 'retry') await this.sync.deploy(input, current)
       else if (input.op === 'githubRepo' || input.op === 'githubCleanup')
         await this.sync.changeRepository(input, current, () => this.personalRepositories())
       else if (input.op === 'sync') this.sync.sync(input.target)
@@ -148,13 +151,16 @@ export class PersonalMemory {
         this.changed()
       }
       const personal = await this.personalRepositories().catch(() => ({}))
-      const data = await this.store.read()
+      // A repository switch can commit before its cleanup receipt fails to persist.
+      // Show the durable pending intent even if the file just became unavailable.
+      const data = await this.store.read({ lastCommitted: input.op === 'githubRepo' })
       check(current(), '记忆视图已关闭')
       const repository = boundRepository(data)
       const view: MemoryView = {
         sequence: ++this.sequence,
         revision: data.revision,
         format: data.format,
+        knowledge: knowledgeView(data),
         folders: data.folders,
         entries: data.entries,
         uses: data.uses,

@@ -38,6 +38,7 @@ export const memoryFolder = z.strictObject({
   id,
   name,
   search: z.boolean(),
+  knowledge: z.boolean().default(false),
   github: z.boolean(),
   cloudflare: z.boolean(),
 })
@@ -54,13 +55,14 @@ export const memoryDraft = z.strictObject({
 export const personalEntry = memoryDraft.extend({
   id,
   version,
+  accessVersion: version.optional(),
   createdAt: version,
   updatedAt: version,
   source: key,
 })
 const target = z.enum(['github', 'cloudflare'])
 const account = z.string().regex(/^[a-f0-9]{32}$/)
-export const receipt = z.strictObject({ id, version, at: version })
+export const receipt = z.strictObject({ id, version, at: version, folder: name.optional() })
 export const deployment = z.strictObject({
   account,
   email: z.string().email().max(254),
@@ -130,8 +132,93 @@ export const memoryUse = z.strictObject({
   mode: z.enum(['注入', '搜索', '预算省略']),
   at: version,
 })
+const month = z.string().regex(/^\d{4}-\d{2}$/)
+const knowledgeCopy = z
+  .strictObject({
+    id,
+    version,
+    key: z.string().max(128),
+    itemId: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{1,128}$/)
+      .optional(),
+    status: z.enum(['intent', 'queued', 'running', 'completed', 'error', 'removing']),
+    at: version,
+  })
+  .refine((c) => c.key === c.id + '.v' + c.version + '.md')
+export type KnowledgeCopy = z.infer<typeof knowledgeCopy>
+const knowledge = z
+  .strictObject({
+    account: account.optional(),
+    instance: deployment.shape.name.optional(),
+    ready: z.boolean(),
+    copies: z.array(knowledgeCopy),
+    usage: z.strictObject({ month, queries: z.number().int().nonnegative() }).optional(),
+    blockedMonth: month.optional(),
+    writeBlockedMonth: month.optional(),
+    retryAt: version.optional(),
+    searchRetryAt: version.optional(),
+    permissionDenied: z.boolean().optional(),
+    error: key.optional(),
+  })
+  .refine((k) => (!k.ready && !k.copies.length) || !!(k.instance && k.account))
+export const utcMonth = () => new Date().toISOString().slice(0, 7)
+export function knowledgeProjection(data: Pick<Library, 'entries' | 'folders'>) {
+  const ids = new Set(data.folders.filter((f) => f.knowledge && f.search).map((f) => f.id))
+  return data.entries.filter((e) => e.enabled && ids.has(e.folder))
+}
+export function knowledgePlan(data: Library) {
+  const desired = knowledgeProjection(data)
+  const versions = new Map(desired.map((e) => [e.id, e.version]))
+  const copies = data.knowledge.copies
+  const indexed = new Set(
+    copies
+      .filter((c) => c.status === 'completed' && versions.get(c.id) === c.version)
+      .map((c) => c.id),
+  )
+  const remove = copies.filter(
+    (c) =>
+      c.status === 'removing' ||
+      !versions.has(c.id) ||
+      (versions.get(c.id) !== c.version && indexed.has(c.id)),
+  )
+  const pending = desired.filter((e) => !indexed.has(e.id))
+  return { indexed, pending, remove, versions }
+}
+export function knowledgeView(data: Library) {
+  const {
+    ready,
+    account,
+    instance,
+    usage,
+    error,
+    blockedMonth,
+    permissionDenied,
+    writeBlockedMonth,
+    copies,
+  } = data.knowledge
+  const { indexed, pending, remove, versions } = knowledgePlan(data)
+  const failed = copies.filter(
+    (c) => c.status === 'error' && versions.get(c.id) === c.version,
+  ).length
+  return {
+    ready,
+    account,
+    instance,
+    usage,
+    error,
+    blockedMonth,
+    permissionDenied,
+    writeBlockedMonth,
+    indexed: indexed.size,
+    processing: pending.length - failed,
+    failed,
+    removing: remove.length,
+  }
+}
 export const library = z.strictObject({
   format: z.literal(1),
+  knowledge: knowledge.default({ ready: false, copies: [] }),
   installation: id,
   revision: version,
   folders: z.array(memoryFolder).min(1).max(200),
@@ -192,6 +279,8 @@ export const memoryRequest = z.discriminatedUnion('op', [
     op: z.literal('folder'),
     ...revision,
     folder: memoryFolder,
+    account: account.optional(),
+    instance: deployment.shape.name.optional(),
     github: key.optional(),
     cloudflare: key.optional(),
   }),
@@ -205,6 +294,7 @@ export const memoryRequest = z.discriminatedUnion('op', [
   }),
   z.strictObject({ op: z.literal('remove'), ...revision, id }),
   z.strictObject({ op: z.literal('sync'), target }),
+  z.strictObject({ op: z.literal('knowledge'), account, ...revision }),
   z.strictObject({
     op: z.literal('deploy'),
     account,
@@ -248,8 +338,9 @@ export type PersonalRepositories = {
   changingPersonalRepository?: string
   personalUnavailable?: boolean
 }
-export type MemoryView = Omit<Library, 'sessions' | 'installation' | 'retained'> &
+export type MemoryView = Omit<Library, 'sessions' | 'installation' | 'retained' | 'knowledge'> &
   PersonalRepositories & {
+    knowledge: ReturnType<typeof knowledgeView>
     repository?: string
     sequence?: number
     githubProgress?: RepositoryProgress
@@ -364,10 +455,15 @@ export function remaining(data: Pick<Library, 'folders' | 'entries' | Target>, t
   const remove = [...new Set([...state.copies.map((e) => e.id), ...state.pending])].filter(
     (id) => !versions.has(id),
   )
-  const previous = new Map(state.copies.map((e) => [e.id, e.version]))
+  const previous = new Map(state.copies.map((e) => [e.id, e]))
   return {
     remove,
-    send: desired.filter((e) => previous.get(e.id) !== e.version || state.pending.includes(e.id)),
+    send: desired.filter(
+      (e) =>
+        previous.get(e.id)?.version !== e.version ||
+        (previous.get(e.id)?.folder ?? e.folder) !== e.folder ||
+        state.pending.includes(e.id),
+    ),
   }
 }
 
@@ -379,7 +475,8 @@ export function pendingMemory(data: MemoryView) {
     }),
   )
   const cleanup = data.pendingCleanup?.length ?? 0
-  return { entries, cleanup, count: entries.size + cleanup }
+  const k = data.knowledge
+  return { entries, cleanup, count: entries.size + cleanup + k.processing + k.failed + k.removing }
 }
 export function githubVerified(
   data: Pick<Library, 'github' | 'cloudflare' | 'entries' | 'folders'> & PersonalRepositories,

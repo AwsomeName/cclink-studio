@@ -514,6 +514,27 @@ describe('fixed spaces preserve original data', () => {
     await restarted.flush()
   })
 
+  it.each(['old', 'occupied', 'link'])(
+    'checks a retained memory identity after profile reset (%s)',
+    async (mode) => {
+      const path = join(paths.root, 'CCLink Studio', '记忆')
+      const original = join(paths.root, 'original')
+      await mkdir(original)
+      const other = new WorkspaceStateService()
+      await other.loadState()
+      await other.getSnapshot(original)
+      await other.flush()
+      await mkdir(join(paths.root, 'CCLink Studio'), { recursive: true })
+      if (mode === 'link') await symlink(original, path, 'dir')
+      else await cp(original, path, { recursive: true })
+      const file = join(path, '.cclink-studio', 'project.json')
+      const bytes = await readFile(file)
+      if (mode === 'occupied') await writeFile(join(path, 'keep.md'), 'keep')
+      if (mode === 'old') await expect(service.resolveFixedSpace('memory')).resolves.toBe(path)
+      else await expect(service.resolveFixedSpace('memory')).rejects.toThrow(/占用|符号链接/)
+      expect(await readFile(file)).toEqual(bytes)
+    },
+  )
   it('does not adopt a preexisting memory folder', async () => {
     const path = join(paths.root, 'CCLink Studio', '记忆')
     await mkdir(path, { recursive: true })

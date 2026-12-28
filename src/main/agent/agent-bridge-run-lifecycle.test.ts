@@ -3,7 +3,7 @@ import * as selection from './automatic-agent-selection'
 import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
 import { MemoryStore, saveNote } from '../personal-memory/store'
 import { MemoryAgent } from '../personal-memory/agent'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -221,6 +221,63 @@ describe('AgentBridge run lifecycle', () => {
     },
   )
 
+  it('retains the native session and hides memory tools through two unreadable turns', async () => {
+    const workspace = await realpath(claudeConfigDir)
+    const file = join(workspace, 'unreadable.json')
+    await writeFile(file, '{')
+    const memory = new MemoryAgent(
+      new MemoryStore(file),
+      async () => 'registered',
+      () => true,
+    )
+    const { bridge } = createBridge(
+      { cancelForRun: vi.fn() },
+      undefined,
+      undefined,
+      undefined,
+      memory,
+    )
+    const conversationId = 'agent-123-memory'
+    const reset = vi.spyOn(bridge, 'resetSession')
+    queryMock.mockReturnValue({
+      close: vi.fn(),
+      getContextUsage: async () => null,
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'system', subtype: 'init', session_id: 'native-memory' }
+        yield {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          session_id: 'native-memory',
+          result: 'ok',
+        }
+      },
+    })
+    try {
+      for (const runId of ['one', 'two']) {
+        await bridge.sendMessage('继续', conversationId, {
+          workspaceRef: { kind: 'local', path: workspace },
+          runId,
+          interactiveLocalMessage: true,
+        })
+        await vi.waitFor(
+          () => expect(bridge.getRunStatus(conversationId, runId)?.status).toBe('succeeded'),
+          { timeout: 5000 },
+        )
+        expect(bridge.getStatus(conversationId).sessionId).toBe('native-memory')
+        expect(
+          memory.isVisible({
+            conversationId,
+            agentRunId: runId,
+            trustedWorkspace: { kind: 'local', workspaceKey: workspace, rootPath: workspace },
+          }),
+        ).toBe(false)
+      }
+      expect(reset).not.toHaveBeenCalled()
+    } finally {
+      await bridge.destroy()
+    }
+  })
   it('only injects personal references in the selected interactive runtime and workspace', async () => {
     const workspace = await realpath(claudeConfigDir)
     const store = new MemoryStore(join(workspace, 'memory.json'))

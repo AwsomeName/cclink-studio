@@ -67,3 +67,42 @@ it('keeps the source on failed entry and retains the return target on failed exi
   expect(app().memoryReturnTarget).toBeUndefined()
   expect(app().page).toBe('workbench')
 })
+
+it('preserves the actual memory origin when a queued settings activation fails', async () => {
+  const memory = localWorkspaceRef('/memory')
+  let active = origin
+  const restoreReturnWorkspace = vi.fn(async () => {
+    active = origin
+    return true
+  })
+  let finish!: (opened: boolean) => void
+  const activation = new Promise<boolean>((resolve) => {
+    finish = resolve
+  })
+  registerSettingsWorkspaceDriver({
+    canDriveWorkspace: () => true,
+    captureReturnTarget: () => active,
+    workspacePage: (ref = active) => (ref === memory ? 'memory' : 'workbench'),
+    workspaceLabel: () => '项目',
+    openFixedWorkspace: async (page) => {
+      if (page === 'settings') return false
+      active = memory
+      return activation
+    },
+    restoreReturnWorkspace,
+  })
+  app().openMemory()
+  await Promise.resolve()
+  app().openSettings()
+  finish(true)
+  await waitForSettingsNavigationIdle()
+  expect(app()).toMatchObject({
+    page: 'memory',
+    memoryReturnTarget: origin,
+    memoryReturnLabel: '项目',
+    settingsReturnTarget: undefined,
+  })
+  app().showWorkbench()
+  await waitForSettingsNavigationIdle()
+  expect(restoreReturnWorkspace).toHaveBeenCalledExactlyOnceWith(origin)
+})

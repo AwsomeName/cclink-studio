@@ -1,3 +1,5 @@
+import { bindKnowledge, syncKnowledge } from './knowledge-sync'
+import { knowledgePlan } from '../../shared/personal-memory'
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -111,6 +113,12 @@ export class MemorySync {
     this.job('check', async () => {
       const data = await this.store.read()
       if (data.deploy?.challenge && !data.deploy.error) this.verify()
+      if (
+        data.knowledge.instance &&
+        (knowledgePlan(data).remove.length ||
+          data.knowledge.copies.some((c) => c.status === 'queued' || c.status === 'running'))
+      )
+        this.knowledgeJob()
       if (Date.now() < this.retryAt) return
       this.retryAt = Date.now() + 60000
       this.sync()
@@ -462,7 +470,25 @@ export class MemorySync {
       if (!s.pendingCleanup?.length) delete s.pendingCleanup
     })
   }
+  private knowledgeJob() {
+    const cloud = this.host.cloudService
+    if (!cloud) return
+    return this.job('knowledge', () =>
+      syncKnowledge(
+        this.store,
+        (account, instance) => cloud.memoryAccount(account).knowledge(instance),
+        () => !this.stopped,
+      ),
+    )
+  }
+  async knowledge(input: Extract<MemoryRequest, { op: 'knowledge' }>, current: () => boolean) {
+    check(this.host.cloudService, '请先配置 Cloudflare 连接')
+    check(!this.jobs.has('knowledge'), '知识库正在同步')
+    await bindKnowledge(this.store, input, () => current() && !this.stopped)
+    this.knowledgeJob()
+  }
   sync(only?: Target) {
+    if (!only) this.knowledgeJob()
     for (const target of ['github', 'cloudflare'] as const) {
       if (!only || target === only) this.job(target, () => this.syncTarget(target))
     }
@@ -575,7 +601,12 @@ export class MemorySync {
       state.pending = []
       state.attempts = []
       state.error = undefined
-      state.copies = rows.map(({ id, version }) => ({ id, version, at: Date.now() }))
+      state.copies = rows.map(({ id, version, folder }) => ({
+        id,
+        version,
+        folder,
+        at: Date.now(),
+      }))
       if (target === 'github') reconcileCleanup(s)
       // A withdrawal and the remaining uploads are separate monotonically ordered snapshots.
       if (target === 'cloudflare' && remaining(s, target).send.length) s.revision++

@@ -187,6 +187,8 @@ function FolderEdit({
       : {
           op: 'folder',
           folder: f,
+          account: data.knowledge.account,
+          instance: data.knowledge.instance,
           revision,
           github: data.repository,
           cloudflare: address(data.deploy) || undefined,
@@ -215,10 +217,29 @@ function FolderEdit({
             <input
               type="checkbox"
               checked={f.search}
-              onChange={(e) => set({ ...f, search: e.target.checked })}
+              onChange={(e) =>
+                set({ ...f, search: e.target.checked, knowledge: f.knowledge && e.target.checked })
+              }
             />
             允许 Agent 搜索
           </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={f.knowledge}
+              disabled={!f.search || !data.knowledge.ready}
+              onChange={(e) => set({ ...f, knowledge: e.target.checked })}
+            />
+            加入 Cloudflare 知识库 ·{' '}
+            {!f.search
+              ? '请先允许 Agent 搜索'
+              : !data.knowledge.ready
+                ? '请先在同步管理启用知识库'
+                : data.knowledge.instance}
+          </label>
+          {(f.knowledge || original?.knowledge) && (
+            <p>选定正文与搜索词会发往 Cloudflare。关闭搜索也会撤回，核实前云端旧版仍可能可见。</p>
+          )}
           {targets.map((t) => (
             <label key={t}>
               <input
@@ -227,7 +248,7 @@ function FolderEdit({
                 disabled={!f[t] && !(t === 'github' ? data.repository : data.deploy?.step === 5)}
                 onChange={(e) => set({ ...f, [t]: e.target.checked })}
               />
-              同步到 {names[t]} ·{' '}
+              同步到 {t === 'cloudflare' ? 'Cloudflare 手机阅读页' : names[t]} ·{' '}
               {t === 'github'
                 ? (data.repository ?? '请先配置仓库')
                 : data.deploy?.step === 5
@@ -255,6 +276,7 @@ function FolderEdit({
     </>
   )
 }
+type EditorRun = (input: MemoryRequest, retry?: (latest: MemoryView) => boolean) => Promise<boolean>
 function Editor({
   data,
   note,
@@ -269,7 +291,7 @@ function Editor({
   folder: Folder
   file?: string
   text?: string
-  run: Run
+  run: EditorRun
   close: (saved?: boolean) => void
 }) {
   const [draft, set] = useState<Draft>({
@@ -281,7 +303,24 @@ function Editor({
     workspace: note?.workspace ?? null,
     agent: note?.agent ?? null,
   })
-  const [revision] = useState(data.revision)
+  const [base] = useState(data)
+  const revision = base.revision
+  const [conflict, showConflict] = useState<MemoryView>()
+  const retry = (latest: MemoryView) => {
+    const current = latest.entries.find((e) => e.id === note?.id)
+    const before = base.folders.find((f) => f.id === draft.folder)
+    const after = latest.folders.find((f) => f.id === draft.folder)
+    if (
+      current?.version === note?.version &&
+      before &&
+      after &&
+      JSON.stringify(before) === JSON.stringify(after)
+    )
+      return true
+    showConflict(latest)
+    return false
+  }
+  const current = conflict?.entries.find((e) => e.id === note?.id)
   const dest = data.folders.find((f) => f.id === draft.folder)
   const [remove, del] = useState(false)
   const save = async () => {
@@ -290,6 +329,7 @@ function Editor({
         remove && note
           ? { op: 'remove', revision, id: note.id }
           : { op: 'save', revision, id: note?.id, file, draft },
+        retry,
       )
     )
       close(true)
@@ -300,6 +340,32 @@ function Editor({
         close={() => close()}
         title={remove ? '删除记忆' : file ? '导入预览' : note ? '编辑记忆' : '新建记忆'}
       />
+      {conflict && (
+        <section role="alert">
+          <strong>条目或目标文件夹已变化，未覆盖。你的草稿仍保留在下方。</strong>
+          {note && (
+            <>
+              <p>
+                打开时 · v{note.version} · {note.title}
+              </p>
+              <pre>{note.text}</pre>
+              {current ? (
+                <>
+                  <p>
+                    当前版本 · v{current.version} · {current.title}
+                  </p>
+                  <pre>{current.text}</pre>
+                </>
+              ) : (
+                <p>原条目已删除</p>
+              )}
+            </>
+          )}
+          <p>
+            当前目标文件夹 · {conflict.folders.find((f) => f.id === draft.folder)?.name ?? '已删除'}
+          </p>
+        </section>
+      )}
       {remove ? (
         <p>
           删除「{note?.title}」的本机正文，并撤回已同步副本。Git 历史和已发出的对话仍可能保留内容。
@@ -321,6 +387,9 @@ function Editor({
             maxLength={32000}
             onChange={(e) => set({ ...draft, text: e.target.value })}
           />
+          {note && (
+            <p>修订正文不会抹掉模型已读到的旧文。要从后续上下文中彻底移除，请删除或停用条目。</p>
+          )}
           <label>
             所属文件夹
             <select
@@ -446,7 +515,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const file = useRef<HTMLInputElement>(null)
   const order = useRef(0)
   const shown = useRef({ revision: 0, sequence: 0 })
-  const run: Run = async (input) => {
+  const run: EditorRun = async (input, retry) => {
     const list = input.op === 'list'
     const ticket = list ? interaction.current : ++interaction.current
     const request = ++order.current
@@ -462,7 +531,20 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       return false
     }
     try {
-      const result = await window.cclinkStudio.personalApp.memory(input)
+      const api = window.cclinkStudio.personalApp
+      let result = await api.memory(input)
+      if (
+        active() &&
+        retry &&
+        (input.op === 'save' || input.op === 'remove') &&
+        'error' in result &&
+        result.error.includes('记忆已变化')
+      ) {
+        const latest = await api.memory({ op: 'list' })
+        if (!active()) return false
+        if ('view' in latest && retry(latest.view))
+          result = await api.memory({ ...input, revision: latest.view.revision })
+      }
       if ('error' in result) return fail(result.error)
       if ('view' in result) {
         const { revision, sequence = request } = result.view
@@ -570,22 +652,25 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       </div>
     </>
   )
-  const folderList = panel?.type === 'sync' && (
+  const folderList = (purpose: Target | 'knowledge') => (
     <section>
-      <h3>选择文件夹</h3>
-      {panel.target === 'github' && !data.repository && (
+      <h3>
+        选择文件夹 ·{' '}
+        {purpose === 'github' ? 'GitHub' : purpose === 'cloudflare' ? '手机阅读页' : 'Agent 知识库'}
+      </h3>
+      {purpose === 'github' && !data.repository && (
         <p>请先新建或绑定独立 GitHub 私有仓库，再选择同步文件夹。</p>
       )}
       {data.folders.map((f) => (
         <div key={f.id} className="pm-row">
           <b>{f.name}</b>
           <small>
-            {f[panel.target] ? '已选择' : '未选择'} ·{' '}
+            {f[purpose] ? '已选择' : '未选择'} ·{' '}
             {data.entries.filter((e) => e.folder === f.id).length} 条
           </small>
           <span className="spacer" />
-          <button disabled={panel.target === 'github' && !data.repository} onClick={() => edit(f)}>
-            {f[panel.target] ? '预览并设置（已选）' : '预览并设置'}
+          <button disabled={purpose === 'github' && !data.repository} onClick={() => edit(f)}>
+            {f[purpose] ? '预览并设置（已选）' : '预览并设置'}
           </button>
         </div>
       ))}
@@ -604,6 +689,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
               search: false,
               github: false,
               cloudflare: false,
+              knowledge: false,
             })
           }
         >
@@ -623,14 +709,15 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
           <small>
             {f?.search ? '搜 ' : ''}
             {f?.github ? 'Git ' : ''}
-            {f?.cloudflare ? '云 ' : ''}
+            {f?.cloudflare ? '阅读 ' : ''}
+            {f?.knowledge ? '知识库 ' : ''}
             {data.entries.filter((e) => !f || e.folder === f.id).length}
           </small>
         </button>
       ))}
       {current && <button onClick={() => edit(current)}>文件夹设置</button>}
       <p className="pm-folders-note">
-        个人记忆保存在本机受保护区，跨所有项目生效，不依赖「我的空间」；「私人」夹默认仅本机可见。
+        个人记忆保存在本机受保护区。{current ? scope(current) : '按文件夹开关和条目范围生效。'}
       </p>
     </nav>
   )
@@ -853,14 +940,18 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
               header={syncHeader}
               summary={<TargetRow target="github" data={data} run={run} />}
             >
-              {folderList}
+              {folderList('github')}
             </GithubPanel>
           ) : (
             <>
               {syncHeader}
               <TargetRow target="cloudflare" data={data} run={run} />
-              <DeploymentPanel data={data} run={run} />
-              {folderList}
+              <DeploymentPanel
+                data={data}
+                run={run}
+                reading={folderList('cloudflare')}
+                knowledge={folderList('knowledge')}
+              />
             </>
           )}
         </MemoryDialog>

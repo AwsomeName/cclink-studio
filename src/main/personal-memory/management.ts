@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   memoryDraft,
+  knowledgeView,
   memoryFolder,
   remaining,
   needsGithubVerification,
@@ -40,7 +41,7 @@ const descriptions: Record<Operation, string> = {
   personal_memory_edit:
     '新建或按 id 编辑记忆。提交最新 revision 和完整 draft，folder 用文件夹 id，workspace 用本地项目 id，workspace 或 agent 为 null 表示不限。停用或不可搜时 inject 必须为 false。移动前说明目标搜索及同步范围。',
   personal_memory_folder:
-    '新建或按 id 修改文件夹名称与允许 Agent 搜索开关，保留云同步选择。关闭搜索会关闭夹内全局注入。使用最新 revision。',
+    '新建或按 id 修改文件夹名称与允许 Agent 搜索开关，保留云同步选择。关闭搜索会关闭夹内全局注入并撤回知识库副本。使用最新 revision。',
   personal_memory_delete:
     '按最新 revision 和 id 删除条目或文件夹。删除文件夹前说明条目将保留并移回未分类、关闭注入，按新范围同步。',
 }
@@ -90,7 +91,11 @@ export function readLibrary(data: Library, params: unknown, workspaces: MemoryVi
     revision: data.revision,
     folders: data.folders,
     workspaces,
-    sync: { github: summary('github'), cloudflare: summary('cloudflare') },
+    sync: {
+      knowledge: knowledgeView(data),
+      github: summary('github'),
+      cloudflare: summary('cloudflare'),
+    },
     entries,
     total: data.entries.length,
     nextOffset: offset + entries.length < data.entries.length ? offset + entries.length : undefined,
@@ -118,7 +123,7 @@ export function manageLibrary(
     const prior = data.folders.find((f) => f.id === id)
     check(!id || prior, '文件夹不存在')
     const folder = {
-      ...(prior ?? { id: randomUUID(), github: false, cloudflare: false }),
+      ...(prior ?? { id: randomUUID(), knowledge: false, github: false, cloudflare: false }),
       name: label,
       search,
     }

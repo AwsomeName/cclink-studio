@@ -40,8 +40,9 @@ export function scope(f: Folder) {
   return [
     f.search ? 'Agent 可搜索，可能发送给模型' : 'Agent 不可搜',
     f.github ? '同步到 GitHub' : '',
-    f.cloudflare ? '同步到 Cloudflare' : '',
-    !f.github && !f.cloudflare ? '仅本机' : '',
+    f.cloudflare ? '同步到 Cloudflare 手机阅读页' : '',
+    f.knowledge ? '正文与搜索词发往 Cloudflare 知识库' : '',
+    !f.github && !f.cloudflare && !f.knowledge ? '仅本机' : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -175,6 +176,7 @@ function Candidate({
       {error && <p role="alert">{error}</p>}
       <div className="pm-row">
         <button onClick={() => void submit(false)}>拒绝</button>
+        {!folder.search && <small>保存后该文件夹目前不可搜</small>}
         <button className="primary" onClick={() => void submit(true)}>
           确认保存
         </button>

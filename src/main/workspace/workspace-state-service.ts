@@ -889,7 +889,7 @@ export class WorkspaceStateService {
     edit: CentralEdit,
     configuredPath: string,
     newDirectoryName: string,
-    options: { adoptExisting?: boolean; requireNew?: boolean } = {},
+    options: { adoptExisting?: boolean; requireNew?: boolean; recoverIdentityOnly?: boolean } = {},
   ) {
     this.assertCentralStateWritable()
     const home = await realpath(app.getPath('home'))
@@ -913,13 +913,31 @@ export class WorkspaceStateService {
         throw new Error('默认工作空间路径存在文件或符号链接，请另选目录')
       }
       if (last && info) {
-        if (options.requireNew)
+        if (options.recoverIdentityOnly) {
+          const occupied = new Error(
+            newDirectoryName +
+              '目录已被占用，原文件已保留。请先将该目录改名或移走，再重新打开：' +
+              target,
+          )
+          // Only a valid, otherwise empty identity shell can survive a profile reset.
+          // Inspect before getLocalIndexSnapshot could create or repair a manifest.
+          const ref = await this.inspectFixedIdentity(target).catch(() => null)
+          if (
+            !ref ||
+            ref.workspacePath !== target ||
+            (await readdir(target)).some((name) => name !== PROJECT_METADATA_DIR) ||
+            (await readdir(join(target, PROJECT_METADATA_DIR))).some(
+              (name) => name !== PROJECT_MANIFEST_FILE,
+            )
+          )
+            throw occupied
+        } else if (options.requireNew)
           throw Error(newDirectoryName + '目录已被占用，请先移走原目录：' + target)
         const known = Object.values(this.state.localWorkspaces).some(
           (entry) => entry.workspacePath === target && entry.projectId,
         )
         // My Space's own fixed folder is taken over in place (its type is checked by the caller).
-        if (!known && !options.adoptExisting)
+        if (!known && !options.adoptExisting && !options.recoverIdentityOnly)
           throw new Error('默认目录已被占用，请选择已有工作空间后设置为默认')
       }
       if (!info) {
@@ -1539,7 +1557,12 @@ export class WorkspaceStateService {
         for (const other of fixedSpaceRefs(fixed))
           this.assertSeparateRoots(root, other.workspacePath)
         if (fixed.hubDirectory) this.assertSeparateRoots(root, fixed.hubDirectory)
-        const path = await this.initializeDefaultWorkspace(edit, '', label, { requireNew: true })
+        const path = await this.initializeDefaultWorkspace(
+          edit,
+          '',
+          label,
+          role === 'memory' ? { recoverIdentityOnly: true } : { requireNew: true },
+        )
         await this.commitFixedSpaces(
           { ...fixed, [role]: await this.inspectFixedIdentity(path) },
           true,

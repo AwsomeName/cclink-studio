@@ -123,6 +123,20 @@ describe('McpToolHost tool session context', () => {
         expect((await call(ordinary, 'library')).isError).toBe(true)
         expect((await call(ordinary, 'edit', { ...save, revision: 2 })).isError).toBe(true)
         expect((await call(token, 'library')).isError).toBe(true)
+        const direct = { text: '跨项目写作偏好', scope: 'all' }
+        const added = await call(ordinary, 'save', direct)
+        expect(added.isError).toBeFalsy()
+        const receipt = JSON.parse(added.content[0].text)
+        expect(receipt).toMatchObject({ saved: true, searchable: false, scope: 'all' })
+        const update = { ...direct, id: receipt.id, version: receipt.version }
+        expect((await call(ordinary, 'save', update)).isError).toBe(true)
+        for (const restricted of ['strict', 'auto'] as const) {
+          mode = restricted
+          const limited = await next('business-' + restricted, '/work/business')
+          expect(names(limited)).not.toContain('personal_memory_save')
+          expect((await call(limited, 'save', direct)).isError).toBe(true)
+        }
+        mode = 'full'
         const resumed = await next('resumed')
         expect((await call(resumed, 'library')).isError).toBeFalsy()
         host.setModuleEnabled('personal-memory', false)
@@ -130,13 +144,13 @@ describe('McpToolHost tool session context', () => {
         expect(
           (
             await call(resumed, 'delete', {
-              revision: 2,
+              revision: 3,
               id: (await store.read()).entries[0].id,
               kind: 'note',
             })
           ).isError,
         ).toBe(true)
-        expect((await store.read()).revision).toBe(2)
+        expect((await store.read()).revision).toBe(3)
       } finally {
         await host?.stop()
         host = null

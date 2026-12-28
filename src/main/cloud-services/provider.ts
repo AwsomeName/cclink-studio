@@ -11,6 +11,8 @@ export class CloudError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly codes: number[] = [],
+    readonly retryAfterMs?: number,
   ) {
     super(message)
   }
@@ -19,12 +21,48 @@ export function reason(error: unknown) {
   return error instanceof CloudError ? error.message : '无法读取数据，请检查服务响应和本机存储。'
 }
 
+async function errorCodes(response: Response) {
+  const reader = response.body?.getReader()
+  if (!reader) return []
+  try {
+    const parts: Uint8Array[] = []
+    let size = 0
+    while (size < 65536) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value.length > 65536 - size) return []
+      parts.push(value)
+      size += value.length
+    }
+    const { errors } = JSON.parse(Buffer.concat(parts).toString('utf8'))
+    return Array.isArray(errors)
+      ? errors.flatMap((e) => (Number.isSafeInteger(e?.code) ? [e.code as number] : []))
+      : []
+  } catch {
+    return []
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+}
+function retryDelay(value: string | null) {
+  if (!value) return
+  if (/^\d+$/.test(value)) return Math.min(Number(value) * 1000, Number.MAX_SAFE_INTEGER)
+  const at = Date.parse(value)
+  if (Number.isFinite(at)) return Math.max(0, at - Date.now())
+}
+
 // Only our two fixed API origins may receive credentials. Never echo response bodies.
 export async function request(
   url: string,
   token: string,
   body?: object,
-  options?: { method?: 'POST' | 'GET' | 'PUT'; script?: boolean; create?: boolean },
+  options?: {
+    method?: 'POST' | 'GET' | 'PUT' | 'DELETE'
+    signal?: AbortSignal
+    timeoutMs?: number
+    script?: boolean
+    create?: boolean
+  },
 ): Promise<unknown> {
   const github = url.startsWith('https://api.github.com/repos/')
   if (
@@ -34,10 +72,12 @@ export async function request(
   )
     throw new CloudError('origin', '服务地址无效')
   const provider = github ? 'GitHub' : 'Cloudflare'
+  const timeout = AbortSignal.timeout(options?.timeoutMs ?? 15000)
   try {
     const response = await fetch(url, {
       redirect: 'error',
-      signal: AbortSignal.timeout(15000),
+      signal: options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
+      method: options?.method ?? (body ? 'POST' : 'GET'),
       headers: {
         Authorization: 'Bearer ' + token,
         Accept: 'application/json',
@@ -48,7 +88,6 @@ export async function request(
       },
       ...(body
         ? {
-            method: options?.method ?? 'POST',
             body: body instanceof FormData ? body : JSON.stringify(body),
           }
         : {}),
@@ -68,6 +107,8 @@ export async function request(
               : status === 429
                 ? '请求过多，请稍后重查'
                 : '请求未成功'),
+        await errorCodes(response),
+        retryDelay(response.headers.get('Retry-After')),
       )
     }
     const reader = response.body?.getReader()
@@ -94,9 +135,11 @@ export async function request(
         return null
       return typeof module === 'string' ? module : module.text()
     }
-    return JSON.parse(bytes.toString('utf8'))
+    return bytes.length ? JSON.parse(bytes.toString('utf8')) : null
   } catch (e) {
     if (e instanceof CloudError) throw e
+    if (timeout.aborted || (e instanceof Error && e.name === 'TimeoutError'))
+      throw new CloudError('timeout', provider + ' 请求超时')
     throw new CloudError('network', provider + ' 网络或响应异常，请稍后重查')
   }
 }
@@ -214,7 +257,7 @@ export class Cloudflare {
   async discover(firstOnly = false) {
     const warnings: string[] = [],
       resources: CloudResource[] = [],
-      access: Kind[] = []
+      access: (Kind | 'AISearch')[] = []
     await Promise.all(
       (Object.keys(paths) as Kind[]).map(async (kind) => {
         try {
@@ -226,6 +269,12 @@ export class Cloudflare {
         }
       }),
     )
+    try {
+      page.parse(await this.get('ai-search/namespaces/default/instances?page=1&per_page=1'))
+      access.push('AISearch')
+    } catch (e) {
+      if (!access.length) warnings.push('AISearch · ' + reason(e))
+    }
     if (!access.length) throw new CloudError('access', warnings.join('；'))
     return { warnings, resources, access }
   }

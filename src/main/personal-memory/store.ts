@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import {
   library,
+  memoryDraft,
   type Library,
   type MemoryRequest,
   type Draft,
@@ -17,6 +18,8 @@ import {
 import { memoryRejection } from '../../shared/owner/memory'
 
 export class MemoryError extends Error {}
+export class MemoryConflict extends MemoryError {}
+export class MemoryUnavailable extends MemoryError {}
 export function check(value: unknown, message: string): asserts value {
   if (!value) throw new MemoryError(message)
 }
@@ -46,27 +49,33 @@ function fresh(): Library {
 }
 export class MemoryStore {
   private data?: Library
+  private stamp?: string
   private writing?: Library
   private queue = Promise.resolve()
   constructor(private file: string) {}
+  private async fingerprint(file: string) {
+    const info = await stat(file, { bigint: true })
+    return [info.ino, info.size, info.mtimeNs, info.mode].join('/')
+  }
   private async load() {
-    if (!this.data) {
-      try {
-        this.data = library.parse(JSON.parse(await readFile(this.file, 'utf8')))
-        // Never infer a stable account, repository ID or branch ownership from old names.
-        const state = this.data.github
-        if (state.destination) {
-          state.origin ??= this.data.githubRepository ? 'independent' : 'diary'
-          if (!state.identity)
-            state.error =
-              '历史绑定缺少账号与仓库身份，请重新核对并绑定。原分支请在 GitHub 手动核实。'
-        }
-        reconcileCleanup(this.data)
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-          throw new MemoryError('读取个人记忆失败，已停止写入。请检查本机文件。')
-        await this.persist(fresh())
+    try {
+      const stamp = await this.fingerprint(this.file)
+      if (this.data && this.stamp === stamp) return this.data
+      const data = library.parse(JSON.parse(await readFile(this.file, 'utf8')))
+      // Never infer a stable account, repository ID or branch ownership from old names.
+      const state = data.github
+      if (state.destination) {
+        state.origin ??= data.githubRepository ? 'independent' : 'diary'
+        if (!state.identity)
+          state.error = '历史绑定缺少账号与仓库身份，请重新核对并绑定。原分支请在 GitHub 手动核实。'
       }
+      reconcileCleanup(data)
+      this.stamp = stamp
+      this.data = data
+    } catch (e) {
+      if (this.data || (e as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw new MemoryUnavailable('读取个人记忆失败，已停止写入。请检查本机文件。')
+      await this.persist(fresh())
     }
     return this.data!
   }
@@ -77,15 +86,21 @@ export class MemoryStore {
       const json = JSON.stringify(data)
       check(Buffer.byteLength(json) < 16 * 1024 * 1024, '个人记忆已达本机容量上限')
       await writeFile(tmp, json, { flag: 'wx', mode: 0o600 })
+      const stamp = await this.fingerprint(tmp)
+      if (this.stamp && this.stamp !== (await this.fingerprint(this.file)))
+        throw new MemoryConflict('记忆已变化，请重新核对后保存')
       beforeReplace?.()
       await rename(tmp, this.file)
+      this.stamp = stamp
       this.data = data
     } finally {
       await unlink(tmp).catch(() => {})
     }
   }
-  async read() {
-    const job = this.queue.then(async () => structuredClone(await this.load()))
+  async read(options?: { lastCommitted?: boolean }) {
+    const job = this.queue.then(async () =>
+      structuredClone(options?.lastCommitted && this.data ? this.data : await this.load()),
+    )
     this.queue = job.then(
       () => {},
       () => {},
@@ -118,6 +133,7 @@ export class MemoryStore {
   }
 }
 export function saveNote(data: Library, draft: Draft, source: string, id?: string) {
+  draft = memoryDraft.parse(draft)
   const prior = data.entries.find((e) => e.id === id)
   check(!id || prior, '条目已删除')
   const folder = data.folders.find((f) => f.id === draft.folder)
@@ -125,6 +141,7 @@ export function saveNote(data: Library, draft: Draft, source: string, id?: strin
   check(!draft.inject || (folder.search && draft.enabled), '请先启用条目并允许文件夹搜索')
   validate(draft.title + '\n' + draft.text)
   if (!prior) validate(source)
+  if (prior && (Object.keys(draft) as (keyof Draft)[]).every((k) => draft[k] === prior[k])) return
   const now = Date.now()
   const note: Note = {
     ...draft,
@@ -134,6 +151,11 @@ export function saveNote(data: Library, draft: Draft, source: string, id?: strin
     createdAt: prior?.createdAt ?? now,
     updatedAt: now,
   }
+  if (
+    prior &&
+    (['enabled', 'folder', 'workspace', 'agent'] as const).some((k) => prior[k] !== note[k])
+  )
+    note.accessVersion = note.version
   if (prior) Object.assign(prior, note)
   else data.entries.unshift(note)
 }
@@ -177,6 +199,14 @@ export function editLibrary(data: Library, input: MemoryRequest, source?: string
   if (input.op === 'folder') {
     const f = input.folder
     const prior = data.folders.find((p) => p.id === f.id)
+    if (!f.search && prior?.knowledge) f.knowledge = false
+    if (f.knowledge && !prior?.knowledge) {
+      const k = data.knowledge
+      check(
+        f.search && k.ready && k.account === input.account && k.instance === input.instance,
+        '请先允许搜索并核对知识库账号与实例',
+      )
+    }
     validate(f.name)
     check(!data.folders.some((p) => p.name === f.name && p.id !== f.id), '文件夹名称重复')
     if (prior === data.folders[0]) check(f.name === prior.name, '未分类不能改名')
@@ -200,8 +230,14 @@ export function editLibrary(data: Library, input: MemoryRequest, source?: string
     }
     for (const e of data.entries.filter((e) => e.folder === f.id)) {
       if (!f.search) e.inject = false
-      if (prior?.name !== f.name || prior.search !== f.search) {
-        e.version++
+      if (prior && prior.name !== f.name) {
+        for (const target of ['github', 'cloudflare'] as const) {
+          const copy = data[target].copies.find((c) => c.id === e.id)
+          if (copy) copy.folder ??= prior.name
+        }
+      }
+      if (prior?.search !== f.search) {
+        e.accessVersion = ++e.version
         e.updatedAt = Date.now()
       }
     }
@@ -214,7 +250,7 @@ export function editLibrary(data: Library, input: MemoryRequest, source?: string
       e.folder = data.folders[0].id
       e.inject = false
       e.updatedAt = Date.now()
-      e.version++
+      e.accessVersion = ++e.version
     }
   } else if (input.op === 'remove') {
     data.entries = data.entries.filter((e) => e.id !== input.id)

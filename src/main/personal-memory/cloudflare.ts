@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { deployment, address, type Deployment } from '../../shared/personal-memory'
 import { CloudError, request } from '../cloud-services/provider'
+import { KnowledgeClient } from './knowledge'
 import { readerSource } from './reader'
 
 const uuid = z.string().uuid()
@@ -24,6 +25,9 @@ export class MemoryAccount {
     private account: string,
     private token: () => string,
   ) {}
+  knowledge(instance: string) {
+    return new KnowledgeClient(this.account, instance, this.token)
+  }
   private url(path: string) {
     return 'https://api.cloudflare.com/client/v4/accounts/' + this.account + '/' + path
   }

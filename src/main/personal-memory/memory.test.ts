@@ -96,7 +96,10 @@ it('scopes search and injection to a verified run, revokes on edit and never res
   expect(result.prompt).toContain('周报先写结论')
   expect(result.prompt).not.toContain('仅搜索')
   expect((await store.read()).uses.some((e) => e.mode === '预算省略')).toBe(true)
-  expect(await agent.execute('personal_memory_search', { query: '周报' }, ctx)).toHaveLength(3)
+  expect(await agent.execute('personal_memory_search', { query: '周报' }, ctx)).toMatchObject({
+    results: expect.arrayContaining([expect.objectContaining({ via: 'local' })]),
+    cloud: 'disabled',
+  })
   expect(agent.isVisible({ ...ctx, agentRunId: 'stale' })).toBe(false)
   expect(agent.isVisible({ ...ctx, ownerExecutionId: 'bot' })).toBe(false)
   const other = await agent.prepare({ ...turn, root: 'B' }, 'c', '周报')
@@ -108,7 +111,7 @@ it('scopes search and injection to a verified run, revokes on edit and never res
       { query: '周报' },
       { ...ctx, trustedWorkspace: { ...ctx.trustedWorkspace, rootPath: 'B' } },
     ),
-  ).toEqual([])
+  ).toEqual({ results: [], cloud: 'disabled' })
   expect((await agent.prepare({ ...turn, agent: 'claude-local' }, 'c', '')).prompt).not.toContain(
     '先写结论',
   )
@@ -143,6 +146,7 @@ it('isolates four combinations, recovers lost upload receipts and prioritizes a 
         name: String(github) + String(cloudflare),
         github,
         cloudflare,
+        knowledge: false,
         search: false,
       }
       editLibrary(s, {
@@ -681,7 +685,14 @@ it('respects an adjusted folder preview and the keep-branch choice for an explic
   await legacy(true)
   const id = crypto.randomUUID()
   await store.update((s) => {
-    s.folders.push({ id, name: '项目', github: false, cloudflare: false, search: false })
+    s.folders.push({
+      id,
+      name: '项目',
+      github: false,
+      cloudflare: false,
+      knowledge: false,
+      search: false,
+    })
     saveNote(s, draft(id, '只上传项目'), '手写')
   })
   const f = fixture()
@@ -1342,7 +1353,10 @@ it('does not invalidate an in-flight Cloudflare snapshot or Agent rights on loca
   const after = await store.read()
   expect(after.github.destination).toBeUndefined()
   expect(after.cloudflare.copies[0]?.id).toBe(after.entries[0].id)
-  expect(await agent.execute('personal_memory_search', { query: '周报' }, ctx)).toHaveLength(1)
+  expect(await agent.execute('personal_memory_search', { query: '周报' }, ctx)).toMatchObject({
+    results: [expect.objectContaining({ via: 'local' })],
+    cloud: 'disabled',
+  })
   expect((await agent.prepare(turn, turn.conversation, '')).prompt).toEqual(initial.prompt)
   expect((await agent.prepare({ ...turn, root: 'B' }, turn.conversation, '')).prompt).toBe('')
 })
@@ -1381,4 +1395,133 @@ it('recovers a failed empty migration after restart without using the source suc
   } finally {
     restored.sync.stop()
   }
+})
+
+const ordinary = { conversation: 'session', run: 'run', agent: 'codex' as const, root: 'A' }
+async function injected() {
+  await store.update((s) => {
+    s.folders[0].search = true
+    saveNote(s, { ...draft(s.folders[0].id), inject: true }, '手写')
+  })
+  const agent = new MemoryAgent(
+    store,
+    async (root) => root,
+    () => true,
+  )
+  await agent.prepare(ordinary, 'session', '')
+  return agent
+}
+it('preserves unavailable sessions until a confirmed revocation, then resets once', async () => {
+  const agent = await injected()
+  const good = await store.read()
+  await writeFile(file, '{')
+  for (let i = 0; i < 2; i++) {
+    expect(await agent.prepare(ordinary, 'session', '')).toMatchObject({
+      reset: false,
+      prompt: '',
+      unavailable: true,
+    })
+    expect(
+      agent.isVisible({
+        conversationId: 'session',
+        agentRunId: 'run',
+        trustedWorkspace: { kind: 'local', rootPath: 'A', workspaceKey: 'A' },
+      }),
+    ).toBe(false)
+  }
+  good.entries[0].enabled = false
+  await writeFile(file, JSON.stringify(good))
+  for (const reset of [true, false])
+    expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(reset)
+})
+it('recomputes after a concurrent revision without resetting on edits', async () => {
+  const agent = await injected()
+  const update = store.update.bind(store)
+  vi.spyOn(store, 'update').mockImplementationOnce(async (edit) => {
+    await update((s) => {
+      saveNote(s, { ...draft(s.folders[0].id, '改写'), inject: true }, '手写', s.entries[0].id)
+      s.revision++
+    })
+    return update(edit)
+  })
+  const result = await agent.prepare(ordinary, 'session', '')
+  expect(result.reset).toBe(false)
+  expect(result.prompt).toContain('以下记忆已更新，旧版作废')
+  expect(result.prompt?.match(/改写/g)).toHaveLength(1)
+  expect(Object.values((await store.read()).sessions)[0]).toHaveLength(1)
+  expect((await agent.prepare(ordinary, 'session', '')).prompt).not.toContain('旧版作废')
+})
+it('keeps oversized revisions pending and consumes management receipts only once', async () => {
+  const agent = await injected()
+  const id = await store.update((s) => {
+    const e = s.entries[0]
+    saveNote(s, draft(e.folder, '字'.repeat(4000)), '手写', e.id)
+    return e.id
+  })
+  for (let i = 0; i < 2; i++) {
+    const result = await agent.prepare(ordinary, 'session', '')
+    expect(result.prompt).toContain(id)
+    expect(result.prompt!.length).toBeLessThan(3501)
+    expect(Object.values((await store.read()).sessions)[0][0].version).toBe(1)
+  }
+  const admin = new MemoryAgent(
+    store,
+    async (r) => r,
+    () => true,
+    { matches: () => true, workspaces: () => [], changed: () => {} },
+  )
+  for (const reset of [true, false])
+    expect((await admin.prepare(ordinary, 'session', '')).reset).toBe(reset)
+})
+it.each(['disable', 'move', 'toggle', 'agent', 'workspace', 'delete'])(
+  'revokes once on %s',
+  async (change) => {
+    const agent = await injected()
+    await store.update((s) => {
+      const f = s.folders[0],
+        e = s.entries[0]
+      const second = { ...f, id: crypto.randomUUID(), name: '工作' }
+      s.folders.push(second)
+      if (change === 'toggle')
+        for (const search of [false, true])
+          editLibrary(s, { op: 'folder', folder: { ...f, search }, revision: s.revision })
+      else if (change === 'delete') editLibrary(s, { op: 'remove', id: e.id, revision: s.revision })
+      else
+        saveNote(
+          s,
+          {
+            ...draft(change === 'move' ? second.id : f.id),
+            enabled: change !== 'disable',
+            workspace: change === 'workspace' ? 'A' : null,
+            agent: change === 'agent' ? 'codex' : null,
+          },
+          '手写',
+          e.id,
+        )
+    })
+    for (const reset of [true, false])
+      expect((await agent.prepare(ordinary, 'session', '')).reset).toBe(reset)
+  },
+)
+it('normalizes drafts and refreshes both folder names without changing note versions', async () => {
+  const s = await store.read()
+  const f = {
+    ...s.folders[0],
+    id: crypto.randomUUID(),
+    github: true,
+    cloudflare: true,
+    name: '工作',
+  }
+  s.folders.push(f)
+  saveNote(s, draft(f.id), '手写')
+  const e = s.entries[0]
+  saveNote(s, draft(f.id, ' 周报先写结论 '), '手写', e.id)
+  const targets = ['github', 'cloudflare'] as const
+  for (const t of targets) {
+    s[t].copies = [{ id: e.id, version: 1, at: Date.now() }]
+    expect(remaining(s, t).send).toHaveLength(0)
+  }
+  editLibrary(s, { op: 'folder', revision: s.revision, folder: { ...f, name: '新名称' } })
+  expect(e.version).toBe(1)
+  for (const t of targets) expect(remaining(s, t).send[0]?.folder).toBe('新名称')
 })

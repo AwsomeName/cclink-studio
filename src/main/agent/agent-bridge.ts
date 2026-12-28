@@ -1112,7 +1112,13 @@ export class AgentBridge {
                 conversationId,
                 newUserMessage ? message : '',
               )
-            })().catch(() => ({ reset: true, prompt: '' }))
+            })().catch((error: unknown) => {
+              console.warn(
+                '[AgentBridge] 个人记忆准备失败',
+                error instanceof Error ? error.constructor.name : typeof error,
+              )
+              return { reset: false, prompt: '' }
+            })
           : undefined
       if (personal?.reset) {
         this.resetSession(conversationId)

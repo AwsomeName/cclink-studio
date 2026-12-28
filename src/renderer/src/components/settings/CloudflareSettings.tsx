@@ -181,7 +181,8 @@ export function CloudflareSettings({
           </label>
         </fieldset>
         <p className="connections-usage">
-          按需授予 Workers Scripts、Pages 或 D1 读取权限。验证只读取资源列表。部署使用项目 GitHub
+          按需授予 Workers Scripts、Pages 或 D1 读取权限。记忆知识库需 AI Search:Edit 和 AI
+          Search:Run。列表验证仅确认可读，首次搜索时核验 Run 权限。部署使用项目 GitHub
           Actions，云端写入密钥由项目流水线管理。
         </p>
         {current && (

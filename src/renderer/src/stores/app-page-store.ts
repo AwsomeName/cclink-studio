@@ -263,7 +263,11 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
       set({
         navigating: false,
         settingsIntent: actual,
-        ...(actual !== from ? { page: actual, ...clearTargets, ...clearSettings } : rollback),
+        ...(actual === from
+          ? rollback
+          : actual === source && source !== 'workbench'
+            ? { page: actual, ...rollback, ...(intent === 'settings' ? clearSettings : {}) }
+            : { page: actual, ...clearTargets, ...clearSettings }),
       })
     }
     return enqueuePageNavigation(async () => {

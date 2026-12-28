@@ -9,15 +9,38 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { isCommandBlockedBySettings } from '../shortcuts/use-shortcut-router'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { PersonalMemoryPanel } from './PersonalMemoryPanel'
-import { refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
+import { scope, refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
 
 function sampleView(overrides: Partial<MemoryView> = {}): MemoryView {
   const folderId = '11111111-1111-4111-8111-111111111111'
   const noteId = '22222222-2222-4222-8222-222222222222'
   return {
     format: 1,
+    knowledge: {
+      ready: false,
+      indexed: 0,
+      processing: 0,
+      failed: 0,
+      removing: 0,
+      account: undefined,
+      instance: undefined,
+      error: undefined,
+      usage: undefined,
+      blockedMonth: undefined,
+      permissionDenied: undefined,
+      writeBlockedMonth: undefined,
+    },
     revision: 3,
-    folders: [{ id: folderId, name: '未分类', search: false, github: false, cloudflare: false }],
+    folders: [
+      {
+        id: folderId,
+        name: '未分类',
+        search: false,
+        github: false,
+        cloudflare: false,
+        knowledge: false,
+      },
+    ],
     entries: [
       {
         id: noteId,
@@ -153,6 +176,70 @@ describe('PersonalMemoryPanel standalone entry', () => {
     container = null
   })
 
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ])('describes knowledge=%s and reading=%s independently', async (knowledge, cloudflare) => {
+    const data = sampleView()
+    Object.assign(data.folders[0], { search: true, knowledge, cloudflare })
+    const description = scope(data.folders[0])
+    expect(description.includes('仅本机')).toBe(!knowledge && !cloudflare)
+    expect(description.includes('知识库')).toBe(knowledge)
+    expect(description.includes('手机阅读页')).toBe(cloudflare)
+    data.knowledge.removing = 1
+    const dialog = await openSync(data)
+    await click('Cloudflare')
+    expect(dialog.textContent).toContain('待撤回 1')
+    expect(dialog.textContent).not.toContain('已删除')
+  })
+  it.each([true, false])(
+    'preserves drafts and only retries independent changes (same note: %s)',
+    async (same) => {
+      const initial = sampleView()
+      const latest = sampleView({ revision: 4 })
+      if (same) {
+        latest.entries[0].version++
+        latest.entries[0].text = 'Agent 的新版本'
+      } else
+        latest.entries.push({ ...latest.entries[0], id: crypto.randomUUID(), text: '无关修改' })
+      let conflict = false
+      const attempts: number[] = []
+      memoryMock.mockImplementation(async (input) => {
+        if (input.op === 'save') {
+          attempts.push(input.revision)
+          expect(input.draft.text).toBe('我的草稿')
+          if (!conflict) {
+            conflict = true
+            return { error: '记忆已变化，请重新核对后保存' }
+          }
+        }
+        return { view: conflict ? latest : initial }
+      })
+      useAppPageStore.getState().openMemory()
+      await act(async () =>
+        root!.render(
+          createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 }),
+        ),
+      )
+      await click('编辑、移动或删除')
+      const input = container!.querySelector<HTMLTextAreaElement>('dialog textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          input,
+          '我的草稿',
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await click('确认保存')
+      expect(attempts).toEqual(same ? [3] : [3, 4])
+      if (same) {
+        expect(container!.querySelector('dialog')?.textContent).toContain('Agent 的新版本')
+        expect(input.value).toBe('我的草稿')
+      } else expect(container!.querySelector('dialog')).toBeNull()
+    },
+  )
   it('refreshes immediately on an invalidation without waiting for the poll and unsubscribes on exit', async () => {
     let notify = () => {}
     const unsubscribe = vi.fn()
@@ -238,6 +325,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
           search: false,
           github: true,
           cloudflare: false,
+          knowledge: false,
         },
       ],
     })
