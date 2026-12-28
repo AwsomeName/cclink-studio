@@ -10,7 +10,10 @@ import { canStopTasks } from '../../features/update/update-tasks'
 import { useTabStore } from '../../stores/tab-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { UpdateTaskList } from './UpdateTaskList'
+import { ManualUpdateGuide } from './ManualUpdateGuide'
+import { UpdatePackageFailure, failureActions } from './UpdatePackageFailure'
 import './update-panel-terminals.css'
+import './update-manual.css'
 
 export function UpdatePanel(): React.ReactElement | null {
   const snapshot = useUpdateStore((state) => state.snapshot)
@@ -23,9 +26,12 @@ export function UpdatePanel(): React.ReactElement | null {
   const defer = useUpdateStore((state) => state.defer)
   const ignoreVersion = useUpdateStore((state) => state.ignoreVersion)
   const openManualInstaller = useUpdateStore((state) => state.openManualInstaller)
-  const manualInstallerBusy = useUpdateStore((state) => state.manualInstallerBusy)
+  const manualAction = useUpdateStore((state) => state.manualAction)
+  const manualInstallerBusy =
+    useUpdateStore((state) => state.manualInstallerBusy) || !!snapshot.manualVerifying
   const manualInstallerError = useUpdateStore((state) => state.manualInstallerError)
-  const preparation = useUpdateStore((state) => state.installPreparation)
+  const shown = useUpdateStore((state) => state.installPreparation)
+  const preparation = shown?.snapshot.operationId === snapshot.operationId ? shown : null
   const installBusy = useUpdateStore((state) => state.installBusy)
   const installAndRestart = useUpdateStore((state) => state.installAndRestart)
   const endTerminalsAndInstall = useUpdateStore((state) => state.endTerminalsAndInstall)
@@ -52,13 +58,33 @@ export function UpdatePanel(): React.ReactElement | null {
   }, [installing])
 
   useFloatingSurfaceRegistration(open || installing)
-  useEscapeDismiss(open && !installing && !installBusy, close)
+  useEscapeDismiss(open && !installing && !installBusy && !manualInstallerBusy, close)
 
   // Block pointer input only during the final save and handoff. Keep the status bar visible.
   if (installing) return <div className="update-input-guard" aria-hidden="true" />
   if (!open || isAutomaticInstallPhase(snapshot.phase)) return null
 
-  const release = snapshot.availableRelease
+  const release = snapshot.availableRelease ?? snapshot.error?.failedRelease
+  const manual = !snapshot.canInstallAutomatically
+  const unofficial = snapshot.installationTrust === 'unofficial'
+  const guide = snapshot.manualGuide
+  const ready = snapshot.phase === 'readyToInstall'
+  const verifying = ready && manualInstallerBusy && !guide
+  const refreshing = snapshot.readyCheck === 'checking'
+  const failure = verifying ? undefined : snapshot.error?.packageFailure
+  const newer =
+    ready && !preparation && !guide && !verifying && !failure && !refreshing
+      ? snapshot.newerRelease
+      : null
+  const normalReady = ready && !guide && !failure && !newer
+  const retryPackage = async () => {
+    if (failure === 'incomplete' || failure === 'open') return openManualInstaller()
+    if (failure !== 'corrupt') return check()
+    if (snapshot.availableRelease) return startDownload()
+    const result = await check()
+    if (result.ok && result.snapshot.availableRelease?.version === release?.version)
+      return startDownload()
+  }
   const busy =
     snapshot.phase === 'checking' ||
     snapshot.phase === 'downloading' ||
@@ -81,8 +107,10 @@ export function UpdatePanel(): React.ReactElement | null {
                 `v${snapshot.currentVersion}　→　v${release.version}　·　安装包已校验`
               ) : (
                 <>
-                  当前版本 v{snapshot.currentVersion} ·{' '}
-                  {snapshot.track === 'beta' ? '测试通道' : '稳定通道'}
+                  当前版本 v{snapshot.currentVersion}
+                  {unofficial && failure !== 'differentPublisher'
+                    ? '（非官方签名版本）'
+                    : ''} · {snapshot.track === 'beta' ? '测试通道' : '稳定通道'}
                 </>
               )}
             </p>
@@ -91,7 +119,7 @@ export function UpdatePanel(): React.ReactElement | null {
             type="button"
             className="icon-button"
             title="关闭"
-            disabled={installBusy}
+            disabled={installBusy || manualInstallerBusy}
             onClick={close}
           >
             <IconClose size={16} />
@@ -123,13 +151,21 @@ export function UpdatePanel(): React.ReactElement | null {
             <UpdateMessage title="正在检查更新" detail="正在读取公开 Release 和更新清单…" />
           )}
 
-          {release && !tasks && (
+          {guide && <ManualUpdateGuide snapshot={snapshot} />}
+          {release && !tasks && !guide && (
             <div className="update-release">
               <div className="update-release-title">
                 <IconCloud size={18} />
                 <div>
                   <strong>
-                    发现 v{release.version}
+                    {failure
+                      ? ''
+                      : snapshot.phase === 'downloading'
+                        ? '正在下载 '
+                        : ready && manual
+                          ? '已下载 '
+                          : '发现 '}
+                    v{release.version}
                     {release.prerelease ? ' · 测试版' : ' · 正式版'}
                   </strong>
                   <span>
@@ -141,17 +177,28 @@ export function UpdatePanel(): React.ReactElement | null {
                   )}
                 </div>
               </div>
-              {release.releaseNotes && (
+              {release.releaseNotes && !failure && !verifying && !newer && (
                 <pre className="update-release-notes">{release.releaseNotes}</pre>
               )}
             </div>
           )}
 
+          {snapshot.phase === 'available' && manual && (
+            <div className="update-message update-notice" role="note">
+              <strong>{unofficial ? '本次更新需要手工替换安装' : '本次请手工替换安装'}</strong>
+              <span>
+                {unofficial ? '当前 Studio 不是官方签名版本，' : '暂时无法确认当前安装，本次'}
+                无法自动重启替换。你可以先下载新版本，下载并通过安全检查后，打开安装包将「CCLink
+                Studio 开源版」拖入“应用程序”
+                {unofficial ? '替换一次，之后即可恢复自动更新。' : '完成一次替换。'}
+              </span>
+            </div>
+          )}
           {snapshot.phase === 'available' && snapshot.error && release && (
             <div className="update-error update-refresh-error" role="status">
               <strong>未能刷新最新版本</strong>
               <span>
-                {snapshot.error.userMessage}（{snapshot.error.code}）；已保留 v{release.version}
+                {snapshot.error.userMessage}。已保留 v{release.version}
                 ，仍可下载或重试检查。
               </span>
             </div>
@@ -177,21 +224,72 @@ export function UpdatePanel(): React.ReactElement | null {
             </div>
           )}
 
+          {snapshot.phase === 'downloading' && manual && (
+            <span className="update-inline-hint">
+              {unofficial
+                ? '下载完成后需要打开安装包手工替换一次，当前不会自动退出。'
+                : '暂时无法确认当前安装，下载完成后请打开安装包手工替换，当前不会自动退出。'}
+            </span>
+          )}
           {snapshot.phase === 'verifying' && (
-            <UpdateMessage title="正在校验下载文件" detail="正在核对文件大小和 SHA-256…" />
+            <UpdateMessage title="正在校验下载文件" detail="正在核对文件大小和完整性…" />
           )}
 
-          {snapshot.phase === 'readyToInstall' && !tasks && (
-            <UpdateMessage
-              title="更新已下载并通过校验"
-              detail={
-                snapshot.canInstallAutomatically
-                  ? '点击“安装并重启”后可以继续工作。准备完成后 Studio 会保存工作现场并自动重启，空闲终端会一并关闭。'
-                  : '打开前会再次核对完整性、Apple 公证、发布者、版本和 arm64 架构。macOS 打开后，将 CCLink Studio 开源版拖入“应用程序”完成替换。'
-              }
-            />
+          {verifying && (
+            <div className="update-verifying-row" role="status">
+              <span className="update-spinner" aria-hidden="true" />
+              <UpdateMessage
+                title="正在进行安全检查"
+                detail={`正在核对 v${release?.version} 安装包的文件完整性、官方发布者身份、Apple 安全检查与版本信息，请稍候…`}
+              />
+            </div>
           )}
-
+          {newer && release && (
+            <>
+              <div className="update-message update-notice" role="status">
+                <strong>
+                  发现更新版本 v{newer.version} · {newer.prerelease ? '测试版' : '正式版'}
+                </strong>
+                <span>
+                  {newer.architecture} · {formatBytes(newer.asset.size)} ·{' '}
+                  {formatDateTime(newer.publishedAt)}
+                </span>
+                <span>
+                  下载新版期间会保留已下载的 v{release.version}。如果中途取消下载，你仍可直接
+                  {manual ? '打开' : '安装'} v{release.version} 安装包。
+                </span>
+              </div>
+              {newer.releaseNotes && (
+                <pre className="update-release-notes">{newer.releaseNotes}</pre>
+              )}
+            </>
+          )}
+          {normalReady &&
+            !tasks &&
+            !verifying &&
+            (manual ? (
+              <UpdateMessage
+                title="更新已下载，请打开安装包手工替换"
+                detail={
+                  (unofficial
+                    ? '当前 Studio 不是官方签名版本，无法自动重启替换。'
+                    : '暂时无法确认当前安装，本次请手工替换。') +
+                  '点击“打开安装包”会先核对文件完整性、官方发布者与 Apple 安全检查。通过后会在访达中打开，将「CCLink Studio 开源版」拖入“应用程序”' +
+                  (unofficial ? '替换一次即可。' : '完成替换。')
+                }
+              />
+            ) : (
+              <UpdateMessage
+                title="更新已下载并通过校验"
+                detail="点击“安装并重启”后可以继续工作。准备完成后 Studio 会保存工作现场并自动重启，空闲终端会一并关闭。"
+              />
+            ))}
+          {normalReady && !verifying && snapshot.readyCheck === 'latest' && (
+            <div className="update-message update-notice" role="status">
+              <strong>当前已下载的就是最新版本</strong>
+            </div>
+          )}
+          {failure && release && <UpdatePackageFailure kind={failure} version={release.version} />}
           {preparation && snapshot.phase === 'readyToInstall' && (
             <div role="status">
               {tasks ? (
@@ -230,7 +328,7 @@ export function UpdatePanel(): React.ReactElement | null {
                     </div>
                     <button
                       type="button"
-                      disabled={installBusy}
+                      disabled={installBusy || manualInstallerBusy}
                       onClick={() => void viewTerminal(terminal.sessionId, close)}
                     >
                       查看
@@ -241,21 +339,30 @@ export function UpdatePanel(): React.ReactElement | null {
             </div>
           )}
 
-          {(manualInstallerError || (snapshot.phase === 'readyToInstall' && snapshot.error)) && (
-            <div className="update-error" role="alert">
-              <strong>{manualInstallerError ?? snapshot.error?.userMessage}</strong>
+          {ready && snapshot.readyCheck === 'failed' && (
+            <div className="update-error" role="status">
+              <strong>未能刷新最新版本</strong>
               <span>
-                {snapshot.error?.retryable === false
-                  ? '当前版本不会被替换。'
-                  : '当前版本不会被替换；可以直接重试。'}
+                {snapshot.error?.userMessage}。已保留 v{release?.version}，仍可安装或重试检查。
               </span>
             </div>
           )}
+          {!failure &&
+            snapshot.readyCheck !== 'failed' &&
+            (manualInstallerError || (ready && snapshot.error)) && (
+              <div className="update-error" role="alert">
+                <strong>{manualInstallerError ?? snapshot.error?.userMessage}</strong>
+                <span>
+                  {snapshot.error?.retryable === false
+                    ? '当前版本不会被替换。'
+                    : '当前版本不会被替换；可以直接重试。'}
+                </span>
+              </div>
+            )}
 
-          {snapshot.phase === 'failed' && snapshot.error && (
+          {!failure && snapshot.phase === 'failed' && snapshot.error && (
             <div className="update-error" role="alert">
               <strong>{snapshot.error.userMessage}</strong>
-              <span>错误码：{snapshot.error.code}</span>
             </div>
           )}
         </div>
@@ -276,8 +383,8 @@ export function UpdatePanel(): React.ReactElement | null {
               <button
                 type="button"
                 className="primary"
-                title="关闭更新面板并在后台继续下载，可从状态栏查看进度"
-                onClick={() => void startDownloadInBackground()}
+                title="可关闭面板并从状态栏查看下载进度"
+                onClick={() => void (manual ? startDownload() : startDownloadInBackground())}
               >
                 后台下载
               </button>
@@ -288,7 +395,22 @@ export function UpdatePanel(): React.ReactElement | null {
               取消下载
             </button>
           )}
-          {snapshot.phase === 'failed' && snapshot.error?.retryable && (
+          {failure && (
+            <>
+              <button type="button" onClick={close}>
+                关闭
+              </button>
+              <button type="button" className="primary" onClick={() => void retryPackage()}>
+                {failureActions[failure]}
+              </button>
+            </>
+          )}
+          {!failure && snapshot.phase === 'failed' && !snapshot.error?.retryable && (
+            <button type="button" className="primary" onClick={() => void check()}>
+              重新检查更新
+            </button>
+          )}
+          {!failure && snapshot.phase === 'failed' && snapshot.error?.retryable && (
             <button
               type="button"
               className="primary"
@@ -313,8 +435,78 @@ export function UpdatePanel(): React.ReactElement | null {
               正在检查…
             </button>
           )}
-          {snapshot.phase === 'readyToInstall' && (
+          {guide &&
+            (guide.step === 'confirm' ? (
+              <>
+                <button
+                  type="button"
+                  disabled={manualInstallerBusy}
+                  onClick={() => void manualAction('back')}
+                >
+                  返回
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={manualInstallerBusy}
+                  onClick={() => void manualAction('confirmQuit')}
+                >
+                  退出并去替换
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={manualInstallerBusy}
+                  onClick={() => void openManualInstaller()}
+                >
+                  再次打开安装包
+                </button>
+                <button type="button" disabled={manualInstallerBusy} onClick={close}>
+                  稍后自己退出
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={manualInstallerBusy}
+                  onClick={() =>
+                    void manualAction(guide.step === 'work' ? 'recheck' : 'requestQuit')
+                  }
+                >
+                  {guide.step === 'work' ? '重新检查' : '退出 Studio'}
+                </button>
+              </>
+            ))}
+          {newer && release && (
             <>
+              <button type="button" onClick={close}>
+                稍后安装
+              </button>
+              <button
+                type="button"
+                onClick={() => void (manual ? openManualInstaller() : installAndRestart())}
+              >
+                {manual ? `仍打开 v${release.version} 安装包` : `仍安装 v${release.version}`}
+              </button>
+              <button type="button" className="primary" onClick={() => void startDownload()}>
+                下载 v{newer.version}
+              </button>
+            </>
+          )}
+          {normalReady && (
+            <>
+              {!preparation && (
+                <button
+                  type="button"
+                  className="update-task-recheck"
+                  disabled={manualInstallerBusy || installBusy || refreshing}
+                  onClick={() => void check()}
+                >
+                  <IconRefresh size={14} />
+                  {refreshing ? '正在检查…' : '检查更新'}
+                </button>
+              )}
               {tasks && !retry && (
                 <button
                   type="button"
@@ -325,14 +517,18 @@ export function UpdatePanel(): React.ReactElement | null {
                   重新检查
                 </button>
               )}
-              <button type="button" disabled={manualInstallerBusy || installBusy} onClick={close}>
+              <button
+                type="button"
+                disabled={manualInstallerBusy || installBusy || refreshing}
+                onClick={close}
+              >
                 稍后安装
               </button>
               {!tasks && (
                 <button
                   type="button"
-                  className={snapshot.canInstallAutomatically ? undefined : 'primary'}
-                  disabled={manualInstallerBusy || installBusy}
+                  className={snapshot.canInstallAutomatically && !verifying ? undefined : 'primary'}
+                  disabled={manualInstallerBusy || installBusy || refreshing}
                   onClick={() => void openManualInstaller()}
                 >
                   {manualInstallerBusy ? '正在安全检查…' : '打开安装包'}
@@ -342,7 +538,7 @@ export function UpdatePanel(): React.ReactElement | null {
                 <button
                   type="button"
                   className="primary"
-                  disabled={installBusy}
+                  disabled={installBusy || manualInstallerBusy}
                   onClick={() => {
                     close()
                     void activateOrFocusTab(dirty.id, revealTabFromConversation)
@@ -354,7 +550,7 @@ export function UpdatePanel(): React.ReactElement | null {
                 <button
                   type="button"
                   className="primary"
-                  disabled={installBusy}
+                  disabled={installBusy || manualInstallerBusy}
                   onClick={() => void installAndRestart()}
                 >
                   重新检查
@@ -375,17 +571,17 @@ export function UpdatePanel(): React.ReactElement | null {
               {snapshot.canInstallAutomatically && endableCount > 0 && (
                 <button
                   type="button"
-                  disabled={manualInstallerBusy || installBusy}
+                  disabled={manualInstallerBusy || installBusy || refreshing}
                   onClick={() => void endTerminalsAndInstall()}
                 >
                   结束这些命令并安装
                 </button>
               )}
-              {snapshot.canInstallAutomatically && !tasks && (
+              {snapshot.canInstallAutomatically && !tasks && !verifying && (
                 <button
                   type="button"
                   className="primary"
-                  disabled={manualInstallerBusy || installBusy}
+                  disabled={manualInstallerBusy || installBusy || refreshing}
                   onClick={() => void installAndRestart()}
                 >
                   {installBusy

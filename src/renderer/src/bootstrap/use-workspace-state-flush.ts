@@ -43,6 +43,7 @@ export function inspectRendererUpdateImpacts(): UpdateInstallImpact[] {
       impacts.push({
         kind: 'editor',
         severity: 'blocked',
+        editorTabId: tab.id,
         label: tab.title.slice(0, 256) || '未保存文档',
         detail: '请先保存或自行关闭未保存的文档，再安装更新。',
       })

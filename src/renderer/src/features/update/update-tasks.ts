@@ -56,7 +56,10 @@ async function bounded<T>(work: Promise<T>, ms: number) {
   }
 }
 
-async function describeTask(run: UpdateRun, owner: number): Promise<UpdateTask> {
+export async function describeTask(
+  run: UpdateRun,
+  owner = getWorkspaceOwnerRevision(),
+): Promise<UpdateTask> {
   let task: ScheduledTaskSnapshot | undefined
   if (run.source === 'scheduled' && run.workspaceKey && sameOwner(owner)) {
     const path = run.workspaceKey

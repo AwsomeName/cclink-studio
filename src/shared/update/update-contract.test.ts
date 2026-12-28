@@ -141,3 +141,16 @@ describe('update contract', () => {
     ).toThrow()
   })
 })
+
+describe('manual update contract', () => {
+  it('only accepts scoped guide actions and friendly app folder labels', () => {
+    const act = { action: 'confirmQuit', guideId: 'one-screen' }
+    expect(updateIpc.manualAction.parseArgs([act])).toEqual([act])
+    expect(() => updateIpc.manualAction.parseArgs([{ ...act, force: true }])).toThrow()
+    expect(() => updateIpc.manualAction.parseArgs([{ action: 'confirmQuit' }])).toThrow()
+    expect(() =>
+      parseUpdateSnapshot({ ...idleSnapshot(), currentAppFolderLabel: '/Users/name/Downloads' }),
+    ).toThrow()
+    expect(() => parseUpdateSnapshot({ ...idleSnapshot(), installationTrust: 'maybe' })).toThrow()
+  })
+})

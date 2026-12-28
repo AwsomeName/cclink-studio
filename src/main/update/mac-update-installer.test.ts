@@ -11,6 +11,7 @@ vi.mock('node:child_process', () => {
   const execFile = Object.assign(vi.fn(), { [promisify.custom]: commands.run })
   return { execFile, spawn: commands.spawn }
 })
+import { MacDmgVerifier } from './mac-dmg-verifier'
 import { MacUpdateInstaller } from './mac-update-installer'
 
 const roots: string[] = []
@@ -44,7 +45,7 @@ async function fixture() {
     helperPath,
     currentVersion: '1.0.0',
     cacheRoot,
-    verifier: { stage } as never,
+    verifier: Object.assign(new MacDmgVerifier({ currentAppBundlePath }), { stage }),
   })
   return { root, installer, stage, input: { dmgPath, expectedVersion: '1.1.0' }, cacheRoot }
 }
@@ -306,5 +307,17 @@ describe('MacUpdateInstaller backup rotation', () => {
     expect(probe).toHaveBeenCalledWith(process.pid, 0)
     await expect(fs.stat(cancelled.stage)).rejects.toMatchObject({ code: 'ENOENT' })
     expect((await fs.stat(committed.candidate)).isDirectory()).toBe(true)
+  })
+})
+
+describe('automatic replacement needs positive trust', () => {
+  it.each(['unofficial', 'unknown'])('refuses %s before touching the candidate', async (trust) => {
+    const { installer, stage, input } = await fixture()
+    if (trust === 'unofficial')
+      commands.run.mockResolvedValueOnce({ stdout: '', stderr: 'Signature=adhoc' })
+    else commands.run.mockRejectedValueOnce(Object.assign(Error(), { code: 'ETIMEDOUT' }))
+    await expect(installer.stage(input)).rejects.toMatchObject({ code: 'install_blocked' })
+    expect(stage).not.toHaveBeenCalled()
+    expect(commands.spawn).not.toHaveBeenCalled()
   })
 })

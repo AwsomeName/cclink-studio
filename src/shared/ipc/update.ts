@@ -1,4 +1,5 @@
 import type {
+  ManualUpdateAction,
   UpdateCommandResult,
   UpdateInstallAndRestartInput,
   UpdateInstallPreparation,
@@ -15,6 +16,7 @@ export interface UpdateApiContract {
   defer(): Promise<UpdateCommandResult>
   ignoreVersion(): Promise<UpdateCommandResult>
   openManualInstaller(): Promise<UpdateManualInstallerResult>
+  manualAction(input: ManualUpdateAction): Promise<UpdateCommandResult>
   prepareInstall(): Promise<UpdateInstallPreparation>
   installAndRestart(input: UpdateInstallAndRestartInput): Promise<UpdateCommandResult>
   onSnapshotChanged(callback: (event: UpdateSnapshotChangedEvent) => void): () => void

@@ -81,6 +81,53 @@ describe('update store', () => {
     canInstallAutomatically: true,
   }
 
+  describe('initial installation failure', () => {
+    const failure: UpdateSnapshot = {
+      ...ready,
+      error: { code: 'install_failed', userMessage: '上次自动安装失败', retryable: true },
+    }
+
+    beforeEach(() => {
+      useUpdateStore.setState(useUpdateStore.getInitialState(), true)
+    })
+
+    it('opens the panel when hydration returns a previous failure', async () => {
+      const getSnapshot = vi.fn().mockResolvedValue(failure)
+      vi.stubGlobal('window', { cclinkStudio: { update: { getSnapshot } } })
+
+      await useUpdateStore.getState().hydrate()
+
+      expect(useUpdateStore.getState()).toMatchObject({
+        hydrated: true,
+        snapshot: failure,
+        panelOpen: true,
+      })
+      useUpdateStore.getState().closePanel()
+      await useUpdateStore.getState().hydrate()
+      expect(useUpdateStore.getState().panelOpen).toBe(false)
+    })
+
+    it('opens once for the first pushed snapshot after hydration fails', async () => {
+      const getSnapshot = vi.fn().mockRejectedValue(new Error('no handler'))
+      vi.stubGlobal('window', { cclinkStudio: { update: { getSnapshot } } })
+      const store = useUpdateStore.getState()
+      await expect(store.hydrate()).rejects.toThrow('no handler')
+      expect(useUpdateStore.getState()).toMatchObject({ hydrated: false, panelOpen: false })
+
+      store.setSnapshot(failure)
+      expect(useUpdateStore.getState()).toMatchObject({ hydrated: true, panelOpen: true })
+      store.closePanel()
+      store.setSnapshot({ ...failure })
+      expect(useUpdateStore.getState().panelOpen).toBe(false)
+    })
+
+    it('does not interrupt an active installation with a previous failure', () => {
+      useUpdateStore.setState({ installBusy: true })
+      useUpdateStore.getState().setSnapshot(failure)
+      expect(useUpdateStore.getState()).toMatchObject({ hydrated: true, panelOpen: false })
+    })
+  })
+
   function setupInstall(impacts: UpdateInstallPreparation['impacts'] = []) {
     useUpdateStore.setState({ snapshot: ready, panelOpen: false })
     const ok = !impacts.some((impact) => impact.severity === 'blocked')

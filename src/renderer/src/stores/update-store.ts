@@ -8,7 +8,12 @@ import {
 } from '../features/update/update-tasks'
 import { getWorkspaceOwnerRevision } from '../utils/workspace-state'
 import { create } from 'zustand'
-import type { UpdateCommandResult, UpdateSnapshot, UpdateInstallPreparation } from '@shared/update'
+import type {
+  ManualUpdateAction,
+  UpdateCommandResult,
+  UpdateSnapshot,
+  UpdateInstallPreparation,
+} from '@shared/update'
 
 const initialSnapshot: UpdateSnapshot = {
   schemaVersion: 1,
@@ -45,6 +50,7 @@ interface UpdateState {
   cancelDownload: () => Promise<UpdateCommandResult>
   defer: () => Promise<UpdateCommandResult>
   ignoreVersion: () => Promise<UpdateCommandResult>
+  manualAction: (action: ManualUpdateAction['action']) => Promise<void>
   openManualInstaller: () => Promise<boolean>
 }
 
@@ -58,6 +64,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
     if (
       snapshot.phase !== 'readyToInstall' ||
       !snapshot.canInstallAutomatically ||
+      snapshot.readyCheck === 'checking' ||
       installBusy ||
       manualInstallerBusy
     )
@@ -174,19 +181,34 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
     installPreparation: null,
     installBusy: false,
     setSnapshot: (snapshot) =>
-      set((state) => ({
-        snapshot,
-        hydrated: true,
-        panelOpen: isAutomaticInstallPhase(snapshot.phase)
-          ? false
-          : state.panelOpen || (isAutomaticInstallPhase(state.snapshot.phase) && !!snapshot.error),
-      })),
+      set((state) => {
+        const initialFailure =
+          !state.hydrated &&
+          !state.installBusy &&
+          snapshot.phase === 'readyToInstall' &&
+          snapshot.error?.code === 'install_failed'
+        return {
+          snapshot,
+          hydrated: true,
+          panelOpen: isAutomaticInstallPhase(snapshot.phase)
+            ? false
+            : state.panelOpen ||
+              initialFailure ||
+              (isAutomaticInstallPhase(state.snapshot.phase) && !!snapshot.error),
+        }
+      }),
     openPanel: () => {
       if (!get().installBusy && !isAutomaticInstallPhase(get().snapshot.phase))
         set({ panelOpen: true, manualInstallerError: null })
     },
     closePanel: () => {
-      if (!get().installBusy && !isAutomaticInstallPhase(get().snapshot.phase)) {
+      if (
+        !get().installBusy &&
+        !get().manualInstallerBusy &&
+        !get().snapshot.manualVerifying &&
+        !isAutomaticInstallPhase(get().snapshot.phase)
+      ) {
+        if (get().snapshot.manualGuide) void get().defer()
         const hadConfirmation = Boolean(get().installPreparation?.confirmationToken)
         set({ panelOpen: false, manualInstallerError: null, installPreparation: null })
         if (hadConfirmation) void window.cclinkStudio.update.defer().catch(() => undefined)
@@ -200,8 +222,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
       const snapshot = await window.cclinkStudio.update.getSnapshot()
       if (get().snapshot !== previous) return
       get().setSnapshot(snapshot)
-      if (snapshot.phase === 'readyToInstall' && snapshot.error?.code === 'install_failed')
-        get().openPanel()
     },
     check: async () => apply(await window.cclinkStudio.update.check()),
     startDownload: async () => apply(await window.cclinkStudio.update.startDownload()),
@@ -212,16 +232,35 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
     cancelDownload: async () => apply(await window.cclinkStudio.update.cancelDownload()),
     defer: async () => apply(await window.cclinkStudio.update.defer()),
     ignoreVersion: async () => apply(await window.cclinkStudio.update.ignoreVersion()),
-    openManualInstaller: async () => {
+    manualAction: async (action) => {
+      const guideId = get().snapshot.manualGuide?.id
+      if (!guideId || get().manualInstallerBusy) return
       set({ manualInstallerBusy: true, manualInstallerError: null })
+      try {
+        const result = await window.cclinkStudio.update.manualAction({ action, guideId })
+        set({
+          snapshot: result.snapshot,
+          panelOpen: !isAutomaticInstallPhase(result.snapshot.phase),
+        })
+      } catch {
+        set({ manualInstallerError: '未能确认工作现场，请重新检查。' })
+      } finally {
+        set({ manualInstallerBusy: false })
+      }
+    },
+    openManualInstaller: async () => {
+      if (get().manualInstallerBusy) return false
+      set({ manualInstallerBusy: true, manualInstallerError: null, installPreparation: null })
       try {
         const result = await window.cclinkStudio.update.openManualInstaller()
         set({
           snapshot: result.snapshot,
-          manualInstallerError:
-            result.snapshot.phase === 'readyToInstall' ? (result.error?.userMessage ?? null) : null,
+          manualInstallerError: result.snapshot.error ? null : (result.error?.userMessage ?? null),
         })
         return result.ok
+      } catch {
+        set({ manualInstallerError: '未能确认安装包打开结果，请重试。' })
+        return false
       } finally {
         set({ manualInstallerBusy: false })
       }

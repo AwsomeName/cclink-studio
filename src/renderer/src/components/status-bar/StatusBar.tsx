@@ -93,7 +93,10 @@ export function StatusBar(): React.ReactElement {
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)
   const installAndRestart = useUpdateStore((state) => state.installAndRestart)
   const installBusy = useUpdateStore((state) => state.installBusy)
-  const updating = installBusy || isAutomaticInstallPhase(updateSnapshot.phase)
+  const updating =
+    updateSnapshot.readyCheck === 'checking' ||
+    installBusy ||
+    isAutomaticInstallPhase(updateSnapshot.phase)
   const updateLabel =
     installBusy && updateSnapshot.phase === 'readyToInstall'
       ? '检查工作台…'
@@ -412,7 +415,9 @@ function getUpdateStatusLabel(
       return '校验更新中…'
     case 'readyToInstall':
       if (!snapshot.canInstallAutomatically) return '更新已下载'
-      return snapshot.error ? '重试安装' : '安装并重启'
+      return snapshot.error && !snapshot.readyCheck && !snapshot.newerRelease
+        ? '重试安装'
+        : '安装并重启'
     case 'checkingInstaller':
       return '1/3 校验安装包 · 完成后重启'
     case 'copyingUpdate':

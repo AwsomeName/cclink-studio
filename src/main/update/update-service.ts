@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
+import { dirname } from 'node:path'
 import type {
+  InstallationTrust,
+  ManualUpdateAction,
   UpdateArchitecture,
   UpdateCommandResult,
   UpdateErrorCode,
@@ -57,12 +60,21 @@ export interface UpdateServiceOptions {
   automaticChecks?: boolean
   firstCheckDelayMs?: number
   checkIntervalMs?: number
+  installationTrust?: InstallationTrust
+  installedInApplications?: boolean
+  currentAppFolderLabel?: UpdateSnapshot['currentAppFolderLabel']
   dmgInspector?: VerifiedDmgInspector
   openPath?: (path: string) => Promise<string>
   installer?: UpdateInstaller
   installLifecycle?: UpdateInstallLifecycle
   confirmOpenWithUnsavedWork?: (failureCode: UpdateInstallFlushFailureCode) => Promise<boolean>
   pendingInstallStartup?: boolean
+}
+
+class WorkChanged extends Error {
+  constructor(readonly impacts: UpdateInstallPreparation['impacts']) {
+    super('Work changed during final save')
+  }
 }
 
 class UpdateOperationError extends Error {
@@ -85,6 +97,8 @@ export class UpdateService {
   private readonly checkIntervalMs: number
   private readonly updateCache: UpdateCache
   private resolvedRelease: ResolvedUpdateRelease | null = null
+  private newerRelease: ResolvedUpdateRelease | null = null
+  private manualActionBusy = false
   private verifiedUpdate: RestoredVerifiedUpdate | null = null
   private checkPromise: Promise<UpdateCommandResult> | null = null
   private checkController: AbortController | null = null
@@ -123,6 +137,7 @@ export class UpdateService {
       architecture: options.architecture,
       systemVersion: options.systemVersion,
     })
+    const installationTrust = options.installationTrust ?? 'unknown'
     this.snapshot = parseUpdateSnapshot({
       schemaVersion: 1,
       phase: options.provider.id === 'noop' ? 'disabled' : 'idle',
@@ -134,7 +149,14 @@ export class UpdateService {
       lastCheckedAt: null,
       ignoredVersion: null,
       error: null,
-      canInstallAutomatically: Boolean(options.installer && options.installLifecycle),
+      installationTrust,
+      installedInApplications: options.installedInApplications ?? false,
+      currentAppFolderLabel: options.currentAppFolderLabel ?? null,
+      newerRelease: null,
+      readyCheck: null,
+      manualGuide: null,
+      canInstallAutomatically:
+        installationTrust === 'official' && Boolean(options.installer && options.installLifecycle),
     })
   }
 
@@ -175,11 +197,16 @@ export class UpdateService {
             .catch(() => null)
           if (stale()) return
           this.verifiedUpdate = restored
+          this.newerRelease = null
+          this.resolvedRelease = null
           this.setSnapshot({
             ...this.snapshot,
             phase: 'readyToInstall',
             operationId: randomUUID(),
             availableRelease: restored.releaseSummary,
+            newerRelease: null,
+            readyCheck: null,
+            manualGuide: null,
             progress: null,
             error: previousFailure
               ? { code: 'install_failed', userMessage: previousFailure, retryable: true }
@@ -226,7 +253,11 @@ export class UpdateService {
   }
 
   private get installInProgress(): boolean {
-    return isAutomaticInstallPhase(this.snapshot.phase)
+    return (
+      isAutomaticInstallPhase(this.snapshot.phase) ||
+      this.manualActionBusy ||
+      !!this.manualInstallerPromise
+    )
   }
 
   private scheduleBackupCleanup(): void {
@@ -293,12 +324,16 @@ export class UpdateService {
     const cached = this.verifiedUpdate
     this.resolvedRelease = null
     this.verifiedUpdate = null
+    this.newerRelease = null
     this.updateCache.setTrack(track)
     this.setSnapshot({
       ...this.snapshot,
       phase: this.options.provider.id === 'noop' ? 'disabled' : 'idle',
       operationId: null,
       track,
+      newerRelease: null,
+      readyCheck: null,
+      manualGuide: null,
       availableRelease: null,
       progress: null,
       lastCheckedAt: null,
@@ -318,9 +353,13 @@ export class UpdateService {
     if (this.pendingInstallStartup) return Promise.resolve(this.result(false))
     if (this.installInProgress) return Promise.resolve(this.result(false))
     if (this.checkPromise) return this.checkPromise
-    if (this.snapshot.phase === 'readyToInstall') {
-      return Promise.resolve(this.result(true))
-    }
+    if (
+      this.stopped ||
+      this.snapshot.manualGuide ||
+      (!manual && this.snapshot.error?.packageFailure)
+    )
+      return Promise.resolve(this.result(false))
+    const ready = this.snapshot.phase === 'readyToInstall' ? this.verifiedUpdate : null
     if (this.snapshot.phase === 'downloading' || this.snapshot.phase === 'verifying') {
       return Promise.resolve(this.result(false))
     }
@@ -332,18 +371,19 @@ export class UpdateService {
             lastCheckedAt: this.snapshot.lastCheckedAt,
           }
         : null
-    const operationId = randomUUID()
+    const operationId = ready ? this.snapshot.operationId! : randomUUID()
     this.checkController = new AbortController()
     this.setSnapshot({
       ...this.snapshot,
-      phase: 'checking',
+      phase: ready ? 'readyToInstall' : 'checking',
+      readyCheck: ready ? 'checking' : null,
       operationId,
-      availableRelease: fallback?.summary ?? null,
+      availableRelease: ready?.releaseSummary ?? fallback?.summary ?? null,
       progress: null,
       error: null,
     })
 
-    this.checkPromise = this.performCheck(operationId, manual, fallback).finally(() => {
+    this.checkPromise = this.performCheck(operationId, manual, fallback, ready).finally(() => {
       this.checkPromise = null
       this.checkController = null
     })
@@ -357,37 +397,43 @@ export class UpdateService {
       this.snapshot.phase === 'failed' &&
       Boolean(this.snapshot.availableRelease) &&
       this.snapshot.error?.retryable
-    if ((this.snapshot.phase !== 'available' && !canRetryDownload) || !this.resolvedRelease) {
+    if (this.checkPromise || this.installInProgress || this.snapshot.manualGuide)
       return Promise.resolve(this.result(false))
-    }
+    const replacing = this.snapshot.phase === 'readyToInstall'
+    const release = replacing ? this.newerRelease : this.resolvedRelease
+    if ((!replacing && this.snapshot.phase !== 'available' && !canRetryDownload) || !release)
+      return Promise.resolve(this.result(false))
 
-    const operationId = this.snapshot.operationId ?? randomUUID()
+    this.installConfirmation = null
+    const operationId = replacing ? randomUUID() : (this.snapshot.operationId ?? randomUUID())
     this.downloadController = new AbortController()
     this.setSnapshot({
       ...this.snapshot,
       phase: 'downloading',
+      availableRelease: summarizeRelease(release),
+      readyCheck: null,
+      newerRelease: null,
       operationId,
       progress: {
         fraction: 0,
         downloadedBytes: 0,
-        totalBytes: this.resolvedRelease.assets.dmg.size,
+        totalBytes: release.assets.dmg.size,
         bytesPerSecond: 0,
       },
       error: null,
     })
-    this.downloadPromise = this.performDownload(
-      operationId,
-      this.resolvedRelease,
-      this.resolvedRelease.assets.dmg,
-    ).finally(() => {
-      this.downloadPromise = null
-      this.downloadController = null
-    })
+    this.downloadPromise = this.performDownload(operationId, release, release.assets.dmg).finally(
+      () => {
+        this.downloadPromise = null
+        this.downloadController = null
+      },
+    )
     return this.downloadPromise
   }
 
   async cancelDownload(): Promise<UpdateCommandResult> {
     if (!this.downloadPromise || !this.downloadController) return this.result(false)
+    if (this.snapshot.phase !== 'downloading') return this.result(false)
     this.downloadController.abort()
     return this.downloadPromise
   }
@@ -395,6 +441,8 @@ export class UpdateService {
   defer(): UpdateCommandResult {
     if (this.snapshot.phase === 'readyToInstall' && !this.installInProgress) {
       this.installConfirmation = null
+      if (this.snapshot.manualGuide)
+        this.setSnapshot({ ...this.snapshot, manualGuide: null, error: null })
       return this.result(true)
     }
     if (this.snapshot.phase !== 'available') return this.result(false)
@@ -426,14 +474,15 @@ export class UpdateService {
   }
 
   openManualInstaller(): Promise<UpdateManualInstallerResult> {
-    if (this.installInProgress)
+    if (this.manualInstallerPromise) return this.manualInstallerPromise
+    if (this.stopped || this.installInProgress || this.checkPromise)
       return Promise.resolve(
         this.manualInstallerResult(
           false,
           new UpdateOperationError('install_blocked', '正在准备自动安装，请等待', false),
         ),
       )
-    if (this.manualInstallerPromise) return this.manualInstallerPromise
+    this.installConfirmation = null
     this.manualInstallerPromise = this.performOpenManualInstaller().finally(() => {
       this.manualInstallerPromise = null
     })
@@ -445,6 +494,8 @@ export class UpdateService {
     const operationId = this.snapshot.operationId
     if (
       this.snapshot.phase !== 'readyToInstall' ||
+      !this.snapshot.canInstallAutomatically ||
+      this.checkPromise ||
       !this.options.installer ||
       !this.options.installLifecycle ||
       this.installInProgress ||
@@ -464,19 +515,7 @@ export class UpdateService {
         snapshot: this.getSnapshot(),
       }
     }
-    let impacts: UpdateInstallPreparation['impacts']
-    try {
-      impacts = await this.options.installLifecycle.inspect()
-    } catch {
-      impacts = [
-        {
-          kind: 'long_task',
-          severity: 'blocked',
-          label: '无法确认工作现场',
-          detail: '工作台未响应；当前版本不会退出，请稍后重试。',
-        },
-      ]
-    }
+    const impacts = await inspectWork(this.options.installLifecycle)
     const ok =
       !impacts.some((impact) => impact.severity === 'blocked') &&
       this.snapshot.phase === 'readyToInstall' &&
@@ -499,6 +538,8 @@ export class UpdateService {
     const confirmation = this.installConfirmation
     this.installConfirmation = null
     if (
+      !this.snapshot.canInstallAutomatically ||
+      this.checkPromise ||
       !confirmation ||
       confirmation.token !== input.confirmationToken ||
       confirmation.expiresAt < Date.now() ||
@@ -568,19 +609,7 @@ export class UpdateService {
       await assertReady()
       await staged.arm()
       await assertReady()
-      this.setSnapshot({ ...this.snapshot, phase: 'savingWorkspace' })
-      try {
-        releaseWorkGuard = await lifecycle.acquire?.()
-      } catch {
-        throw new UpdateOperationError(
-          'install_blocked',
-          '有任务刚刚开始，请等待任务结束后重试安装。',
-          true,
-        )
-      }
-      await assertReady()
-      await flushInstallWorkspace(lifecycle)
-      await assertReady()
+      releaseWorkGuard = await this.guardFinalSave(lifecycle, assertReady)
       await staged.commit()
       this.setSnapshot({ ...this.snapshot, phase: 'installing' })
       lifecycle.quit()
@@ -602,19 +631,52 @@ export class UpdateService {
         error instanceof UpdateAssetVerificationError || error instanceof UpdateOperationError
           ? error.message
           : '自动安装准备失败（可能没有替换权限）；当前版本未退出，可重试或打开安装包'
-      const invalidAsset = isInvalidUpdateAsset(code)
+      const invalidAsset = isInvalidUpdateAsset(code, error)
       if (invalidAsset && this.verifiedUpdate) {
         await this.updateCache.invalidate(this.verifiedUpdate).catch(() => undefined)
         this.verifiedUpdate = null
       }
-      if (invalidAsset) this.resolvedRelease = null
+      if (invalidAsset) {
+        this.resolvedRelease = null
+        this.newerRelease = null
+      }
       this.setSnapshot({
         ...this.snapshot,
         phase: invalidAsset ? 'failed' : 'readyToInstall',
         availableRelease: invalidAsset ? null : this.snapshot.availableRelease,
-        error: { code, userMessage: message, retryable: true },
+        newerRelease: invalidAsset ? null : this.snapshot.newerRelease,
+        error: invalidAsset
+          ? packageError(code, message, this.snapshot.availableRelease!, true)
+          : { code, userMessage: message, retryable: true },
       })
       return this.result(false)
+    }
+  }
+
+  /** Freeze input and new work only during the final persistence barrier for either exit path. */
+  private async guardFinalSave(
+    lifecycle: UpdateInstallLifecycle,
+    assertReady: () => Promise<void>,
+  ) {
+    this.setSnapshot({ ...this.snapshot, phase: 'savingWorkspace', manualGuide: null, error: null })
+    let release: (() => void) | undefined
+    try {
+      release = await lifecycle.acquire?.()
+    } catch {
+      throw new UpdateOperationError(
+        'install_blocked',
+        '有任务刚刚开始，请等待任务结束后重试安装。',
+        true,
+      )
+    }
+    try {
+      await assertReady()
+      await flushInstallWorkspace(lifecycle)
+      await assertReady()
+      return release
+    } catch (error) {
+      release?.()
+      throw error
     }
   }
 
@@ -633,44 +695,21 @@ export class UpdateService {
       )
     }
 
-    this.setSnapshot({ ...this.snapshot, error: null })
+    this.setSnapshot({
+      ...this.snapshot,
+      error: null,
+      manualGuide: null,
+      readyCheck: null,
+      manualVerifying: true,
+    })
     try {
-      this.verifiedUpdate = await this.updateCache.revalidate(candidate)
+      const verified = await this.updateCache.revalidate(candidate)
       await this.options.dmgInspector.verify({
-        dmgPath: this.verifiedUpdate.filePath,
-        expectedVersion: this.verifiedUpdate.record.manifest.version,
+        dmgPath: verified.filePath,
+        expectedVersion: verified.record.manifest.version,
       })
     } catch (error) {
-      const failure = verificationFailure('安装包校验', error)
-      logVerificationFailure(this.snapshot.operationId, failure)
-      const invalidAsset = isInvalidUpdateAsset(failure.code)
-      const mapped = new UpdateOperationError(
-        failure.code,
-        failure.message,
-        // A build without the official signature fails identically on every attempt.
-        failure.code !== 'install_blocked' &&
-          (!invalidAsset || failure.code === 'download_corrupt'),
-      )
-      if (invalidAsset) {
-        await this.updateCache.invalidate(candidate).catch(() => undefined)
-        this.verifiedUpdate = null
-        this.resolvedRelease = null
-        this.setSnapshot({
-          ...this.snapshot,
-          phase: 'failed',
-          operationId: this.snapshot.operationId ?? randomUUID(),
-          availableRelease: null,
-          progress: null,
-          error: { code: mapped.code, userMessage: mapped.message, retryable: mapped.retryable },
-        })
-      } else {
-        this.setSnapshot({
-          ...this.snapshot,
-          phase: 'readyToInstall',
-          error: { code: mapped.code, userMessage: mapped.message, retryable: mapped.retryable },
-        })
-      }
-      return this.manualInstallerResult(false, mapped)
+      return this.manualVerificationFailure(error, candidate)
     }
 
     if (this.options.installLifecycle) {
@@ -692,6 +731,7 @@ export class UpdateService {
           this.setSnapshot({
             ...this.snapshot,
             phase: 'readyToInstall',
+            manualVerifying: false,
             error: { code: mapped.code, userMessage: mapped.message, retryable: mapped.retryable },
           })
           return this.manualInstallerResult(false, mapped)
@@ -699,25 +739,156 @@ export class UpdateService {
       }
     }
 
+    // A save failure can leave a confirmation dialog open indefinitely. Rebind the
+    // file to the same manifest and bytes immediately before handing it to Finder.
+    try {
+      await this.updateCache.revalidate(candidate)
+    } catch (error) {
+      return this.manualVerificationFailure(error, candidate)
+    }
+    if (this.stopped)
+      return this.manualInstallerResult(
+        false,
+        new UpdateOperationError('install_blocked', '更新服务已停止', false),
+      )
     let openError = ''
     try {
-      openError = await this.options.openPath(this.verifiedUpdate.filePath)
+      openError = await this.options.openPath(candidate.filePath)
     } catch {
       openError = 'openPath failed'
     }
     if (openError) {
-      return this.manualInstallerResult(
-        false,
-        new UpdateOperationError('install_failed', 'macOS 未能打开更新安装包，请重试', true),
+      const mapped = new UpdateOperationError(
+        'install_failed',
+        'macOS 未能打开更新安装包，请重试',
+        true,
       )
+      this.setSnapshot({
+        ...this.snapshot,
+        manualVerifying: false,
+        error: {
+          code: mapped.code,
+          userMessage: mapped.message,
+          retryable: true,
+          packageFailure: 'open',
+        },
+      })
+      return this.manualInstallerResult(false, mapped)
     }
+    if (!this.snapshot.canInstallAutomatically && this.options.installLifecycle && !this.stopped) {
+      const impacts = await inspectWork(this.options.installLifecycle)
+      this.showManualGuide(impacts)
+    } else this.setSnapshot({ ...this.snapshot, manualVerifying: false })
     return this.manualInstallerResult(true, null)
+  }
+
+  private async manualVerificationFailure(
+    error: unknown,
+    candidate: RestoredVerifiedUpdate,
+  ): Promise<UpdateManualInstallerResult> {
+    const failure = verificationFailure('安装包校验', error)
+    logVerificationFailure(this.snapshot.operationId, failure)
+    const invalidAsset = isInvalidUpdateAsset(failure.code, failure)
+    const mapped = packageError(
+      failure.code,
+      failure.message,
+      candidate.releaseSummary,
+      invalidAsset,
+    )
+    if (invalidAsset) {
+      await this.updateCache.invalidate(candidate).catch(() => undefined)
+      this.verifiedUpdate = null
+      this.resolvedRelease = null
+      this.newerRelease = null
+    }
+    this.setSnapshot({
+      ...this.snapshot,
+      phase: invalidAsset ? 'failed' : 'readyToInstall',
+      manualVerifying: false,
+      availableRelease: invalidAsset ? null : candidate.releaseSummary,
+      newerRelease: invalidAsset ? null : this.snapshot.newerRelease,
+      error: mapped,
+    })
+    return this.manualInstallerResult(
+      false,
+      new UpdateOperationError(mapped.code, mapped.userMessage, mapped.retryable),
+    )
+  }
+
+  private showManualGuide(
+    impacts: UpdateInstallPreparation['impacts'],
+    confirm = false,
+    error: UpdateSnapshot['error'] = null,
+  ) {
+    this.setSnapshot({
+      ...this.snapshot,
+      phase: 'readyToInstall',
+      error,
+      manualVerifying: false,
+      manualGuide: {
+        id: randomUUID(),
+        step: impacts.length ? 'work' : confirm ? 'confirm' : 'guide',
+        impacts,
+      },
+    })
+  }
+
+  async manualAction({ action, guideId }: ManualUpdateAction): Promise<UpdateCommandResult> {
+    const guide = this.snapshot.manualGuide
+    const lifecycle = this.options.installLifecycle
+    if (
+      !guide ||
+      guide.id !== guideId ||
+      !lifecycle ||
+      this.stopped ||
+      this.installInProgress ||
+      this.snapshot.phase !== 'readyToInstall' ||
+      !this.verifiedUpdate ||
+      this.snapshot.canInstallAutomatically ||
+      (action === 'requestQuit' && guide.step !== 'guide') ||
+      ((action === 'back' || action === 'confirmQuit') && guide.step !== 'confirm')
+    )
+      return this.result(false)
+    this.manualActionBusy = true
+    let release: (() => void) | undefined
+    try {
+      const impacts = await inspectWork(lifecycle)
+      if (this.stopped) return this.result(false)
+      if (impacts.length || action !== 'confirmQuit') {
+        this.showManualGuide(impacts, action === 'requestQuit')
+        return this.result(true)
+      }
+      release = await this.guardFinalSave(lifecycle, async () => {
+        const changed = await inspectWork(lifecycle)
+        if (this.stopped || changed.length) throw new WorkChanged(changed)
+      })
+      lifecycle.quit()
+      return this.result(true)
+    } catch (error) {
+      release?.()
+      if (error instanceof WorkChanged) {
+        this.showManualGuide(error.impacts)
+        return this.result(false)
+      }
+      this.showManualGuide(await inspectWork(lifecycle), false, {
+        code: 'install_blocked',
+        retryable: true,
+        userMessage:
+          error instanceof UpdateOperationError
+            ? error.message
+            : '工作现场已变化，当前版本未退出，请重新检查。',
+      })
+      return this.result(false)
+    } finally {
+      this.manualActionBusy = false
+    }
   }
 
   private async performCheck(
     operationId: string,
     manual: boolean,
     fallback: AvailableReleaseFallback | null,
+    ready: RestoredVerifiedUpdate | null,
   ): Promise<UpdateCommandResult> {
     try {
       const result = await this.options.provider.check({
@@ -728,6 +899,25 @@ export class UpdateService {
       })
       if (this.stopped || this.snapshot.operationId !== operationId) return this.result(false)
       const checkedAt = new Date().toISOString()
+      if (ready) {
+        if (result.status === 'disabled')
+          throw new UpdateOperationError('provider_unavailable', '更新服务暂时不可用', true)
+        const candidate =
+          result.status === 'available' &&
+          compareStableVersions(result.release.manifest.version, ready.record.manifest.version) > 0
+            ? result.release
+            : null
+        if (candidate) this.assertSystemVersion(candidate)
+        this.newerRelease = candidate
+        this.setSnapshot({
+          ...this.snapshot,
+          newerRelease: candidate ? summarizeRelease(candidate) : null,
+          readyCheck: candidate || !manual ? null : 'latest',
+          lastCheckedAt: checkedAt,
+          error: null,
+        })
+        return this.result(true)
+      }
       if (result.status === 'disabled') {
         this.resolvedRelease = null
         this.setSnapshot({
@@ -755,18 +945,7 @@ export class UpdateService {
         return this.result(true)
       }
 
-      if (
-        compareStableVersions(
-          normalizeSystemVersion(this.options.systemVersion),
-          normalizeSystemVersion(result.release.manifest.minimumSystemVersion),
-        ) < 0
-      ) {
-        throw new UpdateOperationError(
-          'unsupported_system',
-          `新版本需要 macOS ${result.release.manifest.minimumSystemVersion} 或更高版本`,
-          false,
-        )
-      }
+      this.assertSystemVersion(result.release)
       this.resolvedRelease = result.release
       const ignored = this.snapshot.ignoredVersion === result.release.manifest.version
       this.setSnapshot({
@@ -783,7 +962,13 @@ export class UpdateService {
       if (this.stopped) return this.result(false)
       if (this.snapshot.operationId !== operationId) return this.result(false)
       const mapped = mapOperationError(error, '检查更新失败')
-      if (fallback) {
+      if (ready) {
+        this.setSnapshot({
+          ...this.snapshot,
+          readyCheck: 'failed',
+          error: { code: mapped.code, userMessage: mapped.message, retryable: mapped.retryable },
+        })
+      } else if (fallback) {
         this.resolvedRelease = fallback.release
         this.setSnapshot({
           ...this.snapshot,
@@ -805,11 +990,27 @@ export class UpdateService {
     }
   }
 
+  private assertSystemVersion(release: ResolvedUpdateRelease): void {
+    if (
+      compareStableVersions(
+        normalizeSystemVersion(this.options.systemVersion),
+        normalizeSystemVersion(release.manifest.minimumSystemVersion),
+      ) < 0
+    ) {
+      throw new UpdateOperationError(
+        'unsupported_system',
+        `新版本需要 macOS ${release.manifest.minimumSystemVersion} 或更高版本`,
+        false,
+      )
+    }
+  }
+
   private async performDownload(
     operationId: string,
     release: ResolvedUpdateRelease,
     asset: ResolvedUpdateAsset,
   ): Promise<UpdateCommandResult> {
+    const previous = this.verifiedUpdate
     let partialPath: string | undefined
     let file: fs.FileHandle | null = null
     try {
@@ -848,8 +1049,8 @@ export class UpdateService {
       signal.throwIfAborted()
       const target = this.updateCache.createDownloadTarget(release, asset)
       const { directory: releaseDirectory, finalPath } = target
+      await this.updateCache.prepareDownload(releaseDirectory)
       partialPath = target.partialPath
-      await fs.mkdir(releaseDirectory, { recursive: true, mode: 0o700 })
       await this.assertDiskSpace(releaseDirectory, asset.size)
       await fs.rm(partialPath, { force: true })
 
@@ -857,8 +1058,8 @@ export class UpdateService {
       const timeout = setTimeout(() => timeoutController.abort(), DOWNLOAD_TIMEOUT_MS)
       let response: Response
       try {
-        response = await this.fetchImpl(asset.downloadUrl, {
-          redirect: 'follow',
+        response = await this.fetchDownload(asset.downloadUrl, {
+          redirect: 'manual',
           signal: AbortSignal.any([this.downloadController!.signal, timeoutController.signal]),
           headers: { 'User-Agent': 'CCLink-Studio-Updater' },
         })
@@ -878,7 +1079,7 @@ export class UpdateService {
         throw new UpdateOperationError('download_corrupt', '下载文件大小与更新清单不一致', true)
       }
 
-      file = await fs.open(partialPath, 'w', 0o600)
+      file = await fs.open(partialPath, 'wx', 0o600)
       const reader = response.body.getReader()
       const hash = createHash('sha256')
       let downloadedBytes = 0
@@ -894,7 +1095,8 @@ export class UpdateService {
         if (downloadedBytes + value.byteLength > asset.size) {
           throw new UpdateOperationError('download_corrupt', '下载文件超过清单声明大小', true)
         }
-        await file.write(value)
+        await file.writeFile(value)
+        signal.throwIfAborted()
         hash.update(value)
         downloadedBytes += value.byteLength
         const now = Date.now()
@@ -916,6 +1118,7 @@ export class UpdateService {
       await file.sync()
       await file.close()
       file = null
+      signal.throwIfAborted()
       this.setSnapshot({ ...this.snapshot, phase: 'verifying', progress: null })
 
       const fileStat = await fs.stat(partialPath)
@@ -928,7 +1131,16 @@ export class UpdateService {
       }
       await fs.rm(finalPath, { force: true })
       await fs.rename(partialPath, finalPath)
-      this.verifiedUpdate = await this.updateCache.commitVerified(release, asset, finalPath)
+      signal.throwIfAborted()
+      const committed = await this.updateCache.commitVerified(release, asset, finalPath)
+      if (signal.aborted || this.snapshot.operationId !== operationId) {
+        await this.updateCache.invalidate(committed)
+        signal.throwIfAborted()
+        return this.result(false)
+      }
+      this.verifiedUpdate = committed
+      this.resolvedRelease = null
+      this.newerRelease = null
       this.setSnapshot({
         ...this.snapshot,
         phase: 'readyToInstall',
@@ -936,12 +1148,37 @@ export class UpdateService {
         progress: null,
         error: null,
       })
+      if (previous && previous.filePath !== committed.filePath)
+        await this.updateCache.invalidate(previous).catch(() => undefined)
       return this.result(true)
     } catch (error) {
       await file?.close().catch(() => undefined)
       if (partialPath) await fs.rm(partialPath, { force: true }).catch(() => undefined)
       if (this.snapshot.operationId !== operationId) return this.result(false)
-      const mapped = mapOperationError(error, '下载更新失败')
+      const mapped = this.downloadController?.signal.aborted
+        ? new UpdateOperationError('download_cancelled', '下载已取消', true)
+        : mapOperationError(error, '下载更新失败')
+      if (previous) {
+        if (partialPath) await fs.rmdir(dirname(partialPath)).catch(() => undefined)
+        if (this.snapshot.operationId !== operationId) return this.result(false)
+        const cancelled = mapped.code === 'download_cancelled'
+        if (!mapped.retryable) this.newerRelease = null
+        this.setSnapshot({
+          ...this.snapshot,
+          phase: 'readyToInstall',
+          progress: null,
+          availableRelease: previous.releaseSummary,
+          newerRelease: this.newerRelease ? summarizeRelease(this.newerRelease) : null,
+          error: cancelled
+            ? null
+            : {
+                code: mapped.code,
+                userMessage: `v${release.manifest.version} 下载失败，已保留 v${previous.releaseSummary.version}。${mapped.message}`,
+                retryable: mapped.retryable,
+              },
+        })
+        return this.result(cancelled)
+      }
       if (mapped.code === 'download_cancelled') {
         this.setSnapshot({
           ...this.snapshot,
@@ -955,6 +1192,19 @@ export class UpdateService {
       this.fail(operationId, mapped)
       return this.result(false)
     }
+  }
+
+  private async fetchDownload(url: URL, init: RequestInit): Promise<Response> {
+    for (let hops = 0; hops <= 5; hops++) {
+      assertTrustedDownloadRedirect(url.href)
+      const response = await this.fetchImpl(url, init)
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response
+      const location = response.headers.get('location')
+      await response.body?.cancel()
+      if (!location) break
+      url = new URL(location, url)
+    }
+    throw new UpdateOperationError('release_invalid', '安装包下载跳转异常', false)
   }
 
   private async assertDiskSpace(directory: string, assetSize: number): Promise<void> {
@@ -973,6 +1223,7 @@ export class UpdateService {
       progress: null,
       error: {
         code: error.code,
+        ...(error.code === 'download_corrupt' ? { packageFailure: 'corrupt' as const } : {}),
         userMessage: error.message,
         retryable: error.retryable,
       },
@@ -1007,10 +1258,68 @@ export class UpdateService {
   }
 }
 
-function isInvalidUpdateAsset(code: UpdateErrorCode): boolean {
-  return ['download_corrupt', 'publisher_mismatch', 'release_invalid', 'unsupported_arch'].includes(
+function packageError(
+  code: UpdateErrorCode,
+  userMessage: string,
+  failedRelease: NonNullable<UpdateSnapshot['availableRelease']>,
+  invalid: boolean,
+): NonNullable<UpdateSnapshot['error']> {
+  const packageFailure =
+    code === 'download_corrupt'
+      ? 'corrupt'
+      : code === 'current_publisher_mismatch'
+        ? 'differentPublisher'
+        : code === 'publisher_mismatch'
+          ? 'publisher'
+          : invalid
+            ? 'rejected'
+            : code === 'install_blocked'
+              ? undefined
+              : 'incomplete'
+  return {
     code,
+    userMessage,
+    failedRelease,
+    packageFailure,
+    retryable: code !== 'install_blocked' && (!invalid || code === 'download_corrupt'),
+  }
+}
+
+async function inspectWork(lifecycle: UpdateInstallLifecycle) {
+  let impacts: UpdateInstallPreparation['impacts']
+  try {
+    impacts = await lifecycle.inspect()
+  } catch {
+    impacts = [
+      {
+        kind: 'long_task',
+        severity: 'blocked',
+        label: '无法确认工作现场',
+        detail: '工作台未响应；当前版本不会退出，请稍后重试。',
+      },
+    ]
+  }
+  return impacts
+}
+
+function isInvalidUpdateAsset(code: UpdateErrorCode, error?: unknown): boolean {
+  const diagnostic = error instanceof UpdateAssetVerificationError ? error.diagnostic : undefined
+  if (
+    code === 'verification_failed' &&
+    diagnostic &&
+    !diagnostic.timedOut &&
+    !diagnostic.signal &&
+    diagnostic.rejected
   )
+    return true
+
+  return [
+    'download_corrupt',
+    'publisher_mismatch',
+    'current_publisher_mismatch',
+    'release_invalid',
+    'unsupported_arch',
+  ].includes(code)
 }
 
 async function flushInstallWorkspace(lifecycle: UpdateInstallLifecycle): Promise<void> {
@@ -1073,7 +1382,7 @@ function assertTrustedDownloadRedirect(value: string): void {
     url.hostname === 'github.com' ||
     url.hostname === 'objects.githubusercontent.com' ||
     url.hostname === 'release-assets.githubusercontent.com'
-  if (url.protocol !== 'https:' || !trustedHost || url.username || url.password) {
+  if (url.protocol !== 'https:' || url.port || !trustedHost || url.username || url.password) {
     throw new UpdateOperationError('release_invalid', '下载重定向地址不受信任', false)
   }
 }

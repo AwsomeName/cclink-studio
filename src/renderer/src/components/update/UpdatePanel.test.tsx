@@ -337,3 +337,109 @@ function availableSnapshot(): UpdateSnapshot {
     error: null,
   }
 }
+
+describe('manual installation projection', () => {
+  beforeEach(() => {
+    updateState.panelOpen = true
+    updateState.installPreparation = null
+    updateState.manualInstallerBusy = false
+    updateState.snapshot = {
+      ...availableSnapshot(),
+      installationTrust: 'unofficial',
+      installedInApplications: true,
+      canInstallAutomatically: false,
+    }
+  })
+  const render = () => renderToStaticMarkup(<UpdatePanel />)
+  it.each(['official', 'unofficial', 'unknown'] as const)(
+    'projects %s without inferring trust from an unavailable helper',
+    (trust) => {
+      const snapshot = updateState.snapshot
+      snapshot.installationTrust = trust
+      snapshot.canInstallAutomatically = trust === 'official'
+      const available = render()
+      expect(available.includes('手工替换')).toBe(trust !== 'official')
+      expect(available.includes('非官方签名版本')).toBe(trust === 'unofficial')
+      expect(available.includes('暂时无法确认')).toBe(trust === 'unknown')
+      snapshot.phase = 'downloading'
+      snapshot.progress = { fraction: 0.5, totalBytes: 10, downloadedBytes: 5, bytesPerSecond: 2 }
+      expect(render().includes('当前不会自动退出')).toBe(trust !== 'official')
+      snapshot.phase = 'readyToInstall'
+      snapshot.progress = null
+      expect(render()).toContain('检查更新')
+      snapshot.newerRelease = {
+        ...snapshot.availableRelease!,
+        version: '0.1.39',
+        releaseNotes: 'new notes',
+      }
+      const newer = render()
+      expect(newer).toContain('下载 v0.1.39')
+      expect(newer).toContain(trust === 'official' ? '仍安装 v0.1.38' : '仍打开 v0.1.38 安装包')
+      expect(newer.match(/class="primary"/g)).toHaveLength(1)
+      expect(newer).not.toContain('Update notes')
+      expect(newer).toContain('new notes')
+    },
+  )
+  it.each([true, false])(
+    'separates work, instructions and final confirmation, inside Applications=%s',
+    (inside) => {
+      updateState.snapshot = {
+        ...updateState.snapshot,
+        phase: 'readyToInstall',
+        installedInApplications: inside,
+        currentAppFolderLabel: inside ? null : '下载',
+        manualGuide: {
+          id: 'a',
+          step: 'work',
+          impacts: [
+            {
+              kind: 'editor',
+              editorTabId: 'a',
+              severity: 'blocked',
+              label: 'a.md',
+              detail: '未保存',
+            },
+          ],
+        },
+      }
+      const work = render()
+      expect(work).toContain('查看')
+      expect(work).toContain('重新检查')
+      expect(work).not.toContain('在 Studio 内完成')
+      expect(work).not.toContain('退出 Studio</button>')
+      for (const step of ['guide', 'confirm'] as const) {
+        updateState.snapshot.manualGuide = { id: 'b', step, impacts: [] }
+        const html = render()
+        expect(html).toContain('CCLink Studio 开源版')
+        expect(html).toContain(step === 'guide' ? '在 Studio 内完成' : '退出并去替换')
+        expect(html.includes('「下载」')).toBe(!inside)
+        expect(html.includes('移到废纸篓')).toBe(!inside)
+        expect(html.match(/class="primary"/g)).toHaveLength(1)
+        expect(html).not.toContain('Update notes')
+      }
+    },
+  )
+  it.each([
+    ['corrupt', '安装包文件损坏或不完整', '重新下载'],
+    ['publisher', '安装包不是 CCLink 官方发布', '重新检查更新'],
+    ['differentPublisher', '安装包与当前应用的发布者不同', '重新检查更新'],
+    ['rejected', '安装包未通过 Apple 安全检查', '重新检查更新'],
+    ['incomplete', '安装包安全检查未完成', '重试检查'],
+    ['open', '没能打开安装包', '重试打开安装包'],
+  ] as const)('maps %s to one safe action', (packageFailure, title, button) => {
+    const keep = packageFailure === 'incomplete' || packageFailure === 'open'
+    updateState.snapshot.phase = keep ? 'readyToInstall' : 'failed'
+    updateState.snapshot.error = {
+      code: 'verification_failed',
+      userMessage: 'failure',
+      packageFailure,
+      retryable: keep,
+    }
+    const html = render()
+    expect(html).toContain(title)
+    expect(html).toContain(button)
+    expect(html.match(/class="primary"/g)).toHaveLength(1)
+    expect(html).not.toContain('Update notes')
+    if (packageFailure === 'differentPublisher') expect(html).not.toContain('不是 CCLink 官方发布')
+  })
+})

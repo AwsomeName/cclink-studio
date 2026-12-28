@@ -70,7 +70,22 @@ export class UpdateCache {
 
   async start(): Promise<void> {
     await fs.mkdir(this.options.cacheRoot, { recursive: true, mode: 0o700 })
+    await this.assertDirectory(this.options.cacheRoot)
     await this.cleanupPartialDownloads()
+  }
+
+  private async assertDirectory(path: string): Promise<void> {
+    const stat = await fs.lstat(path)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new UpdateAssetVerificationError('download_corrupt', '更新缓存目录无效，请重新下载')
+    }
+  }
+
+  async prepareDownload(directory: string): Promise<void> {
+    this.assertCacheDirectory(directory)
+    await this.assertDirectory(this.options.cacheRoot)
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 })
+    await this.assertDirectory(directory)
   }
 
   createDownloadTarget(
@@ -110,6 +125,7 @@ export class UpdateCache {
     const temporaryRecordPath = `${recordPath}.part`
     await fs.writeFile(temporaryRecordPath, `${JSON.stringify(record, null, 2)}\n`, {
       mode: 0o600,
+      flag: 'wx',
     })
     await fs.rename(temporaryRecordPath, recordPath)
     return {
@@ -120,6 +136,7 @@ export class UpdateCache {
   }
 
   async restore(): Promise<RestoredVerifiedUpdate | null> {
+    await this.assertDirectory(this.options.cacheRoot)
     const entries = await fs.readdir(this.options.cacheRoot, { withFileTypes: true })
     const candidates: Array<RestoredVerifiedUpdate & { directory: string }> = []
 
@@ -176,7 +193,7 @@ export class UpdateCache {
       return verified
     } catch (error) {
       if (error instanceof UpdateAssetVerificationError && error.code === 'download_corrupt') {
-        await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined)
+        await this.invalidate(candidate).catch(() => undefined)
       }
       throw error
     }
@@ -185,16 +202,24 @@ export class UpdateCache {
   async invalidate(candidate: RestoredVerifiedUpdate): Promise<void> {
     const directory = dirname(candidate.filePath)
     this.assertCacheDirectory(directory)
+    await this.assertDirectory(this.options.cacheRoot)
     await fs.rm(directory, { recursive: true, force: true })
   }
 
   private async verifyDirectory(directory: string): Promise<RestoredVerifiedUpdate> {
     let step = '缓存记录读取'
     try {
-      const rawRecord = await fs.readFile(join(directory, 'verified.json'), 'utf8')
+      await this.assertDirectory(this.options.cacheRoot)
+      await this.assertDirectory(directory)
+      const recordPath = join(directory, 'verified.json')
+      if (!(await fs.lstat(recordPath)).isFile())
+        throw new UpdateAssetVerificationError('download_corrupt', '更新缓存记录无效，请重新下载')
+      const rawRecord = await fs.readFile(recordPath, 'utf8')
       step = '缓存记录解析'
       const record = verifiedUpdateRecordSchema.parse(JSON.parse(rawRecord))
       if (
+        basename(directory) !==
+          `${record.manifest.version}-${record.architecture}-${record.manifestDigest.slice(0, 12)}` ||
         record.architecture !== this.options.architecture ||
         record.manifestDigest !== digestManifest(record.manifest) ||
         compareStableVersions(record.manifest.version, this.options.currentVersion) <= 0 ||

@@ -1,0 +1,182 @@
+.update-trust {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 7px;
+  height: 20px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 3px;
+  color: var(--titlebar-accent);
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.update-trust.official {
+  color: #22c55e;
+}
+.update-trust.unknown {
+  color: #eab308;
+}
+[data-theme='light'] .update-trust.official {
+  color: #15803d;
+}
+[data-theme='light'] .update-trust.unknown {
+  color: #9a6d00;
+}
+.update-settings-check {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.update-settings-check:hover {
+  background: var(--bg-hover);
+}
+.update-panel {
+  --notice-bg: rgba(0, 120, 212, 0.14);
+}
+[data-theme='light'] .update-panel {
+  --notice-bg: rgba(0, 120, 212, 0.08);
+}
+.update-notice,
+.update-warn {
+  padding: 11px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--notice-bg);
+}
+.update-warn {
+  border-color: #eab308;
+  background: rgba(234, 179, 8, 0.12);
+}
+[data-theme='light'] .update-warn {
+  border-color: #b48200;
+  background: rgba(180, 130, 0, 0.09);
+}
+.update-inline-hint,
+.update-impact-list li div span,
+.update-guide-steps li div span {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.update-verifying-row {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+}
+.update-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: update-spin 0.85s linear infinite;
+}
+@keyframes update-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.update-panel-header button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.update-guide-group > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.update-guide-group em {
+  font-weight: 400;
+  font-style: normal;
+}
+.update-guide-steps,
+.update-impact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+}
+.update-guide-steps li,
+.update-impact-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.update-guide-steps li + li,
+.update-impact-list li + li {
+  border-top: 1px solid var(--border-color);
+}
+.update-guide-steps li div,
+.update-impact-list li div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.update-step-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--notice-bg);
+  color: var(--titlebar-accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: 600;
+  font-size: 11px;
+}
+.update-guide-steps b {
+  color: var(--text-primary);
+}
+.update-guide-steps kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  font-size: 11px;
+}
+.update-impact-list li {
+  align-items: center;
+  justify-content: space-between;
+}
+.update-impact-list button {
+  flex: none;
+  color: var(--titlebar-accent);
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.update-impact-list button:hover {
+  text-decoration: underline;
+}
+@media (max-height: 780px) {
+  .update-panel-body:has(.update-guide-group) {
+    gap: 8px;
+    padding-block: 10px;
+  }
+  .update-guide-steps li {
+    padding-block: 6px;
+  }
+}

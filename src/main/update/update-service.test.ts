@@ -94,6 +94,7 @@ async function createService(
   result: UpdateProviderCheckResult,
   fetchImpl: (input: string | URL, init?: RequestInit) => Promise<Response>,
   manualInstaller: {
+    installationTrust?: UpdateServiceOptions['installationTrust']
     dmgInspector?: VerifiedDmgInspector
     openPath?: (path: string) => Promise<string>
     installer?: UpdateServiceOptions['installer']
@@ -439,7 +440,7 @@ describe('transactional automatic installation', () => {
     const { service, cacheRoot } = await createService(
       availableRelease(data),
       async () => downloadResponse(data),
-      { installer, installLifecycle: lifecycle },
+      { installationTrust: 'official', installer, installLifecycle: lifecycle },
     )
     await service.check()
     await service.startDownload()
@@ -1413,13 +1414,18 @@ describe('current App identity does not determine downloaded asset validity', ()
       const currentAppBundlePath = '/Applications/CCLink Studio 开源版.app'
       const runCommand = vi.fn(async (executable: string, args: string[]) => {
         expect(executable).toBe('/usr/bin/codesign')
+        if (args.at(-1) !== currentAppBundlePath)
+          throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })
         expect(args).toEqual(['--display', '--verbose=4', currentAppBundlePath])
-        return { stdout: '', stderr: 'Identifier=com.cclink.studio\nTeamIdentifier=\n' }
+        return {
+          stdout: '',
+          stderr: 'Identifier=com.cclink.studio\nSignature=adhoc\nTeamIdentifier=not set\n',
+        }
       })
       const verifier = new MacDmgVerifier({ currentAppBundlePath, runCommand })
       const staged = { arm: vi.fn(), commit: vi.fn(), cancel: vi.fn() }
       const stage = vi.fn(async (input: { dmgPath: string; expectedVersion: string }) => {
-        await verifier.verify(input)
+        await verifier.stage(input, '/unused/candidate.app')
         return staged
       })
       const openPath = vi.fn(async () => '')
@@ -1429,6 +1435,7 @@ describe('current App identity does not determine downloaded asset validity', ()
         availableRelease(data),
         async () => downloadResponse(data),
         {
+          installationTrust: 'official',
           dmgInspector: verifier,
           openPath,
           installer: { stage },
@@ -1454,14 +1461,14 @@ describe('current App identity does not determine downloaded asset validity', ()
           phase: 'readyToInstall',
           availableRelease: summary,
           error: {
-            code: 'install_blocked',
-            userMessage: expect.stringContaining('没有官方签名'),
-            retryable: mode !== 'manual',
+            code: mode === 'manual' ? 'verification_failed' : 'install_blocked',
+            userMessage: expect.stringContaining(mode === 'manual' ? '校验未完成' : '没有官方签名'),
+            retryable: true,
           },
         })
         await expect(fs.readFile(join(directory, 'studio-arm64.dmg'))).resolves.toEqual(data)
         await expect(fs.stat(join(directory, 'verified.json'))).resolves.toBeDefined()
-        expect(runCommand).toHaveBeenCalledOnce()
+        expect(runCommand).toHaveBeenCalledTimes(mode === 'manual' ? 2 : 1)
         expect(openPath).not.toHaveBeenCalled()
         expect(staged.arm).not.toHaveBeenCalled()
         expect(staged.commit).not.toHaveBeenCalled()
@@ -1481,3 +1488,382 @@ async function waitFor(predicate: () => boolean): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
+
+describe('refresh while a verified DMG is ready', () => {
+  const oldBytes = Buffer.from('previous installer')
+  const nextBytes = Buffer.from('a different installer')
+  const old = availableRelease(oldBytes)
+  const next = availableReleaseAtVersion(nextBytes, '1.2.5')
+  async function setup() {
+    const cacheRoot = await fs.mkdtemp(join(tmpdir(), 'cclink-ready-refresh-'))
+    temporaryDirectories.push(cacheRoot)
+    const check = vi.fn().mockResolvedValueOnce(old).mockResolvedValue(next)
+    const fetch = vi.fn().mockResolvedValueOnce(downloadResponse(oldBytes))
+    const openPath = vi.fn(async () => '')
+    const verify = vi.fn(async () => undefined)
+    const service = new UpdateService({
+      cacheRoot,
+      provider: { id: 'fixture', check },
+      currentVersion: '1.0.0',
+      architecture: 'arm64',
+      systemVersion: '15.0',
+      fetch,
+      automaticChecks: false,
+      installationTrust: 'unofficial',
+      dmgInspector: { verify },
+      openPath,
+    })
+    await service.start()
+    await service.check()
+    await service.startDownload()
+    const oldDirectory = await onlyReleaseDirectory(cacheRoot)
+    return { service, cacheRoot, check, fetch, verify, openPath, oldDirectory }
+  }
+  it('retains a usable handle during refresh, on failure, and when the remote is not newer', async () => {
+    const { service, check, verify, oldDirectory } = await setup()
+    check.mockResolvedValueOnce(old)
+    const pending = service.check()
+    expect(service.getSnapshot()).toMatchObject({
+      phase: 'readyToInstall',
+      readyCheck: 'checking',
+      availableRelease: { version: '1.2.3' },
+    })
+    expect((await pending).snapshot).toMatchObject({ readyCheck: 'latest', newerRelease: null })
+    check.mockRejectedValueOnce(Error('offline'))
+    const failure = await service.check()
+    expect(failure.snapshot).toMatchObject({
+      readyCheck: 'failed',
+      phase: 'readyToInstall',
+      availableRelease: { version: '1.2.3' },
+    })
+    expect((await service.openManualInstaller()).ok).toBe(true)
+    expect(verify).toHaveBeenCalledWith({
+      dmgPath: join(oldDirectory, 'studio-arm64.dmg'),
+      expectedVersion: '1.2.3',
+    })
+    await service.stop()
+  })
+  it.each(['cancel', 'network', 'hash', 'interrupted'] as const)(
+    'rolls back on %s, including across restart',
+    async (mode) => {
+      const { service, fetch, cacheRoot, oldDirectory, verify } = await setup()
+      const refreshed = await service.check(false)
+      expect(refreshed.snapshot).toMatchObject({
+        phase: 'readyToInstall',
+        availableRelease: { version: '1.2.3' },
+        newerRelease: { version: '1.2.5' },
+      })
+      expect(fetch).toHaveBeenCalledOnce()
+      if (mode === 'cancel' || mode === 'interrupted') {
+        fetch.mockImplementationOnce(
+          (_url, init) =>
+            new Promise((_resolve, reject) => {
+              init.signal.addEventListener('abort', () =>
+                reject(new DOMException('Aborted', 'AbortError')),
+              )
+            }),
+        )
+      } else if (mode === 'hash')
+        fetch.mockResolvedValueOnce(downloadResponse(Buffer.alloc(nextBytes.length)))
+      else fetch.mockRejectedValueOnce(Error('offline'))
+      const pending = service.startDownload()
+      expect(service.getSnapshot()).toMatchObject({
+        phase: 'downloading',
+        availableRelease: { version: '1.2.5' },
+        progress: { totalBytes: nextBytes.length },
+      })
+      if (mode === 'cancel' || mode === 'interrupted') {
+        await waitFor(() => fetch.mock.calls.length === 2)
+        if (mode === 'interrupted') await service.stop()
+        else await service.cancelDownload()
+      }
+      const result = await pending
+      expect(result.snapshot).toMatchObject({
+        phase: 'readyToInstall',
+        availableRelease: { version: '1.2.3', asset: { size: oldBytes.length } },
+        newerRelease: { version: '1.2.5' },
+      })
+      if (mode !== 'interrupted') {
+        expect((await service.openManualInstaller()).ok).toBe(true)
+        expect(verify).toHaveBeenCalledWith({
+          dmgPath: join(oldDirectory, 'studio-arm64.dmg'),
+          expectedVersion: '1.2.3',
+        })
+      }
+      await service.stop()
+      const restarted = serviceForCache(next, cacheRoot)
+      await restarted.start()
+      expect(restarted.getSnapshot()).toMatchObject({
+        phase: 'readyToInstall',
+        availableRelease: { version: '1.2.3' },
+        newerRelease: null,
+      })
+      await restarted.stop()
+    },
+  )
+  it('commits the new pair before clearing the previous version and restores only the new package', async () => {
+    const { service, cacheRoot, oldDirectory, fetch, verify } = await setup()
+    await service.check()
+    fetch.mockResolvedValueOnce(downloadResponse(nextBytes))
+    expect((await service.startDownload()).snapshot).toMatchObject({
+      phase: 'readyToInstall',
+      availableRelease: { version: '1.2.5' },
+      newerRelease: null,
+    })
+    expect(String(fetch.mock.calls[1][0])).toContain('/v1.2.5/')
+    await expect(fs.stat(oldDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
+    const directory = await onlyReleaseDirectory(cacheRoot)
+    await service.openManualInstaller()
+    expect(verify).toHaveBeenCalledWith({
+      dmgPath: join(directory, 'studio-arm64.dmg'),
+      expectedVersion: '1.2.5',
+    })
+    await service.stop()
+    const restarted = serviceForCache(next, cacheRoot)
+    await restarted.start()
+    expect(restarted.getSnapshot().availableRelease?.version).toBe('1.2.5')
+    await restarted.stop()
+  })
+})
+
+describe('manual update exit', () => {
+  const dirty = [{ kind: 'editor', severity: 'blocked', label: 'a.md', detail: '未保存' }] as const
+  async function setup() {
+    const data = Buffer.from('trusted')
+    const inspect = vi.fn().mockResolvedValue([])
+    const flush = vi.fn()
+    const quit = vi.fn()
+    const release = vi.fn()
+    const acquire = vi.fn(() => release)
+    const { service } = await createService(
+      availableRelease(data),
+      async () => downloadResponse(data),
+      {
+        dmgInspector: { verify: vi.fn() },
+        openPath: async () => '',
+        installLifecycle: { inspect, flush, quit, acquire },
+      },
+    )
+    await service.check()
+    await service.startDownload()
+    const act = (action: Parameters<UpdateService['manualAction']>[0]['action']) =>
+      service.manualAction({ action, guideId: service.getSnapshot().manualGuide!.id })
+    return { inspect, flush, quit, release, acquire, service, act }
+  }
+  it('requires clean work and two separate clicks, rejects stale confirmation and rechecks both clicks', async () => {
+    const { service, inspect, quit, act, acquire, flush } = await setup()
+    inspect.mockResolvedValueOnce(dirty)
+    expect((await service.openManualInstaller()).snapshot.manualGuide?.step).toBe('work')
+    expect((await act('requestQuit')).ok).toBe(false)
+    expect((await act('recheck')).snapshot.manualGuide?.step).toBe('guide')
+    expect((await act('confirmQuit')).ok).toBe(false)
+    inspect.mockResolvedValueOnce(dirty)
+    expect((await act('requestQuit')).snapshot.manualGuide?.step).toBe('work')
+    await act('recheck')
+    const confirm = await act('requestQuit')
+    expect(confirm.snapshot.manualGuide?.step).toBe('confirm')
+    expect((await act('back')).snapshot.manualGuide?.step).toBe('guide')
+    await act('requestQuit')
+    expect(
+      (
+        await service.manualAction({
+          action: 'confirmQuit',
+          guideId: confirm.snapshot.manualGuide!.id,
+        })
+      ).ok,
+    ).toBe(false)
+    inspect.mockResolvedValueOnce(dirty)
+    expect((await act('confirmQuit')).snapshot.manualGuide?.step).toBe('work')
+    expect(quit).not.toHaveBeenCalled()
+    expect(acquire).not.toHaveBeenCalled()
+    await act('recheck')
+    await act('requestQuit')
+    expect((await act('confirmQuit')).ok).toBe(true)
+    expect(acquire).toHaveBeenCalledOnce()
+    expect(flush).toHaveBeenCalledTimes(2)
+    expect(flush.mock.invocationCallOrder[1]).toBeLessThan(quit.mock.invocationCallOrder[0])
+    expect(quit).toHaveBeenCalledOnce()
+    await service.stop()
+  })
+  it.each(['late work', 'flush failure', 'inspection failure'])(
+    'keeps the app open on %s',
+    async (mode) => {
+      const { service, inspect, quit, release, flush, act } = await setup()
+      await service.openManualInstaller()
+      await act('requestQuit')
+      if (mode === 'late work')
+        inspect.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(dirty)
+      if (mode === 'flush failure') flush.mockRejectedValueOnce(Error())
+      if (mode === 'inspection failure') inspect.mockRejectedValueOnce(Error())
+      const result = await act('confirmQuit')
+      expect(result.snapshot.phase).toBe('readyToInstall')
+      if (mode !== 'flush failure') expect(result.snapshot.manualGuide?.step).toBe('work')
+      if (mode !== 'inspection failure') expect(release).toHaveBeenCalledOnce()
+      expect(quit).not.toHaveBeenCalled()
+      await service.stop()
+    },
+  )
+})
+
+describe('manual package safety boundaries', () => {
+  const bytes = Buffer.from('manual package')
+  it.each(['unknown', 'unofficial'] as const)(
+    'blocks native installation despite injected installer when trust is %s',
+    async (installationTrust) => {
+      const stage = vi.fn()
+      const openPath = vi.fn(async () => '')
+      const { service } = await createService(
+        availableRelease(bytes),
+        async () => downloadResponse(bytes),
+        {
+          installationTrust,
+          installer: { stage },
+          dmgInspector: { verify: vi.fn() },
+          openPath,
+          installLifecycle: { inspect: async () => [], flush: vi.fn(), quit: vi.fn() },
+        },
+      )
+      await service.check()
+      const ready = await service.startDownload()
+      expect(ready.snapshot).toMatchObject({ installationTrust, canInstallAutomatically: false })
+      expect(await service.prepareInstall()).toMatchObject({ ok: false, confirmationToken: null })
+      expect((await service.installAndRestart({ confirmationToken: 'forged' })).ok).toBe(false)
+      expect(stage).not.toHaveBeenCalled()
+      expect((await service.openManualInstaller()).ok).toBe(true)
+      expect(openPath).toHaveBeenCalledOnce()
+      await service.stop()
+    },
+  )
+
+  it.each(['symbolic record', 'changed after verification', 'symbolic directory'])(
+    'rejects %s before any Finder action',
+    async (mode) => {
+      const openPath = vi.fn(async () => '')
+      const verify = vi.fn(async ({ dmgPath }: { dmgPath: string }) => {
+        if (mode === 'changed after verification')
+          await fs.writeFile(dmgPath, Buffer.alloc(bytes.length))
+      })
+      const { service, cacheRoot } = await createService(
+        availableRelease(bytes),
+        async () => downloadResponse(bytes),
+        { openPath, dmgInspector: { verify } },
+      )
+      await service.check()
+      await service.startDownload()
+      const directory = await onlyReleaseDirectory(cacheRoot)
+      if (mode !== 'changed after verification') {
+        const path = mode === 'symbolic directory' ? directory : join(directory, 'verified.json')
+        const moved = join(cacheRoot, 'real')
+        await fs.rename(path, moved)
+        await fs.symlink(moved, path)
+      }
+      expect(await service.openManualInstaller()).toMatchObject({
+        ok: false,
+        snapshot: { phase: 'failed', error: { code: 'download_corrupt' } },
+      })
+      expect(openPath).not.toHaveBeenCalled()
+      await service.stop()
+    },
+  )
+
+  it('rejects an untrusted intermediate redirect before sending a request to it', async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://untrusted.example/file' },
+        }),
+    )
+    const { service } = await createService(availableRelease(bytes), fetch)
+    await service.check()
+    expect(await service.startDownload()).toMatchObject({
+      ok: false,
+      snapshot: { error: { code: 'release_invalid', retryable: false } },
+    })
+    expect(fetch).toHaveBeenCalledOnce()
+    await service.stop()
+  })
+  it.each([
+    ['hdiutil', 'attach', 1, false],
+    ['spctl', '--assess', 1, false],
+    ['spctl', '--assess', 2, false],
+    ['spctl', '--assess', 3, true],
+    ['codesign', '--verify', 1, true],
+    ['codesign', '--verify', 2, false],
+    ['codesign', '--check-notarization', 3, true],
+    ['codesign', '--display', 1, false],
+  ] as const)(
+    'handles %s %s exit %i without opening the DMG',
+    async (tool, operation, code, rejected) => {
+      const currentAppBundlePath = '/Applications/Studio.app'
+      const openPath = vi.fn(async () => '')
+      const verifier = new MacDmgVerifier({
+        currentAppBundlePath,
+        async runCommand(command, args) {
+          if (args.at(-1) === currentAppBundlePath) return { stdout: '', stderr: 'Signature=adhoc' }
+          if (command.endsWith('/' + tool) && args.includes(operation))
+            throw Object.assign(Error('system check failed'), { code })
+          return {
+            stdout: '',
+            stderr: 'TeamIdentifier=H4NAWHF52C\nAuthority=Developer ID Application: Studio',
+          }
+        },
+      })
+      const { service, cacheRoot } = await createService(
+        availableRelease(bytes),
+        async () => downloadResponse(bytes),
+        { openPath, dmgInspector: verifier },
+      )
+      try {
+        await service.check()
+        await service.startDownload()
+        const dir = await onlyReleaseDirectory(cacheRoot)
+        expect(await service.openManualInstaller()).toMatchObject({
+          ok: false,
+          snapshot: {
+            phase: rejected ? 'failed' : 'readyToInstall',
+            error: { packageFailure: rejected ? 'rejected' : 'incomplete', retryable: !rejected },
+          },
+        })
+        expect(openPath).not.toHaveBeenCalled()
+        if (rejected) expect(await fs.readdir(cacheRoot)).toEqual([])
+        else expect(await fs.readFile(join(dir, 'studio-arm64.dmg'))).toEqual(bytes)
+      } finally {
+        await service.stop()
+      }
+    },
+  )
+
+  it.each([true, false])(
+    'only keeps the failed assessment if incomplete (timeout=%s)',
+    async (timeout) => {
+      const openPath = vi.fn(async () => '')
+      const verify = vi.fn(async () => {
+        throw new UpdateAssetVerificationError('verification_failed', '未通过安全检查', {
+          step: '挂载候选：应用安全评估',
+          rejected: true,
+          systemCode: 3,
+          timedOut: timeout,
+          detail: 'rejected',
+        })
+      })
+      const { service, cacheRoot } = await createService(
+        availableRelease(bytes),
+        async () => downloadResponse(bytes),
+        { openPath, dmgInspector: { verify } },
+      )
+      await service.check()
+      await service.startDownload()
+      expect(await service.openManualInstaller()).toMatchObject({
+        ok: false,
+        snapshot: {
+          phase: timeout ? 'readyToInstall' : 'failed',
+          error: { packageFailure: timeout ? 'incomplete' : 'rejected', retryable: timeout },
+        },
+      })
+      expect(await fs.readdir(cacheRoot)).toHaveLength(timeout ? 1 : 0)
+      expect(openPath).not.toHaveBeenCalled()
+      await service.stop()
+    },
+  )
+})

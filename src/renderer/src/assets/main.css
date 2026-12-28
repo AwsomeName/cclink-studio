@@ -11759,6 +11759,8 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 .update-panel {
+  display: flex;
+  flex-direction: column;
   width: min(580px, calc(100vw - 40px));
   max-height: min(680px, 72vh);
   height: fit-content;
@@ -11810,11 +11812,19 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 .update-panel-body {
-  max-height: 50vh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
   overflow: auto;
   padding: 18px 20px;
 }
 
+.update-panel-body > *,
+.update-panel-actions,
+.update-panel-header {
+  flex-shrink: 0;
+}
 .update-message,
 .update-error {
   display: flex;
@@ -11873,7 +11883,7 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 .update-release-notes {
-  max-height: 220px;
+  max-height: min(145px, 17vh);
   margin: 0;
   overflow: auto;
   white-space: pre-wrap;
@@ -11892,7 +11902,6 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 16px;
 }
 
 .update-progress-label,
@@ -11914,6 +11923,7 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 
 .update-panel-actions {
   display: flex;
+  flex-wrap: wrap;
   min-height: 58px;
   align-items: center;
   justify-content: flex-end;
@@ -11940,9 +11950,14 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   background: var(--bg-hover);
 }
 
+.update-panel-actions button.primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
 .update-panel-actions button.primary {
-  border-color: var(--accent-color);
-  background: var(--accent-color);
+  border-color: var(--accent);
+  background: var(--accent);
   color: #fff;
 }
 

@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { installationFs as fs } from './installation-fs'
 import {
   MacDmgVerifier,
+  OFFICIAL_TEAM,
   UpdateAssetVerificationError,
   type MacDmgVerificationInput,
 } from './mac-dmg-verifier'
@@ -23,37 +24,19 @@ interface Options {
 
 export class MacUpdateInstaller implements UpdateInstaller {
   private publisherTeam?: string
+  private checked = false
 
   constructor(private readonly options: Options) {}
 
+  async installationTrust() {
+    const trust = await this.options.verifier.inspectInstallation(this.options.helperPath)
+    this.checked = true
+    this.publisherTeam = trust === 'official' ? OFFICIAL_TEAM : undefined
+    return trust
+  }
+
   async isAvailable(): Promise<boolean> {
-    this.publisherTeam = undefined
-    try {
-      const identity = await run('/usr/bin/codesign', [
-        '--display',
-        '--verbose=4',
-        this.options.currentAppBundlePath,
-      ])
-      const details = `${identity.stdout}\n${identity.stderr}`
-      const team = details.match(/^TeamIdentifier=([A-Z0-9]{10})$/m)?.[1]
-      if (
-        !team ||
-        !/^Identifier=com\.cclink\.studio$/m.test(details) ||
-        !/^Authority=Developer ID Application:/m.test(details)
-      )
-        return false
-      await run('/usr/bin/codesign', [
-        '--verify',
-        '--strict',
-        '-R',
-        `=anchor apple generic and certificate leaf[subject.OU] = "${team}"`,
-        this.options.helperPath,
-      ])
-      this.publisherTeam = team
-      return true
-    } catch {
-      return false
-    }
+    return (await this.installationTrust()) === 'official'
   }
 
   async cleanupBackups(signal?: AbortSignal): Promise<void> {
@@ -113,9 +96,12 @@ export class MacUpdateInstaller implements UpdateInstaller {
         '请先将 Studio 安装到本机可写目录，再使用自动更新',
       )
     }
+    if ((this.checked && !this.publisherTeam) || !(await this.isAvailable()))
+      throw new UpdateAssetVerificationError(
+        'install_blocked',
+        '无法确认当前 Studio 和安装辅助程序的官方签名，请手工替换',
+      )
     await fs.access(dirname(targetPath), constants.W_OK)
-    // The helper must belong to the intact current App, not merely be any binary from the same team.
-    await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', targetPath])
     const nonce = randomUUID()
     const stagePath = join(dirname(targetPath), `.cclink-update-${nonce}`)
     const root = join(this.options.cacheRoot, 'installations', nonce)

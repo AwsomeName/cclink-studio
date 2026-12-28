@@ -9,7 +9,6 @@ process.env.CCLINK_STUDIO_UPDATE_CURRENT_VERSION = '1.0.0'
 const { runDir, launch, stop } = createViewSmokeRuntime(import.meta.url)
 const userDataPath = join(runDir, 'user-data')
 const cacheRoot = join(userDataPath, 'updates')
-const releaseDirectory = join(cacheRoot, '1.2.3-arm64-smoke')
 const assetName = 'cclink-studio-1.2.3-arm64.dmg'
 const assetContent = Buffer.from('CCLink Studio verified update recovery smoke')
 const assetSha256 = createHash('sha256').update(assetContent).digest('hex')
@@ -26,6 +25,8 @@ const manifest = {
     },
   },
 }
+
+const releaseDirectory = join(cacheRoot, `1.2.3-arm64-${digestManifest(manifest).slice(0, 12)}`)
 
 async function main() {
   await rm(userDataPath, { recursive: true, force: true })
@@ -64,11 +65,13 @@ async function main() {
     })
     await updateButton.click()
     await page
-      .getByText('更新已下载并通过校验', { exact: true })
+      .getByText('更新已下载，请打开安装包手工替换', { exact: true })
       .waitFor({ state: 'visible', timeout: 10_000 })
     await page
       .getByRole('button', { name: '打开安装包', exact: true })
       .waitFor({ state: 'visible', timeout: 10_000 })
+    await page.getByRole('button', { name: '检查更新', exact: true }).waitFor({ state: 'visible' })
+    await checkManualGuide(page)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForSelector('.main-window', { timeout: 30_000 })
     const restoredAfterReload = await page
@@ -104,6 +107,60 @@ async function main() {
     await stop()
     await rm(userDataPath, { recursive: true, force: true })
   }
+}
+
+// Exercise the rendered states without opening Finder or requesting a real quit.
+async function checkManualGuide(page) {
+  const panel = page.getByRole('dialog', { name: 'CCLink Studio 更新' })
+  for (const [step, primary] of [
+    ['work', '重新检查'],
+    ['guide', '退出 Studio'],
+    ['confirm', '退出并去替换'],
+  ]) {
+    await page.evaluate(async (step) => {
+      const { useUpdateStore } = await import('/src/stores/update-store.ts')
+      const { snapshot, setSnapshot } = useUpdateStore.getState()
+      const impacts =
+        step === 'work'
+          ? [
+              {
+                kind: 'editor',
+                severity: 'blocked',
+                editorTabId: 'doc',
+                label: 'a.md',
+                detail: '未保存',
+              },
+              {
+                kind: 'terminal',
+                severity: 'blocked',
+                terminal: { sessionId: 't1', canEnd: false },
+                label: '终端',
+                detail: '正在运行',
+              },
+            ]
+          : []
+      setSnapshot({
+        ...snapshot,
+        installationTrust: 'unofficial',
+        installedInApplications: false,
+        currentAppFolderLabel: '下载',
+        manualGuide: { step, id: 'guide', impacts },
+      })
+    }, step)
+    await panel.locator('button.primary').filter({ hasText: primary }).waitFor({ state: 'visible' })
+    assert((await panel.locator('button.primary').count()) === 1, 'multiple primary actions')
+    const body = panel.locator('.update-panel-body')
+    const dimensions = await body.evaluate((el) => [el.scrollHeight, el.clientHeight])
+    assert(dimensions[0] <= dimensions[1] + 1, step + ' requires scrolling ' + dimensions.join('/'))
+    if (step === 'work') {
+      assert(
+        (await panel.getByRole('button', { name: '查看', exact: true }).count()) === 2,
+        'missing work links',
+      )
+      assert(!(await panel.locator('.update-guide-group').count()), 'guide obscures pending work')
+    } else assert((await body.innerText()).includes('「下载」'), 'missing location guidance')
+  }
+  console.log('PASS simulated manual update guide: work, location, confirmation and layout')
 }
 
 // A dev build has no signed Helper. Replay only the service events and exercise the real UI.

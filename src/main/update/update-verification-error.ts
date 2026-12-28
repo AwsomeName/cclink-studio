@@ -5,6 +5,7 @@ interface VerificationDiagnostic {
   step: string
   systemCode?: string | number
   signal?: string
+  rejected?: boolean
   timedOut: boolean
   detail: string
 }
@@ -24,6 +25,7 @@ export function verificationFailure(
   step: string,
   error: unknown,
   code: UpdateErrorCode = 'verification_failed',
+  candidateCheck?: 'codesign --verify' | 'spctl --assess',
 ): UpdateAssetVerificationError {
   if (error instanceof UpdateAssetVerificationError && error.diagnostic) return error
   const cause = error as {
@@ -41,6 +43,12 @@ export function verificationFailure(
     /(^|[\s"'(])\/[^:\r\n]*/g,
     '$1[path]',
   )
+  // Only an explicit verdict on the candidate can invalidate the downloaded asset.
+  const rejected =
+    !cause?.signal &&
+    !cause?.killed &&
+    ((candidateCheck === 'spctl --assess' && cause?.code === 3) ||
+      (candidateCheck === 'codesign --verify' && (cause?.code === 1 || cause?.code === 3)))
   return new UpdateAssetVerificationError(
     error instanceof UpdateAssetVerificationError ? error.code : code,
     error instanceof UpdateAssetVerificationError
@@ -50,6 +58,7 @@ export function verificationFailure(
         : `更新校验未完成（${step}），当前版本未退出，请重试`,
     {
       step,
+      ...(rejected ? { rejected: true } : {}),
       systemCode: error instanceof UpdateAssetVerificationError ? undefined : cause?.code,
       signal: cause?.signal,
       timedOut: cause?.killed === true || cause?.code === 'ETIMEDOUT',

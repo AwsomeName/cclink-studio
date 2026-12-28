@@ -149,7 +149,7 @@ import { OwnerSourceDirectories } from '../owner/source-directories'
 import { OwnerSourceFiles } from '../owner/source-files'
 import { registerOwnerReadme } from '../owner/read-public-readme'
 import { registerModelUsageIpc } from '../usage/model-usage-ipc'
-import { MacDmgVerifier } from '../update/mac-dmg-verifier'
+import { MacDmgVerifier, installationLocation } from '../update/mac-dmg-verifier'
 import { MacUpdateInstaller } from '../update/mac-update-installer'
 import { createUpdateInstallLifecycle } from '../update/update-install-lifecycle'
 import { applyWindowZoomLevel } from './window-runtime'
@@ -2315,23 +2315,24 @@ export async function bootstrapMainProcessServices(
     process.platform === 'darwin' && architecture
       ? new GitHubReleaseProvider()
       : new NoopUpdateProvider()
+  const currentAppBundlePath = resolve(app.getPath('exe'), '..', '..', '..')
   const dmgInspector =
     app.isPackaged && process.platform === 'darwin' && architecture
       ? new MacDmgVerifier({
-          currentAppBundlePath: resolve(app.getPath('exe'), '..', '..', '..'),
+          currentAppBundlePath,
         })
       : undefined
   const installerCandidate = dmgInspector
     ? new MacUpdateInstaller({
-        currentAppBundlePath: resolve(app.getPath('exe'), '..', '..', '..'),
+        currentAppBundlePath,
         currentVersion: app.getVersion(),
         cacheRoot: join(app.getPath('userData'), 'updates'),
         helperPath: join(process.resourcesPath, 'update-helper', 'cclink-update-helper'),
         verifier: dmgInspector,
       })
     : undefined
-  const installer =
-    installerCandidate && (await installerCandidate.isAvailable()) ? installerCandidate : undefined
+  const installationTrust = (await installerCandidate?.installationTrust()) ?? 'unknown'
+  const installer = installationTrust === 'official' ? installerCandidate : undefined
   runtime.updateService = new UpdateService({
     currentVersion:
       !app.isPackaged && process.env['CCLINK_STUDIO_UPDATE_CURRENT_VERSION']
@@ -2350,6 +2351,8 @@ export async function bootstrapMainProcessServices(
     provider,
     initialTrack: runtime.settingsService.getAll().updateTrack,
     automaticChecks: app.isPackaged,
+    installationTrust,
+    ...installationLocation(currentAppBundlePath),
     dmgInspector,
     openPath: dmgInspector ? (path) => shell.openPath(path) : undefined,
     installer,

@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import type { InstallationTrust, UpdateSnapshot } from '../../shared/update'
 import { verifyPureArm64Executable } from './mach-o-architecture'
 import { UpdateAssetVerificationError, verificationFailure } from './update-verification-error'
 
@@ -10,6 +11,27 @@ export { UpdateAssetVerificationError } from './update-verification-error'
 
 const execFileAsync = promisify(execFile)
 const EXPECTED_BUNDLE_ID = 'com.cclink.studio'
+
+export const OFFICIAL_TEAM = 'H4NAWHF52C'
+
+export function installationLocation(
+  bundle: string,
+): Pick<UpdateSnapshot, 'installedInApplications' | 'currentAppFolderLabel'> {
+  const home = homedir()
+  const installedInApplications = ['/Applications', join(home, 'Applications')].some((root) =>
+    isDescendant(root, bundle),
+  )
+  const currentAppFolderLabel = installedInApplications
+    ? null
+    : isDescendant(join(home, 'Downloads'), bundle)
+      ? '下载'
+      : isDescendant(join(home, 'Desktop'), bundle)
+        ? '桌面'
+        : isDescendant('/Volumes', bundle)
+          ? '挂载卷'
+          : '当前所在文件夹'
+  return { installedInApplications, currentAppFolderLabel }
+}
 
 interface CommandResult {
   stdout: string
@@ -42,6 +64,7 @@ interface CodeSignatureIdentity {
   identifier: string
   teamIdentifier: string
   developerIdAuthority: string
+  adHoc: boolean
 }
 
 export class MacDmgVerifier implements VerifiedDmgInspector {
@@ -51,40 +74,84 @@ export class MacDmgVerifier implements VerifiedDmgInspector {
     this.runCommand = options.runCommand ?? runSystemCommand
   }
 
+  // Pin a verified fork's identity for the process lifetime, including later read failures.
+  private manualTeam?: string
+  private trust?: InstallationTrust
+
+  async inspectInstallation(helperPath: string): Promise<InstallationTrust> {
+    this.trust = 'unknown'
+    try {
+      const identity = await this.readCurrentIdentity('identity')
+      if (identity === null) {
+        this.trust = 'unofficial'
+      } else {
+        this.manualTeam = identity.teamIdentifier
+        if (!isOfficial(identity)) {
+          this.trust = 'unofficial'
+        } else {
+          await this.runCommand('/usr/bin/codesign', [
+            '--verify',
+            '--strict',
+            '-R',
+            `=anchor apple generic and certificate leaf[subject.OU] = "${OFFICIAL_TEAM}"`,
+            helperPath,
+          ])
+          this.trust = 'official'
+        }
+      }
+    } catch {
+      // A failed system call or an unverifiable helper says nothing about the publisher.
+    }
+    return this.trust
+  }
+
   async verify(input: MacDmgVerificationInput): Promise<void> {
-    await this.inspect(input)
+    if (!this.manualTeam && this.trust === undefined) {
+      const identity = await this.readCurrentIdentity('full').catch(() => null)
+      this.manualTeam = identity?.teamIdentifier
+    }
+    await this.inspect(input, this.manualTeam ?? OFFICIAL_TEAM)
   }
 
   async stage(input: MacDmgVerificationInput, destination: string): Promise<string> {
-    return this.inspect(input, destination)
+    const current = await this.readCurrentIdentity('full')
+    if (
+      !destination ||
+      !current ||
+      !isOfficial(current) ||
+      (this.trust && this.trust !== 'official')
+    ) {
+      throw verificationFailure(
+        '当前应用身份读取',
+        new UpdateAssetVerificationError(
+          'install_blocked',
+          '当前 Studio 没有官方签名或无法确认安装条件，请手工替换',
+        ),
+      )
+    }
+    await this.inspect(input, current.teamIdentifier, destination)
+    return current.teamIdentifier
   }
 
-  private async inspect(input: MacDmgVerificationInput, destination?: string): Promise<string> {
-    const currentIdentity = await this.readTrustedCurrentIdentity()
-    await this.verifyDiskImageSignature(input.dmgPath, currentIdentity.teamIdentifier)
+  private async inspect(
+    input: MacDmgVerificationInput,
+    team: string,
+    destination?: string,
+  ): Promise<void> {
+    await this.verifyDiskImageSignature(input.dmgPath, team)
 
     const mounted = await this.attachReadOnly(input.dmgPath)
     let verificationError: unknown = null
     let step = '挂载候选定位'
     try {
       const candidateApp = await this.findCandidateApp(mounted.mountPoints)
-      await this.verifyCandidateApp(
-        candidateApp,
-        input.expectedVersion,
-        currentIdentity.teamIdentifier,
-        '挂载候选',
-      )
+      await this.verifyCandidateApp(candidateApp, input.expectedVersion, team, '挂载候选')
       if (destination) {
         step = '候选复制'
         input.onStage?.('copyingUpdate')
         await this.runCommand('/usr/bin/ditto', [candidateApp, destination])
         input.onStage?.('verifyingUpdate')
-        await this.verifyCandidateApp(
-          destination,
-          input.expectedVersion,
-          currentIdentity.teamIdentifier,
-          '暂存候选',
-        )
+        await this.verifyCandidateApp(destination, input.expectedVersion, team, '暂存候选')
       }
     } catch (error) {
       verificationError = verificationFailure(step, error)
@@ -101,52 +168,91 @@ export class MacDmgVerifier implements VerifiedDmgInspector {
       }
     }
     if (verificationError) throw verificationError
-    return currentIdentity.teamIdentifier
   }
 
-  private async readTrustedCurrentIdentity(): Promise<CodeSignatureIdentity> {
+  private async readCurrentIdentity(
+    scope: 'identity' | 'full',
+  ): Promise<CodeSignatureIdentity | null> {
+    const path = this.options.currentAppBundlePath
     try {
-      const identity = await this.readCodeSignature(this.options.currentAppBundlePath)
+      const identity = await this.readCodeSignature(path)
+      if (identity.adHoc) return null
       if (
-        identity.identifier !== EXPECTED_BUNDLE_ID ||
-        !identity.teamIdentifier ||
+        !identity.identifier ||
+        !/^[A-Z0-9]{10}$/.test(identity.teamIdentifier) ||
         !identity.developerIdAuthority
       ) {
-        throw new UpdateAssetVerificationError(
-          'install_blocked',
-          '当前 Studio 没有官方签名（可能是本地打包版），无法在应用内更新。请从 GitHub Release 下载官方安装包，手工安装一次',
-        )
+        throw new Error('Incomplete signing identity')
       }
+      await this.runCommand('/usr/bin/codesign', [
+        '--verify',
+        // Startup checks publisher identity only. Staging must also verify every sealed resource.
+        scope === 'full' ? '--deep' : '--ignore-resources',
+        '--strict',
+        '-R',
+        `=anchor apple generic and certificate leaf[subject.OU] = "${identity.teamIdentifier}"`,
+        path,
+      ])
       return identity
     } catch (error) {
+      if (/code object is not signed at all/.test(String((error as { stderr?: string })?.stderr)))
+        return null
       throw verificationFailure('当前应用身份读取', error)
     }
   }
 
-  private async verifyDiskImageSignature(dmgPath: string, expectedTeamId: string): Promise<void> {
-    let step = 'DMG签名检查'
+  private async checkCandidate(
+    step: string,
+    executable: '/usr/bin/codesign' | '/usr/sbin/spctl',
+    args: string[],
+  ): Promise<void> {
+    const signature = executable === '/usr/bin/codesign'
     try {
-      await this.runCommand('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', dmgPath])
-      step = 'DMG安全评估'
-      await this.runCommand('/usr/sbin/spctl', [
-        '--assess',
-        '--type',
-        'open',
-        '--context',
-        'context:primary-signature',
-        '--verbose=4',
-        dmgPath,
-      ])
-      step = 'DMG身份读取'
+      await this.runCommand(executable, [signature ? '--verify' : '--assess', ...args])
+    } catch (error) {
+      throw verificationFailure(
+        step,
+        error,
+        'verification_failed',
+        signature ? 'codesign --verify' : 'spctl --assess',
+      )
+    }
+  }
+
+  private async assess(step: string, path: string, type: 'open' | 'execute'): Promise<void> {
+    await this.checkCandidate(step, '/usr/sbin/spctl', [
+      '--type',
+      type,
+      ...(type === 'open' ? ['--context', 'context:primary-signature'] : []),
+      '--verbose=4',
+      path,
+    ])
+    await this.checkCandidate(step, '/usr/bin/codesign', [
+      '--strict',
+      '--check-notarization',
+      '-R',
+      '=notarized',
+      path,
+    ])
+  }
+
+  private async verifyDiskImageSignature(dmgPath: string, expectedTeamId: string): Promise<void> {
+    await this.checkCandidate('DMG签名检查', '/usr/bin/codesign', [
+      '--strict',
+      '--verbose=2',
+      dmgPath,
+    ])
+    await this.assess('DMG安全评估', dmgPath, 'open')
+    try {
       const identity = await this.readCodeSignature(dmgPath)
       if (identity.teamIdentifier !== expectedTeamId || !identity.developerIdAuthority) {
         throw new UpdateAssetVerificationError(
-          'publisher_mismatch',
+          expectedTeamId === OFFICIAL_TEAM ? 'publisher_mismatch' : 'current_publisher_mismatch',
           '更新安装包的 Apple 签名或发布者身份不匹配',
         )
       }
     } catch (error) {
-      throw verificationFailure(step, error)
+      throw verificationFailure('DMG身份读取', error)
     }
   }
 
@@ -199,32 +305,21 @@ export class MacDmgVerifier implements VerifiedDmgInspector {
     expectedTeamId: string,
     target: '挂载候选' | '暂存候选',
   ): Promise<void> {
-    let step = `${target}：应用签名检查`
+    await this.checkCandidate(`${target}：应用签名检查`, '/usr/bin/codesign', [
+      '--deep',
+      '--strict',
+      '--verbose=2',
+      appPath,
+    ])
+    await this.assess(`${target}：应用安全评估`, appPath, 'execute')
+    let step = `${target}：应用身份读取`
     try {
-      await this.runCommand('/usr/bin/codesign', [
-        '--verify',
-        '--deep',
-        '--strict',
-        '--verbose=2',
-        appPath,
-      ])
-      step = `${target}：应用安全评估`
-      await this.runCommand('/usr/sbin/spctl', [
-        '--assess',
-        '--type',
-        'execute',
-        '--verbose=4',
-        appPath,
-      ])
-      step = `${target}：应用身份读取`
       const identity = await this.readCodeSignature(appPath)
-      if (
-        identity.identifier !== EXPECTED_BUNDLE_ID ||
-        identity.teamIdentifier !== expectedTeamId ||
-        !identity.developerIdAuthority
-      ) {
+      if (identity.identifier !== EXPECTED_BUNDLE_ID)
+        throw new UpdateAssetVerificationError('release_invalid', '更新应用的产品标识不匹配')
+      if (identity.teamIdentifier !== expectedTeamId || !identity.developerIdAuthority) {
         throw new UpdateAssetVerificationError(
-          'publisher_mismatch',
+          expectedTeamId === OFFICIAL_TEAM ? 'publisher_mismatch' : 'current_publisher_mismatch',
           '更新应用的 Bundle ID 或发布者身份不匹配',
         )
       }
@@ -262,6 +357,7 @@ export class MacDmgVerifier implements VerifiedDmgInspector {
     const result = await this.runCommand('/usr/bin/codesign', ['--display', '--verbose=4', path])
     const details = `${result.stdout}\n${result.stderr}`
     return {
+      adHoc: /^Signature=adhoc$/m.test(details),
       identifier: readSignatureValue(details, 'Identifier'),
       teamIdentifier: readSignatureValue(details, 'TeamIdentifier'),
       developerIdAuthority:
@@ -324,4 +420,8 @@ function readSignatureValue(details: string, key: string): string {
 function isDescendant(parent: string, child: string): boolean {
   const childPath = relative(resolve(parent), resolve(child))
   return Boolean(childPath) && !childPath.startsWith('..') && !childPath.startsWith('/')
+}
+
+function isOfficial(identity: CodeSignatureIdentity): boolean {
+  return identity.identifier === EXPECTED_BUNDLE_ID && identity.teamIdentifier === OFFICIAL_TEAM
 }

@@ -1,5 +1,10 @@
 import type { BrowserWindow } from 'electron'
-import { updateIpc, updateIpcEvents, updateSnapshotChangedEventSchema } from '../../shared/update'
+import {
+  updateIpc,
+  updateIpcEvents,
+  updateSnapshotChangedEventSchema,
+  type UpdateSnapshot,
+} from '../../shared/update'
 import type { UpdateService } from '../update/update-service'
 import { registerTrustedIpcContract, type TrustedRendererGuard } from './trusted-renderer-guard'
 
@@ -25,6 +30,9 @@ export function registerUpdaterIpc(
   registerTrustedIpcContract(updateIpc.openManualInstaller, trustedRendererGuard, () =>
     service.openManualInstaller(),
   )
+  registerTrustedIpcContract(updateIpc.manualAction, trustedRendererGuard, (_event, input) =>
+    service.manualAction(input),
+  )
   registerTrustedIpcContract(updateIpc.prepareInstall, trustedRendererGuard, () =>
     service.prepareInstall(),
   )
@@ -32,9 +40,12 @@ export function registerUpdaterIpc(
     service.installAndRestart(input),
   )
 
-  return service.subscribe((snapshot) => {
+  const publish = (snapshot: UpdateSnapshot): void => {
     if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
     const event = updateSnapshotChangedEventSchema.parse({ snapshot })
     mainWindow.webContents.send(updateIpcEvents.snapshotChanged, event)
-  })
+  }
+  // The renderer can ask for the snapshot before this handler exists and never asks again.
+  publish(service.getSnapshot())
+  return service.subscribe(publish)
 }

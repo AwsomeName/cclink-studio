@@ -52,6 +52,7 @@ export const updateErrorCodeSchema = z.enum([
   'download_cancelled',
   'download_corrupt',
   'publisher_mismatch',
+  'current_publisher_mismatch',
   'verification_failed',
   'install_blocked',
   'install_failed',
@@ -62,18 +63,6 @@ const boundedIdentifierSchema = z
   .min(1)
   .max(256)
   .refine((value) => !/[\0\r\n]/.test(value), '标识符包含非法控制字符')
-
-export const updateErrorSchema = z
-  .object({
-    code: updateErrorCodeSchema,
-    userMessage: z
-      .string()
-      .min(1)
-      .max(2_000)
-      .refine((value) => !/[\0\r\n]/.test(value), '用户错误消息包含非法控制字符'),
-    retryable: z.boolean(),
-  })
-  .strict()
 
 const updateAssetSummarySchema = z
   .object({
@@ -101,6 +90,22 @@ const updateReleaseSummarySchema = z
   })
   .strict()
 
+export const updateErrorSchema = z
+  .object({
+    code: updateErrorCodeSchema,
+    userMessage: z
+      .string()
+      .min(1)
+      .max(2_000)
+      .refine((value) => !/[\0\r\n]/.test(value), '用户错误消息包含非法控制字符'),
+    retryable: z.boolean(),
+    packageFailure: z
+      .enum(['corrupt', 'differentPublisher', 'publisher', 'rejected', 'incomplete', 'open'])
+      .optional(),
+    failedRelease: updateReleaseSummarySchema.optional(),
+  })
+  .strict()
+
 const updateProgressSchema = z
   .object({
     fraction: z.number().finite().min(0).max(1),
@@ -114,6 +119,52 @@ const updateProgressSchema = z
     '已下载字节不能超过总大小',
   )
 
+const sendRefSchema = z
+  .object({
+    conversationId: z.string().min(1).max(512),
+    runId: z.string().min(1).max(512),
+  })
+  .strict()
+
+const updateRunSchema = sendRefSchema.extend({
+  workspaceKey: z.string().min(1).max(32768).nullable(),
+  startedAt: z.number().finite(),
+  status: z.enum(['running', 'cancelling']),
+  source: z.enum(['chat', 'scheduled', 'bot', 'other']),
+  canStop: z.boolean(),
+})
+
+export type UpdateRun = z.infer<typeof updateRunSchema>
+
+export const installImpactSchema = z
+  .object({
+    kind: z.enum(['editor', 'agent', 'terminal', 'browser', 'long_task']),
+    severity: z.enum(['attention', 'blocked']),
+    label: z.string().min(1).max(256),
+    detail: z.string().max(2_000),
+    /** Only main can provide a running task. Renderer may report an unacknowledged send. */
+    run: updateRunSchema.optional(),
+    editorTabId: boundedIdentifierSchema.optional(),
+    pendingSend: sendRefSchema.optional(),
+    /** Lets the panel open this terminal, and end it when the user chooses to. */
+    terminal: z
+      .object({ sessionId: z.string().min(1).max(256), canEnd: z.boolean() })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
+const installationTrustSchema = z.enum(['official', 'unofficial', 'unknown'])
+export type InstallationTrust = z.infer<typeof installationTrustSchema>
+
+const manualActionSchema = z
+  .object({
+    action: z.enum(['recheck', 'requestQuit', 'back', 'confirmQuit']),
+    guideId: boundedIdentifierSchema,
+  })
+  .strict()
+export type ManualUpdateAction = z.infer<typeof manualActionSchema>
+
 export const updateSnapshotSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -126,6 +177,24 @@ export const updateSnapshotSchema = z
     lastCheckedAt: z.string().datetime({ offset: true }).nullable(),
     ignoredVersion: z.string().min(1).max(128).nullable(),
     error: updateErrorSchema.nullable(),
+    installationTrust: installationTrustSchema.optional(),
+    installedInApplications: z.boolean().optional(),
+    currentAppFolderLabel: z
+      .enum(['下载', '桌面', '挂载卷', '当前所在文件夹'])
+      .nullable()
+      .optional(),
+    newerRelease: updateReleaseSummarySchema.nullable().optional(),
+    readyCheck: z.enum(['checking', 'latest', 'failed']).nullable().optional(),
+    manualVerifying: z.boolean().optional(),
+    manualGuide: z
+      .object({
+        id: boundedIdentifierSchema,
+        step: z.enum(['work', 'guide', 'confirm']),
+        impacts: z.array(installImpactSchema).max(1000),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     canInstallAutomatically: z.boolean().optional(),
   })
   .strict()
@@ -233,40 +302,6 @@ export const updateManualInstallerResultSchema = z
     }
   })
 
-const sendRefSchema = z
-  .object({
-    conversationId: z.string().min(1).max(512),
-    runId: z.string().min(1).max(512),
-  })
-  .strict()
-
-const updateRunSchema = sendRefSchema.extend({
-  workspaceKey: z.string().min(1).max(32768).nullable(),
-  startedAt: z.number().finite(),
-  status: z.enum(['running', 'cancelling']),
-  source: z.enum(['chat', 'scheduled', 'bot', 'other']),
-  canStop: z.boolean(),
-})
-
-export type UpdateRun = z.infer<typeof updateRunSchema>
-
-export const installImpactSchema = z
-  .object({
-    kind: z.enum(['editor', 'agent', 'terminal', 'browser', 'long_task']),
-    severity: z.enum(['attention', 'blocked']),
-    label: z.string().min(1).max(256),
-    detail: z.string().max(2_000),
-    /** Only main can provide a running task. Renderer may report an unacknowledged send. */
-    run: updateRunSchema.optional(),
-    pendingSend: sendRefSchema.optional(),
-    /** Lets the panel open this terminal, and end it when the user chooses to. */
-    terminal: z
-      .object({ sessionId: z.string().min(1).max(256), canEnd: z.boolean() })
-      .strict()
-      .optional(),
-  })
-  .strict()
-
 export const updateInstallPreparationSchema = z
   .object({
     ok: z.boolean(),
@@ -335,6 +370,10 @@ export const updateIpc = {
   openManualInstaller: bindNoArgsIpc(
     defineIpcCall<[], UpdateManualInstallerResult>('updater.openManualInstaller'),
   ) as IpcInvokeContract<[], UpdateManualInstallerResult>,
+  manualAction: bindIpcParser(
+    defineIpcCall<[ManualUpdateAction], UpdateCommandResult>('updater.manualAction'),
+    (args): [ManualUpdateAction] => [manualActionSchema.parse(args[0])],
+  ),
   prepareInstall: bindNoArgsIpc(
     defineIpcCall<[], UpdateInstallPreparation>('updater.prepareInstall'),
   ) as IpcInvokeContract<[], UpdateInstallPreparation>,

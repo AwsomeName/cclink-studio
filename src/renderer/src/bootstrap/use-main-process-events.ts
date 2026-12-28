@@ -87,7 +87,8 @@ export function useMainProcessEvents(): void {
 
   useEffect(() => {
     const store = useUpdateStore.getState()
-    void store.hydrate()
+    // If main is not ready yet, it publishes the snapshot once its handlers are registered.
+    void store.hydrate().catch(() => undefined)
     const offUpdate = window.cclinkStudio.update.onSnapshotChanged((event) => {
       useUpdateStore.getState().setSnapshot(event.snapshot)
     })

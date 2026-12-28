@@ -1,3 +1,4 @@
+import { UpdateInstallationRow } from '../update/UpdateInstallationRow'
 import { revealSettingsItem } from './settings-navigation'
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
 import { OwnerSettings } from '../../features/owner/owner-settings'
@@ -1087,7 +1088,7 @@ export function SettingsPage({
               <div className="settings-label">
                 <span>更新通道</span>
                 <span className="settings-description">
-                  测试通道会接收公开的 GitHub Pre-release 和正式版；Draft 永远不会下发。
+                  测试通道会接收公开的预发布版和正式版，草稿版本永远不会下发。
                   切换后需重新检查更新。
                 </span>
               </div>
@@ -1104,6 +1105,7 @@ export function SettingsPage({
                 </select>
               </div>
             </SettingsRow>
+            <UpdateInstallationRow />
             {settings.updateTrack === 'beta' && (
               <div className="settings-row">
                 <div className="settings-label">

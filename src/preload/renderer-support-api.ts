@@ -215,6 +215,7 @@ export const updateApi: UpdateApiContract = {
   defer: () => invokeIpcContract(updateIpc.defer),
   ignoreVersion: () => invokeIpcContract(updateIpc.ignoreVersion),
   openManualInstaller: () => invokeIpcContract(updateIpc.openManualInstaller),
+  manualAction: (input) => invokeIpcContract(updateIpc.manualAction, input),
   prepareInstall: () => invokeIpcContract(updateIpc.prepareInstall),
   installAndRestart: (input) => invokeIpcContract(updateIpc.installAndRestart, input),
   onSnapshotChanged: (callback) => {
