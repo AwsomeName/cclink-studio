@@ -23,7 +23,9 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
 import { CclinkSessionsList } from '../cclink-remote/cclink-session-list'
-import { LocalSessionsList } from './local-session-sidebar'
+import { handoffBinding } from '@shared/agent-handoff'
+import { readFileSync } from 'node:fs'
+import { LocalSessionRelations, LocalSessionsList } from './local-session-sidebar'
 import { useSessionGroupExpansion } from './session-group-view'
 import { ProjectSessionsDock } from './project-sessions-dock'
 import { sessionPinKey } from './session-pins'
@@ -478,6 +480,194 @@ it.each(['dock', 'right'])(
   },
 )
 
+const localHarnesses = [
+  ['codex', 'codex', 'Codex', '本机 Codex', '#93c5fd', '#0061ad'],
+  ['claude-local', 'claude-local', 'Claude', '本机 Claude', '#fbbf24', '#8a5700'],
+  ['claude-code', 'studio-api', 'Studio API', 'Studio API', '#5eead4', '#00695c'],
+  ['agy', 'agy', 'agy', '本机 agy', '#c4b5fd', '#6841c0'],
+  ['opencode', 'opencode', 'OpenCode', '本机 OpenCode', '#f9a8d4', '#9d235d'],
+] as const
+
+function mountLocalHarnesses() {
+  seedLocal(
+    { id: 'one', runtimeBinding: handoffBinding('codex') },
+    ...localHarnesses.map(([id]) => ({
+      id,
+      title: '需要保留空间的子会话标题',
+      runtimeBinding: handoffBinding(id),
+      delegationParentId: 'one',
+    })),
+  )
+  useSessionGroupExpansion.getState().setExpanded('one', true)
+  act(() =>
+    root.render(
+      <>
+        <ProjectSessionsDock workspace={localWorkspace} defaultExpanded revealChatLayout={reveal} />
+        <nav className="agent-navigation-list">
+          <LocalSessionsList workspaceRef={localWorkspace} />
+        </nav>
+        <LocalSessionRelations sessionId="one" pinned={false} />
+      </>,
+    ),
+  )
+}
+
+it.each(['dark', 'light'])(
+  'uses the same %s AI tags in the dock, list and relation strip',
+  (theme) => {
+    host.dataset.theme = theme
+    const style = document.createElement('style')
+    style.textContent = readFileSync(
+      'src/renderer/src/features/agent-conversations/session-groups.css',
+      'utf8',
+    )
+    document.head.append(style)
+    try {
+      mountLocalHarnesses()
+      const ink = (tag: Element) => getComputedStyle(tag).getPropertyValue('--tag-ink').trim()
+      for (const [id, harness, name, title, dark, light] of localHarnesses) {
+        for (const surface of [
+          '.dock-session-open',
+          '.session-sidebar-row',
+          '.session-relations',
+        ]) {
+          const tag = bySelector(`${surface} .session-harness-tag[data-harness="${harness}"]`)
+          expect(tag.textContent).toBe(name)
+          expect(tag.title).toBe(title)
+          expect(ink(tag)).toBe(theme === 'dark' ? dark : light)
+        }
+        expect(
+          bySelector(`[data-conversation-id="${id}"] .session-sidebar-row-meta`).textContent,
+        ).toBe(name + ' · 0 条消息')
+      }
+      act(() => {
+        mountNestedDock()
+        const { setExpanded } = useSessionGroupExpansion.getState()
+        setExpanded('one', true)
+        setExpanded('task', true)
+      })
+      for (const [harness, name, title, dark, light] of [
+        ['claude-code', 'Claude', 'Claude Code · CodexHost', '#fbbf24', '#8a5700'],
+        ['antigravity', 'agy', 'agy · CodexHost', '#c4b5fd', '#6841c0'],
+      ]) {
+        const tag = bySelector(`.session-harness-tag[data-harness="${harness}"]`)
+        expect(tag.textContent).toBe(name)
+        expect(tag.title).toBe(title)
+        expect(ink(tag)).toBe(theme === 'dark' ? dark : light)
+      }
+    } finally {
+      style.remove()
+    }
+  },
+)
+
+it.each(['dock', 'right'])(
+  'reveals local tab ancestors in the %s only when selection changes',
+  (surface) => {
+    seedLocal(
+      { id: 'one', runtimeBinding: handoffBinding('codex') },
+      { id: 'task', delegationParentId: 'one', runtimeBinding: handoffBinding('claude-local') },
+      { id: 'deep', delegationParentId: 'task', runtimeBinding: handoffBinding('agy') },
+    )
+    useAgentStore.setState({ activeConversationId: 'one' })
+    if (surface === 'dock') mount(localWorkspace)
+    else act(() => root.render(<LocalSessionsList workspaceRef={localWorkspace} />))
+    foldPath()
+    const tab = {
+      id: 'tab',
+      type: 'conversation',
+      title: 'deep',
+      icon: '',
+      workspaceRef: localWorkspace,
+      conversation: {
+        sessionId: 'deep',
+        surface: 'workbench-tab',
+        runtime: { location: 'local', transport: 'local', workspaceRef: localWorkspace },
+      },
+    } as const
+    act(() =>
+      useTabStore.setState({
+        tabs: [tab, { ...tab, id: 'other', workspaceRef: localWorkspaceRef('/other') }],
+        activeTabId: 'other',
+      }),
+    )
+    expect(bySelector('.depth-1')).toBeNull()
+    const select = (activeTabId: string | null) => act(() => useTabStore.setState({ activeTabId }))
+    select('tab')
+    expect(bySelector('.depth-2 [data-conversation-id="deep"]')).toBeTruthy()
+    expect(useAgentStore.getState().activeConversationId).toBe('one')
+    foldPath()
+    act(() => useAgentStore.setState({ pendingConfirmations: [] }))
+    expect(bySelector('.depth-1')).toBeNull()
+    select(null)
+    select('tab')
+    expect(bySelector('.depth-2 [data-conversation-id="deep"]')).toBeTruthy()
+  },
+)
+
+it('keeps the AI in the footer, the preview for content and the details available on hover', () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  store.setState({
+    workspaces: {
+      [key]: {
+        ...entry,
+        data: {
+          ...entry.data!,
+          sessions: [
+            { ...hostThread, harness: 'claude-code', annotation: '标注', origin: 'codexhost' },
+          ],
+        },
+      },
+    },
+  })
+  const message = { id: 'm', role: 'assistant' as const, rawText: '消息摘要', timestamp: 1 }
+  const tool = { type: 'tool_use' as const, id: 't', name: 'Read', input: {} }
+  seedLocal(
+    { id: 'local', annotation: '标注', runtimeBinding: handoffBinding('claude-local') },
+    {
+      id: 'running',
+      loading: true,
+      runtimeBinding: handoffBinding('codex'),
+      messages: [{ ...message, content: [tool] }],
+    },
+    {
+      id: 'failed',
+      runtimeBinding: handoffBinding('claude-code'),
+      messages: [
+        {
+          ...message,
+          content: [
+            tool,
+            { type: 'tool_result', tool_use_id: 't', content: '读取失败', is_error: true },
+          ],
+        },
+      ],
+    },
+  )
+  act(() =>
+    root.render(
+      <>
+        <LocalSessionsList workspaceRef={localWorkspace} />
+        <CodexHostSessionsList workspaceRef={hostWorkspace} />
+      </>,
+    ),
+  )
+  const field = (id: string, name: string) =>
+    bySelector(`[data-conversation-id="${id}"] .session-sidebar-row-${name}`)
+  expect(field('local', 'preview').textContent).toBe('标注')
+  expect(field('one', 'preview').textContent).toBe('来自 CodexHost · 标注')
+  expect(field('local', 'meta').textContent).toBe('Claude · 0 条消息')
+  expect(field('one', 'meta').textContent).toBe('Claude')
+  expect(field('running', 'preview').textContent).toBe('运行中 · 消息摘要')
+  expect(field('running', 'meta').textContent).toBe('Codex · 1 条消息 · 1 次工具')
+  expect(field('running', 'details').title).toContain('Read')
+  expect(field('failed', 'compact-status').textContent).toBe('工具出错')
+  expect(field('failed', 'compact-status').title).toContain('读取失败')
+  expect(field('failed', 'meta').textContent).toBe('Studio API · 1 条消息 · 1 次工具 · 1 个错误')
+  expect(bySelector('.session-sidebar-row-activity')).toBeNull()
+})
+
 it('reveals external selections and bound workbench tabs only on a change, without changing side selection', () => {
   const store = mountNestedDock()
   foldPath()
@@ -732,6 +922,7 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
               l3: tag('deep')?.left,
               l4: tag('fourth')?.left,
               titleSpace: title.right - branch.right - 5,
+              footerHeight: rect('[data-conversation-id="task"] .session-sidebar-row-meta')!.height,
               toolGap: tools.top - title.bottom,
               timeGap: tools.top - time.bottom,
               summaryRight: summary?.right,
@@ -746,6 +937,7 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
           expect(metrics.root).toBeLessThan(metrics.branch)
           expect(metrics.branch).toBe(metrics.leaf)
           expect(metrics.titleSpace).toBeGreaterThanOrEqual(60)
+          expect(metrics.footerHeight).toBeGreaterThan(0)
           expect(metrics.toolGap).toBeGreaterThanOrEqual(0)
           expect(metrics.timeGap).toBeGreaterThanOrEqual(0)
           expect(metrics.line).toBe('1px')
@@ -759,6 +951,40 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
             expect(metrics.viaWidth === 0).toBe(width < 240)
           }
         }
+      }
+      act(() => root.render(null))
+      mountLocalHarnesses()
+      await page.evaluate((html) => {
+        document.body.innerHTML = html
+      }, host.innerHTML)
+      for (const width of [400, 320, 205]) {
+        const metrics = await page.evaluate((width) => {
+          for (const panel of document.querySelectorAll<HTMLElement>(
+            '#project-sessions, .agent-navigation-list, .session-relations',
+          ))
+            panel.style.width = width + 'px'
+          const tags = Array.from(document.querySelectorAll<HTMLElement>('.session-harness-tag'))
+          const footers = Array.from(document.querySelectorAll('.session-sidebar-row-meta'))
+          return {
+            count: tags.length,
+            clipped: tags
+              .filter((tag) => !tag.clientWidth || tag.scrollWidth > tag.clientWidth)
+              .map((tag) => tag.title),
+            readable: footers.every((footer) => {
+              const tools = footer
+                .closest('.conversation-managed-row')!
+                .querySelector('.conversation-row-tools')!
+                .getBoundingClientRect()
+              const rect = footer.getBoundingClientRect()
+              return (
+                rect.width >= 55 &&
+                rect.height > 0 &&
+                (rect.right <= tools.left || rect.bottom <= tools.top)
+              )
+            }),
+          }
+        }, width)
+        expect(metrics).toEqual({ count: localHarnesses.length * 3, clipped: [], readable: true })
       }
     } finally {
       await browser.close()

@@ -20,23 +20,36 @@
 .session-origin-tag {
   font-weight: 400;
 }
-.session-harness-tag[data-harness='claude-code'] {
+.session-harness-tag:is([data-harness='claude-local'], [data-harness='claude-code']) {
   --tag-ink: #fbbf24;
 }
 .session-harness-tag[data-harness='codex'] {
   --tag-ink: #93c5fd;
 }
-.session-harness-tag[data-harness='antigravity'] {
+.session-harness-tag:is([data-harness='agy'], [data-harness='antigravity']) {
   --tag-ink: #c4b5fd;
 }
-[data-theme='light'] .session-harness-tag[data-harness='claude-code'] {
+.session-harness-tag[data-harness='studio-api'] {
+  --tag-ink: #5eead4;
+}
+.session-harness-tag[data-harness='opencode'] {
+  --tag-ink: #f9a8d4;
+}
+[data-theme='light']
+  .session-harness-tag:is([data-harness='claude-local'], [data-harness='claude-code']) {
   --tag-ink: #8a5700;
 }
 [data-theme='light'] .session-harness-tag[data-harness='codex'] {
   --tag-ink: #0061ad;
 }
-[data-theme='light'] .session-harness-tag[data-harness='antigravity'] {
+[data-theme='light'] .session-harness-tag:is([data-harness='agy'], [data-harness='antigravity']) {
   --tag-ink: #6841c0;
+}
+[data-theme='light'] .session-harness-tag[data-harness='studio-api'] {
+  --tag-ink: #00695c;
+}
+[data-theme='light'] .session-harness-tag[data-harness='opencode'] {
+  --tag-ink: #9d235d;
 }
 .session-via-tag {
   flex: none;
@@ -154,6 +167,9 @@
   }
   .agent-navigation-list .session-group .conversation-managed-row .session-sidebar-row {
     padding-bottom: 30px;
+  }
+  .agent-navigation-list .session-group .session-sidebar-row-main > :last-child {
+    padding-right: 0;
   }
   .agent-navigation-list .session-list-parent:has(> .session-group-summary) {
     display: grid;

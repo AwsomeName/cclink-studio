@@ -1,5 +1,4 @@
 import {
-  activeHostTabId,
   codexHostNodes,
   harnessLabel,
   removeCodexHostSession,
@@ -8,7 +7,7 @@ import {
 import type { SessionBadge } from '../agent-conversations/session-groups'
 import { ProjectSessionList } from '../agent-conversations/project-session-list'
 import { useClearArchivedPins } from '../agent-conversations/session-pins'
-import { useTabStore } from '../../stores/tab-store'
+import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
 import { useMemo, useState } from 'react'
 import {
   CODEXHOST_ORIGIN_LABEL,
@@ -22,18 +21,18 @@ import { sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import { useWorkspaceEntry } from './CodexHostAgentPanel'
 import { useCodexHostSessionStore, type CodexHostSessionActivity } from './codexhost-session-store'
 
-/** Which AI, and where the session was started if that was not in this Studio. */
-const sourceLabel = (session: CodexHostSessionSummary): string =>
+/** Where the session was started if that was not in this Studio. */
+const sourceLabel = (session: CodexHostSessionSummary) =>
   session.origin && session.origin !== 'studio'
-    ? `${harnessLabel(session)} · 来自 ${CODEXHOST_ORIGIN_LABEL[session.origin]}`
-    : harnessLabel(session)
+    ? `来自 ${CODEXHOST_ORIGIN_LABEL[session.origin]}`
+    : undefined
 
 /** Every user session of this project on that computer (ADR 0058), as list rows. */
 export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const activities = useCodexHostSessionStore((state) => state.activities)
   const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
-  const activeTab = useTabStore((state) => activeHostTabId(state, workspaceRef))
+  const activeTab = useTabStore((state) => activeTabSessionId(state, workspaceRef))
   const pendingActions = useCodexHostSessionStore((state) => state.pendingActions)
   const rows = codexHostNodes(
     entry?.data?.sessions ?? [],
@@ -43,7 +42,13 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
     activeTab,
   ).map((node) => {
     const { session, activity } = node
-    const text = [session.title, session.annotation, activity?.preview, sourceLabel(session)]
+    const text = [
+      session.title,
+      session.annotation,
+      activity?.preview,
+      harnessLabel(session),
+      sourceLabel(session),
+    ]
       .join(' ')
       .toLowerCase()
     return {
@@ -137,7 +142,6 @@ export function CodexHostSessionsList({
           .filter(Boolean)
           .join(' · '),
         status: failure(activity, badge),
-        meta: harnessLabel(session),
         removal: {
           label: '从 Studio 移除',
           question: `从 Studio 移除「${session.title}」？`,

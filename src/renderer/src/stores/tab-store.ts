@@ -220,6 +220,16 @@ export function isConversationTab(tab: Tab, ref: WorkspaceRef, id: string | null
     : tab.type === 'conversation' && tab.conversation?.sessionId === id
 }
 
+export function activeTabSessionId(
+  state: Pick<TabState, 'tabs' | 'activeTabId'>,
+  ref: WorkspaceRef,
+): string | undefined {
+  const tab = state.tabs.find((item) => item.id === state.activeTabId)
+  const id =
+    ref.kind === 'remote' ? tab?.remoteConversation?.sessionId : tab?.conversation?.sessionId
+  return tab && id && isConversationTab(tab, ref, id) ? id : undefined
+}
+
 function getDataSourceQueryKey(query: Tab['dataSourceQuery']): string | null {
   if (!query) return null
   return [

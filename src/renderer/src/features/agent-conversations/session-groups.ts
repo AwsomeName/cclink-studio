@@ -17,9 +17,10 @@ export type SessionBadge = '待确认' | '运行中' | '新完成' | null
 export interface SessionRelation {
   /** Machine and project: an edge into another scope is ignored. */
   scope: string
-  /** Id of the AI that runs the session, and its short name for a tag. */
+  /** Runtime identity for handoffs, full display name and optional host for tooltips. */
   harness: string
   label: string
+  harnessSource?: string
   handoff?: { sourceId: string; sourceHarness: string; createdAt: number }
   /** `client` names an external program that started the work without a parent session. */
   delegation?: { parentId?: string; client?: string }

@@ -459,7 +459,10 @@ it('lists sessions like a local project: status, archive, rename and opening one
       host.querySelector<HTMLButtonElement>('[data-conversation-id="' + id + '"]')
     expect(row('s-old')).toBeNull()
     // The list reads the other session's state by itself, without opening it.
-    expect(row('s-other')!.textContent).toContain('运行中 · Codex · hi there')
+    expect(row('s-other')!.querySelector('.session-sidebar-row-preview')!.textContent).toBe(
+      '运行中 · hi there',
+    )
+    expect(row('s-other')!.querySelector('.session-sidebar-row-meta')!.textContent).toBe('Codex')
     expect(
       row('s-other')!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="归档会话"]')!
         .disabled,

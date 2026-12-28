@@ -44,10 +44,6 @@
   margin: 0 0 2px;
   padding: 7px 8px;
 }
-.agent-navigation-list .session-sidebar-row-preview,
-.agent-navigation-list .session-sidebar-row-details {
-  display: none;
-}
 .agent-navigation-list .session-sidebar-row-head {
   column-gap: 5px;
   row-gap: 3px;
@@ -94,12 +90,12 @@
   flex: 1;
   min-width: 0;
 }
-.conversation-managed-row .session-sidebar-row-preview {
-  display: block;
+/* Keep the last line clear of the bottom-right row actions. */
+.conversation-managed-row .session-sidebar-row-main > :last-child {
   padding-right: 84px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
+}
+.conversation-managed-row .session-sidebar-row-details {
+  min-height: 19px;
 }
 .conversation-row-tools {
   position: absolute;

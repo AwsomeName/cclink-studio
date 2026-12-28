@@ -24,7 +24,8 @@ import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace
 import type { AgentConversationState } from '../../stores/agent-store'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useAgentStore, useTabStore, useWorkspaceStore } from '../../stores'
+import { useAgentStore, useWorkspaceStore } from '../../stores'
+import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
@@ -183,6 +184,7 @@ export function localSessionNode(
   conversation: AgentConversationState,
   activeId: string,
   pending: ReturnType<typeof useAgentStore.getState>['pendingConfirmations'],
+  tabSessionId?: string,
 ): LocalNode {
   const harness = handoffKindOf(conversation.runtimeBinding)
   const scope = conversationWorkspaceKey(conversation)
@@ -208,6 +210,7 @@ export function localSessionNode(
     sortedAt: localSessionSortTime(conversation),
     updatedAt: conversation.updatedAt,
     active: conversation.id === activeId,
+    activeTab: conversation.id === tabSessionId,
     archived: !!conversation.archivedAt,
     matches: (query: string) => matchesConversationSearch(conversation, query),
     conversation,
@@ -296,6 +299,21 @@ export const LocalSessionRelations = memo(function LocalSessionRelations({
   return <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={open} />
 })
 
+export function useLocalSessionRows(
+  workspace: WorkspaceRef,
+  source?: string,
+  includeClosed = true,
+) {
+  const { groups, activeId, pending } = useProjectSessions(workspace, source)
+  const tabSessionId = useTabStore((state) => activeTabSessionId(state, workspace))
+  const conversations = includeClosed ? [...groups.current, ...groups.closed] : groups.current
+  return conversations.map((conversation) => ({
+    ...localSessionNode(conversation, activeId, pending, tabSessionId),
+    hubSource: conversation.hubSource,
+    actions: conversationRowActions(conversation),
+  }))
+}
+
 /** The right-hand list of a local project, the global space or one project-hub source. */
 export function LocalSessionsList({
   workspaceRef,
@@ -304,30 +322,30 @@ export function LocalSessionsList({
   workspaceRef: WorkspaceRef
   source?: string
 }): React.ReactElement {
-  const { groups, activeId, pending } = useProjectSessions(workspaceRef, source)
+  const rows = useLocalSessionRows(workspaceRef, source)
   const agent = useAgentStore.getState()
   return (
     <ProjectSessionList
       workspaceRef={workspaceRef}
       source={source}
       searchHint="搜索项目会话标题、摘要或工作空间"
-      rows={[...groups.current, ...groups.closed].map((conversation) => ({
-        ...localSessionNode(conversation, activeId, pending),
-        hubSource: conversation.hubSource,
-        actions: conversationRowActions(conversation),
-      }))}
-      describe={({ row: { conversation } }) => {
+      rows={rows}
+      describe={({ row: { conversation }, badge }) => {
         const { id } = conversation
         const activity = getConversationActivity(conversation)
         return {
           annotation: conversation.annotation,
           preview: conversation.annotation || getConversationPreview(conversation),
           status:
-            activity.kind === 'error' || activity.kind === 'running'
-              ? { kind: activity.kind, label: activity.label }
+            badge === '待确认' || badge === '运行中'
+              ? undefined
+              : activity.kind === 'error' || activity.kind === 'running'
+                ? { kind: activity.kind, label: activity.label }
+                : undefined,
+          activityTitle:
+            activity.kind === 'error' || activity.toolName
+              ? `${activity.label} · ${activity.detail}`
               : undefined,
-          activity: `${activity.label} · ${activity.detail}`,
-          activityTitle: activity.detail,
           meta: [
             `${conversation.messages.length} 条消息`,
             activity.toolCount > 0 && `${activity.toolCount} 次工具`,

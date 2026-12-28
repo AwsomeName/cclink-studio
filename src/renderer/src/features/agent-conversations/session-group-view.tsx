@@ -62,18 +62,35 @@ export function useSessionProjection<T extends SessionNode>(rows: readonly T[]) 
 
 export const BADGE_CLASS = { 待确认: 'waiting', 运行中: 'running', 新完成: 'completed' } as const
 
-const shortName = ({ harness, label }: Pick<SessionRelation, 'harness' | 'label'>) =>
-  harness === 'claude-code' ? 'Claude' : label
+type HarnessInfo = Pick<SessionRelation, 'harness' | 'label' | 'harnessSource'>
+
+/** Keep the original harness for handoff matching. Only the tag distinguishes Studio API. */
+export function sessionHarness({ harness, label, harnessSource }: HarnessInfo) {
+  const title = harnessSource ? `${label} · ${harnessSource}` : label
+  if (harness === 'claude-code' && label === 'Studio API' && !harnessSource)
+    return { harness: 'studio-api', name: label, title }
+  switch (harness) {
+    case 'codex':
+      return { harness, name: 'Codex', title }
+    case 'claude-local':
+    case 'claude-code':
+      return { harness, name: 'Claude', title }
+    case 'agy':
+    case 'antigravity':
+      return { harness, name: 'agy', title }
+    case 'opencode':
+      return { harness, name: 'OpenCode', title }
+    default:
+      return { harness, name: label, title }
+  }
+}
 
 /** Which AI runs a delegated session. */
-export function HarnessTag({
-  relation,
-}: {
-  relation: Pick<SessionRelation, 'harness' | 'label'>
-}): React.ReactElement {
+export function HarnessTag({ relation }: { relation: HarnessInfo }): React.ReactElement {
+  const { harness, name, title } = sessionHarness(relation)
   return (
-    <span className="session-harness-tag" data-harness={relation.harness} title={relation.label}>
-      {shortName(relation)}
+    <span className="session-harness-tag" data-harness={harness} title={title}>
+      {name}
     </span>
   )
 }
@@ -127,7 +144,7 @@ function relationSlots(session: LogicalSession): SessionRowSlots {
           title={
             `第 ${depth + 1} 层任务 · 由 L${depth}` +
             (parent ? `「${parent.row.title}」` : '') +
-            (direct ? ` (${shortName(direct)})` : '') +
+            (direct ? ` (${sessionHarness(direct).name})` : '') +
             ' 再次派生'
           }
         >

@@ -4,7 +4,7 @@ import {
   type CodexHostSessionSummary,
 } from '@shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { isConversationTab, useTabStore } from '../../stores/tab-store'
+import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
 import {
   projectSessions,
   type LogicalSession,
@@ -33,6 +33,7 @@ export function codexHostRelation(session: CodexHostSessionSummary): SessionRela
     scope: JSON.stringify([session.machineId, session.workspacePath]),
     harness: session.harness,
     label: harnessLabel(session),
+    harnessSource: 'CodexHost',
     handoff: session.handoffUnavailable ? undefined : session.handoff,
     delegation: session.delegation,
     worktree: session.worktree,
@@ -46,15 +47,6 @@ export interface CodexHostNode extends SessionNode {
 }
 
 type HostState = ReturnType<typeof useCodexHostSessionStore.getState>
-
-export function activeHostTabId(
-  state: ReturnType<typeof useTabStore.getState>,
-  ref: RemoteWorkspaceRef,
-) {
-  const tab = state.tabs.find((item) => item.id === state.activeTabId)
-  const id = tab?.remoteConversation?.sessionId
-  return tab && id && isConversationTab(tab, ref, id) ? id : undefined
-}
 
 export function codexHostNodes(
   sessions: readonly CodexHostSessionSummary[],
@@ -100,7 +92,7 @@ export function currentCodexHostSessions(
       state,
       state.links[ref.endpointId] ?? entry?.data?.link ?? 'idle',
       entry?.selectedSessionId,
-      activeHostTabId(useTabStore.getState(), ref),
+      activeTabSessionId(useTabStore.getState(), ref),
     ),
   )
 }

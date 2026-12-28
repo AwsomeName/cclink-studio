@@ -21,10 +21,10 @@ export function SessionSidebarRow({
   muted = false,
   time,
   preview,
-  activity,
   activityTitle,
   compactStatus,
   meta,
+  metaTitle,
   actions = [],
   onOpen,
   onContextMenu,
@@ -43,10 +43,10 @@ export function SessionSidebarRow({
   muted?: boolean
   time: string
   preview: string
-  activity?: string
   activityTitle?: string
   compactStatus?: string
-  meta: string
+  meta?: string
+  metaTitle?: string
   actions?: SessionSidebarAction[]
   onOpen: () => void
   onContextMenu?: React.MouseEventHandler<HTMLButtonElement>
@@ -81,15 +81,14 @@ export function SessionSidebarRow({
           )}
           <span className="session-sidebar-row-time">{time}</span>
         </span>
-        <span className="session-sidebar-row-preview">{preview}</span>
-        <span className="session-sidebar-row-details">
-          {activity && (
-            <span className="session-sidebar-row-activity" title={activityTitle}>
-              {activity}
-            </span>
-          )}
-          <span className="session-sidebar-row-meta">{meta}</span>
+        <span className="session-sidebar-row-preview" title={preview}>
+          {preview}
         </span>
+        {meta && (
+          <span className="session-sidebar-row-details" title={metaTitle}>
+            <span className="session-sidebar-row-meta">{meta}</span>
+          </span>
+        )}
       </span>
       {actions.length > 0 && (
         <span className="session-sidebar-row-actions">

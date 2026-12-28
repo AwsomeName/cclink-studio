@@ -19,9 +19,8 @@ import {
   IconSearch,
 } from '../../components/common/Icons'
 import {
-  conversationRowActions,
   type SessionRowActions,
-  localSessionNode,
+  useLocalSessionRows,
   sessionRowActions,
   SESSION_ACTIVITY_LABELS,
 } from './local-session-sidebar'
@@ -42,7 +41,6 @@ import {
   revealAgentChatAndFocus,
   selectedProjectConversation,
   runNewConversationCommand,
-  useProjectSessions,
 } from './project-conversations'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
@@ -492,13 +490,7 @@ function LocalDockContent({
   hubSource?: string
 }): React.ReactElement {
   const [recovering, setRecovering] = useState(false)
-  const { groups, activeId, pending } = useProjectSessions(workspace, hubSource)
-  const sessions = groups.current
-    .concat(frame.expanded ? groups.closed : [])
-    .map<DockSession>((conversation) => ({
-      ...localSessionNode(conversation, activeId, pending),
-      actions: conversationRowActions(conversation),
-    }))
+  const sessions = useLocalSessionRows(workspace, hubSource, frame.expanded)
   return (
     <>
       <DockContent

@@ -12,6 +12,7 @@ import {
   type SessionNode,
 } from './session-groups'
 import {
+  sessionHarness,
   useSessionProjection,
   SessionGroupView,
   SessionListRow,
@@ -38,9 +39,8 @@ export interface ProjectSessionDetails {
   preview?: string
   /** Overrides the shared running, waiting and idle states. */
   status?: { kind: SessionSidebarStatusKind; label: string }
-  activity?: string
   activityTitle?: string
-  meta: string
+  meta?: string
   removal: SessionRemoval
   stopping?: boolean
   onStop?: () => unknown
@@ -214,6 +214,8 @@ function ProjectSessionItem({
   details: ProjectSessionDetails
 }): React.ReactElement {
   const opening = useRef(false)
+  const ai = row.relation && sessionHarness(row.relation)
+  const meta = [ai?.name, details.meta].filter(Boolean).join(' · ')
   const busy = badge === '运行中' || badge === '待确认'
   const status: { kind: SessionSidebarStatusKind; label?: string } = archived
     ? { kind: 'closed' }
@@ -262,9 +264,9 @@ function ProjectSessionItem({
           muted={archived}
           time={formatRelativeSessionTime(badge === '新完成' ? row.updatedAt : sortedAt)}
           preview={[badge, details.preview].filter(Boolean).join(' · ')}
-          activity={details.activity}
           activityTitle={details.activityTitle}
-          meta={details.meta}
+          meta={ai || meta !== details.preview ? meta : undefined}
+          metaTitle={[ai?.title, details.meta, details.activityTitle].filter(Boolean).join(' · ')}
           onOpen={() => void open()}
         />
       </ManagedSessionRow>

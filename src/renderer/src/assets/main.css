@@ -5621,28 +5621,12 @@ button.project-panel-row.active {
   white-space: nowrap;
 }
 
-.session-sidebar-row-activity,
-.session-sidebar-row-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-sidebar-row-activity {
-  flex: 0 1 auto;
-  max-width: 45%;
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-.session-sidebar-row-activity + .session-sidebar-row-meta::before {
-  margin-right: 5px;
-  content: '·';
-}
-
 .session-sidebar-row-meta {
   min-width: 0;
   flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-sidebar-row-actions {
