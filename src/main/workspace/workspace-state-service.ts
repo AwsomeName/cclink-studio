@@ -4484,15 +4484,22 @@ export class WorkspaceStateService {
     const previous = this.roots.get(workspacePath)
     if (!disk || (previous && previous.disk !== disk))
       throw Error('项目目录已被替换或不可用，已保留原记录')
-    const context = await this.resolveProjectContext(workspacePath, edit)
-    const bound = this.roots.get(workspacePath)
-    if (
-      workspaceDirectoryIdentity(workspacePath) !== disk ||
-      (bound && (bound.disk !== disk || (bound.projectId && bound.projectId !== context.projectId)))
-    )
-      throw Error('项目身份已变化，已保留原记录')
-    this.roots.set(workspacePath, { disk, projectId: context.projectId })
-    return context
+    // Startup lookups and owner-specific snapshots can both create the same manifest.
+    // Keep the original directory binding while waiting, then recheck before any write.
+    return this.enqueueWorkspaceMutation(`identity:${workspacePath}`, async () => {
+      if (workspaceDirectoryIdentity(workspacePath) !== disk)
+        throw Error('项目目录已被替换或不可用，已保留原记录')
+      const context = await this.resolveProjectContext(workspacePath, edit)
+      const bound = this.roots.get(workspacePath)
+      if (
+        workspaceDirectoryIdentity(workspacePath) !== disk ||
+        (bound &&
+          (bound.disk !== disk || (bound.projectId && bound.projectId !== context.projectId)))
+      )
+        throw Error('项目身份已变化，已保留原记录')
+      this.roots.set(workspacePath, { disk, projectId: context.projectId })
+      return context
+    })
   }
 
   private async resolveProjectContext(

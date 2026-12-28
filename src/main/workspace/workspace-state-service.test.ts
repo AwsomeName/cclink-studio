@@ -246,6 +246,24 @@ describe('WorkspaceStateService', () => {
     expect(await disk()).toEqual(replaced)
   })
 
+  it('shares one new project identity across concurrent startup reads and snapshot recovery', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const reads = await Promise.allSettled([
+      service.getSnapshot(workspaceA, 'local:startup'),
+      ...Array.from({ length: 4 }, () => service.getLocalProjectId(workspaceA)),
+    ])
+    const manifest = JSON.parse(
+      await readFile(join(workspaceA, '.cclink-studio/project.json'), 'utf8'),
+    )
+    expect(manifest.projectId).toBeTruthy()
+    expect(reads[0]).toMatchObject({ status: 'fulfilled', value: { workspacePath: workspaceA } })
+    for (const read of reads.slice(1))
+      expect(read).toEqual({ status: 'fulfilled', value: manifest.projectId })
+    await service.assertWorkspaceOrigin(workspaceA)
+    await expect(service.getLocalProjectId(workspaceB)).resolves.not.toBe(manifest.projectId)
+  })
+
   it('creates and registers exactly one default identity across concurrent requests and restart', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
