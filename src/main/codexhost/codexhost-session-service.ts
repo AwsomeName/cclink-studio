@@ -205,6 +205,10 @@ interface OwnedTurn {
   messages: string[]
   controller: AbortController
   replies: Map<CodexHostRequestId, { digest: string; result: Promise<boolean> }>
+  /** Reads started before this turn was bound; only a later one can prove that it is gone. */
+  boundAtRead: number
+  /** A snapshot has shown this turn running. */
+  seen?: boolean
 }
 
 interface SessionRuntime {
@@ -2285,24 +2289,29 @@ export class CodexHostSessionService {
       this.invalidate(runtime)
       runtime.approval = undefined
     }
-    if (epoch)
-      this.adoptTurn(
-        automatic,
-        session,
-        runtime,
-        projected,
-        epoch,
-        text(record(snapshot.configuration).effectivePermissionModeId),
-      )
+    const unadopted = epoch
+      ? this.adoptTurn(
+          automatic,
+          session,
+          runtime,
+          projected,
+          epoch,
+          text(record(snapshot.configuration).effectivePermissionModeId),
+          ticket,
+        )
+      : '主机未返回状态版本'
     const turn = runtime.automaticTurn
+    if (turn && turn.id === projected.activeTurnId) turn.seen = true
     if (
       turn &&
       runtime.automaticTurn === turn &&
       !projected.activeTurnId &&
-      projected.turns.some(
+      (projected.turns.some(
         (t) =>
           t.id === turn.id && ['completed', 'failed', 'interrupted', 'unknown'].includes(t.state),
-      )
+      ) ||
+        // The Host stores a turn the AI started by itself under a new ID once it ends.
+        (turn.seen && !projected.turns.some((t) => t.id === turn.id)))
     ) {
       const last = projected.turns.at(-1)
       if (
@@ -2357,6 +2366,10 @@ export class CodexHostSessionService {
         runtime.stopping.delete(turn.id)
       }
     }
+    // Same new-ID case: a turn that is neither running nor listed has ended.
+    for (const id of runtime.stopping)
+      if (id !== projected.activeTurnId && !projected.turns.some((t) => t.id === id))
+        runtime.stopping.delete(id)
     runtime.hasPendingWork = !!projected.activeTurnId || projected.interactions.length > 0
     if (
       runtime.refresh &&
@@ -2418,7 +2431,7 @@ export class CodexHostSessionService {
             ? runtime.automaticTurn.mode
             : '未知',
         owned: !!runtime.automaticTurn && projected.activeTurnId === runtime.automaticTurn.id,
-        outcome: '尚未自动应答',
+        outcome: unadopted ? '未自动应答：' + unadopted : '尚未自动应答',
       },
       turns: projected.turns,
       interactions: projected.interactions,
@@ -2547,6 +2560,8 @@ export class CodexHostSessionService {
               messages: [...owned.messages, input.content].slice(-3),
               controller: new AbortController(),
               replies: new Map(),
+              boundAtRead: runtime.readsStarted,
+              seen: false,
             }
           } else if (
             owned?.id !== turnId &&
@@ -2887,6 +2902,7 @@ export class CodexHostSessionService {
       messages: message ? [message] : [],
       controller: new AbortController(),
       replies: new Map(),
+      boundAtRead: runtime.readsStarted,
     }
     // A fast Host may have emitted the first approval before turn/start returned.
     this.schedulePendingRead(sessionKey(session))
@@ -3018,36 +3034,38 @@ export class CodexHostSessionService {
     view: ReturnType<typeof projectSnapshot>,
     epoch: string,
     mode: string | undefined,
-  ) {
+    ticket: number,
+  ): string | undefined {
     const id = view.activeTurnId
     if (!id) return
     const owned = runtime.automaticTurn
     if (runtime.activeTurn?.id !== id) runtime.activeTurn = { id, epoch }
     const active = runtime.activeTurn
-    if (
-      owned?.id === id ||
-      runtime.starting ||
-      (runtime.supplements?.pending && runtime.supplements.epoch === epoch) ||
-      runtime.home ||
-      runtime.elsewhere ||
-      runtime.stopping.has(id) ||
-      // Read-only reviews from an earlier run are indexed like any other session.
-      (runtime.participated === undefined && mode === ':read-only') ||
-      !this.participates(session)
-    )
-      return
+    if (owned?.id === id) return
+    if (runtime.starting) return '新消息正在发送'
+    if (runtime.supplements?.pending && runtime.supplements.epoch === epoch)
+      return '补充消息等待确认'
+    if (runtime.home) return '首页创建须逐条核对'
+    if (runtime.elsewhere) return '由主机上的其他程序执行'
+    if (runtime.stopping.has(id)) return '本轮正在停止'
+    // Read-only reviews from an earlier run are indexed like any other session.
+    if (runtime.participated === undefined && mode === ':read-only') return '只读评审'
+    if (!this.participates(session)) return '会话已归档、未开启对话或仅供查看'
     // ADR 0080: only an eligible observation with a known mode binds this Host turn.
     active.mode ??= this.options.permissionMode?.()
-    if (!automatic || active.mode !== 'full') return
-    if (
-      owned &&
-      !view.unknownOutcomes.has(owned.id) &&
-      !view.turns.some(
-        (turn) =>
-          turn.id === owned.id && ['completed', 'failed', 'interrupted'].includes(turn.state),
+    if (active.mode !== 'full') return '本轮未绑定完全访问'
+    if (!automatic) return '本次读取不处理审批'
+    if (owned && !view.unknownOutcomes.has(owned.id)) {
+      const previous = view.turns.find((turn) => turn.id === owned.id)
+      // The Host runs one turn at a time and may store an ended one under a new ID. A read
+      // started after `owned` was bound therefore proves by its absence that it is over.
+      if (
+        previous
+          ? !['completed', 'failed', 'interrupted'].includes(previous.state)
+          : ticket <= owned.boundAtRead
       )
-    )
-      return
+        return '上一轮尚未确认结束'
+    }
     owned?.controller.abort()
     runtime.approval = undefined
     runtime.automaticTurn = {
@@ -3059,6 +3077,7 @@ export class CodexHostSessionService {
       messages: [],
       controller: new AbortController(),
       replies: new Map(),
+      boundAtRead: ticket,
     }
   }
 

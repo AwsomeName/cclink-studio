@@ -1683,6 +1683,106 @@ describe('CodexHostSessionService', () => {
     }
   })
 
+  // CodexHost 0.55 stores a turn Claude started by itself under a new ID once it ends.
+  function rekeyed(live: string, stored: string[], requestId: number) {
+    const snapshot = followUp(live)
+    snapshot.turnsPage.data.splice(
+      1,
+      0,
+      ...stored.map((id) => ({ ...snapshot.turnsPage.data[1]!, id, startedAt: 2 })),
+    )
+    Object.assign(snapshot.interactions[0]!, { requestId })
+    return snapshot
+  }
+
+  it.each(['idle read between', 'no idle read'])(
+    'covers consecutive self-started turns the Host stores under new IDs: %s',
+    async (between) => {
+      fullAccess = true
+      await startClaude()
+      const stored: string[] = []
+      for (const n of [1, 2, 3]) {
+        const snapshot = rekeyed('live-' + n, stored, n)
+        client.snapshot.mockResolvedValue(snapshot)
+        const view = await service.readSession('th1')
+        expect(view.interactions).toEqual([])
+        expect(view.approval).toMatchObject({ mode: 'full', owned: true })
+        stored.unshift('stored-' + n)
+        if (between === 'no idle read') continue
+        const ended = rekeyed('live-' + n, stored, n)
+        ended.turnsPage.data.shift()
+        client.snapshot.mockResolvedValue({ ...ended, activeTurnId: null, interactions: [] })
+        await service.readSession('th1')
+        expect(service.connectionBusy(MACHINE)).toBe(false)
+      }
+      expect(client.respond.mock.calls.map(([r]) => r.requestId)).toEqual([1, 2, 3])
+    },
+  )
+
+  it('covers a follow-up when the previous turn is no longer listed', async () => {
+    fullAccess = true
+    await startClaude()
+    const snapshot = followUp()
+    snapshot.turnsPage.data.pop()
+    client.snapshot.mockResolvedValue(snapshot)
+    expect((await service.readSession('th1')).approval).toMatchObject({ mode: 'full', owned: true })
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
+  it('does not take a just-sent turn for ended before a snapshot has shown it', async () => {
+    permissionModeOverride = 'strict'
+    await startClaude()
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      activeTurnId: null,
+      turnsPage: { data: [] },
+      interactions: [],
+    })
+    await service.readSession('th1')
+    permissionModeOverride = 'full'
+    client.snapshot.mockResolvedValue({ ...approvalSnapshot(), interactions: [] })
+    expect((await service.readSession('th1')).approval).toMatchObject({
+      mode: 'strict',
+      owned: true,
+    })
+  })
+
+  it('releases a stopped self-started turn stored under a new ID, and covers the next one', async () => {
+    fullAccess = true
+    await startClaude()
+    client.snapshot.mockResolvedValue({ ...rekeyed('live-1', [], 1), interactions: [] })
+    await service.readSession('th1')
+    await service.interrupt({ ref, sessionId: 'th1', turnId: 'live-1', epoch: 'e1' })
+    client.snapshot.mockResolvedValue(rekeyed('live-1', [], 1))
+    expect((await service.readSession('th1')).approval?.outcome).toBe('未自动应答：本轮正在停止')
+    expect(client.respond).not.toHaveBeenCalled()
+    const ended = rekeyed('live-1', ['stored-1'], 1)
+    ended.turnsPage.data.shift()
+    client.snapshot.mockResolvedValue({ ...ended, activeTurnId: null, interactions: [] })
+    await service.readSession('th1')
+    expect(service.connectionBusy(MACHINE)).toBe(false)
+    client.snapshot.mockResolvedValue(rekeyed('live-2', ['stored-1'], 2))
+    await service.readSession('th1')
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['auto', '本轮未绑定完全访问'],
+    ['running', '上一轮尚未确认结束'],
+    ['archived', '会话已归档、未开启对话或仅供查看'],
+  ])('reports why a turn was not covered: %s', async (reason, text) => {
+    fullAccess = reason !== 'auto'
+    await startClaude()
+    const snapshot = followUp()
+    if (reason === 'running') snapshot.turnsPage.data[1]!.status = 'inProgress'
+    if (reason === 'archived') service.updateSession({ sessionId: 'th1', archived: true })
+    client.snapshot.mockResolvedValue(snapshot)
+    expect((await service.readSession('th1')).approval).toMatchObject({
+      owned: false,
+      outcome: '未自动应答：' + text,
+    })
+  })
+
   it('covers a follow-up when the Host cannot tell how the previous turn ended', async () => {
     fullAccess = true
     await startClaude()
@@ -1970,7 +2070,7 @@ describe('CodexHostSessionService', () => {
     )
   })
 
-  it.each(['auto', 'chat off', 'archived', 'only viewed', 'old turn unseen', 'review'])(
+  it.each(['auto', 'chat off', 'archived', 'only viewed', 'review'])(
     'leaves a follow-up turn to the user: %s',
     async (reason) => {
       fullAccess = reason !== 'auto'
@@ -2006,7 +2106,6 @@ describe('CodexHostSessionService', () => {
         })
         Object.assign(snapshot, { configuration: { effectivePermissionModeId: ':read-only' } })
       }
-      if (reason === 'old turn unseen') snapshot.turnsPage.data.pop()
       client.snapshot.mockResolvedValue(snapshot)
       expect((await service.readSession('th1')).interactions).toHaveLength(1)
       expect(client.respond).not.toHaveBeenCalled()
