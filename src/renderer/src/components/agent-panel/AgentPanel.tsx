@@ -1196,15 +1196,13 @@ export function LocalAgentPanelController({
         relations: activeWorkspaceRef.kind === 'local' && (
           <>
             <LocalSessionRelations sessionId={activeConversationId} pinned={Boolean(pinnedId)} />
-            {ordinaryAgentChat(activeConversationId) &&
-              !activeConversation.hubSource &&
-              !activeConversation.archivedAt && (
-                <DelegationRestartNotice
-                  sessionId={activeConversationId}
-                  workspaceKey={activeWorkspaceRef.path}
-                  send={runController.send}
-                />
-              )}
+            {ordinaryAgentChat(activeConversationId) && !activeConversation.archivedAt && (
+              <DelegationRestartNotice
+                sessionId={activeConversationId}
+                workspaceKey={activeWorkspaceRef.path}
+                send={runController.send}
+              />
+            )}
           </>
         ),
         workbenchSessionId:

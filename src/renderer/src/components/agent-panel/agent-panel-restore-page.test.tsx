@@ -18,6 +18,9 @@ import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { MessageReferenceContext } from '../../features/agent-conversations/message-reference'
+import { WorkbenchAgentConversation } from '../workbench/WorkbenchAgentConversation'
+import * as hubContext from '../../features/project-hub/hub-context'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { AgentPanel, LocalAgentPanelController } from './AgentPanel'
 import { useOtherConversationsWaiting } from '../../features/agent-conversations/local-session-sidebar'
 import { sessionPinKey } from '../../features/agent-conversations/session-pins'
@@ -63,6 +66,15 @@ function emptyApi(): unknown {
                 get: (_inner, method) => {
                   if (group === 'workspaceState' && method === 'setSection')
                     return async () => ({ success: true })
+                  if (group === 'agent' && method === 'listRoles')
+                    return async () => [{ roleId: 'default-assistant', version: 1, label: '助手' }]
+                  if (group === 'agent' && method === 'getInterruptedDelegations')
+                    return async (id: string) => ({
+                      items:
+                        id === 'agent-12-hub'
+                          ? [{ id: 'one', child: 'child', origin: 'local', action: 'ready' }]
+                          : [],
+                    })
                   if (group === 'agent' && method === 'sendMessage') return sendMessage
                   if (group === 'settings' && method === 'getAll')
                     return async () => useSettingsStore.getState().settings
@@ -498,6 +510,64 @@ it('mounts the page only to the pinned conversation and hides restore in a diffe
   expect(browserTarget(state.conversations[conversationId].mountedResources)).toBe(
     useTabStore.getState().tabs[0].id,
   )
+})
+
+it('offers restart recovery in a project management conversation', async () => {
+  const id = 'agent-12-hub'
+  await React.act(async () => {
+    useAgentStore.getState().createConversation({
+      id,
+      activate: false,
+      hubSource: 'org/hub',
+      runtime: { location: 'local', transport: 'local', workspaceRef: WORKSPACE },
+    })
+    root.render(<LocalAgentPanelController pinnedId={id} variant="center" />)
+  })
+  expect(button('继续汇总')).toBeDefined()
+})
+
+it('sends the pinned tab’s own references while a different chat is selected on the side', async () => {
+  const id = 'agent-13-tab'
+  const source = 'org/hub'
+  const app = useAppPageStore.getState()
+  vi.spyOn(hubContext, 'useHub').mockReturnValue({
+    source,
+    path: ['home'],
+    route: 'home',
+    scope: 'all',
+    panorama: {},
+    research: {
+      groups: [],
+      projects: [],
+      data: { files: ['a', 'b'], documents: { a: 'tab excerpt', b: 'side excerpt' }, changes: [] },
+    },
+    references: { [id]: ['a'], [conversationId]: ['b'] },
+  } as unknown as ReturnType<typeof hubContext.useHub>)
+  try {
+    await React.act(async () => {
+      useAppPageStore.setState({ page: 'project-hub', hubSource: source })
+      useAgentStore.getState().createConversation({
+        id,
+        activate: false,
+        input: '提问',
+        hubSource: source,
+        runtime: { location: 'local', transport: 'local', workspaceRef: WORKSPACE },
+      })
+      root.render(<WorkbenchAgentConversation conversationId={id} tabId="test-tab" />)
+    })
+    await React.act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click(),
+    )
+    expect(sendMessage).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({ message: expect.stringContaining('tab excerpt') }),
+    )
+    expect(sendMessage.mock.calls.at(-1)?.[1].message).not.toContain('side excerpt')
+    expect(useAgentStore.getState().activeConversationId).toBe(conversationId)
+    expect(host.textContent).toContain('〔资料 · 全公司研发〕')
+  } finally {
+    await React.act(async () => useAppPageStore.setState(app, true))
+  }
 })
 
 it('keeps browser restore available with optional page references', async () => {

@@ -162,6 +162,7 @@ export interface AgentConversationState {
     productOrigin?: import('./product-composer').ProductContext | null
     text?: string
     contextKey: string
+    reference?: QueuedAgentMessage['reference']
     queueOrigin?: Pick<
       QueuedAgentMessage,
       'id' | 'createdAt' | 'content' | 'afterCancellation' | 'reference'

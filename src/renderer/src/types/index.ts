@@ -446,6 +446,7 @@ export type ContentBlock =
 
 /** Agent 消息 — 支持流式和完整两种模式 */
 export interface AgentMessage {
+  referenceLabel?: string
   delegationLinks?: string[]
   supplement?: {
     runId: string

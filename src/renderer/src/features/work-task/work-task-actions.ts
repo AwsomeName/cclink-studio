@@ -3,6 +3,7 @@ import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
 import { LONGTERM_SUFFIX } from '@shared/work-task/longterm-task-file'
 import { useAgentStore, useTabStore, useUIStore } from '../../stores'
+import { belongsToProject } from '../agent-conversations/project-conversations'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 
@@ -87,9 +88,8 @@ export async function showWorkTaskConversation(
   if (!session.success) throw new Error(session.error)
   const agent = useAgentStore.getState()
   if (session.data && agent.conversations[session.data]) {
-    const boundRef = agent.conversations[session.data]?.runtime.workspaceRef
-    if (boundRef?.kind !== 'local' || boundRef.path !== workspaceRef.path)
-      throw Error('会话归属与短工作不一致')
+    if (!belongsToProject(agent.conversations[session.data], workspaceRef))
+      throw Error('会话归属与短工作不一致，请核对工作空间和资料来源')
     revealConversation(session.data)
     return session.data
   }

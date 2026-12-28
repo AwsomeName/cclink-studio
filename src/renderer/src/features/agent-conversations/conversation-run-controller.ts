@@ -22,7 +22,7 @@ import type {
   AgentApiContract,
 } from '@shared/ipc/agent'
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
-import type { AgentBackendState, AgentMessageRemedy, AgentMountedResource } from '../../types'
+import type { AgentBackendState, AgentMessageRemedy } from '../../types'
 import type { AgentRunConfigurationReceipt } from '@shared/agent-role'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import {
@@ -101,22 +101,13 @@ interface ConversationRunStore {
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
   conversations: Record<string, AgentConversationState>
   submitUserMessage: ReturnType<typeof useAgentStore.getState>['submitUserMessage']
-  addUserMessage: (
-    content: string,
-    conversationId?: string,
-    resources?: AgentMountedResource[],
-  ) => void
+  addUserMessage: ReturnType<typeof useAgentStore.getState>['addUserMessage']
   addSystemMessage: (
     content: string,
     conversationId?: string,
     options?: { remedy?: AgentMessageRemedy },
   ) => void
-  beginRun: (
-    conversationId?: string,
-    supplementContextKey?: string,
-    imageDraftResources?: AgentMountedResource[],
-    imageDraftText?: string,
-  ) => string
+  beginRun: ReturnType<typeof useAgentStore.getState>['beginRun']
   cancelStreaming: ReturnType<typeof useAgentStore.getState>['cancelStreaming']
   markRunCancelling: (conversationId: string, runId: string) => void
   applyRuntimeRunStatus: (record: NonNullable<AgentAbortResult['run']>) => void
@@ -251,6 +242,7 @@ export function createConversationRunController({
     const textOnly = mode === 'text-only-now'
     const reference = matchingReference(
       conversation,
+      content,
       queued?.reference ?? (typeof mode === 'object' ? mode : undefined),
     )
     const images = resume?.images ?? conversation.pendingImages ?? []
@@ -358,11 +350,11 @@ export function createConversationRunController({
       !queued && !textOnly && !resume && !delegationResume
         ? writingMessage(text, conversationId, conversation.runtime.workspaceRef)
         : text
-    const displayText = reference ? text + '\n\n〔资料 · ' + reference.label + '〕' : text
     const resources = transientMessageResources(conversation.mountedResources, images)
     const direct = !resume && !queued && !textOnly && !delegationResume
-    if (direct) store.submitUserMessage(displayText, conversationId, resources)
-    if (!resume && !direct) store.addUserMessage(displayText, conversationId, resources)
+    if (direct) store.submitUserMessage(text, conversationId, resources, reference?.label)
+    if (!resume && !direct)
+      store.addUserMessage(text, conversationId, resources, undefined, reference?.label)
     // A queued item owns its resource snapshot; a later draft must not become this Run's context.
     const runId = queued
       ? store.beginRun(
@@ -374,7 +366,7 @@ export function createConversationRunController({
           conversation.mountedResources,
         )
       : images.length || files.length
-        ? store.beginRun(conversationId, undefined, conversation.mountedResources, text)
+        ? store.beginRun(conversationId, undefined, conversation.mountedResources, text, reference)
         : store.beginRun(conversationId)
     const runtimeRef = conversation.runtime?.workspaceRef
     const runtimeBinding = conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
@@ -431,7 +423,7 @@ export function createConversationRunController({
         : undefined
     const resumeRow = delegationResume && sendSnapshot.messages.findLast((m) => m.role === 'user')
     const resumePreview =
-      resumeRow && resumeRow.rawText === displayText
+      resumeRow && resumeRow.rawText === text
         ? { messageId: resumeRow.id, previousTitle: conversation.title }
         : undefined
     // Stream events can settle or replace a run before the IPC call returns.
@@ -479,7 +471,7 @@ export function createConversationRunController({
       else
         store.restoreFailedMessage(
           text,
-          { ...conversation, ...restored, originalInput: content },
+          { ...conversation, ...restored, originalInput: content, reference },
           conversationId,
         )
       // Restoring a direct draft must not force the next Enter into an empty paused queue.
@@ -548,7 +540,7 @@ export function createConversationRunController({
       if (hasPage && !workspaceActive())
         throw new Error('工作空间已切换，消息未发送，请返回原工作空间核对网页')
       const payload = buildAgentSendPayload(
-        displayText,
+        text,
         {
           ...sendSnapshot,
           mountedResources: draft.mountedResources,
@@ -752,7 +744,14 @@ export function createConversationRunController({
     if (!latest.supplementSupported || !text || !agentApi.supplement)
       return { status: 'failed', error: '补充消息为空或当前 Runtime 不支持' }
     const runId = current.activeRunId
-    const messageId = getStore().beginSupplement(text, conversationId, runId, queued?.id)
+    const matched = matchingReference(latest, content, reference)
+    const messageId = getStore().beginSupplement(
+      text,
+      conversationId,
+      runId,
+      queued?.id,
+      matched?.label,
+    )
     if (!messageId) return { status: 'ignored', reason: 'busy' }
     const received = () =>
       getStore().conversations[conversationId]?.messages.some(
@@ -764,7 +763,7 @@ export function createConversationRunController({
         messageId,
         content: withMessageReference(
           queued ? text : writingMessage(text, conversationId, latest.runtime.workspaceRef),
-          matchingReference(latest, reference),
+          matched,
         ),
       })
       getStore().finishSupplement(messageId, result, conversationId)
@@ -831,7 +830,7 @@ export function createConversationRunController({
           current.runtime.workspaceRef,
         ),
         conversationId,
-        matchingReference(current, reference),
+        matchingReference(current, content, reference),
       )
       if (!messageId)
         return {

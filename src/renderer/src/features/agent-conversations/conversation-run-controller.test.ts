@@ -159,7 +159,7 @@ describe('conversation-run-controller', () => {
           message: expect.stringMatching(/新手入门.*问答体.*正文模式.*正文\.md.*\n修改/),
         }),
       )
-      expect(store.submitUserMessage).toHaveBeenCalledWith('修改', chat.id, [])
+      expect(store.submitUserMessage).toHaveBeenCalledWith('修改', chat.id, [], undefined)
       const queued = createHarness({ ...chat, loading: true })
       await queued.controller.send('再改')
       expect(queued.store.enqueueMessage).toHaveBeenCalledWith(
@@ -206,7 +206,7 @@ describe('conversation-run-controller', () => {
       invalidAffairIds: ['first'],
     })
     await expect(controller.send('讨论')).resolves.toMatchObject({ status: 'failed' })
-    expect(store.submitUserMessage).toHaveBeenCalledWith('讨论', 'agent-1', mounts)
+    expect(store.submitUserMessage).toHaveBeenCalledWith('讨论', 'agent-1', mounts, undefined)
     expect(store.restoreFailedMessage).toHaveBeenCalledWith(
       '讨论',
       expect.objectContaining({ mountedResources: [mounts[1]] }),
@@ -334,7 +334,7 @@ describe('conversation-run-controller', () => {
       status: 'accepted',
       runId: 'run-1',
     })
-    expect(store.submitUserMessage).toHaveBeenCalledWith('你好', 'agent-1', [])
+    expect(store.submitUserMessage).toHaveBeenCalledWith('你好', 'agent-1', [], undefined)
     expect(store.beginRun).toHaveBeenCalledWith('agent-1')
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
@@ -389,13 +389,18 @@ describe('conversation-run-controller', () => {
       status: 'accepted',
       runId: 'run-1',
     })
-    expect(store.submitUserMessage).toHaveBeenCalledWith('请查看我发送的图片。', 'agent-1', [
-      expect.objectContaining({
-        kind: 'image',
-        label: 'screen.png',
-        ref: { type: 'image', mediaType: 'image/png', size: 3 },
-      }),
-    ])
+    expect(store.submitUserMessage).toHaveBeenCalledWith(
+      '请查看我发送的图片。',
+      'agent-1',
+      [
+        expect.objectContaining({
+          kind: 'image',
+          label: 'screen.png',
+          ref: { type: 'image', mediaType: 'image/png', size: 3 },
+        }),
+      ],
+      undefined,
+    )
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
       expect.objectContaining({
@@ -423,9 +428,12 @@ describe('conversation-run-controller', () => {
     agentApi.saveMessageImages.mockResolvedValue({ success: false, error: '图片保存失败' })
     await expect(controller.send('看看图片')).resolves.toMatchObject({ status: 'accepted' })
     expect(store.addSystemMessage).toHaveBeenCalledWith('图片保存失败', 'agent-1')
-    expect(store.submitUserMessage).toHaveBeenCalledWith('看看图片', 'agent-1', [
-      expect.objectContaining({ previewDataUrl: 'data:image/png;base64,AQID' }),
-    ])
+    expect(store.submitUserMessage).toHaveBeenCalledWith(
+      '看看图片',
+      'agent-1',
+      [expect.objectContaining({ previewDataUrl: 'data:image/png;base64,AQID' })],
+      undefined,
+    )
     expect(store.setMessageImageAssets).not.toHaveBeenCalled()
     expect(agentApi.sendMessage).toHaveBeenCalledOnce()
   })
@@ -483,7 +491,7 @@ describe('conversation-run-controller', () => {
         message: expect.stringContaining(reference.materials),
       }),
     )
-    expect(store.submitUserMessage.mock.calls[0][0]).toBe('查阅资料\n\n〔资料 · 示例产品〕')
+    expect(store.submitUserMessage.mock.calls[0][0]).toBe('查阅资料')
     expect(store.enqueueMessage).not.toHaveBeenCalled()
   })
 
@@ -510,9 +518,10 @@ describe('conversation-run-controller', () => {
       await expect(controller.send(text, reference)).resolves.toMatchObject({ status: 'accepted' })
       expect(agentApi.saveMessageImages).toHaveBeenCalledWith('agent-1', [screenshot])
       expect(store.submitUserMessage).toHaveBeenCalledWith(
-        (text || '请查看我发送的图片。') + '\n\n〔资料 · 示例〕',
+        text || '请查看我发送的图片。',
         'agent-1',
         [expect.objectContaining({ kind: 'image' })],
+        reference.label,
       )
       expect(agentApi.sendMessage).toHaveBeenCalledWith(
         'agent-1',
@@ -550,6 +559,51 @@ describe('conversation-run-controller', () => {
     const payload = agentApi.sendMessage.mock.calls[0][1]
     expect(payload.message).toBe('继续')
     expect(payload).not.toHaveProperty('toolAccess')
+  })
+
+  it('preserves native command syntax and keeps references on ordinary paths', async () => {
+    const command = '/review src/main'
+    const direct = createHarness(createConversation({ hubSource: reference.source }))
+    await direct.controller.send(command, reference)
+    expect(direct.agentApi.sendMessage.mock.calls[0][1].message).toBe(command)
+    expect(direct.store.updateHandoff).not.toHaveBeenCalled()
+    const path = createHarness(createConversation({ hubSource: reference.source }))
+    await path.controller.send('/tmp/plan.md', reference)
+    expect(path.agentApi.sendMessage.mock.calls[0][1].message).toContain(reference.materials)
+  })
+
+  it('keeps commands intact on follow-up, replacement and dispatch of older queued rows', async () => {
+    const command = '/claude:review src/main'
+    const chat = createConversation({
+      hubSource: reference.source,
+      loading: true,
+      activeRunId: 'run-active',
+      runStatus: 'running',
+      supplementSupported: true,
+    })
+    chat.activeRunSupplementContextKey = JSON.stringify([conversationQueueContextKey(chat), []])
+    const { controller, store, agentApi } = createHarness(chat)
+    store.beginSupplement.mockReturnValue('supplement')
+    await controller.supplement(command, reference)
+    expect(agentApi.supplement.mock.calls[0][1].content).toBe(command)
+    await controller.send(command, reference)
+    expect(store.enqueueMessage).toHaveBeenCalledWith(command, chat.id, undefined)
+    await controller.stopAndSend(command, reference)
+    expect(store.enqueueReplacement).toHaveBeenCalledWith(command, chat.id, undefined)
+    const item = {
+      id: 'q',
+      content: command,
+      reference,
+      mountedResources: [],
+      pendingImages: [],
+      createdAt: 1,
+      contextKey: conversationQueueContextKey(chat),
+    }
+    const waiting = createHarness(
+      createConversation({ hubSource: reference.source, queuedMessages: [item] }),
+    )
+    await waiting.controller.sendQueued(item)
+    expect(waiting.agentApi.sendMessage.mock.calls[0][1].message).toBe(command)
   })
 
   it('attaches the same reference to a supplement or a replacement', async () => {
@@ -680,7 +734,13 @@ describe('conversation-run-controller', () => {
 
     const pending = controller.sendQueued(item)
     await vi.waitFor(() => expect(agentApi.sendMessage).toHaveBeenCalled())
-    expect(store.addUserMessage).toHaveBeenCalledWith('对，就是这个', 'agent-1', [])
+    expect(store.addUserMessage).toHaveBeenCalledWith(
+      '对，就是这个',
+      'agent-1',
+      [],
+      undefined,
+      undefined,
+    )
     expect(store.removeQueuedMessage).toHaveBeenCalledWith('queued-1', 'agent-1')
     expect(store.setQueuedMessageDispatchId).toHaveBeenLastCalledWith(null, 'agent-1')
 

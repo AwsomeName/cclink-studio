@@ -1,3 +1,4 @@
+import { parseLeadingSlashCommand } from '@shared/agent-command'
 import { createContext } from 'react'
 import type { AgentConversationState } from './conversation-state'
 
@@ -12,7 +13,13 @@ export interface MessageReference {
 
 export const MessageReferenceContext = createContext<MessageReference | null>(null)
 
-export function matchingReference(chat: AgentConversationState, value?: MessageReference) {
+export function matchingReference(
+  chat: AgentConversationState,
+  content: string,
+  value?: MessageReference,
+) {
+  // Keep the original command and arguments intact for the host's native command policy.
+  if (value && parseLeadingSlashCommand(content)) return
   if (!value || value.conversationId !== chat.id || value.source !== (chat.hubSource ?? undefined))
     return
   const { materials, label, journal } = value

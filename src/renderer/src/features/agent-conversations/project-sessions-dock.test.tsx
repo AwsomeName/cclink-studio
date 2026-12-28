@@ -8,7 +8,9 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { useUIStore } from '../../stores/ui-store'
 import {
+  belongsToProject,
   bindUnassignedConversations,
+  selectProjectConversation,
   ensureProjectConversation,
   selectedProjectConversation,
 } from './project-conversations'
@@ -218,6 +220,70 @@ describe('project session dock', () => {
     store.closeConversation(personal)
     expect(useAgentStore.getState().activeConversationId).toBe(a)
     expect(useAgentStore.getState().activeConversationId).not.toBe(b)
+  })
+
+  it('defaults new workspace chats to the active source without moving explicit or unrelated chats', () => {
+    const spaces = useFixedSpacesStore.getState().spaces
+    try {
+      useFixedSpacesStore.setState({
+        spaces: {
+          ...spaces,
+          hub: { workspacePath: workspace.path, projectId: 'hub' },
+        } as NonNullable<typeof spaces>,
+      })
+      useAppPageStore.setState({ page: 'project-hub', hubSource: 'org/a' })
+      const runtime = { ...base.runtime, workspaceRef: workspace }
+      const store = useAgentStore.getState()
+      const active = store.createConversation({ runtime, runtimeBinding: { kind: 'claude-code' } })
+      expect(ensureProjectConversation(workspace)).toBe(active)
+      const background = store.createConversation({ runtime, activate: false })
+      const explicit = store.createConversation({ runtime, hubSource: 'org/b', activate: false })
+      const local = store.createConversation({
+        runtime: { ...runtime, workspaceRef: localWorkspaceRef('/elsewhere') },
+        activate: false,
+      })
+      const { conversations } = useAgentStore.getState()
+      expect(conversations[background].hubSource).toBe('org/a')
+      expect(conversations[explicit].hubSource).toBe('org/b')
+      expect(conversations[local].hubSource).toBeNull()
+      store.markAsWorkConversation(active, runtime)
+      store.markAsWorkConversation(background, runtime)
+      expect(selectedProjectConversation(useAgentStore.getState(), workspace)?.hubSource).toBe(
+        'org/a',
+      )
+    } finally {
+      useFixedSpacesStore.setState({ spaces })
+    }
+  })
+
+  it('selects exactly the unassigned group for explicit undefined even while a source is active', () => {
+    const spaces = useFixedSpacesStore.getState().spaces
+    try {
+      useFixedSpacesStore.setState({
+        spaces: {
+          ...spaces,
+          hub: { workspacePath: workspace.path, projectId: 'hub' },
+        } as NonNullable<typeof spaces>,
+      })
+      const runtime = { ...base.runtime, workspaceRef: workspace }
+      const store = useAgentStore.getState()
+      const plain = store.createConversation({ runtime })
+      useAppPageStore.setState({ page: 'project-hub', hubSource: 'org/a' })
+      const scoped = store.createConversation({ runtime, hubSource: 'org/a' })
+      expect(
+        belongsToProject(useAgentStore.getState().conversations[plain], workspace, undefined),
+      ).toBe(true)
+      expect(
+        selectedProjectConversation(useAgentStore.getState(), workspace, undefined),
+      ).toBeUndefined()
+      expect(selectProjectConversation(workspace, undefined, scoped)).toBe(false)
+      expect(selectProjectConversation(workspace, undefined, plain)).toBe(true)
+      expect(selectedProjectConversation(useAgentStore.getState(), workspace)).toBeUndefined()
+      expect(ensureProjectConversation(workspace)).toBe(scoped)
+      expect(ensureProjectConversation(workspace, undefined)).toBe(plain)
+    } finally {
+      useFixedSpacesStore.setState({ spaces })
+    }
   })
 
   it('binds old journal drafts, pins and archives once, without moving other sources', () => {

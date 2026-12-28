@@ -2,7 +2,7 @@ import { useClearArchivedPins, sessionPinKey } from './session-pins'
 import { revealSettingsAgent, useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
-import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
+import { activeProjectSource, isHubWorkspace } from '../workspace-open/fixed-spaces-state'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useMemo } from 'react'
@@ -13,13 +13,17 @@ import { conversationWorkspaceKey, lastOrdinaryConversation } from './conversati
 import { createConversationRuntimeForWorkspace } from './view-model'
 import { findAgentComposer, scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 
+export { activeProjectSource }
+
 type AgentState = ReturnType<typeof useAgentStore.getState>
 
 export function belongsToProject(
   conversation: AgentConversationState,
   workspace: WorkspaceRef,
-  source: string | null | undefined = activeProjectSource(workspace),
+  ...scope: [source?: string | null]
 ) {
+  // Omitted means the visible project. Explicit undefined means the unassigned list.
+  const source = scope.length ? scope[0] : activeProjectSource(workspace)
   return (
     conversationWorkspaceKey(conversation) === workspaceRefKey(workspace) &&
     (!conversation.runtime.workspaceRef ||
@@ -32,11 +36,11 @@ export function belongsToProject(
 export function selectedProjectConversation(
   state: AgentState,
   workspace: WorkspaceRef,
-  source = activeProjectSource(workspace),
+  ...scope: [source?: string | null]
 ) {
   const id = state.activeConversationId
   const chat = id ? state.conversations[id] : undefined
-  return chat && !chat.archivedAt && belongsToProject(chat, workspace, source) ? chat : undefined
+  return chat && !chat.archivedAt && belongsToProject(chat, workspace, ...scope) ? chat : undefined
 }
 
 export function selectionMountConversation(workspace: WorkspaceRef) {
@@ -89,7 +93,7 @@ export function projectConversationGroups(
     .map(({ conversation }) => conversation)
 
   const scoped = ordered.filter((conversation) =>
-    belongsToProject(conversation, workspaceRef, hubSource ?? null),
+    belongsToProject(conversation, workspaceRef, hubSource),
   )
   return {
     current: scoped.filter((conversation) => !conversation.archivedAt),
@@ -140,10 +144,6 @@ export async function runNewConversationCommand(workspace: WorkspaceRef) {
     target: { kind: 'layout', workspaceKey: workspaceRefKey(workspace), area: 'agent' },
   })
   if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
-}
-
-export function activeProjectSource(workspace: WorkspaceRef) {
-  return isHubWorkspace(workspace) ? useAppPageStore.getState().hubSource : undefined
 }
 
 export function revealProjectChat(source?: string) {
@@ -235,9 +235,9 @@ export function bindUnassignedConversations(workspace: WorkspaceRef, source: str
 /** Only an empty group needs a new conversation. Hub snapshots resume the last edited thread. */
 export function ensureProjectConversation(
   workspace: WorkspaceRef,
-  hubSource = activeProjectSource(workspace),
-  initialTitle?: string,
+  ...options: [source?: string, initialTitle?: string]
 ) {
+  const [hubSource, initialTitle] = options.length ? options : [activeProjectSource(workspace)]
   const state = useAgentStore.getState()
   const selected = selectedProjectConversation(state, workspace, hubSource)
   if (selected && !isOwnerConversationId(selected.id)) return selected.id

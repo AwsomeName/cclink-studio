@@ -60,6 +60,66 @@ afterEach(() => {
   dispose = undefined
 })
 
+const reading = { conversationId: id, label: '项目甲', materials: 'original reading' }
+
+it('keeps reference labels separate from user text, title and persisted content', async () => {
+  const { controller } = harness()
+  await controller.send('原文', reading)
+  const message = conversation().messages.find((m) => m.role === 'user')
+  expect(message).toMatchObject({
+    rawText: '原文',
+    content: [{ type: 'text', text: '原文' }],
+    referenceLabel: reading.label,
+  })
+  expect(conversation().title).toBe('原文')
+  const snapshot = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), null)
+  expect(JSON.stringify(snapshot)).not.toContain(reading.materials)
+  const restored = normalizeConversationSnapshot(snapshot)!.conversations[id]
+  expect(restored.messages.find((m) => m.role === 'user')).toMatchObject({
+    rawText: '原文',
+    referenceLabel: reading.label,
+  })
+})
+
+it.each(['ipc', 'runtime'])(
+  'keeps the accepted reference snapshot when %s failure queues a direct draft',
+  async (failure) => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    const page = { ...reading }
+    if (failure === 'ipc') {
+      api.sendMessage.mockImplementationOnce(async () => {
+        store.setInput('下一条', id)
+        return { success: false, error: 'offline' }
+      })
+    } else {
+      store.addPendingImages(
+        [{ id: 'image', name: 'test.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+        id,
+      )
+    }
+    await controller.send('原文', page)
+    page.materials = 'changed'
+    if (failure === 'runtime') {
+      store.setInput('下一条', id)
+      store.cancelStreaming(id, 'error', conversation().activeRunId!)
+    }
+    expect(conversation().input).toBe('下一条')
+    expect(conversation().queuedMessages).toMatchObject([{ content: '原文', reference: reading }])
+    expect(conversation().messageQueuePauseReason).toBeTruthy()
+  },
+)
+
+it('editing a queued row makes a new draft with the visible scope on resubmission', async () => {
+  const { controller } = harness()
+  const store = useAgentStore.getState()
+  const row = store.enqueueMessage('旧问题', id, reading)!
+  expect(store.editQueuedMessage(row, id)).toBe(true)
+  const next = { ...reading, materials: 'updated' }
+  await controller.send('新问题', next)
+  expect(conversation().queuedMessages).toMatchObject([{ content: '新问题', reference: next }])
+})
+
 it('consumes the composer and projects the local message in the same update before attachment IO', async () => {
   const { controller, api } = harness()
   const store = useAgentStore.getState()

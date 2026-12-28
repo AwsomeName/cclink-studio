@@ -3,6 +3,7 @@ import { useWorkspaceStore, useAgentStore } from '../../stores'
 import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
 import { MessageReferenceContext } from '../agent-conversations/message-reference'
 import {
+  belongsToProject,
   ensureProjectConversation,
   selectedProjectConversation,
 } from '../agent-conversations/project-conversations'
@@ -25,9 +26,11 @@ export function ensureHubConversation(data: Research['data']) {
 
 export function HubAgent({
   active,
+  pinnedId,
   children,
 }: {
   active: boolean
+  pinnedId?: string
   children: (header?: ReactNode) => ReactNode
 }) {
   const {
@@ -44,9 +47,12 @@ export function HubAgent({
     setPreview,
   } = useHub()
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const selected = useAgentStore((s) =>
-    active ? selectedProjectConversation(s, ref, source) : undefined,
-  )
+  const selected = useAgentStore((s) => {
+    if (!active) return
+    if (!pinnedId) return selectedProjectConversation(s, ref, source)
+    const chat = s.conversations[pinnedId]
+    return chat && !chat.archivedAt && belongsToProject(chat, ref, source) ? chat : undefined
+  })
   const id = selected?.id
   const pins = id ? references[id] : undefined
   const reading = useMemo(

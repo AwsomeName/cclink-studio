@@ -282,6 +282,9 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
                   </button>
                 ),
             )}
+          {message.role === 'user' && typeof message.referenceLabel === 'string' && (
+            <small>〔资料 · {message.referenceLabel}〕</small>
+          )}
           {message.supplement ? (
             <div className="agent-supplement-receipt" role="status">
               补充当前任务 ·{' '}

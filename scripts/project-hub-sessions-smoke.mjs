@@ -206,6 +206,11 @@ try {
   await checkImages(true)
   await page.locator('.agent-side-shell [data-agent-action="open-tab"]').click()
   await composer().nth(1).waitFor()
+  const tabHeader = page.locator('.agent-workspace-center .hub-context:visible')
+  await tabHeader.locator('.hub-pins button').waitFor()
+  await tabHeader.getByLabel('AI 资料范围').selectOption('all')
+  assert.equal(await page.locator('.agent-side-shell .hub-context select').inputValue(), 'all')
+  await tabHeader.getByLabel('AI 资料范围').selectOption('auto')
   await page.locator('.agent-side-shell textarea[aria-label="对话消息"]').fill('同一草稿')
   await page.waitForFunction(
     () =>

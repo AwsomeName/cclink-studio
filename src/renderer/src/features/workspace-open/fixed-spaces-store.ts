@@ -1,7 +1,7 @@
 import type { FixedSpaceRole } from '@shared/fixed-spaces'
 import type { LocalWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useDiaryNavigation } from './personal-diary-navigation'
-import { create } from 'zustand'
+import { isHubWorkspace, useFixedSpacesStore } from './fixed-spaces-state'
 import { useToastStore } from '../../components/common/Toast'
 import { useAppPageStore, type FixedPage } from '../../stores/app-page-store'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
@@ -15,14 +15,7 @@ import { useFsStore } from '../../stores/fs-store'
 import type { CompanySection } from '../company-workspace/company-workspace-commands'
 import { showWorkspaceHome } from './workspace-home-navigation'
 
-/** Main owns bindings; this is a disposable projection and a transient setup request. */
-export const useFixedSpacesStore = create<{
-  spaces: FixedSpaces | null
-  setup: { section: CompanySection; generation: number; error?: string } | null
-  /** My Space is not set up yet: the first-use wizard is shown; nothing exists on disk. */
-  firstUse: boolean
-  firstUseBusy: boolean
-}>(() => ({ spaces: null, setup: null, firstUse: false, firstUseBusy: false }))
+export { isHubWorkspace, useFixedSpacesStore }
 
 export function dismissIdleFirstUse() {
   const { firstUse, firstUseBusy } = useFixedSpacesStore.getState()
@@ -33,10 +26,6 @@ export async function refreshFixedSpaces(): Promise<FixedSpaces> {
   const spaces = await window.cclinkStudio.workspaceState.getFixedSpaces()
   useFixedSpacesStore.setState({ spaces })
   return spaces
-}
-
-export function isHubWorkspace(ref: WorkspaceRef, spaces = useFixedSpacesStore.getState().spaces) {
-  return ref.kind === 'local' && ref.path === spaces?.hub?.workspacePath
 }
 
 export function isHostsWorkspace(

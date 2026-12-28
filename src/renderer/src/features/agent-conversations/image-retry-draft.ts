@@ -16,6 +16,7 @@ export function restoreFailedDraft(
   browserTargetLost = false,
   originalInput = content,
   origin?: ProductContext | null,
+  reference?: import('./message-reference').MessageReference,
 ): AgentConversationState {
   // A late rejection must go through the sending object's composer, even
   // after the user has switched to a blank page or a normal conversation.
@@ -29,6 +30,8 @@ export function restoreFailedDraft(
       contextKey,
       browserTargetLost,
       originalInput,
+      undefined,
+      reference,
     )
     return switchProductComposer(restored, conversation.productContext)
   }
@@ -51,6 +54,7 @@ export function restoreFailedDraft(
       content,
       createdAt: Date.now(),
       contextKey,
+      reference,
       ...(browserTargetLost ? { browserTargetLost } : {}),
       mountedResources,
       pendingImages: images,
@@ -131,6 +135,7 @@ export function recoverFailedImageDraft(
     retry.browserTargetLost,
     content,
     retry.productOrigin,
+    retry.reference,
   )
 }
 

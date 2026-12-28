@@ -27,6 +27,7 @@ import {
 } from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { deskRuntimeBinding } from '@shared/owner/overrides'
+import { activeProjectSource } from '../features/workspace-open/fixed-spaces-state'
 import { isMessageFile, isTransientMount } from '../features/agent-conversations/payload'
 import {
   upsertMountedResource,
@@ -255,6 +256,7 @@ interface AgentState {
     conversationId: string,
     runId: string,
     queuedId?: string,
+    referenceLabel?: string,
   ) => string | null
   finishSupplement: (
     messageId: string,
@@ -278,19 +280,25 @@ interface AgentState {
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: (
     content: string,
-    snapshot: AgentConversationState & PendingMessageResources & { originalInput?: string },
+    snapshot: AgentConversationState &
+      PendingMessageResources & {
+        originalInput?: string
+        reference?: QueuedAgentMessage['reference']
+      },
     conversationId: string,
   ) => void
   submitUserMessage: (
     content: string,
     conversationId: string,
     resources: AgentMountedResource[],
+    referenceLabel?: string,
   ) => void
   addUserMessage: (
     content: string,
     conversationId?: string,
     resources?: AgentMountedResource[],
     delegationLinks?: string[],
+    referenceLabel?: string,
   ) => void
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
   addSystemMessage: (
@@ -307,6 +315,7 @@ interface AgentState {
     supplementContextKey?: string,
     imageDraftResources?: AgentMountedResource[],
     imageDraftText?: string,
+    reference?: QueuedAgentMessage['reference'],
   ) => string
   startStreamingMessage: (messageId: string, conversationId?: string, runId?: string) => void
   stopStreamingMessage: (conversationId?: string) => void
@@ -1583,6 +1592,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       conversationOptions.runtime = createConversationRuntimeForWorkspace(
         workspace.activeWorkspaceRef,
       )
+    // Explicit inheritance (including an unassigned parent) wins over the visible source.
+    const ref = conversationOptions.runtime?.workspaceRef
+    if (
+      ref &&
+      !('hubSource' in conversationOptions) &&
+      !isOwnerConversationId(id) &&
+      !('supervisorRef' in conversationOptions)
+    )
+      conversationOptions.hubSource = activeProjectSource(ref)
     const conversation = { ...createConversation(id, conversationOptions), ...branchSeed }
     if (branchSeed?.branch) {
       const source = get().conversations[branchSeed.branch.sourceId]
@@ -1806,6 +1824,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       const fresh = createConversation(undefined, {
         surface: 'assistant-panel',
         runtime: promoted.runtime,
+        hubSource: promoted.hubSource ?? undefined,
       })
       return {
         conversations: {
@@ -1988,7 +2007,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  beginSupplement: (content, conversationId, runId, queuedId) => {
+  beginSupplement: (content, conversationId, runId, queuedId, referenceLabel) => {
     const current = get().conversations[conversationId]
     if (
       !current ||
@@ -2022,6 +2041,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             content: [{ type: 'text', text: content }],
             rawText: content,
             timestamp: Date.now(),
+            referenceLabel,
             supplement: { runId, status: 'pending' },
           },
         ],
@@ -2215,18 +2235,19 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           snapshot.browserTargetLost,
           snapshot.originalInput,
           snapshot.productContext ?? null,
+          snapshot.reference,
         ),
         updatedAt: Date.now(),
       })),
     )
   },
 
-  submitUserMessage: (content, id, resources) => {
+  submitUserMessage: (content, id, resources, referenceLabel) => {
     const { preview, cleared } = submitConversationDraft({
       text: content,
       images: get().conversations[id].pendingImages ?? [],
     })
-    const message = submissionMessage(preview, { resources })
+    const message = { ...submissionMessage(preview, { resources }), referenceLabel }
     set((state) =>
       updateConversation(state, id, (conversation) =>
         appendUserMessage(consumeComposer(conversation, cleared), message),
@@ -2242,10 +2263,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...(worktree ? { delegationWorktree: worktree } : {}),
       })),
     ),
-  addUserMessage: (content, conversationId, resources, delegationLinks) =>
+  addUserMessage: (content, conversationId, resources, delegationLinks, referenceLabel) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) =>
         appendUserMessage(conversation, {
+          referenceLabel,
           ...(delegationLinks ? { delegationLinks } : {}),
           ...submissionMessage(
             {
@@ -2301,7 +2323,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  beginRun: (conversationId, supplementContextKey, imageDraftResources, imageDraftText) => {
+  beginRun: (
+    conversationId,
+    supplementContextKey,
+    imageDraftResources,
+    imageDraftText,
+    reference,
+  ) => {
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
     // Capture queue identity before dispatch removes the row. Mounts remain in the
@@ -2357,6 +2385,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
                 runId,
                 messageId: conversation.messages.at(-1)!.id,
                 text: imageDraftText,
+                reference,
                 productOrigin: conversation.productContext ?? null,
                 contextKey: conversationQueueContextKey(conversation),
                 mountedResources: imageDraftResources ?? conversation.mountedResources,
