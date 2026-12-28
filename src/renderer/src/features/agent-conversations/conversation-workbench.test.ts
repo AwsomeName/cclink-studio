@@ -1,3 +1,5 @@
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
@@ -73,6 +75,33 @@ describe('conversation workbench view', () => {
       expect(useTabStore.getState().tabs).toEqual([])
     },
   )
+
+  it('opens a project management thread only within its own tab scope', () => {
+    const spaces = useFixedSpacesStore.getState().spaces
+    const app = useAppPageStore.getState()
+    const tabs = useTabStore.getState()
+    try {
+      useFixedSpacesStore.setState({
+        spaces: {
+          ...spaces,
+          hub: { workspacePath: workspaceRef.path, projectId: 'hub' },
+        } as NonNullable<typeof spaces>,
+      })
+      useAppPageStore.setState({ page: 'project-hub', hubSource: 'repo/a' })
+      useAgentStore.getState().conversations['thread-1'].hubSource = 'repo/a'
+      tabs.selectScope('hub:a')
+      expect(openConversationInWorkbench('thread-1')).toBe(true)
+      expect(useTabStore.getState().getActiveTab()?.tabScope).toBe('hub:a')
+      useAppPageStore.setState({ hubSource: 'repo/b' })
+      tabs.selectScope('hub:b')
+      expect(openConversationInWorkbench('thread-1')).toBe(false)
+      expect(useTabStore.getState().getActiveTab()?.conversation).toBeUndefined()
+    } finally {
+      tabs.selectScope()
+      useFixedSpacesStore.setState({ spaces })
+      useAppPageStore.setState(app)
+    }
+  })
 
   it('rejects missing or archived threads', () => {
     useAgentStore.setState((state) => ({

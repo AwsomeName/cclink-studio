@@ -9,7 +9,7 @@ import { getWorkspaceStateOwnerKey } from './workspace-state'
 export function captureWorkbenchIntent(expected?: WorkspaceRef) {
   const target = captureActiveWorkspaceTarget()
   const owner = getWorkspaceStateOwnerKey()
-  const { activeConversationId, selectedHubConversationId } = useAgentStore.getState()
+  const { activeConversationId } = useAgentStore.getState()
   const { activeTabId, tabScope } = useTabStore.getState()
   const workspaceCurrent = () =>
     isWorkspaceTargetCurrent(target) &&
@@ -22,8 +22,7 @@ export function captureWorkbenchIntent(expected?: WorkspaceRef) {
       workspaceCurrent() &&
       tabs.activeTabId === activeTabId &&
       tabs.tabScope === tabScope &&
-      agent.activeConversationId === activeConversationId &&
-      agent.selectedHubConversationId === selectedHubConversationId
+      agent.activeConversationId === activeConversationId
     )
   }
   const assertCurrent = () => {

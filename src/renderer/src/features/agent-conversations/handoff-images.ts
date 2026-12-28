@@ -10,8 +10,9 @@ export function matchesQuotaDraft(c: AgentConversationState, last: AgentMessage)
   const draft = c.pendingImages ?? []
   if (imageImportBlockReason('local:' + c.id)) return false
   if (!resources.length) return !c.input && !draft.length
+  const replay = c.handoff?.replay
   return (
-    c.input === last.rawText &&
+    c.input === (replay && replay.runId === c.lastRunId ? replay.draft : last.rawText) &&
     resources.length === draft.length &&
     resources.every((r, i) => {
       const img = draft[i]

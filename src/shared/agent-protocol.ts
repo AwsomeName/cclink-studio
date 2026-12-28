@@ -248,6 +248,8 @@ export interface AgentCommandResult {
 
 export const MAX_AGENT_MESSAGE_LENGTH = 1024 * 1024
 export const MAX_SUPPLEMENT_LENGTH = 8192
+/** Local transport bound: the typed text above plus the page reference sent with it. */
+export const MAX_LOCAL_SUPPLEMENT_LENGTH = MAX_SUPPLEMENT_LENGTH + 32 * 1024
 
 export interface AgentSupplementInput {
   runId: string

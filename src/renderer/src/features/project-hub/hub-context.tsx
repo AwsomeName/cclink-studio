@@ -1,3 +1,8 @@
+import {
+  ensureProjectConversation,
+  bindUnassignedConversations,
+} from '../agent-conversations/project-conversations'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeTabs } from '@shared/project-home-v2'
 import { usePanorama } from './use-panorama'
 import {
@@ -75,7 +80,8 @@ function useHubState(active: boolean) {
   const [category, setCategory] = useState<ProjectCategory>({ kind: 'all' })
   const [focus, setFocus] = useState<ProjectFocus>('项目概览')
   const request = useRef(0)
-  const source = data?.repository ?? data?.directory
+  const configured = useFixedSpacesStore((s) => s.spaces?.hubRepository ?? s.spaces?.hubDirectory)
+  const source = data ? (data.repository ?? data.directory) : configured
   const workspace = useWorkspaceStore((s) => workspaceRefKey(s.activeWorkspaceRef))
   // Switch the shared Workbench synchronously, before the next openTab in the same event.
   const tabScope = 'hub:' + JSON.stringify([workspace, source])
@@ -99,10 +105,18 @@ function useHubState(active: boolean) {
     before.closeTab(opened.id)
   }, [active, workspace, source, tabScope])
   useLayoutEffect(() => {
-    if (!active || !source) return
+    if (!active) return
     useAppPageStore.setState({ hubSource: source })
+    // Keep the common selection correct even when both conversation panels are collapsed.
+    const ref = useWorkspaceStore.getState().activeWorkspaceRef
+    if (source) bindUnassignedConversations(ref, source)
+    ensureProjectConversation(
+      ref,
+      source,
+      source ? '研发总览 · ' + (data?.catalog?.title ?? data?.repository ?? '本机') : undefined,
+    )
     return () => useAppPageStore.setState({ hubSource: undefined })
-  }, [active, source])
+  }, [active, source, workspace])
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
   const localRefresh = useRef(false)
   // Only the project document opens a day. The overview never creates one.

@@ -33,20 +33,18 @@ try {
   const rows = () => dock().locator('.dock-session-open')
   const composer = () => page.locator('textarea[aria-label="对话消息"]:visible')
   const thumbnails = () => page.locator('.agent-image-attachment:visible')
-  async function checkImages(reading) {
+  async function checkImages(inHub) {
     const input = composer()
     const panel = page.locator('[data-agent-landmark="composer"]:visible')
-    if (reading) {
-      assert.match(await input.getAttribute('placeholder'), /粘贴图片/)
-      assert.match(await panel.innerText(), /只读问答/)
-      assert.doesNotMatch(await panel.innerText(), /挂载文件|完全访问/)
-    }
+    await panel.locator('[data-agent-action="permissionMode"]').waitFor()
+    assert.match(await input.getAttribute('placeholder'), /@ 引用资源/)
     await panel.locator('[data-agent-action="runtime"]').click()
     const menu = page.locator('.agent-runtime-menu:visible')
     const choices = await menu.innerText()
     assert.match(choices, /本机 Claude/)
-    if (reading) assert.doesNotMatch(choices, /CodexHost|借用远端|自动接手/)
-    else assert.match(choices, /借用远端/)
+    for (const label of ['借用远端', '自动接手', 'OpenCode', 'agy'])
+      assert.ok(choices.includes(label), choices)
+    assert.doesNotMatch(choices, /CodexHost/)
     await page.keyboard.press('Escape')
     await menu.waitFor({ state: 'hidden' })
     // Generate an image in memory. Do not read or replace the user's clipboard.
@@ -97,7 +95,7 @@ try {
     while ((await thumbnails().count()) > 1)
       await thumbnails().last().locator('.agent-image-remove').click()
     await panel.locator('[data-agent-action="send"]:enabled').waitFor()
-    if (reading && realImages) {
+    if (inHub && realImages) {
       await page.evaluate(() => {
         window.imageTest = { text: '', errors: [], done: false }
         const api = window.cclinkStudio.agent
@@ -124,7 +122,7 @@ try {
     assert.equal(await thumbnails().count(), 0)
     console.log(
       'PASS: paste, drop, pick, preview, remove and image-only send availability',
-      reading ? 'hub' : 'local',
+      inHub ? 'hub' : 'local',
     )
   }
   async function expand() {
@@ -164,6 +162,10 @@ try {
   }
   await fixed('项目管理').click()
   const hubId = await expectHub()
+  await composer().fill('无来源也能发送')
+  await page.locator('[data-agent-action="send"]:visible:enabled').waitFor()
+  await composer().fill('')
+  console.log('PASS: composer available before connecting a source')
   await page.locator('.app-topbar-conversation-current').click()
   await page.locator('.agent-side-shell.collapsed').waitFor({ state: 'attached' })
   await session.pickDirectory(source)
@@ -184,10 +186,10 @@ try {
   await nav.click()
   await page.locator('#workspace-sidebar.collapsed').waitFor({ state: 'attached' })
   await nav.click()
-  await tools.getByRole('button', { name: '全部' }).press('ArrowDown')
+  await page.locator('.hub-tools .activity-all').press('ArrowDown')
   await page.getByRole('dialog').getByRole('button', { name: '项目登记表', exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await tools.getByRole('button', { name: '全部' }).click()
+  await page.locator('.hub-tools .activity-all').click()
   await page.locator('.activity-popup').getByText('项目登记表').click()
   await page.locator('.hub-preview').getByText('引用到 AI').click()
   const pins = page.locator('.hub-pins button')
@@ -199,9 +201,31 @@ try {
   assert.ok(!personal.includes(initial[0]))
   await page.locator('.hub-context').getByRole('button', { name: '收起', exact: true }).click()
   await tools.getByRole('button', { name: '首页' }).click()
-  assert.equal(await page.getByText('允许自动模式访问全机？').count(), 0)
+  const keepScope = page.getByRole('button', { name: '保留原范围' })
+  if (await keepScope.isVisible()) await keepScope.click()
   await checkImages(true)
+  await page.locator('.agent-side-shell [data-agent-action="open-tab"]').click()
+  await composer().nth(1).waitFor()
+  await page.locator('.agent-side-shell textarea[aria-label="对话消息"]').fill('同一草稿')
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('textarea[aria-label="对话消息"]')].filter(
+        (el) => el.offsetWidth && el.value === '同一草稿',
+      ).length === 2,
+  )
+  await tools.getByRole('button', { name: '首页' }).click()
+  await composer().nth(1).waitFor({ state: 'hidden' })
+  console.log('PASS: open conversation in tab and share the same composer state')
   await composer().fill('研发草稿')
+  await page.locator('[data-capability="hub:projects"]').click()
+  const header = page.locator('.hub-context')
+  await header.getByRole('button', { name: '查看规则' }).click()
+  await expectDraft('研发草稿')
+  await header.getByRole('button', { name: '查看内容' }).click()
+  await expectDraft('研发草稿')
+  await tools.getByRole('button', { name: '首页' }).click()
+  await expectDraft('研发草稿')
+  console.log('PASS: journal, rules and overview share one draft')
   await dock().getByRole('button', { name: '新建项目会话', exact: true }).click()
   await expectDraft('')
   assert.equal(await pins.count(), 0)
@@ -396,9 +420,12 @@ try {
     console.log((await session.page.locator('body').innerText()).slice(0, 1200))
   throw error
 } finally {
+  // A blocked native operation can prevent graceful shutdown of the disposable app.
+  const timeout = setTimeout(() => session?.app?.process().kill('SIGKILL'), 5000)
   try {
     await session?.close()
   } finally {
+    clearTimeout(timeout)
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
 }

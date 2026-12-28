@@ -317,7 +317,7 @@ describe('workspace-open-controller', () => {
       },
     }))
     await expect(visiting).rejects.toThrow(/来源会话/)
-    expect(useAgentStore.getState().selectedHubConversationId).toBe(second)
+    expect(useAgentStore.getState().activeConversationId).toBe(second)
   })
 
   it('returns to the original project only for a matching, live notification', async () => {
@@ -354,17 +354,18 @@ describe('workspace-open-controller', () => {
     api.getFixedSpaces = vi.fn(async () => fixed)
     await openResearchBoard()
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
-    expect(() => startProjectConversation(ref)).toThrow(/连接/)
+    const offline = startProjectConversation(ref, undefined, 'offline')
+    expect(useAgentStore.getState().activeConversationId).toBe(offline)
     useAppPageStore.setState({ hubSource: '/source-a' })
     const a = startProjectConversation(ref, undefined, 'draft A')
     fixed.hubDirectory = '/source-b'
     useAppPageStore.setState({ hubSource: '/source-b' })
     const b = startProjectConversation(ref, undefined, 'draft B')
     await expect(visitConversation(a)).rejects.toThrow(/来源/)
-    expect(useAgentStore.getState().selectedHubConversationId).toBe(b)
+    expect(useAgentStore.getState().activeConversationId).toBe(b)
     expect(useAgentStore.getState().conversations[b].input).toBe('draft B')
     await visitConversation(b)
-    expect(useAgentStore.getState().selectedHubConversationId).toBe(b)
+    expect(useAgentStore.getState().activeConversationId).toBe(b)
   })
 
   it('keeps the previous workspace when the Hub cannot be resolved or navigation is superseded', async () => {

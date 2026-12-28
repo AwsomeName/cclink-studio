@@ -1,12 +1,11 @@
 import { ConversationVisible } from '../../features/agent-conversations/use-conversation-scroll'
 import { attachAffairPanel } from '../../features/work-task/affair-panel'
-import { useContext } from 'react'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useUIStore, useWorkspaceStore } from '../../stores'
 import { LocalSessionsList } from '../../features/agent-conversations/local-session-sidebar'
 import { CclinkSessionsList } from '../../features/cclink-remote/cclink-session-list'
 import { CodexHostSessionsList } from '../../features/codexhost-workspace/codexhost-session-list'
-import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel } from './AgentPanel'
 import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
 import './agent-workspace.css'
@@ -59,7 +58,7 @@ export function AgentWorkspace({
 /** Picks where the sessions come from. The list itself is the same for every project. */
 function AgentSessionList(): React.ReactElement {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const source = useContext(ReadingContext)?.source
+  const source = useAppPageStore((s) => s.hubSource)
   const key = JSON.stringify([workspaceRefKey(workspace), source])
   if (workspace.kind !== 'remote')
     return <LocalSessionsList key={key} workspaceRef={workspace} source={source} />

@@ -28,9 +28,11 @@ const errorText = (error: unknown): string =>
 /** Imports selected local transcripts after a fresh main-process comparison. */
 export function CodexRecoveryDialog({
   workspacePath,
+  hubSource,
   onClose,
 }: {
   workspacePath: string
+  hubSource?: string
   onClose: () => void
 }): React.ReactElement {
   const [phase, setPhase] = useState<Phase>({ step: 'scanning' })
@@ -94,7 +96,7 @@ export function CodexRecoveryDialog({
       const changed = response.value.flatMap((item) =>
         item.status === 'recovered' && item.conversationId ? [item.conversationId] : [],
       )
-      const skipped = new Set(await reloadSavedConversations(workspacePath, changed))
+      const skipped = new Set(await reloadSavedConversations(workspacePath, changed, hubSource))
       setPhase({
         step: 'done',
         titles: new Map(result.items.map((item) => [item.threadId, item.title])),

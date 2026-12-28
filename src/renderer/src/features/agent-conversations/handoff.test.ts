@@ -5,6 +5,7 @@ import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
+import { createConversationRunController } from './conversation-run-controller'
 import { AGY_BINDING } from '@shared/agent-runtime'
 import {
   canHandoff,
@@ -90,6 +91,29 @@ it('consumes a terminal quota signal once and sends the exact unfinished request
     sessionId: null,
   })
   expect(chat().messages.filter((m) => m.role === 'user')).toHaveLength(1)
+})
+it('replays the exact quoted message after quota exhaustion without persisting the snapshot', async () => {
+  changeHandoff(id, { auto: true })
+  useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: 'org/a' } } })
+  const controller = createConversationRunController({ conversationId: id })
+  await controller.send('核对', {
+    conversationId: id,
+    source: 'org/a',
+    label: '资料',
+    materials: '{"page":"A"}',
+  })
+  const original = sendMessage.mock.calls[0][1]
+  expect(original.message).toContain('{"page":"A"}')
+  const run = failed(original.runId!)
+  store().applyRuntimeRunStatus(run)
+  await onHandoffTerminal(run)
+  expect(sendMessage.mock.calls[1][1]).toMatchObject({
+    resendOf: run.runId,
+    message: original.message,
+  })
+  expect(JSON.stringify(buildAgentConversationWorkspaceSnapshot(store(), null))).not.toContain(
+    'page',
+  )
 })
 it.each(['quota_exhausted_review', 'AUTH_REQUIRED', 'rate_limited', 'network_error'])(
   'does not replay for %s',
@@ -310,14 +334,11 @@ it('restores a session left on the removed CodexHost relay to its local slot, wi
   expect(sendMessage).not.toHaveBeenCalled()
 })
 
-it('sends a one-off review once, never as the conversation executor, and not from Hub reading', async () => {
+it('sends a one-off review once, never as the conversation executor, including from project management', async () => {
   const machine = { id: crypto.randomUUID(), name: 'Mac', originKind: 'lan' as const }
   const startReview = vi.fn().mockRejectedValue(Error('IPC lost'))
   Object.assign(window.cclinkStudio, { codexHostWorkspace: { startReview } })
   useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: 'demo/hub' } } })
-  await requestReview(id, machine as never, '核对')
-  expect(startReview).not.toHaveBeenCalled()
-  useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: undefined } } })
   await requestReview(id, machine as never, '核对')
   expect(startReview).toHaveBeenCalledExactlyOnceWith({ machineId: machine.id, text: '核对' })
   expect(chat().remoteReview).toBeUndefined()
@@ -418,8 +439,7 @@ it('relays into agy and onwards from agy when each quota runs out', async () => 
   expect(sendMessage).toHaveBeenCalledTimes(2)
 })
 
-it('keeps agy out of turns that must run without tools', () => {
+it('allows handoff in project management', () => {
   useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: 'demo/hub' } } })
-  expect(canHandoff(chat(), 'agy')).toBe(false)
-  expect(canHandoff(chat(), 'claude-local')).toBe(true)
+  expect(canHandoff(chat())).toBe(true)
 })

@@ -129,17 +129,18 @@ describe('sending a Tab to a conversation', () => {
     expect(chips.map((chip) => chip.kind)).toEqual(['workspace', 'scope'])
   })
 
-  it('keeps research pages out of project menus, mentions and browser targets', async () => {
+  it('only offers browser resources in their own view', async () => {
     const id = conversation()
     const store = useTabStore.getState()
     const regular = openTab('browser', '项目')
     store.selectScope('hub:one')
-    const research = openTab('browser', '资料')
-    expect(menu(research.id)).toEqual([])
-    await expect(run('workbench.sendTabToConversation', research.id)).rejects.toThrow()
+    openTab('browser', '资料')
+    const research = useTabStore.getState().getActiveTab()!
+    await run('workbench.sendTabToConversation', research.id)
     await expect(run('workbench.sendTabToConversation', regular.id)).rejects.toThrow()
-    expect(mounted(id)).toEqual([])
+    expect(mounted(id)).toEqual(['browser:' + research.id])
     store.selectScope()
+    await expect(run('workbench.sendTabToConversation', research.id)).rejects.toThrow()
     const { tabs } = useTabStore.getState()
     expect(openBrowserTabIds(tabs, workspace.path)).toEqual(new Set([regular.id]))
     expect(buildResourceCandidates({ tabs }).map((item) => item.id)).toEqual([

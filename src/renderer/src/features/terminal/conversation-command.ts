@@ -82,7 +82,6 @@ export function runnableCodeBlock(token: Token, source: string): boolean {
 export function supportsConversationCommands(conversation?: AgentConversationState): boolean {
   return (
     !!conversation &&
-    !conversation.hubSource &&
     !conversation.archivedAt &&
     conversation.runtime.location === 'local' &&
     conversation.runtime.workspaceRef?.kind === 'local' &&

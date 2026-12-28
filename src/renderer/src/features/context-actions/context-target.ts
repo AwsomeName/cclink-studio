@@ -68,6 +68,7 @@ export type ContextTarget =
     }
   | {
       kind: 'thread'
+      reference?: import('../agent-conversations/message-reference').MessageReference
       surface?: 'project-dock'
       workspaceKey: string | null
       conversationId: string

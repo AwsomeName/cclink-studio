@@ -101,9 +101,7 @@ export function HandoffMenu({
     useAppPageStore.getState().openSettings('connections:opencode')
   }
   const reviewAllowed = canReview(c)
-  const order: readonly HandoffKind[] = (c.handoffOrder ?? handoffKinds).filter((kind) =>
-    canHandoff(c, kind),
-  )
+  const order: readonly HandoffKind[] = c.handoffOrder ?? handoffKinds
   const api = {
     provider: settings.provider,
     modelName: settings.modelName,
@@ -414,7 +412,7 @@ export function HandoffMenu({
         {view === 'main' && (
           <>
             <section>
-              {canHandoff(c, 'opencode') && slot('opencode', -1)}
+              {canHandoff(c) && slot('opencode', -1)}
               {c.handoff?.pending ? (
                 <button onClick={() => changeHandoff(id, { pending: undefined })}>
                   取消预定交接
@@ -457,12 +455,10 @@ export function HandoffMenu({
                 </section>
               ))}
             <footer>
-              {!c.hubSource && (
-                <button onClick={() => setPage('rules')}>
-                  自动接手<small>{c.handoff?.auto ? '已开启' : '已关闭'}</small>
-                  <IconChevronRight size={13} />
-                </button>
-              )}
+              <button onClick={() => setPage('rules')}>
+                自动接手<small>{c.handoff?.auto ? '已开启' : '已关闭'}</small>
+                <IconChevronRight size={13} />
+              </button>
               <button onClick={() => setPage('details')}>
                 额度与设置
                 <IconChevronRight size={13} />

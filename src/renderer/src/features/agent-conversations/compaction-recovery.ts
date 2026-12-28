@@ -11,8 +11,7 @@ export function createCompactionRecoveryConversation(
   const source = store.conversations[conversationId]
   if (
     !source ||
-    (source.hubSource ? store.selectedHubConversationId : store.activeConversationId) !==
-      conversationId ||
+    store.activeConversationId !== conversationId ||
     source.archivedAt ||
     source.loading ||
     source.activeRunId ||

@@ -157,7 +157,6 @@ interface AgentState {
   conversations: Record<string, AgentConversationState>
   conversationOrder: string[]
   activeConversationId: string
-  selectedHubConversationId: string | null
 
   /** 当前活跃会话快照 */
   messages: AgentMessage[]
@@ -263,8 +262,16 @@ interface AgentState {
     conversationId: string,
   ) => void
   setQueuedMessageDispatchId: (id: string | null, conversationId: string) => void
-  enqueueMessage: (content: string, conversationId: string) => string | null
-  enqueueReplacement: (content: string, conversationId: string) => string | null
+  enqueueMessage: (
+    content: string,
+    conversationId: string,
+    reference?: QueuedAgentMessage['reference'],
+  ) => string | null
+  enqueueReplacement: (
+    content: string,
+    conversationId: string,
+    reference?: QueuedAgentMessage['reference'],
+  ) => string | null
   removeQueuedMessage: (id: string, conversationId: string) => void
   restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   editQueuedMessage: (id: string, conversationId: string) => boolean
@@ -588,6 +595,7 @@ function removeConversation(
     const fresh = createConversation(undefined, {
       surface: 'assistant-panel',
       runtime: current.runtime,
+      hubSource: current.hubSource ?? undefined,
     })
     return {
       conversations: {
@@ -619,7 +627,7 @@ function findWorkspaceFallbackConversation(
     if (!candidate) return false
     return (
       !isOwnerConversationId(item) &&
-      !candidate.hubSource &&
+      (candidate.hubSource ?? null) === (source.hubSource ?? null) &&
       !candidate.archivedAt &&
       candidate.surface === 'assistant-panel' &&
       conversationWorkspaceKey(candidate) === workspaceKey
@@ -1235,6 +1243,7 @@ export async function persistConversationWorkspaceByKey(
 export async function reloadSavedConversations(
   workspacePath: string,
   ids: readonly string[],
+  hubSource?: string,
 ): Promise<string[]> {
   const ownerKey = getWorkspaceStateOwnerKey()
   const saved = (await window.cclinkStudio.workspaceState.get(workspacePath, ownerKey)).sections
@@ -1264,6 +1273,8 @@ export async function reloadSavedConversations(
       }
       const next = loaded.conversations[id]
       if (!next) continue
+      // Only newly imported threads inherit the source that opened the dialog.
+      next.hubSource = live ? live.hubSource : (next.hubSource ?? hubSource ?? null)
       // The draft being typed is newer than the one on disk.
       conversations[id] = live
         ? {
@@ -1461,14 +1472,11 @@ async function changeConversationHistory(
       return {
         conversations: { ...state.conversations, [id]: restored },
         ...(!isWorkspaceTargetCurrent(selection) ||
-        state.selectedHubConversationId !== initial.selectedHubConversationId ||
         state.activeConversationId !== initial.activeConversationId ||
         !canFocusConversation(restored) ||
         (undo && !undo.activate)
           ? {}
-          : restored.hubSource
-            ? { selectedHubConversationId: id }
-            : { activeConversationId: id, ...mirrorActive(state, restored) }),
+          : { activeConversationId: id, ...mirrorActive(state, restored) }),
       }
     })
     if (action === 'delete' || action === 'clear') cancelImageImport('local:' + id)
@@ -1540,7 +1548,6 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   conversations: initialConversationState.conversations,
   conversationOrder: initialConversationState.conversationOrder,
   activeConversationId: initialConversationState.activeConversationId,
-  selectedHubConversationId: null,
   messages: initialActiveConversation.messages,
   input: initialActiveConversation.input,
   loading: initialActiveConversation.loading,
@@ -1590,14 +1597,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           [conversation.id]: conversation,
         },
         conversationOrder: [...state.conversationOrder, conversation.id],
-        ...(shouldActivate && conversation.hubSource
-          ? { selectedHubConversationId: conversation.id }
-          : shouldActivate
-            ? {
-                activeConversationId: conversation.id,
-                ...mirrorActive(state, conversation),
-              }
-            : {}),
+        ...(shouldActivate
+          ? {
+              activeConversationId: conversation.id,
+              ...mirrorActive(state, conversation),
+            }
+          : {}),
       }
     })
     return conversation.id
@@ -1608,7 +1613,6 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       const conversation = state.conversations[id]
       if (!conversation || state.activeConversationId === id || !canFocusConversation(conversation))
         return state
-      if (conversation.hubSource) return { selectedHubConversationId: id }
       return {
         activeConversationId: id,
         ...mirrorActive(state, conversation),
@@ -2070,7 +2074,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  enqueueMessage: (content, conversationId) => {
+  enqueueMessage: (content, conversationId, reference) => {
     const current = get().conversations[conversationId]
     if (!current || current.archivedAt || queueFull(current.queuedMessages)) return null
     const { item: message, cleared } = submitConversationDraft({
@@ -2082,6 +2086,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...consumeComposer(conversation, cleared),
         queuedMessages: insertWaiting(conversation.queuedMessages, {
           ...message,
+          reference,
           createdAt: Date.now(),
           contextKey: conversationQueueContextKey(conversation),
           mountedResources: conversation.mountedResources,
@@ -2091,7 +2096,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return message.id
   },
 
-  enqueueReplacement: (content, conversationId) => {
+  enqueueReplacement: (content, conversationId, reference) => {
     const current = get().conversations[conversationId]
     if (
       !current ||
@@ -2113,6 +2118,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...conversation,
         queuedMessages: insertWaiting(conversation.queuedMessages, {
           ...message,
+          reference,
           createdAt: Date.now(),
           contextKey: conversationQueueContextKey(conversation),
           mountedResources: conversation.mountedResources,
@@ -2358,6 +2364,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
                   id: queued.id,
                   createdAt: queued.createdAt,
                   content: queued.content,
+                  reference: queued.reference,
                   afterCancellation: queued.afterCancellation,
                 },
               }

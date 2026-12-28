@@ -193,7 +193,16 @@ export function TabBar({
       }),
     )
   const localMountKey = useAgentStore((state) =>
-    hostRef ? null : mountTitles((tab) => tabMounts(tab, state.conversations, workspaceRef)),
+    hostRef
+      ? null
+      : mountTitles((tab) =>
+          tabMounts(
+            tab,
+            state.conversations,
+            workspaceRef,
+            state.conversations[state.activeConversationId]?.hubSource,
+          ),
+        ),
   )
   const hostMountKey = useCodexHostSessionStore((state) =>
     hostRef ? mountTitles((tab) => hostTabMounts(state, tab, hostRef)) : null,

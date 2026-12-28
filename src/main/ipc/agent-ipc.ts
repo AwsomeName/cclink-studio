@@ -6,8 +6,6 @@
  * - 旧 Playwright 兼容入口（无项目归属，保留协议但禁用执行）
  */
 
-import { allowsHandoffTarget } from '../../shared/agent-handoff'
-import { supportsAgentImages } from '../../shared/agent-runtime'
 import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -50,7 +48,6 @@ import { legacyAgentProfileRefToRoleRef } from '../../shared/agent-profile'
 interface AgentIpcDeps {
   resumptions?: RestartResume
   onConversationClosed?: (id: string) => void
-  getHubWorkspacePath: () => string | undefined
   messageImageRoot?: string
   readTransientMessageImage?: (conversationId: string, assetId: string) => string | null | undefined
   trustedRendererGuard: TrustedRendererGuard
@@ -110,7 +107,6 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
     delegationResume: input.delegationResume,
     resendOf: input.resendOf,
     toolAccess: input.toolAccess,
-    inputMode: input.inputMode,
     runtimeBinding: input.runtimeBinding,
     ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
     runId: typeof input.runId === 'string' && input.runId.trim() ? input.runId.trim() : undefined,
@@ -356,31 +352,24 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         payload.resendOf ||
         payload.reviewContext ||
         payload.toolAccess ||
-        payload.inputMode ||
         payload.skills?.length ||
         payload.resources?.length ||
         payload.images?.length)
     )
       return { success: false, error: '续接仅接受普通本地会话和委派记录编号' }
-    const reading = payload.inputMode === 'project-reading'
     const noTools = payload.toolAccess === 'none'
-    if (reading && (!noTools || !conversationId || payload.workspaceRef?.kind !== 'local'))
-      return { success: false, error: '研发问答需要禁用工具的本地项目管理会话。' }
     if (
       noTools &&
       (!payload.runtimeBinding ||
         (payload.runtimeBinding.kind === 'acp' &&
           payload.runtimeBinding.implementationId !== 'agy') ||
         payload.resources?.length ||
-        (payload.images?.length &&
-          (!reading || !supportsAgentImages(payload.runtimeBinding, noTools))) ||
+        payload.images?.length ||
         payload.skills?.length)
     ) {
       return {
         success: false,
-        error: reading
-          ? '研发问答不支持挂载资源或技能，发送图片请选择 Codex 或 Claude Code。'
-          : '纯文本回合需要 Claude Code、Codex 或 Antigravity（agy），并且只能携带文本。',
+        error: '纯文本回合需要 Claude Code、Codex 或 Antigravity（agy），并且只能携带文本。',
       }
     }
     const resolvedConversationId =
@@ -395,12 +384,6 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         payload.workspaceRef,
         !!resume,
       )
-      if (
-        reading &&
-        (trustedWorkspaceRef.kind !== 'local' ||
-          trustedWorkspaceRef.path !== deps.getHubWorkspacePath())
-      )
-        throw Error('项目管理工作空间已变化，请返回原会话核对后重试。')
       if (resources?.some((r) => r.kind === 'owner-affair')) {
         const invalidAffairIds: string[] = []
         let referenceError = ''
@@ -716,8 +699,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           id,
           input.workspaceRef,
         )
-        if (ref.kind !== 'local' || ref.path === deps.getHubWorkspacePath())
-          return { success: false, error: '此工作空间不支持会话分支' }
+        if (ref.kind !== 'local') return { success: false, error: '此工作空间不支持会话分支' }
         const generation = deps.getActiveLocalWorkspace().generation
         const result = await bridge.branchConversation(
           id,
@@ -742,10 +724,6 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       id,
       input.workspaceRef,
     )
-    const reading =
-      workspaceRef.kind === 'local' && workspaceRef.path === deps.getHubWorkspacePath()
-    if (input.targets.some((target) => !allowsHandoffTarget(reading, target, !!input.quotaRunId)))
-      throw Error('项目管理仅支持手动切换本机 Codex 或 Claude。')
     const generation = deps.getActiveLocalWorkspace().generation
     return bridge.handoff(
       id,
@@ -815,7 +793,6 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (
       !bridge ||
       ref?.kind !== 'local' ||
-      ref.path === deps.getHubWorkspacePath() ||
       ref.path !== input.workspaceKey ||
       deps.getActiveLocalWorkspace().workspacePath !== ref.path
     )

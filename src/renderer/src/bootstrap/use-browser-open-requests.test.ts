@@ -2,6 +2,8 @@ import { handleAgentWebResourceLaunch } from './use-agent-web-resource-launch-re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { parseBrowserOpenTabRequest } from '@shared/ipc/browser'
+import { useAgentStore } from '../stores/agent-store'
+import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
 import { useTabStore } from '../stores/tab-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { useRecentlyClosedStore } from '../features/tab-recovery/recently-closed-store'
@@ -585,8 +587,13 @@ describe('openRequestedBrowserTab', () => {
 })
 
 describe('browser context and project management', () => {
-  it('never forwards a research page or a delayed selection to the underlying project', () => {
+  it('mounts selections on the current thread and rejects delayed requests after switching scopes', () => {
     const store = useTabStore.getState()
+    vi.stubGlobal('requestAnimationFrame', vi.fn())
+    const id = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(workspaceRef),
+      hubSource: 'repo/one',
+    })
     store.selectScope('hub:one')
     store.openTab({ type: 'browser', title: 'repo', icon: 'B', workspaceRef })
     const request = {
@@ -598,7 +605,9 @@ describe('browser context and project management', () => {
       text: 'research',
     }
     mountBrowserContextToAgent(request)
-    expect(useToastStore.getState().message).toContain('仅支持文字提问')
+    expect(useAgentStore.getState().conversations[id].mountedResources).toMatchObject([
+      { ref: { selectedText: 'research' } },
+    ])
     store.selectScope()
     mountBrowserContextToAgent(request)
     expect(useToastStore.getState().message).toContain('网页目标已切换')

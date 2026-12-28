@@ -59,9 +59,7 @@ export function useReminderNavigation() {
   const panelId = useAgentStore((s) => {
     if (ref.kind === 'remote') return undefined
     if (page === 'wechat') return undefined
-    if (page === 'project-hub')
-      return source ? selectedProjectConversation(s, ref, source)?.id : undefined
-    return selectedProjectConversation(s, ref)?.id
+    return selectedProjectConversation(s, ref, source)?.id
   })
   const tabId = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.conversation?.sessionId,
@@ -74,7 +72,9 @@ export function useReminderNavigation() {
         ? []
         : [
             ...(visible && panelId ? [panelId] : []),
-            ...(!center && tabId && page === 'workbench' ? [tabId] : []),
+            ...(!center && tabId && (page === 'workbench' || page === 'project-hub')
+              ? [tabId]
+              : []),
           ]
     void request({ action: 'viewing', ids, workspaceKey: workspaceRefKey(ref) }).catch(() => {})
   }, [panelId, tabId, center, visible, page, ref])

@@ -196,6 +196,7 @@ export class HubJournal {
         rulesMarkdown !== undefined &&
         normalizeJournalRules(rulesMarkdown) !== normalizeJournalRules(defaultRules)
       return {
+        todayPath: documents.path(today),
         markdownPath: own === undefined ? undefined : documents.path(date),
         markdown,
         previousMarkdown:

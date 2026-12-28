@@ -129,12 +129,7 @@ export function readRemoteConversationDragData(
 
 export function openConversationInWorkbench(conversationId: string): boolean {
   const conversation = useAgentStore.getState().conversations[conversationId]
-  if (
-    !conversation ||
-    conversation.hubSource ||
-    conversation.archivedAt ||
-    isOwnerConversationId(conversationId)
-  )
+  if (!conversation || conversation.archivedAt || isOwnerConversationId(conversationId))
     return false
 
   if (!belongsToProject(conversation, currentTabWorkspace())) return false

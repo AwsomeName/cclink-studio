@@ -18,7 +18,7 @@ export function CloudProposal({ conversation }: { conversation: string }) {
   const ref = useAgentStore((s) => s.conversations[conversation]?.runtime.workspaceRef)
   const run = useAgentStore((s) => {
     const session = s.conversations[conversation]
-    if (session?.activeRunId || session?.hubSource || isOwnerConversationId(conversation)) return
+    if (session?.activeRunId || isOwnerConversationId(conversation)) return
     return session?.lastRunId
   })
   const root =
@@ -105,7 +105,6 @@ export function askCloudAgent(
     current.input ||
     current.activeRunId ||
     current.archivedAt ||
-    current.hubSource ||
     workspace?.kind !== 'local' ||
     workspace.path !== root ||
     current.scope.kind !== 'all'

@@ -124,15 +124,10 @@ try {
     assert.ok((await readFile(path, 'utf8')).includes('验收'))
     assert.equal(await readFile(rules, 'utf8'), rulesBefore)
   })
-  await step('研发只读问答：拒绝并提示，不写入任何会话', async () => {
+  await step('切换项目规则和正文后保留同一会话的挂载', async () => {
     const before = await chips.count()
-    await side.getByRole('button', { name: '研发只读问答' }).click()
-    await side.getByRole('button', { name: '编辑规则' }).waitFor()
-    await selectCells()
-    await bar.getByRole('button', { name: /添加到会话/ }).click()
-    await toast('研发只读问答不能添加选区').waitFor()
-    await shot('4-reading')
-    await side.getByRole('button', { name: '编辑规则' }).click()
+    await side.getByRole('button', { name: '查看规则' }).click()
+    await side.getByRole('button', { name: '查看内容' }).click()
     await composer.waitFor()
     assert.equal(await chips.count(), before)
   })

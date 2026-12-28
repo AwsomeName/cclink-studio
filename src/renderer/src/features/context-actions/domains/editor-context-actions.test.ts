@@ -933,22 +933,6 @@ describe('active editor ownership', () => {
     },
   )
 
-  it('rejects reading mode revealed after expanding, even with an ordinary tab composer', async () => {
-    const state = useAgentStore.getState()
-    state.createConversation({
-      hubSource: 'repo',
-      runtime: state.conversations[state.activeConversationId].runtime,
-    })
-    delayedSidePanel('hidden', (panel) => {
-      panel.innerHTML = '<div data-hub-reading="switchable"><button>编辑规则</button></div>'
-    })
-    await expect(
-      command(SEND_SELECTION_COMMAND_ID).action(selectionContext('doc')),
-    ).rejects.toThrow('编辑规则')
-    for (const chat of Object.values(useAgentStore.getState().conversations))
-      expect(chat.mountedResources).toHaveLength(0)
-  })
-
   it('stops waiting if only the tab composer remains usable', async () => {
     const { frames } = delayedSidePanel('hidden', (panel) => panel.remove())
     await expect(
@@ -985,7 +969,6 @@ describe('active editor ownership', () => {
   )
 
   it.each([
-    'reading',
     'hidden',
     'collapsed',
     'different',
@@ -1001,19 +984,17 @@ describe('active editor ownership', () => {
     unregister = registerEditorContextSurface(EMBEDDED_ID, editor, embeddedOptions())
     const state = useAgentStore.getState()
     const id = state.activeConversationId
-    const reading = state.createConversation({
-      hubSource: 'repo',
+    const other = state.createConversation({
+      activate: false,
       runtime: state.conversations[id].runtime,
     })
     const pending = command(SEND_SELECTION_COMMAND_ID).action(selectionContext(EMBEDDED_ID))
     const panel = document.querySelector<HTMLElement>('.agent-side-shell')!
-    if (change === 'reading') {
-      panel.innerHTML = '<div data-hub-reading="switchable"><button>编辑规则</button></div>'
-    } else if (change === 'hidden') panel.hidden = true
+    if (change === 'hidden') panel.hidden = true
     else if (change === 'collapsed') useUIStore.getState().setAgentPanelMode('hidden')
     else if (change === 'different')
       panel.querySelector<HTMLElement>('[data-agent-landmark]')!.dataset.agentCommandConversation =
-        reading
+        other
     else if (change === 'workspace')
       useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
     else if (change === 'tab') useTabStore.setState({ activeTabId: null })
@@ -1032,7 +1013,7 @@ describe('active editor ownership', () => {
       panel.querySelector<HTMLElement>('[data-agent-landmark]')!.dataset.agentCommandConversation =
         next
     } else unregister()
-    await expect(pending).rejects.toThrow(change === 'reading' ? '编辑规则' : undefined)
+    await expect(pending).rejects.toThrow()
     for (const chat of Object.values(useAgentStore.getState().conversations))
       expect(chat.mountedResources).toHaveLength(0)
   })

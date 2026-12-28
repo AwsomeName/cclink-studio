@@ -191,7 +191,7 @@ function CompactSessionRow({
       const conversation = state.conversations[id]
       if (!conversation) return false
       const { page, hubSource } = useAppPageStore.getState()
-      const activeSource = page === 'project-hub' ? (hubSource ?? null) : undefined
+      const activeSource = page === 'project-hub' ? hubSource : undefined
       if (activeSource !== (conversation.hubSource ?? undefined)) return false
       return (
         selectedProjectConversation(state, workspace.ref, conversation.hubSource ?? undefined)
@@ -497,7 +497,6 @@ function LocalDockContent({
         {...frame}
         sessions={sessions}
         extraAction={
-          !hubSource &&
           workspace.kind === 'local' && (
             <button
               type="button"
@@ -512,7 +511,11 @@ function LocalDockContent({
         }
       />
       {recovering && workspace.kind === 'local' && (
-        <CodexRecoveryDialog workspacePath={workspace.path} onClose={() => setRecovering(false)} />
+        <CodexRecoveryDialog
+          workspacePath={workspace.path}
+          hubSource={hubSource}
+          onClose={() => setRecovering(false)}
+        />
       )}
     </>
   )

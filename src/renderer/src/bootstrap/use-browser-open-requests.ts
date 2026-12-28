@@ -397,11 +397,6 @@ export function mountBrowserContextToAgent(request: BrowserContextAgentRequest):
     useToastStore.getState().show('网页目标已切换，未挂到 Agent', 'error')
     return
   }
-  if (tabScope !== undefined) {
-    useToastStore.getState().show('研发会话仅支持文字提问，请复制需要的文字到输入框', 'info')
-    return
-  }
-
   const agentStore = useAgentStore.getState()
   const conversation = agentStore.conversations[agentStore.activeConversationId]
   const conversationWorkspaceKey = conversation?.runtime.workspaceRef

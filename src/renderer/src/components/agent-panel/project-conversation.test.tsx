@@ -231,10 +231,10 @@ describe('mounted project conversation', () => {
     expect(key('Escape')).toBe(true)
     expect(cancel).toHaveBeenCalledOnce()
     expect(host.textContent).not.toContain('正在生成建议')
-    s.input.reading = true
+    c.hubSource = 'example/hub'
     await render()
     key('Tab')
-    expect(request).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledTimes(2)
     expect(s.input.onSubmit).not.toHaveBeenCalled()
   })
 
@@ -752,8 +752,7 @@ describe('mounted project conversation', () => {
     const data = session()
     data.input.running = false
     data.input.value = ''
-    data.input.reading = action === 'reading-scope'
-    if (data.input.reading) data.input.imageContext = () => 'all'
+    if (action === 'reading-scope') data.input.imageContext = () => 'all'
     const scope = 'local:paste'
     const image = (id: string): AgentImageAttachment => ({
       id,
@@ -1183,13 +1182,12 @@ describe('mounted project conversation', () => {
       expect(submit.mock.calls).toEqual([[answer], [answer]])
     },
   )
-  it.each(['local', 'remote', 'reading'] as const)(
+  it.each(['local', 'remote'] as const)(
     'uses identical IME, history, paste, picker and drop behavior for %s',
     async (runtime) => {
       const data = session()
-      data.runtime = runtime === 'reading' ? 'local' : runtime
-      data.input.reading = runtime === 'reading'
-      data.input.running = !data.input.reading
+      data.runtime = runtime
+      data.input.running = true
       const importer = vi.spyOn(attachments, 'importAgentImageFiles').mockResolvedValue({
         attachments: [],
         errors: [],

@@ -371,7 +371,6 @@ export function localSuggestionSource(conversation: AgentConversationState) {
     !activeRunId &&
     !conversation.loading &&
     !conversation.productContext &&
-    !conversation.hubSource &&
     conversation.runtime.location === 'local' &&
     conversation.runtime.workspaceRef?.kind !== 'remote' &&
     ordinaryAgentChat(conversationId) &&

@@ -81,7 +81,7 @@ export function useOtherConversationsWaiting(): boolean {
   )
   useClearArchivedPins(workspace, archived)
   return useAgentStore((state) => {
-    if (inHub && (!source || workspace.kind === 'remote')) return false
+    if (inHub && workspace.kind === 'remote') return false
     const activeId = selectedProjectConversation(state, workspace, hub)?.id
     return state.conversationOrder.some((id) => {
       const chat = state.conversations[id]
@@ -126,7 +126,7 @@ export async function openProjectConversation(
   const target = captureActiveWorkspaceTarget()
   const source = () => {
     const { page, hubSource } = useAppPageStore.getState()
-    if (page === 'project-hub') return hubSource ?? null
+    if (page === 'project-hub') return hubSource
     return page === 'settings' ? hubSource : undefined
   }
   const sameSource = () => source() === (conversation.hubSource ?? undefined)
@@ -293,7 +293,7 @@ export const LocalSessionRelations = memo(function LocalSessionRelations({
   const open = (id: string) => {
     const chat = useAgentStore.getState().conversations[id]
     if (!chat) return
-    if (pinned && !chat.hubSource) openConversationInWorkbench(id)
+    if (pinned) openConversationInWorkbench(id)
     else void openProjectConversation(chat)
   }
   return <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={open} />
@@ -389,7 +389,7 @@ export function conversationRowActions(conversation: AgentConversationState): Se
       conversationId: conversation.id,
       activeRunId: conversation.activeRunId,
     },
-    conversation.archivedAt || conversation.hubSource
+    conversation.archivedAt
       ? undefined
       : (event) => writeConversationDragData(event.dataTransfer, conversation.id),
   )

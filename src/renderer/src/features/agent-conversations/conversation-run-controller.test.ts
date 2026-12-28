@@ -65,7 +65,9 @@ function createHarness(conversation = createConversation()) {
     beginSupplement: vi.fn(),
     finishSupplement: vi.fn(),
     setQueuedMessageDispatchId: vi.fn(),
-    enqueueMessage: vi.fn(() => 'queued-1'),
+    enqueueMessage: vi.fn<
+      ReturnType<typeof import('../../stores/agent-store').useAgentStore.getState>['enqueueMessage']
+    >(() => 'queued-1'),
     enqueueReplacement: vi.fn(() => 'replacement-1'),
     removeQueuedMessage: vi.fn(),
     restoreQueuedMessage: vi.fn(),
@@ -121,6 +123,7 @@ function createHarness(conversation = createConversation()) {
         completedAt: null,
       },
     }),
+    supplement: vi.fn().mockResolvedValue({ status: 'received' }),
     compactConversation: vi.fn().mockResolvedValue({ success: true }),
   }
   const controller = createConversationRunController({
@@ -162,6 +165,7 @@ describe('conversation-run-controller', () => {
       expect(queued.store.enqueueMessage).toHaveBeenCalledWith(
         expect.stringContaining('正文.md'),
         chat.id,
+        undefined,
       )
     } finally {
       useWritingContext.setState(null, true)
@@ -455,7 +459,7 @@ describe('conversation-run-controller', () => {
       status: 'queued',
       messageId: 'queued-1',
     })
-    expect(store.enqueueMessage).toHaveBeenCalledWith('稍后执行', 'agent-1')
+    expect(store.enqueueMessage).toHaveBeenCalledWith('稍后执行', 'agent-1', undefined)
     expect(agentApi.sendMessage).not.toHaveBeenCalled()
   })
 
@@ -476,7 +480,6 @@ describe('conversation-run-controller', () => {
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
       expect.objectContaining({
-        toolAccess: 'none',
         message: expect.stringContaining(reference.materials),
       }),
     )
@@ -515,8 +518,7 @@ describe('conversation-run-controller', () => {
         'agent-1',
         expect.objectContaining({
           message: expect.stringContaining(reference.materials),
-          toolAccess: 'none',
-          inputMode: 'project-reading',
+
           images: [screenshot],
         }),
       )
@@ -524,32 +526,110 @@ describe('conversation-run-controller', () => {
     },
   )
 
-  it('keeps images in place for stale or missing references, unsupported runtimes, file mounts and text-only research', async () => {
+  it('keeps images in place for text-only research', async () => {
     const { controller, store, agentApi } = createHarness(
       createConversation({ pendingImages: [screenshot] }),
     )
     await expect(controller.send('调研', 'text-only-now')).resolves.toMatchObject({
       status: 'failed',
     })
-    const current = store.conversations['agent-1']
-    current.hubSource = reference.source
-    for (const scope of [
-      undefined,
-      { ...reference, source: 'other' },
-      { ...reference, conversationId: 'other' },
-    ])
-      await expect(controller.send('问', scope)).resolves.toMatchObject({ status: 'failed' })
-    current.runtimeBinding = { kind: 'acp', implementationId: 'agy' }
-    await expect(controller.send('问', reference)).resolves.toMatchObject({ status: 'failed' })
-    current.runtimeBinding = { kind: 'codex' }
-    current.mountedResources = [
-      { id: 'file', kind: 'file', label: 'example', ref: { type: 'file', path: '/example' } },
-    ]
-    await expect(controller.send('问', reference)).resolves.toMatchObject({ status: 'failed' })
     expect(store.submitUserMessage).not.toHaveBeenCalled()
     expect(agentApi.sendMessage).not.toHaveBeenCalled()
-    expect(agentApi.saveMessageImages).not.toHaveBeenCalled()
   })
+
+  it.each([
+    undefined,
+    { ...reference, materials: '' },
+    { ...reference, source: 'other' },
+    { ...reference, conversationId: 'other' },
+  ])('sends normally without matching material %o', async (value) => {
+    const { controller, agentApi } = createHarness(
+      createConversation({ hubSource: reference.source }),
+    )
+    await expect(controller.send('继续', value)).resolves.toMatchObject({ status: 'accepted' })
+    const payload = agentApi.sendMessage.mock.calls[0][1]
+    expect(payload.message).toBe('继续')
+    expect(payload).not.toHaveProperty('toolAccess')
+  })
+
+  it('attaches the same reference to a supplement or a replacement', async () => {
+    const chat = createConversation({
+      hubSource: reference.source,
+      loading: true,
+      activeRunId: 'run-active',
+      runStatus: 'running',
+      supplementSupported: true,
+    })
+    chat.activeRunSupplementContextKey = JSON.stringify([conversationQueueContextKey(chat), []])
+    const { controller, store, agentApi } = createHarness(chat)
+    store.beginSupplement.mockReturnValue('supplement')
+    await expect(controller.supplement('补充', reference)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    expect(agentApi.supplement.mock.calls[0][1].content).toContain(reference.materials)
+    await expect(controller.stopAndSend('替换', reference)).resolves.toMatchObject({
+      status: 'queued',
+    })
+    expect(store.enqueueReplacement).toHaveBeenCalledWith(
+      '替换',
+      chat.id,
+      expect.objectContaining(reference),
+    )
+  })
+
+  it('keeps page data and journal paths with the original queued message', async () => {
+    const chat = createConversation({ hubSource: reference.source, loading: true })
+    chat.runtime.workspaceRef = { kind: 'local', path: '/project' }
+    const { controller, store, agentApi } = createHarness(chat)
+    const page = {
+      ...reference,
+      journal: { rulesPath: '/project/生成规则.md', todayPath: '/project/today.md' },
+    }
+    await expect(controller.send('排队', page)).resolves.toMatchObject({ status: 'queued' })
+    const [content, , snapshot] = store.enqueueMessage.mock.calls[0]
+    page.materials = 'another-page'
+    chat.loading = false
+    const item = {
+      id: 'queued-1',
+      createdAt: 1,
+      content,
+      reference: snapshot,
+      contextKey: conversationQueueContextKey(chat),
+      mountedResources: [],
+      pendingImages: [],
+    }
+    chat.queuedMessages = [item]
+    await expect(controller.sendQueued(item)).resolves.toMatchObject({ status: 'accepted' })
+    const { message } = agentApi.sendMessage.mock.calls[0][1]
+    for (const s of [reference.materials, '引用数据', '生成规则.md', 'today.md', '排队'])
+      expect(message).toContain(s)
+    expect(message).not.toContain('another-page')
+  })
+
+  it.each(['agy', 'opencode'] as const)(
+    'uses ordinary resources and skills with %s',
+    async (implementationId) => {
+      const chat = createConversation({
+        hubSource: reference.source,
+        runtimeBinding: { kind: 'acp', implementationId },
+        mountedResources: [
+          { id: 'file', kind: 'file', label: 'example', ref: { type: 'file', path: '/example' } },
+        ],
+        mountedSkills: [{ skillId: 'demo', version: 1 }],
+      })
+      const { controller, agentApi } = createHarness(chat)
+      await expect(controller.send('使用挂载', reference)).resolves.toMatchObject({
+        status: 'accepted',
+      })
+      const payload = agentApi.sendMessage.mock.calls[0][1]
+      expect(payload).toMatchObject({
+        runtimeBinding: chat.runtimeBinding,
+        resources: [{ id: 'file' }],
+        skills: [{ skillId: 'demo' }],
+      })
+      expect(payload).not.toHaveProperty('toolAccess')
+    },
+  )
 
   it('refuses a text-only dispatch during running work instead of queuing a detached job', async () => {
     const { controller, store, agentApi } = createHarness(createConversation({ loading: true }))

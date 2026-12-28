@@ -1,6 +1,5 @@
 import { isOpenCode, isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import {
-  allowsHandoffTarget,
   handoffBinding,
   handoffKindOf,
   handoffKinds,
@@ -23,6 +22,7 @@ import { matchesQuotaDraft } from './handoff-images'
 import { reserveHandoff, settleHandoff, type HandoffReservation } from './handoff-reservation'
 const store = useAgentStore.getState
 export interface HandoffOptions {
+  replay?: { runId: string; message: string; draft: string }
   auto?: boolean
   api?: HandoffRequest['api']
   pending?: HandoffReservation<HandoffKind>
@@ -30,11 +30,10 @@ export interface HandoffOptions {
   handled?: string
   attempts?: { messageId: string; exhausted: HandoffKind[] }
 }
-export function canHandoff(c?: AgentConversationState, target?: HandoffKind) {
+export function canHandoff(c?: AgentConversationState) {
   return (
     !!c &&
     ordinaryAgentChat(c.id) &&
-    (!target || allowsHandoffTarget(!!c.hubSource, target)) &&
     c.runtime.location === 'local' &&
     c.runtime.workspaceRef?.kind !== 'remote' &&
     !c.archivedAt &&
@@ -43,7 +42,7 @@ export function canHandoff(c?: AgentConversationState, target?: HandoffKind) {
 }
 /** One-off text review on a paired host. It never becomes the conversation's executor. */
 export function canReview(c?: AgentConversationState) {
-  return canHandoff(c) && !c?.hubSource
+  return canHandoff(c)
 }
 export function nextTargets(c: AgentConversationState) {
   if (isOpenCode(c.runtimeBinding)) return []
@@ -79,7 +78,6 @@ export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId
   const c = store().conversations[id]
   if (!canHandoff(c) || c.remoteReview || c.handoff?.switching) return
   const from = handoffKindOf(c.runtimeBinding) ?? 'claude-code'
-  if (targets.some((target) => !allowsHandoffTarget(!!c.hubSource, target, !!quotaRunId))) return
   if (c.queuedMessageDispatchId || conversationBusyStatus(c, store().pendingConfirmations)) {
     store().addSystemMessage('还有任务或审批未结束，请确认后再切换。', id)
     return
@@ -148,7 +146,7 @@ export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId
 
 export async function scheduleHandoff(id: string, targets: HandoffKind[], stop: boolean) {
   const c = store().conversations[id]
-  if (!canHandoff(c) || !c.activeRunId || targets.some((target) => !canHandoff(c, target))) return
+  if (!canHandoff(c) || !c.activeRunId) return
   changeHandoff(id, { pending: reserveHandoff(c.activeRunId, targets, stop) })
   if (!stop) {
     store().addSystemMessage('已安排本轮结束后交接，可在算力位菜单取消。', id)
@@ -182,7 +180,6 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
         store().addSystemMessage('已交接。请核对中断前的操作，发送「继续」接手剩余任务。', id)
     }
   } else if (
-    !c.hubSource &&
     c.handoff?.auto &&
     record.status === 'failed' &&
     (record.errorCode === 'quota_exhausted' || record.errorCode === 'quota_exhausted_review')

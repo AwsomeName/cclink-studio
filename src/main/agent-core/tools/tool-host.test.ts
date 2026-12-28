@@ -884,6 +884,58 @@ describe('McpToolHost tool session context', () => {
     expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
+  it.each(['普通项目', '项目管理'])(
+    'uses identical per-turn grants for %s, including revocation and scope',
+    async (name) => {
+      let mode: 'full' | 'auto' | 'strict' = 'full'
+      const requestConfirmation = vi.fn(async () => false)
+      host = new McpToolHost({
+        getMode: () => mode,
+        needsConfirmation: () => true,
+        requestConfirmation,
+      })
+      const shell = vi.fn(async () => ({ stdout: 'ok' }))
+      host.registerModule(new AndroidToolModule({ isConnected: () => true, shell } as never))
+      const port = await host.start()
+      const rootPath = join(process.cwd(), name)
+      const context = {
+        conversationId: 'agent-123-local',
+        agentBackend: 'codex' as const,
+        trustedWorkspace: { kind: 'local' as const, rootPath, workspaceKey: rootPath },
+      }
+      const call = async (token: string) =>
+        (
+          await callMcp(port, token, 'tools/call', {
+            name: 'android_shell',
+            arguments: { command: 'echo ok' },
+          })
+        ).result
+      const hasShell = (token: string) =>
+        host!.getToolSessionTools(token).some((t) => t.name === 'android_shell')
+      const full = host.createToolSession({ ...context, agentRunId: 'full' })
+      expect(hasShell(full)).toBe(true)
+      mode = 'auto'
+      expect((await call(full)).isError).toBeFalsy()
+      for (const next of ['auto', 'strict'] as const) {
+        mode = next
+        const token = host.createToolSession({ ...context, agentRunId: next })
+        expect(hasShell(token)).toBe(false)
+        expect((await call(token)).isError).toBe(true)
+      }
+      mode = 'full'
+      const scoped = host.createToolSession({
+        ...context,
+        agentRunId: 'scoped',
+        backendToolNames: ['android_list_packages'],
+      })
+      expect((await call(scoped)).isError).toBe(true)
+      host.setModuleEnabled('android', false)
+      expect((await call(full)).isError).toBe(true)
+      expect(shell).toHaveBeenCalledExactlyOnceWith('echo ok')
+      expect(requestConfirmation).not.toHaveBeenCalled()
+    },
+  )
+
   it('hides disabled module tools and rejects calls from stale clients', async () => {
     const execute = vi.fn(async () => ({ ok: true }))
     host = new McpToolHost({

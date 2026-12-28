@@ -13,13 +13,6 @@ const localKinds = ['codex', 'claude-local', 'agy', 'claude-code'] as const
 export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
 export const handoffKinds = localKinds
 export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'
-// Reading turns must retain their selected references and disabled tools. A manual
-// local switch keeps the same composer. Quota replay cannot reconstruct that scope.
-// OpenCode and agy have no mode without tools, which reading turns require.
-export function allowsHandoffTarget(reading: boolean, target: HandoffKind, automatic = false) {
-  return !reading || (!automatic && target !== 'opencode' && target !== 'agy')
-}
-
 export const handoffKindSchema = z.enum([...handoffKinds, 'opencode'])
 export const handoffOrderSchema = z
   // Older orders may still name CodexHost, or predate agy; agy then joins at the end.

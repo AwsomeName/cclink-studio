@@ -495,9 +495,19 @@ export function applyAgentErrorToStore(
   )
 }
 
-function ordinaryLocalSession(state: AgentStoreSnapshot, id: string, workspacePath: string) {
+function ordinaryLocalSession(
+  state: AgentStoreSnapshot,
+  id: string,
+  workspacePath: string,
+  sourceConversationId?: string,
+) {
   const chat = state.conversations[id]
   const ref = chat?.runtime.workspaceRef
+  // Background delegation follows the originating conversation even when the UI switches sources.
+  const caller = sourceConversationId ? state.conversations[sourceConversationId] : undefined
+  const callerRef = caller?.runtime.workspaceRef
+  if (sourceConversationId && (callerRef?.kind !== 'local' || callerRef.path !== workspacePath))
+    return null
   if (
     !ordinaryAgentChat(id) ||
     !chat ||
@@ -506,7 +516,7 @@ function ordinaryLocalSession(state: AgentStoreSnapshot, id: string, workspacePa
     chat.archivedAt ||
     chat.managedBy === 'bot' ||
     chat.supervisorRef ||
-    chat.hubSource ||
+    (chat.hubSource ?? null) !== (caller?.hubSource ?? null) ||
     chat.surface !== 'assistant-panel' ||
     ref?.kind !== 'local' ||
     ref.path !== workspacePath ||
@@ -540,10 +550,13 @@ function ordinaryLocalSession(state: AgentStoreSnapshot, id: string, workspacePa
   }
 }
 
-export function localSessionList(workspacePath: string): SessionListResponse['sessions'] {
+export function localSessionList(
+  workspacePath: string,
+  sourceConversationId?: string,
+): SessionListResponse['sessions'] {
   const state = useAgentStore.getState()
   return Object.keys(state.conversations).flatMap((id) => {
-    const session = ordinaryLocalSession(state, id, workspacePath)
+    const session = ordinaryLocalSession(state, id, workspacePath, sourceConversationId)
     return session ? [session.summary] : []
   })
 }
@@ -553,6 +566,7 @@ export function localSessionView(request: SessionViewRequest): SessionViewRespon
     useAgentStore.getState(),
     request.conversationId,
     request.workspacePath,
+    request.sourceConversationId,
   )
   if (!session) return null
   const { chat, summary } = session
@@ -752,10 +766,13 @@ export function useAgentStreamEvents(): void {
     )
 
     const offList = window.cclinkStudio.agent.onSessionListRequest(
-      ({ requestId, workspacePath }) => {
+      ({ requestId, workspacePath, sourceConversationId }) => {
         stream.flush()
         void window.cclinkStudio.agent
-          .resolveSessionList({ requestId, sessions: localSessionList(workspacePath) })
+          .resolveSessionList({
+            requestId,
+            sessions: localSessionList(workspacePath, sourceConversationId),
+          })
           .catch(() => {})
       },
     )

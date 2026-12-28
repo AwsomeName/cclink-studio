@@ -96,8 +96,8 @@ describe('conversation terminal command boundary', () => {
     expect(command.enabled?.(context)).toBe(false)
     conversation.runtimeBinding = { kind: 'codex' }
     expect(command.enabled?.(context)).toBe(true)
-    conversation.hubSource = 'readonly'
-    expect(command.enabled?.(context)).toBe(false)
+    conversation.hubSource = 'example/hub'
+    expect(command.enabled?.(context)).toBe(true)
     conversation.hubSource = null
     conversation.runtimeBinding = { kind: 'claude-local' }
     expect(command.enabled?.(context)).toBe(true)

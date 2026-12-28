@@ -60,7 +60,6 @@ export function localConversations(path: string) {
     return (
       ref?.kind === 'local' &&
       ref.path === path &&
-      !c.hubSource &&
       !isOwnerConversationId(c.id) &&
       !wasHandled(c, useCleanupStore.getState().handled) &&
       conversationNeedsAttention(c)
@@ -254,7 +253,6 @@ export async function applyCleanup(row: CleanupRow) {
       !live ||
       live.createdAt !== agent.createdAt ||
       live.archivedAt != null ||
-      live.hubSource ||
       ref?.kind !== 'local' ||
       ref.path !== command.path
     )

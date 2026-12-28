@@ -194,7 +194,7 @@ export class RestartResume {
         this.enabled() &&
         row.child !== row.parent &&
         this.owned(row.child, path)
-          ? this.open.inspect(row.child, path).catch(() => null)
+          ? this.open.inspect(row.child, path, row.parent).catch(() => null)
           : null,
       ),
     )

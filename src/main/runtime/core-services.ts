@@ -2199,7 +2199,6 @@ export async function bootstrapMainProcessServices(
   registerAgentIpc({
     resumptions: sessionOpenCoordinator.wake.resumptions,
     onConversationClosed: (id) => runtime.codexHostDelegation?.closeConversation(id),
-    getHubWorkspacePath: () => runtime.workspaceStateService?.getFixedSpaces().hub?.workspacePath,
     messageImageRoot: join(app.getPath('userData'), 'agent-message-images'),
     readTransientMessageImage: (id, assetId) =>
       scopedSessionId(id)

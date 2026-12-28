@@ -17,7 +17,7 @@ it('项目管理下在设置页右栏切换研发会话，仍按原来源选中'
   try {
     await openProjectConversation(useAgentStore.getState().conversations[first], reveal)
     expect(reveal).toHaveBeenCalledOnce()
-    expect(useAgentStore.getState().selectedHubConversationId).toBe(first)
+    expect(useAgentStore.getState().activeConversationId).toBe(first)
   } finally {
     useAppPageStore.setState({ hubSource: undefined })
     useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'global' } })

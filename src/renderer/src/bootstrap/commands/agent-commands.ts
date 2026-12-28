@@ -46,7 +46,7 @@ function commandConversation() {
   const state = useAgentStore.getState()
   const { ref } = captureActiveWorkspaceTarget()
   const source = activeProjectSource(ref)
-  return source === null ? undefined : selectedProjectConversation(state, ref, source)
+  return selectedProjectConversation(state, ref, source)
 }
 
 function resetUnavailableReason(): string | undefined {
@@ -127,8 +127,8 @@ export function createAgentCommands(): Command[] {
           const controller = createConversationRunController({ conversationId: conversation.id })
           const result =
             action === 'supplement' && !conversation.supplementViaRestart
-              ? await controller.supplement(conversation.input)
-              : await controller.stopAndSend(conversation.input)
+              ? await controller.supplement(conversation.input, target.reference)
+              : await controller.stopAndSend(conversation.input, target.reference)
           if (result.status === 'failed') throw new Error(result.error)
           if (result.status === 'ignored') throw new Error('目标任务或输入已变化，请重新检查')
         },

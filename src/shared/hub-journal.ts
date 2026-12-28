@@ -165,6 +165,7 @@ export interface JournalView {
   suggestion?: string
   /** Absolute path of the selected day's document. Absent when no file exists on disk. */
   markdownPath?: string
+  todayPath?: string
   /** Its saved text, or a read-only conversion of a past day that only has a JSON record. */
   markdown?: string
   /** The same for the closest earlier recorded day. An empty string is a saved empty document. */

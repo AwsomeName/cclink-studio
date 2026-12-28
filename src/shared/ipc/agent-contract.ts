@@ -1,5 +1,6 @@
 import { promptSuggestionRequest, suggestionRequestId } from '../prompt-suggestion'
 import { handoffKinds, handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
+import { MAX_LOCAL_SUPPLEMENT_LENGTH } from '../agent-protocol'
 import { localModelRuntimeKeySchema } from '../agent-model'
 import { z } from 'zod'
 import { categories } from '../mcp-directory'
@@ -158,6 +159,7 @@ export const agentIpcContracts = {
         .object({
           runId: boundedIdentifierSchema(),
           ...supplementFields,
+          content: z.string().trim().min(1).max(MAX_LOCAL_SUPPLEMENT_LENGTH),
         })
         .strict()
         .parse(args[1]),

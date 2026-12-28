@@ -204,7 +204,7 @@ export function normalizeConversationSnapshot(
         : branchPointsSchema.safeParse(conversation.branchPoints).data,
       hubSource,
       handoff: undefined,
-      remoteReview: hubSource ? undefined : reviewSchema.safeParse(conversation.remoteReview).data,
+      remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
       handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
       importedFrom: origin,
       createdAt,
@@ -313,7 +313,7 @@ export function normalizeConversationSnapshot(
           })
         : createAgentConversationState(id).messages,
     }
-    if (!hubSource && ref?.kind !== 'remote' && hadActiveHostRelay(conversation)) {
+    if (ref?.kind !== 'remote' && hadActiveHostRelay(conversation)) {
       const text =
         'CodexHost 接手已移除，本会话已切回输入框中显示的本机算力位。历史保留，下一条消息将由本机执行。'
       conversations[id].messages = [
@@ -343,15 +343,9 @@ export function normalizeConversationSnapshot(
   let activeConversationId =
     parsed.activeConversationId &&
     conversations[parsed.activeConversationId] &&
-    !conversations[parsed.activeConversationId].hubSource &&
     !conversations[parsed.activeConversationId].archivedAt
       ? parsed.activeConversationId
-      : order.find(
-          (id) =>
-            !parseOwnerConversation(id) &&
-            !conversations[id].hubSource &&
-            !conversations[id].archivedAt,
-        )
+      : order.find((id) => !parseOwnerConversation(id) && !conversations[id].archivedAt)
 
   if (!activeConversationId) {
     const fresh = createAgentConversationState(undefined, { workspaceRef })
@@ -549,11 +543,10 @@ export function mergeWorkspaceConversationSnapshot(
   const conversations = { ...otherConversations, ...mergedTargetConversations }
   let activeConversationId =
     mergedTargetConversations[incoming.activeConversationId] &&
-    !mergedTargetConversations[incoming.activeConversationId].hubSource &&
     !mergedTargetConversations[incoming.activeConversationId].archivedAt
       ? incoming.activeConversationId
       : Object.values(mergedTargetConversations)
-          .filter((conversation) => !conversation.hubSource && !conversation.archivedAt)
+          .filter((conversation) => !conversation.archivedAt)
           .sort((a, b) => b.createdAt - a.createdAt)[0]?.id
   if (!activeConversationId) {
     const fresh = createAgentConversationState(undefined, { workspaceRef })
@@ -670,7 +663,6 @@ export function buildAgentConversationWorkspaceSnapshot(
   const currentActiveConversationId =
     !parseOwnerConversation(state.activeConversationId) &&
     activeCandidate &&
-    !activeCandidate.hubSource &&
     !activeCandidate.archivedAt
       ? state.activeConversationId
       : null
@@ -689,18 +681,12 @@ export function buildAgentConversationWorkspaceSnapshot(
     (rememberedActiveConversationId &&
     !parseOwnerConversation(rememberedActiveConversationId) &&
     rememberedCandidate &&
-    !rememberedCandidate.hubSource &&
     !rememberedCandidate.archivedAt
       ? rememberedActiveConversationId
       : (conversationOrder.find(
-          (id) =>
-            !parseOwnerConversation(id) &&
-            !state.conversations[id]?.hubSource &&
-            !state.conversations[id]?.archivedAt,
+          (id) => !parseOwnerConversation(id) && !state.conversations[id]?.archivedAt,
         ) ??
-        conversationOrder.find(
-          (id) => !parseOwnerConversation(id) && !state.conversations[id]?.hubSource,
-        ) ??
+        conversationOrder.find((id) => !parseOwnerConversation(id)) ??
         null))
 
   return {

@@ -1146,7 +1146,10 @@ export const useTabStore = create<TabState>((set, get) => ({
           ? { desktopTarget: input.desktopTarget }
           : {}),
         ...(tabScope !== undefined &&
-        (type === 'browser' || hubPath || hostIdFromScope(tabScope) !== undefined)
+        (type === 'browser' ||
+          type === 'conversation' ||
+          hubPath ||
+          hostIdFromScope(tabScope) !== undefined)
           ? { tabScope, hubPath }
           : {}),
         filePath,

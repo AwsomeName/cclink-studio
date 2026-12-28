@@ -54,7 +54,6 @@ export function MemoryProposal({ conversation }: { conversation: string }) {
     ref?.kind === 'local' &&
     active.kind === 'local' &&
     active.path === ref.path &&
-    !session?.hubSource &&
     !session?.activeRunId
       ? session?.lastRunId
       : undefined

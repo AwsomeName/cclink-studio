@@ -3,6 +3,7 @@ import { ordinaryAgentChat } from '../agent-handoff'
 
 export const sessionViewRequestSchema = z.strictObject({
   requestId: z.string().uuid(),
+  sourceConversationId: z.string().max(512).refine(ordinaryAgentChat).optional(),
   conversationId: z.string().max(512).refine(ordinaryAgentChat),
   workspacePath: z.string().min(1).max(32768),
 })

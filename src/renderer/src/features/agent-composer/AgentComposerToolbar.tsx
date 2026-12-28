@@ -264,7 +264,6 @@ export interface AgentComposerToolbarProps {
   roleRef?: AgentRoleRef
   roles?: AgentRoleSummary[]
   onRoleChange?: (role: AgentRoleSummary) => void
-  readOnly?: boolean
   permissionMode?: PermissionMode
   activePermissionMode?: PermissionMode
   permissionDisabledReason?: string
@@ -309,7 +308,6 @@ export function AgentComposerToolbarView({
   runtime,
   model,
   permissionDisabledReason,
-  readOnly,
   imageDisabledReason,
   roleRef,
   roles = [],
@@ -407,11 +405,7 @@ export function AgentComposerToolbarView({
       </FloatingSurface>
     </div>
   )
-  const permissionMenu = readOnly ? (
-    <span className="agent-mode-btn-label" title="仅根据所选资料和提问回答，不调用工具">
-      只读问答
-    </span>
-  ) : (
+  const permissionMenu = (
     <AgentPermissionModeMenu
       mode={permissionMode}
       machineAccess={machineAccess}

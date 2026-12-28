@@ -141,7 +141,7 @@ export function createThreadContextCommands(): Command[] {
       contextLabel: (context) => (inDock(context) ? '在中间标签页打开' : '在中间 Tab 打开'),
       contextOnly: true,
       category: '会话',
-      visible: (context) => canOpenProjectThread(context) && !currentThread(context)?.hubSource,
+      visible: canOpenProjectThread,
       action: (context) => {
         const id = threadId(context)
         if (!id || !openConversationInWorkbench(id)) throw new Error('会话已不存在或已关闭')

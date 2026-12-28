@@ -1,4 +1,4 @@
-import { belongsToWorkspace } from '../../stores/tab-store'
+import { belongsToWorkspace, useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import type { Tab } from '../../types'
@@ -48,8 +48,12 @@ export function captureClosedBrowserTask(tabId: string, workspaceKey: string | n
   return {
     canMount,
     complete(tab: Tab) {
-      if (tab.type === 'browser' && belongsToWorkspace(tab, workspaceKey) && canMount()) {
-        const resource = tabResourceCandidate(tab)
+      if (
+        tab.type === 'browser' &&
+        belongsToWorkspace(tab, workspaceKey, useTabStore.getState().tabScope) &&
+        canMount()
+      ) {
+        const resource = tabResourceCandidate(tab, tab.tabScope)
         if (resource)
           useAgentStore.getState().addMountedResource(toMountedResource(resource), conversationId)
       }

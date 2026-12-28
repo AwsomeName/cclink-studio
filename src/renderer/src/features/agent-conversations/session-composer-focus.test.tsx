@@ -467,7 +467,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
         useAppPageStore.setState({ page: 'project-hub', hubSource: 'repo-b' })
         const current = useAgentStore.getState().conversations[id]
         useAgentStore.setState((s) => ({
-          selectedHubConversationId: id,
+          activeConversationId: id,
           conversations: { ...s.conversations, [id]: { ...current, archivedAt: null } },
         }))
       }),

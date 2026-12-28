@@ -197,7 +197,6 @@ export function buildAssistantPanelSessionGroups({
       const conversation = conversations[id]
       if (
         !conversation ||
-        conversation.hubSource ||
         isOwnerConversationId(id) ||
         conversation.surface !== 'assistant-panel' ||
         conversation.archivedAt
@@ -263,7 +262,6 @@ export function buildArchivedAssistantPanelSessions({
       const conversation = conversations[id]
       if (
         !conversation ||
-        conversation.hubSource ||
         isOwnerConversationId(id) ||
         conversation.surface !== 'assistant-panel' ||
         !conversation.archivedAt
@@ -301,7 +299,6 @@ export function buildAssistantPanelSessionStats({
     .filter(
       (conversation): conversation is AgentConversationState =>
         Boolean(conversation) &&
-        !conversation.hubSource &&
         !isOwnerConversationId(conversation.id) &&
         conversation.surface === 'assistant-panel' &&
         !conversation.archivedAt,
@@ -332,12 +329,7 @@ export function buildProjectAssistantSessions({
   const summaries = conversationOrder
     .flatMap((id) => {
       const conversation = conversations[id]
-      if (
-        !conversation ||
-        conversation.hubSource ||
-        isOwnerConversationId(id) ||
-        conversation.surface !== 'assistant-panel'
-      )
+      if (!conversation || isOwnerConversationId(id) || conversation.surface !== 'assistant-panel')
         return []
       const conversationKey = conversation.runtime.workspaceRef
         ? workspaceRefKey(conversation.runtime.workspaceRef)
@@ -441,7 +433,11 @@ function buildQuickThreadSummaries({
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const summaries = conversationOrder.flatMap((id, orderIndex) => {
     const conversation = conversations[id]
-    if (!conversation || conversation.hubSource || isOwnerConversationId(id)) return []
+    if (!conversation || isOwnerConversationId(id)) return []
+    if (
+      (conversation.hubSource ?? null) !== (conversations[activeConversationId]?.hubSource ?? null)
+    )
+      return []
     const isActive = id === activeConversationId
     if (Boolean(conversation.archivedAt) !== archived) return []
 
@@ -673,6 +669,7 @@ export function buildSessionDetail(summary: AgentSessionSummary | null): AgentSe
 }
 
 export function buildResourceCandidates({
+  tabScope,
   activeWorkspaceRef,
   tabs,
   editorFiles,
@@ -682,6 +679,7 @@ export function buildResourceCandidates({
   query = '',
 }: {
   activeWorkspaceRef?: WorkspaceRef | null
+  tabScope?: string
   tabs: Tab[]
   editorFiles?: Record<string, { dirty: boolean; loading?: boolean }>
   selectedPath?: string | null
@@ -719,7 +717,7 @@ export function buildResourceCandidates({
   }
 
   for (const tab of tabs) {
-    const candidate = tabResourceCandidate(tab)
+    const candidate = tabResourceCandidate(tab, tabScope)
     if (candidate) candidates.push(candidate)
   }
 
@@ -949,9 +947,14 @@ function formatDateTime(timestamp: number): string {
 }
 
 /** What a Tab mounts as, or null when the Tab has nothing an Agent can use. */
-export function tabResourceCandidate(tab: Tab): AgentResourceCandidate | null {
-  // Research tabs are not resources of the underlying project, even after returning to it.
-  if (tab.tabScope !== undefined || tab.localExternal || tab.type === 'folder-browser') return null
+export function tabResourceCandidate(tab: Tab, scope?: string): AgentResourceCandidate | null {
+  // Scoped browser tabs can only be offered inside their own workspace view.
+  if (
+    (tab.type === 'browser' ? tab.tabScope !== scope : tab.tabScope !== undefined) ||
+    tab.localExternal ||
+    tab.type === 'folder-browser'
+  )
+    return null
   switch (tab.type) {
     case 'editor':
       return createResourceCandidate({

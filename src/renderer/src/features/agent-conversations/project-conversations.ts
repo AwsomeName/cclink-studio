@@ -1,4 +1,4 @@
-import { useClearArchivedPins } from './session-pins'
+import { useClearArchivedPins, sessionPinKey } from './session-pins'
 import { revealSettingsAgent, useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -11,18 +11,14 @@ import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import { conversationWorkspaceKey, lastOrdinaryConversation } from './conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from './view-model'
-import {
-  findAgentComposer,
-  isElementShown,
-  scheduleAgentComposerFocus,
-} from '../markdown/markdown-navigation'
+import { findAgentComposer, scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 
 type AgentState = ReturnType<typeof useAgentStore.getState>
 
 export function belongsToProject(
   conversation: AgentConversationState,
   workspace: WorkspaceRef,
-  source?: string | null,
+  source: string | null | undefined = activeProjectSource(workspace),
 ) {
   return (
     conversationWorkspaceKey(conversation) === workspaceRefKey(workspace) &&
@@ -36,26 +32,16 @@ export function belongsToProject(
 export function selectedProjectConversation(
   state: AgentState,
   workspace: WorkspaceRef,
-  source?: string,
+  source = activeProjectSource(workspace),
 ) {
-  const id = source ? state.selectedHubConversationId : state.activeConversationId
+  const id = state.activeConversationId
   const chat = id ? state.conversations[id] : undefined
   return chat && !chat.archivedAt && belongsToProject(chat, workspace, source) ? chat : undefined
 }
 
-// A source-scoped reading panel leaves the ordinary conversation selected in
-// the store. Only the visible side composer can confirm the mount destination.
 export function selectionMountConversation(workspace: WorkspaceRef) {
   const { agentPanelMode, agentContentMode } = useUIStore.getState()
   if (agentPanelMode !== 'right' || agentContentMode !== 'chat') return undefined
-  const reading = document.querySelector<HTMLElement>('.agent-side-shell [data-hub-reading]')
-  if (reading && isElementShown(reading)) {
-    throw new Error(
-      reading.dataset.hubReading === 'switchable'
-        ? '研发只读问答不能添加选区，请点右侧「编辑规则」切回编辑会话。'
-        : '研发只读问答不能添加选区，请将选中的文字粘贴到输入框。',
-    )
-  }
   const chat = selectedProjectConversation(useAgentStore.getState(), workspace)
   const input = chat && findAgentComposer((id) => id === chat.id)
   return input?.closest('.agent-side-shell') ? chat : undefined
@@ -103,7 +89,7 @@ export function projectConversationGroups(
     .map(({ conversation }) => conversation)
 
   const scoped = ordered.filter((conversation) =>
-    belongsToProject(conversation, workspaceRef, hubSource),
+    belongsToProject(conversation, workspaceRef, hubSource ?? null),
   )
   return {
     current: scoped.filter((conversation) => !conversation.archivedAt),
@@ -156,16 +142,15 @@ export async function runNewConversationCommand(workspace: WorkspaceRef) {
   if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
 }
 
-/** null means the fixed local workspace is still waiting for a source. */
 export function activeProjectSource(workspace: WorkspaceRef) {
-  return isHubWorkspace(workspace) ? (useAppPageStore.getState().hubSource ?? null) : undefined
+  return isHubWorkspace(workspace) ? useAppPageStore.getState().hubSource : undefined
 }
 
 export function revealProjectChat(source?: string) {
   const app = useAppPageStore.getState()
   if (app.page === 'settings') {
     revealSettingsAgent()
-  } else if (source) {
+  } else if (source || app.page === 'project-hub') {
     app.openProjectHub()
   } else if (app.page !== 'memory') {
     app.showWorkbench()
@@ -179,7 +164,6 @@ export function startProjectConversation(
   draft?: string,
 ) {
   const source = activeProjectSource(workspace)
-  if (source === null) throw Error('请先在项目管理中连接汇总仓库')
   const id = createProjectConversation(workspace, source, runtimeBinding, draft)
   revealProjectChat(source)
   return id
@@ -202,10 +186,56 @@ export function createProjectConversation(
   })
 }
 
+// Journal editing and drafts created before connecting a source had no source key.
+// Bind only those records in the fixed workspace. A later source switch must never move them.
+export function bindUnassignedConversations(workspace: WorkspaceRef, source: string) {
+  if (!isHubWorkspace(workspace)) return
+  const state = useAgentStore.getState()
+  const { current, closed } = projectConversationGroups(
+    state.conversationOrder,
+    state.conversations,
+    workspace,
+  )
+  const ui = useUIStore.getState()
+  const updates: Record<string, AgentConversationState> = {}
+  for (const chat of [...current, ...closed]) {
+    const key = sessionPinKey(workspace, chat.id)
+    const pin = ui.sessionPins[key]
+    if (
+      !pin &&
+      !chat.archivedAt &&
+      chat.title === '新会话' &&
+      !chat.input &&
+      !chat.sessionId &&
+      !chat.messages.some((m) => m.id !== 'welcome') &&
+      !chat.queuedMessages?.length &&
+      !chat.pendingImages?.length &&
+      !chat.mountedResources.length &&
+      !chat.mountedSkills.length
+    )
+      continue
+    updates[chat.id] = {
+      ...chat,
+      hubSource: source,
+      queuedMessages: chat.queuedMessages?.map((item) =>
+        item.reference && !item.reference.source
+          ? { ...item, reference: { ...item.reference, source } }
+          : item,
+      ),
+    }
+    if (pin) {
+      ui.setSessionPin(sessionPinKey(workspace, chat.id, source), pin)
+      ui.setSessionPin(key, null)
+    }
+  }
+  if (Object.keys(updates).length)
+    useAgentStore.setState((s) => ({ conversations: { ...s.conversations, ...updates } }))
+}
+
 /** Only an empty group needs a new conversation. Hub snapshots resume the last edited thread. */
 export function ensureProjectConversation(
   workspace: WorkspaceRef,
-  hubSource?: string,
+  hubSource = activeProjectSource(workspace),
   initialTitle?: string,
 ) {
   const state = useAgentStore.getState()

@@ -62,6 +62,7 @@ export interface PendingMessageResources {
 }
 
 export interface QueuedAgentMessage extends QueueMessage, PendingMessageResources {
+  reference?: import('./message-reference').MessageReference
   createdAt: number
   contextKey: string
   /** Image bodies are transient; restored entries require reattachment. */
@@ -161,7 +162,10 @@ export interface AgentConversationState {
     productOrigin?: import('./product-composer').ProductContext | null
     text?: string
     contextKey: string
-    queueOrigin?: Pick<QueuedAgentMessage, 'id' | 'createdAt' | 'content' | 'afterCancellation'>
+    queueOrigin?: Pick<
+      QueuedAgentMessage,
+      'id' | 'createdAt' | 'content' | 'afterCancellation' | 'reference'
+    >
   }
   queuedMessages?: QueuedAgentMessage[]
   queuedMessageDispatchId?: string | null

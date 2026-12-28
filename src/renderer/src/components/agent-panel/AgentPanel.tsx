@@ -5,6 +5,7 @@ import { studioToolPermissions } from './studio-tool-permissions'
 import { useBoardActivity } from '../../features/eda/board-activity'
 import { belongsToWorkspace } from '../../stores/tab-store'
 import {
+  activeProjectSource,
   createProjectConversation,
   ensureProjectConversation,
 } from '../../features/agent-conversations/project-conversations'
@@ -16,10 +17,7 @@ import { describeManagedRuntime } from '../../features/agent-composer/managed-ru
 import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
 import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
-import {
-  JournalEditContext,
-  ReadingContext,
-} from '../../features/agent-conversations/reading-context'
+import { MessageReferenceContext } from '../../features/agent-conversations/message-reference'
 import { useContext, useEffect, useRef, useCallback, useState, useMemo } from 'react'
 import {
   canChangeConversationRuntime,
@@ -155,8 +153,6 @@ interface AgentPanelProps {
 export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactElement {
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspaceGeneration = useWorkspaceStore((state) => state.generation)
-  const reading = useContext(ReadingContext)
-
   if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
     return <CodexHostAgentPanel workspaceRef={activeWorkspaceRef} variant={variant} />
   }
@@ -172,8 +168,6 @@ export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactEl
     )
   }
 
-  if (reading)
-    return <LocalAgentPanelController variant={variant} pinnedId={reading.conversationId} />
   return <ClaimedLocalAgentPanel variant={variant} />
 }
 
@@ -237,11 +231,9 @@ export function LocalAgentPanelController({
   const setRuntimeBinding = useAgentStore((s) => s.setRuntimeBinding)
   const setConversationModel = useAgentStore((s) => s.setConversationModel)
   const tabs = useTabStore((s) => s.tabs)
-  const reading = useContext(ReadingContext)
-  const journalEdit = useContext(JournalEditContext)
+  const reference = useContext(MessageReferenceContext)
   const selectedTabId = useTabStore((s) => s.activeTabId)
   const activeTabId =
-    reading ||
     pinnedId ||
     tabs.some(
       (tab) => tab.id === selectedTabId && (tab.localExternal || tab.type === 'folder-browser'),
@@ -313,9 +305,7 @@ export function LocalAgentPanelController({
     }
   }, [activeConversationId, setContextUsage])
 
-  useEffect(() => {
-    if (!reading) return observeConversationBrowserTasks()
-  }, [reading])
+  useEffect(observeConversationBrowserTasks, [])
 
   const activeBrowserTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId && tab.type === 'browser') ?? null,
@@ -433,6 +423,7 @@ export function LocalAgentPanelController({
     if (!conversation) {
       createConversation({
         id: conversationId,
+        hubSource: activeProjectSource(activeWorkspaceRef),
         runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
       })
     } else if (conversation.archivedAt) {
@@ -481,15 +472,9 @@ export function LocalAgentPanelController({
   const subjectHints = useProductComposerHints(activeConversationId)
   const handleSend = useCallback(async () => {
     setPicker(null)
-    if (reading && (!reading.materials || reading.conversationId !== activeConversationId)) {
-      showToast('请先选择可用的资料会话。', 'error')
-      return
-    }
-    const result = await runController.send(input, reading ?? journalEdit ?? undefined)
-    if (reading && result.status === 'ignored' && result.reason !== 'empty')
-      showToast('当前会话忙或不可用，请在本轮结束后重试。', 'info')
+    const result = await runController.send(input, reference ?? undefined)
     if (result.status === 'failed') showToast(result.error, 'error')
-  }, [input, runController, showToast, reading, journalEdit, activeConversationId])
+  }, [input, runController, showToast, reference])
 
   const handleCompactContext = useCallback(
     async (instructions: string) => {
@@ -507,9 +492,9 @@ export function LocalAgentPanelController({
   const handleInputChange = useCallback(
     (text: string) => {
       setInput(text, activeConversationId)
-      if (!reading) updateMentionQueryFromInput(text)
+      updateMentionQueryFromInput(text)
     },
-    [activeConversationId, reading, setInput, updateMentionQueryFromInput],
+    [activeConversationId, setInput, updateMentionQueryFromInput],
   )
   const handleMountResource = useCallback(
     (resource: AgentResourceCandidate) => {
@@ -564,10 +549,10 @@ export function LocalAgentPanelController({
   const machineAccess = useMachineAccess(
     activeConversationId,
     activeWorkspaceRef,
-    !reading &&
-      ['codex', 'claude-local', 'claude-code', 'agy'].includes(
-        handoffKindOf(activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING) ?? '',
-      ) &&
+
+    ['codex', 'claude-local', 'claude-code', 'agy'].includes(
+      handoffKindOf(activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING) ?? '',
+    ) &&
       scope.kind === 'all' &&
       !activeTabConversationTask,
   )
@@ -826,7 +811,7 @@ export function LocalAgentPanelController({
   }
   // 误关网页后可在卡片里直接找回；只有“最近关闭”仍保留该页时才提供。
   const closedTaskTabId =
-    !reading && activeBrowserTask?.failureReason === 'tab_closed' ? activeBrowserTask.tabId : null
+    activeBrowserTask?.failureReason === 'tab_closed' ? activeBrowserTask.tabId : null
   const tabScope = useTabStore((s) => s.tabScope)
   const canRestoreTaskTab = useRecentlyClosedStore(
     (s) =>
@@ -963,8 +948,7 @@ export function LocalAgentPanelController({
             ...(inlineFailure &&
             activeBrowserTask.failureReason === 'tab_closed' &&
             !activeBrowserTask.correlation?.affairId &&
-            !activeBrowserTask.correlation?.accountId &&
-            !reading
+            !activeBrowserTask.correlation?.accountId
               ? [
                   {
                     id: 'retry',
@@ -998,7 +982,7 @@ export function LocalAgentPanelController({
   const imageUnavailableReason = !supportsAgentImages(
     activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
     // Bot steps on agy are text-only.
-    !!reading || (!!activeConversation && !ordinaryAgentChat(activeConversation.id)),
+    !!activeConversation && !ordinaryAgentChat(activeConversation.id),
   )
     ? '当前运行时不支持图片，请使用 Claude Code 或 Codex 会话'
     : undefined
@@ -1009,6 +993,7 @@ export function LocalAgentPanelController({
   const resourceCandidates = useMemo(
     () =>
       buildResourceCandidates({
+        tabScope,
         activeWorkspaceRef,
         tabs,
         editorFiles,
@@ -1017,7 +1002,16 @@ export function LocalAgentPanelController({
         savedQueries,
         query: resourceQuery ?? '',
       }),
-    [activeWorkspaceRef, dataSources, editorFiles, resourceQuery, savedQueries, selectedPath, tabs],
+    [
+      activeWorkspaceRef,
+      dataSources,
+      editorFiles,
+      resourceQuery,
+      savedQueries,
+      selectedPath,
+      tabs,
+      tabScope,
+    ],
   )
   const activeRuntimeKind = (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING)
     .kind
@@ -1044,7 +1038,7 @@ export function LocalAgentPanelController({
     (id: StudioAgentCommandId, args: string): void => {
       switch (id) {
         case 'new': {
-          const openInTab = Boolean(pinnedId && !activeConversation.hubSource)
+          const openInTab = Boolean(pinnedId)
           const nextId = createProjectConversation(
             activeWorkspaceRef,
             activeConversation.hubSource ?? undefined,
@@ -1197,9 +1191,7 @@ export function LocalAgentPanelController({
     <ProjectConversation
       session={{
         runtime: 'local',
-        fileWorkspace: activeConversation.hubSource
-          ? undefined
-          : activeConversation.runtime.workspaceRef,
+        fileWorkspace: activeConversation.runtime.workspaceRef,
         pinned: Boolean(pinnedId),
         relations: activeWorkspaceRef.kind === 'local' && (
           <>
@@ -1216,9 +1208,7 @@ export function LocalAgentPanelController({
           </>
         ),
         workbenchSessionId:
-          !pinnedId && !activeConversation.hubSource && !activeConversation.archivedAt
-            ? activeConversationId
-            : undefined,
+          !pinnedId && !activeConversation.archivedAt ? activeConversationId : undefined,
         variant,
         timelineKey,
         onCompletionViewed: completedAt && timeline.length ? markViewed : undefined,
@@ -1326,8 +1316,7 @@ export function LocalAgentPanelController({
                 },
               ]
             : []),
-          ...(!reading &&
-          isClaudeRuntimeSelected &&
+          ...(isClaudeRuntimeSelected &&
           claudeSdkStatus &&
           (activeRuntimeForClaude === 'claude-local'
             ? claudeSdkStatus.health !== 'healthy'
@@ -1455,35 +1444,33 @@ export function LocalAgentPanelController({
           reviewConversationId: activeConversationId,
           localAttachmentConversationId: activeConversationId,
           suggestionSource:
-            !reading && activeWorkspaceRef.kind === 'local'
+            activeWorkspaceRef.kind === 'local'
               ? localSuggestionSource(activeConversation)
               : undefined,
-          reading: Boolean(reading),
           imageContext: () =>
             JSON.stringify([
               conversationQueueContextKey(activeConversation),
               mountedResources.map((item) => item.id),
               activeTabId,
-              reading,
+              reference,
             ]),
-          followUp: reading
-            ? undefined
-            : {
-                target: {
-                  kind: 'thread',
-                  conversationId: activeConversationId,
-                  activeRunId: activeConversation.activeRunId,
-                  workspaceKey: workspaceRefKey(
-                    activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
-                  ),
-                },
-                unavailable: (action) => followUpUnavailableReason(activeConversation, action),
-                onError: (message) => showToast(message, 'error'),
-                steerSupported: Boolean(
-                  activeConversation.supplementSupported || activeConversation.supplementViaRestart,
-                ),
-                restart: activeConversation.supplementViaRestart ? 'required' : undefined,
-              },
+          followUp: {
+            target: {
+              kind: 'thread',
+              reference: reference ?? undefined,
+              conversationId: activeConversationId,
+              activeRunId: activeConversation.activeRunId,
+              workspaceKey: workspaceRefKey(
+                activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
+              ),
+            },
+            unavailable: (action) => followUpUnavailableReason(activeConversation, action),
+            onError: (message) => showToast(message, 'error'),
+            steerSupported: Boolean(
+              activeConversation.supplementSupported || activeConversation.supplementViaRestart,
+            ),
+            restart: activeConversation.supplementViaRestart ? 'required' : undefined,
+          },
           queue: localMessageQueueModel(activeConversation, runController, (error) =>
             showToast(error, 'error'),
           ),
@@ -1493,12 +1480,10 @@ export function LocalAgentPanelController({
           value: input,
           maxLength: MAX_AGENT_MESSAGE_LENGTH,
           onChange: handleInputChange,
-          onSubmit: reading ? handleSend : handleSubmit,
+          onSubmit: handleSubmit,
           onStop: handleAbort,
-          available: Boolean(activeRole && (!reading || reading.materials)),
-          hasContent: Boolean(
-            resolveAgentMessageText(input, reading ? [] : mountedResources, pendingImages),
-          ),
+          available: Boolean(activeRole),
+          hasContent: Boolean(resolveAgentMessageText(input, mountedResources, pendingImages)),
           running: loading,
           compacting: contextCompacting,
           stopping: activeConversation.runStatus === 'cancelling',
@@ -1509,7 +1494,7 @@ export function LocalAgentPanelController({
               : { state: 'hidden' },
           enhancements: {
             resourceCandidates: {
-              open: !reading && resourceQuery !== null,
+              open: resourceQuery !== null,
               items: resourceCandidates,
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
@@ -1518,7 +1503,7 @@ export function LocalAgentPanelController({
                 setPicker((current) => (current?.kind === 'resource' ? null : current)),
             },
             skillCandidates: {
-              open: !reading && skillQuery !== null,
+              open: skillQuery !== null,
               items: skillCandidates,
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
@@ -1563,7 +1548,7 @@ export function LocalAgentPanelController({
             },
             ...(() => {
               const runtimeKey =
-                reading || activeConversation.runtime.location !== 'local'
+                activeConversation.runtime.location !== 'local'
                   ? null
                   : localModelRuntimeKeyOf(binding)
               if (!runtimeKey) return {}
@@ -1610,7 +1595,6 @@ export function LocalAgentPanelController({
             roles,
             onRoleChange: (role) => void handleRoleChange(role),
             ...permission,
-            readOnly: Boolean(reading),
             activePermissionMode:
               activeConversation.runPermission?.runId === activeConversation.activeRunId
                 ? activeConversation.runPermission?.mode
@@ -1618,22 +1602,18 @@ export function LocalAgentPanelController({
             machineAccess,
 
             contextUsage,
-            contextUsageSupported: !reading && supportsContextUsageReporting(binding),
+            contextUsageSupported: supportsContextUsageReporting(binding),
             contextCompaction,
             canCompact: canCompactConversation,
             onCompactContext: handleCompactContext,
-            onOpenResourceMenu: reading
-              ? undefined
-              : () => {
-                  setPicker(RESOURCE_BUTTON_PICKER)
-                  setMentionSelectedIndex(0)
-                },
-            onOpenSkillMenu: reading
-              ? undefined
-              : () => {
-                  setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
-                  setMentionSelectedIndex(0)
-                },
+            onOpenResourceMenu: () => {
+              setPicker(RESOURCE_BUTTON_PICKER)
+              setMentionSelectedIndex(0)
+            },
+            onOpenSkillMenu: () => {
+              setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
+              setMentionSelectedIndex(0)
+            },
             menuRequest: toolbarMenuRequest,
           },
         },

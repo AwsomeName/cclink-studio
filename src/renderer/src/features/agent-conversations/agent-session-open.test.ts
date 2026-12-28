@@ -86,40 +86,45 @@ describe('handleAgentOpenSessionRequest', () => {
     }
   })
 
-  it('creates and focuses a draft for main-process submission', async () => {
-    const sourceId = useAgentStore.getState().createConversation({
-      runtime: createConversationRuntimeForWorkspace(localRef),
-      runtimeBinding: { kind: 'codex' },
-      activate: true,
-    })
+  it.each([undefined, 'demo/a'])(
+    'creates and focuses a draft inheriting source %s',
+    async (hubSource) => {
+      const sourceId = useAgentStore.getState().createConversation({
+        runtime: createConversationRuntimeForWorkspace(localRef),
+        runtimeBinding: { kind: 'codex' },
+        activate: true,
+        hubSource,
+      })
 
-    const result = await handleAgentOpenSessionRequest({
-      requestId: 'req-local-1',
-      workspaceKind: 'local',
-      workspaceKey: localKey,
-      sourceConversationId: sourceId,
-      title: 'Claude SDK 评估',
-      prompt: '核查所有 @anthropic-ai/claude-agent-sdk 引用',
-      send: true,
-      harness: 'antigravity',
-      focus: true,
-    })
+      const result = await handleAgentOpenSessionRequest({
+        requestId: 'req-local-1',
+        workspaceKind: 'local',
+        workspaceKey: localKey,
+        sourceConversationId: sourceId,
+        title: 'Claude SDK 评估',
+        prompt: '核查所有 @anthropic-ai/claude-agent-sdk 引用',
+        send: true,
+        harness: 'antigravity',
+        focus: true,
+      })
 
-    expect(result).toMatchObject({
-      requestId: 'req-local-1',
-      ok: true,
-      mode: 'draft',
-      focused: true,
-    })
-    expect(result.sessionId).toBeTruthy()
-    const created = useAgentStore.getState().conversations[result.sessionId!]
-    expect(created.title).toBe('Claude SDK 评估')
-    expect(created.runtimeBinding).toEqual({ kind: 'acp', implementationId: 'agy' })
-    expect(useAgentStore.getState().activeConversationId).toBe(result.sessionId)
-    expect(mocks.send).not.toHaveBeenCalled()
-    expect(created.input).toBe('核查所有 @anthropic-ai/claude-agent-sdk 引用')
-    expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
-  })
+      expect(result).toMatchObject({
+        requestId: 'req-local-1',
+        ok: true,
+        mode: 'draft',
+        focused: true,
+      })
+      expect(result.sessionId).toBeTruthy()
+      const created = useAgentStore.getState().conversations[result.sessionId!]
+      expect(created.hubSource).toBe(hubSource ?? null)
+      expect(created.title).toBe('Claude SDK 评估')
+      expect(created.runtimeBinding).toEqual({ kind: 'acp', implementationId: 'agy' })
+      expect(useAgentStore.getState().activeConversationId).toBe(result.sessionId)
+      expect(mocks.send).not.toHaveBeenCalled()
+      expect(created.input).toBe('核查所有 @anthropic-ai/claude-agent-sdk 引用')
+      expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('projects the main-issued branch on drafts before a run and on native branches without inventing delegation', async () => {
     const { parseAgentOpenSessionRequest } = await import('@shared/ipc/agent-session-open')
@@ -171,6 +176,29 @@ describe('handleAgentOpenSessionRequest', () => {
     applyAgentExternalRunToStore(parseAgentExternalRunEvent(event)!)
     expect(useAgentStore.getState().conversations[id].delegationWorktree).toBe('delegate/new')
     expect(useAgentStore.getState().conversations[id].runtime.workspaceRef).toEqual(localRef)
+  })
+
+  it('keeps background delegation scoped to the caller after navigating to a different source', () => {
+    const create = (hubSource: string) =>
+      useAgentStore.getState().createConversation({
+        runtime: createConversationRuntimeForWorkspace(localRef),
+        runtimeBinding: { kind: 'codex' },
+        hubSource,
+      })
+    const caller = create('demo/a')
+    const child = create('demo/a')
+    const other = create('demo/b')
+    const view = (conversationId: string) =>
+      localSessionView({
+        requestId: 'view',
+        workspacePath: localKey,
+        sourceConversationId: caller,
+        conversationId,
+      })
+    expect(localSessionList(localKey, caller).map((s) => s.sessionId)).toEqual([caller, child])
+    expect(view(child)).toBeTruthy()
+    expect(view(other)).toBeNull()
+    expect(localSessionList(localKey, 'missing')).toEqual([])
   })
 
   it('shares the ordinary local filter and exposes no messages or hidden metadata', () => {

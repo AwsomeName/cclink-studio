@@ -88,7 +88,6 @@ type InputFacts = Pick<
   running: boolean
   stopping?: boolean
   unavailable?: string
-  reading?: boolean
   /** A newly created conversation can keep the same composer while its timeline changes. */
   imageDraftKey?: string
   imageContext?: () => string
@@ -150,9 +149,9 @@ export function composerPresentation(
   steerKey: string | null,
   preparation?: ImagePreparation,
 ) {
-  const { queue, reading, reply, followUp, toolbar, compacting, running } = input
+  const { queue, reply, followUp, toolbar, compacting, running } = input
   const submitting = Boolean(running || compacting)
-  const enqueue = !reading && !reply && shouldEnqueue(submitting, queue?.items, queue?.pauseReason)
+  const enqueue = !reply && shouldEnqueue(submitting, queue?.items, queue?.pauseReason)
   const full = enqueue && queueFull(queue?.items)
   const images = input.images
   const preparing = Boolean(preparation?.busy && preparation.scope && !preparation.error)
@@ -163,7 +162,6 @@ export function composerPresentation(
     (content || preparing) &&
     (!preparation?.blocked || preparing) &&
     (!(images?.items.length || preparing) || !imageRestriction(input)) &&
-    (!reading || !submitting) &&
     !input.messageError &&
     !tooLong &&
     !full &&
@@ -188,23 +186,17 @@ export function composerPresentation(
     (input.directSending && !reply && '正在发送当前消息…') ||
     (reply
       ? '直接输入你的回复，Enter 发送，无需逐项选择'
-      : reading
-        ? running
-          ? '本轮结束后可继续提问'
-          : images && !imageRestriction(input)
-            ? '根据所选资料提问，或粘贴图片…'
-            : '根据所选资料提问…'
-        : enqueue
-          ? ['Enter 加入队列', shortcut && shortcut + ' 改变方向', 'Shift+Enter 换行']
-              .filter(Boolean)
-              .join(' · ')
-          : input.subject
-            ? `围绕「${input.subject}」输入问题或修改意见，可用 @ 引用资源…`
-            : toolbar.onOpenResourceMenu
-              ? '继续提问，或用 @ 引用资源…'
-              : images && !imageRestriction(input)
-                ? '继续提问，或粘贴图片…'
-                : '继续提问…')
+      : enqueue
+        ? ['Enter 加入队列', shortcut && shortcut + ' 改变方向', 'Shift+Enter 换行']
+            .filter(Boolean)
+            .join(' · ')
+        : input.subject
+          ? `围绕「${input.subject}」输入问题或修改意见，可用 @ 引用资源…`
+          : toolbar.onOpenResourceMenu
+            ? '继续提问，或用 @ 引用资源…'
+            : images && !imageRestriction(input)
+              ? '继续提问，或粘贴图片…'
+              : '继续提问…')
   const hint = full
     ? QUEUE_FULL
     : reply === 'submitting'
@@ -248,7 +240,6 @@ function queuePresentation(
       hasTransientResources: input.enhancements?.mountedResources?.items.some(isTransientMount),
     })
   const resumeDisabledReason =
-    (input.reading ? '研发问答请移回输入框，核对资料后发送' : undefined) ||
     input.unavailable ||
     (input.stopping
       ? '正在等待停止确认'
@@ -430,7 +421,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     }
     preparation.add(files)
   }
-  const localId = !input.reading && !input.reply ? input.localAttachmentConversationId : undefined
+  const localId = !input.reply ? input.localAttachmentConversationId : undefined
   const batch = useRef<symbol | null>(null)
   const [addingFiles, setAddingFiles] = useState(false)
   useEffect(() => {
@@ -514,9 +505,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
             ...input.suggestionSource,
             workspaceKey,
             manualTurns:
-              !input.reading &&
-              !input.running &&
-              session.context.activeWorkspaceRef.kind === 'local'
+              !input.running && session.context.activeWorkspaceRef.kind === 'local'
                 ? input.suggestionSource.manualTurns
                 : undefined,
           }
@@ -579,7 +568,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           images: { items: images.items, onRemove: images.onRemove, preparation },
         }
       : input.enhancements,
-    followUps: input.running && !input.reading ? followUpActions(followUp) : undefined,
+    followUps: input.running ? followUpActions(followUp) : undefined,
     onKeyDownBeforeSubmit: history,
     onPaste: (event) => {
       if (!event.clipboardData) return
@@ -598,7 +587,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         void addFiles(files)
         return
       }
-      if (input.disabled || input.reply || input.reading) return
+      if (input.disabled || input.reply) return
       const text = event.clipboardData.getData('text/plain')
       if (!isLongPaste(text)) return
       event.preventDefault()
@@ -618,7 +607,6 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         event.preventDefault()
         const attach = async () => {
           if (fileFormat(path) !== 'image') {
-            if (input.reading) throw Error('研发问答仅支持拖入图片')
             if (!input.localAttachmentConversationId)
               throw Error('此会话仅支持拖入图片，请通过附件入口上传其他文件')
             return attachLocalEntry(path, input.localAttachmentConversationId)
@@ -675,9 +663,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
             status: working ? { ...status, label, tone: 'working' } : status,
           },
           activities: session.activities ?? [],
-          permissions: input.reading
-            ? session.permissions
-            : [...session.permissions, ...confirmations],
+          permissions: [...session.permissions, ...confirmations],
           notices: session.notices,
           relations: session.relations,
           onOpenFilePath: openFile,

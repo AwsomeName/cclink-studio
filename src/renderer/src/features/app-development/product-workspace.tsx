@@ -82,7 +82,7 @@ function isEligibleLocalConversation(chatId: string | undefined, root: string): 
   if (!chatId || isOwnerConversationId(chatId)) return false
   const chat = useAgentStore.getState().conversations[chatId]
   const ref = chat?.runtime.workspaceRef
-  return !!chat && !chat.archivedAt && !chat.hubSource && ref?.kind === 'local' && ref.path === root
+  return !!chat && !chat.archivedAt && ref?.kind === 'local' && ref.path === root
 }
 
 function deliverPromptToLocalComposer(
@@ -570,7 +570,6 @@ export function useProductSession(tabId: string | null) {
     return (
       !!chat &&
       !chat.archivedAt &&
-      !chat.hubSource &&
       !isOwnerConversationId(chatId) &&
       ref?.kind === 'local' &&
       ref.path === root

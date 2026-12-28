@@ -25,7 +25,7 @@ export function askAi(text: string, target = captureActiveWorkspaceTarget()): vo
   if (!isWorkspaceTargetCurrent(target)) throw Error('工作区已切换，未填写会话')
   const { ref } = target
   const source = activeProjectSource(ref)
-  if (ref.kind === 'remote' || source === null) {
+  if (ref.kind === 'remote') {
     useToastStore.getState().show('请先打开可用的本地会话', 'error')
     return
   }

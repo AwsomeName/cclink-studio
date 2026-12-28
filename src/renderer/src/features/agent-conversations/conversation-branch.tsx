@@ -36,7 +36,6 @@ export function canBranchHere(c: AgentConversationState | undefined, messageId: 
     !!c &&
     ordinaryAgentChat(c.id) &&
     !c.archivedAt &&
-    !c.hubSource &&
     c.runtime.location === 'local' &&
     c.runtime.workspaceRef?.kind === 'local' &&
     !c.handoff?.switching &&
@@ -58,7 +57,7 @@ function navigate(id: string, surface: Surface, messageId?: string) {
     target.archivedAt ||
     !(surface === 'center'
       ? openConversationInWorkbench(id)
-      : selectProjectConversation(ref, undefined, id))
+      : selectProjectConversation(ref, target.hubSource ?? undefined, id))
   ) {
     useToastStore.getState().show('会话已归档或不在当前项目中', 'warning')
     return
@@ -174,6 +173,7 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
       id: result.conversationId,
       activate: false,
       runtime: { ...c.runtime },
+      hubSource: c.hubSource ?? undefined,
       runtimeBinding: c.runtimeBinding,
       ...(c.modelOverride !== undefined ? { modelOverride: c.modelOverride } : {}),
       mountedSkills: structuredClone(c.mountedSkills),
@@ -251,7 +251,7 @@ export function BranchOrigin({ id, messageId, surface }: Row) {
       ref &&
       parent &&
       !parent.archivedAt &&
-      belongsToProject(parent, ref) &&
+      belongsToProject(parent, ref, s.conversations[id]?.hubSource) &&
       ordinaryAgentChat(parent.id) &&
       parent.messages.some((m) => m.id === branch.messageId)
     )
@@ -287,7 +287,8 @@ function childIndex(chats: Chats) {
     if (!child.branch || child.archivedAt || !ordinaryAgentChat(child.id)) continue
     const { sourceId, messageId } = child.branch
     const ref = chats[sourceId]?.runtime.workspaceRef
-    if (!ref || ref.kind !== 'local' || !belongsToProject(child, ref)) continue
+    if (!ref || ref.kind !== 'local' || !belongsToProject(child, ref, chats[sourceId].hubSource))
+      continue
     let messages = index.get(sourceId)
     if (!messages) {
       messages = new Map()

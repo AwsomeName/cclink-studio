@@ -511,7 +511,7 @@ export class SessionOpenCoordinator {
     string,
     (response?: SessionViewResponse | SessionListResponse) => void
   >()
-  private query(workspacePath: string, conversationId?: string) {
+  private query(workspacePath: string, conversationId?: string, sourceConversationId?: string) {
     const requestId = randomUUID()
     return new Promise<SessionViewResponse | SessionListResponse>((resolve, reject) => {
       const window = this.options.getWindow()
@@ -528,22 +528,31 @@ export class SessionOpenCoordinator {
           window.webContents.send(agentIpcEvents.sessionViewRequest, {
             requestId,
             conversationId,
+            sourceConversationId,
             workspacePath,
           })
         else
-          window.webContents.send(agentIpcEvents.sessionListRequest, { requestId, workspacePath })
+          window.webContents.send(agentIpcEvents.sessionListRequest, {
+            requestId,
+            workspacePath,
+            sourceConversationId,
+          })
       } catch {
         this.views.get(requestId)?.()
       }
     })
   }
-  async inspect(conversationId: string, workspacePath: string) {
-    const response = await this.query(workspacePath, conversationId)
+  async inspect(
+    conversationId: string,
+    workspacePath: string,
+    sourceConversationId = conversationId,
+  ) {
+    const response = await this.query(workspacePath, conversationId, sourceConversationId)
     if (!('view' in response)) throw Error('会话响应不匹配')
     return response.view
   }
-  async list(path: string) {
-    const response = await this.query(path)
+  async list(path: string, sourceConversationId?: string) {
+    const response = await this.query(path, undefined, sourceConversationId)
     if (!('sessions' in response)) throw Error('会话列表响应不匹配')
     return response.sessions
   }

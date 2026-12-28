@@ -59,7 +59,7 @@ try {
         page: app.page,
         workspace: w.kind === 'local' ? w.path.split('/').at(-1) : (w.transport ?? w.kind),
         local: a.conversations[a.activeConversationId]?.input?.slice(0, 38),
-        chat: a.selectedHubConversationId?.slice(-6),
+        chat: a.activeConversationId?.slice(-6),
         source: !!app.hubSource,
         tabs: t.tabs.map((x) => [x.type, inTabScope(x, t.tabScope), x.id === t.activeTabId]),
       }
@@ -246,7 +246,7 @@ try {
     const a = useAgentStore.getState()
     const { getRunningProjectCounts } =
       await import('/src/features/agent-conversations/project-activity.ts')
-    const id = a.selectedHubConversationId
+    const id = a.activeConversationId
     const c = a.conversations[id]
     let msg = 'ok'
     try {
@@ -287,8 +287,7 @@ try {
   )
   const conversation = await page.evaluate(
     async () =>
-      (await import('/src/stores/agent-store.ts')).useAgentStore.getState()
-        .selectedHubConversationId,
+      (await import('/src/stores/agent-store.ts')).useAgentStore.getState().activeConversationId,
   )
   await switchTo({ kind: 'local', path })
   await settle()

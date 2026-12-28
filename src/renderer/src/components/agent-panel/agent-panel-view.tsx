@@ -1542,11 +1542,7 @@ export function ComposerFrame({
               availableSkills={enhancements?.mountedSkills?.availableSkills ?? []}
               onRemoveSkill={(skill) => enhancements?.mountedSkills?.onRemove(skill)}
               unavailableReason={
-                toolbar.onOpenResourceMenu
-                  ? undefined
-                  : toolbar.readOnly
-                    ? (toolbar.imageDisabledReason ?? '添加图片')
-                    : '当前会话不支持挂资源，点击查看可添加内容'
+                toolbar.onOpenResourceMenu ? undefined : '当前会话不支持挂资源，点击查看可添加内容'
               }
               onOpenResourceMenu={handleOpenResourceMenuFromSlot}
             />

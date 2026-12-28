@@ -4,7 +4,7 @@ import type { Command } from '../../../stores/command-store'
 import { useCommandStore } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useBrowserStore } from '../../../stores/browser-store'
-import { useTabStore } from '../../../stores/tab-store'
+import { inTabScope, useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Tab } from '../../../types'
@@ -38,12 +38,12 @@ function targetTab(context?: CommandContext): Tab | null {
   const target = context?.target
   if (target?.kind !== 'tab') return null
   const { tabs, tabScope } = useTabStore.getState()
-  return tabs.find((tab) => tab.id === target.tabId && tab.tabScope === tabScope) ?? null
+  return tabs.find((tab) => tab.id === target.tabId && inTabScope(tab, tabScope)) ?? null
 }
 
 const canMount = (context?: CommandContext): boolean => {
   const tab = targetTab(context)
-  return Boolean(tab && tabResourceCandidate(tab))
+  return Boolean(tab && tabResourceCandidate(tab, useTabStore.getState().tabScope))
 }
 
 const activeWorkspace = () => useWorkspaceStore.getState().activeWorkspaceRef
@@ -77,11 +77,19 @@ function mountsOf(context?: CommandContext): TabMount[] {
   const tab = targetTab(context)
   const ref = hostTerminalWorkspace(tab, activeWorkspace())
   if (tab && ref) return hostTabMounts(useCodexHostSessionStore.getState(), tab, ref)
-  return tab ? tabMounts(tab, useAgentStore.getState().conversations, activeWorkspace()) : []
+  const { conversations, activeConversationId } = useAgentStore.getState()
+  return tab
+    ? tabMounts(
+        tab,
+        conversations,
+        activeWorkspace(),
+        conversations[activeConversationId]?.hubSource,
+      )
+    : []
 }
 
 async function sendTab(tab: Tab, conversationId: string): Promise<void> {
-  const candidate = tabResourceCandidate(tab)
+  const candidate = tabResourceCandidate(tab, useTabStore.getState().tabScope)
   if (!candidate) throw new Error('这个标签不能发送到会话')
   const ref = hostTerminalWorkspace(tab, activeWorkspace())
   if (ref) {
@@ -227,7 +235,8 @@ export async function attachLocalFiles(
 function requireTab(context?: CommandContext): Tab {
   const tab = targetTab(context)
   if (!tab) throw new StaleContextTargetError('标签页已不存在')
-  if (!tabResourceCandidate(tab)) throw new StaleContextTargetError('这个标签不能发送到会话')
+  if (!tabResourceCandidate(tab, useTabStore.getState().tabScope))
+    throw new StaleContextTargetError('这个标签不能发送到会话')
   return tab
 }
 

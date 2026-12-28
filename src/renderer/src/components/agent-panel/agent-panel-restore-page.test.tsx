@@ -17,7 +17,7 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { ReadingContext } from '../../features/agent-conversations/reading-context'
+import { MessageReferenceContext } from '../../features/agent-conversations/message-reference'
 import { AgentPanel, LocalAgentPanelController } from './AgentPanel'
 import { useOtherConversationsWaiting } from '../../features/agent-conversations/local-session-sidebar'
 import { sessionPinKey } from '../../features/agent-conversations/session-pins'
@@ -500,18 +500,18 @@ it('mounts the page only to the pinned conversation and hides restore in a diffe
   )
 })
 
-it('keeps restore out of a read-only conversation', async () => {
+it('keeps browser restore available with optional page references', async () => {
   await React.act(async () =>
     root.render(
-      <ReadingContext.Provider
-        value={{ conversationId, scope: 'hub', source: 'project', materials: '', label: '项目' }}
+      <MessageReferenceContext.Provider
+        value={{ conversationId, source: 'project', materials: '', label: '项目' }}
       >
         <AgentPanel />
-      </ReadingContext.Provider>,
+      </MessageReferenceContext.Provider>,
     ),
   )
   expect(host.textContent).toContain('浏览器标签页已关闭')
-  expect(button('恢复网页')).toBeUndefined()
+  expect(button('恢复网页')).toBeDefined()
 })
 
 it('joins workbench activation to the pending restore for the same binding', async () => {

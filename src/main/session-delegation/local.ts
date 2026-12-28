@@ -167,7 +167,7 @@ export class LocalDelegation {
   async list(c: LocalCaller) {
     c = this.scoped(c)
     this.check(c)
-    const rows = await this.open.list(c.path)
+    const rows = await this.open.list(c.path, c.id)
     this.check(c)
     await this.records.load()
     const owned = await this.owned(
@@ -224,7 +224,7 @@ export class LocalDelegation {
     if (interrupt) await this.records.assertInterruptTarget(c.id, id)
     const runId = this.state.latestRunId(id)
     this.checkTurn(id, expected)
-    const view = await this.open.inspect(id, c.path).catch((error) => {
+    const view = await this.open.inspect(id, c.path, c.id).catch((error) => {
       this.checkTurn(id, expected)
       throw error
     })

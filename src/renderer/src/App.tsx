@@ -241,7 +241,7 @@ function WorkspaceSidebar({
           {inHub ? <HubSidebarContent /> : productTree ? <ProductSidebar /> : <Sidebar />}
         </section>
       )}
-      {panel !== 'project-bot' && (!inHub || hubSource) && (
+      {panel !== 'project-bot' && (
         <ProjectSessionsDock
           key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
           workspace={workspace}
@@ -1039,7 +1039,7 @@ function MainLayout(): React.ReactElement {
                     activeWorkspaceRef.path === spacePanel.workspacePath ? (
                     <SpaceAgentPanel panel={spacePanel} />
                   ) : (
-                    <HubAgent active={inHub} notice={inSettings && <SettingsAgentBanner />}>
+                    <HubAgent active={inHub}>
                       {(header) => (
                         <AgentWorkspace
                           chatHeader={

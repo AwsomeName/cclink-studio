@@ -34,11 +34,17 @@ export function tabMounts(
   tab: Tab,
   conversations: Record<string, AgentConversationState>,
   workspaceRef: WorkspaceRef,
+  source?: string | null,
 ): TabMount[] {
-  const resourceId = tabResourceCandidate(tab)?.id
+  const resourceId = tabResourceCandidate(tab, tab.tabScope)?.id
   const workspaceKey = workspaceRefKey(workspaceRef)
   return Object.values(conversations).flatMap((conversation) => {
-    if (conversation.archivedAt || !conversation.mountedResources.length) return []
+    if (
+      conversation.archivedAt ||
+      !conversation.mountedResources.length ||
+      (conversation.hubSource ?? null) !== (source ?? null)
+    )
+      return []
     const ref = conversation.runtime.workspaceRef
     if ((ref ? workspaceRefKey(ref) : null) !== workspaceKey) return []
     const resourceIds = conversation.mountedResources
@@ -83,14 +89,18 @@ export function withoutClosedBrowserMounts(
   return resources.every(keep) ? resources : resources.filter(keep)
 }
 
-export function openBrowserTabIds(tabs: readonly Tab[], workspaceKey: string | null): Set<string> {
+export function openBrowserTabIds(
+  tabs: readonly Tab[],
+  workspaceKey: string | null,
+  scope?: string,
+): Set<string> {
   return new Set(
     tabs
       .filter(
         (tab) =>
           tab.type === 'browser' &&
           !tab.localExternal &&
-          tab.tabScope === undefined &&
+          tab.tabScope === scope &&
           (tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : null) === workspaceKey,
       )
       .map((tab) => tab.id),

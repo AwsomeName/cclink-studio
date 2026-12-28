@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRoleSummary } from '../../shared/agent-role'
+import { MAX_LOCAL_SUPPLEMENT_LENGTH, MAX_SUPPLEMENT_LENGTH } from '../../shared/agent-protocol'
 import type { AgentSkillSummary } from '../../shared/agent-skill'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -108,7 +109,7 @@ describe('registerAgentIpc', () => {
     })
     for (const invalid of [
       { ...input, content: ' ' },
-      { ...input, content: 'x'.repeat(8193) },
+      { ...input, content: 'x'.repeat(MAX_LOCAL_SUPPLEMENT_LENGTH + 1) },
       { ...input, runId: '' },
       { ...input, messageId: 'bad' },
       { ...input, attachments: [] },
@@ -117,6 +118,11 @@ describe('registerAgentIpc', () => {
     }
     expect(() => invoke({ sender: 'other' }, 'conversation-1', input)).toThrow('untrusted')
     expect(deps.agentBridge.supplement).toHaveBeenCalledTimes(1)
+    // Typed text at its limit still fits with the 18,000-character page reference.
+    const withReference = 'x'.repeat(MAX_SUPPLEMENT_LENGTH + 18000 + 500)
+    await expect(
+      invoke({ sender: 'trusted' }, 'conversation-1', { ...input, content: withReference }),
+    ).resolves.toEqual({ status: 'received' })
   })
 
   it('forwards exact cancellation and run-status queries with both identifiers', async () => {
@@ -320,57 +326,35 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
   })
 
-  it('accepts native images only for tool-free reading in the verified hub, never other text turns', async () => {
+  it('keeps images out of text-only turns and issues normal grants for project sessions', async () => {
     const deps = createDeps()
     const issueMachineAccess = vi.fn()
-    let hub = '/tmp/project'
-    registerAgentIpc({ ...deps, issueMachineAccess, getHubWorkspacePath: () => hub } as never)
+    registerAgentIpc({ ...deps, issueMachineAccess } as never)
     const input = {
       message: '分析截图',
-      inputMode: 'project-reading',
-      toolAccess: 'none',
-      workspaceRef: { kind: 'local', path: hub },
+      workspaceRef: { kind: 'local', path: '/tmp/project' },
       runtimeBinding: { kind: 'codex' },
       images: [{ id: 'image-1', name: 'image.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
     }
-    const send = (patch: object) =>
-      mockIpcMain.handlers.get('agent:sendMessage')!({ sender: 'trusted' }, 'hub-session', {
-        ...input,
-        ...patch,
-      })
-    for (const kind of ['codex', 'claude-code', 'claude-local']) {
-      await expect(send({ runtimeBinding: { kind } })).resolves.toMatchObject({ success: true })
-      expect(deps.agentBridge.sendMessage).toHaveBeenLastCalledWith(
-        input.message,
-        'hub-session',
-        expect.objectContaining({
-          images: input.images,
-          allowedTools: [],
-          disableBuiltinTools: true,
-        }),
-      )
-    }
-    for (const patch of [
-      { inputMode: undefined },
-      { toolAccess: undefined },
-      { workspaceRef: { kind: 'global' } },
-      { runtimeBinding: { kind: 'acp', implementationId: 'agy' } },
-      { runtimeBinding: { kind: 'acp', implementationId: 'opencode' } },
-      { skills: [{ skillId: 'example', version: 1 }] },
-    ])
-      await expect(send(patch)).resolves.toMatchObject({ success: false })
-    hub = '/tmp/different'
-    await expect(send({})).resolves.toMatchObject({ success: false })
-    expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(3)
+    const send = mockIpcMain.handlers.get('agent:sendMessage')!
+    await expect(
+      send({ sender: 'trusted' }, 'hub-session', { ...input, toolAccess: 'none' }),
+    ).resolves.toMatchObject({ success: false })
     expect(issueMachineAccess).not.toHaveBeenCalled()
+    for (const id of ['hub-session', 'ordinary']) {
+      await expect(send({ sender: 'trusted' }, id, input)).resolves.toMatchObject({ success: true })
+      expect(issueMachineAccess).toHaveBeenLastCalledWith(id, input.workspaceRef)
+      const options = (deps.agentBridge.sendMessage.mock.calls.at(-1) as unknown[])[2]
+      expect(options).toMatchObject({ images: input.images, workspaceRef: input.workspaceRef })
+      expect(options).not.toHaveProperty('disableBuiltinTools')
+    }
   })
 
-  it('checks the Hub workspace before handing off and permits manual local changes', async () => {
+  it('passes all local handoff targets and quota replay to the same bridge', async () => {
     const deps = createDeps()
     const handoff = vi.fn().mockResolvedValue({ target: 'claude-local', skipped: [] })
     registerAgentIpc({
       ...deps,
-      getHubWorkspacePath: () => '/tmp/project',
       getAgentBridge: () => ({ ...deps.agentBridge, handoff }),
     } as never)
     const switchTo = (targets: string[], quotaRunId?: string) =>
@@ -381,10 +365,9 @@ describe('registerAgentIpc', () => {
         workspaceRef: { kind: 'local', path: '/tmp/project' },
       })
     expect(() => switchTo(['codexhost'])).toThrow('Invalid option')
-    await expect(switchTo(['opencode'])).rejects.toThrow('项目管理')
-    await expect(switchTo(['claude-local'], 'run-1')).rejects.toThrow('项目管理')
-    await expect(switchTo(['claude-local'])).resolves.toMatchObject({ target: 'claude-local' })
-    expect(handoff).toHaveBeenCalledOnce()
+    for (const kind of ['opencode', 'agy', 'claude-local']) await switchTo([kind])
+    await switchTo(['claude-local'], 'run-1')
+    expect(handoff).toHaveBeenCalledTimes(4)
   })
 
   it('rejects a renderer workspace that is not the main-process current workspace', async () => {
@@ -765,7 +748,6 @@ function createDeps() {
     addServer: vi.fn(),
   }
   return {
-    getHubWorkspacePath: () => undefined,
     trustedRendererGuard: createGuard('trusted'),
     agentBridge,
     mcpManager,

@@ -1,9 +1,17 @@
+import { buildAgentSendPayload } from './payload'
+import { sessionPinKey } from './session-pins'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { ensureProjectConversation, selectedProjectConversation } from './project-conversations'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { useUIStore } from '../../stores/ui-store'
+import {
+  bindUnassignedConversations,
+  ensureProjectConversation,
+  selectedProjectConversation,
+} from './project-conversations'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
 import {
@@ -180,13 +188,13 @@ describe('project session dock', () => {
     store.switchConversation(a)
     const state = useAgentStore.getState()
     expect(state).toMatchObject({
-      selectedHubConversationId: a,
-      activeConversationId: personal,
-      input: '私人草稿',
+      activeConversationId: a,
+      input: '草稿 A',
     })
     const saved = buildAgentConversationWorkspaceSnapshot(state, workspace.path)
-    expect(saved.activeConversationId).toBe(personal)
+    expect(saved.activeConversationId).toBe(a)
     saved.conversations[b].archivedAt = 42
+    Object.assign(saved.conversations[a], { permissionMode: 'full', toolAccess: 'none' })
     const restored = normalizeConversationSnapshot(JSON.parse(JSON.stringify(saved)), workspace)!
     const { conversationOrder, conversations } = restored
     const groups = (hubSource?: string) =>
@@ -195,12 +203,61 @@ describe('project session dock', () => {
     expect(groups(source)).toEqual({ current: [conversations[a]], closed: [] })
     expect(groups('demo/other')).toEqual({ current: [], closed: [conversations[b]] })
     expect(conversations[a]).toMatchObject({ input: '草稿 A', title: '接口进度' })
+    expect(sessionPinKey(workspace, a, conversations[a].hubSource)).toBe(
+      JSON.stringify([workspace.path, source, a]),
+    )
+    const payload = buildAgentSendPayload('继续', conversations[a])
+    expect(payload).not.toHaveProperty('permissionMode')
+    expect(payload).not.toHaveProperty('toolAccess')
+    expect(payload.configuration?.roleRef).toEqual(
+      buildAgentSendPayload('继续', conversations[personal]).configuration?.roleRef,
+    )
     const input = { ...restored, activeWorkspaceRef: workspace }
-    expect(buildQuickThreadList(input).map((row) => row.id)).toEqual([personal])
+    expect(buildQuickThreadList(input).map((row) => row.id)).toEqual([a])
     expect(buildArchivedQuickThreadList(input)).toEqual([])
     store.closeConversation(personal)
-    expect(useAgentStore.getState().activeConversationId).not.toBe(a)
+    expect(useAgentStore.getState().activeConversationId).toBe(a)
     expect(useAgentStore.getState().activeConversationId).not.toBe(b)
+  })
+
+  it('binds old journal drafts, pins and archives once, without moving other sources', () => {
+    const spaces = useFixedSpacesStore.getState().spaces
+    const ui = useUIStore.getState()
+    try {
+      useFixedSpacesStore.setState({
+        spaces: {
+          ...spaces,
+          hub: { workspacePath: workspace.path, projectId: 'hub' },
+        } as NonNullable<typeof spaces>,
+      })
+      const runtime = { ...base.runtime, workspaceRef: workspace }
+      const store = useAgentStore.getState()
+      const id = store.createConversation({ runtime, input: '编辑日报' })
+      const archived = store.createConversation({ runtime })
+      store.renameConversation(archived, '历史规则')
+      useAgentStore.setState((s) => ({
+        conversations: {
+          ...s.conversations,
+          [archived]: { ...s.conversations[archived], archivedAt: 42 },
+        },
+      }))
+      const other = store.createConversation({ runtime, hubSource: 'org/b' })
+      ui.setSessionPin(sessionPinKey(workspace, id), 55)
+      bindUnassignedConversations(workspace, 'org/a')
+      bindUnassignedConversations(workspace, 'org/b')
+      const { conversations, conversationOrder } = useAgentStore.getState()
+      expect(conversations[id]).toMatchObject({ hubSource: 'org/a', input: '编辑日报' })
+      expect(conversations[other].hubSource).toBe('org/b')
+      expect(
+        projectConversationGroups(conversationOrder, conversations, workspace, 'org/a').closed.map(
+          (c) => c.id,
+        ),
+      ).toEqual([archived])
+      expect(useUIStore.getState().sessionPins[sessionPinKey(workspace, id, 'org/a')]).toBe(55)
+    } finally {
+      useFixedSpacesStore.setState({ spaces })
+      useUIStore.setState(ui)
+    }
   })
 
   it('recovers legacy repository threads without deleting duplicates or claiming ordinary titles', () => {
@@ -224,7 +281,7 @@ describe('project session dock', () => {
       workspace,
     )!
     expect(restored.conversationOrder).toHaveLength(5)
-    expect(restored.activeConversationId).toBe('normal')
+    expect(restored.activeConversationId).toBe('empty')
     const { conversations, conversationOrder } = restored
     const hub = projectConversationGroups(conversationOrder, conversations, workspace, 'demo/hub')
     expect(hub.current.map((c) => c.id).sort()).toEqual(['asked', 'empty'])
@@ -261,10 +318,13 @@ describe('project session dock', () => {
       selectedProjectConversation(useAgentStore.getState(), workspace, 'first'),
     ).toBeUndefined()
     expect(ensureProjectConversation(workspace, 'first')).toBe(first)
-    expect(ensureProjectConversation(workspace)).toBe(original)
     expect(selectedProjectConversation(useAgentStore.getState(), workspace, 'first')?.id).toBe(
       first,
     )
+    expect(ensureProjectConversation(workspace)).toBe(original)
+    expect(
+      selectedProjectConversation(useAgentStore.getState(), workspace, 'first'),
+    ).toBeUndefined()
     expect(
       selectedProjectConversation(useAgentStore.getState(), localWorkspaceRef('/other'), 'first'),
     ).toBeUndefined()
@@ -279,7 +339,7 @@ describe('project session dock', () => {
       session('archived', 50, { ...data, archivedAt: 50 }),
     ]
     useAgentStore.setState({
-      selectedHubConversationId: null,
+      activeConversationId: 'archive',
       conversationOrder: sessions.map((c) => c.id),
       conversations: Object.fromEntries(sessions.map((c) => [c.id, c])),
     })
@@ -293,7 +353,7 @@ describe('project session dock', () => {
     const restore = vi.fn(async () => {
       useAppPageStore.setState({ hubSource: 'second' })
       useAgentStore.setState({
-        selectedHubConversationId: archived.id,
+        activeConversationId: archived.id,
         conversations: { [archived.id]: { ...archived, archivedAt: null } },
       })
     })
