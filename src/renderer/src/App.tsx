@@ -8,7 +8,7 @@ import {
   runNewConversationCommand,
 } from './features/agent-conversations/project-conversations'
 import { useStore } from 'zustand'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import {
   useAgentStore,
@@ -114,7 +114,7 @@ import { SettingsAgentBanner } from './components/settings/SettingsAgentBanner'
 import './components/settings/settings-workspace-navigation'
 import {
   leaveBlocked,
-  reconcileSettingsWorkspacePage,
+  reconcileFixedWorkspacePage,
   revealSettingsAgent,
   SETTINGS_CENTER_WIDTH,
   settingsAgentYields,
@@ -123,8 +123,8 @@ import {
 import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
 import {
-  isHubWorkspace,
-  isSettingsWorkspace,
+  workspacePage,
+  isMemoryWorkspace,
   useFixedSpacesStore,
 } from './features/workspace-open/fixed-spaces-store'
 import { isStandardProject, workspaceSettingsTitle } from './stores/workspace-store'
@@ -283,57 +283,26 @@ function MainLayout(): React.ReactElement {
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
   const settingsIntent = useAppPageStore((s) => s.settingsIntent)
-  const editingSettingsWorkspaceFile = useAppPageStore((s) =>
-    Boolean(s.editingSettingsWorkspaceFile),
-  )
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const hubWorkspace = useFixedSpacesStore((s) => isHubWorkspace(activeWorkspaceRef, s.spaces))
-  const settingsWorkspace = useFixedSpacesStore((s) =>
-    isSettingsWorkspace(activeWorkspaceRef, s.spaces),
-  )
+  const fixedPage = useFixedSpacesStore((s) => workspacePage(activeWorkspaceRef, s.spaces))
+  const hubWorkspace = fixedPage === 'project-hub'
   const inHub = hubWorkspace && appPage === 'project-hub'
   const inHosts = useInHosts()
-  const inSettings = appPage === 'settings'
-  const inMemory = appPage === 'memory'
-  const settingsButtonActive = inSettings || settingsIntent === 'settings'
+  const inSettings = fixedPage === 'settings' && appPage === 'settings'
+  const inMemory = fixedPage === 'memory' && appPage === 'memory'
+  const settingsButtonActive = settingsIntent === 'settings'
+  const settingsReturnTarget = useAppPageStore((s) => s.settingsReturnTarget)
+  const preserveMemory = useFixedSpacesStore(
+    (s) => !!settingsReturnTarget && isMemoryWorkspace(settingsReturnTarget, s.spaces),
+  )
   // These pages show their own center view, so the chat stays on the right.
   const ownCenter = inHub || inHosts || inSettings || inMemory
-  const prevSettingsWorkspaceRef = useRef(false)
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
-  const prevWorkspaceKeyRef = useRef(activeWorkspaceKey)
-  // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
+  const previousPage = useRef<typeof fixedPage>('workbench')
   useLayoutEffect(() => {
-    const wasSettingsWorkspace = prevSettingsWorkspaceRef.current
-    prevSettingsWorkspaceRef.current = settingsWorkspace
-    const prevWorkspaceKey = prevWorkspaceKeyRef.current
-    prevWorkspaceKeyRef.current = activeWorkspaceKey
-    // Opening Settings activates its fixed workspace before the requested section is shown.
-    if (
-      prevWorkspaceKey !== activeWorkspaceKey &&
-      appPage === 'memory' &&
-      !(settingsWorkspace && settingsIntent === 'settings')
-    ) {
-      useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
-      return
-    }
-    if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
-    if (!hubWorkspace && appPage === 'project-hub')
-      useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
-    reconcileSettingsWorkspacePage({
-      settingsWorkspace,
-      wasSettingsWorkspace,
-      appPage,
-      settingsIntent,
-      editingSettingsWorkspaceFile,
-    })
-  }, [
-    activeWorkspaceKey,
-    hubWorkspace,
-    settingsWorkspace,
-    appPage,
-    settingsIntent,
-    editingSettingsWorkspaceFile,
-  ])
+    reconcileFixedWorkspacePage(fixedPage, previousPage.current)
+    previousPage.current = fixedPage
+  }, [fixedPage])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   const memoryPendingCount = usePersonalMemoryPendingBadge(workspaceReady && !inMemory)
@@ -556,6 +525,7 @@ function MainLayout(): React.ReactElement {
   useAgentStreamEvents()
   useWorkspaceMemory(
     workspaceReady &&
+      fixedPage !== 'memory' &&
       activeWorkspaceRef.kind === 'local' &&
       diaryWorkspaceType !== 'diary' &&
       diaryWorkspaceType !== 'company'
@@ -653,7 +623,10 @@ function MainLayout(): React.ReactElement {
         inert={fixedSetup === 'personal' && firstUseBusy}
         onClickCapture={(e) => {
           const leavingSettings = inSettings || settingsIntent === 'settings'
-          if ((appPage === 'workbench' && !leavingSettings) || !(e.target instanceof Element))
+          if (
+            (appPage === 'workbench' && settingsIntent === 'workbench') ||
+            !(e.target instanceof Element)
+          )
             return
           const button = e.target.closest('button')
           if (button?.closest('[popovertarget="host-bot-preview"],#host-bot-preview')) return
@@ -682,9 +655,14 @@ function MainLayout(): React.ReactElement {
             e.stopPropagation()
             return
           }
-          const directProjectSwitch =
-            leavingSettings && Boolean(button.closest('.project-strip-item,.project-history-item'))
-          useAppPageStore.getState().showWorkbench({ restoreWorkspace: !directProjectSwitch })
+          // Project buttons own their transition. Reconcile only after it commits,
+          // so a cancelled open keeps the current page and its return chain.
+          if (
+            (leavingSettings || inMemory) &&
+            button.closest('.project-strip-item,.project-history-item')
+          )
+            return
+          useAppPageStore.getState().showWorkbench()
           // 切回工作台时原面板已经恢复。只拦截同一入口，换面板仍交给按钮处理。
           if (
             workbenchCovered &&
@@ -769,7 +747,7 @@ function MainLayout(): React.ReactElement {
               aria-expanded={inMemory}
               aria-controls="studio-memory-page"
               onClick={() => {
-                if (inMemory) useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
+                if (settingsIntent === 'memory') useAppPageStore.getState().showWorkbench()
                 else useAppPageStore.getState().openMemory()
               }}
             >
@@ -927,21 +905,26 @@ function MainLayout(): React.ReactElement {
                 }
               />
             ) : null}
-            {inMemory ? (
-              <PersonalMemoryPanel
-                sidebarVisible={sidebarContentVisible}
-                sidebarWidth={panelLayout.sidebarWidth}
-                resizeHandle={
-                  <ResizeHandle
-                    area="sidebar"
-                    onReset={() => void executeCommand('sidebar.resetWidth', { source: 'toolbar' })}
-                    side="left"
-                    onResize={previewPanelResize}
-                    onResizeStart={() => beginPanelResize('sidebar')}
-                    onResizeEnd={finishPanelResize}
-                  />
-                }
-              />
+            {inMemory || preserveMemory ? (
+              <Activity mode={inMemory ? 'visible' : 'hidden'}>
+                <PersonalMemoryPanel
+                  suspended={!inMemory}
+                  sidebarVisible={sidebarContentVisible}
+                  sidebarWidth={panelLayout.sidebarWidth}
+                  resizeHandle={
+                    <ResizeHandle
+                      area="sidebar"
+                      onReset={() =>
+                        void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+                      }
+                      side="left"
+                      onResize={previewPanelResize}
+                      onResizeStart={() => beginPanelResize('sidebar')}
+                      onResizeEnd={finishPanelResize}
+                    />
+                  }
+                />
+              </Activity>
             ) : null}
             {/* 设置与记忆页只隐藏工作台，不能卸载：编辑、终端和未保存的表单要在返回后原样保留。 */}
             <BotContext.Provider value={supervisor}>
@@ -1062,6 +1045,11 @@ function MainLayout(): React.ReactElement {
                           chatHeader={
                             inSettings ? (
                               <SettingsAgentBanner />
+                            ) : inMemory ? (
+                              <div className="settings-agent-banner" role="note">
+                                <strong>调整记忆</strong>
+                                <span>可管理私人和停用条目，查阅的内容会发送给当前模型。</span>
+                              </div>
                             ) : inHosts ? (
                               <HostAgentBanner />
                             ) : productActive ? (

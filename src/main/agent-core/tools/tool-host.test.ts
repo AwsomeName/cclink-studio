@@ -1,3 +1,5 @@
+import { MemoryStore } from '../../personal-memory/store'
+import { MemoryAgent } from '../../personal-memory/agent'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { request as httpRequest } from 'node:http'
 import { PassThrough } from 'node:stream'
@@ -28,6 +30,120 @@ describe('McpToolHost tool session context', () => {
     await host?.stop()
     host = null
   })
+
+  it.each(['codex', 'claude-code', 'opencode', 'agy'] as const)(
+    'authorizes private library management only for the bound interactive memory turn on %s',
+    async (agentBackend) => {
+      const root = await mkdtemp(join(tmpdir(), 'pm-grant-'))
+      try {
+        let mode: 'auto' | 'strict' | 'full' = 'full'
+        const requestConfirmation = vi.fn(async () => false)
+        host = new McpToolHost({
+          getMode: () => mode,
+          needsConfirmation: () => true,
+          requestConfirmation,
+        })
+        const store = new MemoryStore(join(root, 'personal-memory.json'))
+        const changed = vi.fn()
+        const memory = new MemoryAgent(
+          store,
+          async (path) => path,
+          () => true,
+          {
+            matches: (path, id) => path === root && id === root,
+            workspaces: () => [{ id: 'business', path: '/work/business' }],
+            changed,
+          },
+        )
+        host.registerModule(memory)
+        const port = await host.start()
+        const next = async (run: string, path = root) => {
+          const turn = { run, root: path, conversation: 'chat', agent: agentBackend }
+          const prepared = await memory.prepare(turn, 'chat', '记住，按需整理')
+          if (path === root) {
+            expect(prepared.prompt).toContain('调整记忆')
+            expect(memory.review('chat', run, path)).toBeUndefined()
+          }
+          return host!.createToolSession({
+            conversationId: 'chat',
+            agentRunId: run,
+            agentBackend,
+            trustedWorkspace: { kind: 'local', rootPath: path, workspaceKey: path },
+          })
+        }
+        const call = async (token: string, name: string, args: Record<string, unknown> = {}) =>
+          (
+            await callMcp(port, token, 'tools/call', {
+              name: 'personal_memory_' + name,
+              arguments: args,
+            })
+          ).result
+        const names = (token: string) => host!.getToolSessionTools(token).map((t) => t.name)
+        const token = await next('full')
+        expect(names(token)).toEqual([
+          'personal_memory_library',
+          'personal_memory_edit',
+          'personal_memory_folder',
+          'personal_memory_delete',
+        ])
+        mode = 'strict'
+        const read = await call(token, 'library')
+        expect(read.isError).toBeFalsy()
+        const data = JSON.parse(read.content[0].text)
+        const save = {
+          revision: data.revision,
+          draft: {
+            folder: data.folders[0].id,
+            title: '写作',
+            text: '先给结论',
+            workspace: 'business',
+            agent: null,
+            enabled: true,
+            inject: false,
+          },
+        }
+        expect((await call(token, 'edit', save)).isError).toBeFalsy()
+        expect((await store.read()).entries[0]).toMatchObject(save.draft)
+        expect(changed).toHaveBeenCalledOnce()
+        expect(requestConfirmation).not.toHaveBeenCalled()
+        for (const restricted of ['strict', 'auto'] as const) {
+          mode = restricted
+          const limited = await next(restricted)
+          expect(names(limited)).toEqual([])
+          expect((await call(limited, 'library')).isError).toBe(true)
+          expect((await call(limited, 'edit', { ...save, revision: 2 })).isError).toBe(true)
+        }
+        mode = 'full'
+        const ordinary = await next('ordinary', '/work/business')
+        expect(names(ordinary)).toEqual([
+          'personal_memory_search',
+          'personal_memory_propose',
+          'personal_memory_save',
+        ])
+        expect((await call(ordinary, 'library')).isError).toBe(true)
+        expect((await call(ordinary, 'edit', { ...save, revision: 2 })).isError).toBe(true)
+        expect((await call(token, 'library')).isError).toBe(true)
+        const resumed = await next('resumed')
+        expect((await call(resumed, 'library')).isError).toBeFalsy()
+        host.setModuleEnabled('personal-memory', false)
+        expect(names(resumed)).toEqual([])
+        expect(
+          (
+            await call(resumed, 'delete', {
+              revision: 2,
+              id: (await store.read()).entries[0].id,
+              kind: 'note',
+            })
+          ).isError,
+        ).toBe(true)
+        expect((await store.read()).revision).toBe(2)
+      } finally {
+        await host?.stop()
+        host = null
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('delivers browser screenshots as MCP image content after normal authorization', async () => {
     const screenshot =

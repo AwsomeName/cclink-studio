@@ -28,7 +28,8 @@ export function PersonalFirstUseOverlay({
         if (
           next.kind === 'local' &&
           (next.path === spaces?.personal?.workspacePath ||
-            next.path === spaces?.settings?.workspacePath)
+            next.path === spaces?.settings?.workspacePath ||
+            next.path === spaces?.memory?.workspacePath)
         )
           return
         useFixedSpacesStore.setState({ firstUse: false })

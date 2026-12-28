@@ -67,6 +67,10 @@ const directTools = new Map<string, 'project' | 'device' | 'source' | 'session'>
   ['data_source_save_query', 'source'],
   ['scheduled_task_manage', 'project'],
   ['personal_memory_save', 'project'],
+  ['personal_memory_library', 'project'],
+  ['personal_memory_edit', 'project'],
+  ['personal_memory_folder', 'project'],
+  ['personal_memory_delete', 'project'],
   ['android_shell', 'device'],
   // These native SDK actions execute code or change the runtime's working tree.
   // Restricted turns must not inherit them through a resumed session.

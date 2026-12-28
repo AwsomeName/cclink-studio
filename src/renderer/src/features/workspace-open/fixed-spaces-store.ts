@@ -3,7 +3,7 @@ import type { LocalWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { create } from 'zustand'
 import { useToastStore } from '../../components/common/Toast'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { useAppPageStore, type FixedPage } from '../../stores/app-page-store'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import {
   beginWorkspaceRuntimeTransition,
@@ -46,11 +46,28 @@ export function isHostsWorkspace(
   return ref.kind === 'local' && ref.path === spaces?.hosts?.workspacePath
 }
 
+export function isMemoryWorkspace(
+  ref: WorkspaceRef,
+  spaces = useFixedSpacesStore.getState().spaces,
+) {
+  return ref.kind === 'local' && ref.path === spaces?.memory?.workspacePath
+}
+
 export function isSettingsWorkspace(
   ref: WorkspaceRef,
   spaces = useFixedSpacesStore.getState().spaces,
 ) {
   return ref.kind === 'local' && ref.path === spaces?.settings?.workspacePath
+}
+
+export function workspacePage(
+  ref = useWorkspaceStore.getState().activeWorkspaceRef,
+  spaces = useFixedSpacesStore.getState().spaces,
+): FixedPage | 'workbench' {
+  if (isMemoryWorkspace(ref, spaces)) return 'memory'
+  if (isSettingsWorkspace(ref, spaces)) return 'settings'
+  if (isHubWorkspace(ref, spaces)) return 'project-hub'
+  return 'workbench'
 }
 
 export async function openPersonalSpace(): Promise<LocalWorkspaceRef | null> {
@@ -98,6 +115,7 @@ async function resolveFixedPath(role: FixedSpaceRole, generation: number, sectio
   if (!result.success || !result.workspacePath) {
     if (role === 'hub') throw Error(result.error || '项目管理工作空间不可用')
     if (role === 'hosts') throw Error(result.error || '主机工作空间不可用')
+    if (role === 'memory') throw Error(result.error || '记忆工作空间不可用')
     if (role === 'settings') throw Error(result.error || '设置工作空间不可用')
     useFixedSpacesStore.setState({
       setup: { section, generation, error: result.error || '原公司目录不可用' },

@@ -5,9 +5,12 @@ import { create } from 'zustand'
  * 独立页面的唯一状态所有者。
  *
  * 工作台、个人微信和 Studio 设置互斥地占据主区域；Owner 在工作台里（侧栏、Tab、Agent 面板）；
- * Studio 设置对应第 5 个固定能力空间 `~/CCLink Studio/设置`（ADR 0094），项目设置仍是项目 Tab。
+ * 设置、记忆与项目管理共用固定空间导航及工作台恢复队列。
  */
 export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat' | 'memory'
+
+export type FixedPage = 'settings' | 'memory' | 'project-hub'
+type PageIntent = 'workbench' | FixedPage
 
 export interface ActiveSettingsSection {
   id: string
@@ -25,7 +28,9 @@ export interface ShowWorkbenchOptions {
 export interface SettingsWorkspaceDriver {
   canDriveWorkspace: () => boolean
   captureReturnTarget: (current?: WorkspaceRef) => WorkspaceRef | undefined
-  openSettingsWorkspace: () => Promise<boolean>
+  openFixedWorkspace: (page: FixedPage) => Promise<boolean>
+  workspacePage?: (ref?: WorkspaceRef) => PageIntent
+  workspaceLabel?: (ref: WorkspaceRef) => string
   restoreReturnWorkspace: (target?: WorkspaceRef) => Promise<boolean>
 }
 
@@ -36,7 +41,7 @@ export function registerSettingsWorkspaceDriver(driver: SettingsWorkspaceDriver 
   workspaceDriver = driver
 }
 
-function enqueueSettingsNavigation(step: () => Promise<void>): Promise<void> {
+function enqueuePageNavigation(step: () => Promise<void>): Promise<void> {
   const next = navigationQueue.then(step, step)
   navigationQueue = next.catch(() => undefined)
   return next
@@ -61,7 +66,7 @@ interface AppPageState {
   settingsAgentShown?: boolean
   page: AppPage
   /** 串行切换期间的目标意图，确保连续快速点击开关键按顺序开关而不竞态。 */
-  settingsIntent: 'workbench' | 'settings'
+  settingsIntent: PageIntent
   /** Current source for commands while the Hub page is mounted. */
   hubSource?: string
   hubSettingsRequested?: boolean
@@ -76,6 +81,12 @@ interface AppPageState {
   /** 用户在设置空间内主动切到工作台编辑器修正声明文件时为 true，避免布局恢复钩子自动弹回设置表单。 */
   editingSettingsWorkspaceFile?: boolean
   openWechat: () => void
+  memoryReturnTarget?: WorkspaceRef
+  memoryReturnLabel?: string
+  returnToWechat?: boolean
+  navigating?: boolean
+  openHubWorkspace: () => Promise<void> | undefined
+  returnFromHub: () => void
   memoryFocusNoteId?: string
   memoryRequest: number
   openMemory: (noteId?: string) => void
@@ -84,9 +95,6 @@ interface AppPageState {
   openProjectHub: (from?: WorkspaceRef) => void
   onCloudVerified?: (account: string) => void
   openSettings: (section?: string, onCloudVerified?: (account: string) => void) => void
-  enterRestoredSettingsWorkspace: () => void
-  /** 工作空间已切离设置固定空间时强制退出设置页投影，防止设置页与别的项目会话串台。 */
-  exitSettingsForWorkspaceSwitch: () => void
   setSettingsActiveSection: (section?: ActiveSettingsSection) => void
   showWorkbench: (options?: ShowWorkbenchOptions) => void
 }
@@ -143,41 +151,33 @@ export function revealSettingsAgent(): boolean {
   return covered
 }
 
-export function reconcileSettingsWorkspacePage({
-  settingsWorkspace,
-  wasSettingsWorkspace,
-  appPage,
-  settingsIntent,
-  editingSettingsWorkspaceFile,
-}: {
-  settingsWorkspace: boolean
-  wasSettingsWorkspace: boolean
-  appPage: AppPage
-  settingsIntent: 'workbench' | 'settings'
-  editingSettingsWorkspaceFile: boolean
-}): void {
-  if (!settingsWorkspace && editingSettingsWorkspaceFile) {
-    useAppPageStore.setState({ editingSettingsWorkspaceFile: false })
-  }
-  // 仅在工作空间首次落入或外部切入设置固定空间时自动恢复设置页，绝不在离开设置切换项目的异步窗口内反跳回设置页。
-  if (
-    settingsWorkspace &&
-    !wasSettingsWorkspace &&
-    appPage === 'workbench' &&
-    settingsIntent === 'workbench' &&
-    !editingSettingsWorkspaceFile
-  ) {
-    useAppPageStore.getState().enterRestoredSettingsWorkspace()
-    return
-  }
-  // 工作空间已切离设置固定空间时，无论从顶栏、历史下拉还是新建/打开弹窗触发，都必须同步退出设置页，杜绝设置页串入其他项目会话。
-  if (
-    !settingsWorkspace &&
-    wasSettingsWorkspace &&
-    (appPage === 'settings' || settingsIntent === 'settings')
-  ) {
-    useAppPageStore.getState().exitSettingsForWorkspaceSwitch()
-  }
+const clearTargets = {
+  settingsReturnTarget: undefined,
+  memoryReturnTarget: undefined,
+  memoryReturnLabel: undefined,
+  hubReturnTarget: undefined,
+  returnToWechat: false,
+}
+const clearSettings = {
+  onCloudVerified: undefined,
+  settingsActiveSection: undefined,
+  editingSettingsWorkspaceFile: false,
+}
+const intentOf = (page: AppPage): PageIntent => (page === 'wechat' ? 'workbench' : page)
+
+/** Only a committed workspace change can restore a fixed page. A queued switch
+ * owns its own projection, including the interval between activation and restore. */
+export function reconcileFixedWorkspacePage(current: PageIntent, previous: PageIntent) {
+  const state = useAppPageStore.getState()
+  if (state.navigating || previous === current) return
+  if (current === 'settings' && state.editingSettingsWorkspaceFile) return
+  if (state.page === current && !state.editingSettingsWorkspaceFile) return
+  useAppPageStore.setState({
+    ...clearTargets,
+    ...clearSettings,
+    page: current,
+    settingsIntent: current,
+  })
 }
 
 export function revealCurrentWorkspaceWorkbench(stayInSettingsWorkspace: boolean): void {
@@ -192,178 +192,178 @@ export function revealCurrentWorkspaceWorkbench(stayInSettingsWorkspace: boolean
   state.showWorkbench({ restoreWorkspace: false })
 }
 
+const targetKeys = {
+  memory: 'memoryReturnTarget',
+  settings: 'settingsReturnTarget',
+  'project-hub': 'hubReturnTarget',
+} as const
+
 export const useAppPageStore = create<AppPageState>((set, get) => {
+  let request = 0
+
+  function navigate(destination: AppPage, back = false) {
+    const state = get()
+    const driver = workspaceDriver
+    const intent = intentOf(destination)
+    const from = intentOf(state.page)
+    const source =
+      state.navigating && state.settingsIntent !== 'workbench' ? state.settingsIntent : from
+    const ticket = ++request
+    if (!driver?.canDriveWorkspace() || (intent === 'workbench' && source === 'workbench')) {
+      set({
+        page: destination,
+        settingsIntent: intent,
+        navigating: false,
+        ...(destination === 'settings' ? {} : clearSettings),
+      })
+      return
+    }
+    if (!back && intent === from && !state.navigating) return
+    const pageOf = (ref?: WorkspaceRef) =>
+      ref ? (driver.workspacePage?.(ref) ?? 'workbench') : 'workbench'
+    // Walk the current chain when reopening an ancestor (e.g. memory → settings →
+    // memory). Pop the intervening targets instead of making a return cycle.
+    const changes: Partial<AppPageState> = {}
+    let ancestor = source
+    let target: WorkspaceRef | undefined
+    const parents = new Set<FixedPage>()
+    while (ancestor !== 'workbench' && !parents.has(ancestor) && (back || ancestor !== intent)) {
+      parents.add(ancestor)
+      target = state[targetKeys[ancestor]]
+      ancestor = pageOf(target)
+      if (back && destination !== 'wechat') break
+    }
+    if (back || ancestor === intent) {
+      for (const page of parents) changes[targetKeys[page]] = undefined
+      if (parents.has('memory')) changes.memoryReturnLabel = undefined
+    } else if (intent !== 'workbench') {
+      const key = targetKeys[intent]
+      const origin = driver.captureReturnTarget(state[key])
+      if (pageOf(origin) !== intent) {
+        changes[key] = origin
+        if (intent === 'memory')
+          changes.memoryReturnLabel = origin && driver.workspaceLabel?.(origin)
+      }
+      if (from === 'workbench') changes.returnToWechat = state.page === 'wechat'
+    }
+    // A second click can arrive while the driver is awaiting the first activation.
+    // Capture the origin now, but only pop a return target after a successful switch.
+    const entering = !back && intent !== 'workbench' && ancestor !== intent
+    set({ settingsIntent: intent, navigating: true, ...(entering ? changes : {}) })
+    const failed = () => {
+      if (ticket !== request) return
+      const actual = driver.workspacePage?.() ?? from
+      const rollback: Partial<AppPageState> = {}
+      if (entering) {
+        const key = targetKeys[intent]
+        rollback[key] = state[key]
+        rollback.memoryReturnLabel = state.memoryReturnLabel
+        rollback.returnToWechat = state.returnToWechat
+      }
+      set({
+        navigating: false,
+        settingsIntent: actual,
+        ...(actual !== from ? { page: actual, ...clearTargets, ...clearSettings } : rollback),
+      })
+    }
+    return enqueuePageNavigation(async () => {
+      if (ticket !== request) return
+      let opened: boolean
+      try {
+        opened = back
+          ? await driver.restoreReturnWorkspace(target)
+          : intent !== 'workbench' && (await driver.openFixedWorkspace(intent))
+      } catch (error) {
+        failed()
+        throw error
+      }
+      if (ticket !== request) return
+      if (!opened) return failed()
+      const actual = back ? (driver.workspacePage?.() ?? 'workbench') : intent
+      const page =
+        actual === 'workbench' &&
+        (destination === 'wechat' || (state.returnToWechat && target?.kind === 'local'))
+          ? 'wechat'
+          : actual
+      set({
+        ...changes,
+        ...(actual === 'workbench' ? clearTargets : {}),
+        ...(page === 'settings' ? { editingSettingsWorkspaceFile: false } : clearSettings),
+        navigating: false,
+        page,
+        settingsIntent: actual,
+      })
+    })
+  }
+
   return {
     page: 'workbench',
     settingsIntent: 'workbench',
-    settingsSection: undefined,
     settingsRequest: 0,
-    memoryFocusNoteId: undefined,
     memoryRequest: 0,
     openMemory: (noteId) => {
       if (leaveBlocked(() => get().openMemory(noteId))) return
-      const driver = workspaceDriver
-      const wasInSettings = get().page === 'settings' || get().settingsIntent === 'settings'
-      const focusUpdate = noteId
-        ? { memoryFocusNoteId: noteId, memoryRequest: get().memoryRequest + 1 }
-        : {}
-      if (wasInSettings && driver?.canDriveWorkspace()) {
-        const target = get().settingsReturnTarget
-        set({
-          settingsIntent: 'workbench',
-          onCloudVerified: undefined,
-          settingsActiveSection: undefined,
-          ...focusUpdate,
-        })
-        void enqueueSettingsNavigation(async () => {
-          if (get().settingsIntent !== 'workbench') return
-          await driver.restoreReturnWorkspace(target)
-          if (get().settingsIntent !== 'workbench') return
-          set({ page: 'memory', settingsReturnTarget: undefined })
-        })
-        return
-      }
-      set({ page: 'memory', settingsIntent: 'workbench', ...focusUpdate })
+      set({ memoryFocusNoteId: noteId, memoryRequest: get().memoryRequest + 1 })
+      navigate('memory')
     },
     clearMemoryFocusNote: () => set({ memoryFocusNoteId: undefined }),
     openWechat: () => {
       if (leaveBlocked(() => get().openWechat())) return
-      const driver = workspaceDriver
-      const wasInSettings = get().page === 'settings' || get().settingsIntent === 'settings'
-      if (wasInSettings && driver?.canDriveWorkspace()) {
-        const target = get().settingsReturnTarget
-        set({
-          settingsIntent: 'workbench',
-          onCloudVerified: undefined,
-          settingsActiveSection: undefined,
-        })
-        void enqueueSettingsNavigation(async () => {
-          if (get().settingsIntent !== 'workbench') return
-          await driver.restoreReturnWorkspace(target)
-          if (get().settingsIntent !== 'workbench') return
-          set({ page: 'wechat', settingsReturnTarget: undefined })
-        })
-        return
-      }
-      set({ page: 'wechat', settingsIntent: 'workbench' })
+      navigate('wechat', true)
     },
+    openHubWorkspace: () => {
+      if (leaveBlocked(() => get().openHubWorkspace())) return
+      return navigate('project-hub')
+    },
+    returnFromHub: () => navigate('workbench', true),
     openProjectHub: (from) => {
       if (leaveBlocked(() => get().openProjectHub(from))) return
       set({
         page: 'project-hub',
-        settingsIntent: 'workbench',
-        settingsReturnTarget: undefined,
+        settingsIntent: 'project-hub',
         ...(from && { hubReturnTarget: from }),
       })
     },
     openSettings: (section, onCloudVerified) => {
       const state = get()
-      const alreadyActive = state.page === 'settings' && state.settingsIntent === 'settings'
-      // 已在设置中时，普通打开命令不能重放此前的定向请求。
-      if (alreadyActive && !section && !onCloudVerified) return
-
-      const driver = workspaceDriver
-      if (!driver || !driver.canDriveWorkspace()) {
-        set({
-          page: 'settings',
-          settingsIntent: 'settings',
-          editingSettingsWorkspaceFile: false,
-          settingsAgentShown: state.page === 'settings' && state.settingsAgentShown,
-          onCloudVerified,
-          settingsSection: section,
-          settingsRequest: state.settingsRequest + 1,
-        })
+      if (
+        state.page === 'settings' &&
+        state.settingsIntent === 'settings' &&
+        !section &&
+        !onCloudVerified
+      )
         return
-      }
-
-      const returnTarget = driver.captureReturnTarget(state.settingsReturnTarget)
       set({
-        settingsIntent: 'settings',
-        editingSettingsWorkspaceFile: false,
-        settingsReturnTarget: returnTarget,
         settingsAgentShown: state.page === 'settings' && state.settingsAgentShown,
         onCloudVerified,
         settingsSection: section,
         settingsRequest: state.settingsRequest + 1,
       })
-
-      if (alreadyActive) return
-
-      void enqueueSettingsNavigation(async () => {
-        if (get().settingsIntent !== 'settings') return
-        const opened = await driver.openSettingsWorkspace()
-        if (!opened) {
-          if (get().settingsIntent === 'settings' && get().page !== 'settings') {
-            set({ settingsIntent: 'workbench' })
-          }
-          return
-        }
-        if (get().settingsIntent !== 'settings') return
-        set({ page: 'settings' })
-      })
+      navigate('settings')
     },
-    enterRestoredSettingsWorkspace: () =>
-      set((state) =>
-        state.page === 'settings'
-          ? state
-          : {
-              page: 'settings',
-              settingsIntent: 'settings',
-            },
-      ),
-    exitSettingsForWorkspaceSwitch: () =>
-      set((state) =>
-        state.page === 'workbench' &&
-        state.settingsIntent === 'workbench' &&
-        !state.editingSettingsWorkspaceFile &&
-        !state.settingsReturnTarget
-          ? state
-          : {
-              page: 'workbench',
-              settingsIntent: 'workbench',
-              editingSettingsWorkspaceFile: false,
-              settingsReturnTarget: undefined,
-              onCloudVerified: undefined,
-              settingsActiveSection: undefined,
-            },
-      ),
     setSettingsActiveSection: (settingsActiveSection) => set({ settingsActiveSection }),
     showWorkbench: (options) => {
       const state = get()
-      if (state.page === 'workbench' && state.settingsIntent === 'workbench') return
+      if (state.page === 'workbench' && state.settingsIntent === 'workbench' && !state.navigating)
+        return
       if (leaveBlocked(() => get().showWorkbench(options))) return
-
-      const wasInSettings = state.page === 'settings' || state.settingsIntent === 'settings'
-      const restoreWorkspace = options?.restoreWorkspace ?? true
-      const driver = workspaceDriver
-      if (!wasInSettings || !restoreWorkspace || !driver || !driver.canDriveWorkspace()) {
-        set({
-          page: 'workbench',
-          settingsIntent: 'workbench',
-          editingSettingsWorkspaceFile: Boolean(options?.keepReturnTarget),
-          ...(options?.keepReturnTarget ? {} : { settingsReturnTarget: undefined }),
-          onCloudVerified: undefined,
-          settingsActiveSection: undefined,
-        })
+      const fixed =
+        state.page === 'settings' ||
+        state.page === 'memory' ||
+        state.settingsIntent === 'settings' ||
+        state.settingsIntent === 'memory'
+      if (fixed && options?.restoreWorkspace !== false) {
+        navigate('workbench', true)
         return
       }
-
-      const target = state.settingsReturnTarget
-      set({ settingsIntent: 'workbench', editingSettingsWorkspaceFile: false })
-      void enqueueSettingsNavigation(async () => {
-        if (get().settingsIntent !== 'workbench') return
-        const restored = await driver.restoreReturnWorkspace(target)
-        if (get().settingsIntent !== 'workbench') return
-        if (!restored) {
-          set({ settingsIntent: 'settings' })
-          return
-        }
-        set((current) => ({
-          page: current.page === 'project-hub' ? 'project-hub' : 'workbench',
-          settingsReturnTarget: undefined,
-          onCloudVerified: undefined,
-          settingsActiveSection: undefined,
-        }))
+      request++
+      set({
+        ...clearSettings,
+        ...(options?.keepReturnTarget ? {} : clearTargets),
+        page: 'workbench',
+        settingsIntent: 'workbench',
+        navigating: false,
+        editingSettingsWorkspaceFile: Boolean(options?.keepReturnTarget),
       })
     },
   }

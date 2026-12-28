@@ -11,6 +11,7 @@ const FIXED_SPACES = [
   ['hub', '项目管理'],
   ['hosts', '主机'],
   ['settings', 'Studio 设置'],
+  ['memory', '记忆'],
 ] as const
 
 export function resolveSettingsAgentWorkspaceLabel(

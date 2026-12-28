@@ -23,7 +23,7 @@ import {
   scheduleAgentComposerFocus,
 } from '../features/markdown/markdown-navigation'
 import { useAgentStore } from '../stores/agent-store'
-import { useAppPageStore } from '../stores/app-page-store'
+import { reconcileFixedWorkspacePage, useAppPageStore } from '../stores/app-page-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
@@ -278,7 +278,7 @@ describe('workspace switch composer focus', () => {
     // Leaving settings for another project reconciles appPage back to workbench before rAF.
     await React.act(async () => {
       expect(await switchWorkspace(projectA)).toBe(true)
-      useAppPageStore.getState().exitSettingsForWorkspaceSwitch()
+      reconcileFixedWorkspacePage('workbench', 'settings')
     })
     await flushFrames()
     expect(document.activeElement).toBe(session.input.textareaRef.current)

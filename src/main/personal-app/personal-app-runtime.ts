@@ -18,7 +18,11 @@ import { validateFolders } from './space-documents'
 import { join } from 'node:path'
 import { watch, type FSWatcher } from 'node:fs'
 import { personalAppIpcContracts } from '../../shared/ipc/personal-app-contract'
-import type { PersonalAppRequest, PersonalAppStatus } from '../../shared/ipc/personal-app'
+import {
+  personalAppEvents,
+  type PersonalAppRequest,
+  type PersonalAppStatus,
+} from '../../shared/ipc/personal-app'
 import type { FileService } from '../fs/file-service'
 import {
   registerTrustedIpcContract,
@@ -87,6 +91,10 @@ export class PersonalAppRuntime {
       join(app.getPath('userData'), 'personal-memory.json'),
       spaces,
       runtime,
+      () => {
+        if (!this.disposed && !win.isDestroyed() && !win.webContents.isDestroyed())
+          win.webContents.send(personalAppEvents.memoryChanged)
+      },
     )
     registerTrustedIpcContract(personalAppIpcContracts.memory, guard, (event, input) => {
       if (this.disposed || win.isDestroyed() || event.sender !== win.webContents)

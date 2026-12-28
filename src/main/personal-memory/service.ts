@@ -23,6 +23,7 @@ export class PersonalMemory {
     file: string,
     private spaces: WorkspaceStateService,
     private host: Hosts & { agentBridge: AgentBridge | null },
+    private notify: () => void = () => {},
   ) {
     this.store = new MemoryStore(file)
     this.sync = new MemorySync(this.store, host)
@@ -30,8 +31,25 @@ export class PersonalMemory {
       this.store,
       (root) => this.identity(root),
       (b) => host.agentBridge?.getRunStatus(b.conversation, b.run)?.status === 'running',
+      {
+        matches: (root, workspace) => {
+          const memory = spaces.getFixedSpaces().memory
+          return memory?.workspacePath === root && memory.projectId === workspace
+        },
+        workspaces: () => this.workspaces(),
+        changed: () => this.changed(),
+      },
     )
     this.sync.start()
+  }
+  private changed() {
+    this.sync.sync()
+    this.notify()
+  }
+  private workspaces() {
+    return this.spaces
+      .listLocalWorkspaces()
+      .flatMap((w) => (w.projectId ? [{ id: w.projectId, path: w.workspacePath }] : []))
   }
   private async identity(root: string) {
     const id = this.spaces.listLocalWorkspaces().find((w) => w.workspacePath === root)?.projectId
@@ -102,7 +120,7 @@ export class PersonalMemory {
             )
             editLibrary(data, input, proposal.source + ' · ' + input.conversation.slice(0, 200))
           })
-          this.sync.sync()
+          this.changed()
         }
         this.agent.dismiss(input.conversation)
         return { empty: true }
@@ -127,7 +145,7 @@ export class PersonalMemory {
           check(current(), '记忆视图已关闭')
           editLibrary(data, input)
         })
-        this.sync.sync()
+        this.changed()
       }
       const personal = await this.personalRepositories().catch(() => ({}))
       const data = await this.store.read()
@@ -150,9 +168,7 @@ export class PersonalMemory {
         ...personal,
         branch: branch(data),
         running: this.sync.running.filter((x) => x !== 'check'),
-        workspaces: this.spaces
-          .listLocalWorkspaces()
-          .flatMap((w) => (w.projectId ? [{ id: w.projectId, path: w.workspacePath }] : [])),
+        workspaces: this.workspaces(),
       }
       return { view }
     } catch (e) {

@@ -140,6 +140,7 @@ interface ProjectContext {
   workspacePath: string
   projectId: string | null
   writable: boolean
+  centralOnly?: boolean
   ignoredProjectId?: string
 }
 
@@ -608,7 +609,7 @@ interface CentralEdit {
   afterCommit: Array<() => Promise<unknown> | void>
 }
 
-/** 项目现场以项目目录为事实源；userData 只保留全局状态、项目索引和只读 fallback。 */
+/** 普通项目现场以项目目录为事实源。userData 还保存全局状态、项目索引、记忆空间现场和只读 fallback。 */
 export class WorkspaceStateService {
   private activeLocalWorkspace: ActiveLocalWorkspaceSnapshot & WorkspaceActivation = {
     ref: { kind: 'global' },
@@ -1319,7 +1320,8 @@ export class WorkspaceStateService {
       )
     )
       throw new Error('来源未登记或身份已变化')
-    await this.inspectFixedIdentity(path, projectId)
+    const verified = await this.inspectFixedIdentity(path, projectId)
+    if (verified.workspacePath !== path) throw Error('来源目录指向已变化')
   }
 
   async registeredWorkIdentity(path: string, ownerKey: string | null) {
@@ -1524,8 +1526,8 @@ export class WorkspaceStateService {
     this.assertCentralStateWritable()
     // Only an explicit first open may initialize these spaces. Never adopt a source or
     // recreate a missing bound workspace, even when its directory no longer exists.
-    if (role === 'hub' || role === 'hosts' || role === 'settings') {
-      const label = role === 'hub' ? '项目管理' : role === 'hosts' ? '主机' : '设置'
+    if (role !== 'personal' && role !== 'company') {
+      const label = { hub: '项目管理', hosts: '主机', settings: '设置', memory: '记忆' }[role]
       await this.fixedWriteOperation(async (edit) => {
         const fixed = this.getFixedSpaces()
         const root = join(await realpath(app.getPath('home')), 'CCLink Studio', label)
@@ -1715,6 +1717,7 @@ export class WorkspaceStateService {
       if (fixed.hub) this.assertIndependent(company, fixed.hub)
       if (fixed.hosts) this.assertIndependent(company, fixed.hosts)
       if (fixed.settings) this.assertIndependent(company, fixed.settings)
+      if (fixed.memory) this.assertIndependent(company, fixed.memory)
       const description = await CompanyWorkspaceService.describeExisting({
         workspacePath: company.workspacePath,
         workspaceId: company.projectId,
@@ -3646,16 +3649,20 @@ export class WorkspaceStateService {
       }
     }
 
-    const projectRead = context.projectId
-      ? await this.readProjectSnapshotWithSource(
-          workspacePath,
-          ownerKey,
-          context,
-          diagnoseSelection,
-        )
-      : null
-    // Leave both verified sources in place. No splitting, merging, repair or registration.
-    if (this.centralReadOnly) {
+    // A management conversation (including drafts and tool output) can itself contain
+    // private notes. Use WorkspaceState's protected central partition, never import
+    // a project-side snapshot or migrate this partition back to the visible folder.
+    const projectRead =
+      context.projectId && !context.centralOnly
+        ? await this.readProjectSnapshotWithSource(
+            workspacePath,
+            ownerKey,
+            context,
+            diagnoseSelection,
+          )
+        : null
+    // Leave verified sources in place. Only writable state may update the registration.
+    if (this.centralReadOnly || context.centralOnly) {
       const fallback = source && edit.state.workspaces[source]
       if (projectRead && (!fallback || projectRead.snapshot.updatedAt > fallback.updatedAt)) {
         return {
@@ -3665,10 +3672,23 @@ export class WorkspaceStateService {
           projectId: context.projectId,
         }
       }
+      const snapshot = fallback
+        ? normalizeSnapshot(fallback, ownerKey, workspacePath)
+        : createEmptySnapshot(workspacePath, ownerKey)
+      if (!this.centralReadOnly) {
+        this.assertCentralStateAvailable()
+        await this.recordLocalWorkspace(
+          edit,
+          workspacePath,
+          ownerKey,
+          snapshot.updatedAt,
+          'fallback',
+          context.projectId,
+          diagnoseSelection,
+        )
+      }
       return {
-        snapshot: fallback
-          ? normalizeSnapshot(fallback, ownerKey, workspacePath)
-          : createEmptySnapshot(workspacePath, ownerKey),
+        snapshot,
         source: fallback ? 'fallback' : 'empty',
         storage: 'fallback',
         projectId: context.projectId,
@@ -4499,6 +4519,11 @@ export class WorkspaceStateService {
       )
         throw Error('项目身份已变化，已保留原记录')
       this.roots.set(workspacePath, { disk, projectId: context.projectId })
+      const memory = this.state.fixedSpaces?.memory
+      if (memory?.workspacePath === workspacePath) {
+        if (context.projectId !== memory.projectId) throw Error('记忆空间身份已变化')
+        return { ...context, writable: false, centralOnly: true }
+      }
       return context
     })
   }

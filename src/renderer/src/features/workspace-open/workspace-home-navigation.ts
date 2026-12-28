@@ -1,4 +1,9 @@
-import { isHostsWorkspace, isHubWorkspace, isSettingsWorkspace } from './fixed-spaces-store'
+import {
+  isHostsWorkspace,
+  isHubWorkspace,
+  isMemoryWorkspace,
+  isSettingsWorkspace,
+} from './fixed-spaces-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import { openHosting } from '../personal-app/hosting-navigation'
@@ -26,7 +31,11 @@ export function showWorkspaceHome(
         .openTab({ type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] })
     return true
   }
-  if (section === 'workspace' && (isHostsWorkspace(ref) || isSettingsWorkspace(ref))) return false
+  if (
+    section === 'workspace' &&
+    (isHostsWorkspace(ref) || isSettingsWorkspace(ref) || isMemoryWorkspace(ref))
+  )
+    return false
   if (isHostsWorkspace(ref) && !section) {
     useAppPageStore.getState().showWorkbench()
     useUIStore.getState().showPanel('workspace-home')

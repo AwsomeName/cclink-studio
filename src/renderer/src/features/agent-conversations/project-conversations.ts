@@ -167,7 +167,7 @@ export function revealProjectChat(source?: string) {
     revealSettingsAgent()
   } else if (source) {
     app.openProjectHub()
-  } else {
+  } else if (app.page !== 'memory') {
     app.showWorkbench()
   }
   useUIStore.getState().showAgentChat()

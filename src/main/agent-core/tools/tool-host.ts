@@ -671,7 +671,7 @@ export class McpToolHost {
     // even when the tool was advertised before the user switched projects.
     if (
       !session.tools.some((tool) => tool.name === toolName) ||
-      (module.isVisible && !module.isVisible(context))
+      (module.isVisible && !module.isVisible(context, toolName))
     ) {
       return {
         content: [
@@ -822,8 +822,13 @@ export class McpToolHost {
     const visible: ToolDefinition[] = []
     for (const module of this.modules.values()) {
       if (this.disabledModules.has(module.name)) continue
-      if (module.isVisible && !module.isVisible(context)) continue
-      visible.push(...module.tools.filter((tool) => !runDenial(context, tool.name)))
+      visible.push(
+        ...module.tools.filter(
+          (tool) =>
+            !runDenial(context, tool.name) &&
+            (!module.isVisible || module.isVisible(context, tool.name)),
+        ),
+      )
     }
     return visible
   }

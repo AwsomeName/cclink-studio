@@ -65,13 +65,23 @@ esac
   }
   const enter = async () => {
     await page.locator('.app-topbar-global-group .app-topbar-memory').waitFor()
-    await page.locator('.app-topbar-global-group .app-topbar-memory').click()
+    if (!(await page.locator('#studio-memory-page').count()))
+      await page.locator('.app-topbar-global-group .app-topbar-memory').click()
     await page.locator('#studio-memory-page .pm-page').waitFor()
+    await page.locator('.agent-side-shell').getByText('调整记忆', { exact: true }).waitFor()
   }
   await page.locator('.main-window').waitFor()
   await enter()
+  const fixed = await page.evaluate(() => window.cclinkStudio.workspaceState.getFixedSpaces())
+  assert.equal(fixed.memory.workspacePath, join(session.home, 'CCLink Studio', '记忆'))
+  const composer = page.locator('.agent-side-shell textarea.agent-input')
+  await composer.fill('调整记忆专属草稿')
   // Symmetric toggle back to workbench and re-enter without initializing 我的空间
   await page.locator('.app-topbar-global-group .app-topbar-memory').click()
+  await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
+  await enter()
+  assert.equal(await composer.inputValue(), '调整记忆专属草稿')
+  await page.keyboard.press('Escape')
   await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
   await enter()
   await page.locator('.pm-folders .pm-row button').click()
@@ -105,6 +115,8 @@ esac
     .locator('.pm-page')
     .getByText(/已开启全局注入/)
     .waitFor()
+  // Saving an edit clears the search. Set a filter for the round trip through Settings.
+  await page.locator('.pm-page input[type=search]').fill('结论')
   await page
     .locator('.pm-page')
     .getByRole('button', { name: /同步管理/ })
@@ -201,7 +213,9 @@ esac
   assert.equal(await token.inputValue(), '')
   await click('返回工作台')
   await settings.waitFor({ state: 'detached' })
-  await enter()
+  await page.locator('#studio-memory-page .pm-page').waitFor()
+  assert.equal(await composer.inputValue(), '调整记忆专属草稿')
+  assert.equal(await page.locator('.pm-page input[type=search]').inputValue(), '结论')
   await page
     .getByRole('button', { name: /同步管理/ })
     .first()

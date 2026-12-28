@@ -2,7 +2,10 @@ import { captureProjectOpening } from '../../../stores/open-projects-store'
 import { closeProjectView } from '../../workspace-open/close-project'
 import { openResearchBoard } from '../../project-hub/navigation'
 import { openHostsWorkbench } from '../../hosts/navigation'
-import { openSettingsWorkbench } from '../../../components/settings/settings-workspace-navigation'
+import {
+  openMemoryWorkbench,
+  openSettingsWorkbench,
+} from '../../../components/settings/settings-workspace-navigation'
 import { findFixedSpaceRoleByPath, isFixedSpacePath } from '@shared/fixed-spaces'
 import { requestWorkCleanup, localConversations } from '../../running-work/work-cleanup'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -56,6 +59,8 @@ async function activateProjectForMenu(
       return intent === 'home' ? openCompanySpaceHome() : openBoundCompany('overview')
     case 'hub':
       return openResearchBoard()
+    case 'memory':
+      return openMemoryWorkbench()
     case 'hosts':
       return openHostsWorkbench()
   }
@@ -138,7 +143,7 @@ export function createProjectContextCommands(): Command[] {
         const path = projectPath(context)
         if (!path) return true
         const role = findFixedSpaceRoleByPath(useFixedSpacesStore.getState().spaces, path)
-        return role !== 'hosts' && role !== 'settings' && role !== 'hub'
+        return role !== 'hosts' && role !== 'settings' && role !== 'memory' && role !== 'hub'
       },
       contextOnly: true,
       category: '项目',

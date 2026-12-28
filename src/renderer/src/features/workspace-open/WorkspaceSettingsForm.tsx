@@ -92,7 +92,9 @@ export function WorkspaceSettingsForm(): React.ReactElement {
       </p>
     )
   if (
-    [spaces.hosts, spaces.hub, spaces.settings].some((space) => space?.workspacePath === ref.path)
+    [spaces.hosts, spaces.hub, spaces.settings, spaces.memory].some(
+      (space) => space?.workspacePath === ref.path,
+    )
   )
     return <p>此固定空间不使用普通项目设置。</p>
   if (snapshot?.workspacePath !== ref.path) return <p role="status">正在读取项目设置…</p>

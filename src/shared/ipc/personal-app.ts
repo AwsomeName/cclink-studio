@@ -195,6 +195,7 @@ export interface FrontendStatus {
   edit?: CustomStatus['edit']
   error?: string
 }
+export const personalAppEvents = { memoryChanged: 'personal-app:memory-changed' } as const
 export const personalAppIpc = {
   memory: defineIpcCall<[MemoryRequest], MemoryReply>('personal-app:memory'),
   frontend: defineIpcCall<[FrontendRequest], FrontendStatus>('personal-app:frontend'),
@@ -202,6 +203,7 @@ export const personalAppIpc = {
   control: defineIpcCall<[PersonalAppRequest], PersonalAppStatus>('personal-app:control'),
 } as const
 export interface PersonalAppApi {
+  onMemoryChanged(listener: () => void): () => void
   memory(input: MemoryRequest): Promise<MemoryReply>
   frontend(input: FrontendRequest): Promise<FrontendStatus>
   workspace(input: CustomRequest): Promise<CustomStatus>

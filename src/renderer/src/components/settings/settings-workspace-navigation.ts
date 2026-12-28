@@ -1,9 +1,11 @@
-import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { findFixedSpaceRoleByPath } from '@shared/fixed-spaces'
 import type { DeclarativeSettingsFileName } from '@shared/ipc/settings'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { resolveSettingsAgentWorkspaceLabel } from './SettingsAgentBanner'
 import { fileTabDraft } from '../../features/local-browse/local-file-draft'
 import {
   isSettingsWorkspace,
+  workspacePage,
   openFixedSpace,
   openPersonalSpace,
   useFixedSpacesStore,
@@ -16,6 +18,7 @@ import { openAgentFileTab } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
+  type FixedPage,
   leaveBlocked,
   registerSettingsWorkspaceDriver,
   useAppPageStore,
@@ -30,68 +33,57 @@ function canDriveSettingsWorkspace(): boolean {
   )
 }
 
-function captureSettingsReturnTarget(existing?: WorkspaceRef): WorkspaceRef | undefined {
-  const active = useWorkspaceStore.getState().activeWorkspaceRef
-  if (!isSettingsWorkspace(active)) return active
-  return existing
-}
-
-async function activateSettingsFixedWorkspace(): Promise<boolean> {
-  if (isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)) {
-    if (!useUIStore.getState().sidebarVisible) useUIStore.setState({ sidebarVisible: true })
-    return true
-  }
+async function activateFixedWorkspace(page: FixedPage): Promise<boolean> {
   try {
-    const ref = await openFixedSpace('settings')
-    const active = Boolean(
-      ref && isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef),
-    )
-    if (active && !useUIStore.getState().sidebarVisible) {
-      useUIStore.setState({ sidebarVisible: true })
-    }
-    return active
+    if (workspacePage() !== page && !(await openFixedSpace(page === 'project-hub' ? 'hub' : page)))
+      return false
+    if (workspacePage() !== page) return false
+    const ui = useUIStore.getState()
+    if (!ui.sidebarVisible) useUIStore.setState({ sidebarVisible: true })
+    if (page !== 'settings') ui.showAgentChat()
+    return true
   } catch (error) {
+    if (page === 'project-hub') throw error
     useToastStore
       .getState()
-      .show(error instanceof Error ? error.message : '打开设置工作空间失败', 'error')
+      .show(error instanceof Error ? error.message : '打开固定空间失败', 'error')
     return false
   }
 }
 
-async function restoreFromSettingsFixedWorkspace(target?: WorkspaceRef): Promise<boolean> {
-  if (!isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)) return true
+async function restoreReturnWorkspace(target?: WorkspaceRef): Promise<boolean> {
+  const origin = workspacePage()
+  if (origin === 'workbench') return true
   const projects = useOpenProjectsStore.getState()
   const spaces = useFixedSpacesStore.getState().spaces
   try {
+    if (target === undefined) {
+      // A cold restore has no transient source. Never initialize My Space here.
+      target = projectStripEntries(projects, spaces)[0]
+      if (!target && spaces?.personal) return !!(await openPersonalSpace())
+    }
     if (target?.kind === 'local') {
-      const nonSettingsFixed =
-        isFixedSpacePath(spaces, target.path) && target.path !== spaces?.settings?.workspacePath
-      if (projects.openProjectPaths.includes(target.path) || nonSettingsFixed) {
+      const role = findFixedSpaceRoleByPath(spaces, target.path)
+      if (role) {
+        const page = workspacePage(target)
+        if (page !== origin)
+          return page === 'workbench'
+            ? !!(await openFixedSpace(role))
+            : await activateFixedWorkspace(page)
+      } else if (projects.openProjectPaths.includes(target.path)) {
         await openWorkspaceRef(target)
-        return !isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)
+        return workspacePage() !== origin
       }
-    } else if (
-      target?.kind === 'remote' &&
-      projects.openRemoteWorkspaceRefs.some(
-        (ref) => workspaceRefKey(ref) === workspaceRefKey(target),
-      )
-    ) {
-      await openWorkspaceRef(target)
-      return !isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)
-    } else if (target === undefined) {
-      // 冷启动直接恢复在设置空间后点「返回工作台」：优先回已打开项目或已初始化的我的空间。
-      const strip = projectStripEntries(projects, spaces)
-      if (strip.length > 0) {
-        await openWorkspaceRef(strip[0])
-        return !isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)
-      }
-      if (spaces?.personal) {
-        const opened = await openPersonalSpace()
-        if (opened) return !isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)
+    } else if (target?.kind === 'remote') {
+      const key = workspaceRefKey(target)
+      const opened = projects.openRemoteWorkspaceRefs.find((ref) => workspaceRefKey(ref) === key)
+      if (opened) {
+        await openWorkspaceRef(opened)
+        return workspacePage() !== origin
       }
     }
     await useFsStore.getState().closeWorkspace()
-    return !isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)
+    return workspacePage() !== origin
   } catch (error) {
     useToastStore.getState().show(String(error), 'error')
     return false
@@ -101,13 +93,26 @@ async function restoreFromSettingsFixedWorkspace(target?: WorkspaceRef): Promise
 export function installSettingsWorkspaceNavigation(): void {
   registerSettingsWorkspaceDriver({
     canDriveWorkspace: canDriveSettingsWorkspace,
-    captureReturnTarget: captureSettingsReturnTarget,
-    openSettingsWorkspace: activateSettingsFixedWorkspace,
-    restoreReturnWorkspace: restoreFromSettingsFixedWorkspace,
+    captureReturnTarget: () => useWorkspaceStore.getState().activeWorkspaceRef,
+    workspaceLabel: (ref) =>
+      resolveSettingsAgentWorkspaceLabel(
+        ref,
+        useFixedSpacesStore.getState().spaces,
+        useWorkspaceStore.getState().settingsSnapshot,
+      ),
+    workspacePage,
+    openFixedWorkspace: activateFixedWorkspace,
+    restoreReturnWorkspace,
   })
 }
 
 installSettingsWorkspaceNavigation()
+
+export async function openMemoryWorkbench(): Promise<boolean> {
+  useAppPageStore.getState().openMemory()
+  await waitForSettingsNavigationIdle()
+  return useAppPageStore.getState().page === 'memory'
+}
 
 export async function openSettingsWorkbench(
   section?: string,

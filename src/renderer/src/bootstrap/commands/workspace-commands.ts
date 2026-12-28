@@ -9,6 +9,7 @@ import { createOperationsDraft } from '../../features/article-publishing/create-
 import { createPersonalNote } from '../../features/workspace-open/WorkspaceHome'
 import {
   isHostsWorkspace,
+  isMemoryWorkspace,
   isSettingsWorkspace,
   openPersonalSpace,
 } from '../../features/workspace-open/fixed-spaces-store'
@@ -64,7 +65,11 @@ export function createWorkspaceCommands(): Command[] {
       category: '工作空间',
       enabled: () => {
         const ref = useWorkspaceStore.getState().activeWorkspaceRef
-        return ref.kind !== 'global' && !isHostsWorkspace(ref) && !isSettingsWorkspace(ref)
+        return (
+          ref.kind !== 'global' &&
+          !isHostsWorkspace(ref) &&
+          !(isSettingsWorkspace(ref) || isMemoryWorkspace(ref))
+        )
       },
       action: () => {
         showWorkspaceHome(useWorkspaceStore.getState().activeWorkspaceRef, 'user', 'workspace')

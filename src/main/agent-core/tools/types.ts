@@ -227,7 +227,7 @@ export interface ToolModule {
   /** 该模块提供的所有工具定义 */
   tools: ToolDefinition[]
   /** 按本次 MCP session 决定是否列出并允许该模块的工具；省略表示始终可见。 */
-  isVisible?(context?: ToolExecutionContext): boolean
+  isVisible?(context?: ToolExecutionContext, toolName?: string): boolean
   /** Stop pending approvals and release transient module resources on user disable. */
   onDisabled?(): void
   /** 解释当前业务前提，不改变宿主签发的工具清单和授权。 */

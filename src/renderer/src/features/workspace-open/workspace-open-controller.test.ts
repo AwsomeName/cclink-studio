@@ -17,7 +17,7 @@ import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useEditorStore } from '../../stores/editor-store'
 import { useFsStore } from '../../stores/fs-store'
-import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { projectStripEntries, useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useTabStore } from '../../stores/tab-store'
 import { normalizeWorkspaceLayout, useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -29,9 +29,14 @@ import {
   setWorkspaceStatePath,
 } from '../../utils/workspace-state'
 import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
-import { useAppPageStore } from '../../stores/app-page-store'
+import {
+  reconcileFixedWorkspacePage,
+  waitForSettingsNavigationIdle,
+  useAppPageStore,
+} from '../../stores/app-page-store'
 import {
   installSettingsWorkspaceNavigation,
+  openMemoryWorkbench,
   openSettingsWorkbench,
   returnFromSettings,
 } from '../../components/settings/settings-workspace-navigation'
@@ -788,6 +793,103 @@ describe('workspace-open-controller', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain(remoteA.path)
     expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
     warn.mockRestore()
+  })
+
+  const memory = localWorkspaceRef('/workspace/记忆')
+  function setupMemory() {
+    installSettingsWorkspaceNavigation()
+    const api = window.cclinkStudio.workspaceState
+    const fixed = {
+      settings: { workspacePath: '/workspace/设置', projectId: 'settings' },
+      hub: { workspacePath: '/workspace/项目管理', projectId: 'hub' },
+      memory: { workspacePath: memory.path, projectId: 'memory' },
+    }
+    api.resolveFixedSpace = vi.fn(async (role: keyof typeof fixed) => ({
+      success: true,
+      workspacePath: fixed[role].workspacePath,
+    })) as typeof api.resolveFixedSpace
+    api.getFixedSpaces = vi.fn(async () => ({ ...(await api.ensurePersonalSpace()), ...fixed }))
+  }
+  it.each([
+    localRef,
+    remoteA,
+    { ...remoteA, transport: 'codexhost' as const },
+    { kind: 'global' as const },
+  ])(
+    'binds memory locally and returns to $kind $transport after Settings and Hub',
+    async (origin) => {
+      setupMemory()
+      if (origin.kind === 'global') useWorkspaceStore.getState().commitActiveWorkspace(origin)
+      else await openWorkspaceRef(origin, { confirmedRemote: true })
+      if (origin.kind === 'remote' && origin.transport === 'cclink') {
+        useCclinkStore.setState({
+          initialized: true,
+          service: { configured: true },
+          session: { loggedIn: true, user: null },
+          realtime: { state: 'online' },
+        })
+        vi.mocked(window.cclinkStudio.cclink.openWorkspace).mockResolvedValue({
+          id: origin.workspaceId,
+          path: origin.path,
+          name: 'A',
+          serverId: origin.endpointId,
+          kind: 'directory',
+          exists: true,
+        } as never)
+      }
+      const app = useAppPageStore.getState
+      const original = useAgentStore.getState().activeConversationId
+      expect(await openMemoryWorkbench()).toBe(true)
+      expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(memory)
+      expect(app().memoryReturnTarget).toEqual(origin)
+      expect(
+        projectStripEntries(useOpenProjectsStore.getState(), useFixedSpacesStore.getState().spaces),
+      ).not.toContainEqual(memory)
+      const chat = useAgentStore.getState()
+      expect(chat.activeConversationId).not.toBe(original)
+      chat.setInput('独立记忆草稿')
+      expect(await openSettingsWorkbench('connections:github')).toBe(true)
+      expect(app().settingsReturnTarget).toEqual(memory)
+      expect(await returnFromSettings()).toBe(true)
+      expect(app().page).toBe('memory')
+      expect(useAgentStore.getState().conversations[chat.activeConversationId]).toMatchObject({
+        input: '独立记忆草稿',
+        runtime: { workspaceRef: memory },
+      })
+      expect(await openResearchBoard()).toBe(true)
+      await returnFromResearchBoard()
+      expect(app().page).toBe('memory')
+      expect(app().memoryReturnTarget).toEqual(origin)
+      app().showWorkbench()
+      await waitForSettingsNavigationIdle()
+      expect(useWorkspaceStore.getState().activeWorkspaceRef).toMatchObject(origin)
+      expect(app().page).toBe('workbench')
+    },
+  )
+
+  it('pops a nested fixed page, restores WeChat and never reopens a closed origin', async () => {
+    setupMemory()
+    await openWorkspaceRef(localRef)
+    const app = useAppPageStore.getState
+    app().openWechat()
+    await openMemoryWorkbench()
+    await openSettingsWorkbench()
+    await openMemoryWorkbench()
+    expect(app().memoryReturnTarget).toEqual(localRef)
+    app().showWorkbench()
+    await waitForSettingsNavigationIdle()
+    expect(app().page).toBe('wechat')
+    app().showWorkbench()
+    await openMemoryWorkbench()
+    useOpenProjectsStore.getState().removeProject(localRef.path)
+    app().showWorkbench()
+    await waitForSettingsNavigationIdle()
+    expect(useWorkspaceStore.getState().activeWorkspaceRef.kind).toBe('global')
+    expect(app().memoryReturnTarget).toBeUndefined()
+    reconcileFixedWorkspacePage('memory', 'workbench')
+    expect(app().page).toBe('memory')
+    reconcileFixedWorkspacePage('workbench', 'memory')
+    expect(app().page).toBe('workbench')
   })
 
   it('switches to the fixed settings workspace from local or remote projects, returns to settingsReturnTarget, and retains diary repository form drafts', async () => {

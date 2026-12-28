@@ -153,8 +153,30 @@ describe('PersonalMemoryPanel standalone entry', () => {
     container = null
   })
 
+  it('refreshes immediately on an invalidation without waiting for the poll and unsubscribes on exit', async () => {
+    let notify = () => {}
+    const unsubscribe = vi.fn()
+    window.cclinkStudio.personalApp.onMemoryChanged = (handler) => {
+      notify = handler
+      return unsubscribe
+    }
+    useAppPageStore.getState().openMemory()
+    await act(async () =>
+      root!.render(createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 })),
+    )
+    const next = sampleView({ revision: 4 })
+    next.entries[0].text = 'Agent 更新的正文'
+    memoryMock.mockResolvedValue({ view: next })
+    await act(async () => notify())
+    expect(container!.textContent).toContain('Agent 更新的正文')
+    expect(memoryMock).toHaveBeenCalledTimes(2)
+    await click('返回工作台')
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
   it('opens symmetrically without personal space, configures independent GitHub repo, and closes on Escape', async () => {
-    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/work/air-app') })
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/studio/记忆') })
+    useAppPageStore.setState({ memoryReturnTarget: localWorkspaceRef('/work/air-app') })
     useAppPageStore.getState().openMemory()
     expect(useAppPageStore.getState().page).toBe('memory')
 

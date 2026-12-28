@@ -19,7 +19,7 @@ import {
   type MemoryRequest,
 } from '@shared/personal-memory'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import { workspaceRefLabel } from '@shared/workspace-ref'
 import { GithubPanel, EntryPreview, emptyRepoDraft, type RepoDraft } from './GithubPanel'
 import { DialogHeader, MemoryDialog } from './MemoryDialog'
 import { useMemoryLink, scope, updateMemoryBadge } from './MemoryProposal'
@@ -437,14 +437,12 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const [id, pick] = useState('')
   const link = useMemoryLink((s) => s.id)
   const focusNoteId = useAppPageStore((s) => s.memoryFocusNoteId)
-  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const workspaceSettingsName = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name)
+  const target = useAppPageStore((s) => s.memoryReturnTarget)
+  const label = useAppPageStore((s) => s.memoryReturnLabel)
   const returnLabel =
-    activeWorkspaceRef.kind === 'local'
-      ? `← 返回 ${workspaceSettingsName || activeWorkspaceRef.path.split('/').filter(Boolean).at(-1) || '工作台'}`
-      : activeWorkspaceRef.kind === 'remote'
-        ? `← 返回 ${activeWorkspaceRef.label || activeWorkspaceRef.path.split('/').filter(Boolean).at(-1) || '工作台'}`
-        : '返回工作台'
+    target && target.kind !== 'global'
+      ? '← 返回 ' + (label || workspaceRefLabel(target))
+      : '返回工作台'
   const file = useRef<HTMLInputElement>(null)
   const order = useRef(0)
   const shown = useRef({ revision: 0, sequence: 0 })
@@ -515,8 +513,12 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
       window.clearTimeout(timer)
       timer = window.setTimeout(poll, delay)
     }
+    const unsubscribe = window.cclinkStudio.personalApp.onMemoryChanged?.(() => {
+      if (!stopped) void run({ op: 'list' })
+    })
     void poll()
     return () => {
+      unsubscribe?.()
       stopped = true
       interaction.current++
       reschedule.current = undefined
@@ -531,7 +533,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
     return (
       <div className="pm pm-loading">
         <span>{error || '正在读取本机记忆…'}</span>
-        {shell?.onClose && <button onClick={shell.onClose}>返回工作台</button>}
+        {shell?.onClose && <button onClick={shell.onClose}>{returnLabel}</button>}
       </div>
     )
   }

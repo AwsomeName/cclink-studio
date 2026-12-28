@@ -260,6 +260,152 @@ it('uses the shared Git engine, verifies a dedicated branch, handles a lost rece
   expect(git('-C', repo, 'rev-parse', 'main')).toBe(main)
 }, 120000)
 
+it('only enables management for the verified fixed binding and notifies the UI after durable writes', async () => {
+  const workspacePath = join(root, '记忆')
+  const identity = { workspacePath, projectId: 'management' }
+  const verifyLocalIdentity = vi.fn(async () => {})
+  const notify = vi.fn()
+  const memory = new PersonalMemory(
+    file,
+    {
+      getFixedSpaces: () => ({ memory: identity }),
+      verifyLocalIdentity,
+      listLocalWorkspaces: () => [identity],
+    } as never,
+    {
+      gitWorkspaceService: null,
+      agentBridge: { getRunStatus: () => ({ status: 'running' }) } as never,
+    },
+    notify,
+  )
+  const sync = vi.spyOn(memory.sync, 'sync')
+  const c = {
+    conversationId: 'local',
+    agentRunId: 'r',
+    agentBackend: 'codex' as const,
+    trustedWorkspace: {
+      kind: 'local' as const,
+      workspaceKey: workspacePath,
+      rootPath: workspacePath,
+      fullLocalAccess: true as const,
+    },
+    permissionMode: 'full' as const,
+    confirmationGranted: true,
+  }
+  try {
+    await memory.agent.prepare(
+      { root: workspacePath, conversation: 'local', run: 'r', agent: 'codex' },
+      'local',
+      '整理',
+    )
+    await memory.agent.execute(
+      'personal_memory_folder',
+      { revision: 1, name: '临时', search: false },
+      c,
+    )
+    expect(verifyLocalIdentity).toHaveBeenCalledWith(workspacePath, 'management')
+    expect(notify).toHaveBeenCalledOnce()
+    expect(sync).toHaveBeenCalledOnce()
+    const response = await memory.handle({ op: 'list' }, workspacePath, () => true)
+    if (!('view' in response)) throw Error('未获取记忆库')
+    expect(response.view.folders[1]).toMatchObject({
+      name: '临时',
+      search: false,
+      github: false,
+      cloudflare: false,
+    })
+    await memory.agent.execute(
+      'personal_memory_delete',
+      { revision: response.view.revision, kind: 'folder', id: response.view.folders[1].id },
+      c,
+    )
+    expect((await store.read()).folders).toHaveLength(1)
+    expect(notify).toHaveBeenCalledTimes(2)
+    identity.projectId = 'changed'
+    await expect(memory.agent.execute('personal_memory_library', {}, c)).rejects.toThrow()
+  } finally {
+    memory.sync.stop()
+    await memory.sync.drain()
+  }
+})
+
+it('manages private entries and folders through revisioned edits, preserving sync and rejecting untrusted content', async () => {
+  const changed = vi.fn()
+  let bound = true
+  const agent = new MemoryAgent(
+    store,
+    async () => 'fixed',
+    () => true,
+    {
+      matches: (path, id) => bound && path === root && id === 'fixed',
+      workspaces: () => [{ id: 'A', path: '/work/A' }],
+      changed,
+    },
+  )
+  const turn = { conversation: 'chat', run: 'manage', root, agent: 'claude-local' as const }
+  const context = {
+    permissionMode: 'full' as const,
+    agentBackend: 'claude-code' as const,
+    conversationId: 'chat',
+    agentRunId: 'manage',
+    confirmationGranted: true,
+    trustedWorkspace: {
+      kind: 'local' as const,
+      rootPath: root,
+      workspaceKey: root,
+      fullLocalAccess: true as const,
+    },
+  }
+  const call = (op: string, params: Record<string, unknown> = {}) =>
+    agent.execute('personal_memory_' + op, params, context)
+  await agent.prepare(turn, 'chat', '整理')
+  const initial = await store.read()
+  const first = initial.folders[0].id
+  await expect(call('save', { text: '绕过' })).rejects.toThrow()
+  await expect(
+    call('folder', { revision: 1, name: '私人', search: true, github: true }),
+  ).rejects.toThrow()
+  await call('folder', { revision: 1, name: '私人', search: false })
+  const folder = (await store.read()).folders[1].id
+  for (const text of ['password=example', 'token:fake', '当前任务进度：50%']) {
+    await expect(call('edit', { revision: 2, draft: draft(folder, text) })).rejects.toThrow()
+  }
+  await expect(
+    call('edit', { revision: 2, draft: { ...draft(folder), workspace: 'unknown' } }),
+  ).rejects.toThrow()
+  await expect(
+    call('edit', { revision: 2, draft: { ...draft(folder), inject: true } }),
+  ).rejects.toThrow()
+  await call('edit', { revision: 2, draft: draft(folder) })
+  const id = (await store.read()).entries[0].id
+  await expect(call('delete', { kind: 'note', revision: 2, id })).rejects.toThrow(/变化/)
+  expect(await call('library')).toMatchObject({
+    revision: 3,
+    entries: [{ id, version: 1 }],
+    workspaces: [{ id: 'A' }],
+  })
+  expect(await call('library', { id })).toMatchObject({
+    note: { ...draft(folder), id },
+    recent: [],
+  })
+  await call('folder', { revision: 3, id: folder, name: '写作', search: true })
+  const edit = { ...draft(folder, '写作偏好'), inject: true, agent: 'codex', workspace: 'A' }
+  await call('edit', { revision: 4, id, draft: edit })
+  expect((await store.read()).entries[0]).toMatchObject({ ...edit, version: 3 })
+  await call('delete', { kind: 'folder', id: folder, revision: 5 })
+  expect((await store.read()).entries[0]).toMatchObject({
+    folder: first,
+    inject: false,
+    version: 4,
+  })
+  await call('edit', { revision: 6, id, draft: { ...draft(first), enabled: false } })
+  await call('delete', { kind: 'note', id, revision: 7 })
+  expect((await store.read()).entries).toEqual([])
+  expect(changed).toHaveBeenCalledTimes(7)
+  bound = false
+  await expect(call('library')).rejects.toThrow()
+})
+
 it('uses one store for direct saves and proposals without granting search or sync', async () => {
   const agent = new MemoryAgent(
     store,

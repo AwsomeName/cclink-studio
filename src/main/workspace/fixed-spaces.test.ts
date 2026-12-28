@@ -462,6 +462,65 @@ describe('fixed spaces preserve original data', () => {
     ).toEqual(fixed.personal)
   })
 
+  it('keeps the lazy memory identity independent and private conversation data in userData across restarts', async () => {
+    await service.ensurePersonalSpace('', { createDefault: false })
+    await expect(readdir(join(paths.root, 'CCLink Studio'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    const [path, again] = await Promise.all([
+      service.resolveFixedSpace('memory'),
+      service.resolveFixedSpace('memory'),
+    ])
+    expect(path).toBe(join(paths.root, 'CCLink Studio', '记忆'))
+    expect(again).toBe(path)
+    await service.resolveFixedSpace('settings')
+    const fixed = service.getFixedSpaces()
+    expect(fixed.personal).toBeNull()
+    expect(fixed.memory!.projectId).not.toBe(fixed.settings!.projectId)
+    await expect(
+      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configure),
+    ).rejects.toThrow('独立目录')
+    const section = {
+      conversations: {
+        chat: {
+          id: 'chat',
+          createdAt: 1,
+          input: '私人草稿',
+          messages: [{ id: 'm', rawText: '私人正文' }],
+        },
+      },
+      conversationOrder: ['chat'],
+      activeConversationId: 'chat',
+    }
+    await service.setSection(path, 'agentConversations', section)
+    await service.setSection(path, 'layout', { activePanel: 'files' })
+    await service.flush()
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    expect(await restarted.resolveFixedSpace('memory')).toBe(path)
+    expect((await restarted.getSnapshot(path)).sections).toMatchObject({
+      agentConversations: section,
+      layout: { activePanel: 'files' },
+    })
+    for (const name of await readdir(path, { recursive: true })) {
+      const bytes = await readFile(join(path, name), 'utf8').catch(() => '')
+      expect(bytes).not.toMatch(/私人正文|私人草稿/)
+      expect(name).not.toContain('personal-memory.json')
+    }
+    await rename(path, path + '-moved')
+    await expect(restarted.resolveFixedSpace('memory')).rejects.toThrow()
+    await symlink(path + '-moved', path, 'dir')
+    await expect(restarted.resolveFixedSpace('memory')).rejects.toThrow()
+    await restarted.flush()
+  })
+
+  it('does not adopt a preexisting memory folder', async () => {
+    const path = join(paths.root, 'CCLink Studio', '记忆')
+    await mkdir(path, { recursive: true })
+    await expect(service.resolveFixedSpace('memory')).rejects.toThrow('占用')
+    expect(await readdir(path)).toEqual([])
+  })
+
   it('binds the settings fixed workspace on demand after identity verification and notifies the sync listener', async () => {
     const fixed = await service.ensurePersonalSpace()
     expect(fixed.settings).toBeUndefined()

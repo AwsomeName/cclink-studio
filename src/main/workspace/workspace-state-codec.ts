@@ -165,6 +165,7 @@ function migrateWorkspaceStateFile(raw: unknown) {
       !validRef(fixed.company) ||
       (fixed.hub !== undefined && !validRef(fixed.hub)) ||
       (fixed.hosts !== undefined && !validRef(fixed.hosts)) ||
+      (fixed.memory !== undefined && !validRef(fixed.memory)) ||
       (fixed.settings !== undefined && !validRef(fixed.settings)) ||
       typeof fixed.legacyDefaultPath !== 'string'
     )

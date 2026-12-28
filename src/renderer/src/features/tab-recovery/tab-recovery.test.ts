@@ -889,7 +889,7 @@ describe('restoring across app pages', () => {
     registerSettingsWorkspaceDriver({
       canDriveWorkspace: () => true,
       captureReturnTarget: () => target,
-      openSettingsWorkspace: async () => true,
+      openFixedWorkspace: async () => true,
       restoreReturnWorkspace: leave,
     })
     useAppPageStore.setState({

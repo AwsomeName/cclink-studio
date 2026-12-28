@@ -317,6 +317,8 @@ export interface FixedSpaces {
   hosts?: FixedSpaceRef
   /** Local session and declarative configuration workspace of Studio Settings (ADR 0094). */
   settings?: FixedSpaceRef
+  /** Personal memory management sessions only. Library stays in userData (ADR 0088). */
+  memory?: FixedSpaceRef
   /** Read-only data source, never a workspace permission or activation target. */
   hubDirectory?: string
   hubRepository?: string

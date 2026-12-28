@@ -98,7 +98,7 @@ export function createWorkbenchCommands(standard = false): Command[] {
       risk: 'read',
       action: () => {
         const app = useAppPageStore.getState()
-        if (app.page === 'memory') app.showWorkbench({ restoreWorkspace: false })
+        if (app.settingsIntent === 'memory') app.showWorkbench()
         else app.openMemory()
       },
     },
