@@ -1575,3 +1575,167 @@ it('closes the tab of a local session when it is archived or deleted from the li
     useTabStore.setState(tabs, true)
   }
 })
+
+const longBranch = 'delegate/a-very-long-name-for-a-shared-worktree-branch'
+
+function mountWorktrees(remote: boolean) {
+  const workspace = remote ? hostWorkspace : localWorkspace
+  const tasks = [
+    ['one', undefined, undefined],
+    ['task', 'one', longBranch],
+    ['deep', 'task', longBranch],
+    ['fourth', 'deep', longBranch],
+    ['independent', undefined, longBranch],
+    ['plain', 'one', undefined],
+  ] as const
+  if (remote) {
+    const store = codex.useCodexHostSessionStore
+    const entry = store.getState().workspaces[key]
+    store.setState({
+      workspaces: {
+        [key]: {
+          ...entry,
+          data: {
+            ...entry.data!,
+            sessions: tasks.map(([id, parentId, worktree]) => ({
+              ...hostThread,
+              id,
+              title: '远程会话需要保留空间的长标题',
+              harness: 'opencode',
+              worktree,
+              delegation: parentId ? { parentId } : undefined,
+            })),
+          },
+        },
+      },
+    })
+  } else {
+    seedLocal(
+      ...tasks.map(([id, delegationParentId, delegationWorktree]) => ({
+        id,
+        title: '本地会话需要保留空间的长标题',
+        runtimeBinding: handoffBinding('opencode'),
+        delegationParentId,
+        delegationWorktree,
+      })),
+    )
+  }
+  useWorkspaceStore.getState().commitActiveWorkspace(workspace)
+  useSessionGroupExpansion.setState({ expanded: { one: true, task: true } })
+  act(() =>
+    root.render(
+      <>
+        <ProjectSessionsDock workspace={workspace} defaultExpanded revealChatLayout={reveal} />
+        <nav className="agent-navigation-list">
+          {remote ? (
+            <CodexHostSessionsList workspaceRef={hostWorkspace} />
+          ) : (
+            <LocalSessionsList workspaceRef={localWorkspace} />
+          )}
+        </nav>
+      </>,
+    ),
+  )
+}
+
+it.each([false, true])(
+  'shows one shared branch badge per worktree in both lists (remote=%s)',
+  (remote) => {
+    mountWorktrees(remote)
+    for (const row of ['.dock-session-open', '.session-sidebar-row']) {
+      const find = (id: string) => bySelector(row + '[data-conversation-id="' + id + '"]')
+      for (const id of ['task', 'deep', 'fourth', 'independent']) {
+        const item = find(id)
+        const badge = item.querySelector<HTMLElement>('.session-worktree-tag')!
+        expect(badge.textContent).toBe('worktree')
+        expect(badge.title).toBe(longBranch)
+        expect(item.title).toContain(longBranch)
+        expect(item.textContent).not.toContain(longBranch)
+        expect(item.querySelector('button')).toBeNull()
+        expect(item.querySelector('.session-harness-tag')?.textContent).toBe(
+          id === 'independent' ? undefined : 'OpenCode',
+        )
+      }
+      expect(find('fourth').closest('.depth-2')).not.toBeNull()
+      expect(find('fourth').querySelector('.session-via-tag')?.textContent).toBe('↳ L3')
+      expect(find('independent').closest('.session-group-children')).toBeNull()
+      expect(find('plain').querySelector('.session-harness-tag')?.textContent).toBe('OpenCode')
+      for (const id of ['one', 'plain']) {
+        expect(find(id).querySelector('.session-worktree-tag')).toBeNull()
+        expect(find(id).title).not.toContain('worktree')
+      }
+    }
+  },
+)
+
+it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
+  'keeps worktree badges, AI tags and titles readable across narrow lists in Chrome',
+  async () => {
+    mountWorktrees(false)
+    const { chromium } = await import('playwright-core')
+    const browser = await chromium.launch({ channel: 'chrome' })
+    try {
+      const page = await browser.newPage()
+      await page.setContent('<!doctype html>' + host.innerHTML)
+      for (const path of [
+        'assets/main.css',
+        'components/agent-panel/agent-workspace.css',
+        'features/agent-conversations/session-groups.css',
+        'features/agent-conversations/project-sessions-dock.css',
+      ])
+        await page.addStyleTag({ path: 'src/renderer/src/' + path })
+      for (const theme of ['dark', 'light'])
+        for (const width of [205, 320, 400]) {
+          const result = await page.evaluate(
+            ({ theme, width }) => {
+              document.body.dataset.theme = theme
+              for (const list of document.querySelectorAll<HTMLElement>(
+                '#project-sessions,.agent-navigation-list',
+              )) {
+                list.style.width = width + 'px'
+                list.style.height = '800px'
+              }
+              const badges = Array.from(
+                document.querySelectorAll<HTMLElement>('.session-worktree-tag'),
+              )
+              const overlaps = (a: DOMRect, b: DOMRect) =>
+                a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+              const clipped = badges
+                .filter((badge) => {
+                  const row = badge.closest('button')!
+                  const title = row
+                    .querySelector('.dock-session-title,.session-title-text')!
+                    .getBoundingClientRect()
+                  const box = row.getBoundingClientRect()
+                  const tags = row.querySelectorAll<HTMLElement>(
+                    '.session-worktree-tag,.session-harness-tag',
+                  )
+                  return (
+                    title.width < 45 ||
+                    title.right > box.right ||
+                    Array.from(tags).some((tag) => {
+                      const rect = tag.getBoundingClientRect()
+                      return (
+                        !rect.width ||
+                        tag.scrollWidth > tag.clientWidth ||
+                        rect.right > box.right ||
+                        rect.bottom > box.bottom ||
+                        overlaps(rect, title) ||
+                        (tag !== badge && overlaps(rect, badge.getBoundingClientRect()))
+                      )
+                    })
+                  )
+                })
+                .map((tag) => tag.closest('button')!.dataset.conversationId)
+              return { count: badges.length, clipped }
+            },
+            { theme, width },
+          )
+          expect(result, theme + ' ' + width).toEqual({ count: 8, clipped: [] })
+        }
+    } finally {
+      await browser.close()
+    }
+  },
+  20000,
+)

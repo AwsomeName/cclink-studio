@@ -169,6 +169,7 @@
 
 ### 会话与 Agent
 
+- [本地会话委派与验收](design/local-session-delegation-2026-12-27/README.md) · [ADR 0099](decisions/0099-local-session-delegation.md)。已接入会话发现、追问、盯防与汇总、独立 worktree、左右列表徽章和重启续接提示。重启后可手动汇总符合条件的本地任务，远程任务只供核对或忽略。真人桌面验收待执行。
 - [会话待发送消息队列](features/agent-message-queue.md) · [右栏会话列表](features/right-agent-conversation-navigation.md) · [消息中的命令运行](features/conversation-command-run.md)：已实现。
 - [上下文压缩恢复](features/agent-compaction-recovery.md) · [Studio 缺失的内容](features/codex-conversation-recovery.md) · [导入会话](features/conversation-import.md)。
 - [Agent 与工作台诊断日志](features/agent-diagnostic-log.md)：D0–D3.5 已实现。

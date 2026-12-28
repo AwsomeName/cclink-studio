@@ -10,6 +10,7 @@ import {
 } from '../../features/agent-conversations/project-conversations'
 import { commandNotice } from './command-notice'
 import { ProjectConversation } from './project-conversation'
+import { DelegationRestartNotice } from '../../features/agent-conversations/delegation-restart-notice'
 import { LocalSessionRelations } from '../../features/agent-conversations/local-session-sidebar'
 import { describeManagedRuntime } from '../../features/agent-composer/managed-runtime-options'
 import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
@@ -1201,7 +1202,18 @@ export function LocalAgentPanelController({
           : activeConversation.runtime.workspaceRef,
         pinned: Boolean(pinnedId),
         relations: activeWorkspaceRef.kind === 'local' && (
-          <LocalSessionRelations sessionId={activeConversationId} pinned={Boolean(pinnedId)} />
+          <>
+            <LocalSessionRelations sessionId={activeConversationId} pinned={Boolean(pinnedId)} />
+            {ordinaryAgentChat(activeConversationId) &&
+              !activeConversation.hubSource &&
+              !activeConversation.archivedAt && (
+                <DelegationRestartNotice
+                  sessionId={activeConversationId}
+                  workspaceKey={activeWorkspaceRef.path}
+                  send={runController.send}
+                />
+              )}
+          </>
         ),
         workbenchSessionId:
           !pinnedId && !activeConversation.hubSource && !activeConversation.archivedAt

@@ -1,5 +1,6 @@
 /* Shared by the project dock, the right-hand session lists and the open conversation. */
 .session-harness-tag,
+.session-worktree-tag,
 .session-origin-tag {
   flex: none;
   display: inline-block;
@@ -16,6 +17,10 @@
   white-space: nowrap;
   color: var(--tag-ink, var(--text-secondary));
   background: color-mix(in srgb, var(--tag-ink, var(--text-secondary)) 16%, transparent);
+}
+.session-worktree-tag {
+  margin-left: 4px;
+  font-weight: 500;
 }
 .session-origin-tag {
   font-weight: 400;
@@ -253,4 +258,59 @@
 .session-relations small {
   flex: none;
   color: var(--summary-ink, var(--text-secondary));
+}
+
+/* Let the title use its own line when tags and row tools compete for space. */
+.dock-session-row:has(.session-worktree-tag) {
+  height: auto;
+  min-height: 32px;
+}
+.dock-session-row .dock-session-open:has(> .session-worktree-tag),
+.session-sidebar-row-title:has(> .session-worktree-tag) {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.dock-session-row .dock-session-open:has(> .session-worktree-tag) {
+  height: auto;
+  padding-block: 5px;
+}
+.session-sidebar-row-head:has(.session-worktree-tag) > .session-sidebar-row-title {
+  flex-basis: 100%;
+}
+@container (max-width: 359px) {
+  .dock-session-row:has(.session-worktree-tag) .dock-session-title,
+  .session-sidebar-row-title:has(> .session-worktree-tag) > .session-title-text {
+    flex: 0 0 100%;
+    order: 1;
+  }
+  .dock-session-row:has(.session-worktree-tag) > .dock-session-open,
+  .session-sidebar-row-title:has(> .session-worktree-tag) {
+    column-gap: 3px;
+  }
+  :is(.dock-session-open, .session-sidebar-row-title):has(> .session-worktree-tag)
+    > :is(.session-harness-tag, .session-worktree-tag, .session-origin-tag) {
+    margin-inline: 0;
+    padding-inline: 3px;
+  }
+  .dock-session-row:has(.session-worktree-tag):has(> .session-group-summary) {
+    grid-template-rows: auto 21px;
+  }
+}
+.delegation-restart button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.session-relations.delegation-restart {
+  max-height: 150px;
+}
+.delegation-restart > div > b {
+  max-width: 100%;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.session-relations.delegation-restart > div > span {
+  white-space: normal;
+}
+.delegation-restart [role='status'] {
+  overflow-wrap: anywhere;
 }

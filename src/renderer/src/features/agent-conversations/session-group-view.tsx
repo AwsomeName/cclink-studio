@@ -138,18 +138,27 @@ function relationSlots(session: LogicalSession): SessionRowSlots {
       </span>
     ) : undefined,
     via:
-      depth >= 3 ? (
-        <span
-          className="session-via-tag"
-          title={
-            `第 ${depth + 1} 层任务 · 由 L${depth}` +
-            (parent ? `「${parent.row.title}」` : '') +
-            (direct ? ` (${sessionHarness(direct).name})` : '') +
-            ' 再次派生'
-          }
-        >
-          ↳ L{depth}
-        </span>
+      relation?.worktree || depth >= 3 ? (
+        <>
+          {relation?.worktree && (
+            <span className="session-worktree-tag" title={relation.worktree}>
+              worktree
+            </span>
+          )}
+          {depth >= 3 && (
+            <span
+              className="session-via-tag"
+              title={
+                `第 ${depth + 1} 层任务 · 由 L${depth}` +
+                (parent ? `「${parent.row.title}」` : '') +
+                (direct ? ` (${sessionHarness(direct).name})` : '') +
+                ' 再次派生'
+              }
+            >
+              ↳ L{depth}
+            </span>
+          )}
+        </>
       ) : undefined,
   }
 }
