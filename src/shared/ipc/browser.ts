@@ -34,6 +34,7 @@ export const browserPageCommands = [
   'workbench.reopenClosedTab',
   'tab.nextTab',
   'tab.prevTab',
+  'agent.captureActiveTab',
 ] as const
 export type BrowserPageCommand = (typeof browserPageCommands)[number]
 export function isBrowserPageCommand(value: unknown): value is BrowserPageCommand {

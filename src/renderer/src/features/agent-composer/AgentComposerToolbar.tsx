@@ -21,6 +21,7 @@ import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
 import { AgentModelPicker, type AgentComposerModelControl } from './agent-model-picker'
 import type { MachineAccessControl } from './use-machine-access'
 import type { useActiveTabCapture } from './use-active-tab-capture'
+import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
 
 export type CompactContextUsageTone =
   | 'normal'
@@ -337,7 +338,10 @@ export function AgentComposerToolbarView({
       : !activeTabCapture
         ? '左侧没有激活的标签页'
         : activeTabCapture.disabledReason)
-  const captureTitle = captureDisabledReason || activeTabCapture?.title
+  const captureKey = useCommandShortcutLabel('agent.captureActiveTab')
+  const captureTitle =
+    captureDisabledReason ||
+    (captureKey ? `${activeTabCapture?.title}（${captureKey}）` : activeTabCapture?.title)
   const runtimeOpen = openMenu === 'runtime'
   const selectedRole =
     roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??

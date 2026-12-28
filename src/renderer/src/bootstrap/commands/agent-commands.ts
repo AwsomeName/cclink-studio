@@ -49,6 +49,14 @@ function commandConversation() {
   return selectedProjectConversation(state, ref, source)
 }
 
+/** The toolbar button owns availability and the import path; the shortcut only presses it. */
+function captureTabButton(): HTMLButtonElement | null {
+  const composer =
+    document.activeElement?.closest('[data-agent-landmark="composer"]') ??
+    findAgentComposer()?.closest('[data-agent-landmark="composer"]')
+  return composer?.querySelector('[data-agent-action="captureActiveTab"]') ?? null
+}
+
 function resetUnavailableReason(): string | undefined {
   const { ref } = captureActiveWorkspaceTarget()
   if (ref.kind === 'remote') return '远程会话暂不支持重置'
@@ -155,6 +163,20 @@ export function createAgentCommands(): Command[] {
         reason: '当前没有可用的对话输入框',
       }),
       action: () => focusAgentComposer(),
+    },
+    {
+      id: 'agent.captureActiveTab',
+      ...macShortcut('global', { code: 'KeyS', modifiers: ['primary', 'alt'] }),
+      label: '截取当前标签页到对话输入框',
+      category: 'Agent',
+      enabled: () => {
+        const button = captureTabButton()
+        return {
+          enabled: Boolean(button && !button.disabled),
+          reason: button ? button.title : '请先打开对话输入框',
+        }
+      },
+      action: () => captureTabButton()?.click(),
     },
     {
       id: 'agent.newConversation',

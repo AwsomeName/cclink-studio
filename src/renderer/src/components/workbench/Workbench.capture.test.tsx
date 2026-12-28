@@ -14,6 +14,9 @@ import * as attachments from '../../features/agent-conversations/image-attachmen
 import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
 import { ProjectConversation, type ProjectSession } from '../agent-panel/project-conversation'
 import { Workbench } from './Workbench'
+import { useCommandStore } from '../../stores/command-store'
+import { createAgentCommands } from '../../bootstrap/commands/agent-commands'
+import { useShortcutRouter } from '../../features/shortcuts/use-shortcut-router'
 import type { Tab } from '../../types'
 
 vi.mock('@xterm/xterm', () => ({ Terminal: class {} }))
@@ -203,6 +206,53 @@ it('rebinds the side composer to the live viewport after pin, unpin and detachin
   )
   await check('left')
   expect(capture).toHaveBeenCalledTimes(4)
+})
+
+it('captures through the shortcut, shows its key and explains why it cannot run', async () => {
+  vi.stubGlobal('navigator', { platform: 'MacIntel' })
+  const savedCommands = useCommandStore.getState()
+  useCommandStore.getState().registerCommands(createAgentCommands())
+  const Router = () => (useShortcutRouter(), null)
+  const press = () =>
+    act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyS',
+          key: 'ß',
+          metaKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+  const run = () =>
+    useCommandStore.getState().executeCommand('agent.captureActiveTab', { source: 'shortcut' })
+  try {
+    useTabStore.setState({ tabs: [file], activeTabId: file.id, tabScope: 'hub:a' })
+    session.variant = 'side'
+    const render = (composer: boolean) =>
+      act(async () =>
+        root.render(
+          <>
+            <Router />
+            <Workbench />
+            {composer && <ProjectConversation session={session} />}
+          </>,
+        ),
+      )
+    await render(true)
+    expect(button().title).toBe('截取当前标签页：left.md（⌥⌘S）')
+    await press()
+    expect(capture).toHaveBeenCalledExactlyOnceWith('file')
+    await act(async () => useTabStore.setState({ tabs: [], activeTabId: null }))
+    expect(await run()).toMatchObject({ ok: false, message: '左侧没有激活的标签页' })
+    await render(false)
+    expect(await run()).toMatchObject({ ok: false, message: '请先打开对话输入框' })
+    expect(capture).toHaveBeenCalledTimes(1)
+  } finally {
+    useCommandStore.setState(savedCommands, true)
+  }
 })
 
 const remote = remoteWorkspaceRef(

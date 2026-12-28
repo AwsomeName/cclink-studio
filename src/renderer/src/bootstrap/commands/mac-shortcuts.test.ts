@@ -84,10 +84,10 @@ it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () 
       .map((b) => b.scope)
       .sort(),
   ).toEqual(['browser', 'editor', 'terminal'])
-  expect(commands).toHaveLength(75)
-  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(65)
-  expect(bindings).toHaveLength(70)
-  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(60)
+  expect(commands).toHaveLength(76)
+  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(66)
+  expect(bindings).toHaveLength(71)
+  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(61)
 })
 it.each([true, false])(
   'keeps global search, command palette and in-page find distinct (standard=%s)',
