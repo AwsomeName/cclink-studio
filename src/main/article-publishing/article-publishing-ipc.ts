@@ -16,7 +16,7 @@ export function registerArticlePublishingIpc(
   trustedRendererGuard: TrustedRendererGuard,
 ): void {
   // Bind every renderer command to the activation that received it, including A → B → A.
-  function register<Input extends { workspaceRef: WorkspaceRef }, Output>(
+  function handle<Input extends { workspaceRef: WorkspaceRef }, Output>(
     contract: IpcInvokeContract<[Input], WebAffairOperationResult<Output>>,
     invoke: (
       service: ArticlePublishingService,
@@ -39,34 +39,34 @@ export function registerArticlePublishingIpc(
       return current() ? result : workspaceRequired<Output>()
     })
   }
-  register(articlePublishingIpcContracts.verifyPublishedResult, (service, input, id) =>
+  handle(articlePublishingIpcContracts.verifyPublishedResult, (service, input, id) =>
     service.verifyPublishedResult(input, id),
   )
-  register(articlePublishingIpcContracts.inspectManuscript, (service, input, id) =>
+  handle(articlePublishingIpcContracts.inspectManuscript, (service, input, id) =>
     service.inspectManuscript(input, id),
   )
-  register(articlePublishingIpcContracts.inspectSource, (service, input, id) =>
+  handle(articlePublishingIpcContracts.inspectSource, (service, input, id) =>
     service.inspectSource(input, id),
   )
-  register(articlePublishingIpcContracts.createTask, (service, input, id, current) =>
+  handle(articlePublishingIpcContracts.createTask, (service, input, id, current) =>
     service.createTask(input, id, current),
   )
-  register(articlePublishingIpcContracts.startTask, (service, input, id, current) =>
+  handle(articlePublishingIpcContracts.startTask, (service, input, id, current) =>
     service.startTask(input, id, current),
   )
-  register(articlePublishingIpcContracts.checkRuntime, (service, input, id) =>
+  handle(articlePublishingIpcContracts.checkRuntime, (service, input, id) =>
     service.checkRuntime(input, id),
   )
-  register(articlePublishingIpcContracts.continueRuntime, (service, input, id) =>
+  handle(articlePublishingIpcContracts.continueRuntime, (service, input, id) =>
     service.continueRuntime(input, id),
   )
-  register(articlePublishingIpcContracts.terminateRuntime, (service, input, id) =>
+  handle(articlePublishingIpcContracts.terminateRuntime, (service, input, id) =>
     service.terminateRuntime(input, id),
   )
-  register(articlePublishingIpcContracts.reduceTags, (service, input, id) =>
+  handle(articlePublishingIpcContracts.reduceTags, (service, input, id) =>
     service.reduceTags(input, id),
   )
-  register(articlePublishingIpcContracts.resolveAsset, (service, input, id) =>
+  handle(articlePublishingIpcContracts.resolveAsset, (service, input, id) =>
     service.resolveAsset(input, id),
   )
 }

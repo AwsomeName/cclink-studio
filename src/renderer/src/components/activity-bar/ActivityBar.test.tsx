@@ -406,8 +406,10 @@ describe('ActivityBar', () => {
     expect(document.querySelector('.activity-popup')).toBeNull()
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
-    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(10)
-    expect(container.querySelector('[data-capability="video-creation"]')).toBeTruthy()
+    const grid = container.querySelector('.project-grid')!
+    expect(grid.querySelectorAll('button[data-capability]')).toHaveLength(11)
+    for (const id of ['project-bot', 'promotion', 'video-creation'])
+      expect(grid.querySelector(`button[data-capability="${id}"]`)).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()
     for (const removed of ['刷新', '同步', 'Bot', '会话']) {
