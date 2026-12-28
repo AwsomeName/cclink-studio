@@ -21,7 +21,7 @@ describe('openMountedResource', () => {
   beforeEach(() => {
     reveal.mockClear()
     useFsStore.setState({ workspacePath: '/ws' })
-    useUIStore.setState({ activePanel: 'bots', sidebarVisible: false })
+    useUIStore.setState({ activePanel: 'project-bot', sidebarVisible: false })
     useToastStore.setState({ visible: false, message: '' })
   })
 

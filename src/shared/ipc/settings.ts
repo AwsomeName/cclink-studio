@@ -226,10 +226,8 @@ export const DECLARATIVE_SETTINGS_FILE_NAMES = [
   'models-and-providers.json',
   'web-search.json',
   'mcp-servers.json',
-  'bot-defaults.json',
   'remote-and-hosts.json',
   'data-and-cloud.json',
-  'roles.json',
 ] as const
 export type DeclarativeSettingsFileName = (typeof DECLARATIVE_SETTINGS_FILE_NAMES)[number]
 

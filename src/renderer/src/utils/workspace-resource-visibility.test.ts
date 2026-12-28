@@ -11,13 +11,13 @@ describe('workspace resource visibility', () => {
     expect(isAgentConfirmationVisible({ conversationId: 'agent-a' }, 'agent-b')).toBe(false)
   })
 
-  it('keeps affair permissions out of the conversation timeline and preserves ordinary desk permissions', () => {
+  it('hides retired affair and desk requests', () => {
     expect(isAgentConfirmationVisible({ conversationId: 'owner-record-a' }, 'owner-record-a')).toBe(
       false,
     )
     expect(
       isAgentConfirmationVisible({ conversationId: 'owner-desk-test' }, 'owner-desk-test'),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('shows terminal confirmations only in their owning workspace', () => {

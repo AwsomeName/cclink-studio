@@ -22,7 +22,12 @@ export const platforms = {
     color: '#1e80ff',
     style: '开发者技术解析 · 架构原理与代码细节',
   },
-  bilibili: { name: 'B站', glyph: 'B', color: '#db5480', style: '60 秒分镜口播脚本 · 演示视频' },
+  bilibili: {
+    name: 'B站',
+    glyph: 'B',
+    color: '#db5480',
+    style: '60 秒分镜口播脚本 · 投稿前需改写为图文动态',
+  },
   wechat: {
     name: '公众号',
     glyph: '公',

@@ -1,5 +1,5 @@
 import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
-import { targetPaths } from './owner-affair-write-guard'
+import { targetPaths } from './tool-target-paths'
 import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolAnnotations, ToolExecutionContext } from './types.js'
@@ -31,10 +31,10 @@ const TARGET_DIR_TOOLS: Record<string, { key: string; hint: string }> = {
     key: 'partDir',
     hint: '零件修改短工作里请用 partDir 指向可写的零件目录，结果会原地替换该零件。',
   },
-  video_propose_cut: { key: 'projectDir', hint: '请只剪辑短工作授权的视频工程。' },
+  video_propose_cut: { key: 'projectDir', hint: '请只剪辑本次任务授权的视频工程。' },
   video_update_storyboard: {
     key: 'projectDir',
-    hint: 'AI 视频短工作里请用 projectDir 指向可写的视频工程文件夹。',
+    hint: '使用 AI 视频能力时请用 projectDir 指向可写的视频工程文件夹。',
   },
 }
 
@@ -156,18 +156,18 @@ export function workTaskDenialFor(
     workspaceDirectoryIdentity(policy.workspaceRoot, { allowAlias: true }) !==
       policy.directoryIdentity
   )
-    return '短工作原目录已变化，已拒绝访问'
+    return '能力任务原目录已变化，已拒绝访问'
   const name = bareName(toolName)
-  const prefix = `这件短工作「${policy.title}」只允许修改：${allowedList(policy)}。`
+  const prefix = `能力任务「${policy.title}」只允许修改：${allowedList(policy)}。`
   if (
     closedTasks.has(workTaskKey(policy.workspaceRoot, policy.taskPath, policy.taskId)) &&
     !(annotations?.readOnlyHint ?? isReadOnlyNative(name))
   )
-    return `这件短工作「${policy.title}」已放弃，Agent 不能再修改文件。`
+    return `能力任务「${policy.title}」已放弃，Agent 不能再修改文件。`
   if (name === 'editor_mkdir' || name === 'editor_move')
-    return prefix + '短工作仅限修改任务声明的可写资源内容，运行中不支持搬移或重组目录。'
+    return prefix + '本次任务仅限修改任务声明的可写资源内容，运行中不支持搬移或重组目录。'
   if (SHELL_TOOLS.has(name))
-    return `${prefix}短工作运行中不能执行命令行（命令可能改动范围外的文件），请改用文件读写工具。`
+    return `${prefix}能力运行中不能执行命令行（命令可能改动范围外的文件），请改用文件读写工具。`
   if (name === CODEX_FILE_CHANGE) {
     const changes = Array.isArray(params.changes) ? params.changes : []
     // A patch may also move a file (kind.move_path): the destination must be writable too.
@@ -200,6 +200,6 @@ export function workTaskDenialFor(
   }
   // Any other Studio tool that changes state could write files outside the task. Reads stay open.
   if (annotations && !annotations.readOnlyHint)
-    return `${prefix}工具 ${name} 会改动文件或状态，短工作运行中不可用。`
+    return `${prefix}工具 ${name} 会改动文件或状态，能力运行中不可用。`
   return null
 }

@@ -47,10 +47,12 @@ try {
     }),
   )
   await writeFile(join(project, '样本.md'), '样本')
+  const archive = join(project, '旧档.longterm.md')
+  await writeFile(archive, '历史原文')
   const page = await s.launch({})
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const show = async () => {
-    if (!(await page.locator('.own-exec-tree').isVisible())) await button('交办').click()
+    if (!(await page.locator('.project-affair-sidebar').isVisible())) await button('交办').click()
     await button('刷新交办').click()
   }
   await s.pickDirectory(project)
@@ -61,16 +63,11 @@ try {
     .first()
     .waitFor()
   await show()
-  const row = page.locator('[data-owner-row="' + id + '"]')
-  await row.getByRole('button', { name: '展开' }).click({ timeout: 12000 })
-  await row.getByText('迁为项目交办').click()
-  await row.getByText('备份并迁移').click()
-  await page.getByLabel('方案.md', { exact: true }).waitFor({ timeout: 12000 })
-  await button('记录').click()
-  await page.locator('.project-affair pre').filter({ hasText: '原始备注' }).waitFor()
-  assert.equal(await row.count(), 0)
-  assert.match(await readFile(join(folder, '事务.md'), 'utf8'), new RegExp(id))
-  console.log('✓ 原路径迁移旧调研，保留编号和历史，移除旧写入口')
+  const catalog = await page.evaluate(() => window.cclinkStudio.workTask.listProjectAffairs())
+  assert.deepEqual(catalog.data, [])
+  assert.equal(await readFile(join(folder, '事务.md'), 'utf8'), '# 旧调研\n')
+  assert.equal(JSON.parse(await readFile(join(folder, '.owner.json'), 'utf8')).record.id, id)
+  console.log('✓ 旧调研不进入清单，保留原件和 journal')
   const views = {
     writing: '.work-task-header',
     'board-check': '[role="tab"]:has-text("板子")',
@@ -78,7 +75,6 @@ try {
     'part-edit': '[role="tab"]:has-text("3D")',
     'ai-video': '[role="tab"]:has-text("预览")',
     custom: 'h1:has-text("专业custom")',
-    longterm: '.longterm-view',
   }
   const paths = await page.evaluate(
     async ({ project, modes }) => {
@@ -86,6 +82,12 @@ try {
       const paths = {}
       for (const mode of modes) {
         const title = '专业' + mode
+        if (mode === 'publishing') {
+          const rejected = await api.create({ title, mode, resources: [], goal: '原始要求' })
+          if (rejected.success || !rejected.error.includes('已停止新建'))
+            throw Error('发布短工作仍可新建')
+          continue
+        }
         const r =
           mode === 'custom'
             ? await api.review({
@@ -113,16 +115,7 @@ try {
                   },
                 },
               })
-            : mode === 'longterm'
-              ? await api.createLongterm({
-                  title,
-                  duty: '检查样本',
-                  resources: ['样本.md'],
-                  schedule: { kind: 'daily', time: '08:00', timezone: 'UTC' },
-                  rules: [],
-                  trialRun: false,
-                })
-              : await api.create({ title, mode, resources: [], goal: '原始要求' })
+            : await api.create({ title, mode, resources: [], goal: '原始要求' })
         if (!r.success) throw Error(mode + r.error)
         paths[mode] = (r.data.snapshot ?? r.data).path
       }
@@ -130,6 +123,12 @@ try {
     },
     { project, modes: Object.keys(views) },
   )
+  paths.publishing = join(project, '专业publishing.work.md')
+  const legacy = (await readFile(paths.writing, 'utf8'))
+    .replace('专业writing', '专业publishing')
+    .replace('mode: writing', 'mode: publishing')
+    .replace(/^id: .+$/m, 'id: ' + randomUUID())
+  await writeFile(paths.publishing, legacy)
   const originals = new Map()
   for (const p of Object.values(paths)) originals.set(p, await readFile(p, 'utf8'))
   for (const [mode, selector] of Object.entries(views)) {
@@ -137,7 +136,7 @@ try {
     const item = page.locator('[data-project-affair] button').filter({ hasText: '专业' + mode })
     await item.click({ timeout: 12000 })
     await page.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 12000 })
-    if (!['custom', 'longterm'].includes(mode))
+    if (mode !== 'custom')
       await page
         .locator('.work-task-header h2')
         .filter({ hasText: '专业' + mode })
@@ -181,18 +180,15 @@ try {
     p.evaluate(async () => {
       const api = window.cclinkStudio.workTask
       const catalog = await api.listProjectAffairs()
-      const duties = await api.listLongterm()
       const work = await api.list()
       return {
         paths: catalog.data.map((i) => i.path).sort(),
-        direct: [...duties.data, ...work.data].map((i) => i.path).sort(),
-        clock: duties.data[0].scheduledTask,
+        direct: work.data.map((i) => i.path).sort(),
       }
     })
   const before = await check(page)
-  assert.ok(before.clock)
   assert.deepEqual(before.direct, Object.values(paths).sort())
-  assert.deepEqual(before.paths, [...before.direct, join(folder, '事务.md')].sort())
+  assert.deepEqual(before.paths, before.direct)
   await s.close()
   const again = await s.launch({})
   await again
@@ -200,7 +196,8 @@ try {
     .first()
     .waitFor()
   assert.deepEqual(await check(again), before)
-  console.log('✓ 两个入口读取同一批原件，重启不重建任务或更换定时登记')
+  assert.equal(await readFile(archive, 'utf8'), '历史原文')
+  console.log('✓ 两个入口读取同一批原件，重启不列出或改动旧档')
 } catch (e) {
   if (s?.page && !s.page.isClosed())
     console.error((await s.page.locator('body').innerText()).slice(0, 950))

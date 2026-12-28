@@ -1,23 +1,18 @@
+import { useBoundTabNavigation } from './features/agent-conversations/use-bound-tab-agent'
+import { isWorkspaceStateRestoring } from './utils/workspace-state'
+import { promotionPanel, promotionPage, panelForStage } from './features/promotion/promotion-stages'
 import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import {
-  ensureProjectConversation,
   revealAgentChatAndFocus,
   revealChatLayout,
   runNewConversationCommand,
 } from './features/agent-conversations/project-conversations'
 import { useStore } from 'zustand'
 import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { workspaceRefKey } from '../../shared/workspace-ref'
-import {
-  useAgentStore,
-  useCommandStore,
-  useFsStore,
-  useTabStore,
-  useUIStore,
-  useWorkspaceStore,
-} from './stores'
+import { workspaceRefKey, sameWorkspaceIdentity } from '../../shared/workspace-ref'
+import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
 import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
 import {
@@ -80,18 +75,15 @@ import { useBrowserViewLifecycle } from './components/workbench/use-browser-view
 import { useBrowserOpenRequests } from './bootstrap/use-browser-open-requests'
 import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-resource-launch-requests'
 import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onboarding'
-import { OwnerBackground } from './features/owner/owner-panel'
-import './features/owner/owner-desk-surface'
 import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import {
   PersonalMemoryPanel,
   usePersonalMemoryPendingBadge,
 } from './features/personal-memory/PersonalMemoryPanel'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
-import { HostBotTopbarEntry } from './features/bot-supervisor/HostBotTopbarEntry'
+import { ProjectBotTopbarEntry } from './features/bot-supervisor/ProjectBotTopbarEntry'
 import { BotSupervisionTaskView } from './features/bot-supervisor/BotSupervisionTaskView'
 import { BotContext, useBotSupervisor } from './features/bot-supervisor/use-bot-supervisor'
-import { cancelPendingDeskSelection } from './features/owner/owner-workbench'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
 import {
@@ -196,9 +188,7 @@ function WorkspaceSidebar({
       </>
     )
   return (
-    <PublishingHistoryProvider
-      workspaceRef={inHub ? null : panel === 'article-publishing' ? workspace : promotionWorkspace}
-    >
+    <PublishingHistoryProvider workspaceRef={inHub ? null : promotionWorkspace}>
       {visible && (
         <ActivityBar
           id="workspace-shortcuts"
@@ -249,7 +239,7 @@ function WorkspaceSidebar({
           hasPanel={hasPanel || hasBelowShortcuts}
           // The calendar home is resizable but keeps the persisted open state in short windows.
           autoCollapse={hasPanel || hasPlanSidebar}
-          defaultExpanded={panel !== 'promotion' && (!diary || hasPanel)}
+          defaultExpanded={!promotionPanel(panel) && (!diary || hasPanel)}
           revealChatLayout={revealChatLayout}
         />
       )}
@@ -389,11 +379,8 @@ function MainLayout(): React.ReactElement {
     (s) =>
       activeWorkspaceRef.kind === 'local' && isFixedSpacePath(s.spaces, activeWorkspaceRef.path),
   )
-  const botWorkspace =
-    (!fixedBotSpace && standardProject) || activeWorkspaceRef.kind === 'remote'
-      ? activeWorkspaceRef
-      : null
-  // A legacy "bots" layout can restore the supervisor even in a fixed space.
+  const botWorkspace = !fixedBotSpace && standardProject ? activeWorkspaceRef : null
+  // Older layouts can restore the supervisor in an unsupported workspace.
   useLayoutEffect(() => {
     if (
       workspaceReady &&
@@ -424,10 +411,7 @@ function MainLayout(): React.ReactElement {
   const workbenchCovered = inWechat || !!fixedSetup
   const agentPanelVisible = !workbenchCovered && !agentCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
-  const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
-  const botSelected = activeWorkspaceRef.kind === 'local' && !hubWorkspace && deskSelected
-  const chatPanelVisible = agentPanelVisible && agentContentMode === 'chat'
-  const chatVisible = chatPanelVisible && !botSelected
+  const chatVisible = agentPanelVisible && agentContentMode === 'chat'
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
   const agentCollapsible = !agentInCenter || tabs.some((tab) => tab.tabScope === undefined)
   const otherConversationsWaiting = useOtherConversationsWaiting()
@@ -438,8 +422,6 @@ function MainLayout(): React.ReactElement {
       setTabLayout(activeTabId, 'focus')
   }
   function collapseChatPanel(): void {
-    // Bot 还在打开时，点「对话」表示留在原会话。
-    if (cancelPendingDeskSelection() && chatVisible) return
     useUIStore.getState().toggleAgentChat(agentCollapsible)
     syncCollapsedTabLayout()
   }
@@ -454,6 +436,31 @@ function MainLayout(): React.ReactElement {
     activeTab.workspaceRef?.kind === 'local' &&
     activeTab.workspaceRef.path === activeWorkspaceRef.path
   useProductSession(productActive ? activeTab.id : null)
+  useBoundTabNavigation(activeTab)
+  const promotionProject = useProjectNavigationScope().projectRef
+  useLayoutEffect(
+    () =>
+      useTabStore.subscribe((state, previous) => {
+        if (
+          !promotionProject ||
+          state.activeTabId === previous.activeTabId ||
+          isWorkspaceStateRestoring() ||
+          useWorkspaceStore.getState().committing
+        )
+          return
+        const tab = state.tabs.find((t) => t.id === state.activeTabId)
+        if (!tab?.workspaceRef || !sameWorkspaceIdentity(tab.workspaceRef, promotionProject)) return
+        const panel =
+          tab.type === 'promotion'
+            ? promotionPage(tab.promotionStage)?.panelId
+            : tab?.type === 'article-publishing' &&
+                (tab.articlePublishing?.submission || tab.articlePublishing?.fromPromotion)
+              ? panelForStage('publish')
+              : undefined
+        if (panel) useUIStore.getState().showPanel(panel)
+      }),
+    [promotionProject],
+  )
   const reviewOwner = useReviewPanels((s) => s.owner)
   const spacePanel = useSpacePanel((s) => s.panel)
   const projectSettingsActive =
@@ -624,7 +631,6 @@ function MainLayout(): React.ReactElement {
           )
             return
           const button = e.target.closest('button')
-          if (button?.closest('[popovertarget="host-bot-preview"],#host-bot-preview')) return
           if (
             inHub &&
             button?.closest('.app-topbar-agent-actions,[data-project-nav-button],.project-strip')
@@ -668,7 +674,6 @@ function MainLayout(): React.ReactElement {
                 : '.app-topbar-conversation-current',
             )
           ) {
-            cancelPendingDeskSelection()
             e.stopPropagation()
             return
           }
@@ -792,7 +797,11 @@ function MainLayout(): React.ReactElement {
             <span className="app-topbar-global-sep" aria-hidden="true" />
             <CclinkAccountEntry />
           </div>
-          <HostBotTopbarEntry />
+          <ProjectBotTopbarEntry
+            supervisor={supervisor}
+            active={supervising}
+            disabled={workspaceLoading || workspaceSwitching || workspacePicking || !!fixedSetup}
+          />
           <div
             onClickCapture={() => {
               if (supervising) useUIStore.getState().showProjectNav()
@@ -810,7 +819,6 @@ function MainLayout(): React.ReactElement {
               }
               onClick={() => {
                 const covered = revealSettingsAgent()
-                cancelPendingDeskSelection()
                 revealChatLayout()
                 if (covered) useUIStore.getState().showAgentSessions()
                 else useUIStore.getState().toggleAgentSessions(agentCollapsible)
@@ -831,8 +839,6 @@ function MainLayout(): React.ReactElement {
               onClick={() => {
                 if (chatVisible) return collapseChatPanel()
                 revealSettingsAgent()
-                cancelPendingDeskSelection()
-                if (botSelected) ensureProjectConversation(activeWorkspaceRef)
                 revealAgentChatAndFocus()
               }}
             >
@@ -867,7 +873,6 @@ function MainLayout(): React.ReactElement {
           </button>
         </div>
       )}
-      <OwnerBackground />
       <HostsRuntime />
       <WechatConnectionContext.Provider value={wechat}>
         <WechatInbox visible={inWechat} entryRef={wechatEntry} connection={wechat} />

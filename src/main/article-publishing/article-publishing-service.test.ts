@@ -194,6 +194,114 @@ describe('adapter leases and the idle pack switch', () => {
 })
 
 describe('ArticlePublishingService', () => {
+  it.each(['csdn', 'bilibili'] as const)(
+    'requires a fresh native confirmation for %s retry and guards the queued write',
+    async (adapterId) => {
+      const { service, affairId, confirmSubmission, webAffairService } = createResumeHarness({
+        draftUrl: 'https://mp.csdn.net/mp_blog/creation/editor/164148817',
+        visibleUrl: 'https://mp.csdn.net/',
+        publicationStatus: 'result-unknown',
+      })
+      const affair = webAffairService.getProjectSnapshot().data.affairs[0]
+      Object.assign(affair.articlePublishing, { adapterId, composer: { allowPublish: true } })
+      const retry = {
+        previousEffectKey: 'old',
+        observedGeneration: 1,
+        acceptPossibleDuplicate: true as const,
+      }
+      const input = { workspaceRef: WORKSPACE_REF, affairId, [adapterId + 'Retry']: retry }
+      const acquire = webAffairService.acquireArticlePublishingAttempt
+      try {
+        confirmSubmission.mockResolvedValueOnce(false)
+        expect(await service.startTask(input, 'workspace-a')).toMatchObject({
+          success: false,
+          error: { message: expect.stringContaining('未授权') },
+        })
+        expect(acquire).not.toHaveBeenCalled()
+        acquire.mockRejectedValueOnce(new Error('stop at queue'))
+        await expect(service.startTask(input, 'workspace-a')).rejects.toThrow('stop at queue')
+        expect(confirmSubmission).toHaveBeenCalledTimes(2)
+        expect(acquire).toHaveBeenCalledWith(
+          affairId,
+          'workspace-a',
+          retry,
+          undefined,
+          expect.any(Function),
+        )
+        const guard = (acquire.mock.calls[0] as unknown[])[4] as () => boolean
+        expect(guard()).toBe(true)
+        affair.updatedAt = 'changed'
+        expect(guard()).toBe(false)
+      } finally {
+        service.dispose()
+      }
+    },
+  )
+
+  it.each(['csdn', 'bilibili'] as const)(
+    'reconfirms a carried unused %s retry even without new retry input',
+    async (adapterId) => {
+      const { service, affairId, confirmSubmission, webAffairService } = createResumeHarness({
+        draftUrl: 'https://mp.csdn.net/mp_blog/creation/editor/164148817',
+        visibleUrl: 'https://mp.csdn.net/',
+        publicationStatus: 'result-unknown',
+      })
+      const state = webAffairService.getProjectSnapshot().data.affairs[0].articlePublishing
+      Object.assign(state, {
+        adapterId,
+        composer: { allowPublish: true },
+        sideEffects: [
+          {
+            kind: 'publish',
+            key: 'old',
+            status: 'result-unknown',
+            executionGeneration: 1,
+            dispatchedAt: '2026-09-01T00:00:00Z',
+          },
+        ],
+        [adapterId + 'Retry']: {
+          attemptId: state.execution.currentAttemptId,
+          executionGeneration: 2,
+          previousEffectKey: 'old',
+          draftId: state.draft!.platformDraftId,
+        },
+      })
+      state.execution.currentGeneration = 2
+      confirmSubmission.mockResolvedValueOnce(false)
+      try {
+        expect(
+          await service.startTask({ workspaceRef: WORKSPACE_REF, affairId }, 'workspace-a'),
+        ).toMatchObject({ success: false, error: { message: expect.stringContaining('未授权') } })
+        expect(confirmSubmission).toHaveBeenCalledOnce()
+        expect(webAffairService.acquireArticlePublishingAttempt).not.toHaveBeenCalled()
+      } finally {
+        service.dispose()
+      }
+    },
+  )
+
+  it.each([{ publishHold: { heldAt: 'now' } }, { composer: { allowPublish: false } }])(
+    'skips native confirmation for preparation only %o',
+    async (state) => {
+      const { service, affairId, confirmSubmission, webAffairService } = createResumeHarness({
+        draftUrl: 'https://mp.csdn.net/mp_blog/creation/editor/164148817',
+        visibleUrl: 'https://mp.csdn.net/',
+      })
+      Object.assign(webAffairService.getProjectSnapshot().data.affairs[0].articlePublishing, state)
+      webAffairService.acquireArticlePublishingAttempt.mockRejectedValueOnce(
+        new Error('stop at queue'),
+      )
+      try {
+        await expect(
+          service.startTask({ workspaceRef: WORKSPACE_REF, affairId }, 'workspace-a'),
+        ).rejects.toThrow('stop at queue')
+        expect(confirmSubmission).not.toHaveBeenCalled()
+      } finally {
+        service.dispose()
+      }
+    },
+  )
+
   it.each([
     ['https://blog.csdn.net/test-user/article/details/164148817', true],
     ['https://blog.csdn.net/test-user/article/details/999999', false],
@@ -210,6 +318,7 @@ describe('ArticlePublishingService', () => {
         { workspaceRef: WORKSPACE_REF, affairId: harness.affairId },
         '11111111-1111-4111-8111-111111111111',
       )
+      expect(harness.confirmSubmission).not.toHaveBeenCalled()
       const input = harness.draftRecoveryCoordinator.recoverExactPublication.mock.calls[0]?.[0]
       expect(input).toBeDefined()
       expect(input).toHaveProperty('expectedPlatformAccountId', 'csdn:test-user')
@@ -310,6 +419,7 @@ describe('ArticlePublishingService', () => {
           success: false,
           error: { message: expect.stringContaining('公开结果暂不可核验') },
         })
+        expect(harness.confirmSubmission).not.toHaveBeenCalled()
         expect(harness.draftRecoveryCoordinator.recoverExactPublication).toHaveBeenCalledWith(
           expect.objectContaining({
             expectedPlatformAccountId: 'csdn:test-user',
@@ -532,6 +642,7 @@ describe('ArticlePublishingService', () => {
       webAffairService as never,
       async (path) => path,
       {
+        confirmSubmission: async () => true,
         getAgentBridge: () => agentBridge as never,
         getBrowserManager: () => browserManager as never,
         getBrowserTaskRuntime: () => browserTaskRuntime as never,
@@ -1671,6 +1782,7 @@ function createResumeHarness(options: {
   }
   const resumedAffair = {
     id: affairId,
+    updatedAt: '2026-09-01T00:00:00.000Z',
     kind: 'article-publishing',
     title: 'Article',
     flow: { nodes: [{ id: nodeId }] },
@@ -1939,11 +2051,13 @@ function createResumeHarness(options: {
       observedAt: '2026-09-01T00:00:02.000Z',
     })),
   }
+  const confirmSubmission = vi.fn(async () => true)
   const service = new ArticlePublishingService(
     fileService as never,
     webAffairService as never,
     async (path) => path,
     {
+      confirmSubmission,
       getAgentBridge: () => agentBridge as never,
       getBrowserManager: () => browserManager as never,
       getBrowserTaskRuntime: () => browserTaskRuntime as never,
@@ -1972,6 +2086,7 @@ function createResumeHarness(options: {
   }
   return {
     affairId,
+    confirmSubmission,
     service,
     browserManager,
     agentBridge,

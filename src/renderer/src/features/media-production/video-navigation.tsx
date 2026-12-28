@@ -1,3 +1,4 @@
+import { useBoundTab } from '../agent-conversations/bound-tab-context'
 import { getMediaProjectDraft } from './media-project-draft-registry'
 import { create } from 'zustand'
 import { createPortal } from 'react-dom'
@@ -264,7 +265,31 @@ export async function chooseMaterial(
   return result.canceled ? undefined : result.filePaths[0]
 }
 
+function videoTarget(root: string, projectId: string, versionId: string) {
+  const binding = useBoundTab.getState()
+  const video = binding?.video?.()
+  const id = binding?.conversationId
+  const current = () =>
+    useBoundTab.getState() === binding &&
+    !!binding?.current() &&
+    binding.phase === 'ready' &&
+    useAgentStore.getState().activeConversationId === id
+  if (
+    !id ||
+    !current() ||
+    binding?.workspacePath !== root ||
+    video?.projectId !== projectId ||
+    video.versionId !== versionId
+  ) {
+    useToastStore.getState().show('请先核对当前视频工程专属会话', 'info')
+    return
+  }
+  return { id, current }
+}
+
 export async function askVideoAgent(options: {
+  projectId: string
+  versionId: string
   root: string
   directory: string
   versionLabel: string
@@ -272,11 +297,12 @@ export async function askVideoAgent(options: {
   focusHint?: string
   intent: string
 }) {
+  const target = videoTarget(options.root, options.projectId, options.versionId)
+  if (!target) return
+  const { id, current } = target
   const store = useAgentStore.getState()
-  const id = store.activeConversationId
   const conversation = store.conversations[id]
-  if (!conversation) return useToastStore.getState().show('请先在右侧开启项目会话', 'info')
-
+  if (!conversation) return
   await mountFileResource(
     {
       id: 'file:' + options.directory + '/video-project.json',
@@ -287,12 +313,14 @@ export async function askVideoAgent(options: {
     },
     id,
     options.root,
+    current,
   )
+  if (!current() || useAgentStore.getState().conversations[id]?.input !== conversation.input) return
 
   const draft = parsePastedText(conversation.input)
-  const header = `[${options.versionLabel} · ${options.viewMode === 'outline' ? '大纲' : '视频'}${
+  const header = `[预填时版本 ${options.versionLabel} · ${options.viewMode === 'outline' ? '大纲' : '视频'}${
     options.focusHint ? ' · ' + options.focusHint : ''
-  }]`
+  }，发送前请核对当前版本]`
   const text = [
     header,
     draft.body.trim() || options.intent,
@@ -307,9 +335,11 @@ export async function suggestRecordingCut(
   root: string,
   directory: string,
   shorten: boolean,
-  context?: { versionLabel?: string; focusHint?: string },
+  context: { projectId: string; versionId: string; versionLabel?: string; focusHint?: string },
 ) {
   await askVideoAgent({
+    projectId: context.projectId,
+    versionId: context.versionId,
     root,
     directory,
     versionLabel: context?.versionLabel ?? '当前版本',
@@ -321,10 +351,9 @@ export async function suggestRecordingCut(
   })
 }
 
-export async function citeFile(root: string, path: string) {
-  const conversationId = useAgentStore.getState().activeConversationId
-  if (!useAgentStore.getState().conversations[conversationId])
-    return useToastStore.getState().show('请在右侧开启会话后再引用', 'info')
+export async function citeFile(root: string, path: string, projectId: string, versionId: string) {
+  const target = videoTarget(root, projectId, versionId)
+  if (!target) return
   await mountFileResource(
     {
       id: 'file:' + path,
@@ -333,9 +362,11 @@ export async function citeFile(root: string, path: string) {
       detail: path,
       ref: { type: 'file', path },
     },
-    conversationId,
+    target.id,
     root,
+    target.current,
   )
+  if (!target.current()) return
   useUIStore.getState().setAgentPanelMode('right', 'user')
   useToastStore.getState().show('已添加到当前会话资源栏', 'success')
 }

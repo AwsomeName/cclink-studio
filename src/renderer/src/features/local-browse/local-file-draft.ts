@@ -1,5 +1,4 @@
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { workTaskTitleFromPath } from '../work-task/work-task-actions'
 import { getFileIcon } from '../../components/sidebar/file-tree-icons'
 import { getTabTypeForFile } from '../../utils/model-files'
@@ -23,7 +22,7 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
     }
   }
   if (format === 'html') return buildHtmlBrowserTabDraft(node.path, node.name)
-  if (workspacePath && (isWorkTaskPath(node.name) || isLongtermPath(node.name))) {
+  if (workspacePath && isWorkTaskPath(node.name)) {
     return {
       type: 'work-task',
       title: workTaskTitleFromPath(node.path),

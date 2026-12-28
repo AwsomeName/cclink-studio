@@ -147,7 +147,7 @@ cclink-studio/
 │   │   ├── terminal/           # local terminal execution
 │   │   ├── update/             # app update check, download and install
 │   │   ├── web-affairs/        # web affairs and article publishing state
-│   │   ├── work-task/          # .work.md / .longterm.md work modes
+│   │   ├── work-task/          # .work.md work modes and project affairs
 │   │   └── workspace/          # workspace state and brief (other domains omitted)
 │   ├── preload/                # contextBridge API
 │   ├── renderer/               # React UI

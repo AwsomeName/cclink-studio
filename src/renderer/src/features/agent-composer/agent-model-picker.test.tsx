@@ -23,28 +23,6 @@ function ToolbarHarness({ model }: { model: AgentComposerModelControl }) {
       model={model}
       loading={model.running}
       permissionMode="full"
-      roles={[
-        {
-          roleId: 'default',
-          version: 1,
-          isLatest: true,
-          createdAt: 0,
-          contentHash: 'test-hash',
-          label: '通用助手',
-          description: '通用',
-          icon: 'assistant',
-          source: 'builtin',
-          archived: false,
-          goals: [],
-          suitableFor: [],
-          unsuitableFor: [],
-          instructions: [],
-          boundaries: [],
-          examples: [],
-          recommendedSkillRefs: [],
-        },
-      ]}
-      roleRef={{ roleId: 'default', version: 1 }}
       sendButton={<button type="button">发送</button>}
     />
   )
@@ -79,7 +57,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     container.remove()
   })
 
-  it('places the model button right after the role button and separates session pick from set-default', async () => {
+  it('places the model button right after the permission button and separates session pick from set-default', async () => {
     listModels.mockResolvedValue({
       runtimeKey: 'agy',
       status: 'ready',
@@ -121,7 +99,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     const actions = Array.from(container.querySelectorAll('[data-agent-action]')).map((el) =>
       el.getAttribute('data-agent-action'),
     )
-    expect(actions.indexOf('modelPicker')).toBe(actions.indexOf('role') + 1)
+    expect(actions.indexOf('modelPicker')).toBe(actions.indexOf('permissionMode') + 1)
 
     const trigger = container.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
     expect(trigger.textContent).toContain('默认模型')

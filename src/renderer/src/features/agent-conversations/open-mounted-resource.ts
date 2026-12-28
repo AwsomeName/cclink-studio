@@ -4,7 +4,6 @@ import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useToastStore } from '../../components/common/Toast'
 import { openFileRangeResource } from '../markdown/markdown-navigation'
-import { openOwnerAffair } from '../owner/owner-workbench'
 import { revealInFileTree } from '../workspace-open/diary-files'
 
 /**
@@ -14,7 +13,6 @@ import { revealInFileTree } from '../workspace-open/diary-files'
 export function openMountedResource(resource: AgentMountedResource): void {
   switch (resource.kind) {
     case 'owner-affair':
-      if (resource.ref.affairId) openOwnerAffair(resource.ref.affairId)
       return
     case 'file-range':
       openFileRangeResource(resource)

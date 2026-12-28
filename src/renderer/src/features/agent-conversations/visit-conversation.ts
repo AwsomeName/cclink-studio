@@ -57,15 +57,7 @@ export async function visitConversation(
     )
       throw Error('来源会话已变化或已不可用，请重新查看后台工作')
   }
-  if (id.startsWith('owner-desk-')) {
-    const target = captureActiveWorkspaceTarget()
-    const desk = await import('../owner/owner-workbench')
-    if (!isWorkspaceTargetCurrent(target)) throw Error('工作区已切换，请重试')
-    if (origin) check()
-    useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
-    await desk.openOwnerDesk(id.slice('owner-desk-'.length))
-    return
-  }
+  if (id.startsWith('owner-')) return
   check()
   const current = () => useWorkspaceStore.getState().activeWorkspaceRef
   if (c.hubSource) {

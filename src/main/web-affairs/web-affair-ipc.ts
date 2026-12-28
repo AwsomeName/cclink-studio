@@ -214,8 +214,24 @@ export function registerWebAffairIpc(
     webAffairsIpcContracts.startAttempt,
     trustedRendererGuard,
     async (_event, input) =>
-      invokeScoped(input, getService, getWorkspaceStateService, (service, workspaceId) =>
-        service.startAttempt(input, workspaceId),
+      invokeScoped<WebAffair>(
+        input,
+        getService,
+        getWorkspaceStateService,
+        (service, workspaceId) => {
+          const snapshot = service.getProjectSnapshot(workspaceId)
+          if (!snapshot.success) return snapshot
+          if (
+            snapshot.data.affairs.some(
+              (a) => a.id === input.affairId && a.kind === 'article-publishing',
+            )
+          )
+            return {
+              success: false,
+              error: { code: 'INVALID_INPUT', message: '请从原发布任务核对稿件和发布授权' },
+            }
+          return service.startAttempt(input, workspaceId)
+        },
       ),
   )
   registerTrustedIpcContract(

@@ -8,6 +8,7 @@ import {
   discardTaskEdits,
   readTaskEdits,
 } from '../features/scheduled-tasks/scheduled-task-draft-registry'
+import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { manuscriptPath, type WritingTabRef } from '@shared/promotion-writing'
 import { validPromotion } from '../features/promotion/promotion-stages'
@@ -90,6 +91,22 @@ function normalizeDesktopIdentityTab(tab: Tab): Tab {
   return desktopIdentity ? { ...rest, desktopIdentity } : rest
 }
 
+function legacyTaskTab<T extends OpenTabOptions | Tab>(tab: T): T {
+  if (tab.type !== 'work-task' || !tab.filePath || tab.remoteFile || !isLongtermPath(tab.filePath))
+    return tab
+  return {
+    ...tab,
+    type: 'editor',
+    title: tab.filePath.split(/[\\/]/).at(-1) || tab.title,
+    icon: '📄',
+    workTaskDraft: undefined,
+    initialContent: undefined,
+    dirty: false,
+  }
+}
+function obsoleteTaskForm(tab: OpenTabOptions | Tab) {
+  return tab.type === 'work-task' && !tab.filePath && String(tab.workTaskDraft?.kind) === 'longterm'
+}
 function normalizeFileTab(tab: Tab): Tab {
   // 远程文件只能由远程查看器读取；按扩展名改成本地 file-preview 会走本地 fs:renderFile。
   // 旧版本已被改坏的 Tab 仍保留 remoteFile，这里一并改回 remote-file。
@@ -107,6 +124,7 @@ function normalizeFileTab(tab: Tab): Tab {
       remoteFile: { ...tab.remoteFile, line: undefined },
     }
   }
+  tab = legacyTaskTab(tab)
   if (tab.localOpenError || tab.localPreviewReason) return tab
   if (tab.type === 'editor' && tab.filePath && isMarkdownDocumentPath(tab.filePath))
     return { ...tab, editorPresentation: undefined }
@@ -272,7 +290,7 @@ function isRestorableMessageImageTab(tab: Tab): boolean {
   return Boolean(normalized && (normalized.assetId || normalized.sourceUrl))
 }
 
-function normalizePersistedTab(tab: Tab): Tab {
+export function normalizePersistedTab(tab: Tab): Tab {
   const {
     browserSaveError: _error,
     fromGlobalSearch: _fromSearch,
@@ -283,6 +301,11 @@ function normalizePersistedTab(tab: Tab): Tab {
   const messageImage = normalizeMessageImage(rawMessageImage)
   return {
     ...persisted,
+    ...(tab.scheduledTask?.prefill
+      ? {
+          scheduledTask: { taskId: tab.scheduledTask.taskId, draftKey: tab.scheduledTask.draftKey },
+        }
+      : {}),
     ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
     dirty: false,
     webResourceRef: tab.webResourceRef ? { accountId: tab.webResourceRef.accountId } : undefined,
@@ -328,9 +351,10 @@ function normalizeTabsSnapshot(
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
     // 旧快照未绑定的页面在首次创建 View 前申请可保存环境；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
+    .filter((tab) => !obsoleteTaskForm(tab))
     .filter((tab) => tab.tabScope === undefined && tab.type !== 'project-hub' && !tab.hubPath)
-    // 早期开发版曾把个人微信保存为项目标签，升级后不再恢复空白页。
-    .filter((tab) => String(tab.type) !== 'wechat-inbox')
+    // 已移除的工作台页面不再恢复为空白标签。
+    .filter((tab) => !['wechat-inbox', 'agent-role', 'agent-profile'].includes(tab.type))
     .filter((tab) => {
       const target = workspaceRef ?? (tab.remoteFile ? tab.workspaceRef : undefined)
       return target ? tabMatchesWorkspace(tab, target) : !tab.remoteFile
@@ -365,16 +389,6 @@ function normalizeTabsSnapshot(
     const key = homeKey(tab)
     if (!homes.has(key) || tab.id === parsed.activeTabId) homes.set(key, tab)
   }
-  // Old snapshots can contain both a board and settings for the same Bot.
-  const botKey = (tab: Tab) =>
-    tab.type === 'owner' && tab.ownerAffair?.ownerId && !tab.ownerAffair.affairId
-      ? JSON.stringify([homeKey(tab), tab.ownerAffair.ownerId])
-      : null
-  const botPages = new Map<string, Tab>()
-  for (const tab of restored) {
-    const key = botKey(tab)
-    if (key && (!botPages.has(key) || tab.id === parsed.activeTabId)) botPages.set(key, tab)
-  }
   const writingPages = new Map<string, Tab>()
   const pageKey = (tab: Tab) => JSON.stringify([homeKey(tab), writingKey(tab.writing)])
   for (const tab of restored) {
@@ -394,15 +408,7 @@ function normalizeTabsSnapshot(
         ? { ...tab, dirty: Boolean(tab.writing.outline || tab.writing.body) }
         : tab,
     )
-    .filter((tab) => {
-      const key = botKey(tab)
-      return !key || botPages.get(key) === tab
-    })
-    .map((tab) =>
-      botKey(tab) && tab.icon === '⚙'
-        ? { ...tab, icon: '◉', title: tab.title.replace(/ · 设置$/, '') }
-        : tab,
-    )
+    .filter((tab) => String(tab.type) !== 'owner')
     .filter((tab) => tab.type !== 'workspace-home' || homes.get(homeKey(tab)) === tab)
     .map((tab) =>
       tab.type === 'workspace-home'
@@ -523,16 +529,12 @@ interface OpenTabOptions {
   articlePublishing?: Tab['articlePublishing']
   promotionStage?: Tab['promotionStage']
   writing?: WritingTabRef
-  /** 内置 Agent 角色定义详情 */
-  agentRole?: Tab['agentRole']
   /** 宣发视频工程详情 */
   mediaProject?: Tab['mediaProject']
   companyWorkspace?: Tab['companyWorkspace']
   companyAccounts?: Tab['companyAccounts']
   /** 新建短工作表单的初始资源 */
   workTaskDraft?: Tab['workTaskDraft']
-  /** Owner 事务 Tab */
-  ownerAffair?: Tab['ownerAffair']
   /** 强制新建，跳过所有去重 */
   forceNew?: boolean
   /** 显式指定 Tab 归属；缺省使用当前工作空间。 */
@@ -631,15 +633,8 @@ interface TabState {
   updateTabScheduledTask: (id: string, scheduledTask: NonNullable<Tab['scheduledTask']>) => void
   /** 新事务草稿和持久事务共用同一 Tab；创建成功后原地绑定事务。 */
   updateTabWebAffair: (id: string, webAffair: NonNullable<Tab['webAffair']>) => void
-  /**
-   * 新建事务 Tab 提交成功后原地转成这件事务的 Tab（位置不变）。该事务已有 Tab 时关闭表单并切过去。
-   * 表单 Tab 已不在（提交期间被关闭）时返回 false，由调用方另开。
-   */
-  promoteOwnerDraftTab: (id: string, affairId: string, title: string) => boolean
   setWorkTaskDraft: (id: string, draft: Tab['workTaskDraft']) => void
-  /** 保存新建事务表单的草稿；null 清除。 */
-  setOwnerDraft: (id: string, draft: Tab['ownerDraft'] | null) => void
-  /** 从“最近关闭”恢复：补回 openTab 不接收的展示字段（远程桌面目标、布局、Owner 草稿等）。 */
+  /** 从“最近关闭”恢复：补回 openTab 不接收的展示字段（远程桌面目标、布局等）。 */
   restoreTabFields: (
     id: string,
     fields: Pick<
@@ -650,7 +645,6 @@ interface TabState {
       | 'desktopDisplay'
       | 'workbenchLayout'
       | 'editorPresentation'
-      | 'ownerDraft'
     >,
   ) => void
   /** 新建文章发布页保存后原地绑定唯一持久事务。 */
@@ -683,13 +677,6 @@ interface TabState {
     value: unknown,
     options?: { preserveTabIds?: string[]; workspaceRef?: WorkspaceRef },
   ) => void
-}
-
-/** Identity of an Owner workbench Tab: an affair, a Bot board, or one of the home views. */
-function ownerTabKey(ref: Tab['ownerAffair']): string {
-  if (ref?.affairId) return 'affair:' + ref.affairId
-  if (ref?.ownerId) return 'owner:' + ref.ownerId
-  return 'home:' + (ref?.home ?? 'list')
 }
 
 export const useTabStore = create<TabState>((set, get) => ({
@@ -779,6 +766,8 @@ export const useTabStore = create<TabState>((set, get) => ({
     ),
 
   openTab: (input) => {
+    if (obsoleteTaskForm(input)) return
+    input = legacyTaskTab(input)
     const {
       type,
       hubPath,
@@ -813,12 +802,10 @@ export const useTabStore = create<TabState>((set, get) => ({
       articlePublishing,
       promotionStage,
       writing,
-      agentRole,
       mediaProject,
       companyWorkspace,
       companyAccounts,
       workTaskDraft,
-      ownerAffair,
       forceNew,
       workspaceRef,
     } = input
@@ -899,41 +886,6 @@ export const useTabStore = create<TabState>((set, get) => ({
             tabs: state.tabs.map((tab) => (tab === existing ? { ...tab, hubPath, title } : tab)),
           }
       }
-      // 角色配置在当前工作空间内唯一。点击不同角色只切换该视图的查看目标，
-      // 即使调用方传入 forceNew 也不能创建第二个角色配置 Tab。
-      if (type === 'agent-role' && agentRole) {
-        const existing =
-          scoped.find((tab) => tab.id === state.activeTabId && tab.type === 'agent-role') ??
-          scoped.find((tab) => tab.type === 'agent-role')
-        if (existing) {
-          if (
-            existing.dirty &&
-            (existing.agentRole?.roleId !== agentRole.roleId ||
-              existing.agentRole.version !== agentRole.version)
-          ) {
-            return { activeTabId: existing.id }
-          }
-          const nextTabs = state.tabs
-            .filter(
-              (tab) =>
-                tab.type !== 'agent-role' ||
-                !belongsToWorkspace(tab, key) ||
-                tab.id === existing.id,
-            )
-            .map((tab) =>
-              tab.id === existing.id
-                ? {
-                    ...tab,
-                    title,
-                    icon,
-                    agentRole,
-                  }
-                : tab,
-            )
-          return { tabs: nextTabs, activeTabId: existing.id }
-        }
-      }
-
       // 同一本机目录只保留一个文件夹标签。
       if (type === 'folder-browser' && folderBrowser) {
         const existing = scoped.find(
@@ -987,20 +939,6 @@ export const useTabStore = create<TabState>((set, get) => ({
                       companyAccounts: companyAccounts ?? tab.companyAccounts,
                     }
                   : tab,
-              ),
-              activeTabId: existing.id,
-            }
-        }
-        // A Bot's board and settings share a tab. Individual affairs retain their own tabs.
-        if (type === 'owner') {
-          const key = ownerTabKey(ownerAffair)
-          const existing = scoped.find(
-            (tab) => tab.type === 'owner' && ownerTabKey(tab.ownerAffair) === key,
-          )
-          if (existing)
-            return {
-              tabs: state.tabs.map((tab) =>
-                tab.id === existing.id ? { ...tab, title, ownerAffair } : tab,
               ),
               activeTabId: existing.id,
             }
@@ -1238,12 +1176,10 @@ export const useTabStore = create<TabState>((set, get) => ({
               ...(writing ? { writing, dirty: Boolean(writing.outline || writing.body) } : {}),
             }
           : {}),
-        agentRole,
         mediaProject,
         companyWorkspace,
         companyAccounts,
         ...(workTaskDraft ? { workTaskDraft } : {}),
-        ...(ownerAffair ? { ownerAffair } : {}),
       }
       return {
         tabs:
@@ -1650,40 +1586,6 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, webAffair } : tab)),
     })),
 
-  promoteOwnerDraftTab: (id, affairId, title) => {
-    const state = get()
-    const draft = state.tabs.find((tab) => tab.id === id)
-    const key = workspaceRefKey(currentTabWorkspace())
-    if (
-      !draft ||
-      !belongsToWorkspace(draft, key) ||
-      draft.type !== 'owner' ||
-      draft.ownerAffair?.home !== 'new'
-    )
-      return false
-    const existing = state.tabs.find(
-      (tab) =>
-        tab.id !== id &&
-        belongsToWorkspace(tab, key) &&
-        tab.type === 'owner' &&
-        tab.ownerAffair?.affairId === affairId,
-    )
-    if (existing) {
-      set({ tabs: state.tabs.filter((tab) => tab.id !== id), activeTabId: existing.id })
-      return true
-    }
-    set({
-      // Replaced whole: a leftover home: 'new' would bring the form back after a restart.
-      tabs: state.tabs.map((tab) => {
-        if (tab.id !== id) return tab
-        const { ownerDraft: _sent, ...rest } = tab
-        return { ...rest, title, ownerAffair: { affairId }, dirty: false }
-      }),
-      activeTabId: id,
-    })
-    return true
-  },
-
   restoreTabFields: (id, fields) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => {
@@ -1698,7 +1600,6 @@ export const useTabStore = create<TabState>((set, get) => ({
           !isMarkdownDocumentPath(tab.remoteFile?.path ?? tab.filePath ?? '')
         )
           next.editorPresentation = fields.editorPresentation
-        if (fields.ownerDraft) next.ownerDraft = fields.ownerDraft
         return normalizeDesktopIdentityTab(
           fields.desktopIdentity ? { ...next, desktopIdentity: fields.desktopIdentity } : next,
         )
@@ -1710,14 +1611,6 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((tab) =>
         tab.id === id && tab.type === 'work-task' ? { ...tab, workTaskDraft } : tab,
       ),
-    })),
-  setOwnerDraft: (id, draft) =>
-    set((state) => ({
-      tabs: state.tabs.map((tab) => {
-        if (tab.id !== id) return tab
-        const { ownerDraft: _old, ...rest } = tab
-        return draft ? { ...rest, ownerDraft: draft } : rest
-      }),
     })),
 
   updateTabArticlePublishing: (id, articlePublishing) =>
@@ -1833,15 +1726,6 @@ export const useTabStore = create<TabState>((set, get) => ({
       options?.workspaceRef ?? (active.kind === 'global' ? undefined : active),
     )
     if (!next) return
-    const legacy = next.tabs.filter(
-      (tab) => tab.type === 'owner' && tab.ownerAffair?.home === 'settings',
-    )
-    if (legacy.length) {
-      next.tabs = next.tabs.filter((tab) => !legacy.includes(tab))
-      if (legacy.some((tab) => tab.id === next.activeTabId))
-        next.activeTabId = next.tabs[0]?.id ?? null
-      useAppPageStore.getState().openSettings('owner-defaults')
-    }
     set((state) => {
       const incomingIds = new Set(next.tabs.map((tab) => tab.id))
       const preserveTabIds = new Set(options?.preserveTabIds ?? [])

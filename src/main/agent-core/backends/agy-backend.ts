@@ -226,7 +226,7 @@ export class AgyBackend extends AcpChatBackend {
       this.announceSession(sessionId, !!previous)
       settled = true
       const first = [
-        o.agentProfile?.systemInstructions,
+        o.studioInstructions,
         project
           ? `当前 Studio 项目根目录为 ${cwd}。`
           : `当前会话没有绑定项目，工作目录为 ${cwd}。访问其他位置请使用绝对路径。`,
@@ -318,7 +318,6 @@ export class AgyBackend extends AcpChatBackend {
       request.toolName,
       params,
       cwd,
-      undefined,
       machineAccess,
       !machineAccess && this.host.hasFullLocalAccess(context),
     )

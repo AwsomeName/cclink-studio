@@ -340,6 +340,12 @@ try {
   pass('客户与售后记录进入首页待办，回复后离开待办')
   await page.getByRole('button', { name: '去推广', exact: true }).click()
   await page.getByRole('heading', { name: '推广', exact: true }).waitFor()
+  await page.locator('.company-promote-nav').getByRole('button', { name: '宣发投递' }).click()
+  await page.getByLabel('选择定稿').waitFor()
+  assert(
+    (await page.getByRole('button', { name: '新建文章发布', exact: true }).count()) === 0,
+    '公司推广仍显示未选稿即可新建文章发布的入口',
+  )
   await page.getByText(publication.title, { exact: true }).first().waitFor()
   await page.screenshot({ path: join(runDir, 'company-promote.png'), fullPage: true })
   await page

@@ -13,8 +13,7 @@ import type { RestartResume, ResumeAttempt } from '../session-delegation/restart
 import type { AgentBridge } from '../agent/agent-bridge'
 import { AgentMessageImageStore } from '../agent/agent-message-image-store'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
-import type { AgentRoleRegistry } from '../agent/agent-role-registry'
-import { listBuiltinAgentRoles } from '../agent/agent-profile-registry'
+import type { BuiltinAgentSkillRegistry } from '../agent/agent-skill-registry'
 import { listBuiltinAgentSkills } from '../agent/agent-skill-registry'
 import type { PermissionManager } from '../mcp/permission'
 import type { SettingsService } from '../settings/settings-service'
@@ -24,7 +23,6 @@ import type {
   AgentCapabilityStatus,
   AgentConversationContinuity,
   AgentSendMessageInput,
-  AgentSendResource,
   AgentSendMessagePayload,
   AgentToolModuleStatus,
 } from '../../shared/ipc/agent'
@@ -38,12 +36,6 @@ import {
   agentIpcContracts as agentIpc,
   agentMcpIpcContracts as agentMcpIpc,
 } from '../../shared/ipc/agent-contract'
-import {
-  createDefaultAgentConversationConfiguration,
-  type AgentConversationConfiguration,
-  type AgentRoleRef,
-} from '../../shared/agent-role'
-import { legacyAgentProfileRefToRoleRef } from '../../shared/agent-profile'
 
 interface AgentIpcDeps {
   resumptions?: RestartResume
@@ -53,8 +45,7 @@ interface AgentIpcDeps {
   trustedRendererGuard: TrustedRendererGuard
   getAgentBridge: () => AgentBridge | null
   getAgentRuntimeStateStore?: () => AgentRuntimeStateStore | null
-  getAgentRoleRegistry?: () => AgentRoleRegistry | null
-  getDefaultAgentRoleRef?: () => AgentRoleRef
+  getAgentSkillRegistry?: () => BuiltinAgentSkillRegistry | null
   permissionManager: PermissionManager
   resolveSessionView?: (
     response: import('../../shared/ipc/agent-session-view').SessionViewResponse,
@@ -71,12 +62,6 @@ interface AgentIpcDeps {
   getCapabilities?: () => AgentCapabilityStatus[]
   getToolModules?: () => AgentToolModuleStatus[]
   getActiveLocalWorkspace: () => ActiveLocalWorkspaceSnapshot
-  resolveAffairReference: (
-    affairId: string,
-    conversationId: string,
-    workspace: WorkspaceRef,
-  ) => Promise<NonNullable<AgentSendResource['ref']['affair']>>
-  ownerDeskPath: (ownerId: string) => Promise<string>
   /** ADR 0060: decides whether this user message may use the whole machine. */
   issueMachineAccess?: (
     conversationId: string,
@@ -94,14 +79,6 @@ interface AgentIpcDeps {
 
 function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessagePayload {
   if (typeof input === 'string') return { message: input }
-  const configuration: AgentConversationConfiguration | undefined = input.configuration
-    ? input.configuration
-    : input.profileRef
-      ? createDefaultAgentConversationConfiguration(
-          0,
-          legacyAgentProfileRefToRoleRef(input.profileRef),
-        )
-      : undefined
   return {
     message: input.message,
     delegationResume: input.delegationResume,
@@ -120,7 +97,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
       typeof input.sessionCompatibilityFingerprint === 'string'
         ? input.sessionCompatibilityFingerprint
         : undefined,
-    configuration,
+    configuration: input.configuration,
     workspaceRef: input.workspaceRef,
     continuity: normalizeContinuity(input.continuity),
     reviewContext: input.reviewContext,
@@ -182,18 +159,13 @@ function normalizeContinuity(value: unknown): AgentConversationContinuity | unde
 }
 
 async function bindTrustedConversationWorkspace(
-  deps: Pick<AgentIpcDeps, 'getActiveLocalWorkspace' | 'resolveLocalWorkspace' | 'ownerDeskPath'>,
+  deps: Pick<AgentIpcDeps, 'getActiveLocalWorkspace' | 'resolveLocalWorkspace'>,
   bindings: Map<string, WorkspaceRef>,
   conversationId: string,
   requested: WorkspaceRef | undefined,
   deferLocalBinding = false,
 ): Promise<WorkspaceRef> {
-  const isDesk = conversationId.startsWith('owner-desk-')
-  if (isDesk) {
-    const path = await deps.ownerDeskPath(conversationId.slice('owner-desk-'.length))
-    if (requested?.kind !== 'local' || requested.path !== path)
-      throw Error('此 Bot 的主聊天属于项目「' + path + '」，请从 Bot 入口重新打开')
-  }
+  if (conversationId.startsWith('owner-')) throw Error('旧版 Bot 会话已停用')
   const existing = bindings.get(conversationId)
   if (requested?.kind === 'remote') {
     throw new Error('远程工作区不能绑定到本地 Agent 会话')
@@ -227,8 +199,6 @@ async function bindTrustedConversationWorkspace(
   if (!candidate.valid || !candidate.workspacePath || !current.valid || !current.workspacePath) {
     throw new Error('当前 Agent 工作空间不可用')
   }
-  if (isDesk && candidate.workspacePath !== requestedPath)
-    throw Error('Bot 所在项目的真实路径已变化，请重新核对项目')
   if (candidate.workspacePath !== current.workspacePath) {
     throw new Error('Agent 请求的工作空间与主进程当前工作空间不一致')
   }
@@ -274,6 +244,11 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   const requireAgentBridge = (): AgentBridge | null => deps.getAgentBridge()
   const requireMcpClientMgr = (): McpClientManager | null => deps.getMcpClientMgr()
   const permissionManager = deps.permissionManager
+  handle(agentIpc.selectRuntime, async () => {
+    const bridge = requireAgentBridge()
+    if (!bridge) throw Error('Agent 服务未就绪')
+    return (await bridge.selectAgentForNewSession()).binding
+  })
 
   handle(agentIpc.saveMessageImages, async (_event, conversationId, images) => {
     try {
@@ -374,7 +349,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     }
     const resolvedConversationId =
       typeof conversationId === 'string' ? conversationId : 'agent-default'
-    let resources = payload.resources
+    const resources = payload.resources
     let trustedWorkspaceRef: WorkspaceRef
     try {
       trustedWorkspaceRef = await bindTrustedConversationWorkspace(
@@ -384,35 +359,13 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         payload.workspaceRef,
         !!resume,
       )
-      if (resources?.some((r) => r.kind === 'owner-affair')) {
-        const invalidAffairIds: string[] = []
-        let referenceError = ''
-        resources = await Promise.all(
-          resources.map(async (r) => {
-            if (r.kind !== 'owner-affair') return r
-            const affairId = r.ref.affairId!
-            try {
-              const affair = await deps.resolveAffairReference(
-                affairId,
-                resolvedConversationId,
-                trustedWorkspaceRef,
-              )
-              return {
-                id: 'owner-affair:' + affairId,
-                kind: r.kind,
-                label: '交办：' + affair.title,
-                ref: { type: r.kind, affairId, affair },
-              }
-            } catch (error) {
-              invalidAffairIds.push(affairId)
-              referenceError = error instanceof Error ? error.message : String(error)
-              return r
-            }
-          }),
-        )
-        if (invalidAffairIds.length)
-          return { success: false, error: referenceError, invalidAffairIds }
-      }
+      const stale = resources?.filter((r) => r.kind === 'owner-affair')
+      if (stale?.length)
+        return {
+          success: false,
+          error: '旧版交办引用已停用，请移除后重试',
+          invalidAffairIds: stale.map((r) => r.ref.affairId!),
+        }
     } catch (error) {
       return {
         success: false,
@@ -501,7 +454,6 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         busy: false,
         sessionId: null,
         sessionCompatibilityFingerprint: null,
-        profilePromptCompilerVersion: undefined,
         runtimeProvenance: null,
         ready: false,
       }
@@ -518,90 +470,16 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     )
   })
 
-  handle(agentIpc.listRoles, () => {
-    const roleRegistry = deps.getAgentRoleRegistry?.()
-    if (roleRegistry) return roleRegistry.list()
-    const agentBridge = requireAgentBridge()
-    return agentBridge?.listRoles() ?? listBuiltinAgentRoles()
-  })
-
-  handle(agentIpc.createRole, (_event, draft) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    return registry?.create(draft) ?? { success: false, error: '角色注册表未就绪' }
-  })
-
-  handle(agentIpc.updateRole, (_event, roleId, baseVersion, draft) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    return (
-      registry?.update(roleId, baseVersion, draft) ?? {
-        success: false,
-        error: '角色注册表未就绪',
-      }
-    )
-  })
-
-  handle(agentIpc.copyRole, (_event, ref) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    return registry?.copy(ref) ?? { success: false, error: '角色注册表未就绪' }
-  })
-
-  handle(agentIpc.setRoleArchived, (_event, roleId, archived) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    const defaultRoleRef = deps.getDefaultAgentRoleRef?.()
-    if (archived && defaultRoleRef?.roleId === roleId) {
-      return {
-        success: false,
-        error: '该角色是新会话默认角色；请先设置其他默认角色，再归档。',
-      }
-    }
-    return (
-      registry?.setArchived(roleId, archived) ?? {
-        success: false,
-        error: '角色注册表未就绪',
-      }
-    )
-  })
-
-  handle(agentIpc.exportRole, (_event, ref, parentDirectory) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    return (
-      registry?.export(ref, parentDirectory) ?? {
-        success: false,
-        error: '角色注册表未就绪',
-      }
-    )
-  })
-
-  handle(agentIpc.previewImportRole, (_event, roleJsonPath) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    return (
-      registry?.previewImport(roleJsonPath) ?? {
-        success: false,
-        error: '角色注册表未就绪',
-      }
-    )
-  })
-
-  handle(agentIpc.commitImportRole, (_event, token, decision) => {
-    const registry = deps.getAgentRoleRegistry?.()
-    return (
-      registry?.commitImport(token, decision) ?? {
-        success: false,
-        error: '角色注册表未就绪',
-      }
-    )
-  })
-
   handle(agentIpc.installSkill, (_event, skillId) => {
-    const registry = deps.getAgentRoleRegistry?.()
+    const registry = deps.getAgentSkillRegistry?.()
     if (!registry) throw Error('Skill 注册表未就绪')
-    return registry.skills.install(skillId)
+    return registry.install(skillId)
   })
   handle(agentIpc.listSkills, () => {
     const agentBridge = requireAgentBridge()
     return (
       agentBridge?.listSkills() ??
-      deps.getAgentRoleRegistry?.()?.skills?.list() ??
+      deps.getAgentSkillRegistry?.()?.list() ??
       listBuiltinAgentSkills()
     )
   })
@@ -739,8 +617,6 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (!agentBridge) return
     if (agentBridge.isBusy(conversationId)) throw new Error('请先结束本轮任务')
     agentBridge.resetSession(conversationId)
-    if (conversationId?.startsWith('owner-desk-'))
-      conversationWorkspaceBindings.delete(conversationId)
   })
 
   // 恢复历史会话的后端 session id

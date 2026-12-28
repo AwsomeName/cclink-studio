@@ -14,7 +14,6 @@ function failedConversation(): string {
   const store = useAgentStore.getState()
   const id = store.createConversation({
     runtime: { location: 'local', transport: 'local', workspaceRef },
-    roleRef: { roleId: 'technical-writer', version: 2 },
     mountedSkills: [{ skillId: 'review', version: 1 }],
   })
   store.setScope({ kind: 'editor' }, id)
@@ -60,7 +59,6 @@ describe('compaction recovery', () => {
     expect(state.conversations[freshId]).toMatchObject({
       runtime: source.runtime,
       runtimeBinding: source.runtimeBinding,
-      configuration: { roleRef: source.configuration.roleRef },
       mountedSkills: source.mountedSkills,
       scope: { kind: 'editor' },
       sessionId: null,

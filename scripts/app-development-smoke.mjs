@@ -1,3 +1,4 @@
+import { pinSidebarEntries, sidebarEntry } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
@@ -108,13 +109,9 @@ try {
       await openWorkspaceRef({ kind: 'local', path })
     }, target)
   await openProject(workspace)
-  const entry = page.locator('[data-capability="app-development"]').first()
-  assert.deepEqual((await page.locator('.activity-grid button').allInnerTexts()).slice(0, 4), [
-    '首页',
-    'App 开发',
-    '文件',
-    '进度',
-  ])
+  const entry = page.locator('.activity-grid [data-capability="app-development"]')
+  assert.equal(await entry.count(), 0)
+  await pinSidebarEntries(page, 'App 开发')
   await entry.click()
   const select = async (name) => {
     await page.locator('.appdev-row-name').filter({ hasText: name }).first().click()
@@ -257,7 +254,8 @@ try {
   assert.deepEqual(await hash(), initial)
   console.log('PASS: root recovery, reference source and missing reference')
   await openProject(other)
-  await entry.click()
+  assert.equal(await entry.count(), 0)
+  await (await sidebarEntry(page, 'App 开发')).click()
   await select('阅读页')
   assert.equal(await input.inputValue(), '')
   await input.fill('另一个项目')

@@ -50,20 +50,6 @@ export const agentRuntimeBindingSchema = z.discriminatedUnion('kind', [
     .strict(),
 ])
 
-export const agentProfileRefSchema = z
-  .object({
-    profileId: boundedIdentifierSchema(),
-    version: z.number().int().positive().max(1_000_000),
-  })
-  .strict()
-
-export const agentRoleRefSchema = z
-  .object({
-    roleId: boundedIdentifierSchema(),
-    version: z.number().int().positive().max(1_000_000),
-  })
-  .strict()
-
 export const agentSkillRefSchema = z
   .object({
     skillId: boundedIdentifierSchema(),
@@ -73,51 +59,9 @@ export const agentSkillRefSchema = z
 
 export const agentSkillRefsSchema = z.array(agentSkillRefSchema).max(8)
 
-export const agentRoleIconSchema = z.enum([
-  'assistant',
-  'challenger',
-  'fact-checker',
-  'product',
-  'architect',
-  'governance',
-  'rights',
-])
-
-const agentRoleTextListSchema = z.array(boundedTextSchema(2_000).trim().min(1)).max(32)
-
-export const agentRoleDraftSchema = z
-  .object({
-    label: boundedTextSchema(80).trim().min(1),
-    description: boundedTextSchema(240).trim().min(1),
-    icon: agentRoleIconSchema,
-    goals: agentRoleTextListSchema.min(1),
-    suitableFor: agentRoleTextListSchema,
-    unsuitableFor: agentRoleTextListSchema,
-    instructions: agentRoleTextListSchema.min(1),
-    boundaries: agentRoleTextListSchema.min(1),
-    examples: z
-      .array(
-        z
-          .object({
-            input: boundedTextSchema(2_000).trim().min(1),
-            focus: boundedTextSchema(2_000).trim().min(1),
-          })
-          .strict(),
-      )
-      .max(16),
-    soulMarkdown: boundedTextSchema(64 * 1024)
-      .trim()
-      .min(1)
-      .optional(),
-    recommendedSkillRefs: agentSkillRefsSchema,
-    disclaimer: boundedTextSchema(2_000).trim().min(1).optional(),
-  })
-  .strict()
-
 export const agentConversationConfigurationSchema = z
   .object({
     schemaVersion: z.literal(1),
-    roleRef: agentRoleRefSchema,
     revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     updatedAt: z.number().finite().nonnegative(),
   })
@@ -253,7 +197,6 @@ export const agentSendMessageInputSchema = z.union([
       sessionCompatibilityFingerprint:
         nullableAgentSessionCompatibilityFingerprintSchema.optional(),
       configuration: agentConversationConfigurationSchema.optional(),
-      profileRef: agentProfileRefSchema.optional(),
       workspaceRef: workspaceRefSchema.optional(),
       continuity: agentContinuitySchema.optional(),
       delegationResume: z

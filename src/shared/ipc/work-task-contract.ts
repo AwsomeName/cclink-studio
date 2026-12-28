@@ -6,7 +6,6 @@ import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
 import { workTaskIpc } from './work-task'
 import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
 import { workTaskModes, workTaskResourcePath } from '../work-task/work-task-file'
-import { longtermSchedule } from '../work-task/longterm-task-file'
 
 function bind<Args extends unknown[], Result>(
   definition: IpcInvokeDefinition<Args, Result>,
@@ -15,20 +14,17 @@ function bind<Args extends unknown[], Result>(
   return bindIpcParser(
     definition,
     parseArgs,
-    async () => ({ success: false, error: '短工作参数无效' }) as Result,
+    async () => ({ success: false, error: '能力任务参数无效' }) as Result,
   )
 }
 
 function one<T>(args: unknown[], schema: z.ZodType<T>): [T] {
-  if (args.length !== 1) throw new Error('短工作 IPC 需要且仅需要一个参数')
+  if (args.length !== 1) throw new Error('能力任务 IPC 需要且仅需要一个参数')
   return ipcArgs(schema.parse(args[0]))
 }
 
 const taskPath = absolutePathSchema.refine((path) => /\.work\.md$/i.test(path), {
-  message: '不是短工作文件',
-})
-const longtermPath = absolutePathSchema.refine((path) => /\.longterm\.md$/i.test(path), {
-  message: '不是长期任务文件',
+  message: '不是能力任务文件',
 })
 const affairPath = absolutePathSchema.refine(isProjectAffairPath)
 const sessionPath = z.union([taskPath, affairPath])
@@ -49,19 +45,8 @@ const requirements = z
 const onFinish = z.enum(['confirm-then-commit', 'auto-commit'])
 
 export const workTaskIpcContracts = {
-  migrateProjectAffair: bind(workTaskIpc.migrateProjectAffair, (args) =>
-    one(
-      args,
-      z.strictObject({
-        root: absolutePathSchema,
-        id: z.uuid(),
-        revision: z.number().int().positive(),
-      }),
-    ),
-  ),
   listProjectAffairs: bind(workTaskIpc.listProjectAffairs, (args) => {
-    if (args.length) throw Error('不接受参数')
-    return [] as []
+    return args.length ? one(args, absolutePathSchema) : ([] as [])
   }),
   readProjectAffair: bind(workTaskIpc.readProjectAffair, (args) =>
     one(args, z.strictObject({ path: affairPath })),
@@ -79,7 +64,6 @@ export const workTaskIpcContracts = {
           .regex(/^[^\r\n]+$/),
         goal: z.string().trim().min(1).max(12000),
         acceptance: z.string().trim().max(4000),
-        schedule: longtermSchedule.optional(),
         codePaths: z.string().trim().min(1).max(2000).optional(),
       }),
     ),
@@ -91,19 +75,7 @@ export const workTaskIpcContracts = {
         path: affairPath,
         id: z.uuid(),
         revision: hash,
-        action: z.enum([
-          'trial',
-          'enable',
-          'disable',
-          'resolve',
-          'single',
-          'auto',
-          'pause',
-          'reviewed',
-          'reject',
-          'merge',
-          'reconcile',
-        ]),
+        action: z.enum(['single', 'auto', 'pause', 'reviewed', 'reject', 'merge', 'reconcile']),
         reason: z.string().trim().max(1000).optional(),
       }),
     ),
@@ -220,38 +192,5 @@ export const workTaskIpcContracts = {
   designStep: bind(workTaskIpc.designStep, (args) => one(args, designAction)),
   partBaseline: bind(workTaskIpc.partBaseline, (args) =>
     one(args, z.strictObject({ path: taskPath })),
-  ),
-  listLongterm: bind(workTaskIpc.listLongterm, (args) => {
-    if (args.length !== 0) throw new Error('不接受参数')
-    return [] as []
-  }),
-  readLongterm: bind(workTaskIpc.readLongterm, (args) =>
-    one(args, z.strictObject({ path: longtermPath })),
-  ),
-  createLongterm: bind(workTaskIpc.createLongterm, (args) =>
-    one(
-      args,
-      z.strictObject({
-        folder: z.string().max(1024).optional(),
-        title: z.string().trim().min(1).max(120),
-        duty: z.string().trim().min(1).max(500),
-        resources: z.array(workTaskResourcePath).min(1).max(50),
-        schedule: longtermSchedule,
-        rules: z.array(z.string().trim().min(1).max(300)).max(30),
-        trialRun: z.boolean(),
-      }),
-    ),
-  ),
-  updateLongterm: bind(workTaskIpc.updateLongterm, (args) =>
-    one(
-      args,
-      z.strictObject({
-        path: longtermPath,
-        expectedHash: hash,
-        duty: z.string().trim().min(1).max(500),
-        schedule: longtermSchedule,
-        rules: z.array(z.string().trim().min(1).max(300)).max(30),
-      }),
-    ),
   ),
 } as const

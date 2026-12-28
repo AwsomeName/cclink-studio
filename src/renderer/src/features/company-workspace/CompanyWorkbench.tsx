@@ -24,10 +24,7 @@ import { CompanyCustomers } from './CompanyCustomers'
 import { useCompanyLedger, useCompanyWebAccounts } from './use-company-sources'
 import type { CompanyCaseFilter } from './company-home-model'
 import { resolveAndOpenWebResourceTab } from '../web-resources/web-resource-tab'
-import {
-  createArticlePublishingDraftTab,
-  createArticlePublishingPrefillTab,
-} from '../article-publishing/article-publishing-tab'
+import { createArticlePublishingPrefillTab } from '../article-publishing/article-publishing-tab'
 const currentMonth = () => {
   const d = new Date()
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
@@ -465,9 +462,6 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
               }
               accounts={webAccounts.rows}
               openPublication={openPublication}
-              createPublication={() =>
-                useTabStore.getState().openTab(createArticlePublishingDraftTab(ref))
-              }
               openAccount={openAccount}
               openAccountSettings={openAccountSettings}
               refreshAccounts={webAccounts.refresh}

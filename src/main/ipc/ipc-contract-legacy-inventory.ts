@@ -2,14 +2,6 @@ import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
 import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
 import { hostsIpc } from '../../shared/ipc/hosts'
 import { desktopIpc } from '../../shared/ipc/remote-desktop'
-import { ownerDirectoryIpc } from '../../shared/ipc/owner-directory'
-import { ownerResearchIpc } from '../../shared/ipc/owner-research'
-import { ownerSourceIpc } from '../../shared/ipc/owner-source'
-import { ownerWebIpc } from '../../shared/ipc/owner-web'
-import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
-import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
-import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
-import { ownerRuntimeIpc } from '../../shared/ipc/owner-runtime'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
 import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
@@ -131,70 +123,6 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionName: 'promotionTopicsIpc',
     definitions: promotionTopicsIpc,
     handlerFiles: ['src/main/promotion/topic-ipc.ts', 'src/main/promotion/remote-ipc.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerDirectory',
-    definitionFile: 'src/shared/ipc/owner-directory.ts',
-    definitionName: 'ownerDirectoryIpc',
-    definitions: ownerDirectoryIpc,
-    handlerFiles: ['src/main/owner/directory-ipc.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerPreferences',
-    definitionFile: 'src/shared/ipc/owner-preferences.ts',
-    definitionName: 'ownerPreferencesIpc',
-    definitions: ownerPreferencesIpc,
-    handlerFiles: ['src/main/owner/directory-ipc.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerProfile',
-    definitionFile: 'src/shared/ipc/owner-profile.ts',
-    definitionName: 'ownerProfileIpc',
-    definitions: ownerProfileIpc,
-    handlerFiles: ['src/main/owner/owner-profile-ipc.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerMemory',
-    definitionFile: 'src/shared/ipc/owner-memory.ts',
-    definitionName: 'ownerMemoryIpc',
-    definitions: ownerMemoryIpc,
-    handlerFiles: ['src/main/owner/owner-profile-ipc.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerRuntime',
-    definitionFile: 'src/shared/ipc/owner-runtime.ts',
-    definitionName: 'ownerRuntimeIpc',
-    definitions: ownerRuntimeIpc,
-    handlerFiles: ['src/main/owner/owner-runtime.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerSource',
-    definitionFile: 'src/shared/ipc/owner-source.ts',
-    definitionName: 'ownerSourceIpc',
-    definitions: ownerSourceIpc,
-    handlerFiles: ['src/main/owner/directory-ipc.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerWeb',
-    definitionFile: 'src/shared/ipc/owner-web.ts',
-    definitionName: 'ownerWebIpc',
-    definitions: ownerWebIpc,
-    handlerFiles: ['src/main/owner/web-evidence.ts'],
-    preloadFiles: ['src/preload/index.ts'],
-  }),
-  ...expandInvokeGroup({
-    owner: 'OwnerResearch',
-    definitionFile: 'src/shared/ipc/owner-research.ts',
-    definitionName: 'ownerResearchIpc',
-    definitions: ownerResearchIpc,
-    handlerFiles: ['src/main/owner/read-public-readme.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

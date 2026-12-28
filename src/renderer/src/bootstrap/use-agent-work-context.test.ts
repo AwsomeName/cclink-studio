@@ -113,12 +113,12 @@ afterEach(async () => {
 })
 
 describe('Agent system layout after workspace commit', () => {
-  it('recomputes system layout for the incoming home without carrying the role Tab across workspaces', async () => {
+  it('recomputes system layout for the incoming home without carrying the workspace settings Tab across workspaces', async () => {
     useTabStore.getState().openTab({
-      type: 'agent-role',
-      title: '角色配置',
+      type: 'settings',
+      settingsSection: 'workspace',
+      title: '项目设置',
       icon: '◇',
-      agentRole: { roleId: 'fact-checker', version: 1 },
     })
     const settingsTab = useTabStore.getState().getActiveTab()
     renderEffect()
@@ -145,10 +145,10 @@ describe('Agent system layout after workspace commit', () => {
     'keeps restored user %s above the new workspace system context',
     async (mode) => {
       useTabStore.getState().openTab({
-        type: 'agent-role',
-        title: '角色配置',
+        type: 'settings',
+        settingsSection: 'workspace',
+        title: '项目设置',
         icon: '◇',
-        agentRole: { roleId: 'fact-checker', version: 1 },
       })
       const settingsTab = useTabStore.getState().getActiveTab()
       renderEffect()

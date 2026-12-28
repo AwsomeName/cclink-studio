@@ -104,8 +104,6 @@ export interface ClaudeStreamEventData {
   sessionCompatibilityFingerprint?: string | null
   operation?: 'message' | 'compact'
   subtype?: string
-  /** Present on main-process owner-session-invalidated events. */
-  retiredSessionId?: string
   recovered?: boolean
   session_id?: string
   status?: 'compacting' | 'requesting' | null
@@ -243,7 +241,7 @@ export interface AgentCommandResult {
   error?: string
   /** Studio Key 通道 Claude 运行时不可用时的错误码，renderer 据此给出启用入口。 */
   runtimeErrorCode?: import('./claude-runtime').ClaudeRuntimeErrorCode
-  configurationReceipt?: import('./agent-role').AgentRunConfigurationReceipt
+  configurationReceipt?: import('./agent-conversation').AgentRunConfigurationReceipt
 }
 
 export const MAX_AGENT_MESSAGE_LENGTH = 1024 * 1024
@@ -311,7 +309,7 @@ export interface AgentCompactConversationPayload {
   runId?: string
   sessionId: string
   sessionCompatibilityFingerprint?: string | null
-  configuration: import('./agent-role').AgentConversationConfiguration
+  configuration: import('./agent-conversation').AgentConversationConfiguration
   workspaceRef?: import('./workspace-ref').WorkspaceRef
   instructions?: string
 }
@@ -327,10 +325,8 @@ export interface AgentStatus {
   runtimeBinding?: import('./agent-runtime').AgentRuntimeBinding
   /** Runtime/API/model identity that must match before restoring sessionId. */
   sessionCompatibilityFingerprint?: string | null
-  /** Built-in role configuration currently bound to this conversation. */
-  conversationConfiguration?: import('./agent-role').AgentConversationConfiguration
-  /** Version of the trusted main-process compiler that injects the role prompt. */
-  profilePromptCompilerVersion?: number
+  /** Configuration currently bound to this conversation. */
+  conversationConfiguration?: import('./agent-conversation').AgentConversationConfiguration
   /** Files the latest run could reach (ADR 0060); absent before the first run. */
   fileScope?: 'machine' | 'workspace'
   permissionMode?: import('./settings-constants').PermissionMode
@@ -426,13 +422,12 @@ export interface AgentApiContract {
   restoreConversation(
     conversationId: string,
     sessionId: string | null,
-    configuration: import('./agent-role').AgentConversationConfiguration,
+    configuration: import('./agent-conversation').AgentConversationConfiguration,
     sessionCompatibilityFingerprint?: string | null,
-    skills?: import('./agent-role').AgentSkillRef[],
+    skills?: import('./agent-skill').AgentSkillRef[],
     runtimeBinding?: import('./agent-runtime').AgentRuntimeBinding,
     workspaceRef?: import('./workspace-ref').WorkspaceRef,
   ): Promise<void>
-  listRoles(): Promise<import('./agent-role').AgentRoleSummary[]>
   installSkill(skillId: string): Promise<import('./agent-skill').AgentSkillSummary[]>
   listSkills(): Promise<import('./agent-skill').AgentSkillSummary[]>
   /** 当前会话可透传的后端原生 “/” 命令（ADR 0032）。 */

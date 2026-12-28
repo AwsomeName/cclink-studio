@@ -186,6 +186,7 @@ export interface SaveScheduledTaskInput {
   workspacePath: string
   taskId?: string
   expectedRevision?: number
+  expectedEnabled?: boolean
   expectedExecutionDigest?: string
   title: string
   instruction: string

@@ -14,18 +14,48 @@ export const defaultCapabilities = (): CapabilityLayout => ({
 
 const validKey = (id: unknown): id is string =>
   typeof id === 'string' && /^[\p{L}\p{N}:-]{1,96}$/u.test(id)
-const keys = (raw: unknown) => (Array.isArray(raw) ? [...new Set(raw.filter(validKey))] : [])
+export const migratePanelId = (id: string) => (id === 'longterm' ? 'scheduled-tasks' : id)
+const keys = (raw: unknown) =>
+  Array.isArray(raw)
+    ? [
+        ...new Set(
+          raw
+            .filter(validKey)
+            .filter((id) => id !== 'promotion' && id !== 'article-publishing')
+            .map(migratePanelId),
+        ),
+      ]
+    : []
 
 export function readCapabilities(raw: unknown, legacyHidden?: string[]): CapabilityLayout {
   if (raw === undefined && legacyHidden)
     return { ...defaultCapabilities(), legacy: true, hidden: keys(legacyHidden) }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultCapabilities()
   const value = raw as Partial<CapabilityLayout>
+  const visible = keys(value.visible)
+  const hidden = keys(value.hidden)
   return {
     legacy: value.legacy === true,
     order: keys(value.order),
-    visible: keys(value.visible),
-    hidden: keys(value.hidden),
+    visible,
+    hidden: hidden.filter((id) => id !== 'scheduled-tasks' || !visible.includes(id)),
+  }
+}
+
+const diarySchedule = 'diary:定时整理'
+export const hasDiarySchedule = (entries: Placement[]) =>
+  entries.some((item) => item.id === diarySchedule)
+
+// The diary already has a schedule page. Keep its own id for pinning and dragging.
+export function diaryScheduleLayout(layout: CapabilityLayout): CapabilityLayout {
+  const old = 'scheduled-tasks'
+  if (!layout.visible.includes(old) && !layout.order.includes(old)) return layout
+  const alias = (ids: string[]) => [...new Set(ids.map((id) => (id === old ? diarySchedule : id)))]
+  return {
+    ...layout,
+    order: alias(layout.order),
+    visible: alias([...layout.visible, old]),
+    hidden: layout.hidden.filter((id) => id !== diarySchedule && id !== old),
   }
 }
 
@@ -83,6 +113,7 @@ export function moveCapability(
 
 export function setCapabilityVisible(layout: CapabilityLayout, id: string, show: boolean) {
   if (!validKey(id)) return layout
+  if (id === diarySchedule) layout = diaryScheduleLayout(layout)
   const visible = new Set(layout.visible),
     hidden = new Set(layout.hidden)
   if (show) {

@@ -10,6 +10,7 @@ export interface ProjectAffairItem {
   title: string
   id: string | null
   activity?: string
+  needsAttention?: boolean
   error?: string
 }
 
@@ -24,6 +25,7 @@ export interface ProjectAffairSnapshot {
   history: string
   progress: string
   execution?: ProjectExecution
+  readOnlyReason?: string
   warning?: string
   legacyFiles?: { label: string; path: string }[]
 }
@@ -33,7 +35,6 @@ export interface CreateProjectAffair {
   title: string
   goal: string
   acceptance: string
-  schedule?: import('./longterm-task-file').LongtermSchedule
   codePaths?: string
 }
 export interface SaveProjectPlan {
@@ -47,23 +48,11 @@ export interface ProjectAdvance {
   path: string
   id: string
   revision: string
-  action:
-    | 'trial'
-    | 'enable'
-    | 'disable'
-    | 'resolve'
-    | 'single'
-    | 'auto'
-    | 'pause'
-    | 'reviewed'
-    | 'reject'
-    | 'merge'
-    | 'reconcile'
+  action: 'single' | 'auto' | 'pause' | 'reviewed' | 'reject' | 'merge' | 'reconcile'
   reason?: string
 }
 export interface ProjectExecution {
   revision: string
-  period?: AffairPeriod
   code?: CodeExecution
   status: 'approval' | 'ready' | 'running' | 'stopping' | 'paused' | 'decision' | 'done'
   message: string
@@ -91,24 +80,4 @@ export interface CodeExecution {
   reviewed: boolean
   merging: boolean
   sensitive: boolean
-}
-
-export interface AffairPeriod {
-  schedule: import('./longterm-task-file').LongtermSchedule
-  enabled: boolean
-  nextRunAt: number | null
-  pending?: boolean
-  changed?: boolean
-  latest?: string
-  round?: number
-  issue?: string
-  rounds: AffairRound[]
-}
-export interface AffairRound {
-  number: number
-  trigger: 'manual' | 'scheduled' | 'catch-up'
-  time: number
-  status: 'active' | 'done' | 'decision' | 'paused'
-  output?: string
-  message: string
 }

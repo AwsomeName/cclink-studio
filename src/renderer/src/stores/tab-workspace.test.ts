@@ -50,13 +50,11 @@ const allTypes = {
   'web-resource': 1,
   'web-affair': 1,
   'article-publishing': 1,
-  'agent-role': 1,
   'remote-file': 1,
   'media-production': 1,
   'company-accounts': 1,
   'company-workspace': 1,
   'work-task': 1,
-  owner: 1,
 } satisfies Record<TabType, 1>
 
 beforeEach(() => {
@@ -71,19 +69,32 @@ afterEach(() => {
 })
 
 describe('workspace isolation', () => {
-  it('drops a legacy personal WeChat tab without losing the remaining project tabs', () => {
-    const legacy = {
-      id: 'wx',
-      type: 'wechat-inbox',
-      title: '个人微信',
-      icon: '微',
-      workspaceRef: space,
-    }
+  it.each(['wechat-inbox', 'agent-role', 'agent-profile'])(
+    'drops retired %s without losing the remaining project tabs',
+    (type) => {
+      const legacy = {
+        id: 'wx',
+        type,
+        title: '个人微信',
+        icon: '微',
+        workspaceRef: space,
+      }
+      useTabStore
+        .getState()
+        .hydrateFromWorkspaceState({ tabs: [focus, legacy], activeTabId: legacy.id })
+      expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([focus.id])
+      expect(useTabStore.getState().activeTabId).toBe(focus.id)
+    },
+  )
+
+  it('drops a retired owner tab while restoring the project order', () => {
+    const legacy = { ...focus, id: 'old', type: 'owner', ownerAffair: { affairId: 'same' } }
+    const order = { ...focus, type: 'work-task', id: 'order', filePath: '/space/交办/same/事务.md' }
     useTabStore
       .getState()
-      .hydrateFromWorkspaceState({ tabs: [focus, legacy], activeTabId: legacy.id })
-    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([focus.id])
-    expect(useTabStore.getState().activeTabId).toBe(focus.id)
+      .hydrateFromWorkspaceState({ tabs: [legacy, order], activeTabId: legacy.id })
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([order.id])
+    expect(useTabStore.getState().activeTabId).toBe(order.id)
   })
 
   it('keeps the active editor and its state across the independent WeChat page', () => {
@@ -125,16 +136,19 @@ describe('workspace isolation', () => {
   it('never focuses, reuses or closes over a detached tab from another project', () => {
     const detached = {
       ...focus,
-      type: 'owner' as const,
+      type: 'work-task' as const,
       id: 'detached',
       workspaceRef: air,
-      ownerAffair: { affairId: 'same' },
+      filePath: '/air/交办/same/事务.md',
     }
     useTabStore.setState({ tabs: [focus, detached] })
     useTabStore.getState().activateTab(detached.id)
     expect(useTabStore.getState().activeTabId).toBe(focus.id)
-    useTabStore.getState().openTab({ ...detached, workspaceRef: space })
+    useTabStore
+      .getState()
+      .openTab({ ...detached, workspaceRef: space, filePath: '/space/交办/same/事务.md' })
     const opened = useTabStore.getState().getActiveTab()!
+    expect(opened.type).toBe('work-task')
     expect(opened.id).not.toBe(detached.id)
     expect(opened.workspaceRef).toEqual(space)
     useTabStore.getState().closeTab(opened.id)

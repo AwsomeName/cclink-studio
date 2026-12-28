@@ -106,12 +106,12 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
     if (props && id) localStorage.setItem(memoryKey(root, 'last', id), props.id)
   }, [props?.id, id, root])
   useEffect(() => {
-    const name = rules?.name ?? original?.input.mode.rules.name ?? '新建工作模式'
+    const name = rules?.name ?? original?.input.mode.rules.name ?? '新建能力'
     useReviewPanels.setState({ name, recipeId: id })
     if (!props)
       useTabStore
         .getState()
-        .updateTabTitle(tab.id, mode ? (design ? '定制 · ' : '新建 · ') + name : '新建工作模式')
+        .updateTabTitle(tab.id, mode ? (design ? '定制 · ' : '新建 · ') + name : '新建能力')
   }, [rules?.name, tab.id, design, props?.id, id])
   useEffect(() => {
     let seq = 0
@@ -202,7 +202,7 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
           .show(
             result.data.commit
               ? '已确认并提交 ' + result.data.commit.slice(0, 8)
-              : '成果已保存到工作文件。' + result.data.commitMessage,
+              : '成果已保存到任务文件。' + result.data.commitMessage,
             'info',
           )
     } catch (e) {
@@ -244,13 +244,13 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
       <h2>{rules?.name ?? original?.input.mode.rules.name ?? '通用基础版'}</h2>
       {mode && (
         <button className="primary" onClick={requestNew}>
-          ＋ 新建工作
+          ＋ 新建任务
         </button>
       )}
       <button aria-pressed={design} onClick={() => setDesign(true)}>
-        定制模式
+        定制能力
       </button>
-      <h3>本模式的工作</h3>
+      <h3>此能力的任务</h3>
       {jobs.map((t) => (
         <button
           key={t.path}
@@ -269,8 +269,8 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
           </small>
         </button>
       ))}
-      {!jobs.length && <p>新建工作后在这里切换。示例不会写入项目。</p>}
-      <h3>我的模式</h3>
+      {!jobs.length && <p>新建任务后在这里切换。示例不会写入项目。</p>}
+      <h3>我的能力</h3>
       {modes.map((m) => (
         <button
           key={m.id}
@@ -283,7 +283,7 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
           <small>{m.active ? 'V' + m.active : '已停用'}</small>
         </button>
       ))}
-      <button onClick={() => openSetup()}>＋ 新建工作模式</button>
+      <button onClick={() => openSetup()}>＋ 新建能力</button>
     </div>
   )
   return (
@@ -308,20 +308,20 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
             />
           ) : (
             <div className="rv rv-left">
-              <h2>工作对话</h2>
-              <p>创建工作后，助手只处理本次资料和要求。</p>
-              <button onClick={() => setDesign(true)}>定制模式</button>
+              <h2>任务对话</h2>
+              <p>创建任务后，助手只处理本次资料和要求。</p>
+              <button onClick={() => setDesign(true)}>定制能力</button>
             </div>
           ),
           right,
         )}
-      <section className="rv rv-main" aria-label="自定义工作区">
+      <section className="rv rv-main" aria-label="自定义能力">
         <div className="rv-body">
           <div className="rv-row">
             <small>
               {design
-                ? '定制模式 · 仅影响新工作'
-                : '工作对话 · ' + (value ? '本次工作' : '填写资料')}
+                ? '定制能力 · 仅影响新任务'
+                : '任务对话 · ' + (value ? '本次任务' : '填写资料')}
             </small>
             <button onClick={revealReview}>显示两侧面板</button>
           </div>
@@ -330,13 +330,13 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
             {viewRules && (
               <strong>V{design ? active : (value?.input.mode.version ?? active)}</strong>
             )}
-            {design && original && <button onClick={() => setDesign(false)}>返回工作</button>}
+            {design && original && <button onClick={() => setDesign(false)}>返回任务</button>}
             {design && mode && (
               <button className="primary" onClick={requestNew}>
-                新建工作
+                新建任务
               </button>
             )}
-            {!design && <button onClick={() => setDesign(true)}>定制模式</button>}
+            {!design && <button onClick={() => setDesign(true)}>定制能力</button>}
           </div>
           {error && <p role="alert">{error}</p>}
           {ref.current.failed && (
@@ -398,7 +398,7 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
             mode ? (
               <Example key={mode.id + active} mode={mode} />
             ) : recipe ? (
-              <p>已退回基础版。历史工作仍可打开，恢复一个版本即可新建。</p>
+              <p>已退回基础版。历史任务仍可打开，恢复一个版本即可新建。</p>
             ) : (
               <div className="rv-card">
                 <h2>你想怎样处理一批资料？</h2>
@@ -417,7 +417,7 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
                 </div>
                 <h3>自建逐条评审</h3>
                 <label>
-                  模式名称
+                  能力名称
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -458,7 +458,7 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
               </p>
               {value.input.request && <p>本次备注 · {value.input.request}</p>}
               {active !== value.input.mode.version && (
-                <p>本工作继续使用原有规则，后续定制不影响本次结果。</p>
+                <p>本次任务继续使用原有规则，后续定制不影响本次结果。</p>
               )}
               {frozen ? (
                 <div className="rv-card">
@@ -487,7 +487,7 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
               busy={busy}
             />
           ) : (
-            <p>此模式尚未启用，请先定制。</p>
+            <p>此能力尚未启用，请先定制。</p>
           )}
         </div>
       </section>

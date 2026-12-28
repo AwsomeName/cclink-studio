@@ -43,9 +43,9 @@
 - [结构设计 · STEP 与眼镜外壳调试](features/step-product-design.md)已接入曲面开槽、直线与弯曲走线、静态合盖、镜腿开合、跨铰链软线检查、[拉力与循环寿命评估](design/hinge-load-2026-12-16/README.md)和试装记录。真实镜腿、盖板、喇叭与软线试验待验证。
 - [结构设计开发计划](features/step-product-design-development-plan.md)：本周优先完成单件定位、开槽和复核，分列软件验收、实物试装与后续整机能力。
 - [眼镜 STEP 截面修改](features/eyewear-step-ai-editing.md)：现有加宽、加长功能与真实左镜框验收记录。
-- `docs/features/work-modes-development-plan.md`：工作模式开发计划与实施记录；写作、板子检查、文章发布、零件修改、AI 视频短工作和长期任务均已有实现，文章公开发布闭环未验收。
+- `docs/features/work-modes-development-plan.md`：工作模式开发计划与实施记录；文章发布短工作仅保留旧文件兼容，公开发布闭环未验收。
 - [自定义工作模式](features/custom-work-modes.md)：从通用基础版创建评审或比选模式，三栏核对并确认成果。
-- `docs/features/work-modes.md`：工作模式与任务文件 `.work.md` / `.longterm.md` 的整体方案；基础能力自 v0.2.47，五种短工作与长期任务自 v0.2.48 齐备，各项验收与残余问题见开发计划。
+- `docs/features/work-modes.md`：短工作与历史任务文件。周期检查统一从[定时任务](features/scheduled-tasks.md)进入，旧档按普通 Markdown 打开。各项验收与残余问题见开发计划。
 - `docs/features/work-tab.md`：工作 Tab 旧方案；已被工作模式和 ADR 0035 取代，未按此实现，仅作参考。
 - `docs/features/part-design-tab.md`：零件设计 Tab 产品定稿；S1「认出版本」已实现，S2、S3 未实现；零件修改入口已并入短工作。
 - `docs/features/part-design-tab-development-plan.md`：零件设计 Tab 第一版开发计划；S1 已完成待真人验收，S2、S3 未开工。
@@ -104,9 +104,7 @@
 - `docs/features/local-credentials.md`：已确认的 OSS 本地明文凭证产品与架构边界。
 - `docs/features/local-credentials-development-plan.md`：移除系统钥匙串依赖的 M0-M6 详细开发计划。
 - `docs/features/markdown-auto-illustration.md`：Markdown 自动配图的产品边界、MCP 工具、资产事务和失败降级。
-- `docs/features/article-platform-publishing.md`：已进入首版实现的独立文章发布中心；Activity Bar
-  入口和侧栏历史连接专用控制 Tab、持久发布事务、可见网页与发布 Agent，第一目标平台为 CSDN；
-  v0.1.72 仍存在 Attempt 假运行阻塞，真实站点闭环未完成。
+- `docs/features/article-platform-publishing.md`：项目「宣发」和公司「推广」共用发布任务、本人授权与结果核验。旧记录可从命令面板「查看历史网页事务」打开。
 - `docs/features/article-platform-publishing-development-plan.md`：CSDN 单篇图文发布的历史阶段计划；当前施工已由逐步可观测执行方案接管。
 - `docs/features/article-publishing-observable-execution-protocol.md`：文章发布“双黑盒”拆解需求；规定每个
   AI/Studio 小步骤的起点、命令、终点、证据、Runtime 身份和失败归属。
@@ -127,10 +125,8 @@
 - [视频与硬件导航分离](features/video-hardware-navigation-separation-plan.md)是历史修复记录。在本地项目点「全部」可分别打开「视频创作」和「硬件生产」。
 - [文字横排导航方案](features/activity-bar-text-navigation-product-design.md)记录 v0.1.116 的布局。当前入口与尺寸见[左侧导航](features/unified-left-navigation.md)。
 - `docs/features/activity-bar-text-navigation-development-plan.md`：已实施的最小导航方案；包含入口定向修复、完整手势提交、有效栏宽和精简计数夹具；验证见文字横排验收记录。
-- `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、工作空间内单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
 - [Bot 与交办（代码名 Owner）](features/ai-employees.md) 依据 ADR 0038–0056 归属项目，一个 Bot 可负责多件交办。当前入口和三栏联动见 [ADR 0079](decisions/0079-handoff-workbench.md)。
 - **Owner 0.1 历史资料**　[Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)，与 [Orca](research/owner-0.1/orca.md) 的 Bot/编排对照。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
-- `docs/features/agent-profiles.md`：v0.1.14 旧角色方案的兼容与迁移说明。
 - `docs/features/ai-web-affairs-agent.md`：AI 网页事务代理人产品事实源；网站与账号按 ADR 0014
   全局管理，事务继续属于项目，Agent 账号执行按 ADR 0016 使用明确任务、显式账号和人工接管。
 - `docs/features/global-web-accounts-development-plan.md`：全局网站账号、跨项目 Profile/Session 复用、运营矩阵、v2→v3 迁移和事务引用兼容的 E0、G1–G4、T1、R1 正式施工计划。
@@ -232,7 +228,7 @@ Studio 默认可单仓库独立启动，不要求 `cclink-dev`、`chat-cc/deploy
 - 本地验收与发布：`docs/ops/local-smoke-check.md`、`docs/ops/oss-release-runbook.md`、`docs/features/desktop-release-and-updates.md`。
 - 桌面更新验收证据：`docs/ops/desktop-update-acceptance.md`。
 - 兼容缝与迁移记录：`docs/official-integration-contract.md`、`docs/ops/cclink-dev-official-integration-handoff.md`。
-- 工作台能力：`docs/features/workspace-system.md`、`docs/features/recent-session-switcher.md`、`docs/features/unified-agent-panel.md`、`docs/features/context-action-system.md`、`docs/features/configurable-keybinding-system.md`、`docs/features/detachable-workbench-tabs.md`、`docs/features/local-credentials.md`、`docs/features/local-credentials-development-plan.md`、`docs/features/git-source-control.md`、`docs/features/git-source-control-development-plan.md`、`docs/features/manual-git-backup.md`、`docs/features/agent-system.md`、`docs/features/agent-panel-product-model.md`、`docs/features/agent-role-configuration.md`、`docs/features/ai-employees.md`、`docs/features/agent-profiles.md`、`docs/features/ai-web-affairs-agent.md`、`docs/features/global-web-accounts-development-plan.md`、`docs/features/ai-web-affairs-agent-development-plan.md`、`docs/features/browser-automation.md`、`docs/testing/browser-http-basic-auth.md`、`docs/testing/browser-playwright-cdp-recovery.md`、`docs/testing/browser-tab-bar-native-view-occlusion.md`、`docs/features/document-editor.md`、`docs/features/markdown-wysiwyg.md`、`docs/features/markdown-auto-illustration.md`、`docs/features/article-platform-publishing.md`、`docs/features/article-platform-publishing-development-plan.md`、`docs/features/image-research.md`、`docs/features/image-research-development-plan.md`、`docs/features/promotional-video-workbench.md`、`docs/features/scheduled-tasks.md`、`docs/features/scheduled-tasks-development-plan.md`、`docs/features/file-type-support.md`、`docs/features/terminal-tab-model.md`、`docs/features/agent-device.md`、`docs/features/runtime-components-and-capability-plugins.md`、`docs/features/runtime-components-and-capability-plugins-development-plan.md`。
+- 工作台能力：`docs/features/workspace-system.md`、`docs/features/recent-session-switcher.md`、`docs/features/unified-agent-panel.md`、`docs/features/context-action-system.md`、`docs/features/configurable-keybinding-system.md`、`docs/features/detachable-workbench-tabs.md`、`docs/features/local-credentials.md`、`docs/features/local-credentials-development-plan.md`、`docs/features/git-source-control.md`、`docs/features/git-source-control-development-plan.md`、`docs/features/manual-git-backup.md`、`docs/features/agent-system.md`、`docs/features/agent-panel-product-model.md`、`docs/features/ai-employees.md`、`docs/features/ai-web-affairs-agent.md`、`docs/features/global-web-accounts-development-plan.md`、`docs/features/ai-web-affairs-agent-development-plan.md`、`docs/features/browser-automation.md`、`docs/testing/browser-http-basic-auth.md`、`docs/testing/browser-playwright-cdp-recovery.md`、`docs/testing/browser-tab-bar-native-view-occlusion.md`、`docs/features/document-editor.md`、`docs/features/markdown-wysiwyg.md`、`docs/features/markdown-auto-illustration.md`、`docs/features/article-platform-publishing.md`、`docs/features/article-platform-publishing-development-plan.md`、`docs/features/image-research.md`、`docs/features/image-research-development-plan.md`、`docs/features/promotional-video-workbench.md`、`docs/features/scheduled-tasks.md`、`docs/features/scheduled-tasks-development-plan.md`、`docs/features/file-type-support.md`、`docs/features/terminal-tab-model.md`、`docs/features/agent-device.md`、`docs/features/runtime-components-and-capability-plugins.md`、`docs/features/runtime-components-and-capability-plugins-development-plan.md`。
 - 行业能力：数据源、硬件工作空间、FPC 改版、CAD 转换、工作空间内运营助手。
 
 架构、开发和功能规格描述当前事实；`docs/decisions/` 和带日期的 `docs/ops/`

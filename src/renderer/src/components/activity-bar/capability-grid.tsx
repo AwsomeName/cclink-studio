@@ -14,6 +14,8 @@ import { ActivityButton } from './activity-entry'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
+  diaryScheduleLayout,
+  hasDiarySchedule,
   layoutEntries,
   defaultCapabilities,
   moveCapability,
@@ -177,7 +179,8 @@ function Directory({
   note,
   retry,
 }: Props & { generation: number }) {
-  const layout = useUIStore((s) => s.capabilities)
+  const saved = useUIStore((s) => s.capabilities)
+  const layout = hasDiarySchedule(entries) ? diaryScheduleLayout(saved) : saved
   const { pinned, others, movable } = layoutEntries(entries, layout)
   const [open, setOpen] = useState(false)
   const gridId = useId()
@@ -453,8 +456,8 @@ function Directory({
             <span
               className="cap-error"
               role="status"
-              aria-label="工作状态读取失败"
-              title="工作状态读取失败"
+              aria-label="能力状态读取失败"
+              title="能力状态读取失败"
             />
           )}
         </button>
@@ -540,7 +543,7 @@ function Directory({
           </header>
           {retry && (
             <div className="cap-alerts">
-              工作状态读取失败<button onClick={retry}>重试</button>
+              能力状态读取失败<button onClick={retry}>重试</button>
             </div>
           )}
           {!query && waiting.length > 0 && (

@@ -9,16 +9,6 @@ export async function sidebarGridRows(buttons) {
   })
 }
 
-// Legacy Owner scenarios use the compatibility panel from Studio settings.
-export async function openBotList(page) {
-  if (await page.locator('.own-bot-list').isVisible()) return
-  const settings = page.getByRole('button', { name: 'Studio 设置', exact: true })
-  if ((await settings.getAttribute('aria-expanded')) !== 'true') await settings.click()
-  await page.locator('.settings-nav-item').filter({ hasText: 'Bot 全局默认' }).click()
-  await page.getByRole('button', { name: '旧版 Bot 管理', exact: true }).click()
-  await page.locator('.own-bot-list').waitFor()
-}
-
 // Popup contents are portalled outside the navigation grid.
 export async function sidebarEntry(page, name) {
   const bar = page.locator('.activity-bar')

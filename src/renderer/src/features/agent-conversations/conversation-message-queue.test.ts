@@ -4,6 +4,8 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { setWorkspaceStatePath } from '../../utils/workspace-state'
 import { createConversationRunController } from './conversation-run-controller'
+import { useBoundTab } from './bound-tab-context'
+import { useWritingContext } from '../promotion/writing-context'
 import { installConversationMessageQueue } from './conversation-message-queue'
 import { EDIT_PAUSE, STOP_PAUSE } from './conversation-queue'
 import { reviewMaterial } from './remote-review'
@@ -21,7 +23,7 @@ const settle = async (): Promise<void> => {
 }
 const conversation = () => useAgentStore.getState().conversations[id]
 
-function harness() {
+function harness(targetId = id) {
   const api = {
     saveMessageImages: vi.fn().mockResolvedValue({ success: true, assets: [] }),
     sendMessage: vi.fn(
@@ -34,7 +36,6 @@ function harness() {
           conversationId,
           runId: (typeof payload === 'string' ? undefined : payload.runId)!,
           configurationRevision: conversation().configuration.revision,
-          roleRef: conversation().configuration.roleRef,
           configurationFingerprint: 'a'.repeat(64),
           runtimeSessionMode: 'new' as const,
           skills: [],
@@ -48,7 +49,7 @@ function harness() {
   const createController = (conversationId: string) =>
     createConversationRunController({ conversationId, agentApi: api })
   dispose = installConversationMessageQueue(createController)
-  return { api, controller: createController(id) }
+  return { api, controller: createController(targetId) }
 }
 
 beforeEach(() => {
@@ -1662,4 +1663,129 @@ it('keeps typing on the same object during a rescan, pausing new sends until ver
   expect(conversation().input).toBe('核对离线体验')
   await expect(controller.send(conversation().input)).resolves.toMatchObject({ status: 'accepted' })
   expect(api.sendMessage).toHaveBeenCalledOnce()
+})
+
+describe('bound queue', () => {
+  const ref = { kind: 'local' as const, path: '/project' }
+  const video = {
+    projectId: 'A',
+    title: 'A',
+    versionId: 'v2',
+    versionLabel: '二',
+    platform: 'douyin',
+    aspectRatio: '9:16',
+    seconds: 12,
+    scene: { id: 'clip', number: 2 },
+  }
+  beforeEach(() => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+    useAgentStore.setState({
+      conversations: {
+        [id]: { ...conversation(), runtime: { ...conversation().runtime, workspaceRef: ref } },
+      },
+    })
+    useBoundTab.setState(
+      {
+        conversationId: id,
+        tabId: 'A',
+        workspacePath: ref.path,
+        current: () => true,
+        retry: vi.fn(),
+        video: () => video,
+        phase: 'ready',
+      },
+      true,
+    )
+  })
+  afterEach(() => {
+    useBoundTab.setState(null, true)
+    useWritingContext.setState(null, true)
+  })
+  it.each(['failed', 'rechecking'] as const)(
+    'holds the actual consumer while %s',
+    async (phase) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      await controller.send('第一条')
+      await controller.send('排队')
+      useBoundTab.setState({ phase, error: phase === 'failed' ? '工程已移除' : undefined })
+      store.finishStreamingMessage(id, conversation().activeRunId!)
+      await settle()
+      expect(api.sendMessage).toHaveBeenCalledTimes(1)
+      expect(conversation().queuedMessages).toHaveLength(1)
+      if (phase === 'failed') expect(conversation().messageQueuePauseReason).toContain('工程已移除')
+      else expect(conversation().messageQueuePauseReason).toBeFalsy()
+      useBoundTab.setState({ phase: 'ready', error: undefined })
+      if (phase === 'failed') store.setMessageQueuePauseReason(null, id)
+      await settle()
+      expect(api.sendMessage).toHaveBeenCalledTimes(2)
+    },
+  )
+  it('preserves the attachment prompt for a retry even with an empty composer', async () => {
+    const target = 'video-' + 'd'.repeat(64)
+    const store = useAgentStore.getState()
+    useAgentStore.setState({
+      conversations: { ...store.conversations, [target]: { ...conversation(), id: target } },
+    })
+    useBoundTab.setState({ conversationId: target })
+    const { controller, api } = harness(target)
+    const current = () => useAgentStore.getState().conversations[target]
+    store.addPendingImages(
+      [{ id: 'image', name: 'x.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+      target,
+    )
+    await controller.send('改这段')
+    const original = api.sendMessage.mock.calls[0][1] as { message: string }
+    useBoundTab.setState({ video: () => ({ ...video, versionId: 'v3' }) })
+    store.cancelStreaming(target, 'error', current().activeRunId!)
+    expect(current().queuedMessages?.[0].content).toBe(original.message)
+    store.setMessageQueuePauseReason(null, target)
+    await settle()
+    expect(api.sendMessage.mock.calls[1][1]).toMatchObject({ message: original.message })
+  })
+  it.each(['ipc', 'runtime', 'writing'])(
+    'retries the captured prompt once after %s failure',
+    async (failure) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      if (failure === 'writing') {
+        useBoundTab.setState({ video: undefined })
+        useWritingContext.setState(
+          {
+            tabId: 'A',
+            workspacePath: ref.path,
+            conversationId: id,
+            topic: '主题',
+            platformId: 'zhihu',
+            mode: 'body',
+            folder: '文稿',
+          },
+          true,
+        )
+      }
+      if (failure === 'runtime')
+        store.addPendingImages(
+          [{ id: 'image', name: 'x.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+          id,
+        )
+      else
+        api.sendMessage.mockImplementationOnce(async () => {
+          store.setInput('下一条', id)
+          return { success: false, error: 'offline' }
+        })
+      await controller.send('改这段')
+      const original = api.sendMessage.mock.calls[0][1] as { message: string }
+      expect(original.message).toContain(failure === 'writing' ? '写稿上下文' : '仅修改主版本')
+      useBoundTab.setState({ video: () => ({ ...video, versionId: 'v3' }) })
+      if (failure === 'runtime') {
+        store.setInput('下一条', id)
+        store.cancelStreaming(id, 'error', conversation().activeRunId!)
+      }
+      expect(conversation().input).toBe('下一条')
+      expect(conversation().queuedMessages?.[0].content).toBe(original.message)
+      store.setMessageQueuePauseReason(null, id)
+      await settle()
+      expect(api.sendMessage.mock.calls[1][1]).toMatchObject({ message: original.message })
+    },
+  )
 })

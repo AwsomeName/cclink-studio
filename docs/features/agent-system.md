@@ -153,7 +153,7 @@ UI、其他 runtime 和远程通信均不在本批新增范围，已有能力不
 ### 产品方向：CCLink Agent + 可替换模型服务
 
 ADR 0006 已确定产品边界：CCLink 提供一致的 Agent Runtime，拥有 Thread、上下文、工具
-循环、MCP、权限、角色、调度、诊断和用量事实；用户只选择受支持的模型服务、模型和本地
+循环、MCP、权限、调度、诊断和用量事实；用户只选择受支持的模型服务、模型和本地
 凭证。更换模型服务不能更换 Agent 产品语义或绕过 Studio 的工具与人工确认边界。
 
 当前已交付的本地工具 Agent 是 Codex（默认）、Studio 内置 Claude 和本机 Claude。供应商无关的模型
@@ -191,18 +191,13 @@ CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent
 - 左侧 Activity Bar 的“会话”视图是 Thread Center，负责完整历史、搜索、过滤、归档和工作空间级管理。
 - Workbench 只打开同一个 Thread 的深度工作视图，关闭 Tab 不删除 Thread。
 - Skill 的安装与长期管理，以及模型、Provider、API Key、默认模式等长期配置只放设置页；
-  Composer 负责会话级挂载，角色配置页只提供建议和显式挂载入口。
+  Composer 负责会话级挂载。
 
 详细产品模型和推进里程碑见 `docs/features/agent-panel-product-model.md`。
 
-内置角色是会话配置。当前应用提供 Composer 快速选择、Activity Bar“角色”入口、角色
-Sidebar 和工作空间内唯一的角色配置 Tab；点击不同角色只原位切换该 Tab 的查看目标，切换
-已应用角色时保留同一用户会话和可见历史，只重建目标会话的内部 Runtime Session。角色
-定义归主进程只读 Registry，会话绑定归
-`AgentConversationState.configuration`，每轮运行通过主进程配置回执对账。详细事实和
-验收步骤见 `docs/features/agent-role-configuration.md`。“反方挑战者”已作为首个切片在同一
-配置页增加只读 `SOUL.md` 和建议 Skill；建议 Skill 必须由用户明确挂载，不能改变权限或在
-后台自动生效。其余角色和真实模型行为验收尚未完成。
+普通会话的运行回执核对会话 ID、运行 ID、配置版本及挂载的 Skill。恢复时忽略旧角色字段和
+配置事件。默认会话沿用原生 Session 兼容指纹，其他旧模板的指纹不匹配时保留可见消息，
+不复用旧原生 Session。
 
 ## 系统架构
 
@@ -513,7 +508,7 @@ interface AgentContext {
 `LocalClaudeCodeBackend` 和模型连接测试共用 `buildClaudeProcessEnvironment`、
 `prepareClaudeConfigDirectory` 和受保护的进程启动入口。清除所有继承的 `CLAUDE_*`、
 `ANTHROPIC_*` 认证与路由值，只注入 Studio 保存的 Key、端点及独立配置目录。
-`settingSources: []` 禁止本机或项目 settings 文件覆盖认证；Studio 自己的角色、Skill 提示和 MCP
+`settingSources: []` 禁止本机或项目 settings 文件覆盖认证；Studio 自己的 Skill 提示和 MCP
 仍走原来的显式注入链。Key 不进入命令参数、会话快照或诊断。旧共享目录中的 SDK 会话不迁移，
 兼容指纹升级后保留 Studio 可见消息，使用新的隔离 SDK 会话。
 

@@ -25,7 +25,7 @@ describe('BuiltinAgentSkillRegistry', () => {
     }
   })
 
-  it('owns the built-in Skill catalog used by roles and Composer', () => {
+  it('owns the built-in Skill catalog used by the Composer', () => {
     const registry = new BuiltinAgentSkillRegistry()
 
     expect(registry.list()).toEqual([

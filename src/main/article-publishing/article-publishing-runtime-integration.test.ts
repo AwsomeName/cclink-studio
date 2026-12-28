@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { webAffairSnapshotSchema } from '../../shared/web-affairs/web-affair-schema'
+import { hasBilibiliRetryAuthorization } from '../../shared/article-publishing/bilibili-retry'
+import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
+import { FileService } from '../fs/file-service'
 import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 import { WebAffairService } from '../web-affairs/web-affair-service'
 import { WebAffairStore } from '../web-affairs/web-affair-store'
@@ -23,6 +27,253 @@ describe('article publishing Runtime cross-service convergence', () => {
     await Promise.all(
       directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
     )
+  })
+
+  async function unknownSubmission(platform: 'csdn' | 'bilibili') {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), 'cclink-retry-')))
+    directories.push(directory)
+    const markdownPath = join(directory, 'article.md')
+    await writeFile(markdownPath, '# Article\n![image](image.png)')
+    await writeFile(join(directory, 'image.png'), 'image')
+    const owner = createWebAffairService(directory)
+    await owner.load()
+    const files = new FileService({ getActiveWorkspace: () => directory })
+    const confirmSubmission = vi.fn(async () => true)
+    const dependencies = {
+      confirmSubmission,
+      getAgentBridge: () => null,
+      getBrowserManager: () => null,
+      getPlaywrightBridge: () => null,
+      getBrowserTaskRuntime: () => null,
+    }
+    const api = new ArticlePublishingService(files, owner, undefined, dependencies)
+    const launch = vi.fn(async () => ({ success: true }))
+    Reflect.set(api, 'launchRuntime', launch)
+    const workspaceRef = { kind: 'local' as const, path: directory }
+    const preview = await api.inspectSource({ workspaceRef, markdownPath })
+    if (!preview.success) throw Error(preview.error.message)
+    const saved = await owner.createArticlePublishingAffair(
+      {
+        workspaceRef,
+        accountId: ACCOUNT_ID,
+        preview: preview.data,
+        fields: { title: 'Article', summary: '', tags: [], category: '' },
+      },
+      WORKSPACE_ID,
+    )
+    if (!saved.success) throw Error(saved.error.message)
+    const input = { workspaceRef, affairId: saved.data.id }
+    const first = await owner.acquireArticlePublishingAttempt(input.affairId, WORKSPACE_ID)
+    if (!first.success) throw Error(first.error.message)
+    const snapshot = () => webAffairSnapshotSchema.parse(Reflect.get(owner, 'snapshot'))
+    const initial = snapshot()
+    const affair = initial.affairs[0]
+    const attempt = affair.attempts[0]
+    attempt.status = 'interrupted'
+    const state = affair.articlePublishing!
+    const now = new Date().toISOString()
+    state.adapterId = platform
+    state.execution.status = 'result-unknown'
+    state.publication.status = 'result-unknown'
+    state.assets[0].status = 'uploaded'
+    state.assets[0].platformUrl =
+      platform === 'csdn'
+        ? 'https://i-blog.csdnimg.cn/direct/original.png'
+        : 'https://i0.hdslb.com/bfs/new_dyn/old.png'
+    for (const step of state.checkpoints) {
+      step.status = ['publish', 'verify-publication'].includes(step.stepId)
+        ? 'needs-reconcile'
+        : 'completed'
+    }
+    if (platform === 'csdn') {
+      state.draft = {
+        url: DRAFT_URL,
+        platformAccountId: 'csdn:test-user',
+        normalizedTitle: 'Article',
+        platformDraftId: '164148817',
+        lastVerifiedAt: now,
+      }
+    } else {
+      state.composer = { platformAccountId: '5961101548', allowPublish: true }
+    }
+    state.sideEffects = [
+      {
+        key: 'old-submit',
+        affairId: affair.id,
+        attemptId: attempt.id,
+        executionGeneration: 1,
+        kind: 'publish',
+        targetId: 'final',
+        status: 'result-unknown',
+        reservedAt: now,
+        dispatchedAt: now,
+        ...(platform === 'bilibili' && {
+          bilibiliSubmission: {
+            confirmationAttempted: false,
+            requestObserved: false,
+            observationEnded: true,
+            observedAt: now,
+          },
+        }),
+      },
+    ]
+    Reflect.set(owner, 'snapshot', webAffairSnapshotSchema.parse(initial))
+    const retry = {
+      previousEffectKey: 'old-submit',
+      observedGeneration: 1,
+      acceptPossibleDuplicate: true as const,
+    }
+    const read = () => snapshot().affairs[0].articlePublishing!
+    return {
+      owner,
+      api,
+      files,
+      confirmSubmission,
+      dependencies,
+      launch,
+      input,
+      retry,
+      read,
+      snapshot,
+      markdownPath,
+      attemptId: attempt.id,
+    }
+  }
+
+  it.each(['uploading', 'uploaded'] as const)(
+    'reconfirms B站 handoff after retry with an %s image',
+    async (status) => {
+      const {
+        owner,
+        api,
+        confirmSubmission,
+        dependencies,
+        launch,
+        input,
+        retry,
+        read,
+        snapshot,
+        markdownPath,
+        attemptId,
+      } = await unknownSubmission('bilibili')
+      expect(await api.startTask({ ...input, bilibiliRetry: retry }, WORKSPACE_ID)).toMatchObject({
+        success: true,
+      })
+      const progress = snapshot()
+      const state = progress.affairs[0].articlePublishing!
+      state.assets[0].status = status
+      if (status === 'uploaded')
+        state.assets[0].platformUrl = 'https://i0.hdslb.com/bfs/new_dyn/new.png'
+      state.execution.currentStepId = status === 'uploaded' ? 'publish' : 'upload-assets'
+      Reflect.set(owner, 'snapshot', webAffairSnapshotSchema.parse(progress))
+      const paused = await owner.handoffAttempt(
+        { ...input, attemptId, reason: '人工核对' },
+        WORKSPACE_ID,
+      )
+      if (!paused.success) throw Error(paused.error.message)
+      expect(read().assets[0].status).toBe(status)
+      expect(hasBilibiliRetryAuthorization(read())).toBe(true)
+      launch.mockClear()
+      confirmSubmission.mockClear().mockResolvedValueOnce(false)
+      const resume = () => api.startTask(input, WORKSPACE_ID)
+      const denied = { success: false, error: { message: expect.stringContaining('未授权') } }
+      expect(await resume()).toMatchObject(denied)
+      expect(confirmSubmission).toHaveBeenCalledOnce()
+      Reflect.deleteProperty(dependencies, 'confirmSubmission')
+      expect(await resume()).toMatchObject(denied)
+      dependencies.confirmSubmission = confirmSubmission
+      const original = markdownPath + '.original'
+      confirmSubmission.mockImplementationOnce(async () => {
+        await rename(markdownPath, original)
+        await writeFile(markdownPath, 'changed')
+        return true
+      })
+      expect(await resume()).toMatchObject({
+        success: false,
+        error: { message: expect.stringContaining('授权期间') },
+      })
+      expect(launch).not.toHaveBeenCalled()
+      expect(read().execution).toMatchObject({ status: 'waiting-human', currentGeneration: 2 })
+      await rename(original, markdownPath)
+      expect(await resume()).toMatchObject({ success: true })
+      expect(confirmSubmission).toHaveBeenCalledTimes(3)
+      expect(launch).toHaveBeenCalledOnce()
+      expect(read().execution.currentGeneration).toBe(3)
+      expect(hasBilibiliRetryAuthorization(read())).toBe(true)
+    },
+  )
+
+  it('keeps a stable CSDN receipt verification read-only without prompting', async () => {
+    const { api, confirmSubmission, input, read } = await unknownSubmission('csdn')
+    expect(await api.startTask(input, WORKSPACE_ID)).toMatchObject({ success: true })
+    expect(confirmSubmission).not.toHaveBeenCalled()
+    expect(read().execution.currentStepId).toBe('verify-publication')
+    expect(hasCsdnRetryAuthorization(read())).toBe(false)
+  })
+
+  it('reports a changed submission when another CSDN retry wins the write queue', async () => {
+    const { owner, api, confirmSubmission, launch, input, retry, read } =
+      await unknownSubmission('csdn')
+    const acquire = owner.acquireArticlePublishingAttempt.bind(owner)
+    vi.spyOn(owner, 'acquireArticlePublishingAttempt').mockImplementationOnce(async (...args) => {
+      const first = acquire(input.affairId, WORKSPACE_ID, retry)
+      const second = acquire(...args)
+      expect(await first).toMatchObject({ success: true })
+      return second
+    })
+    const result = await api.startTask({ ...input, csdnRetry: retry }, WORKSPACE_ID, () => true)
+    expect(result).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('投稿已变化') },
+    })
+    expect(confirmSubmission).toHaveBeenCalledOnce()
+    expect(read().execution.currentGeneration).toBe(2)
+    expect(launch).not.toHaveBeenCalled()
+  })
+
+  it('rejects a delayed CSDN verification after another request authorizes and interrupts retry', async () => {
+    const { owner, api, files, confirmSubmission, launch, input, retry, read, attemptId } =
+      await unknownSubmission('csdn')
+    const readFile = files.readTextDocument.bind(files)
+    let release!: () => void
+    const paused = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const preview = vi.spyOn(files, 'readTextDocument').mockImplementationOnce(async (...args) => {
+      await paused
+      return readFile(...args)
+    })
+    const verification = api.startTask(input, WORKSPACE_ID, () => true)
+    await vi.waitFor(() => expect(preview).toHaveBeenCalledOnce())
+    try {
+      expect(await api.startTask({ ...input, csdnRetry: retry }, WORKSPACE_ID)).toMatchObject({
+        success: true,
+      })
+      expect(hasCsdnRetryAuthorization(read())).toBe(true)
+      const stopped = await owner.interruptArticlePublishingLaunch(
+        input.affairId,
+        attemptId,
+        'launch-timeout',
+        WORKSPACE_ID,
+      )
+      if (!stopped.success) throw Error(stopped.error.message)
+      expect(hasCsdnRetryAuthorization(read())).toBe(true)
+      confirmSubmission.mockResolvedValue(false)
+    } finally {
+      release()
+    }
+    expect(await verification).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('投稿已变化') },
+    })
+    expect(read().execution).toMatchObject({ currentGeneration: 2, status: 'result-unknown' })
+    expect(confirmSubmission).toHaveBeenCalledOnce()
+    expect(await api.startTask(input, WORKSPACE_ID)).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('未授权') },
+    })
+    expect(confirmSubmission).toHaveBeenCalledTimes(2)
+    expect(launch).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -218,6 +469,7 @@ describe('article publishing Runtime cross-service convergence', () => {
       webAffairService,
       async (path) => path,
       {
+        confirmSubmission: async () => true,
         getAgentBridge: () => agentBridge as never,
         getBrowserManager: () => browserManager as never,
         getBrowserTaskRuntime: () => browserTaskRuntime,

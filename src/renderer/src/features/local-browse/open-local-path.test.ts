@@ -25,7 +25,9 @@ it('prefers current workspace in a mixed selection, otherwise uses first match',
 it('keeps project work and Gerber semantics only in the owning project', () => {
   for (const path of ['/a/one.work.md', '/a/one.longterm.md']) {
     expect(localFileDraft(info(path), null).type).toBe('editor')
-    expect(localFileDraft(info(path), '/a').type).toBe('work-task')
+    expect(localFileDraft(info(path), '/a').type).toBe(
+      path.endsWith('.work.md') ? 'work-task' : 'editor',
+    )
   }
   for (const ext of ['obj', 'mtl', 'glb'])
     expect(localFileDraft(info('/a/test.' + ext), null).type).toBe('model')
@@ -37,6 +39,27 @@ it('keeps project work and Gerber semantics only in the owning project', () => {
   expect(localFileDraft({ ...info('/a/video.ts'), reason: '二进制' }, null).type).toBe(
     'file-preview',
   )
+})
+it('opens an archive through the ordinary Markdown path without writing or registering', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const path = '/a/archive.longterm.md'
+  const write = vi.fn()
+  const resolveLocalFile = vi.fn(async () => info(path, '/a'))
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      fs: { resolveLocalFile, writeFile: write, saveTextDocument: write },
+      scheduledTasks: { save: write, list: write },
+      workTask: { read: write },
+    },
+  })
+  const id = await openLocalFile(path)
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    id,
+    type: 'editor',
+    filePath: path,
+  })
+  expect(resolveLocalFile).toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
 })
 it('selects the original dirty tab across canonical Unicode spellings, preferring HTML preview', () => {
   const dirty: Tab = {

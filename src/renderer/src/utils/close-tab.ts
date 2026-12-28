@@ -15,8 +15,6 @@ import type { TerminalOperationResult } from '@shared/ipc/terminal'
 import type { TerminalTabRef } from '@shared/terminal'
 import { hasPendingEditorChanges, pendingEditorChanges } from '../features/editor-save-guard'
 import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-registry'
-import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
-import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
 import { getMediaProjectDraft } from '../features/media-production/media-project-draft-registry'
 import { captureTabsBeforeClose, recordClosedTabs } from '../features/tab-recovery/tab-recovery'
 import { forgetClosedAltiumTab } from '../components/workbench/altium-view-memory'
@@ -575,17 +573,6 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
   }
 
   if (tab.type === 'remote-file') return closeRemoteFile(tab)
-
-  if (tab.type === 'owner' && tab.ownerAffair?.ownerId) {
-    const { confirmBotPageClose } = await import('../features/owner/bot-setting-drafts')
-    if (!(await confirmBotPageClose(tab.ownerAffair.ownerId))) return false
-  }
-  if (tab.type === 'agent-role') {
-    if (!(await confirmAgentRoleDraftExit(tab.id))) return false
-    if (!tab.current()) return false
-    clearAgentRoleDraftController(tab.id)
-    return tab.finish()
-  }
 
   if (!ownsEditorDraft(tab)) {
     return tab.finish()

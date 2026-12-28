@@ -244,10 +244,6 @@ try {
             toolbar: checkLayout
               ? {
                   runtime: { label: '本机 Claude', detail: '我的登录' },
-                  roleRef: { roleId: 'assistant', version: 1 },
-                  roles: [
-                    { roleId: 'assistant', version: 1, label: '通用助手', icon: 'assistant' },
-                  ],
                   permissionMode: 'auto',
                   activePermissionMode: 'strict',
                 }
@@ -393,7 +389,7 @@ try {
   await host.locator('.agent-composer-wrap.resized').waitFor({ state: 'detached' })
   await composer.fill('')
   // Resize only the pane. Above 1020px the composer moves without changing width.
-  for (const action of ['addContext', 'role', 'permissionMode', 'contextUsage', 'runtime']) {
+  for (const action of ['addContext', 'permissionMode', 'contextUsage', 'runtime']) {
     await host.evaluate((node) => (node.style.width = '1000px'))
     const trigger = host.locator('[data-agent-action="' + action + '"]')
     await trigger.click()

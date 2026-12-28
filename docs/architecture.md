@@ -21,42 +21,14 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 - [远程 Agent](https://github.com/AwsomeName/agent) 独立维护和发布，安装包为 `chatcc-agent`。开发分支、npm 包和设备实装版本分别核实。
 - 旧移动端仓库中的副本与旧商业层只作历史参考。各仓库独立构建，Studio 不依赖相邻检出或内部协作资料。详见 [项目边界](../AGENTS.md#项目边界)。
 
-## Bot 与交办（代码名 Owner）
+## Bot 与项目交办
 
-角色与 AI 员工采用以下统一结论：
-
-> **领域上分离，产品上组合，交付上保持一个 Studio。** 角色是可复用人格模板；员工是
-> 引用角色、资源和能力并可被持续分配工作的执行主体。
-
-旧商业规格中的“AI 员工”是面向用户的持久业务主体，不是 Agent 角色的改名。Agent 角色描述
-人格、分析视角、表达方式和工作原则；AI 员工在此基础上增加稳定身份、职责、角色版本引用、
-被授权资源、允许使用的能力子集、工作队列、执行策略和工作记录。普通会话可以只使用角色，
-不需要先创建员工；一个角色也可以被多个员工复用。
-
-员工对资源和能力的“集成”只能是稳定引用、显式授权和范围收窄，不能复制定义或扩大权限。
-有效能力始终取系统可用能力、用户启用范围、员工允许范围、任务 Scope 和人工确认的交集；
-切换角色或员工不能成为权限升级通道。
-
-状态所有权保持不变：
-
-- 网站与账号继续由 `WebResourceService` 唯一拥有；员工只持有资源授权引用。
-- 网页事务继续由 `WebAffairService` 唯一拥有；员工可以被分配事务，但不能复制事务流程、
-  节点、证据或终态。
-- Agent、BrowserTask 和定时任务分别拥有一次执行、网页运行和触发事实；员工页面只展示
-  可丢弃投影并发送受校验命令。
-- 角色定义继续由 `AgentRoleRegistry` 拥有；未来员工只固定引用角色版本，不复制 Manifest、
-  `SOUL.md` 或 Skill 定义。
-- AI 员工已按 ADR 0038–0041（2026-12-03 accepted）在单一 Studio 内重启，界面名为 **Bot**，代码
-  和存储沿用 Owner（ADR 0042）；Owner 随时新建、数量不限，没有系统默认 Owner，设定固定角色即称员工。
-  Owner 档案由主进程 `OwnerProfileService` 唯一写入，事务推进由主进程 `OwnerRuntime` 唯一负责，记忆由
-  `OwnerMemoryService` 唯一写入；事务的主负责关系只记在事务上。权限级别与硬底线见 ADR 0041。
-- ADR 0038–0041 之后的修订同样有效：算力位排序（0043），Bot 绑定项目
-  （0048），命令沙箱（0049），交办文件放在所属项目（0053），完全访问权限（0055），交办以 Markdown 为
-  本体（0056；通用模板引擎尚未实现，目前只能执行调研类交办）。
-- 具体运营模板、平台适配器、团队协作与商业模板仍暂停。
-
-接入必须通过稳定 contract 和 contribution，不得恢复长期复制 Main、Preload 或 Renderer 整文件的商业分叉。
-产品定义见 `docs/features/ai-employees.md`。
+- [ADR 0096](decisions/0096-global-bot-fixed-workspace.md) 定义统一的 Bot 督导内核。
+  当前只开放项目 Bot，从顶栏右侧进入。`BotSupervisorRuntime` 按项目隔离状态，执行会话由宿主签发和核验。
+- [ADR 0097](decisions/0097-project-affairs.md) 定义独立的项目交办。项目中的 `交办/` 工单由
+  `WorkTaskService` 与 `ProjectAffairHarness` 管理。交办入口可以独立使用，Bot 通过 `BotAffairBridge`
+  复用同一执行链路。遇到旧员工日志目录时跳过，原文件保留。
+- 两个入口均沿用主进程的工具授权、资源归属与任务范围校验。
 
 ## 架构宪法
 
@@ -177,7 +149,7 @@ ADR 0003 已实施 Studio 本地明文凭证存储，并取代此前“必须使
 ADR 0009 已取代 ADR 0004 的“双桌面制品长期并存”前提。不可变 Tag、发布可审计和凭证不入库的要求继续有效；旧 commercial overlay 只在首阶段真实 App 验收通过前作为回滚制品。
 
 ADR 0006 已确定 Agent 产品边界：CCLink 拥有 Thread、上下文、工具循环、MCP、权限、
-角色、调度、诊断和用量事实。ADR 0012 引入固定的本地 ACP 备选；ADR 0022 进一步将新本地
+调度、诊断和用量事实。ADR 0012 引入固定的本地 ACP 备选；ADR 0022 进一步将新本地
 交互会话默认改为官方 Codex app-server，并保留 Claude Code SDK API Key 备选。Claude 安装
 或凭证不再是 Agent 核心的启动前提。已有会话绑定保持不变；公共 Registry、任意 Agent
 executable 和远程 ACP 仍是非目标；ADR 0030 只放行经本机验证的固定档案（首个为 agy），ADR 0028 已停用
@@ -273,7 +245,7 @@ CCLink Studio 免费、免登录保留这些本地能力：
   Bot 可跨项目读写、联网和执行命令，Studio 发起的远程轮次自动应答审批和提问，详见 ADR 0062。
 - Agent 产品边界由 Studio 统一拥有，不开放任意 Agent 可执行文件或外部 Agent Registry。例外只有固定
   档案 agy：用于普通本地会话的算力位（ADR 0092）、Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
-- Bot 与交办、五种短工作和长期任务（ADR 0035、0038–0056）。
+- Bot 与交办、五种短工作和定时任务（ADR 0035、0038–0056，另见 [0102 提案](decisions/0102-scheduled-tasks.md)）。
 - KiCad 原理图与电路板编辑，KiCad 只作后台引擎（ADR 0054）；Altium、Gerber 等只读预览。
 - 我的空间、我的公司、项目管理、主机与设置五个固定能力空间（ADR 0024、0094），以及项目首页与项目日志、项目同步、科技日报、语音输入与本地朗读。
 - Markdown 自动配图；`ImageGenerationService` 统一调度 Meshy 与即梦 Provider，
@@ -328,7 +300,7 @@ ADR 0019 自 2026-08-25 起冻结该实验之后的默认切换、运行控制�
    账本独立于 Claude 后端启动，Claude 不可用时仍可查询；重开时失去 Runtime 所有权的遗留
    非终态会以 `runtime_owner_lost` 明确失败，终态竞态只广播一次。
 4. 非空 Claude Session 采用严格恢复，必须匹配 conversation、工作区、Runtime binding、
-   Provider/模型、角色和 Skill 指纹；失败明确报错并保留旧 ID，不自动创建新 Session。
+   Provider/模型、会话配置版本和 Skill 指纹；失败明确报错并保留旧 ID，不自动创建新 Session。
 
 第一批修复与真实验收（2026-08-22，早于 Codex 成为默认）只覆盖当时的 Claude Code / Claude Agent SDK 主线。除 ADR 0018 的显式、
 loopback、默认关闭实验适配器外，不得借机新建本地 HTTP/SSE 服务、token、端口、任务队列或
@@ -409,7 +381,7 @@ Studio 内置手机号登录、Session 文件/token 刷新、CCLink 身份与设
 
 当前所谓“商业版本”只保留这组 CCLink 托管远程能力及其服务端授权/收费事实，不代表存在
 第二套商业桌面 App。商业模板、运营适配器、团队协作和其他旧商业功能不进入当前范围
-（Bot／交办是本地能力，见上文“AI 员工（Owner）范围”）；本地角色、Skill、工作空间、浏览器、事务、定时任务和其他 Studio 本地能力不得因此
+（Bot／交办是本地能力，见上文“Bot 与项目交办”）；本地 Skill、工作空间、浏览器、事务、定时任务和其他 Studio 本地能力不得因此
 增加登录或 Pro 门控。
 
 暂停且不得迁移：WebDAV sync、桌面支付与套餐 UI、本地能力 Pro 门控、重复 updater/Terminal/orchestrator、商业层 App/Settings/Sidebar/preload/main.css 整文件快照、旧商业层的 AI 员工实现、商业模板、通用插件平台和 Android SDK/AVD 托管。
@@ -439,7 +411,7 @@ main
   Electron app lifecycle
   Browser WebContentsView
   Agent bridge and local backends (Codex, built-in Claude, local Claude, OpenCode, agy; agy also runs bounded Bot steps)
-  Owner runtime (Bot / affairs), work tasks, scheduled tasks
+  Bot supervisor, work tasks (including project affairs), scheduled tasks
   MCP tool host
   image generation providers and Markdown illustration transaction
   append-only usage ledger (statistics only; never an execution gate)
@@ -467,8 +439,9 @@ CCLink remote feature domain (optional and degradable)
 | Usage              | `UsageLedgerService` 的追加事件                             | 会话费用与 credits 的只读投影        | `{userData}/usage-events.jsonl`；统计失败不得阻断能力调用              |
 | WebResource        | `WebResourceService` 的全局账号、矩阵和 Profile 引用        | 全局侧栏与工作空间 Browser Tab 投影  | `{userData}/web-resources/`；v2→v3 原子迁移和备份恢复                  |
 | WebAffair          | `WebAffairService` 的流程版本、Attempt、等待和证据          | 事务列表、流程图与节点详情只读投影   | `{userData}/web-affairs/web-affairs.json`；v1 迁移、原子备份恢复       |
-| 工作任务           | 任务文件服务（ADR 0035）                                    | 工作模式页面与任务列表               | 项目内 `.work.md` / `.longterm.md`                                     |
-| Bot / 交办         | `OwnerProfileService`、`OwnerRuntime`、`OwnerMemoryService` | Bot 看板、交办页与主聊天             | 档案和索引在 `{userData}`，交办文件在所属项目（ADR 0053、0056）        |
+| 短工作 | 任务文件服务（ADR 0035） | 工作模式页面与任务列表 | 项目内 `.work.md` |
+| 定时任务 | 主进程 `ScheduledTaskService` | 定时任务侧栏与标签 | 项目任务定义、本机启停和运行账本。历史 `.longterm.md` 仅供用户查看或预填 |
+| Bot / 交办 | `BotSupervisorRuntime`、`WorkTaskService` | 督导面板、交办侧栏与工单页 | 督导按作用域隔离，交办文件在所属项目（ADR 0096、0097） |
 | CodexHost 会话     | CodexHost；Studio 不写终态                                  | CodexHost 会话快照                   | 连接与会话索引在 `{userData}/codexhost/`                               |
 | Studio 设置        | `SettingsService` 及各领域主进程服务                        | 设置三栏 UI 与 `settings-store` 投影 | `~/CCLink Studio/设置` 声明式文件双向热同步；密钥与账本留 `{userData}` |
 

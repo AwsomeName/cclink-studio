@@ -89,7 +89,6 @@ try {
               configurationReceipt: {
                 conversationId,
                 runId: payload.runId,
-                roleRef: payload.configuration.roleRef,
                 configurationRevision: payload.configuration.revision,
                 configurationFingerprint: null,
                 runtimeSessionMode: 'new',

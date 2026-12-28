@@ -18,11 +18,9 @@ import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import type { Tab } from '../../types'
 import { NewWorkTaskForm } from './NewWorkTaskForm'
 import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
-import { LongtermView, NewLongtermForm } from './Longterm'
 import { PublishingStrip, PublishingTop, usePublishingAffair } from './Publishing'
 import { PartEditSteps, PartEditTop, partEditSteps, usePartEdit } from './PartEdit'
 import { AiVideoChanges, AiVideoTop, aiVideoSteps, useAiVideo, useAutoRender } from './AiVideo'
-import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { workModeForMode } from './work-modes'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
@@ -72,14 +70,7 @@ export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
   if (!tab.filePath && tab.workTaskDraft?.kind === 'affair')
     return <NewProjectAffairForm tab={tab} />
   if (!tab.filePath && tab.workTaskDraft?.kind === 'custom') return <CustomWorkbench tab={tab} />
-  if (!tab.filePath)
-    return tab.workTaskDraft?.kind === 'longterm' ? (
-      <NewLongtermForm tab={tab} />
-    ) : (
-      <NewWorkTaskForm tab={tab} />
-    )
-  if (isLongtermPath(tab.filePath))
-    return <LongtermView key={tab.filePath} tab={tab} path={tab.filePath} />
+  if (!tab.filePath) return <NewWorkTaskForm tab={tab} />
   return <WorkTaskDetail key={tab.filePath} tab={tab} path={tab.filePath} />
 }
 
@@ -282,7 +273,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   }
 
   const start = (): Promise<void> =>
-    act('start', () => startWorkTaskRun(path, properties!.title, '请开始这件工作。'))
+    act('start', () => startWorkTaskRun(path, properties!.title, '请开始这项任务。'))
   const complete = (note?: string): Promise<void> =>
     act('complete', async () => {
       const result = await window.cclinkStudio.workTask.complete({
@@ -293,7 +284,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       toast(
         result.data.commit
           ? `已完成并提交 ${result.data.commit.slice(0, 7)}`
-          : '已确认工作成果，未取得 Git 提交编号，请查看记录',
+          : '已确认任务成果，未取得 Git 提交编号，请查看记录',
         result.data.commit ? 'success' : 'info',
       )
     })
@@ -302,8 +293,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       if (
         !window.confirm(
           isPublishing
-            ? '放弃这件工作？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
-            : '放弃这件工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
+            ? '放弃这项任务？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
+            : '放弃这项任务？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
         )
       )
         return
@@ -386,7 +377,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     return (
       <div className="work-task-view">
         <div className="work-task-broken" role="alert">
-          <h2>无法读取这件工作</h2>
+          <h2>无法读取这项任务</h2>
           <p>{loadError}</p>
         </div>
       </div>
@@ -621,7 +612,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
               status={properties.status}
             />
           ) : !activeResource || !resourcePath ? (
-            <p className="work-task-empty">这件工作还没有资源。在「详情」里添加。</p>
+            <p className="work-task-empty">这项任务还没有资源。在「详情」里添加。</p>
           ) : isMarkdownDocumentPath(resourcePath) ? (
             <MarkdownEditor
               key={resourcePath}
@@ -696,7 +687,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           <div className="work-task-bottom-body">
             {bottom === 'progress' && (
               <div className="work-task-progress">
-                {status === 'dropped' && <p className="work-task-note">这件工作已放弃。</p>}
+                {status === 'dropped' && <p className="work-task-note">这项任务已放弃。</p>}
                 {isPart && (
                   <PartEditSteps
                     steps={partSteps}

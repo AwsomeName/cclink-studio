@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentRoleSummary } from '../../shared/agent-role'
 import { MAX_LOCAL_SUPPLEMENT_LENGTH, MAX_SUPPLEMENT_LENGTH } from '../../shared/agent-protocol'
 import type { AgentSkillSummary } from '../../shared/agent-skill'
 
@@ -225,21 +224,10 @@ describe('registerAgentIpc', () => {
     )
   })
 
-  it('resolves affair ids on each send and rejects stale references before starting a run', async () => {
+  it('rejects retired references before starting a run', async () => {
     const deps = createDeps()
     const id = '3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c'
-    const summary = {
-      title: '新标题',
-      status: '待你决定',
-      ownerId: 'bot',
-      ownerName: '研究员',
-      homeLabel: '我的空间',
-    }
-    const resolveAffairReference = vi
-      .fn()
-      .mockResolvedValueOnce(summary)
-      .mockRejectedValueOnce(Error('交办已改派'))
-    registerAgentIpc({ ...deps, resolveAffairReference } as never)
+    registerAgentIpc(deps as never)
     const input = {
       message: '讨论',
       workspaceRef: { kind: 'local', path: '/tmp/project' },
@@ -255,36 +243,17 @@ describe('registerAgentIpc', () => {
     }
     const send = () =>
       mockIpcMain.handlers.get('agent:sendMessage')!({ sender: 'trusted' }, 'chat', input)
-    await expect(send()).resolves.toMatchObject({ success: true })
-    expect(deps.agentBridge.sendMessage).toHaveBeenCalledWith(
-      '讨论',
-      'chat',
-      expect.objectContaining({
-        resources: [
-          {
-            id: 'owner-affair:' + id,
-            label: '交办：新标题',
-            kind: 'owner-affair',
-            ref: { type: 'owner-affair', affairId: id, affair: summary },
-          },
-        ],
-      }),
-    )
-    expect(resolveAffairReference).toHaveBeenCalledWith(id, 'chat', {
-      kind: 'local',
-      path: '/tmp/project',
-    })
     await expect(send()).resolves.toEqual({
       success: false,
       invalidAffairIds: [id],
-      error: '交办已改派',
+      error: expect.stringContaining('已停用'),
     })
-    expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
+    expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
   })
 
-  it('rejects mismatched Bot desk bindings before calling the backend', async () => {
+  it('rejects retired Bot desk bindings before calling the backend', async () => {
     const deps = createDeps()
-    registerAgentIpc({ ...deps, ownerDeskPath: async () => '/tmp/biology' } as never)
+    registerAgentIpc(deps as never)
     const send = (workspaceRef?: unknown) =>
       mockIpcMain.handlers.get('agent:sendMessage')!(
         { sender: 'trusted' },
@@ -294,13 +263,13 @@ describe('registerAgentIpc', () => {
     for (const ref of [undefined, { kind: 'global' }, { kind: 'local', path: '/tmp/project' }]) {
       expect(await send(ref)).toMatchObject({
         success: false,
-        error: expect.stringContaining('/tmp/biology'),
+        error: expect.stringContaining('已停用'),
       })
     }
     expect((await send({ kind: 'local', path: '/tmp/biology' })).success).toBe(false)
     expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
     deps.setCurrentWorkspacePath('/tmp/biology')
-    expect((await send({ kind: 'local', path: '/tmp/biology' })).success).toBe(true)
+    expect((await send({ kind: 'local', path: '/tmp/biology' })).success).toBe(false)
   })
 
   it('binds text-only sends to the backend tool restrictions and rejects an unsupported runtime', async () => {
@@ -509,7 +478,6 @@ describe('registerAgentIpc', () => {
           sessionId: 'session-1',
           configuration: {
             schemaVersion: 1,
-            roleRef: { roleId: 'default-assistant', version: 1 },
             revision: 1,
             updatedAt: 1,
           },
@@ -553,60 +521,15 @@ describe('registerAgentIpc', () => {
     )
   })
 
-  it('lists safe role summaries and forwards a validated conversation configuration', async () => {
+  it('forwards a validated conversation configuration', async () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)
-    deps.agentBridge.listRoles.mockReturnValue([
-      {
-        roleId: 'default-assistant',
-        version: 1,
-        source: 'builtin',
-        archived: false,
-        isLatest: true,
-        createdAt: 0,
-        label: '默认助手',
-        description: '均衡处理一般任务',
-        icon: 'assistant',
-        goals: ['完成用户任务'],
-        suitableFor: [],
-        unsuitableFor: [],
-        instructions: ['均衡处理任务'],
-        boundaries: [],
-        examples: [],
-        contentHash: '0'.repeat(64),
-        recommendedSkillRefs: [],
-      },
-    ])
-
-    expect(mockIpcMain.handlers.get('agent:listRoles')?.({ sender: 'trusted' })).toEqual([
-      {
-        roleId: 'default-assistant',
-        version: 1,
-        source: 'builtin',
-        archived: false,
-        isLatest: true,
-        createdAt: 0,
-        label: '默认助手',
-        description: '均衡处理一般任务',
-        icon: 'assistant',
-        goals: ['完成用户任务'],
-        suitableFor: [],
-        unsuitableFor: [],
-        instructions: ['均衡处理任务'],
-        boundaries: [],
-        examples: [],
-        contentHash: '0'.repeat(64),
-        recommendedSkillRefs: [],
-      },
-    ])
-
     await expect(
       mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, 'conversation-1', {
         message: '评估',
         skills: [{ skillId: 'grill-me', version: 1 }],
         configuration: {
           schemaVersion: 1,
-          roleRef: { roleId: 'critical-challenger', version: 1 },
           revision: 2,
           updatedAt: 1,
         },
@@ -619,7 +542,6 @@ describe('registerAgentIpc', () => {
         skills: [{ skillId: 'grill-me', version: 1 }],
         configuration: {
           schemaVersion: 1,
-          roleRef: { roleId: 'critical-challenger', version: 1 },
           revision: 2,
           updatedAt: 1,
         },
@@ -627,19 +549,20 @@ describe('registerAgentIpc', () => {
     )
   })
 
-  it('lists built-in roles while the Agent backend is unavailable', () => {
-    const deps = createDeps()
-    registerAgentIpc({ ...deps, getAgentBridge: () => null } as never)
-
-    const roles = mockIpcMain.handlers.get('agent:listRoles')?.({ sender: 'trusted' })
-
-    expect(roles).toHaveLength(7)
-    expect(roles).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ roleId: 'default-assistant', label: '默认助手' }),
-        expect.objectContaining({ roleId: 'technical-architect', label: '技术架构师' }),
-      ]),
-    )
+  it('installs and lists Skills without a running backend and still checks the sender', async () => {
+    const skills = [{ skillId: 'paper-reader', version: 1 }]
+    const registry = { install: vi.fn(async () => skills), list: () => skills }
+    registerAgentIpc({
+      ...createDeps(),
+      getAgentBridge: () => null,
+      getAgentSkillRegistry: () => registry,
+    } as never)
+    const install = mockIpcMain.handlers.get('agent:installSkill')!
+    expect(() => install({ sender: 'other' }, 'paper-reader')).toThrow('untrusted')
+    expect(registry.install).not.toHaveBeenCalled()
+    await expect(install({ sender: 'trusted' }, 'paper-reader')).resolves.toEqual(skills)
+    expect(registry.install).toHaveBeenCalledWith('paper-reader')
+    expect(mockIpcMain.handlers.get('agent:listSkills')?.({ sender: 'trusted' })).toEqual(skills)
   })
 
   it('lists Skills from the Agent registry and falls back while the backend is unavailable', () => {
@@ -667,48 +590,6 @@ describe('registerAgentIpc', () => {
     expect(mockIpcMain.handlers.get('agent:listSkills')?.({ sender: 'trusted' })).toEqual([
       expect.objectContaining({ skillId: 'grill-me', source: 'builtin' }),
     ])
-  })
-
-  it('blocks archiving the role used as the new-conversation default', () => {
-    const deps = createDeps()
-    const setArchived = vi.fn()
-    registerAgentIpc({
-      ...deps,
-      getAgentRoleRegistry: () => ({ setArchived }),
-      getDefaultAgentRoleRef: () => ({ roleId: 'local-default', version: 2 }),
-    } as never)
-
-    expect(
-      mockIpcMain.handlers.get('agent:setRoleArchived')?.(
-        { sender: 'trusted' },
-        'local-default',
-        true,
-      ),
-    ).toEqual({
-      success: false,
-      error: '该角色是新会话默认角色；请先设置其他默认角色，再归档。',
-    })
-    expect(setArchived).not.toHaveBeenCalled()
-  })
-
-  it('allows archiving a local role that is not the new-conversation default', () => {
-    const deps = createDeps()
-    const archivedRole = { roleId: 'another-local-role', version: 1, archived: true }
-    const setArchived = vi.fn(() => ({ success: true, role: archivedRole }))
-    registerAgentIpc({
-      ...deps,
-      getAgentRoleRegistry: () => ({ setArchived }),
-      getDefaultAgentRoleRef: () => ({ roleId: 'local-default', version: 2 }),
-    } as never)
-
-    expect(
-      mockIpcMain.handlers.get('agent:setRoleArchived')?.(
-        { sender: 'trusted' },
-        'another-local-role',
-        true,
-      ),
-    ).toEqual({ success: true, role: archivedRole })
-    expect(setArchived).toHaveBeenCalledWith('another-local-role', true)
   })
 
   it('rejects credential-bearing MCP URLs before changing configuration', () => {
@@ -741,7 +622,6 @@ function createDeps() {
     supplement: vi.fn().mockResolvedValue({ status: 'received' }),
     getRunStatus: vi.fn(),
     compactConversation: vi.fn(async () => undefined),
-    listRoles: vi.fn<() => AgentRoleSummary[]>(() => []),
     listSkills: vi.fn<() => AgentSkillSummary[]>(() => []),
   }
   const mcpManager = {

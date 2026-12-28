@@ -16,11 +16,9 @@ function localConversation(
     },
     configuration: {
       schemaVersion: 1,
-      roleRef: { roleId: 'default-assistant', version: 1 },
       revision: 1,
       updatedAt: 1,
     },
-    configurationEvents: [],
     lastRunConfigurationReceipt: null,
     messages: [],
     input: '',

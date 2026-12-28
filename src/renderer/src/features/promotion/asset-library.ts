@@ -17,7 +17,7 @@ import { useUIStore } from '../../stores/ui-store'
 import { useTabStore } from '../../stores/tab-store'
 import { getWorkspaceOwnerRevision } from '../../utils/workspace-state'
 import { createPromotionProjection } from './promotion-store'
-import { promotionPage, type PromotionStage } from './promotion-stages'
+import { panelForStage, promotionPage, type PromotionStage } from './promotion-stages'
 
 type Filter = AssetKind | 'all' | 'doc'
 type Command = PromotionAssetsInput['command']
@@ -92,8 +92,7 @@ export function goToTopics(ref: ProjectRef, featureId: string) {
   }
   pendingSources.set(activeWorkspaceRef, { generation, ownerRevision, source })
   const ui = useUIStore.getState()
-  ui.showPanel('promotion')
-  ui.setPromotionStage('topics')
+  ui.showPanel(panelForStage('topics'))
   openPromotionPage(ref, 'topics')
   window.dispatchEvent(new CustomEvent(topicSourceEvent, { detail: source }))
 }

@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, realpath, rm, writeFile, readFile, symlink, readdir } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+  readFile,
+  symlink,
+  readdir,
+} from 'node:fs/promises'
 import { FileService } from '../fs/file-service'
 import { WorkTaskService } from './work-task-service'
 import { ProjectAffairHarness } from './project-affair-harness'
@@ -226,4 +235,74 @@ it('only a strict superset of independently passed items counts as progress', ()
     })
     expect(await advance()).toMatchObject({ status: 'decision', attempt: 3, stalls: 2 })
     expect(worker).toHaveBeenCalledTimes(6)
+  }))
+
+it.each(['plan', 'malformed', 'history', 'directory'])(
+  'preserves historical affairs read-only after restart (%s)',
+  (marker) =>
+    access(async () => {
+      const stale = await request()
+      const plan =
+        marker === 'plan'
+          ? '## 周期\r\n\r\n每天 09:00 · UTC\r\n'
+          : marker === 'malformed'
+            ? '# 旧方案\n## 周期  \n无效时间'
+            : task.plan
+      const history =
+        marker === 'history'
+          ? task.history +
+            '- 2026-12-26T00:00:00.000Z · 第 2 轮 · 启动补跑 · 第 1 步 · 1 次 · 中断\n'
+          : task.history
+      const report = join(dir, '轮次', 'R2', '报告.md')
+      if (marker === 'directory') {
+        await mkdir(dirname(report))
+        await writeFile(report, '历史报告')
+      }
+      await writeFile(join(dir, '方案.md'), plan)
+      await writeFile(join(dir, '记录.md'), history)
+      restart()
+      expect((await h.list(root))[0].activity).toContain('只读')
+      const view = await read()
+      expect(view.readOnlyReason).toContain('只读')
+      expect(view.execution).toBeUndefined()
+      expect(view.progress).toBe(task.progress)
+      await expect(h.command(root, stale)).rejects.toThrow('只读')
+      await expect(
+        service.affairs.save(root, {
+          id: task.id,
+          path: task.path,
+          expectedHash: view.hash,
+          plan: '改为单件',
+        }),
+      ).rejects.toThrow('只读')
+      expect(await readFile(join(dir, '方案.md'), 'utf8')).toBe(plan)
+      expect(await readFile(join(dir, '记录.md'), 'utf8')).toBe(history)
+      expect(await readFile(join(dir, '进度.md'), 'utf8')).toBe(task.progress)
+      if (marker === 'directory') expect(await readFile(report, 'utf8')).toBe('历史报告')
+      expect(worker).not.toHaveBeenCalled()
+    }),
+)
+
+it('rejects retired IPC fields and actions, including manual insertion of a schedule section', () =>
+  access(async () => {
+    const input = { root, title: '目标', goal: '确定要求', acceptance: '' }
+    expect(() =>
+      workTaskIpcContracts.createProjectAffair.parseArgs([
+        { ...input, schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' } },
+      ]),
+    ).toThrow()
+    const command = await request()
+    for (const action of ['trial', 'enable', 'disable', 'resolve']) {
+      expect(() =>
+        workTaskIpcContracts.advanceProjectAffair.parseArgs([{ ...command, action }]),
+      ).toThrow()
+    }
+    const plan = '## 周期\n每天 09:00 · UTC'
+    await expect(service.affairs.create(root, { ...input, goal: plan })).rejects.toThrow('定时任务')
+    await expect(
+      service.affairs.save(root, { id: task.id, path: task.path, expectedHash: task.hash, plan }),
+    ).rejects.toThrow('定时任务')
+    expect((await read()).plan).toBe(task.plan)
+    expect(await h.list(root)).toHaveLength(1)
+    expect(worker).not.toHaveBeenCalled()
   }))

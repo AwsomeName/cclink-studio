@@ -192,10 +192,9 @@ describe('WorkspaceStateService', () => {
     })
     expect(await readdir(workspaceB)).toEqual([])
   })
-  it('retires native IDs on disk for an inactive project and filters a delayed renderer write', async () => {
+  it('leaves inactive project history untouched and refuses legacy desk deletion', async () => {
     const id = 'owner-desk-test'
-    let trusted: string | null = 'old'
-    const service = new WorkspaceStateService((key, session) => key !== id || session === trusted)
+    const service = new WorkspaceStateService()
     await service.loadState()
     const original = {
       conversations: {
@@ -212,40 +211,18 @@ describe('WorkspaceStateService', () => {
     }
     await service.setSection(workspaceB, 'agentConversations', original, 'local-user')
     await service.getSnapshot(workspaceA)
-    trusted = null
-    await service.refreshOwnerSessionSnapshots(workspaceB)
-    // Read through a fresh service with no validator: the inactive project's file itself changed.
-    const reader = new WorkspaceStateService()
-    await reader.loadState()
-    const expected = {
-      ...original,
-      conversations: {
-        ...original.conversations,
-        [id]: {
-          ...original.conversations[id],
-          sessionId: null,
-          sessionCompatibilityFingerprint: null,
-        },
-      },
-    }
-    const disk = () =>
-      reader.getSnapshot(workspaceB, 'local-user').then((s) => s.sections.agentConversations)
-    expect(await disk()).toEqual(expected)
-    await service.setSection(workspaceB, 'agentConversations', original, 'local-user')
-    expect(await disk()).toEqual(expected)
-    trusted = 'replacement'
-    const replaced = {
-      ...original,
-      conversations: {
-        ...original.conversations,
-        [id]: { ...original.conversations[id], sessionId: trusted },
-      },
-    }
-    await service.setSection(workspaceB, 'agentConversations', replaced, 'local-user')
-    await service.setSection(workspaceB, 'agentConversations', original, 'local-user')
-    expect(await disk()).toEqual(replaced)
+    expect(
+      (await service.getSnapshot(workspaceB, 'local-user')).sections.agentConversations,
+    ).toMatchObject(original)
+    await expect(
+      service.setSection(workspaceB, 'agentConversations', original, 'local-user', {
+        conversationHistoryMutation: { type: 'delete-conversation', conversationId: id },
+      }),
+    ).rejects.toThrow('只读')
+    expect(
+      (await service.getSnapshot(workspaceB, 'local-user')).sections.agentConversations,
+    ).toMatchObject(original)
   })
-
   it('shares one new project identity across concurrent startup reads and snapshot recovery', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
@@ -1245,7 +1222,7 @@ describe('WorkspaceStateService', () => {
       })
       const source = unavailable ? file + '.bak' : file
       await writeFile(source, bytes)
-      const service = new WorkspaceStateService(() => false)
+      const service = new WorkspaceStateService()
       vi.mocked(writeConversationBody).mockClear()
       const before = await readdir(tempDir)
       await service.loadState()
@@ -1256,7 +1233,7 @@ describe('WorkspaceStateService', () => {
       const full = await service.getSnapshot(null, null)
       expect(full.sections.agentConversations).toMatchObject({
         conversations: {
-          'owner-desk-one': { sessionId: null, messages: [{ id: 'm', rawText: 'saved' }] },
+          'owner-desk-one': { sessionId: 'expired', messages: [{ id: 'm', rawText: 'saved' }] },
         },
       })
       await service.flush()
@@ -2447,11 +2424,9 @@ describe('WorkspaceStateService', () => {
     expect(next.conversationFiles?.reused.sort()).toEqual(['agent-default', 'agent-default-abc123'])
   })
 
-  it('returns versions for exact saves and reuses Bot histories until their session retires', async () => {
+  it('reuses unmodified historical shards across restarts and protects longer history', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
-    let current = true
-    ;(service as any).isOwnerSessionCurrent = () => current
     const id = 'owner-desk-one'
     const body = (sessionId: string, texts: string[]) => ({
       id,
@@ -2470,28 +2445,13 @@ describe('WorkspaceStateService', () => {
     expect(versions).toHaveLength(1)
     const reused = await service.getSnapshot(workspaceA, null, versions)
     expect(reused.conversationFiles).toEqual({ versions, reused: [id] })
-    // A restarted service has no session fields to reconcile, so it reads the body.
     const restarted = new WorkspaceStateService()
     await restarted.loadState()
     const cold = await restarted.getSnapshot(workspaceA, null, versions)
-    expect(cold.conversationFiles?.reused).toEqual([])
+    expect(cold.conversationFiles?.reused).toEqual([id])
     // Protected history differs from the submitted copy and must be read back.
     const shorter = await save(body('live', ['one']))
     expect(shorter.conversationFiles?.versions).toEqual([])
-
-    current = false
-    const latest = (await service.getSnapshot(workspaceA, null, [])).sections as any
-    expect(latest.agentConversations.conversations[id].sessionId).toBeNull()
-    current = true
-    const again = (await save(body('next', ['one', 'two']))).conversationFiles!.versions
-    current = false
-    const retired = await service.getSnapshot(workspaceA, null, again)
-    expect(retired.conversationFiles?.reused ?? []).toEqual([])
-    expect(retired.sections.agentConversations).toMatchObject({
-      conversations: {
-        [id]: { sessionId: null, messages: [{ rawText: 'one' }, { rawText: 'two' }] },
-      },
-    })
   })
 
   it('merges message deltas in order, rejects missing bases and restores complete history after restart', async () => {
@@ -2783,6 +2743,83 @@ describe('WorkspaceStateService', () => {
     }
     expect(restored.conversations.c1.messages.map((m) => m.rawText)).toEqual(['v1'])
     expect(restored.conversations.c2.messages.map((m) => m.rawText)).toEqual(['ok-2'])
+  })
+
+  it('reports a broken indexed video history on real cold and incremental reads until repaired', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:bound-video'
+    const id = 'video-' + 'a'.repeat(64)
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          [id]: { id, createdAt: 1, messages: [{ id: 'one', rawText: 'original' }] },
+        },
+        conversationOrder: [id],
+        activeConversationId: id,
+      },
+      ownerKey,
+    )
+    const stem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const path = conversationBodyStore.conversationFilePath(
+      join(workspaceA, '.cclink-studio', 'state', stem + '.conversations'),
+      id,
+    )
+    const good = await readFile(path)
+    await writeFile(path, '{broken')
+    await writeFile(path + '.bak', '{broken backup')
+    const reopened = new WorkspaceStateService()
+    await reopened.loadState()
+    for (const known of [undefined, []]) {
+      const snapshot = await reopened.getSnapshot(workspaceA, ownerKey, known)
+      expect(snapshot.sections.agentConversations).toMatchObject({
+        conversationOrder: [],
+        conversations: {},
+        unavailableConversationIds: [id],
+      })
+    }
+    await reopened.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: { ordinary: { id: 'ordinary', messages: [], input: '新草稿' } },
+        conversationOrder: ['ordinary'],
+        activeConversationId: 'ordinary',
+      },
+      ownerKey,
+    )
+    const second = new WorkspaceStateService()
+    await second.loadState()
+    const afterSave = await second.getSnapshot(workspaceA, ownerKey)
+    expect(afterSave.sections.agentConversations).toMatchObject({
+      unavailableConversationIds: [id],
+      conversationOrder: ['ordinary'],
+      conversations: { ordinary: { input: '新草稿' } },
+    })
+    expect(await readFile(path, 'utf8')).toBe('{broken')
+    await writeFile(path + '.bak', good)
+    const repaired = (await second.getSnapshot(workspaceA, ownerKey)).sections.agentConversations
+    expect(repaired).not.toHaveProperty('unavailableConversationIds')
+    expect(repaired).toMatchObject({
+      conversationOrder: ['ordinary', id],
+      conversations: { [id]: { messages: [{ rawText: 'original' }] } },
+    })
+    await writeFile(path, '{broken')
+    await writeFile(path + '.bak', '{broken backup')
+    await second.setSection(
+      workspaceA,
+      'agentConversations',
+      { conversationOrder: ['ordinary'] },
+      ownerKey,
+      {
+        conversationHistoryMutation: { type: 'delete-conversation', conversationId: id },
+      },
+    )
+    const deleted = await second.getSnapshot(workspaceA, ownerKey)
+    expect(deleted.sections.agentConversations).not.toHaveProperty('unavailableConversationIds')
+    expect(deleted.sections.agentConversations).toMatchObject({ conversationOrder: ['ordinary'] })
   })
 
   it('isolates a conversation when both primary and .bak files are corrupted', async () => {

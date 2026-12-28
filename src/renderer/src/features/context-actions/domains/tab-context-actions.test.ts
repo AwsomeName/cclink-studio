@@ -34,10 +34,10 @@ describe('renameWorkbenchTab', () => {
 
   it('keeps the current title when the new title is empty or cancelled', async () => {
     useTabStore.getState().openTab({
-      type: 'agent-role',
+      type: 'settings',
+      settingsSection: 'workspace',
       title: '设置',
       icon: '◇',
-      agentRole: { roleId: 'fact-checker', version: 1 },
     })
     const tab = useTabStore.getState().tabs[0]
 

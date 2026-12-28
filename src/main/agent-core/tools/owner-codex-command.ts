@@ -6,8 +6,7 @@ const input = z.object({ command: z.string().trim().min(1).max(16384) }).strict(
 /** ToolHost owns authorization for both the host sandbox and app-server command endpoints. */
 export const ownerCodexCommand: ToolModule = {
   name: 'owner_command',
-  isVisible: (context) =>
-    !!context?.runOwnerCommand && !context.ownerCommandStatus?.unavailableReason,
+  isVisible: (context) => !!context?.runOwnerCommand,
   tools: [
     {
       name: 'owner_command',
@@ -21,8 +20,6 @@ export const ownerCodexCommand: ToolModule = {
     },
   ],
   execute: async (_name, params, context) => {
-    if (context?.ownerCommandStatus?.unavailableReason)
-      throw Error(context.ownerCommandStatus.unavailableReason)
     if (!context?.runOwnerCommand) throw Error('此运行没有原生命令执行器')
     const result = await context.runOwnerCommand(
       input.parse(params).command,

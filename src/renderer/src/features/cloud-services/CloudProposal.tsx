@@ -1,4 +1,4 @@
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import type { Review, CloudItem } from '@shared/ipc/cloud-services'

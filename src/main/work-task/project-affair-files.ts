@@ -1,4 +1,4 @@
-import { periodText } from './project-period'
+import { historicalAffairNotice } from '../../shared/scheduled-task/project-affair-clock'
 import { randomUUID } from 'node:crypto'
 import { lstat, readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -12,6 +12,24 @@ import type {
 import type { FileService } from '../fs/file-service'
 import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 
+export const legacyJournalNames = ['.owner.json', '.owner.pending.json']
+const periodHeading = /^\uFEFF?##[ \t]+周期[ \t]*\r?$/m
+function assertSinglePlan(plan: string) {
+  if (periodHeading.test(plan)) throw Error('交办不再支持「## 周期」章节，请使用定时任务')
+}
+// P2/P3 also store snapshots and receipts in 轮次/. Only P4 used numbered subdirectories.
+async function historicalPeriod(dir: string, plan: string, history: string) {
+  if (
+    periodHeading.test(plan) ||
+    / · 第 \d+ 轮 · (手动试跑|定时触发|启动补跑) · 第 \d+ 步 · /u.test(history)
+  )
+    return true
+  const rounds = join(dir, '轮次')
+  return (
+    (await checkDirectory(rounds)) &&
+    (await readdir(rounds)).some((name) => /^R[1-9]\d*$/.test(name))
+  )
+}
 const identityFile = '事务.md'
 const maxBytes = 512 * 1024
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : '无法读取交办')
@@ -86,15 +104,14 @@ export class ProjectAffairFiles {
     return this.files.readTextDocument(path)
   }
   private async legacy(dir: string) {
-    return !!(
-      (await entry(join(dir, '.owner.json'))) || (await entry(join(dir, '.owner.pending.json')))
-    )
+    for (const name of legacyJournalNames) if (await entry(join(dir, name))) return true
+    return false
   }
   async list(
     root: string,
     activity?: (
-      task: Pick<ProjectAffairSnapshot, 'path' | 'id' | 'history' | 'plan'>,
-    ) => Promise<string | undefined>,
+      task: Pick<ProjectAffairSnapshot, 'path' | 'id' | 'history'>,
+    ) => Promise<Pick<ProjectAffairItem, 'activity' | 'needsAttention'> | undefined>,
   ): Promise<ProjectAffairItem[]> {
     const base = join(root, '交办')
     if (!(await checkDirectory(base))) return []
@@ -111,13 +128,12 @@ export class ProjectAffairFiles {
         const row: ProjectAffairItem = { path, id, title }
         if (activity) {
           try {
-            row.activity = await activity({
-              id,
-              path,
-              history: (await this.readFile(join(dir, '记录.md'))).content,
-              plan: (await this.readFile(join(dir, '方案.md'))).content,
-            })
+            const history = (await this.readFile(join(dir, '记录.md'))).content
+            const plan = (await this.readFile(join(dir, '方案.md'))).content
+            if (await historicalPeriod(dir, plan, history)) row.activity = '历史周期交办 · 只读'
+            else Object.assign(row, await activity({ id, path, history }))
           } catch {
+            row.needsAttention = true
             row.activity = '待你决定 · 请核对记录'
           }
         }
@@ -160,6 +176,9 @@ export class ProjectAffairFiles {
     }
     return {
       ...(legacyFiles.length ? { legacyFiles } : {}),
+      ...((await historicalPeriod(dir, plan.content, history.content))
+        ? { readOnlyReason: historicalAffairNotice }
+        : {}),
       ...fields,
       path,
       relativePath: relative(root, path).split(sep).join('/'),
@@ -192,14 +211,8 @@ export class ProjectAffairFiles {
     return result
   }
   private async artifact(task: Pick<ProjectAffairSnapshot, 'path'>, key: string) {
-    if (
-      !/^轮次\/R[1-9]\d*\/报告\.md$/.test(key) &&
-      !/^(轮次|产出|中间结果)\/[a-f0-9-]{36}\.md$/.test(key)
-    )
-      throw Error('交办文件名无效')
+    if (!/^(轮次|产出|中间结果)\/[a-f0-9-]{36}\.md$/.test(key)) throw Error('交办文件名无效')
     const path = join(dirname(task.path), key)
-    if (key.startsWith('轮次/R') && !(await checkDirectory(join(dirname(task.path), '轮次'))))
-      throw Error('轮次目录已移动')
     if (!(await checkDirectory(dirname(path)))) throw Error('交办子目录已移动')
     return path
   }
@@ -207,19 +220,8 @@ export class ProjectAffairFiles {
     return (await this.readFile(await this.artifact(task, key))).content
   }
   async publish(task: ProjectAffairSnapshot, key: string, text: string) {
+    if (task.readOnlyReason) throw Error(task.readOnlyReason)
     if (Buffer.byteLength(text) > maxBytes) throw Error('成果超出单份文档大小限制')
-    if (/^轮次\/R[1-9]\d*\/报告\.md$/.test(key)) {
-      const dir = dirname(join(dirname(task.path), key))
-      if (!(await checkDirectory(dirname(dir)))) throw Error('轮次目录已移动')
-      // Publishing may have succeeded before the journal CAS was interrupted.
-      if (await checkDirectory(dir)) {
-        const target = await this.artifact(task, key)
-        if (await entry(target)) {
-          if ((await this.readFile(target)).content === text) return
-          throw Error('轮次报告已存在，请核对并移走冲突文件后继续')
-        }
-      } else await this.files.mkdir(dir)
-    }
     const path = await this.artifact(task, key)
     if (
       (await entry(path)) ||
@@ -228,6 +230,7 @@ export class ProjectAffairFiles {
       throw Error('交办文件已存在，保留原件')
   }
   async updateSummary(task: ProjectAffairSnapshot, name: '记录.md' | '进度.md', text: string) {
+    if (task.readOnlyReason) throw Error(task.readOnlyReason)
     const path = join(dirname(task.path), name)
     const doc =
       name === '进度.md' && !(await entry(path))
@@ -242,7 +245,7 @@ export class ProjectAffairFiles {
   }
   create(root: string, input: CreateProjectAffair) {
     return this.write(root, async () => {
-      if (input.schedule && input.codePaths) throw Error('周期交办只支持本地资料调研')
+      assertSinglePlan(input.goal)
       if (input.root !== root) throw Error('工作空间已切换')
       const base = join(root, '交办')
       const id = randomUUID()
@@ -270,10 +273,7 @@ export class ProjectAffairFiles {
                 .map((x) => '- ' + x.trim())
                 .join('\n') +
               '\n\n## 执行计划\n\n1. 在隔离副本中修改并验证代码'
-            : input.schedule
-              ? periodText(input.schedule) +
-                '## 执行计划\n\n1. 核对本轮资料，生成有引文的报告并标明异常'
-              : '## 执行计划\n\n1. 整理资料与要求\n2. 准备交付物\n3. 逐项核对验收清单'
+            : '## 执行计划\n\n1. 整理资料与要求\n2. 准备交付物\n3. 逐项核对验收清单'
         }\n`,
         '进度.md':
           '# 进度\n\n手动讨论 · 尚未启动自动执行\n\n[方案](方案.md) · [工作记录](记录.md) · [产出](产出/)\n',
@@ -296,6 +296,8 @@ export class ProjectAffairFiles {
   save(root: string, input: SaveProjectPlan) {
     return this.write(root, async () => {
       const original = await this.read(root, input.path)
+      if (original.readOnlyReason) throw Error(original.readOnlyReason)
+      assertSinglePlan(input.plan)
       if (original.id !== input.id || original.hash !== input.expectedHash)
         throw Error('方案已在外部变化，原稿已保留，请核对磁盘版本')
       const dir = dirname(input.path)

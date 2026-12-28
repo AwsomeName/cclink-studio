@@ -26,7 +26,6 @@ import {
   changeWaiting,
 } from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
-import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { activeProjectSource } from '../features/workspace-open/fixed-spaces-state'
 import { isMessageFile, isTransientMount } from '../features/agent-conversations/payload'
 import {
@@ -34,7 +33,7 @@ import {
   pruneBrowserSnapshot,
   withoutClosedBrowserMounts,
 } from '../features/agent-conversations/tab-mounts'
-import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import {
   recoverFailedImageDraft,
   restoreFailedDraft,
@@ -46,6 +45,7 @@ import {
   normalizeConversationModelOverride,
   resolveEffectiveRuntimeModel,
 } from '@shared/agent-model'
+import { editableBoundText, useBoundTab } from '../features/agent-conversations/bound-tab-context'
 import { messageSummary, parseProductMessage } from '../features/agent-conversations/pasted-text'
 import { RENDERER_WORK_CONVERSATION_SNAPSHOT } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
@@ -83,14 +83,15 @@ import {
   type AgentRuntimeBinding,
 } from '@shared/agent-runtime'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
-import {
-  agentRoleRefsEqual,
-  agentSkillRefsEqual,
-  type AgentRoleRef,
-  type AgentRunConfigurationReceipt,
-} from '@shared/agent-role'
+import { agentSkillRefsEqual } from '@shared/agent-skill'
+import type { AgentRunConfigurationReceipt } from '@shared/agent-conversation'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { scopeLegacyConversationId, workspaceRefFromKey } from '../utils/conversation-workspace'
+import {
+  scopeLegacyConversationId,
+  workspaceRefFromKey,
+  scopeWorkspaceAgentSnapshot,
+  isBoundConversation,
+} from '../utils/conversation-workspace'
 import {
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
@@ -154,6 +155,7 @@ function agentSkillRefListsEqual(left: AgentMountedSkill[], right: AgentMountedS
 }
 
 interface AgentState {
+  unavailableConversationIds?: ReadonlySet<string>
   /** 会话列表（按 conversationOrder 展示） */
   conversations: Record<string, AgentConversationState>
   conversationOrder: string[]
@@ -198,7 +200,6 @@ interface AgentState {
     runtimeBinding?: AgentRuntimeBinding
     modelOverride?: string | null
     activate?: boolean
-    roleRef?: AgentRoleRef
     input?: string
     mountedResources?: AgentMountedResource[]
     mountedSkills?: AgentMountedSkill[]
@@ -210,7 +211,6 @@ interface AgentState {
   deleteConversation: (id: string) => Promise<void>
   markCompletionViewed: (id: string, completedAt: number) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
-  loadAffairHistory: (affairId: string) => Promise<void>
   updateHandoff: (
     id: string,
     patch: Partial<
@@ -228,8 +228,6 @@ interface AgentState {
       >
     >,
   ) => void
-  startOwnerDeskSegment: (id: string, runtimeBinding: AgentRuntimeBinding) => void
-  bindOwnerDesk: (id: string, path: string, title: string) => Promise<void>
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
   setRuntimeBinding: (binding: AgentRuntimeBinding, conversationId?: string) => boolean
   setConversationModel: (modelOverride: string | null | undefined, conversationId?: string) => void
@@ -238,7 +236,6 @@ interface AgentState {
     conversationId: string,
     runId: string,
   ) => void
-  applyRoleToConversation: (roleRef: AgentRoleRef, conversationId?: string) => Promise<boolean>
   setRunConfigurationReceipt: (receipt: AgentRunConfigurationReceipt) => boolean
 
   // --- 当前/指定会话 Actions ---
@@ -371,16 +368,6 @@ interface AgentState {
     value: unknown,
     options?: { workspaceRef?: WorkspaceRef; merge?: boolean; versions?: [string, string][] },
   ) => void
-}
-
-function createConversation(
-  id?: string,
-  options: Parameters<typeof createAgentConversationState>[1] = {},
-): AgentConversationState {
-  return createAgentConversationState(id, {
-    ...options,
-    roleRef: options.roleRef ?? useSettingsStore.getState().settings.defaultAgentRoleRef,
-  })
 }
 
 function resolveRuntimeSession(
@@ -600,7 +587,7 @@ function removeConversation(
   const fallback = fallbackId ? rest[fallbackId] : null
 
   if (!fallback || fallback.archivedAt) {
-    const fresh = createConversation(undefined, {
+    const fresh = createAgentConversationState(undefined, {
       surface: 'assistant-panel',
       runtime: current.runtime,
       hubSource: current.hubSource ?? undefined,
@@ -706,7 +693,7 @@ function canFocusConversation(conversation: AgentConversationState) {
   )
 }
 
-const initialConversation = createConversation(DEFAULT_CONVERSATION_ID)
+const initialConversation = createAgentConversationState(DEFAULT_CONVERSATION_ID)
 const initialConversationState = {
   conversations: { [DEFAULT_CONVERSATION_ID]: initialConversation },
   conversationOrder: [DEFAULT_CONVERSATION_ID],
@@ -1245,29 +1232,39 @@ export async function persistConversationWorkspaceByKey(
 }
 
 /**
- * Load conversations the main process changed on disk (recovery from Codex) into the store.
+ * Reload selected histories after a disk repair or an import from Codex.
  * Returns the ids left alone because they started running meanwhile.
  */
 export async function reloadSavedConversations(
   workspacePath: string,
   ids: readonly string[],
   hubSource?: string,
+  stillCurrent?: () => boolean,
 ): Promise<string[]> {
   const ownerKey = getWorkspaceStateOwnerKey()
   const saved = (await window.cclinkStudio.workspaceState.get(workspacePath, ownerKey)).sections
     .agentConversations as { conversations?: Record<string, unknown> } | undefined
-  if (getWorkspaceStateOwnerKey() !== ownerKey) return [...ids]
+  if (getWorkspaceStateOwnerKey() !== ownerKey || (stillCurrent && !stillCurrent())) return [...ids]
   const present = ids.filter((id) => saved?.conversations?.[id])
   if (present.length === 0) return []
+  const workspace = { kind: 'local' as const, path: workspacePath }
+  const snapshot = {
+    ...saved,
+    conversationOrder: present,
+    conversations: Object.fromEntries(present.map((id) => [id, saved?.conversations?.[id]])),
+  }
   const loaded = normalizeConversationSnapshot(
-    { ...saved, conversationOrder: present },
-    { kind: 'local', path: workspacePath },
+    present.some(isBoundConversation)
+      ? scopeWorkspaceAgentSnapshot(snapshot, workspace).value
+      : snapshot,
+    workspace,
   )
   if (!loaded) return []
   const skipped: string[] = []
   useAgentStore.setState((state) => {
     const conversations = { ...state.conversations }
     const conversationOrder = [...state.conversationOrder]
+    const unavailable = new Set(state.unavailableConversationIds)
     for (const id of present) {
       const live = state.conversations[id]
       if (
@@ -1298,11 +1295,13 @@ export async function reloadSavedConversations(
           }
         : next
       if (!live) conversationOrder.push(id)
+      unavailable.delete(id)
     }
     const active = conversations[state.activeConversationId]
     return {
       conversations,
       conversationOrder,
+      unavailableConversationIds: unavailable,
       ...(active && active !== state.conversations[state.activeConversationId]
         ? mirrorActive(state, active)
         : {}),
@@ -1340,7 +1339,7 @@ interface ArchiveUndo {
 type HistoryAction = 'archive' | 'restore' | 'delete' | 'clear'
 
 function clearedConversation(current: AgentConversationState): AgentConversationState {
-  const fresh = createConversation(current.id)
+  const fresh = createAgentConversationState(current.id)
   return {
     ...current,
     messages: fresh.messages,
@@ -1600,7 +1599,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       !('supervisorRef' in conversationOptions)
     )
       conversationOptions.hubSource = activeProjectSource(ref)
-    const conversation = { ...createConversation(id, conversationOptions), ...branchSeed }
+    const conversation = { ...createAgentConversationState(id, conversationOptions), ...branchSeed }
     if (branchSeed?.branch) {
       const source = get().conversations[branchSeed.branch.sourceId]
       if (source && conversationWorkspaceKey(source) === conversationWorkspaceKey(conversation))
@@ -1628,8 +1627,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   switchConversation: (id) =>
     set((state) => {
       const conversation = state.conversations[id]
-      if (!conversation || state.activeConversationId === id || !canFocusConversation(conversation))
+      if (!conversation || !canFocusConversation(conversation)) return state
+      if (state.activeConversationId === id) {
+        // Re-selecting the visible chat is still an explicit navigation during a slow bind.
+        const bound = useBoundTab.getState()
+        if (bound && bound.conversationId !== id) bound.leave?.()
         return state
+      }
       return {
         activeConversationId: id,
         ...mirrorActive(state, conversation),
@@ -1663,35 +1667,6 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  loadAffairHistory: async (affairId) => {
-    // Isolated coordination and execution transcripts live in the global history on disk.
-    const ownerKey = getWorkspaceStateOwnerKey()
-    const saved = await window.cclinkStudio.workspaceState.get(null, ownerKey)
-    if (getWorkspaceStateOwnerKey() !== ownerKey) return
-    const history = normalizeConversationSnapshot(saved.sections.agentConversations)
-    if (!history) return
-    set((state) => {
-      const conversations = { ...state.conversations }
-      const appended = []
-      for (const id of history.conversationOrder) {
-        if (parseOwnerConversation(id)?.affairId !== affairId) continue
-        const live = conversations[id]
-        const saved = history.conversations[id]
-        if (
-          useWorkspaceStore.getState().committingConversationIds?.has(id) ||
-          (live && conversationWorkspaceKey(live) !== conversationWorkspaceKey(saved))
-        )
-          continue
-        if (!live) {
-          conversations[id] = saved
-          appended.push(id)
-        } else if (saved.affairDraftLoaded && !live.affairDraftLoaded) {
-          conversations[id] = { ...live, input: live.input || saved.input, affairDraftLoaded: true }
-        }
-      }
-      return { conversations, conversationOrder: [...state.conversationOrder, ...appended] }
-    })
-  },
   updateHandoff: (id, patch) => {
     set((state) =>
       updateConversation(state, id, (current) => ({
@@ -1708,82 +1683,6 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     )
     if (patch.runtimeBinding || 'remoteReview' in patch) void persistConversationWorkspace(id)
-  },
-  startOwnerDeskSegment: (id, runtimeBinding) =>
-    set((state) =>
-      updateConversation(state, id, (current) => ({
-        ...current,
-        runtimeBinding,
-        sessionId: null,
-        sessionCompatibilityFingerprint: null,
-        contextUsage: null,
-        updatedAt: Date.now(),
-      })),
-    ),
-  bindOwnerDesk: async (id, path, title) => {
-    const runtime = createConversationRuntimeForWorkspace({ kind: 'local', path })
-    let previous = get().conversations[id]
-    if (!previous) {
-      // On a cold start only the active project's history has been hydrated.
-      const global = await window.cclinkStudio.workspaceState.get(null, getWorkspaceStateOwnerKey())
-      previous =
-        get().conversations[id] ??
-        normalizeConversationSnapshot(global.sections.agentConversations)?.conversations[id]
-    }
-    if (!previous) {
-      const slot = await window.cclinkStudio.ownerProfiles.deskRuntime(
-        id.slice('owner-desk-'.length),
-      )
-      get().createConversation({
-        id,
-        runtime,
-        runtimeBinding: deskRuntimeBinding(slot),
-        activate: false,
-      })
-      get().renameConversation(id, title)
-      return
-    }
-    const oldKey = conversationWorkspaceKey(previous)
-    if (oldKey === path) return
-    if (get().conversations[id] && conversationBusyStatus(previous, get().pendingConfirmations))
-      throw Error('请先结束 Bot 主聊天中的当前任务')
-    await window.cclinkStudio.agent.resetSession(id)
-    const now = Date.now()
-    const note = '已绑定到项目 ' + path + '，此前跨项目上下文不再续用。'
-    const rebound: AgentConversationState = {
-      ...clearedConversation(previous),
-      runtime,
-      mountedResources: [],
-      pendingImages: [],
-      scope: { kind: 'all' },
-      messages: [
-        ...previous.messages,
-        {
-          id: 'workspace-binding-' + now,
-          role: 'system',
-          rawText: note,
-          content: [{ type: 'text', text: note }],
-          timestamp: now,
-        },
-      ],
-    }
-    const projected = (state: AgentState) => ({
-      conversations: { ...state.conversations, [id]: rebound },
-      conversationOrder: state.conversationOrder.includes(id)
-        ? state.conversationOrder
-        : [...state.conversationOrder, id],
-      ...(state.activeConversationId === id ? mirrorActive(state, rebound) : {}),
-    })
-    // Keep the source in memory and on disk until the destination acknowledges the transcript.
-    if (isWorkspaceStateRestoring()) throw Error('项目会话历史正在恢复，请稍后重新打开 Bot')
-    acknowledgedByBucket.get(conversationSaveBucketKey(path))?.conversations.delete(id)
-    await persistConversationCollectionNow({ ...get(), ...projected(get()) }, path, undefined, {
-      forceSend: true,
-    })
-    set(projected)
-    await persistConversationWorkspaceByKey(oldKey, {
-      conversationHistoryMutation: { type: 'delete-conversation', conversationId: id },
-    })
   },
   markAsWorkConversation: (id, runtime) =>
     set((state) => {
@@ -1819,7 +1718,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         }
       }
 
-      const fresh = createConversation(undefined, {
+      const fresh = createAgentConversationState(undefined, {
         surface: 'assistant-panel',
         runtime: promoted.runtime,
         hubSource: promoted.hubSource ?? undefined,
@@ -1903,71 +1802,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     void persistConversationWorkspace(id)
   },
 
-  applyRoleToConversation: async (roleRef, conversationId) => {
-    const id = resolveConversationId(get(), conversationId)
-    const previous = get().conversations[id]
-    if (!previous) return false
-    if (agentRoleRefsEqual(previous.configuration.roleRef, roleRef)) return true
-
-    const now = Date.now()
-    const revision = previous.configuration.revision + 1
-    set((state) =>
-      updateConversation(state, id, (conversation) => ({
-        ...conversation,
-        configuration: {
-          schemaVersion: 1,
-          roleRef: { ...roleRef },
-          revision,
-          updatedAt: now,
-        },
-        configurationEvents: [
-          ...conversation.configurationEvents,
-          {
-            id: `configuration-${now}-${Math.random().toString(36).slice(2, 8)}`,
-            type: 'configuration-changed',
-            fromRoleRef: conversation.configuration.roleRef,
-            toRoleRef: { ...roleRef },
-            configurationRevision: revision,
-            timestamp: now,
-          },
-        ],
-        lastRunConfigurationReceipt: null,
-        sessionId: null,
-        sessionCompatibilityFingerprint: null,
-        contextUsage: null,
-        updatedAt: now,
-      })),
-    )
-
-    try {
-      await persistConversationWorkspace(id)
-      return true
-    } catch {
-      set((state) =>
-        updateConversation(state, id, (conversation) => {
-          if (conversation.configuration.revision !== revision) return conversation
-          return {
-            ...conversation,
-            configuration: previous.configuration,
-            configurationEvents: previous.configurationEvents,
-            lastRunConfigurationReceipt: previous.lastRunConfigurationReceipt,
-            sessionId: previous.sessionId,
-            sessionCompatibilityFingerprint: previous.sessionCompatibilityFingerprint,
-            contextUsage: previous.contextUsage,
-            updatedAt: Date.now(),
-          }
-        }),
-      )
-      return false
-    }
-  },
-
   setRunConfigurationReceipt: (receipt) => {
     const conversation = get().conversations[receipt.conversationId]
     if (
       !conversation ||
       conversation.configuration.revision !== receipt.configurationRevision ||
-      !agentRoleRefsEqual(conversation.configuration.roleRef, receipt.roleRef) ||
       !agentSkillRefListsEqual(
         conversation.mountedSkills,
         receipt.skills.map((skill) => skill.ref),
@@ -2193,7 +2032,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        input: parseProductMessage(item.content).text,
+        input: editableBoundText(parseProductMessage(item.content).text, conversationId),
         mountedResources: item.mountedResources,
         pendingImages: item.pendingImages,
         queuedMessages: edit.items,
@@ -3127,6 +2966,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       value && typeof value === 'object'
         ? (value as {
             conversations?: Record<string, { sessionId?: unknown }>
+            unavailableConversationIds?: string[]
             conversationOrder?: unknown
             activeConversationId?: unknown
           })
@@ -3134,7 +2974,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const parsed = normalizeConversationSnapshot(value, workspaceRef)
     let next = parsed
     if (!next && workspaceRef) {
-      const fresh = createConversation(undefined, {
+      const fresh = createAgentConversationState(undefined, {
         runtime: {
           location: 'local',
           transport: 'local',
@@ -3231,8 +3071,20 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
     }
 
+    const unavailableConversationIds = new Set(
+      Array.isArray(rawSnapshot?.unavailableConversationIds)
+        ? rawSnapshot.unavailableConversationIds
+        : [],
+    )
+    for (const id of [
+      ...Object.keys(rawSnapshot?.conversations ?? {}),
+      ...(options?.versions ?? []).map(([key]) => key),
+    ]) {
+      if (!next.conversations[id]) unavailableConversationIds.add(id)
+    }
     set({
       ...next,
+      unavailableConversationIds,
       ...mirrorActive(useAgentStore.getState(), active),
     })
   },

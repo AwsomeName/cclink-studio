@@ -297,7 +297,6 @@ it.each(['cclink', 'codexhost'] as const)(
             'captureActiveTab',
             'runtime',
             'permissionMode',
-            'role',
             'modelPicker',
             'voice-input',
             'send',
@@ -308,7 +307,6 @@ it.each(['cclink', 'codexhost'] as const)(
             'captureActiveTab',
             'runtime',
             'permissionMode',
-            'role',
             'voice-input',
             'send',
           ],
@@ -1783,7 +1781,7 @@ it('keeps staged models separate from workspace drafts and clears them on return
   create.mockResolvedValueOnce(ok({ ...summary('newly-created'), turnId: 'first' }))
   await clickSend()
   expect(create).toHaveBeenLastCalledWith(
-    expect.objectContaining({ model: 'chosen', harness: 'codex' }),
+    expect.objectContaining({ model: 'chosen', harness: option.id }),
   )
   expect(store().draftHarness[key]?.model).toBeUndefined()
 })

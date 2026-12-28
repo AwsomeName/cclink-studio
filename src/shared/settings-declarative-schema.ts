@@ -18,7 +18,6 @@ import { storedConnection } from './model-connections'
 import { openCodeEfforts } from './opencode'
 import { WEB_SEARCH_RESULT_COUNTS } from './web-search/web-search-types'
 import { searchPolicySchema } from './ipc/web-search-contract'
-import { deskSlot, ownerRuntimeFixed, ownerRuntimeOrder } from './ipc/owner-preferences'
 import {
   hostAddressSchema,
   hostAliasSchema,
@@ -30,7 +29,6 @@ import {
 } from './ipc/hosts'
 import { MAX_HOSTS } from './hosts'
 import { bindingSchema } from './ipc/cloud-services'
-import { agentRoleDraftSchema } from './ipc/agent-schema'
 import { defaultRuntimeModelsSchema } from './agent-model'
 
 export const SETTINGS_GENERAL_FILE = 'general.json'
@@ -38,10 +36,8 @@ export const SETTINGS_KEYBINDINGS_FILE = 'keybindings.json'
 export const SETTINGS_MODELS_PROVIDERS_FILE = 'models-and-providers.json'
 export const SETTINGS_WEB_SEARCH_FILE = 'web-search.json'
 export const SETTINGS_MCP_SERVERS_FILE = 'mcp-servers.json'
-export const SETTINGS_BOT_DEFAULTS_FILE = 'bot-defaults.json'
 export const SETTINGS_REMOTE_HOSTS_FILE = 'remote-and-hosts.json'
 export const SETTINGS_DATA_CLOUD_FILE = 'data-and-cloud.json'
-export const SETTINGS_ROLES_FILE = 'roles.json'
 export const SETTINGS_AGENTS_MD_FILE = 'AGENTS.md'
 export const SETTINGS_GITIGNORE_FILE = '.gitignore'
 
@@ -54,10 +50,8 @@ export const ALL_DECLARATIVE_SETTINGS_FILES = [
   SETTINGS_MODELS_PROVIDERS_FILE,
   SETTINGS_WEB_SEARCH_FILE,
   SETTINGS_MCP_SERVERS_FILE,
-  SETTINGS_BOT_DEFAULTS_FILE,
   SETTINGS_REMOTE_HOSTS_FILE,
   SETTINGS_DATA_CLOUD_FILE,
-  SETTINGS_ROLES_FILE,
 ] as const
 
 export type DeclarativeSettingsFileName = (typeof ALL_DECLARATIVE_SETTINGS_FILES)[number]
@@ -162,33 +156,34 @@ export const generalDeclarativeSettingsSchema = z
         gitBackupUsername: z.string().max(256),
       })
       .strict(),
-    agent: z
-      .object({
-        permissionMode: z.enum(PERMISSION_MODES),
-        autoProjectAccess: z.enum(AUTO_ACCESS_CHOICES),
-        personalSpaceFullAccess: z.boolean(),
-        promptSuggestions: z.boolean(),
-        disabledAgentToolModules: z.array(z.string().min(1).max(256)).max(128),
-        defaultAgentRoleRef: z
-          .object({
-            roleId: z
-              .string()
-              .trim()
-              .min(1)
-              .max(128)
-              .regex(/^[A-Za-z0-9._-]+$/),
-            version: z.number().int().positive().max(1_000_000),
-          })
-          .strict(),
-        defaultRuntimeModels: defaultRuntimeModelsSchema.default({}),
-        claudeRuntimeSource: z.enum(['bundled', 'managed', 'system', 'custom']),
-        claudeCodePath: pathString,
-        claudeManagedVersion: z
-          .string()
-          .max(64)
-          .regex(/^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/),
-      })
-      .strict(),
+    // 只在读取旧版 general.json 时丢弃已移除字段，仍严格校验其他键。
+    agent: z.preprocess(
+      (value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+        const {
+          defaultAgentRoleRef: _role,
+          defaultAgentProfileRef: _profile,
+          ...settings
+        } = value as Record<string, unknown>
+        return settings
+      },
+      z
+        .object({
+          permissionMode: z.enum(PERMISSION_MODES),
+          autoProjectAccess: z.enum(AUTO_ACCESS_CHOICES),
+          personalSpaceFullAccess: z.boolean(),
+          promptSuggestions: z.boolean(),
+          disabledAgentToolModules: z.array(z.string().min(1).max(256)).max(128),
+          defaultRuntimeModels: defaultRuntimeModelsSchema.default({}),
+          claudeRuntimeSource: z.enum(['bundled', 'managed', 'system', 'custom']),
+          claudeCodePath: pathString,
+          claudeManagedVersion: z
+            .string()
+            .max(64)
+            .regex(/^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/),
+        })
+        .strict(),
+    ),
   })
   .strict()
 
@@ -279,7 +274,6 @@ export function toGeneralDeclarativeSettings(settings: AppSettings): GeneralDecl
       personalSpaceFullAccess: settings.personalSpaceFullAccess,
       promptSuggestions: settings.promptSuggestions,
       disabledAgentToolModules: [...settings.disabledAgentToolModules],
-      defaultAgentRoleRef: { ...settings.defaultAgentRoleRef },
       defaultRuntimeModels: { ...settings.defaultRuntimeModels },
       claudeRuntimeSource: settings.claudeRuntimeSource,
       claudeCodePath: settings.claudeCodePath,
@@ -435,7 +429,6 @@ export const GENERAL_FIELD_PATHS: Readonly<Record<string, string>> = {
   personalSpaceFullAccess: 'agent.personalSpaceFullAccess',
   promptSuggestions: 'agent.promptSuggestions',
   disabledAgentToolModules: 'agent.disabledAgentToolModules',
-  defaultAgentRoleRef: 'agent.defaultAgentRoleRef',
   defaultRuntimeModels: 'agent.defaultRuntimeModels',
   claudeRuntimeSource: 'agent.claudeRuntimeSource',
   claudeCodePath: 'agent.claudeCodePath',
@@ -557,39 +550,6 @@ export const mcpServersDeclarativeSchema = z
 
 export type McpServersDeclarativeSettings = z.infer<typeof mcpServersDeclarativeSchema>
 
-export const botDefaultsRootDeclarativeSchema = z
-  .object({
-    id: z.string().uuid(),
-    label: z.string().trim().min(1).max(200),
-    path: z.string().min(1).max(32_768),
-  })
-  .strict()
-
-export const botDefaultsDeclarativeSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    deskSlot: deskSlot,
-    sources: z
-      .object({
-        github: z.boolean(),
-        docs: z.boolean(),
-        thirdParty: z.boolean(),
-      })
-      .strict(),
-    reminders: z
-      .object({
-        topbarCount: z.boolean(),
-      })
-      .strict(),
-    runtimes: ownerRuntimeOrder,
-    runtimeFixed: ownerRuntimeFixed,
-    webLimit: z.number().int().min(1).max(200),
-    roots: z.array(botDefaultsRootDeclarativeSchema).max(32),
-  })
-  .strict()
-
-export type BotDefaultsDeclarativeSettings = z.infer<typeof botDefaultsDeclarativeSchema>
-
 export const sshHostDeclarativeSchema = z
   .object({
     id: z.string().uuid(),
@@ -707,39 +667,6 @@ export const dataAndCloudDeclarativeSchema = z
 
 export type DataAndCloudDeclarativeSettings = z.infer<typeof dataAndCloudDeclarativeSchema>
 
-const roleIdDeclarativeSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, '角色标识格式无效')
-
-export const roleVersionDeclarativeSchema = agentRoleDraftSchema
-  .extend({
-    roleId: roleIdDeclarativeSchema,
-    version: z.number().int().positive().max(1_000_000),
-    source: z.enum(['local', 'imported']),
-    createdAt: z.number().finite().nonnegative(),
-  })
-  .strict()
-
-export const roleRecordDeclarativeSchema = z
-  .object({
-    roleId: roleIdDeclarativeSchema,
-    archived: z.boolean(),
-    versions: z.array(roleVersionDeclarativeSchema).min(1).max(256),
-  })
-  .strict()
-
-export const rolesDeclarativeSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    roles: z.array(roleRecordDeclarativeSchema).max(256),
-  })
-  .strict()
-
-export type RolesDeclarativeSettings = z.infer<typeof rolesDeclarativeSchema>
-
 export function buildSettingsGitignoreContent(existingContent = ''): string {
   const managedBlock = [
     SETTINGS_GITIGNORE_START,
@@ -777,9 +704,9 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
   return `# CCLink Studio 设置空间（声明式配置目录）
 
 本目录（\`~/CCLink Studio/设置\`）是 CCLink Studio 的第 5 个固定能力空间（ADR 0094）。
-你（设置 Agent）可直接读取并编辑本目录下的 9 个声明式 JSON 文件；主进程通过严格 Schema 与安全守卫校验后**实时热更新内存状态与左侧设置界面**，无需重启应用。
+你（设置 Agent）可直接读取并编辑本目录下的 ${ALL_DECLARATIVE_SETTINGS_FILES.length} 个声明式 JSON 文件。主进程通过严格 Schema 与安全守卫校验后**实时热更新内存状态与左侧设置界面**，无需重启应用。
 
-## 受管声明文件与核心字段契约（9 项）
+## 受管声明文件与核心字段契约（${ALL_DECLARATIVE_SETTINGS_FILES.length} 项）
 
 1. \`general.json\`（\`schemaVersion: 1\`）
    - \`appearance\`：\`themeSource\`（\`"dark" | "light" | "system"\`）、\`appZoomLevel\`（\`-5\` 至 \`5\`）、\`clockTimeZone\`；\`workbenchName\` 与 \`workbenchIconFile\` 仅限外观面板修改。
@@ -788,7 +715,7 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
    - \`browser\`：\`browserAutomationMode\`（\`"on-demand" | "legacy-cdp"\`）、\`defaultZoomMode\`（\`"fit" | "manual"\`）、\`browserAddressBarAutoHide\`、\`browserNightMode\`（网页夜览，布尔值）、\`browserSearchEngine\`、\`defaultDeviceMode\`（\`"desktop" | "mobile"\`）、\`downloadLocationMode\`（\`"system" | "custom" | "ask"\`）；\`customDownloadDirectory\` 仅限系统文件夹选择器修改。
    - \`network\`：\`networkProxyMode\`（\`"off" | "manual" | "direct" | "core"\`）、\`networkProxyUrl\`、\`networkProxyBypass\`。
    - \`cad\` / \`gitBackup\`（\`gitBackupUsername\`）。
-   - \`agent\`：\`permissionMode\`（\`"strict" | "auto" | "full"\`，仅允许向更严格档位收窄）、\`autoProjectAccess\`（\`"workspace" | "machine" | "migrated"\`）、\`personalSpaceFullAccess\`、\`promptSuggestions\`、\`disabledAgentToolModules\`（仅允许追加禁用项）、\`defaultAgentRoleRef\`（\`{ roleId, version }\`）、\`defaultRuntimeModels\`（各本机算力位默认模型偏好）、\`claudeRuntimeSource\`（\`"managed" | "system" | "custom" | "bundled"\`）、\`claudeCodePath\`、\`claudeManagedVersion\`。
+   - \`agent\`：\`permissionMode\`（\`"strict" | "auto" | "full"\`，仅允许向更严格档位收窄）、\`autoProjectAccess\`（\`"workspace" | "machine" | "migrated"\`）、\`personalSpaceFullAccess\`、\`promptSuggestions\`、\`disabledAgentToolModules\`（仅允许追加禁用项）、\`defaultRuntimeModels\`（各本机算力位默认模型偏好）、\`claudeRuntimeSource\`（\`"managed" | "system" | "custom" | "bundled"\`）、\`claudeCodePath\`、\`claudeManagedVersion\`。
 2. \`keybindings.json\`（\`schemaVersion: 1\`）
    - \`macShortcutLayout\`（\`"standard" | "classic" | "pending"\`）、\`macNewTabTarget\`（\`"terminal" | "markdown"\`）、\`macShortcutBackup\`、\`keybindingOverrides\`（\`Array<{ commandId, bindings: Array<{ code, modifiers }> }\>\`，其中 \`modifiers\` 取自 \`"primary" | "control" | "alt" | "shift"\`）。
 3. \`models-and-providers.json\`（\`schemaVersion: 1\`）
@@ -800,18 +727,12 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
    - \`deepseekEnabled\` 与 \`providers\`（仅已在界面完成在线验证的搜索源可设为 \`enabled: true\`；24 个月调用统计账本保存在 \`userData\`）。
 5. \`mcp-servers.json\`（\`schemaVersion: 2\`）
    - \`servers\`：\`Array<{ serverId, name, transport: "stdio" | "http" | "sse", command?, args?, url?, enabled, enabledRoots?, credentialRef? }>\`（可新增 \`enabled: false, enabledRoots: []\` 的无凭据服务，或编辑未启用项目服务的参数）。
-6. \`bot-defaults.json\`（\`schemaVersion: 1\`）
-   - \`deskSlot\`（\`"local/codex" | "local/claude-code"\`）、\`sources\`（\`github\`、\`docs\`、\`thirdParty\`）、\`reminders.topbarCount\`、\`webLimit\`（\`1\`–\`200\`）。
-   - \`runtimes\`（\`coordinate\` 与 \`research\` 算力位优先级数组，可选本机算力位 \`"local/codex" | "local/claude-code" | "local/antigravity"\`）与 \`runtimeFixed\`（\`coordinate\`、\`research\` 布尔值）。
-   - \`roots\`：仅允许修改已有参考目录的 \`label\` 或移除条目，新增目录路径必须走系统文件夹选择器。
-7. \`remote-and-hosts.json\`（\`schemaVersion: 1\`）
+6. \`remote-and-hosts.json\`（\`schemaVersion: 1\`）
    - \`sshHosts\`：支持维护主机 \`name\`、\`port\`、\`user\`、\`lan\`、\`note\`、\`links\`，以及收紧 \`allowAi: false\` 或开启 \`production: true\`（新增主机须保持 \`allowAi: false\`、\`source: "manual"\`）。
    - \`codexHostMachines\`：支持修改已配对主机 \`name\`、\`policy.note\`，以及收紧 \`policy.blockAi: true\` 或开启 \`policy.production: true\`。
-8. \`data-and-cloud.json\`（\`schemaVersion: 1\`）
+7. \`data-and-cloud.json\`（\`schemaVersion: 1\`）
    - \`dataSources\`：只读 Elasticsearch 数据源声明（强制 \`readOnly: true\`，\`scope: "workspace" | "global"\`，\`timeoutMs: 1000..60000\`，\`maxRows: 1..500\`）。
    - \`cloudBindings\`：支持修改已绑定 Cloudflare 资源的显示 \`binding.alias\`、\`binding.environment\`（\`"staging" | "production"\`）或移除非部署中的绑定。
-9. \`roles.json\`（\`schemaVersion: 1\`）
-   - \`roles\`：本地自定义角色列表 \`Array<{ roleId, archived, versions }>\`；每个版本需包含 \`roleId\`、递增整数 \`version\`、\`source\`（\`"local" | "imported"\`）、\`createdAt\`、\`label\`、\`description\`、\`icon\`（\`"assistant" | "challenger" | "fact-checker" | "product" | "architect" | "governance" | "rights"\`）、非空 \`goals\`/\`instructions\`/\`boundaries\`、\`suitableFor\`、\`unsuitableFor\`、\`examples\`、\`recommendedSkillRefs\` 及可选 \`soulMarkdown\`（禁止内嵌 HTML 脚本或远程图片）。内置角色只读不可覆盖。
 
 ## 安全与权限红线（主进程与 Git 双重强制拦截）
 
@@ -819,7 +740,7 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
    - 所有第三方凭证值均保存在受保护的 \`userData\` 目录，本目录只允许保留不透明引用 ID（如 \`credentialId\`、\`credentialRef\`、\`authRef\`）。
    - 严禁在任何 JSON 或 Markdown 文件中写入敏感凭证键名（包括 \`apiKey\`、\`token\`、\`secret\`、\`password\` 及外部 MCP 的 \`env\`/\`headers\`）或真实凭据串；主进程热同步与 Studio Git 提交/推送门禁均会直接拦截。需要录入或更换凭据时，请引导用户在左侧设置界面操作。
 2. **防静默扩权（\`PRIVILEGE_ESCALATION_BLOCKED\`）**：
-   - 凡涉及授予新本机目录访问权（自定义下载目录、Bot \`roots\` 新路径、MCP \`enabledRoots\` 新项目、新云服务目录绑定）、调高 Agent 权限档位、开启全机访问、解禁已禁用工具模块、开启 SSH \`allowAi\`、解除 CodexHost \`blockAi\`（撤销记录不在设置文件中）、解除 \`production\` 保护或更改已绑凭据数据源 \`endpoint\`，均必须由用户本人在 Studio 界面确认；向更严格方向收窄可直接改文件即时生效。
+   - 凡涉及授予新本机目录访问权（自定义下载目录、MCP \`enabledRoots\` 新项目、新云服务目录绑定）、调高 Agent 权限档位、开启全机访问、解禁已禁用工具模块、开启 SSH \`allowAi\`、解除 CodexHost \`blockAi\`（撤销记录不在设置文件中）、解除 \`production\` 保护或更改已绑凭据数据源 \`endpoint\`，均必须由用户本人在 Studio 界面确认；向更严格方向收窄可直接改文件即时生效。
 3. **错误现场保留与排障恢复**：
    - 当文件存在 JSON 语法错误、Schema 不匹配或触发安全拦截时，主进程会保持上次合法运行态且**绝不覆盖你编辑的文件**；设置页顶部横幅与「运行状态与诊断」会列出精确文件名与字段路径，修正保存后立即恢复同步（用户也可在界面显式点击「恢复为当前生效配置」重写该文件）。
    - 本目录若初始化 Git 仓库，\`.cclink-studio/state/\` 会话记录与临时文件已默认排除，切勿强制暂存。

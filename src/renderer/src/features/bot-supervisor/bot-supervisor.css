@@ -116,16 +116,10 @@
   font-size: 11px;
   flex-shrink: 0;
 }
-.bot-preview {
-  position: fixed;
-  inset: 50px 92px auto auto;
-  width: 260px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-sidebar);
-  border-radius: 8px;
-  padding: 14px;
-  box-shadow: 0 8px 28px #0002;
-  -webkit-app-region: no-drag;
+/* Keep the badge clear of the adjacent session controls even at the 2px compact gap. */
+.app-topbar-right > .app-topbar-panel .app-topbar-bot-count {
+  top: -10px;
+  right: -2px;
 }
 .bot-list {
   padding: 8px 10px;

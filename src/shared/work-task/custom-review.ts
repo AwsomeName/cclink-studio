@@ -157,7 +157,7 @@ export function reviewReport(title: string, r: Review) {
     '',
     title + ' · ' + rules.name + ' V' + mode.version,
     '来源：' + source,
-    rules.instructions && '模式要求：' + rules.instructions,
+    rules.instructions && '能力要求：' + rules.instructions,
     request && '本次备注（未自动核验）：' + request,
     quote &&
       '单价上限 ' +

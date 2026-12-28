@@ -288,14 +288,6 @@
   cursor: default;
 }
 
-.article-publishing-sidebar {
-  padding: 8px;
-}
-.article-publishing-sidebar-empty {
-  padding: 18px 12px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
 .article-publishing-history-list {
   display: grid;
   gap: 4px;

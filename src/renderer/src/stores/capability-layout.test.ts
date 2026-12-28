@@ -12,7 +12,7 @@ const entries: Placement[] = [
   { id: 'files' },
   { id: 'handoffs', locked: true },
   { id: 'writing' },
-  { id: 'article-publishing', recommended: false },
+  { id: 'promotion-publish', legacy: false, recommended: false },
   { id: 'data-sources', legacy: false, recommended: false },
 ]
 const names = (list: Placement[]) => list.map((item) => item.id)
@@ -24,11 +24,16 @@ describe('workspace capabilities', () => {
       'writing',
     ])
     expect(names(layoutEntries(entries, readCapabilities(undefined, [])).others)).toEqual([
+      'promotion-publish',
       'data-sources',
     ])
     const old = readCapabilities(undefined, ['writing', 'writing'])
     expect(old.hidden).toEqual(['writing'])
-    expect(names(layoutEntries(entries, old).others)).toEqual(['writing', 'data-sources'])
+    expect(names(layoutEntries(entries, old).others)).toEqual([
+      'writing',
+      'promotion-publish',
+      'data-sources',
+    ])
     expect(readCapabilities(defaultCapabilities(), old.hidden)).toEqual(defaultCapabilities())
   })
   it('keeps handoffs locked and preserves retired and future slots without rendering them', () => {
@@ -39,7 +44,7 @@ describe('workspace capabilities', () => {
     })
     expect(layout.visible).toEqual(['data-sources'])
     const { pinned, others } = layoutEntries(entries, layout)
-    expect(names(others)).toEqual(['article-publishing'])
+    expect(names(others)).toEqual(['promotion-publish'])
     const moved = moveCapability(layout, pinned, 'data-sources', 'files')
     expect(moved.order).toEqual(['data-sources', 'future', 'handoffs', 'bots', 'files', 'writing'])
     expect(names(layoutEntries(entries, moved).pinned)).toEqual([
@@ -61,7 +66,19 @@ describe('workspace capabilities', () => {
   })
 })
 
-it('pins App development second in an existing project without overriding the next drag or hide', () => {
+it('does not reinsert optional capabilities from order alone and restores explicit pins', () => {
+  const optional = ['app-development', 'progress', 'video-creation']
+  const catalog = [{ id: 'files' }, ...optional.map((id) => ({ id, recommended: false }))]
+  const layout = readCapabilities({ order: ['app-development', 'files', 'progress'] })
+  expect(names(layoutEntries(catalog, layout).pinned)).toEqual(['files'])
+  const saved = optional.reduce((next, id) => setCapabilityVisible(next, id, true), layout)
+  expect(names(layoutEntries(catalog, readCapabilities(saved)).pinned)).toEqual([
+    'files',
+    ...optional,
+  ])
+})
+
+it('places recommended App development second without overriding the next drag or hide', () => {
   const id = 'app-development'
   const catalog = ['workspace-home', id, 'files', 'progress'].map((id) => ({ id }))
   const legacy = readCapabilities({ order: ['workspace-home', 'progress', 'files'] })

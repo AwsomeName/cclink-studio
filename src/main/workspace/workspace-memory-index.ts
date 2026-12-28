@@ -1,7 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
-import { isLongtermPath } from '../../shared/work-task/longterm-task-file'
 import { isWorkTaskPath } from '../../shared/work-task/work-task-file'
 import type { MemoryCheck } from '../../shared/workspace-memory'
 import type { FileService } from '../fs/file-service'
@@ -24,7 +23,7 @@ export interface MemorySources {
   workspace: Pick<WorkspaceStateService, 'memoryConversationIndex' | 'getConversationRevision'>
 }
 
-const matches = (name: string) => isWorkTaskPath(name) || isLongtermPath(name)
+const matches = (name: string) => isWorkTaskPath(name)
 const optional = (error: NodeJS.ErrnoException) => {
   if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
   return null

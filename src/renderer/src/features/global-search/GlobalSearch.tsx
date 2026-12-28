@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { SymbolLibraryEntry } from '@shared/ipc/eda'
 import type { McpListing, SkillListing } from '@shared/mcp-directory'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { appZoomPercent } from '@shared/settings-constants'
 import { skillCatalog } from '@shared/skills/catalog'
 import { SEARCH_NAMES } from '@shared/web-search/web-search-types'

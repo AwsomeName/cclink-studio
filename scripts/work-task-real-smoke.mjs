@@ -117,17 +117,17 @@ try {
   // 1. 点「短工作」：导航收成图标条，空任务树显示新建入口。
   await nav('写作')
   await page.locator('.work-task-sidebar').waitFor({ timeout: 10_000 })
-  await page.getByText('这个项目还没有写作的工作。').waitFor({ timeout: 10_000 })
+  await page.getByText('还没有使用「写作」创建的任务。').waitFor({ timeout: 10_000 })
   await page.locator('[data-project-nav-button][title="返回项目导览"]').waitFor({ timeout: 5_000 })
   await shot('1-empty-tree')
-  step('1 短工作面板为空并显示新建入口，可返回项目导览')
+  step('1 能力面板为空并显示新建入口，可返回项目导览')
 
-  // 2. 右键需求说明.md →「对它开始短工作」，填写后开始。
+  // 2. 右键需求说明.md →「对它使用能力」，填写后开始。
   await nav('文件')
   const fileRow = page.locator('.file-tree-shell').getByText('需求说明.md', { exact: true })
   await fileRow.waitFor({ timeout: 10_000 })
   await fileRow.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
+  await page.getByRole('menuitem', { name: /对它使用能力/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(

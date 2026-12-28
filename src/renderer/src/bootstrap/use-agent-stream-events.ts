@@ -11,8 +11,7 @@ import type {
 } from '@shared/ipc/agent-session-view'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { onHandoffTerminal } from '../features/agent-conversations/handoff'
-import { isOwnerConversationId } from '@shared/owner/profile'
-import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
+import { compactBotDispatchText } from '@shared/bot-supervisor/dispatch-record'
 import { useEffect } from 'react'
 import { handleAgentOpenSessionRequest } from '../features/agent-conversations/agent-session-open'
 import { buildConversationContinuity } from '../features/agent-conversations/payload'
@@ -38,7 +37,6 @@ type AgentStreamEventPayload = {
   protocol?: 'studio-agent-event-v1'
   type?: string
   subtype?: string
-  retiredSessionId?: string
   recovered?: boolean
   session_id?: string
   sessionCompatibilityFingerprint?: string | null
@@ -149,22 +147,6 @@ export function applyAgentStreamEventToStore(
 
   switch (event.type) {
     case 'system': {
-      if (
-        event.subtype === 'owner-session-invalidated' &&
-        conversationId &&
-        isOwnerConversationId(conversationId)
-      ) {
-        const current = store.conversations[conversationId]
-        if (event.retiredSessionId && current?.sessionId === event.retiredSessionId) {
-          store.setSessionId(null, conversationId, null)
-          if (event.recovered)
-            store.addSystemMessage(
-              '旧 Bot 会话已失效，本条消息将使用新会话。聊天记录已保留。',
-              conversationId,
-            )
-        }
-        return
-      }
       if (event.subtype === 'runtime-selected' && conversationId && event.runId) {
         store.setSessionId(null, conversationId, event.sessionCompatibilityFingerprint)
       }
@@ -633,10 +615,7 @@ export function applyAgentExternalRunToStore(
     store.addSystemMessage('Bot 发起的运行没有开始：' + event.failed, event.conversationId)
     return
   }
-  store.addUserMessage(
-    '〔Bot 派工〕\n' + compactOwnerDispatchText(event.text),
-    event.conversationId,
-  )
+  store.addUserMessage('〔Bot 派工〕\n' + compactBotDispatchText(event.text), event.conversationId)
 }
 
 export function applyAgentRunStatusToStore(

@@ -1,7 +1,7 @@
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { realpath } from 'node:fs/promises'
 import type { WorkspaceRef } from '../../shared/workspace-ref'
-import { isOwnerConversationId } from '../../shared/owner/profile'
+import { isOwnerConversationId } from '../../shared/legacy-owner'
 import type { AgentSendMessageContext } from './message-context'
 import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'

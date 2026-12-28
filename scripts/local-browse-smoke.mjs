@@ -832,7 +832,8 @@ try {
   assert.equal(await tab('placeholder.icloud').count(), 0)
   for (const name of ['short.work.md', 'daily.longterm.md']) {
     await row(name).dblclick()
-    await bar().getByText('以普通 Markdown 打开', { exact: false }).waitFor()
+    if (name === 'short.work.md')
+      await bar().getByText('以普通 Markdown 打开', { exact: false }).waitFor()
     await p.locator('.ProseMirror:visible').filter({ hasText: 'EXTERNAL DOCUMENT' }).waitFor()
     await tab('Formats').click()
   }

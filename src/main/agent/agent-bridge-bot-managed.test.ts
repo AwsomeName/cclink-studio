@@ -115,8 +115,8 @@ describe('main-only Bot ownership', () => {
       await expect(bridge.startStudioRun({ ...input, conversationId })).rejects.toThrow('归属')
       await expect(bridge.abortBotRun(conversationId, 'manual', input)).rejects.toThrow('归属')
       await expect(
-        bridge.startStudioRun({ ...input, origin: 'owner', conversationId }),
-      ).rejects.toThrow('旧版 Bot')
+        bridge.startStudioRun({ ...input, origin: 'owner', conversationId } as never),
+      ).rejects.toThrow('不支持的派工来源')
       expect(send).not.toHaveBeenCalled()
       expect(fixture.abort).not.toHaveBeenCalled()
       expect(fixture.sends).toEqual([])

@@ -199,7 +199,7 @@ function Task() {
   )
 }
 export function BotSupervisionTaskView() {
-  const { api, workspace, scope, snapshot, task, step, run, busy, project, notice, refresh } =
+  const { api, workspace, snapshot, task, step, run, busy, project, notice, refresh } =
     useSupervisor()
   const issues = [
     ...(task?.readOnly ? [task.error] : []),
@@ -209,7 +209,7 @@ export function BotSupervisionTaskView() {
     <main className="bot-ui bot-workspace">
       <section className="bot-center">
         <header>
-          <strong>{scope === 'host' ? '主机 Bot' : task ? '督导事务' : '项目 Bot'}</strong>
+          <strong>{task ? '督导事务' : '项目 Bot'}</strong>
           {snapshot?.enabled && (
             <button
               disabled={busy}
@@ -228,9 +228,7 @@ export function BotSupervisionTaskView() {
             {issue.file} {issue.line && '第 ' + issue.line + ' 行'} · {issue.code} · {issue.message}
           </p>
         ))}
-        {scope === 'host' ? (
-          <p>主机级全局 Bot · V2 即将推出</p>
-        ) : workspace?.kind !== 'local' ? (
+        {workspace?.kind !== 'local' ? (
           <p>远程项目暂不支持运行本地督导 Bot</p>
         ) : !snapshot ? (
           <p>{notice ? '项目未加载' : '正在读取项目…'}</p>

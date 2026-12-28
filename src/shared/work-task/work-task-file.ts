@@ -33,7 +33,7 @@ export const WORK_TASK_STATUS_LABEL: Record<WorkTaskStatus, string> = {
   dropped: '已放弃',
 }
 export const WORK_TASK_MODE_LABEL: Record<WorkTaskMode, string> = {
-  custom: '自定义工作',
+  custom: '自定义能力',
   writing: '写作',
   'board-check': '板子检查',
   publishing: '文章发布',
@@ -140,7 +140,7 @@ export const workTaskProperties = z
       p.mode === 'custom'
         ? !!p.custom && !p.resources.length && !p.assembly && p.on_finish === 'confirm-then-commit'
         : !p.custom,
-    { message: '自定义工作与模板不匹配', path: ['custom'] },
+    { message: '自定义能力与模板不匹配', path: ['custom'] },
   )
   .refine(
     (p) => {
@@ -362,5 +362,5 @@ export function workTaskFileName(title: string): string {
     .replace(/^\.+/, '')
     .trim()
     .slice(0, 80)
-  return (safe || '新短工作') + WORK_TASK_SUFFIX
+  return (safe || '新任务') + WORK_TASK_SUFFIX
 }

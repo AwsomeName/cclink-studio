@@ -85,19 +85,7 @@ try {
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await entry('写作').waitFor()
-  const expectedTiles = [
-    '首页',
-    'App 开发',
-    '文件',
-    '进度',
-    '交办',
-    '项目 Bot',
-    '终端',
-    '浏览器',
-    '宣发',
-    '写作',
-    '视频创作',
-  ]
+  const expectedTiles = ['首页', '文件', '交办', '终端', '浏览器', '写作']
   assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), expectedTiles)
   const bounds = await bar.boundingBox()
   const nav = bar.locator('.activity-nav')
@@ -238,7 +226,7 @@ try {
   await checkPanelControls()
   await close.click()
   assert.equal(await tab(), original)
-  await entry('视频创作').click()
+  await (await sidebarEntry(page, '视频创作')).click()
   await panel.locator('.promotional-video-sidebar').waitFor()
   const videoTab = await tab()
   const sidebar = page.locator('#workspace-sidebar')
@@ -256,7 +244,13 @@ try {
   await toggle.click()
   await close.click()
   console.log('Sidebar fold, scroll restoration and video panel switch passed')
-  await entry('宣发').click()
+  for (const name of ['素材库', '选题排期', '多平台写稿', '投稿管理']) {
+    assert.equal(await entry(name).count(), 0)
+    await (await sidebarEntry(page, name)).waitFor()
+    await page.keyboard.press('Escape')
+  }
+  await (await sidebarEntry(page, '素材库')).click()
+  assert.equal(await entry('全部').getAttribute('aria-pressed'), 'true')
   await checkPanelControls()
   const promotion = panel.locator('.promotion-sidebar')
   await promotion.locator('.sidebar-header-title').click({ button: 'right' })
@@ -268,13 +262,8 @@ try {
   await resetWidth.waitFor()
   await page.keyboard.press('Escape')
   await resetWidth.waitFor({ state: 'hidden' })
-  const stages = promotion.getByRole('navigation', { name: '宣发四环节' })
-  assert.deepEqual(
-    await stages.locator('button').evaluateAll((nodes) => nodes.map((n) => n.title)),
-    ['素材与产品资料库', '选题与排期', '主题多平台写稿', '分平台投稿管理'],
-  )
-  await stages.locator('button[aria-pressed=true][title="素材与产品资料库"]').waitFor()
-  await stages.getByRole('button', { name: '分平台投稿管理' }).click()
+  assert.equal(await promotion.locator('.promotion-stages').count(), 0)
+  await (await sidebarEntry(page, '投稿管理')).click()
   const platforms = promotion.locator('.submission-platforms')
   await platforms.getByRole('button', { name: '全部投稿记录' }).waitFor()
   const platformGrid = await platforms.evaluate((node) => ({
@@ -285,7 +274,7 @@ try {
   assert.equal(platformGrid.fits, true)
   assert.equal(platformGrid.icons, 10)
   assert(platformGrid.rows >= 1 && platformGrid.rows <= 2)
-  await stages.getByRole('button', { name: '主题多平台写稿' }).click()
+  await (await sidebarEntry(page, '多平台写稿')).click()
   await promotion.locator('.file-tree-item.file').first().click()
   await promotion.getByRole('button', { name: '新建运营稿' }).click()
   const selected = promotion.locator('.file-tree-item.file.selected').filter({ hasText: '运营稿-' })
@@ -338,25 +327,28 @@ try {
   await resizeSidebar(bounds.width)
   await close.click()
   await entry('全部').click()
-  await page
-    .locator('.activity-popup')
-    .getByRole('button', { name: '文章发布', exact: true })
-    .click()
-  await page.locator('.activity-panel .work-task-sidebar[aria-label="文章发布"]').waitFor()
+  for (const name of ['文章发布', '宣发', '项目 Bot'])
+    assert.equal(await popup.getByRole('button', { name, exact: true }).count(), 0)
+  await popup.getByRole('button', { name: '投稿管理', exact: true }).click()
+  await promotion.getByRole('button', { name: '选择 Markdown' }).waitFor()
+  assert.equal(await promotion.getByRole('button', { name: '新建文章发布' }).count(), 0)
   assert.match(await entry('全部').getAttribute('class'), /active/)
   await checkPanelControls()
-  await shot('03-文章发布')
+  await shot('03-投稿管理')
   await close.click()
-  const botList = page.getByRole('button', { name: '主机 Bot', exact: true })
-  await botList.click()
-  await page.locator('#host-bot-preview').waitFor()
-  await page.keyboard.press('Escape')
-  await entry('项目 Bot').click()
+  const projectBot = page
+    .locator('.app-topbar-right')
+    .getByRole('button', { name: '项目 Bot', exact: true })
+  assert.equal(await page.getByRole('button', { name: '项目 Bot', exact: true }).count(), 1)
+  await projectBot.click()
   await page.locator('.bot-workspace').waitFor()
+  assert.equal(await projectBot.getAttribute('aria-pressed'), 'true')
   await toggle.click()
-  assert.match(await toggle.innerText(), /Bot/)
+  assert.doesNotMatch(await toggle.innerText(), /Bot/)
   await toggle.click()
-  await entry('项目 Bot').click()
+  await projectBot.click()
+  await page.locator('.bot-workspace').waitFor({ state: 'detached' })
+  assert.equal(await projectBot.getAttribute('aria-pressed'), 'false')
   for (const name of [
     '交办',
     '写作',
@@ -364,7 +356,7 @@ try {
     '结构设计',
     '浏览器',
     '终端记录',
-    '定时调度',
+    '定时任务',
     '网站与账号',
     '数据源',
   ]) {
@@ -385,7 +377,7 @@ try {
     await toggle.click()
     const tiles = grid.locator('button')
     for (const label of ['交办', '写作', '全部']) assert(await entry(label).isVisible())
-    assert(await botList.isVisible())
+    assert(await projectBot.isDisabled())
     assert.equal(await entry('项目 Bot').count(), 0)
     assert.equal(await bar.locator('.activity-tools-row').count(), 0)
     await entry('全部').click()
@@ -489,7 +481,7 @@ try {
   if ((await entry('文件').getAttribute('aria-pressed')) !== 'true') await entry('文件').click()
   await checkPanelControls()
   await entry('全部').click()
-  for (const name of ['新建能力', '后台', '结构设计', '定时调度'])
+  for (const name of ['新建能力', '后台', '结构设计', '定时任务'])
     assert(await popup.getByRole('button', { name, exact: true }).isDisabled())
   await page.keyboard.press('Escape')
   await toggle.click()

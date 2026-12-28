@@ -6,7 +6,6 @@ import {
   codexHostWorkspaceEntry,
   useCodexHostSessionStore,
 } from '../codexhost-workspace/codexhost-session-store'
-import { cancelPendingDeskSelection } from '../owner/owner-workbench'
 import { SidebarHeightSash } from '../../components/sidebar/SidebarHeightSash'
 import { MIN_LEFT_SESSIONS_HEIGHT } from '../../stores/ui-store'
 import {
@@ -243,7 +242,6 @@ function CompactSessionRow({
     if (opening) return
     const executionWorkspace = captureActiveWorkspaceTarget()
     if (command === openId) {
-      cancelPendingDeskSelection()
       setOpening(true)
     }
     try {

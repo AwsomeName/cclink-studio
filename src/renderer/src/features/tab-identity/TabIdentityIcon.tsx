@@ -20,7 +20,6 @@ import {
   IconRobot,
   IconSettings,
   IconTerminal,
-  IconUser,
 } from '../../components/common/Icons'
 import { observeWebResourcesChanged } from '../web-resources/web-resource-events'
 import {
@@ -57,8 +56,7 @@ export function TabTypeIcon({ tab }: { tab: Tab }): React.ReactElement {
     case 'hardware-gerber':
       return <IconCube size={16} />
     case 'conversation':
-    case 'agent-role':
-      return tab.type === 'agent-role' ? <IconUser size={16} /> : <IconRobot size={16} />
+      return <IconRobot size={16} />
     case 'remote-conversation':
       return <IconCloud size={16} />
     case 'terminal':

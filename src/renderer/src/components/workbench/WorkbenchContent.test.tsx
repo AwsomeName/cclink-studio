@@ -13,7 +13,6 @@ import {
   type TerminalBufferLineLike,
 } from './WorkbenchContent'
 
-vi.mock('../../features/owner/owner-panel', () => ({ OwnerTabView: () => null }))
 vi.mock('../../features/remote-desktop/RemoteDesktopTab', () => ({
   RemoteDesktopTab: () => null,
 }))
@@ -44,9 +43,6 @@ vi.mock('./WorkbenchAgentConversation', () => ({ WorkbenchAgentConversation: () 
 vi.mock('./wechat/WeChatPreview', () => ({ WeChatPreview: () => null }))
 vi.mock('../../features/scheduled-tasks/ScheduledTaskTab', () => ({
   ScheduledTaskTab: () => null,
-}))
-vi.mock('../../features/agent-roles/AgentRoleDetailTab', () => ({
-  AgentRoleDetailTab: () => null,
 }))
 vi.mock('../../features/cclink-remote/RemoteFileViewer', () => ({ RemoteFileViewer: () => null }))
 vi.mock('../../features/cclink-remote/remote-agent-controller', () => ({

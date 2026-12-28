@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import type { Affair } from '@shared/owner/affair'
 import type {
   ScheduledTaskSnapshot,
   ScheduledTaskRunStatus,
@@ -11,7 +10,7 @@ import {
 import { classifyWork, rememberFailure, type ProjectWork } from './background-work'
 import { readProjectWork } from './use-project-work'
 
-const empty = { conversations: [], projects: [], bots: [], owners: [] }
+const empty = { conversations: [], projects: [] }
 const conversation = (runStatus: AgentRunStatus, id = 'agent') => ({
   ...createAgentConversationState(id),
   runStatus,
@@ -34,28 +33,6 @@ const web = (status: ProjectWork['affairs'][number]['status'], updatedAt = '2026
 const project: ProjectWork = { path: '/test', tasks: [], affairs: [] }
 afterEach(() => vi.unstubAllGlobals())
 describe('后台工作', () => {
-  it('only includes other notified affairs and missing Bots, latest first', () => {
-    const affair = { id: 'a', updated: 1 } as Affair
-    const item = {
-      affair,
-      title: '确认',
-      bot: '小研',
-      path: '/a',
-      current: false,
-      notifyOutsideDesk: true,
-    }
-    const bot = { id: 'b', name: '小芯', missing: true, updatedAt: 2, path: '/b' }
-    expect(
-      classifyWork({
-        ...empty,
-        owners: [item, { ...item, current: true }, { ...item, notifyOutsideDesk: false }],
-        bots: [bot, { ...bot, missing: false }],
-      }).map((r) => [r.group, r.title]),
-    ).toEqual([
-      ['pending', '小芯 需修复归属'],
-      ['pending', '确认'],
-    ])
-  })
   it('只把同项目同轮网页接管请求合并到原会话', () => {
     const c = conversation('running')
     const conversations = [

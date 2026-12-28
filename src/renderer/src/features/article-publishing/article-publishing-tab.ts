@@ -98,7 +98,7 @@ export function getArticlePublishingFileDetails(
   return { fileName, workspaceRelativePath, absolutePath: filePath }
 }
 
-export function createArticlePublishingDraftTab(workspaceRef: WorkspaceRef): {
+function createArticlePublishingDraftTab(workspaceRef: WorkspaceRef): {
   type: 'article-publishing'
   title: string
   icon: string

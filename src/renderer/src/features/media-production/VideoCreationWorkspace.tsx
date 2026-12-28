@@ -1,5 +1,17 @@
+import { getWorkspaceOwnerRevision } from '../../utils/workspace-state'
+import { useAgentStore } from '../../stores/agent-store'
+import { belongsToProject } from '../agent-conversations/project-conversations'
+import { useBoundTabAgent } from '../agent-conversations/use-bound-tab-agent'
+import { setVideoRechecking, type VideoContext } from '../agent-conversations/bound-tab-context'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type LocalWorkspaceRef,
+} from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+
 import { VideoEditor } from './VideoEditor'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MediaProject } from '@shared/media-production/media-project-types'
 import { initialNarration, type NarrationScript } from '@shared/media-production/narration-script'
 import {
@@ -11,6 +23,14 @@ import type { Tab } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
 import { registerMediaProjectDraft } from './media-project-draft-registry'
 import './video-creation.css'
+
+export async function videoConversationId(ref: LocalWorkspaceRef, projectId: string) {
+  const data = JSON.stringify([workspaceRefKey(ref), projectId])
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
+  return (
+    'video-' + Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
+  )
+}
 
 function normalizeProject(project: MediaProject): MediaProject & { narration: NarrationScript } {
   const video = defaultVideoSettings(project)
@@ -42,6 +62,47 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
   const mounted = useRef(true)
   const updateDirty = useTabStore((s) => s.updateTabDirty)
   const updateTitle = useTabStore((s) => s.updateTabTitle)
+  const [failure, setFailure] = useState<string>()
+  const [identity, setIdentity] = useState<{ generation: number; projectId: string; id: string }>()
+  const [verified, setVerified] = useState<number>()
+  const latestRead = useRef(0)
+  useLayoutEffect(() => {
+    if (verified === latestRead.current) setVideoRechecking(tab.id, false)
+  }, [verified, tab.id])
+  const [attempt, setAttempt] = useState(0)
+  const generation = useWorkspaceStore((s) => s.generation)
+  const reloadProject = useCallback(() => setAttempt((n) => n + 1), [])
+  const context = useRef<VideoContext | undefined>(undefined)
+  const reportContext = useCallback((next: VideoContext) => {
+    context.current = next
+  }, [])
+  const slice = draft && resolveVersionSlice(draft, versionId)
+  const video = useCallback(() => {
+    const latest = context.current
+    if (
+      latest?.versionId === versionId &&
+      latest.versionLabel === slice?.label &&
+      latest.aspectRatio === slice?.aspectRatio
+    )
+      return latest
+    return undefined
+  }, [versionId, slice?.label, slice?.aspectRatio])
+  const issue =
+    failure || (slice && slice.id !== versionId ? '该视频版本已不存在，请重新选择版本' : undefined)
+  const conversationId =
+    identity?.generation === generation && identity.projectId === projectId
+      ? identity.id
+      : undefined
+  useBoundTabAgent({
+    ref: tab.workspaceRef,
+    tabId: tab.id,
+    id: conversationId,
+    title: '视频 · ' + (saved.current?.title ?? ''),
+    error: issue,
+    reload: reloadProject,
+    pending: verified === undefined,
+    video,
+  })
 
   const accept = useCallback(
     (project: MediaProject) => {
@@ -60,58 +121,64 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
 
   useEffect(() => {
     mounted.current = true
-    let cancelled = false
-    if (!workspacePath || !projectId) {
-      setError('视频工程引用无效')
+    const ref = tab.workspaceRef
+    if (!workspacePath || !projectId || ref?.kind !== 'local') {
+      setFailure('视频工程引用无效')
       return
     }
-    void window.cclinkStudio.mediaProjects
-      .get(workspacePath, projectId)
-      .then((result) => {
-        if (cancelled) return
-        if (result.success) {
-          accept(result.project)
-          setMissing(result.missingAssetIds ?? [])
-          setDirectory(result.location?.directory ?? null)
-        } else {
-          setError(result.error.message)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setError('无法读取视频工程，请关闭后重开')
-      })
-    return () => {
-      cancelled = true
-      mounted.current = false
-    }
-  }, [workspacePath, projectId, accept])
-
-  useEffect(() => {
-    if (!draft || !workspacePath || !projectId) return
     let disposed = false
-    const reload = async () => {
-      if (dirty || lock.current) return
-      const result = await window.cclinkStudio.mediaProjects
-        .get(workspacePath, projectId)
-        .catch(() => null)
-      if (disposed || lock.current || dirty) return
-      if (!result?.success) {
-        setError(result?.error.message ?? '无法刷新工程，请检查项目目录')
-        return
+    const identity = videoConversationId(ref, projectId).then((id) => {
+      if (!disposed) setIdentity({ generation, projectId, id })
+    })
+    const refresh = async (initial = false) => {
+      const request = ++latestRead.current
+      setVideoRechecking(tab.id, true)
+      const stale = () => disposed || request !== latestRead.current
+      try {
+        const [result] = await Promise.all([
+          window.cclinkStudio.mediaProjects.get(workspacePath, projectId),
+          identity,
+        ])
+        if (stale()) return
+        if (!result.success) throw Error(result.error.message)
+        const project = result.project
+        if (
+          project.id !== projectId ||
+          !sameWorkspaceIdentity(project.workspaceRef, ref) ||
+          !result.location?.directory
+        )
+          throw Error('视频工程位置或工作空间不匹配')
+        if (resolveVersionSlice(project, versionId).id !== versionId)
+          throw Error('该视频版本已不存在，请重新选择版本')
+        if (
+          !lock.current &&
+          (initial || !saved.current || project.revision > saved.current.revision)
+        ) {
+          if (!useTabStore.getState().tabs.find((t) => t.id === tab.id)?.dirty || !saved.current)
+            accept(project)
+        }
+        setMissing(result.missingAssetIds ?? [])
+        setDirectory(result.location.directory)
+        setFailure(undefined)
+        setVerified(request)
+      } catch (e) {
+        if (!stale()) setFailure(e instanceof Error ? e.message : '无法读取视频工程')
       }
-      setMissing(result.missingAssetIds ?? [])
-      if (result.project.revision > (saved.current?.revision ?? 0)) accept(result.project)
     }
+    setVerified(undefined)
+    void refresh(true)
+    const reload = () => void refresh()
     const off = window.cclinkStudio.mediaProjects.onChanged((path) => {
-      if (path === workspacePath) void reload()
+      if (path === workspacePath) reload()
     })
     window.addEventListener('focus', reload)
     return () => {
       disposed = true
+      mounted.current = false
       off()
       window.removeEventListener('focus', reload)
     }
-  }, [workspacePath, projectId, dirty, draft, accept])
+  }, [workspacePath, projectId, accept, attempt, generation, tab.workspaceRef, tab.id, versionId])
 
   const mutate = useCallback(
     (
@@ -131,12 +198,30 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
     async (override?: MediaProject): Promise<MediaProject | null> => {
       const snapshot = override ?? current.current
       if (!workspacePath || !snapshot || !saved.current) return null
+      const owner = getWorkspaceOwnerRevision()
+      const previousTitle = saved.current.title
       const result = await window.cclinkStudio.mediaProjects.save({
         workspacePath,
         expectedRevision: saved.current.revision,
         project: snapshot,
       })
       if (!result.success) throw new Error(result.error.message)
+      // A blur save can finish after the editor closes. Never select or create a chat here.
+      const project = result.project
+      const chat = conversationId && useAgentStore.getState().conversations[conversationId]
+      if (
+        chat &&
+        chat.id === conversationId &&
+        project.title !== previousTitle &&
+        project.id === projectId &&
+        tab.workspaceRef &&
+        sameWorkspaceIdentity(project.workspaceRef, tab.workspaceRef) &&
+        owner === getWorkspaceOwnerRevision() &&
+        belongsToProject(chat, project.workspaceRef, undefined) &&
+        chat.managedBy !== 'bot' &&
+        chat.title !== '视频 · ' + project.title
+      )
+        useAgentStore.getState().renameConversation(chat.id, '视频 · ' + project.title)
       saved.current = result.project
       if (!pendingSave.current) {
         accept(result.project)
@@ -145,7 +230,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
       setProjectionWarning(result.warnings?.join('；') || null)
       return result.project
     },
-    [workspacePath, accept],
+    [workspacePath, accept, conversationId, projectId, tab.workspaceRef],
   )
 
   const save = useCallback(
@@ -200,6 +285,12 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
     }
   }
 
+  if (issue)
+    return (
+      <div className="media-production-state" role="alert">
+        {issue} <button onClick={reloadProject}>重试</button>
+      </div>
+    )
   if (!draft || !directory) {
     return <div className="media-production-state">{error ?? '正在打开视频创作…'}</div>
   }
@@ -207,6 +298,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
   return (
     <VideoEditor
       project={draft}
+      reportContext={reportContext}
       versionId={versionId}
       isActiveTab={isActiveTab}
       directory={directory}

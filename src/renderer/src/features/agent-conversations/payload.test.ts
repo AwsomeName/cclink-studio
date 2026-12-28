@@ -148,7 +148,6 @@ describe('buildAgentSendPayload', () => {
       sessionId: 'session-123',
       sessionCompatibilityFingerprint,
       configuration: expect.objectContaining({
-        roleRef: { roleId: 'default-assistant', version: 1 },
         revision: 1,
       }),
       workspaceRef: { kind: 'local', path: '/Users/apple/Desktop/previous-project' },

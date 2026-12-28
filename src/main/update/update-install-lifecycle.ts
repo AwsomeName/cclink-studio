@@ -1,6 +1,5 @@
 import { app, BrowserWindow } from 'electron'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
-import { isOwnerConversationId } from '../../shared/owner/profile'
 import type { UpdateInstallImpact } from '../../shared/update'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { inspectTerminalActivities, type ListProcesses } from '../terminal/terminal-activity'
@@ -95,14 +94,13 @@ export async function inspectMainUpdateImpacts(
     if (status !== 'running' && status !== 'cancelling') continue
     const source = conversationId.startsWith('scheduled-task:')
       ? 'scheduled'
-      : isOwnerConversationId(conversationId)
+      : runtime.botSupervisor?.isBotManagedSession(conversationId)
         ? 'bot'
         : ordinaryAgentChat(conversationId)
           ? 'chat'
           : 'other'
     const eligible =
       source === 'chat' ||
-      conversationId.startsWith('owner-desk-') ||
       (source === 'scheduled' &&
         scheduled?.runningRunId === runId &&
         conversationId === 'scheduled-task:' + runId &&

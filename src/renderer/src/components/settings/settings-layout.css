@@ -1,12 +1,11 @@
-/* Shared layout of every settings surface: Studio 设置, 项目设置 and Bot 设置.
+/* Shared layout of Studio 设置 and 项目设置.
    Content fills the available width inside the scroller's padding.
    Sections share a title size and must not set their own max-width or side padding,
    and responsive rules query the settings-content container rather than the
    window, because the nav and Agent panel take an unknown share.
    Checked by scripts/settings-width-smoke.mjs. */
 .settings-page .settings-content,
-.project-settings-page,
-.own-instance-layout .own-instance-body {
+.project-settings-page {
   /* Keep both edges stable between sections with and without a scrollbar. */
   scrollbar-gutter: stable;
 }
@@ -17,8 +16,7 @@
   padding: 24px clamp(10px, 5cqw, 32px);
 }
 .settings-page .settings-content > *,
-.project-settings-page > .workspace-settings-form,
-.own-instance-layout .own-instance-body > * {
+.project-settings-page > .workspace-settings-form {
   box-sizing: border-box;
   width: 100%;
   max-width: none;
@@ -28,8 +26,7 @@
   padding: 0;
   overflow-wrap: anywhere;
 }
-.project-settings-page :is(input, textarea, select, button),
-.own-instance-body :is(input, textarea, select, button) {
+.project-settings-page :is(input, textarea, select, button) {
   min-width: 0;
   max-width: 100%;
 }
@@ -43,7 +40,6 @@
 .settings-page .rem-page-header h2,
 .settings-page .voice-settings-header h2,
 .settings-page .connections-header h1,
-.settings-page .own-settings > h1,
 .project-settings-page > .workspace-settings-form > h2,
 .project-settings-page .workspace-settings-title-row h2 {
   font-size: 20px;
@@ -77,29 +73,7 @@
   margin-inline: 0;
 }
 
-/* Bot 全局默认 reuses the Bot page component. */
-.settings-page .own-settings {
-  max-width: none;
-  padding: 0;
-}
-.settings-page .own-settings > h1 {
-  margin: 0 0 16px;
-}
-.settings-page .own-settings select {
-  max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background: var(--bg-sidebar);
-  color: var(--text-primary);
-  font: inherit;
-}
-
 @container settings-content (max-width: 520px) {
-  .settings-page .own-set {
-    grid-template-columns: minmax(0, 1fr);
-    overflow-wrap: anywhere;
-  }
   .settings-page .settings-row,
   .settings-page .settings-control,
   .settings-page .agent-capabilities-block-title {
@@ -117,7 +91,6 @@
 }
 
 /* Panels shared with the sidebar bring their own gutters; the column has one already. */
-.settings-page .agent-role-sidebar,
 .settings-page .cclink-login-card,
 .settings-page .cclink-server-panel,
 .settings-page .web-resources-toolbar,
@@ -133,8 +106,7 @@
 .settings-page .web-resources-success,
 .settings-page .web-resources-empty,
 .settings-page .web-resources-boundary,
-.settings-page .data-source-panel .data-source-error,
-.settings-page .agent-role-list-label {
+.settings-page .data-source-panel .data-source-error {
   margin-inline: 0;
 }
 /* Rows with a hover background keep a small inset so the text does not touch its edge. */
@@ -143,22 +115,6 @@
 }
 .settings-page .cclink-login-heading {
   justify-content: flex-start;
-}
-
-/* Bot 设置: groups without their own style would show the browser's default frame. */
-.own-instance-layout .own-instance-body fieldset:not([class]) {
-  min-width: 0;
-  margin: 10px 0 0;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-}
-
-.own-instance-body .own-profile-edit {
-  max-width: none;
-}
-.own-instance-body :is(.own-people-row, .own-people-actions, .own-memory-row) {
-  flex-wrap: wrap;
 }
 
 @container tab-content (max-width: 340px) {
@@ -171,19 +127,6 @@
   }
   .project-settings-page .project-sync-scope li {
     flex-wrap: wrap;
-  }
-}
-@container tab-content (max-width: 280px) {
-  .own-instance-layout {
-    flex-direction: column;
-  }
-  .own-instance-layout nav {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
-    flex: 0 1 auto;
-    max-height: 25%;
-    border-right: 0;
-    border-bottom: 1px solid var(--border-color);
   }
 }
 

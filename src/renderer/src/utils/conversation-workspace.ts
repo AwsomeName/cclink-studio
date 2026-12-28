@@ -5,6 +5,10 @@ import { globalWorkspaceRef, localWorkspaceRef, workspaceRefKey } from '@shared/
 
 const LEGACY_DEFAULT_CONVERSATION_ID = 'agent-default'
 
+export function isBoundConversation(id: string) {
+  return /^(video|writing)-[a-f0-9]{64}$/.test(id)
+}
+
 export function workspaceRefFromKey(workspaceKey: string | null | undefined): WorkspaceRef {
   return workspaceKey ? localWorkspaceRef(workspaceKey) : globalWorkspaceRef()
 }
@@ -26,6 +30,7 @@ export function scopeWorkspaceAgentSnapshot(
 
   const parsed = value as {
     conversations?: Record<string, unknown>
+    unavailableConversationIds?: unknown
     conversationOrder?: unknown
     activeConversationId?: unknown
   }
@@ -43,6 +48,11 @@ export function scopeWorkspaceAgentSnapshot(
       conversation.runtime && typeof conversation.runtime === 'object'
         ? (conversation.runtime as Record<string, unknown>)
         : {}
+    if (
+      isBoundConversation(id) &&
+      (conversation.id !== id || !Array.isArray(conversation.messages))
+    )
+      continue
     if (!isRuntimeCompatibleWithWorkspace(runtime, workspaceRef)) continue
     const scopedId = scopeLegacyConversationId(id, workspaceRef)
     conversationIdMap.set(id, scopedId)
@@ -67,6 +77,12 @@ export function scopeWorkspaceAgentSnapshot(
           return scopedId ? [scopedId] : []
         })
     : []
+  const restoredIds = new Set(conversationOrder)
+  const unavailableConversationIds = [
+    ...(Array.isArray(parsed.unavailableConversationIds) ? parsed.unavailableConversationIds : []),
+    ...Object.keys(parsed.conversations),
+    ...(Array.isArray(parsed.conversationOrder) ? parsed.conversationOrder : []),
+  ].filter((id) => typeof id === 'string' && isBoundConversation(id) && !restoredIds.has(id))
   const activeConversationId =
     typeof parsed.activeConversationId === 'string'
       ? (conversationIdMap.get(parsed.activeConversationId) ?? null)
@@ -76,6 +92,8 @@ export function scopeWorkspaceAgentSnapshot(
     value: {
       ...parsed,
       conversations,
+      // Keep evidence of filtered records for the renderer's restore check only.
+      ...(unavailableConversationIds.length ? { unavailableConversationIds } : {}),
       conversationOrder: [...new Set(conversationOrder)],
       activeConversationId,
     },

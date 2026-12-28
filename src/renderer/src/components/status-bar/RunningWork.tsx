@@ -21,8 +21,6 @@ import {
   type WorkRow,
 } from '../../features/running-work/background-work'
 import { useProjectWork } from '../../features/running-work/use-project-work'
-import { useOwnerAttention, visitOwnerAffair } from '../../features/owner/owner-attention'
-import { useAffairSelection } from '../../features/owner/use-affair-selection'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { IconChevronDown, IconChevronRight } from '../common/Icons'
@@ -68,7 +66,6 @@ function Mark({ kind, size = 16 }: { kind: keyof typeof paths; size?: number }) 
 }
 const folder = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
 async function visit({ target, path }: WorkRow) {
-  if ('owner' in target) return visitOwnerAffair(target.owner)
   if ('conversation' in target) {
     const {
       id,
@@ -117,13 +114,11 @@ export function RunningWork({
   const browserTasks = useBrowserTaskStore((s) => s.tasks)
   const conversations = useAgentStore((s) => s.conversations)
   const generation = useWorkspaceStore((s) => s.generation)
-  const { owners, bots, workspace } = useOwnerAttention()
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const { projects, loading, unavailable } = useProjectWork(open, workspace)
   const handled = useCleanupStore((s) => s.handled)
   const rows = classifyWork(
     {
-      owners,
-      bots,
       browserTasks: Object.values(browserTasks),
       accountWaits,
       conversations: Object.values(conversations).filter((c) => !wasHandled(c, handled)),
@@ -132,10 +127,6 @@ export function RunningWork({
     ignored,
   )
   const unread = projects.filter((p) => p.reason)
-  const selection = useAffairSelection(
-    open ? rows.flatMap((r) => ('owner' in r.target ? [r.target.owner] : [])) : [],
-    'attention',
-  )
   const counts = (Object.keys(labels) as Group[])
     .map((group) => ({ group, count: rows.filter((r) => r.group === group).length }))
     .filter((v) => v.count)
@@ -172,22 +163,16 @@ export function RunningWork({
     )
   }
   function renderRow(row: WorkRow) {
-    const { target, group, path, title, bot, failure } = row
-    const owner = 'owner' in target ? target.owner : undefined
-    const name = folder(path) + (bot ? ' · ' + bot : '')
+    const { group, path, title, failure } = row
+    const name = folder(path)
     return (
-      <div key={row.key} className="work-row" {...(owner ? selection.row(owner.id) : {})}>
+      <div key={row.key} className="work-row">
         <button
           className="work-visit"
           disabled={busy}
-          data-attention-affair={owner?.id}
           aria-label={labels[group] + ' ' + title + ' ' + name}
           title={title}
           onClick={() => {
-            if ('repair' in target) {
-              setError('请恢复项目目录 ' + path + '，或从顶栏打开移动后的原项目。')
-              return
-            }
             void navigate(() => visit(row))
           }}
         >

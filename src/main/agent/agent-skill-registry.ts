@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { skillCatalog } from '../../shared/skills/catalog'
 import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
-import type { AgentSkillRef } from '../../shared/agent-role'
+import type { AgentSkillRef } from '../../shared/agent-skill'
 import type { AgentSkillSummary } from '../../shared/agent-skill'
 import grillMeSkillSource from './skills/grill-me/SKILL.md?raw'
 
@@ -52,7 +52,7 @@ function createCatalog() {
   )
 }
 
-// Studio 的一个主进程对应一个 userData。角色和所有 Agent Bridge 共享该目录的安装状态。
+// Studio 的一个主进程对应一个 userData。设置与所有 Agent Bridge 共享该目录的安装状态。
 const studioSkills = createCatalog()
 
 export class BuiltinAgentSkillRegistry {

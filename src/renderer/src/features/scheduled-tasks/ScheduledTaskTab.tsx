@@ -1,4 +1,7 @@
-import { affairIdFromClock } from '@shared/scheduled-task/project-affair-clock'
+import {
+  affairIdFromClock,
+  historicalAffairNotice,
+} from '@shared/scheduled-task/project-affair-clock'
 import { useProjectAffairs } from '../work-task/use-project-affairs'
 import { ScheduledTaskSearch, ScheduledTaskSearchHistory } from './ScheduledTaskSearch'
 import { supportsScheduledSearch } from '@shared/scheduled-task/scheduled-search'
@@ -22,7 +25,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { describeSchedule, formatNextRun } from './scheduled-task-view-model'
 import { openTaskInstructionFile } from './open-task-instruction-file'
-import { normalizeWorkspaceRelativePath } from './scheduled-task-paths'
+import { normalizeWorkspaceRelativePath, parseResourcePaths } from './scheduled-task-paths'
 import {
   registerScheduledTaskDraft,
   readTaskEdits,
@@ -36,7 +39,6 @@ import {
 } from './scheduled-task-run-diagnostic-report'
 import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import './scheduled-tasks.css'
-import { useLongtermOwner } from './longterm-owner'
 import { openWorkTaskTab } from '../work-task/work-task-actions'
 
 const HISTORY_OUTPUT_DIRECTORY = '.cclink-studio/scheduled-task-results'
@@ -115,16 +117,15 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const showToast = useToastStore((state) => state.show)
   const task = tasks.find((candidate) => candidate.definition.id === taskId)
-  // A task registered by a 周期值守 is defined there; here it is only started, stopped and run.
   const affairId = affairIdFromClock(task?.definition.id ?? '')
-  const longterm = useLongtermOwner(workspacePath, affairId ? undefined : task?.definition.id)
   const affairs = useProjectAffairs(affairId ? workspacePath : null)
   const duty = affairId
     ? affairs.items.find((item) => !item.kind && item.id === affairId && !item.error)
-    : longterm
-  const managed = !!affairId || !!duty
+    : undefined
+  const managed = !!affairId
   const [restored] = useState(() => readTaskEdits(tab))
-  const [form, setForm] = useState<TaskForm>(() => restored?.form ?? createDefaultForm())
+  const [initial] = useState(() => ({ ...createDefaultForm(), ...tab.scheduledTask?.prefill }))
+  const [form, setForm] = useState<TaskForm>(() => restored?.form ?? initial)
   const baseSignatureRef = useRef(restored?.baseSignature ?? formSignature(form))
   const loadedRevisionRef = useRef(restored?.revision)
   const loadedDigestRef = useRef(restored?.digest)
@@ -163,8 +164,8 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   }, [form, hasUnsavedChanges, tab])
 
   useEffect(() => {
-    if (workspacePath) void load(workspacePath)
-  }, [load, workspacePath])
+    if (workspacePath && taskId) void load(workspacePath)
+  }, [load, workspacePath, taskId])
 
   useEffect(() => {
     if (!workspacePath || !taskId) return
@@ -223,7 +224,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       setExternalUpdatePending(true)
       return
     }
-    const next = task ? formFromTask(task) : createDefaultForm()
+    const next = task ? formFromTask(task) : initial
     setForm(next)
     baseSignatureRef.current = formSignature(next)
     updateTabDirty(tab.id, false)
@@ -232,7 +233,15 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
     loadedDigestRef.current = task?.definition.executionDigest
     loadedInstructionRef.current = task?.definition.instruction
     setExternalUpdatePending(false)
-  }, [hasUnsavedChanges, tab.id, tab.scheduledTask?.draftKey, task, taskId, updateTabDirty])
+  }, [
+    initial,
+    hasUnsavedChanges,
+    tab.id,
+    tab.scheduledTask?.draftKey,
+    task,
+    taskId,
+    updateTabDirty,
+  ])
   const fileNamePreview = useMemo(
     () => createFileNamePreview(form, task?.definition.id ?? 'task-id'),
     [form, task?.definition.id],
@@ -250,11 +259,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
     async (enable: boolean): Promise<boolean> => {
       if (!workspacePath || saving) return false
       if (affairId) {
-        setActionError('请到项目交办修改方案')
-        return false
-      }
-      if (duty) {
-        setActionError(`定义归周期值守「${duty.title}」管理，请到周期值守里修改`)
+        setActionError(historicalAffairNotice)
         return false
       }
       setSaving(true)
@@ -276,6 +281,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
         const snapshot = await save({
           workspacePath,
           taskId: task?.definition.id,
+          expectedEnabled: task?.activation.enabled,
           expectedRevision: task ? loadedRevisionRef.current : undefined,
           expectedExecutionDigest: task ? loadedDigestRef.current : undefined,
           title: form.title,
@@ -316,7 +322,6 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
     },
     [
       affairId,
-      duty,
       form,
       load,
       save,
@@ -538,7 +543,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
           )}
           {duty && (
             <button type="button" onClick={() => openWorkTaskTab(duty.path, duty.title)}>
-              {affairId ? '去交办 ↗' : '去周期值守 ↗'}
+              去交办 ↗
             </button>
           )}
           {!managed && (
@@ -564,19 +569,10 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       </header>
 
       {actionError && <div className="scheduled-task-form-error">{actionError}</div>}
-      {affairId ? (
+      {affairId && (
         <div className="scheduled-task-confirmation-note" role="note">
-          周期交办的方案、试跑和本机启用由项目交办管理。
+          {historicalAffairNotice}
         </div>
-      ) : (
-        duty && (
-          <div className="scheduled-task-confirmation-note" role="note">
-            <strong>来自周期值守「{duty.title}」</strong>
-            <span>
-              职责、计划和资源在周期值守里定义，这里只读；可以启停、立即运行、看运行记录。
-            </span>
-          </div>
-        )
       )}
       {task && <SharedTaskActivationNote task={task} />}
       {gitSharingHint && <div className="scheduled-task-git-note">{gitSharingHint}</div>}
@@ -1024,7 +1020,7 @@ function createDefaultForm(): TaskForm {
   }
 }
 
-function formFromTask(task: ScheduledTaskSnapshot): TaskForm {
+export function formFromTask(task: ScheduledTaskSnapshot): TaskForm {
   const schedule = task.definition.schedule
   return {
     title: task.definition.title,
@@ -1043,7 +1039,7 @@ function formFromTask(task: ScheduledTaskSnapshot): TaskForm {
         (resource): resource is Extract<ScheduledTaskResourceRef, { path: string }> =>
           resource.kind !== 'workspace',
       )
-      .map((resource) => resource.path)
+      .map((resource) => (resource.kind === 'directory' ? resource.path + '/' : resource.path))
       .join('\n'),
     resultMode: isHistoryOutputPolicy(task.definition.outputPolicy) ? 'history' : 'workspace-file',
     outputDirectory: task.definition.outputPolicy.directory,
@@ -1072,16 +1068,11 @@ function scheduleFromForm(form: TaskForm): ScheduledTaskSchedule {
   return { kind: form.scheduleKind, time: form.time, timezone: form.timezone }
 }
 
-function resourcesFromForm(form: TaskForm, workspacePath: string): ScheduledTaskResourceRef[] {
-  const paths = form.resourcePaths
-    .split(/\r?\n/)
-    .map((path) => path.trim())
-    .filter(Boolean)
-    .map((path) => ({
-      isDirectory: path.endsWith('/') || path.endsWith('\\'),
-      path: normalizeWorkspaceRelativePath(path, workspacePath, '绑定资源'),
-    }))
-    .filter(({ path }) => path !== '.')
+export function resourcesFromForm(
+  form: TaskForm,
+  workspacePath: string,
+): ScheduledTaskResourceRef[] {
+  const paths = parseResourcePaths(form.resourcePaths, workspacePath)
   return [
     { kind: 'workspace' },
     ...paths.map(

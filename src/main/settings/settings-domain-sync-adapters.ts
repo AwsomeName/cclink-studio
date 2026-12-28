@@ -1,40 +1,31 @@
 import {
-  botDefaultsDeclarativeSchema,
   dataAndCloudDeclarativeSchema,
   mcpServersDeclarativeSchema,
   modelsAndProvidersDeclarativeSchema,
   remoteAndHostsDeclarativeSchema,
-  rolesDeclarativeSchema,
-  SETTINGS_BOT_DEFAULTS_FILE,
   SETTINGS_DATA_CLOUD_FILE,
   SETTINGS_MCP_SERVERS_FILE,
   SETTINGS_MODELS_PROVIDERS_FILE,
   SETTINGS_REMOTE_HOSTS_FILE,
-  SETTINGS_ROLES_FILE,
   SETTINGS_WEB_SEARCH_FILE,
   webSearchDeclarativeSettingsSchema,
-  type BotDefaultsDeclarativeSettings,
   type DataAndCloudDeclarativeSettings,
   type McpServersDeclarativeSettings,
   type ModelsAndProvidersDeclarativeSettings,
   type RemoteAndHostsDeclarativeSettings,
-  type RolesDeclarativeSettings,
   type WebSearchDeclarativeSettings,
 } from '../../shared/settings-declarative-schema'
 import type { CodexHostPolicy } from '../../shared/hosts'
 import type { AppSettings } from '../../shared/ipc/settings'
-import type { AgentRoleRegistry } from '../agent/agent-role-registry'
 import type { CloudService } from '../cloud-services/service'
 import type { CodexHostConnectionStore } from '../codexhost/codexhost-connection-store'
 import type { ModelConnections } from '../credentials/model-connections'
 import type { DataSourceService } from '../data-source/data-source-service'
 import type { HostService } from '../hosts/host-service'
 import type { McpClientManager } from '../mcp/client-manager'
-import type { OwnerPreferences } from '../owner/owner-preferences'
 import type { OpenCodeManager } from '../runtime-components/opencode-manager'
 import type { WebSearchService } from '../web-search/web-search-service'
 import {
-  checkBotDefaultsPrivilegeEscalation,
   checkDataAndCloudPrivilegeEscalation,
   checkMcpServersPrivilegeEscalation,
   checkRemoteHostsPrivilegeEscalation,
@@ -326,92 +317,6 @@ export function attachMcpServersSyncAdapter(
   })
 
   return mcpClientMgr.onDidChange(() => {
-    void sync.syncDomainFromMemory(file)
-  })
-}
-
-export function attachBotDefaultsSyncAdapter(
-  sync: SettingsWorkspaceSyncService,
-  ownerPreferences: OwnerPreferences,
-): () => void {
-  const file = SETTINGS_BOT_DEFAULTS_FILE
-  sync.registerDomainHandler({
-    file,
-    serialize: async (): Promise<string> => {
-      const snapshot: BotDefaultsDeclarativeSettings =
-        await ownerPreferences.toDeclarativeSettings()
-      return toJsonText(snapshot)
-    },
-    validateAndApply: async (rawJson, { nowIso }) => {
-      const parsed = botDefaultsDeclarativeSchema.safeParse(rawJson)
-      if (!parsed.success) {
-        return {
-          ok: false,
-          status: 'invalid',
-          issues: formatZodIssues(file, parsed.error, nowIso),
-        }
-      }
-      const current = await ownerPreferences.toDeclarativeSettings()
-      const privilegeIssues = checkBotDefaultsPrivilegeEscalation(
-        current,
-        parsed.data,
-        file,
-        nowIso,
-      )
-      if (privilegeIssues.length > 0) {
-        const hasPrivilegeBlock = privilegeIssues.some(
-          (i) => i.code === 'PRIVILEGE_ESCALATION_BLOCKED',
-        )
-        return {
-          ok: false,
-          status: hasPrivilegeBlock ? 'blocked' : 'invalid',
-          issues: privilegeIssues,
-        }
-      }
-      try {
-        const changed = await ownerPreferences.applyDeclarativeSettings(parsed.data)
-        return { ok: true, changed }
-      } catch (error) {
-        return classifyDomainApplyError(file, '$', error, nowIso)
-      }
-    },
-  })
-
-  return ownerPreferences.onDidChange(() => {
-    void sync.syncDomainFromMemory(file)
-  })
-}
-
-export function attachRolesSyncAdapter(
-  sync: SettingsWorkspaceSyncService,
-  agentRoleRegistry: AgentRoleRegistry,
-): () => void {
-  const file = SETTINGS_ROLES_FILE
-  sync.registerDomainHandler({
-    file,
-    serialize: (): string => {
-      const snapshot: RolesDeclarativeSettings = agentRoleRegistry.toDeclarativeSettings()
-      return toJsonText(snapshot)
-    },
-    validateAndApply: async (rawJson, { nowIso }) => {
-      const parsed = rolesDeclarativeSchema.safeParse(rawJson)
-      if (!parsed.success) {
-        return {
-          ok: false,
-          status: 'invalid',
-          issues: formatZodIssues(file, parsed.error, nowIso),
-        }
-      }
-      try {
-        const changed = await agentRoleRegistry.applyDeclarativeSettings(parsed.data)
-        return { ok: true, changed }
-      } catch (error) {
-        return classifyDomainApplyError(file, 'roles', error, nowIso)
-      }
-    },
-  })
-
-  return agentRoleRegistry.onDidChange(() => {
     void sync.syncDomainFromMemory(file)
   })
 }

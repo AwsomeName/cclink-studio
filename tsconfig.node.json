@@ -9,6 +9,7 @@
     "types": ["node"],
     "baseUrl": "."
   },
+  "files": ["src/preload/index.d.ts"],
   "include": [
     "resources/cclink-space.json",
     "src/main/**/*.ts",

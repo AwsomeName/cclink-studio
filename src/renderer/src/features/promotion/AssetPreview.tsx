@@ -164,6 +164,7 @@ export function AssetDrawer({
   metadataError,
   error,
   onClose,
+  onWrite,
   onMark,
   onTrash,
 }: {
@@ -173,6 +174,7 @@ export function AssetDrawer({
   metadataError?: string
   error?: string
   onClose: () => void
+  onWrite: () => void
   onMark: () => void
   onTrash: () => void
 }) {
@@ -223,6 +225,9 @@ export function AssetDrawer({
             {metadataError || error}
           </div>
         )}
+        <button type="button" disabled={busy || !!metadataError} onClick={onWrite}>
+          去写稿
+        </button>
         <button type="button" disabled={busy || !!metadataError} onClick={onMark}>
           {asset.outdated ? '取消过期标记' : '标记已过期需重录'}
         </button>

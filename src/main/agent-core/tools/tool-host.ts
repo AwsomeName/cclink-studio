@@ -59,8 +59,7 @@ interface McpToolSession {
 function runDenial(context: ToolExecutionContext, name: string): string | undefined {
   if (
     (context.backendToolNames && !context.backendToolNames.includes(name)) ||
-    (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name)) ||
-    (context.ownerAllowedTools && !context.ownerAllowedTools.includes(name))
+    (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name))
   )
     return '当前任务范围未授权使用该工具'
   if (!canUseTool(context, name))
@@ -264,8 +263,6 @@ export class McpToolHost {
       workspace?.kind !== 'local' ||
       !context.conversationId ||
       !context.agentRunId ||
-      context.ownerSession ||
-      context.ownerExecutionId ||
       context.scheduledTaskPolicy ||
       context.workTaskPolicy ||
       context.articlePublishingPolicy ||
@@ -677,10 +674,7 @@ export class McpToolHost {
         content: [
           {
             type: 'text' as const,
-            text:
-              (toolName === 'owner_command' && context.ownerCommandStatus?.unavailableReason) ||
-              module.unavailableReason?.(context) ||
-              `工具 "${toolName}" 在这个任务中不可用`,
+            text: module.unavailableReason?.(context) || `工具 "${toolName}" 在这个任务中不可用`,
           },
         ],
         isError: true,

@@ -1,3 +1,4 @@
+import { boundTabFor, useBoundTab } from './bound-tab-context'
 import { dispatchableHead, stopGuard } from './conversation-queue'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
@@ -32,6 +33,15 @@ export function installConversationMessageQueue(
           conversation.runtime.location !== 'local'
         )
           continue
+        const binding = boundTabFor(conversation.id)
+        if (binding?.phase === 'checking' || binding?.phase === 'rechecking') continue
+        if (binding?.phase === 'failed') {
+          if (!conversation.messageQueuePauseReason)
+            useAgentStore
+              .getState()
+              .setMessageQueuePauseReason(binding.error ?? '专属会话不可用', conversation.id)
+          continue
+        }
         const replacement = conversation.queuedMessages[0].afterCancellation
         const wrongWorkspace = Boolean(
           conversation.runtime.workspaceRef &&
@@ -84,6 +94,7 @@ export function installConversationMessageQueue(
       }
     })
   }
+  const unsubscribeBinding = useBoundTab.subscribe(schedule)
   const unsubscribe = useAgentStore.subscribe(schedule)
   const unsubscribeWorkspace = useWorkspaceStore.subscribe(schedule)
   schedule()
@@ -92,5 +103,6 @@ export function installConversationMessageQueue(
     clearTimeout(wakeup)
     unsubscribe()
     unsubscribeWorkspace()
+    unsubscribeBinding()
   }
 }

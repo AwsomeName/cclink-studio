@@ -21,6 +21,11 @@ export interface TaskForm {
   definitionSource: ScheduledTaskDefinitionSource
 }
 
+export type TaskPrefill = Pick<
+  TaskForm,
+  'title' | 'instruction' | 'resourcePaths' | 'scheduleKind' | 'time' | 'weekdays' | 'timezone'
+>
+
 interface TaskEdits {
   form: TaskForm
   baseSignature: string

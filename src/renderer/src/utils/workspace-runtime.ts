@@ -1,12 +1,16 @@
 import { traceSwitchSyncStep } from './workspace-switch-trace'
-import { restoreAffairSelection } from '../features/owner/owner-workbench'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
 import { openBrowserTabIds } from '../features/agent-conversations/tab-mounts'
 import { useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
-import { belongsToWorkspace, useTabStore, workspaceSelection } from '../stores/tab-store'
+import {
+  belongsToWorkspace,
+  normalizePersistedTab,
+  useTabStore,
+  workspaceSelection,
+} from '../stores/tab-store'
 import { applyWorkspaceRestore, prepareWorkspaceRestore } from './workspace-restore'
 import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
@@ -166,7 +170,6 @@ export function hydrateRuntimeSections(
       traceSwitchSyncStep('恢复 Agent 会话', () => hydrateWorkspaceConversations(value, settings))
     },
   })
-  if (workspaceRef.kind !== 'remote') restoreAffairSelection(plan.selection, workspaceRef)
 }
 
 export interface WorkspaceRuntimePersistenceFailure {
@@ -217,7 +220,7 @@ export async function persistRuntimeSections(
       promise: syncWorkbenchTabProjectionNow({
         workspaceKey: targetWorkspaceKey,
         ownerKey: getWorkspaceStateOwnerKey(),
-        tabs: workspaceTabs,
+        tabs: workspaceTabs.map(normalizePersistedTab),
         activeTabId,
       }),
     },

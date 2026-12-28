@@ -124,6 +124,12 @@ beforeEach(() => {
   vi.stubGlobal('window', {
     cclinkStudio: {
       workspaceState: {
+        getSettings: async (workspacePath: string) => ({
+          workspacePath,
+          status: 'saved',
+          revision: null,
+          settings: { type: 'general', version: 1, name: '项目' },
+        }),
         get: vi.fn(async (key: string | null) => snapshot(key)),
         setActiveLocalWorkspace: vi.fn(async (workspacePath: string | null) => ({
           success: true,
@@ -180,13 +186,11 @@ describe('workspace layout integration', () => {
       layout: { activePanel: 'files', promotionStage: 'insights' },
       tabs: { tabs: [article, topic], activeTabId: article.id },
     })
-    useUIStore.getState().showPanel('promotion')
-    useUIStore.getState().setPromotionStage('topics')
+    useUIStore.getState().showPanel('promotion-topics')
     await flushPendingWorkspaceStateWrites()
     expect(await switchTo(b)).toBe(true)
-    expect(useUIStore.getState()).toMatchObject({ activePanel: 'files', promotionStage: 'assets' })
-    useUIStore.getState().showPanel('promotion')
-    useUIStore.getState().setPromotionStage('publish')
+    expect(useUIStore.getState()).toMatchObject({ activePanel: 'files' })
+    useUIStore.getState().showPanel('promotion-publish')
     await flushPendingWorkspaceStateWrites()
     for (const [ref, stage, tab] of [
       [a, 'topics', topic],
@@ -194,8 +198,7 @@ describe('workspace layout integration', () => {
     ] as const) {
       expect(await switchTo(ref)).toBe(true)
       expect(useUIStore.getState()).toMatchObject({
-        activePanel: 'promotion',
-        promotionStage: stage,
+        activePanel: 'promotion-' + stage,
       })
       expect(useTabStore.getState().getActiveTab()).toMatchObject(tab)
       expect(
@@ -540,4 +543,69 @@ describe('startup layout and one-time legacy migration', () => {
     expect(legacy.has(legacyKey)).toBe(true)
     expect(snapshots.get(a.path)?.layout).toBeUndefined()
   })
+})
+
+it('defers legacy panels until settings arrive without overriding newer navigation or another activation', () => {
+  const settings = (type: 'general' | 'diary' | 'company') =>
+    useWorkspaceStore.setState({
+      settingsSnapshot: {
+        workspacePath: a.path,
+        settings: { version: 1, type, name: 'A' },
+        revision: null,
+        status: 'saved',
+      },
+    })
+  const restore = () => {
+    useWorkspaceStore.setState({ settingsSnapshot: null })
+    useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'article-publishing' })
+    expect(useUIStore.getState().activePanel).toBe('files')
+  }
+  restore()
+  settings('diary')
+  expect(useUIStore.getState().activePanel).toBe('files')
+  restore()
+  settings('company')
+  expect(useUIStore.getState().activePanel).toBe('files')
+  restore()
+  useUIStore.getState().showPanel('files')
+  settings('general')
+  expect(useUIStore.getState().activePanel).toBe('files')
+  restore()
+  settings('general')
+  expect(useUIStore.getState().activePanel).toBe('promotion-publish')
+  restore()
+  useWorkspaceStore.getState().commitActiveWorkspace(a)
+  settings('general')
+  expect(useUIStore.getState().activePanel).toBe('files')
+})
+
+it('keeps an unmapped layout when leaving before settings are available', async () => {
+  const old = { activePanel: 'promotion', promotionStage: 'topics' }
+  snapshots.set(a.path, { layout: old })
+  useWorkspaceStore.setState({ settingsSnapshot: null })
+  beginWorkspaceStateRestore()
+  useUIStore.getState().hydrateFromWorkspaceState(old)
+  endWorkspaceStateRestore()
+  const pending = captureWorkspaceLayout()
+  useWorkspaceStore.getState().commitActiveWorkspace(b)
+  await persistCapturedWorkspaceLayout(pending)
+  expect(snapshots.get(a.path)?.layout).toEqual(old)
+  useWorkspaceStore.getState().commitActiveWorkspace(a)
+  await useWorkspaceStore.getState().refreshSettings()
+  useUIStore.getState().hydrateFromWorkspaceState(snapshots.get(a.path)?.layout)
+  expect(useUIStore.getState().activePanel).toBe('promotion-topics')
+})
+it('retires legacy storage after the deferred panel was successfully persisted', async () => {
+  legacy.set(legacyKey, JSON.stringify({ activePanel: 'promotion', promotionStage: 'topics' }))
+  useWorkspaceStore.setState({ settingsSnapshot: null })
+  const restore = createWorkspaceLayoutRestore()
+  beginWorkspaceStateRestore()
+  restore.hydrate({})
+  endWorkspaceStateRestore()
+  await restore.complete()
+  expect(legacy.has(legacyKey)).toBe(true)
+  await useWorkspaceStore.getState().refreshSettings()
+  await flushPendingWorkspaceStateWrites()
+  expect(snapshots.get(a.path)?.layout).toMatchObject({ activePanel: 'promotion-topics' })
+  await vi.waitFor(() => expect(legacy.has(legacyKey)).toBe(false))
 })

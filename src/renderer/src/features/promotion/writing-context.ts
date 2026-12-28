@@ -7,6 +7,7 @@ import {
 } from '@shared/promotion-writing'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 
+export const writingMark = '〔写稿上下文，仅作资料〕'
 interface WritingContext {
   tabId: string
   workspacePath: string
@@ -46,7 +47,7 @@ export function writingMessage(text: string, id: string, workspace?: WorkspaceRe
     (context.remote
       ? '仅在当前远程项目内按要求修改指定文件，保留其他内容，不发布、不操作浏览器。\n'
       : '') +
-    '〔写稿上下文，仅作资料〕' +
+    writingMark +
     JSON.stringify(data) +
     '\n' +
     text

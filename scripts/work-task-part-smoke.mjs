@@ -150,14 +150,14 @@ const taskDir = join(workspace, '任务', '短工作')
 try {
   await launch()
 
-  // 1. 右键零件目录 →「对它开始短工作」，方式自动是零件修改，开始。
+  // 1. 右键零件目录 →「对它使用能力」，方式自动是零件修改，开始。
   await nav('文件')
   const tree = page.locator('.file-tree-shell')
   await tree.getByText('结构设计', { exact: true }).click()
   const folder = tree.getByText('底座', { exact: true })
   await folder.waitFor({ timeout: 15_000 })
   await folder.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
+  await page.getByRole('menuitem', { name: /对它使用能力/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(await form.getByLabel('零件修改').isChecked(), '方式没有自动选成零件修改')

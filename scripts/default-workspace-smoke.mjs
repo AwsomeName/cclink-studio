@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-default-workspace-smoke-')))
@@ -134,8 +135,8 @@ try {
   pass('A01 首次启动自动建立唯一默认空间，不登录、不先选目录')
   await page.screenshot({ path: join(evidence, 'default-workspace.png') })
 
-  await page.getByRole('button', { name: '文章发布', exact: true }).click()
-  await page.getByRole('button', { name: '新建运营稿', exact: true }).click()
+  assert.equal(await page.getByRole('button', { name: '文章发布', exact: true }).count(), 0)
+  await openPanelCommand(page, '新建运营稿')
   const editor = page.locator('.tiptap[contenteditable="true"]').first()
   await editor.waitFor()
   const marker = 'DEFAULT-WORKSPACE-ACCEPTANCE-20261103'
@@ -223,7 +224,7 @@ try {
   await page.getByText('验收服务商', { exact: true }).first().waitFor()
   pass('B02 原账目导入、确认、公司财务绑定及原流水下钻')
 
-  await page.locator('[title="定时调度"]').first().click()
+  await (await sidebarEntry(page, '定时任务')).click()
   await page.getByRole('button', { name: '新建定时任务', exact: true }).first().click()
   await page.getByLabel('任务名称').fill('默认空间资料验收')
   await page
@@ -231,9 +232,7 @@ try {
     .fill(
       '读取绑定的 Markdown，输出简短 Markdown 摘要，务必保留文件中的验收标记原文，不添加未经证实的内容。',
     )
-  await page
-    .getByLabel('文件或目录，每行一个（可留空）')
-    .fill(manuscript)
+  await page.getByLabel('文件或目录，每行一个（可留空）').fill(manuscript)
   await page.getByLabel('结果保存到').selectOption('workspace-file')
   await page.getByLabel('目录', { exact: true }).fill('产物')
   await page.getByLabel('文件名', { exact: true }).fill('验收-{runId}.md')
@@ -242,15 +241,13 @@ try {
   const pad = (n) => String(n).padStart(2, '0')
   const dueString = `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}T${pad(due.getHours())}:${pad(due.getMinutes())}`
   await page.getByLabel('日期与时间').fill(dueString)
-  await page.getByRole('button', { name: '保存并在此设备启用', exact: true }).click()
+  await page.getByRole('button', { name: '保存并启用', exact: true }).click()
   const tasks = await until(
     () => page.evaluate((p) => window.cclinkStudio.scheduledTasks.list(p), a),
     (result) => result.success && result.tasks.length === 1 && result.tasks[0].activation.enabled,
     'Task save did not reach the production owner',
   )
-  assert(
-    (await page.locator('.scheduled-task-tab-header').innerText()).includes('已启用'),
-  )
+  assert((await page.locator('.scheduled-task-tab-header').innerText()).includes('已启用'))
   assert(tasks.success && tasks.tasks.length === 1)
   const taskId = tasks.tasks[0].definition.id
   assert(tasks.tasks[0].activation.enabled)

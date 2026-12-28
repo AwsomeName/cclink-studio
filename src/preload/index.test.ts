@@ -92,17 +92,12 @@ describe('preload API surface', () => {
       }),
     )
   })
-  it('returns the structured cross-project assignment failure through the exposed API', async () => {
-    const api = exposeInMainWorld.mock.calls[0][1] as import('./index.d').CCLinkStudioAPI
-    const failure = {
-      code: 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
-      error: '请选择交办所在项目的 Bot',
-    }
-    ipcRenderer.invoke.mockResolvedValueOnce(failure)
-    const affair = crypto.randomUUID()
-    const owner = crypto.randomUUID()
-    await expect(api.ownerDirectories.assign(affair, owner, 4)).resolves.toEqual(failure)
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('owner-directory:assign', affair, owner, 4)
+  it('exposes project affairs and supervisor without legacy writers', () => {
+    const api = exposeInMainWorld.mock.calls[0][1]
+    expect(Object.keys(api).filter((k) => k.startsWith('owner'))).toEqual([])
+    expect(api.workTask.listProjectAffairs).toBeTypeOf('function')
+    expect(api.workTask.migrateProjectAffair).toBeUndefined()
+    expect(api.botSupervisor.snapshot).toBeTypeOf('function')
   })
 })
 

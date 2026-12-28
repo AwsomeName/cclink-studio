@@ -1,7 +1,7 @@
 import { openLocalFile } from '../local-browse/open-local-path'
-import { workTaskModes, WORK_TASK_MODE_LABEL } from '@shared/work-task/work-task-file'
+import { creatableWorkModes } from './work-modes'
+import { WORK_TASK_MODE_LABEL } from '@shared/work-task/work-task-file'
 import { openSetup } from './custom/mode-library'
-import { ScheduleFields, buildSchedule } from './Longterm'
 import { ProjectDiff } from './ProjectDiff'
 import { ProjectExecutionCard, executionLabel } from './ProjectExecutionCard'
 import { useEffect, useRef, useState } from 'react'
@@ -25,8 +25,6 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const schedule = draft?.schedule
-  const days = schedule?.kind === 'weekly' ? schedule.weekdays : [1]
   const create = async () => {
     const intent = captureWorkbenchIntent(tab.workspaceRef)
     if (!intent.current() || ref.kind !== 'local' || busy) return
@@ -37,7 +35,6 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
         title: draft?.title ?? '',
         goal: draft?.goal ?? '',
         acceptance: draft?.acceptance ?? '',
-        schedule,
         codePaths: draft?.codePaths?.trim() || undefined,
       })
       if (!result.success) throw Error(result.error)
@@ -61,9 +58,9 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
     >
       <h2>新建交办</h2>
       <details>
-        <summary>用专业视图新建工作</summary>
+        <summary>使用能力新建任务</summary>
         <div className="work-task-form-actions" style={{ flexWrap: 'wrap' }}>
-          {workTaskModes.map((mode) => (
+          {creatableWorkModes.map((mode) => (
             <button
               key={mode}
               type="button"
@@ -81,7 +78,7 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
             </button>
           ))}
         </div>
-        <small>专业工作保留原文件、会话与验收流程，创建后也可从项目交办打开。</small>
+        <small>任务保留原文件、会话与验收流程，创建后也可从项目交办打开。</small>
       </details>
       <p className="muted">
         保存在当前项目的「交办」目录。创建后可在右栏讨论方案。要推进调研，请将原文放入该交办的「证据」目录并确认方案。
@@ -117,66 +114,17 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
           placeholder="可以稍后在方案里补充"
         />
       </label>
-      <label>
-        <input
-          type="checkbox"
-          disabled={!!draft?.codePaths?.trim()}
-          checked={!!schedule}
-          onChange={(e) =>
-            draftFor(tab, {
-              ...draft,
-              schedule: e.target.checked
-                ? buildSchedule(
-                    'weekly',
-                    '09:00',
-                    [1],
-                    Intl.DateTimeFormat().resolvedOptions().timeZone,
-                  )
-                : undefined,
-            })
-          }
+      <label className="work-task-field">
+        <span>隔离改代码 · 允许修改的文件（调研请留空）</span>
+        <textarea
+          rows={2}
+          maxLength={2000}
+          value={draft?.codePaths ?? ''}
+          placeholder="每行一个 Git 已跟踪的源码路径，例如 src/sort.ts"
+          onChange={(e) => draftFor(tab, { ...draft, codePaths: e.target.value })}
         />
-        周期交办
+        <small>基于 HEAD 检出，运行 package.json 的 typecheck 和 test。审阅后由你确认合入。</small>
       </label>
-      {schedule ? (
-        <>
-          <ScheduleFields
-            kind={schedule.kind}
-            time={schedule.time}
-            weekdays={days}
-            onKind={(kind) =>
-              draftFor(tab, {
-                ...draft,
-                schedule: buildSchedule(kind, schedule.time, days, schedule.timezone),
-              })
-            }
-            onTime={(time) => draftFor(tab, { ...draft, schedule: { ...schedule, time } })}
-            onWeekdays={(update) =>
-              draftFor(tab, {
-                ...draft,
-                schedule: buildSchedule('weekly', schedule.time, update(days), schedule.timezone),
-              })
-            }
-          />
-          <small>
-            时区 {schedule.timezone} · 周期只读调研，创建后可先试跑。定时执行需在本机启用。
-          </small>
-        </>
-      ) : (
-        <label className="work-task-field">
-          <span>隔离改代码 · 允许修改的文件（调研请留空）</span>
-          <textarea
-            rows={2}
-            maxLength={2000}
-            value={draft?.codePaths ?? ''}
-            placeholder="每行一个 Git 已跟踪的源码路径，例如 src/sort.ts"
-            onChange={(e) => draftFor(tab, { ...draft, codePaths: e.target.value })}
-          />
-          <small>
-            基于 HEAD 检出，运行 package.json 的 typecheck 和 test。审阅后由你确认合入。
-          </small>
-        </label>
-      )}
       {error && (
         <p role="alert" className="work-task-error">
           {error}
@@ -185,13 +133,7 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
       <div className="work-task-form-actions">
         <button
           className="primary"
-          disabled={
-            busy ||
-            !!(schedule && (!schedule.time || !days.length)) ||
-            ref.kind !== 'local' ||
-            !draft?.title?.trim() ||
-            !draft.goal?.trim()
-          }
+          disabled={busy || ref.kind !== 'local' || !draft?.title?.trim() || !draft.goal?.trim()}
         >
           创建交办
         </button>
@@ -250,7 +192,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
     }
   }, [root, path, tab.id])
   const save = async () => {
-    if (!draft || busy || conflict || error) return
+    if (!draft || task?.readOnlyReason || busy || conflict || error) return
     setBusy(true)
     try {
       const result = await window.cclinkStudio.workTask.saveProjectPlan({
@@ -282,7 +224,13 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
     <section className="project-affair" aria-label="项目交办">
       <header>
         <strong>{task?.title ?? tab.title}</strong>
-        <span>{task?.execution ? executionLabel(task.execution) : '手动讨论'}</span>
+        <span>
+          {task?.readOnlyReason
+            ? '只读'
+            : task?.execution
+              ? executionLabel(task.execution)
+              : '手动讨论'}
+        </span>
         <button onClick={() => void refresh()}>刷新</button>
         <button disabled={!task || !!error} onClick={() => void discuss(tab.title)}>
           在右栏讨论
@@ -295,6 +243,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
       )}
       {task && (
         <>
+          {task.readOnlyReason && <p role="status">{task.readOnlyReason}</p>}
           <ProjectExecutionCard
             key={task.id}
             task={task}
@@ -329,12 +278,22 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
             {(['方案', '进度', '记录', task.execution?.code ? '变更 Diff' : '产出'] as const).map(
               (t) => (
                 <button key={t} aria-pressed={section === t} onClick={() => select(t)}>
-                  {t === '进度' && task.execution?.period ? '进度与轮次' : t}
+                  {t}
                 </button>
               ),
             )}
           </nav>
-          {section === '变更 Diff' ? (
+          {task.readOnlyReason ? (
+            <pre>
+              {section === '方案'
+                ? task.plan
+                : section === '记录'
+                  ? task.history
+                  : section === '产出'
+                    ? '历史报告保存在交办目录的「轮次」子目录中。'
+                    : task.progress}
+            </pre>
+          ) : section === '变更 Diff' ? (
             <ProjectDiff
               key={task.execution?.revision}
               task={task}
@@ -410,22 +369,6 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
             </>
           ) : (
             <pre>
-              {section === '进度' &&
-                task.execution?.period?.rounds.map((r) => (
-                  <div key={r.number}>
-                    <strong>
-                      第 {r.number} 轮 ·{' '}
-                      {
-                        { manual: '手动试跑', scheduled: '定时触发', 'catch-up': '启动补跑' }[
-                          r.trigger
-                        ]
-                      }
-                    </strong>
-                    　{new Date(r.time).toLocaleString()}
-                    <br />
-                    {r.message} {r.output && <code>{r.output}</code>}
-                  </div>
-                ))}
               {section === '记录'
                 ? task.history
                 : section === '产出'
@@ -433,9 +376,11 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
                   : task.progress}
             </pre>
           )}
-          <small>
-            产出目录　{task.relativePath.replace(/事务\.md$/, task.execution?.output ?? '产出/')}
-          </small>
+          {!task.readOnlyReason && (
+            <small>
+              产出目录　{task.relativePath.replace(/事务\.md$/, task.execution?.output ?? '产出/')}
+            </small>
+          )}
         </>
       )}
       {note && <p role="status">{note}</p>}

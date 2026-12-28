@@ -1,7 +1,8 @@
-import { parseOwnerConversation } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useEffect, useRef } from 'react'
 import { useAgentStore, type AgentConversationState } from '../stores/agent-store'
-import type { AgentConversationConfiguration, AgentSkillRef } from '@shared/agent-role'
+import type { AgentConversationConfiguration } from '@shared/agent-conversation'
+import type { AgentSkillRef } from '@shared/agent-skill'
 import { DEFAULT_AGENT_RUNTIME_BINDING, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { installConversationMessageQueue } from '../features/agent-conversations/conversation-message-queue'
@@ -21,14 +22,8 @@ export function collectRestorableAgentSessions(
   workspaceRef?: WorkspaceRef
 }> {
   return conversationOrder.flatMap((conversationId) => {
-    // Reading a transcript in the affair Tab must not reattach a native coordination or worker session.
-    if (parseOwnerConversation(conversationId)) return []
+    if (isOwnerConversationId(conversationId)) return []
     const conversation = conversations[conversationId]
-    if (
-      conversationId.startsWith('owner-desk-') &&
-      conversation?.runtime.workspaceRef?.kind !== 'local'
-    )
-      return []
     return conversation?.sessionId &&
       conversation.sessionCompatibilityFingerprint &&
       !conversation.archivedAt
@@ -117,5 +112,5 @@ function agentSessionRestoreKey(
       ? `acp:${session.runtimeBinding.implementationId}`
       : session.runtimeBinding.kind
   const workspaceKey = session.workspaceRef ? workspaceRefKey(session.workspaceRef) : 'unbound'
-  return `${session.sessionId}:${session.sessionCompatibilityFingerprint}:${session.configuration.roleRef.roleId}@${session.configuration.roleRef.version}:${session.configuration.revision}:${skillKey}:${runtimeKey}:${workspaceKey}`
+  return `${session.sessionId}:${session.sessionCompatibilityFingerprint}:${session.configuration.revision}:${skillKey}:${runtimeKey}:${workspaceKey}`
 }

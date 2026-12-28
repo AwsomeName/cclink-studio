@@ -22,7 +22,7 @@ async function openScheduledTaskPanel(page) {
     sidebarVisible: Boolean(document.querySelector('.sidebar')),
   }))
   if (current.active !== 'scheduled-tasks' || !current.sidebarVisible) {
-    await (await sidebarEntry(page, '定时调度')).click()
+    await (await sidebarEntry(page, '定时任务')).click()
     await page.waitForTimeout(500)
   }
 }
@@ -186,7 +186,7 @@ async function main() {
     `scheduled-task activity did not activate: ${JSON.stringify(sidebarState)}`,
   )
   assert(
-    sidebarState.visible && sidebarState.title === '定时调度',
+    sidebarState.visible && sidebarState.title === '定时任务',
     `scheduled-task sidebar did not open: ${JSON.stringify(sidebarState)}`,
   )
   await page
@@ -221,7 +221,7 @@ async function main() {
   await page.getByLabel('任务内容').fill('读取当前工作空间资料，并生成 create-only Markdown 周报。')
   await page.getByLabel('文件或目录，每行一个（可留空）').fill(join(workspacePath, 'README.md'))
   await page.getByLabel('结果保存到').selectOption('history')
-  await page.getByRole('button', { name: '保存并在此设备启用' }).click()
+  await page.getByRole('button', { name: '保存并启用' }).click()
   await page
     .locator('.scheduled-task-save-status')
     .filter({ hasText: /已保存并启用|已启用/ })

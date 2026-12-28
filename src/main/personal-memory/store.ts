@@ -15,7 +15,7 @@ import {
   remaining,
   address,
 } from '../../shared/personal-memory'
-import { memoryRejection } from '../../shared/owner/memory'
+import { memoryRejection } from './memory-rejection'
 
 export class MemoryError extends Error {}
 export class MemoryConflict extends MemoryError {}

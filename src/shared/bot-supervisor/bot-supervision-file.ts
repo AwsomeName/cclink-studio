@@ -1,7 +1,7 @@
 import { isAlias, isNode, isMap, isScalar, parseDocument, visit } from 'yaml'
 import { z } from 'zod'
 import {
-  botAffairMode,
+  ledgerAffairMode,
   botId,
   botScope,
   botSessionMode,
@@ -60,7 +60,7 @@ function parseStep(text: string, line: number): BotStep {
   const fields = stepPattern.exec(text)
   if (!fields) invalid('步骤格式错误', line)
   const [, check, id, kind, mode, target, count, description] = fields
-  const parsedMode = (kind === 'session' ? botSessionMode : botAffairMode).safeParse(mode)
+  const parsedMode = (kind === 'session' ? botSessionMode : ledgerAffairMode).safeParse(mode)
   if (
     !parsedMode.success ||
     !botId.safeParse(id).success ||

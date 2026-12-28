@@ -1,4 +1,4 @@
-import { realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { readFile, realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,15 +110,25 @@ describe('PublishingTaskFollower', () => {
   })
 
   it('moves the linked task from draft to waiting once the draft is held, logging once', async () => {
-    const task = await access(() =>
-      tasks.create({
-        root,
-        title: '发布文章',
-        goal: '保存草稿',
-        mode: 'publishing',
-        resources: [{ path: '文章.md', access: 'read' }],
-      }),
+    const input = {
+      root,
+      title: '发布文章',
+      goal: '保存草稿',
+      resources: [{ path: '文章.md', access: 'read' as const }],
+    }
+    await expect(access(() => tasks.create({ ...input, mode: 'publishing' }))).rejects.toThrow(
+      '已停止新建',
     )
+    const created = await access(() => tasks.create({ ...input, mode: 'writing' }))
+    await expect(
+      access(() =>
+        tasks.updateProperties(created.path, root, created.hash, { mode: 'publishing' }),
+      ),
+    ).rejects.toThrow('已停止新建')
+    const original = await readFile(created.path, 'utf8')
+    await writeFile(created.path, original.replace('mode: writing', 'mode: publishing'))
+    const task = await access(() => tasks.read(created.path, root))
+    expect(task.document?.properties.mode).toBe('publishing')
     let current = affair({ status: 'running', currentStepId: 'save-draft' })
     const follower = new PublishingTaskFollower({
       service: tasks,

@@ -82,7 +82,6 @@
   margin-bottom: 5px;
   border-bottom: 1px solid var(--border-color);
 }
-.submission-pick header button,
 .submission-sidebar .article-publishing-history-row {
   background: transparent;
   border: 0;

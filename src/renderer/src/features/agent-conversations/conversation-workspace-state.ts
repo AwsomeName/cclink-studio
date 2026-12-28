@@ -1,3 +1,5 @@
+import { isBoundConversation } from '../../utils/conversation-workspace'
+import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { supervisorRefSchema, workerId } from '@shared/bot-supervisor/bot-supervisor-types'
 import { z } from 'zod'
 import { delegationWorktreeSchema } from '@shared/ipc/agent-session-open'
@@ -5,8 +7,8 @@ import { switchProductComposer } from './product-composer'
 import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
 import { reviewSchema } from '@shared/agent-handoff'
-import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
-import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
+import { compactBotDispatchText } from '@shared/bot-supervisor/dispatch-record'
+import { isOwnerConversationId, parseOwnerConversation } from '@shared/legacy-owner'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import {
@@ -16,13 +18,9 @@ import {
 } from '@shared/agent-conversation-persistence'
 import type { AgentMessage, AgentMountedSkill, AgentMountedResource } from '../../types'
 import {
-  DEFAULT_AGENT_ROLE_REF,
-  agentRoleRefsEqual,
   createDefaultAgentConversationConfiguration,
   type AgentConversationConfiguration,
-  type AgentRoleRef,
-} from '@shared/agent-role'
-import { DEFAULT_AGENT_PROFILE_REF, type AgentProfileRef } from '@shared/agent-profile'
+} from '@shared/agent-conversation'
 import { normalizeAgentRuntimeBinding } from '@shared/agent-runtime'
 import { normalizeConversationModelOverride } from '@shared/agent-model'
 import {
@@ -61,7 +59,16 @@ const GLOBAL_WORKSPACE_ACTIVE_SLOT = '__global__'
 const activeConversationByWorkspace = new Map<string, { active: string; ordinary?: string }>()
 
 function workspaceActiveSlot(workspaceKey: string | null): string {
-  return workspaceKey ?? GLOBAL_WORKSPACE_ACTIVE_SLOT
+  return JSON.stringify([getWorkspaceStateOwnerKey(), workspaceKey ?? GLOBAL_WORKSPACE_ACTIVE_SLOT])
+}
+
+export function isOrdinaryConversation(id: string) {
+  return (
+    !isBoundConversation(id) &&
+    !id.startsWith('article-publishing-') &&
+    !isOwnerConversationId(id) &&
+    !workerId.safeParse(id).success
+  )
 }
 
 export function rememberWorkspaceActiveConversation(
@@ -71,10 +78,9 @@ export function rememberWorkspaceActiveConversation(
   const slot = workspaceActiveSlot(workspaceKey)
   activeConversationByWorkspace.set(slot, {
     active: conversationId,
-    ordinary:
-      isOwnerConversationId(conversationId) || workerId.safeParse(conversationId).success
-        ? activeConversationByWorkspace.get(slot)?.ordinary
-        : conversationId,
+    ordinary: !isOrdinaryConversation(conversationId)
+      ? activeConversationByWorkspace.get(slot)?.ordinary
+      : conversationId,
   })
 }
 
@@ -87,8 +93,7 @@ export function resetAgentWorkspaceActiveConversationMemoryForTests(): void {
   activeConversationByWorkspace.clear()
 }
 
-// These retired composers are now read-only. Keep an older unsent draft available on the
-// affair tab across hydration and subsequent workspace saves until the user can recover it.
+// Preserve historical unsent drafts across hydration and workspace saves.
 function hasLegacyComposer(id: string): boolean {
   const mode = parseOwnerConversation(id)?.mode
   return mode === 'main' || mode === 'chat'
@@ -186,8 +191,17 @@ export function normalizeConversationSnapshot(
       conversation.managedBy === 'bot' && workerId.safeParse(id).success
         ? supervisorRefSchema.safeParse(conversation.supervisorRef).data
         : undefined
+    // Do not copy retired fields into the next workspace snapshot.
+    const {
+      profileRef: _profile,
+      configurationEvents: _events,
+      ...current
+    } = conversation as PersistedAgentConversationState & {
+      profileRef?: unknown
+      configurationEvents?: unknown
+    }
     conversations[id] = {
-      ...conversation,
+      ...current,
       delegationWorktree:
         conversation.runtime?.workspaceRef?.kind === 'local' && !supervisorRef
           ? delegationWorktreeSchema.safeParse(conversation.delegationWorktree).data
@@ -222,17 +236,15 @@ export function normalizeConversationSnapshot(
       runtimeBinding: normalizeAgentRuntimeBinding(conversation.runtimeBinding),
       modelOverride: normalizeConversationModelOverride(conversation.modelOverride),
       runModel: undefined,
-      configuration: normalizeAgentConversationConfiguration(
-        conversation.configuration,
-        (conversation as AgentConversationState & { profileRef?: unknown }).profileRef,
-        updatedAt,
-      ),
-      configurationEvents: Array.isArray(conversation.configurationEvents)
-        ? conversation.configurationEvents
-        : [],
+      configuration: normalizeAgentConversationConfiguration(conversation.configuration, updatedAt),
       lastRunConfigurationReceipt: conversation.lastRunConfigurationReceipt
         ? {
-            ...conversation.lastRunConfigurationReceipt,
+            conversationId: conversation.lastRunConfigurationReceipt.conversationId,
+            runId: conversation.lastRunConfigurationReceipt.runId,
+            configurationRevision: conversation.lastRunConfigurationReceipt.configurationRevision,
+            configurationFingerprint:
+              conversation.lastRunConfigurationReceipt.configurationFingerprint,
+            runtimeSessionMode: conversation.lastRunConfigurationReceipt.runtimeSessionMode,
             skills: Array.isArray(conversation.lastRunConfigurationReceipt.skills)
               ? conversation.lastRunConfigurationReceipt.skills
               : [],
@@ -346,10 +358,11 @@ export function normalizeConversationSnapshot(
   if (!order.length) return null
   let activeConversationId =
     parsed.activeConversationId &&
+    !isOwnerConversationId(parsed.activeConversationId) &&
     conversations[parsed.activeConversationId] &&
     !conversations[parsed.activeConversationId].archivedAt
       ? parsed.activeConversationId
-      : order.find((id) => !parseOwnerConversation(id) && !conversations[id].archivedAt)
+      : order.find((id) => !isOwnerConversationId(id) && !conversations[id].archivedAt)
 
   if (!activeConversationId) {
     const fresh = createAgentConversationState(undefined, { workspaceRef })
@@ -385,70 +398,30 @@ function normalizeMountedSkills(value: unknown): AgentMountedSkill[] {
   return [...refs.values()]
 }
 
-function normalizeLegacyAgentProfileRef(value: unknown): AgentProfileRef {
-  if (!value || typeof value !== 'object') return DEFAULT_AGENT_PROFILE_REF
-  const candidate = value as { profileId?: unknown; version?: unknown }
-  if (
-    typeof candidate.profileId !== 'string' ||
-    !candidate.profileId.trim() ||
-    !Number.isInteger(candidate.version) ||
-    Number(candidate.version) <= 0
-  ) {
-    return DEFAULT_AGENT_PROFILE_REF
-  }
-  return {
-    profileId: candidate.profileId.trim(),
-    version: Number(candidate.version),
-  }
-}
-
-function normalizeAgentRoleRef(value: unknown): AgentRoleRef | null {
-  if (!value || typeof value !== 'object') return null
-  const candidate = value as { roleId?: unknown; version?: unknown }
-  if (
-    typeof candidate.roleId !== 'string' ||
-    !candidate.roleId.trim() ||
-    !Number.isInteger(candidate.version) ||
-    Number(candidate.version) <= 0
-  ) {
-    return null
-  }
-  return { roleId: candidate.roleId.trim(), version: Number(candidate.version) }
-}
-
 function normalizeAgentConversationConfiguration(
   value: unknown,
-  legacyProfileRef: unknown,
   updatedAt: number,
 ): AgentConversationConfiguration {
   if (value && typeof value === 'object') {
     const candidate = value as {
       schemaVersion?: unknown
-      roleRef?: unknown
       revision?: unknown
       updatedAt?: unknown
     }
-    const roleRef = normalizeAgentRoleRef(candidate.roleRef)
     if (
       candidate.schemaVersion === 1 &&
-      roleRef &&
       Number.isInteger(candidate.revision) &&
       Number(candidate.revision) > 0
     ) {
       return {
         schemaVersion: 1,
-        roleRef,
         revision: Number(candidate.revision),
         updatedAt: Number.isFinite(candidate.updatedAt) ? Number(candidate.updatedAt) : updatedAt,
       }
     }
   }
 
-  const legacy = normalizeLegacyAgentProfileRef(legacyProfileRef)
-  return createDefaultAgentConversationConfiguration(updatedAt, {
-    roleId: legacy.profileId,
-    version: legacy.version,
-  })
+  return createDefaultAgentConversationConfiguration(updatedAt)
 }
 
 /** Sessions saved while a CodexHost relay was answering. The relay itself is never restored. */
@@ -585,7 +558,6 @@ export function isInitialSeedConversation(
     !conversation.queuedMessages?.length &&
     conversation.mountedResources.length === 0 &&
     conversation.mountedSkills.length === 0 &&
-    agentRoleRefsEqual(conversation.configuration.roleRef, DEFAULT_AGENT_ROLE_REF) &&
     onlyMessage?.id === 'welcome' &&
     onlyMessage.role === 'assistant'
   )
@@ -666,7 +638,8 @@ export function buildAgentConversationWorkspaceSnapshot(
     ? state.conversations[state.activeConversationId]
     : undefined
   const currentActiveConversationId =
-    !parseOwnerConversation(state.activeConversationId) &&
+    !isBoundConversation(state.activeConversationId) &&
+    !isOwnerConversationId(state.activeConversationId) &&
     activeCandidate &&
     !activeCandidate.archivedAt
       ? state.activeConversationId
@@ -674,9 +647,12 @@ export function buildAgentConversationWorkspaceSnapshot(
   if (currentActiveConversationId) {
     rememberWorkspaceActiveConversation(workspaceKey, currentActiveConversationId)
   }
-  const rememberedActiveConversationId = activeConversationByWorkspace.get(
-    workspaceActiveSlot(workspaceKey),
-  )?.active
+  const remembered = activeConversationByWorkspace.get(workspaceActiveSlot(workspaceKey))
+  const rememberedActiveConversationId =
+    (activeCandidate && isBoundConversation(state.activeConversationId)) ||
+    (remembered && isBoundConversation(remembered.active))
+      ? remembered?.ordinary
+      : remembered?.active
   const rememberedCandidate =
     rememberedActiveConversationId && inWorkspace.has(rememberedActiveConversationId)
       ? state.conversations[rememberedActiveConversationId]
@@ -684,14 +660,17 @@ export function buildAgentConversationWorkspaceSnapshot(
   const activeConversationId =
     currentActiveConversationId ??
     (rememberedActiveConversationId &&
-    !parseOwnerConversation(rememberedActiveConversationId) &&
+    !isOwnerConversationId(rememberedActiveConversationId) &&
     rememberedCandidate &&
     !rememberedCandidate.archivedAt
       ? rememberedActiveConversationId
       : (conversationOrder.find(
-          (id) => !parseOwnerConversation(id) && !state.conversations[id]?.archivedAt,
+          (id) => isOrdinaryConversation(id) && !state.conversations[id]?.archivedAt,
         ) ??
-        conversationOrder.find((id) => !parseOwnerConversation(id)) ??
+        conversationOrder.find(
+          (id) => !isOwnerConversationId(id) && !state.conversations[id]?.archivedAt,
+        ) ??
+        conversationOrder.find((id) => !isOwnerConversationId(id)) ??
         null))
 
   return {
@@ -711,7 +690,7 @@ function compactOwnerDispatch(message: PersistedAgentMessage): PersistedAgentMes
   let changed = false
   const content = message.content.map((block) => {
     if (block.type !== 'text') return block
-    const text = compactOwnerDispatchText(block.text)
+    const text = compactBotDispatchText(block.text)
     if (text === block.text) return block
     changed = true
     return { ...block, text }

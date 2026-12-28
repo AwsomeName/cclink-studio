@@ -1,8 +1,7 @@
-// Real Electron check: every settings surface (Studio 设置, 项目设置, Bot 设置) fills its
+// Real Electron check: every settings surface (Studio 设置, 项目设置) fills its
 // available width, and Studio 设置 keeps its left edge between sections. Simulated data only.
 //   pnpm exec electron-vite build --outDir .cache/settings-width-build && \
 //     DIARY_BUILD=.cache/settings-width-build node scripts/settings-width-smoke.mjs [screenshot-dir]
-import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -85,42 +84,6 @@ try {
   }
 
   await resize(page, 1280)
-  const bot = await page.evaluate(() =>
-    window.cclinkStudio.ownerProfiles.create({
-      name: '宽度验收',
-      level: 'full',
-      workspaceHome: { kind: 'personal' },
-      roleRef: null,
-      duty: '',
-      avatar: { glyph: '验', color: 'blue' },
-    }),
-  )
-  await page.reload()
-  await openBotList(page)
-  await page.locator(`[data-owner-contact="${bot.id}"]`).click()
-  await page.locator('[data-owner-desk]').getByLabel('Bot 主聊天菜单').click()
-  await page
-    .locator(`[data-owner-desk="${bot.id}"]`)
-    .getByRole('button', { name: '宽度验收 · 设置' })
-    .click()
-  const botBody = page.locator(`[data-owner-settings="${bot.id}"]`)
-  await botBody.waitFor()
-  await botBody.getByRole('button', { name: '编辑资料', exact: true }).click()
-  // A very narrow multi-tab strip must not oscillate between showing and hiding +N.
-  for (const width of [2400, 1280, 820, 640, 530, 1280]) {
-    await resize(page, width)
-    assert(await botBody.isVisible(), `Bot settings disappeared at ${width}px`)
-    const editor = botBody.locator('.own-profile-edit')
-    const fills = await editor.evaluate((el) => {
-      const section = el.parentElement
-      return Math.abs(el.offsetWidth - section.clientWidth) <= 1 && el.scrollWidth <= el.clientWidth
-    })
-    if (!fills) problems.push(`${width}-Bot profile editor does not fit its section`)
-    const result = await measure(botBody, ':scope > *')
-    check(`${width}-Bot 设置`, result)
-    console.log(`Bot 设置 ${width}: ${result.columns}`)
-    await shot(page, `${width}-bot-settings`)
-  }
 
   // My Space has a fixed short title and does not render the Git sync setup form.
   const longName = 'width-' + 'abcdefgh'.repeat(8)
@@ -201,7 +164,7 @@ try {
       })
       if (stray) problems.push(`${name}: ${stray} rows are out of line`)
       // Include nested content that can be narrower than its full-width wrapper.
-      const result = await measure(content, ':scope > *, .own-settings, .connections-layout')
+      const result = await measure(content, ':scope > *, .connections-layout')
       check(name, result)
       result.columns.forEach((column) => columns.add(column))
       const title = await content.evaluate((el) => {

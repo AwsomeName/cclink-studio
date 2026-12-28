@@ -1,4 +1,3 @@
-import { useOwners } from '../owner/owner-store'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import type { AgentSkillSummary } from '@shared/agent-skill'
 import type { AgentMountedResource, AgentMountedResourceKind, AgentMountedSkill } from '../../types'
@@ -89,16 +88,7 @@ export function MountedResourceBar({
   unavailableReason,
   onOpenResourceMenu,
 }: MountedResourceBarProps): ReactElement {
-  const affairs = useOwners((s) =>
-    mounted.some((item) => item.kind === 'owner-affair') ? s.items : null,
-  )
-  const resources = affairs
-    ? mounted.map((item) => {
-        if (item.kind !== 'owner-affair') return item
-        const affair = affairs.find((a) => a.id === item.ref.affairId)
-        return { ...item, label: '交办：' + (affair?.title ?? item.ref.affairId) }
-      })
-    : mounted
+  const resources = mounted
   const tabs = useTabStore((state) => state.tabs)
   const pageCount = mounted.filter((item) => item.kind === 'browser' && item.ref.tabId).length
   const operatedId =

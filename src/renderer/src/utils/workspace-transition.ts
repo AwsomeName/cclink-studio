@@ -7,7 +7,6 @@ import {
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
-import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { briefDrafts, protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
@@ -401,9 +400,6 @@ export async function applyWorkspaceRuntimeTransition(
         if (response !== 1) throw Error('已取消切换，保留空间表单')
       }
     }
-    const role = useTabStore.getState().tabs.find((t) => t.type === 'agent-role' && t.dirty)
-    if (role && !(await confirmAgentRoleDraftExit(role.id, defer)))
-      throw new Error('已取消切换，保留角色草稿')
     const brief = outgoingKey ? briefDrafts.get(outgoingKey) : undefined
     await protectBriefDraft(outgoingKey, defer)
     if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
@@ -433,12 +429,6 @@ export async function applyWorkspaceRuntimeTransition(
       }
     }
     if (discards.some((action) => !action.current())) throw Error('草稿有新的修改，已取消切换')
-    if (
-      useTabStore
-        .getState()
-        .tabs.some((tab) => tab.type === 'agent-role' && tab.dirty && tab !== role)
-    )
-      throw new Error('角色草稿有新的修改，已取消切换')
     if (
       outgoingKey &&
       briefDrafts.get(outgoingKey)?.dirty &&

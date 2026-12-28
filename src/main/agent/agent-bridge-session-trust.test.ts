@@ -3,12 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { AffairDirectoryService } from '../owner/affair-directory'
-import { OwnerRuntime } from '../owner/owner-runtime'
-import { OwnerMemoryService } from '../owner/owner-memory'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
-import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { createDefaultAgentConversationConfiguration } from '../../shared/agent-conversation'
 import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
 import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
 import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
@@ -97,6 +94,17 @@ function createBridge(
 describe('AgentBridge main-process Claude session trust', () => {
   beforeEach(() => {
     queryMock.mockReset()
+  })
+
+  it('keeps the default fingerprint for trusted native sessions created before the cleanup', async () => {
+    const bridge = createBridge()
+    try {
+      expect(bridge.getStatus('legacy').sessionCompatibilityFingerprint).toBe(
+        '4b9e005e6b01795ea115d6c83ca1262cd7ef7719e3dfa39785e643460a533283',
+      )
+    } finally {
+      await bridge.destroy()
+    }
   })
 
   it('branches only an idle, trusted session in its active project, never a sibling or a Bot', async () => {
@@ -766,160 +774,15 @@ describe('AgentBridge main-process Claude session trust', () => {
     await bridge.destroy()
   })
 
-  it('sends a stale Bot message exactly once in a fresh native session and announces recovery', async () => {
-    const send = vi.fn()
-    const bridge = createBridge(undefined, undefined, send)
-    const id = 'owner-' + randomUUID() + '-chat'
-    queryMock.mockImplementation(() => createMockQuery('fresh-id'))
-    try {
-      const receipt = await bridge.sendMessage('continue', id, {
-        sessionId: 'revoked-id',
-        workspaceRef: { kind: 'global' },
-      })
-      expect(receipt.runtimeSessionMode).toBe('new')
-      await vi.waitFor(() => expect(bridge.isBusy(id)).toBe(false))
-      expect(queryMock).toHaveBeenCalledTimes(1)
-      expect(queryMock.mock.calls[0][0].options.resume).toBeUndefined()
-      expect(send).toHaveBeenCalledWith(
-        'agent:stream',
-        expect.objectContaining({
-          conversationId: id,
-          subtype: 'owner-session-invalidated',
-          retiredSessionId: 'revoked-id',
-          recovered: true,
-        }),
-      )
-    } finally {
-      await bridge.destroy()
-    }
-  })
-
-  it.each(['reassign', 'revoke-rule', 'change-role'])(
-    'starts a fresh Studio run after a cold %s',
-    async (operation) => {
-      const directory = await mkdtemp(join(tmpdir(), 'owner-cold-session-'))
+  it.each(['owner-desk-old', 'owner-old-chat', 'owner-old-a'])(
+    'rejects retired sessions before dispatch %s',
+    async (id) => {
+      const bridge = createBridge()
       try {
-        const file = join(directory, 'runtime.json')
-        const oldStore = new AgentRuntimeStateStore(file)
-        await oldStore.load()
-        const initial = createBridge(oldStore)
-        const id = randomUUID(),
-          ownerId = randomUUID()
-        const conversation = 'owner-' + id + '-main'
-        const start = (bridge: AgentBridge) =>
-          bridge.startStudioRun({
-            conversationId: conversation,
-            title: '整理',
-            text: '继续',
-            origin: 'owner',
-            context: { disableBuiltinTools: true, allowedTools: [] },
-          })
-        queryMock.mockImplementation(() => createMockQuery('old-session'))
-        await start(initial)
-        await vi.waitFor(() => expect(initial.isBusy(conversation)).toBe(false))
-        await initial.destroy()
-        const trust = oldStore.getSession(conversation)!
-        expect(trust.sessionId).toBe('old-session')
-        const desk = 'owner-desk-' + ownerId
-        for (const key of [desk, 'owner-' + id + '-chat', 'owner-' + id + '-b', 'unrelated']) {
-          await oldStore.rememberSession({ ...trust, conversationId: key })
-        }
-        const coldStore = new AgentRuntimeStateStore(file)
-        await coldStore.load()
-        const send = vi.fn()
-        const cold = createBridge(coldStore, undefined, send)
-        const affairs = new AffairDirectoryService(
-          join(directory, 'index'),
-          async () => directory,
-          undefined,
-          async () => ({ kind: 'personal' }),
-          undefined,
-          (key) => runtime.forgetAffairSessions(key),
-        )
-        const runtime: OwnerRuntime = new OwnerRuntime({
-          identity: { notes: async () => ({ text: '', used: [] }) },
-          affairs,
-          profiles: {} as never,
-          window: () => null,
-          sessionsFile: join(directory, 'kinds.json'),
-          bridge: () => cold,
-          activeRuns: () => coldStore.activeRuns(),
-        })
-        const record = await affairs.save(
-          {
-            id,
-            ownerId,
-            research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
-            title: '调研',
-            goal: '调研',
-            sources: [],
-            updated: 1,
-            confirmed: false,
-            attempt: null,
-            run: null,
-            issue: '',
-            result: null,
-            method: null,
-          },
-          0,
-        )
-        if (operation === 'reassign') {
-          await affairs.assign(id, randomUUID(), record.directory!.revision)
-        } else if (operation === 'change-role') {
-          await runtime.changeRole(ownerId, async () => {
-            await expect(start(cold)).rejects.toThrow('Bot 类型正在切换')
-            await expect(cold.sendMessage('继续', 'owner-desk-' + ownerId)).rejects.toThrow(
-              'Bot 类型正在切换',
-            )
-          })
-        } else {
-          const memory = new OwnerMemoryService(
-            join(directory, 'memory'),
-            async () => directory,
-            Date.now,
-            (owner, commit) =>
-              runtime.forgetOwnerSessions(owner, async () => {
-                await expect(cold.sendMessage('continue', desk)).rejects.toThrow('正在切换')
-                await expect(start(cold)).rejects.toThrow('正在切换')
-                await commit()
-              }),
-          )
-          const rule = await memory.propose(ownerId, {
-            kind: 'rule',
-            text: '先列结论',
-            trust: 'user',
-            source: { affairId: null, note: '测试' },
-          })
-          await memory.confirm(ownerId, rule.id)
-          await memory.remove(ownerId, rule.id)
-        }
-        expect(send).toHaveBeenCalledWith(
-          'agent:stream',
-          expect.objectContaining({
-            subtype: 'owner-session-invalidated',
-            conversationId: conversation,
-            retiredSessionId: 'old-session',
-          }),
-        )
-        const disk = new AgentRuntimeStateStore(file)
-        await disk.load()
-        if (operation === 'change-role') {
-          expect(disk.getSession('owner-' + id + '-b')?.sessionId).toBe('old-session')
-        }
-        for (const mode of operation === 'change-role' ? ['main', 'chat'] : ['main', 'chat', 'b'])
-          expect(disk.getSession('owner-' + id + '-' + mode)).toBeNull()
-        expect(disk.getSession(desk)?.sessionId ?? null).toBe(
-          operation === 'revoke-rule' || operation === 'change-role' ? null : 'old-session',
-        )
-        expect(disk.getSession('unrelated')?.sessionId).toBe('old-session')
-        queryMock.mockImplementation(() => createMockQuery('new-session'))
-        const { receipt } = await start(cold)
-        await vi.waitFor(() => expect(cold.isBusy(conversation)).toBe(false))
-        expect(receipt.runtimeSessionMode).toBe('new')
-        expect(queryMock.mock.calls.at(-1)?.[0].options.resume).toBeUndefined()
-        await cold.destroy()
+        await expect(bridge.sendMessage('test', id)).rejects.toThrow('旧版 Bot')
+        expect(queryMock).not.toHaveBeenCalled()
       } finally {
-        await rm(directory, { recursive: true, force: true })
+        await bridge.destroy()
       }
     },
   )

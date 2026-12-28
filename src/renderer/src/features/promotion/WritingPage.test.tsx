@@ -4,7 +4,10 @@ import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { localWorkspaceRef } from '@shared/workspace-ref'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { storageKey } from './remote-session'
+import { useWritingAgent } from './writing-agent'
+import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import {
   newNode,
   outlineMarkdown,
@@ -21,7 +24,7 @@ import { SubmissionSidebar } from './SubmissionSidebar'
 import { WritingSidebar } from './WritingSidebar'
 import { WritingPage } from './WritingPage'
 import { useWritingContext, writingMessage } from './writing-context'
-import { handoffEvent, openManuscript, topicProgress } from './writing-store'
+import { handoffEvent, openManuscript, topicProgress, selectWritingAsset } from './writing-store'
 import { setWorkspaceStateRef } from '../../utils/workspace-state'
 
 const container = document.createElement('div')
@@ -54,14 +57,14 @@ const fill = async (css: string, value: string) =>
   })
 function Shell() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const stage = useUIStore((s) => s.promotionStage)
+  const stage = useUIStore((s) => s.activePanel)
   if (workspace.kind !== 'local') return null
   return (
     <>
-      {stage === 'drafts' ? (
+      {stage === 'promotion-writing' ? (
         <WritingSidebar key={workspace.path} workspaceRef={workspace} />
       ) : (
-        <SubmissionSidebar workspaceRef={workspace} onNewPublishing={vi.fn()} />
+        <SubmissionSidebar workspaceRef={workspace} />
       )}
       <WritingPage />
     </>
@@ -153,7 +156,15 @@ beforeEach(async () => {
         folders: [{ name: '功能 A' }, { name: '功能 B' }],
         selected: {
           folder,
-          assets: [{ name: folder + '.mp4', kind: 'video', path: folder, revision: 'rev' }],
+          assets: [
+            {
+              name: folder + '.mp4',
+              kind: 'video',
+              path: folder,
+              revision: 'rev',
+              outdated: false,
+            },
+          ],
         },
       },
     }
@@ -176,11 +187,19 @@ beforeEach(async () => {
     },
     dialog: { showMessageBox: vi.fn().mockResolvedValue({ response: 1 }) },
   })
-  useWorkspaceStore.setState({ activeWorkspaceRef: ref, committing: false })
+  useWorkspaceStore.setState({
+    activeWorkspaceRef: ref,
+    settingsSnapshot: {
+      workspacePath: ref.path,
+      settings: { version: 1 as const, name: '项目', type: 'general' as const },
+      revision: null,
+      status: 'saved' as const,
+    },
+    committing: false,
+  })
   useUIStore.setState({
     ...useUIStore.getInitialState(),
-    activePanel: 'promotion',
-    promotionStage: 'drafts',
+    activePanel: 'promotion-writing',
   })
   useTabStore.setState(useTabStore.getInitialState())
   useAgentStore.setState(useAgentStore.getInitialState())
@@ -260,6 +279,12 @@ it('binds one conversation and independent mode per folder, reverses sidebar sel
     setWorkspaceStateRef(project)
     useWorkspaceStore.setState((s) => ({
       activeWorkspaceRef: project,
+      settingsSnapshot: {
+        workspacePath: project.path,
+        settings: { version: 1 as const, name: '项目', type: 'general' as const },
+        revision: null,
+        status: 'saved' as const,
+      },
       generation: s.generation + 1,
     }))
   }
@@ -317,7 +342,7 @@ it('edits, orders, inserts at the selected node/caret, saves both files and hand
   const sent = vi.fn()
   window.addEventListener(handoffEvent, sent, { once: true })
   await press('定稿并送入')
-  expect(useUIStore.getState().promotionStage).toBe('publish')
+  expect(useUIStore.getState().activePanel).toBe('promotion-publish')
   expect(sent.mock.calls[0][0].detail).toEqual({
     platformId: 'zhihu',
     folderPath: manuscriptPath(first),
@@ -380,4 +405,117 @@ it('requires new consent when the saved body changes during outline confirmation
   await press('正文模式', '.pw-modes')
   expect((find('.pw-body') as HTMLTextAreaElement).value).toBe('刚写好的正文')
   expect(tabs().getActiveTab()?.dirty).toBe(false)
+})
+
+it('prefills the source feature and blocks insertion into a different topic', async () => {
+  await act(async () =>
+    selectWritingAsset(ref, '功能 A', {
+      name: '功能 A.mp4',
+      path: '功能 A',
+      kind: 'video',
+      revision: 'rev',
+      size: 1,
+      outdated: false,
+    }),
+  )
+  await press('临时主题')
+  const picker = find('[aria-label="关联功能"]') as HTMLSelectElement
+  expect(picker.value).toBe('功能 A')
+  act(() => {
+    picker.value = '功能 B'
+    picker.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(picker.value).toBe('功能 B')
+  expect(writing.mock.calls.every(([input]) => input.command.action === 'scan')).toBe(true)
+  await act(async () => openManuscript(ref, third, '演示视频'))
+  expect(find('.pw-box').textContent).toContain('请选择关联「功能 A」的主题')
+  expect((find('.pw-box .pw-draft button:last-child') as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => openManuscript(ref, first, '功能测试'))
+  expect((find('.pw-box .pw-draft button:last-child') as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('keeps the newer source when an older insertion completes', async () => {
+  const select = (folder: string) =>
+    selectWritingAsset(ref, folder, {
+      name: folder + '.mp4',
+      path: folder,
+      kind: 'video',
+      revision: 'rev',
+      size: 1,
+      outdated: false,
+    })
+  await act(async () => select('功能 A'))
+  await act(async () => openManuscript(ref, first, '功能测试'))
+  let finish!: () => void
+  const original = writing.getMockImplementation()!
+  writing.mockImplementationOnce(
+    (input) =>
+      new Promise((resolve) => {
+        finish = () => resolve(original(input))
+      }),
+  )
+  await press('插入', '.pw-box')
+  expect(finish).toBeTypeOf('function')
+  await act(async () => select('功能 B'))
+  await act(async () => finish())
+  expect(find('.pw-box').textContent).toContain('来自素材库 · 功能 B.mp4')
+})
+
+it('rebinds the remote manuscript after a failed workspace switch', async () => {
+  const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'w', path: '/remote' })
+  const draft = { ...first, mode: 'body' as const }
+  const key = storageKey(remote, manuscriptPath(draft))
+  localStorage.setItem(key, 'session')
+  const old = useCclinkStore.getState()
+  let finish!: () => void
+  const loadSessions = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const selectSession = vi.fn()
+  function Remote() {
+    useWritingAgent(remote, 'remote', draft, '主题', 'writing-id')
+    return null
+  }
+  try {
+    useCclinkStore.setState({ sessions: [], loadSessions, selectSession })
+    await act(async () => {
+      useWorkspaceStore.setState({ activeWorkspaceRef: remote })
+      useTabStore.setState({ activeTabId: 'remote' })
+      root.render(<Remote />)
+    })
+    expect(loadSessions).toHaveBeenCalledOnce()
+    await act(async () => {
+      useWorkspaceStore.setState({ committing: true })
+    })
+    await act(async () => {
+      useCclinkStore.setState({
+        sessions: [
+          {
+            id: 'session',
+            name: '稿件',
+            serverId: 'host',
+            workspaceId: 'w',
+            workspacePath: remote.path,
+            status: 'idle',
+            createdAt: 1,
+            updatedAt: 1,
+            messageCount: 0,
+            contextUsage: 0,
+          },
+        ],
+      })
+      finish()
+    })
+    expect(selectSession).not.toHaveBeenCalled()
+    await act(async () => {
+      useWorkspaceStore.setState({ committing: false })
+    })
+    expect(useWritingContext.getState()?.conversationId).toBe('session')
+  } finally {
+    useCclinkStore.setState(old, true)
+    localStorage.removeItem(key)
+  }
 })

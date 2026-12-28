@@ -32,7 +32,6 @@ const sendMessage = vi.fn(async (conversationId: string, payload: AgentSendMessa
   configurationReceipt: {
     conversationId,
     runId: payload.runId,
-    roleRef: chat().configuration.roleRef,
     configurationRevision: chat().configuration.revision,
     configurationFingerprint: 'a'.repeat(64),
     runtimeSessionMode: 'new',

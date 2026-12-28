@@ -1,5 +1,7 @@
-import { isAffairClock } from '../../shared/scheduled-task/project-affair-clock'
-import type { ScheduledTaskAgentRunResult } from './scheduled-task-agent-runner'
+import {
+  historicalAffairNotice,
+  isAffairClock,
+} from '../../shared/scheduled-task/project-affair-clock'
 import { isActivationRunnable } from '../../shared/scheduled-task/task-activation'
 import type { StopTaskRequest } from '../../shared/background-work'
 import { ReminderStore } from './reminder-store'
@@ -110,44 +112,8 @@ interface ScheduledTaskServiceOptions {
   editorSessionState?: ScheduledTaskAgentRunnerOptions['editorSessionState']
 }
 
-type AffairRunner = (
-  run: ScheduledTaskRun,
-  definition: ScheduledTaskDefinition,
-  signal: AbortSignal,
-) => Promise<ScheduledTaskAgentRunResult>
 export class ScheduledTaskService {
-  private affairRunner?: AffairRunner
-  private affairAbort?: AbortController
-  registerAffairRunner(runner: AffairRunner) {
-    if (this.affairRunner) throw Error('周期交办已登记')
-    this.affairRunner = runner
-    return () => {
-      if (this.affairRunner === runner) {
-        this.affairRunner = undefined
-        this.affairAbort?.abort()
-      }
-    }
-  }
-  private async dispatchAffair(run: ScheduledTaskRun, definition: ScheduledTaskDefinition) {
-    if (!this.affairRunner) throw Error('周期交办服务未就绪')
-    const controller = new AbortController()
-    this.affairAbort = controller
-    try {
-      const result = await this.affairRunner(run, definition, controller.signal)
-      controller.signal.throwIfAborted()
-      return result
-    } catch (e) {
-      if (controller.signal.aborted) throw new ScheduledTaskCancelledError()
-      throw e
-    } finally {
-      if (this.affairAbort === controller) this.affairAbort = undefined
-    }
-  }
   private async cancelExecutor(id: string, strict = false) {
-    if (this.currentRunId === id && isAffairClock(this.runStore.get(id)?.taskId)) {
-      this.affairAbort?.abort()
-      return
-    }
     if (strict) await this.runExecutor?.cancel(id, true)
     else await this.runExecutor?.cancel(id)
   }
@@ -658,31 +624,16 @@ export class ScheduledTaskService {
     })
   }
 
-  async save(
-    input: SaveScheduledTaskInput,
-    affairId?: string,
-  ): Promise<ScheduledTaskOperationResult> {
+  async save(input: SaveScheduledTaskInput): Promise<ScheduledTaskOperationResult> {
     return this.enqueue(async () => {
       try {
         const context = await this.resolveWorkspace(input.workspacePath, true)
         this.assertActivationStoreAvailable()
-        if (
-          affairId
-            ? !isAffairClock(affairId) || (input.taskId && input.taskId !== affairId)
-            : isAffairClock(input.taskId)
-        )
-          throw Error('周期定义请在交办中修改')
+        if (isAffairClock(input.taskId))
+          throw new ScheduledTaskServiceError('SCHEDULED_TASK_INVALID', historicalAffairNotice)
         const previous = input.taskId
           ? await this.readDefinition(context.workspacePath, input.taskId)
           : null
-        if (affairId && !previous) {
-          const existing = await this.readDefinition(context.workspacePath, affairId).catch((e) => {
-            if (e instanceof ScheduledTaskServiceError && e.code === 'SCHEDULED_TASK_NOT_FOUND')
-              return null
-            throw e
-          })
-          if (existing) throw Error('周期交办已登记，请刷新')
-        }
         if (
           previous &&
           ((input.expectedRevision !== undefined && previous.revision !== input.expectedRevision) ||
@@ -693,6 +644,20 @@ export class ScheduledTaskService {
             'SCHEDULED_TASK_REVISION_CONFLICT',
             '任务已在其他位置更新，未覆盖不同 revision 或内容摘要的版本',
             '重新打开任务并合并修改后再保存',
+          )
+        }
+
+        // A pause on another surface changes neither revision nor execution digest.
+        if (
+          previous &&
+          input.expectedEnabled !== undefined &&
+          input.expectedEnabled !==
+            this.createSnapshot(previous, context.workspaceId).activation.enabled
+        ) {
+          throw new ScheduledTaskServiceError(
+            'SCHEDULED_TASK_REVISION_CONFLICT',
+            '本机启用状态已变化，未保存修改',
+            '请核对最新启用状态后再保存',
           )
         }
 
@@ -712,7 +677,7 @@ export class ScheduledTaskService {
         }
         const content: StoredScheduledTaskDefinitionV2 = {
           schemaVersion: 2,
-          id: previous?.id ?? affairId ?? randomUUID(),
+          id: previous?.id ?? randomUUID(),
           revision: previous ? previous.revision + 1 : 1,
           title: input.title,
           instruction,
@@ -736,15 +701,14 @@ export class ScheduledTaskService {
           source,
           computeScheduledTaskExecutionDigest(content),
         )
-        const definition =
-          affairId || isLongtermInstruction(instruction)
-            ? inline
-            : await this.definitionStore.giveInstructionFile(
-                context.workspacePath,
-                keptFile ? { ...inline, instructionFile: keptFile } : inline,
-                (await this.readDefinitions(context.workspacePath)).definitions,
-                previous?.instruction,
-              )
+        const definition = isLongtermInstruction(instruction)
+          ? inline
+          : await this.definitionStore.giveInstructionFile(
+              context.workspacePath,
+              keptFile ? { ...inline, instructionFile: keptFile } : inline,
+              (await this.readDefinitions(context.workspacePath)).definitions,
+              previous?.instruction,
+            )
         await this.definitionStore.writeDefinition(
           context.workspacePath,
           definition,
@@ -848,7 +812,7 @@ export class ScheduledTaskService {
         success: false,
         error: {
           code: 'SCHEDULED_TASK_CONFIRMATION_REQUIRED',
-          message: '请在交办中确认方案和资料后启用',
+          message: historicalAffairNotice,
         },
       }
     return this.enqueue(async () => {
@@ -899,6 +863,8 @@ export class ScheduledTaskService {
         const context = await this.resolveWorkspace(input.workspacePath, true)
         this.assertActivationStoreAvailable()
         const definition = await this.readDefinition(context.workspacePath, input.taskId)
+        if (isAffairClock(definition.id))
+          throw new ScheduledTaskServiceError('SCHEDULED_TASK_INVALID', historicalAffairNotice)
         if (definition.revision !== input.expectedRevision) {
           throw new ScheduledTaskServiceError(
             'SCHEDULED_TASK_REVISION_CONFLICT',
@@ -933,10 +899,7 @@ export class ScheduledTaskService {
     })
   }
 
-  async runNow(
-    input: RunScheduledTaskInput,
-    affairDigest?: string,
-  ): Promise<ScheduledTaskRunResult> {
+  async runNow(input: RunScheduledTaskInput): Promise<ScheduledTaskRunResult> {
     return this.enqueue(async () => {
       try {
         this.assertRunStoreAvailable()
@@ -949,10 +912,10 @@ export class ScheduledTaskService {
         }
         const context = await this.resolveWorkspace(input.workspacePath, false)
         const definition = await this.readDefinition(context.workspacePath, input.taskId)
-        if (isAffairClock(definition.id) && affairDigest !== definition.executionDigest)
+        if (isAffairClock(definition.id))
           throw new ScheduledTaskServiceError(
             'SCHEDULED_TASK_CONFIRMATION_REQUIRED',
-            '请在交办中确认后试跑',
+            historicalAffairNotice,
           )
         const activation =
           this.activationFile.activations[activationKey(context.workspaceId, definition.id)]
@@ -1470,6 +1433,7 @@ export class ScheduledTaskService {
     const activation = this.activationFile.activations[activationKey(run.workspaceId, run.taskId)]
     if (
       !definition ||
+      isAffairClock(definition.id) ||
       definition.revision !== run.taskRevision ||
       definition.executionDigest !== run.taskExecutionDigest ||
       (definition.source === 'shared' && !isActivationRunnable(activation, definition))
@@ -1540,8 +1504,8 @@ export class ScheduledTaskService {
         !latestDefinition ||
         latestDefinition.revision !== run.taskRevision ||
         latestDefinition.executionDigest !== run.taskExecutionDigest ||
-        ((latestDefinition.source === 'shared' ||
-          (isAffairClock(latestDefinition.id) && queued.trigger !== 'manual')) &&
+        isAffairClock(latestDefinition.id) ||
+        (latestDefinition.source === 'shared' &&
           !isActivationRunnable(latestActivation, latestDefinition))
       ) {
         if (latestDefinition?.source === 'shared' && latestActivation) {
@@ -1588,17 +1552,15 @@ export class ScheduledTaskService {
       return
     }
     try {
-      const result = isAffairClock(definition.id)
-        ? await this.dispatchAffair(runnable, definition)
-        : await this.runExecutor.run({
-            ...(runnable.webSearch && !runnable.webSearch.reason
-              ? { webSearch: this.searchAccess(runnable, definition) }
-              : {}),
-            runId: run.id,
-            conversationId: run.conversationId,
-            definition,
-            scheduledFor: run.scheduledFor,
-          })
+      const result = await this.runExecutor.run({
+        ...(runnable.webSearch && !runnable.webSearch.reason
+          ? { webSearch: this.searchAccess(runnable, definition) }
+          : {}),
+        runId: run.id,
+        conversationId: run.conversationId,
+        definition,
+        scheduledFor: run.scheduledFor,
+      })
       if (result.draft !== undefined) await this.saveDraft(run.id, result.draft)
       const current = this.runStore.get(run.id)
       if (current?.status === 'running') {
@@ -2079,14 +2041,9 @@ export class ScheduledTaskService {
       workspaceId,
       workspaceRef: definition.workspaceRef,
       enabled,
-      confirmedTaskRevision:
-        (definition.source === 'shared' || isAffairClock(definition.id)) && enabled
-          ? definition.revision
-          : null,
+      confirmedTaskRevision: definition.source === 'shared' && enabled ? definition.revision : null,
       confirmedExecutionDigest:
-        (definition.source === 'shared' || isAffairClock(definition.id)) && enabled
-          ? definition.executionDigest
-          : null,
+        definition.source === 'shared' && enabled ? definition.executionDigest : null,
       suspensionReason: null,
       catchUpPolicy: { mode: 'latest-within-window', windowMinutes: 30 },
       ...(previous?.webSearchDigest &&

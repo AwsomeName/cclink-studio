@@ -1,4 +1,3 @@
-import { parsePeriod, triggerLabel, type RoundRecord } from './project-period'
 import { codeInput, codePaths, type CodeSpec, type CodeAttempt } from './project-code'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises'
@@ -10,7 +9,6 @@ import { instructions, type Candidate, type ResearchInput } from './project-rese
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 export interface Checkpoint {
-  round?: RoundRecord
   scope: string
   sourceNames: string[]
   snapshot: string
@@ -34,7 +32,6 @@ interface Receipt {
   hash: string
 }
 export interface Loaded extends ResearchInput {
-  schedule?: ReturnType<typeof parsePeriod>
   code?: CodeSpec
   scope: string
   revision: string
@@ -61,7 +58,6 @@ export function progress(state: Checkpoint, total: number) {
   return (
     [
       '# 进度',
-      state.round ? '第 ' + state.round.number + ' 轮 · ' + triggerLabel[state.round.trigger] : '',
       label +
         ' · 第 ' +
         (state.step + 1) +
@@ -118,25 +114,21 @@ export class ProjectJournal {
     if (digest(data) !== receipt.hash) throw Error('推进凭据被修改，请恢复原文件')
     // Parse only bytes attested by this installation, never externally supplied execution flags.
     const state: Checkpoint = JSON.parse(data.slice(data.lastIndexOf('\n~~~json\n') + 9, -5))
+    if ('round' in state) throw Error('历史周期交办仅供查看')
     return { receipt, state }
   }
-  async activity(
-    root: string,
-    task: Pick<ProjectAffairSnapshot, 'id' | 'path' | 'history' | 'plan'>,
-  ) {
+  async activity(root: string, task: Pick<ProjectAffairSnapshot, 'id' | 'path' | 'history'>) {
     const { state } = await this.attested(identity(root, task.id), task)
-    if (state?.phase === 'decision' || state?.phase === 'applying') return '待你决定'
-    if (state?.phase === 'approval') return '待验收'
-    if (state && state.phase !== 'done') return '已暂停'
-    if (parsePeriod(task.plan))
-      return state?.round ? '周期交办 · 第 ' + state.round.number + ' 轮已完成' : '周期交办'
+    if (state?.phase === 'decision' || state?.phase === 'applying')
+      return { activity: '待你决定', needsAttention: true }
+    if (state?.phase === 'approval') return { activity: '待验收', needsAttention: true }
+    if (state && state.phase !== 'done') return { activity: '已暂停' }
     return undefined
   }
   async load(root: string, task: ProjectAffairSnapshot): Promise<Loaded> {
     const key = identity(root, task.id)
-    const schedule = parsePeriod(task.plan)
+    if (task.readOnlyReason) throw Error(task.readOnlyReason)
     const paths = codePaths(task.plan)
-    if (schedule && paths) throw Error('周期交办不能自动改代码')
     if (paths) await this.files.authorizeCode(root, paths)
     const coding = paths ? await codeInput(root, paths) : undefined
     const sources = coding?.sources ?? (await this.files.sources(task))
@@ -154,7 +146,6 @@ export class ProjectJournal {
     const scope = version(sources)
     const { receipt, state } = await this.attested(key, task)
     const input = {
-      schedule,
       task,
       sources,
       scope,
@@ -170,11 +161,6 @@ export class ProjectJournal {
       revision: digest(JSON.stringify([scope, task.history])),
     }
     if (!state) return input
-    if (state.scope !== scope && schedule && state.round?.issue && state.output) {
-      const report = await this.files.artifactText(task, state.output.key)
-      if (digest(report) !== state.output.hash) throw Error('已验收的报告被修改，请恢复原件')
-      return { ...input, state, report }
-    }
     if (state.scope !== scope) {
       // Only additive scope changes may keep verified steps. Re-evaluate the complete
       // report against all sources at the final gate, including the new material.
@@ -220,17 +206,9 @@ export class ProjectJournal {
     const task = await this.files.read(root, expected.task.path)
     const key = identity(root, task.id)
     const latest = await this.load(root, task)
-    // Acknowledge the attested old round without approving a newer input snapshot.
-    const acknowledging =
-      latest.schedule &&
-      latest.state?.round?.issue &&
-      latest.state.scope === state.scope &&
-      state.phase === 'done' &&
-      !state.round?.issue &&
-      latest.state.output?.hash === state.output?.hash
     if (
       latest.revision !== expected.revision ||
-      (!acknowledging && latest.scope !== state.scope) ||
+      latest.scope !== state.scope ||
       task.progress !== expected.task.progress
     )
       throw Error('方案、资料、进度或记录变化，已停止，请重新确认')
@@ -244,9 +222,6 @@ export class ProjectJournal {
       (task.history.endsWith('\n') ? '' : '\n') +
       '- ' +
       new Date().toISOString() +
-      (state.round
-        ? ' · 第 ' + state.round.number + ' 轮 · ' + triggerLabel[state.round.trigger]
-        : '') +
       ' · 第 ' +
       (state.step + 1) +
       ' 步 · ' +

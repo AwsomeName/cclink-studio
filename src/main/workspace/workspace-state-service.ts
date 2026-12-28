@@ -24,7 +24,7 @@ import {
   type WorkspaceBriefSnapshot,
   type SaveBrief,
 } from '../../shared/workspace-brief'
-import { isOwnerConversationId, parseOwnerConversation } from '../../shared/owner/profile'
+import { isOwnerConversationId, parseOwnerConversation } from '../../shared/legacy-owner'
 import {
   defaultDiaryDirectory,
   defaultDiaryTimezone,
@@ -147,17 +147,6 @@ interface ProjectContext {
 const WORKSPACE_CONVERSATIONS_DIR = 'workspace-conversations'
 const INDEX_TOUCH_INTERVAL_MS = 5_000
 
-// Main-only mutation. IPC values cannot select this operation.
-const reconcileOwnerSessions = Symbol('reconcileOwnerSessions')
-
-interface ConversationSnapshotShape {
-  schemaVersion?: unknown
-  storage?: unknown
-  conversations?: Record<string, unknown>
-  conversationOrder?: unknown
-  activeConversationId?: unknown
-}
-
 interface StoredConversationIndex {
   schemaVersion?: number
   storage: 'split'
@@ -167,6 +156,8 @@ interface StoredConversationIndex {
 }
 
 interface AssembledConversationSection {
+  /** Read-only evidence, never part of the stored index. */
+  unavailableConversationIds?: string[]
   schemaVersion?: number
   conversations: Record<string, Record<string, unknown>>
   conversationOrder: string[]
@@ -727,10 +718,7 @@ export class WorkspaceStateService {
   }
 
   private readonly hubSession: ProjectHubSession
-  constructor(
-    private readonly isOwnerSessionCurrent?: (id: string, sessionId: string) => boolean,
-    private readonly githubToken: () => string | null = () => null,
-  ) {
+  constructor(private readonly githubToken: () => string | null = () => null) {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
     this.backupFilePath = `${this.stateFilePath}.bak`
     this.recoveryDiagnostics = new WorkspaceRecoveryDiagnostics(
@@ -1922,120 +1910,13 @@ export class WorkspaceStateService {
     return context.projectId
   }
 
-  /** Refresh the retiring session's project even when the renderer is displaying another one. */
-  async refreshOwnerSessionSnapshots(workspaceKey: string | null): Promise<void> {
-    const keys = new Set<string | null>()
-    for (const entry of [
-      ...Object.values(this.state.localWorkspaces),
-      ...Object.values(this.state.workspaces),
-    ])
-      if (entry.workspaceKey === workspaceKey) keys.add(entry.ownerKey ?? null)
-    for (const ownerKey of keys) {
-      try {
-        await this.setSection(workspaceKey, 'agentConversations', reconcileOwnerSessions, ownerKey)
-      } catch (error) {
-        // Detached projects are reconciled when their snapshot is next opened.
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      }
-    }
-  }
-
-  private deskArchiveTime?: (id: string) => number | null | undefined
-  setOwnerDeskArchiveLookup(lookup: (id: string) => number | null | undefined) {
-    this.deskArchiveTime = lookup
-  }
-
-  private reconcileSingleConversation(
-    id: string,
-    item: Record<string, unknown>,
-    prior?: Record<string, unknown>,
-  ): Record<string, unknown> {
-    let nextItem = item
-    if (id.startsWith('owner-desk-') && this.deskArchiveTime) {
-      const at = this.deskArchiveTime(id.slice('owner-desk-'.length))
-      const desk = nextItem as { archivedAt?: number | null; ownerArchived?: boolean }
-      if (
-        (at && (!desk.ownerArchived || !desk.archivedAt)) ||
-        (at === null && desk.ownerArchived)
-      ) {
-        nextItem = { ...nextItem, archivedAt: at, ownerArchived: Boolean(at) }
-      }
-    }
-    if (!this.isOwnerSessionCurrent || !isOwnerConversationId(id) || !('sessionId' in nextItem)) {
-      return nextItem
-    }
-    if (
-      typeof nextItem.sessionId !== 'string' ||
-      this.isOwnerSessionCurrent(id, nextItem.sessionId)
-    )
-      return nextItem
-    // A delayed renderer flush may arrive after the replacement session was already persisted.
-    const priorSession = prior as
-      | { sessionId?: string; sessionCompatibilityFingerprint?: string | null }
-      | undefined
-    const current =
-      priorSession?.sessionId && this.isOwnerSessionCurrent(id, priorSession.sessionId)
-        ? priorSession
-        : null
-    return {
-      ...nextItem,
-      sessionId: current?.sessionId ?? null,
-      sessionCompatibilityFingerprint: current?.sessionCompatibilityFingerprint ?? null,
-    }
-  }
-
-  private reconcileOwnerSessionIds(value: unknown, previous?: unknown): unknown {
-    const saved = value as ConversationSnapshotShape | undefined
-    if (!saved?.conversations) return value
-    let conversations = saved.conversations
-    for (const [id, rawItem] of Object.entries(saved.conversations)) {
-      if (!isPlainObject(rawItem)) continue
-      const priorRaw = (previous as ConversationSnapshotShape | undefined)?.conversations?.[id]
-      const reconciled = this.reconcileSingleConversation(
-        id,
-        rawItem,
-        isPlainObject(priorRaw) ? priorRaw : undefined,
-      )
-      if (reconciled !== rawItem) {
-        if (conversations === saved.conversations) conversations = { ...conversations }
-        conversations[id] = reconciled
-      }
-    }
-    return conversations === saved.conversations ? value : { ...saved, conversations }
-  }
-
-  private async reconcileSnapshot(
-    snapshot: WorkspaceStateSnapshot,
-  ): Promise<WorkspaceStateSnapshot> {
-    const section = snapshot.sections.agentConversations
-    const reconciled = this.reconcileOwnerSessionIds(section)
-    if (reconciled === section) return snapshot
-    if (this.centralReadOnly)
-      return { ...snapshot, sections: { ...snapshot.sections, agentConversations: reconciled } }
-    await this.setSection(
-      snapshot.workspaceKey,
-      'agentConversations',
-      reconcileOwnerSessions,
-      snapshot.ownerKey,
-    )
-    return this.readAssembledSnapshot(snapshot.workspaceKey, snapshot.ownerKey, false)
-  }
-
   async getSnapshot(
     workspaceKey?: string | null,
     ownerKey?: string | null,
     known?: [string, string][],
     deferText = false,
   ): Promise<WorkspaceStateSnapshot> {
-    const snapshot = await this.readAssembledSnapshot(
-      workspaceKey,
-      ownerKey,
-      true,
-      false,
-      known,
-      deferText,
-    )
-    return this.reconcileSnapshot(snapshot)
+    return this.readAssembledSnapshot(workspaceKey, ownerKey, true, false, known, deferText)
   }
 
   /** Tab, browser and bookmark models never consume conversation bodies. */
@@ -2125,13 +2006,9 @@ export class WorkspaceStateService {
                 ? {
                     known: new Map(
                       known.filter(
-                        ([id, version]) =>
+                        ([id]) =>
                           // The migrated original leaves the index but stays on disk.
-                          (id === 'agent-default' || section.conversationOrder.includes(id)) &&
-                          // Bot sessions can retire without a file change. Reuse one only
-                          // while its session fields are on hand for reconciliation.
-                          (!isOwnerConversationId(id) ||
-                            this.ownerSessionFields.get(id)?.version === version),
+                          id === 'agent-default' || section.conversationOrder.includes(id),
                       ),
                     ),
                     versions: [],
@@ -2161,11 +2038,6 @@ export class WorkspaceStateService {
             )
             const snapshot = withAssembledConversations(projected, assembled)
             if (reuse && assembled) {
-              for (const id of reuse.reused)
-                if (isOwnerConversationId(id))
-                  assembled.conversations[id] = { id, ...this.ownerSessionFields.get(id)?.fields }
-              for (const [id, version] of reuse.versions)
-                this.rememberOwnerSession(id, version, assembled.conversations[id])
               snapshot.conversationFiles = { versions: reuse.versions, reused: reuse.reused }
               reportSlowConversationReread(
                 known!,
@@ -2226,25 +2098,6 @@ export class WorkspaceStateService {
         })
       }),
     )
-  }
-
-  // Only the fields that reconcileSingleConversation reads, never message bodies.
-  private readonly ownerSessionFields = new Map<
-    string,
-    { version: string; fields: Record<string, unknown> }
-  >()
-
-  private rememberOwnerSession(id: string, version: string, conversation: unknown) {
-    if (!isOwnerConversationId(id) || !isPlainObject(conversation)) return
-    const fields: Record<string, unknown> = {}
-    for (const key of [
-      'sessionId',
-      'sessionCompatibilityFingerprint',
-      'archivedAt',
-      'ownerArchived',
-    ])
-      if (Object.hasOwn(conversation, key)) fields[key] = conversation[key]
-    this.ownerSessionFields.set(id, { version, fields })
   }
 
   // Invalidates the active memory reader without retaining conversation bodies.
@@ -2843,17 +2696,10 @@ export class WorkspaceStateService {
               rawConv,
               normalizeRedundantRawText,
             )
-        mergedConv = this.reconcileSingleConversation(
-          convId,
-          merged.conversation,
-          existing.conversation,
-        )
+        mergedConv = merged.conversation
         if (isDeepStrictEqual(existing.conversation, mergedConv)) continue
       } else {
-        mergedConv = this.reconcileSingleConversation(
-          convId,
-          sanitizeIncomingConversation(rawConv).conversation,
-        )
+        mergedConv = sanitizeIncomingConversation(rawConv).conversation
       }
       await writeConversationBody(dirPath, convId, projectId, mergedConv)
     }
@@ -2897,19 +2743,20 @@ export class WorkspaceStateService {
             ? await mergeSingleConversation(convId, sourceConv, existing.conversation, true)
             : await mergeSingleConversation(convId, existing.conversation, sourceConv, true)
         ).conversation
-        nextConv = this.reconcileSingleConversation(convId, nextConv, existing.conversation)
         if (isDeepStrictEqual(existing.conversation, nextConv)) {
           copied[convId] = nextConv
           continue
         }
-      } else {
-        nextConv = this.reconcileSingleConversation(convId, nextConv)
       }
       await writeConversationBody(targetDir, convId, targetProjectId, nextConv)
       copied[convId] = nextConv
     }
     return { copied, hasSourceFailures }
   }
+
+  // A partial save must not read every omitted body. Retain evidence from the last
+  // assembled read, scoped to the same storage directory (including its owner).
+  private readonly unreadableByDirectory = new Map<string, Set<string>>()
 
   private async assembleConversationSection(
     rawSection: unknown,
@@ -2998,16 +2845,9 @@ export class WorkspaceStateService {
                 rawConv,
                 normalizeRedundantRawText,
               )
-          mergedConversations[convId] = this.reconcileSingleConversation(
-            convId,
-            merged.conversation,
-            existingConv,
-          )
+          mergedConversations[convId] = merged.conversation
         } else {
-          mergedConversations[convId] = this.reconcileSingleConversation(
-            convId,
-            sanitizeIncomingConversation(rawConv).conversation,
-          )
+          mergedConversations[convId] = sanitizeIncomingConversation(rawConv).conversation
         }
       }
       const requestedOrder = Array.isArray(rawSection.conversationOrder)
@@ -3059,6 +2899,10 @@ export class WorkspaceStateService {
         })
       }
     }
+    const unavailableConversationIds = index.conversationOrder.filter((id) => !seen.has(id))
+    if (unavailableConversationIds.length)
+      this.unreadableByDirectory.set(dirPath, new Set(unavailableConversationIds))
+    else this.unreadableByDirectory.delete(dirPath)
     const unlisted = Object.keys(readResult.conversations).filter((id) => !seen.has(id))
     const conversationOrder = [
       ...indexedOrder,
@@ -3075,6 +2919,7 @@ export class WorkspaceStateService {
     return {
       ...(index.schemaVersion !== undefined ? { schemaVersion: index.schemaVersion } : {}),
       conversations: readResult.conversations,
+      ...(unavailableConversationIds.length ? { unavailableConversationIds } : {}),
       conversationOrder,
       activeConversationId,
     }
@@ -3318,51 +3163,8 @@ export class WorkspaceStateService {
       return nextIndexSnapshot
     }
 
-    if (value === reconcileOwnerSessions) {
-      const all = await readAllConversations(convDir, projectId, readOptions)
-      const previousChanged: Record<string, Record<string, unknown>> = {}
-      const nextChanged: Record<string, Record<string, unknown>> = {}
-      for (const [id, currentConv] of Object.entries(all.conversations)) {
-        const reconciled = this.reconcileSingleConversation(id, currentConv)
-        if (!isDeepStrictEqual(currentConv, reconciled)) {
-          previousChanged[id] = currentConv
-          nextChanged[id] = reconciled
-        }
-      }
-      if (Object.keys(nextChanged).length === 0) return current
-      const nextIndex =
-        currentIndex ??
-        buildSplitIndexFromEmbeddedAndDisk({ conversations: all.conversations }, all.conversations)
-      const indexChanged = !isDeepStrictEqual(rawCurrentSection, nextIndex)
-      const nextIndexSnapshot = this.withSection(
-        current,
-        workspaceKey,
-        ownerKey,
-        'agentConversations',
-        nextIndex,
-      )
-      const persisted = await input.persist(nextChanged, null, nextIndexSnapshot, indexChanged)
-      if (!persisted) return current
-      this.recordPartialConversationWrite(
-        workspaceKey,
-        ownerKey,
-        currentIndex,
-        previousChanged,
-        nextIndex,
-        nextChanged,
-        persisted.source,
-      )
-      return snapshotWithPartialConversations(nextIndexSnapshot, nextIndex, nextChanged)
-    }
-
     const mutation = options?.conversationHistoryMutation
-    const mutationId = mutation?.conversationId
-    if (
-      mutationId?.startsWith('owner-desk-') &&
-      this.deskArchiveTime?.(mutationId.slice('owner-desk-'.length))
-    ) {
-      throw Error('已删除 Bot 的主聊天归档只读')
-    }
+    if (isOwnerConversationId(mutation?.conversationId)) throw Error('旧版 Bot 会话只读')
 
     if (!isPlainObject(value)) {
       if (currentIndex) {
@@ -3458,7 +3260,7 @@ export class WorkspaceStateService {
         candidateConv = sanitizeIncomingConversation(rawNext).conversation
       }
 
-      const finalConv = this.reconcileSingleConversation(convId, candidateConv, currentConv)
+      const finalConv = candidateConv
       nextInvolved[convId] = finalConv
       if (
         !protectedHistory &&
@@ -3505,6 +3307,13 @@ export class WorkspaceStateService {
       nextOrder.push(id)
     }
 
+    const unreadable = this.unreadableByDirectory.get(convDir)
+    if (unreadable && hasExplicitOrder) {
+      for (const id of currentIndex?.conversationOrder ?? []) {
+        if (id !== deleteTargetId && !orderSet.has(id) && unreadable.has(id)) nextOrder.push(id)
+      }
+    }
+
     const nextActiveId =
       typeof value.activeConversationId === 'string'
         ? value.activeConversationId === deleteTargetId
@@ -3534,7 +3343,6 @@ export class WorkspaceStateService {
         const version = await conversationBodyVersion(convDir, id, projectId)
         if (!version) continue
         versions.push([id, version])
-        this.rememberOwnerSession(id, version, nextInvolved[id])
       }
       return { ...snapshot, conversationFiles: { versions, reused: [] } }
     }
@@ -4398,8 +4206,7 @@ export class WorkspaceStateService {
       outcome: 'persistence-error',
       workspaceKey,
       ownerKey,
-      summary:
-        value === reconcileOwnerSessions ? null : summarizeWorkspaceConversationSnapshot(value),
+      summary: summarizeWorkspaceConversationSnapshot(value),
     })
   }
 
@@ -4974,13 +4781,11 @@ function reportSlowConversationReread(
   const counts: Record<string, number> = {}
   for (const id of ids) {
     if (kept.has(id)) continue
-    const kind = id.startsWith('owner-desk-')
-      ? 'bot-desk'
-      : isOwnerConversationId(id)
-        ? 'bot'
-        : id.startsWith('agent-default')
-          ? 'default'
-          : 'normal'
+    const kind = isOwnerConversationId(id)
+      ? 'legacy'
+      : id.startsWith('agent-default')
+        ? 'default'
+        : 'normal'
     const key = kind + (hinted.has(id) ? ':changed' : ':no-hint')
     counts[key] = (counts[key] ?? 0) + 1
   }

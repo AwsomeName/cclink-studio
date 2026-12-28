@@ -10,7 +10,7 @@ import {
 import { lstat, readdir } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
-import { targetPaths } from './owner-affair-write-guard'
+import { targetPaths } from './tool-target-paths'
 import type { ToolExecutionContext } from './types'
 
 export const spaceDenial =

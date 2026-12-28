@@ -8,6 +8,8 @@ import type {
 import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import {
   draftSaveKeepsEnabled,
+  formFromTask,
+  resourcesFromForm,
   ScheduledTaskRunActions,
   SharedTaskActivationNote,
 } from './ScheduledTaskTab'
@@ -55,6 +57,27 @@ describe('ScheduledTaskTab', () => {
     expect(entry?.message).toContain('疑似未显示')
     expect(entry?.message).toContain('12345678')
     expect(entry?.message).not.toContain('在此设备启用？')
+  })
+
+  it('keeps a directory on save, reopen and save again', () => {
+    const task = createSnapshot('shared', { enabled: true })
+    Object.assign(task.definition, {
+      schedule: { kind: 'weekly', weekdays: [1], time: '09:00', timezone: 'UTC' },
+      resources: [{ kind: 'workspace' }],
+      outputPolicy: { directory: '结果', fileNameTemplate: 'file.md' },
+    })
+    const form = formFromTask(task)
+    form.resourcePaths = '主板/\n主板/BOM.md'
+    const saved = resourcesFromForm(form, '/repo')
+    expect(saved).toEqual([
+      { kind: 'workspace' },
+      { kind: 'directory', path: '主板' },
+      { kind: 'file', path: '主板/BOM.md' },
+    ])
+    task.definition.resources = saved
+    const reopened = formFromTask(task)
+    expect(reopened.resourcePaths).toBe(form.resourcePaths)
+    expect(resourcesFromForm(reopened, '/repo')).toEqual(saved)
   })
 
   it('keeps an enabled shared task enabled on plain save', () => {

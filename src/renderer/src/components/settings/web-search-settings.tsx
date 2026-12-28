@@ -27,7 +27,6 @@ const BACKEND_ITEMS = [
   { key: 'claudeCode', label: '内置 Claude Code' },
   { key: 'opencode', label: 'OpenCode' },
   { key: 'agy', label: 'agy' },
-  { key: 'owner', label: 'Bot' },
 ] as const
 
 export function WebSearchConnectionForm({

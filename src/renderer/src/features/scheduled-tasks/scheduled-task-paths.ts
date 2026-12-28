@@ -46,3 +46,15 @@ function normalizeRelativeSegments(value: string, fieldLabel: string): string {
   }
   return segments.join('/')
 }
+
+export function parseResourcePaths(resourcePaths: string, workspacePath: string) {
+  return resourcePaths
+    .split(/\r?\n/)
+    .map((path) => path.trim())
+    .filter(Boolean)
+    .map((path) => ({
+      isDirectory: path.endsWith('/') || path.endsWith('\\'),
+      path: normalizeWorkspaceRelativePath(path, workspacePath, '绑定资源'),
+    }))
+    .filter(({ path }) => path !== '.')
+}

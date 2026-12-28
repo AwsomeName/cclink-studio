@@ -1,3 +1,4 @@
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { cp, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import assert from 'node:assert/strict'
@@ -59,7 +60,7 @@ export async function runVoice(page, workspace, source, output) {
     },
     { workspace, source },
   )
-  await page.locator('[data-capability="video-creation"]').first().click()
+  await (await sidebarEntry(page, '视频创作')).click()
   await page.locator('.video-switcher select').selectOption(p.id)
   await page.getByRole('button', { name: '本地配音', exact: true }).click()
   await page.waitForFunction(

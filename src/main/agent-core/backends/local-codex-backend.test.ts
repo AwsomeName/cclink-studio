@@ -66,10 +66,8 @@ it('allows patches outside the project only with full access and keeps protected
   try {
     for (const changes of [add, move]) {
       expect(await codexPatchAllowed(changes, cwd)).toBe(false)
-      expect(await codexPatchAllowed(changes, cwd, undefined, undefined, true)).toBe(true)
-      expect(
-        await codexPatchAllowed(changes, cwd, undefined, { protectedRoots: [outside] }, true),
-      ).toBe(false)
+      expect(await codexPatchAllowed(changes, cwd, undefined, true)).toBe(true)
+      expect(await codexPatchAllowed(changes, cwd, { protectedRoots: [outside] }, true)).toBe(false)
     }
   } finally {
     await rm(root, { recursive: true, force: true })

@@ -1,6 +1,5 @@
 import type { RuntimeOrders } from './runtime-order'
 import type { NetworkProxyMode } from './network-proxy'
-import { DEFAULT_AGENT_ROLE_REF, type AgentRoleRef } from './agent-role'
 import type { DefaultRuntimeModels } from './agent-model'
 import type { UpdateTrack } from './update/update-track'
 import type { KeybindingOverride } from './keybindings'
@@ -120,8 +119,6 @@ export interface AppSettings {
   personalSpaceFullAccess: boolean
   /** 被用户禁用的内置 Agent 工具模块 */
   disabledAgentToolModules: string[]
-  /** 新建 Agent 会话默认使用的内置角色。 */
-  defaultAgentRoleRef: AgentRoleRef
   /** 各本机算力位的默认模型偏好（不修改外部 CLI 自身配置）。 */
   defaultRuntimeModels: DefaultRuntimeModels
   /** Device-local preferences. Never an API billing grant. */
@@ -356,7 +353,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoProjectAccess: 'pending',
   personalSpaceFullAccess: true,
   disabledAgentToolModules: [],
-  defaultAgentRoleRef: DEFAULT_AGENT_ROLE_REF,
   defaultRuntimeModels: {},
   runtimeOrders: {},
   // 新安装默认使用 Studio 管理版本（ADR 0051）；已有安装保存的 system/custom 不改写。

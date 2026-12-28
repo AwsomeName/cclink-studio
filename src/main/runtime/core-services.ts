@@ -1,5 +1,4 @@
 import { registerRemotePromotion } from '../promotion/remote-ipc'
-import { migrateLegacyAffair } from '../work-task/legacy-affair'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { CloudService } from '../cloud-services/service'
 import { registerCloudServicesIpc } from '../cloud-services/cloud-services-ipc'
@@ -12,9 +11,7 @@ import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import { KicadDocumentService } from '../eda/kicad-document-service'
 import { KicadCli } from '../kicad/kicad-cli'
 import { edaIpcEvents } from '../../shared/ipc/eda'
-import { BuiltinAgentRoleRegistry } from '../agent/agent-profile-registry'
-import { affairStatus } from '../../shared/owner/affair-status'
-import { homeLabel, homeOrPersonal, sameHome } from '../../shared/owner/affair'
+import { BuiltinAgentSkillRegistry } from '../agent/agent-skill-registry'
 import {
   applyNetworkRouting,
   getProxyCoreService,
@@ -23,7 +20,7 @@ import {
 import { createProxyCoreService } from '../network/proxy-core-factory'
 import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
 import { app, dialog, nativeTheme, net, powerMonitor, shell, type Event } from 'electron'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   companySyncHooks,
   countCompanyRows,
@@ -64,12 +61,10 @@ import { SettingsService } from '../settings/settings-service'
 import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
 import { SettingsWorkspaceSyncService } from '../settings/settings-workspace-sync'
 import {
-  attachBotDefaultsSyncAdapter,
   attachDataAndCloudSyncAdapter,
   attachMcpServersSyncAdapter,
   attachModelsAndProvidersSyncAdapter,
   attachRemoteAndHostsSyncAdapter,
-  attachRolesSyncAdapter,
   attachWebSearchSyncAdapter,
 } from '../settings/settings-domain-sync-adapters'
 import { settingsIpcEvents } from '../../shared/ipc/settings'
@@ -87,7 +82,6 @@ import { issuePersonalSpaceAccess } from '../agent/personal-space-access'
 import { isUpdateFinalizing } from '../../shared/update'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
-import { affairHomes } from '../owner/affair-homes'
 import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
 import { draftRemoteHome } from '../workspace/remote-home-draft'
@@ -118,37 +112,6 @@ import { UpdateService } from '../update/update-service'
 import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { registerPromotionTopics } from '../promotion/topic-ipc'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
-import { ownerToolAuthority } from '../owner/owner-tool-authority'
-import { selectedProjectSubdir } from '../owner/owner-write-directories'
-import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-guard'
-import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
-import { OwnerRuntime } from '../owner/owner-runtime'
-import { OwnerProfileService } from '../owner/owner-profiles'
-import { canonicalDeskFiles } from '../owner/owner-desk-files'
-import { OwnerIdentityContext } from '../owner/owner-identity-context'
-import { OwnerAffairTools } from '../mcp/modules/owner-affair'
-import { OwnerMemoryTools } from '../mcp/modules/owner-memory'
-import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
-import { ownerProfileIpcEvents } from '../../shared/ipc/owner-profile'
-import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
-import { OwnerMemoryService } from '../owner/owner-memory'
-import { AffairDirectoryService, type AffairProject } from '../owner/affair-directory'
-import {
-  registerOwnerDirectories,
-  registerOwnerPreferences,
-  registerOwnerSources,
-} from '../owner/directory-ipc'
-import {
-  OwnerPreferences,
-  ownerFixedFailure,
-  ownerRuntimePlan,
-  ownerRuntimeReason,
-} from '../owner/owner-preferences'
-import { registerOwnerWeb } from '../owner/web-evidence'
-import { OWNER_WEB_EXTRA } from '../../shared/ipc/owner-web'
-import { OwnerSourceDirectories } from '../owner/source-directories'
-import { OwnerSourceFiles } from '../owner/source-files'
-import { registerOwnerReadme } from '../owner/read-public-readme'
 import { registerModelUsageIpc } from '../usage/model-usage-ipc'
 import { MacDmgVerifier, installationLocation } from '../update/mac-dmg-verifier'
 import { MacUpdateInstaller } from '../update/mac-update-installer'
@@ -169,7 +132,6 @@ import { TimWorkerAdapter } from '../cclink-remote/tim-worker-adapter'
 import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
 import { registerCclinkRemoteIpc } from '../cclink-remote/cclink-remote-ipc'
 import { getCclinkServiceUrl } from '../cclink-remote/service-config'
-import { AgentRoleRegistry } from '../agent/agent-role-registry'
 import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import { MediaProjectService } from '../media-production/media-project-service'
 import { registerMediaProjectIpc } from '../media-production/media-project-ipc'
@@ -231,7 +193,6 @@ import { BotDecisionRunner } from '../bot-supervisor/bot-decision-runner'
 import { registerBotSupervisorIpc, notifySupervisor } from '../bot-supervisor/bot-supervisor-ipc'
 import { ProjectAffairHarness } from '../work-task/project-affair-harness'
 import { notifyWorkTask, registerWorkTaskIpc } from '../work-task/work-task-ipc'
-import { LongtermTaskService } from '../work-task/longterm-task-service'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
 import { WorkTaskService } from '../work-task/work-task-service'
 import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
@@ -248,16 +209,14 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   await runtime.agentRuntimeStateStore.load()
   console.log('[CCLink Studio] Agent run 状态账本已初始化')
 
+  // 保留既有 Skill 安装路径，启动时只校验随应用分发的技能包。
   try {
-    runtime.agentRoleRegistry = new AgentRoleRegistry()
-    await runtime.agentRoleRegistry.load()
-    console.log('[CCLink Studio] 本地角色注册表已初始化')
+    const registry = new BuiltinAgentSkillRegistry()
+    await registry.load(join(app.getPath('userData'), 'agent-roles', 'skills'))
+    runtime.agentSkillRegistry = registry
   } catch (error) {
-    runtime.agentRoleRegistry = null
-    console.error(
-      '[CCLink Studio] 本地角色注册表初始化失败，内置角色与其他本地能力继续启动:',
-      error,
-    )
+    runtime.agentSkillRegistry = null
+    console.error('[CCLink Studio] Skill 初始化失败，继续启动工作台', error)
   }
 
   runtime.credentialService = new CredentialService()
@@ -273,22 +232,6 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     () => runtime.mainWindow,
   )
   await runtime.personalizationService.load()
-
-  const restoredDefaultRole = await runtime.agentRoleRegistry?.restoreArchivedDefault(
-    runtime.settingsService.getAll().defaultAgentRoleRef,
-  )
-  if (restoredDefaultRole) {
-    if (restoredDefaultRole.success && restoredDefaultRole.role) {
-      console.warn(
-        `[CCLink Studio] 已恢复旧版本中被归档的新会话默认角色: ${restoredDefaultRole.role.roleId}`,
-      )
-    } else {
-      console.error(
-        '[CCLink Studio] 无法恢复旧版本中被归档的新会话默认角色:',
-        restoredDefaultRole.error,
-      )
-    }
-  }
 
   runtime.runtimeComponentManager = new RuntimeComponentManager(
     join(app.getPath('userData'), 'runtime-components'),
@@ -323,9 +266,6 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   await applyNetworkRouting(runtime.settingsService.getAll(), { waitForCore: false })
 
   runtime.workspaceStateService = new WorkspaceStateService(
-    (id, sessionId) =>
-      !runtime.agentBridge ||
-      runtime.agentRuntimeStateStore?.getSession(id)?.sessionId === sessionId,
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
   )
   await runtime.workspaceStateService.loadState()
@@ -481,7 +421,6 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   )
   await runShutdownStep('WorkspaceStateService', () => runtime.workspaceStateService?.flush())
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
-  await runShutdownStep('AgentRoleRegistry', () => runtime.agentRoleRegistry?.flush())
   await runShutdownStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
   runtime.personalizationService = null
   runtime.workspaceStateService?.setSettingsWorkspaceReadyListener(undefined)
@@ -504,7 +443,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   runtime.credentialService = null
   runtime.runtimeComponentManager?.openCode.dispose()
   runtime.runtimeComponentManager = null
-  runtime.agentRoleRegistry = null
+  runtime.agentSkillRegistry = null
   runtime.agentRuntimeStateStore = null
 }
 
@@ -608,22 +547,14 @@ export async function bootstrapMainProcessServices(
               ? ['工作 ' + work.relativePath, properties.title + ' · ' + properties.status]
               : null
           }
-          const task = await longtermTaskService.read(path, root)
-          return task.document
-            ? ['长期任务 ' + task.relativePath, task.document.properties.title]
-            : null
+          return null
         },
         affairs: async () =>
-          (await ownerAffairs.list()).items
-            .filter((a) => a.workspaceHome?.kind === 'local' && a.workspaceHome.path === root)
+          (await affairs.list(root))
             .slice(0, 8)
-            .map((a) => [
-              '交办 ' + a.id,
-              a.title +
-                ' · ' +
-                (a.paused ? '暂停' : a.result ? '有回执' : a.confirmed ? '已确认' : '待确认') +
-                ' · ' +
-                a.updated,
+            .map((item) => [
+              '交办 ' + item.id,
+              item.title + ' · ' + (item.error ?? item.activity ?? '手动讨论'),
             ]),
       }
     },
@@ -1156,417 +1087,6 @@ export async function bootstrapMainProcessServices(
     runtime.mainWindow,
   )
   console.log('[CCLink Studio] 定时任务 IPC 已注册')
-  registerOwnerReadme(
-    runtime.trustedRendererGuard,
-    async (type, pinned, ownerId) => {
-      const bridge = runtime.agentBridge
-      if (!bridge) return { ok: false, error: 'Agent 服务未就绪' }
-      let plan: ReturnType<typeof ownerRuntimePlan> | undefined
-      try {
-        const profile = ownerId ? await ownerProfiles.get(ownerId) : undefined
-        if (ownerId && !profile) return { ok: false, error: 'Bot 不存在' }
-        plan = type
-          ? ownerRuntimePlan(
-              type,
-              await ownerPreferences.runtimeOrder(type, profile?.runtimeOverride),
-              pinned,
-            )
-          : undefined
-        const selected = await bridge.selectAgentForNewSession(plan?.order)
-        const binding = selected.binding
-        const kind =
-          binding.kind === 'acp'
-            ? binding.implementationId === 'agy'
-              ? ('agy' as const)
-              : null
-            : binding.kind
-        if (!kind) return { ok: false, error: '不支持的 Agent：' + binding.kind }
-        console.info('[Owner] 新会话选用 Agent', { type, plan, kind, reason: selected.reason })
-        return {
-          ok: true,
-          kind,
-          reason: type && plan ? ownerRuntimeReason(type, plan, kind) : selected.reason,
-        }
-      } catch (e) {
-        const error = e instanceof Error ? e.message : String(e)
-        return {
-          ok: false,
-          error: type && plan?.fixed ? ownerFixedFailure(type, plan, error) : error,
-        }
-      }
-    },
-    () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
-  )
-  const ownerRegistry = join(app.getPath('userData'), 'owner-directories')
-  const personalSpace = async () => {
-    const spaces = await runtime.workspaceStateService!.ensurePersonalSpace(
-      runtime.settingsService?.getAll().defaultWorkspacePath,
-      { createDefault: false },
-    )
-    if (!spaces.personal) throw Error('请先设置个人空间目录')
-    return spaces.personal.workspacePath
-  }
-  const pickDirectory = async (title: string, buttonLabel: string, defaultPath?: string) => {
-    const window = runtime.mainWindow
-    const options = {
-      title,
-      buttonLabel,
-      defaultPath,
-      properties: ['openDirectory' as const, 'createDirectory' as const],
-    }
-    const result =
-      window && !window.isDestroyed()
-        ? await dialog.showOpenDialog(window, options)
-        : await dialog.showOpenDialog(options)
-    return result.canceled ? undefined : result.filePaths[0]
-  }
-  // Sources and preferences reference each other lazily: grants count for settings,
-  // registered directories as grant candidates.
-  let ownerSources: OwnerSourceDirectories | null = null
-  const ownerPreferences = new OwnerPreferences(
-    ownerRegistry,
-    () => pickDirectory('登记常用参考目录', '登记此目录'),
-    (dev, ino) => ownerSources?.grantedAffairs(dev, ino) ?? Promise.resolve(0),
-  )
-  const homes = affairHomes({
-    spaces: () => runtime.workspaceStateService!.getFixedSpaces(),
-    resolve: (path) => runtime.workspaceStateService!.resolveProjectFolder(path),
-    projectId: (path) => runtime.workspaceStateService!.getLocalProjectId(path),
-    find: (path, projectId) => runtime.workspaceStateService!.locateProject(path, projectId),
-  })
-  const builtinRoles = new BuiltinAgentRoleRegistry()
-  const ownerRoles = () => runtime.agentRoleRegistry ?? builtinRoles
-  const ownerProfiles: OwnerProfileService = new OwnerProfileService(
-    join(app.getPath('userData'), 'owners'),
-    personalSpace,
-    homes,
-    (ids) => ownerAffairs.migrateOwnerHomes(ids),
-    () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
-    (ref) =>
-      ownerRoles()
-        .list()
-        .some(
-          (role) => !role.archived && role.roleId === ref.roleId && role.version === ref.version,
-        ),
-    (id, commit) => ownerRuntime.changeRole(id, commit),
-    Date.now,
-    (id) => ownerMemory.purgeArchived(id),
-    (...args) => ownerAffairs.deletionGate(...args),
-  )
-  const ownerMemory: OwnerMemoryService = new OwnerMemoryService(
-    join(app.getPath('userData'), 'owners'),
-    (id) => ownerProfiles.location(id),
-    Date.now,
-    (id, commit) => ownerRuntime.forgetOwnerSessions(id, commit),
-    (id) => {
-      if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
-        runtime.mainWindow.webContents.send(ownerMemoryIpcEvents.changed, id)
-    },
-    async (prompt) => {
-      if (!runtime.agentBridge) throw Error('本机 AI 未就绪')
-      return runtime.agentBridge.requestInternalText({ purpose: 'owner-memory-tidy', prompt })
-    },
-  )
-  registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
-  // Projects whose 交办 folders are listed (ADR 0053 §4): the company, every Bot's project and the
-  // local projects opened before. My Space is added by the service itself.
-  const affairProjects = async (): Promise<AffairProject[]> => {
-    const list: AffairProject[] = []
-    const company = runtime.workspaceStateService?.getFixedSpaces().company
-    if (company)
-      list.push({
-        root: company.workspacePath,
-        home: {
-          kind: 'company',
-          projectId: company.projectId,
-          label: basename(company.workspacePath),
-        },
-      })
-    for (const home of await ownerProfiles.projectHomes()) {
-      if (home.kind !== 'local' && home.kind !== 'company') continue
-      const at = await homes.locate(home).catch(() => undefined)
-      if (at?.path && (at.status === 'here' || at.status === 'moved'))
-        list.push({ root: at.path, home })
-    }
-    for (const w of runtime.workspaceStateService?.listLocalWorkspaces() ?? [])
-      list.push({
-        root: w.workspacePath,
-        home: {
-          kind: 'local',
-          path: w.workspacePath,
-          projectId: w.projectId ?? null,
-          label: basename(w.workspacePath),
-        },
-      })
-    return list
-  }
-  const ownerAffairs = new AffairDirectoryService(
-    join(app.getPath('userData'), 'affairs'),
-    personalSpace,
-    affairProjects,
-    async (id) => {
-      const owner = await ownerProfiles.get(id)
-      return owner?.status === 'active' ? owner.workspaceHome : undefined
-    },
-    homes,
-    (id) => ownerRuntime.forgetAffairSessions(id),
-    {
-      running: () =>
-        (runtime.agentRuntimeStateStore?.activeRuns() ?? []).flatMap((run) =>
-          run.conversationId.startsWith('owner-desk-') && run.workspaceKey
-            ? [
-                {
-                  ownerId: run.conversationId.slice('owner-desk-'.length),
-                  workspace: run.workspaceKey,
-                },
-              ]
-            : [],
-        ),
-      active: (id) => !!runtime.agentRuntimeStateStore?.getActiveRun('owner-desk-' + id),
-      release: async (id) => {
-        if (!runtime.agentBridge) throw Error('Agent 服务未就绪，未能确认主聊天结束')
-        await runtime.agentBridge.releaseOwnerDesk('owner-desk-' + id)
-      },
-    },
-    {
-      privateRoots: async () => {
-        const personal = await personalSpace()
-        return [join(personal, 'Owner'), app.getPath('userData')]
-      },
-      sourceGrants: async (id) => (await ownerSources?.selections(id)) ?? [],
-      workActive: (id) =>
-        !ownerRuntime.work.interrupted(id) ||
-        !!ownerRuntime.work.activeQuestion(id) ||
-        (runtime.agentRuntimeStateStore?.activeRuns() ?? []).some((run) =>
-          run.conversationId.startsWith('owner-' + id + '-'),
-        ),
-    },
-    ownerProfiles,
-    async (id) => (await ownerProfiles.get(id))?.affairOverride,
-    ownerRegistry,
-    (entry) => console.log('[Owner] 交办迁入项目（ADR 0053）', entry),
-  )
-  runtime.ownerIdentity = new OwnerIdentityContext({
-    profile: (id) => ownerProfiles.get(id),
-    description: (id) => ownerProfiles.description(id),
-    memory: (id, query) => ownerMemory.inject(id, query),
-    role: (ref) => {
-      try {
-        const registry = ownerRoles()
-        const role = registry.resolve(ref)
-        return [
-          role.label,
-          registry.buildSystemInstructions(role),
-          ...(role.boundaries ?? []),
-        ].join('\n')
-      } catch {
-        return undefined
-      }
-    },
-    deskFiles: async (id) => {
-      const [workspace, folders, personal] = await Promise.all([
-        ownerProfiles.deskPath(id),
-        ownerAffairs.deskFolders(id),
-        personalSpace(),
-      ])
-      return canonicalDeskFiles(workspace, personal, app.getPath('userData'), folders)
-    },
-  })
-  runtime.agentBridge?.setOwnerIdentity(runtime.ownerIdentity)
-  runtime.ownerMemoryTools = new OwnerMemoryTools(ownerMemory, async ({ ownerId, affairId }) => {
-    if ((await ownerProfiles.get(ownerId))?.status !== 'active') return false
-    if (!affairId) return true
-    const affair = await ownerAffairs.read(affairId)
-    return affair.ownerId === ownerId && !affair.directory?.error
-  })
-  ownerSources = new OwnerSourceDirectories(
-    ownerRegistry,
-    ownerAffairs,
-    () => pickDirectory('选择本事务的只读参考目录', '选择此目录'),
-    (rootId) => ownerPreferences.reference(rootId),
-  )
-  const ownerRuntime: OwnerRuntime = new OwnerRuntime({
-    identity: runtime.ownerIdentity,
-    activeRuns: () => runtime.agentRuntimeStateStore?.activeRuns() ?? [],
-    affairs: ownerAffairs,
-    profiles: ownerProfiles,
-    bridge: () => runtime.agentBridge ?? null,
-    window: () => runtime.mainWindow ?? null,
-    sessionsFile: join(app.getPath('userData'), 'owners', 'sessions.json'),
-  })
-  runtime.ownerRuntime = ownerRuntime
-  const stopOwnerAffairRuns = (id: string) => ownerRuntime.stopAffairRuns(id)
-  runtime.ownerAffairTools = new OwnerAffairTools(
-    ownerAffairs,
-    (a) => ownerRuntime.saved(a, true),
-    async (title, context) => {
-      const permissions = runtime.permissionManager
-      if (!permissions) return false
-      const run = context.conversationId
-        ? context.agentRunId
-          ? runtime.agentRuntimeStateStore?.getRun(context.conversationId, context.agentRunId)
-          : runtime.agentRuntimeStateStore?.getActiveRun(context.conversationId)
-        : undefined
-      const permissionMode = run?.permissionMode ?? context.permissionMode ?? permissions.getMode()
-      if (permissionMode === 'full') return true
-      return permissions.requestConfirmation({
-        conversationId: context.conversationId,
-        runId: context.agentRunId ?? run?.runId,
-        permissionMode,
-        toolName: 'owner_affair_propose_revision',
-        params: {},
-        riskLevel: 'write',
-        allowAlways: false,
-        guard: '先暂停「' + title + '」并提交修订提议？',
-        summary: [{ label: '操作', value: '停止在途执行；修订内容仍须在交办页采纳。' }],
-      })
-    },
-    async (id) => {
-      await stopOwnerAffairRuns(id)
-      await ownerRuntime.waitForPausedWork(id)
-    },
-  )
-  ownerRuntime.register(runtime.trustedRendererGuard)
-  void ownerRuntime.ready().catch((e) => console.warn('[OwnerRuntime] 初始化读取失败', e))
-  const keepOwnerCache = (a: import('../../shared/owner/affair').Affair) => ownerRuntime.saved(a)
-  registerOwnerProfiles(
-    runtime.trustedRendererGuard,
-    ownerProfiles,
-    (profile) =>
-      ownerAffairs.resumeDisabledOwnerAffairs(profile, (affair) =>
-        ownerRuntime.saved(affair, true),
-      ),
-    ownerRuntime,
-    ownerAffairs,
-    ownerMemory,
-    (id) => {
-      if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
-        runtime.mainWindow.webContents.send(ownerProfileIpcEvents.changed, id)
-    },
-    () => ownerPreferences.deskSlot(),
-  )
-  runtime.workspaceStateService?.setOwnerDeskArchiveLookup((id) => ownerProfiles.deskArchivedAt(id))
-  const expireBotArchives = () =>
-    void ownerProfiles.deleted().catch((e) => console.warn('[OwnerProfiles] 归档清理失败', e))
-  expireBotArchives()
-  const archiveTimer = setInterval(expireBotArchives, 60 * 60 * 1000)
-  archiveTimer.unref()
-  runtime.ownerArchiveTimer = archiveTimer
-  registerOwnerDirectories(
-    runtime.trustedRendererGuard,
-    ownerAffairs,
-    async (id) => {
-      await stopOwnerAffairRuns(id)
-      await ownerRuntime.waitForPausedWork(id)
-    },
-    keepOwnerCache,
-    ownerProfiles.list(),
-    async (id) => {
-      const a = await ownerAffairs.read(id)
-      if (a.closedAt || !a.ownerId) throw Error('请选择有负责 Bot 的开放事务')
-      const root = await ownerProfiles.deskPath(a.ownerId)
-      const picked = await pickDirectory('选择 Bot 所在项目内的可写子目录', '加入方案', root)
-      return picked ? selectedProjectSubdir(root, picked) : null
-    },
-    (id) =>
-      void ownerRuntime
-        .ready()
-        .then(() => ownerRuntime.work.research(id))
-        .catch((error) => console.warn('[OwnerRuntime] 恢复事务失败', id, error)),
-    ownerRuntime.work.serializeDecision,
-  )
-  setOwnerAffairWriteHost({
-    authority: (context) =>
-      ownerToolAuthority(
-        context,
-        ownerProfiles,
-        ownerAffairs,
-        personalSpace,
-        app.getPath('userData'),
-      ),
-    audit: async (authority, text) => {
-      if (authority.affairId) {
-        keepOwnerCache(
-          await ownerAffairs.recordApproval(
-            authority.affairId,
-            authority.ownerId,
-            text,
-            authority.memoryOnly,
-          ),
-        )
-        if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
-          runtime.mainWindow.webContents.send(ownerDirectoryIpcEvents.changed, authority.affairId)
-      }
-      console.log('[OwnerAuthorization]', text)
-    },
-    engaged: async () => {
-      const [affairs, { items: owners }] = await Promise.all([
-        ownerAffairs.engaged(),
-        ownerProfiles.list(),
-      ])
-      return affairs.map((a) => ({
-        ...a,
-        ownerName: owners.find((p) => p.id === a.ownerId)?.name ?? 'Bot',
-      }))
-    },
-    pause: async (affairId, change) => {
-      keepOwnerCache(await ownerAffairs.setPaused(affairId, '你暂停了（会话要修改这件事务）'))
-      // ADR 0038 §6: the change is signed in the affair's record; the Owner checks it on resume.
-      const conversation = change.conversationId || '会话'
-      keepOwnerCache(
-        await ownerAffairs.note(
-          affairId,
-          '你通过会话（' +
-            conversation +
-            '）修改了 ' +
-            change.paths.join('、') +
-            '；Bot 已暂停，恢复后按约定核对这处改动',
-        ),
-      )
-      await stopOwnerAffairRuns(affairId)
-      const window = runtime.mainWindow
-      if (window && !window.isDestroyed())
-        window.webContents.send(ownerDirectoryIpcEvents.changed, affairId)
-    },
-  })
-  const ownerFiles = new OwnerSourceFiles(ownerRegistry, ownerAffairs, ownerSources)
-  registerOwnerSources(runtime.trustedRendererGuard, ownerSources, ownerFiles, async (req) => {
-    const permissions = runtime.permissionManager
-    if (!permissions) return 'denied'
-    const run = runtime.agentRuntimeStateStore?.getActiveRun(req.conversationId)
-    if ((run?.permissionMode ?? permissions.getMode()) === 'full') return 'approved'
-    return permissions.requestDecision({
-      conversationId: req.conversationId,
-      runId: run?.runId,
-      permissionMode: run?.permissionMode,
-      toolName: 'owner_read_local_file',
-      params: { path: req.path },
-      riskLevel: 'read',
-      allowAlways: false,
-      reason: 'Bot 想读取一个不在本事务参考目录中的文件',
-    })
-  })
-  registerOwnerWeb(
-    runtime.trustedRendererGuard,
-    () => runtime.webSearchService,
-    async (req) => {
-      const permissions = runtime.permissionManager
-      if (!permissions) return 'denied'
-      const run = runtime.agentRuntimeStateStore?.getActiveRun(req.conversationId)
-      if ((run?.permissionMode ?? permissions.getMode()) === 'full') return 'approved'
-      return permissions.requestDecision({
-        conversationId: req.conversationId,
-        runId: run?.runId,
-        permissionMode: run?.permissionMode,
-        toolName: 'owner_web_more',
-        params: { used: req.used, limit: req.limit, extra: OWNER_WEB_EXTRA },
-        riskLevel: 'read',
-        allowAlways: false,
-        reason: '本事务的联网次数已用完，Bot 想追加 ' + OWNER_WEB_EXTRA + ' 次',
-      })
-    },
-  )
-  registerOwnerPreferences(runtime.trustedRendererGuard, ownerPreferences)
   registerModelUsageIpc(runtime.usageLedgerService!.modelUsage, runtime.trustedRendererGuard)
 
   runtime.mediaProjectIpcUnsubscribe?.()
@@ -1806,10 +1326,6 @@ export async function bootstrapMainProcessServices(
         : null
     },
   })
-  const longtermTaskService = new LongtermTaskService(
-    runtime.fileService,
-    () => runtime.scheduledTaskService ?? null,
-  )
   const taskFiles = runtime.fileService
   const userData = app.getPath('userData')
   const notifyAffair = (root: string) => {
@@ -1829,7 +1345,6 @@ export async function bootstrapMainProcessServices(
       })
     },
     notifyAffair,
-    runtime.scheduledTaskService ?? undefined,
   )
   const affairBridge = new BotAffairBridge(workTaskService, affairs, runtime.workTaskAgentBinding)
   const supervisor = (runtime.botSupervisor = new BotSupervisorRuntime({
@@ -1875,14 +1390,6 @@ export async function bootstrapMainProcessServices(
       isFixedSpacePath(workspace.getFixedSpaces(), root) ? null : workspace.getLocalProjectId(root),
   })
   const stopWorkTask = registerWorkTaskIpc({
-    migrate: async (root, id, revision) => {
-      const path = await ownerAffairs.migrateProject(root, id, revision, (source) =>
-        migrateLegacyAffair(taskFiles, source),
-      )
-      await ownerRuntime.reload()
-      return path
-    },
-    scheduler: runtime.scheduledTaskService ?? undefined,
     affairs,
     notify: notifyAffair,
     generateReview: (prompt, signal) => {
@@ -1895,7 +1402,6 @@ export async function bootstrapMainProcessServices(
       })
     },
     publishing: runtime.publishingTaskFollower,
-    longterm: longtermTaskService,
     service: workTaskService,
     fileService: runtime.fileService,
     git: () => runtime.gitWorkspaceService ?? null,
@@ -1910,7 +1416,6 @@ export async function bootstrapMainProcessServices(
     await supervisor.stop()
     await stopWorkTask()
   }
-  longtermTaskService.start()
 
   try {
     runtime.gitWorkspaceService = new GitWorkspaceService(runtime.workspaceStateService!, {
@@ -2216,8 +1721,7 @@ export async function bootstrapMainProcessServices(
     trustedRendererGuard: runtime.trustedRendererGuard,
     getAgentBridge: () => runtime.agentBridge,
     getAgentRuntimeStateStore: () => runtime.agentRuntimeStateStore,
-    getAgentRoleRegistry: () => runtime.agentRoleRegistry,
-    getDefaultAgentRoleRef: () => runtime.settingsService!.getAll().defaultAgentRoleRef,
+    getAgentSkillRegistry: () => runtime.agentSkillRegistry,
     permissionManager: runtime.permissionManager,
     resolveSessionView: (response) => runtime.sessionOpenCoordinator?.resolveSessionView(response),
     resolveSessionList: (response) => runtime.sessionOpenCoordinator?.resolveSessionList(response),
@@ -2226,40 +1730,6 @@ export async function bootstrapMainProcessServices(
     getMcpClientMgr: () => runtime.mcpClientMgr,
     getCapabilities: () => getAgentCapabilities(runtime),
     getToolModules: () => getAgentToolModules(runtime),
-    resolveAffairReference: async (id, conversationId, workspace) => {
-      if (
-        workspace.kind !== 'local' ||
-        (conversationId.startsWith('owner-') && !conversationId.startsWith('owner-desk-'))
-      )
-        throw Error('请在交办所属项目的普通会话或负责 Bot 的主聊天中挂载引用')
-      const a = await ownerAffairs.read(id).catch(() => {
-        throw Error('交办引用已不可用')
-      })
-      const location = await homes.locate(homeOrPersonal(a.workspaceHome))
-      if (
-        (location.status !== 'here' && location.status !== 'moved') ||
-        location.path !== workspace.path
-      )
-        throw Error('只能挂载当前会话所属项目的交办')
-      if (conversationId.startsWith('owner-desk-') && conversationId !== 'owner-desk-' + a.ownerId)
-        throw Error('交办负责人已变化，请重新打开交办页并选择负责 Bot 的主聊天')
-      const profile = a.ownerId ? await ownerProfiles.get(a.ownerId) : undefined
-      if (
-        conversationId.startsWith('owner-desk-') &&
-        (!profile || !sameHome(profile.workspaceHome, a.workspaceHome))
-      )
-        throw Error('这件交办不在负责 Bot 所在项目')
-      const work = ownerRuntime.work.snapshot()
-      const active = work.busy.includes(id) || !!work.answering[id]
-      return {
-        title: a.title,
-        status: a.paused?.reason ?? affairStatus(a, active)[0],
-        ownerId: a.ownerId ?? null,
-        ownerName: profile?.name ?? '待指派',
-        homeLabel: homeLabel(homeOrPersonal(a.workspaceHome)),
-      }
-    },
-    ownerDeskPath: (id) => ownerProfiles.deskPath(id),
     issueMachineAccess,
     getActiveLocalWorkspace: () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
     resolveLocalWorkspace: (workspacePath) =>
@@ -2462,10 +1932,6 @@ export async function bootstrapMainProcessServices(
     if (runtime.mcpClientMgr) {
       domainCleanups.push(attachMcpServersSyncAdapter(sync, runtime.mcpClientMgr))
     }
-    domainCleanups.push(attachBotDefaultsSyncAdapter(sync, ownerPreferences))
-    if (runtime.agentRoleRegistry) {
-      domainCleanups.push(attachRolesSyncAdapter(sync, runtime.agentRoleRegistry))
-    }
     if (runtime.hostService) {
       domainCleanups.push(
         attachRemoteAndHostsSyncAdapter(sync, {
@@ -2491,13 +1957,6 @@ export async function shutdownMainProcessServices(
 ): Promise<void> {
   runtime.settingsDomainSyncCleanup?.()
   runtime.settingsDomainSyncCleanup = null
-  if (runtime.ownerArchiveTimer) clearInterval(runtime.ownerArchiveTimer)
-  runtime.ownerArchiveTimer = null
-  await runShutdownStep('OwnerRuntime', () => runtime.ownerRuntime?.dispose())
-  runtime.ownerRuntime = null
-  runtime.ownerAffairTools = null
-  runtime.ownerMemoryTools = null
-  runtime.ownerIdentity = null
   await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
   runtime.workTaskCleanup = null
   runtime.botSupervisor = null

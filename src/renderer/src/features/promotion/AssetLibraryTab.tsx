@@ -1,3 +1,4 @@
+import { selectWritingAsset } from './writing-store'
 import { promotionKey } from './promotion-store'
 import { useEffect, useState } from 'react'
 import type { ProjectRef } from '@shared/workspace-ref'
@@ -293,6 +294,12 @@ function FolderView({
           error={error}
           metadataError={metadataError}
           onClose={() => showPreview()}
+          onWrite={() => {
+            if (captureWorkbenchIntent(workspaceRef).current()) {
+              showPreview()
+              selectWritingAsset(workspaceRef, folder, asset)
+            }
+          }}
           onMark={() =>
             void run({
               action: 'mark',

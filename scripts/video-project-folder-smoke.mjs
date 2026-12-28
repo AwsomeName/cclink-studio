@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Real Electron acceptance for W5a 视频工程放进项目目录 (ADR 0035): isolated Studio and real main
-// process. Through the UI: create a video project in a folder you chose, open it from the file
+// process. Seed a project through the media service, then open it from the file
 // tree, move an old hidden project into the project, and check what Git sees.
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { realpath, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -115,29 +116,38 @@ try {
   await launch()
   page.on('dialog', (dialog) => void dialog.accept())
 
-  // 1. 视频侧栏：打开稿件，「保存到」填项目里的文件夹，创建。
-  await page.evaluate(
-    async (path) => {
-      const { useTabStore } = await import('/src/stores/tab-store.ts')
-      useTabStore
-        .getState()
-        .openTab({ type: 'editor', title: '样机评测.md', icon: '📄', filePath: path })
-    },
-    join(workspace, '运营', '样机评测.md'),
-  )
-  await nav('视频创作')
+  // Seed via the same project service. The current sidebar creates in the default directory.
+  const createAndOpen = async (input) =>
+    page.evaluate(async (input) => {
+      const result = await window.cclinkStudio.mediaProjects.create(input)
+      if (!result.success) throw Error(result.error.message)
+      const { openVideo } = await import('/src/features/media-production/video-navigation.tsx')
+      await openVideo(input.workspacePath, result.project)
+      return result.project.id
+    }, input)
   const sidebar = page.locator('.promotional-video-sidebar')
-  await sidebar.waitFor({ timeout: 15_000 })
-  await sidebar.getByLabel('保存到').fill('运营/视频/样机 30 秒介绍')
-  await shot('1-form')
-  await sidebar.getByRole('button', { name: '从当前 Markdown 创建' }).click()
-  await page.locator('.video-creation-workspace').waitFor({ timeout: 20_000 })
+  const firstId = await createAndOpen({
+    workspacePath: workspace,
+    sourcePath: join(workspace, '运营', '样机评测.md'),
+    folder: '运营/视频/样机 30 秒介绍',
+    platform: 'douyin',
+    aspectRatio: '9:16',
+    targetDurationSeconds: 30,
+  })
+  await page.locator('.video-studio').waitFor({ timeout: 20000 })
+  await page.locator('.bound-video-title').waitFor()
+  const chat = () =>
+    page.evaluate(
+      async () =>
+        (await import('/src/stores/agent-store.ts')).useAgentStore.getState().activeConversationId,
+    )
+  const firstChat = await chat()
   const folder = join(workspace, '运营', '视频', '样机 30 秒介绍')
   assert(existsSync(join(folder, 'video-project.json')), '没有在选定的文件夹里创建工程')
   const stored = JSON.parse(await readFile(join(folder, 'video-project.json'), 'utf8'))
   assert(stored.source.path === '运营/样机评测.md', `稿件路径不是相对路径：${stored.source.path}`)
   assert(stored.workspaceRef.path === '.', '工作区路径不是相对的')
-  const row = await sidebar.locator('.promotional-video-project-item').first().textContent()
+  const row = await sidebar.locator('option[value="' + firstId + '"]').textContent()
   assert(row.includes('运营/视频/样机 30 秒介绍'), `侧栏没有显示位置：${row}`)
   await shot('1-created')
   step('1 新建视频时选保存位置，工程是项目里的可见文件夹', { stored: stored.source })
@@ -161,7 +171,9 @@ try {
   })
   await projectNode.click({ button: 'right' })
   await page.getByRole('menuitem', { name: /打开视频工程/ }).click()
-  await page.locator('.video-creation-workspace').waitFor({ timeout: 20_000 })
+  await page.locator('.video-studio').waitFor({ timeout: 20_000 })
+  await page.locator('.bound-video-title').waitFor()
+  assert((await chat()) === firstChat, '文件树重开未恢复工程会话')
   await shot('2-open-from-tree')
   step('2 文件树里显示工程文件夹，右键「打开视频工程」')
 
@@ -217,29 +229,29 @@ try {
   await page.getByText('样机评测.md', { exact: true }).first().click()
   const click = async (name) =>
     page.locator('.video-studio').getByRole('button', { name }).first().click({ timeout: 10000 })
-  await page.locator('[data-capability="video-creation"]').first().click({ timeout: 10000 })
-  await page.locator('.video-choices').waitFor({ timeout: 10000 })
-  await shot('4-start')
-  await click(/从零开始/)
-  await page.getByLabel('工程名称').fill('大纲演示')
-  await page.getByLabel('父目录').fill('宣发/新品')
-  await page.getByLabel('大纲', { exact: true }).fill('介绍蓝牙戒指\n展示电路板')
+  await (await sidebarEntry(page, '视频创作')).click({ timeout: 10000 })
   const outline = join(workspace, '宣发/新品/大纲演示/video-project.json')
-  assert(!existsSync(outline), '大纲尚未确认时写入了磁盘')
-  await shot('4-outline')
-  await click(/创建目录并进入下一步/)
-  await page.locator('.video-edit').waitFor({ timeout: 10000 })
+  const outlineId = await createAndOpen({
+    workspacePath: workspace,
+    title: '大纲演示',
+    parent: '宣发/新品',
+    platforms: ['bilibili'],
+    mutedCopy: true,
+    materials: [],
+    start: { kind: 'outline', sections: ['介绍蓝牙戒指', '展示电路板'] },
+  })
+  await page.locator('.bound-video-title').filter({ hasText: '大纲演示' }).waitFor()
+  assert((await chat()) !== firstChat, '不同工程共用了会话')
   assert(JSON.parse(await readFile(outline, 'utf8')).scenes.length === 2, '未保存大纲的两段')
-  await page.getByPlaceholder('输入这一段的字幕').fill('戒指 PCB')
+  await page.getByRole('tab', { name: /大纲/ }).click()
+  const field = page.locator('.vo-chapter-field textarea').first()
+  await field.fill('戒指 PCB')
   await click(/保存修改/)
-  await page.getByRole('button', { name: '已保存' }).waitFor()
-  await page.locator('.video-switcher button').click()
-  await page.locator('.video-existing').filter({ hasText: '大纲演示' }).click()
-  await page.locator('.video-edit').waitFor()
-  assert(
-    (await page.getByPlaceholder('输入这一段的字幕').inputValue()) === '戒指 PCB',
-    '未恢复字幕',
-  )
+  await page.getByRole('button', { name: /已保存/ }).waitFor()
+  await sidebar2.getByLabel('切换视频工程').selectOption(firstId)
+  await sidebar2.getByLabel('切换视频工程').selectOption(outlineId)
+  await page.getByRole('tab', { name: /大纲/ }).click()
+  assert((await field.inputValue()) === '戒指 PCB', '未恢复大纲')
   step('5 从大纲建工程并恢复编辑')
 
   const ffmpeg = process.env.CCLINK_MEDIA_FFMPEG_SMOKE
@@ -257,12 +269,15 @@ try {
       'libx264',
       input,
     ])
-    await page.locator('.video-switcher button').click()
-    await click(/从原始素材加工/)
-    await click(/原始录屏.mp4/)
-    assert(!existsSync(join(workspace, '视频', '原始录屏')), '确认前创建了工程')
-    await shot('5-footage')
-    await click(/创建工程目录并进入工作台/)
+    await createAndOpen({
+      workspacePath: workspace,
+      title: '原始录屏',
+      parent: '视频',
+      platforms: ['bilibili', 'douyin'],
+      mutedCopy: true,
+      materials: [],
+      start: { kind: 'footage', path: input },
+    })
     await page.locator('.video-frame video').waitFor({ timeout: 15000 })
     const videoDir = join(workspace, '视频', '原始录屏')
     const original = JSON.parse(await readFile(join(videoDir, 'video-project.json'), 'utf8'))
@@ -276,19 +291,35 @@ try {
       null,
       { timeout: 10000 },
     )
-    await page.getByLabel('播放位置').fill('1')
-    await click(/^分割$/)
-    await page.locator('.video-timeline button').nth(1).waitFor()
+    await page.getByLabel('全片播放进度').fill('1')
+    await click(/分割/)
+    await page.locator('.vtl-clip-card').nth(1).waitFor()
+    if (!(await page.locator('.video-inspector-drawer').isVisible())) await click(/片段微调/)
     await page.getByPlaceholder('输入这一段的字幕').fill('第二段')
     await click(/保存修改/)
     await page.getByRole('button', { name: '已保存' }).waitFor()
     await shot('6-edit')
-    await click(/导出发布包/)
-    await page
-      .locator('.video-version')
-      .filter({ hasText: /mp4$/ })
-      .nth(1)
-      .waitFor({ timeout: 90000 })
+    for (const count of [1, 2]) {
+      if (count === 2) {
+        await page.getByTitle('基于当前版本派生一个新平台 Tab').click()
+        await page.locator('.video-tab-meta').filter({ hasText: '9:16' }).waitFor()
+      }
+      await page
+        .locator('.video-tab-header')
+        .getByRole('button', { name: '导出', exact: true })
+        .click()
+      await page.getByRole('button', { name: '确认导出发布包' }).click()
+      await page.waitForFunction(
+        async ({ workspace, id, count }) => {
+          const result = await window.cclinkStudio.mediaRender.listTasks(workspace, id)
+          return (
+            result.success && result.tasks.filter((t) => t.status === 'succeeded').length === count
+          )
+        },
+        { workspace, id: original.id, count },
+        { timeout: 90000 },
+      )
+    }
     const result = await page.evaluate(
       async ({ workspace, id }) => window.cclinkStudio.mediaRender.listTasks(workspace, id),
       { workspace, id: original.id },
@@ -337,7 +368,8 @@ try {
     await launch()
     await nav('视频创作')
     await page.locator('.video-switcher select').selectOption(original.id)
-    await page.locator('.video-timeline button').nth(1).waitFor()
+    await page.locator('.vtl-clip-card').nth(1).waitFor()
+    if (!(await page.locator('.video-inspector-drawer').isVisible())) await click(/片段微调/)
     assert(
       (await page.getByPlaceholder('输入这一段的字幕').inputValue()) === '第二段',
       '重启未恢复选段',
@@ -350,7 +382,7 @@ try {
       await button('开始录制').click()
       await button('停止录制').waitFor({ timeout: 15000 })
       await page.waitForTimeout(900)
-      await page.locator('.video-timeline button').first().click()
+      await page.locator('.vtl-clip-card').first().click()
       await page.waitForTimeout(1200)
       await button('停止录制').click()
       await button('剪成演示视频').waitFor({ timeout: 15000 })

@@ -70,6 +70,14 @@ try {
   )
   assert(opened, `temporary workspace could not be opened: ${workspaceError}`)
 
+  const selection = () =>
+    page.evaluate(async () => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const state = useAgentStore.getState()
+      const chat = state.conversations[state.activeConversationId]
+      return { id: chat.id, title: chat.title, input: chat.input }
+    })
+  const ordinary = await selection()
   const project = await page.evaluate(
     async ({ workspacePath, sourcePath }) =>
       window.cclinkStudio.mediaProjects.create({
@@ -85,6 +93,8 @@ try {
   await page.evaluate(
     async ({ id, title, workspacePath }) => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      useUIStore.getState().showPanel('video-creation')
       useTabStore.getState().openTab({
         type: 'media-production',
         title,
@@ -96,31 +106,28 @@ try {
     { id: project.project.id, title: project.project.title, workspacePath },
   )
 
-  await page.locator('.video-creation-workspace').waitFor({ timeout: 15_000 })
-  await page.evaluate(async () => {
-    const { useUIStore } = await import('/src/stores/ui-store.ts')
-    useUIStore.getState().setAgentPanelMode('hidden')
+  const studioView = page.locator('.video-studio')
+  const banner = page.locator('.bound-video-title')
+  await studioView.waitFor({ timeout: 15000 })
+  await banner.filter({ hasText: project.project.title }).waitFor()
+  const first = await selection()
+  assert(first.id.startsWith('video-') && first.id !== ordinary.id, '工程没有切到专属会话')
+  const title = page.getByLabel('工程标题', { exact: true })
+  await title.fill('视频创作联测')
+  await title.press('Enter')
+  await banner.filter({ hasText: '视频创作联测' }).waitFor()
+  assert((await selection()).title === '视频 · 视频创作联测', '保存后会话名未同步')
+  await page.getByRole('tab', { name: /大纲/ }).click()
+  const summary = page.locator('.vo-chapter-field textarea').first()
+  await summary.fill('用一篇稿件，讲清楚产品的故事。')
+  await studioView.getByRole('button', { name: '保存修改' }).click()
+  await studioView.getByRole('button', { name: /已保存/ }).waitFor()
+  await studioView.getByRole('button', { name: /让 Agent 调整大纲/ }).click()
+  await page.waitForFunction(async () => {
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    return useAgentStore.getState().input.includes('大纲')
   })
-  await page.setViewportSize({ width: 1680, height: 1050 })
-  await page.getByLabel('第 1 段口播', { exact: true }).fill('如果有一天，还能与未来的自己对话呢？')
-  await page.getByRole('button', { name: '添加段落' }).click()
-  await page
-    .getByLabel('第 2 段口播', { exact: true })
-    .fill('用手机留下声音、面容和故事。这是关于记忆的一次实验。')
-  await page.getByLabel('上移第 2 段').click()
-  assert(
-    (await page.getByLabel('第 1 段口播', { exact: true }).inputValue()).startsWith('用手机'),
-    'paragraph reorder failed',
-  )
-  await page.getByLabel('下移第 1 段').click()
-  await page.getByRole('button', { name: '添加段落' }).click()
-  await page.getByLabel('删除第 3 段').click()
-  await page.getByLabel('改写要求').fill('第一人称，自然克制，不夸大已经实现的能力。')
-  await page.getByRole('button', { name: '确认口播并保存', exact: true }).click()
-  await page.getByRole('button', { name: '再次确认并保存' }).waitFor()
-  await page.getByRole('button', { name: 'AI 生成口播', exact: false }).click()
-  await page.getByRole('dialog', { name: '确认口播生成' }).waitFor()
-  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await page.screenshot({ path: join(runDir, 'video-creation-01-script.png') })
   // W5a: a new project is a visible folder in the project, next to the article.
   const projectDir = project.location?.directory
   assert(
@@ -130,114 +137,14 @@ try {
     `project is not in a visible project folder: ${JSON.stringify(project.location)}`,
   )
   const newFile = join(projectDir, 'video-project.json')
-  const narrationSaved = JSON.parse(await readFile(newFile, 'utf8'))
+  const saved = JSON.parse(await readFile(newFile, 'utf8'))
   assert(
-    narrationSaved.narration.confirmedRevision === narrationSaved.narration.revision,
-    'confirmed narration not saved',
-  )
-  assert(
-    narrationSaved.scenes[0].narration === project.project.scenes[0].narration,
-    'new narration mutated legacy scenes',
-  )
-  assert(
-    (await readFile(join(projectDir, 'script/narration.md'), 'utf8')).includes('未来的自己'),
-    'readable narration copy missing',
-  )
-  await page.reload()
-  await page.getByRole('button', { name: '再次确认并保存' }).waitFor({ timeout: 20_000 })
-  assert(
-    (await page.getByLabel('第 1 段口播', { exact: true }).inputValue()).includes('未来的自己'),
-    'narration did not restore',
-  )
-
-  // Test fixture only: seed an Agent-shaped persisted proposal; no real model call or billing.
-  const proposalId = '11111111-1111-4111-8111-111111111111'
-  narrationSaved.narration.proposal = {
-    id: proposalId,
-    baseNarrationRevision: narrationSaved.narration.revision,
-    segments: [
-      { id: '22222222-2222-4222-8222-222222222222', text: '把今天的声音和故事，留给未来的自己。' },
-      { id: '33333333-3333-4333-8333-333333333333', text: '用手机开始记录，让记忆多一个入口。' },
-    ],
-    createdAt: Date.now(),
-  }
-  narrationSaved.narration.generation = {
-    id: proposalId,
-    status: 'succeeded',
-    mode: 'generate',
-    inputRevision: narrationSaved.narration.revision,
-    startedAt: Date.now(),
-    finishedAt: Date.now(),
-    error: null,
-  }
-  await writeFile(newFile, JSON.stringify(narrationSaved))
-  await page.reload()
-  await page.getByRole('button', { name: '采用这份口播' }).waitFor({ timeout: 20_000 })
-  await page.getByRole('button', { name: '采用这份口播' }).click()
-  assert(
-    (await page.getByLabel('第 1 段口播', { exact: true }).inputValue()).startsWith('把今天'),
-    'proposal adoption failed',
-  )
-  await page.getByRole('button', { name: '确认口播并保存', exact: true }).click()
-  await page.getByRole('button', { name: '再次确认并保存' }).waitFor()
-  assert(
-    await page.getByRole('button', { name: '采用这份口播' }).isDisabled(),
-    'stale proposal should be disabled',
-  )
-  await page.locator('.vc-content').evaluate((el) => el.scrollTo({ top: 0 }))
-  await page.evaluate(async () => {
-    const { useUIStore } = await import('/src/stores/ui-store.ts')
-    useUIStore.getState().showPanel('video-creation')
-  })
-  await page.screenshot({ path: join(runDir, 'video-creation-01-script.png') })
-  assert(
-    await page.getByRole('button', { name: /进入剪辑工作台/ }).isEnabled(),
-    '确认口播后无法进入剪辑',
+    saved.title === '视频创作联测' && saved.scenes[0].narration.includes('一篇稿件'),
+    '大纲和标题未保存',
   )
   await page.setViewportSize({ width: 960, height: 900 })
-  assert(
-    !(await page
-      .locator('.video-creation-workspace')
-      .evaluate((el) => el.scrollWidth > el.clientWidth + 2)),
-    'narrow narration page overflow',
-  )
   await page.screenshot({ path: join(runDir, 'video-creation-narrow.png') })
-  await page.setViewportSize({ width: 1440, height: 920 })
-  await page.getByRole('button', { name: /进入剪辑工作台/ }).click()
-  await page.locator('.video-edit').waitFor({ timeout: 15000 })
-  assert(
-    (await page.getByLabel('口播', { exact: true }).inputValue()).startsWith('把今天'),
-    '未带入确认口播',
-  )
-  await page.getByLabel('口播', { exact: true }).fill('用一篇稿件，讲清楚产品的故事。')
-  await page.getByPlaceholder('输入这一段的字幕').fill('用一篇稿件，讲清楚产品的故事')
-  await page.locator('.video-settings summary').filter({ hasText: '分镜与素材生成' }).click()
-  assert(
-    await page.getByRole('button', { name: 'AI 生成分镜' }).isVisible(),
-    'Agent proposal action missing',
-  )
-  assert(
-    await page.getByRole('button', { name: '添加素材' }).isVisible(),
-    'local footage import missing',
-  )
-  await page.getByRole('button', { name: 'AI 生成', exact: true }).click()
-  assert(
-    await page.getByRole('button', { name: '生成图片' }).isVisible(),
-    'image generation action missing',
-  )
-  assert(
-    await page.getByRole('button', { name: '生成视频' }).isVisible(),
-    'video generation action missing',
-  )
-  await page.locator('.video-settings summary').filter({ hasText: '声音与品牌' }).click()
-  assert(
-    await page.getByRole('button', { name: '导入旁白音频' }).isVisible(),
-    'narration import missing',
-  )
-  assert(
-    await page.getByRole('button', { name: '导入背景音乐' }).isVisible(),
-    'music import missing',
-  )
+  await page.setViewportSize({ width: 1680, height: 1050 })
   // Exercise the real asset service; the native file picker is outside CDP.
   const audioPath = join(workspacePath, 'voice.wav')
   const sampleRate = 8000
@@ -268,8 +175,6 @@ try {
   )
   assert(imported.success, 'real audio asset import failed')
   // Add the imported asset to the persisted draft, then reopen using the existing tab store.
-  await page.getByRole('button', { name: '保存修改' }).click()
-  await page.getByRole('button', { name: '已保存' }).waitFor()
   const seeded = await page.evaluate(
     async ({ workspacePath, projectId, asset }) => {
       const loaded = await window.cclinkStudio.mediaProjects.get(workspacePath, projectId)
@@ -285,69 +190,55 @@ try {
   )
   assert(seeded.success, 'audio fixture persistence failed')
   await page.reload()
-  await page.locator('.video-edit').waitFor({ timeout: 20000 })
-  await page.locator('.video-settings summary').filter({ hasText: '声音与品牌' }).click()
-  await page.getByLabel('旁白音频', { exact: true }).selectOption(imported.asset.id)
-  await page.getByLabel('背景音乐', { exact: true }).selectOption(imported.asset.id)
-  await page.getByRole('button', { name: '已保存' }).waitFor()
-  await page.getByLabel('背景音量').press('Home')
-  for (let index = 0; index < 12; index++) await page.getByLabel('背景音量').press('ArrowRight')
-  await page.getByRole('button', { name: /剪辑预览/ }).click()
-  await page.getByRole('button', { name: '已保存' }).waitFor()
-  assert(await page.getByLabel('品牌 Logo').isVisible(), 'Logo setting missing')
-  assert(
-    await page
-      .getByLabel(/背景音乐/)
-      .first()
-      .isVisible(),
-    'music setting missing',
+  await banner.filter({ hasText: '视频创作联测' }).waitFor({ timeout: 20000 })
+  assert((await selection()).id === first.id, '重开工程更换了会话')
+  const rail = page.locator('.video-rail-v2')
+  if (!(await rail.getByLabel('背景音乐').isVisible()))
+    await rail.locator('.video-collapse-toggle').click()
+  await rail.getByLabel('背景音乐').selectOption(imported.asset.id)
+  await page.waitForFunction(
+    async ({ path, id }) => {
+      const result = await window.cclinkStudio.mediaProjects.get(path, id)
+      return (
+        result.success &&
+        result.project.renderSettings?.musicAssetId ===
+          result.project.assets.find((a) => a.kind === 'audio')?.id
+      )
+    },
+    { path: workspacePath, id: project.project.id },
   )
-
-  const exportButton = page.getByRole('button', { name: '导出发布包' })
-  const runtime = await page.evaluate(() => window.cclinkStudio.mediaRender.getRuntimeStatus())
-  assert(runtime.success, 'runtime status unavailable')
-  assert(await exportButton.isDisabled(), 'exported despite missing visual assets')
-  if (!runtime.runtime.available) {
-    const exportReason = await exportButton.getAttribute('title')
-    assert(exportReason?.includes('FFmpeg'), 'export degradation reason is not visible')
-  }
-
-  await page.getByLabel('结尾 CTA').fill('现在就试试')
-  await page.getByRole('button', { name: '保存修改' }).click()
-  await page.getByRole('button', { name: '已保存' }).waitFor({ timeout: 10_000 })
-  const persisted = await page.evaluate(
-    ({ workspacePath, projectId }) =>
-      window.cclinkStudio.mediaProjects.get(workspacePath, projectId),
-    { workspacePath, projectId: project.project.id },
-  )
-  assert(
-    persisted.success && persisted.project.brief.brand.callToAction === '现在就试试',
-    'saved media project did not persist',
-  )
-  assert(
-    persisted.project.scenes[0].narration === '用一篇稿件，讲清楚产品的故事。',
-    'script did not persist',
-  )
-  assert(
-    persisted.project.renderSettings.narrationAssetId === imported.asset.id,
-    'narration did not persist',
-  )
-  assert(persisted.project.renderSettings.musicVolume === 0.12, 'music volume did not persist')
-  assert(
-    persisted.project.narration.segments[0].text === persisted.project.scenes[0].narration,
-    '口播与统一工作台不同步',
-  )
-  assert(
-    persisted.project.versions[0].scenes[0].id === project.project.scenes[0].id,
-    '未保留原稿分镜',
-  )
+  const oldVersion = await banner.locator('span').innerText()
+  await rail.getByTitle('基于当前版本派生一个新迭代 Tab').click()
+  await page.waitForFunction((value) => {
+    const chip = document.querySelector('.bound-video-title span')
+    return chip && chip.innerText !== value
+  }, oldVersion)
+  assert((await selection()).id === first.id, '派生版本更换了会话')
+  await page.evaluate(async (path) => {
+    const { createQuickVideoProject } =
+      await import('/src/features/media-production/video-navigation.tsx')
+    await createQuickVideoProject(path)
+  }, workspacePath)
+  await banner.filter({ hasText: '新建视频' }).waitFor()
+  const second = await selection()
+  assert(second.id !== first.id && second.id !== ordinary.id, '不同工程复用了会话')
+  await page.evaluate(async (path) => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    useTabStore
+      .getState()
+      .openTab({ type: 'editor', title: 'launch.md', icon: '📄', filePath: path })
+  }, sourcePath)
+  await banner.waitFor({ state: 'detached' })
+  assert((await selection()).id === ordinary.id, '普通会话未恢复')
+  await page.getByRole('combobox', { name: '切换视频工程' }).selectOption(project.project.id)
+  await banner.filter({ hasText: '视频创作联测' }).waitFor()
   await page.screenshot({ path: join(runDir, 'video-audio.png') })
   const overflow = await page
     .locator('.video-studio')
     .evaluate((el) => el.scrollWidth > el.clientWidth + 2)
   assert(!overflow, 'workflow overflows its pane')
   console.log(
-    `Media workflow smoke passed: independent narration edit/reorder/delete/confirm/reopen, persisted candidate fixture adoption/staleness, unified editor entry, responsive screenshots, and single editor and audio persistence. No live model call. Screenshots: ${runDir}`,
+    `Media workflow smoke passed: project binding, rename, outline, draft prefill, audio, version and ordinary chat restoration. Screenshots: ${runDir}`,
   )
 } catch (error) {
   const failedPage = browser?.page

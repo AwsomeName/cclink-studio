@@ -1,7 +1,6 @@
 import { UpdateInstallationRow } from '../update/UpdateInstallationRow'
 import { revealSettingsItem } from './settings-navigation'
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
-import { OwnerSettings } from '../../features/owner/owner-settings'
 import { BrowserAutomationSettings } from './BrowserAutomationSettings'
 import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
@@ -10,8 +9,6 @@ import { SettingsSyncDiagnosticsView } from './SettingsSyncDiagnosticsView'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
-import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
-import { notifyAgentRolesChanged } from '../../features/agent-profiles/use-agent-profiles'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AppSettings, CadBackend } from '@shared/ipc/settings'
@@ -105,10 +102,8 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'connections', label: '素材与云服务', group: '模型与服务', icon: IconLink },
   { id: 'compute-slots', label: '运行时额度', group: '模型与服务', icon: IconMonitor },
   { id: 'model-usage', label: '模型用量', group: '模型与服务', icon: IconDatabase },
-  { id: 'roles', label: '角色', group: 'Agent', icon: IconRobot },
   { id: 'agent-models', label: 'Agent 与模型', group: 'Agent', icon: IconRobot },
   { id: 'agent-capabilities', label: 'Agent 行为与工具', group: 'Agent', icon: IconRobot },
-  { id: 'owner-defaults', label: 'Bot 全局默认', group: 'Agent', icon: IconRobot },
   { id: 'web-accounts', label: '网站与账号', group: '账号与数据', icon: IconGlobe },
   { id: 'personal-wechat', label: '个人微信', group: '账号与数据', icon: IconConversation },
   { id: 'data-connections', label: '数据源连接', group: '账号与数据', icon: IconDatabase },
@@ -372,9 +367,7 @@ export function SettingsPage({
   const settings = useSettingsStore((state) => state.settings)
   const syncDiagnostics = useSettingsStore((state) => state.syncDiagnostics)
   const fileSyncCounters = useSettingsStore((state) => state.fileSyncCounters)
-  const rolesSyncRev = fileSyncCounters['roles.json'] ?? 0
   const mcpSyncRev = fileSyncCounters['mcp-servers.json'] ?? 0
-  const botDefaultsSyncRev = fileSyncCounters['bot-defaults.json'] ?? 0
   const remoteHostsSyncRev = fileSyncCounters['remote-and-hosts.json'] ?? 0
   const dataCloudSyncRev = fileSyncCounters['data-and-cloud.json'] ?? 0
   const modelsSyncRev = fileSyncCounters['models-and-providers.json'] ?? 0
@@ -494,10 +487,6 @@ export function SettingsPage({
     connectionBusy || serviceFormBusy || credentialBusy || secretBusy || claudeRuntimeBusy
   const [providerSyncRev, setProviderSyncRev] = useState(0)
   const [connectionsSyncRev, setConnectionsSyncRev] = useState(0)
-
-  useEffect(() => {
-    if (rolesSyncRev > 0) notifyAgentRolesChanged()
-  }, [rolesSyncRev])
 
   useEffect(() => {
     if (mcpSyncRev > 0) void refreshMcp().catch(() => undefined)
@@ -927,7 +916,6 @@ export function SettingsPage({
         'components',
         'model-usage',
         'compute-slots',
-        'owner-defaults',
         'connections',
         'provider-keys',
         'agent-models',
@@ -938,7 +926,6 @@ export function SettingsPage({
         'studio-pairing',
         'web-accounts',
         'personal-wechat',
-        'roles',
       ].includes(activeSection) && (
         <div className="settings-header">
           <h2>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label}</h2>
@@ -970,15 +957,6 @@ export function SettingsPage({
         </section>
       )}
       {activeSection === 'personal-wechat' && <WechatSettings />}
-      {activeSection === 'roles' && (
-        <section className="settings-section">
-          <h2>角色</h2>
-          <p className="settings-description">
-            复用原角色库。角色用于会话与任务，不改变当前项目类型。
-          </p>
-          <AgentRolesSidebar key={rolesSyncRev} />
-        </section>
-      )}
       {activeSection === 'data-connections' && (
         <section className="settings-section">
           <h2>数据源连接</h2>
@@ -1120,11 +1098,6 @@ export function SettingsPage({
         </section>
       )}
 
-      {activeSection === 'owner-defaults' && (
-        <div className="owner-dialog own-global-defaults">
-          <OwnerSettings key={botDefaultsSyncRev} />
-        </div>
-      )}
       {activeSection === 'components' && (
         <ComponentManagementSettings
           focusHost={location.hostTarget === 'component'}

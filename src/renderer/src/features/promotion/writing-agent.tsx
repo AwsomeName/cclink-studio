@@ -4,34 +4,39 @@ import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-sessi
 import { notifyPromotionFiles } from './promotion-store'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { bindRemote, storageKey } from './remote-session'
-import { useUIStore } from '../../stores/ui-store'
 import { useLayoutEffect, useState } from 'react'
 import { manuscriptPath, platforms, type WritingTabRef } from '@shared/promotion-writing'
 import type { ProjectRef } from '@shared/workspace-ref'
-import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
-import { useAgentStore } from '../../stores/agent-store'
+import { useBoundTabAgent } from '../agent-conversations/use-bound-tab-agent'
 import { useTabStore } from '../../stores/tab-store'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
+  useWorkspaceStore,
 } from '../../stores/workspace-store'
-import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
-import { selectProjectConversation } from '../agent-conversations/project-conversations'
 import { useWritingContext } from './writing-context'
 
 export function useWritingAgent(
   ref: ProjectRef,
   tabId: string,
-  w: WritingTabRef,
+  w: WritingTabRef | undefined,
   topic: string,
-  conversationId: string,
+  conversationId?: string,
 ) {
-  const selected = useAgentStore((s) => s.activeConversationId)
-  const archived = useAgentStore((s) => s.conversations[conversationId]?.archivedAt)
+  const local = useBoundTabAgent({
+    ref: w ? ref : undefined,
+    tabId,
+    id: conversationId,
+    title: w ? (platforms[w.platformId].name + ' · ' + topic).slice(0, 80) : '',
+  })
+  const committing = useWorkspaceStore((s) => s.committing)
+  const generation = useWorkspaceStore((s) => s.generation)
   const [error, setError] = useState('')
-  const { mode, platformId } = w
-  const folder = manuscriptPath(w)
+  const mode = w?.mode
+  const platformId = w?.platformId
+  const folder = w && manuscriptPath(w)
   useLayoutEffect(() => {
+    if (committing || !conversationId || !mode || !platformId || !folder) return
     const target = captureActiveWorkspaceTarget()
     let live = true
     const current = () =>
@@ -61,28 +66,7 @@ export function useWritingAgent(
         setError('')
         return
       }
-      const agent = useAgentStore.getState()
-      const chat = agent.conversations[conversationId]
-      if (!chat) {
-        agent.createConversation({
-          id: conversationId,
-          runtime: createConversationRuntimeForWorkspace(ref),
-          activate: false,
-        })
-        agent.renameConversation(
-          conversationId,
-          (platforms[platformId].name + ' · ' + topic).slice(0, 80),
-        )
-      } else if (chat.archivedAt) {
-        await agent.restoreArchivedConversation(conversationId, {
-          archivedAt: chat.archivedAt,
-          updatedAt: chat.updatedAt,
-          activate: false,
-        })
-      }
-      if (!current()) return
-      if (!selectProjectConversation(ref, undefined, conversationId))
-        throw Error('未能恢复此稿件的专属会话')
+      if (local?.phase !== 'ready' || local.conversationId !== conversationId) return
       setError('')
       useWritingContext.setState(
         { tabId, workspacePath: ref.path, conversationId, topic, platformId, mode, folder },
@@ -96,11 +80,11 @@ export function useWritingAgent(
       live = false
       if (useWritingContext.getState()?.tabId === tabId) useWritingContext.setState(null, true)
     }
-  }, [ref, tabId, conversationId, topic, platformId, mode, folder, selected, archived])
+  }, [ref, tabId, conversationId, topic, platformId, mode, folder, local, committing, generation])
   // Ordinary edits typed into the bound remote chat have no button receipt.
   // Refresh from disk on a terminal event without inferring what the agent wrote.
   useLayoutEffect(() => {
-    if (ref.kind !== 'remote') return
+    if (!folder || ref.kind !== 'remote') return
     const bound = () => {
       const context = useWritingContext.getState()
       if (context?.tabId === tabId && context.remote && sameWorkspaceIdentity(context.remote, ref))
@@ -130,22 +114,6 @@ export function useWritingAgent(
       )
         notifyPromotionFiles()
     })
-  }, [ref, tabId])
-  return error
+  }, [ref, tabId, folder])
+  return ref.kind === 'remote' ? error : (local?.error ?? '')
 }
-
-// Keep the previous composer inaccessible while a new folder or its history is loading.
-registerAgentPanelSurface({
-  id: 'promotion-writing',
-  useClaim() {
-    const tabId = useTabStore(
-      (s) => s.tabs.find((t) => t.id === s.activeTabId && t.type === 'promotion' && t.writing)?.id,
-    )
-    const center = useUIStore((s) => s.agentPanelMode === 'center')
-    const context = useWritingContext()
-    const selected = useAgentStore((s) => s.activeConversationId)
-    if (center || !tabId || (context?.tabId === tabId && context.conversationId === selected))
-      return null
-    return () => <p className="project-panel-empty">正在核对稿件专属会话…</p>
-  },
-})

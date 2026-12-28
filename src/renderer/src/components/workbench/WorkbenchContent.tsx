@@ -11,7 +11,6 @@ import {
 import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSettingsForm'
 import { StudioHome } from '../../features/workspace-open/StudioHome'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
-import { OwnerTabView } from '../../features/owner/owner-panel'
 import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-controls'
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
@@ -90,7 +89,6 @@ import {
   isNativeEditableInputTarget,
 } from '../../features/context-actions/context-menu-trigger'
 import { ScheduledTaskTab } from '../../features/scheduled-tasks/ScheduledTaskTab'
-import { AgentRoleDetailTab } from '../../features/agent-roles/AgentRoleDetailTab'
 import { RemoteFileViewer } from '../../features/cclink-remote/RemoteFileViewer'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { PartView } from '../../features/part/PartView'
@@ -335,7 +333,6 @@ export function WorkbenchContent({
                   />
                 </main>
               )}
-            {activeTab.type === 'agent-role' && <AgentRoleDetailTab tab={activeTab} />}
             {activeTab.type === 'remote-file' && activeTab.remoteFile && (
               <RemoteFileViewer
                 key={JSON.stringify([
@@ -429,7 +426,6 @@ export function WorkbenchContent({
               )}
             {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
             {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}
-            {activeTab.type === 'owner' && <OwnerTabView key={activeTab.id} tab={activeTab} />}
             {activeTab.type === 'part' && (
               <PartView
                 key={activeTab.id}

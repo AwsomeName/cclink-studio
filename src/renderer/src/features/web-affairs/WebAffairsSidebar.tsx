@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { WebAffairProjectSnapshot } from '@shared/web-affairs/web-affair-types'
+import { runningAffairTab } from '../running-work/workspace-work'
+import type { WebAffair, WebAffairProjectSnapshot } from '@shared/web-affairs/web-affair-types'
 import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores'
 import { getStaleWebAffairTabIds } from './web-affair-tab-reconciliation'
@@ -63,21 +64,13 @@ export function WebAffairsSidebar({
 
   const sortedAffairs = useMemo(
     () =>
-      [...(affairs?.affairs ?? [])]
-        .filter((affair) => affair.kind === 'generic' || affair.kind === 'image-research')
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+      [...(affairs?.affairs ?? [])].sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt),
+      ),
     [affairs],
   )
 
-  const openAffair = (affairId: string, affairTitle: string): void => {
-    openTab({
-      type: 'web-affair',
-      title: affairTitle,
-      icon: '📋',
-      webAffair: { affairId },
-      workspaceRef,
-    })
-  }
+  const openAffair = (affair: WebAffair) => openTab(runningAffairTab(workspaceRef, affair))
 
   const claimLegacyAffair = async (affairId: string): Promise<void> => {
     setSaving(true)
@@ -93,7 +86,7 @@ export function WebAffairsSidebar({
       }
       setConfirmClaimId(null)
       await reload()
-      openAffair(result.data.id, result.data.title)
+      openAffair(result.data)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -178,7 +171,7 @@ export function WebAffairsSidebar({
               type="button"
               className="web-affair-row"
               key={affair.id}
-              onClick={() => openAffair(affair.id, affair.title)}
+              onClick={() => openAffair(affair)}
             >
               <span className="web-affair-row-title">
                 <strong>{affair.title}</strong>

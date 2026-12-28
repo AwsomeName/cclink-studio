@@ -1,3 +1,4 @@
+import { panelForStage } from './promotion-stages'
 import { remoteWriting } from './remote-commands'
 import { revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { useEffect } from 'react'
@@ -65,8 +66,7 @@ export function writingOverview(ref: ProjectRef) {
 export function openManuscript(ref: ProjectRef, draft: Manuscript, title: string) {
   revealTabFromConversation()
   const ui = useUIStore.getState()
-  ui.showPanel('promotion')
-  ui.setPromotionStage('drafts')
+  ui.showPanel(panelForStage('drafts'))
   useTabStore.getState().openTab({
     type: 'promotion',
     promotionStage: 'drafts',
@@ -83,6 +83,8 @@ export interface Handoff {
 }
 export const handoffEvent = 'promotion:manuscript-ready'
 interface WritingState {
+  sourceAsset?: Pick<PromotionAsset, 'name' | 'revision' | 'outdated'> & { folder: string }
+  clearSource: (expected?: WritingState['sourceAsset']) => void
   assetRevision: number
   index?: WritingIndex
   topicId?: string
@@ -143,6 +145,9 @@ function createWriting(ref: ProjectRef, generation: number, ownerRevision: numbe
     return {
       busy: false,
       assetRevision: 0,
+      clearSource: (expected) => {
+        if (!expected || get().sourceAsset === expected) set({ sourceAsset: undefined })
+      },
       node: 0,
       point: (node, caret) => set({ node, caret }),
       async refresh(writing) {
@@ -180,8 +185,7 @@ function createWriting(ref: ProjectRef, generation: number, ownerRevision: numbe
         const draft = get().index?.drafts.find((d) => d.topicId === topicId)
         if (draft) open(draft)
         else {
-          useUIStore.getState().showPanel('promotion')
-          useUIStore.getState().setPromotionStage('drafts')
+          useUIStore.getState().showPanel(panelForStage('drafts'))
           writingOverview(ref)
         }
       },
@@ -306,8 +310,7 @@ function createWriting(ref: ProjectRef, generation: number, ownerRevision: numbe
         }
         set({ handoff })
         const ui = useUIStore.getState()
-        ui.showPanel('promotion')
-        ui.setPromotionStage('publish')
+        ui.showPanel(panelForStage('publish'))
         window.dispatchEvent(new CustomEvent(handoffEvent, { detail: handoff }))
       },
     }
@@ -316,8 +319,19 @@ function createWriting(ref: ProjectRef, generation: number, ownerRevision: numbe
 
 const useProjection = createPromotionProjection(createWriting)
 
+export function selectWritingAsset(
+  ref: ProjectRef,
+  folder: string,
+  { name, revision, outdated }: PromotionAsset,
+) {
+  useProjection.getStore(ref).setState({ sourceAsset: { folder, name, revision, outdated } })
+  useUIStore.getState().showPanel(panelForStage('drafts'))
+  writingOverview(ref)
+}
+
 export function selectScheduledWriting(ref: ProjectRef, id: string) {
   const state = useProjection.getStore(ref).getState()
+  state.clearSource()
   state.choose(scheduledWritingId(id))
 }
 

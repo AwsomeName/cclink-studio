@@ -234,10 +234,6 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           },
           onLocalClaudeRateLimit: (info) => runtime.localClaudeQuota?.record(info),
           usageLedgerService: runtime.usageLedgerService ?? undefined,
-          roleRegistry: runtime.agentRoleRegistry ?? undefined,
-          refreshOwnerSessionSnapshots: async (key) => {
-            await runtime.workspaceStateService?.refreshOwnerSessionSnapshots(key)
-          },
           runtimeStateStore: runtime.agentRuntimeStateStore,
         },
       )
@@ -247,7 +243,6 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         (globalThis as { __cclinkSmoke?: unknown }).__cclinkSmoke = {
           agentBridge: runtime.agentBridge,
         }
-      if (runtime.ownerIdentity) runtime.agentBridge.setOwnerIdentity(runtime.ownerIdentity)
       runtime.botSupervisor?.attach(runtime.agentBridge)
       if (runtime.workTaskAgentBinding) {
         runtime.agentBridge.setWorkTaskHook(runtime.workTaskAgentBinding)

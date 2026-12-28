@@ -22,10 +22,6 @@ vi.mock('../../features/workspace-open/workspace-open-controller', () => ({
 vi.mock('../../features/agent-conversations/conversation-workbench', () => ({
   openConversationInWorkbench: vi.fn(),
 }))
-vi.mock('../../features/owner/owner-attention', () => ({
-  useOwnerAttention: () => ({ ...fixture, owners: [], bots: [] }),
-}))
-vi.mock('../../features/owner/use-affair-selection', () => ({ useAffairSelection: () => ({}) }))
 vi.mock('../../features/context-actions/context-menu-store', () => ({
   useContextMenuStore: { getState: () => ({ open: false }) },
 }))

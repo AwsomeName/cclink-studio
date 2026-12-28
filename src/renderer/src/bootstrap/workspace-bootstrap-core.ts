@@ -1,6 +1,5 @@
 import type { AppSettings } from '@shared/ipc/settings'
 import type { DefaultWorkspaceResult, WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
-import type { WorkspaceRef } from '@shared/workspace-ref'
 import { summarizeWorkspaceConversationSnapshot } from '@shared/workspace-conversation-diagnostics'
 import { workspaceRefFromKey } from '../utils/conversation-workspace'
 import {
@@ -30,7 +29,6 @@ export interface WorkspaceBootstrapDeps extends WorkspaceRestoreSink {
     hydrate: (sections: Record<string, unknown>) => void
     complete: () => Promise<void>
   }
-  restoreAffairSelection?: (id: unknown, ref: WorkspaceRef) => void | Promise<void>
   getHydratedAgentConversations?: () => unknown
   initWorkspace: (
     workspacePath: string | null,
@@ -130,11 +128,6 @@ export async function restoreWorkspaceState(
       hydrateLayout: (value) =>
         layoutRestore ? layoutRestore.hydrate(sections) : deps.hydrateLayout(value),
     })
-    try {
-      await deps.restoreAffairSelection?.(plan.selection, workspaceRef)
-    } catch (error) {
-      deps.warn('[WorkspaceBootstrap] 旧交办选择迁移失败:', error)
-    }
     const hydratedConversationSummary = summarizeWorkspaceConversationSnapshot(
       deps.getHydratedAgentConversations?.() ?? scopedAgentSnapshot.value,
     )

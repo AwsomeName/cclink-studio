@@ -60,7 +60,6 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 | 区域     | Target                                            | Renderer owner                  | 结论                               |
 | -------- | ------------------------------------------------- | ------------------------------- | ---------------------------------- |
-| Bot 看板、交办列表（本项目 / 全部）、主聊天「找你的事」 | `owner-affair` | `use-affair-selection.tsx` | 多选后按 ID 复核可见范围和负责人，将引用挂入当前会话，由用户发送 |
 | 数据源   | `data-source` / `data-collection` / `saved-query` | `DataSourcesPanel.tsx`          | 只读查询、稳定标识和连接状态       |
 | 数据记录 | `data-record`                                     | `DataSourceQueryTab.tsx`        | 复制当前记录、挂载但不自动发送     |
 | 硬件生产 | `production`                                      | `HardwareProductionSection.tsx` | 扫描、检查、本地报告；不下单       |

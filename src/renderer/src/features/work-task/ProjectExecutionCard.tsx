@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { describeLongtermSchedule } from '@shared/work-task/longterm-task-file'
 import type {
   ProjectExecution,
   ProjectAdvance,
@@ -18,9 +17,6 @@ export const executionLabels = {
   done: '已完成',
 }
 export function executionLabel(run: ProjectExecution) {
-  const p = run.period
-  if (p && (run.status === 'ready' || run.status === 'done') && p.enabled && !run.blocked)
-    return '周期值守中'
   return executionLabels[run.status]
 }
 export function ProjectExecutionCard({
@@ -63,9 +59,6 @@ export function ProjectExecutionCard({
       setPending(false)
     }
   }
-  const period = run.period
-  const resume = period?.rounds[0] && period.rounds[0].status !== 'done'
-  const locked = pending || disabled || period?.pending || !!run.blocked
   const card = (
     <section className="affair-decision" aria-label="交办推进" data-status={run.status}>
       <strong>
@@ -84,67 +77,6 @@ export function ProjectExecutionCard({
           ? '等待在途调用结束，不再派发新动作。'
           : (run.blocked ?? run.message)}
       </div>
-      {period && (
-        <>
-          <div>
-            {describeLongtermSchedule(period.schedule)} · {period.schedule.timezone} ·{' '}
-            {period.enabled ? '本机已启用' : '本机未启用'}
-          </div>
-          {period.enabled && period.nextRunAt && !period.changed && (
-            <div>
-              下次触发　
-              {new Date(period.nextRunAt).toLocaleString(undefined, {
-                timeZone: period.schedule.timezone,
-              })}
-            </div>
-          )}
-          <div>
-            每轮只向模型提供已保存的目标、方案和这些文件的最新内容　
-            {run.sources.join('、') || '暂无资料'}
-          </div>
-          {period.latest && <small>最近调度　{period.latest}</small>}
-          {period.issue && <strong>待你决定 · {period.issue}</strong>}
-          <div className="affair-actions">
-            {period.issue ? (
-              <button
-                className="primary"
-                disabled={pending || disabled || period.pending}
-                onClick={() => void advance('resolve')}
-              >
-                已处理异常
-              </button>
-            ) : (
-              !running &&
-              (resume ? (
-                <button className="primary" disabled={locked} onClick={() => void advance('auto')}>
-                  确认并继续本轮
-                </button>
-              ) : (
-                <>
-                  <button disabled={locked} onClick={() => void advance('trial')}>
-                    立即试跑一轮
-                  </button>
-                  {(!period.enabled || period.changed) && (
-                    <button
-                      className="primary"
-                      disabled={locked}
-                      onClick={() => void advance('enable')}
-                    >
-                      {period.changed ? '确认更新并启用' : '在本机启用'}
-                    </button>
-                  )}
-                </>
-              ))
-            )}
-            {period.enabled && (
-              <button disabled={pending} onClick={() => void advance('disable')}>
-                暂停定时
-              </button>
-            )}
-            {run.report && <button onClick={openReport}>查看报告</button>}
-          </div>
-        </>
-      )}
       {run.code?.merging && (
         <button disabled={disabled || pending} onClick={() => void advance('reconcile')}>
           核对合入结果
@@ -186,8 +118,7 @@ export function ProjectExecutionCard({
           </div>
         </>
       )}
-      {!period &&
-        !running &&
+      {!running &&
         run.status !== 'done' &&
         run.status !== 'approval' &&
         !run.code?.merging &&
@@ -214,7 +145,7 @@ export function ProjectExecutionCard({
                 <div>发送给模型的只读资料　{run.sources.join('、')}</div>
                 <div>
                   本次仅处理原话、已保存方案和上述资料。Studio
-                  只写当前交办的记录、进度、轮次、中间结果及产出，不浏览网页、不执行命令或对外提交。
+                  只写当前交办的记录、进度、推进凭据、中间结果及产出，不浏览网页、不执行命令或对外提交。
                 </div>
               </>
             )}
@@ -241,7 +172,7 @@ export function ProjectExecutionCard({
           暂停推进
         </button>
       )}
-      {!period && run.status === 'done' && (
+      {run.status === 'done' && (
         <button onClick={openReport}>{run.code ? '查看差异' : '查看报告'}</button>
       )}
       {error && <div role="alert">{error}</div>}

@@ -125,12 +125,12 @@ const taskDir = join(workspace, '任务', '短工作')
 try {
   await launch()
 
-  // 1. 右键板子目录 →「对它开始短工作」，方式自动是板子检查，开始。
+  // 1. 右键板子目录 →「对它使用能力」，方式自动是板子检查，开始。
   await nav('文件')
   const folder = page.locator('.file-tree-shell').getByText('主板', { exact: true })
   await folder.waitFor({ timeout: 15_000 })
   await folder.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
+  await page.getByRole('menuitem', { name: /对它使用能力/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(await form.getByLabel('板子检查').isChecked(), '方式没有自动选成板子检查')

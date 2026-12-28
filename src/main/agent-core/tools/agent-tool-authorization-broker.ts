@@ -15,17 +15,8 @@ import type {
 import { productionCommandFor, type ProductionCommand } from './production-host-policy.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor, workspaceAccessDenial } from './work-task-write-policy.js'
-import { isOwnerConversationId } from '../../../shared/owner/profile'
-import { isOwnerMemoryConversation, OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
-import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
-import { deskPathAccess } from '../../owner/owner-desk-files'
-import { effectiveOwnerAuthority, ownerToolPlan } from './owner-tool-policy'
-import {
-  targetPaths,
-  ownerWriteHost,
-  ownerAffairConflicts,
-  pauseOwnerAffair,
-} from './owner-affair-write-guard.js'
+import { isOwnerConversationId } from '../../../shared/legacy-owner'
+import { targetPaths } from './tool-target-paths'
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
@@ -189,7 +180,6 @@ const SDK_COMMAND_TOOLS = new Set(['Bash'])
  */
 export class AgentToolAuthorizationBroker {
   // Run-scoped evidence only; transport caches and conversation resumes never grant permissions.
-  private readonly externalReads = new Set<string>()
   private readonly sdkAuthorizations = new Map<string, CachedSdkAuthorization>()
 
   constructor(
@@ -454,7 +444,6 @@ export class AgentToolAuthorizationBroker {
 
   finishToolSessions(conversationId: string, runId: string): void {
     this.permissionController.reviews?.cancel(conversationId, runId)
-    this.externalReads.delete(conversationId + '/' + runId)
   }
 
   cancelForRun(conversationId: string, runId: string): void {
@@ -496,18 +485,13 @@ export class AgentToolAuthorizationBroker {
       request.annotations,
     )
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
-    const ownerSession = isOwnerConversationId(request.context.conversationId)
-    if (!ownerSession && OWNER_AFFAIR_TOOLS.some((name) => name === request.toolName))
-      return { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
-    const ownerGate = ownerSession
-      ? null
-      : await this.ownerAffairGate(request.context, request.toolName, request.params)
-    if (ownerGate) return ownerGate
+    if (isOwnerConversationId(request.context.conversationId))
+      return { behavior: 'deny', reason: '旧版 Bot 会话已停用' }
 
     if (request.context.scheduledTaskPolicy) {
       if (!request.annotations.readOnlyHint || request.annotations.destructiveHint)
         return { behavior: 'deny', reason: '定时任务授权链只允许既有只读工具' }
-      if (!ownerSession) return { behavior: 'allow' }
+      return { behavior: 'allow' }
     }
 
     return this.authorizeLocal(request)
@@ -701,8 +685,6 @@ export class AgentToolAuthorizationBroker {
       executionPolicy,
       fallbackReason,
     })
-    if (isOwnerConversationId(context.conversationId))
-      return this.authorizeOwner(request, annotations, plan)
     if (this.hasFullLocalAccess(context) && !executionPolicy?.humanOnly)
       return { behavior: 'allow', confirmationGranted: true }
     const workspace = context.trustedWorkspace
@@ -784,159 +766,6 @@ export class AgentToolAuthorizationBroker {
       })
     }
     return outcome
-  }
-
-  private async authorizeOwner(
-    request: InternalToolAuthorizationRequest,
-    annotations: ToolAnnotations,
-    plan: ConfirmationPlan,
-  ): Promise<ToolAuthorizationResult> {
-    const { context, toolName, params, executionPolicy } = request
-    const host = ownerWriteHost()
-    if (!host?.authority) return { behavior: 'deny', reason: 'Bot 授权服务尚未就绪' }
-    try {
-      const fullLocal = this.hasFullLocalAccess(context)
-      const authority = effectiveOwnerAuthority(await host.authority(context), fullLocal)
-      const runKey = context.conversationId + '/' + context.agentRunId
-      const read = !!annotations.readOnlyHint && !annotations.destructiveHint
-      const memoryTool = OWNER_MEMORY_TOOLS.some((name) => name === toolName)
-      const affairTool = OWNER_AFFAIR_TOOLS.some((name) => name === toolName)
-      if (memoryTool && !(isOwnerMemoryConversation(context) && context.agentRunId))
-        return { behavior: 'deny', reason: '只有主聊天和协调会话可以访问 Bot 记忆' }
-      if (
-        affairTool &&
-        !(
-          !authority.affairId &&
-          !context.ownerExecutionId &&
-          context.conversationId === 'owner-desk-' + authority.ownerId &&
-          context.agentRunId &&
-          authority.deskFiles &&
-          deskPathAccess(authority.deskFiles, authority.cwd) === 'write'
-        )
-      )
-        return { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
-
-      const afterExternalRead = () =>
-        authority.confirmAfterExternalRead &&
-        !authority.memoryOnly &&
-        !read &&
-        (context.ownerExternalInput || this.externalReads.has(runKey))
-      // Memory and desk proposals still need adoption. A tainted run must also confirm
-      // the individual tool call before a proposal can be written.
-      if ((memoryTool || affairTool) && !afterExternalRead()) {
-        if (read) this.externalReads.add(runKey)
-        return { behavior: 'allow' }
-      }
-      const owner = await ownerToolPlan(authority, toolName, params, read)
-      const mayReadExternal = read || owner.mayReadExternal || toolName.startsWith('browser_')
-      const fileAccess =
-        !read && toolName.startsWith('editor_')
-          ? {
-              editorAccess: {
-                root: owner.editorRoot ?? authority.cwd,
-                protectedPaths: authority.protected,
-              },
-            }
-          : {}
-      if (owner.deny) return { behavior: 'deny', reason: owner.deny }
-      // ADR 0055: a full-access Bot (main chat and workers) ignores the Studio mode and the
-      // deletion/script floors for commands. Confirmations a tool declares for its own
-      // external effect (for example a site submission) still apply, as do the ADR 0041
-      // hard floors handled above and in ownerToolPlan.
-      const mode = this.currentMode(context)
-      const command = toolName === 'Bash' || toolName === 'owner_command'
-      const fullAccess = authority.level === 'full' && !authority.memoryOnly
-      const workerAuto =
-        fullAccess &&
-        (fullLocal || ((command || !executionPolicy?.requireConfirmation) && !owner.confirm))
-      const studioAsks = !fullAccess && mode === 'strict'
-      const levelAsks =
-        authority.level === 'ask' ||
-        (authority.level === 'delegate' && !read) ||
-        (authority.level === 'edits' && !read)
-      const reason =
-        (afterExternalRead() ? '本次运行已接触外来内容，后续写入和命令须逐项确认' : undefined) ??
-        (fullLocal ? undefined : owner.confirm) ??
-        (owner.interpreter && !fullAccess ? '本次会话运行脚本需要逐次确认' : undefined) ??
-        (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
-      if (executionPolicy?.humanOnly || studioAsks || (!plan.allowed && !workerAuto) || reason) {
-        const tainted = !!afterExternalRead()
-        const outcome = request.approvedByUser
-          ? { behavior: 'allow' as const, reason: undefined }
-          : await this.confirm(
-              {
-                permissionMode: context.permissionMode,
-                conversationId: context.conversationId,
-                runId: context.agentRunId ?? undefined,
-                workspaceRoot: authority.cwd,
-                toolName,
-                params,
-                riskLevel: plan.riskLevel,
-                summary: executionPolicy?.summary,
-                guard: reason ?? plan.guard,
-                reason: reason ?? plan.reason,
-                allowAlways: false,
-              },
-              fullAccess || (authority.level === 'delegate' && !studioAsks),
-              !!executionPolicy?.humanOnly ||
-                (!fullLocal && !!executionPolicy?.userConfirmation) ||
-                tainted,
-              context.abortSignal,
-            )
-        if (outcome.behavior === 'deny') return outcome
-        const latest = effectiveOwnerAuthority(
-          await host.authority(context),
-          this.hasFullLocalAccess(context),
-        )
-        const check = await ownerToolPlan(latest, toolName, params, read)
-        if (
-          check.deny ||
-          (!tainted && afterExternalRead()) ||
-          check.confirm !== owner.confirm ||
-          latest.level !== authority.level ||
-          latest.confirmAfterExternalRead !== authority.confirmAfterExternalRead ||
-          latest.ownerId !== authority.ownerId ||
-          latest.cwd !== authority.cwd ||
-          check.editorRoot !== owner.editorRoot
-        )
-          return {
-            behavior: 'deny',
-            reason: check.deny ?? '等待确认期间 Bot 的授权已变化，请重新操作',
-          }
-        if (mayReadExternal) this.externalReads.add(runKey)
-        return {
-          behavior: 'allow',
-          confirmationGranted: true,
-          ...fileAccess,
-        }
-      }
-      if (!read && authority.level === 'full') {
-        const evidence =
-          authority.externalEvidence || context.ownerExternalInput || this.externalReads.has(runKey)
-            ? '已传入资料或允许读取'
-            : '未发现已登记的外来资料'
-        const text =
-          'owner:' +
-          authority.ownerId +
-          ' · full · ' +
-          (owner.summary ?? toolName) +
-          ' · 完全访问自动执行 · 外来内容：' +
-          evidence
-        if (!host.audit) throw Error('缺少自动放行审计')
-        await host.audit(authority, text)
-      }
-      if (mayReadExternal) this.externalReads.add(runKey)
-      return {
-        behavior: 'allow',
-        ...fileAccess,
-        ...(fullLocal ? { confirmationGranted: true } : {}),
-      }
-    } catch (error) {
-      return {
-        behavior: 'deny',
-        reason: error instanceof Error ? error.message : '无法读取当前 Bot 授权',
-      }
-    }
   }
 
   authorizeUnavailableTool(toolName: string): ToolAuthorizationResult {
@@ -1042,13 +871,8 @@ export class AgentToolAuthorizationBroker {
     }
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
-    const ownerSession = isOwnerConversationId(request.context.conversationId)
-    if (!ownerSession && OWNER_AFFAIR_TOOLS.some((name) => name === request.toolName))
-      return { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
-    const ownerGate = ownerSession
-      ? null
-      : await this.ownerAffairGate(request.context, request.toolName, request.params)
-    if (ownerGate) return ownerGate
+    if (isOwnerConversationId(request.context.conversationId))
+      return { behavior: 'deny', reason: '旧版 Bot 会话已停用' }
 
     if (request.toolName.startsWith('mcp__cclink_studio__')) {
       // A CLI server called cclink_studio__other must not masquerade as our transport.
@@ -1066,7 +890,6 @@ export class AgentToolAuthorizationBroker {
         !context.nativeMcp ||
         !context.conversationId ||
         !context.agentRunId ||
-        ownerSession ||
         (context.trustedWorkspace?.kind !== 'local' &&
           context.trustedWorkspace?.kind !== 'global') ||
         toolName.length > 200 ||
@@ -1093,7 +916,7 @@ export class AgentToolAuthorizationBroker {
 
     // 内置 WebFetch 只读抓取在所有权限模式下直接放行，不按 URL 逐次确认。
     // 仅匹配 SDK 精确工具名；同名外部 MCP 仍需单独授权。
-    if (request.toolName === 'WebFetch' && !ownerSession) {
+    if (request.toolName === 'WebFetch') {
       const workspace = request.context.trustedWorkspace
       if (workspace?.kind === 'local' && workspace.machineAccess?.automaticProject) {
         const risk = await automaticAccessRisk(
@@ -1117,51 +940,6 @@ export class AgentToolAuthorizationBroker {
       }
     }
     return this.authorizeLocal({ ...request, annotations, executionPolicy: null }, request.reason)
-  }
-
-  /**
-   * 先提示暂停（ADR 0039）：普通会话要改 Owner 正在推进的事务里的文件时，先问用户是否暂停该
-   * Owner。同意则暂停（停掉在跑的执行）后继续走常规授权；拒绝则本次写入被拒。
-   */
-  private async ownerAffairGate(
-    context: ToolExecutionContext,
-    toolName: string,
-    params: Record<string, unknown>,
-  ): Promise<ToolAuthorizationResult | null> {
-    const affairs = await ownerAffairConflicts(context, toolName, params)
-    for (const affair of affairs) {
-      const outcome = await this.confirm(
-        {
-          permissionMode: context.permissionMode,
-          conversationId: context.conversationId,
-          runId: context.agentRunId ?? undefined,
-          toolName,
-          params,
-          riskLevel: 'write',
-          reason: `${affair.ownerName} 正在处理「${affair.title}」。暂停它，再让这段会话修改？`,
-          workspaceRoot:
-            context.trustedWorkspace?.kind === 'local'
-              ? context.trustedWorkspace.rootPath
-              : undefined,
-          guard: `需先暂停正在处理此目标的 Bot：${affair.title}`,
-          allowAlways: false,
-        },
-        undefined,
-        false,
-        context.abortSignal,
-      )
-      if (outcome.behavior === 'deny' && outcome.reason?.startsWith('AI')) return outcome
-      if (outcome.behavior === 'deny')
-        return {
-          behavior: 'deny',
-          reason: `${affair.ownerName} 正在处理「${affair.title}」，没有暂停，所以没有修改。可以在事务页先暂停它。`,
-        }
-      await pauseOwnerAffair(affair.id, {
-        conversationId: context.conversationId ?? '',
-        paths: affair.paths,
-      })
-    }
-    return null
   }
 
   /**

@@ -1,6 +1,6 @@
 import { fixedSpaceRefs, isFixedSpacePath } from '@shared/fixed-spaces'
 import { create } from 'zustand'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import {
   taskNeedsCleanup,
   webNeedsCleanup,

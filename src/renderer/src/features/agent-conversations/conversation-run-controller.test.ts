@@ -21,11 +21,9 @@ function createConversation(updates: Partial<AgentConversationState> = {}): Agen
     },
     configuration: {
       schemaVersion: 1,
-      roleRef: { roleId: 'default-assistant', version: 1 },
       revision: 1,
       updatedAt: 1,
     },
-    configurationEvents: [],
     lastRunConfigurationReceipt: null,
     messages: [],
     input: 'hello',
@@ -104,7 +102,6 @@ function createHarness(conversation = createConversation()) {
       configurationReceipt: {
         conversationId: 'agent-1',
         runId: 'run-1',
-        roleRef: conversation.configuration.roleRef,
         configurationRevision: conversation.configuration.revision,
         configurationFingerprint: SESSION_COMPATIBILITY_FINGERPRINT,
         runtimeSessionMode: 'resumed',
@@ -342,13 +339,12 @@ describe('conversation-run-controller', () => {
     )
     expect(store.setRunConfigurationReceipt).toHaveBeenCalledWith(
       expect.objectContaining({
-        roleRef: { roleId: 'default-assistant', version: 1 },
         configurationRevision: 1,
       }),
     )
   })
 
-  it('同一会话连续发送时每一轮都携带并确认同一份角色配置', async () => {
+  it('同一会话连续发送时每一轮都携带并确认同一份会话配置', async () => {
     const { store, agentApi, controller } = createHarness()
 
     await expect(controller.send('第一轮')).resolves.toMatchObject({ status: 'accepted' })
@@ -362,13 +358,13 @@ describe('conversation-run-controller', () => {
     expect(store.setRunConfigurationReceipt).toHaveBeenCalledTimes(2)
   })
 
-  it('主进程没有返回角色配置回执时停止本轮运行', async () => {
+  it('主进程没有返回会话配置回执时停止本轮运行', async () => {
     const { agentApi, controller } = createHarness()
     agentApi.sendMessage.mockResolvedValue({ success: true })
 
-    await expect(controller.send('检查角色')).resolves.toMatchObject({
+    await expect(controller.send('检查配置')).resolves.toMatchObject({
       status: 'failed',
-      error: expect.stringContaining('实际角色配置'),
+      error: expect.stringContaining('实际会话配置'),
     })
     expect(agentApi.abort).toHaveBeenCalledWith('agent-1', 'run-1')
   })
@@ -749,7 +745,6 @@ describe('conversation-run-controller', () => {
       configurationReceipt: {
         conversationId: 'agent-1',
         runId: 'run-1',
-        roleRef: conversation.configuration.roleRef,
         configurationRevision: conversation.configuration.revision,
         configurationFingerprint: SESSION_COMPATIBILITY_FINGERPRINT,
         runtimeSessionMode: 'resumed',
@@ -1046,4 +1041,102 @@ it('treats a lost reply after cancellation and an invalid resume receipt as unkn
     reason: 'unknown',
   })
   expect(agentApi.abort).toHaveBeenCalledOnce()
+})
+
+it('captures the actual video once for direct, replacement and queued messages', async () => {
+  const { useBoundTab } = await import('./bound-tab-context')
+  const chat = createConversation()
+  chat.runtime.workspaceRef = { kind: 'local', path: '/project' }
+  const video = {
+    projectId: 'A',
+    title: '工程',
+    versionId: 'second',
+    versionLabel: 'v2',
+    aspectRatio: '9:16',
+    platform: 'douyin',
+    scene: { id: 'clip', number: 3 },
+    seconds: 12.5,
+  }
+  useBoundTab.setState(
+    {
+      tabId: 'a',
+      workspacePath: '/project',
+      conversationId: chat.id,
+      current: () => true,
+      retry: vi.fn(),
+      phase: 'ready',
+      video: () => video,
+    },
+    true,
+  )
+  try {
+    const direct = createHarness(chat)
+    await direct.controller.send('改这段')
+    expect(direct.agentApi.sendMessage.mock.calls[0][1].message).toContain('仅修改主版本')
+    const replacement = createHarness({
+      ...chat,
+      activeRunId: 'run-active',
+      loading: true,
+      runStatus: 'running',
+    })
+    await replacement.controller.stopAndSend('替换')
+    expect(replacement.store.enqueueReplacement).toHaveBeenCalledWith(
+      expect.stringContaining('"versionId":"second"'),
+      chat.id,
+      undefined,
+    )
+    chat.loading = true
+    const { controller, store, agentApi } = createHarness(chat)
+    await controller.send('排队')
+    const [content] = store.enqueueMessage.mock.calls[0]
+    const item = {
+      id: 'queued-1',
+      createdAt: 1,
+      content,
+      contextKey: conversationQueueContextKey(chat),
+      mountedResources: [],
+      pendingImages: [],
+    }
+    chat.queuedMessages = [item]
+    chat.loading = false
+    video.versionId = 'current'
+    video.seconds = 77
+    await controller.sendQueued(item)
+    const message = agentApi.sendMessage.mock.calls[0][1].message
+    expect(message.match(/视频工程上下文/g)).toHaveLength(1)
+    expect(message).toContain('"seconds":12.5')
+    expect(message).toContain('"versionId":"second"')
+  } finally {
+    useBoundTab.setState(null, true)
+  }
+})
+
+it('blocks direct sends, enqueue, supplement and replacement during video revalidation', async () => {
+  const { useBoundTab } = await import('./bound-tab-context')
+  const chat = createConversation()
+  const { controller, store, agentApi } = createHarness(chat)
+  useBoundTab.setState(
+    {
+      tabId: 'a',
+      workspacePath: '/project',
+      conversationId: chat.id,
+      current: () => true,
+      phase: 'rechecking',
+      retry: vi.fn(),
+    },
+    true,
+  )
+  try {
+    const blocked = { status: 'failed', error: expect.stringContaining('核对') }
+    expect(await controller.send('普通')).toEqual(blocked)
+    Object.assign(chat, { loading: true, activeRunId: 'running', runStatus: 'running' })
+    expect(await controller.send('排队')).toEqual(blocked)
+    expect(await controller.supplement('补充')).toEqual(blocked)
+    expect(await controller.stopAndSend('替换')).toEqual(blocked)
+    expect(store.enqueueMessage).not.toHaveBeenCalled()
+    expect(store.enqueueReplacement).not.toHaveBeenCalled()
+    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  } finally {
+    useBoundTab.setState(null, true)
+  }
 })

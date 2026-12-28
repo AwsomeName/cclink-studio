@@ -250,6 +250,7 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
       'workspacePath',
       'taskId',
       'expectedRevision',
+      'expectedEnabled',
       'expectedExecutionDigest',
       'title',
       'instruction',
@@ -287,11 +288,17 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
     throw new Error('预期任务内容无效')
   if (input.allowWebSearch !== undefined && typeof input.allowWebSearch !== 'boolean')
     throw new Error('联网搜索授权无效')
+  if (
+    input.expectedEnabled !== undefined &&
+    (!taskId || typeof input.expectedEnabled !== 'boolean')
+  )
+    throw new Error('预期的本机启用状态无效')
   if (typeof input.enable !== 'boolean') throw new Error('本机启用状态无效')
   return {
     workspacePath: parseWorkspacePath(input.workspacePath),
     ...(taskId ? { taskId } : {}),
     ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+    ...(input.expectedEnabled !== undefined ? { expectedEnabled: input.expectedEnabled } : {}),
     ...(expectedExecutionDigest !== undefined ? { expectedExecutionDigest } : {}),
     title: parseTitle(input.title),
     instruction: parseInstruction(input.instruction),

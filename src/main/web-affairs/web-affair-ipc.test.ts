@@ -64,6 +64,36 @@ describe('registerWebAffairIpc', () => {
     expect(service.getProjectSnapshot).toHaveBeenCalledWith(WORKSPACE_ID)
   })
 
+  it('keeps publishing attempts out of the generic start command', async () => {
+    const input = {
+      ...WORKSPACE_SCOPE,
+      affairId: WORKSPACE_ID,
+      nodeId: WORKSPACE_ID,
+      accountId: WORKSPACE_ID,
+    }
+    const affair = { id: input.affairId, kind: 'article-publishing' }
+    const service = {
+      getProjectSnapshot: () => ({ success: true, data: { affairs: [affair] } }),
+      startAttempt: vi.fn(async () => ({ success: true, data: affair })),
+    }
+    registerWebAffairIpc(
+      () => service as never,
+      createGuard('trusted') as never,
+      () => null,
+      () => ({ getLocalProjectId: async () => WORKSPACE_ID }) as never,
+    )
+    const start = () =>
+      mockIpcMain.handlers.get('webAffairs:startAttempt')?.({ sender: 'trusted' }, input)
+    await expect(start()).resolves.toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('发布授权') },
+    })
+    expect(service.startAttempt).not.toHaveBeenCalled()
+    affair.kind = 'generic'
+    await expect(start()).resolves.toMatchObject({ success: true })
+    expect(service.startAttempt).toHaveBeenCalledOnce()
+  })
+
   it('resolves and forwards the stable workspace id for affair mutations', async () => {
     const updateNode = vi.fn(async () => ({ success: true, data: { id: 'affair' } }))
     const workspaceState = { getLocalProjectId: vi.fn(async () => WORKSPACE_ID) }

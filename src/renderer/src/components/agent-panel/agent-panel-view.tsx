@@ -44,7 +44,7 @@ import type {
   AgentSlashCandidate,
 } from '../../features/agent-conversations/view-model'
 import type { AgentMountedResource } from '../../types'
-import type { AgentSkillRef } from '@shared/agent-role'
+import type { AgentSkillRef } from '@shared/agent-skill'
 import type { AgentSkillSummary } from '@shared/agent-skill'
 import { documentsForReply } from '../../features/agent-conversations/conversation-documents'
 import { ConversationMessageRenderer } from '../common/ConversationMessageRenderer'

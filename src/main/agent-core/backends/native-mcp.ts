@@ -1,4 +1,4 @@
-import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { isOwnerConversationId } from '../../../shared/legacy-owner'
 import type { AgentScope } from '../runtime/scope'
 import type { AgentSendOptions } from './types'
 
@@ -16,9 +16,6 @@ export function canInheritNativeMcp(
     scope.kind === 'all' &&
     !isOwnerConversationId(options.conversationId) &&
     !options.conversationId.startsWith('internal-ai-review-') &&
-    !options.ownerSession &&
-    !options.ownerExecutionId &&
-    !options.ownerDeskFiles &&
     !options.allowedTools &&
     !options.disableBuiltinTools &&
     !options.forceVisibleBrowser &&

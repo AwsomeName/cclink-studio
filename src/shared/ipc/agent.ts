@@ -38,20 +38,9 @@ import type {
   StudioAgentStreamEventData,
 } from '../agent-protocol'
 import type { WorkspaceRef } from '../workspace-ref'
-import type {
-  AgentConversationConfiguration,
-  AgentRoleDraft,
-  AgentRoleExportResult,
-  AgentRoleImportDecision,
-  AgentRoleImportPreviewResult,
-  AgentRoleMutationResult,
-  AgentRoleRef,
-  AgentRoleSummary,
-  AgentSkillRef,
-} from '../agent-role'
-import type { AgentSkillSummary } from '../agent-skill'
+import type { AgentConversationConfiguration } from '../agent-conversation'
+import type { AgentSkillRef, AgentSkillSummary } from '../agent-skill'
 import type { AgentCommandSummary } from '../agent-command'
-import type { AgentProfileRef } from '../agent-profile'
 import type { AgentRuntimeBinding } from '../agent-runtime'
 import type { AgentRuntimeModelCatalog, LocalModelRuntimeKey } from '../agent-model'
 
@@ -156,10 +145,8 @@ export interface AgentSendMessagePayload {
   sessionId?: string | null
   /** 创建 sessionId 时的 runtime/API/模型指纹；不匹配时主进程必须拒绝恢复。 */
   sessionCompatibilityFingerprint?: string | null
-  /** 当前会话的持久配置；主进程必须解析角色并校验 revision。 */
+  /** 当前会话的持久配置；主进程必须校验 revision。 */
   configuration?: AgentConversationConfiguration
-  /** @deprecated v0.1.14 IPC 兼容字段，只读一版。 */
-  profileRef?: AgentProfileRef
   /** 会话绑定的工作空间；Agent cwd 必须跟随会话，而不是全局当前项目。 */
   workspaceRef?: WorkspaceRef
   /** UI 持久化历史生成的有界连续性快照；用于 SDK 压缩或进程恢复后的任务续接。 */
@@ -195,6 +182,7 @@ export type BranchResult =
   | { success: false; error: string }
 
 export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessage'> {
+  selectRuntime(): Promise<AgentRuntimeBinding>
   branchConversation(id: string, input: BranchRequest): Promise<BranchResult>
   handoff(conversationId: string, input: HandoffRequest): Promise<HandoffResult>
   saveMessageImages: (
@@ -211,23 +199,10 @@ export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessag
     (message: AgentSendMessageInput): Promise<AgentCommandResult>
     (conversationId: string, message: AgentSendMessageInput): Promise<AgentCommandResult>
   }
-  createRole: (draft: AgentRoleDraft) => Promise<AgentRoleMutationResult>
-  updateRole: (
-    roleId: string,
-    baseVersion: number,
-    draft: AgentRoleDraft,
-  ) => Promise<AgentRoleMutationResult>
-  copyRole: (ref: AgentRoleRef) => Promise<AgentRoleMutationResult>
-  setRoleArchived: (roleId: string, archived: boolean) => Promise<AgentRoleMutationResult>
-  exportRole: (ref: AgentRoleRef, parentDirectory: string) => Promise<AgentRoleExportResult>
-  previewImportRole: (roleJsonPath: string) => Promise<AgentRoleImportPreviewResult>
-  commitImportRole: (
-    token: string,
-    decision: AgentRoleImportDecision,
-  ) => Promise<AgentRoleMutationResult>
 }
 
 export const agentIpc = {
+  selectRuntime: defineIpcCall<[], AgentRuntimeBinding>('agent:select-runtime'),
   branchConversation: defineIpcCall<[string, BranchRequest], BranchResult>(
     'agent:branchConversation',
   ),
@@ -280,26 +255,6 @@ export const agentIpc = {
     ],
     void
   >('agent:restoreConversation'),
-  listRoles: defineIpcCall<[], AgentRoleSummary[]>('agent:listRoles'),
-  createRole: defineIpcCall<[draft: AgentRoleDraft], AgentRoleMutationResult>('agent:createRole'),
-  updateRole: defineIpcCall<
-    [roleId: string, baseVersion: number, draft: AgentRoleDraft],
-    AgentRoleMutationResult
-  >('agent:updateRole'),
-  copyRole: defineIpcCall<[ref: AgentRoleRef], AgentRoleMutationResult>('agent:copyRole'),
-  setRoleArchived: defineIpcCall<[roleId: string, archived: boolean], AgentRoleMutationResult>(
-    'agent:setRoleArchived',
-  ),
-  exportRole: defineIpcCall<[ref: AgentRoleRef, parentDirectory: string], AgentRoleExportResult>(
-    'agent:exportRole',
-  ),
-  previewImportRole: defineIpcCall<[roleJsonPath: string], AgentRoleImportPreviewResult>(
-    'agent:previewImportRole',
-  ),
-  commitImportRole: defineIpcCall<
-    [token: string, decision: AgentRoleImportDecision],
-    AgentRoleMutationResult
-  >('agent:commitImportRole'),
   installSkill: defineIpcCall<[skillId: string], AgentSkillSummary[]>('agent:installSkill'),
   listSkills: defineIpcCall<[], AgentSkillSummary[]>('agent:listSkills'),
   listCommands: defineIpcCall<[conversationId?: string], AgentCommandSummary[]>(
@@ -387,7 +342,7 @@ export interface AgentIpcEventPayloads {
 }
 
 /**
- * A run Studio's main process starts on its own (for example Owner dispatching work). Sent before
+ * A run Studio's main process starts on its own (for example a Bot supervisor dispatch). Sent before
  * the run begins so the renderer can create the conversation record and show what was sent; the
  * renderer remains the only owner of conversation records. `failed` reports a start that never
  * began, so the shown request is not left looking like it is still running.
@@ -395,7 +350,7 @@ export interface AgentIpcEventPayloads {
 export interface AgentExternalRunEvent {
   conversationId: string
   runId: string
-  origin: 'owner' | 'bot-supervisor' | 'session-delegation'
+  origin: 'bot-supervisor' | 'session-delegation'
   worktree?: string
   delegationLinks?: string[]
   parentId?: string
@@ -427,20 +382,16 @@ export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEven
       (value.origin === 'session-delegation' &&
         isBoundedIpcEventString(value.parentId, 512) &&
         ordinaryAgentChat(value.parentId))) &&
-    (value.origin === 'owner'
-      ? (value.managedBy === undefined || value.managedBy === 'user') &&
+    (value.origin === 'session-delegation'
+      ? ordinaryAgentChat(value.conversationId) &&
+        value.managedBy === 'user' &&
         value.supervisorRef === undefined &&
-        value.workspacePath === undefined
-      : value.origin === 'session-delegation'
-        ? ordinaryAgentChat(value.conversationId) &&
-          value.managedBy === 'user' &&
-          value.supervisorRef === undefined &&
-          isBoundedIpcEventString(value.workspacePath, 32768)
-        : value.origin === 'bot-supervisor' &&
-          workerId.safeParse(value.conversationId).success &&
-          value.managedBy === 'bot' &&
-          supervisorRefSchema.safeParse(value.supervisorRef).success &&
-          isBoundedIpcEventString(value.workspacePath, 32768)) &&
+        isBoundedIpcEventString(value.workspacePath, 32768)
+      : value.origin === 'bot-supervisor' &&
+        workerId.safeParse(value.conversationId).success &&
+        value.managedBy === 'bot' &&
+        supervisorRefSchema.safeParse(value.supervisorRef).success &&
+        isBoundedIpcEventString(value.workspacePath, 32768)) &&
     isBoundedIpcEventString(value['title'], 200) &&
     isBoundedIpcEventString(value['text'], 200_000) &&
     (value['failed'] === undefined || isBoundedIpcEventString(value['failed'], 4_000))

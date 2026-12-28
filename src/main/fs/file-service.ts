@@ -17,7 +17,7 @@ import { openZip, openZipEntryStream } from './zip-reader'
 import { assertAgentTarget } from '../agent-core/tools/space-source-protection'
 import { resolveProjectedSymlinkTarget } from './projected-realpath'
 import { machineEntryProtected, machineWriteProtected } from './machine-access'
-import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
+import { containsProtectedRoot, scopedPathAccess } from './file-access-roots'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import {
   access,
@@ -118,7 +118,7 @@ export interface FileAccessContext {
   assertCurrent?: () => void
   /** Internal, exact target for a compiled edit. Never populated by Agent tools or IPC. */
   spaceEdit?: { path: string; active: () => boolean }
-  ownerDeskFiles?: import('../owner/owner-identity-context').OwnerDeskFiles
+  ownerDeskFiles?: import('./file-access-roots').FileAccessRoots
   rendererId?: number
   /**
    * ADR 0082: activation and external editor tab for a confirmed save. Only the
@@ -494,12 +494,12 @@ export class FileService {
     }
     if (context?.ownerDeskFiles) {
       const desk = context.ownerDeskFiles
-      const allowed = (access: ReturnType<typeof deskPathAccess>) => {
+      const allowed = (access: ReturnType<typeof scopedPathAccess>) => {
         return intent === 'write' ? access === 'write' : access !== 'deny'
       }
       if (
-        !allowed(deskPathAccess(desk, resolved, 'lexical', fullAccess)) ||
-        !allowed(deskPathAccess(desk, canonical, 'physical', fullAccess))
+        !allowed(scopedPathAccess(desk, resolved, 'lexical', fullAccess)) ||
+        !allowed(scopedPathAccess(desk, canonical, 'physical', fullAccess))
       )
         throw Error('OUTSIDE_WORKSPACE: Bot 只能写本项目，只能读取自己的交办目录')
       return canonicalResult ? canonical : resolved
@@ -1087,7 +1087,7 @@ export class FileService {
           .filter(
             (e) =>
               !desk ||
-              deskPathAccess(
+              scopedPathAccess(
                 desk,
                 join(directory, e.name),
                 'physical',
@@ -1352,8 +1352,8 @@ export class FileService {
     if (
       entry &&
       desk &&
-      (deskPathAccess(desk, canonical, 'physical', this.hasFullAgentAccess()) !== 'write' ||
-        deskContainsProtected(desk, canonical))
+      (scopedPathAccess(desk, canonical, 'physical', this.hasFullAgentAccess()) !== 'write' ||
+        containsProtectedRoot(desk, canonical))
     )
       throw Error('不能搬移或覆盖 Bot 交办目录及其上级目录')
     if (
@@ -1877,7 +1877,7 @@ export class FileService {
         legacyMarkdownAssetDirectoryPath(document),
       ]) {
         const canonical = await this.validatePath(dir, 'write', true)
-        if (deskContainsProtected(desk, canonical))
+        if (containsProtectedRoot(desk, canonical))
           throw Error('OUTSIDE_WORKSPACE: 插图资源目录包含受保护文件')
       }
     }

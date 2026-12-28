@@ -108,7 +108,7 @@ describe('WorkTaskAgentBinding', () => {
     expect(await binding.tasksForAffair('publish-b')).toEqual([
       { root: other, taskPath: path, taskId: b.document!.properties.id },
     ])
-    await expect(binding.bindSession(b, other, 'a')).rejects.toThrow('另一件')
+    await expect(binding.bindSession(b, other, 'a')).rejects.toThrow('另一项任务')
     const cancel = vi.fn(async () => {})
     binding.setRunCanceller(cancel)
     const run = await binding.prepareRun({
@@ -221,7 +221,7 @@ describe('WorkTaskAgentBinding', () => {
     const other = await access(() =>
       tasks.create({ root, title: '另一件', goal: 'x', mode: 'writing', resources: [] }),
     )
-    await expect(binding.bindSession(other, root, 'conv-1')).rejects.toThrow('另一件短工作')
+    await expect(binding.bindSession(other, root, 'conv-1')).rejects.toThrow('另一项任务')
   })
 
   it('turns a task left running without a live run into waiting, but not a live one', async () => {

@@ -31,8 +31,6 @@ const remote = {
   workspaceId: 'w',
   path: ROOT,
 }
-const desk = { ownerId: 'bot', affairId: null }
-const affair = { ownerId: 'bot', affairId: 'affair-1' }
 const policy = {} as never
 const terminal: AgentSendResource = {
   id: 'terminal:t',
@@ -46,8 +44,6 @@ interface Facts {
   scopeKind: 'all' | 'browser'
   hasWorkTask: boolean
   hasBrowserTask: boolean
-  /** 只在总台解析出的身份；默认与 context.ownerSession 一致。 */
-  ownerSession: AgentSendMessageContext['ownerSession']
   runtime: Parameters<typeof planPersonalMemory>[1]['runtime']
   enabled: boolean | undefined
   mode: 'full' | 'auto' | 'strict' | undefined
@@ -70,7 +66,6 @@ function capabilities(
     scopeKind: 'all',
     hasWorkTask: false,
     hasBrowserTask: false,
-    ownerSession: context.ownerSession,
     runtime: { kind: 'codex' },
     enabled: undefined,
     mode: 'full',
@@ -87,7 +82,6 @@ function capabilities(
     getScopeKind: () => facts.scopeKind,
     hasWorkTask: facts.hasWorkTask,
     hasBrowserTask: facts.hasBrowserTask,
-    ownerSession: facts.ownerSession,
   }
   const ordinaryLocalTools = usesOrdinaryLocalTools(id, context)
   const row: Record<string, unknown> = {
@@ -137,17 +131,6 @@ describe('agent run plan truth table', () => {
     ['禁用内置工具', CHAT, { disableBuiltinTools: true }, {}, 'review images interactive'],
     ['文章发布策略', CHAT, { articlePublishingPolicy: policy }, {}, 'review images interactive'],
     ['图片研究策略', CHAT, { imageResearchPolicy: policy }, {}, 'review images interactive'],
-    ['Bot 执行', CHAT, { ownerExecutionId: 'e' }, {}, 'sync suggestion review images interactive'],
-    ['Bot 总台身份', CHAT, { ownerSession: desk }, {}, 'attachment images interactive'],
-    ['Bot 交办身份', CHAT, { ownerSession: affair }, {}, 'images interactive'],
-    [
-      '仅主进程解析出 Bot 身份',
-      CHAT,
-      {},
-      { ownerSession: desk },
-      'chat local review attachment images interactive',
-    ],
-    ['Bot 总台会话', 'owner-desk-bot', { ownerSession: desk }, {}, 'attachment interactive'],
     ['产品会话', 'article-publishing-1', {}, {}, 'attachment interactive'],
     [
       '短工作（调用方不传权限档）',
@@ -188,7 +171,7 @@ describe('agent run plan truth table', () => {
     ['agy', CHAT, {}, { runtime: AGY_BINDING }, ALL.replace('suggestion ', '')],
     ['OpenCode', CHAT, {}, { runtime: OPEN_CODE_BINDING }, ALL.replace('suggestion ', '')],
     ['关闭追问建议', CHAT, {}, { enabled: false }, ALL.replace('suggestion ', '')],
-    ['带外部输入', CHAT, { ownerExternalInput: true }, {}, ALL.replace('images ', '')],
+    ['带外部输入', CHAT, { externalInput: true }, {}, ALL.replace('images ', '')],
   ])('%s', (_name, id, context, facts, expected) => {
     expect(capabilities(id, context, facts)).toEqual(expected.split(' ').filter(Boolean))
   })
@@ -198,7 +181,6 @@ describe('agent run plan truth table', () => {
       getScopeKind: () => 'all' as const,
       hasWorkTask: false,
       hasBrowserTask: false,
-      ownerSession: undefined,
       runtime: { kind: 'codex' as const },
     }
     expect(isInteractiveChat(CHAT, undefined)).toBe(false)
@@ -213,7 +195,7 @@ describe('agent run plan truth table', () => {
       }),
     ).toBeUndefined()
     expect(isInteractiveRequest(undefined)).toBe(false)
-    expect(isTextOnlyTurn(undefined, affair)).toBe(false)
+    expect(isTextOnlyTurn(undefined)).toBe(false)
     expect(hasExternalInput(undefined, noResources)).toBe(false)
   })
 
@@ -234,7 +216,6 @@ describe('agent run plan truth table', () => {
         getScopeKind,
         hasWorkTask: false,
         hasBrowserTask: false,
-        ownerSession: undefined,
         runtime: { kind: 'codex' },
         sendOptions: { forceVisibleBrowser: false },
       }),
@@ -247,7 +228,6 @@ describe('agent run plan truth table', () => {
         getScopeKind,
         hasWorkTask: false,
         hasBrowserTask: false,
-        ownerSession: desk,
       }),
     ).toBeUndefined()
     expect(getScopeKind).not.toHaveBeenCalled()
@@ -265,7 +245,6 @@ describe('allowedTools boundary', () => {
       getScopeKind: () => 'all' as const,
       hasWorkTask: false,
       hasBrowserTask: false,
-      ownerSession: undefined,
     }
     expect(planTerminalMounts(CHAT, { ...context, resources: [terminal] }, facts)).toBeUndefined()
     expect(syncAddressPath(CHAT, context, facts)).toBe(ROOT)
@@ -274,17 +253,12 @@ describe('allowedTools boundary', () => {
   })
 
   it.each([
-    [undefined, [], undefined, false],
-    [true, undefined, undefined, false],
-    [true, ['x'], undefined, false],
-    [true, [], undefined, true],
-    [true, ['x'], desk, false],
-    [true, ['x'], affair, true],
-    [true, undefined, affair, true],
-  ])('纯文本回合 disable=%s tools=%j owner=%j => %s', (disable, tools, owner, expected) => {
-    expect(isTextOnlyTurn({ disableBuiltinTools: disable, allowedTools: tools }, owner)).toBe(
-      expected,
-    )
+    [undefined, [], false],
+    [true, undefined, false],
+    [true, ['x'], false],
+    [true, [], true],
+  ])('纯文本回合 disable=%s tools=%j => %s', (disable, tools, expected) => {
+    expect(isTextOnlyTurn({ disableBuiltinTools: disable, allowedTools: tools })).toBe(expected)
   })
 
   it('定时任务只有固定只读工具，授权后才加联网搜索', () => {
@@ -332,7 +306,6 @@ describe('mount projection', () => {
   const facts = {
     getScopeKind: () => 'all' as const,
     hasWorkTask: false,
-    ownerSession: undefined,
   }
   const pdf = (path?: string, workspaceKey?: string): AgentSendResource => ({
     id: 'file',
@@ -387,7 +360,7 @@ describe('message context and continuity', () => {
   })
 
   it.each([
-    [{ ownerExternalInput: true }, noResources],
+    [{ externalInput: true }, noResources],
     [{ images: [{} as never] }, noResources],
     [{}, { mountedResourceIds: ['r'], activeBrowser: null } as never],
     [{}, { mountedResourceIds: [], activeBrowser: { title: 'page' } } as never],

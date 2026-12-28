@@ -32,7 +32,6 @@ import { runtimeOrdersSchema } from '../../shared/runtime-order'
 import { normalizeDefaultRuntimeModels } from '../../shared/agent-model'
 import { normalizeWorkbenchName, WORKBENCH_ICON_FILE_PATTERN } from '../../shared/workbench-name'
 import { CredentialService } from '../credentials/credential-service'
-import type { AgentRoleRef } from '../../shared/agent-role'
 import { normalizeKeybindingOverrides } from '../../shared/keybindings'
 import { NETWORK_PROXY_MODES, parseNetworkProxyUrl } from '../../shared/network-proxy'
 
@@ -477,13 +476,6 @@ export class SettingsService {
         ;(filtered as unknown as Record<string, unknown>)[key] = normalizeModuleIds(val)
         continue
       }
-      if (key === 'defaultAgentRoleRef') {
-        const roleRef = normalizeAgentRoleRef(val)
-        if (roleRef) {
-          ;(filtered as unknown as Record<string, unknown>)[key] = roleRef
-        }
-        continue
-      }
       if (key === 'runtimeOrders') {
         filtered.runtimeOrders = runtimeOrdersSchema.parse(val)
         continue
@@ -532,13 +524,6 @@ export class SettingsService {
       const val = (partial as Record<string, unknown>)[key]
       if (key === 'disabledAgentToolModules') {
         ;(filtered as unknown as Record<string, unknown>)[key] = normalizeModuleIds(val)
-        continue
-      }
-      if (key === 'defaultAgentRoleRef') {
-        const roleRef = normalizeAgentRoleRef(val)
-        if (roleRef) {
-          ;(filtered as unknown as Record<string, unknown>)[key] = roleRef
-        }
         continue
       }
       if (key === 'runtimeOrders') {
@@ -656,11 +641,6 @@ export class SettingsService {
       if (key === 'startupWorkspaceTarget' && typeof val !== 'string') continue
       if (key === 'disabledAgentToolModules') {
         this.store.disabledAgentToolModules = normalizeModuleIds(val)
-        continue
-      }
-      if (key === 'defaultAgentRoleRef') {
-        const roleRef = normalizeAgentRoleRef(val)
-        if (roleRef) this.store.defaultAgentRoleRef = roleRef
         continue
       }
       if (key === 'runtimeOrders') {
@@ -790,22 +770,6 @@ function assertSupportedAgentApiUpdate(partial: Partial<AppSettings>): void {
 
 function isManagedRuntimeVersion(value: string): boolean {
   return /^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value) && value.length <= 64
-}
-
-function normalizeAgentRoleRef(value: unknown): AgentRoleRef | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const candidate = value as { roleId?: unknown; version?: unknown }
-  if (
-    typeof candidate.roleId !== 'string' ||
-    !/^[A-Za-z0-9._-]{1,128}$/.test(candidate.roleId) ||
-    typeof candidate.version !== 'number' ||
-    !Number.isInteger(candidate.version) ||
-    candidate.version < 1 ||
-    candidate.version > 1_000_000
-  ) {
-    return null
-  }
-  return { roleId: candidate.roleId, version: candidate.version }
 }
 
 function extractLegacySecrets(parsed: Record<string, unknown>): typeof EMPTY_SECRETS {

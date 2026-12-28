@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useToastStore } from '../../components/common/Toast'
 import { useSettingsStore } from '../../stores/settings-store'
 import { ordinaryAgentChat } from '@shared/agent-handoff'

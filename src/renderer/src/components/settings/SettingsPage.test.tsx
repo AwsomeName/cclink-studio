@@ -14,7 +14,6 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { resolveSettingsAgentWorkspaceLabel, SettingsAgentBanner } from './SettingsAgentBanner'
 import {
   reconcileFixedWorkspacePage,
-  registerSettingsLeaveGuard,
   registerSettingsWorkspaceDriver,
   revealCurrentWorkspaceWorkbench,
   revealSettingsAgent,
@@ -22,7 +21,6 @@ import {
   useAppPageStore,
 } from '../../stores/app-page-store'
 import { isCommandBlockedBySettings } from '../../features/shortcuts/use-shortcut-router'
-import { showBotList } from '../../features/owner/bot-topbar-actions'
 import { useUIStore } from '../../stores/ui-store'
 import { revealProjectChat } from '../../features/agent-conversations/project-conversations'
 import { searchSettings, settingRoute, settingTarget } from './settings-search'
@@ -377,27 +375,6 @@ describe('统一三栏壳层模式', () => {
     expect(isCommandBlockedBySettings('agent.supplement', 'agent')).toBe(false)
   })
 
-  it('草稿确认后继续打开 Bot 列表', () => {
-    useAppPageStore.setState({ page: 'settings' })
-    useUIStore.setState({ agentPanelMode: 'right', activePanel: 'files', sidebarVisible: false })
-    let proceed: (() => void) | undefined
-    const unregister = registerSettingsLeaveGuard((retry) => {
-      if (proceed) return false
-      proceed = retry
-      return true
-    })
-    try {
-      showBotList(true)
-      expect(useAppPageStore.getState().page).toBe('settings')
-      expect(useUIStore.getState().activePanel).toBe('files')
-      proceed!()
-      expect(useAppPageStore.getState().page).toBe('workbench')
-      expect(useUIStore.getState()).toMatchObject({ activePanel: 'bots', sidebarVisible: true })
-    } finally {
-      unregister()
-    }
-  })
-
   it('窄窗口打开设置时右栏先让位，用户打开后保留到离开设置', () => {
     vi.stubGlobal('window', { innerWidth: 640 })
     try {
@@ -473,7 +450,7 @@ describe('统一三栏壳层模式', () => {
         watching: true,
         files: [
           { file: 'general.json', status: 'synced', revision: 'gen-1', updatedAt: null },
-          { file: 'roles.json', status: 'synced', revision: 'roles-1', updatedAt: null },
+          { file: 'keybindings.json', status: 'synced', revision: 'keys-1', updatedAt: null },
         ],
         issues: [],
       },
@@ -481,7 +458,7 @@ describe('统一三栏壳层模式', () => {
     })
     expect(useSettingsStore.getState().fileSyncCounters).toEqual({})
 
-    // general.json 触发 blocked 诊断时，不应递增 roles.json 或全局 fileSyncRevision
+    // general.json 触发 blocked 诊断时，不应递增 keybindings.json 或全局 fileSyncRevision
     useSettingsStore.getState().applyChangedEvent({
       settings: baseSettings,
       diagnostics: {
@@ -490,7 +467,7 @@ describe('统一三栏壳层模式', () => {
         watching: true,
         files: [
           { file: 'general.json', status: 'blocked', revision: 'gen-bad', updatedAt: null },
-          { file: 'roles.json', status: 'synced', revision: 'roles-1', updatedAt: null },
+          { file: 'keybindings.json', status: 'synced', revision: 'keys-1', updatedAt: null },
         ],
         issues: [
           {
@@ -504,10 +481,10 @@ describe('统一三栏壳层模式', () => {
       },
       source: 'file-sync',
     })
-    expect(useSettingsStore.getState().fileSyncCounters['roles.json']).toBeUndefined()
+    expect(useSettingsStore.getState().fileSyncCounters['keybindings.json']).toBeUndefined()
     expect(useSettingsStore.getState().fileSyncRevision).toBe(0)
 
-    // 仅当 roles.json 实际同步到新 revision 时，才递增 roles.json 计数
+    // 仅当 keybindings.json 实际同步到新 revision 时，才递增 keybindings.json 计数
     useSettingsStore.getState().applyChangedEvent({
       settings: baseSettings,
       diagnostics: {
@@ -516,18 +493,18 @@ describe('统一三栏壳层模式', () => {
         watching: true,
         files: [
           { file: 'general.json', status: 'blocked', revision: 'gen-bad', updatedAt: null },
-          { file: 'roles.json', status: 'synced', revision: 'roles-2', updatedAt: null },
+          { file: 'keybindings.json', status: 'synced', revision: 'keys-2', updatedAt: null },
         ],
         issues: [],
       },
       source: 'file-sync',
     })
-    expect(useSettingsStore.getState().fileSyncCounters['roles.json']).toBe(1)
+    expect(useSettingsStore.getState().fileSyncCounters['keybindings.json']).toBe(1)
     expect(useSettingsStore.getState().fileSyncCounters['remote-and-hosts.json']).toBeUndefined()
     expect(useSettingsStore.getState().fileSyncRevision).toBe(1)
   })
 
-  it('热同步诊断视图展示打开文件修正、恢复为当前生效配置与 9 个受管声明文件状态表，且打开文件保留 settingsReturnTarget', async () => {
+  it('热同步诊断视图展示打开文件修正、恢复为当前生效配置与 7 个受管声明文件状态表，且打开文件保留 settingsReturnTarget', async () => {
     const sampleDiagnostics = {
       workspacePath: '/Users/me/CCLink Studio/设置',
       bound: true,
@@ -540,7 +517,7 @@ describe('统一三栏壳层模式', () => {
           updatedAt: '2026-12-26T01:02:03.000Z',
         },
         {
-          file: 'roles.json',
+          file: 'keybindings.json',
           status: 'synced' as const,
           revision: '9876543210ab',
           updatedAt: '2026-12-26T01:02:03.000Z',
@@ -571,7 +548,7 @@ describe('统一三栏壳层模式', () => {
     const tableHtml = renderToStaticMarkup(
       <SettingsSyncDiagnosticsView diagnostics={sampleDiagnostics} variant="table" />,
     )
-    expect(tableHtml).toContain('设置空间声明文件（9 项）')
+    expect(tableHtml).toContain('设置空间声明文件（7 项）')
     expect(tableHtml).toContain('abcdef12')
     expect(tableHtml).toContain('安全拦截')
     for (const fileName of [
@@ -580,10 +557,8 @@ describe('统一三栏壳层模式', () => {
       'models-and-providers.json',
       'web-search.json',
       'mcp-servers.json',
-      'bot-defaults.json',
       'remote-and-hosts.json',
       'data-and-cloud.json',
-      'roles.json',
     ]) {
       expect(tableHtml).toContain(`data-declarative-file-row="${fileName}"`)
     }

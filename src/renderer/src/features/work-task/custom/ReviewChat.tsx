@@ -78,7 +78,7 @@ export function ReviewChat({
     try {
       localStorage.setItem(target, JSON.stringify(next))
     } catch {
-      fail('本机历史空间不足，请先备份工作')
+      fail('本机历史空间不足，请先备份任务')
     }
   }
   function record(q: string, a: string, modeId?: string) {
@@ -98,7 +98,7 @@ export function ReviewChat({
         const edit = localEdit(q, rules)
         if (edit) {
           const created = apply(edit)
-          record(q, '已启用「' + edit.name + '」，仅影响新工作。', created)
+          record(q, '已启用「' + edit.name + '」，仅影响新任务。', created)
           return
         }
       }
@@ -160,11 +160,11 @@ export function ReviewChat({
       })
       if (token !== ticket.current || !inRoot(root)) return
       if (!result.success) throw Error(result.error)
-      if (!design && review !== latest.current) throw Error('工作已变化，请基于最新内容重新提问')
+      if (!design && review !== latest.current) throw Error('任务已变化，请基于最新内容重新提问')
       const { reply, rules: edit, suggestion } = result.data
       const created = edit && design ? apply(edit) : undefined
       if (!design) suggest(suggestion)
-      record(q, reply + (edit ? ' · 已生效，仅影响新工作。' : ''), created)
+      record(q, reply + (edit ? ' · 已生效，仅影响新任务。' : ''), created)
     } catch (e) {
       fail(e instanceof Error ? e.message : '发送失败，请重试')
     } finally {
@@ -181,22 +181,22 @@ export function ReviewChat({
       ? ['列出所有符合条件的厂家', '推荐一家', '清空选择']
       : ['选中全部记录', '清空选择']
   return (
-    <section className="rv rv-chat" aria-label="工作助手">
+    <section className="rv rv-chat" aria-label="能力助手">
       <div className="rv-switch">
         <button disabled={!hasJob} aria-pressed={!design} onClick={() => toggle(false)}>
-          工作对话
+          任务对话
         </button>
         <button aria-pressed={design} onClick={() => toggle(true)}>
-          定制模式
+          定制能力
         </button>
       </div>
       <small>
-        {design ? '默认规则 · 仅影响新工作' : '本次工作 · V' + version + ' · 不修改默认规则'}
+        {design ? '默认规则 · 仅影响新任务' : '本次任务 · V' + version + ' · 不修改默认规则'}
       </small>
       <div ref={log} role="log">
         <p>
           {design
-            ? '说说你想反复做的工作、要比较的资料和最终成果。明确的定制直接生效。'
+            ? '说说你想反复做的任务、要比较的资料和最终成果。明确的定制直接生效。'
             : '可以在中间直接选择，也可让我提供建议。结果由你确认。'}
         </p>
         {messages.map((m, i) => (
@@ -225,7 +225,7 @@ export function ReviewChat({
       )}
       {error && <div role="alert">{error}</div>}
       {finish && !design ? (
-        <p>本工作已锁定。仍可查看对话，或切换到定制模式。</p>
+        <p>本次任务已锁定。仍可查看对话，或切换到定制能力。</p>
       ) : (
         <div className="rv-compose">
           <div>
@@ -237,11 +237,11 @@ export function ReviewChat({
           </div>
           <small>
             {design
-              ? '发送给 AI 会附上模式规则与近期定制对话。'
-              : '发送给 AI 会附上本次资料、选择、备注和近期工作对话。'}
+              ? '发送给 AI 会附上能力规则与近期定制对话。'
+              : '发送给 AI 会附上本次资料、选择、备注和近期任务对话。'}
           </small>
           <textarea
-            aria-label={design ? '定制要求' : '工作要求'}
+            aria-label={design ? '定制要求' : '任务要求'}
             rows={3}
             maxLength={1000}
             disabled={pending}

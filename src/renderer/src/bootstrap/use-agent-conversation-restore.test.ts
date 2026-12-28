@@ -33,7 +33,6 @@ describe('collectRestorableAgentSessions', () => {
         sessionCompatibilityFingerprint,
         skills: [],
         configuration: expect.objectContaining({
-          roleRef: { roleId: 'default-assistant', version: 1 },
           revision: 1,
         }),
       },
@@ -44,14 +43,13 @@ describe('collectRestorableAgentSessions', () => {
         sessionCompatibilityFingerprint,
         skills: [],
         configuration: expect.objectContaining({
-          roleRef: { roleId: 'default-assistant', version: 1 },
           revision: 1,
         }),
       },
     ])
   })
 
-  it('defers non-local Bot desks to the upgrade while still restoring local desks and ordinary global sessions', () => {
+  it('skips all retired Bot sessions while restoring ordinary global sessions', () => {
     const store = useAgentStore.getState()
     const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'ws', path: '/remote' })
     for (const [id, ref] of [
@@ -70,7 +68,7 @@ describe('collectRestorableAgentSessions', () => {
     const ids = collectRestorableAgentSessions(state.conversations, state.conversationOrder).map(
       (s) => s.conversationId,
     )
-    expect(ids.sort()).toEqual(['ordinary-global', 'owner-desk-local'])
+    expect(ids.sort()).toEqual(['ordinary-global'])
     expect(state.conversations['owner-desk-global'].sessionId).toBe('native-owner-desk-global')
   })
 

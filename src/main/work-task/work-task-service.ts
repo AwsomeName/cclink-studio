@@ -113,7 +113,7 @@ export class WorkTaskService {
   }
 
   async read(path: string, root: string): Promise<WorkTaskSnapshot> {
-    if (!isWorkTaskPath(path)) throw new Error('不是短工作文件（.work.md）')
+    if (!isWorkTaskPath(path)) throw new Error('不是能力任务文件（.work.md）')
     const text = await this.files.readTextDocument(path)
     const parsed = parseWorkTaskFile(text.content)
     return {
@@ -189,6 +189,7 @@ export class WorkTaskService {
   }
 
   async create(input: CreateWorkTaskInput): Promise<WorkTaskSnapshot> {
+    if (input.mode === 'publishing') throw Error('已停止新建文章发布短工作')
     const folderRel = (input.folder ?? DEFAULT_WORK_TASK_DIR).replace(/^\/+|\/+$/g, '')
     if (folderRel.split('/').some((part) => part === '..'))
       throw new Error('任务文件夹必须在项目内')
@@ -244,7 +245,9 @@ export class WorkTaskService {
     >,
   ): Promise<WorkTaskSnapshot> {
     const current = await this.load(path, root, expectedHash)
-    if (current.document.properties.custom) throw Error('自定义工作已固定输入和规则')
+    if (current.document.properties.custom) throw Error('自定义能力已固定输入和规则')
+    if (patch.mode === 'publishing' && current.document.properties.mode !== 'publishing')
+      throw Error('已停止新建文章发布短工作')
     if (current.document.properties.assembly && (patch.resources || patch.mode))
       throw Error('已绑定装配，修改资源请新建工作')
     const next = workTaskProperties.parse({ ...current.document.properties, ...patch })
@@ -259,7 +262,7 @@ export class WorkTaskService {
     goal: string,
   ): Promise<WorkTaskSnapshot> {
     const current = await this.load(path, root, expectedHash)
-    if (current.document.properties.custom) throw Error('请在自定义工作中核对本次要求')
+    if (current.document.properties.custom) throw Error('请在自定义能力中核对本次要求')
     const body = replaceWorkTaskGoal(current.document.body, goal)
     await this.save(path, serializeWorkTask(current.document.properties, body), current.hash)
     return this.read(path, root)

@@ -18,6 +18,35 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it('normalizes retired publishing preferences once, without pinning replacement capabilities', () => {
+    const old = 'article-publishing'
+    const layout = normalizeWorkspaceLayout(
+      {
+        activePanel: old,
+        capabilities: {
+          order: ['writing', old, 'promotion', old],
+          visible: ['promotion', old],
+          hidden: [old, 'writing'],
+        },
+      },
+      'project',
+    )
+    expect(layout.activePanel).toBe('promotion-publish')
+    expect(layout.capabilities).toEqual({
+      legacy: false,
+      order: ['writing'],
+      visible: [],
+      hidden: ['writing'],
+    })
+    expect(normalizeWorkspaceLayout(layout, 'project')).toEqual(layout)
+    const hidden = normalizeWorkspaceLayout({ hiddenWorkModes: [old, old] })
+    expect(hidden.capabilities.hidden).toEqual([])
+    expect(normalizeWorkspaceLayout(hidden)).toEqual(hidden)
+    expect(
+      normalizeWorkspaceLayout({ capabilities: { hidden: ['promotion'], visible: [old] } })
+        .capabilities.visible,
+    ).toEqual([])
+  })
   it('migrates retired Bot list snapshots to the project supervisor', () => {
     useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'bots' })
     expect(useUIStore.getState().activePanel).toBe('project-bot')
@@ -388,9 +417,29 @@ describe('useUIStore', () => {
         normalizeWorkspaceLayout({ pinnedTools: ['video-creation', 'browser'] }),
       ).not.toHaveProperty('pinnedTools')
     })
+    it('merges old panel, pin and order while retaining a pin over a hidden alias', () => {
+      const old = normalizeWorkspaceLayout({
+        activePanel: 'longterm',
+        capabilities: {
+          order: ['files', 'longterm', 'writing', 'scheduled-tasks'],
+          visible: ['longterm', 'scheduled-tasks'],
+          hidden: ['scheduled-tasks'],
+        },
+      })
+      expect(old.activePanel).toBe('scheduled-tasks')
+      expect(old.capabilities).toMatchObject({
+        order: ['files', 'scheduled-tasks', 'writing'],
+        visible: ['scheduled-tasks'],
+        hidden: [],
+      })
+      expect(
+        normalizeWorkspaceLayout({ capabilities: { hidden: ['longterm', 'scheduled-tasks'] } })
+          .capabilities.hidden,
+      ).toEqual(['scheduled-tasks'])
+    })
     it('folds and restores a 做法 entry', () => {
       useUIStore.getState().pinCapability('production', false)
-      useUIStore.getState().pinCapability('longterm', false)
+      useUIStore.getState().pinCapability('scheduled-tasks', false)
       expect(useUIStore.getState().hiddenWorkModes).toEqual(['production'])
       useUIStore.getState().pinCapability('production', true)
       expect(useUIStore.getState().hiddenWorkModes).toEqual([])
@@ -686,4 +735,48 @@ it.each([
   expect(layout.activePanel).toBe(expected)
   expect(layout).not.toHaveProperty('pinnedTools')
   expect(layout).not.toHaveProperty('openPagesExpanded')
+})
+
+describe('promotion layout migration', () => {
+  it.each([
+    ['assets', 'promotion-assets'],
+    ['topics', 'promotion-topics'],
+    ['drafts', 'promotion-writing'],
+    ['publish', 'promotion-publish'],
+    [undefined, 'promotion-assets'],
+    ['constructor', 'promotion-assets'],
+  ])('normalizes stage %s once and ignores old pins', (promotionStage, expected) => {
+    const raw = {
+      activePanel: 'promotion',
+      promotionStage,
+      capabilities: {
+        legacy: true,
+        visible: ['promotion', 'article-publishing', 'promotion-writing', 'future'],
+        hidden: ['promotion', 'article-publishing'],
+        order: ['promotion', 'future'],
+      },
+    }
+    const layout = normalizeWorkspaceLayout(raw, 'project')
+    expect(layout.activePanel).toBe(expected)
+    expect(layout).not.toHaveProperty('promotionStage')
+    expect(layout.capabilities).toEqual({
+      legacy: true,
+      visible: ['promotion-writing', 'future'],
+      hidden: [],
+      order: ['future'],
+    })
+    expect(normalizeWorkspaceLayout(layout, 'project')).toEqual(layout)
+    for (const scope of ['company', 'other'] as const) {
+      expect(normalizeWorkspaceLayout(raw, scope).activePanel).toBe('workspace-home')
+      expect(normalizeWorkspaceLayout(layout, scope).activePanel).toBe('workspace-home')
+    }
+  })
+  it.each(['project', 'company', 'other'] as const)(
+    'restores the historical publishing panel in %s',
+    (scope) => {
+      const result = normalizeWorkspaceLayout({ activePanel: 'article-publishing' }, scope)
+      expect(result.activePanel).toBe(scope === 'project' ? 'promotion-publish' : 'files')
+      expect(normalizeWorkspaceLayout(result, scope)).toEqual(result)
+    },
+  )
 })

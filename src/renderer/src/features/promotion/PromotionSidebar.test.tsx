@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { TopicSnapshot, TopicCommand } from '@shared/promotion-topics'
 import { localWorkspaceRef } from '@shared/workspace-ref'
+import { promotionStages } from './promotion-stages'
 import { ActivityBar } from '../../components/activity-bar/ActivityBar'
 import { Sidebar } from '../../components/sidebar/Sidebar'
 import { useFsStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { getWorkspaceStateKey, setWorkspaceStateKey } from '../../utils/workspace-state'
 import { createOperationsDraft } from '../article-publishing/create-operations-draft'
 import { PublishingHistoryProvider } from '../article-publishing/publishing-history'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { PromotionInfoTab } from './PromotionInfoTab'
 import { goToTopics, takeTopicSource, topicSourceEvent } from './asset-library'
@@ -83,10 +86,22 @@ function Shell() {
 
 const find = (selector: string) => container.querySelector<HTMLElement>(selector)!
 const click = async (selector: string) => act(async () => find(selector).click())
-const stage = (n: number) => click(`.promotion-stages button:nth-child(${n})`)
+const stage = (n: number) => click(`[data-capability="${promotionStages[n - 1].panelId}"]`)
 const active = () => useTabStore.getState().getActiveTab()
-const badge = '[data-capability="promotion"] [role=status]'
-const entry = '[data-capability="promotion"]'
+const badge = '[data-capability="promotion-publish"] [role=status]'
+const entry = '[data-capability="promotion-assets"]'
+
+function openProject(ref: typeof workspace) {
+  useWorkspaceStore.setState({
+    activeWorkspaceRef: ref,
+    settingsSnapshot: {
+      workspacePath: ref.path,
+      revision: null,
+      status: 'missing',
+      settings: { name: '项目', version: 1, type: 'general' },
+    },
+  })
+}
 
 beforeEach(() => {
   vi.stubGlobal('React', React)
@@ -153,8 +168,9 @@ beforeEach(() => {
       resolveLocalFile: async (path: string) => ({ path, workspacePath: workspace.path, size: 4 }),
     },
   })
-  useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+  openProject(workspace)
   useUIStore.setState(useUIStore.getInitialState())
+  for (const { panelId } of promotionStages) useUIStore.getState().pinCapability(panelId, true)
   useTabStore.setState(useTabStore.getInitialState())
   useFsStore.setState({
     ...useFsStore.getInitialState(),
@@ -192,12 +208,175 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(['promotion', 'files'])(
+it.each([
+  ['general', false, 'promotion-publish'],
+  ['electronics', false, 'promotion-publish'],
+  ['company', true, 'files'],
+  ['diary', true, 'files'],
+  ['general', true, 'files'],
+  ['diary', false, 'files'],
+] as const)(
+  'restores retired publishing panel for %s (fixed %s)',
+  async (type, fixed, expected) => {
+    const { settingsSnapshot } = useWorkspaceStore.getState()
+    const { spaces } = useFixedSpacesStore.getState()
+    try {
+      const space = { workspacePath: workspace.path, projectId: 'project' }
+      useFixedSpacesStore.setState({
+        spaces: {
+          version: 1,
+          legacyDefaultPath: '',
+          company: fixed && type === 'company' ? space : null,
+          personal: fixed && type !== 'company' ? space : null,
+        },
+      })
+      useWorkspaceStore.setState({
+        settingsSnapshot: {
+          workspacePath: workspace.path,
+          customSpace: false,
+          revision: null,
+          status: 'saved',
+          settings: { name: '空间', version: 1, type },
+        },
+      })
+      useUIStore.getState().hydrateFromWorkspaceState({
+        activePanel: 'article-publishing',
+        capabilities: {
+          visible: ['article-publishing', 'promotion'],
+          order: ['article-publishing', 'promotion'],
+        },
+      })
+      await act(async () => root.render(<Shell />))
+      expect(useUIStore.getState().activePanel).toBe(expected)
+      expect(find(entry)).toBeNull()
+      expect(find('[data-capability="promotion-publish"]')).toBeNull()
+      expect(find('.promotion-stages')).toBeNull()
+      if (expected === 'promotion-publish')
+        expect(find('.promotion-sidebar .sidebar-header-title').textContent).toBe('投稿管理')
+      if (expected === 'files') expect(find('.file-tree')).toBeTruthy()
+    } finally {
+      await act(async () => root.render(null))
+      useWorkspaceStore.setState({ settingsSnapshot })
+      useFixedSpacesStore.setState({ spaces })
+    }
+  },
+)
+
+it.each(['company', 'diary', 'general', 'electronics'] as const)(
+  'waits for matching settings before restoring the retired panel in %s',
+  async (type) => {
+    const scan = vi.spyOn(window.cclinkStudio.fs, 'promotionAssets')
+    const settingsSnapshot = useWorkspaceStore.getState().settingsSnapshot!
+    useWorkspaceStore.setState({ settingsSnapshot: null })
+    useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'article-publishing' })
+    await act(async () => root.render(<Shell />))
+    expect(find('.file-tree')).toBeTruthy()
+    expect(find('.promotion-stages')).toBeNull()
+    expect(useUIStore.getState().activePanel).toBe('files')
+    await act(async () => {
+      useWorkspaceStore.setState({
+        settingsSnapshot: { ...settingsSnapshot, workspacePath: '/previous' },
+      })
+    })
+    expect(find('.promotion-stages')).toBeNull()
+    expect(scan).not.toHaveBeenCalled()
+    await act(async () => {
+      useWorkspaceStore.setState({
+        settingsSnapshot: {
+          ...settingsSnapshot,
+          status: type === 'general' ? 'missing' : 'saved',
+          settings: { ...settingsSnapshot.settings, type },
+        },
+      })
+    })
+    const project = type === 'general' || type === 'electronics'
+    expect(useUIStore.getState().activePanel).toBe(project ? 'promotion-publish' : 'files')
+    expect(!!find('.promotion-sidebar')).toBe(project)
+    expect(scan).not.toHaveBeenCalled()
+    if (!project) expect(find('.file-tree')).toBeTruthy()
+  },
+)
+
+it.each(['diary', 'company', 'general'] as const)(
+  'keeps the retired panel on files through failed settings and retries in %s',
+  async (type) => {
+    const scan = vi.spyOn(window.cclinkStudio.fs, 'promotionAssets')
+    const fallback = useWorkspaceStore.getState().settingsSnapshot!
+    const saved = {
+      ...fallback,
+      status: 'saved' as const,
+      settings: { ...fallback.settings, type },
+    }
+    const getSettings = vi.fn().mockResolvedValueOnce(saved)
+    Object.assign(window.cclinkStudio.workspaceState, { getSettings })
+    const { refreshSettings, commitActiveWorkspace } = useWorkspaceStore.getState()
+    await refreshSettings()
+    expect(useWorkspaceStore.getState().settingsSnapshot).toEqual(saved)
+
+    let fail!: () => void
+    getSettings.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('getSettings unavailable'))
+      }),
+    )
+    const previousKey = getWorkspaceStateKey()
+    onTestFinished(() => setWorkspaceStateKey(previousKey))
+    commitActiveWorkspace(workspace)
+    useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'article-publishing' })
+    await act(async () => root.render(<Shell />))
+    const expectFiles = () => {
+      expect(scan).not.toHaveBeenCalled()
+      expect(find('.promotion-sidebar')).toBeNull()
+      expect(find('.file-tree')).toBeTruthy()
+    }
+    expectFiles()
+    await act(async () => fail())
+    expect(useWorkspaceStore.getState().settingsSnapshot?.status).toBe('unavailable')
+    expectFiles()
+    expect(find(entry)).toBeNull()
+    // A restored submission tab can request the panel without a user click.
+    await act(async () => useUIStore.getState().showPanel('promotion-publish'))
+    expectFiles()
+    getSettings.mockResolvedValueOnce({ ...fallback, status: 'invalid' })
+    await act(async () => refreshSettings())
+    expectFiles()
+
+    getSettings.mockResolvedValueOnce(saved)
+    await act(async () => refreshSettings())
+    if (type === 'general') {
+      expect(find('.promotion-sidebar .sidebar-header-title').textContent).toBe('投稿管理')
+      expect(scan).not.toHaveBeenCalled()
+    } else {
+      expectFiles()
+      expect(find(entry)).toBeNull()
+    }
+  },
+)
+
+it('opens promotion on the first explicit project click after a failed panel restore', async () => {
+  const scan = vi.spyOn(window.cclinkStudio.fs, 'promotionAssets')
+  Object.assign(window.cclinkStudio.workspaceState, {
+    getSettings: vi.fn().mockRejectedValue(new Error('getSettings unavailable')),
+  })
+  await useWorkspaceStore.getState().refreshSettings()
+  useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'article-publishing' })
+  await act(async () => root.render(<Shell />))
+  expect(scan).not.toHaveBeenCalled()
+  expect(find('.file-tree')).toBeTruthy()
+  await click('button[aria-label="全部"]')
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('.activity-popup ' + entry)!.click(),
+  )
+  expect(useUIStore.getState().sidebarVisible).toBe(true)
+  expect(find('.promotion-sidebar .sidebar-header-title').textContent).toBe('素材库')
+  expect(scan).toHaveBeenCalledOnce()
+})
+
+it.each(['promotion-writing', 'files'])(
   'reveals a draft arriving after its editor opens in %s',
   async (panel) => {
     await act(async () => root.render(<Shell />))
     await click(`[data-capability="${panel}"]`)
-    if (panel === 'promotion') await stage(3)
     await click('.file-tree-item.file')
     expect(useFsStore.getState().selectedPath).toBe('/demo/README.md')
     await act(async () => createOperationsDraft())
@@ -248,7 +427,7 @@ it('uses the sidebar context target for pointer and keyboard, preserving file ro
   const sidebar = find('.promotion-sidebar')
   const header = find('.promotion-sidebar .sidebar-header-title')
   const row = find('.file-tree-item.file')
-  const target = { kind: 'sidebar', panelId: 'promotion', workspaceKey: workspace.path }
+  const target = { kind: 'sidebar', panelId: 'promotion-writing', workspaceKey: workspace.path }
   expect(sidebar.tabIndex).toBe(0)
   for (const keyboard of [false, true]) {
     for (const element of [keyboard ? sidebar : header, row]) {
@@ -279,25 +458,21 @@ it('switches the four stages, project navigation and the shared file tree withou
   await act(async () => root.render(<Shell />))
   const editor = active()
   await click(entry)
-  expect(
-    [...container.querySelectorAll('.promotion-stages button')].map((b) => b.textContent),
-  ).toEqual(['1素材与产品资料库', '2选题与排期', '3主题多平台写稿', '4分平台投稿管理'])
-  expect(useUIStore.getState().promotionStage).toBe('assets')
+  expect(find('.promotion-stages')).toBeNull()
+  expect(useUIStore.getState().activePanel).toBe('promotion-assets')
   expect(find('.pa-side')).toBeTruthy()
   await stage(3)
   expect(find('.file-tree').textContent).toContain('稿.markdown')
   expect(find('.file-tree').textContent).not.toMatch(/index.ts|cover.png|任务.work.md/)
   for (const n of [1, 2, 3, 4]) {
     await stage(n)
-    expect(find(`.promotion-stages button:nth-child(${n})`).getAttribute('aria-pressed')).toBe(
-      'true',
-    )
+    expect(useUIStore.getState().activePanel).toBe(promotionStages[n - 1].panelId)
     expect(active()).toBe(editor)
   }
-  await click(entry)
+  await stage(4)
   expect(useUIStore.getState().activePanel).toBe('workspace-home')
-  await click(entry)
-  expect(useUIStore.getState().promotionStage).toBe('publish')
+  await stage(4)
+  expect(useUIStore.getState().activePanel).toBe('promotion-publish')
   await click('[aria-label="切回项目文件树"]')
   expect(find('.file-tree').textContent).toContain('index.ts')
   expect(active()).toBe(editor)
@@ -309,6 +484,26 @@ it('switches the four stages, project navigation and the shared file tree withou
   await click('.file-tree-children .file-tree-item.file')
   expect(useTabStore.getState().tabs).toHaveLength(2)
   expect(useTabStore.getState().tabs).toContainEqual(editor)
+})
+
+it('keeps the actionable badge on the unpinned publishing tile and highlights 全部', async () => {
+  useUIStore.setState({ capabilities: useUIStore.getInitialState().capabilities })
+  getSnapshot.mockResolvedValueOnce(snapshot('failed', 'draft'))
+  await act(async () => root.render(<Shell />))
+  expect(find(badge)).toBeNull()
+  await click('.activity-all')
+  expect(
+    document.querySelector('.activity-popup [data-capability="promotion-publish"] [role=status]')
+      ?.textContent,
+  ).toBe('1')
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('.activity-popup [data-capability="promotion-publish"]')!
+      .click(),
+  )
+  expect(find('.activity-all').getAttribute('aria-pressed')).toBe('true')
+  expect(find('.submission-platforms')).toBeTruthy()
+  expect(useUIStore.getState().capabilities.visible).toEqual([])
 })
 
 it('counts only actionable article executions, updates from WebAffair and opens real publishing tabs', async () => {
@@ -330,7 +525,7 @@ it('counts only actionable article executions, updates from WebAffair and opens 
   expect(find(badge).textContent).toBe('4')
   await click(entry)
   await stage(4)
-  expect(find('.promotion-stages .activity-bar-badge').textContent).toBe('4')
+  expect(find('.promotion-sidebar .sidebar-header').textContent).toContain('待我处理 4')
   expect(getSnapshot).toHaveBeenCalledTimes(1)
   await click('.article-publishing-history-row')
   expect(active()).toMatchObject({
@@ -338,8 +533,8 @@ it('counts only actionable article executions, updates from WebAffair and opens 
     articlePublishing: { affairId: 'waiting-human' },
     workspaceRef: workspace,
   })
-  await click('[aria-label="新建文章发布"]')
-  expect(active()?.articlePublishing).toMatchObject({ affairId: null, fromPromotion: true })
+  expect(find('[aria-label="新建文章发布"]')).toBeNull()
+  expect(find('[aria-label="选择 Markdown"]')).toBeTruthy()
   getSnapshot.mockResolvedValueOnce(snapshot('published'))
   await act(async () => changed())
   expect(find(badge)).toBeNull()
@@ -377,7 +572,7 @@ it('drops out-of-order changes and late results from the previous workspace', as
   const request = changed()
   const next = localWorkspaceRef('/other')
   await act(async () => {
-    useWorkspaceStore.setState({ activeWorkspaceRef: next })
+    openProject(next)
   })
   expect(unsubscribe).toHaveBeenCalledOnce()
   expect(getSnapshot).toHaveBeenLastCalledWith({ workspaceRef: next })
@@ -412,7 +607,11 @@ it('sends a single generation request on rapid clicks and ignores its late reply
   })
   expect(topics.mock.calls.filter(([, cmd]) => cmd.type === 'generate')).toHaveLength(1)
   await act(async () => {
-    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+    useWorkspaceStore.setState((state) => ({
+      activeWorkspaceRef: localWorkspaceRef('/other'),
+      generation: state.generation + 1,
+      settingsSnapshot: { ...state.settingsSnapshot!, workspacePath: '/other' },
+    }))
   })
   await act(async () => finish())
   expect(topics.mock.calls.filter(([, cmd]) => cmd.type === 'generate')).toHaveLength(1)
@@ -507,7 +706,7 @@ it('keeps both selectors on one tab, reflects real command replies and carries a
   )
   await press('去写各平台文案')
   expect(topics).toHaveBeenCalledWith('/demo', { type: 'handoff', id: 'first' })
-  expect(useUIStore.getState().promotionStage).toBe('drafts')
+  expect(useUIStore.getState().activePanel).toBe('promotion-writing')
   expect(find('.topic-context').textContent).toMatch(/预览.*2027-01-01.*先看结果/)
   expect(find('.pw-current').textContent).toContain('0/2 定稿')
   expect(active()?.promotionStage).toBe('drafts')
@@ -664,7 +863,11 @@ it('ignores foreign events and stale replies, and refreshes both views after an 
   await press('立即生成今日题目')
   topics.mockResolvedValue(reply({ ...snapshotPlan(), candidates: [], features: [] }))
   await act(async () => {
-    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+    useWorkspaceStore.setState((state) => ({
+      activeWorkspaceRef: localWorkspaceRef('/other'),
+      generation: state.generation + 1,
+      settingsSnapshot: { ...state.settingsSnapshot!, workspacePath: '/other' },
+    }))
   })
   await act(async () => finish(reply(snapshotPlan())))
   expect(find('.topic-count').textContent).toBe('0')
@@ -719,3 +922,20 @@ it.each(['codexhost', 'cclink'] as const)(
     expect(getSnapshot).not.toHaveBeenCalled()
   },
 )
+
+it('falls back to files without loading publishing history in a company workspace', async () => {
+  useWorkspaceStore.setState((s) => ({
+    settingsSnapshot: {
+      ...s.settingsSnapshot!,
+      settings: { ...s.settingsSnapshot!.settings, type: 'company' as const },
+    },
+  }))
+  useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'article-publishing' })
+  getSnapshot.mockResolvedValueOnce(snapshot('waiting-human'))
+  await act(async () => root.render(<Shell />))
+  expect(useUIStore.getState().activePanel).toBe('files')
+  expect(find('.file-tree')).toBeTruthy()
+  expect(getSnapshot).not.toHaveBeenCalled()
+  expect(find('.promotion-sidebar')).toBeNull()
+  expect(find(entry)).toBeNull()
+})

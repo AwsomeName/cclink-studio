@@ -1,5 +1,6 @@
 // Run after pnpm build. Only local test data. No platform login, publication or Android transfer.
 import assert from 'node:assert/strict'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { chmod, mkdtemp, mkdir, realpath, readFile, writeFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +31,7 @@ const launch = async () => {
 }
 const view = (selector) => page.locator(selector)
 const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
-const stage = (name) => view('.promotion-stages button').filter({ hasText: name }).click()
+const stage = async (name) => (await sidebarEntry(page, name)).click()
 const activeId = () =>
   view('.tab[data-workbench-tab-id][aria-selected=true]').getAttribute('data-workbench-tab-id')
 const restore = async (id, input) => {
@@ -67,9 +68,7 @@ try {
   await view('.project-strip-item[data-project-path="' + project + '"][aria-current=page]')
     .first()
     .waitFor()
-  const promo = button('宣发', view('.activity-bar'))
-  if ((await promo.getAttribute('aria-pressed')) !== 'true') await promo.click()
-  await stage('素材与产品资料库')
+  await stage('素材库')
   await button('新建功能文件夹').click()
   await page.getByLabel('功能文件夹名称').fill(feature)
   await button('创建', view('.pa-side')).click()
@@ -227,6 +226,8 @@ try {
   const submitting = await activeId()
   assert.notEqual(writing, submitting)
   await text('.tab[aria-selected=true]', '掘金投稿')
+  await button('仅保存本地任务', view('.article-publishing-footer')).waitFor()
+  assert.equal(await button('新建文章发布', view('.submission-sidebar')).count(), 0)
   const footerGap = await view('.article-publishing-footer').evaluate(
     (footer) =>
       footer.parentElement.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom,
@@ -401,7 +402,7 @@ try {
   snapshot.revision++
   await writeFile(storePath, JSON.stringify(snapshot))
   await launch()
-  await stage('分平台投稿管理')
+  await stage('投稿管理')
   await button('掘金', view('.submission-platforms')).click()
   await view('.submission-sidebar .article-publishing-history-row')
     .filter({ hasText: '结果未知' })
@@ -529,7 +530,7 @@ try {
   assert.ok((await view('.pw-body').inputValue()).includes('修改原稿后必须重新核对'))
   console.log('Removing a scheduled topic preserved the open edited manuscript as unscheduled')
   // A native selection belongs to the activation that received it.
-  await stage('素材与产品资料库')
+  await stage('素材库')
   await view('.pa-folder').filter({ hasText: feature }).click()
   await button('编辑说明').click()
   await view('.pa-doc textarea').fill('项目 A 保留的草稿')

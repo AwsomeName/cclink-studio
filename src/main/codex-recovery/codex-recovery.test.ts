@@ -481,11 +481,11 @@ describe('parseRolloutTranscript', () => {
     ])
   })
 
-  it('splits mid-turn steer messages into deterministic sub-turns and unwraps Studio prefixes', async () => {
+  it.each(['短工作', '能力'])('unwraps %s context in restored user messages', (label) => {
     expect(
       extractStudioUserText(
         [
-          'CCLink Studio 短工作上下文（由 Studio 附加，不是用户原话）：',
+          `CCLink Studio ${label}上下文（由 Studio 附加，不是用户原话）：`,
           '- 短工作：测试',
           '',
           '用户消息：',
@@ -493,7 +493,9 @@ describe('parseRolloutTranscript', () => {
         ].join('\n'),
       ),
     ).toBe('只改这一处')
+  })
 
+  it('splits mid-turn steer messages into deterministic sub-turns and unwraps Studio prefixes', async () => {
     const file = writeRolloutFile('rollout-steer-thread-4.jsonl', [
       sessionMetaLine('thread-steer', workspaceDir),
       JSON.stringify({

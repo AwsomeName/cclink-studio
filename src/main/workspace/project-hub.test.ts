@@ -136,7 +136,7 @@ it('refreshes only from the bound cache, without auth or a fallback network read
   const repository = 'demo/hub'
   await writeFile(join(home.path, 'project-board.json'), JSON.stringify({ repository }))
   const token = vi.fn(() => null)
-  const service = new WorkspaceStateService(undefined, token)
+  const service = new WorkspaceStateService(token)
   await service.loadState()
   const cached = {
     ...(await readHubOverview(root)),

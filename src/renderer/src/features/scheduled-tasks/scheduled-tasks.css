@@ -586,7 +586,7 @@
   }
 }
 
-/* 周期值守生成的条目：定义只读。 */
+/* 项目交办的周期条目：定义只读。 */
 .scheduled-task-definition {
   display: contents;
   margin: 0;

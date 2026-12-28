@@ -73,15 +73,6 @@ export interface ToolExecutionContext {
       input: import('./workspace-command').WorkspaceCommand,
     ): Promise<import('./workspace-command').WorkspaceCommandResult>
   }
-  /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
-  ownerExecutionId?: string
-  /** This turn includes mounted resources or external research results. */
-  ownerExternalInput?: boolean
-  /** Main-process command evidence for this run only. Never accepted from IPC or tool inputs. */
-  ownerCommandNeedsConfirmation?: boolean
-  ownerVerifiedCommandScope?: { protected: readonly string[]; writable: readonly string[] }
-  /** Present only in a local Codex Bot tool session. */
-  ownerCommandStatus?: { unavailableReason?: string }
   runOwnerCommand?: (command: string, confirmed: boolean, signal?: AbortSignal) => Promise<unknown>
   conversationId?: string
   workspaceKey?: string | null
@@ -113,12 +104,12 @@ export interface ToolExecutionContext {
   agentRunId?: string | null
   /** 当前用户目标，只在主进程的短期 MCP session 内使用。 */
   agentGoal?: string
-  /** Exact Studio tools available to a restricted Bot affair run (bare names). */
-  ownerAllowedTools?: string[]
   /** Backend transport capacity only. Never identifies a Bot. */
   backendToolNames?: readonly string[]
-  ownerSession?: import('../../owner/owner-identity-context').OwnerSession
-  ownerDeskFiles?: import('../../owner/owner-identity-context').OwnerDeskFiles
+  /** Compatibility fields for restricted tool contexts. No current runtime issues these. */
+  ownerDeskFiles?: import('../../fs/file-access-roots').FileAccessRoots
+  ownerSession?: { ownerId: string; affairId: string | null }
+  ownerExecutionId?: string
   scheduledTaskPolicy?: {
     origin: 'scheduled-task'
     taskId: string

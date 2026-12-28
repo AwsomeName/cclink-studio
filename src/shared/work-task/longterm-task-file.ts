@@ -1,20 +1,8 @@
-import { parseDocument, stringify } from 'yaml'
+import { parseDocument } from 'yaml'
 import { z } from 'zod'
-import {
-  RECORD_NOTE,
-  appendLineUnder,
-  keyLine,
-  sectionText,
-  splitFrontMatter,
-  workTaskResourcePath,
-} from './work-task-file'
+import { keyLine, sectionText, splitFrontMatter, workTaskResourcePath } from './work-task-file'
 
-/**
- * A long-term task (长期任务) is a `*.longterm.md` file in the project (ADR 0035): its duty,
- * read-only resources, schedule and rules, then Markdown with 积累的经验 and 运行记录. The
- * schedule's execution and "enabled on this device" stay with the scheduled-task service; the
- * file only links to it by `scheduled_task`.
- */
+/** Read-only parser for archived longterm/1 documents. */
 export const LONGTERM_SUFFIX = '.longterm.md'
 export const LONGTERM_FORMAT = 'longterm/1'
 export const LONGTERM_EXPERIENCE_HEADING = '## 积累的经验'
@@ -48,7 +36,15 @@ export const longtermProperties = z
     duty: z.string().trim().min(1).max(500),
     // 第一版长期任务只读：要改东西就开短工作。
     resources: z
-      .array(z.strictObject({ path: workTaskResourcePath, access: z.literal('read') }))
+      .array(
+        z.strictObject({
+          path: z
+            .string()
+            .regex(/^[^\r\n\\]*$/, '资源路径暂不支持换行或反斜杠')
+            .pipe(workTaskResourcePath),
+          access: z.literal('read'),
+        }),
+      )
       .min(1)
       .max(50),
     schedule: longtermSchedule,
@@ -88,7 +84,13 @@ export function parseLongtermFile(text: string): LongtermParseResult {
       },
     }
   }
-  const parsed = longtermProperties.safeParse(doc.toJS())
+  let value: unknown
+  try {
+    value = doc.toJS()
+  } catch {
+    return { ok: false, error: { line: null, message: '属性区包含无效或过多的 YAML 引用' } }
+  }
+  const parsed = longtermProperties.safeParse(value)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
     return {
@@ -107,45 +109,8 @@ export function parseLongtermFile(text: string): LongtermParseResult {
   return { ok: true, document: { properties: parsed.data, experience, runs, body: parts.body } }
 }
 
-export function serializeLongterm(properties: LongtermProperties, body: string): string {
-  const checked = longtermProperties.parse(properties)
-  const ordered = {
-    cclink: checked.cclink,
-    id: checked.id,
-    title: checked.title,
-    duty: checked.duty,
-    resources: checked.resources,
-    schedule: checked.schedule,
-    rules: checked.rules,
-    on_issue: checked.on_issue,
-    scheduled_task: checked.scheduled_task,
-    created: checked.created,
-  }
-  const tail = body.startsWith('\n') ? body : '\n' + body
-  return `---\n${stringify(ordered, { lineWidth: 0 })}---\n${tail.endsWith('\n') ? tail : tail + '\n'}`
-}
-
-export function newLongtermBody(): string {
-  return `\n${LONGTERM_EXPERIENCE_HEADING}\n\n（运行中发现的经验由你确认后写在这里）\n\n${LONGTERM_RUNS_HEADING}\n\n${RECORD_NOTE}\n`
-}
-
-export function appendLongtermRun(body: string, text: string): string {
-  return appendLineUnder(body, LONGTERM_RUNS_HEADING, text)
-}
-
 export function isLongtermPath(path: string): boolean {
   return path.toLowerCase().endsWith(LONGTERM_SUFFIX)
-}
-
-export function longtermFileName(title: string): string {
-  const safe = title
-    .trim()
-    .replace(/[\u0000-\u001f/\\:*?"<>|]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/^\.+/, '')
-    .trim()
-    .slice(0, 80)
-  return (safe || '新长期任务') + LONGTERM_SUFFIX
 }
 
 const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']

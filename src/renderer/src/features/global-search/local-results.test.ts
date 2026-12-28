@@ -20,10 +20,6 @@ vi.mock('../../stores/fs-store', () => ({
 vi.mock('../../stores/agent-store', () => ({ useAgentStore: mocks.store({ conversations: {} }) }))
 vi.mock('../../stores/tab-store', () => ({ useTabStore: mocks.store({ tabs: [] }) }))
 vi.mock('../../stores/app-page-store', () => ({ useAppPageStore: mocks.store({}) }))
-vi.mock('../owner/owner-store', () => ({ useOwners: mocks.store({ items: [] }) }))
-vi.mock('../owner/owner-profiles-store', () => ({ useOwnerProfiles: mocks.store({ items: [] }) }))
-vi.mock('../owner/owner-workbench', () => ({}))
-vi.mock('../owner/affair-home', () => ({}))
 vi.mock('../workspace-open/fixed-spaces-store', () => ({
   useFixedSpacesStore: mocks.store({ spaces: [] }),
 }))

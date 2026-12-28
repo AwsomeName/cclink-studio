@@ -78,7 +78,7 @@
 |---|---|
 | 切换与原生视图 | [打开](../../scripts/workspace-open-smoke.mjs)、[切换性能](../../scripts/workspace-switch-performance-smoke.mjs)、[Tab 隔离](../../scripts/tab-workspace-isolation-smoke.mjs)、[浏览器宿主](../../scripts/browser-host-slot-smoke.mjs) |
 | 固定入口与 Git | [固定空间边界](../../scripts/default-workspace-edge-smoke.mjs)、[项目管理链接](../../scripts/project-hub-links-smoke.mjs)、[项目管理会话](../../scripts/project-hub-sessions-smoke.mjs)、[Git 同步](../../scripts/git-one-click-sync-smoke.mjs) |
-| 工作与恢复 | [短工作](../../scripts/work-task-board-smoke.mjs)、[长期任务](../../scripts/work-task-longterm-smoke.mjs)、[关闭项目](../../scripts/project-close-smoke.mjs)、[布局恢复](../../scripts/workspace-layout-smoke.mjs)、[远程工作区](../../scripts/codexhost-remote-workspace-smoke.mjs) |
+| 工作与恢复 | [短工作](../../scripts/work-task-board-smoke.mjs)、[定时任务旧档](../../scripts/scheduled-task-archive-smoke.mjs)、[关闭项目](../../scripts/project-close-smoke.mjs)、[布局恢复](../../scripts/workspace-layout-smoke.mjs)、[远程工作区](../../scripts/codexhost-remote-workspace-smoke.mjs) |
 
 - 记录切换意图、来源和目标的脱敏标识、窗口、提交结果、激活代次、回执归属、拒绝原因和后台保存结果。分开统计前台可用时间与后台保存时间。重叠不等于串仓。
 - 每批运行受影响的 smoke 或 `pnpm verify`，另做上表真人操作。原生网页使用真实 Electron 验证。若触及缩放链路，补跑[适宽事故回归](../testing/browser-fit-width-30-percent.md)。
@@ -178,7 +178,7 @@
 | CodexHost 远程目录、会话、附件、额度 | 应用验证离线返回，测试主机与线程冲突 | 双主机在线、附件、额度及重连 |
 | 本地终端、命令确认、终端历史 | 测试终端快照归属和可选状态查询 | 真实长命令、历史和确认框跨项目切换 |
 | Bot、交办、记忆、负责人、算力位 | 运行负责人相关测试，核对共用会话边界 | 实际交办、记忆及算力位切换 |
-| 工作模式、短工作、长期任务、定时任务、提醒 | 应用验证短工作副本与关闭停用，测试任务绑定及提醒 | 长期任务和定时触发中关项目 |
+| 工作模式、短工作、定时任务、提醒 | 应用验证短工作副本与关闭停用，测试任务绑定及提醒 | 定时触发中关项目 |
 | 全局后台工作、通知、历史清理 | 测试后台工作列表、清理及关闭回执 | 系统通知点击、归档和清理并发 |
 | 文章发布、网页事务、网页资源 | 测试发布跟随及网页事务，应用验证网页来源 | 真实网站等待、恢复和结果核验，未公开发布 |
 | CAD、STEP、零件、KiCad、Altium、Gerber、硬件 | 测试短工作零件基准、硬件入口和部分 STEP 路径 | 外部样件、各格式大文件及硬件报告回写 |

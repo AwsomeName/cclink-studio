@@ -6,6 +6,7 @@ import type { PromotionAssetsInput, PromotionLibrary } from '@shared/promotion-a
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
+import { promotionPanel } from './promotion-stages'
 import { PromotionSidebar } from './PromotionSidebar'
 import { PromotionInfoTab } from './PromotionInfoTab'
 import { openPromotionPage, takeTopicSource, topicSourceEvent } from './asset-library'
@@ -48,11 +49,12 @@ function library(folder = first): PromotionLibrary {
 }
 
 function Shell() {
+  const stage = useUIStore((s) => promotionPanel(s.activePanel)?.id)
   const { projectRef } = useProjectNavigationScope()
   const tab = useTabStore((s) => s.tabs.find((item) => item.id === s.activeTabId))
   return (
     <>
-      <PromotionSidebar onNewPublishing={() => {}} />
+      <PromotionSidebar stage={stage ?? 'assets'} />
       {projectRef && tab?.type === 'promotion' && tab.workspaceRef === projectRef && (
         <PromotionInfoTab stage={tab.promotionStage} />
       )}
@@ -75,11 +77,18 @@ beforeEach(() => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   workspace = localWorkspaceRef('/project')
-  useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+  useWorkspaceStore.setState({
+    activeWorkspaceRef: workspace,
+    settingsSnapshot: {
+      workspacePath: workspace.path,
+      settings: { version: 1 as const, name: '项目', type: 'general' as const },
+      revision: null,
+      status: 'saved' as const,
+    },
+  })
   useUIStore.setState({
     ...useUIStore.getInitialState(),
-    activePanel: 'promotion',
-    promotionStage: 'assets',
+    activePanel: 'promotion-assets',
   })
   useTabStore.setState(useTabStore.getInitialState())
   promotionAssets
@@ -179,6 +188,12 @@ it('restores the edited folder and original draft per project, including externa
       useTabStore.setState(useTabStore.getInitialState())
       useWorkspaceStore.setState((state) => ({
         activeWorkspaceRef: ref,
+        settingsSnapshot: {
+          workspacePath: ref.path,
+          settings: { version: 1 as const, name: '项目', type: 'general' as const },
+          revision: null,
+          status: 'saved' as const,
+        },
         generation: state.generation + 1,
       }))
       openPromotionPage(ref, 'assets')
@@ -236,7 +251,7 @@ it('opens a file directly from the current feature and protects unsaved descript
   expect(find('footer button').textContent).toContain('保存说明并去选题')
   promotionAssets.mockResolvedValueOnce({ success: false, error: { message: '只读' } })
   await click('footer button')
-  expect(useUIStore.getState().promotionStage).toBe('assets')
+  expect(useUIStore.getState().activePanel).toBe('promotion-assets')
   expect((find('.pa-doc textarea') as HTMLTextAreaElement).value).toBe('手动修改的说明')
   await click('.pa-doc form [type=button]')
   expect(find('footer button').hasAttribute('disabled')).toBe(false)
@@ -266,7 +281,7 @@ it('loads real preview URLs lazily, filters, copies a relative reference and req
   promotionAssets
     .mockResolvedValueOnce({ success: true, warnings: [] })
     .mockResolvedValueOnce(response(marked))
-  await click('.pa-drawer > button:not(.pa-primary):not(.pa-delete)')
+  await click('.pa-drawer > button:has(+ .pa-delete)')
   expect(find('.pa-expired').textContent).toBe('已过期需重录')
   expect(find('.pa-folder .pa-outdated-count').textContent).toBe('1 项需重录')
   expect(find('.pa-folder .pa-dot')).toBeTruthy()
@@ -367,7 +382,7 @@ it('imports only picker results, shows unknown state on corruption and hands off
   expect(find('.topic-source').textContent).toContain('过期状态未知')
   expect(find('.topic-source').textContent).not.toContain('份可用素材')
   expect(find('[aria-label="核心功能"] [aria-pressed=true]').textContent).toContain(first)
-  expect(useUIStore.getState().promotionStage).toBe('topics')
+  expect(useUIStore.getState().activePanel).toBe('promotion-topics')
   expect(useTabStore.getState().getActiveTab()?.promotionStage).toBe('topics')
 })
 
@@ -382,9 +397,41 @@ it('drops a late scan when a different local workspace becomes active', async ()
   await mount()
   promotionAssets.mockResolvedValueOnce(response({ folders: [], selected: null }))
   await act(async () => {
-    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+    useWorkspaceStore.setState((state) => ({
+      activeWorkspaceRef: localWorkspaceRef('/other'),
+      generation: state.generation + 1,
+      settingsSnapshot: { ...state.settingsSnapshot!, workspacePath: '/other' },
+    }))
   })
   await act(async () => finish(response(library())))
   expect(find('.pa-folder')).toBeNull()
   expect(find('.pa-side').textContent).not.toContain(first)
 })
+
+it.each([false, true])(
+  'hands a selected asset to writing without creating a draft (changed=%s)',
+  async (changed) => {
+    const writing = vi.fn(async (_input: { command: { action: string } }) => ({
+      success: true,
+      index: { topics: [], drafts: [] },
+    }))
+    Object.assign(window.cclinkStudio.fs, { promotionWriting: writing })
+    Object.assign(window.cclinkStudio, {
+      promotionTopics: {
+        command: async () => ({ ok: true, data: { scheduled: [], candidates: [], features: [] } }),
+        onChanged: () => () => {},
+      },
+    })
+    await mount()
+    await click('.pa-contents [title="流程.gif"]')
+    const data = library()
+    if (changed) data.selected!.assets[1].revision = 'v2'
+    promotionAssets.mockResolvedValue(response(data))
+    const go = [...container.querySelectorAll('button')].find((b) => b.textContent === '去写稿')!
+    await act(async () => go.click())
+    expect(useUIStore.getState().activePanel).toBe('promotion-writing')
+    expect(find('.pw-box').textContent).toContain(changed ? '素材已变化' : '已选 · 流程.gif')
+    expect(useTabStore.getState().getActiveTab()?.writing).toBeUndefined()
+    expect(writing.mock.calls.every(([input]) => input.command.action === 'scan')).toBe(true)
+  },
+)

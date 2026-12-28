@@ -1241,16 +1241,14 @@
 .agent-chat-compact .agent-composer-tools > .agent-composer-menu-wrap {
   min-width: 0;
 }
-.agent-chat-compact
-  .agent-composer-toolbar
-  :is(.agent-model-btn, .agent-mode-btn, .agent-profile-btn) {
+.agent-chat-compact .agent-composer-toolbar :is(.agent-model-btn, .agent-mode-btn) {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
 }
 .agent-chat-compact
   .agent-composer-toolbar
-  :is(.agent-model-btn, .agent-mode-btn, .agent-profile-btn)
+  :is(.agent-model-btn, .agent-mode-btn)
   > :is(span, .agent-mode-btn-label) {
   min-width: 0;
   overflow: hidden;

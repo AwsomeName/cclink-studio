@@ -472,7 +472,7 @@ type ActionAvailability =
   | { state: 'hidden'; diagnosticReason: string }
 ```
 
-发送文本、图片、资源、Skill、角色、Runtime、历史、压缩、停止、权限和诊断分别定义自己的
+发送文本、图片、资源、Skill、Runtime、历史、压缩、停止、权限和诊断分别定义自己的
 availability、payload 与 result。禁止同时用 `capabilities.cancel` 和可选 `cancel?()` 表达同一
 事实，也禁止 adapter 静默丢弃不支持的 payload 字段。
 

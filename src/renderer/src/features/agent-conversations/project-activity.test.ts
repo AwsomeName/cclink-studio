@@ -19,11 +19,9 @@ function conversation(
     },
     configuration: {
       schemaVersion: 1,
-      roleRef: { roleId: 'default-assistant', version: 1 },
       revision: 1,
       updatedAt: now,
     },
-    configurationEvents: [],
     lastRunConfigurationReceipt: null,
     messages: [],
     input: '',

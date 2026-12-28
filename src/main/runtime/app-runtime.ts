@@ -80,7 +80,7 @@ import type { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-prov
 import type { StudioPairing } from '../studio-pairing/pairing'
 import type { CodexHostSessionService } from '../codexhost/codexhost-session-service'
 import type { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
-import type { AgentRoleRegistry } from '../agent/agent-role-registry'
+import type { BuiltinAgentSkillRegistry } from '../agent/agent-skill-registry'
 import type { MediaProjectService } from '../media-production/media-project-service'
 import type { MediaAssetService } from '../media-production/media-asset-service'
 import type { VideoGenerationService } from '../media-production/video-generation-service'
@@ -109,7 +109,7 @@ export interface CclinkStudioRuntimeState {
   playwrightBridge: PlaywrightBridge | null
   agentBridge: AgentBridge | null
   agentRuntimeStateStore: AgentRuntimeStateStore | null
-  agentRoleRegistry: AgentRoleRegistry | null
+  agentSkillRegistry: BuiltinAgentSkillRegistry | null
   claudeRuntimeManager: ClaudeRuntimeManager | null
   runtimeComponentManager: RuntimeComponentManager | null
   toolHost: McpToolHost | null
@@ -196,11 +196,6 @@ export interface CclinkStudioRuntimeState {
   workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
   botSupervisor: import('../bot-supervisor/bot-supervisor-runtime').BotSupervisorRuntime | null
   workTaskCleanup: (() => Promise<void>) | null
-  ownerRuntime: import('../owner/owner-runtime').OwnerRuntime | null
-  ownerArchiveTimer: ReturnType<typeof setInterval> | null
-  ownerAffairTools: import('../mcp/modules/owner-affair').OwnerAffairTools | null
-  ownerMemoryTools: import('../mcp/modules/owner-memory').OwnerMemoryTools | null
-  ownerIdentity: import('../owner/owner-identity-context').OwnerIdentityContext | null
   publishingTaskFollower:
     | import('../work-task/publishing-task-follower').PublishingTaskFollower
     | null
@@ -240,7 +235,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     playwrightBridge: null,
     agentBridge: null,
     agentRuntimeStateStore: null,
-    agentRoleRegistry: null,
+    agentSkillRegistry: null,
     claudeRuntimeManager: null,
     runtimeComponentManager: null,
     toolHost: null,
@@ -315,13 +310,8 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     scheduledTaskService: null,
     diaryChangeTracker: null,
     workTaskAgentBinding: null,
-    ownerIdentity: null,
     botSupervisor: null,
     workTaskCleanup: null,
-    ownerRuntime: null,
-    ownerArchiveTimer: null,
-    ownerAffairTools: null,
-    ownerMemoryTools: null,
     publishingTaskFollower: null,
     mediaProjectService: null,
     mediaAssetService: null,

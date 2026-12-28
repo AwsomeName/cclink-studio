@@ -18,7 +18,9 @@ export const botId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/)
 export const supervisorRefSchema = z.strictObject({ scope: botScope, taskId: botId, stepId: botId })
 export type SupervisorRef = z.infer<typeof supervisorRefSchema>
 export const botSessionMode = z.enum(['readonly', 'worktree', 'inplace-locked'])
-export const botAffairMode = z.enum(['research', 'code', 'period'])
+export const botAffairMode = z.enum(['research', 'code'])
+// Keep old steps readable without granting new dispatches.
+export const ledgerAffairMode = botAffairMode.or(z.literal('period'))
 const sessionId = (prefix: string) =>
   z
     .string()
@@ -37,7 +39,7 @@ export interface BotStep {
   id: string
   done: boolean
   kind: 'session' | 'affair'
-  mode: z.infer<typeof botSessionMode> | z.infer<typeof botAffairMode>
+  mode: z.infer<typeof botSessionMode> | z.infer<typeof ledgerAffairMode>
   target: string
   attempts: number
   description: string

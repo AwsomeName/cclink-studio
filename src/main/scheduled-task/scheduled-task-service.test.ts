@@ -104,6 +104,62 @@ async function coldDevice() {
   }
 }
 
+it('keeps an enabled historical affair registration read-only across restart and catch-up', async () => {
+  const now = Date.parse('2026-07-29T00:00:00Z')
+  const original = createService(undefined, () => now)
+  await original.load()
+  const saved = await original.save({
+    ...createInput(true),
+    schedule: { kind: 'daily', time: '00:01', timezone: 'UTC' },
+  })
+  const id = saved.task!.definition.id
+  const taskId = id + '-aff'
+  const dir = join(workspacePath, '.cclink-studio/scheduled-tasks')
+  const file = join(dir, taskId + '.json')
+  const definition = {
+    ...JSON.parse(await readFile(join(dir, id + '.json'), 'utf8')),
+    id: taskId,
+    instruction: '旧交办内部周期指令',
+  }
+  const bytes = JSON.stringify(definition)
+  await writeFile(file, bytes)
+  await rm(join(dir, id + '.json'))
+  const ledger = join(userDataPath, 'scheduled-tasks/activations.json')
+  const state = JSON.parse(await readFile(ledger, 'utf8'))
+  state.activations = {
+    ['project-1:' + taskId]: {
+      ...saved.task!.activation,
+      taskId,
+      confirmedTaskRevision: definition.revision,
+      confirmedExecutionDigest: computeScheduledTaskExecutionDigest(definition),
+    },
+  }
+  await writeFile(ledger, JSON.stringify(state))
+  const run = vi.fn()
+  const service = createService({ run, cancel: vi.fn() }, () => now + 61000)
+  await service.load()
+  const target = { workspacePath, taskId }
+  try {
+    await service.startRuntime({} as never)
+    expect(service.getRuntimeStatus().state).toBe('ready')
+    const result = await service.get(workspacePath, taskId)
+    expect(result.task?.activation.enabled).toBe(false)
+    expect((await service.listRuns(workspacePath, taskId)).runs).toEqual([])
+    for (const operation of [
+      service.runNow(target),
+      service.setEnabled({ ...target, enabled: true }),
+      service.save({ ...createInput(true), taskId }),
+      service.delete({ ...target, expectedRevision: definition.revision }),
+    ]) {
+      expect((await operation).error?.message).toContain('历史周期交办只读')
+    }
+    expect(run).not.toHaveBeenCalled()
+    expect(await readFile(file, 'utf8')).toBe(bytes)
+  } finally {
+    await service.stopRuntime()
+  }
+})
+
 it('isolates startup catch-up from timer wakes while keeping reminders and later tasks', async () => {
   let now = Date.parse('2026-07-29T00:00:00Z')
   const run = vi.fn(async () => ({

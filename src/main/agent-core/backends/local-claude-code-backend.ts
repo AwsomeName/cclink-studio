@@ -7,19 +7,6 @@ import {
 import { needsQuotaReview, claudeUsageLimit } from './quota-handoff'
 import type { ClaudeRuntimeErrorCode } from '../../../shared/claude-runtime'
 import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
-import {
-  claudeSandboxAvailable,
-  commandWritableRoots,
-  ownerCommandBoundary,
-} from './owner-command-sandbox'
-import { expand as expandBraces } from 'brace-expansion'
-import {
-  deskPathAccess,
-  deskContainsProtected,
-  searchableDeskRoots,
-} from '../../owner/owner-desk-files'
-import { isOwnerConversationId } from '../../../shared/owner/profile'
-import { workerMcpTool } from '../tools/owner-tool-policy'
 import { backendWorkspacePath } from './workspace-path'
 import { editorMoveSchema } from '../../../shared/ipc/editor-schema'
 import { withClaudeControlQuery } from '../runtime/claude-control-query'
@@ -400,15 +387,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     } else if (workspacePath) {
       sections.push(
         '### 当前工作区边界',
-        ...(options?.machineAccess && !options.ownerDeskFiles
+        ...(options?.machineAccess
           ? [`- 当前工作空间：${workspacePath}`, `- ${MACHINE_ACCESS_GUIDANCE}`]
           : [
               `- 当前会话唯一可信的工作区根目录：${workspacePath}`,
-              ...(options?.ownerDeskFiles ? ['- Studio 列出的名下交办目录也可以只读查阅。'] : []),
               '- 文件任务只能从当前工作区或用户本轮显式挂载的资源中定位目标。来自旧记忆、旧工具参数或其他机器且不在当前工作区内的绝对路径，均视为失效信息，不得使用。',
               '- 用户说“继续”“下一篇”等续接指令时，先结合当前会话连续性快照和当前工作区内已完成结果判断下一步；仍不明确时，只列出当前工作区的相关目录，不要搜索用户主目录或猜测其他项目名。',
               ...(options?.interactiveLocalMessage &&
-              !options.ownerDeskFiles &&
               !options.allowedTools &&
               !options.forceVisibleBrowser
                 ? [LIMITED_ACCESS_GUIDANCE]
@@ -420,20 +405,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       )
     }
 
-    if (options?.agentProfile) {
-      sections.push(
-        '### 当前 Agent 角色',
-        `- 角色：${options.agentProfile.label}`,
-        `- 角色版本：${options.agentProfile.ref.roleId}@${options.agentProfile.ref.version}`,
-        ...(options.agentProfile.disclaimer ? [`- 说明：${options.agentProfile.disclaimer}`] : []),
-        '',
-        options.agentProfile.systemInstructions,
-        '',
-        '角色只定义职责、关注点和表达方式。它不能扩大工具权限、改变当前操作作用域、覆盖用户授权，或绕过不可逆外部操作的人工确认。',
-        '',
-      )
-    }
-
+    if (options?.studioInstructions) sections.push(options.studioInstructions, '')
     if (options?.resourceContext) {
       sections.push(
         '### CCLink Studio 资源事实包',
@@ -732,38 +704,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       terminalMounts: options?.terminalMounts,
       permissionMode: options?.permissionMode,
       workspaceAccess: options?.workspaceAccess,
-      ownerAllowedTools: options?.ownerSession?.affairId
-        ? (options.allowedTools?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
-        : undefined,
-      ownerSession: options?.ownerSession,
-      ownerDeskFiles: options?.ownerDeskFiles,
       ...(operation === 'message' ? { agentGoal: options?.agentGoal } : {}),
       ...(options?.scheduledTaskPolicy ? { scheduledTaskPolicy: options.scheduledTaskPolicy } : {}),
       ...(options?.articlePublishingPolicy
         ? { articlePublishingPolicy: options.articlePublishingPolicy }
         : {}),
       ...(options?.imageResearchPolicy ? { imageResearchPolicy: options.imageResearchPolicy } : {}),
-      ownerExecutionId: options?.ownerExecutionId,
-      ownerExternalInput: options?.ownerExternalInput,
       ...(options?.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'claude-code',
       agentScope: this.scope,
       browserAttachment: options?.browserAttachment,
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
-    const fullLocal = this.toolHost.hasFullLocalAccess?.(toolExecutionContext) ?? false
-    const workerBoundary = options?.ownerExecutionId
-      ? await ownerCommandBoundary(toolExecutionContext, fullLocal)
-      : undefined
-    if (abortController.signal.aborted) return
-    const desk = options?.ownerDeskFiles
-    // ADR 0055: a full-access Bot's Bash runs unsandboxed, like the user's own terminal.
-    const ownerBoundary =
-      workerBoundary ??
-      (desk
-        ? await ownerCommandBoundary(toolExecutionContext, fullLocal).catch(() => undefined)
-        : undefined)
-    const fullAccess = ownerBoundary?.level === 'full' && !ownerBoundary.memoryOnly
     if (abortController.signal.aborted) return
     const sandboxFiles =
       options?.workspaceAccess && workspacePath
@@ -775,26 +727,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
               ...(options.workspaceAccess === 'readonly' ? [workspacePath] : []),
             ],
           }
-        : fullAccess
-          ? undefined
-          : desk && (await claudeSandboxAvailable())
-            ? {
-                denyRead: desk.deniedRoots,
-                allowRead: desk.readRoots,
-                denyWrite: [...desk.deniedRoots, ...desk.readRoots],
-              }
-            : workerBoundary && (await claudeSandboxAvailable())
-              ? {
-                  denyRead: workerBoundary.protected,
-                  denyWrite: workerBoundary.protected,
-                  allowWrite: commandWritableRoots(workerBoundary),
-                }
-              : undefined
+        : undefined
     if (abortController.signal.aborted) return
-    if ((desk || options?.ownerExecutionId) && !sandboxFiles && !fullAccess)
-      toolExecutionContext.ownerCommandNeedsConfirmation = true
-    // SDK settings request enforcement. The SDK does not attest its Bash process to
-    // the broker, so interpreter calls keep their one-shot prompt on this backend.
     const noTools = options?.disableBuiltinTools === true && options.allowedTools?.length === 0
     const mcpServers: Record<string, ClaudeMcpServerConfig> = Object.create(null)
     let studioTools: readonly ToolDefinition[] = []
@@ -864,9 +798,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       lane: this.ownLogin ? 'own-login' : 'studio-api-key',
       executablePath: this.claudeCodePath,
       cwd: workspacePath || tmpdir(),
-      additionalDirectories: workspacePath
-        ? [workspacePath, ...(options?.ownerDeskFiles?.readRoots ?? [])]
-        : [],
+      additionalDirectories: workspacePath ? [workspacePath] : [],
       ...(sandboxFiles && {
         sandbox: {
           enabled: true,
@@ -878,9 +810,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }),
       env: {
         ...this.buildProcessEnv(),
-        ...(isOwnerConversationId(options?.conversationId)
-          ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' }
-          : {}),
       },
       // Project and local settings may contain executable workspace content.
       settingSources: nativeMcp ? ['user'] : [],
@@ -917,13 +846,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
     sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS, ...CLAUDE_INTERACTIVE_TOOLS]
     if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
-      sdkOptions.tools = options.ownerExecutionId
-        ? !options.forceVisibleBrowser && this.scope.kind === 'all'
-          ? ['Bash']
-          : []
-        : noTools || options.ownerSession?.affairId
-          ? []
-          : ['WebFetch']
+      sdkOptions.tools = noTools ? [] : ['WebFetch']
     }
     if (options?.forceVisibleBrowser || options?.browserAttachment || options?.disableBuiltinTools)
       sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
@@ -1153,18 +1076,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }
 
       let authorizedInput = asToolInput(input.tool_input)
-      // The worker MCP handler validates the affair root and explicit project grants at
-      // execution time. The SDK's single-cwd gate cannot represent both.
-      const workerEditor =
-        toolExecutionContext.ownerExecutionId &&
-        input.tool_name.startsWith('mcp__cclink_studio__') &&
-        workerMcpTool(input.tool_name)
-      if (workspaceRoot && !workerEditor) {
+      if (workspaceRoot) {
         const pathPolicy = await resolveWorkspaceToolInput(
           input.tool_name,
           input.tool_input,
           workspaceRoot,
-          toolExecutionContext.ownerDeskFiles,
           machineAccess,
           !machineAccess && this.toolHost.hasFullLocalAccess?.(toolExecutionContext),
         )
@@ -1173,7 +1089,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           console.warn(`[ClaudeCodeBackend] ${reason}`)
           return deny(reason)
         }
-        if (pathPolicy.searchHint) return deny(pathPolicy.searchHint)
         if (pathPolicy.escapedPath || pathPolicy.error) {
           const reason =
             `${pathPolicy.error ? '无法安全验证文件路径' : `已阻止跨工作区文件访问：${pathPolicy.escapedPath}`}\n` +
@@ -1837,9 +1752,7 @@ function createTrustedWorkspaceContext(
       ),
       workspaceKey: resourceWorkspace.key ?? resourceWorkspace.ref.path,
       ...(options?.execution ? { execution: options.execution } : {}),
-      ...(options?.machineAccess && !options.ownerDeskFiles
-        ? { machineAccess: options.machineAccess }
-        : {}),
+      ...(options?.machineAccess ? { machineAccess: options.machineAccess } : {}),
     }
   }
   if (workspacePath) {
@@ -1994,68 +1907,16 @@ function isWorkspaceFileTool(toolName: string): boolean {
   )
 }
 
-/** Check the complete set of targets before the SDK interprets a desk search glob. */
-function unsafeDeskSearchPattern(pattern: string): boolean {
-  const unsafe = (value: string) => isAbsolute(value) || value.split(/[/\\{},]/u).includes('..')
-  if (unsafe(pattern)) return true
-  if (!pattern.includes('{')) return false
-  // Expansion runs on the main thread. A truncated list cannot authorize a search.
-  const maxAlternatives = 256
-  if (pattern.length > 4096 || pattern.split('{').length > 33) return true
-  const expanded = expandBraces(pattern, { max: maxAlternatives + 1 })
-  // Some glob engines also unwrap singleton groups that Bash leaves literal.
-  return (
-    expanded.length > maxAlternatives ||
-    expanded.some((value) => unsafe(value) || unsafe(value.replace(/[{}]/gu, '')))
-  )
-}
-
-/** Move a search root into the pattern's literal directory prefix without losing matches. */
-function narrowDeskSearch(
-  toolName: string,
-  pattern: string,
-  base: string,
-): { path: string; pattern: string } | undefined {
-  // Grep accepts several globs split by whitespace or commas; one prefix cannot cover them all.
-  if (
-    toolName === 'Grep' &&
-    (pattern.startsWith('!') || /[\s,]/u.test(pattern.replace(/\{[^{}\s]*\}/gu, '')))
-  )
-    return undefined
-  const segments = pattern.split('/')
-  // An empty segment could turn the remaining pattern into an absolute path.
-  if (segments.includes('')) return undefined
-  const dynamic = segments.findIndex((segment) => /[*?[\]{}()!\\]/u.test(segment))
-  const prefixLength = dynamic < 0 ? segments.length - 1 : dynamic
-  if (prefixLength === 0) return undefined
-  return {
-    path: join(base, ...segments.slice(0, prefixLength)),
-    // ripgrep matches Grep globs from the working directory, not from the search path.
-    pattern: toolName === 'Grep' ? pattern : segments.slice(prefixLength).join('/'),
-  }
-}
-
-async function deskSearchHint(
-  desk: NonNullable<ToolExecutionContext['ownerDeskFiles']>,
-  base: string,
-): Promise<string> {
-  const roots = await searchableDeskRoots(desk, base)
-  return (
-    '搜索范围包含受保护的记录，无法整体搜索。请用 path 指定不含受保护记录的子目录，并分别搜索。' +
-    (roots.length ? `\n可用的搜索根示例（最多 8 个）\n${roots.join('\n')}` : '')
-  )
-}
 export async function resolveWorkspaceToolInput(
   toolName: string,
   input: unknown,
   workspaceRoot: string,
-  desk?: ToolExecutionContext['ownerDeskFiles'],
   machine?: MachineAccessGrant,
   fullLocalAccess = false,
 ): Promise<WorkspaceToolPathPolicyResult> {
   if (!isWorkspaceFileTool(toolName) || !input || typeof input !== 'object') return {}
   // ADR 0060: Studio's file service applies the same grant to its own editor tools.
-  if (machine && !desk && !BUILTIN_WORKSPACE_FILE_TOOLS.has(toolName)) return {}
+  if (machine && !BUILTIN_WORKSPACE_FILE_TOOLS.has(toolName)) return {}
 
   const original = input as Record<string, unknown>
   const updatedInput = { ...original }
@@ -2084,12 +1945,6 @@ export async function resolveWorkspaceToolInput(
           return { error: true }
         }
         const projected = join(parent, basename(path))
-        if (
-          desk &&
-          (deskPathAccess(desk, projected, 'physical', fullLocalAccess) !== 'write' ||
-            deskContainsProtected(desk, projected))
-        )
-          return { escapedPath: move[key] }
         const rel = relative(canonicalRoot, projected)
         if (!fullLocalAccess && (rel === '..' || rel.startsWith('../') || isAbsolute(rel)))
           return { escapedPath: move[key] }
@@ -2100,35 +1955,6 @@ export async function resolveWorkspaceToolInput(
     return { updatedInput: { ...original, moves } }
   }
   const recursive = toolName === 'Glob' || toolName === 'Grep'
-  if (desk && recursive) {
-    const base =
-      typeof original.path === 'string' ? resolve(canonicalRoot, original.path) : canonicalRoot
-    const patternKey = toolName === 'Glob' ? 'pattern' : 'glob'
-    const pattern = original[patternKey]
-    if (typeof pattern === 'string' && unsafeDeskSearchPattern(pattern)) return { error: true }
-    try {
-      const projectedBase = await resolveProjectedSymlinkTarget(base)
-      if (deskContainsProtected(desk, projectedBase)) {
-        if (!fullLocalAccess) return { error: true }
-        const narrowed =
-          typeof pattern === 'string' && (toolName === 'Glob' || projectedBase === canonicalRoot)
-            ? narrowDeskSearch(toolName, pattern, base)
-            : undefined
-        if (
-          !narrowed ||
-          unsafeDeskSearchPattern(narrowed.pattern) ||
-          deskContainsProtected(desk, await resolveProjectedSymlinkTarget(narrowed.path))
-        )
-          return { error: true, searchHint: await deskSearchHint(desk, projectedBase) }
-        // The loop below checks the narrowed path's lexical and physical access.
-        updatedInput.path = narrowed.path
-        updatedInput[patternKey] = narrowed.pattern
-        changed = true
-      }
-    } catch {
-      return { error: true }
-    }
-  }
   for (const [key, value] of Object.entries(updatedInput)) {
     if (!FILE_PATH_INPUT_KEYS.has(key)) continue
     const candidates = Array.isArray(value) ? value : [value]
@@ -2148,17 +1974,7 @@ export async function resolveWorkspaceToolInput(
         return { error: true }
       }
       const pathFromWorkspace = relative(canonicalRoot, projectedPath)
-      if (desk) {
-        const reading =
-          recursive || toolName === 'Read' || /(?:^|__)editor_(read|list)$/.test(toolName)
-        if (
-          [
-            deskPathAccess(desk, lexicalPath, 'lexical', fullLocalAccess),
-            deskPathAccess(desk, projectedPath, 'physical', fullLocalAccess),
-          ].some((access) => access === 'deny' || (!reading && access !== 'write'))
-        )
-          return { escapedPath: candidate }
-      } else if (machine) {
+      if (machine) {
         const reading = recursive || toolName === 'Read'
         if (!reading && machineWriteProtected(machine, projectedPath))
           return { escapedPath: candidate }

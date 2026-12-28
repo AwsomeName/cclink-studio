@@ -10,7 +10,6 @@ export type SettingsSectionId =
   | 'studio-pairing'
   | 'web-accounts'
   | 'personal-wechat'
-  | 'roles'
   | 'appearance'
   | 'updates'
   | 'components'
@@ -19,7 +18,6 @@ export type SettingsSectionId =
   | 'agent-models'
   | 'search-service'
   | 'agent-capabilities'
-  | 'owner-defaults'
   | 'compute-slots'
   | 'model-usage'
   | 'browser'
@@ -208,12 +206,6 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     label: '个人微信',
     description: '管理本机微信连接、组件状态和读取权限。',
     keywords: ['微信', 'wechat', '好友', '群聊', '聊天记录', '收件箱'],
-  },
-  {
-    sectionId: 'owner-defaults',
-    label: 'Bot 全局默认',
-    description: '算力位顺序、取证通道、保存位置和提醒',
-    keywords: ['Bot', '交办', '联网上限', '参考目录'],
   },
   {
     sectionId: 'network',

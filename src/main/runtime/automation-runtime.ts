@@ -171,9 +171,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     )
   }
 
-  if (runtime.ownerAffairTools) runtime.toolHost.registerModule(runtime.ownerAffairTools)
   if (runtime.personalApp?.memory) runtime.toolHost.registerModule(runtime.personalApp.memory.agent)
-  if (runtime.ownerMemoryTools) runtime.toolHost.registerModule(runtime.ownerMemoryTools)
 
   if (runtime.editorModule) {
     try {
@@ -279,7 +277,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       runtime.toolHost?.registerModule(
         new ReminderToolModule(
           runtime.scheduledTaskService.reminders,
-          async (id) => runtime.ownerIdentity?.notificationProfile(id),
+          undefined,
           (conversation, id) => runtime.agentBridge?.getRunStatus(conversation, id),
         ),
       )

@@ -49,17 +49,15 @@ try {
     await page.locator('.activity-bar .activity-all').waitFor()
     assert.deepEqual(labels, [
       '首页',
-      ...(local ? ['App 开发'] : []),
       '文件',
-      '进度',
+      ...(local ? [] : ['进度']),
       '交办',
-      '项目 Bot',
       '终端',
       '浏览器',
-      ...(local ? ['写作', '视频创作'] : []),
+      ...(local ? ['宣发', '写作'] : []),
     ])
     await page.locator('#project-sessions .dock-heading').waitFor()
-    await page.locator('[aria-label="主机 Bot"]').waitFor()
+    assert.equal(await page.locator('.app-topbar-right [aria-label="项目 Bot"]').isEnabled(), local)
   }
   const toolbar = page.getByRole('group', { name: '项目首页工具栏' })
   const sync = toolbar.getByRole('button', { name: 'Git 同步' })

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
+import { createScheduledTaskTab } from '../features/scheduled-tasks/scheduled-task-view-model'
 import { useUIStore } from '../stores/ui-store'
 import {
   unparkDesktopTabs,
@@ -24,6 +25,7 @@ import {
   reconcileAgentRuntimeStatuses,
   reconcileTerminalRuntimeStatuses,
 } from './workspace-runtime'
+import { flushPendingWorkbenchTabWrites } from './workbench-tab-model'
 import { setWorkspaceStatePath } from './workspace-state'
 
 beforeEach(() => {
@@ -114,6 +116,34 @@ afterEach(() => {
 })
 
 describe('workspace-runtime', () => {
+  it('strips unsaved task text from project switch snapshots without mutating the draft', async () => {
+    const path = '/workspace/a'
+    setWorkspaceStatePath(path)
+    const tab = { ...createScheduledTaskTab(path), id: 'draft-1' }
+    tab.scheduledTask.prefill = {
+      title: '检查',
+      instruction: 'sample-note-archive',
+      resourcePaths: 'foo',
+      scheduleKind: 'weekly',
+      weekdays: [1],
+      time: '09:00',
+      timezone: 'UTC',
+    }
+    useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+    await flushPendingWorkbenchTabWrites()
+    const delta = vi.mocked(window.cclinkStudio.workbenchTabs.applyDelta)
+    const ordinary = delta.mock.lastCall![0].upserts
+    expect(ordinary).toMatchObject([
+      { id: tab.id, scheduledTask: { draftKey: tab.scheduledTask.draftKey } },
+    ])
+    expect(ordinary[0].scheduledTask).not.toHaveProperty('prefill')
+    delta.mockClear()
+    await persistRuntimeSections(path, undefined, { skipDrafts: true })
+    expect(delta.mock.lastCall![0].upserts).toEqual(ordinary)
+    expect(useTabStore.getState().tabs[0].scheduledTask?.prefill?.instruction).toBe(
+      'sample-note-archive',
+    )
+  })
   it('首次切入另一远程项目时同步恢复工作台布局，保留已连接的后台桌面', () => {
     const ref = remoteWorkspaceRef(
       { endpointId: 'mac', workspaceId: '/a', path: '/a' },
@@ -201,12 +231,6 @@ describe('workspace-runtime', () => {
         sessionId: conversationId,
       },
     })
-    useTabStore.getState().openTab({
-      type: 'agent-role',
-      title: '角色配置',
-      icon: '◇',
-      agentRole: { roleId: 'fact-checker', version: 1 },
-    })
 
     await persistRuntimeSections('/workspace/a')
 
@@ -219,7 +243,7 @@ describe('workspace-runtime', () => {
       applyDelta.mock.calls.flatMap(([delta]) =>
         delta.upserts.map((tab: { type: string }) => tab.type),
       ),
-    ).toEqual(expect.arrayContaining(['conversation', 'agent-role']))
+    ).toEqual(expect.arrayContaining(['conversation']))
     expect(tabsPayload.workspaceKey).toBe('/workspace/a')
     expect(agentPayload.conversations[conversationId].surface).toBe('workbench-tab')
 

@@ -211,8 +211,8 @@ describe('project session dock', () => {
     const payload = buildAgentSendPayload('继续', conversations[a])
     expect(payload).not.toHaveProperty('permissionMode')
     expect(payload).not.toHaveProperty('toolAccess')
-    expect(payload.configuration?.roleRef).toEqual(
-      buildAgentSendPayload('继续', conversations[personal]).configuration?.roleRef,
+    expect(payload.configuration?.revision).toEqual(
+      buildAgentSendPayload('继续', conversations[personal]).configuration?.revision,
     )
     const input = { ...restored, activeWorkspaceRef: workspace }
     expect(buildQuickThreadList(input).map((row) => row.id)).toEqual([a])

@@ -87,7 +87,7 @@ import {
   usesAutomaticMessageContext,
   usesOrdinaryLocalTools,
 } from './agent-run-plan'
-import { isOwnerConversationId } from '../../shared/owner/profile'
+import { isOwnerConversationId } from '../../shared/legacy-owner'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import type {
   AgentPromptSuggestion,
@@ -116,23 +116,15 @@ import type { UsageLedgerService } from '../usage/usage-ledger-service'
 import { codexHomeDirectory } from '../usage/model-usage-codex-import'
 import type { CclinkAgentService, CclinkAgentEndpoint } from './cclink-agent-service'
 import { AgentRuntimeStateStore, type TrustedAgentSessionRecord } from './agent-runtime-state-store'
-import {
-  AGENT_PROFILE_PROMPT_COMPILER_VERSION,
-  BuiltinAgentRoleRegistry,
-  type BuiltinAgentRole,
-} from './agent-profile-registry'
+import type { AgentSkillRef } from '../../shared/agent-skill'
 import { BuiltinAgentSkillRegistry, type BuiltinAgentSkill } from './agent-skill-registry'
-import type { AgentRoleRegistry } from './agent-role-registry'
 import type { AgentSkillSummary } from '../../shared/agent-skill'
 import { CLAUDE_NATIVE_SCHEDULING_POLICY_STATUS } from '../agent-core/backends/claude-native-scheduling-policy'
 import {
-  agentRoleRefsEqual,
   createDefaultAgentConversationConfiguration,
   type AgentConversationConfiguration,
-  type AgentRoleSummary,
   type AgentRunConfigurationReceipt,
-  type AgentSkillRef,
-} from '../../shared/agent-role'
+} from '../../shared/agent-conversation'
 import { SUPPORTED_AGENT_API_FORMATS } from '../../shared/settings-constants'
 import type {
   PromptSuggestionRequest,
@@ -186,7 +178,6 @@ type StudioRun = {
   text: string
   context?: AgentSendMessageContext
 } & (
-  | { origin: 'owner' }
   | {
       origin: 'session-delegation'
       parentId?: string
@@ -197,7 +188,6 @@ type StudioRun = {
 )
 
 export interface AgentBridgeOptions {
-  refreshOwnerSessionSnapshots?: (workspaceKey: string | null) => Promise<void>
   /** Observes every run status the renderer sees (e.g. to refresh quotas after a run ends). */
   onRunStatus?: (run: AgentRuntimeRunRecord) => void
   onUserMessage?: (id: string) => void
@@ -207,8 +197,6 @@ export interface AgentBridgeOptions {
     path: string,
     source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
   ) => { confirm(): void; release(): void }
-  /** 主进程角色定义唯一事实源；包含内置与 userData 本地不可变版本。 */
-  roleRegistry?: AgentRoleRegistry
   agentEngine?: 'local-claude-code'
   backendType?: 'claude-code' | 'http-api'
   /** 主进程 ClaudeRuntimeManager 已探测的 Claude Code executable 绝对路径。 */
@@ -285,7 +273,6 @@ export class AgentBridge {
   private readonly unbindRunMode?: () => void
   private readonly activeBrowserTaskIds = new Map<string, string>()
   private readonly sessionDiagnosticRefs = new SessionDiagnosticReferenceStore()
-  private readonly roleRegistry: BuiltinAgentRoleRegistry | AgentRoleRegistry
   private readonly skillRegistry = new BuiltinAgentSkillRegistry()
   private readonly conversationConfigurations = new Map<string, AgentConversationConfiguration>()
   private readonly conversationSkills = new Map<string, BuiltinAgentSkill[]>()
@@ -369,8 +356,6 @@ export class AgentBridge {
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly conversationFileScopes = new Map<string, 'machine' | 'workspace'>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
-  private readonly refreshOwnerSessionSnapshots: AgentBridgeOptions['refreshOwnerSessionSnapshots']
-  private readonly ownerRoleChanges = new Set<string>()
   /** Probe resources only; execution status remains owned by runtimeStateStore. */
   private readonly preparingRuns = new Map<string, AgentRunPreparation>()
   private readonly runtimeEpoch = Date.now()
@@ -392,7 +377,6 @@ export class AgentBridge {
     this.unbindRunMode = permissionManager.bindRunMode?.((id, runId) =>
       runId ? this.runtimeStateStore.getRun(id, runId) : this.runtimeStateStore.getActiveRun(id),
     )
-    this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
       personalMemory: options?.personalMemory,
       syncAddressContext: options?.syncAddressContext,
@@ -409,7 +393,6 @@ export class AgentBridge {
       onLocalClaudeRateLimit: options?.onLocalClaudeRateLimit,
       usageLedgerService: options?.usageLedgerService,
     }
-    this.refreshOwnerSessionSnapshots = options?.refreshOwnerSessionSnapshots
     this.getWorkspacePath = options?.getWorkspacePath
     this.onUserMessage = options?.onUserMessage
     this.reserveReplay = options?.reserveReplay
@@ -533,12 +516,6 @@ export class AgentBridge {
     this.workTaskHook = hook
   }
 
-  private ownerIdentity: import('../owner/owner-identity-context').OwnerIdentityContext | null =
-    null
-  setOwnerIdentity(context: NonNullable<AgentBridge['ownerIdentity']>): void {
-    this.ownerIdentity = context
-  }
-
   private botGuard?: BotSessionTakeoverGuard
   private readonly botRuns = new Map<string, string>()
 
@@ -580,7 +557,7 @@ export class AgentBridge {
   }
 
   /**
-   * Starts a run that Studio itself initiates (ADR 0039: Owner dispatch from the main process).
+   * Starts a delegated or supervised session from the main process.
    * The renderer is told first so it can create the conversation record and show the request;
    * it then adopts the run through the normal run-status and stream events. Conversation records
    * stay renderer-owned: nothing here stores message content.
@@ -657,7 +634,7 @@ export class AgentBridge {
       )
         throw Error('会话已绑定其他工作空间')
       if (this.runtimeStateStore.hasActiveRuns(id) || this.isBusy(id)) throw Error('目标会话正忙')
-    } else if (!isOwnerConversationId(id)) throw Error('旧版 Bot 只能派发到自己的交办会话')
+    } else throw Error('不支持的派工来源')
     const announce = (failed?: string): void => {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
       const event: AgentExternalRunEvent = {
@@ -703,10 +680,7 @@ export class AgentBridge {
     const stored =
       input.context?.sessionId === undefined &&
       !live &&
-      (!input.context?.workspaceRef ||
-        input.context.ownerExecutionId ||
-        dispatch ||
-        input.origin === 'session-delegation')
+      (!input.context?.workspaceRef || dispatch || input.origin === 'session-delegation')
         ? this.runtimeStateStore.getSession(input.conversationId)
         : null
     const trusted =
@@ -812,7 +786,7 @@ export class AgentBridge {
     if (effectiveRuntime.kind === 'claude-local') await this.prepareLocalClaude()
     if (prediction) context?.predictionSignal?.throwIfAborted()
     if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
-    this.checkOwnerRoleChange(conversationId)
+    if (isOwnerConversationId(conversationId)) throw Error('旧版 Bot 会话已停用')
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
     }
@@ -824,8 +798,6 @@ export class AgentBridge {
     if (activeRun) {
       throw new Error(`Agent 当前 Thread 已有活动任务: ${activeRun.runId}`)
     }
-    if (conversationId.startsWith('owner-desk-') && !this.ownerIdentity)
-      throw Error('Bot 身份服务尚未就绪')
     if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
     if (
       isAgy(effectiveRuntime) &&
@@ -868,7 +840,7 @@ export class AgentBridge {
     const bound = this.bindConversationRuntime(conversationId, effectiveRuntime)
     if (prediction && !agentRuntimeBindingsEqual(bound, effectiveRuntime))
       throw new Error('原会话模型连接已变化')
-    const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
+    const configuration = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
     const interactiveChat = isInteractiveChat(conversationId, context, !!worker)
@@ -891,22 +863,16 @@ export class AgentBridge {
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
     let workTaskRunId: string | null = null
-    let ownerNotes = context?.ownerNotes
     const preparation =
-      dispatch ||
-      context?.automaticRuntime ||
-      isOwnerConversationId(conversationId) ||
-      this.worktrees?.isBound(conversationId)
+      dispatch || context?.automaticRuntime || this.worktrees?.isBound(conversationId)
         ? this.createRunPreparation(conversationId, runId)
         : null
     const receipt = (): AgentRunConfigurationReceipt => ({
       conversationId,
       runId,
-      roleRef: binding.configuration.roleRef,
-      configurationRevision: binding.configuration.revision,
+      configurationRevision: configuration.revision,
       configurationFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
       runtimeSessionMode,
-      ...(ownerNotes ? { ownerMemoryUsed: ownerNotes.used } : {}),
       skills: resolvedSkills.map((skill) => ({
         ref: { skillId: skill.skillId, version: skill.version },
         contentHash: skill.contentHash,
@@ -935,13 +901,9 @@ export class AgentBridge {
       const tree = await this.executionTree(conversationId, project, runId, announced)
       this.inheritedBranches.delete(conversationId)
       replaySlot?.confirm()
-      if (context?.ownerSession?.affairId) reviews?.forget(conversationId)
       if (newUserMessage) {
         reviews?.remember(conversationId, message)
         this.onUserMessage?.(conversationId)
-      } else if (source.kind === 'automation' && context?.ownerSession) {
-        for (const original of context.reviewUserMessages ?? [])
-          reviews?.remember(conversationId, original)
       }
       basis ??= reviews?.own(conversationId) ?? { messages: [], forward: [] }
       if (!prediction)
@@ -975,11 +937,10 @@ export class AgentBridge {
           context.sessionCompatibilityFingerprint,
           workspaceKey,
         )
-        if (!restorableSessionId && !isOwnerConversationId(conversationId))
+        if (!restorableSessionId)
           throw new Error('请求的 Runtime Session 无法在当前工作区和运行时中恢复')
         this.runtime.restoreConversation(conversationId, restorableSessionId)
         if (restorableSessionId) runtimeSessionMode = 'resumed'
-        else this.notifyOwnerSessionInvalidated(conversationId, context.sessionId, true)
       } else if (context?.sessionId === null) {
         this.runtime.restoreConversation(conversationId, null)
       }
@@ -991,18 +952,12 @@ export class AgentBridge {
           context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
       })
       if (workTask) workTaskRunId = runId
-      const desk = await this.ownerIdentity?.desk(
-        conversationId,
-        context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
-      )
-      const ownerSession = desk?.session ?? context?.ownerSession
-      if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message, conversationId)
       const sendPlan = this.resolveSendPlan(
         conversationId,
         context,
         workTask ? undefined : startedRun.permissionMode,
       )
-      const noTools = isTextOnlyTurn(context, ownerSession)
+      const noTools = isTextOnlyTurn(context)
       if (sendPlan.browserTabId && noTools)
         throw new Error('纯文本回合不能绑定浏览器操作目标，请先移除该目标。')
       if (sendPlan.browserTabId) {
@@ -1021,10 +976,7 @@ export class AgentBridge {
           permissionMode: startedRun.permissionMode ?? settings.permissionMode,
         },
       })
-      // Desk identity has already resolved the bound project. Keep its physical path in
-      // the tool context while preserving the workspace key used for browser/session routing.
       if (tree) resourceContext.workspace.rootPath = tree.path
-      if (desk) resourceContext.workspace.rootPath = desk.files.workspace
       if (worker?.worktreePath) resourceContext.workspace.rootPath = worker.worktreePath
       preparation?.controller.signal.throwIfAborted()
       const browserTask = this.startBrowserTaskIfNeeded(
@@ -1033,36 +985,22 @@ export class AgentBridge {
         sendPlan.browserTabId,
         sendPlan.workspaceKey,
         runId,
-        interactiveChat && !workTask && !ownerSession,
+        interactiveChat && !workTask,
       )
       const syncPath = syncAddressPath(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
         hasWorkTask: !!workTask,
         hasBrowserTask: !!browserTask,
-        ownerSession,
       })
       const syncAddress =
         syncPath !== undefined && asksForSyncAddress(message)
           ? await this.deps.syncAddressContext?.(syncPath).catch(() => undefined)
           : undefined
-      const studioContext =
-        workTask?.contextText ??
-        (desk && ownerNotes
-          ? [
-              ownerNotes.text,
-              '名下交办进展使用 owner_affair_list/read 查询；讨论修订时按交办引用读取最新版本，用 owner_affair_propose_revision 生成交办页确认卡，用户采纳后才生效。',
-              '主聊天可通过 owner_memory_propose 提议长期习惯，用户确认后生效。可用 owner_memory_search 查找其他记忆。',
-              ...(desk.files.readRoots.length
-                ? ['名下可只读查阅的交办目录：', ...desk.files.readRoots]
-                : []),
-            ].join('\n')
-          : (ownerNotes?.text ?? syncAddress))
+      const studioContext = workTask?.contextText ?? syncAddress
       preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
-        workTask || desk || ownerSession || dispatch
-          ? undefined
-          : retainMachineAccess(conversationId, context, !!worker)
+        workTask || dispatch ? undefined : retainMachineAccess(conversationId, context, !!worker)
       const machineAccess =
         grant?.automaticProject &&
         (startedRun.permissionMode !== 'auto' ||
@@ -1089,7 +1027,6 @@ export class AgentBridge {
       const terminalMounts = planTerminalMounts(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
         hasWorkTask: !!workTask,
-        ownerSession,
       })
       const personal =
         ordinaryAgentChat(conversationId) && this.deps.personalMemory
@@ -1101,7 +1038,6 @@ export class AgentBridge {
                   getScopeKind: () => this.runtime.getScope(conversationId).kind,
                   hasWorkTask: !!workTask,
                   hasBrowserTask: !!browserTask,
-                  ownerSession,
                   runtime: effectiveRuntime,
                   sendOptions: sendPlan.options,
                 })
@@ -1135,7 +1071,6 @@ export class AgentBridge {
         workspaceKey,
         hasWorkTask: !!workTask,
         hasBrowserTask: !!browserTask,
-        ownerSession,
         runtime: effectiveRuntime,
         enabled: settings.promptSuggestions,
       })
@@ -1149,15 +1084,13 @@ export class AgentBridge {
                 ? 'non-local-workspace'
                 : workTask
                   ? 'work-task'
-                  : ownerSession
-                    ? 'owner-session'
-                    : browserTask
-                      ? 'browser-task'
-                      : context.articlePublishingPolicy ||
-                          context.imageResearchPolicy ||
-                          context.disableBuiltinTools
-                        ? 'policy-restricted'
-                        : 'unsupported-runtime'
+                  : browserTask
+                    ? 'browser-task'
+                    : context.articlePublishingPolicy ||
+                        context.imageResearchPolicy ||
+                        context.disableBuiltinTools
+                      ? 'policy-restricted'
+                      : 'unsupported-runtime'
         console.info('[AgentSuggestion]', {
           stage: 'eligibility',
           provider: effectiveRuntime.kind,
@@ -1197,8 +1130,6 @@ export class AgentBridge {
           allowedTools: context?.allowedTools,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
-          ownerExecutionId: context?.ownerExecutionId,
-          ownerSession,
           reviewContext: reviewContextFor(conversationId, context, !!workTask),
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,
@@ -1235,8 +1166,6 @@ export class AgentBridge {
             ? { promptSuggestion: this.promptSuggestionFor(conversationId, runId, suggestionKey) }
             : {}),
           agentGoal: message,
-          ownerSession,
-          ownerDeskFiles: desk?.files,
           runId,
           ...(() => {
             if (this.defaultAgentConfig.type === 'cclink-agent') return {}
@@ -1256,14 +1185,13 @@ export class AgentBridge {
           continuity: continuityFor(conversationId, context, !!personal?.reset),
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
-          ownerExecutionId: context?.ownerExecutionId,
           ...(hasOnlyImageAttachments(conversationId, context, resourceContext)
             ? { onlyImageAttachments: true as const }
             : {}),
-          ownerExternalInput: hasExternalInput(context, resourceContext),
+          externalInput: hasExternalInput(context, resourceContext),
           ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
           ...(machineAccess ? { machineAccess } : {}),
-          agentProfile: this.toAgentRoleContext(binding.role),
+          studioInstructions: STUDIO_INSTRUCTIONS,
         },
       ]
       if (attempt) {
@@ -1296,7 +1224,7 @@ export class AgentBridge {
             failed: true,
             message: this.extractErrorMessage(error),
           })
-          .catch((hookError) => console.warn('[AgentBridge] 短工作运行收尾失败:', hookError))
+          .catch((hookError) => console.warn('[AgentBridge] 能力运行收尾失败:', hookError))
       this.failActiveBrowserTask(conversationId, error)
       const terminal = await this.finishLocalRun(
         conversationId,
@@ -1501,15 +1429,13 @@ export class AgentBridge {
     payload: AgentCompactConversationPayload,
   ): Promise<void> {
     if (this.configurationChangePending) throw new Error('Agent 配置正在切换，请稍后重试')
-    this.checkOwnerRoleChange(conversationId)
-    if (conversationId.startsWith('owner-desk-') && !this.ownerIdentity)
-      throw Error('Bot 身份服务尚未就绪')
+    if (isOwnerConversationId(conversationId)) throw Error('旧版 Bot 会话已停用')
     if (!supportsManualCompaction(this.getConversationRuntimeBinding(conversationId))) {
       throw new Error('当前 Agent 运行环境暂不支持手动压缩上下文')
     }
     if (this.isBusy(conversationId) || this.runtimeStateStore.getActiveRun(conversationId))
       throw new Error('Agent 正在响应中，暂时不能压缩上下文')
-    const binding = this.bindConversationConfiguration(conversationId, payload.configuration)
+    this.bindConversationConfiguration(conversationId, payload.configuration)
     const sessionId = payload.sessionId.trim()
     if (!sessionId) throw new Error('当前会话还没有可压缩的 Agent 会话')
     const compatibleSessionId = this.resolveRestorableSessionId(
@@ -1546,7 +1472,6 @@ export class AgentBridge {
       )
       this.forwardRunStatus(startedRun)
       const tree = await this.executionTree(conversationId, workspacePath, runId)
-      const desk = await this.ownerIdentity?.desk(conversationId, workspacePath)
       const resourceContext =
         tree || payload.workspaceRef?.kind === 'global'
           ? await buildAgentResourceContext({
@@ -1565,12 +1490,10 @@ export class AgentBridge {
       await this.runtime.compactConversation(conversationId, payload.instructions, {
         permissionMode: startedRun.permissionMode,
         runId,
-        workspacePath: tree?.path ?? desk?.files.workspace ?? workspacePath,
+        workspacePath: tree?.path ?? workspacePath,
         ...(tree ? { execution: 'session-worktree' as const } : {}),
-        ownerSession: desk?.session,
-        ownerDeskFiles: desk?.files,
         resourceContext,
-        agentProfile: this.toAgentRoleContext(binding.role),
+        studioInstructions: STUDIO_INSTRUCTIONS,
       })
     } catch (error) {
       const terminal = await this.finishLocalRun(
@@ -1788,15 +1711,6 @@ export class AgentBridge {
     return { accepted: true, run: cancelling }
   }
 
-  /** Native read grants last for one run. Drain that run before the directory changes hands. */
-  async releaseOwnerDesk(conversationId: string): Promise<void> {
-    const active = this.runtimeStateStore.getActiveRun(conversationId)
-    if (!active) return
-    const result = await this.abort(conversationId, active.runId, true)
-    if (this.runtimeStateStore.getActiveRun(conversationId)?.runId === active.runId)
-      throw Error(result.error ?? '主聊天取消尚未确认，未释放交办目录')
-  }
-
   getRunStatus(conversationId: string, runId: string): AgentRuntimeRunRecord | null {
     return this.runtimeStateStore.getRun(conversationId, runId)
   }
@@ -1830,7 +1744,6 @@ export class AgentBridge {
     sessionCompatibilityFingerprint: string | null
     runtimeProvenance: ClaudeRuntimeProvenance | null
     conversationConfiguration: AgentConversationConfiguration
-    profilePromptCompilerVersion: number
     fileScope?: 'machine' | 'workspace'
     permissionMode?: AgentRuntimeRunRecord['permissionMode']
     sessionRef: string | null
@@ -1849,7 +1762,6 @@ export class AgentBridge {
       runtimeBinding: this.getConversationRuntimeBinding(conversationId),
       sessionCompatibilityFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
       conversationConfiguration,
-      profilePromptCompilerVersion: AGENT_PROFILE_PROMPT_COMPILER_VERSION,
       fileScope: this.conversationFileScopes.get(conversationId),
       runtimeProvenance:
         this.runtime.getBackendType(conversationId) === 'local-claude-code' &&
@@ -2102,7 +2014,6 @@ export class AgentBridge {
       if (this.manualPrediction?.input.conversationId === conversationId)
         this.manualPrediction.controller.abort()
       if (this.switching.has(conversationId)) throw Error('正在切换算力位')
-      this.checkOwnerRoleChange(conversationId)
       if (this.preparingRuns.has(conversationId))
         throw new Error('Agent 正在启动，不能恢复或切换会话')
       const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
@@ -2132,10 +2043,6 @@ export class AgentBridge {
     )
       return this.prepareLocalClaude().then(restore)
     restore()
-  }
-
-  listRoles(): AgentRoleSummary[] {
-    return this.roleRegistry.list()
   }
 
   listSkills(): AgentSkillSummary[] {
@@ -2185,22 +2092,6 @@ export class AgentBridge {
     if (decision.kind === 'blocked') throw new Error(decision.reason)
   }
 
-  private checkOwnerRoleChange(conversationId: string): void {
-    if (this.ownerRoleChanges.has(conversationId)) throw Error('Bot 类型正在切换，请稍后重试')
-  }
-
-  /** Keep these specific native sessions closed until the new profile is on disk. */
-  async withClosedOwnerSessions<T>(ids: string[], commit: () => Promise<T>): Promise<T> {
-    for (const id of ids) this.checkOwnerRoleChange(id)
-    for (const id of ids) this.ownerRoleChanges.add(id)
-    try {
-      for (const id of ids) await this.closeConversation(id)
-      return await commit()
-    } finally {
-      for (const id of ids) this.ownerRoleChanges.delete(id)
-    }
-  }
-
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */
   async closeConversation(conversationId = DEFAULT_CONVERSATION_ID): Promise<void> {
     if (this.manualPrediction?.input.conversationId === conversationId)
@@ -2221,15 +2112,8 @@ export class AgentBridge {
     await this.runtime.closeConversation(conversationId)
     this.turnSources.forget(conversationId)
     this.permissionManager.reviews?.forget(conversationId)
-    const retired = isOwnerConversationId(conversationId)
-      ? this.runtimeStateStore.getSession(conversationId)
-      : null
     this.trustedClaudeSessions.delete(conversationId)
     await this.runtimeStateStore.clearSession(conversationId)
-    if (retired) {
-      this.notifyOwnerSessionInvalidated(conversationId, retired.sessionId)
-      await this.refreshOwnerSessionSnapshots?.(retired.workspaceKey)
-    }
     // Renderer rollback only. Never unbind a published branch or one that ran.
     const branch = this.inheritedBranches.get(conversationId)
     this.inheritedBranches.delete(conversationId)
@@ -2653,7 +2537,7 @@ export class AgentBridge {
     if ((event.type === 'complete' || event.type === 'error') && event.runId)
       void this.workTaskHook
         ?.finishRun({ runId: event.runId, failed: event.type === 'error' })
-        .catch((error) => console.warn('[AgentBridge] 短工作运行收尾失败:', error))
+        .catch((error) => console.warn('[AgentBridge] 能力运行收尾失败:', error))
     if (
       event.conversationId !== this.predictionConversationId &&
       (event.type === 'complete' || event.type === 'error') &&
@@ -3093,23 +2977,6 @@ export class AgentBridge {
     return typeof code === 'string' && code.trim() ? code.trim() : null
   }
 
-  private notifyOwnerSessionInvalidated(
-    conversationId: string,
-    retiredSessionId: string,
-    recovered = false,
-  ) {
-    this.forwardToRenderer(
-      'system',
-      {
-        type: 'system',
-        subtype: 'owner-session-invalidated',
-        retiredSessionId,
-        recovered,
-      },
-      conversationId,
-    )
-  }
-
   /** 将后端事件转发到渲染进程 */
   private forwardToRenderer(
     type: AgentRuntimeEvent['type'],
@@ -3383,7 +3250,7 @@ export class AgentBridge {
   }
 
   /**
-   * Startup readiness for a brand-new Studio-owned session (Owner execution sessions).
+   * Startup readiness for a brand-new Studio-owned session.
    * Same probe as automatic tasks; it only picks the engine for a conversation that has no
    * native session yet and never moves an existing one.
    */
@@ -3514,29 +3381,23 @@ export class AgentBridge {
   private bindConversationConfiguration(
     conversationId: string,
     configuration: AgentConversationConfiguration | null | undefined,
-  ): { role: BuiltinAgentRole; configuration: AgentConversationConfiguration } {
+  ): AgentConversationConfiguration {
     const currentConfiguration = this.conversationConfigurations.get(conversationId)
     const requestedConfiguration =
       configuration ?? currentConfiguration ?? createDefaultAgentConversationConfiguration(0)
-    const role = this.roleRegistry.resolve(requestedConfiguration.roleRef)
     const nextConfiguration: AgentConversationConfiguration = {
       schemaVersion: 1,
-      roleRef: { roleId: role.id, version: role.version },
       revision: requestedConfiguration.revision,
       updatedAt: requestedConfiguration.updatedAt,
     }
-    if (
-      currentConfiguration &&
-      (!agentRoleRefsEqual(currentConfiguration.roleRef, nextConfiguration.roleRef) ||
-        currentConfiguration.revision !== nextConfiguration.revision)
-    ) {
+    if (currentConfiguration && currentConfiguration.revision !== nextConfiguration.revision) {
       if (this.runtime.isBusy(conversationId)) {
-        throw new Error('Agent 正在响应中，暂时不能切换角色')
+        throw new Error('Agent 正在响应中，暂时不能更改会话配置')
       }
       this.runtime.resetSession(conversationId)
     }
     this.conversationConfigurations.set(conversationId, nextConfiguration)
-    return { role, configuration: nextConfiguration }
+    return nextConfiguration
   }
 
   private getConversationConfiguration(conversationId: string): AgentConversationConfiguration {
@@ -3565,28 +3426,29 @@ export class AgentBridge {
   private getConversationCompatibilityFingerprint(conversationId: string): string | null {
     const configuration = this.getConversationConfiguration(conversationId)
     const skills = this.conversationSkills.get(conversationId) ?? []
-    return this.roleRegistry.buildConversationCompatibilityFingerprint(
-      this.getRuntimeCompatibilityFingerprint(conversationId),
-      configuration.roleRef,
-      configuration.revision,
-      skills.map((skill) => `${skill.skillId}@${skill.version}:${skill.contentHash}`),
-    )
-  }
-
-  private toAgentRoleContext(
-    role: BuiltinAgentRole,
-  ): NonNullable<AgentSendOptions['agentProfile']> {
-    return {
-      ref: { roleId: role.id, version: role.version },
-      label: role.label,
-      ...(role.disclaimer ? { disclaimer: role.disclaimer } : {}),
-      systemInstructions: [
-        this.roleRegistry.buildSystemInstructions(role),
-        '在回复中提及已核实的当前工作空间文档时，使用 Markdown 链接 [《文档标题》](<相对路径>)，保留真实文件名和扩展名，不猜路径。建议用户手动执行的终端命令用单独的 shell 代码块，简短单条命令可用行内代码。不要把说明或示例输出混入命令。',
-      ].join('\n'),
-    }
+    const runtime = this.getRuntimeCompatibilityFingerprint(conversationId)
+    if (!runtime) return null
+    // 保留旧版默认会话的指纹格式。其他历史模板的指纹不能匹配，避免续接旧指令。
+    return createHash('sha256')
+      .update(
+        [
+          runtime,
+          'default-assistant',
+          '1',
+          String(configuration.revision),
+          '2',
+          'e9852fb203bc8711ec31e2b61622c7ccfe0240d9a4f8dcd011c3bdac6639b2c6',
+          skills
+            .map((skill) => skill.skillId + '@' + skill.version + ':' + skill.contentHash)
+            .join('\0'),
+        ].join('\0'),
+      )
+      .digest('hex')
   }
 }
+
+const STUDIO_INSTRUCTIONS =
+  '在回复中提及已核实的当前工作空间文档时，使用 Markdown 链接 [《文档标题》](<相对路径>)，保留真实文件名和扩展名，不猜路径。建议用户手动执行的终端命令用单独的 shell 代码块，简短单条命令可用行内代码。不要把说明或示例输出混入命令。'
 
 function agentSkillSetsEqual(left: BuiltinAgentSkill[], right: BuiltinAgentSkill[]): boolean {
   return (

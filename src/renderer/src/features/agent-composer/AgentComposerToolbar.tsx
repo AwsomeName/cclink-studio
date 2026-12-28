@@ -4,19 +4,15 @@ import { ManagedRuntimeOptions, type RuntimeManagement } from './managed-runtime
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { PermissionMode } from '../../types'
 import type { AgentContextCompactionState } from '../../stores/agent-store'
-import type { AgentRoleRef, AgentRoleSummary } from '@shared/agent-role'
 import { supportsManualCompaction, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import {
-  IconCheck,
   IconChevronDown,
   IconFile,
   IconPaperclip,
   IconRefresh,
-  IconRobot,
   IconSparkle,
 } from '../../components/common/Icons'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
-import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
 import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
 import { AgentModelPicker, type AgentComposerModelControl } from './agent-model-picker'
 import type { MachineAccessControl } from './use-machine-access'
@@ -262,9 +258,6 @@ export interface RuntimeOptions {
 }
 
 export interface AgentComposerToolbarProps {
-  roleRef?: AgentRoleRef
-  roles?: AgentRoleSummary[]
-  onRoleChange?: (role: AgentRoleSummary) => void
   permissionMode?: PermissionMode
   activePermissionMode?: PermissionMode
   permissionDisabledReason?: string
@@ -295,7 +288,7 @@ export const IDLE_COMPACTION: AgentContextCompactionState = {
   error: null,
   updatedAt: null,
 }
-type ComposerMenuName = 'add' | 'role' | 'permission' | 'context' | 'runtime' | 'model'
+type ComposerMenuName = 'add' | 'permission' | 'context' | 'runtime' | 'model'
 
 export function useComposerMenu(request: AgentComposerToolbarProps['menuRequest']) {
   const [openMenu, setOpenMenu] = useState<ComposerMenuName | null>(null)
@@ -310,9 +303,6 @@ export function AgentComposerToolbarView({
   model,
   permissionDisabledReason,
   imageDisabledReason,
-  roleRef,
-  roles = [],
-  onRoleChange,
   permissionMode,
   activePermissionMode,
   machineAccess,
@@ -328,7 +318,6 @@ export function AgentComposerToolbarView({
   sendButton,
 }: AgentComposerToolbarProps & { menu: ReturnType<typeof useComposerMenu> }): ReactElement {
   const addRef = useRef<HTMLDivElement>(null)
-  const roleRefElement = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const captureDisabledReason =
@@ -343,9 +332,6 @@ export function AgentComposerToolbarView({
     captureDisabledReason ||
     (captureKey ? `${activeTabCapture?.title}（${captureKey}）` : activeTabCapture?.title)
   const runtimeOpen = openMenu === 'runtime'
-  const selectedRole =
-    roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??
-    null
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
   }
@@ -353,62 +339,6 @@ export function AgentComposerToolbarView({
     if (!model && openMenu === 'model') setOpenMenu(null)
   }, [model, openMenu, setOpenMenu])
 
-  const roleMenu = (
-    <div className="agent-composer-menu-wrap" ref={roleRefElement}>
-      <button
-        className="agent-mode-btn agent-profile-btn"
-        data-agent-action="role"
-        onClick={() => toggleMenu('role')}
-        title={
-          roleRef
-            ? `当前角色: ${selectedRole?.label ?? roleRef.roleId}`
-            : '当前角色不可用，请先加载角色列表'
-        }
-        disabled={Boolean(onRoleChange && (loading || !roleRef || roles.length === 0))}
-      >
-        {selectedRole ? (
-          <AgentRoleIcon icon={selectedRole.icon} size={14} />
-        ) : (
-          <IconRobot size={13} />
-        )}
-        <span>{selectedRole?.label ?? '角色不可用'}</span>
-        <IconChevronDown size={12} />
-      </button>
-      <FloatingSurface
-        anchorRef={roleRefElement}
-        open={openMenu === 'role'}
-        placement="top-start"
-        className="agent-composer-menu agent-profile-menu"
-        onRequestClose={() => setOpenMenu(null)}
-      >
-        <div className="agent-composer-menu-title">选择角色</div>
-        {!onRoleChange && <div className="agent-runtime-note">当前会话不支持切换角色</div>}
-        {roles.map((role) => {
-          const selected = role.roleId === roleRef?.roleId && role.version === roleRef?.version
-          return (
-            <button
-              key={`${role.roleId}@${role.version}`}
-              className={selected ? 'selected' : ''}
-              onClick={() => {
-                setOpenMenu(null)
-                if (!selected) onRoleChange?.(role)
-              }}
-            >
-              <span className="agent-profile-avatar">
-                <AgentRoleIcon icon={role.icon} size={16} />
-              </span>
-              <span>
-                <strong>{role.label}</strong>
-                <em>{role.description}</em>
-                {role.disclaimer && <small>{role.disclaimer}</small>}
-              </span>
-              {selected && <IconCheck size={11} />}
-            </button>
-          )
-        })}
-      </FloatingSurface>
-    </div>
-  )
   const permissionMenu = (
     <AgentPermissionModeMenu
       mode={permissionMode}
@@ -566,7 +496,6 @@ export function AgentComposerToolbarView({
           </FloatingSurface>
         </div>
         {permissionMenu}
-        {roleMenu}
         {model ? (
           <AgentModelPicker
             control={model}

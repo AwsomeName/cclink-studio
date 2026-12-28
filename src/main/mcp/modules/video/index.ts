@@ -381,7 +381,7 @@ export class VideoToolModule implements ToolModule {
       totalSeconds: saved.project.scenes.reduce((sum, scene) => sum + scene.durationSeconds, 0),
       note: project.video
         ? '已保留修改前版本，请在 Studio 预览和导出。'
-        : '分镜已保存。Studio 会在这一轮结束后渲染成片，用户在短工作里看成片并确认。',
+        : '分镜已保存。Studio 会在这一轮结束后渲染成片，用户可在视频创作任务中查看成片并确认。',
     }
   }
 }

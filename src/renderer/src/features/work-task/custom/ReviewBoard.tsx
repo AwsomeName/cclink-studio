@@ -138,7 +138,7 @@ export function StartReview({
     try {
       setError('')
       setConflict(false)
-      if (!title.trim()) throw Error('请输入工作名称')
+      if (!title.trim()) throw Error('请输入任务名称')
       const notes = request.trim()
       const input = makeInput(
         mode,
@@ -168,7 +168,7 @@ export function StartReview({
       }
       create(title.trim(), input)
     } catch (e) {
-      setError(e instanceof Error && e.name !== 'ZodError' ? e.message : '请核对输入资料与模式规则')
+      setError(e instanceof Error && e.name !== 'ZodError' ? e.message : '请核对输入资料与能力规则')
     }
   }
   return (
@@ -179,10 +179,10 @@ export function StartReview({
         submit()
       }}
     >
-      <h2>新建工作</h2>
-      {changed && <p>已保留填写的资料。模式已更新，请重新核对规则与条件。</p>}
+      <h2>新建任务</h2>
+      {changed && <p>已保留填写的资料。能力已更新，请重新核对规则与条件。</p>}
       <label>
-        工作名称
+        任务名称
         <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <div className="rv-row">
@@ -221,7 +221,7 @@ export function StartReview({
           value={request}
           maxLength={600}
           onChange={(e) => setRequest(e.target.value)}
-          placeholder="补充要求将随工作保存，未识别的文字仅作备注"
+          placeholder="补充要求将随任务保存，未识别的文字仅作备注"
         />
       </label>
       <p>资料与审核结果会写入项目中的 .work.md 文件。{quote ? '以核对后的数值上限为准。' : ''}</p>
@@ -232,7 +232,7 @@ export function StartReview({
         </button>
       )}
       <button className="primary" disabled={busy}>
-        创建并开始工作
+        创建并开始任务
       </button>
     </form>
   )
@@ -314,7 +314,9 @@ export function ReviewBoard({
             </button>
           )}
         </div>
-        {!demo && <p>确认后锁定这件工作。项目有 Git 时会按短工作规则提交该工作文件。</p>}
+        {!demo && (
+          <p>确认后将锁定这项任务。如果项目使用 Git，Studio 会提交对应的 .work.md 文件。</p>
+        )}
       </div>
     )
   return (

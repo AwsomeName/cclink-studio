@@ -3,7 +3,7 @@ import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
 import { machineEntryProtected } from '../../fs/machine-access'
 import { containsCredentials } from './ai-review'
-import { targetPaths } from './owner-affair-write-guard'
+import { targetPaths } from './tool-target-paths'
 import { commandSegments } from './delete-kill-policy'
 import type { MachineAccessGrant } from './types'
 

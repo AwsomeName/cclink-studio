@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { categories } from '../mcp-directory'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
-import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
+import { boundedIdentifierSchema } from './input-schema'
 import { agentOpenSessionResponseSchema } from './agent-session-open'
 import {
   agentIpc,
@@ -28,8 +28,6 @@ import {
   interruptedIdsSchema,
   agentImagesSchema,
   agentPermissionModeSchema,
-  agentRoleDraftSchema,
-  agentRoleRefSchema,
   agentScopeSchema,
   agentRuntimeBindingSchema,
   agentSkillRefsSchema,
@@ -71,6 +69,10 @@ function mapCommandParseError(error: unknown): AgentCommandResult {
 }
 
 export const agentIpcContracts = {
+  selectRuntime: bindIpcParser(agentIpc.selectRuntime, (args) => {
+    if (args.length) throw Error('不接受参数')
+    return [] as []
+  }),
   branchConversation: bindIpcParser(agentIpc.branchConversation, (args) => {
     requireArgs(args, 2, agentIpc.branchConversation.channel)
     return ipcArgs(
@@ -207,42 +209,6 @@ export const agentIpcContracts = {
     return args.length === 7
       ? ipcArgs(...parsed, workspaceRefSchema.optional().parse(args[6]))
       : parsed
-  }),
-  listRoles: bindNoArgsIpc(agentIpc.listRoles),
-  createRole: bindIpcParser(agentIpc.createRole, (args) => {
-    requireArgs(args, 1, agentIpc.createRole.channel)
-    return ipcArgs(agentRoleDraftSchema.parse(args[0]))
-  }),
-  updateRole: bindIpcParser(agentIpc.updateRole, (args) => {
-    requireArgs(args, 3, agentIpc.updateRole.channel)
-    return ipcArgs(
-      boundedIdentifierSchema().parse(args[0]),
-      z.number().int().positive().max(1_000_000).parse(args[1]),
-      agentRoleDraftSchema.parse(args[2]),
-    )
-  }),
-  copyRole: bindIpcParser(agentIpc.copyRole, (args) => {
-    requireArgs(args, 1, agentIpc.copyRole.channel)
-    return ipcArgs(agentRoleRefSchema.parse(args[0]))
-  }),
-  setRoleArchived: bindIpcParser(agentIpc.setRoleArchived, (args) => {
-    requireArgs(args, 2, agentIpc.setRoleArchived.channel)
-    return ipcArgs(boundedIdentifierSchema().parse(args[0]), z.boolean().parse(args[1]))
-  }),
-  exportRole: bindIpcParser(agentIpc.exportRole, (args) => {
-    requireArgs(args, 2, agentIpc.exportRole.channel)
-    return ipcArgs(agentRoleRefSchema.parse(args[0]), absolutePathSchema.parse(args[1]))
-  }),
-  previewImportRole: bindIpcParser(agentIpc.previewImportRole, (args) => {
-    requireArgs(args, 1, agentIpc.previewImportRole.channel)
-    return ipcArgs(absolutePathSchema.parse(args[0]))
-  }),
-  commitImportRole: bindIpcParser(agentIpc.commitImportRole, (args) => {
-    requireArgs(args, 2, agentIpc.commitImportRole.channel)
-    return ipcArgs(
-      boundedIdentifierSchema().parse(args[0]),
-      z.enum(['update', 'copy']).parse(args[1]),
-    )
   }),
   installSkill: bindIpcParser(agentIpc.installSkill, (args) => {
     requireArgs(args, 1, agentIpc.installSkill.channel)

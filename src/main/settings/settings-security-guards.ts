@@ -2,7 +2,6 @@ import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 import {
   GENERAL_FIELD_PATHS,
   SETTINGS_MCP_SERVERS_FILE,
-  type BotDefaultsDeclarativeSettings,
   type DataAndCloudDeclarativeSettings,
   type McpServersDeclarativeSettings,
   type RemoteAndHostsDeclarativeSettings,
@@ -345,50 +344,6 @@ export function checkMcpServersPrivilegeEscalation(
         code: 'PRIVILEGE_ESCALATION_BLOCKED',
         message:
           '修改已启用项目或已绑定凭证的外部 MCP 启动命令/地址必须在 Studio 设置界面确认，不能通过配置文件静默替换执行目标',
-        detectedAt,
-      })
-    }
-  }
-
-  return issues
-}
-
-/**
- * Bot 全局默认防静默扩权：
- * `roots` 参考目录依赖系统文件夹选择器记录磁盘物理锚点（`dev`/`ino`）；
- * 文件编辑只允许保留既有 `id + path`（可改 `label`）或删除条目，禁止新增或篡改路径。
- */
-export function checkBotDefaultsPrivilegeEscalation(
-  current: BotDefaultsDeclarativeSettings,
-  next: BotDefaultsDeclarativeSettings,
-  fileName: string,
-  detectedAt = new Date().toISOString(),
-): SettingsSyncIssue[] {
-  const issues: SettingsSyncIssue[] = []
-  const byId = new Map(current.roots.map((root) => [root.id, root]))
-  const seenIds = new Set<string>()
-
-  for (let index = 0; index < next.roots.length; index += 1) {
-    const root = next.roots[index]
-    if (seenIds.has(root.id)) {
-      issues.push({
-        file: fileName,
-        fieldPath: `roots[${index}].id`,
-        code: 'SCHEMA_INVALID',
-        message: `参考目录 ID "${root.id}" 重复`,
-        detectedAt,
-      })
-      continue
-    }
-    seenIds.add(root.id)
-    const existing = byId.get(root.id)
-    if (!existing || existing.path !== root.path) {
-      issues.push({
-        file: fileName,
-        fieldPath: `roots[${index}].path`,
-        code: 'PRIVILEGE_ESCALATION_BLOCKED',
-        message:
-          'Bot 常用参考目录只能通过 Studio 设置界面的系统文件夹选择器登记（需校验磁盘 dev/ino），不能通过修改配置文件新增或更改目录路径',
         detectedAt,
       })
     }

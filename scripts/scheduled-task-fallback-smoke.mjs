@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Real Electron UI + a rejecting Codex protocol fixture; no live model credentials required.
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -133,7 +134,7 @@ try {
   )
   await page.reload()
   await page.waitForSelector('.main-window')
-  await page.locator('[title="定时调度"]').first().click()
+  await (await sidebarEntry(page, '定时任务')).click()
   await page.getByRole('button', { name: '新建定时任务', exact: true }).first().click()
   const taskTitle = '每日日志容错验收 · 用于验证窄侧栏的长任务名称'
   await page.getByLabel('任务名称', { exact: true }).fill(taskTitle)
@@ -147,7 +148,7 @@ try {
   assert(template.includes('昨日收入：'))
   assert(template.includes('## 今日打卡'))
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await page.getByText('已保存，当前设备保持暂停', { exact: true }).waitFor({ timeout: 10_000 })
+  await page.getByText('已保存 · 已暂停', { exact: true }).waitFor({ timeout: 10_000 })
   const saved = await page.evaluate(
     (path) => window.cclinkStudio.scheduledTasks.list(path),
     workspace,

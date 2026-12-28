@@ -5,7 +5,7 @@ import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import type { AgentOpenSessionRequest } from '../../shared/ipc/agent-session-open'
 import { agentIpcEvents } from '../../shared/ipc/agent'
-import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { createDefaultAgentConversationConfiguration } from '../../shared/agent-conversation'
 import { LocalDelegation } from './local'
 
 export async function fixture(recordsFile?: string, path = '/workspace/demo', home?: string) {

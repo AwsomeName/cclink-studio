@@ -485,43 +485,13 @@ describe('IPC invoke contracts', () => {
       },
     ])
     expect(agentIpcContracts.getStatus.parseArgs([])).toEqual([undefined])
-    expect(agentIpcContracts.listRoles.parseArgs([])).toEqual([])
     expect(agentIpcContracts.listSkills.parseArgs([])).toEqual([])
-    const roleDraft = {
-      label: '本地审稿人',
-      description: '审阅内容',
-      icon: 'fact-checker' as const,
-      goals: ['给出建议'],
-      suitableFor: [],
-      unsuitableFor: [],
-      instructions: ['区分事实与观点'],
-      boundaries: ['不扩大权限'],
-      examples: [],
-      soulMarkdown: '# 原则',
-      recommendedSkillRefs: [{ skillId: 'grill-me', version: 1 }],
-    }
-    expect(agentIpcContracts.createRole.parseArgs([roleDraft])).toEqual([roleDraft])
-    expect(agentIpcContracts.updateRole.parseArgs(['local-role', 1, roleDraft])).toEqual([
-      'local-role',
-      1,
-      roleDraft,
-    ])
-    expect(
-      agentIpcContracts.exportRole.parseArgs([{ roleId: 'local-role', version: 1 }, '/tmp/roles']),
-    ).toEqual([{ roleId: 'local-role', version: 1 }, '/tmp/roles'])
-    expect(() =>
-      agentIpcContracts.createRole.parseArgs([
-        { ...roleDraft, toolPermissions: ['terminal.execute'] },
-      ]),
-    ).toThrow()
-    expect(() => agentIpcContracts.previewImportRole.parseArgs(['relative/role.json'])).toThrow()
     expect(
       agentIpcContracts.restoreConversation.parseArgs([
         'conversation-1',
         'session-1',
         {
           schemaVersion: 1,
-          roleRef: { roleId: 'critical-challenger', version: 1 },
           revision: 2,
           updatedAt: 1,
         },
@@ -534,7 +504,6 @@ describe('IPC invoke contracts', () => {
       'session-1',
       {
         schemaVersion: 1,
-        roleRef: { roleId: 'critical-challenger', version: 1 },
         revision: 2,
         updatedAt: 1,
       },
@@ -550,7 +519,6 @@ describe('IPC invoke contracts', () => {
           skills: [{ skillId: 'grill-me', version: 1 }],
           configuration: {
             schemaVersion: 1,
-            roleRef: { roleId: 'critical-challenger', version: 1 },
             revision: 2,
             updatedAt: 1,
           },
@@ -563,7 +531,6 @@ describe('IPC invoke contracts', () => {
         skills: [{ skillId: 'grill-me', version: 1 }],
         configuration: {
           schemaVersion: 1,
-          roleRef: { roleId: 'critical-challenger', version: 1 },
           revision: 2,
           updatedAt: 1,
         },
@@ -591,8 +558,7 @@ describe('IPC invoke contracts', () => {
           message: '评估',
           configuration: {
             schemaVersion: 1,
-            roleRef: { roleId: '../../escape', version: 0 },
-            revision: 1,
+            revision: 0,
             updatedAt: 1,
           },
         },

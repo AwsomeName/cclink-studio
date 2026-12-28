@@ -25,12 +25,14 @@ describe('shell context commands', () => {
     'company-workspace',
     'files',
     'terminal',
-    'agent-roles',
     'operations',
     'data-sources',
     'company-accounts',
     'cclink',
-    'article-publishing',
+    'promotion-assets',
+    'promotion-topics',
+    'promotion-writing',
+    'promotion-publish',
     'scheduled-tasks',
     'video-creation',
     'production',
@@ -90,7 +92,7 @@ describe('shell context commands', () => {
 
   it.each([
     ['handoffs', '打开交办'],
-    ['bots', '打开Bot'],
+    ['project-bot', '打开项目 Bot'],
   ])('names the %s entry as the sidebar does', (activityId, label) => {
     const command = createShellContextCommands().find((item) => item.id === 'activity.open')!
     expect(

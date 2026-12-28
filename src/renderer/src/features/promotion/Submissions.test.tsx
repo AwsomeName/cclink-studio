@@ -8,13 +8,14 @@ import type { ManuscriptPlatform, SubmissionRef } from '@shared/article-publishi
 import { useTabStore, useUIStore, useWorkspaceStore, useAgentStore } from '../../stores'
 import { buildAgentConversationWorkspaceSnapshot } from '../agent-conversations/conversation-workspace-state'
 import { ArticlePublishingTab } from '../article-publishing/ArticlePublishingTab'
-import { ArticlePublishingSidebar } from '../article-publishing/ArticlePublishingSidebar'
+import { WebAffairsSidebar } from '../web-affairs/WebAffairsSidebar'
 import {
   PublishingHistoryProvider,
   publishingHistory,
   isTerminal,
 } from '../article-publishing/publishing-history'
 import {
+  createArticlePublishingPrefillTab,
   publishingTabConversation,
   restorablePublishingTab,
 } from '../article-publishing/article-publishing-tab'
@@ -170,6 +171,25 @@ afterEach(() => {
   container.remove()
   vi.unstubAllGlobals()
 })
+it('starts company prefill with the chosen account and original file, keeping a refused task local', async () => {
+  const prefill = { markdownPath: first.markdownPath, platform: 'csdn', accountId: 'account' }
+  const saved = { ...record(first, 'draft'), id: 'company-affair', submission: undefined }
+  useTabStore.getState().openTab(createArticlePublishingPrefillTab(workspaceRef, prefill))
+  await render(<Workbench />)
+  getSnapshot.mockResolvedValue({ success: true, data: { affairs: [saved] } })
+  createTask.mockResolvedValue({ success: true, data: saved })
+  startTask.mockResolvedValue({ success: false, error: { message: '未授权公开发布' } })
+  await click('.article-publishing-footer .primary')
+  expect(createTask).toHaveBeenCalledWith(
+    expect.objectContaining({ markdownPath: first.markdownPath, accountId: 'account' }),
+  )
+  expect(createTask.mock.calls[0][0].submission).toBeUndefined()
+  expect(startTask).toHaveBeenCalledWith({ workspaceRef, affairId: saved.id })
+  expect(active().articlePublishing).toEqual({ affairId: saved.id })
+  expect(find('.article-publishing-alert.error').textContent).toContain('未授权公开发布')
+  expect(useUIStore.getState().activePanel).not.toBe('promotion')
+})
+
 it('keeps the dedicated conversation, input and history through tab selection, save and workspace hydration', async () => {
   await render(<Workbench />)
   const open = async (r: SubmissionRef) => act(async () => openSubmission(workspaceRef, r))
@@ -186,7 +206,7 @@ it('keeps the dedicated conversation, input and history through tab selection, s
   ).toBe(false)
   const firstId = chat()
   expect(firstId).toBe(publishingTabConversation(tab.articlePublishing!))
-  expect(useUIStore.getState().promotionStage).toBe('publish')
+  expect(useUIStore.getState().activePanel).toBe('promotion-publish')
   expect(find('.submission-manuscript h2').textContent).toBe('1. 本次投递稿件文件夹')
   expect(find('.submission-files').textContent).toContain('图.gif')
   expect(find('[contenteditable]')).toBeNull()
@@ -208,12 +228,14 @@ it('keeps the dedicated conversation, input and history through tab selection, s
   getSnapshot.mockResolvedValue({ success: true, data: { affairs: [saved] } })
   createTask.mockResolvedValue({ success: true, data: saved })
   await click('.article-publishing-choice-grid button')
+  expect(find('.article-publishing-footer button').textContent).toBe('仅保存本地任务')
   await click('.article-publishing-footer button')
   expect(createTask).toHaveBeenCalledWith(
     expect.objectContaining({ accountId: 'account', submission: first }),
   )
   expect(startTask).not.toHaveBeenCalled()
   expect(active().articlePublishing?.affairId).toBe(saved.id)
+  expect(find('.article-publishing-page').textContent).toContain('已保存并核对本地任务')
   expect(chat()).toBe(firstId)
   expect(find('.article-publishing-page').textContent).toContain('进入条件')
   const snapshot = buildAgentConversationWorkspaceSnapshot(
@@ -243,11 +265,47 @@ it('keeps the dedicated conversation, input and history through tab selection, s
   ).toBe(true)
   expect(useTabStore.getState().tabs.filter((t) => t.articlePublishing)).toHaveLength(3)
 })
-it('projects actionable dots, live terminal history, and restores a saved task from the folder picker and the legacy sidebar', async () => {
+it.each([undefined, first])(
+  'opens web history in a diary without activating promotion, binding %j',
+  async (submission) => {
+    useWorkspaceStore.setState({
+      settingsSnapshot: {
+        workspacePath: workspaceRef.path,
+        customSpace: false,
+        revision: null,
+        status: 'saved',
+        settings: { name: '日记', version: 1, type: 'diary' },
+      },
+    })
+    const old = {
+      ...record(first, 'interrupted'),
+      submission,
+      flow: { nodes: [] },
+      status: 'running',
+    }
+    getSnapshot.mockResolvedValue({ success: true, data: { affairs: [old] } })
+    useUIStore.setState({ activePanel: 'affairs' })
+    await render(
+      <>
+        <WebAffairsSidebar workspaceRef={workspaceRef} />
+        <Workbench />
+      </>,
+    )
+    await click('.web-affair-row')
+    expect(active()).toMatchObject({
+      type: 'article-publishing',
+      articlePublishing: { affairId: first.key },
+    })
+    expect(active().articlePublishing?.submission).toEqual(submission)
+    expect(find('.article-publishing-page')).toBeTruthy()
+    expect(useUIStore.getState().activePanel).toBe('affairs')
+  },
+)
+
+it('projects actionable dots, live terminal history, and restores a saved task from the folder picker and submission history', async () => {
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
-      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
-      <ArticlePublishingSidebar workspaceRef={workspaceRef} showDraftAction={false} />
+      <SubmissionSidebar workspaceRef={workspaceRef} />
     </PublishingHistoryProvider>,
   )
   expect(container.querySelectorAll('.submission-platforms [role=status]')).toHaveLength(1)
@@ -256,7 +314,7 @@ it('projects actionable dots, live terminal history, and restores a saved task f
   await click('.submission-choices button')
   await click('.submission-open')
   expect(active().articlePublishing).toMatchObject({ submission: first, affairId: first.key })
-  await click('.article-publishing-sidebar .article-publishing-history-row')
+  await click('.submission-sidebar .article-publishing-history-row')
   expect(useTabStore.getState().tabs).toHaveLength(1)
   getSnapshot.mockResolvedValue({
     success: true,
@@ -309,7 +367,7 @@ it('follows a legacy task opened from records without inventing a submission or 
   getSnapshot.mockResolvedValue({ success: true, data: snapshot })
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
-      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <SubmissionSidebar workspaceRef={workspaceRef} />
       <Workbench />
     </PublishingHistoryProvider>,
   )
@@ -333,7 +391,7 @@ it('offers to reopen the pending tab when selecting its body instead of the fold
   const id = active().id
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
-      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <SubmissionSidebar workspaceRef={workspaceRef} />
     </PublishingHistoryProvider>,
   )
   await click('.submission-choices button')
@@ -346,7 +404,7 @@ it('synchronizes the archive summary with the records table and resets all filte
   openRecords(workspaceRef)
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
-      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <SubmissionSidebar workspaceRef={workspaceRef} />
       <SubmissionRecords />
     </PublishingHistoryProvider>,
   )
@@ -489,7 +547,7 @@ it('routes a fresh finalization and a later re-selection through the same verifi
           送入
         </button>
         <PublishingHistoryProvider workspaceRef={workspaceRef}>
-          <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+          <SubmissionSidebar workspaceRef={workspaceRef} />
         </PublishingHistoryProvider>
       </>
     )
@@ -523,7 +581,7 @@ it('routes a fresh finalization and a later re-selection through the same verifi
 it('shares one live snapshot across the platform dot, queue and records including out-of-order refreshes', async () => {
   await render(
     <PublishingHistoryProvider workspaceRef={workspaceRef}>
-      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <SubmissionSidebar workspaceRef={workspaceRef} />
       <SubmissionRecords />
     </PublishingHistoryProvider>,
   )

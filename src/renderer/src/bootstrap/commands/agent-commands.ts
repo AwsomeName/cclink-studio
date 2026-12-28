@@ -1,4 +1,3 @@
-import { cancelPendingDeskSelection } from '../../features/owner/owner-workbench'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { macShortcut } from '@shared/keybindings'
 import {
@@ -186,7 +185,6 @@ export function createAgentCommands(): Command[] {
       action: async () => {
         const target = captureActiveWorkspaceTarget()
         const activeWorkspaceRef = target.ref
-        cancelPendingDeskSelection()
         revealSettingsAgent()
         revealChatLayout()
         if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {

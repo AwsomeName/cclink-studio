@@ -434,9 +434,18 @@ describe('preload event payload parsers', () => {
 })
 
 describe('parseAgentExternalRunEvent', () => {
-  const event = { conversationId: 'c', runId: 'r', origin: 'owner', title: 't', text: 'x' }
-  it('accepts an Owner announcement and rejects other origins or oversized text', () => {
+  const event = {
+    conversationId: 'agent-1-abc',
+    runId: 'r',
+    origin: 'session-delegation',
+    workspacePath: '/project',
+    managedBy: 'user',
+    title: 't',
+    text: 'x',
+  }
+  it('accepts delegated sessions and rejects retired origins or oversized text', () => {
     expect(parseAgentExternalRunEvent(event)).toBe(event)
+    expect(parseAgentExternalRunEvent({ ...event, origin: 'owner' })).toBeNull()
     expect(parseAgentExternalRunEvent({ ...event, origin: 'web' })).toBeNull()
     expect(parseAgentExternalRunEvent({ ...event, text: 'x'.repeat(200_001) })).toBeNull()
     expect(parseAgentExternalRunEvent({ ...event, failed: 3 })).toBeNull()

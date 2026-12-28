@@ -69,13 +69,13 @@ export function StatusDot({ status }: { status: WorkTaskStatus | null }): React.
 }
 
 /**
- * The 正在做 list of a 工作模式 entry: the project's .work.md files of one 做法 as a folder tree
+ * The 正在做 list of a capability: the project's .work.md files of one 做法 as a folder tree
  * (ADR 0035). Without `mode` it lists every work file.
  */
 export function ShortWorkSidebar({
   workspaceRef,
   mode,
-  label = '工作',
+  label = '能力',
 }: {
   workspaceRef: WorkspaceRef
   mode?: WorkTaskMode
@@ -281,7 +281,7 @@ export function ShortWorkSidebar({
       )}
       <div className="work-task-tree" role="tree" aria-label={`${label}列表`}>
         {!local ? (
-          <p className="work-task-empty">工作属于本地项目，请先打开一个本地项目。</p>
+          <p className="work-task-empty">请先打开本地项目，再使用此能力。</p>
         ) : error ? (
           <p className="work-task-empty work-task-error">{error}</p>
         ) : items === null ? (
@@ -293,18 +293,18 @@ export function ShortWorkSidebar({
                 <p>点下方「从项目文件选择 STEP」，核对装配并指定修改件。</p>
               ) : (
                 <>
-                  <p>这个项目还没有{label}的工作。</p>
+                  <p>还没有使用「{label}」创建的任务。</p>
                   <button type="button" className="sidebar-primary-button" onClick={startNew}>
                     新建{label}
                   </button>
-                  <p className="muted">也可以在文件树里右键一个文件，选「对它发起工作」。</p>
+                  <p className="muted">也可以在文件树里右键一个文件，选「对它使用能力」。</p>
                 </>
               )}
             </div>
           )
         ) : visible.length === 0 ? (
           <p className="work-task-empty">
-            没有{filter === 'waiting' ? '等你确认' : '未完成'}的工作。
+            没有{filter === 'waiting' ? '等你确认' : '未完成'}的任务。
             <button type="button" className="work-task-link" onClick={() => setFilter('all')}>
               查看全部 {items.length} 件
             </button>

@@ -101,13 +101,11 @@ const TAB_TYPES = new Set<TabType>([
   'web-resource',
   'web-affair',
   'article-publishing',
-  'agent-role',
   'remote-file',
   'media-production',
   'company-accounts',
   'company-workspace',
   'work-task',
-  'owner',
 ])
 
 function isSnapshotType(type: TabType): boolean {

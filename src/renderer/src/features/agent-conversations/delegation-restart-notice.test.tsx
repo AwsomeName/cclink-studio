@@ -372,7 +372,6 @@ it('retracts refused attempts and leaves exactly one user message after a retry'
       configurationReceipt: {
         conversationId,
         runId,
-        roleRef: parent().configuration.roleRef,
         configurationRevision: parent().configuration.revision,
         skills: [],
       },

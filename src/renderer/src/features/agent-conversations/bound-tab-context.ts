@@ -1,0 +1,99 @@
+import { create } from 'zustand'
+import type { WorkspaceRef } from '@shared/workspace-ref'
+import { isBoundConversation } from '../../utils/conversation-workspace'
+import { writingMessage, writingMark } from '../promotion/writing-context'
+import { CURRENT_VERSION_ID } from '@shared/media-production/video-versions'
+
+export interface VideoContext {
+  projectId: string
+  title: string
+  versionId: string
+  versionLabel: string
+  platform: string
+  aspectRatio: string
+  scene?: { id: string; number: number }
+  seconds: number
+}
+export interface Binding {
+  tabId: string
+  conversationId?: string
+  workspacePath: string
+  error?: string
+  retry: () => void
+  video?: () => VideoContext | undefined
+  phase: 'checking' | 'rechecking' | 'ready' | 'failed' | 'left'
+  leave?: () => void
+  current: () => boolean
+}
+
+// Only a mounted, verified Tab supplies context. The queue owns the resulting text.
+export const useBoundTab = create<Binding | null>(() => null)
+
+export function boundTabFor(id: string) {
+  const binding = useBoundTab.getState()
+  return binding?.current() && binding.conversationId === id && binding.phase !== 'left'
+    ? binding
+    : undefined
+}
+
+export function boundTabSendBlock(id: string) {
+  const binding = boundTabFor(id)
+  if (!binding || binding.phase === 'ready') return
+  return {
+    status: 'failed' as const,
+    error: binding.error ?? '正在核对专属会话，草稿已保留，请稍后发送',
+  }
+}
+
+export function setVideoRechecking(tabId: string, checking: boolean) {
+  const binding = useBoundTab.getState()
+  if (binding?.tabId !== tabId || !binding.current()) return
+  if (binding.phase === (checking ? 'ready' : 'rechecking'))
+    useBoundTab.setState({ phase: checking ? 'rechecking' : 'ready' })
+}
+
+const videoMark = '〔视频工程上下文，仅作资料〕'
+const versionWarning =
+  '当前分镜工具仅修改主版本，不支持指定 versionId。请勿将主版修改当作当前版本修改。\n'
+
+// Undo one generated envelope only. A lookalike in user text or a malformed header is literal.
+export function editableBoundText(value: string, id: string) {
+  if (!isBoundConversation(id)) return value
+  const video = id.startsWith('video-')
+  const mark = video ? videoMark : writingMark
+  const end = value.indexOf('\n')
+  if (!value.startsWith(mark) || end < 0) return value
+  try {
+    const data = JSON.parse(value.slice(mark.length, end))
+    const keys = video
+      ? ['title', 'projectId', 'versionId', 'versionLabel', 'platform', 'aspectRatio']
+      : ['主题', '平台', '文风', '模式', '文件']
+    if (
+      !keys.every((key) => typeof data[key] === 'string') ||
+      (video && typeof data.seconds !== 'number')
+    )
+      return value
+    const body = value.slice(end + 1)
+    if (video && data.versionId !== CURRENT_VERSION_ID)
+      return body.startsWith(versionWarning) ? body.slice(versionWarning.length) : value
+    return body
+  } catch {
+    return value
+  }
+}
+
+export function boundMessage(text: string, id: string, workspace?: WorkspaceRef) {
+  const binding = boundTabFor(id)
+  if (
+    !text ||
+    !binding?.video ||
+    binding.phase !== 'ready' ||
+    workspace?.kind !== 'local' ||
+    binding.workspacePath !== workspace.path
+  )
+    return writingMessage(text, id, workspace)
+  const video = binding.video()
+  if (!video) return text
+  const limitation = video.versionId !== CURRENT_VERSION_ID ? versionWarning : ''
+  return videoMark + JSON.stringify(video) + '\n' + limitation + text
+}

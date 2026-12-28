@@ -17,7 +17,7 @@ try {
     config = join(root, 'codex'),
     project = join(s.home, '测试项目')
   for (const d of [bin, config, project]) await mkdir(d)
-  const fixture = new URL('./fixtures/owner-identity-codex.cjs', import.meta.url)
+  const fixture = new URL('./fixtures/project-affair-codex.cjs', import.meta.url)
   await writeFile(
     join(bin, 'codex'),
     '#!' + process.execPath + '\n' + (await readFile(fixture, 'utf8')),
@@ -61,10 +61,10 @@ try {
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await enter()
   await button('开启项目 Bot').waitFor()
-  await click('主机 Bot')
-  await page.locator('#host-bot-preview').waitFor()
-  await click('关闭说明')
-  await page.locator('#host-bot-preview').waitFor({ state: 'hidden' })
+  await click('项目 Bot')
+  await page.locator('.bot-workspace').waitFor({ state: 'detached' })
+  await enter()
+  await button('开启项目 Bot').waitFor()
   await assert.rejects(realpath(join(project, 'Bot')), { code: 'ENOENT' })
   await click('开启项目 Bot')
   const slot = page.getByRole('combobox', { name: '工作算力位' })

@@ -318,7 +318,7 @@ async function restoreLegacyDraft(page) {
   )
 }
 async function clickByTitle(page, title) {
-  if (title === '角色' || title === '网站与账号') {
+  if (title === '网站与账号') {
     await openResourceSettings(page, title)
     return
   }
@@ -336,7 +336,7 @@ async function ensureActivityPanel(page, panelId, title) {
     await openResourceSettings(page, 'CCLink')
     return
   }
-  if (panelId === 'operations' || panelId === 'agent-roles') {
+  if (panelId === 'operations') {
     await openResourceSettings(page, title)
     return
   }
@@ -572,44 +572,33 @@ async function main() {
       await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
       'project home missing',
     )
-    assert(
-      await bar.getByRole('button', { name: '进度', exact: true }).isVisible(),
-      'project progress missing',
-    )
     const labels = await bar
       .locator('.activity-grid button')
       .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
     assert(
       JSON.stringify(labels) ===
-        JSON.stringify([
-          '项目首页',
-          'App 开发',
-          '文件',
-          '进度',
-          '交办',
-          '项目 Bot',
-          '终端',
-          '浏览器',
-          '宣发',
-          '写作',
-          '视频创作',
-        ]),
+        JSON.stringify(['项目首页', '文件', '交办', '终端', '浏览器', '写作']),
       'navigation grid order: ' + labels,
     )
     await bar.locator('.activity-all').click()
     const directory = page.locator('.cap-directory')
     for (const name of [
+      'App 开发',
+      '进度',
       '应用',
       '后台',
       '写作',
-      '文章发布',
+      '素材库',
+      '选题排期',
+      '多平台写稿',
+      '投稿管理',
       '视频创作',
       '结构设计',
       '硬件生产',
       '新建能力',
       '终端记录',
       '网站与账号',
-      '定时调度',
+      '定时任务',
       '数据源',
     ])
       await directory.getByRole('button', { name, exact: true }).waitFor()
@@ -1388,7 +1377,6 @@ async function main() {
               actionBar: box('[data-agent-landmark="action-bar"]'),
               primaryAction: box('[data-agent-action="send"], [data-agent-action="stop"]'),
               addContextAction: box('[data-agent-action="addContext"]'),
-              roleAction: box('[data-agent-action="role"]'),
               permissionAction: box('[data-agent-action="permissionMode"]'),
               contextUsageAction: box('[data-agent-action="contextUsage"]'),
               modelPickerAction: box('[data-agent-action="modelPicker"]'),
@@ -1429,7 +1417,6 @@ async function main() {
           'actionBar',
           'primaryAction',
           'addContextAction',
-          'roleAction',
           'permissionAction',
           'runtimeAction',
         ]
@@ -1627,13 +1614,6 @@ async function main() {
         JSON.stringify({ local: localSideProjection, remote: remoteSideProjection }, null, 2),
       )
       assertEquivalentPanel(localSideProjection, remoteSideProjection, 'side')
-      assert(
-        Math.abs(
-          localSideProjection.boxes.roleAction.width - remoteSideProjection.boxes.roleAction.width,
-        ) <= 1,
-        'side local/remote role buttons must use the same compact width',
-      )
-
       await page.evaluate(async () => {
         const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
         const { remoteAgentComposerKey } =
@@ -2087,223 +2067,6 @@ async function main() {
       .first()
     await filesState.waitFor({ state: 'visible', timeout: 10_000 })
     return 'browser/terminal/files'
-  })
-
-  await runCheck('role center separates viewing a role from applying it', async () => {
-    await clickByTitle(page, '角色')
-    await page.locator('.agent-role-sidebar').waitFor({ state: 'visible', timeout: 10_000 })
-    assert(
-      await page
-        .locator('.settings-section')
-        .getByRole('heading', { name: '角色', exact: true })
-        .isVisible(),
-      'role sidebar title missing',
-    )
-    const roleRows = page.locator('.agent-role-row[data-role-source="builtin"]')
-    await roleRows.first().waitFor({ state: 'visible', timeout: 10_000 })
-    assert((await roleRows.count()) === 7, 'expected seven built-in roles')
-    await page.evaluate(async () => {
-      const { useAgentStore } = await import('/src/stores/agent-store.ts')
-      const state = useAgentStore.getState()
-      await state.applyRoleToConversation(
-        { roleId: 'default-assistant', version: 1 },
-        state.activeConversationId,
-      )
-    })
-    await page
-      .locator('.agent-role-row[data-role-source="builtin"].applied')
-      .waitFor({ state: 'visible', timeout: 10_000 })
-
-    const appliedRow = page.locator('.agent-role-row.applied')
-    assert((await appliedRow.count()) === 1, 'expected exactly one applied role')
-    const appliedLabel = await appliedRow.locator('strong').innerText()
-    const appliedRoleLabel = () =>
-      page.evaluate(async () => {
-        const { useAgentStore } = await import('/src/stores/agent-store.ts')
-        const state = useAgentStore.getState()
-        const ref = state.conversations[state.activeConversationId]?.configuration.roleRef
-        const roles = await window.cclinkStudio.agent.listRoles()
-        return roles.find((role) => role.roleId === ref?.roleId && role.version === ref?.version)
-          ?.label
-      })
-    const candidateRow = page.locator('.agent-role-row:not(.applied)').first()
-    await candidateRow.click()
-    await page.locator('.agent-role-detail').waitFor({ state: 'visible', timeout: 10_000 })
-    const roleConfigTabs = page.locator('.tab').filter({ hasText: '角色配置' })
-    assert((await roleConfigTabs.count()) === 1, 'expected one global role configuration tab')
-    assert(
-      await page.getByRole('button', { name: '应用到当前会话' }).isEnabled(),
-      'role apply action is not available',
-    )
-    assert(
-      (await appliedRoleLabel()) === appliedLabel,
-      'opening a role detail changed the conversation configuration',
-    )
-    assert(
-      await page.getByRole('button', { name: '设为新会话默认' }).isVisible(),
-      'new-conversation default action missing',
-    )
-    for (let index = 0; index < 7; index += 1) {
-      await clickByTitle(page, '角色')
-      const roleRow = roleRows.nth(index)
-      const roleLabel = await roleRow.locator('strong').innerText()
-      await roleRow.click()
-      await page
-        .getByRole('heading', { name: roleLabel, exact: true })
-        .waitFor({ state: 'visible', timeout: 10_000 })
-      await page.locator('[data-role-soul]').waitFor({ state: 'visible', timeout: 10_000 })
-      assert(
-        await page.getByRole('heading', { name: '人格与原则 · SOUL.md' }).isVisible(),
-        `role SOUL preview missing: ${roleLabel}`,
-      )
-      assert(
-        (await page.locator('.agent-role-overview-section li').count()) > 0,
-        `role overview content missing: ${roleLabel}`,
-      )
-      assert(
-        (await page.locator('.agent-role-examples-section article').count()) > 0,
-        `role examples missing: ${roleLabel}`,
-      )
-    }
-
-    await clickByTitle(page, '角色')
-    const challengerRow = roleRows.filter({ hasText: '反方挑战者' })
-    await challengerRow.click()
-    await page
-      .getByRole('heading', { name: '反方挑战者', exact: true })
-      .waitFor({ state: 'visible', timeout: 10_000 })
-    await page.locator('[data-role-soul]').waitFor({ state: 'visible', timeout: 10_000 })
-    assert(
-      await page.getByRole('heading', { name: '建议 Skills' }).isVisible(),
-      'recommended Skills section missing',
-    )
-    const mountSkillButton = page.getByRole('button', { name: '挂载到当前会话' })
-    if ((await mountSkillButton.count()) > 0) {
-      await mountSkillButton.click()
-    }
-    const chatToggle = page.locator('.app-topbar-conversation-current')
-    if ((await chatToggle.getAttribute('aria-pressed')) !== 'true') await chatToggle.click()
-    await page.locator('.agent-skill-chip', { hasText: '方案拷问' }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    assert(
-      await page.getByRole('button', { name: '已挂载' }).isDisabled(),
-      'recommended Skill did not become an explicit mounted Skill',
-    )
-    const mountedSkillRefs = await page.evaluate(async () => {
-      const { useAgentStore } = await import('/src/stores/agent-store.ts')
-      const state = useAgentStore.getState()
-      return state.conversations[state.activeConversationId]?.mountedSkills ?? []
-    })
-    assert(
-      JSON.stringify(mountedSkillRefs) === JSON.stringify([{ skillId: 'grill-me', version: 1 }]),
-      'mounted Skill was not stored as a versioned reference',
-    )
-    await clickByTitle(page, '角色')
-    const nextViewedRow = roleRows.last()
-    const nextViewedLabel = await nextViewedRow.locator('strong').innerText()
-    await nextViewedRow.click()
-    await page
-      .getByRole('heading', { name: nextViewedLabel, exact: true })
-      .waitFor({ state: 'visible', timeout: 10_000 })
-    assert(
-      (await roleConfigTabs.count()) === 1,
-      'switching roles created another configuration tab',
-    )
-    assert(
-      (await appliedRoleLabel()) === appliedLabel,
-      'switching the viewed role changed the conversation configuration',
-    )
-    assert(
-      await page.locator('.agent-skill-chip', { hasText: '方案拷问' }).isVisible(),
-      'viewing another role silently removed the mounted Skill',
-    )
-
-    const editBuiltinCopyButton = page.getByRole('button', { name: '编辑副本', exact: true })
-    assert(await editBuiltinCopyButton.isVisible(), 'built-in role did not expose an edit entry')
-    await editBuiltinCopyButton.click()
-    await page.locator('[data-role-editor]').waitFor({ state: 'visible', timeout: 10_000 })
-    assert(
-      await page.getByRole('button', { name: '保存为新版本' }).isVisible(),
-      'editing a built-in copy did not enter the role editor',
-    )
-
-    const customRoleName = `UI Smoke 审稿人 ${Date.now()}`
-    const customRoleV2Name = `${customRoleName} v2`
-    await clickByTitle(page, '角色')
-    await page.getByRole('button', { name: '＋ 新建角色' }).click()
-    const roleEditor = page.locator('[data-role-editor]')
-    await roleEditor.waitFor({ state: 'visible', timeout: 10_000 })
-    await roleEditor.getByLabel('名称', { exact: true }).fill(customRoleName)
-    await roleEditor.getByLabel('简介').fill('验证本地角色不可变版本与持久化')
-    await roleEditor.getByLabel('目标（每行一项）').fill('给出可执行的审阅意见')
-    await roleEditor.getByLabel('行为规则（每行一项）').fill('先区分事实、推断和观点')
-    await page.getByRole('button', { name: '创建角色' }).click()
-    // The draft heading is already visible before persistence completes.
-    await page.locator('[data-role-editor]').waitFor({ state: 'hidden', timeout: 10_000 })
-    await page.getByRole('heading', { name: customRoleName, exact: true }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    assert(
-      (await page.evaluate(() => window.cclinkStudio.agent.listRoles())).some(
-        (role) => role.label === customRoleName,
-      ),
-      'created role is missing from the role library',
-    )
-    await page.getByRole('button', { name: '编辑角色', exact: true }).click()
-    await roleEditor.getByLabel('名称', { exact: true }).fill(customRoleV2Name)
-    await page.getByRole('button', { name: '保存为新版本' }).click()
-    // The editor heading follows the draft, so it does not prove the save has completed.
-    await page.locator('[data-role-editor]').waitFor({ state: 'hidden', timeout: 10_000 })
-    await page.getByRole('heading', { name: customRoleV2Name, exact: true }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    const localVersions = await page.evaluate(async (name) => {
-      const roles = await window.cclinkStudio.agent.listRoles()
-      const latest = roles.find((role) => role.label === name)
-      return latest ? roles.filter((role) => role.roleId === latest.roleId) : []
-    }, customRoleV2Name)
-    assert(localVersions.length === 2, 'editing a local role overwrote its previous version')
-    assert(
-      localVersions.some((role) => role.version === 1 && !role.isLatest) &&
-        localVersions.some((role) => role.version === 2 && role.isLatest),
-      'local role versions do not expose immutable latest/history state',
-    )
-    await page.getByRole('button', { name: '在新会话试用' }).click()
-    const trialRoleRef = await page.evaluate(async () => {
-      const { useAgentStore } = await import('/src/stores/agent-store.ts')
-      const state = useAgentStore.getState()
-      return state.conversations[state.activeConversationId]?.configuration.roleRef
-    })
-    assert(
-      trialRoleRef?.roleId === localVersions[1].roleId && trialRoleRef?.version === 2,
-      'trial conversation did not pin the selected custom role version',
-    )
-    await page.getByRole('button', { name: '归档', exact: true }).click()
-    await page.waitForFunction(
-      () => document.querySelector('.agent-role-detail-eyebrow')?.textContent?.includes('已归档'),
-      undefined,
-      { timeout: 10_000 },
-    )
-    assert(
-      (await page.locator('.agent-role-detail-eyebrow').innerText()).includes('已归档'),
-      'archiving a role did not update the visible role state',
-    )
-    assert(
-      (
-        await page.evaluate(async () => {
-          const { useAgentStore } = await import('/src/stores/agent-store.ts')
-          const state = useAgentStore.getState()
-          return state.conversations[state.activeConversationId]?.configuration.roleRef
-        })
-      )?.roleId === localVersions[1].roleId,
-      'archiving a role invalidated an existing pinned conversation',
-    )
-    await page.getByRole('button', { name: '恢复', exact: true }).click()
-    return 'singleton role tab, seven SOUL previews, versioned Skill, and immutable local role versions'
   })
 
   await runCheck('status bar shows the current Git repository fact', async () => {

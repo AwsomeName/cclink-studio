@@ -57,6 +57,7 @@ export const agentApi: AgentApiContract = {
   dismissInterruptedDelegations: (id, ids) =>
     invokeIpcContract(agentIpc.dismissInterruptedDelegations, id, ids),
   sendMessage,
+  selectRuntime: () => invokeIpcContract(agentIpc.selectRuntime),
   branchConversation: (id, input) => invokeIpcContract(agentIpc.branchConversation, id, input),
   handoff: (id, input) => invokeIpcContract(agentIpc.handoff, id, input),
   supplement: (conversationId, input) =>
@@ -91,18 +92,6 @@ export const agentApi: AgentApiContract = {
       runtimeBinding,
       workspaceRef,
     ),
-  listRoles: () => invokeIpcContract(agentIpc.listRoles),
-  createRole: (draft) => invokeIpcContract(agentIpc.createRole, draft),
-  updateRole: (roleId, baseVersion, draft) =>
-    invokeIpcContract(agentIpc.updateRole, roleId, baseVersion, draft),
-  copyRole: (ref) => invokeIpcContract(agentIpc.copyRole, ref),
-  setRoleArchived: (roleId, archived) =>
-    invokeIpcContract(agentIpc.setRoleArchived, roleId, archived),
-  exportRole: (ref, parentDirectory) =>
-    invokeIpcContract(agentIpc.exportRole, ref, parentDirectory),
-  previewImportRole: (roleJsonPath) => invokeIpcContract(agentIpc.previewImportRole, roleJsonPath),
-  commitImportRole: (token, decision) =>
-    invokeIpcContract(agentIpc.commitImportRole, token, decision),
   installSkill: (skillId: string) => invokeIpcContract(agentIpc.installSkill, skillId),
   listSkills: () => invokeIpcContract(agentIpc.listSkills),
   listCommands: (conversationId?: string) =>

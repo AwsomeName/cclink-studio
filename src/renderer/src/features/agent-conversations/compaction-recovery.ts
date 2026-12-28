@@ -29,7 +29,6 @@ export function createCompactionRecoveryConversation(
     runtime: { ...source.runtime },
     runtimeBinding: source.runtimeBinding,
     ...(source.modelOverride !== undefined ? { modelOverride: source.modelOverride } : {}),
-    roleRef: { ...source.configuration.roleRef },
     mountedSkills: source.mountedSkills.map((skill) => ({ ...skill })),
   })
   store.setScope({ ...source.scope }, id)

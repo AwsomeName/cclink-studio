@@ -10,8 +10,8 @@ import {
   type AgentResourceContextSnapshot,
 } from '../../shared/agent-resource-context'
 import type { WorkspaceRef } from '../../shared/workspace-ref'
-import type { AgentConversationConfiguration } from '../../shared/agent-role'
-import type { AgentSkillRef } from '../../shared/agent-role'
+import type { AgentConversationConfiguration } from '../../shared/agent-conversation'
+import type { AgentSkillRef } from '../../shared/agent-skill'
 import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 
 export interface AgentSendMessageContext {
@@ -20,18 +20,14 @@ export interface AgentSendMessageContext {
   resendOf?: string
   /** Recheck the initiating run / wake after asynchronous backend preparation. Main only. */
   assertSessionSource?: () => void
-  /** Explicit originals supplied by OwnerRuntime for its own affair. */
-  reviewUserMessages?: string[]
-  /** Studio-owned task only. Never accepted from renderer IPC. */
-  /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
+  /** Reject obsolete restricted contexts before issuing machine grants. */
   ownerExecutionId?: string
+  ownerSession?: { ownerId: string; affairId: string | null }
   /** This turn includes mounted resources or external research results. */
-  ownerExternalInput?: boolean
+  externalInput?: boolean
   /** Internal prediction only. May be cancelled before the runtime has a Run. */
   predictionSignal?: AbortSignal
   automaticRuntime?: boolean
-  ownerNotes?: import('../../shared/owner/memory').MemoryInjection
-  ownerSession?: import('../owner/owner-identity-context').OwnerSession
   runtimeBinding?: AgentRuntimeBinding
   modelId?: string | null
   resources?: AgentSendResource[]
@@ -179,9 +175,6 @@ function normalizeResources(resources?: AgentSendResource[]): AgentSendResource[
         ...(resource.detail ? { detail: truncate(resource.detail) } : {}),
         ref: {
           type: resource.ref.type,
-          ...(resource.kind === 'owner-affair'
-            ? { affairId: resource.ref.affairId, affair: resource.ref.affair }
-            : {}),
           ...(resource.ref.path
             ? {
                 path:

@@ -3,14 +3,6 @@ import type { MarkdownTableTarget } from '../markdown/markdown-table-ops'
 
 export type ContextTarget =
   | {
-      kind: 'owner-affair'
-      workspaceKey: string | null
-      surfaceId: string
-      affairIds: string[]
-      /** Assignment when the menu opened, including unassigned legacy affairs. */
-      ownersAtOpen: Record<string, string | null>
-    }
-  | {
       kind: 'file'
       workspaceKey: string | null
       path: string
@@ -212,7 +204,6 @@ export type ContextTarget =
 export type ContextTargetKind = ContextTarget['kind']
 
 export const CONTEXT_TARGET_KINDS = [
-  'owner-affair',
   'file',
   'tab',
   'local-entry',

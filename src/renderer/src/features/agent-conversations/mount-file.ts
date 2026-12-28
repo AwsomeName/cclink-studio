@@ -11,13 +11,14 @@ export async function mountFileResource(
   resource: AgentMountedResource,
   conversationId: string,
   workspaceRoot: string | null,
+  current: () => boolean = () => true,
 ): Promise<string> {
   const path = resource.ref.path
   const file =
     !resource.messageOnly && resource.kind === 'file' && path && isMarkdownDocumentPath(path)
       ? await window.cclinkStudio.fs.readFile(path)
       : null
-  if (!useAgentStore.getState().conversations[conversationId]) return ''
+  if (!current() || !useAgentStore.getState().conversations[conversationId]) return ''
   useAgentStore.getState().addMountedResource(resource, conversationId)
   if (!path || file?.encoding !== 'utf-8') return ''
   return describeMarkdownImageAttach(

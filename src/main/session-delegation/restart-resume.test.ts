@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest'
 import { fixture } from './local-test-fixture'
 import { ResumeAttempt } from './restart-resume'
-import type { AgentRunConfigurationReceipt } from '../../shared/agent-role'
+import type { AgentRunConfigurationReceipt } from '../../shared/agent-conversation'
 
 const child = 'agent-2-child'
 const runId = 'resume'
@@ -9,7 +9,6 @@ function receipt(conversationId: string, run = runId): AgentRunConfigurationRece
   return {
     conversationId,
     runId: run,
-    roleRef: { roleId: 'role', version: 1 },
     configurationRevision: 1,
     configurationFingerprint: null,
     runtimeSessionMode: 'new',

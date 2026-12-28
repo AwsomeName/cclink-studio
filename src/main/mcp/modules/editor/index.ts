@@ -502,9 +502,6 @@ export class EditorToolModule implements ToolModule {
       else editorMkdirSchema.parse(params)
     }
     params = withProjectRelativePaths(params, context)
-    const desk = context?.ownerDeskFiles
-    if (desk && (toolName === 'editor_read' || toolName === 'editor_save') && !params.filePath)
-      throw Error('Bot 文件操作需要明确的项目路径')
     const operation = async (): Promise<unknown> => {
       const action = toolName.replace(/^editor_/, '')
       if (

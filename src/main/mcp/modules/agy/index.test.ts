@@ -149,7 +149,7 @@ describe('AgyToolModule', () => {
       ownerSession: { ownerId: 'bot', affairId: null },
       trustedWorkspace: { kind: 'local', rootPath: '/project', workspaceKey: '/project' },
     }
-    expect(module.isVisible(bot)).toBe(true)
+    expect(module.isVisible(bot)).toBe(false)
     expect(module.unavailableReason(bot)).toBeUndefined()
     expect(module.isVisible({ ...bot, permissionMode: 'auto' })).toBe(false)
   })

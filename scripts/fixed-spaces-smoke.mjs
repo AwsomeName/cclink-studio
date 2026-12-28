@@ -165,8 +165,8 @@ try {
   )
   pass('首次启动双固定入口，个人自动可用，公司尚未建库')
   // An actual editor write, saved by the existing document workflow.
-  await page.getByRole('button', { name: '文章发布', exact: true }).click()
-  await page.getByRole('button', { name: '新建运营稿', exact: true }).click()
+  assert.equal(await page.getByRole('button', { name: '文章发布', exact: true }).count(), 0)
+  await page.getByRole('button', { name: /新建笔记/ }).click()
   await page
     .locator('.tiptap[contenteditable="true"]')
     .first()
@@ -174,7 +174,7 @@ try {
   await page.keyboard.press('Meta+s')
   const files = await page.evaluate(
     (path) => window.cclinkStudio.fs.readDir(path),
-    join(personal, '运营/原稿'),
+    join(personal, '笔记'),
   )
   const note = files.find((entry) => entry.name.endsWith('.md')).path
   await until(
@@ -420,7 +420,7 @@ try {
     join(personal, '笔记'),
   )
   await until(
-    () => readFile(homeNotes[0].path, 'utf8'),
+    () => readFile(homeNotes.find((entry) => entry.path !== note).path, 'utf8'),
     (text) => text.includes('HOME-NOTE'),
     'Home note save',
   )

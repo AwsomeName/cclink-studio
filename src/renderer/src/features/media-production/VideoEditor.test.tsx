@@ -1,4 +1,12 @@
 // @vitest-environment jsdom
+import { webcrypto } from 'node:crypto'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { boundTabSendBlock, useBoundTab } from '../agent-conversations/bound-tab-context'
+import { askVideoAgent } from './video-navigation'
+import { createProjectConversation } from '../agent-conversations/project-conversations'
+import { VideoCreationWorkspace } from './VideoCreationWorkspace'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -228,6 +236,190 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
       root.unmount()
     })
     container.remove()
+  })
+
+  function stubTestIdentity() {
+    // Only the controlled media IPC should settle outside the initial act().
+    vi.stubGlobal('crypto', {
+      randomUUID: () => webcrypto.randomUUID(),
+      subtle: { digest: async () => new ArrayBuffer(32) },
+    })
+  }
+
+  async function mountBoundProject() {
+    stubTestIdentity()
+    const project = createFixtureProject()
+    const tab = {
+      id: 'bound',
+      title: project.title,
+      type: 'media-production' as const,
+      icon: '',
+      workspaceRef: project.workspaceRef,
+      mediaProject: { projectId: project.id },
+    }
+    useWorkspaceStore.setState({ activeWorkspaceRef: project.workspaceRef, committing: false })
+    useAgentStore.setState(useAgentStore.getInitialState(), true)
+    useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+    const receipt = { success: true, project, location: { directory: WORKSPACE + '/视频/工程' } }
+    const get = vi.fn().mockResolvedValue(receipt)
+    const save = vi.fn()
+    const onChanged = vi.fn()
+    Object.assign(window.cclinkStudio.mediaProjects, {
+      get,
+      save,
+      onChanged: onChanged.mockReturnValue(() => {}),
+    })
+    await act(async () => root.render(<VideoCreationWorkspace tab={tab} />))
+    expect(useBoundTab.getState()?.conversationId).toBeTruthy()
+    const id = useBoundTab.getState()!.conversationId!
+    return { receipt, project, get, save, id, changed: onChanged.mock.calls[0][0] }
+  }
+
+  it('blocks prefill synchronously on focus and change, preserving the draft until the last check', async () => {
+    try {
+      const { get, id, receipt, changed } = await mountBoundProject()
+      useAgentStore.getState().setInput('保留草稿', id)
+      let first!: () => void, last!: () => void
+      get
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              first = () => resolve(receipt)
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              last = () => resolve(receipt)
+            }),
+        )
+      const ask = () =>
+        askVideoAgent({
+          root: WORKSPACE,
+          directory: receipt.location.directory,
+          projectId: PROJECT_ID,
+          versionId: CURRENT_VERSION_ID,
+          versionLabel: 'v1',
+          viewMode: 'video',
+          intent: '改本段',
+        })
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+        await ask()
+      })
+      expect(useAgentStore.getState().input).toBe('保留草稿')
+      expect(useBoundTab.getState()?.conversationId).toBe(id)
+      expect(boundTabSendBlock(id)?.status).toBe('failed')
+      await act(async () => {
+        changed(WORKSPACE)
+        first()
+        await ask()
+      })
+      expect(boundTabSendBlock(id)?.status).toBe('failed')
+      expect(useAgentStore.getState().conversations[id].mountedResources).toHaveLength(0)
+      await act(async () => last())
+      await vi.waitFor(() => expect(boundTabSendBlock(id)).toBeUndefined())
+      await act(async () => {
+        await ask()
+      })
+      expect(useAgentStore.getState().input).toContain('预填时版本')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('renames only the saved project after the editor unmounts', async () => {
+    try {
+      const { save, id, project, receipt } = await mountBoundProject()
+      let complete!: () => void
+      save.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = () =>
+              resolve({ ...receipt, project: { ...project, title: '已改名', revision: 4 } })
+          }),
+      )
+      const input = container.querySelector('[aria-label="工程标题"]') as HTMLInputElement
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          '已改名',
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      act(() => {
+        input.focus()
+        input.blur()
+      })
+      expect(save).toHaveBeenCalledOnce()
+      act(() => root.render(null))
+      const ordinary = createProjectConversation(project.workspaceRef)
+      await act(async () => complete())
+      expect(useAgentStore.getState().activeConversationId).toBe(ordinary)
+      expect(useAgentStore.getState().conversations[id].title).toBe('视频 · 已改名')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('blocks a missing version or deleted project and retries with the actual selected slice', async () => {
+    stubTestIdentity()
+    try {
+      const project = createFixtureProject()
+      const ref = project.workspaceRef
+      const tab = {
+        id: 'tab',
+        title: project.title,
+        type: 'media-production' as const,
+        icon: '',
+        workspaceRef: ref,
+        mediaProject: { projectId: project.id, versionId: 'ver-douyin' },
+      }
+      useWorkspaceStore.setState({ activeWorkspaceRef: ref, committing: false })
+      useAgentStore.setState(useAgentStore.getInitialState())
+      useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+      const receipt = { success: true, project, location: { directory: WORKSPACE + '/视频/工程' } }
+      const get = vi
+        .fn()
+        .mockResolvedValueOnce({ ...receipt, project: { ...project, versions: [] } })
+        .mockResolvedValue(receipt)
+      Object.assign(window.cclinkStudio.mediaProjects, { get })
+      const waitForBinding = () =>
+        vi.waitFor(async () => {
+          await act(async () => {})
+          expect(useBoundTab.getState()?.phase).toBe('ready')
+        })
+      await act(async () => root.render(<VideoCreationWorkspace tab={tab} />))
+      expect(useBoundTab.getState()?.error).toContain('版本已不存在')
+      await act(async () => useBoundTab.getState()?.retry())
+      await waitForBinding()
+      const bound = useBoundTab.getState()!
+      expect(bound.video?.()).toMatchObject({
+        versionId: 'ver-douyin',
+        platform: 'douyin',
+        aspectRatio: '9:16',
+        scene: { id: SCENE_1, number: 1 },
+        seconds: 0,
+      })
+      expect(useAgentStore.getState().conversations[bound.conversationId!].title).toBe(
+        '视频 · ' + project.title,
+      )
+      get.mockResolvedValueOnce({ success: false, error: { message: '工程已移除' } })
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(useBoundTab.getState()?.error).toBe('工程已移除')
+      expect(useBoundTab.getState()).toMatchObject({
+        phase: 'failed',
+        conversationId: bound.conversationId,
+      })
+      expect(container.querySelector('.video-studio')).toBeNull()
+      await act(async () => useBoundTab.getState()?.retry())
+      await waitForBinding()
+      expect(useBoundTab.getState()?.conversationId).toBe(bound.conversationId)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('mounts 4-block sidebar, switches Video/Outline cleanly without dirtying, edits outline atomically, and exports active versionId', async () => {

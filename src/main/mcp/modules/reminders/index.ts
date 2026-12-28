@@ -10,7 +10,6 @@ import {
   reminderLimit,
 } from '../../../../shared/scheduled-task/reminder-limits'
 import type { ReminderStore } from '../../../scheduled-task/reminder-store'
-import type { OwnerProfile } from '../../../../shared/owner/profile'
 import type {
   ToolModule,
   ToolExecutionContext,
@@ -136,7 +135,8 @@ export class ReminderToolModule implements ToolModule {
   readonly tools = tools
   constructor(
     private store: ReminderStore,
-    private profile: (id: string) => Promise<OwnerProfile | undefined>,
+    // Preserve the existing caller signature without resolving retired employee profiles.
+    _unused: (() => Promise<undefined>) | undefined,
     private getRun: (conversation: string, id: string) => AgentRuntimeRunRecord | null | undefined,
   ) {}
   isVisible(c?: ToolExecutionContext) {
@@ -146,7 +146,7 @@ export class ReminderToolModule implements ToolModule {
       c.trustedWorkspace &&
       c.trustedWorkspace.kind !== 'remote' &&
       !c.ownerExecutionId &&
-      !c.ownerSession?.affairId &&
+      !c.ownerSession &&
       !isScopedRun(c)
     )
   }
@@ -197,7 +197,6 @@ export class ReminderToolModule implements ToolModule {
       throw Error('当前运行不可操作本机提醒')
     if (this.getExecutionPolicy(name, p, c) && !c.confirmationGranted)
       throw Error('缺少本次工具授权')
-    const owner = c.ownerSession?.ownerId
     if (name === 'notify_user') {
       const { body } = z
         .object({
@@ -210,27 +209,13 @@ export class ReminderToolModule implements ToolModule {
         })
         .strict()
         .parse(p)
-      const profile = owner ? await this.profile(owner) : undefined
-      if (
-        owner &&
-        (!profile ||
-          profile.status !== 'active' ||
-          profile.doNotDisturb ||
-          c.conversationId !== 'owner-desk-' + owner)
-      )
-        throw Error('Bot 不可用或已免打扰')
       if (
         c.abortSignal?.aborted ||
         this.getRun(c.conversationId, c.agentRunId)?.status !== 'running'
       )
         throw Error('本轮已结束')
       return {
-        status: this.store.notifications.message(
-          c.conversationId,
-          c.agentRunId,
-          body,
-          profile?.name,
-        ),
+        status: this.store.notifications.message(c.conversationId, c.agentRunId, body),
       }
     }
     if (!canUseTool(c, name)) throw Error('本轮未授权提醒计划操作')

@@ -22,9 +22,9 @@ function hasWorkspace() {
 
 export function createWorkspaceCommands(): Command[] {
   return [
-    ...(['production', 'longterm'] as const).map((panel) => ({
+    ...(['production', 'scheduled-tasks'] as const).map((panel) => ({
       id: 'workspace.open-' + panel,
-      label: panel === 'production' ? '打开硬件生产' : '打开周期值守',
+      label: panel === 'production' ? '打开硬件生产' : '打开定时任务',
       category: '工作空间',
       enabled: () => useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local',
       action: () => {

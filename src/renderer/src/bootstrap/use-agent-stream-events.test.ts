@@ -20,29 +20,6 @@ beforeEach(() => {
 })
 
 describe('applyAgentStreamEventToStore', () => {
-  it('clears the retired Bot ID, keeps history and ignores a delayed notification for an older session', () => {
-    const store = useAgentStore.getState()
-    const id = store.createConversation({ id: 'owner-desk-test' })
-    store.addSystemMessage('保留记录', id)
-    store.setSessionId('old', id)
-    const current = () => useAgentStore.getState().conversations[id]
-    const previous = current().messages
-    const event = {
-      type: 'system',
-      subtype: 'owner-session-invalidated',
-      conversationId: id,
-      retiredSessionId: 'old',
-      recovered: true,
-    }
-    applyAgentStreamEventToStore(event)
-    expect(current().sessionId).toBeNull()
-    expect(current().messages.slice(0, -1)).toEqual(previous)
-    expect(current().messages.at(-1)?.rawText).toContain('本条消息将使用新会话')
-    store.setSessionId('new', id)
-    applyAgentStreamEventToStore(event)
-    expect(current().sessionId).toBe('new')
-    expect(current().messages).toHaveLength(previous.length + 1)
-  })
   it('projects the actual Agent chosen by main only for the matching active run', () => {
     const id = useAgentStore.getState().activeConversationId
     useAgentStore.getState().setSessionId('old-product-session', id)
@@ -794,10 +771,13 @@ describe('applyAgentStreamEventToStore', () => {
 
 describe('applyAgentExternalRunToStore', () => {
   const announced = {
-    conversationId: 'owner-desk-run',
-    runId: 'run-owner-1',
-    origin: 'owner' as const,
-    title: '研究员 · 总台',
+    conversationId: 'bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f53',
+    runId: 'run-supervisor-1',
+    origin: 'bot-supervisor' as const,
+    managedBy: 'bot' as const,
+    supervisorRef: { scope: 'project', taskId: 't', stepId: 's' } as const,
+    workspacePath: '/workspace/task',
+    title: '督导任务',
     text: '比较三款开源核',
   }
 
@@ -832,71 +812,44 @@ describe('applyAgentExternalRunToStore', () => {
   it('records a Bot dispatch without the bulk affair plan', () => {
     const plan = JSON.stringify({ goal: '比较三款开源核', plan: { notes: 'q'.repeat(200_000) } })
     applyAgentExternalRunToStore({ ...announced, text: '你是本事务 Owner。\n' + plan })
-    const [message] = useAgentStore.getState().conversations['owner-desk-run'].messages.slice(-1)
+    const [message] = useAgentStore
+      .getState()
+      .conversations['bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f53'].messages.slice(-1)
     expect(
       message.rawText.startsWith('〔Bot 派工〕\n你是本事务 Owner。\n交办目标：比较三款开源核'),
     ).toBe(true)
     expect(message.rawText.length).toBeLessThan(1000)
   })
 
-  it('loads a legacy draft into a live external run without replacing its new transcript', async () => {
-    const conversationId = 'owner-example-main'
-    applyAgentExternalRunToStore({ ...announced, conversationId })
-    const live = useAgentStore.getState().conversations[conversationId]
-    vi.stubGlobal('window', {
-      cclinkStudio: {
-        workspaceState: {
-          get: async () => ({
-            sections: {
-              agentConversations: {
-                conversationOrder: [conversationId],
-                conversations: {
-                  [conversationId]: {
-                    ...live,
-                    messages: [],
-                    input: '旧草稿',
-                  },
-                },
-              },
-            },
-          }),
-        },
-      },
-    })
-    await useAgentStore.getState().loadAffairHistory('example')
-    const loaded = useAgentStore.getState().conversations[conversationId]
-    expect(loaded.input).toBe('旧草稿')
-    expect(loaded.messages).toBe(live.messages)
-    useAgentStore.getState().setInput('', conversationId)
-    await useAgentStore.getState().loadAffairHistory('example')
-    expect(useAgentStore.getState().conversations[conversationId].input).toBe('')
-  })
-
   it('creates the record for a main-started run, then adopts it through run status', () => {
     const before = useAgentStore.getState().activeConversationId
     applyAgentExternalRunToStore(announced)
-    const created = useAgentStore.getState().conversations['owner-desk-run']
-    expect(created.title).toBe('研究员 · 总台')
+    const created =
+      useAgentStore.getState().conversations['bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f53']
+    expect(created.title).toBe('督导任务')
     expect(created.messages.at(-1)?.rawText).toBe('〔Bot 派工〕\n比较三款开源核')
     expect(useAgentStore.getState().activeConversationId).toBe(before)
     applyAgentRunStatusToStore({
-      conversationId: 'owner-desk-run',
-      runId: 'run-owner-1',
+      conversationId: 'bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f53',
+      runId: 'run-supervisor-1',
       status: 'running',
-      workspaceKey: null,
+      workspaceKey: announced.workspacePath,
       startedAt: Date.now(),
       updatedAt: Date.now(),
       completedAt: null,
     })
-    expect(useAgentStore.getState().conversations['owner-desk-run']).toMatchObject({
-      activeRunId: 'run-owner-1',
+    expect(
+      useAgentStore.getState().conversations['bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f53'],
+    ).toMatchObject({
+      activeRunId: 'run-supervisor-1',
       runStatus: 'running',
     })
   })
 
   it('reports a start that never began instead of leaving the request looking active', () => {
     applyAgentExternalRunToStore({ ...announced, failed: 'Agent 当前 Thread 已有活动任务' })
-    const conversation = useAgentStore.getState().conversations['owner-desk-run']
+    const conversation =
+      useAgentStore.getState().conversations['bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f53']
     expect(conversation.messages.at(-1)?.rawText).toContain('Bot 发起的运行没有开始')
     expect(conversation.activeRunId).toBeNull()
   })

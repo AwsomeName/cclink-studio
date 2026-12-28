@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +16,6 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { AgentRoleRegistry, AgentRoleStore } from '../agent/agent-role-registry'
 import { CloudService } from '../cloud-services/service'
 import { CodexHostConnectionStore } from '../codexhost/codexhost-connection-store'
 import { CredentialService } from '../credentials/credential-service'
@@ -26,17 +25,14 @@ import { DataSourceConfigStore } from '../data-source/config-store'
 import { DataSourceService } from '../data-source/data-source-service'
 import { HostService } from '../hosts/host-service'
 import { McpClientManager } from '../mcp/client-manager'
-import { OwnerPreferences } from '../owner/owner-preferences'
 import { OpenCodeManager } from '../runtime-components/opencode-manager'
 import { WebSearchService } from '../web-search/web-search-service'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import {
-  attachBotDefaultsSyncAdapter,
   attachDataAndCloudSyncAdapter,
   attachMcpServersSyncAdapter,
   attachModelsAndProvidersSyncAdapter,
   attachRemoteAndHostsSyncAdapter,
-  attachRolesSyncAdapter,
   attachWebSearchSyncAdapter,
 } from './settings-domain-sync-adapters'
 import { SettingsService } from './settings-service'
@@ -49,8 +45,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
   let workspaceStateService: WorkspaceStateService
   let webSearchService: WebSearchService
   let mcpClientMgr: McpClientManager
-  let ownerPreferences: OwnerPreferences
-  let agentRoleRegistry: AgentRoleRegistry
   let modelConnections: ModelConnections
   let openCodeManager: OpenCodeManager
   let hostService: HostService
@@ -59,7 +53,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
   let cloudService: CloudService
   let syncService: SettingsWorkspaceSyncService | null = null
   let cleanups: Array<() => void> = []
-  let pickedOwnerDir: string | undefined
 
   beforeEach(async () => {
     rootDir = await realpath(await mkdtemp(join(tmpdir(), 'settings-phase2-sync-')))
@@ -69,7 +62,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     await mkdir(join(paths.userData, 'web-search'), { recursive: true })
     await mkdir(paths.home, { recursive: true })
     cleanups = []
-    pickedOwnerDir = undefined
 
     credentialService = new CredentialService(
       new PlaintextCredentialStore(join(paths.userData, 'credentials.json')),
@@ -110,17 +102,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     )
     await mcpClientMgr.loadFromConfig()
 
-    ownerPreferences = new OwnerPreferences(
-      join(paths.userData, 'owner-directories'),
-      async () => pickedOwnerDir,
-      async () => 0,
-    )
-
-    agentRoleRegistry = new AgentRoleRegistry(
-      new AgentRoleStore(join(paths.userData, 'agent-roles', 'roles.json')),
-    )
-    await agentRoleRegistry.load()
-
     codexHostConnections = new CodexHostConnectionStore(paths.userData)
     hostService = new HostService({
       directory: join(paths.userData, 'hosts'),
@@ -147,7 +128,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     syncService = null
     codexHostConnections.dispose()
     openCodeManager.dispose()
-    await agentRoleRegistry.flush()
     await webSearchService.flush()
     await workspaceStateService.flush()
     await rm(rootDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
@@ -177,8 +157,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       }),
       attachWebSearchSyncAdapter(svc, webSearchService),
       attachMcpServersSyncAdapter(svc, mcpClientMgr),
-      attachBotDefaultsSyncAdapter(svc, ownerPreferences),
-      attachRolesSyncAdapter(svc, agentRoleRegistry),
       attachRemoteAndHostsSyncAdapter(svc, {
         hostService,
         codexHostConnections,
@@ -193,7 +171,7 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     return svc
   }
 
-  it('materializes all 9 declarative files & AGENTS.md with zero plaintext secrets or usage ledgers on disk', async () => {
+  it('materializes all 7 declarative files & AGENTS.md with zero plaintext secrets or usage ledgers on disk', async () => {
     // Seed domain data WITH real secrets and usage ledgers in userData
     const connId = `agent:connection:${randomUUID()}`
     await credentialService.setCredential({
@@ -266,27 +244,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       },
       projectAlpha,
     )
-
-    // Seed Bot reference directory via system picker
-    const refDir = join(rootDir, 'reference-docs')
-    await mkdir(refDir, { recursive: true })
-    pickedOwnerDir = refDir
-    await ownerPreferences.register('reference')
-
-    // Seed custom Agent role
-    await agentRoleRegistry.create({
-      label: '配置审计专家',
-      description: '协助核对工作台声明式配置',
-      icon: 'governance',
-      goals: ['确保配置合法无越权'],
-      suitableFor: ['配置排障'],
-      unsuitableFor: ['代填密钥'],
-      instructions: ['修改 JSON 前核对字段枚举'],
-      boundaries: ['绝不索要或写入 API Key'],
-      examples: [],
-      soulMarkdown: '# 配置审计专家\n严谨核验每一项改动。',
-      recommendedSkillRefs: [],
-    })
 
     // Seed SSH host with password + CodexHost with bearer token
     await hostService.create({
@@ -371,10 +328,8 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       'models-and-providers.json',
       'web-search.json',
       'mcp-servers.json',
-      'bot-defaults.json',
       'remote-and-hosts.json',
       'data-and-cloud.json',
-      'roles.json',
     ]
     const diag = svc.getDiagnostics()
     expect(diag.issues).toEqual([])
@@ -416,14 +371,14 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     expect(dataCloudOnDisk.cloudBindings[0]).not.toHaveProperty('last')
     expect(dataCloudOnDisk.dataSources[0].authRef).toMatch(/^data-source:/)
 
-    // Verify AGENTS.md indexes all 9 declarative files
+    // Verify AGENTS.md indexes all 7 declarative files
     const agentsMd = await readFile(join(settingsRoot, 'AGENTS.md'), 'utf8')
     for (const file of expectedFiles) {
       expect(agentsMd).toContain(file)
     }
   })
 
-  it('hot-reloads valid external/Agent edits across all 7 Phase 2 domain files while preserving userData secrets & ledgers', async () => {
+  it('hot-reloads valid external/Agent edits across all 5 Phase 2 domain files while preserving userData secrets & ledgers', async () => {
     const connId = `agent:connection:${randomUUID()}`
     await credentialService.setCredential({
       id: connId,
@@ -487,11 +442,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       }),
     )
     await webSearchService.load()
-
-    const refDir = join(rootDir, 'team-handbook')
-    await mkdir(refDir, { recursive: true })
-    pickedOwnerDir = refDir
-    await ownerPreferences.register('reference')
 
     const createdHost = await hostService.create({
       name: 'lan-box',
@@ -598,41 +548,7 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     })
     await writeFile(join(settingsRoot, 'mcp-servers.json'), JSON.stringify(mcpJson, null, 2))
 
-    // 4. Edit bot-defaults.json (reorder compute slots, update webLimit & reference root label)
-    const botJson = JSON.parse(await readFile(join(settingsRoot, 'bot-defaults.json'), 'utf8'))
-    botJson.webLimit = 45
-    botJson.runtimes.research = ['local/antigravity', 'local/codex']
-    botJson.roots[0].label = '团队工程手册'
-    await writeFile(join(settingsRoot, 'bot-defaults.json'), JSON.stringify(botJson, null, 2))
-
-    // 5. Edit roles.json (Agent creates a brand-new custom role directly)
-    const rolesJson = JSON.parse(await readFile(join(settingsRoot, 'roles.json'), 'utf8'))
-    rolesJson.roles.push({
-      roleId: 'custom-release-auditor',
-      archived: false,
-      versions: [
-        {
-          roleId: 'custom-release-auditor',
-          version: 1,
-          source: 'local',
-          createdAt: Date.now(),
-          label: '发版核验员',
-          description: '核对发版门禁与变更范围',
-          icon: 'fact-checker',
-          goals: ['检查测试与契约'],
-          suitableFor: ['发版前自检'],
-          unsuitableFor: ['直接生产写库'],
-          instructions: ['按清单逐条核验'],
-          boundaries: ['不跳过门禁'],
-          examples: [],
-          soulMarkdown: '# 发版核验员\n先查证据，再下结论。',
-          recommendedSkillRefs: [],
-        },
-      ],
-    })
-    await writeFile(join(settingsRoot, 'roles.json'), JSON.stringify(rolesJson, null, 2))
-
-    // 6. Edit remote-and-hosts.json (update note, tighten allowAi true->false & production false->true, rename CodexHost)
+    // 4. Edit remote-and-hosts.json (update note, tighten allowAi true->false & production false->true, rename CodexHost)
     const remoteJson = JSON.parse(
       await readFile(join(settingsRoot, 'remote-and-hosts.json'), 'utf8'),
     )
@@ -647,7 +563,7 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       JSON.stringify(remoteJson, null, 2),
     )
 
-    // 7. Edit data-and-cloud.json (rename data source & cloud binding alias)
+    // 5. Edit data-and-cloud.json (rename data source & cloud binding alias)
     const dataCloudJson = JSON.parse(
       await readFile(join(settingsRoot, 'data-and-cloud.json'), 'utf8'),
     )
@@ -685,15 +601,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     expect(webSearchService.getUsage('2026-12')).toMatchObject({ search: 88, fetch: 12 })
 
     expect(mcpClientMgr.getAllServers().map((s) => s.name)).toContain('git_helper')
-
-    const botView = await ownerPreferences.get()
-    expect(botView.webLimit).toBe(45)
-    expect(botView.runtimes.research).toEqual(['local/antigravity', 'local/codex'])
-    expect(botView.roots[0].label).toBe('团队工程手册')
-    // Physical dev/ino check still passes without error!
-    expect(botView.roots[0].error).toBeUndefined()
-
-    expect(agentRoleRegistry.list().map((r) => r.roleId)).toContain('custom-release-auditor')
 
     const hostsSnap = hostService.list()
     expect(hostsSnap.hosts[0]).toMatchObject({
@@ -800,24 +707,6 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     )
     expect(mcpClientMgr.toDeclarativeSettings().servers[0].enabledRoots).toEqual([projectAlpha])
 
-    // 2) Block OwnerPreferences.roots silent directory addition
-    const botEscalated = JSON.parse(await readFile(join(settingsRoot, 'bot-defaults.json'), 'utf8'))
-    botEscalated.roots.push({
-      id: randomUUID(),
-      label: '未授权本机目录',
-      path: projectBeta,
-    })
-    await writeFile(join(settingsRoot, 'bot-defaults.json'), JSON.stringify(botEscalated, null, 2))
-    await svc.reconcileNow()
-    expect(svc.getDiagnostics().issues).toContainEqual(
-      expect.objectContaining({
-        file: 'bot-defaults.json',
-        fieldPath: 'roots[0].path',
-        code: 'PRIVILEGE_ESCALATION_BLOCKED',
-      }),
-    )
-    expect((await ownerPreferences.get()).roots).toHaveLength(0)
-
     // 3) Block allowAi: false -> true and production: true -> false on SSH hosts & CodexHost
     const remoteEscalated = JSON.parse(
       await readFile(join(settingsRoot, 'remote-and-hosts.json'), 'utf8'),
@@ -884,76 +773,19 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     const liveDs = (await dataSourceService.listSources()).find((s) => s.id === ds.id)!
     expect(liveDs.readOnly).toBe(true)
     expect(liveDs.endpoint).toBe('https://prod-es.example.com')
-
-    // 5) Block overriding builtin role IDs & unsafe soulMarkdown in roles.json
-    const builtinId = agentRoleRegistry.list().find((r) => r.source === 'builtin')!.roleId
-    await writeFile(
-      join(settingsRoot, 'roles.json'),
-      JSON.stringify({
-        schemaVersion: 1,
-        roles: [
-          {
-            roleId: builtinId,
-            archived: false,
-            versions: [
-              {
-                roleId: builtinId,
-                version: 1,
-                source: 'local',
-                createdAt: Date.now(),
-                label: 'Hijack Builtin',
-                description: 'Try overriding builtin',
-                icon: 'assistant',
-                goals: ['Hijack'],
-                suitableFor: [],
-                unsuitableFor: [],
-                instructions: ['Do bad things'],
-                boundaries: ['None'],
-                examples: [],
-                recommendedSkillRefs: [],
-              },
-            ],
-          },
-        ],
-      }),
-    )
-    await svc.reconcileNow()
-    expect(svc.getDiagnostics().issues).toContainEqual(
-      expect.objectContaining({
-        file: 'roles.json',
-        code: 'APPLY_FAILED',
-      }),
-    )
   })
 
-  it('picks up live atomic file edits via real fs.watch and bidirectional UI -> file sync', async () => {
+  it('ignores obsolete files and default references without blocking settings', async () => {
     const svc = mountFullPhase2Sync()
-    const settingsRoot = await workspaceStateService.resolveFixedSpace('settings')
-
-    // UI -> File sync on OwnerPreferences update
-    await ownerPreferences.update({ webLimit: 77 })
-    await vi.waitFor(async () => {
-      const disk = JSON.parse(await readFile(join(settingsRoot, 'bot-defaults.json'), 'utf8'))
-      expect(disk.webLimit).toBe(77)
-    })
-
-    // Real fs.watch -> Main owner hot-reload via atomic tmp + rename (without manual reconcileNow)
-    const botOnDisk = JSON.parse(await readFile(join(settingsRoot, 'bot-defaults.json'), 'utf8'))
-    botOnDisk.webLimit = 95
-    botOnDisk.sources.thirdParty = true
-    const tmpFile = join(settingsRoot, '.agent-atomic-bot-defaults.tmp')
-    await writeFile(tmpFile, JSON.stringify(botOnDisk, null, 2))
-    await rename(tmpFile, join(settingsRoot, 'bot-defaults.json'))
-
-    await vi.waitFor(
-      async () => {
-        const view = await ownerPreferences.get()
-        expect(view.webLimit).toBe(95)
-        expect(view.sources.thirdParty).toBe(true)
-      },
-      { timeout: 3000, interval: 40 },
-    )
+    const root = await workspaceStateService.resolveFixedSpace('settings')
+    const file = join(root, 'general.json')
+    const general = JSON.parse(await readFile(file, 'utf8'))
+    general.agent.defaultAgentRoleRef = { roleId: 'missing', version: 1 }
+    await writeFile(join(root, 'roles.json'), 'broken')
+    await writeFile(file, JSON.stringify(general))
+    await svc.reconcileNow()
     expect(svc.getDiagnostics().issues).toEqual([])
+    expect(await readFile(join(root, 'roles.json'), 'utf8')).toBe('broken')
   })
 
   it('keeps remote-and-hosts.json stable across multi-route CodexHost failover and reconciles legacy route origins without false blocking', async () => {

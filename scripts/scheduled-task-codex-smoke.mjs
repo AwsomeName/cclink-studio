@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -78,7 +79,7 @@ try {
   }, workspace)
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
-  await page.locator('[title="定时调度"]').first().click()
+  await (await sidebarEntry(page, '定时任务')).click()
   await page.getByRole('button', { name: '新建定时任务', exact: true }).first().click()
   await page.getByLabel('任务名称', { exact: true }).fill('Codex 定时简报验收')
   await page
@@ -90,7 +91,7 @@ try {
   await page.getByLabel('目录', { exact: true }).fill('reports')
   await page.getByLabel('文件名', { exact: true }).fill('manual.md')
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await page.getByText('已保存，当前设备保持暂停', { exact: true }).waitFor()
+  await page.getByText('已保存 · 已暂停', { exact: true }).waitFor()
   const saved = await page.evaluate(
     (path) => window.cclinkStudio.scheduledTasks.list(path),
     workspace,

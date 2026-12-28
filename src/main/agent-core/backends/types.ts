@@ -105,8 +105,6 @@ export interface AgentSendOptions {
   promptSuggestion?: { signal: AbortSignal; publish(text: string): string | void }
   /** 用户原始消息，用于工具任务标题。 */
   agentGoal?: string
-  ownerSession?: import('../../owner/owner-identity-context').OwnerSession
-  ownerDeskFiles?: import('../../owner/owner-identity-context').OwnerDeskFiles
   /** 当前消息所属会话，用于把 MCP 工具确认等运行态回传到正确会话。 */
   conversationId?: string
   /** Trusted host snapshot, never read from tool arguments. */
@@ -131,13 +129,11 @@ export interface AgentSendOptions {
   resourceContext?: import('../../../shared/agent-resource-context').AgentResourceContextSnapshot
   /** UI 保存的最近对话与任务状态，用于长会话压缩或进程恢复后的连续性兜底。 */
   continuity?: import('../../../shared/ipc/agent').AgentConversationContinuity
-  /** 宿主强制的精确 MCP allowlist；只供非交互式受限 origin 使用。 */
-  /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
-  ownerExecutionId?: string
   /** This turn includes mounted resources or external research results. */
-  ownerExternalInput?: boolean
+  externalInput?: boolean
   /** Ordinary chat, with no external context beyond the prepared user images. */
   onlyImageAttachments?: true
+  /** 宿主强制的精确 MCP allowlist；只供非交互式受限 origin 使用。 */
   allowedTools?: string[]
   /** 禁用 Claude Code 内置工具，只保留免确认的只读 WebFetch。 */
   disableBuiltinTools?: boolean
@@ -150,13 +146,8 @@ export interface AgentSendOptions {
   workTaskPolicy?: import('../tools/types.js').ToolExecutionContext['workTaskPolicy']
   /** “我的空间”全机访问（ADR 0060）；只能由 main 按用户发送的消息签发。 */
   machineAccess?: import('../tools/types.js').MachineAccessGrant
-  /** 主进程解析后的内置角色；renderer 不得直接提供 system instructions。 */
-  agentProfile?: {
-    ref: import('../../../shared/agent-role').AgentRoleRef
-    label: string
-    disclaimer?: string
-    systemInstructions: string
-  }
+  /** 仅由主进程提供的工作台通用提示。 */
+  studioInstructions?: string
 }
 
 /** 后端配置 */

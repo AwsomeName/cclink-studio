@@ -591,7 +591,6 @@ describe('workspace-open-controller', () => {
       'layout',
       {
         ...layout,
-        promotionStage: 'assets',
         agentPanelWidth: 620,
         agentContentMode: 'chat',
         agentListWidth: 200,

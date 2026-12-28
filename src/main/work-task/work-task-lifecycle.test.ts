@@ -7,7 +7,6 @@ import {
   invokeTrustedLocally,
 } from '../ipc/trusted-renderer-guard'
 import { ServiceRegistry } from '../runtime/service-registry'
-import { LongtermTaskService } from './longterm-task-service'
 import { PublishingTaskFollower } from './publishing-task-follower'
 import { WorkTaskAgentBinding } from './work-task-agent-binding'
 import { WorkTaskService } from './work-task-service'
@@ -28,13 +27,6 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
   const registry = new ServiceRegistry()
   let guard!: ReturnType<typeof createTrustedRendererRegistry>
   const send = vi.fn()
-  const subscriptions = new Set<(root: string) => void>()
-  const scheduled = {
-    onChanged: (fn: (root: string) => void) => {
-      subscriptions.add(fn)
-      return () => subscriptions.delete(fn)
-    },
-  }
   const files = {
     readDir: async () => [],
     getCurrentAccessRoot: () => '/project',
@@ -42,7 +34,6 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
   } as never
   const service = new WorkTaskService(files)
   const binding = new WorkTaskAgentBinding({ files, service, storePath: '/unused' })
-  const longterm = new LongtermTaskService(files, () => scheduled as never)
   let stop: () => Promise<void>
   let fail = true
   registry.register({
@@ -61,22 +52,18 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
         guard,
         service,
         binding,
-        longterm,
         fileService: files,
         git: () => null,
         publishing: new PublishingTaskFollower({ binding, service, getAffair: () => null }),
         getMainWindow: () => ({ isDestroyed: () => false, webContents: { send } }) as never,
       })
-      longterm.start()
       if (fail) throw Error('after registration')
     },
     stop: () => stop(),
   })
   const checkStopped = async () => {
     expect(channels.size).toBe(0)
-    expect(subscriptions.size).toBe(0)
     expect(binding['listeners'].size).toBe(0)
-    expect(longterm['listeners'].size).toBe(0)
     await expect(invokeTrustedLocally(workTaskIpcContracts.list)).rejects.toThrow('尚未登记')
   }
   await expect(registry.startAll()).rejects.toThrow('after registration')
@@ -85,9 +72,13 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
   await registry.startAll()
   for (let step = 0; step < 3; step++) {
     if (step) await registry.restartAll()
-    expect(subscriptions.size).toBe(1)
+    expect([...channels.keys()].some((key) => key.includes('longterm'))).toBe(false)
+    expect([...channels.keys()].sort()).toEqual(
+      Object.values(workTaskIpcContracts)
+        .map((contract) => contract.channel)
+        .sort(),
+    )
     expect(binding['listeners'].size).toBe(1)
-    expect(longterm['listeners'].size).toBe(1)
     binding.notifyChanged('/project')
     expect(send).toHaveBeenCalledTimes(step + 1)
     expect(send).toHaveBeenLastCalledWith(workTaskIpcEvents.changed, '/project')

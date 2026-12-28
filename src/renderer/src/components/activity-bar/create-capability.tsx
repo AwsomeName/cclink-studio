@@ -156,7 +156,7 @@ export function CreateCapability({
             创建后固定到左上角常用区
           </label>
           <small>
-            保存后填写第一轮资料。规则调整只影响新工作。固定能力不会自动将资料发送给模型。
+            保存后填写第一轮资料。规则调整只影响新任务。固定能力不会自动将资料发送给模型。
           </small>
           {(problem || error) && <span role="alert">{problem || error}</span>}
         </div>

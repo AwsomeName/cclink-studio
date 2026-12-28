@@ -1,3 +1,4 @@
+import { promotionStages } from '../../promotion/promotion-stages'
 import { useMemo, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import { create } from 'zustand'
@@ -61,7 +62,7 @@ export function updateRecipe(
 ) {
   const entries = library.parse(JSON.parse(localStorage.getItem(key(root)) ?? '[]'))
   const now = entries.find((r) => r.id === id)
-  if (JSON.stringify(now) !== JSON.stringify(previous)) throw Error('模式已更新，请重新核对')
+  if (JSON.stringify(now) !== JSON.stringify(previous)) throw Error('能力已更新，请重新核对')
   const versions = now?.versions ?? []
   const parents = now?.parents ?? versions.map((_, index) => index)
   if (typeof change !== 'number') {
@@ -73,8 +74,8 @@ export function updateRecipe(
           '写作',
           '视频创作',
           '文章发布',
+          ...promotionStages.map((s) => s.name),
           '结构设计',
-          '新建工作模式',
           '首页',
           '应用',
           '后台',
@@ -83,7 +84,7 @@ export function updateRecipe(
           'Bot',
           '文件',
           '浏览器',
-          '模式',
+          '能力',
           '更多',
           '全部',
           '新建能力',
@@ -94,14 +95,13 @@ export function updateRecipe(
           '终端',
           '终端记录',
           '网站与账号',
-          '定时调度',
+          '定时任务',
           '数据源',
           '硬件生产',
-          '周期值守',
         ].includes(change.name)) ||
       entries.some((e) => e.id !== id && e.versions.some((v) => v.name === change.name))
     )
-      throw Error('模式名称已使用，请换一个名称')
+      throw Error('能力名称已使用，请换一个名称')
     parents.push(now?.active ?? 0)
     versions.push(change)
   }
@@ -160,7 +160,7 @@ export function openSetup(id?: string, form = false) {
   }
   tabs.openTab({
     type: 'work-task',
-    title: form ? '新建工作' : id ? '定制模式' : '新建工作模式',
+    title: form ? '新建任务' : id ? '定制能力' : '新建能力',
     icon: '◇',
     forceNew: true,
     workTaskDraft: { kind: 'custom', recipeId: id, newReview: form, resources: [] },
@@ -193,7 +193,7 @@ export async function resume(root: string, m: Recipe) {
     if (current())
       useToastStore
         .getState()
-        .show(error instanceof Error ? error.message : '读取工作失败，请重试', 'error')
+        .show(error instanceof Error ? error.message : '读取任务失败，请重试', 'error')
     return
   } finally {
     stopPanel()
@@ -232,9 +232,9 @@ export function ReviewEntries({ root }: { root: string }) {
           </button>
         )
       })}
-      <button className="activity-bar-icon" aria-label="新建工作模式" onClick={() => openSetup()}>
+      <button className="activity-bar-icon" aria-label="新建能力" onClick={() => openSetup()}>
         <span aria-hidden="true">＋</span>
-        <span className="activity-bar-label">新建工作模式</span>
+        <span className="activity-bar-label">新建能力</span>
       </button>
     </>
   )

@@ -9,7 +9,7 @@
 import { handoffKindOf, ordinaryAgentChat, type HandoffKind } from '../../shared/agent-handoff'
 import type { AgentResourceContextSnapshot } from '../../shared/agent-resource-context'
 import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
-import { isOwnerConversationId } from '../../shared/owner/profile'
+import { isOwnerConversationId } from '../../shared/legacy-owner'
 import { WEB_SEARCH_TOOL_NAMES } from '../../shared/web-search/web-search-types'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
 import type { AgentSendOptions } from './backend/types'
@@ -18,14 +18,11 @@ import type { AgentScope } from './scope'
 
 type Context = AgentSendMessageContext | undefined
 type ScopeKind = AgentScope['kind']
-type OwnerSession = AgentSendMessageContext['ownerSession']
 
-/** 异步准备之后才知道的本轮事实。ownerSession 是总台身份与 context 合并后的结果。 */
 export interface PreparedRunFacts {
   getScopeKind: () => ScopeKind
   hasWorkTask: boolean
   hasBrowserTask: boolean
-  ownerSession: OwnerSession
 }
 
 /** 普通对话或主进程核实的托管工作轮次，均须没有其他产品限制。 */
@@ -38,8 +35,6 @@ export function isInteractiveChat(
     context?.interactiveLocalMessage &&
     (verifiedWorker || ordinaryAgentChat(conversationId)) &&
     !context.automaticRuntime &&
-    !context.ownerSession &&
-    !context.ownerExecutionId &&
     !context.allowedTools &&
     !context.disableBuiltinTools &&
     !context.articlePublishingPolicy &&
@@ -97,9 +92,7 @@ export function planSendOptions(input: {
     !context.allowedTools &&
     !context.disableBuiltinTools &&
     !context.articlePublishingPolicy &&
-    !context.imageResearchPolicy &&
-    !context.ownerExecutionId &&
-    !context.ownerSession?.affairId
+    !context.imageResearchPolicy
   return {
     forceVisibleBrowser: !!input.browserTabId && !attachment,
     ...(attachment ? { browserAttachment: true as const } : {}),
@@ -108,17 +101,13 @@ export function planSendOptions(input: {
   }
 }
 
-/** 纯文本回合：禁用内置工具，且 MCP 清单为空或属于 Bot 交办。 */
-export function isTextOnlyTurn(context: Context, ownerSession: OwnerSession): boolean {
-  return !!(
-    context?.disableBuiltinTools &&
-    (context.allowedTools?.length === 0 || ownerSession?.affairId)
-  )
+export function isTextOnlyTurn(context: Context): boolean {
+  return !!context?.disableBuiltinTools && context.allowedTools?.length === 0
 }
 
 /**
  * 可附带同步地址的本地项目路径，消息是否在问地址由调用方判断。
- * 与终端挂载不同：这里不检查 allowedTools 和 ownerExecutionId。
+ * 与终端挂载不同：这里不检查 allowedTools。
  */
 export function syncAddressPath(
   conversationId: string,
@@ -129,7 +118,6 @@ export function syncAddressPath(
     context.workspaceRef?.kind === 'local' &&
     ordinaryAgentChat(conversationId) &&
     !facts.hasWorkTask &&
-    !facts.ownerSession &&
     !context.automaticRuntime &&
     !context.disableBuiltinTools &&
     !context.articlePublishingPolicy &&
@@ -142,7 +130,7 @@ export function syncAddressPath(
 }
 
 /**
- * 本轮只读终端挂载。与同步地址不同：这里检查 allowedTools 和 ownerExecutionId，
+ * 本轮只读终端挂载。与同步地址不同：这里检查 allowedTools，
  * 但不要求本地项目，也不受浏览器任务影响。
  */
 export function planTerminalMounts(
@@ -153,12 +141,10 @@ export function planTerminalMounts(
   return facts.getScopeKind() === 'all' &&
     context?.interactiveLocalMessage &&
     ordinaryAgentChat(conversationId) &&
-    !facts.ownerSession &&
     !facts.hasWorkTask &&
     !context.automaticRuntime &&
     !context.allowedTools &&
     !context.disableBuiltinTools &&
-    !context.ownerExecutionId &&
     !context.articlePublishingPolicy &&
     !context.imageResearchPolicy
     ? context.resources
@@ -188,7 +174,6 @@ export function planPersonalMemory(
   return facts.ordinaryLocalTools &&
     context?.workspaceRef?.kind === 'local' &&
     !facts.hasWorkTask &&
-    !facts.ownerSession &&
     (!facts.hasBrowserTask || facts.sendOptions.browserAttachment) &&
     !facts.sendOptions.forceVisibleBrowser &&
     facts.getScopeKind() === 'all' &&
@@ -211,7 +196,7 @@ export function usesAutomaticMessageContext(
   )
 }
 
-/** 远端评审记录只进普通交互会话。只看 context 自带的 ownerSession，不检查工具限制。 */
+/** 远端评审记录只进普通交互会话。 */
 export function reviewContextFor(
   conversationId: string,
   context: Context,
@@ -220,7 +205,6 @@ export function reviewContextFor(
   return context?.interactiveLocalMessage &&
     ordinaryAgentChat(conversationId) &&
     !context.automaticRuntime &&
-    !context.ownerSession &&
     !hasWorkTask
     ? context.reviewContext
     : undefined
@@ -231,7 +215,7 @@ export function isInteractiveRequest(context: Context): boolean {
   return !!context?.interactiveLocalMessage && !context.automaticRuntime
 }
 
-/** 可生成追问建议的项目键。不检查 allowedTools、ownerExecutionId 和 scope。 */
+/** 可生成追问建议的项目键。不检查 allowedTools 和 scope。 */
 export function promptSuggestionWorkspaceKey(
   conversationId: string,
   context: Context,
@@ -247,7 +231,6 @@ export function promptSuggestionWorkspaceKey(
     facts.workspaceKey &&
     ordinaryAgentChat(conversationId) &&
     !facts.hasWorkTask &&
-    !facts.ownerSession &&
     !context.articlePublishingPolicy &&
     !context.imageResearchPolicy &&
     !context.disableBuiltinTools &&
@@ -270,7 +253,7 @@ export function hasOnlyImageAttachments(
     context?.interactiveLocalMessage &&
     ordinaryAgentChat(conversationId) &&
     context.images?.length &&
-    !context.ownerExternalInput &&
+    !context.externalInput &&
     !resources.mountedResourceIds.length &&
     !resources.activeBrowser?.title
   )
@@ -278,7 +261,7 @@ export function hasOnlyImageAttachments(
 
 export function hasExternalInput(context: Context, resources: ExternalInputFacts): boolean {
   return !!(
-    context?.ownerExternalInput ||
+    context?.externalInput ||
     resources.mountedResourceIds.length ||
     context?.images?.length ||
     resources.activeBrowser?.title

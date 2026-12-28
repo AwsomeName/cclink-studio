@@ -1,3 +1,4 @@
+import { promotionPanel } from '../../features/promotion/promotion-stages'
 import {
   runProjectCommand,
   useActiveLocalRoot,
@@ -39,9 +40,7 @@ import type { ActivityPanel } from '../../types'
 import { FileTree } from './FileTree'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { WebAffairsSidebar } from '../../features/web-affairs/WebAffairsSidebar'
-import { ArticlePublishingSidebar } from '../../features/article-publishing/ArticlePublishingSidebar'
 import { PromotionSidebar } from '../../features/promotion/PromotionSidebar'
-import { createArticlePublishingDraftTab } from '../../features/article-publishing/article-publishing-tab'
 import { HardwareProductionSection } from './HardwareProductionSection'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -57,15 +56,12 @@ import {
 } from './browser-sidebar-view-model'
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
-import { LongtermSidebar } from '../../features/work-task/Longterm'
-import { BotListPanel } from '../../features/owner/owner-contacts'
 import { BotSupervisorSidebar } from '../../features/bot-supervisor/BotSupervisorSidebar'
-import { OwnerTreeSection } from '../../features/owner/owner-tree'
+import { ProjectAffairSidebar } from '../../features/work-task/ProjectAffairSidebar'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
-import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
 import { useToastStore } from '../common/Toast'
 import { openDefaultBrowserTab } from '../../features/web-resources/open-default-browser-tab'
 import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
@@ -112,31 +108,19 @@ function getSidebarTitle(
       return '网站与账号'
     case 'affairs':
       return '历史网页事务'
-    case 'article-publishing':
-      return '文章发布'
-    case 'promotion':
-      return '项目宣发'
-    case 'bots':
-      return '旧版 Bot 管理'
     case 'project-bot':
       return '项目 Bot'
     case 'handoffs':
       return '交办'
-    case 'agent-roles':
-      return '角色'
     case 'scheduled-tasks':
-      return '定时调度'
+      return '定时任务'
     case 'short-work':
     case 'writing':
       return '写作'
     case 'product-shape':
       return '结构设计'
     case 'custom-work':
-      return '自定义工作'
-    case 'longterm':
-      return '周期值守'
-    case 'owner':
-      return '交办'
+      return '自定义能力'
     case 'files':
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':
@@ -154,7 +138,9 @@ export function Sidebar(): React.ReactElement {
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const openTab = useTabStore((s) => s.openTab)
   const terminalReason = useTerminalReason()
-  const sidebarTitle = getSidebarTitle(activePanel, activeWorkspaceRef, workspacePath)
+  const promotion = promotionPanel(activePanel)
+  const sidebarTitle =
+    promotion?.name ?? getSidebarTitle(activePanel, activeWorkspaceRef, workspacePath)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const sidebarTarget = {
     kind: 'sidebar' as const,
@@ -166,13 +152,6 @@ export function Sidebar(): React.ReactElement {
     openTab(createScheduledTaskTab(workspacePath))
   }, [activeWorkspaceRef.kind, openTab, workspacePath])
 
-  const openNewArticlePublishing = useCallback((): void => {
-    if (activeWorkspaceRef.kind !== 'local') return
-    const draft = createArticlePublishingDraftTab(activeWorkspaceRef)
-    if (activePanel === 'promotion') draft.articlePublishing.fromPromotion = true
-    openTab(draft)
-  }, [activePanel, activeWorkspaceRef, openTab])
-
   if (activePanel === 'project-bot')
     return (
       <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
@@ -180,8 +159,8 @@ export function Sidebar(): React.ReactElement {
       </div>
     )
   if (activePanel === 'workspace-home') return <></>
-  // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
-  // 工作模式 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
+  // 能力面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
+  // 能力 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
   // library its existing service owns below. Remote projects keep the plain tool view.
   const workMode = activeWorkspaceRef.kind === 'local' ? workModeForPanel(activePanel) : null
   if (
@@ -219,17 +198,6 @@ export function Sidebar(): React.ReactElement {
           <section className="work-mode-library" aria-label={workMode.library}>
             <div className="sidebar-header">
               <span className="sidebar-header-title">{workMode.library}</span>
-              {workMode.panel === 'article-publishing' && (
-                <button
-                  className="sidebar-header-action"
-                  type="button"
-                  onClick={openNewArticlePublishing}
-                  title="不建工作，直接发一篇文章"
-                  aria-label="直接发布文章"
-                >
-                  <IconPlus size={14} />
-                </button>
-              )}
             </div>
             <div className="sidebar-content">
               <WorkModeLibrary entry={workMode} workspacePath={workspacePath} />
@@ -250,15 +218,9 @@ export function Sidebar(): React.ReactElement {
         </div>
       </div>
     )
-  if (activePanel === 'longterm')
-    return (
-      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
-        <LongtermSidebar workspaceRef={activeWorkspaceRef} />
-      </div>
-    )
   const renderSidebar = (children: React.ReactNode) => (
     <div
-      className={activePanel === 'promotion' ? 'sidebar promotion-sidebar' : 'sidebar'}
+      className={promotion ? 'sidebar promotion-sidebar' : 'sidebar'}
       style={{ width: sidebarWidth, minWidth: sidebarWidth }}
       tabIndex={0}
       aria-label={`${sidebarTitle}侧栏`}
@@ -282,12 +244,9 @@ export function Sidebar(): React.ReactElement {
       {children}
     </div>
   )
-  if (activePanel === 'promotion')
+  if (promotion)
     return renderSidebar(
-      <PromotionSidebar
-        key={workspaceRefKey(activeWorkspaceRef)}
-        onNewPublishing={openNewArticlePublishing}
-      />,
+      <PromotionSidebar stage={promotion.id} key={workspaceRefKey(activeWorkspaceRef)} />,
     )
   return renderSidebar(
     <>
@@ -327,18 +286,6 @@ export function Sidebar(): React.ReactElement {
               disabled={!workspacePath || activeWorkspaceRef.kind !== 'local'}
               title="新建定时任务"
               aria-label="新建定时任务"
-            >
-              <IconPlus size={14} />
-            </button>
-          )}
-          {activePanel === 'article-publishing' && (
-            <button
-              className="sidebar-header-action"
-              type="button"
-              onClick={openNewArticlePublishing}
-              disabled={activeWorkspaceRef.kind !== 'local'}
-              title="新建文章发布"
-              aria-label="新建文章发布"
             >
               <IconPlus size={14} />
             </button>
@@ -385,8 +332,7 @@ function ProjectSidebarContent({
       tab.tabScope === undefined &&
       (tab.type !== 'settings' ||
         tab.settingsSection === 'workspace' ||
-        tab.settingsSection === 'personalization') &&
-      tab.type !== 'agent-role',
+        tab.settingsSection === 'personalization'),
   )
   return (
     <>
@@ -434,13 +380,7 @@ function ProjectSidebarContent({
 
       {activePanel === 'scheduled-tasks' && <ScheduledTasksSidebar workspacePath={workspacePath} />}
       {activePanel === 'affairs' && <WebAffairsSidebar workspaceRef={activeWorkspaceRef} />}
-      {activePanel === 'article-publishing' && (
-        <ArticlePublishingSidebar workspaceRef={activeWorkspaceRef} />
-      )}
-
-      {activePanel === 'bots' && <BotListPanel />}
-      {activePanel === 'handoffs' && <OwnerTreeSection />}
-      {activePanel === 'agent-roles' && <AgentRolesSidebar />}
+      {activePanel === 'handoffs' && <ProjectAffairSidebar />}
     </>
   )
 }
@@ -677,7 +617,7 @@ function FilesSidebarView({
   )
 }
 
-/** The library under a 工作模式's work list; each view and its data belong to the former tool. */
+/** The library under a 能力's work list; each view and its data belong to the former tool. */
 function WorkModeLibrary({
   entry,
   workspacePath,
@@ -687,8 +627,6 @@ function WorkModeLibrary({
 }): React.ReactElement | null {
   const workspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   switch (entry.panel) {
-    case 'article-publishing':
-      return <ArticlePublishingSidebar workspaceRef={workspaceRef} />
     case 'video-creation':
       return <VideoCreationSidebarView workspaceRef={workspaceRef} workspacePath={workspacePath} />
     case 'production':

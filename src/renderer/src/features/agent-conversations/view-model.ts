@@ -1,5 +1,5 @@
 import { messageSummary } from './pasted-text'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import type { DataSourceConfig, SavedDataQuery } from '@shared/ipc/data-source'
 import {

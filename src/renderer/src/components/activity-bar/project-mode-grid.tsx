@@ -1,7 +1,10 @@
 import type { ComponentType } from 'react'
-import type { WorkTaskMode } from '@shared/work-task/work-task-file'
 import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
-import { WORK_MODE_ENTRIES, countWorkByMode } from '../../features/work-task/work-modes'
+import {
+  type WorkModeEntry,
+  WORK_MODE_ENTRIES,
+  countWorkByMode,
+} from '../../features/work-task/work-modes'
 import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
 import {
   resume,
@@ -17,9 +20,10 @@ import type { Capability } from './capability-grid'
 export function useWorkCapabilities(
   root: string | undefined,
   jobs: WorkTaskListItemDto[],
-  icons: Record<WorkTaskMode, ComponentType<{ size?: number }>>,
+  icons: Record<WorkModeEntry['mode'], ComponentType<{ size?: number }>>,
   openPanel: (id: ActivityPanel, fromMenu: boolean) => void,
   workspaceType: string,
+  standardGeneral: boolean,
 ): Capability[] {
   const active = useUIStore((s) => s.activePanel)
   const current = useReviewPanels((s) => s.recipeId)
@@ -37,10 +41,9 @@ export function useWorkCapabilities(
       active: active === panel,
       legacy: mode !== 'board-check',
       recommended:
-        mode === 'ai-video' ||
+        (mode === 'ai-video' && !standardGeneral) ||
         mode === 'writing' ||
-        (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')) ||
-        (workspaceType === 'company' && mode === 'publishing'),
+        (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
       unfinished: count.open,
       waiting: count.waiting,
       open: (fromMenu) => openPanel(panel, fromMenu),
@@ -81,7 +84,7 @@ export function useWorkCapabilities(
         id,
         label: custom.name,
         Icon: IconList,
-        hint: '本机缺少模板，打开已有工作',
+        hint: '本机缺少模板，打开已有任务',
         recommended: false,
         legacy: false,
         active: active === 'custom-work' && current === custom.id,

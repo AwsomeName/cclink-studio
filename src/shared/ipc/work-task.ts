@@ -15,7 +15,6 @@ import type {
   WorkTaskProperties,
   WorkTaskStatus,
 } from '../work-task/work-task-file'
-import type { LongtermDocument, LongtermSchedule } from '../work-task/longterm-task-file'
 
 export type WorkTaskResult<T> = { success: true; data: T } | { success: false; error: string }
 
@@ -63,57 +62,14 @@ export interface WorkTaskCompleteResult {
   commitMessage: string
 }
 
-export interface LongtermSnapshotDto {
-  path: string
-  relativePath: string
-  hash: string
-  document: LongtermDocument | null
-  error: WorkTaskParseError | null
-}
-
-export interface LongtermListItemDto {
-  path: string
-  relativePath: string
-  title: string
-  id: string | null
-  /** Linked scheduled task; enablement and runs are read from the scheduled-task API. */
-  scheduledTask: string | null
-  error: string | null
-}
-
-export interface CreateLongtermRequest {
-  folder?: string
-  title: string
-  duty: string
-  resources: string[]
-  schedule: LongtermSchedule
-  rules: string[]
-  trialRun: boolean
-}
-
-/** Changes a 周期值守's 职责、计划、规则; its scheduled task follows. */
-export interface UpdateLongtermRequest {
-  expectedHash: string
-  path: string
-  duty: string
-  schedule: LongtermSchedule
-  rules: string[]
-}
-
 /** Status moves the renderer may ask for; running/waiting/done come from real events in main. */
 export type WorkTaskUserTransition = 'dropped'
 
 export type ReviewAction =
   | { kind: 'create'; root: string; title: string; input: ReviewSource }
   | { kind: 'save'; root: string; path: string; expectedHash: string; progress: Review['progress'] }
-export interface MigrateAffairRequest {
-  root: string
-  id: string
-  revision: number
-}
 export interface WorkTaskApiContract {
-  migrateProjectAffair(input: MigrateAffairRequest): Promise<WorkTaskResult<ProjectAffairSnapshot>>
-  listProjectAffairs(): Promise<WorkListResult<ProjectAffairItem>>
+  listProjectAffairs(nativeRoot?: string): Promise<WorkListResult<ProjectAffairItem>>
   readProjectAffair(input: { path: string }): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   createProjectAffair(input: CreateProjectAffair): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   advanceProjectAffair(input: ProjectAdvance): Promise<WorkTaskResult<null>>
@@ -155,16 +111,6 @@ export interface WorkTaskApiContract {
   /** The task's current Agent conversation on this device, or null. */
   getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindSession(input: { path: string; conversationId: string }): Promise<WorkTaskResult<null>>
-  listLongterm(): Promise<WorkListResult<LongtermListItemDto>>
-  readLongterm(input: { path: string }): Promise<WorkTaskResult<LongtermSnapshotDto>>
-  /** Writes the file and registers its schedule; `problem` says what did not happen. */
-  createLongterm(
-    input: CreateLongtermRequest,
-  ): Promise<WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>>
-  /** Rewrites 职责、计划、规则 and re-registers the schedule; `problem` says what did not happen. */
-  updateLongterm(
-    input: UpdateLongtermRequest,
-  ): Promise<WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>>
   /** Fires with the project root whenever a task file changed through Studio. */
   onChanged(callback: (root: string) => void): () => void
 }
@@ -182,11 +128,7 @@ export interface WorkTaskPartBaselineDto {
 }
 
 export const workTaskIpc = {
-  migrateProjectAffair: defineIpcCall<
-    [MigrateAffairRequest],
-    WorkTaskResult<ProjectAffairSnapshot>
-  >('work-task:migrate-project-affair'),
-  listProjectAffairs: defineIpcCall<[], WorkListResult<ProjectAffairItem>>(
+  listProjectAffairs: defineIpcCall<[nativeRoot?: string], WorkListResult<ProjectAffairItem>>(
     'work-task:project-affairs',
   ),
   readProjectAffair: defineIpcCall<[{ path: string }], WorkTaskResult<ProjectAffairSnapshot>>(
@@ -240,18 +182,6 @@ export const workTaskIpc = {
   bindSession: defineIpcCall<[{ path: string; conversationId: string }], WorkTaskResult<null>>(
     'work-task:bind-session',
   ),
-  listLongterm: defineIpcCall<[], WorkListResult<LongtermListItemDto>>('work-task:list-longterm'),
-  readLongterm: defineIpcCall<[{ path: string }], WorkTaskResult<LongtermSnapshotDto>>(
-    'work-task:read-longterm',
-  ),
-  createLongterm: defineIpcCall<
-    [CreateLongtermRequest],
-    WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>
-  >('work-task:create-longterm'),
-  updateLongterm: defineIpcCall<
-    [UpdateLongtermRequest],
-    WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>
-  >('work-task:update-longterm'),
 } as const
 
 export const workTaskIpcEvents = {

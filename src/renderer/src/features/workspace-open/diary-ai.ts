@@ -5,7 +5,7 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import {
   activeProjectSource,
   selectedProjectConversation,

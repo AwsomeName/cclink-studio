@@ -1,4 +1,3 @@
-import { ownerChoiceBinding } from '@shared/ipc/owner-research'
 import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -23,15 +22,14 @@ async function prepareConversation(spec: AgentRunSpec): Promise<void> {
   const existing = useAgentStore.getState().conversations[id]
   if (existing?.archivedAt) throw Error(`${spec.subject}的 Bot 会话已归档，请先在 Agent 面板恢复。`)
   if (existing) return
-  const choice = await window.cclinkStudio.ownerResearch.selectAgent()
-  if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
+  const runtimeBinding = await window.cclinkStudio.agent.selectRuntime()
   const store = useAgentStore.getState()
   if (store.conversations[id]) return
   store.createConversation({
     id,
     activate: false,
     runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
-    runtimeBinding: ownerChoiceBinding(choice.kind),
+    runtimeBinding,
   })
   store.renameConversation(id, spec.title)
 }

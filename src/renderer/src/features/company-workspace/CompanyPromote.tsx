@@ -40,7 +40,6 @@ export function CompanyPromote({
   snapshot,
   accounts,
   openPublication,
-  createPublication,
   publishPrefilled,
   openAccount,
   openAccountSettings,
@@ -50,7 +49,6 @@ export function CompanyPromote({
   snapshot: CompanyWorkspaceSnapshot
   accounts: CompanyWebAccountRow[]
   openPublication(affairId: string, title: string): void
-  createPublication(): void
   publishPrefilled(input: { markdownPath: string; platform: string; accountId: string }): void
   openAccount(accountId: string): void
   openAccountSettings(): void
@@ -299,9 +297,6 @@ export function CompanyPromote({
           <section className="company-card company-promote-compose">
             <div className="company-section-heading">
               <h2>宣发投递</h2>
-              <button className="company-link" onClick={createPublication}>
-                新建文章发布
-              </button>
             </div>
             <label>
               稿件

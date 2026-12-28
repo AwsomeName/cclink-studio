@@ -1,17 +1,16 @@
 import { sourceDenyRules } from '../tools/space-source-protection'
 import { spawn } from 'node:child_process'
-import { lstat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { macCredentialDenyRules, macCredentialPaths } from '../runtime/claude-process-launch'
-import type { OwnerToolAuthority } from '../tools/owner-tool-policy'
+import type { CommandScope } from './owner-command-sandbox'
 import { ownerCommandFilesystem } from './owner-command-sandbox'
 
 // Use the same resolved grants as command/exec. Seatbelt evaluates the last matching
 // rule, including explicit read-only exceptions inside the desk's affair directory.
 export function macOwnerCommandPolicy(
-  authority: Pick<OwnerToolAuthority, 'cwd' | 'writable' | 'protected' | 'deskFiles'>,
+  authority: Pick<CommandScope, 'cwd' | 'writable' | 'protected' | 'deskFiles'>,
   env: NodeJS.ProcessEnv,
   gateRelayPort?: number,
 ) {
@@ -131,52 +130,6 @@ export function macOwnerCommandPolicy(
   }
 }
 
-/** Codex 0.174's restricted filesystem helper also nests Seatbelt while discovering
- * project instructions. Read the desk root's instructions with the same OS boundary
- * and include them at user-message priority. No project code runs during discovery. */
-export async function macDeskProjectInstructions(
-  cwd: string,
-  config: Record<string, unknown>,
-  run: (argv: string[]) => Promise<{ exitCode: number; stdout: string }>,
-) {
-  const limit =
-    typeof config.project_doc_max_bytes === 'number'
-      ? Math.min(32_768, Math.max(0, Math.trunc(config.project_doc_max_bytes)))
-      : 32_768
-  if (!limit) return ''
-  const fallbacks = Array.isArray(config.project_doc_fallback_filenames)
-    ? config.project_doc_fallback_filenames.filter(
-        (n): n is string => typeof n === 'string' && !!n && n === basename(n) && !n.includes('\0'),
-      )
-    : []
-  const names = ['AGENTS.override.md', 'AGENTS.md', ...fallbacks]
-  const result = await run([
-    '/bin/sh',
-    '-c',
-    'limit=$1; shift; for name do if [ -f "./$name" ] && [ -s "./$name" ]; then exec /usr/bin/head -c "$limit" "./$name"; fi; done; exit 0',
-    'studio-project-instructions',
-    String(limit),
-    ...names,
-  ]).catch(async (error) => {
-    if (!(error instanceof MacOwnerSandboxLaunchError)) throw error
-    // A desk without instructions can still chat and use its file tools. Never
-    // read project content outside the credential guard to recover from failure.
-    for (const name of names) {
-      try {
-        await lstat(join(cwd, name))
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code === 'ENOENT') continue
-      }
-      throw Error(
-        'macOS 无法在凭证保护下读取此项目的 Bot 指令，本轮会话已停止。请在系统沙箱恢复后重试。',
-      )
-    }
-    return { exitCode: 0, stdout: '' }
-  })
-  if (result.exitCode !== 0) throw Error('无法在本轮 Bot 沙箱中读取项目指令')
-  return result.stdout
-}
-
 export function macOwnerShell(command: string) {
   return [
     '/bin/bash',
@@ -193,41 +146,6 @@ export const macOwnerCommandUnavailable =
 export class MacOwnerSandboxLaunchError extends Error {
   constructor() {
     super(macOwnerCommandUnavailable)
-  }
-}
-
-/** Shared by the probe, desk instruction reader and every invocation in this turn. */
-export function createMacOwnerCommandRunner(authority: OwnerToolAuthority, signal: AbortSignal) {
-  const policy = macOwnerCommandPolicy(authority, process.env)
-  const status: { unavailableReason?: string } = {}
-  const run = async (argv: string[], timeoutMs: number, callSignal?: AbortSignal) => {
-    if (status.unavailableReason) throw new MacOwnerSandboxLaunchError()
-    try {
-      return await runMacOwnerCommand(
-        policy,
-        argv,
-        callSignal ? AbortSignal.any([signal, callSignal]) : signal,
-        timeoutMs,
-      )
-    } catch (error) {
-      if (error instanceof MacOwnerSandboxLaunchError) status.unavailableReason = error.message
-      throw error
-    }
-  }
-  return { status, run }
-}
-
-// Host capability only. Each real turn still verifies its own grants and credential boundary.
-export async function ownerSandboxStatus(): Promise<
-  import('../../../shared/ipc/owner-profile').OwnerSandboxStatus
-> {
-  if (process.platform !== 'darwin') return 'non-macos'
-  try {
-    const policy = macOwnerCommandPolicy({ cwd: '/', writable: [], protected: [] }, process.env)
-    const probe = await runMacOwnerCommand(policy, ['/usr/bin/true'], undefined, 5000)
-    return probe.exitCode === 0 ? 'available' : 'unavailable'
-  } catch {
-    return 'unavailable'
   }
 }
 

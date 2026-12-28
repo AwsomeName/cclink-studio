@@ -149,6 +149,10 @@ interface ActivePublishingRuntime {
   continuationUsed: boolean
 }
 
+function hasPublishingRetryAuthorization(state: ArticlePublishingState) {
+  return hasBilibiliRetryAuthorization(state) || hasCsdnRetryAuthorization(state)
+}
+
 export class ArticlePublishingService {
   private readonly activeRuntimes = new Map<string, ActivePublishingRuntime>()
   private readonly idleListeners = new Set<() => void>()
@@ -409,8 +413,7 @@ export class ArticlePublishingService {
       )
       const publicationRecoveryRequired = Boolean(
         input.resumed &&
-        !hasBilibiliRetryAuthorization(publishing) &&
-        !hasCsdnRetryAuthorization(publishing) &&
+        !hasPublishingRetryAuthorization(publishing) &&
         (publishing.publication.status === 'result-unknown' ||
           // A submitted CSDN article leaves the draft list while review is pending.
           // Resuming must inspect its publication, never try to recover a draft.
@@ -2603,12 +2606,16 @@ export class ArticlePublishingService {
             : '公开结果核验已完成；请使用“接受可能重复”按钮继续',
         )
     }
-    if (
-      projectSubmission &&
+    const retry = parsed.data.csdnRetry ?? parsed.data.bilibiliRetry
+    const { id, updatedAt: expectedUpdatedAt } = affair
+    const { currentGeneration, currentAttemptId } = publishing.execution
+    const requiresConfirmation =
       !publishing.publishHold &&
       publishing.composer?.allowPublish !== false &&
-      publishing.publication.status === 'not-started'
-    ) {
+      (publishing.publication.status === 'not-started' ||
+        !!retry ||
+        hasPublishingRetryAuthorization(publishing))
+    if (requiresConfirmation) {
       if (current && !current()) return invalid('项目已切换，请重新核对')
       const allowed = await this.runtimeDependencies?.confirmSubmission?.(
         publishing,
@@ -2629,6 +2636,22 @@ export class ArticlePublishingService {
       if (JSON.stringify(checked.data) !== JSON.stringify(preview))
         return invalid('授权期间原稿或配图已变化，请重新核对')
     }
+    // A read-only request must not inherit a retry approved while its preview was loading.
+    // Check the same snapshot inside the write queue, including for unbound tasks.
+    let submissionChanged = false
+    const acquireCurrent = () => {
+      if (current && !current()) return false
+      const latest = this.webAffairService.getProjectSnapshot(workspaceId)
+      const target = latest.success ? latest.data.affairs.find((item) => item.id === id) : undefined
+      const execution = target?.articlePublishing?.execution
+      submissionChanged =
+        !target ||
+        target.updatedAt !== expectedUpdatedAt ||
+        !execution ||
+        execution.currentAttemptId !== currentAttemptId ||
+        execution.currentGeneration !== currentGeneration
+      return !submissionChanged
+    }
     const resumed = Boolean(
       publishing.draft?.platformDraftId ||
       currentAttempt?.status === 'interrupted' ||
@@ -2637,10 +2660,12 @@ export class ArticlePublishingService {
     const result = await this.webAffairService.acquireArticlePublishingAttempt(
       affair.id,
       workspaceId,
-      parsed.data.csdnRetry ?? parsed.data.bilibiliRetry,
-      projectSubmission ? affair.updatedAt : undefined,
-      current,
+      retry,
+      // This argument also enforces project-only restrictions on explicit retries.
+      projectSubmission ? expectedUpdatedAt : undefined,
+      acquireCurrent,
     )
+    if (submissionChanged) return invalid('投稿已变化，请重新核对')
     if (!result.success) return result
     const attemptId = result.data.articlePublishing?.execution.currentAttemptId
     const attempt = attemptId

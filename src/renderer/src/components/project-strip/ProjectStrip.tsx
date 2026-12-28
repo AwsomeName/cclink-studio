@@ -1,8 +1,6 @@
 import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { WorkCleanupDialog } from '../../features/running-work/WorkCleanupDialog'
-import { useOwners } from '../../features/owner/owner-store'
-import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
-import { homeOf, homePath } from '../../features/owner/affair-home'
+import { usePendingProjects } from '../../features/work-task/project-blockers'
 import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -98,14 +96,10 @@ export function ProjectStrip({
   fixedSetup: 'personal' | 'company' | undefined
 }): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
-  const affairs = useOwners((s) => s.items),
-    views = useAffairPresentations()
-  const pendingPaths = new Set(
-    affairs.filter((a) => views[a.id].notifyOutsideDesk).map((a) => homePath(homeOf(a), spaces)),
-  )
+  const pendingPaths = usePendingProjects((s) => s.paths)
   const pendingMark = (path: string | null | undefined, active: boolean) =>
     path && !active && pendingPaths.has(path) ? (
-      <span className="own-tree-dot quiet" title="项目有待决事务" aria-hidden="true" />
+      <span className="project-affair-pending" title="项目有待决事务" aria-hidden="true" />
     ) : null
 
   const allOpenProjectPaths = useOpenProjectsStore((state) => state.openProjectPaths)

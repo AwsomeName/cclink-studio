@@ -1,13 +1,22 @@
+import { findFixedSpaceRoleByPath } from '@shared/fixed-spaces'
+import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-state'
+import { navigationScope } from '../features/workspace-open/use-project-navigation-scope'
 import {
   defaultCapabilities,
   readCapabilities,
   setCapabilityVisible,
+  migratePanelId,
   type CapabilityLayout,
 } from './capability-layout'
 import { useToastStore } from '../components/common/Toast'
 import { create } from 'zustand'
 import type { ActivityPanel } from '../types'
-import { promotionStages, type PromotionStage } from '../features/promotion/promotion-stages'
+import {
+  promotionStages,
+  promotionPanel,
+  promotionPage,
+  panelForStage,
+} from '../features/promotion/promotion-stages'
 import {
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
@@ -16,6 +25,7 @@ import {
 } from '../utils/workspace-state'
 import {
   captureActiveWorkspaceTarget,
+  useWorkspaceStore,
   isWorkspaceTargetCurrent,
   type WorkspaceTarget,
 } from './workspace-store'
@@ -56,7 +66,6 @@ export interface WorkspaceLayoutSnapshot {
   hiddenWorkModes: WorkModeKey[]
   /** 当前激活的 Activity Bar 面板 */
   activePanel: ActivityPanel
-  promotionStage: PromotionStage
   /** 侧栏是否展开 */
   sidebarVisible: boolean
   /** Agent 面板是否展开 */
@@ -98,8 +107,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   // --- Actions ---
   setActivePanel: (panel: ActivityPanel) => void
   /** 程序化展示面板；与 Activity Bar 的再次点击折叠语义分离。 */
-  showPanel: (panel: ActivityPanel) => void
-  setPromotionStage: (stage: PromotionStage) => void
+  showPanel: (panel: ActivityPanel, source?: 'user') => void
   toggleSidebar: () => void
   hideSidebar: () => void
   toggleAgentPanel: (preferredMode?: VisibleAgentPanelMode) => void
@@ -146,7 +154,6 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   capabilities: defaultCapabilities(),
   hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
-  promotionStage: promotionStages[0].id,
   sidebarVisible: true,
   agentPanelVisible: true,
   sidebarWidth: 250,
@@ -165,7 +172,6 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
 /** 工作模式里可以收起的做法入口。 */
 export const HIDEABLE_WORK_MODES = new Set<ActivityPanel>([
   'writing',
-  'article-publishing',
   'video-creation',
   'product-shape',
   'production', // 保留旧项目的折叠偏好。
@@ -186,8 +192,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'company-accounts',
   'handoffs',
   'project-bot',
-  'promotion',
-  'agent-roles',
+  ...promotionStages.map((s) => s.panelId),
   'browser',
   'files',
   'data-sources',
@@ -198,22 +203,20 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'scheduled-tasks',
   'writing',
   'product-shape',
-  'longterm',
   'custom-work',
-  'owner',
   'affairs',
-  'article-publishing',
   'cclink',
 ])
 
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
-  if (panel === 'bots') return 'bots'
   if (panel === 'projects') return 'files'
   // 左侧“通讯录 / 会话”已取消（ADR 0042）：旧入口不再恢复，Bot 使用独立的项目面板。
+  if (panel === 'bots') return 'project-bot'
   if (panel === 'owner' || panel === 'sessions') return UI_DEFAULTS.activePanel
   // 「短工作」入口已按做法拆进工作模式；旧快照落到「写作」。
   if (panel === 'short-work') return 'writing'
+  if (typeof panel === 'string') panel = migratePanelId(panel)
   return typeof panel === 'string' && VISIBLE_ACTIVITY_PANELS.has(panel as ActivityPanel)
     ? (panel as ActivityPanel)
     : UI_DEFAULTS.activePanel
@@ -263,28 +266,62 @@ function normalizePaneHeight(value: unknown, min: number, fallback: number): num
 }
 
 /** 缺失快照和非法字段都从默认值恢复，绝不继承上一工作空间的布局。 */
-export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapshot {
+function currentScope(): ReturnType<typeof navigationScope> {
+  const { activeWorkspaceRef: ref, settingsSnapshot: snapshot } = useWorkspaceStore.getState()
+  const role =
+    ref.kind === 'local' &&
+    findFixedSpaceRoleByPath(useFixedSpacesStore.getState().spaces, ref.path)
+  if (role) return role === 'company' ? 'company' : 'other'
+  return navigationScope(
+    ref,
+    ref.kind === 'local' &&
+      snapshot?.workspacePath === ref.path &&
+      (snapshot.status === 'saved' || snapshot.status === 'missing')
+      ? snapshot.settings.type
+      : undefined,
+    false,
+  )
+}
+
+function restoredPanel(
+  panel: unknown,
+  stage: unknown,
+  scope: ReturnType<typeof navigationScope>,
+): ActivityPanel {
+  if (panel === 'article-publishing') {
+    return scope === 'project' ? panelForStage('publish') : 'files'
+  }
+  if (panel === 'promotion' || promotionPanel(panel)) {
+    if (scope !== 'project') return UI_DEFAULTS.activePanel
+    return (
+      promotionPanel(panel)?.panelId ?? promotionPage(stage)?.panelId ?? panelForStage('assets')
+    )
+  }
+  if (panel === 'affairs') return 'workspace-home'
+  if (panel === 'bots') return 'project-bot'
+  return normalizeActivityPanel(panel)
+}
+
+export function normalizeWorkspaceLayout(
+  value: unknown,
+  scope: ReturnType<typeof navigationScope> = currentScope(),
+): WorkspaceLayoutSnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...UI_DEFAULTS }
-  const parsed = value as Partial<UIState>
+  const parsed = value as Partial<UIState> & { promotionStage?: unknown }
   const mode = normalizeStoredAgentPanelMode(parsed.agentPanelMode, parsed.agentPanelVisible)
   const capabilities = readCapabilities(
     parsed.capabilities,
     Array.isArray(parsed.hiddenWorkModes)
-      ? parsed.hiddenWorkModes.filter(isHideableMode)
+      ? parsed.hiddenWorkModes
+          .filter((key) => typeof key === 'string')
+          .map(migratePanelId)
+          .filter(isHideableMode)
       : undefined,
   )
   return {
     capabilities,
     hiddenWorkModes: capabilities.hidden.filter(isHideableMode),
-    activePanel:
-      parsed.activePanel === 'affairs'
-        ? 'workspace-home'
-        : parsed.activePanel === 'bots'
-          ? 'project-bot'
-          : normalizeActivityPanel(parsed.activePanel),
-    promotionStage:
-      promotionStages.find((stage) => stage.id === parsed.promotionStage)?.id ??
-      UI_DEFAULTS.promotionStage,
+    activePanel: restoredPanel(parsed.activePanel, parsed.promotionStage, scope),
     sidebarVisible:
       typeof parsed.sidebarVisible === 'boolean'
         ? parsed.sidebarVisible
@@ -345,14 +382,19 @@ export interface CapturedWorkspaceLayout {
   readonly target: WorkspaceTarget
   readonly ownerKey: string | null
   readonly snapshot: Readonly<WorkspaceLayoutSnapshot>
+  readonly pendingPanel?: boolean
 }
 
 function captureLayout(state: WorkspaceLayoutSnapshot): CapturedWorkspaceLayout {
   const target = captureActiveWorkspaceTarget()
+  const scope = currentScope()
   return Object.freeze({
     target: Object.freeze({ ...target, ref: Object.freeze({ ...target.ref }) }),
     ownerKey: getWorkspaceStateOwnerKey(),
-    snapshot: Object.freeze(normalizeWorkspaceLayout(state)),
+    pendingPanel: !!pendingPanel,
+    snapshot: Object.freeze(
+      normalizeWorkspaceLayout(state, scope === 'pending' ? 'project' : scope),
+    ),
   })
 }
 
@@ -366,6 +408,7 @@ export async function persistCapturedWorkspaceLayout(
   captured: CapturedWorkspaceLayout,
 ): Promise<void> {
   try {
+    if (captured.pendingPanel) return
     if (isWorkspaceStateRestoring()) throw new Error('布局恢复期间不能写入')
     if (typeof window === 'undefined' || !window.cclinkStudio?.workspaceState?.setSection) {
       throw new Error('布局持久化不可用')
@@ -402,6 +445,14 @@ export function createWorkspaceLayoutRestore(): {
   let legacyRaw: string | null = null
   let migrate: CapturedWorkspaceLayout | null = null
   let hydrated = false
+  const clearLegacy = () => {
+    try {
+      if (localStorage.getItem(UI_STORAGE_KEY) === legacyRaw)
+        localStorage.removeItem(UI_STORAGE_KEY)
+    } catch {
+      // 删除失败可在下次启动重试；WorkspaceState 永远优先。
+    }
+  }
   return {
     hydrate: (sections) => {
       if (!isCurrent()) return
@@ -430,13 +481,16 @@ export function createWorkspaceLayoutRestore(): {
     },
     complete: async () => {
       if (!hydrated || !legacyRaw || !isCurrent()) return
-      if (migrate) await persistCapturedWorkspaceLayout(migrate)
-      try {
-        if (localStorage.getItem(UI_STORAGE_KEY) === legacyRaw)
-          localStorage.removeItem(UI_STORAGE_KEY)
-      } catch {
-        // 删除失败可在下次启动重试；WorkspaceState 永远优先。
+      if (migrate && pendingPanel) {
+        pendingPanel.onSaved = clearLegacy
+        return
       }
+      if (migrate)
+        await persistCapturedWorkspaceLayout({
+          ...migrate,
+          snapshot: { ...migrate.snapshot, activePanel: useUIStore.getState().activePanel },
+        })
+      clearLegacy()
     },
   }
 }
@@ -480,6 +534,32 @@ function collapseAgentPanel(state: UIState): Partial<UIState> {
   }
 }
 
+// Settings may arrive after layout hydration. Only replay the panel for the original activation.
+let pendingPanel: ((() => void) & { onSaved?: () => void }) | undefined
+function deferPanel(value: unknown) {
+  const raw = (value as { activePanel?: unknown } | null)?.activePanel
+  if (
+    currentScope() !== 'pending' ||
+    !(raw === 'promotion' || raw === 'article-publishing' || promotionPanel(raw))
+  )
+    return
+  const target = captureActiveWorkspaceTarget()
+  const cancel = () => {
+    stop()
+    pendingPanel = undefined
+  }
+  const stop = useWorkspaceStore.subscribe((state) => {
+    if (state.committing) return
+    if (!isWorkspaceTargetCurrent(target)) {
+      cancel()
+      return
+    }
+    if (currentScope() === 'pending') return
+    useUIStore.setState({ activePanel: normalizeWorkspaceLayout(value).activePanel })
+  })
+  pendingPanel = cancel
+}
+
 export const useUIStore = create<UIState>((set) => ({
   ...UI_DEFAULTS,
   agentDrawerOpen: false,
@@ -487,14 +567,20 @@ export const useUIStore = create<UIState>((set) => ({
   agentArchivedOnly: false,
   hubPanel: 'workspace-home',
   setHubPanel: (hubPanel) => set({ hubPanel }),
-  toggleProjectNav: (inHub) =>
+  toggleProjectNav: (inHub) => {
+    pendingPanel?.()
     set((state) =>
       isViewingProjectNav(state, inHub) ? { sidebarVisible: false } : projectNavState(state, inHub),
-    ),
-  showProjectNav: (inHub) => set((state) => projectNavState(state, inHub)),
+    )
+  },
+  showProjectNav: (inHub) => {
+    pendingPanel?.()
+    set((state) => projectNavState(state, inHub))
+  },
 
   setActivePanel: (panel) =>
     set((state) => {
+      pendingPanel?.()
       const nextPanel = normalizeActivityPanel(panel)
       return {
         activePanel: nextPanel,
@@ -503,12 +589,14 @@ export const useUIStore = create<UIState>((set) => ({
       }
     }),
 
-  showPanel: (panel) =>
+  showPanel: (panel, source) => {
+    if (source !== 'user' && pendingPanel && promotionPanel(panel)) return
+    pendingPanel?.()
     set({
       activePanel: normalizeActivityPanel(panel),
       sidebarVisible: true,
-    }),
-  setPromotionStage: (promotionStage) => set({ promotionStage }),
+    })
+  },
 
   toggleSidebar: () => set((state) => ({ sidebarVisible: !state.sidebarVisible })),
   hideSidebar: () => set({ sidebarVisible: false }),
@@ -674,23 +762,30 @@ export const useUIStore = create<UIState>((set) => ({
     ui.setCapabilityLayout(setCapabilityVisible(ui.capabilities, id, pinned))
   },
   hydrateFromWorkspaceState: (value) => {
+    pendingPanel?.()
     set({
       ...normalizeWorkspaceLayout(value),
       agentDrawerOpen: false,
       sessionActivityFilter: null,
     })
+    deferPanel(value)
   },
 }))
 
 useUIStore.subscribe((state, previous) => {
+  const onSaved = pendingPanel?.onSaved
+  if (pendingPanel && (state.activePanel !== previous.activePanel || currentScope() !== 'pending'))
+    pendingPanel()
   if (
     isWorkspaceStateRestoring() ||
+    pendingPanel ||
     typeof window === 'undefined' ||
     !window.cclinkStudio?.workspaceState?.setSection
   )
     return
   const captured = captureLayout(state)
-  void persistCapturedWorkspaceLayout(captured).catch(() => {
+  const saved = persistCapturedWorkspaceLayout(captured).then(onSaved)
+  void saved.catch(() => {
     const current = () =>
       isWorkspaceTargetCurrent(captured.target) && captured.ownerKey === getWorkspaceStateOwnerKey()
     if (

@@ -4,7 +4,7 @@ import { create } from 'zustand'
 /**
  * 独立页面的唯一状态所有者。
  *
- * 工作台、个人微信和 Studio 设置互斥地占据主区域；Owner 在工作台里（侧栏、Tab、Agent 面板）；
+ * 工作台、个人微信和 Studio 设置互斥地占据主区域；项目交办与 Bot 在工作台内打开；
  * 设置、记忆与项目管理共用固定空间导航及工作台恢复队列。
  */
 export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat' | 'memory'

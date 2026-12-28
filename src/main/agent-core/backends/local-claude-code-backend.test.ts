@@ -1,14 +1,13 @@
 import { DELEGATED_TURN_GUIDANCE } from '../runtime/local-delegation-guidance'
 import { AgyToolModule } from '../../mcp/modules/agy'
 import { delegateTools } from '../../mcp/modules/session/delegate'
-import * as commandSandbox from './owner-command-sandbox'
 import { buildAgentResourceContext } from '../../agent/resource-context'
 import * as claudeConnection from './claude-connection'
 import { DEFAULT_SETTINGS } from '../../settings/types'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { execFile, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { McpToolHost } from '../tools/tool-host'
@@ -1029,42 +1028,11 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
         },
       },
     )
-    await backend.sendMessage('查看报告', {
-      ownerDeskFiles: { workspace: claudeConfigDir, readRoots: [], deniedRoots: [] },
-    })
+    await backend.sendMessage('查看报告', {})
     expect(abort).toBeDefined()
     await abort
     expect(queryMock).not.toHaveBeenCalled()
     expect(createToolSession).not.toHaveBeenCalled()
-  })
-
-  it('stops before allocating an MCP session if the worker boundary completes after cancellation', async () => {
-    let resume!: () => void
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    const boundary = vi
-      .spyOn(commandSandbox, 'ownerCommandBoundary')
-      .mockImplementationOnce(async () => {
-        await gate
-        return undefined
-      })
-    const { backend, createToolSession } = createBackendFixture()
-    const events = vi.fn()
-    backend.onEvent(events)
-    try {
-      const starting = backend.sendMessage('开始', { ownerExecutionId: 'owner' })
-      await vi.waitFor(() => expect(boundary).toHaveBeenCalledOnce())
-      const stop = backend.abort()
-      resume()
-      await Promise.all([starting, stop])
-      expect(createToolSession).not.toHaveBeenCalled()
-      expect(queryMock).not.toHaveBeenCalled()
-      expect(events).not.toHaveBeenCalledWith('error', expect.anything())
-    } finally {
-      resume()
-      boundary.mockRestore()
-    }
   })
 
   it('reports interruption without a startup error if cancelled immediately before query()', async () => {
@@ -1182,40 +1150,12 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
-  it('injects a resolved role into the system prompt without changing tool permissions', async () => {
+  it('keeps Studio guidance separate from tool authorization', async () => {
     await createBackend().sendMessage('评估这个方案', {
-      agentProfile: {
-        ref: { roleId: 'critical-challenger', version: 1 },
-        label: '反方挑战者',
-        systemInstructions: '检查反例和失败路径。',
-      },
+      studioInstructions: '使用工作空间相对路径。',
     })
-
-    const params = getLastQueryParams()
-    expect(getSystemPromptAppend()).toContain('### 当前 Agent 角色')
-    expect(getSystemPromptAppend()).toContain('反方挑战者')
-    expect(getSystemPromptAppend()).toContain('critical-challenger@1')
-    expect(getSystemPromptAppend()).toContain('检查反例和失败路径。')
-    expect(getSystemPromptAppend()).toContain('不能扩大工具权限')
-    expect(params.options.allowedTools).toEqual(['mcp__cclink_studio__*'])
-  })
-
-  it('injects the selected role again on the second send of the same backend conversation', async () => {
-    const backend = createBackend()
-    const agentProfile = {
-      ref: { roleId: 'fact-checker', version: 1 },
-      label: '事实核查员',
-      systemInstructions: '区分事实、推断和观点。',
-    } as const
-
-    await backend.sendMessage('第一轮', { agentProfile })
-    await backend.sendMessage('第二轮', { agentProfile })
-
-    expect(queryMock).toHaveBeenCalledTimes(2)
-    for (const [params] of queryMock.mock.calls) {
-      expect(params.options.systemPrompt.append).toContain('fact-checker@1')
-      expect(params.options.systemPrompt.append).toContain('区分事实、推断和观点。')
-    }
+    expect(getSystemPromptAppend()).toContain('使用工作空间相对路径。')
+    expect(getLastQueryParams().options.allowedTools).toEqual(['mcp__cclink_studio__*'])
   })
 
   it('sends attached images as native Claude multimodal content blocks', async () => {
@@ -1361,114 +1301,6 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
   })
 
-  it('opens only assigned affair roots for reads, including when affairs live inside the project', async () => {
-    const { backend } = createBackendFixture(undefined, '/project')
-    const own = '/project/affairs/mine'
-    await backend.sendMessage('查交办', {
-      ownerDeskFiles: {
-        workspace: '/project',
-        readRoots: [own],
-        deniedRoots: ['/project/affairs'],
-      },
-    })
-    const options = getLastQueryParams().options
-    expect(options.additionalDirectories).toEqual(['/project', own])
-    const hook = options.hooks.PreToolUse[0].hooks[0]
-    for (const [tool, path, decision] of [
-      ['Read', own + '/report', 'allow'],
-      ['Write', own + '/report', 'deny'],
-      ['Read', '/project/affairs/other/report', 'deny'],
-      ...(process.platform === 'darwin' || process.platform === 'win32'
-        ? [
-            ['Read', '/project/AFFAIRS/other/report', 'deny'],
-            ['Write', '/project/AFFAIRS/MINE/report', 'deny'],
-          ]
-        : []),
-      ['Write', '/project/local', 'allow'],
-    ]) {
-      const result = await hook(
-        {
-          hook_event_name: 'PreToolUse',
-          tool_name: tool,
-          tool_input: { file_path: path },
-          tool_use_id: path + tool,
-        },
-        path + tool,
-        { signal: new AbortController().signal },
-      )
-      expect(result.hookSpecificOutput?.permissionDecision).toBe(decision)
-    }
-  })
-
-  it.each([
-    ['darwin', true],
-    ['darwin', false],
-    ['win32', false],
-    ['linux', false],
-    ['linux', true],
-  ] as const)('preflights desk Bash on %s (sandbox available=%s)', async (platform, available) => {
-    const original = Object.getOwnPropertyDescriptor(process, 'platform')!
-    Object.defineProperty(process, 'platform', { ...original, value: platform })
-    const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable')
-    const missingBwrap = platform === 'linux' && !available
-    if (missingBwrap) {
-      vi.mocked(access).mockResolvedValueOnce(undefined)
-      vi.mocked(execFile).mockImplementationOnce(() => {
-        throw Object.assign(Error('bwrap is not installed'), { code: 'ENOENT' })
-      })
-    } else if (platform !== 'win32') {
-      probe.mockResolvedValueOnce(available)
-    }
-    try {
-      const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/project')
-      await backend.sendMessage('主聊天', {
-        conversationId: 'owner-desk-bot',
-        ownerDeskFiles: {
-          workspace: '/project',
-          readRoots: ['/mine'],
-          deniedRoots: ['/peer'],
-        },
-      })
-      const options = getLastQueryParams().options
-      expect(probe).toHaveBeenCalledOnce()
-      if (missingBwrap) {
-        expect(access).toHaveBeenCalledWith('/usr/bin/socat', expect.any(Number))
-        expect(execFile).toHaveBeenCalledWith(
-          '/usr/bin/bwrap',
-          expect.any(Array),
-          expect.any(Object),
-          expect.any(Function),
-        )
-      }
-      if (available)
-        expect(options.sandbox).toMatchObject({
-          failIfUnavailable: true,
-          allowUnsandboxedCommands: false,
-          filesystem: {
-            allowRead: ['/mine'],
-            denyRead: ['/peer'],
-            denyWrite: ['/peer', '/mine'],
-          },
-        })
-      else expect(options.sandbox).toBeUndefined()
-      await options.hooks.PreToolUse[0].hooks[0](
-        { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } },
-        'cmd',
-        {},
-      )
-      const ctx = authorizeSdkTool.mock.calls.at(-1)![0].context
-      expect(!!ctx.ownerCommandNeedsConfirmation).toBe(!available)
-      expect(ctx.ownerVerifiedCommandScope).toBeUndefined()
-    } finally {
-      if (missingBwrap) {
-        vi.mocked(access).mockReset()
-        vi.mocked(execFile).mockReset()
-      }
-      probe.mockRestore()
-      Object.defineProperty(process, 'platform', original)
-    }
-  })
-
   it.each(['workspace', 'readonly'] as const)(
     'denies the host Bot data directory on Claude %s runs',
     async (workspaceAccess) => {
@@ -1487,131 +1319,6 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       })
     },
   )
-  it('denies parent alternatives and unresolved search roots for both desk search tools', async () => {
-    const project = await realpath(await mkdtemp(join(tmpdir(), 'desk-search-')))
-    try {
-      await symlink('loop', join(project, 'loop'))
-      const { backend } = createBackendFixture(undefined, project)
-      await backend.sendMessage('查文件', {
-        ownerDeskFiles: { workspace: project, readRoots: [], deniedRoots: [] },
-      })
-      const hook = getLastQueryParams().options.hooks.PreToolUse[0].hooks[0]
-      for (const name of ['Glob', 'Grep']) {
-        for (const [glob, path, expected] of [
-          ['*.md', '.', 'allow'],
-          ['{../docs,*.md}', '.', 'deny'],
-          ['{*.md,..}/notes', '.', 'deny'],
-          ['.{.,x}/notes/*', '.', 'deny'],
-          ['sub/{.,x}{.,y}/*.md', '.', 'deny'],
-          ['{.}{.}/notes', '.', 'deny'],
-          ['docs/{guide,{intro,notes}}/*.{md,txt}', '.', 'allow'],
-          ['{1..100000}/notes', '.', 'deny'],
-          ['*.md', 'loop', 'deny'],
-        ]) {
-          const input = name === 'Glob' ? { pattern: glob, path } : { pattern: 'notes', glob, path }
-          const result = await hook(
-            { hook_event_name: 'PreToolUse', tool_name: name, tool_input: input },
-            'search',
-            {},
-          )
-          expect(result.hookSpecificOutput?.permissionDecision).toBe(expected)
-        }
-      }
-    } finally {
-      await rm(project, { recursive: true, force: true })
-    }
-  })
-
-  it('narrows full-access desk searches to a safe prefix and never searches protected trees', async () => {
-    const project = await realpath(await mkdtemp(join(tmpdir(), 'desk-full-search-')))
-    try {
-      const root = join(project, '交办')
-      const own = join(root, 'own')
-      const peer = join(root, 'peer')
-      const src = join(project, 'src')
-      for (const path of [src, own, peer]) await mkdir(path, { recursive: true })
-      await symlink(peer, join(project, 'linked'), 'dir')
-      await symlink(root, join(project, 'linked-root'), 'dir')
-      const { backend, hasFullLocalAccess } = createBackendFixture(undefined, project)
-      hasFullLocalAccess.mockReturnValue(true)
-      await backend.sendMessage('查源码', {
-        ownerDeskFiles: { workspace: project, readRoots: [own], deniedRoots: [root, peer] },
-      })
-      const hook = getLastQueryParams().options.hooks.PreToolUse[0].hooks[0]
-      const search = (tool_name: string, tool_input: Record<string, unknown>) =>
-        hook({ hook_event_name: 'PreToolUse', tool_name, tool_input }, 'search', {})
-
-      for (const [name, input, updated] of [
-        ['Glob', { pattern: 'src/**/*.ts' }, { pattern: '**/*.ts', path: src }],
-        ['Glob', { pattern: 'src/**/*.ts', path: '.' }, { pattern: '**/*.ts', path: src }],
-        ['Glob', { pattern: 'src/{a,b}/*.ts' }, { pattern: '{a,b}/*.ts', path: src }],
-        ['Glob', { pattern: '**/*.ts', path: 'src' }, { pattern: '**/*.ts', path: src }],
-        ['Glob', { pattern: '交办/own/**' }, { pattern: '**', path: own }],
-        [
-          'Grep',
-          { pattern: 'x', glob: 'src/**/*.{ts,tsx}' },
-          { pattern: 'x', glob: 'src/**/*.{ts,tsx}', path: src },
-        ],
-        ['Grep', { pattern: 'x', glob: 'src/*.ts' }, { pattern: 'x', glob: 'src/*.ts', path: src }],
-        ['Grep', { pattern: 'x', path: 'src' }, { pattern: 'x', path: src }],
-      ] as Array<[string, Record<string, unknown>, Record<string, unknown>]>) {
-        const result = await search(name, input)
-        expect(result.hookSpecificOutput.permissionDecision).toBe('allow')
-        expect(result.hookSpecificOutput.updatedInput).toEqual(updated)
-      }
-
-      for (const [name, input] of [
-        ['Glob', { pattern: '**/*.ts' }],
-        ['Glob', { pattern: './**/*.ts' }],
-        ['Glob', { pattern: '{src,交办}/**' }],
-        ['Glob', { pattern: '交办/**' }],
-        ['Glob', { pattern: '交办/peer/**' }],
-        ['Glob', { pattern: 'linked/**' }],
-        ['Glob', { pattern: 'linked-root/**' }],
-        ['Glob', { pattern: 'src//etc/**' }],
-        ['Glob', { pattern: `src/{${peer},a}/**` }],
-        ['Glob', { pattern: 'src/../交办/**' }],
-        ['Grep', { pattern: 'x' }],
-        ['Grep', { pattern: 'x', glob: '*.ts' }],
-        ['Grep', { pattern: 'x', glob: '!交办/**' }],
-        ['Grep', { pattern: 'x', glob: 'src/**/*.ts,交办/**' }],
-        ['Grep', { pattern: 'x', glob: 'src/**/*.ts 交办/**' }],
-        ['Grep', { pattern: 'x', glob: '交办/peer/**' }],
-        ['Grep', { pattern: 'x', path: '交办/peer' }],
-      ] as Array<[string, Record<string, unknown>]>) {
-        const result = await search(name, input)
-        expect(result.hookSpecificOutput.permissionDecision).toBe('deny')
-      }
-
-      const refused = await search('Grep', { pattern: 'x' })
-      const reason = refused.hookSpecificOutput.permissionDecisionReason
-      expect(reason).toContain(src)
-      expect(reason).toContain(own)
-      expect(reason).not.toContain(peer)
-
-      for (const permissionMode of ['auto', 'strict'] as const) {
-        hasFullLocalAccess.mockReturnValue(false)
-        await backend.sendMessage('下一轮搜索', {
-          permissionMode,
-          ownerDeskFiles: { workspace: project, readRoots: [own], deniedRoots: [root, peer] },
-        })
-        const next = getLastQueryParams().options.hooks.PreToolUse[0].hooks[0]
-        const limited = await next(
-          {
-            hook_event_name: 'PreToolUse',
-            tool_name: 'Glob',
-            tool_input: { pattern: 'src/**/*.ts' },
-          },
-          'search',
-          {},
-        )
-        expect(limited.hookSpecificOutput.permissionDecision).toBe('deny')
-      }
-    } finally {
-      await rm(project, { recursive: true, force: true })
-    }
-  })
-
   it('blocks relative file and editor paths that escape the conversation workspace', async () => {
     const rootPath = await mkdtemp(join(tmpdir(), 'cclink-workspace-relative-escape-'))
     const workspacePath = join(rootPath, 'workspace')
@@ -2330,111 +2037,6 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
-  })
-
-  it.each([
-    [true, 'edits'],
-    [false, 'edits'],
-    [true, 'full'],
-    [false, 'full'],
-  ] as const)(
-    'configures worker Bash for sandbox availability %s at level %s without treating settings as attestation',
-    async (available, level) => {
-      const protectedPaths = [
-        '/test/userData',
-        '/test/Owner',
-        '/test/peer',
-        '/test/work/.owner.json',
-        '/test/work/调度.md',
-      ]
-      const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable').mockResolvedValue(available)
-      const boundary = vi.spyOn(commandSandbox, 'ownerCommandBoundary').mockResolvedValue({
-        ownerId: 'bot',
-        level,
-        project: '/test',
-        cwd: '/test/work',
-        affairId: 'task',
-        writable: ['/test/work'],
-        protected: protectedPaths,
-        externalEvidence: false,
-      })
-      try {
-        const { backend, authorizeSdkTool } = createBackendFixture()
-        await backend.sendMessage('交办', {
-          conversationId: 'owner-task-a',
-          ownerExecutionId: 'bot',
-          disableBuiltinTools: true,
-          allowedTools: ['mcp__cclink_studio__editor_write'],
-        })
-        const options = getLastQueryParams().options
-        // ADR 0055: full access runs Bash unsandboxed, like the user's terminal.
-        if (available && level !== 'full')
-          expect(options.sandbox).toMatchObject({
-            enabled: true,
-            failIfUnavailable: true,
-            allowUnsandboxedCommands: false,
-            filesystem: { denyRead: protectedPaths, denyWrite: protectedPaths },
-          })
-        else expect(options.sandbox).toBeUndefined()
-        await options.hooks.PreToolUse[0].hooks[0](
-          {
-            hook_event_name: 'PreToolUse',
-            tool_name: 'Bash',
-            tool_input: { command: 'node report.js' },
-          },
-          'script',
-          {},
-        )
-        const context = authorizeSdkTool.mock.calls.at(-1)?.[0]?.context
-        expect(context).toBeDefined()
-        expect(context.ownerVerifiedCommandScope).toBeUndefined()
-        if (level === 'full') expect(context.ownerCommandNeedsConfirmation).toBeUndefined()
-        else if (!available) expect(context.ownerCommandNeedsConfirmation).toBe(true)
-      } finally {
-        probe.mockRestore()
-        boundary.mockRestore()
-      }
-    },
-  )
-  it('routes worker project writes to ToolHost and keeps native Bash on the authorization hook', async () => {
-    const { backend, authorizeSdkTool } = createBackendFixture()
-    const write = 'mcp__cclink_studio__editor_write'
-    await backend.sendMessage('交办', {
-      conversationId: 'owner-task-a',
-      ownerExecutionId: 'bot',
-      disableBuiltinTools: true,
-      allowedTools: [write],
-    })
-    const options = getLastQueryParams().options
-    expect(options.tools).toEqual(['Bash'])
-    expect(options.allowedTools).toEqual([write])
-    const hook = options.hooks.PreToolUse[0].hooks[0]
-    await expect(
-      hook(
-        {
-          hook_event_name: 'PreToolUse',
-          tool_name: write,
-          tool_input: { filePath: '/project/notes/new.md', content: 'x' },
-        },
-        'worker-write',
-        {},
-      ),
-    ).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } })
-    authorizeSdkTool.mockResolvedValueOnce({ behavior: 'deny', reason: '越界路径被用户拒绝' })
-    await expect(
-      hook(
-        {
-          hook_event_name: 'PreToolUse',
-          tool_name: 'Bash',
-          tool_input: { command: 'cat ../file' },
-        },
-        'worker-shell',
-        {},
-      ),
-    ).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
-    expect(authorizeSdkTool).toHaveBeenLastCalledWith(
-      expect.objectContaining({ context: expect.objectContaining({ ownerExecutionId: 'bot' }) }),
-    )
   })
 
   it('routes SDK canUseTool and PreToolUse through the shared authorization broker', async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import type { ProjectAffairItem } from '@shared/work-task/project-affair'
 
-export function useProjectAffairs(root: string | null) {
+export function useProjectAffairs(root: string | null, nativeOnly = false) {
   const [result, setResult] = useState<{
     root: string
     items: ProjectAffairItem[]
@@ -12,7 +12,9 @@ export function useProjectAffairs(root: string | null) {
     if (!root) return
     const n = ++request.current
     try {
-      const list = await window.cclinkStudio.workTask.listProjectAffairs()
+      const list = await window.cclinkStudio.workTask.listProjectAffairs(
+        ...(nativeOnly ? ([root] as const) : ([] as const)),
+      )
       if (n === request.current)
         setResult(
           list.success
@@ -22,7 +24,7 @@ export function useProjectAffairs(root: string | null) {
     } catch (e) {
       if (n === request.current) setResult({ root, items: [], error: String(e) })
     }
-  }, [root])
+  }, [root, nativeOnly])
   useEffect(() => {
     if (!root) return
     void refresh()

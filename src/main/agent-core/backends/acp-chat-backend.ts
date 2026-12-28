@@ -122,8 +122,6 @@ export abstract class AcpChatBackend implements IAgentBackend {
       (ordinaryAgentChat(o.conversationId) ||
         (o.verifiedBotWorker && workerId.safeParse(o.conversationId).success)) &&
       o.runId &&
-      !o.ownerSession &&
-      !o.ownerExecutionId &&
       !o.workTaskPolicy &&
       !o.scheduledTaskPolicy &&
       !o.imageResearchPolicy &&
@@ -232,7 +230,6 @@ export abstract class AcpChatBackend implements IAgentBackend {
             ...(o.execution ? { execution: o.execution } : {}),
           }
         : { kind: 'global', workspaceKey: null },
-      ownerExternalInput: o.ownerExternalInput,
       agentScope: this.scope,
       browserAttachment: o.browserAttachment,
       ...(o.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),

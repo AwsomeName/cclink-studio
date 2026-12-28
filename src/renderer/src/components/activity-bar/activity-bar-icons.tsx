@@ -108,18 +108,6 @@ export function ActivitySessionsIcon(props: ActivityIconProps): ReactElement {
   )
 }
 
-export function ActivityRolesIcon(props: ActivityIconProps): ReactElement {
-  return ActivityIcon(
-    props,
-    <>
-      <path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z" />
-      <path d="M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0" />
-      <path d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z" />
-      <path d="M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0" />
-    </>,
-  )
-}
-
 export function ActivityFilesIcon(props: ActivityIconProps): ReactElement {
   return ActivityIcon(
     props,
@@ -208,17 +196,6 @@ export function ActivityAffairsIcon(props: ActivityIconProps): ReactElement {
       <circle cx="13" cy="12" r="2" />
       <path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5" />
       <path d="m17.5 12 1.8 1.8 3.2-4" />
-    </>,
-  )
-}
-
-export function ActivityArticlePublishingIcon(props: ActivityIconProps): ReactElement {
-  return ActivityIcon(
-    props,
-    <>
-      <path d="M5 3.5h10l4 4v13H5v-17Z" />
-      <path d="M15 3.5v4h4M8 11h8M8 14h6" />
-      <path d="m11 18 2 2 4-4" />
     </>,
   )
 }

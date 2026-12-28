@@ -649,12 +649,15 @@ try {
       '文件',
       '交办',
       '写作',
-      '文章发布',
+      '素材库',
+      '选题排期',
+      '多平台写稿',
+      '投稿管理',
       '视频创作',
       '结构设计',
       '浏览器',
       '终端记录',
-      '定时调度',
+      '定时任务',
       '网站与账号',
       '数据源',
     ]
@@ -1080,7 +1083,7 @@ try {
               'Repeated files closes only the panel',
             )
             await file.click()
-            const bot = page.locator('[aria-label="主机 Bot"]')
+            const bot = page.locator('.app-topbar-right [aria-label="项目 Bot"]')
             await bot.hover()
             await bot.focus()
             assert(

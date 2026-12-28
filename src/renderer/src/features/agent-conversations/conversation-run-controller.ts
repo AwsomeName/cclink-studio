@@ -1,4 +1,4 @@
-import { writingMessage } from '../promotion/writing-context'
+import { boundMessage, boundTabSendBlock } from './bound-tab-context'
 import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import { matchingReference, withMessageReference, type MessageReference } from './message-reference'
@@ -23,7 +23,7 @@ import type {
 } from '@shared/ipc/agent'
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
 import type { AgentBackendState, AgentMessageRemedy } from '../../types'
-import type { AgentRunConfigurationReceipt } from '@shared/agent-role'
+import type { AgentRunConfigurationReceipt } from '@shared/agent-conversation'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import {
   buildAgentSendPayload,
@@ -289,7 +289,7 @@ export function createConversationRunController({
     ) {
       if (textOnly || onlyIfIdle || delegationResume) return { status: 'ignored', reason: 'busy' }
       const messageId = store.enqueueMessage(
-        writingMessage(text, conversationId, conversation.runtime.workspaceRef),
+        boundMessage(text, conversationId, conversation.runtime.workspaceRef),
         conversationId,
         reference,
       )
@@ -330,7 +330,7 @@ export function createConversationRunController({
         status: 'failed',
         error: queued.missingImages
           ? '图片附件需重新添加，请移回输入框编辑后重新排队'
-          : '角色、技能、操作目标或运行环境已变化，请移回输入框确认后重新排队',
+          : '技能、操作目标或运行环境已变化，请移回输入框确认后重新排队',
       }
     }
 
@@ -348,7 +348,7 @@ export function createConversationRunController({
       return { status: 'ignored', reason: 'busy' }
     const prompt =
       !queued && !textOnly && !resume && !delegationResume
-        ? writingMessage(text, conversationId, conversation.runtime.workspaceRef)
+        ? boundMessage(text, conversationId, conversation.runtime.workspaceRef)
         : text
     const resources = transientMessageResources(conversation.mountedResources, images)
     const direct = !resume && !queued && !textOnly && !delegationResume
@@ -366,7 +366,13 @@ export function createConversationRunController({
           conversation.mountedResources,
         )
       : images.length || files.length
-        ? store.beginRun(conversationId, undefined, conversation.mountedResources, text, reference)
+        ? store.beginRun(
+            conversationId,
+            undefined,
+            conversation.mountedResources,
+            prompt,
+            reference,
+          )
         : store.beginRun(conversationId)
     const runtimeRef = conversation.runtime?.workspaceRef
     const runtimeBinding = conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
@@ -470,7 +476,7 @@ export function createConversationRunController({
       if (queued) store.restoreQueuedMessage({ ...queued, ...restored }, conversationId)
       else
         store.restoreFailedMessage(
-          text,
+          prompt,
           { ...conversation, ...restored, originalInput: content, reference },
           conversationId,
         )
@@ -625,7 +631,7 @@ export function createConversationRunController({
         result.configurationReceipt.runId !== runId ||
         !store.setRunConfigurationReceipt(result.configurationReceipt)
       ) {
-        const error = '本轮 Agent 实际角色配置与当前会话不一致，已请求停止运行'
+        const error = '本轮 Agent 实际会话配置与当前会话不一致，已请求停止运行'
         pauseQueue(error)
         const abortResult = await agentApi.abort(conversationId, runId).catch(() => null)
         if (abortResult?.run) store.applyRuntimeRunStatus(abortResult.run)
@@ -675,6 +681,8 @@ export function createConversationRunController({
     content: string,
     options: SendOptions,
   ): Promise<ConversationCommandResult> => {
+    const blocked = boundTabSendBlock(conversationId)
+    if (blocked) return blocked
     const { queued: item, selected } = options
     // Enqueue remains available while an IPC acceptance is pending.
     if (
@@ -731,6 +739,8 @@ export function createConversationRunController({
     reference?: MessageReference,
     queued?: QueuedAgentMessage,
   ): Promise<ConversationCommandResult> => {
+    const blocked = boundTabSendBlock(conversationId)
+    if (blocked) return blocked
     const current = getStore().conversations[conversationId]
     if (!current?.activeRunId || !current.loading)
       return { status: 'ignored', reason: 'no-active-run' }
@@ -762,7 +772,7 @@ export function createConversationRunController({
         runId,
         messageId,
         content: withMessageReference(
-          queued ? text : writingMessage(text, conversationId, latest.runtime.workspaceRef),
+          queued ? text : boundMessage(text, conversationId, latest.runtime.workspaceRef),
           matched,
         ),
       })
@@ -805,6 +815,8 @@ export function createConversationRunController({
         : guardedSend(item.content, { queued: item, selected: true })
     },
     stopAndSend: async (content, reference) => {
+      const blocked = boundTabSendBlock(conversationId)
+      if (blocked) return blocked
       const store = getStore()
       const current = store.conversations[conversationId]
       if (current?.productContext?.checking)
@@ -824,7 +836,7 @@ export function createConversationRunController({
         return { status: 'ignored', reason: 'busy' }
       const runId = current.activeRunId
       const messageId = store.enqueueReplacement(
-        writingMessage(
+        boundMessage(
           productMessage(text, current.productContext),
           conversationId,
           current.runtime.workspaceRef,

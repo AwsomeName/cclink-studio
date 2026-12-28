@@ -242,10 +242,10 @@ describe('editor context commands on page-embedded editors', () => {
     openHome()
     unregister = registerEditorContextSurface(EMBEDDED_ID, surface(), embeddedOptions())
     useTabStore.getState().openTab({
-      type: 'agent-role',
-      title: '角色配置',
+      type: 'settings',
+      settingsSection: 'workspace',
+      title: '项目设置',
       icon: '◇',
-      agentRole: { roleId: 'fact-checker', version: 1 },
     })
 
     await expect(
@@ -263,10 +263,10 @@ describe('editor context commands on page-embedded editors', () => {
     })
     const editorTabId = useTabStore.getState().tabs[0].id
     useTabStore.getState().openTab({
-      type: 'agent-role',
-      title: '角色配置',
+      type: 'settings',
+      settingsSection: 'workspace',
+      title: '项目设置',
       icon: '◇',
-      agentRole: { roleId: 'fact-checker', version: 1 },
     })
     unregister = registerEditorContextSurface(editorTabId, surface())
 
@@ -708,7 +708,6 @@ describe('active editor ownership', () => {
     ['project-hub', 'journal'],
     ['project-hub', 'journal-rules'],
     ['work-task', 'work-task'],
-    ['work-task', 'longterm'],
   ] as const)('routes %s / %s even after the palette takes focus', async (type, prefix) => {
     const element = host(type)
     const id = prefix + ':/diary/note.md'

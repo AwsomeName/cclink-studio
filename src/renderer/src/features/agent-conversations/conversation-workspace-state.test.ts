@@ -7,6 +7,34 @@ import {
 } from './conversation-workspace-state'
 
 describe('Agent conversation runtime migration', () => {
+  it('drops retired settings while retaining messages, configuration revision and Skills', () => {
+    const conversation = createAgentConversationState('legacy')
+    const skills = [{ skillId: 'grill-me', version: 1 }]
+    const config = { ...conversation.configuration, revision: 3 }
+    const snapshot = normalizeConversationSnapshot({
+      conversations: {
+        legacy: {
+          ...conversation,
+          profileRef: { profileId: 'gone' },
+          configurationEvents: [{}],
+          configuration: { ...config, roleRef: { roleId: 'missing', version: 2 } },
+          mountedSkills: skills,
+          messages: [
+            { role: 'user', id: 'm', content: [{ type: 'text', text: '历史' }], timestamp: 1 },
+          ],
+        },
+      },
+      conversationOrder: ['legacy'],
+      activeConversationId: 'legacy',
+    })
+    const restored = snapshot!.conversations.legacy
+    expect(restored.messages[0].rawText).toBe('历史')
+    expect(restored).not.toHaveProperty('profileRef')
+    expect(restored).not.toHaveProperty('configurationEvents')
+    expect(restored.configuration).toEqual(config)
+    expect(buildAgentSendPayload('继续', restored)).toMatchObject({ configuration: config, skills })
+  })
+
   it('retains provenance in a partial save and reload without resuming the source', () => {
     const c = createAgentConversationState('imported')
     c.messages = [

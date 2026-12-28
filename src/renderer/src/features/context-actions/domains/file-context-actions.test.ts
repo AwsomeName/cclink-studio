@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { taskInstructionPath } from '@shared/scheduled-task/task-instruction-file'
+import { useScheduledTaskStore } from '../../scheduled-tasks/scheduled-task-store'
+import { useContextMenuStore } from '../context-menu-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useFsStore } from '../../../stores/fs-store'
@@ -13,7 +17,7 @@ const fileTarget = {
   extension: '.md',
 }
 
-describe('file context rename', () => {
+describe('file context commands', () => {
   beforeEach(() => {
     useFsStore.setState({
       workspacePath: '/workspace',
@@ -28,6 +32,28 @@ describe('file context rename', () => {
       operationError: null,
       clipboardEntry: null,
     })
+  })
+
+  it('opens the capability form with the selected project file', async () => {
+    const command = createFileContextCommands().find(
+      (item) => item.id === 'fileTree.startShortWork',
+    )!
+    const open = vi.spyOn(useTabStore.getState(), 'openTab').mockImplementation(() => {})
+    try {
+      expect(command.label).toBe('对它使用能力')
+      await command.action({ source: 'context-menu', target: fileTarget })
+      expect(open).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'work-task',
+          title: '使用能力',
+          workTaskDraft: expect.objectContaining({
+            resources: [{ path: 'note.md', access: 'write' }],
+          }),
+        }),
+      )
+    } finally {
+      open.mockRestore()
+    }
   })
 
   it('edits the file name inside the context menu and executes the filesystem rename', async () => {
@@ -240,4 +266,162 @@ describe('file tree trash with unsaved drafts', () => {
     expect(useEditorStore.getState().files[fileTarget.path]?.currentContent).toBe('更晚的修改')
     expect(useTabStore.getState().tabs).toHaveLength(1)
   })
+})
+
+describe('scheduled tasks in the file menu', () => {
+  const command = createFileContextCommands().find((c) => c.id === 'fileTree.scheduledTask')!
+  const old = { ...fileTarget, name: '旧.longterm.md', path: '/workspace/旧.longterm.md' }
+  const content =
+    '---\ncclink: longterm/1\nid: 8b30a1e2-1f6b-4c1a-9a51-6f3f2a0c9d11\ntitle: 检查\nduty: 核对样本\nresources: [{path: 样本, access: read}]\nschedule: {kind: weekly, time: "11:00", weekdays: [2], timezone: UTC}\nrules: [规则甲]\nscheduled_task: task-1\ncreated: 2026-01-01\n---\n## 积累的经验\n\n经验甲\n\n## 运行记录\n\n- 忽略这段'
+  const workspace = useWorkspaceStore.getState()
+  const projection = useScheduledTaskStore.getState()
+  const activeTabId = useTabStore.getState().activeTabId
+  const open = vi.fn()
+  const write = vi.fn()
+  const inspect = vi.fn()
+  const readFile = vi.fn()
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(useTabStore.getState(), 'openTab').mockImplementation(open)
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/workspace' } })
+    readFile.mockResolvedValue({ content })
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        fs: {
+          readFile,
+          stat: async () => ({ type: 'directory' }),
+          saveTextDocument: write,
+          writeFile: write,
+        },
+        scheduledTasks: { inspect, save: write, list: write, setEnabled: write },
+      },
+    })
+  })
+  afterEach(() => {
+    useWorkspaceStore.setState(workspace, true)
+    useTabStore.setState({ activeTabId })
+    useScheduledTaskStore.setState(projection, true)
+    useContextMenuStore.getState().hide()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  function menu(target: typeof old | (Omit<typeof old, 'fileType'> & { fileType: 'directory' })) {
+    useFsStore.setState({
+      workspacePath: '/workspace',
+      tree: [{ name: target.name, path: target.path, type: target.fileType }],
+    })
+    useContextMenuStore.getState().show({ target, x: 0, y: 0 })
+    return { source: 'context-menu' as const, target: useContextMenuStore.getState().target! }
+  }
+  it.each([true, false])('uses only read APIs for an archive, linked=%s', async (linked) => {
+    inspect.mockResolvedValue({
+      success: true,
+      tasks: linked ? [{ definition: { id: 'task-1', title: '原登记' } }] : [],
+    })
+    const context = menu(old)
+    expect(command.contextLabel?.(context)).toBe('打开对应的定时任务…')
+    expect(readFile).not.toHaveBeenCalled()
+    expect(inspect).not.toHaveBeenCalled()
+    await command.action(context)
+    expect(readFile).toHaveBeenCalledOnce()
+    expect(inspect).toHaveBeenCalledOnce()
+    expect(inspect).toHaveBeenCalledWith('/workspace')
+    expect(write).not.toHaveBeenCalled()
+    const tab = open.mock.calls[0][0]
+    expect(tab.type).toBe('scheduled-task')
+    if (linked) expect(tab.scheduledTask).toEqual({ taskId: 'task-1', draftKey: 'task-1' })
+    else {
+      expect(tab.scheduledTask).toMatchObject({
+        taskId: null,
+        prefill: {
+          title: '检查',
+          resourcePaths: '样本/',
+          scheduleKind: 'weekly',
+          weekdays: [2],
+          time: '11:00',
+          timezone: 'UTC',
+        },
+      })
+      for (const part of ['核对样本', '规则甲', '经验甲'])
+        expect(tab.scheduledTask.prefill.instruction).toContain(part)
+      expect(tab.scheduledTask.prefill.instruction).not.toContain('忽略这段')
+    }
+  })
+  it.each(['tab', 'return', 'project', 'request'])(
+    'ignores a late response after a new %s',
+    async (change) => {
+      inspect.mockResolvedValue({ success: true, tasks: [] })
+      const context = menu(old)
+      const pending = command.action(context)
+      if (change === 'project')
+        useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/other' } })
+      else if (change === 'request') await command.action(context)
+      else {
+        useTabStore.setState({ activeTabId: 'another' })
+        if (change === 'return') useTabStore.setState({ activeTabId })
+      }
+      await pending
+      expect(open).toHaveBeenCalledTimes(change === 'request' ? 1 : 0)
+    },
+  )
+  it.each(['file', 'directory'] as const)(
+    'keeps %s checks out of reserved Markdown formats',
+    async (fileType) => {
+      for (const name of ['go.work', '周报.LONGTERM', 'a'.repeat(53) + '.work_more']) {
+        await command.action(menu({ ...fileTarget, fileType, name, path: '/workspace/' + name }))
+        const title = open.mock.lastCall![0].scheduledTask.prefill.title
+        expect(title).toBe('检查' + name)
+        expect(taskInstructionPath(title, 'local')).not.toMatch(/\.(work|longterm)\.md$/i)
+      }
+    },
+  )
+  it.each([' reports', 'reports ', ' \t', '\u3000reports', 'a\nb', 'a\rb', 'a\\b'])(
+    'explains unsupported paths %j',
+    async (name) => {
+      for (const fileType of ['file', 'directory'] as const)
+        await expect(
+          command.action(menu({ ...fileTarget, fileType, name, path: '/workspace/' + name })),
+        ).rejects.toThrow(/不支持/)
+      expect(open).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['a\n', 'a\\b'])('explains unsupported archived resources %j', async (name) => {
+    readFile.mockResolvedValue({
+      content: content.replace('path: 样本', 'path: ' + JSON.stringify(name)),
+    })
+    inspect.mockResolvedValue({ success: true, tasks: [] })
+    await expect(command.action(menu(old))).rejects.toThrow(/换行|反斜杠/)
+    expect(open).not.toHaveBeenCalled()
+  })
+  it('preserves spaces inside a resource name', async () => {
+    const name = 'weekly reports'
+    await command.action(
+      menu({ ...fileTarget, fileType: 'directory', name, path: '/workspace/' + name }),
+    )
+    expect(open.mock.lastCall![0].scheduledTask.prefill.resourcePaths).toBe('weekly reports/')
+  })
+  it('explains malformed archives without creating a task', async () => {
+    readFile.mockResolvedValue({ content: '坏文件' })
+    await expect(command.action(menu(old))).rejects.toThrow(/解析失败.*第 1 行/)
+    expect(open).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  })
+  it.each(['file', 'directory'] as const)(
+    'prepares a read-only weekly check for a %s',
+    async (fileType) => {
+      const context = menu({ ...fileTarget, fileType })
+      expect(command.contextLabel?.(context)).toBe('为它建定时任务…')
+      await command.action(context)
+      const { prefill, taskId } = open.mock.calls[0][0].scheduledTask
+      expect(taskId).toBeNull()
+      expect(prefill).toMatchObject({
+        scheduleKind: 'weekly',
+        weekdays: [1],
+        time: '09:00',
+        resourcePaths: fileType === 'directory' ? 'note.md/' : 'note.md',
+      })
+      expect(prefill.instruction).toMatch(/只读.*首行.*结论：正常.*结论：发现问题/)
+      expect(write).not.toHaveBeenCalled()
+    },
+  )
 })

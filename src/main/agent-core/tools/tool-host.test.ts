@@ -261,7 +261,12 @@ describe('McpToolHost tool session context', () => {
         conversationId: 'owner-desk-test',
         ownerSession: { ownerId: 'test', affairId: null },
       })
-      expect(bot.map((t) => t.name)).toEqual(expect.arrayContaining(direct))
+      expect(bot).toEqual([])
+      const worker = host.getToolsVisibleTo({
+        ...context,
+        conversationId: 'bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f52',
+      })
+      expect(worker.map((t) => t.name)).toEqual(expect.arrayContaining(direct))
       const call = async (t: string, name: string, args: Record<string, unknown>) =>
         (await callMcp(port, t, 'tools/call', { name, arguments: args })).result
       mode = 'strict'

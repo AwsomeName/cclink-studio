@@ -1,5 +1,5 @@
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'

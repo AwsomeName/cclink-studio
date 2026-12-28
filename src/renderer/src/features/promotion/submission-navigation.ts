@@ -1,3 +1,4 @@
+import { panelForStage } from './promotion-stages'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { localWorkspaceRef, type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -90,8 +91,6 @@ async function openFrozen(ref: RemoteWorkspaceRef, target: PublishingRow | Submi
     intent.assertCurrent()
     const local = await openWorkspaceRef(localWorkspaceRef(root))
     if (local.kind !== 'local' || local.path !== root) throw Error('本机快照工作空间已变化')
-    useUIStore.getState().showPanel('promotion')
-    useUIStore.getState().setPromotionStage('publish')
     openSubmission(local, target)
   } catch (e) {
     useToastStore.getState().show(String(e), 'error')
@@ -120,6 +119,7 @@ export function openSubmission(workspaceRef: ProjectRef, target: PublishingRow |
       ...(!tab.articlePublishing.submission && { fromPromotion: true as const }),
     },
   })
+  useUIStore.getState().showPanel(panelForStage('publish'))
   useUIStore.getState().setAgentPanelMode('right')
   useUIStore.getState().showAgentChat()
 }

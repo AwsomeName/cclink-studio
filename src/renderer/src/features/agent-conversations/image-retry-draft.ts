@@ -1,3 +1,4 @@
+import { editableBoundText } from './bound-tab-context'
 import { switchProductComposer, type ProductContext } from './product-composer'
 import { recoverConversationDraft } from './conversation-submission'
 import { pauseReplacements } from './conversation-queue'
@@ -64,6 +65,10 @@ export function restoreFailedDraft(
     {
       imageScope: 'local:' + conversation.id,
       contextChanged:
+        // The composer would resolve the currently open version on Enter. A failed
+        // attachment with a captured prompt belongs in the paused queue instead.
+        ((images.length > 0 || mountedResources.some(isMessageFile)) &&
+          editableBoundText(content, conversation.id) !== content) ||
         conversationQueueContextKey(conversation) !== contextKey ||
         JSON.stringify(conversation.mountedResources) !==
           JSON.stringify(mountedResources.filter((resource) => !isTransientMount(resource))),

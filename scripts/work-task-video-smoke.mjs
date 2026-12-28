@@ -187,7 +187,7 @@ try {
   observed.ffmpeg = runtime
   step('0 准备好一个已提交的视频工程', { scenes: seeded.scenes.length, hasFfmpeg })
 
-  // 1. 右键视频工程文件夹 →「对它开始短工作」，方式自动是 AI 视频生成。
+  // 1. 右键视频工程文件夹 →「对它使用能力」，方式自动是 AI 视频生成。
   await page.evaluate(async () => {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setActivePanel('files')
@@ -201,9 +201,11 @@ try {
   const folder = tree.getByText('样机介绍', { exact: true }).first()
   await folder.waitFor({ timeout: 15_000 })
   await folder.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
-  const form = page.locator('form.work-task-form')
-  await form.waitFor({ timeout: 10_000 })
+  await page.getByRole('menuitem', { name: /对它使用能力/ }).click()
+  const form = page.getByRole('form', { name: '使用能力' })
+  await form.getByText('选择能力', { exact: true }).waitFor({ timeout: 10_000 })
+  assert((await form.getByLabel('保存到文件夹').inputValue()) === '', '未使用默认目录')
+  assert(!/短工作|工作模式|单次工作/.test(await form.innerText()), '表单仍显示旧名称')
   assert(await form.getByLabel('AI 视频生成').isChecked(), '方式没有自动选成 AI 视频生成')
   assert(
     (await form.getByLabel('资源 1 路径').inputValue()) === projectRel,
@@ -220,7 +222,7 @@ try {
   await form.getByRole('button', { name: '开始', exact: true }).click()
   const taskPath = join(taskDir, '样机视频 · 第二个镜头改短.work.md')
   await waitStatus(taskPath, ['running', 'waiting'], 60_000)
-  step('1 右键视频工程开始 AI 视频短工作', { task: readTask(taskPath).text })
+  step('1 右键视频工程使用 AI 视频能力', { task: readTask(taskPath).text })
 
   // 2. 上面是预览和场景时间线，下面是四个步骤。
   await page.locator('[aria-label="场景时间线"]').waitFor({ timeout: 30_000 })

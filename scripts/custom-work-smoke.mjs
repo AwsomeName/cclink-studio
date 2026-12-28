@@ -22,23 +22,23 @@ const left = () => page.locator('.rv-left').first()
 const click = (name, parent) => button(name, parent).click()
 const has = (parent, text) => parent.getByText(text, { exact: false }).first().waitFor()
 const start = async (title) => {
-  await click('新建工作', main())
-  await main().getByLabel('工作名称').fill(title)
+  await click('新建任务', main())
+  await main().getByLabel('任务名称').fill(title)
   await click('填入示例', main())
   if (title === '第一轮') {
     const rows = main().getByLabel(/每行填写厂家/)
     const original = await rows.inputValue()
     await main().getByLabel('本次要求').fill('预算 10 天')
-    await click('创建并开始工作')
+    await click('创建并开始任务')
     await has(main(), '单位不匹配')
-    await click('定制模式', main())
-    await click('新建工作', main())
+    await click('定制能力', main())
+    await click('新建任务', main())
     assert.equal(await rows.inputValue(), original)
-    assert.equal(await main().getByLabel('工作名称').inputValue(), title)
+    assert.equal(await main().getByLabel('任务名称').inputValue(), title)
     assert.equal(await main().getByLabel('本次要求').inputValue(), '预算 10 天')
     await main().getByLabel('本次要求').fill('交期最多 10 天')
   }
-  await click('创建并开始工作')
+  await click('创建并开始任务')
   await has(main(), title)
   await has(left(), title)
 }
@@ -109,7 +109,7 @@ try {
   assert.match(report, /入围.*川屿精工/)
   await click('确认保存', main())
   await has(main(), '已确认成果')
-  await click('定制模式', chat())
+  await click('定制能力', chat())
   await click('低价优先，预算 90 元', chat())
   await start('第二轮')
   await click('推荐一家', chat())
@@ -156,7 +156,7 @@ try {
   await left().getByText('第二轮', { exact: true }).click()
   await has(main(), '第二轮')
   await has(main().locator('.picked'), '北辰零件')
-  await left().getByRole('button', { name: '＋ 新建工作模式' }).click()
+  await left().getByRole('button', { name: '＋ 新建能力' }).click()
   const ask = async (request, live = false) => {
     const scope = chat()
     const box = scope.locator('textarea')
@@ -185,9 +185,9 @@ try {
   await click('返回修改', main())
   console.log('PASS: generic review, required fields and preview')
   if (process.env.CCLINK_REVIEW_LIVE === '1') {
-    await left().getByRole('button', { name: '＋ 新建工作模式' }).click()
+    await left().getByRole('button', { name: '＋ 新建能力' }).click()
     await ask(
-      '请创建名为「周报审核」的逐条评审模式，按类别分组，首个字段是「建议」，交付名称为「周报清单」。',
+      '请创建名为「周报审核」的逐条评审能力，按类别分组，首个字段是「建议」，交付名称为「周报清单」。',
       true,
     )
     await has(main(), '周报清单')
@@ -209,7 +209,7 @@ try {
     await dialog.screenshot({ path: join(process.env.CAP_SMOKE_DIR, 'new-capability.png') })
   await click('保存能力', dialog)
   await tile('镜架选厂').waitFor()
-  await main().getByLabel('工作名称').waitFor()
+  await main().getByLabel('任务名称').waitFor()
   await tile('全部').click()
   await click('上移镜架选厂')
   await click('移出常用：镜架选厂')
@@ -222,7 +222,7 @@ try {
   await dialog.getByLabel('能力名称').fill('样机复盘')
   await dialog.getByLabel(/创建后固定/).uncheck()
   await click('保存能力', dialog)
-  await main().getByLabel('工作名称').waitFor()
+  await main().getByLabel('任务名称').waitFor()
   assert.equal(await tile('样机复盘').count(), 0)
   await tile('全部').click()
   await page.getByRole('button', { name: '固定到常用：样机复盘' }).waitFor()
@@ -234,14 +234,20 @@ try {
     const api = window.cclinkStudio.workspaceState
     const owner = 'local:' + (await window.cclinkStudio.identity.getLocalIdentity()).localId
     const prior = (await api.get(path, owner)).sections.layout
-    const old = { ...prior, hiddenWorkModes: ['video-creation', 'writing'] }
+    const old = {
+      ...prior,
+      activePanel: 'article-publishing',
+      hiddenWorkModes: ['video-creation', 'writing'],
+    }
     delete old.capabilities
     return api.setSection(path, 'layout', old, owner)
   }, project)
   assert(result.success)
   await s.close()
   await launch()
-  await tile('文章发布').waitFor()
+  await tile('结构设计').waitFor()
+  await page.locator('.promotion-sidebar .submission-sidebar').waitFor()
+  for (const name of ['宣发', '文章发布', '投稿管理']) assert.equal(await tile(name).count(), 0)
   assert.equal(await tile('视频创作').count(), 0)
   assert.equal(await tile('写作').count(), 0)
   await tile('应用').waitFor()

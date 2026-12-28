@@ -315,10 +315,10 @@ export class LocalAcpBackend implements IAgentBackend {
     try {
       await this.start()
       const sessionId = await this.ensureSession()
-      const promptText = options?.agentProfile
+      const promptText = options?.studioInstructions
         ? [
-            'CCLink Studio 已为当前 Thread 绑定以下可信角色说明：',
-            options.agentProfile.systemInstructions,
+            'CCLink Studio 工作台提示：',
+            options.studioInstructions,
             '',
             '用户消息：',
             message,

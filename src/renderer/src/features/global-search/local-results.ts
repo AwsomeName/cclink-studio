@@ -6,14 +6,10 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
 import { revealCurrentWorkspaceWorkbench } from '../../stores/app-page-store'
-import { useOwners } from '../owner/owner-store'
-import { useOwnerProfiles } from '../owner/owner-profiles-store'
-import { openOwnerAffair, openOwnerDesk, affairTitle } from '../owner/owner-workbench'
-import { isSettingsWorkspace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { homeOf, homePath } from '../owner/affair-home'
+import { isSettingsWorkspace } from '../workspace-open/fixed-spaces-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { matchesConversationSearch } from '../agent-conversations/local-session-sidebar'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { visitConversation } from '../agent-conversations/visit-conversation'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { homeErrorReason as errorReason } from '../workspace-open/home-error'
@@ -84,9 +80,6 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
   const data = scan?.key === key ? scan : undefined
   const tabs = useTabStore((s) => s.tabs)
   const conversations = useAgentStore((s) => s.conversations)
-  const affairs = useOwners((s) => s.items)
-  const profiles = useOwnerProfiles((s) => s.items)
-  const spaces = useFixedSpacesStore((s) => s.spaces)
   const rows = useMemo(() => {
     const list: SearchRow[] = []
     if (!enabled || !path) return list
@@ -145,41 +138,6 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
       if (list.length >= 30) break
     }
     if (!query) return list.slice(0, 12)
-    for (const bot of profiles) {
-      const root = homePath(homeOf(bot), spaces)
-      if (
-        bot.status !== 'active' ||
-        !root ||
-        !roots.includes(root) ||
-        !matches(query, 'Bot', bot.name)
-      )
-        continue
-      list.push({
-        id: 'bot:' + bot.id,
-        title: bot.name,
-        description: projectName(root),
-        kind: 'Bot',
-        action: async () => {
-          await openResult(root)
-          await openOwnerDesk(bot.id)
-        },
-      })
-    }
-    for (const affair of affairs) {
-      const root = homePath(homeOf(affair), spaces)
-      if (!root || !roots.includes(root) || !matches(query, '交办', affair.title, affair.goal))
-        continue
-      list.push({
-        id: 'affair:' + affair.id,
-        title: affairTitle(affair),
-        description: projectName(root) + ' · ' + affair.goal.slice(0, 100),
-        kind: '交办',
-        action: async () => {
-          await openResult(root)
-          openOwnerAffair(affair.id)
-        },
-      })
-    }
     for (const root of roots) {
       if (matches(query, projectName(root)))
         list.push({
@@ -207,12 +165,12 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
           ' / ' +
           item.path.slice(root.length + 1) +
           (item.snippet ? '  ·  ' + item.snippet : ''),
-        kind: item.line ? '正文' : /\.(?:work|longterm)\.md$/.test(item.name) ? '工作' : '文件',
+        kind: item.line ? '正文' : /\.work\.md$/.test(item.name) ? '工作' : '文件',
         action: () => openResult(root, item.path, item.line ? query : undefined),
       })
     }
     return list
-  }, [enabled, path, data, ref, query, conversations, tabs, profiles, affairs, spaces])
+  }, [enabled, path, data, ref, query, conversations, tabs])
   const hint = !path
     ? '请选择本地项目'
     : shouldScan && !data

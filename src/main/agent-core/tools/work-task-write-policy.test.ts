@@ -34,7 +34,7 @@ describe('work task write policy', () => {
 
   it('refuses writes elsewhere, including the task file, with a readable reason', () => {
     expect(workTaskDenialFor(context, 'Edit', { file_path: '/p/README.md' })).toBe(
-      '这件短工作「整理需求说明」只允许修改：需求说明.md。「README.md」不在可写资源里，已拒绝。',
+      '能力任务「整理需求说明」只允许修改：需求说明.md。「README.md」不在可写资源里，已拒绝。',
     )
     expect(
       workTaskDenialFor(context, 'Write', { file_path: '/p/任务/短工作/整理需求说明.work.md' }),
@@ -68,7 +68,7 @@ describe('work task write policy', () => {
   it('keeps reads open and closes other state-changing Studio tools', () => {
     expect(workTaskDenialFor(context, 'Read', { file_path: '/p/README.md' })).toBeNull()
     expect(workTaskDenialFor(context, 'editor_read', { path: 'README.md' }, read)).toBeNull()
-    expect(workTaskDenialFor(context, 'browser_click', {}, write)).toContain('短工作运行中不可用')
+    expect(workTaskDenialFor(context, 'browser_click', {}, write)).toContain('能力运行中不可用')
   })
 
   it('lets cad_run_script write only into a writable part directory', () => {

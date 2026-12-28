@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path'
+import { legacyJournalNames } from './project-affair-files'
 import { setImmediate } from 'node:timers/promises'
 import type { FileService } from '../fs/file-service'
 
@@ -28,11 +30,15 @@ export async function scanTaskFiles(
       truncated = true
       break
     }
-    const items = await files.readDir(dir).catch((error: unknown) => {
-      if (dir === root) throw error
-      skipped++
-      return []
-    })
+    const orderFolder = dirname(dir) === join(root, '交办')
+    const items = await files
+      .readDir(dir, orderFolder ? { showHiddenFiles: true } : undefined)
+      .catch((error: unknown) => {
+        if (dir === root) throw error
+        skipped++
+        return []
+      })
+    if (orderFolder && items.some((item) => legacyJournalNames.includes(item.name))) continue
     // Reverse insertion keeps traversal in FileService order on a LIFO stack.
     const children: string[] = []
     let preferred: string | undefined

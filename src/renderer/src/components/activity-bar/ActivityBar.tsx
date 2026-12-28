@@ -1,4 +1,4 @@
-import { BotContext } from '../../features/bot-supervisor/use-bot-supervisor'
+import { promotionPanel, promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
@@ -8,7 +8,7 @@ import {
   useTerminalReason,
 } from '../../features/workspace-open/project-tools'
 import { isRegisteredSite } from '@shared/registered-application'
-import { useProjectBlockers } from '../../features/owner/owner-signals'
+import { useProjectBlockers } from '../../features/work-task/project-blockers'
 import { usePublishingHistory } from '../../features/article-publishing/publishing-history'
 import { useProjectNavigationScope } from '../../features/workspace-open/use-project-navigation-scope'
 import { useDetectRegisteredSite } from '../../features/personal-app/RegisteredApplication'
@@ -25,6 +25,7 @@ import { SidebarHeightSash } from '../sidebar/SidebarHeightSash'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
+import { hasDiarySchedule } from '../../stores/capability-layout'
 import { CapabilityGrid, type Capability } from './capability-grid'
 import { useWorkCapabilities } from './project-mode-grid'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -56,7 +57,6 @@ import { isStandardProject } from '../../stores/workspace-store'
 import type { ActivityPanel } from '../../types'
 import {
   ActivityAffairsIcon,
-  ActivityArticlePublishingIcon,
   ActivityBrowserIcon,
   ActivityDataSourcesIcon,
   ActivityFilesIcon,
@@ -67,7 +67,6 @@ import {
   ActivityProductionIcon,
   ActivityProjectsIcon,
   ActivityPromotionIcon,
-  ActivityRolesIcon,
   ActivityScheduledTasksIcon,
   ActivityTerminalIcon,
   ActivityVideoCreationIcon,
@@ -77,7 +76,7 @@ import { useDiarySyncIndicator } from '../../features/workspace-open/diary-sync-
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
-import type { WorkTaskMode } from '@shared/work-task/work-task-file'
+import type { WorkModeEntry } from '../../features/work-task/work-modes'
 interface ActivityBarItem {
   id: ActivityPanel
   Icon: React.ComponentType<{ size?: number }>
@@ -92,15 +91,14 @@ const TOOL_ENTRIES: ActivityBarItem[] = [
   {
     id: 'scheduled-tasks',
     Icon: ActivityScheduledTasksIcon,
-    label: '定时调度',
+    label: '定时任务',
   },
   { id: 'data-sources', Icon: ActivityDataSourcesIcon, label: '数据源' },
 ]
 /** 工作模式 icons: each 做法 keeps the icon its former tool entry had. */
-const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number }>> = {
+const WORK_MODE_ICONS: Record<WorkModeEntry['mode'], React.ComponentType<{ size?: number }>> = {
   custom: IconList,
   writing: IconPencil,
-  publishing: ActivityArticlePublishingIcon,
   'ai-video': ActivityVideoCreationIcon,
   'part-edit': ActivityStructureIcon,
   'board-check': ActivityProductionIcon,
@@ -173,8 +171,8 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     if (
       activeRef.kind === 'local' &&
       activeTab &&
-      (activeTab.ownerAffair?.affairId ||
-        (activeTab.type === 'work-task' && isProjectAffairPath(activeTab.filePath)))
+      activeTab.type === 'work-task' &&
+      isProjectAffairPath(activeTab.filePath)
     )
       lastAffair.current = { path: activeRef.path, tab: activeTab.id }
   }, [activeRef, activeTab])
@@ -276,18 +274,14 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       useUIStore.getState().showProjectNav()
       return
     }
-    if (id === 'project-bot') {
-      useUIStore.getState().showPanel(id)
-      return
-    }
     if (agentPanelMode === 'center') setAgentPanelMode('right', 'user')
     if (id === 'files') return showProjectFiles()
-    if (agentPanelMode === 'center') useUIStore.getState().showPanel(id)
+    if (agentPanelMode === 'center' || promotionPanel(id))
+      useUIStore.getState().showPanel(id, 'user')
     else setActivePanel(id)
     if (
       id === 'handoffs' &&
       activeRef.kind === 'local' &&
-      !activeTab?.ownerAffair &&
       !isProjectAffairPath(activeTab?.filePath)
     ) {
       const last = lastAffair.current
@@ -295,10 +289,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       if (
         last?.path === activeRef.path &&
         tabs.tabs.some(
-          (t) =>
-            t.id === last.tab &&
-            (t.ownerAffair?.affairId ||
-              (t.type === 'work-task' && isProjectAffairPath(t.filePath))),
+          (t) => t.id === last.tab && t.type === 'work-task' && isProjectAffairPath(t.filePath),
         )
       )
         tabs.activateTab(last.tab)
@@ -312,6 +303,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   const projectTools = activeRef.kind === 'remote' || (hosting && workspaceType !== 'diary')
   // Keep the original sidebar sizing for existing custom spaces.
   const standard = useWorkspaceStore(isStandardProject) && hosting
+  const standardGeneral = standard && workspaceType === 'general'
   let gridClass = 'activity-grid'
   if (custom) gridClass += ' project-grid custom-project-grid'
   else if (activeRef.kind !== 'global') {
@@ -327,6 +319,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     WORK_MODE_ICONS,
     handleClick,
     workspaceType,
+    standardGeneral,
   )
   const { total } = useProjectBlockers()
   const { pending } = usePublishingHistory()
@@ -451,6 +444,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         id: 'app-development',
         Icon: IconMobile,
         label: 'App 开发',
+        recommended: !standardGeneral,
         hint: '查看项目中的产品功能与画面',
         active: nav && activeTab?.type === 'app-development',
         open: () => {
@@ -473,7 +467,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       entries.push({
         id: 'progress',
         label: '进度',
-        recommended: !fixedCompany,
+        recommended: !standardGeneral && !fixedCompany,
         Icon: IconHistory,
         hint:
           activeRef.kind === 'remote'
@@ -492,22 +486,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
       ) : undefined,
   })
-  const pendingBot = React.useContext(BotContext)?.snapshot?.pendingCount ?? 0
-  if (standard || activeRef.kind === 'remote')
-    entries.push({
-      badge:
-        pendingBot > 0 ? (
-          <span
-            className="activity-bar-badge"
-            role="status"
-            aria-label={pendingBot + ' 件督导事务待处理'}
-          >
-            {pendingBot > 99 ? '99+' : pendingBot}
-          </span>
-        ) : undefined,
-      ...panel({ id: 'project-bot', Icon: ActivityRolesIcon, label: '项目 Bot' }),
-      locked: true,
-    })
   if (projectTools)
     entries.push({
       id: 'new-terminal',
@@ -523,15 +501,30 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     ...panel({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' }),
     recommended: !fixedCompany,
   })
-  if (projectRef)
-    entries.push({
-      ...panel({ id: 'promotion', Icon: ActivityPromotionIcon, label: '宣发', hint: '项目宣发' }),
-      badge: pending ? (
-        <span className="activity-bar-badge" role="status" aria-label={pending + ' 项宣发待我处理'}>
-          {pending > 99 ? '99+' : pending}
-        </span>
-      ) : undefined,
-    })
+  if (projectRef) {
+    const icons = {
+      assets: ActivityFilesIcon,
+      topics: IconClock,
+      drafts: IconPencil,
+      publish: ActivityPromotionIcon,
+    }
+    for (const { id, panelId, name, label } of promotionStages)
+      entries.push({
+        ...panel({ id: panelId, Icon: icons[id], label: name, hint: label }),
+        recommended: false,
+        legacy: false,
+        badge:
+          id === 'publish' && pending ? (
+            <span
+              className="activity-bar-badge"
+              role="status"
+              aria-label={pending + ' 项投稿待我处理'}
+            >
+              {pending > 99 ? '99+' : pending}
+            </span>
+          ) : undefined,
+      })
+  }
   if (projectTools) entries.push(...hostingEntries)
   if (workspaceType === 'diary' && isPersonal) entries.push(diaryEntry({ id: '个性化' }))
   if (!legacy && workspaceType === 'electronics') {
@@ -579,8 +572,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       ['product-shape', '结构设计', ActivityStructureIcon],
       ['services', '后台', ActivityServicesIcon],
       ['cloud-services', '云服务', IconCloud],
-      ['scheduled-tasks', '定时调度', ActivityScheduledTasksIcon],
-      ['longterm', '周期值守', IconClock],
+      ['scheduled-tasks', '定时任务', ActivityScheduledTasksIcon],
     ] as const)
       entries.push({
         id,
@@ -593,7 +585,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       })
   }
   for (const item of TOOL_ENTRIES) {
-    if ((workspaceType === 'diary' || activeRef.kind === 'remote') && item.id === 'scheduled-tasks')
+    if (item.id === 'scheduled-tasks' && (activeRef.kind === 'remote' || hasDiarySchedule(entries)))
       continue
     entries.push({
       ...panel(item),
@@ -611,12 +603,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         ) : undefined,
     })
   }
-  if (root)
-    entries.push({
-      ...panel({ id: 'longterm', label: '周期值守', Icon: IconClock }),
-      legacy: false,
-      recommended: false,
-    })
   const showPlans =
     workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
   return (
@@ -628,7 +614,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
           root={root}
           note={
             activeRef.kind === 'remote'
-              ? '本地交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。'
+              ? '本地交办、App 开发、应用、后台、云服务、自定义能力、定时任务需要本地项目。'
               : undefined
           }
           className={gridClass}

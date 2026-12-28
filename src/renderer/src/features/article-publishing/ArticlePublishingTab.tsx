@@ -87,13 +87,6 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
   const committing = useWorkspaceStore((s) => s.committing)
   const conversationId = tab.articlePublishing && publishingTabConversation(tab.articlePublishing)
   const selected = useAgentStore((s) => s.activeConversationId === conversationId)
-  useLayoutEffect(() => {
-    if (current && !committing && scoped && tab.workspaceRef?.kind === 'local') {
-      const ui = useUIStore.getState()
-      ui.showPanel('promotion')
-      ui.setPromotionStage('publish')
-    }
-  }, [current, committing, scoped, tab.workspaceRef])
   const [bindingError, setBindingError] = useState('')
   useLayoutEffect(() => {
     const workspaceRef = tab.workspaceRef
@@ -450,7 +443,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
     setError(null)
     setNotice(null)
     try {
-      // The promotion '+' picker learns the platform and manuscript only at save time.
+      // Older unbound promotion tabs resolve the manuscript when saving.
       const binding =
         submission ??
         (fromPromotion && !revisionOf
@@ -535,10 +528,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       setAffair(result.data)
       setRevisionOf(null)
       if (startAfterSave) await executeTask(result.data)
-      else
-        setNotice(
-          '发布事务已保存到本机并通过复核；可在下方点击“开始执行”，关闭 Tab 或重启后也可从历史恢复。',
-        )
+      else setNotice('已保存并核对本地任务，尚未写入平台。可在下方开始执行，或稍后从历史记录恢复。')
     } catch (reason) {
       reportError(reason)
     } finally {
@@ -1004,6 +994,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
                 />
               </label>
               <p>
+                {platform === 'bilibili' && '此处发布图文动态。请先将口播脚本改写为动态正文。'}
                 Studio Agent
                 准备正文和图集，逐张核验。临时编辑现场不等于已保存草稿；页面丢失后停止恢复。提交结果未知时只核验，不重发。
               </p>
@@ -1023,7 +1014,8 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
                   onChange={(e) => setAllowWeiboPublish(e.target.checked)}
                 />
                 允许 Studio Agent 将《{preview?.title ?? '未选文章'}》提交一次到 UID{' '}
-                {platformAccountId || '未选账号'}（尚未完成真实提交验收）
+                {platformAccountId || '未选账号'}（{platformLabel}
+                尚未完成真实提交验收，公开提交前需本人确认）
               </label>
             </>
           ) : null}
@@ -1112,7 +1104,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
               ? '仅建立本地任务，启动后核验原草稿与平台结果。'
               : ['weibo', 'bilibili', 'jike'].includes(platform)
                 ? '保存的是本地任务，启动后由 Studio Agent 准备图文。'
-                : '可仅保存草稿，也可一次完成保存并启动。'}
+                : '仅保存本地任务不会写入平台草稿箱。'}
           </span>
           <button
             type="button"
@@ -1126,11 +1118,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
             }
             onClick={() => void saveTask(false)}
           >
-            {busy
-              ? '处理中…'
-              : ['weibo', 'bilibili', 'jike'].includes(platform) || platform === 'toutiao'
-                ? '仅保存任务'
-                : '仅保存草稿'}
+            {busy ? '处理中…' : '仅保存本地任务'}
           </button>
           <button
             type="button"
@@ -1203,7 +1191,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
         <div>
           <span>
             {['weibo', 'bilibili', 'jike'].includes(publishing.adapterId)
-              ? `${publishing.adapterId === 'bilibili' ? 'B站动态' : publishing.adapterId === 'jike' ? '即刻' : '微博'}（${publishing.composer?.allowPublish ? '已授权单次提交' : '只准备'}）`
+              ? `${publishing.adapterId === 'bilibili' ? 'B站动态' : publishing.adapterId === 'jike' ? '即刻' : '微博'}（${publishing.composer?.allowPublish ? '允许单次提交，启动时需本人确认' : '只准备'}）`
               : publishing.adapterId === 'xiaohongshu'
                 ? '小红书'
                 : publishing.adapterId === 'juejin'

@@ -175,7 +175,7 @@ try {
     await p.waitForFunction((w) => innerWidth === w, width)
     const menu = await dialog.boundingBox()
     const trigger = await p.locator('.cclink-account-trigger').boundingBox()
-    const bot = await p.locator('[aria-label="主机 Bot"]').boundingBox()
+    const bot = await p.locator('.app-topbar-right [aria-label="项目 Bot"]').boundingBox()
     const chat = await p.locator('.app-topbar-agent-actions').boundingBox()
     for (const group of [bot, chat]) {
       assert.ok(
@@ -204,7 +204,9 @@ try {
   }
   await p.keyboard.press('Tab')
   assert.ok(
-    await p.locator('[aria-label="主机 Bot"]').evaluate((el) => el === document.activeElement),
+    await p
+      .locator('.app-topbar-conversation-list')
+      .evaluate((el) => el === document.activeElement),
   )
   await account(s).click()
   await dialog.getByRole('button', { name: 'CCLink', exact: true }).click()

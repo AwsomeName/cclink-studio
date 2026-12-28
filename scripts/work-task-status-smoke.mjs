@@ -6,7 +6,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { makeHome } from './diary-acceptance-lib.mjs'
-import { openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 
 await mkdir('.cache', { recursive: true })
 const root = await mkdtemp(resolve('.cache/work-task-status-'))
@@ -134,23 +134,20 @@ try {
   async function checkWorkNotifications(title) {
     const result = await session.page.evaluate(
       async ({ folder, title }) => {
-        const { workTask, ownerRuntime } = window.cclinkStudio
-        const owner = await ownerRuntime.snapshot()
+        const { workTask } = window.cclinkStudio
         const changes = []
         const unsubscribe = workTask.onChanged((root) => changes.push(root))
         try {
-          const duty = await workTask.createLongterm({
+          const duty = await workTask.create({
             title,
             folder,
-            duty: '检查任务文件',
-            resources: ['任务'],
-            schedule: { kind: 'daily', time: '09:00', timezone: 'Asia/Shanghai' },
-            rules: [],
-            trialRun: false,
+            mode: 'writing',
+            resources: [],
+            goal: '检查任务文件',
           })
           // A second IPC round trip lets all notifications of the write reach this renderer.
-          await workTask.listLongterm()
-          return { duty, owner, changes }
+          await workTask.list()
+          return { duty, changes }
         } finally {
           unsubscribe()
         }
@@ -158,21 +155,14 @@ try {
       { folder: relative(project, dirname(success.path)), title },
     )
     assert.ok(result.duty.success, result.duty.error)
-    assert.equal(result.duty.data.problem, null)
-    assert.deepEqual(result.owner.busy, [])
     assert.deepEqual(result.changes, [project])
     console.log('PASS one change notification for', title)
     return result.duty
   }
-  const duty = await checkWorkNotifications('深层周期检查')
-  await openPanelCommand(page, '打开周期值守')
-  await page
-    .locator('.work-task-sidebar[aria-label="周期值守"]')
-    .getByText('深层周期检查')
-    .waitFor()
-  console.log('PASS deep recurring task in sidebar')
-  await (await sidebarEntry(page, '文章发布')).click()
-  await page.locator('.work-task-tree-task').filter({ hasText: publishing.title }).click()
+  const duty = await checkWorkNotifications('深层工作检查')
+  await (await sidebarEntry(page, '交办')).click()
+  await page.getByRole('button', { name: '刷新交办', exact: true }).first().click()
+  await page.locator('[data-project-affair] button').filter({ hasText: publishing.title }).click()
   await page
     .locator('.publishing-top')
     .getByText(/发布状态待核对/)
@@ -187,7 +177,7 @@ try {
     .waitFor()
   console.log('PASS missing publishing link and missing Git receipt')
   async function confirm(task, selector, label) {
-    await sidebar.locator('.work-task-tree-task').filter({ hasText: task.title }).click()
+    await sidebar.locator('.work-task-tree-task').getByText(task.title, { exact: true }).click()
     const view = page.locator('.work-task-view:visible')
     await view.getByRole('button', { name: '确认并提交', exact: true }).click()
     const step = view.locator('.work-task-steps li.' + selector).filter({ hasText: label })
@@ -206,9 +196,9 @@ try {
   )
   await session.close()
   await session.launch(env)
-  const duties = await session.page.evaluate(() => window.cclinkStudio.workTask.listLongterm())
+  const duties = await session.page.evaluate(() => window.cclinkStudio.workTask.list())
   assert.ok(duties.success, duties.error)
-  assert.ok(duties.data.some((item) => item.path === duty.data.snapshot.path && !item.error))
+  assert.ok(duties.data.some((item) => item.path === duty.data.path && !item.error))
   assert.equal((await read(failure)).git.state, 'failed')
   assert.equal((await read(success)).git.commit, hash)
   assert.equal(await readFile(publishing.path, 'utf8'), publishing.content)

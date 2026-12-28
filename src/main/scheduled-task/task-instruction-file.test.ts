@@ -18,6 +18,7 @@ import type { WorkspaceStateService } from '../workspace/workspace-state-service
 import { accessDiaryDocument } from '../workspace/personal-diary-files'
 import { diaryScope } from '../git/sync-diary'
 import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
+import { parseSaveScheduledTaskInput } from '../../shared/scheduled-task/scheduled-task-schema'
 import { ScheduledTaskService } from './scheduled-task-service'
 import {
   parseTaskInstructionPointer,
@@ -146,6 +147,60 @@ describe('task instructions in Markdown files', () => {
     for (const path of ['定时任务/../x.md', '/etc/x.md', '别处/x.md', '定时任务/a/b.md'])
       expect(parseTaskInstructionPointer(taskInstructionPointer(path))).toBeNull()
   })
+
+  it.each([true, false])(
+    'rejects a stale plain save after enabled changes from %s',
+    async (enable) => {
+      const service = create()
+      await service.load()
+      const { definition } = (await service.save(input({ enable }))).task!
+      const taskId = definition.id
+      const changed = await service.setEnabled({
+        workspacePath: workspace,
+        taskId,
+        enabled: !enable,
+      })
+      expect(changed.task?.activation.enabled).toBe(!enable)
+      const stale = input({
+        taskId,
+        enable,
+        expectedEnabled: enable,
+        expectedRevision: definition.revision,
+        title: '过期改名',
+      })
+      expect(await service.save(parseSaveScheduledTaskInput(stale))).toMatchObject({
+        success: false,
+        error: { code: 'SCHEDULED_TASK_REVISION_CONFLICT' },
+      })
+      expect((await service.list(workspace)).tasks[0]).toMatchObject({
+        definition: { title: definition.title },
+        activation: { enabled: !enable },
+      })
+      const current = parseSaveScheduledTaskInput({
+        ...stale,
+        title: '改名',
+        enable: !enable,
+        expectedEnabled: !enable,
+      })
+      expect((await service.save(current)).task).toMatchObject({
+        definition: { id: taskId, title: '改名', source: 'shared' },
+        activation: { enabled: !enable },
+      })
+    },
+  )
+  it.each(['检查go.work', '检查reports.longterm'])(
+    'stores %s in ordinary Markdown',
+    async (title) => {
+      const service = create()
+      await service.load()
+      const { definition } = (
+        await service.save(input({ title, definitionSource: 'local', enable: false }))
+      ).task!
+      expect(definition.title).toBe(title)
+      expect(definition.instructionFile).not.toMatch(/\.(work|longterm)\.md$/i)
+      expect((await read(definition.instructionFile!)).trim()).toBe(definition.instruction)
+    },
+  )
 
   it('moves an existing task once, keeps it enabled and follows later edits to the file', async () => {
     await putTask(stored())
@@ -299,15 +354,69 @@ describe('task instructions in Markdown files', () => {
     expect(await read(`.cclink-studio/scheduled-tasks/${task.id}.md.bak`)).toBe('总结这一周。\n')
   })
 
-  it('keeps 周期值守 defined by its own file', async () => {
+  it('edits an enabled legacy registration without the archive or any change of identity', async () => {
     const instruction =
       '这是 CCLink Studio 周期值守「巡检」（任务文件 长期/巡检.longterm.md）。\n职责：检查'
     const service = create()
     await service.load()
-    await service.save(input({ instruction }))
-    const task = (await service.list(workspace)).tasks[0].definition
+    const original = (await service.save(input({ instruction }))).task!
+    const snapshot = (await service.list(workspace)).tasks[0]
+    expect(snapshot.activation.nextRunAt).toBe(original.activation.nextRunAt)
+    const task = snapshot.definition
     expect(task.instruction).toBe(instruction)
+    run.mockResolvedValue({ artifact: { relativePath: '周报/巡检.md', bytes: 12, sha256: 'abc' } })
+    await service.startRuntime({} as never)
+    try {
+      const result = await service.runNow({ workspacePath: workspace, taskId: task.id })
+      expect(result.success).toBe(true)
+      await vi.waitFor(
+        async () =>
+          expect((await service.listRuns(workspace, task.id)).runs[0]).toMatchObject({
+            status: 'completed',
+            id: result.run!.id,
+          }),
+        { timeout: 30000 },
+      )
+    } finally {
+      await service.stopRuntime()
+    }
+    const before = await service.listRuns(workspace, task.id)
+    const edited = await service.save(
+      input({
+        instruction,
+        taskId: task.id,
+        title: '改名',
+        expectedRevision: task.revision,
+        enable: original.activation.enabled,
+      }),
+    )
+    expect(edited.task).toMatchObject({
+      definition: { id: task.id, title: '改名', source: 'shared', instruction },
+      activation: { enabled: true },
+    })
+    expect(await service.listRuns(workspace, task.id)).toEqual(before)
     expect(task.instructionFile).toBeUndefined()
+    for (const enabled of [false, true]) {
+      const result = await service.setEnabled({
+        workspacePath: workspace,
+        taskId: task.id,
+        enabled,
+        expectedSource: task.source,
+        expectedExecutionDigest: edited.task!.definition.executionDigest,
+      })
+      expect(result.task?.activation.enabled).toBe(enabled)
+    }
+    expect(
+      (
+        await service.delete({
+          workspacePath: workspace,
+          taskId: task.id,
+          expectedRevision: edited.task!.definition.revision,
+        })
+      ).success,
+    ).toBe(true)
+    expect((await service.list(workspace)).tasks).toEqual([])
+    expect(await service.listRuns(workspace, task.id)).toEqual(before)
     await expect(access(join(workspace, '定时任务'))).rejects.toThrow()
   })
 })

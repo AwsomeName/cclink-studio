@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type { VideoContext } from '../agent-conversations/bound-tab-context'
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { ScreenPreview, Evidence } from './VideoFraming'
 import { VideoCanvasFraming } from './VideoCanvasFraming'
@@ -46,6 +47,7 @@ import { useUIStore } from '../../stores/ui-store'
 import './video-studio.css'
 
 interface Props {
+  reportContext?: (context: VideoContext) => void
   project: MediaProject
   versionId: string
   isActiveTab: boolean
@@ -132,6 +134,7 @@ function buildEffectiveOutline(settings: VideoSettings, scenes: MediaProjectScen
 
 export function VideoEditor({
   project: p,
+  reportContext,
   versionId,
   isActiveTab,
   directory,
@@ -217,6 +220,32 @@ export function VideoEditor({
     ? Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start)))
     : 0
   const globalTime = rounded(before + cursor)
+  useLayoutEffect(() => {
+    if (isActiveTab && slice.id === versionId)
+      reportContext?.({
+        title: p.title,
+        projectId: p.id,
+        versionId: slice.id,
+        versionLabel: slice.label,
+        platform,
+        aspectRatio: ratio,
+        scene: scene ? { id: scene.id, number: index + 1 } : undefined,
+        seconds: globalTime,
+      })
+  }, [
+    isActiveTab,
+    reportContext,
+    p.id,
+    p.title,
+    slice.id,
+    slice.label,
+    versionId,
+    platform,
+    ratio,
+    scene,
+    index,
+    globalTime,
+  ])
 
   const review = (s: MediaProjectScene) => {
     const start = s.clip?.start ?? 0
@@ -800,7 +829,7 @@ export function VideoEditor({
                             type="button"
                             className="video-icon-btn"
                             title="引用到右侧 Agent"
-                            onClick={() => void citeFile(root, a.path)}
+                            onClick={() => void citeFile(root, a.path, p.id, slice.id)}
                           >
                             @
                           </button>
@@ -973,6 +1002,8 @@ export function VideoEditor({
                       disabled={disabled || dirty || !!missing.length}
                       onClick={() =>
                         void suggestRecordingCut(root, directory, !!options.summary, {
+                          projectId: p.id,
+                          versionId: slice.id,
                           versionLabel: slice.label,
                           focusHint: `${platformShortLabel(platform)} ${ratio}`,
                         })
@@ -1043,7 +1074,9 @@ export function VideoEditor({
                   <div className="video-control-footer">
                     <button
                       type="button"
-                      onClick={() => void citeFile(root, directory + '/video-project.json')}
+                      onClick={() =>
+                        void citeFile(root, directory + '/video-project.json', p.id, slice.id)
+                      }
                     >
                       @ 工程交给 Agent
                     </button>
@@ -1411,6 +1444,8 @@ export function VideoEditor({
               void askVideoAgent({
                 root,
                 directory,
+                projectId: p.id,
+                versionId: slice.id,
                 versionLabel: slice.label,
                 viewMode: 'outline',
                 focusHint: `${effectiveOutline.chapters.length} 幕大纲`,
@@ -1795,6 +1830,8 @@ export function VideoEditor({
                         void askVideoAgent({
                           root,
                           directory,
+                          projectId: p.id,
+                          versionId: slice.id,
                           versionLabel: slice.label,
                           viewMode: 'video',
                           focusHint: `第 ${index + 1} 段 (${globalTime}s)`,

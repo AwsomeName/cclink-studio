@@ -29,7 +29,7 @@ export function LocalFileBar({
       </button>
       <span title={path}>
         {remote ? '本机文件 · 仅此电脑可见，未上传到远程主机 · ' : ''}
-        {/\.(work|longterm)\.md$/i.test(path) ? '当前项目外，以普通 Markdown 打开 · ' : ''}
+        {/\.work\.md$/i.test(path) ? '当前项目外，以普通 Markdown 打开 · ' : ''}
         {path}
         {!collapsed && editable && ' · 项目外首次保存需确认'}
       </span>

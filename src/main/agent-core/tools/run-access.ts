@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path'
 import { toolBelongsToScope } from '../runtime/scope'
 import type { CloudWorkspaceInput } from '../../../shared/ipc/cloud-services'
 import type { PermissionMode, ToolExecutionContext } from './types'
-import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { isOwnerConversationId } from '../../../shared/legacy-owner'
 
 /** One host-issued turn. Never derive authority from tool arguments or backend inventory. */
 export function isScopedRun(c: ToolExecutionContext) {
@@ -43,16 +43,15 @@ export function localFileWorkspace(c: ToolExecutionContext | undefined, paths: r
 }
 
 export function isInteractiveRun(c?: ToolExecutionContext) {
-  if (!c || isScopedRun(c) || c.ownerExecutionId || c.ownerSession?.affairId || c.ownerAllowedTools)
-    return false
-  return (
-    hasFullLocalAccess(c) ||
-    !(
-      c.ownerSession ||
-      c.ownerDeskFiles ||
-      (c.conversationId && isOwnerConversationId(c.conversationId))
-    )
+  if (
+    !c ||
+    isScopedRun(c) ||
+    c.ownerExecutionId ||
+    c.ownerSession ||
+    isOwnerConversationId(c.conversationId)
   )
+    return false
+  return !c.ownerDeskFiles || hasFullLocalAccess(c)
 }
 
 /** Interactive tools that only work inside a host-bound local project, in any permission mode. */
@@ -85,10 +84,9 @@ export function directToolTarget(name: string) {
 }
 
 export function canUseTool(c: ToolExecutionContext, name: string) {
+  if (isOwnerConversationId(c.conversationId)) return false
   if (c.agentScope && !toolBelongsToScope(name, c.agentScope))
     return c.agentScope.kind === 'browser' && name === 'WebFetch'
-  if (c.ownerSession && (name === 'reminder_save' || name === 'reminder_list'))
-    return isInteractiveRun(c)
   const target = directToolTarget(name)
   return (
     !target ||

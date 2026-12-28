@@ -39,7 +39,6 @@ import { MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
 import { useProductComposerHints } from '../../features/app-development/product-workspace'
 import { parsePastedText } from '../../features/agent-conversations/pasted-text'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
-import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
@@ -73,7 +72,7 @@ import { useRuntimeQuotaStore } from '../../features/runtime-quota/runtime-quota
 import { localModelRuntimeKeyOf, type LocalModelRuntimeKey } from '@shared/agent-model'
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
-import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
+import type { AgentSkillRef } from '@shared/agent-skill'
 import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   supportsAgentImages,
@@ -92,7 +91,6 @@ import { recordConversationNavigation } from '../../features/diagnostics/convers
 import { APP_VERSION } from '../../app-metadata'
 import { useToastStore } from '../common/Toast'
 import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
-import { useAgentRoles } from '../../features/agent-profiles/use-agent-profiles'
 import { useAgentSkills } from '../../features/agent-skills/use-agent-skills'
 import { useAgentNativeCommands } from '../../features/agent-conversations/use-agent-commands'
 import {
@@ -102,11 +100,6 @@ import {
   resolveStudioCommand,
   type StudioAgentCommandId,
 } from '@shared/agent-command'
-import {
-  applyAgentRoleToConversation,
-  getApplyAgentRoleError,
-} from '../../features/agent-roles/agent-role-actions'
-import { buildAgentConversationTimeline } from '../../features/agent-roles/AgentConversationTimeline'
 import { type AgentPanelActivityModel, type AgentPanelTimelineItem } from './agent-panel-view'
 import { localAgentStatus } from './local-agent-status'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
@@ -257,7 +250,6 @@ export function LocalAgentPanelController({
   const loadDataSources = useDataSourceStore((s) => s.loadSources)
   const loadSavedQueries = useDataSourceStore((s) => s.loadSavedQueries)
   const showToast = useToastStore((s) => s.show)
-  const { roles, error: rolesError } = useAgentRoles()
   const { skills: availableSkills, error: skillsError } = useAgentSkills()
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const focusedTabConversationRef = useRef<string | null>(null)
@@ -417,8 +409,6 @@ export function LocalAgentPanelController({
         ? `persisted-browser:${activeBrowserTabId}:${currentPublishingBinding.affairId}:${currentPublishingBinding.attemptId}:g${currentPublishingBinding.executionGeneration}:${conversationId}`
         : `article-publishing:${activePublishingAffairId}:${conversationId}`
     if (focusedTabConversationRef.current === bindingKey) return
-    // Keep a feature conversation open when the user changes the workbench Tab.
-    if (isOwnerConversationId(activeConversationId)) return
     const conversation = useAgentStore.getState().conversations[conversationId]
     if (!conversation) {
       createConversation({
@@ -557,20 +547,6 @@ export function LocalAgentPanelController({
       !activeTabConversationTask,
   )
   const settingsLoading = useSettingsStore((s) => s.loading)
-  const handleRoleChange = useCallback(
-    async (role: AgentRoleSummary) => {
-      const conversation = useAgentStore.getState().conversations[activeConversationId]
-      if (!conversation) return
-      const result = await applyAgentRoleToConversation(conversation.id, {
-        roleId: role.roleId,
-        version: role.version,
-      })
-      const failure = getApplyAgentRoleError(result)
-      showToast(failure ?? `当前会话已切换为「${role.label}」`, failure ? 'error' : 'success')
-    },
-    [activeConversationId, showToast],
-  )
-
   const handleOpenAgentSettings = useCallback(() => {
     openTab({ type: 'settings', title: 'Agent 设置', icon: '⚙️', settingsSection: 'agent' })
   }, [openTab])
@@ -712,16 +688,13 @@ export function LocalAgentPanelController({
 
   useEffect(() => {
     if (pinnedId) return
-    const active = activeConversation
-    // Bot desks and affairs are selected by their own entry, outside the project list.
-    if (active && !active.archivedAt && isOwnerConversationId(activeConversationId)) return
     const id = ensureProjectConversation(activeWorkspaceRef)
     if (id !== activeConversationId)
       recordConversationNavigation(
         'panel-fallback',
         activeWorkspaceRef,
         activeConversationId,
-        active,
+        activeConversation,
         id,
       )
   }, [pinnedId, activeConversationId, activeWorkspaceRef, activeConversation])
@@ -975,10 +948,6 @@ export function LocalAgentPanelController({
   const mountedResources = activeConversation?.mountedResources ?? []
   const pendingImages = activeConversation?.pendingImages ?? []
   const mountedSkills = activeConversation?.mountedSkills ?? []
-  const activeRoleRef = activeConversation?.configuration.roleRef
-  const activeRole = roles.find(
-    (role) => role.roleId === activeRoleRef?.roleId && role.version === activeRoleRef.version,
-  )
   const imageUnavailableReason = !supportsAgentImages(
     activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
     // Bot steps on agy are text-only.
@@ -1135,46 +1104,23 @@ export function LocalAgentPanelController({
     lastCost === null
 
   useEffect(() => {
-    if (rolesError) showToast(`角色列表加载失败: ${rolesError}`, 'error')
-  }, [rolesError, showToast])
-
-  useEffect(() => {
     if (skillsError) showToast(`Skill 列表加载失败: ${skillsError}`, 'error')
   }, [showToast, skillsError])
 
-  const labelRole = (roleId: string, version: number): string =>
-    roles.find((role) => role.roleId === roleId && role.version === version)?.label ??
-    `${roleId}@${version}`
   const timeline: AgentPanelTimelineItem[] = isStartConversation
     ? []
-    : buildAgentConversationTimeline(
-        messages.filter((message) => message !== inlineFailure && message.id !== 'welcome'),
-        activeConversation?.configurationEvents ?? [],
-      ).map((item) =>
-        item.kind === 'message'
-          ? {
-              kind: 'message' as const,
-              id: item.value.id,
-              message: item.value,
-              conversationId: activeConversationId,
-              workspaceKey: activeConversation?.runtime.workspaceRef
-                ? workspaceRefKey(activeConversation.runtime.workspaceRef)
-                : null,
-            }
-          : {
-              kind: 'status' as const,
-              timestamp: item.timestamp,
-              id: item.value.id,
-              label: `角色已从「${labelRole(
-                item.value.fromRoleRef.roleId,
-                item.value.fromRoleRef.version,
-              )}」切换为「${labelRole(
-                item.value.toRoleRef.roleId,
-                item.value.toRoleRef.version,
-              )}」`,
-              detail: `配置 #${item.value.configurationRevision}`,
-            },
-      )
+    : messages
+        .filter((message) => message !== inlineFailure && message.id !== 'welcome')
+        .sort((left, right) => left.timestamp - right.timestamp)
+        .map((message) => ({
+          kind: 'message',
+          id: message.id,
+          message,
+          conversationId: activeConversationId,
+          workspaceKey: activeConversation.runtime.workspaceRef
+            ? workspaceRefKey(activeConversation.runtime.workspaceRef)
+            : null,
+        }))
 
   const permissionModels = studioToolPermissions(pendingConfirmations)
 
@@ -1416,16 +1362,6 @@ export function LocalAgentPanelController({
                 ]
               })()
             : []),
-          ...(!activeRole
-            ? [
-                {
-                  id: 'role-unavailable',
-                  tone: 'error' as const,
-                  title: '当前角色不可用',
-                  detail: '请选择可用角色后再发送消息。',
-                },
-              ]
-            : []),
           ...(backendState === 'error' && !browserFailure && contextCompaction.status !== 'failed'
             ? [
                 {
@@ -1491,7 +1427,7 @@ export function LocalAgentPanelController({
           onChange: handleInputChange,
           onSubmit: handleSubmit,
           onStop: handleAbort,
-          available: Boolean(activeRole),
+          available: true,
           hasContent: Boolean(resolveAgentMessageText(input, mountedResources, pendingImages)),
           running: loading,
           compacting: contextCompacting,
@@ -1600,9 +1536,6 @@ export function LocalAgentPanelController({
                 }),
               }
             })(),
-            roleRef: activeRoleRef,
-            roles,
-            onRoleChange: (role) => void handleRoleChange(role),
             ...permission,
             activePermissionMode:
               activeConversation.runPermission?.runId === activeConversation.activeRunId

@@ -75,7 +75,8 @@ it('allows a manual refresh without a watcher and rebuilds after the unwatched g
 
 it('combines the initial traversal and consumes only dirty entries including changes arriving during reads', async () => {
   const a = join(root, 'one.work.md'),
-    b = join(root, 'two.longterm.md')
+    b = join(root, 'two.work.md')
+  await writeFile(join(root, 'archive.longterm.md'), '旧档')
   await Promise.all([a, b, join(root, 'README.md')].map((p) => writeFile(p, '资料')))
   const initial = await collect()
   expect(initial.check).toMatchObject({ files: 3, directories: 2 })

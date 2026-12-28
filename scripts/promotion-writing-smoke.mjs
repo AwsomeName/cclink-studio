@@ -1,5 +1,6 @@
 // Run with node scripts/promotion-writing-smoke.mjs after pnpm build.
 import assert from 'node:assert/strict'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { cp, mkdtemp, mkdir, realpath, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -52,9 +53,7 @@ try {
     await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
     await page.getByRole('button', { name: /打开已有项目/ }).click()
     await active(path)
-    const entry = page.locator('.activity-bar').getByRole('button', { name: '宣发', exact: true })
-    if ((await entry.getAttribute('aria-pressed')) !== 'true') await entry.click()
-    await page.getByRole('button', { name: '主题多平台写稿' }).click()
+    await (await sidebarEntry(page, '多平台写稿')).click()
     await page.locator('.pw-current').waitFor()
   }
   await openProject(project)
@@ -166,7 +165,7 @@ try {
   assert.equal(await s.app.evaluate(({ dialog }) => dialog.keepEditingChecked), true)
   assert.equal(await page.locator('.pw-body').inputValue(), 'B站未保存正文')
   const openPublication = async (platform, path, input) => {
-    await page.getByRole('button', { name: '分平台投稿管理' }).click()
+    await (await sidebarEntry(page, '投稿管理')).click()
     await page.locator('.submission-platforms [aria-label="' + platform + '"]').click()
     await s.pickDirectory(path)
     await page.locator('.submission-choices [aria-label="选择文件夹"]').click()

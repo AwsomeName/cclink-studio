@@ -13,24 +13,15 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { OwnerToolAuthority } from '../tools/owner-tool-policy'
-import {
-  macDeskProjectInstructions,
-  macOwnerCommandPolicy,
-  macOwnerShell,
-  runMacOwnerCommand,
-} from './macos-owner-command'
-import { verifyCodexCommandSandbox } from './owner-command-sandbox'
+import type { CommandScope } from './owner-command-sandbox'
+import { macOwnerCommandPolicy, macOwnerShell, runMacOwnerCommand } from './macos-owner-command'
+import { verifyCodexCommandSandbox } from './command-sandbox-test-helper'
 import { CodexAppServer } from './codex-app-server'
 
-const authority = (cwd: string, protectedPaths: string[]): OwnerToolAuthority => ({
-  ownerId: 'bot',
-  level: 'full',
+const authority = (cwd: string, protectedPaths: string[]): CommandScope => ({
   cwd,
-  project: cwd,
   writable: [cwd],
   protected: protectedPaths,
-  externalEvidence: false,
 })
 
 it.skipIf(process.platform === 'win32')(
@@ -137,14 +128,13 @@ it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
       await mkdir(readOnly)
       for (const p of [marker, schedule]) await writeFile(p, 'intact')
       const auth = authority(cwd, [marker, schedule])
-      auth.affairId = 'test'
       auth.deskFiles = { workspace: cwd, readRoots: [readOnly], deniedRoots: [] }
       const policy = macOwnerCommandPolicy(auth, process.env)
       const probe = (rule = '') =>
         verifyCodexCommandSandbox(
           (argv) => runMacOwnerCommand({ ...policy, profile: policy.profile + '\n' + rule }, argv),
           marker,
-          auth,
+          { cwd, writeProbes: [schedule, readOnly] },
         )
       expect(await probe()).toBe(true)
       const grantWrite = (p: string) => '(allow file-write* (subpath ' + JSON.stringify(p) + '))'
@@ -250,13 +240,9 @@ it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
         CODEX_HOME: undefined,
       })
       const run = (argv: string[]) => runMacOwnerCommand(policy, argv)
-      expect(await verifyCodexCommandSandbox(run, marker, { cwd, affairId: 'affair' })).toBe(true)
-      await writeFile(join(cwd, 'AGENTS.md'), 'base instructions')
-      await writeFile(join(cwd, 'AGENTS.override.md'), 'override instructions')
-      expect(await macDeskProjectInstructions(cwd, { project_doc_max_bytes: 8 }, run)).toBe(
-        'override',
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd, writeProbes: [schedule] })).toBe(
+        true,
       )
-      expect(await macDeskProjectInstructions(cwd, { project_doc_max_bytes: 0 }, run)).toBe('')
       await symlink(privateDir, join(cwd, 'link'))
       await writeFile(
         join(cwd, 'report.js'),

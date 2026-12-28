@@ -16,6 +16,7 @@ interface ScheduledTaskProjection {
   errorByWorkspace: Record<string, ScheduledTaskFailure | null>
   issuesByWorkspace: Record<string, ScheduledTaskDefinitionIssue[]>
   runsByTask: Record<string, ScheduledTaskRun[]>
+  upsert(workspacePath: string, task: ScheduledTaskSnapshot): void
   load(workspacePath: string): Promise<void>
   save(input: SaveScheduledTaskInput): Promise<ScheduledTaskSnapshot>
   delete(workspacePath: string, taskId: string, expectedRevision: number): Promise<void>
@@ -28,7 +29,7 @@ interface ScheduledTaskProjection {
   cancelRun(workspacePath: string, runId: string): Promise<ScheduledTaskRun>
 }
 
-export const useScheduledTaskStore = create<ScheduledTaskProjection>((set) => ({
+export const useScheduledTaskStore = create<ScheduledTaskProjection>((set, get) => ({
   tasksByWorkspace: {},
   loadingByWorkspace: {},
   errorByWorkspace: {},
@@ -56,6 +57,14 @@ export const useScheduledTaskStore = create<ScheduledTaskProjection>((set) => ({
     }))
   },
 
+  upsert: (workspacePath, task) =>
+    set((state) => ({
+      tasksByWorkspace: {
+        ...state.tasksByWorkspace,
+        [workspacePath]: upsertTask(state.tasksByWorkspace[workspacePath] ?? [], task),
+      },
+      errorByWorkspace: { ...state.errorByWorkspace, [workspacePath]: null },
+    })),
   save: async (input) => {
     const result = await window.cclinkStudio.scheduledTasks.save(input)
     if (!result.success || !result.task) {
@@ -69,16 +78,7 @@ export const useScheduledTaskStore = create<ScheduledTaskProjection>((set) => ({
       }
       throw new Error(result.error?.message ?? '定时任务保存失败')
     }
-    set((state) => ({
-      tasksByWorkspace: {
-        ...state.tasksByWorkspace,
-        [input.workspacePath]: upsertTask(
-          state.tasksByWorkspace[input.workspacePath] ?? [],
-          result.task!,
-        ),
-      },
-      errorByWorkspace: { ...state.errorByWorkspace, [input.workspacePath]: null },
-    }))
+    get().upsert(input.workspacePath, result.task)
     return result.task
   },
 
@@ -124,13 +124,7 @@ export const useScheduledTaskStore = create<ScheduledTaskProjection>((set) => ({
     if (!result.success || !result.task) {
       throw new Error(result.error?.message ?? '定时任务状态更新失败')
     }
-    set((state) => ({
-      tasksByWorkspace: {
-        ...state.tasksByWorkspace,
-        [workspacePath]: upsertTask(state.tasksByWorkspace[workspacePath] ?? [], result.task!),
-      },
-      errorByWorkspace: { ...state.errorByWorkspace, [workspacePath]: null },
-    }))
+    get().upsert(workspacePath, result.task)
     return result.task
   },
 

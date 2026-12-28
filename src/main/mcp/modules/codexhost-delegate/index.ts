@@ -1,5 +1,5 @@
 import { DelegationRefusal } from '../../../session-delegation/delegation'
-import { isOwnerConversationId } from '../../../../shared/owner/profile'
+import { isOwnerConversationId } from '../../../../shared/legacy-owner'
 import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { isInteractiveRun } from '../../../agent-core/tools/run-access'
 

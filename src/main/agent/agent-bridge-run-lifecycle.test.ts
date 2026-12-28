@@ -7,11 +7,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as claudeEnvironment from '../agent-core/runtime/claude-process-environment'
-import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
 import { LocalClaudeCodeBackend } from '../agent-core/backends/local-claude-code-backend'
-import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
-import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
 import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
 import { agentIpcEvents, parseAgentExternalRunEvent } from '../../shared/ipc/agent'
@@ -396,180 +392,6 @@ describe('AgentBridge run lifecycle', () => {
       expect(bridge.getRunStatus(id, 'source')?.status).toBe('succeeded')
       expect(send.mock.calls.filter(([channel]) => channel === 'agent:complete')).toHaveLength(1)
     } finally {
-      await bridge.destroy()
-    }
-  })
-
-  it('waits for pending Claude startup before releasing the old desk grant', async () => {
-    let finishPreparation!: () => void
-    const hold = new Promise<void>((resolve) => {
-      finishPreparation = resolve
-    })
-    const preparing = vi
-      .spyOn(claudeEnvironment, 'prepareClaudeConfigDirectory')
-      .mockReturnValueOnce(hold)
-    const { bridge } = createBridge({ cancelForRun: vi.fn() })
-    const workspace = await realpath(claudeConfigDir)
-    const ownerId = 'acad7b32-0450-491d-8832-641dfc6b6098'
-    const id = 'owner-desk-' + ownerId
-    bridge.setOwnerIdentity(
-      new OwnerIdentityContext({
-        profile: async () => ({ id: ownerId, status: 'active', name: '研究员', duty: '' }) as never,
-        description: async () => '',
-        memory: async () => ({ text: '', used: [] }),
-        role: () => undefined,
-        deskFiles: async () => ({
-          workspace,
-          readRoots: [join(workspace, 'report')],
-          deniedRoots: [],
-        }),
-      }),
-    )
-    try {
-      const run = bridge.sendMessage('查看报告', id, {
-        runId: 'run-handoff',
-        workspaceRef: { kind: 'local', path: workspace },
-      })
-      await vi.waitFor(() => expect(preparing).toHaveBeenCalled())
-      const release = bridge.releaseOwnerDesk(id)
-      await new Promise((resolve) => setImmediate(resolve))
-      expect(bridge.getRunStatus(id, 'run-handoff')?.status).toBe('cancelling')
-      finishPreparation()
-      await Promise.all([run, release])
-      expect(queryMock).not.toHaveBeenCalled()
-      expect(bridge.getRunStatus(id, 'run-handoff')?.status).toBe('cancelled')
-    } finally {
-      finishPreparation()
-      preparing.mockRestore()
-      await bridge.destroy()
-    }
-  })
-
-  it('passes the bound desk identity and physical project root to native Codex compaction', async () => {
-    const store = new AgentRuntimeStateStore()
-    const { bridge } = createBridge({ cancelForRun: vi.fn() }, store)
-    const workspace = await realpath(claudeConfigDir)
-    const workspaceKey = workspace + '/.'
-    const ownerId = 'acad7b32-0450-491d-8832-641dfc6b6098'
-    const id = 'owner-desk-' + ownerId
-    const files = { workspace, readRoots: [join(workspace, 'report')], deniedRoots: [] }
-    bridge.setOwnerIdentity(
-      new OwnerIdentityContext({
-        deskFiles: async () => files,
-        profile: async () => undefined,
-        role: () => undefined,
-        description: async () => '',
-        memory: async () => ({ text: '', used: [] }),
-      }),
-    )
-    const compact = vi.spyOn(LocalCodexBackend.prototype, 'compact').mockResolvedValue()
-    try {
-      const configuration = createDefaultAgentConversationConfiguration()
-      bridge.restoreConversation(id, null, configuration, null, [], { kind: 'codex' })
-      const fingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
-      await store.rememberSession({
-        conversationId: id,
-        sessionId: 'codex-thread',
-        compatibilityFingerprint: fingerprint,
-        workspaceKey,
-        runtimeBindingKey: 'codex',
-        updatedAt: Date.now(),
-      })
-      await bridge.compactConversation(id, {
-        runId: 'compact-desk',
-        sessionId: 'codex-thread',
-        configuration,
-        sessionCompatibilityFingerprint: fingerprint,
-        workspaceRef: { kind: 'local', path: workspaceKey },
-      })
-      expect(compact).toHaveBeenCalledWith(
-        undefined,
-        expect.objectContaining({
-          conversationId: id,
-          workspacePath: workspace,
-          ownerSession: { ownerId, affairId: null },
-          ownerDeskFiles: files,
-        }),
-      )
-    } finally {
-      compact.mockRestore()
-      await bridge.destroy()
-    }
-  })
-
-  it('drains a compaction still resolving desk grants and rejects new compactions during the commit', async () => {
-    const store = new AgentRuntimeStateStore()
-    const { bridge } = createBridge({ cancelForRun: vi.fn() }, store)
-    const workspace = await realpath(claudeConfigDir)
-    const id = 'owner-desk-test'
-    const status = bridge.getStatus(id)
-    const payload = {
-      runId: 'compact-before-revocation',
-      sessionId: 'old-native',
-      sessionCompatibilityFingerprint: status.sessionCompatibilityFingerprint,
-      workspaceRef: { kind: 'local' as const, path: workspace },
-      configuration: status.conversationConfiguration,
-    }
-    await store.rememberSession({
-      conversationId: id,
-      sessionId: payload.sessionId,
-      compatibilityFingerprint: status.sessionCompatibilityFingerprint!,
-      runtimeBindingKey: 'claude-code',
-      workspaceKey: workspace,
-      updatedAt: Date.now(),
-    })
-    let resume!: () => void
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    const deskFiles = vi.fn(async () => {
-      await gate
-      return { workspace, readRoots: [join(workspace, 'old-grant')], deniedRoots: [] }
-    })
-    bridge.setOwnerIdentity(
-      new OwnerIdentityContext({
-        profile: async () => undefined,
-        role: () => undefined,
-        description: async () => '',
-        memory: async () => ({ text: '', used: [] }),
-        deskFiles,
-      }),
-    )
-    try {
-      const compact = bridge.compactConversation(id, payload)
-      const rejected = expect(compact).rejects.toThrow('取消')
-      await vi.waitFor(() => expect(deskFiles).toHaveBeenCalledOnce())
-      const release = bridge.releaseOwnerDesk(id)
-      await vi.waitFor(() => expect(store.getRun(id, payload.runId)?.status).toBe('cancelling'))
-      resume()
-      await Promise.all([rejected, release])
-      expect(store.getRun(id, payload.runId)?.status).toBe('cancelled')
-      await bridge.withClosedOwnerSessions([id], async () => {
-        await expect(bridge.compactConversation(id, payload)).rejects.toThrow('正在切换')
-      })
-      expect(queryMock).not.toHaveBeenCalled()
-    } finally {
-      resume()
-      await bridge.destroy()
-    }
-  })
-
-  it('reports a failed desk cancellation and keeps the grant occupied', async () => {
-    const query = createBlockingQuery()
-    query.close.mockImplementationOnce(() => {
-      throw Error('SDK close failed')
-    })
-    queryMock.mockReturnValue(query)
-    const { bridge } = createBridge({ cancelForRun: vi.fn() })
-    try {
-      await bridge.sendMessage('start', 'conversation-1', {
-        runId: 'run-close',
-        workspaceRef: { kind: 'global' },
-      })
-      await expect(bridge.releaseOwnerDesk('conversation-1')).rejects.toThrow('SDK close failed')
-      expect(bridge.getRunStatus('conversation-1', 'run-close')?.status).toBe('cancelling')
-    } finally {
-      query.releaseDone()
       await bridge.destroy()
     }
   })
@@ -975,14 +797,6 @@ describe('AgentBridge run lifecycle', () => {
         sessionId: null,
       })
       expect(await readSentContent(2)).not.toContain('HOST_FOCUS_HINT')
-
-      await bridge.sendMessage('看看状态', 'agent-103-bot-affair', {
-        runId: 'run-affair',
-        workspaceRef: { kind: 'local', path: hostsDir },
-        ownerExecutionId: 'exec-1',
-        sessionId: null,
-      })
-      expect(await readSentContent(3)).not.toContain('HOST_FOCUS_HINT')
     } finally {
       unregister()
       await bridge.destroy()

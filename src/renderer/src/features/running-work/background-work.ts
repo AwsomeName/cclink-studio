@@ -1,7 +1,6 @@
 import type { BrowserTaskRun } from '@shared/ipc/browser'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { isOwnerConversationId } from '@shared/owner/profile'
-import type { Affair } from '@shared/owner/affair'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
 import type { WebWork } from '@shared/background-work'
 import type { AgentConversationState } from '../../stores/agent-store'
@@ -25,21 +24,10 @@ type Conversation = Pick<
   | 'archivedAt'
   | 'runtime'
 >
-type OwnerItem = {
-  affair: Affair
-  title: string
-  path: string
-  bot: string
-  current: boolean
-  notifyOutsideDesk: boolean
-}
-type Bot = { id: string; name: string; path: string; missing: boolean; updatedAt: number }
 type Target =
   | { conversation: Conversation }
   | { task: ScheduledTaskSnapshot }
   | { web: ProjectWork['affairs'][number] }
-  | { owner: Affair }
-  | { repair: string }
 export const labels = {
   pending: '待决',
   failed: '失败',
@@ -55,7 +43,6 @@ export type WorkRow = {
   group: Group
   title: string
   path: string
-  bot?: string
   time: number
   failure?: string
   target: Target
@@ -80,36 +67,10 @@ export function classifyWork(
     browserTasks?: BrowserTaskRun[]
     accountWaits?: ReadonlySet<string>
     projects: ProjectWork[]
-    owners: OwnerItem[]
-    bots: Bot[]
   },
   ignored: readonly string[] = [],
 ) {
   const rows: WorkRow[] = []
-  for (const { affair, title, path, bot, current, notifyOutsideDesk } of input.owners) {
-    if (!current && notifyOutsideDesk)
-      rows.push({
-        key: 'owner:' + affair.id,
-        group: 'pending',
-        title,
-        path,
-        bot,
-        time: affair.updated,
-        target: { owner: affair },
-      })
-  }
-  for (const bot of input.bots) {
-    if (bot.missing)
-      rows.push({
-        key: 'bot:' + bot.id,
-        group: 'pending',
-        title: bot.name + ' 需修复归属',
-        path: bot.path,
-        bot: bot.name,
-        time: bot.updatedAt,
-        target: { repair: bot.id },
-      })
-  }
   const pages = new Map<string, BrowserTaskRun>()
   for (const task of input.browserTasks ?? []) {
     const ref = task.correlation

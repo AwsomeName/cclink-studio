@@ -1,4 +1,94 @@
-.owner-dialog .own-tree-row.project-affair-row {
+.project-affair-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.project-affair-sidebar button {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: none;
+}
+.handoff-side-note {
+  display: block;
+  padding: 2px 8px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.project-affair-sidebar .handoff-link {
+  border: 0;
+  padding: 0 4px;
+  color: #7cbcf2;
+}
+.handoff-tree-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+.handoff-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 8px 0 4px;
+  cursor: pointer;
+}
+.handoff-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-affair-sidebar .handoff-tree-state {
+  display: block;
+  padding: 0 8px 3px 40px;
+  font-size: 11px;
+  opacity: 1;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.handoff-tree-group-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 6px 0 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.handoff-tree-group-head span {
+  flex: 1;
+}
+.project-affair-sidebar .handoff-tree-group-head button {
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.project-affair-sidebar .handoff-tree-group-head button:hover {
+  color: var(--text-primary);
+}
+.handoff-tree-kind {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.project-affair-sidebar .handoff-tree-row.project-affair-row {
   width: 100%;
   padding: 5px 12px 3px 20px;
   background: transparent;
@@ -6,7 +96,7 @@
   color: var(--text-primary);
   text-align: left;
 }
-.owner-dialog .project-affair-row:is(.current, :hover) {
+.project-affair-sidebar .project-affair-row:is(.current, :hover) {
   background: var(--bg-active, #263649);
 }
 .project-affair {

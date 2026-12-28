@@ -18,17 +18,18 @@ import type { CommandContext, ContextTarget } from '../context-target'
 import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
+import { captureWorkbenchIntent } from '../../../utils/workbench-intent'
+import { useScheduledTaskStore } from '../../scheduled-tasks/scheduled-task-store'
+import { fileTaskTab, isTaskArchive } from '../../scheduled-tasks/file-task'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
-import {
-  openNewLongtermForm,
-  openNewWorkTaskForm,
-  projectRelativePath,
-} from '../../work-task/work-task-actions'
+import { openNewWorkTaskForm, projectRelativePath } from '../../work-task/work-task-actions'
 import { mountFileResource } from '../../agent-conversations/mount-file'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { usesMarkdownResources } from '@shared/markdown-paths'
 import { isImageFileExtension } from '@shared/file-types'
 import { copyLocalImageToClipboard } from '../../../utils/image-clipboard'
+
+let fileTaskRequest = 0
 
 type FileTarget = Extract<ContextTarget, { kind: 'file' }>
 type TabTarget = Extract<ContextTarget, { kind: 'tab' }>
@@ -336,7 +337,7 @@ export function createFileContextCommands(): Command[] {
     },
     {
       id: 'fileTree.startShortWork',
-      label: '对它发起工作',
+      label: '对它使用能力',
       contextOnly: true,
       category: '文件',
       visible: (context) => {
@@ -348,7 +349,7 @@ export function createFileContextCommands(): Command[] {
         const relative = target.workspaceKey
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
-        if (!relative) throw new Error('只能对当前项目里的文件发起工作')
+        if (!relative) throw new Error('只能对当前项目里的文件使用能力')
         if (target.fileType === 'file' && /\.ste?p$/i.test(target.path)) {
           const { startStepDesign } = await import('../../work-task/StepEntry')
           return startStepDesign(target.path)
@@ -381,21 +382,40 @@ export function createFileContextCommands(): Command[] {
       },
     },
     {
-      id: 'fileTree.createLongterm',
-      label: '为它建周期值守',
+      id: 'fileTree.scheduledTask',
+      label: '为它建定时任务…',
       contextOnly: true,
       category: '文件',
       visible: (context) => {
         const target = fileTarget(context)
-        return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
+        return !!target?.workspaceKey && !isWorkTaskPath(target.path)
       },
-      action: (context) => {
+      contextLabel: (context) => {
+        const target = fileTarget(context)
+        return target && isTaskArchive(target) ? '打开对应的定时任务…' : '为它建定时任务…'
+      },
+      action: async (context) => {
         const target = requireFileTarget(context)
-        const relative = target.workspaceKey
-          ? projectRelativePath(target.workspaceKey, target.path)
-          : null
-        if (!relative) throw new Error('只能为当前项目里的文件或文件夹建周期值守')
-        openNewLongtermForm([relative])
+        const root = target.workspaceKey
+        const relative = root && projectRelativePath(root, target.path)
+        if (!root || !relative) throw Error('只能为当前项目里的文件或文件夹建定时任务')
+        const intent = captureWorkbenchIntent({ kind: 'local', path: root })
+        if (!intent.workspaceCurrent()) throw Error('请在原项目中操作')
+        const request = ++fileTaskRequest
+        // Switching away and back also supersedes an unresolved click.
+        const unsubscribe = useTabStore.subscribe((next, prev) => {
+          if (next.activeTabId !== prev.activeTabId && request === fileTaskRequest)
+            fileTaskRequest++
+        })
+        try {
+          const { tab, task } = await fileTaskTab(root, target, relative)
+          if (request !== fileTaskRequest || !intent.current()) return
+          requireFileTarget(context)
+          if (task) useScheduledTaskStore.getState().upsert(root, task)
+          useTabStore.getState().openTab(tab)
+        } finally {
+          unsubscribe()
+        }
       },
     },
     {
@@ -808,11 +828,11 @@ export const fileMenuContributions: MenuContribution[] = [
     icon: '◎',
   },
   {
-    id: 'file.create-longterm',
+    id: 'file.scheduled-task',
     targetKinds: ['file'],
     group: '30-edit',
     order: 6,
-    commandId: 'fileTree.createLongterm',
+    commandId: 'fileTree.scheduledTask',
     icon: '◷',
   },
   {

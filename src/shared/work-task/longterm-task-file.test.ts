@@ -1,10 +1,8 @@
+import { stringify } from 'yaml'
 import { describe, expect, it } from 'vitest'
 import {
-  appendLongtermRun,
   describeLongtermSchedule,
-  newLongtermBody,
   parseLongtermFile,
-  serializeLongterm,
   type LongtermProperties,
 } from './longterm-task-file'
 
@@ -22,14 +20,14 @@ const properties: LongtermProperties = {
 }
 
 describe('long-term task file', () => {
-  it('round-trips properties and appends run lines in 运行记录', () => {
-    const body = appendLongtermRun(newLongtermBody(), '2026-12-01 09:00 新建')
-    const text = serializeLongterm(
-      properties,
-      appendLongtermRun(body, '2026-12-01 09:05 手动运行 · 完成'),
-    )
+  const text =
+    '---\n' +
+    stringify(properties) +
+    '---\n## 积累的经验\n\n核对日期\n\n## 运行记录\n\n- 2026-12-01 09:00 新建\n- 2026-12-01 09:05 手动运行 · 完成\n'
+  it('reads the original properties, experience and records', () => {
     const parsed = parseLongtermFile(text)
     if (!parsed.ok) throw new Error(parsed.error.message)
+    expect(parsed.document.experience).toBe('核对日期')
     expect(parsed.document.properties).toEqual(properties)
     expect(parsed.document.runs.map((run) => run.text)).toEqual([
       '2026-12-01 09:00 新建',
@@ -39,10 +37,7 @@ describe('long-term task file', () => {
   })
 
   it('keeps long-term tasks read-only and points at the broken line', () => {
-    const writable = serializeLongterm(properties, newLongtermBody()).replace(
-      'access: read',
-      'access: write',
-    )
+    const writable = text.replace('access: read', 'access: write')
     const parsed = parseLongtermFile(writable)
     expect(parsed.ok).toBe(false)
     if (parsed.ok) return

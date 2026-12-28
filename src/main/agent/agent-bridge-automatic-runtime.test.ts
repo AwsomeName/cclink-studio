@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import { selectAutomaticTaskAgent } from './automatic-agent-selection'
-import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { createDefaultAgentConversationConfiguration } from '../../shared/agent-conversation'
 import type {
   AgentEventHandler,
   AgentSendOptions,
@@ -652,10 +652,10 @@ describe('ordinary chat handoff', () => {
         interactiveLocalMessage: true,
         runtimeBinding: { kind: 'codex' },
         images: [{ id: 'card', name: 'card.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
-        ownerExternalInput: extra,
+        externalInput: extra,
       })
       const options = fixture.sends[0].options
-      expect(options?.ownerExternalInput).toBe(true)
+      expect(options?.externalInput).toBe(true)
       expect(!!options?.onlyImageAttachments).toBe(!extra)
     },
   )
@@ -701,17 +701,17 @@ describe('ordinary chat handoff', () => {
       ),
     ).resolves.toMatchObject({ target: 'codex' })
 
-    // Bot steps keep the separate text-only runtime; neither path accepts the other's turns.
     await expect(bridge.sendMessage('x', 'owner-desk-1', chat)).rejects.toThrow()
     await expect(
       bridge.sendMessage('x', 'agent-2-b', { workspaceRef, runtimeBinding: agy }),
     ).rejects.toThrow('普通本地会话')
-    await bridge.sendMessage('x', 'owner-x', {
-      runtimeBinding: agy,
-      allowedTools: [],
-      disableBuiltinTools: true,
-    })
-    expect(fixture.sends.at(-1)?.type).toBe('local-acp')
+    await expect(
+      bridge.sendMessage('x', 'owner-x', {
+        runtimeBinding: agy,
+        allowedTools: [],
+        disableBuiltinTools: true,
+      }),
+    ).rejects.toThrow('旧版 Bot')
   })
   it('refuses busy, product-owned, drifted and unapproved API switches', async () => {
     await expect(bridge.handoff('owner-desk-x', request, () => true)).rejects.toThrow()

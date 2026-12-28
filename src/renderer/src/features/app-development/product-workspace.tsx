@@ -19,7 +19,7 @@ import type {
   ProductScan,
   ProductSnapshot,
 } from '@shared/app-development'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useFsStore } from '../../stores/fs-store'

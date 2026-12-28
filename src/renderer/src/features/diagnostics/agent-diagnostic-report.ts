@@ -167,14 +167,10 @@ export function buildAgentDiagnosticMarkdown(input: AgentDiagnosticReportInput):
     `- 压缩失败分类：${conversation?.contextCompaction.errorCode ?? '-'}`,
     `- 压缩失败原因：${redactText(conversation?.contextCompaction.error ?? '-')}`,
     `- 后端 Session：${input.agentRuntime?.sessionId ? '已存在' : '无'}`,
-    `- Agent 角色：${
-      conversation?.configuration
-        ? `${conversation.configuration.roleRef.roleId}@${conversation.configuration.roleRef.version} · revision ${conversation.configuration.revision}`
-        : input.agentRuntime?.conversationConfiguration
-          ? `${input.agentRuntime.conversationConfiguration.roleRef.roleId}@${input.agentRuntime.conversationConfiguration.roleRef.version} · revision ${input.agentRuntime.conversationConfiguration.revision}`
-          : 'unknown'
-    }`,
-    `- 角色 Prompt 编译器：${input.agentRuntime?.profilePromptCompilerVersion ?? 'unknown'}`,
+    '- 会话配置版本：' +
+      (conversation?.configuration?.revision ??
+        input.agentRuntime?.conversationConfiguration?.revision ??
+        'unknown'),
     `- Session 兼容指纹：${formatSessionCompatibilityFingerprint(
       input.agentRuntime?.sessionCompatibilityFingerprint,
     )}`,

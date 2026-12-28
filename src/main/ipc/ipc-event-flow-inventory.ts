@@ -11,10 +11,6 @@ import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { edaIpcEvents } from '../../shared/ipc/eda'
-import { ownerProfileIpcEvents } from '../../shared/ipc/owner-profile'
-import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
-import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
-import { ownerRuntimeIpcEvents } from '../../shared/ipc/owner-runtime'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { webResourcesIpcEvents } from '../../shared/web-resources/web-resource'
 import { agentIpcEvents } from '../../shared/ipc/agent'
@@ -94,22 +90,6 @@ function expandEventGroup(group: EventInventoryGroup): IpcEventFlowInventory[] {
 
 /** 全部生产事件库存；shared 新增或删除事件时，完整性测试要求同步这里的真实 flow。 */
 export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
-  ...expandEventGroup({
-    keys: ['memoryChanged'],
-    definitions: personalAppIpcEvents,
-    owner: 'PersonalApp',
-    definitionFile: 'src/shared/ipc/personal-app.ts',
-    definitionName: 'personalAppIpcEvents',
-    direction: 'main-to-renderer',
-    producerFiles: ['src/main/personal-app/personal-app-runtime.ts'],
-    bridgeFiles: ['src/preload/personal-app-api.ts'],
-    consumerFiles: [
-      'src/renderer/src/features/personal-memory/MemoryPage.tsx',
-      'src/renderer/src/features/personal-memory/PersonalMemoryPanel.tsx',
-    ],
-    payloadBoundary: 'no-payload',
-    evidenceTerms: ['onMemoryChanged'],
-  }),
   ...expandEventGroup({
     keys: ['usageChanged'],
     definitions: hostsIpcEvents,
@@ -522,58 +502,6 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onTabDetachReleased'],
   }),
   ...expandEventGroup({
-    keys: ['state'],
-    definitions: ownerRuntimeIpcEvents,
-    owner: 'OwnerRuntime',
-    definitionFile: 'src/shared/ipc/owner-runtime.ts',
-    definitionName: 'ownerRuntimeIpcEvents',
-    direction: 'main-to-renderer',
-    producerFiles: ['src/main/owner/owner-runtime.ts'],
-    bridgeFiles: ['src/preload/index.ts'],
-    consumerFiles: ['src/renderer/src/features/owner/research-work.ts'],
-    payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onState'],
-  }),
-  ...expandEventGroup({
-    keys: ['changed'],
-    definitions: ownerDirectoryIpcEvents,
-    owner: 'OwnerDirectory',
-    definitionFile: 'src/shared/ipc/owner-directory.ts',
-    definitionName: 'ownerDirectoryIpcEvents',
-    direction: 'main-to-renderer',
-    producerFiles: ['src/main/runtime/core-services.ts', 'src/main/owner/owner-runtime.ts'],
-    bridgeFiles: ['src/preload/index.ts'],
-    consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
-    payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onChanged'],
-  }),
-  ...expandEventGroup({
-    keys: ['changed'],
-    definitions: ownerMemoryIpcEvents,
-    owner: 'OwnerMemory',
-    definitionFile: 'src/shared/ipc/owner-memory.ts',
-    definitionName: 'ownerMemoryIpcEvents',
-    direction: 'main-to-renderer',
-    producerFiles: ['src/main/runtime/core-services.ts'],
-    bridgeFiles: ['src/preload/index.ts'],
-    consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
-    payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onChanged'],
-  }),
-  ...expandEventGroup({
-    keys: ['changed'],
-    definitions: ownerProfileIpcEvents,
-    owner: 'OwnerProfile',
-    definitionFile: 'src/shared/ipc/owner-profile.ts',
-    definitionName: 'ownerProfileIpcEvents',
-    direction: 'main-to-renderer',
-    producerFiles: ['src/main/runtime/core-services.ts'],
-    bridgeFiles: ['src/preload/index.ts'],
-    consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
-    payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onChanged'],
-  }),
-  ...expandEventGroup({
     keys: ['documentChanged'],
     definitions: edaIpcEvents,
     owner: 'EDA',
@@ -598,6 +526,22 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/bootstrap/use-main-process-events.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onOpenFileRequest'],
+  }),
+  ...expandEventGroup({
+    keys: ['memoryChanged'],
+    definitions: personalAppIpcEvents,
+    owner: 'PersonalApp',
+    definitionFile: 'src/shared/ipc/personal-app.ts',
+    definitionName: 'personalAppIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/personal-app/personal-app-runtime.ts'],
+    bridgeFiles: ['src/preload/personal-app-api.ts'],
+    consumerFiles: [
+      'src/renderer/src/features/personal-memory/MemoryPage.tsx',
+      'src/renderer/src/features/personal-memory/PersonalMemoryPanel.tsx',
+    ],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onMemoryChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

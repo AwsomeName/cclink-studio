@@ -1,7 +1,6 @@
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
-import { LONGTERM_SUFFIX } from '@shared/work-task/longterm-task-file'
 import { useAgentStore, useTabStore, useUIStore } from '../../stores'
 import { belongsToProject } from '../agent-conversations/project-conversations'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -11,8 +10,7 @@ export type WorkTaskDraftResource = { path: string; access: 'read' | 'write' }
 
 export function workTaskTitleFromPath(path: string): string {
   const name = path.split('/').pop() ?? path
-  for (const suffix of [WORK_TASK_SUFFIX, LONGTERM_SUFFIX])
-    if (name.toLowerCase().endsWith(suffix)) return name.slice(0, -suffix.length)
+  if (name.toLowerCase().endsWith(WORK_TASK_SUFFIX)) return name.slice(0, -WORK_TASK_SUFFIX.length)
   return name
 }
 
@@ -34,24 +32,13 @@ export function openNewWorkTaskForm(
 ): void {
   useTabStore.getState().openTab({
     type: 'work-task',
-    title: options.label ? `新建${options.label}` : '新建工作',
+    title: options.label ? `新建${options.label}` : '使用能力',
     icon: '◎',
     workTaskDraft: {
       resources,
       ...(mode ? { mode } : {}),
       ...(mode && options.lockMode ? { lockMode: true } : {}),
     },
-    forceNew: true,
-  })
-}
-
-/** Opens the new 周期值守 form; resources are pre-filled as read-only. */
-export function openNewLongtermForm(paths: string[] = []): void {
-  useTabStore.getState().openTab({
-    type: 'work-task',
-    title: '新建周期值守',
-    icon: '◷',
-    workTaskDraft: { resources: paths.map((path) => ({ path, access: 'read' })), kind: 'longterm' },
     forceNew: true,
   })
 }
@@ -89,7 +76,7 @@ export async function showWorkTaskConversation(
   const agent = useAgentStore.getState()
   if (session.data && agent.conversations[session.data]) {
     if (!belongsToProject(agent.conversations[session.data], workspaceRef))
-      throw Error('会话归属与短工作不一致，请核对工作空间和资料来源')
+      throw Error('会话归属与能力任务不一致，请核对工作空间和资料来源')
     revealConversation(session.data)
     return session.data
   }
@@ -102,7 +89,7 @@ export async function showWorkTaskConversation(
   })
   useAgentStore
     .getState()
-    .renameConversation(id, `${isProjectAffairPath(path) ? '交办' : '工作'} · ${title}`)
+    .renameConversation(id, `${isProjectAffairPath(path) ? '交办' : '能力'} · ${title}`)
   const bound = await window.cclinkStudio.workTask.bindSession({ path, conversationId: id })
   if (!bound.success) throw new Error(bound.error)
   if (!current()) return null
@@ -119,7 +106,7 @@ export async function startWorkTaskRun(
   message: string,
 ): Promise<void> {
   const conversationId = await showWorkTaskConversation(path, title, { create: true })
-  if (!conversationId) throw new Error('无法打开这件工作的会话')
+  if (!conversationId) throw new Error('无法打开此任务的会话')
   const result = await createConversationRunController({ conversationId }).send(message)
   if (result.status === 'failed') throw new Error(result.error)
   if (result.status !== 'accepted' && result.status !== 'queued')

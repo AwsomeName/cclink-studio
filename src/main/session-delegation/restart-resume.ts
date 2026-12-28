@@ -1,6 +1,6 @@
 import type { HandoffKind } from '../../shared/agent-handoff'
 import type { AgentCommandResult, InterruptedDelegation } from '../../shared/agent-protocol'
-import type { AgentRunConfigurationReceipt } from '../../shared/agent-role'
+import type { AgentRunConfigurationReceipt } from '../../shared/agent-conversation'
 import type { AgentSendMessagePayload } from '../../shared/ipc/agent'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'

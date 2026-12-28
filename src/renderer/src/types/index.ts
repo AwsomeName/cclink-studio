@@ -5,10 +5,9 @@
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { TerminalCommandConfirmationRequest, TerminalTabRef } from '@shared/terminal'
-import type { AgentSkillRef } from '@shared/agent-role'
-import type { WorkspaceHome } from '@shared/owner/affair'
+import type { AgentSkillRef } from '@shared/agent-skill'
 import type { TabIdentityColor } from '../features/tab-identity/tab-identity'
-import type { PromotionPage } from '../features/promotion/promotion-stages'
+import type { PromotionPage, PromotionPanel } from '../features/promotion/promotion-stages'
 
 export type { LocalIdentity } from '@shared/ipc/identity'
 
@@ -28,20 +27,15 @@ export type ActivityPanel =
   | 'terminal'
   | 'operations'
   | 'affairs'
-  | 'promotion'
-  | 'article-publishing'
+  | PromotionPanel
   | 'sessions'
   | 'handoffs'
   | 'project-bot'
-  | 'bots'
-  | 'agent-roles'
   | 'scheduled-tasks'
   | 'short-work'
   | 'writing'
   | 'product-shape'
-  | 'longterm'
   | 'custom-work'
-  | 'owner'
   | 'cclink'
 
 /** Workbench Tab 类型 */
@@ -77,13 +71,11 @@ export type TabType =
   | 'web-resource'
   | 'web-affair'
   | 'article-publishing'
-  | 'agent-role'
   | 'remote-file'
   | 'media-production'
   | 'company-accounts'
   | 'company-workspace'
   | 'work-task'
-  | 'owner'
 
 export type ConversationSurface = 'assistant-panel' | 'workbench-tab'
 
@@ -217,33 +209,17 @@ export interface Tab {
     /** Opened from a 工作模式 entry: the 做法 is fixed and the form does not offer others. */
     lockMode?: boolean
     /** Task form or Markdown project affair. */
-    kind?: 'longterm' | 'custom' | 'affair'
+    kind?: 'custom' | 'affair'
     affair?: {
       title?: string
       goal?: string
       acceptance?: string
-      schedule?: import('@shared/work-task/longterm-task-file').LongtermSchedule
       codePaths?: string
       plan?: { id: string; hash: string; text: string }
     }
     recipeId?: string
     newReview?: boolean
   }
-  /** Owner 事务 Tab：一件事务一个 Tab；没有 affairId 时是 Owner 首页（新建、列表、设置）。 */
-  /** Owner workbench Tab: one affair, one Owner's board (ownerId), or Owner's home views. */
-  ownerAffair?: {
-    affairId?: string
-    ownerId?: string
-    newLevel?: import('@shared/owner/profile').OwnerLevel
-    view?: 'settings' | 'manage'
-    settingsGroup?: 'identity' | 'permissions' | 'memory' | 'runtime' | 'affair' | 'notifications'
-    home?: 'list' | 'new' | 'settings' | 'new-owner'
-  }
-  /**
-   * 新建事务表单的草稿，跟着 Tab 走：切到别的 Tab、再次点“新建事务”或重启都不丢；转正时清除。
-   * The new-affair form's draft lives on its Tab, since only the active Tab's view is mounted.
-   */
-  ownerDraft?: { text: string; ownerId: string; home: WorkspaceHome | null }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** 会话已发送图片预览（无工作区文件路径，复用工作台图片预览器） */
@@ -346,6 +322,7 @@ export interface Tab {
   scheduledTask?: {
     taskId: string | null
     draftKey: string
+    prefill?: import('../features/scheduled-tasks/scheduled-task-draft-registry').TaskPrefill
   }
   /** 网站与账号资源详情。 */
   webResource?: {
@@ -366,11 +343,6 @@ export interface Tab {
     submission?: import('@shared/article-publishing/submission').SubmissionRef
     /** Company 宣发预填；仅新建页消费一次，仍由用户在原发布页确认后执行。 */
     prefill?: { markdownPath: string; platform: string; accountId: string }
-  }
-  /** 内置 Agent 角色定义详情。 */
-  agentRole?: {
-    roleId: string
-    version: number
   }
   /** 宣发视频工程 Tab 只持有主进程工程引用，并可指向同一工程的不同迭代版本。 */
   mediaProject?: {
@@ -401,7 +373,7 @@ export interface PlaywrightStatus {
 // ─── Agent 消息类型 ────────────────────────────────
 
 /** Agent 消息角色 */
-export type AgentRole = 'user' | 'assistant' | 'system'
+export type AgentMessageRole = 'user' | 'assistant' | 'system'
 
 /** Agent 后端状态 */
 export type AgentBackendState =
@@ -460,7 +432,7 @@ export interface AgentMessage {
     error?: string
   }
   id: string
-  role: AgentRole
+  role: AgentMessageRole
   /** 结构化内容块 */
   content: ContentBlock[]
   /** 纯文本（从 content 中 text 块提取，方便简单显示） */

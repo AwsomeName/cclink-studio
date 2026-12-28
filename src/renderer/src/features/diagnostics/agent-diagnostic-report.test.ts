@@ -158,11 +158,9 @@ describe('agent diagnostic report', () => {
         runtime: { location: 'local', transport: 'local', backend: 'cclink-studio-agent' },
         configuration: {
           schemaVersion: 1,
-          roleRef: { roleId: 'default-assistant', version: 1 },
           revision: 1,
           updatedAt: 1,
         },
-        configurationEvents: [],
         lastRunConfigurationReceipt: null,
         messages,
         input: '',
@@ -197,7 +195,6 @@ describe('agent diagnostic report', () => {
         sessionId: 'raw-agent-session-secret',
         sessionRef: 'session-diagnostic-ref-1',
         sessionCompatibilityFingerprint: 'a'.repeat(64),
-        profilePromptCompilerVersion: 1,
         runtimeProvenance: {
           source: 'bundled',
           sdkVersion: '0.3.211',
@@ -390,7 +387,7 @@ describe('agent diagnostic report', () => {
     expect(markdown).toContain('拒绝原因：auto-fit-too-small')
     expect(markdown).toContain('+750ms viewport=633 root=2110 body=633')
     expect(markdown).toContain('Session 兼容指纹：aaaaaaaaaaaa...')
-    expect(markdown).toContain('角色 Prompt 编译器：1')
+    expect(markdown).toContain('会话配置版本：1')
     expect(markdown).toContain('Claude 运行时来源：bundled')
     expect(markdown).toContain('Agent SDK 版本：0.3.211')
     expect(markdown).toContain('Claude Code 版本：2.1.211')
@@ -425,11 +422,9 @@ describe('agent diagnostic report', () => {
       runtime: { location: 'local', transport: 'local', backend: 'cclink-studio-agent' },
       configuration: {
         schemaVersion: 1,
-        roleRef: { roleId: 'default-assistant', version: 1 },
         revision: 1,
         updatedAt: 1,
       },
-      configurationEvents: [],
       lastRunConfigurationReceipt: null,
       messages: [],
       input: '',

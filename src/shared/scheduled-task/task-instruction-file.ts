@@ -23,7 +23,7 @@ export function parseTaskInstructionPointer(instruction: string): string | null 
   return POINTER_PATTERN.exec(instruction.trim())?.[1] ?? null
 }
 
-/** A 周期值守 is already defined by its own `.longterm.md`; it must not get a second file. */
+/** Preserve legacy inline instructions on load and save, independently of the archived file. */
 export const isLongtermInstruction = (instruction: string): boolean =>
   /^这是 CCLink Studio 周期值守「[^\n]*」（任务文件 [^\n]+\.longterm\.md）。/.test(instruction)
 
@@ -43,7 +43,9 @@ export function taskInstructionPath(
       .replace(/[. ]+$/, '') || '未命名任务'
   const directory =
     source === 'local' ? LOCAL_TASK_INSTRUCTION_DIRECTORY : TASK_INSTRUCTION_DIRECTORY
-  return `${directory}/${name}${suffix}.md`
+  const stem = name + suffix
+  const safeStem = /\.(work|longterm)$/i.test(stem) ? stem + ' - 指令' : stem
+  return `${directory}/${safeStem}.md`
 }
 
 /** The built-in daily draft shape: daily schedule writing the dated diary file for the day. */

@@ -460,8 +460,6 @@ try {
   await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
   await page.locator('.settings-nav').getByText('网站与账号', { exact: true }).click()
   await page.getByRole('heading', { name: '网站与账号', exact: true }).waitFor()
-  await page.locator('.settings-nav').getByText('角色', { exact: true }).click()
-  await page.getByRole('heading', { name: '角色', exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'settings-management.png') })
   await page.locator('.settings-nav').getByText('数据源连接', { exact: true }).click()
   await page.getByText('添加 Elasticsearch', { exact: true }).waitFor()

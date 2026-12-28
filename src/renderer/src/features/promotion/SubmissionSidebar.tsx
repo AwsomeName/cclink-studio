@@ -5,21 +5,15 @@ import { writingFiles } from '@shared/promotion-writing'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ProjectRef } from '@shared/workspace-ref'
 import type { Manuscript, ManuscriptPlatform } from '@shared/article-publishing/submission'
-import {
-  IconHistory,
-  IconPlus,
-  IconClipboard,
-  IconFolder,
-  IconFile,
-} from '../../components/common/Icons'
+import { IconHistory, IconClipboard, IconFolder, IconFile } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
 import { articlePublishingPlatformLabel } from '../article-publishing/launch-article-publishing'
 import {
   createArticleMarkdownOpenDialogOptions,
   sameSubmission,
 } from '../article-publishing/article-publishing-tab'
-import { STATUS_LABELS } from '../article-publishing/ArticlePublishingSidebar'
 import {
+  STATUS_LABELS,
   isTerminal,
   needsAttention,
   recordStatuses,
@@ -44,13 +38,7 @@ const platforms = {
   toutiao: { glyph: '头', color: '#db3b3b' },
 } satisfies Record<ManuscriptPlatform, { glyph: string; color: string }>
 
-export function SubmissionSidebar({
-  workspaceRef,
-  onNewPublishing,
-}: {
-  workspaceRef: ProjectRef
-  onNewPublishing: () => void
-}) {
+export function SubmissionSidebar({ workspaceRef }: { workspaceRef: ProjectRef }) {
   const remote = workspaceRef.kind === 'remote'
   const [picker, setPicker] = useState<boolean>()
   const { tasks, error, retry } = usePublishingHistory()
@@ -265,14 +253,6 @@ export function SubmissionSidebar({
           <section className="submission-pick">
             <header>
               <strong>选择投递稿件（文件夹）</strong>
-              <button
-                type="button"
-                title="新建文章发布"
-                aria-label="新建文章发布"
-                onClick={remote ? () => setPicker(false) : onNewPublishing}
-              >
-                <IconPlus size={13} />
-              </button>
             </header>
             <div className="submission-inputs">
               {ready.length > 0 && (

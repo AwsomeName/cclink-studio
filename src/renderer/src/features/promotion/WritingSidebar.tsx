@@ -1,3 +1,4 @@
+import { panelForStage } from './promotion-stages'
 import { remoteAssets } from './remote-commands'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useEffect, useState } from 'react'
@@ -121,7 +122,16 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
   const committing = useWorkspaceStore((s) => s.committing)
   const [problem, setProblem] = useState('')
   const [revision, reload] = useState(0)
-  const featureFolder = topic?.featureFolder
+  const { sourceAsset: source, clearSource } = state
+  useEffect(
+    () => () => {
+      if (useUIStore.getState().activePanel !== panelForStage('drafts')) clearSource()
+    },
+    [clearSource],
+  )
+  const featureFolder = source?.folder ?? topic?.featureFolder
+  const wrongFeature =
+    source && topic?.featureFolder?.normalize('NFC') !== source.folder.normalize('NFC')
   const selected = library?.selected
   const matches =
     !featureFolder || selected?.folder.normalize('NFC') === featureFolder.normalize('NFC')
@@ -157,6 +167,15 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
     }
   }, [ref, featureFolder, revision, committing, state.assetRevision])
   const toggle = (value: typeof panel) => setPanel(panel === value ? undefined : value)
+  const preselected =
+    source &&
+    matches &&
+    selected?.assets.find(
+      (asset) =>
+        asset.name === source.name &&
+        asset.revision === source.revision &&
+        asset.outdated === source.outdated,
+    )
   const canInsert = !!writing && state.path === manuscriptPath(writing) && !!state.packet && !busy
   return (
     <section
@@ -169,7 +188,14 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
       <div className="pw-row">
         <strong>当前写稿主题</strong>
         <button onClick={() => writingOverview(ref)}>全部主题</button>
-        <button onClick={() => toggle('topic')}>+ 临时主题</button>
+        <button
+          onClick={() => {
+            if (panel !== 'topic' && source) setFeature(source.folder)
+            toggle('topic')
+          }}
+        >
+          + 临时主题
+        </button>
         <button
           aria-label="刷新主题和素材"
           disabled={busy}
@@ -264,7 +290,7 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
             </strong>
             <button
               onClick={() => {
-                useUIStore.getState().setPromotionStage('topics')
+                useUIStore.getState().showPanel(panelForStage('topics'))
                 open({ view: 'scheduled', filter: '', selected: plan.id })
               }}
             >
@@ -359,6 +385,16 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
           功能素材箱 {featureFolder && ' · ' + featureFolder}
           {matches && featureFolder && selected && ' (' + selected.assets.length + ')'}
         </summary>
+        {source && (
+          <div>
+            来自素材库 · {source.name}
+            {library && !preselected && <small role="alert">素材已变化，请回素材库重新选择</small>}
+            {wrongFeature && (
+              <small role="alert">请选择关联「{source.folder}」的主题后再插入</small>
+            )}
+            <button onClick={() => state.clearSource()}>取消带入</button>
+          </div>
+        )}
         {problem && <small role="alert">{problem}</small>}
         {matches && selected?.metadataError && <small role="alert">{selected.metadataError}</small>}
         {!featureFolder ? (
@@ -370,6 +406,7 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
             <div className="pw-draft" key={asset.path}>
               <AssetPreview key={asset.revision} asset={asset} />
               <span title={asset.name}>
+                {asset === preselected && <strong>已选 · </strong>}
                 {asset.name}
                 <small>
                   {asset.outdated
@@ -380,7 +417,12 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
                 </small>
               </span>
               <button
-                disabled={!canInsert || !!selected.metadataError}
+                disabled={
+                  !canInsert ||
+                  !!selected.metadataError ||
+                  !!wrongFeature ||
+                  (!!source && asset !== preselected)
+                }
                 title={
                   canInsert
                     ? writing?.mode === 'body'
@@ -389,7 +431,10 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
                     : '请打开平台稿件'
                 }
                 onClick={() => {
-                  if (tab) void state.insert(tab, selected.folder, asset)
+                  if (tab)
+                    void state.insert(tab, selected.folder, asset).then((ok) => {
+                      if (ok && source) state.clearSource(source)
+                    })
                 }}
               >
                 {asset.outdated ? '插入旧版' : '插入'}

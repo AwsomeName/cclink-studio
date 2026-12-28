@@ -8,6 +8,20 @@ import { articlePublishingPlatformLabel } from './launch-article-publishing'
 import { runningAffairTab } from '../running-work/workspace-work'
 import { phoneDeliveryStage, PHONE_STAGE_LABEL } from '../company-workspace/company-phone-model'
 
+export const STATUS_LABELS = {
+  unverified: '凭据未核验',
+  draft: '草稿',
+  preparing: '正在启动',
+  running: '执行中',
+  'checking-runtime': '待核验',
+  'waiting-human': '待处理',
+  interrupted: '已中断',
+  cancelled: '已终止',
+  failed: '失败',
+  published: '已发布',
+  'result-unknown': '结果未知',
+} as const
+
 export interface PublishingRow {
   id: string
   title: string
@@ -109,7 +123,7 @@ export function usePublishingHistory() {
   return useContext(HistoryContext)
 }
 
-/** Both sidebar entries and the badge observe the same WebAffair snapshot. */
+/** The submission list and the badge observe the same WebAffair snapshot. */
 export function PublishingHistoryProvider({
   workspaceRef,
   children,

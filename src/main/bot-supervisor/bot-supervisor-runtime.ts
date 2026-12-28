@@ -463,6 +463,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     } = lease
     let evidence: Evidence | undefined
     const resumed = pending(lease.task)
+    if (resumed?.mode === 'period') throw Error('历史周期交办只读，请使用定时任务')
     if (trigger !== 'start' && resumed && (resumed.mode === 'worktree' || handback)) {
       const session = p.store.getManagedSession(resumed.target)
       if (session && session.taskId === lease.task.id && session.stepId === resumed.id) {
@@ -541,6 +542,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
           p.store.recap(lease.task, 'done')
           return
         }
+        if (next.mode === 'period') throw Error('历史周期交办只读，请使用定时任务')
         // The next instruction is already in the approved ledger; no extra model wake.
         decision =
           next.kind === 'session'
@@ -553,7 +555,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
             : {
                 action: 'dispatch_affair',
                 stepId: next.id,
-                mode: next.mode as 'research' | 'code' | 'period',
+                mode: next.mode as 'research' | 'code',
                 instruction: next.description,
               }
         evidence = undefined

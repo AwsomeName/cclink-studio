@@ -4,6 +4,7 @@ import {
   WORK_MODE_ENTRIES,
   belongsToMode,
   countWorkByMode,
+  creatableWorkModes,
   DEFAULT_WORK_MODES,
   suggestWorkFor,
   workModeForMode,
@@ -40,12 +41,13 @@ describe('工作模式 entries', () => {
   it('lists every 做法 once, named by what it does rather than how long it takes', () => {
     expect(WORK_MODE_ENTRIES.map((entry) => entry.label)).toEqual([
       '写作',
-      '文章发布',
       '视频创作',
       '结构设计',
       '硬件生产',
     ])
-    expect(new Set(WORK_MODE_ENTRIES.map((entry) => entry.mode)).size).toBe(5)
+    expect(new Set(WORK_MODE_ENTRIES.map((entry) => entry.mode)).size).toBe(4)
+    expect(workModeForMode('publishing')).toBeNull()
+    expect(creatableWorkModes).not.toContain('publishing')
     for (const entry of WORK_MODE_ENTRIES) {
       expect(entry.label).not.toMatch(/短|长期|任务/)
       expect(workModeForPanel(entry.panel)).toBe(entry)
@@ -55,12 +57,7 @@ describe('工作模式 entries', () => {
   })
 
   it('keeps board checks available outside the default menu for every project type', () => {
-    expect(DEFAULT_WORK_MODES.map(({ label }) => label)).toEqual([
-      '写作',
-      '文章发布',
-      '视频创作',
-      '结构设计',
-    ])
+    expect(DEFAULT_WORK_MODES.map(({ label }) => label)).toEqual(['写作', '视频创作', '结构设计'])
     expect(workModeForPanel('production')?.mode).toBe('board-check')
   })
 

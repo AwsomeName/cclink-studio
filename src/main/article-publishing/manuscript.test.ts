@@ -520,3 +520,80 @@ it('compares the reviewed source hash on save, after native confirmation, and on
     await owner.flush()
   }
 })
+
+it.each([
+  '公司预填与无绑定旧记录',
+  '宣发旧记录',
+  '缺少确认依赖',
+  '改稿',
+  '换图',
+  '切换项目',
+  '事务更新',
+] as const)('公开启动失败时不创建 Attempt · %s', async (scenario) => {
+  const { owner, api, workspaceRef, confirmSubmission } = service()
+  await owner.load()
+  try {
+    await writeFile(markdown, '# 测试投稿\n![图](配图/截图.png)')
+    const saved = await api.createTask(
+      {
+        workspaceRef,
+        accountId,
+        markdownPath: markdown,
+        fields: { title: '测试投稿', summary: '', category: '', tags: [] },
+      },
+      workspaceId,
+    )
+    if (!saved.success) throw Error(saved.error.message)
+    const affairId = saved.data.id
+    let current = true
+    confirmSubmission.mockImplementationOnce(async () => {
+      if (scenario === '改稿') await writeFile(markdown, '改稿')
+      else if (scenario === '换图') await writeFile(join(folder, '配图', '截图.png'), 'changed')
+      else if (scenario === '切换项目') current = false
+      else if (scenario === '事务更新') {
+        const updated = await owner.updateNode(
+          {
+            workspaceRef,
+            affairId,
+            nodeId: saved.data.flow.nodes[0].id,
+            status: 'cancelled',
+            resultNote: '取消投稿',
+          },
+          workspaceId,
+        )
+        if (!updated.success) throw Error(updated.error.message)
+      } else return false
+      return true
+    })
+    const launcher =
+      scenario === '缺少确认依赖'
+        ? new ArticlePublishingService(new FileService({ getActiveWorkspace: () => root }), owner)
+        : api
+    const input = {
+      workspaceRef,
+      affairId,
+      ...(scenario === '宣发旧记录' && { fromPromotion: true as const }),
+    }
+    const result = await launcher.startTask(input, workspaceId, () => current)
+    expect(result).toMatchObject({
+      success: false,
+      error: {
+        message: expect.stringContaining(
+          scenario === '切换项目'
+            ? '项目已切换'
+            : scenario === '改稿' || scenario === '换图'
+              ? '授权期间'
+              : scenario === '事务更新'
+                ? '投稿已变化'
+                : '未授权',
+        ),
+      },
+    })
+    expect(confirmSubmission).toHaveBeenCalledTimes(scenario === '缺少确认依赖' ? 0 : 1)
+    expect(owner.getProjectSnapshot(workspaceId)).toMatchObject({
+      data: { affairs: [{ attempts: [] }] },
+    })
+  } finally {
+    await owner.flush()
+  }
+})

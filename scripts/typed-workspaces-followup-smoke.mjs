@@ -1,4 +1,3 @@
-import { openBotList } from './sidebar-entry-lib.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, realpath, unlink } from 'node:fs/promises'
@@ -157,29 +156,12 @@ async function until(fn, label) {
   }
   throw Error('timeout: ' + label)
 }
-// A Bot's board opens as a workbench Tab from the project Bot panel. Returns a function that goes back to the Tab that was active and to project navigation.
 async function openBotBoard(page) {
-  const before = await page.locator('.tab.active').getAttribute('data-workbench-tab-id')
-  await openBotList(page)
-  const list = page.locator('.own-bot-list')
-  await list.locator('button[aria-label="新建 Bot"]:enabled').waitFor()
-  if (await list.getByText('本项目还没有 Bot。').isVisible()) {
-    // This project was opened without 我的空间: 新建 Bot says so and offers to set it up.
-    await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
-    await list.locator('[data-setup-my-space]').waitFor()
-    assert.match(await list.locator('[role="alert"]').first().innerText(), /先设置「我的空间」/)
-    // Set it up without leaving this project, then create the Bot.
-    await page.evaluate(() => window.cclinkStudio.workspaceState.initializePersonalSpace())
-    await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
-  }
-  const row = list.locator('[data-owner-contact]').first()
-  await row.waitFor()
-  await row.hover()
-  await row.locator('.own-contact-board').click()
-  await page.locator('[data-owner-board]').waitFor()
+  await page.getByRole('button', { name: '项目 Bot', exact: true }).click()
+  await page.locator('.bot-workspace').waitFor()
   return async () => {
-    await page.locator(`.tab[data-workbench-tab-id="${before}"]`).click()
-    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
+    await page.locator('[data-project-nav-button]').click()
+    await page.locator('.bot-workspace').waitFor({ state: 'hidden' })
   }
 }
 
@@ -237,7 +219,7 @@ try {
     originalTabId,
   )
   const backFromBoard = await openBotBoard(page)
-  await page.screenshot({ path: join(root, 'owner-project-integration.png') })
+  await page.screenshot({ path: join(root, 'bot-project-integration.png') })
   await backFromBoard()
   await page.locator('.source-text-editor textarea').waitFor()
   assert.match(await page.locator('.source-text-editor textarea').inputValue(), /源码继续编辑/)
@@ -370,7 +352,7 @@ try {
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
   await page.locator('.activity-all').click()
-  await page.getByRole('button', { name: '定时调度', exact: true }).click()
+  await page.getByRole('button', { name: '定时任务', exact: true }).click()
   await page.getByText('模拟长整理任务', { exact: true }).first().click()
   await page.locator('.scheduled-task-tab').waitFor()
   await page

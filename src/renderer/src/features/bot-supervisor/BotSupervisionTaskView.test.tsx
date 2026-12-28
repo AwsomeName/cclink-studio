@@ -10,7 +10,9 @@ import type {
 import { BotContext, useBotSupervisor } from './use-bot-supervisor'
 import { BotSupervisionTaskView } from './BotSupervisionTaskView'
 import { BotSupervisorSidebar } from './BotSupervisorSidebar'
-import { HostBotTopbarEntry } from './HostBotTopbarEntry'
+import { IconBots } from '../../components/common/Icons'
+import { ProjectBotTopbarEntry } from './ProjectBotTopbarEntry'
+import { useUIStore } from '../../stores/ui-store'
 import { createAgentConversationState } from '../agent-conversations/conversation-state'
 import { projectConversationGroups } from '../agent-conversations/project-conversations'
 
@@ -54,15 +56,16 @@ const api = {
 }
 function Harness({
   refValue = workspace,
-  scope = 'project',
+  disabled = false,
 }: {
-  refValue?: WorkspaceRef
-  scope?: 'project' | 'host'
+  refValue?: WorkspaceRef | null
+  disabled?: boolean
 }) {
-  const value = useBotSupervisor(scope, refValue)
+  const value = useBotSupervisor('project', refValue)
+  const active = useUIStore((s) => s.activePanel === 'project-bot' && s.sidebarVisible)
   return (
     <BotContext.Provider value={value}>
-      <HostBotTopbarEntry />
+      <ProjectBotTopbarEntry supervisor={value} active={active} disabled={disabled} />
       <BotSupervisorSidebar />
       <BotSupervisionTaskView />
     </BotContext.Provider>
@@ -76,6 +79,7 @@ const click = async (name: string) =>
   })
 beforeEach(() => {
   vi.clearAllMocks()
+  useUIStore.setState({ activePanel: 'workspace-home', sidebarVisible: true })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('cclinkStudio', { botSupervisor: api })
   el = document.createElement('div')
@@ -101,16 +105,74 @@ afterEach(() => {
   el.remove()
   vi.unstubAllGlobals()
 })
-it('keeps host and remote views disconnected and explains the V2 entry', async () => {
+const entry = () => el.querySelector<HTMLButtonElement>('button[aria-label="项目 Bot"]')!
+it('uses the same robot icon as the original topbar entry', async () => {
+  await act(async () =>
+    root.render(
+      <>
+        <IconBots size={15} />
+        <Harness />
+      </>,
+    ),
+  )
+  expect(entry().querySelector('svg')?.isEqualNode(el.firstElementChild)).toBe(true)
+})
+it('disables the entry without a supported local project or during a transition', async () => {
+  await act(async () => root.render(<Harness refValue={null} />))
+  expect(entry().disabled).toBe(true)
   await act(async () => root.render(<Harness refValue={{ kind: 'remote' } as WorkspaceRef} />))
-  expect(el.textContent).toContain('远程项目暂不支持')
-  await act(async () => root.render(<Harness scope="host" />))
-  expect(el.textContent).toContain('V2 即将推出')
+  expect(entry().disabled).toBe(true)
   expect(api.snapshot).not.toHaveBeenCalled()
+  await act(async () => root.render(<Harness disabled />))
+  act(() => entry().click())
+  expect(useUIStore.getState().activePanel).toBe('workspace-home')
+})
+it.each(['center', 'right', 'hidden'] as const)(
+  'toggles the supervisor from a collapsed sidebar and preserves the %s Agent layout',
+  async (agentPanelMode) => {
+    useUIStore.setState({ agentPanelMode, sidebarVisible: false, activePanel: 'project-bot' })
+    await act(async () => root.render(<Harness />))
+    expect(entry().getAttribute('aria-pressed')).toBe('false')
+    act(() => entry().click())
+    expect(useUIStore.getState()).toMatchObject({
+      activePanel: 'project-bot',
+      sidebarVisible: true,
+      agentPanelMode,
+    })
+    expect(entry().getAttribute('aria-pressed')).toBe('true')
+    expect(entry().title).toContain('返回项目导览')
+    act(() => entry().click())
+    expect(useUIStore.getState()).toMatchObject({
+      activePanel: 'workspace-home',
+      sidebarVisible: true,
+      agentPanelMode,
+    })
+    expect(entry().getAttribute('aria-pressed')).toBe('false')
+  },
+)
+it('only shows the current project pending count and caps the visual badge', async () => {
+  model.pendingCount = 101
+  await act(async () => root.render(<Harness />))
+  const badge = () => entry().querySelector('[role=status]')
+  expect(badge()?.textContent).toBe('99+')
+  expect(badge()?.getAttribute('aria-label')).toBe('101 件督导事务待处理')
+  expect(entry().title).toContain('101 件督导事务待处理')
+  model = { ...model, pendingCount: 3 }
+  await act(async () => notify({ scope: 'project', projectId: 'other' }))
+  expect(badge()?.textContent).toBe('99+')
+  await act(async () => notify({ scope: 'project', projectId: 'project' }))
+  expect(badge()?.textContent).toBe('3')
+  model = { ...model, projectId: 'other', pendingCount: 0 }
+  await act(async () => root.render(<Harness refValue={{ kind: 'local', path: '/other' }} />))
+  expect(api.snapshot).toHaveBeenLastCalledWith({ rootPath: '/other' })
+  expect(badge()).toBeNull()
+  expect(entry().title).not.toContain('待处理')
 })
 it('does not subscribe to a disabled project', async () => {
   model.enabled = false
   await act(async () => root.render(<Harness />))
+  expect(entry().disabled).toBe(false)
+  expect(entry().title).toContain('未开启')
   expect(api.onChanged).not.toHaveBeenCalled()
 })
 it('offers takeover of a blocked worker, shows file diagnostics and only offers rebuild for missing trees', async () => {
@@ -172,7 +234,7 @@ it('only monitors the selected project, pauses before takeover and removes subsc
   await act(async () => notify({ scope: 'project', projectId: 'project' }))
   expect(el.textContent).not.toContain('0 Token')
   expect(el.textContent).toContain('拐点决策中')
-  await act(async () => root.render(<Harness scope="host" />))
+  await act(async () => root.render(<Harness refValue={null} />))
   expect(off).toHaveBeenCalled()
 })
 it('requires explicit confirmation of the visible commands, never auto-starts', async () => {

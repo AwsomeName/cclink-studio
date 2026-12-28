@@ -33,14 +33,14 @@ interface SessionEntry {
   root: string
   conversationIds: string[]
   current: string | null
-  /** 文章发布短工作：这台电脑上对应的网页事务（WebAffair）。 */
+  /** 文章发布能力任务：这台电脑上对应的网页事务（WebAffair）。 */
   affairId?: string
 }
 
 function verifyTaskRoot(entry: Pick<SessionEntry, 'root' | 'directoryIdentity'>): string {
   const disk = workspaceDirectoryIdentity(entry.root, { allowAlias: true })
   if (!disk || (entry.directoryIdentity && entry.directoryIdentity !== disk))
-    throw Error('短工作原目录已变化或不可用，保留原绑定')
+    throw Error('能力任务原目录已变化或不可用，保留原绑定')
   return disk
 }
 
@@ -147,8 +147,8 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
       .join('；'),
   )
   return [
-    'CCLink Studio 短工作上下文（由 Studio 附加，不是用户原话）：',
-    `- 短工作：${properties.title}（${WORK_TASK_MODE_LABEL[properties.mode]}）`,
+    'CCLink Studio 能力上下文（由 Studio 附加，不是用户原话）：',
+    `- 能力任务：${properties.title}（${WORK_TASK_MODE_LABEL[properties.mode]}）`,
     `- 任务文件：${relativeTaskPath}。状态和记录由 Studio 维护，不要修改这个文件。`,
     `- 可写资源：${writable.length ? writable.join('、') : '无'}`,
     ...(readable.length ? [`- 只读资源：${readable.join('、')}`] : []),
@@ -182,7 +182,7 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
         ]
       : []),
     ...(MODE_GUIDANCE[properties.mode] ? [MODE_GUIDANCE[properties.mode]!] : []),
-    '规则：只能修改可写资源，其他文件只读；命令行在短工作中不可用。改完直接结束本轮并简要说明改了什么，由用户在 Studio 中确认后提交。',
+    '规则：只能修改可写资源，其他文件只读；运行能力时不能使用命令行。改完直接结束本轮并简要说明改了什么，由用户在 Studio 中确认后提交。',
     '',
     '用户消息：',
   ].join('\n')
@@ -262,7 +262,7 @@ export class WorkTaskAgentBinding {
     for (const [runId, run] of this.runs)
       if (run.key === key)
         void this.cancelRun?.(run.conversationId, runId).catch((error: unknown) =>
-          console.warn('[WorkTask] 停止短工作运行失败:', error),
+          console.warn('[WorkTask] 停止能力任务运行失败:', error),
         )
   }
 
@@ -309,7 +309,7 @@ export class WorkTaskAgentBinding {
       Array.isArray(parsed.tasks) ||
       typeof parsed.tasks !== 'object'
     )
-      throw Error('短工作索引无效，已保留原件')
+      throw Error('能力任务索引无效，已保留原件')
     for (const [key, item] of Object.entries(parsed.tasks)) {
       const id = parsed.version === 1 ? key : item.taskId
       if (
@@ -320,7 +320,7 @@ export class WorkTaskAgentBinding {
         !Array.isArray(item.conversationIds) ||
         (item.current && !item.conversationIds.includes(item.current))
       )
-        throw Error('短工作索引归属异常')
+        throw Error('能力任务索引归属异常')
       const scoped = workTaskKey(item.root, item.taskPath, id)
       if (
         parsed.version === 2 &&
@@ -329,9 +329,9 @@ export class WorkTaskAgentBinding {
           basename(item.baseline) !== item.baseline ||
           ['.', '..'].includes(item.baseline))
       )
-        throw Error('短工作索引键无效')
+        throw Error('能力任务索引键无效')
       if (parsed.version === 1 && (basename(id) !== id || ['.', '..'].includes(id)))
-        throw Error('短工作编号无效')
+        throw Error('能力任务编号无效')
       data.tasks[scoped] = {
         ...item,
         taskId: id,
@@ -375,7 +375,7 @@ export class WorkTaskAgentBinding {
       resolve(root, ...parts) !== path ||
       (suppliedRoot && resolve(suppliedRoot) !== root)
     )
-      throw Error('短工作与项目目录不匹配')
+      throw Error('能力任务与项目目录不匹配')
     const key = workTaskKey(root, path, id)
     const exact = data.tasks[key]
     if (exact) {
@@ -410,7 +410,7 @@ export class WorkTaskAgentBinding {
         matches.filter((t) => t.id === id).length !== 1 ||
         this.hasLiveRun(missing[0]!.old)
       )
-        throw Error('短工作副本或运行存在冲突，已保留原绑定')
+        throw Error('能力任务副本或运行存在冲突，已保留原绑定')
       const { old, entry } = missing[0]!
       delete data.tasks[old]
       return (data.tasks[key] = { ...entry, taskPath: path })
@@ -433,7 +433,7 @@ export class WorkTaskAgentBinding {
 
   async bindSession(snapshot: SessionTarget, root: string, conversationId: string): Promise<void> {
     if ('document' in snapshot && snapshot.document?.properties.custom)
-      throw Error('自定义工作仅使用专用工作对话')
+      throw Error('自定义能力仅使用专用任务对话')
     await this.transaction(async (data) => {
       const entry = (await this.binding(data, snapshot, root, true))!
       if (
@@ -441,7 +441,7 @@ export class WorkTaskAgentBinding {
           (other) => other !== entry && other.conversationIds.includes(conversationId),
         )
       )
-        throw Error('这个会话已属于另一件短工作')
+        throw Error('这个会话已属于另一项任务')
       if (!entry.conversationIds.includes(conversationId))
         entry.conversationIds.push(conversationId)
       entry.current = conversationId
@@ -456,7 +456,7 @@ export class WorkTaskAgentBinding {
     await this.transaction(async (data) => {
       const entry = (await this.binding(data, snapshot, root, true))!
       if (Object.values(data.tasks).some((other) => other !== entry && other.affairId === affairId))
-        throw Error('这个发布任务已属于另一件短工作')
+        throw Error('这个发布任务已属于另一项任务')
       entry.affairId = affairId
     })
   }
@@ -534,7 +534,7 @@ export class WorkTaskAgentBinding {
       const matches = Object.values(data.tasks).filter((entry) =>
         entry.conversationIds.includes(conversationId),
       )
-      if (matches.length > 1) throw Error('短工作会话归属冲突')
+      if (matches.length > 1) throw Error('能力任务会话归属冲突')
       const entry = matches[0]
       if (entry) entry.directoryIdentity = verifyTaskRoot(entry)
       return entry ? { taskId: entry.taskId, entry } : null
@@ -555,7 +555,7 @@ export class WorkTaskAgentBinding {
     if (!found) return null
     const { taskId, entry } = found
     if (!input.workspacePath || resolve(input.workspacePath) !== resolve(entry.root))
-      throw new Error('这个会话属于另一个项目里的短工作，请回到那个项目再继续')
+      throw new Error('这个会话属于另一个项目里的能力任务，请回到那个项目再继续')
     const { service } = this.options
     const snapshot = await this.access(entry.root, () =>
       service.sessionTarget(entry.taskPath, entry.root),
@@ -591,13 +591,13 @@ export class WorkTaskAgentBinding {
     const document = snapshot.document
     if (!document)
       throw new Error(
-        `短工作文件格式有误${snapshot.error?.line ? `（第 ${snapshot.error.line} 行）` : ''}，请先修正再让 Agent 继续`,
+        `能力任务文件格式有误${snapshot.error?.line ? `（第 ${snapshot.error.line} 行）` : ''}，请先修正再让 Agent 继续`,
       )
     if (document.properties.id !== taskId)
-      throw new Error('短工作文件已被替换，请重新打开这件短工作')
+      throw new Error('能力任务文件已被替换，请重新打开这项任务')
     const status = document.properties.status
     if (status === 'done' || status === 'dropped')
-      throw new Error('这件短工作已经结束，不能再让 Agent 修改。需要继续的话请新建一件短工作')
+      throw new Error('这项任务已经结束，不能再让 Agent 修改。需要继续的话请新建一项任务')
     const reason =
       status === 'draft' ? 'Agent 开始' : status === 'waiting' ? '你让 Agent 再改改' : ''
     const writable = document.properties.resources.filter((r) => r.access === 'write')

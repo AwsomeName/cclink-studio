@@ -3,7 +3,6 @@ import { listenForExternalOpen } from '../features/local-browse/open-local-path'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useEffect, useState } from 'react'
 import { useAppPageStore } from '../stores/app-page-store'
-import { restoreStartupAffairSelection } from '../features/owner/owner-workbench'
 import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
 import { showWorkspaceHome } from '../features/workspace-open/workspace-home-navigation'
 import {
@@ -78,7 +77,6 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
     hydrateTabs: (value, workspaceRef) =>
       useTabStore.getState().hydrateFromWorkspaceState(value, { workspaceRef }),
     hydrateRecentlyClosedTabs,
-    restoreAffairSelection: restoreStartupAffairSelection,
     hydrateEditorDrafts: (value) => useEditorStore.getState().hydrateFromWorkspaceState(value),
     hydrateFileTree: (value) => useFsStore.getState().hydrateFromWorkspaceState(value),
     hydrateAgentConversations: hydrateWorkspaceConversations,

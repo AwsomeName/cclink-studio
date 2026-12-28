@@ -10,13 +10,15 @@ import type { ActivityPanel } from '../../types'
  */
 export interface WorkModeEntry {
   panel: ActivityPanel
-  mode: WorkTaskMode
+  mode: Exclude<WorkTaskMode, 'publishing'>
   label: string
   /** What this 做法 does, for the tooltip. */
   hint: string
   /** Title of the library section under the work list; null when the mode has none. */
   library: string | null
 }
+
+export const creatableWorkModes = workTaskModes.filter((mode) => mode !== 'publishing')
 
 export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
   {
@@ -25,13 +27,6 @@ export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
     label: '写作',
     hint: '写作：围绕项目里的文件写或改一篇文档',
     library: null,
-  },
-  {
-    panel: 'article-publishing',
-    mode: 'publishing',
-    label: '文章发布',
-    hint: '文章发布：把文章发到平台，提交前停下等你确认',
-    library: '发布记录',
   },
   {
     panel: 'video-creation',

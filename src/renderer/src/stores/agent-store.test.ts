@@ -177,7 +177,7 @@ describe('useAgentStore', () => {
       expect(useAgentStore.getState().conversations['agent-default'].activeRunId).toMatch(/^run-/)
     })
 
-    it('只接受与当前角色和 Skill 引用一致的运行回执', () => {
+    it('只接受与当前配置版本和 Skill 引用一致的运行回执', () => {
       const conversationId = useAgentStore.getState().activeConversationId
       useAgentStore.setState((state) => ({
         conversations: {
@@ -192,7 +192,6 @@ describe('useAgentStore', () => {
       const receipt = {
         conversationId,
         runId: 'run-1',
-        roleRef: conversation.configuration.roleRef,
         configurationRevision: conversation.configuration.revision,
         configurationFingerprint: 'a'.repeat(64),
         runtimeSessionMode: 'new' as const,
@@ -205,6 +204,11 @@ describe('useAgentStore', () => {
       }
 
       expect(useAgentStore.getState().setRunConfigurationReceipt(receipt)).toBe(true)
+      expect(
+        useAgentStore
+          .getState()
+          .setRunConfigurationReceipt({ ...receipt, configurationRevision: 2 }),
+      ).toBe(false)
       expect(useAgentStore.getState().setRunConfigurationReceipt({ ...receipt, skills: [] })).toBe(
         false,
       )
@@ -468,27 +472,6 @@ describe('useAgentStore', () => {
   })
 
   describe('多会话', () => {
-    it('新会话读取全局默认角色，但不改动已有会话', () => {
-      const existingId = useAgentStore.getState().activeConversationId
-      useSettingsStore.setState((state) => ({
-        settings: {
-          ...state.settings,
-          defaultAgentRoleRef: { roleId: 'product-lead', version: 1 },
-        },
-      }))
-
-      const nextId = useAgentStore.getState().createConversation()
-
-      expect(useAgentStore.getState().conversations[existingId].configuration.roleRef).toEqual({
-        roleId: 'default-assistant',
-        version: 1,
-      })
-      expect(useAgentStore.getState().conversations[nextId].configuration.roleRef).toEqual({
-        roleId: 'product-lead',
-        version: 1,
-      })
-    })
-
     it('新建会话并切换时保留各自消息', () => {
       useAgentStore.getState().addUserMessage('默认会话')
       const firstId = useAgentStore.getState().activeConversationId
@@ -1513,71 +1496,6 @@ describe('useAgentStore', () => {
       })
     })
 
-    it('角色切换保留同一会话和历史、清空内部 session，并持久化配置事件', async () => {
-      const setSection = vi.fn().mockResolvedValue({ success: true })
-      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
-      const conversationId = useAgentStore.getState().activeConversationId
-      useAgentStore.getState().addUserMessage('保留这条历史', conversationId)
-      useAgentStore
-        .getState()
-        .setSessionId('session-before-role-change', conversationId, 'a'.repeat(64))
-
-      await expect(
-        useAgentStore
-          .getState()
-          .applyRoleToConversation({ roleId: 'critical-challenger', version: 1 }, conversationId),
-      ).resolves.toBe(true)
-
-      const conversation = useAgentStore.getState().conversations[conversationId]
-      expect(useAgentStore.getState().activeConversationId).toBe(conversationId)
-      expect(conversation.messages.some((message) => message.rawText === '保留这条历史')).toBe(true)
-      expect(conversation.configuration).toMatchObject({
-        roleRef: { roleId: 'critical-challenger', version: 1 },
-        revision: 2,
-      })
-      expect(conversation.configurationEvents).toHaveLength(1)
-      expect(conversation.sessionId).toBeNull()
-      expect(conversation.sessionCompatibilityFingerprint).toBeNull()
-      expect(setSection).toHaveBeenCalledWith(
-        null,
-        'agentConversations',
-        expect.objectContaining({
-          conversations: expect.objectContaining({
-            [conversationId]: expect.objectContaining({
-              configuration: expect.objectContaining({ revision: 2 }),
-              configurationEvents: [expect.objectContaining({ configurationRevision: 2 })],
-            }),
-          }),
-        }),
-        null,
-      )
-    })
-
-    it('角色配置持久化失败时回滚到原配置和 session', async () => {
-      const setSection = vi.fn().mockRejectedValue(new Error('disk full'))
-      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
-      const conversationId = useAgentStore.getState().activeConversationId
-      useAgentStore
-        .getState()
-        .setSessionId('session-before-role-change', conversationId, 'a'.repeat(64))
-
-      await expect(
-        useAgentStore
-          .getState()
-          .applyRoleToConversation({ roleId: 'fact-checker', version: 1 }, conversationId),
-      ).resolves.toBe(false)
-
-      expect(useAgentStore.getState().conversations[conversationId]).toMatchObject({
-        configuration: {
-          roleRef: { roleId: 'default-assistant', version: 1 },
-          revision: 1,
-        },
-        configurationEvents: [],
-        sessionId: 'session-before-role-change',
-        sessionCompatibilityFingerprint: 'a'.repeat(64),
-      })
-    })
-
     it('未绑定会话不会写入本地项目快照', () => {
       const projectConversationId = useAgentStore.getState().createConversation({
         runtime: {
@@ -2037,55 +1955,6 @@ describe('useAgentStore', () => {
         'conv-1',
         'conv-2',
       ])
-    })
-
-    it('bindOwnerDesk 向目标项目写入完整会话并从原工作区删除', async () => {
-      const setSection = vi.fn().mockResolvedValue({ success: true })
-      const resetSession = vi.fn().mockResolvedValue(undefined)
-      vi.stubGlobal('window', {
-        cclinkStudio: {
-          workspaceState: { setSection },
-          agent: { resetSession },
-        },
-      })
-
-      const deskId = useAgentStore.getState().createConversation({
-        id: 'owner-desk-alpha',
-        activate: false,
-      })
-      useAgentStore.getState().addUserMessage('跨项目历史消息', deskId)
-      const targetExisting = useAgentStore.getState().createConversation({
-        activate: false,
-        runtime: {
-          location: 'local',
-          transport: 'local',
-          workspaceRef: localWorkspaceRef('/workspace/target'),
-        },
-      })
-      useAgentStore.getState().addUserMessage('目标项目已有会话', targetExisting)
-      await flushPendingWorkspaceStateWrites()
-      setSection.mockClear()
-
-      await useAgentStore.getState().bindOwnerDesk(deskId, '/workspace/target', 'Alpha')
-      await flushPendingWorkspaceStateWrites()
-
-      const targetCalls = setSection.mock.calls.filter((call) => call[0] === '/workspace/target')
-      expect(targetCalls).toHaveLength(1)
-      expect(Object.keys(targetCalls[0]![2].conversations)).toEqual([deskId])
-      expect(
-        targetCalls[0]![2].conversations[deskId].messages.some(
-          (m: { content?: Array<{ text?: string }> }) =>
-            m.content?.some((b) => b.text === '跨项目历史消息'),
-        ),
-      ).toBe(true)
-
-      const deleteCalls = setSection.mock.calls.filter(
-        (call) =>
-          call[0] === null &&
-          call[4]?.conversationHistoryMutation?.type === 'delete-conversation' &&
-          call[4]?.conversationHistoryMutation?.conversationId === deskId,
-      )
-      expect(deleteCalls).toHaveLength(1)
     })
 
     it('flushAgentConversationWorkspaceState 会等待已在飞的保存完成且不重复写已确认会话', async () => {

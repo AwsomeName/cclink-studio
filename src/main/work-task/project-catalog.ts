@@ -1,12 +1,10 @@
 import type { ProjectAffairItem } from '../../shared/work-task/project-affair'
-import { isLongtermPath } from '../../shared/work-task/longterm-task-file'
 import {
   isWorkTaskPath,
   WORK_TASK_MODE_LABEL,
   WORK_TASK_STATUS_LABEL,
 } from '../../shared/work-task/work-task-file'
 import type { FileService } from '../fs/file-service'
-import type { LongtermTaskService } from './longterm-task-service'
 import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
 import { markConflicts, scanTaskFiles } from './task-file-scan'
 
@@ -31,7 +29,7 @@ export async function listShortWork(
       const snapshot = await reconcile(item.path, root)
       item.status = snapshot.document?.properties.status ?? item.status
     } catch (e) {
-      item.error = e instanceof Error ? e.message : '工作状态核对失败'
+      item.error = e instanceof Error ? e.message : '任务状态核对失败'
     }
   }
   return items
@@ -41,18 +39,9 @@ export async function projectCatalog(
   root: string,
   native: ProjectAffairItem[],
   short: (paths: string[]) => ReturnType<typeof listShortWork>,
-  longterm: LongtermTaskService,
   warn: Warn,
 ) {
-  // Keep the existing paths, sessions and scheduled_task links. There is no import on read.
-  const paths = await scanTaskFiles(
-    files,
-    root,
-    (name) => isWorkTaskPath(name) || isLongtermPath(name),
-    warn,
-  )
-  const work = await short(paths.filter(isWorkTaskPath))
-  const duties = await longterm.list(root, warn, paths.filter(isLongtermPath))
+  const work = await short(await scanTaskFiles(files, root, isWorkTaskPath, warn))
   const rows: ProjectAffairItem[] = [
     ...native,
     ...work.map(({ path, title, id, error, mode, status, customMode }) => ({
@@ -63,19 +52,11 @@ export async function projectCatalog(
       kind: 'work' as const,
       mode: mode ?? undefined,
       activity: [
-        customMode?.name ?? (mode ? WORK_TASK_MODE_LABEL[mode] : '短工作'),
+        customMode?.name ?? (mode ? WORK_TASK_MODE_LABEL[mode] : '能力'),
         status && WORK_TASK_STATUS_LABEL[status],
       ]
         .filter(Boolean)
         .join(' · '),
-    })),
-    ...duties.map(({ path, title, id, error, scheduledTask }) => ({
-      path,
-      title,
-      id,
-      error: error ?? undefined,
-      kind: 'longterm' as const,
-      activity: scheduledTask ? '周期值守' : '周期值守 · 未关联定时任务',
     })),
   ]
   markConflicts(rows, (item) => item.id)

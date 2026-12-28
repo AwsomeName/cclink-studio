@@ -71,6 +71,21 @@ describe('bot-supervision/1', () => {
     })
     expect(() => serializeBotSupervisionFile({ ...document(source), source: raw })).toThrow()
   })
+  it('reads historical period steps but rejects new decisions and plans for them', () => {
+    const raw = source.replace('mode=research', 'mode=period')
+    expect(serializeBotSupervisionFile(document(raw))).toBe(raw)
+    const dispatch = {
+      action: 'dispatch_affair',
+      stepId: 'S2',
+      mode: 'period',
+      instruction: '核对',
+    }
+    expect(botSupervisorDecisionSchema.safeParse(dispatch).success).toBe(false)
+    const plan = [{ id: 'S2', kind: 'affair', mode: 'period', description: '核对' }]
+    expect(
+      botSupervisorDecisionSchema.safeParse({ ...dispatch, mode: 'research', plan }).success,
+    ).toBe(false)
+  })
   it('denies terminal restart and marker injection', () => {
     expect(() =>
       serializeBotSupervisionFile(document(source.replace('running', 'done')), {

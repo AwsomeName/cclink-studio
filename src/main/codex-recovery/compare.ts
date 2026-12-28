@@ -6,10 +6,9 @@ import {
 import {
   createDefaultAgentConversationConfiguration,
   type AgentConversationConfiguration,
-  type AgentConversationConfigurationEvent,
   type AgentRunConfigurationReceipt,
-  type AgentSkillRef,
-} from '../../shared/agent-role'
+} from '../../shared/agent-conversation'
+import type { AgentSkillRef } from '../../shared/agent-skill'
 import {
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   type AgentRuntimeBinding,
@@ -44,7 +43,6 @@ export interface SavedConversationInput {
   }
   runtimeBinding?: AgentRuntimeBinding
   configuration?: AgentConversationConfiguration
-  configurationEvents?: AgentConversationConfigurationEvent[]
   sessionCompatibilityFingerprint?: string | null
   createdAt?: number
   updatedAt?: number
@@ -64,7 +62,6 @@ export interface PersistedRecoveryConversation {
   }
   runtimeBinding: AgentRuntimeBinding
   configuration: AgentConversationConfiguration
-  configurationEvents: AgentConversationConfigurationEvent[]
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
   messages: PersistedRecoveryMessage[]
   input: string
@@ -290,13 +287,11 @@ function resolveRecoveredConfiguration(
   if (
     baseConfiguration &&
     baseConfiguration.schemaVersion === 1 &&
-    baseConfiguration.roleRef &&
     Number.isInteger(baseConfiguration.revision) &&
     baseConfiguration.revision > 0
   ) {
     return {
       schemaVersion: 1,
-      roleRef: { ...baseConfiguration.roleRef },
       revision: baseConfiguration.revision,
       updatedAt: Number.isFinite(baseConfiguration.updatedAt)
         ? baseConfiguration.updatedAt
@@ -333,9 +328,6 @@ function createRecoveredConversation(input: {
     },
     runtimeBinding: { ...NEW_LOCAL_AGENT_RUNTIME_BINDING },
     configuration,
-    configurationEvents: Array.isArray(input.baseConversation?.configurationEvents)
-      ? [...input.baseConversation.configurationEvents]
-      : [],
     lastRunConfigurationReceipt: null,
     messages,
     input: '',

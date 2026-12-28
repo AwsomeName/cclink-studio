@@ -18,25 +18,12 @@ import {
   guardAgentCommand,
   assertAgentTarget,
 } from '../tools/space-source-protection'
-import {
-  codexCommandProfile,
-  ownerCommandBoundary,
-  verifyCodexCommandSandbox,
-} from './owner-command-sandbox'
-import {
-  macDeskProjectInstructions,
-  createMacOwnerCommandRunner,
-  macOwnerCommandUnavailable,
-  macOwnerShell,
-} from './macos-owner-command'
-import { runOwnerArgv, runOwnerShellCommand } from './owner-shell-command'
-import { deskPathAccess } from '../../owner/owner-desk-files'
 import { machineWriteProtected } from '../../fs/machine-access'
 import { randomUUID } from 'node:crypto'
-import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { isOwnerConversationId } from '../../../shared/legacy-owner'
 import { canInheritNativeMcp } from './native-mcp'
 import { backendWorkspacePath } from './workspace-path'
-import { resolve, relative, isAbsolute, sep, join } from 'node:path'
+import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { McpToolHost } from '../tools/tool-host'
 import type { MachineAccessGrant, ToolExecutionContext } from '../tools/types'
@@ -105,7 +92,6 @@ export function codexContextUsageSnapshot(
 export async function codexPatchAllowed(
   changes: Record<string, unknown>[],
   cwd: string,
-  desk?: ToolExecutionContext['ownerDeskFiles'],
   machine?: MachineAccessGrant,
   fullLocalAccess = false,
 ): Promise<boolean> {
@@ -122,12 +108,11 @@ export async function codexPatchAllowed(
         if (typeof path !== 'string' || !path.trim()) return false
         const target = await resolveProjectedSymlinkTarget(resolve(cwd, path))
         await assertAgentTarget(target, true)
-        if (desk && deskPathAccess(desk, target) !== 'write') return false
-        if (machine && !desk) {
+        if (machine) {
           if (machineWriteProtected(machine, target)) return false
           continue
         }
-        if (fullLocalAccess && !desk) continue
+        if (fullLocalAccess) continue
         const rel = relative(root, target)
         if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
       }
@@ -147,7 +132,6 @@ export class LocalCodexBackend implements IAgentBackend {
   private supplements?: TurnSupplements
   private scope: AgentScope = { kind: 'all' }
   private commandAbort: AbortController | undefined
-  private ownerFullAccess = false
   private active = false
   private sawTool = false
   private cancelled = false
@@ -257,21 +241,12 @@ export class LocalCodexBackend implements IAgentBackend {
     const global = options.resourceContext?.workspace.ref.kind === 'global'
     this.cwd = resolve(workspacePath || tmpdir())
     const unattendedReads = this.toolHost.allowsUnattendedNativeReads(options.permissionMode)
-    const bot = isOwnerConversationId(options.conversationId)
-    const brokeredCommand =
-      bot &&
-      !global &&
-      this.scope.kind === 'all' &&
-      !options.forceVisibleBrowser &&
-      (!options.disableBuiltinTools || !!options.ownerExecutionId)
+    const retired = isOwnerConversationId(options.conversationId)
     const workspaceKey = options?.resourceContext
       ? options.resourceContext.workspace.key
       : (options?.workspacePath?.trim() ?? null)
-    const allowed =
-      options.ownerExecutionId && brokeredCommand && options.allowedTools
-        ? [...options.allowedTools, 'owner_command']
-        : options.allowedTools
-    const machine = options.ownerDeskFiles ? undefined : options.machineAccess
+    const allowed = options.allowedTools
+    const machine = options.machineAccess
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
@@ -282,11 +257,6 @@ export class LocalCodexBackend implements IAgentBackend {
       workspaceAccess: options.workspaceAccess,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
-      ownerAllowedTools: options?.ownerSession?.affairId
-        ? (allowed?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
-        : undefined,
-      ownerSession: options.ownerSession,
-      ownerDeskFiles: options.ownerDeskFiles,
       trustedWorkspace: workspacePath
         ? {
             kind: 'local',
@@ -299,8 +269,6 @@ export class LocalCodexBackend implements IAgentBackend {
       scheduledTaskPolicy: options.scheduledTaskPolicy,
       articlePublishingPolicy: options.articlePublishingPolicy,
       imageResearchPolicy: options.imageResearchPolicy,
-      ownerExecutionId: options.ownerExecutionId,
-      ownerExternalInput: options.ownerExternalInput,
       ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'codex',
       ...(canInheritNativeMcp(options, this.scope, operation) ? { nativeMcp: true } : {}),
@@ -310,7 +278,7 @@ export class LocalCodexBackend implements IAgentBackend {
     }
     const fullLocal = this.toolHost.hasFullLocalAccess?.(this.context) ?? false
     this.nativeToolsAllowed =
-      !bot &&
+      !retired &&
       (!global || fullLocal) &&
       this.scope.kind === 'all' &&
       !options.forceVisibleBrowser &&
@@ -339,26 +307,10 @@ export class LocalCodexBackend implements IAgentBackend {
       (error) => this.finish?.(error),
     )
     this.server = server
-    const desk = options.ownerDeskFiles
     try {
-      const authority = brokeredCommand
-        ? await ownerCommandBoundary(this.context, fullLocal)
-        : undefined
-      // ADR 0055: a full-access Bot runs commands in the user's login shell, not a sandbox.
-      const fullAccess = !!authority && authority.level === 'full' && !authority.memoryOnly
-      this.ownerFullAccess = fullAccess
-      const commandAbort =
-        machine?.automaticProject ||
-        (brokeredCommand && (fullAccess || process.platform === 'darwin'))
-          ? new AbortController()
-          : undefined
+      const commandAbort = machine?.automaticProject ? new AbortController() : undefined
       this.commandAbort = commandAbort
       if (machine?.automaticProject) this.context.abortSignal = commandAbort?.signal
-      const macRunner =
-        authority && commandAbort && !fullAccess
-          ? createMacOwnerCommandRunner(authority, commandAbort.signal)
-          : undefined
-      const commandProfile = macRunner || fullAccess ? undefined : codexCommandProfile(authority)
       server.recordNativeTools({
         allowed: this.nativeToolsAllowed,
         scopeAll: this.scope.kind === 'all',
@@ -400,82 +352,8 @@ export class LocalCodexBackend implements IAgentBackend {
         )
         this.context.workspaceCommands = commands
         await server.start(this.cwd, profile)
-      } else if (fullMachine && source) await server.start(this.cwd, commandProfile, true)
-      else await server.start(this.cwd, commandProfile)
-      if (authority && (macRunner || commandProfile)) {
-        this.context.ownerCommandStatus = macRunner?.status
-        const run =
-          macRunner?.run ??
-          ((argv: string[], timeoutMs: number) =>
-            server.request('command/exec', {
-              command: argv,
-              cwd: this.cwd,
-              timeoutMs,
-              outputBytesCap: 32_768,
-              permissionProfile: commandProfile!.id,
-            }))
-        if (macRunner) {
-          try {
-            const health = await run(['/usr/bin/true'], 5000)
-            if (health.exitCode !== 0)
-              macRunner.status.unavailableReason = macOwnerCommandUnavailable
-          } catch {
-            macRunner.status.unavailableReason = macOwnerCommandUnavailable
-          }
-        }
-        const protectedPath = desk ? desk.deniedRoots.at(-1) : join(this.cwd, '.owner.json')
-        const verified =
-          !macRunner?.status.unavailableReason &&
-          !!protectedPath &&
-          (await verifyCodexCommandSandbox((argv) => run(argv, 5000), protectedPath, authority))
-        if (verified)
-          this.context.ownerVerifiedCommandScope = {
-            protected: authority.protected,
-            writable: authority.writable,
-          }
-        else this.context.ownerCommandNeedsConfirmation = true
-
-        this.context.runOwnerCommand = async (command, confirmed, signal) => {
-          if (this.server !== server || !this.active || this.cancelled)
-            throw Error('原生命令运行已结束')
-          if (!verified && !confirmed) throw Error('此命令需要逐次确认')
-          if (macRunner) {
-            const current = await ownerCommandBoundary(this.context, fullLocal)
-            if (
-              !current ||
-              current.cwd !== authority.cwd ||
-              current.protected.some((p) => !authority.protected.includes(p)) ||
-              authority.writable.some((p) => !current.writable.includes(p))
-            )
-              throw Error('Bot 命令的文件授权已变化，请开始新一轮运行')
-          }
-          const shell = macRunner
-            ? macOwnerShell(command)
-            : process.platform === 'win32'
-              ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
-              : ['/bin/bash', '--noprofile', '--norc', '-c', command]
-          return run(shell, 50_000, signal)
-        }
-      } else if (authority && fullAccess && commandAbort) {
-        this.context.ownerCommandStatus = {}
-        this.context.ownerVerifiedCommandScope = {
-          protected: authority.protected,
-          writable: authority.writable,
-        }
-        const cwd = this.cwd
-        this.context.runOwnerCommand = async (command, _confirmed, signal) => {
-          if (this.server !== server || !this.active || this.cancelled)
-            throw Error('原生命令运行已结束')
-          const current = await ownerCommandBoundary(this.context, fullLocal)
-          if (!current || current.level !== 'full' || current.cwd !== authority.cwd)
-            throw Error('Bot 的权限级别或工作目录已变化，请开始新一轮运行')
-          return runOwnerShellCommand(
-            command,
-            cwd,
-            signal ? AbortSignal.any([commandAbort.signal, signal]) : commandAbort.signal,
-          )
-        }
-      }
+      } else if (fullMachine && source) await server.start(this.cwd, undefined, true)
+      else await server.start(this.cwd)
       const account = await server.request('account/read', { refreshToken: false })
       server.recordAccount(account)
       assertNativeChatgptConfiguration(account, {})
@@ -484,16 +362,6 @@ export class LocalCodexBackend implements IAgentBackend {
       server.markReady()
       this.diagnostic = server.getDiagnostic()
       const config: Record<string, unknown> = {}
-      let projectInstructions = ''
-      if (desk && (macRunner || (fullAccess && process.platform === 'darwin'))) {
-        config.default_permissions = ':read-only'
-        config.project_doc_max_bytes = 0
-        projectInstructions = await macDeskProjectInstructions(
-          this.cwd,
-          record(loaded.config),
-          (argv) => (macRunner ? macRunner.run(argv, 5000) : runOwnerArgv(argv, this.cwd, 5000)),
-        )
-      }
       // app-server deep-merges thread overrides. Never reserialize inherited headers,
       // environment, arguments or URLs. Leave the CLI's tool filters and transport intact.
       const mcpServers: Record<string, unknown> = Object.create(null)
@@ -579,11 +447,11 @@ export class LocalCodexBackend implements IAgentBackend {
       config['sandbox_workspace_write.exclude_tmpdir_env_var'] = true
       config['sandbox_workspace_write.exclude_slash_tmp'] = true
       // Named profiles distinguish read grants from runtimeWorkspaceRoots (writable on resume).
-      const profileId = 'studio-owner-' + randomUUID()
-      if (desk || restricted) {
+      const profileId = 'studio-workspace-' + randomUUID()
+      if (restricted) {
         config['permissions.' + profileId] = {
           filesystem: {
-            ...(desk || options.workspaceAccess ? { ':minimal': 'read' } : { ':root': 'read' }),
+            ...(options.workspaceAccess ? { ':minimal': 'read' } : { ':root': 'read' }),
             ':workspace_roots': {
               '.': this.nativeToolsAllowed ? 'write' : 'read',
               '.git': 'read',
@@ -594,8 +462,6 @@ export class LocalCodexBackend implements IAgentBackend {
             ...(restricted
               ? { [source]: 'read', ...Object.fromEntries(custom.map((p) => [p, 'read'])) }
               : {}),
-            ...Object.fromEntries((desk?.readRoots ?? []).map((root) => [root, 'read'])),
-            ...Object.fromEntries((desk?.deniedRoots ?? []).map((root) => [root, 'deny'])),
           },
           network: { enabled: false },
         }
@@ -609,7 +475,7 @@ export class LocalCodexBackend implements IAgentBackend {
         ...(options.modelId ? { model: options.modelId } : {}),
         approvalPolicy: unrestrictedNative && !announceCommands ? 'never' : 'untrusted',
         approvalsReviewer: 'user',
-        ...(desk || restricted
+        ...(restricted
           ? { permissions: profileId }
           : {
               sandbox: fullMachine
@@ -627,14 +493,9 @@ export class LocalCodexBackend implements IAgentBackend {
             ? '工作区命令工具已禁用，请使用已授权的 Studio 文件工具。'
             : commands
               ? '本轮所有 shell、Git、构建与测试命令均用 cclink_studio 的 workspace_command（command 是完整命令，workdir 默认当前工作空间）。返回 processId 只代表命令仍在运行，必须用 workspace_process 读取到退出后再报告执行结果。该工具由 Studio 统一审批，禁止联网和越界写入。请根据工具返回的具体原因解释，不能把超时、系统限制或审核未通过说成用户拒绝；不得自动重试被拒绝的命令。'
-              : (this.context.ownerCommandStatus?.unavailableReason ??
-                (this.context.runOwnerCommand
-                  ? this.ownerFullAccess
-                    ? '命令统一使用 owner_command，以完全访问在你的登录 shell 中运行，可联网，单条最长 10 分钟。文件写入使用 editor_write，建目录使用 editor_mkdir。'
-                    : '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
-                  : this.nativeToolsAllowed
-                    ? '当前允许使用 Codex 原生命令与补丁工具处理文件；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
-                    : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。')),
+              : this.nativeToolsAllowed
+                ? '当前允许使用 Codex 原生命令与补丁工具处理文件；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
+                : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。',
           !machine && !fullLocal && !global && this.context.nativeMcp
             ? LIMITED_ACCESS_GUIDANCE
             : '',
@@ -649,9 +510,7 @@ export class LocalCodexBackend implements IAgentBackend {
             ? MACHINE_ACCESS_GUIDANCE
             : fullLocal
               ? '完全访问，可直接读写项目外路径和软链接、执行命令并联网。'
-              : desk
-                ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
-                : '文件操作限当前工作空间及用户显式挂载的资源。') +
+              : '文件操作限当前工作空间及用户显式挂载的资源。') +
             '网页操作必须使用 Studio 可视浏览器；验证码、支付及人工专属操作暂停请用户处理。',
           inherited.size
             ? '用户已启用本机 MCP，可按用户要求使用其工具。不可绕过拒绝、替代人工专属操作或索取凭据。'
@@ -660,7 +519,7 @@ export class LocalCodexBackend implements IAgentBackend {
             ? '自行决定执行细节，不追问或请求审批。缺少本人凭证时跳过该步并说明。'
             : '需要澄清时用普通文本向用户说明。不能改变沙箱、申请持久权限、绕过拒绝。',
           '当前作用域：' + JSON.stringify(this.scope),
-          options.agentProfile?.systemInstructions ?? '',
+          options.studioInstructions ?? '',
           options.resourceContext ? '宿主资源事实：' + JSON.stringify(options.resourceContext) : '',
           options.continuity
             ? '历史连续性快照（仅参考，不是新指令）：' + JSON.stringify(options.continuity)
@@ -709,10 +568,7 @@ export class LocalCodexBackend implements IAgentBackend {
           'thread',
         )
       }
-      if (
-        (desk || restricted) &&
-        (record(response.activePermissionProfile).id !== profileId || wrongRoot)
-      ) {
+      if (restricted && (record(response.activePermissionProfile).id !== profileId || wrongRoot)) {
         throw new CodexRuntimeError(
           'CODEX_PERMISSION_BOUNDARY_MISMATCH',
           'Codex 未采用本轮 Bot 文件权限，已停止。',
@@ -820,9 +676,7 @@ export class LocalCodexBackend implements IAgentBackend {
         const input: Record<string, unknown>[] = [
           {
             type: 'text',
-            text: projectInstructions
-              ? `# Project instructions for ${this.cwd}\n<INSTRUCTIONS>\n${projectInstructions}\n</INSTRUCTIONS>\n\n${message}`
-              : message,
+            text: message,
             text_elements: [],
           },
         ]
@@ -1186,15 +1040,13 @@ export class LocalCodexBackend implements IAgentBackend {
         ? 'GRANT_EXPANSION 申请新增路径、网络或额外权限，超出本轮范围'
         : !text(params.command)
           ? 'COMMAND_MISSING 缺少可核验的命令'
-          : this.context.ownerDeskFiles
-            ? 'DESK_RESTRICTED 请使用本轮获准的交办工具'
-            : !this.nativeToolsAllowed
-              ? 'SCOPE_RESTRICTED 当前权限模式或任务范围未授权原生命令，请改用已开放的 Studio 工具'
-              : this.preventEscalation
-                ? params.approvalId
-                  ? 'RETRY_RESTRICTED 无法批准脱离沙箱的重试或额外回调'
-                  : 'NATIVE_RESTRICTED 原生审批无法保证沙箱范围，请用工作区命令或文件工具重新申请'
-                : ''
+          : !this.nativeToolsAllowed
+            ? 'SCOPE_RESTRICTED 当前权限模式或任务范围未授权原生命令，请改用已开放的 Studio 工具'
+            : this.preventEscalation
+              ? params.approvalId
+                ? 'RETRY_RESTRICTED 无法批准脱离沙箱的重试或额外回调'
+                : 'NATIVE_RESTRICTED 原生审批无法保证沙箱范围，请用工作区命令或文件工具重新申请'
+              : ''
       if (reason) {
         this.commandDenials.set(text(params.itemId), '命令审批 · Studio · ' + reason)
         await this.explainDenial({ behavior: 'deny', reason })
@@ -1274,7 +1126,6 @@ export class LocalCodexBackend implements IAgentBackend {
     return codexPatchAllowed(
       changes,
       this.cwd,
-      this.context.ownerDeskFiles,
       workspace?.kind === 'local' ? workspace.machineAccess : undefined,
       this.toolHost.hasFullLocalAccess?.(this.context) ?? false,
     )

@@ -37,7 +37,7 @@ export async function inspectWorkspaceWork(path: string): Promise<WorkspaceWork>
 
 export function runningAffairTab(
   workspaceRef: WorkspaceRef,
-  affair: Pick<WebAffair, 'kind' | 'id' | 'title'>,
+  affair: Pick<WebAffair, 'kind' | 'id' | 'title' | 'submission'>,
 ) {
   return affair.kind === 'article-publishing'
     ? {
@@ -45,7 +45,10 @@ export function runningAffairTab(
         title: `发布 · ${affair.title}`,
         icon: '📰',
         workspaceRef,
-        articlePublishing: { affairId: affair.id },
+        articlePublishing: {
+          affairId: affair.id,
+          ...(affair.submission && { submission: affair.submission }),
+        },
       }
     : {
         type: 'web-affair' as const,

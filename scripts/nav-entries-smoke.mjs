@@ -69,7 +69,7 @@ const checkDirectory = async (limited = false) => {
   for (const name of ['终端记录', '网站与账号', '数据源'])
     await directory.getByRole('button', { name, exact: true }).waitFor()
   assert.equal(
-    await directory.getByRole('button', { name: '定时调度', exact: true, disabled: false }).count(),
+    await directory.getByRole('button', { name: '定时任务', exact: true, disabled: false }).count(),
     limited ? 0 : 1,
   )
   await page.keyboard.press('Escape')
@@ -95,20 +95,16 @@ const checkGrid = async (company = false) => {
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
   assert.deepEqual(await buttons.allInnerTexts(), [
     '首页',
-    'App 开发',
+    ...(company ? ['App 开发'] : []),
     '文件',
-    '进度',
+    ...(company ? ['进度'] : []),
     '交办',
-    ...(company ? [] : ['项目 Bot']),
     '终端',
     '浏览器',
-    ...(company ? [] : ['宣发']),
     '写作',
-    ...(company ? ['文章发布'] : []),
-    '视频创作',
-    ...(company ? ['项目', '推广', '客户', '账目'] : []),
+    ...(company ? ['视频创作', '项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 2] : [4, 4, 3])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 1] : [4, 2])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -140,6 +136,10 @@ try {
   await activeProject(project).waitFor()
   await checkSections()
   await checkGrid()
+  await openDirectory()
+  for (const name of ['App 开发', '进度', '视频创作'])
+    await page.getByRole('button', { name: '固定到常用：' + name, exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   await checkDirectory()
   await button('浏览器').dblclick()
   await page.locator('.browser-new-tab').waitFor()
@@ -415,7 +415,7 @@ try {
   await sessions.waitFor()
   await dock.getByRole('button', { name: '新建项目会话' }).click()
   await page.locator('.agent-workspace[data-agent-navigation="chat"]').waitFor()
-  await page.locator('[aria-label="主机 Bot"]').waitFor()
+  assert(await page.locator('.app-topbar-right [aria-label="项目 Bot"]').isDisabled())
   await checkDirectory(true)
   await shot('远程项目')
   console.log('nav-entries smoke passed')

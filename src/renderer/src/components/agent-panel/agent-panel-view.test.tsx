@@ -183,7 +183,6 @@ describe('AgentPanelView product contract', () => {
         'captureActiveTab',
         'runtime',
         'permissionMode',
-        'role',
         // 语音输入按钮固定在主操作（发送/停止）左侧，本地与远程一致。
         'voice-input',
         ...(scenario === 'running' ? ['stop'] : []),

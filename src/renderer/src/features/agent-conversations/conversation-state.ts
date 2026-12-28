@@ -13,10 +13,8 @@ import {
 import {
   createDefaultAgentConversationConfiguration,
   type AgentConversationConfiguration,
-  type AgentConversationConfigurationEvent,
-  type AgentRoleRef,
   type AgentRunConfigurationReceipt,
-} from '@shared/agent-role'
+} from '@shared/agent-conversation'
 import type {
   AgentBackendState,
   AgentMessage,
@@ -114,7 +112,6 @@ export interface AgentConversationState {
   /** Model effective for the matching live run (for next-turn indicator). */
   runModel?: { runId: string; modelId: string | null }
   configuration: AgentConversationConfiguration
-  configurationEvents: AgentConversationConfigurationEvent[]
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
   messages: AgentMessage[]
   input: string
@@ -255,7 +252,6 @@ export function createAgentConversationState(
     runtimeBinding?: AgentRuntimeBinding
     modelOverride?: string | null
     workspaceRef?: WorkspaceRef
-    roleRef?: AgentRoleRef
     input?: string
     mountedResources?: AgentMountedResource[]
     mountedSkills?: AgentMountedSkill[]
@@ -284,8 +280,7 @@ export function createAgentConversationState(
           ? { runtimeBinding: NEW_LOCAL_AGENT_RUNTIME_BINDING }
           : newLocalRuntime()),
     ...(options.modelOverride !== undefined ? { modelOverride: options.modelOverride } : {}),
-    configuration: createDefaultAgentConversationConfiguration(now, options.roleRef),
-    configurationEvents: [],
+    configuration: createDefaultAgentConversationConfiguration(now),
     lastRunConfigurationReceipt: null,
     messages: [createWelcomeMessage()],
     input: options.input ?? '',

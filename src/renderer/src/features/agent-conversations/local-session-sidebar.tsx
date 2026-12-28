@@ -22,7 +22,7 @@ export {
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import type { AgentConversationState } from '../../stores/agent-store'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore, useWorkspaceStore } from '../../stores'
 import { activeTabSessionId, useTabStore } from '../../stores/tab-store'

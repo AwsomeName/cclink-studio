@@ -1,7 +1,7 @@
 import React, { useMemo, useSyncExternalStore } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId } from '@shared/legacy-owner'
 import { IconArchive } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useAgentStore } from '../../stores/agent-store'

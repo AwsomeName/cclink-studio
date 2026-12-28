@@ -43,12 +43,25 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: ProjectRef }
   const { scheduled } = useWritingPlan(ref)
   const committing = useWorkspaceStore((s) => s.committing)
   const w = tab.writing
+  const topic = index?.topics.find((t) => t.id === w?.topicId)
+  const verifiedPacket =
+    w &&
+    topic &&
+    path === manuscriptPath(w) &&
+    index?.drafts.some((d) => manuscriptPath(d) === path && d.topicId === w.topicId)
+      ? packet
+      : undefined
+  const agentError = useWritingAgent(
+    ref,
+    tab.id,
+    w,
+    topic?.title ?? '',
+    verifiedPacket?.conversationId,
+  )
   const initial = useRef(w)
   useLayoutEffect(() => {
     if (committing) return
     const ui = useUIStore.getState()
-    ui.showPanel('promotion')
-    ui.setPromotionStage('drafts')
     if (initial.current) ui.showAgentChat()
     void refresh(initial.current)
   }, [refresh, committing])
@@ -92,13 +105,7 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: ProjectRef }
         </div>
       </main>
     )
-  const topic = index?.topics.find((t) => t.id === w.topicId)
-  if (
-    !topic ||
-    !packet ||
-    path !== manuscriptPath(w) ||
-    !index?.drafts.some((d) => manuscriptPath(d) === path && d.topicId === w.topicId)
-  ) {
+  if (!topic || !verifiedPacket) {
     return (
       <div className="pw pw-overview">
         <p>{error || '正在读取稿件…'}</p>
@@ -112,24 +119,34 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: ProjectRef }
       </div>
     )
   }
-  return <Editor workspaceRef={ref} tab={tab} writing={w} packet={packet} topic={topic} />
+  return (
+    <Editor
+      workspaceRef={ref}
+      tab={tab}
+      writing={w}
+      packet={verifiedPacket}
+      topic={topic}
+      agentError={agentError}
+    />
+  )
 }
 
 function Editor({
   workspaceRef: ref,
   tab,
   writing: w,
+  agentError,
   packet,
   topic,
 }: {
   workspaceRef: ProjectRef
   tab: Tab
   writing: WritingTabRef
+  agentError: string
   packet: WritingPacket
   topic: WritingTopic
 }) {
   const { busy, error, save, refresh, point, node, caret, index } = useWriting(ref)
-  const agentError = useWritingAgent(ref, tab.id, w, topic.title, packet.conversationId)
   const area = useRef<HTMLTextAreaElement>(null)
   const [confirmedBody, setConfirmedBody] = useState<string>()
   const platform = platforms[w.platformId]

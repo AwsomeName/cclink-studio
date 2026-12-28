@@ -8,7 +8,6 @@ import { useAndroidStore } from '../stores/android-store'
 import { openAgentFileTab, useTabStore } from '../stores/tab-store'
 import { useSettingsStore } from '../stores/settings-store'
 import { refreshMcp } from '../stores/external-mcp-store'
-import { notifyAgentRolesChanged } from '../features/agent-profiles/use-agent-profiles'
 import { useUpdateStore } from '../stores/update-store'
 
 /** 订阅主进程推送事件，并写入 renderer stores。 */
@@ -102,7 +101,6 @@ export function useMainProcessEvents(): void {
     const offSettings = window.cclinkStudio.settings.onChanged((event) => {
       useSettingsStore.getState().applyChangedEvent(event)
       if (event.source === 'file-sync') {
-        notifyAgentRolesChanged()
         void refreshMcp().catch(() => undefined)
       }
     })

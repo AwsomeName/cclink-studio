@@ -5,6 +5,7 @@ import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import { submissionPlatforms } from '@shared/article-publishing/submission'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import {
+  STATUS_LABELS,
   usePublishingSnapshot,
   isTerminal,
   recordStatuses,
@@ -13,7 +14,6 @@ import {
 import { usePublishingResources } from '../article-publishing/use-publishing-resources'
 import { articlePublishingPlatformLabel } from '../article-publishing/launch-article-publishing'
 import { CHECKPOINT_LABELS } from '../article-publishing/article-publishing-tab'
-import { STATUS_LABELS } from '../article-publishing/ArticlePublishingSidebar'
 import { WEB_AFFAIR_NODE_STATUS_LABELS } from '../web-affairs/web-affair-view-model'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useToastStore } from '../../components/common/Toast'

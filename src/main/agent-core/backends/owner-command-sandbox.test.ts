@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect, vi } from 'vitest'
 import { CodexAppServer } from './codex-app-server'
-import { codexCommandProfile, verifyCodexCommandSandbox } from './owner-command-sandbox'
+import { ownerCommandFilesystem } from './owner-command-sandbox'
+import { verifyCodexCommandSandbox } from './command-sandbox-test-helper'
 
 // No model or account. Use dummy files and check access inside the real command sandbox.
 it.skipIf(process.platform === 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX !== '1')(
@@ -25,16 +26,13 @@ it.skipIf(process.platform === 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
       for (const p of [marker, schedule, profileFile]) await writeFile(p, 'fixture')
       await mkdir(join(root, 'codex-home'))
       vi.stubEnv('CODEX_HOME', join(root, 'codex-home'))
-      const profile = codexCommandProfile({
-        ownerId: 'bot',
-        affairId: 'affair',
-        level: 'full',
-        cwd,
-        project: cwd,
-        writable: [cwd, join(privateDir, 'selected')],
-        protected: [privateDir, marker, schedule],
-        externalEvidence: false,
-      })!
+      const profile = {
+        id: 'studio-test-command',
+        filesystem: ownerCommandFilesystem({
+          writable: [cwd, join(privateDir, 'selected')],
+          protected: [privateDir, marker, schedule],
+        }),
+      }
       expect(profile.filesystem[join(privateDir, 'selected')]).toBeUndefined()
       await server.start(cwd, profile)
       const run = (command: string[]) =>
@@ -44,7 +42,9 @@ it.skipIf(process.platform === 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
           permissionProfile: profile.id,
           timeoutMs: 5000,
         })
-      expect(await verifyCodexCommandSandbox(run, marker, { cwd, affairId: 'affair' })).toBe(true)
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd, writeProbes: [schedule] })).toBe(
+        true,
+      )
       const script = join(cwd, 'report.sh')
       await writeFile(
         script,

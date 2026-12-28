@@ -13,7 +13,7 @@ import {
 import type { ToolExecutionContext, ToolModule } from '../mcp/types'
 import { knowledgeKey, type KnowledgeClient } from './knowledge'
 import { CloudError } from '../cloud-services/provider'
-import { searchMemory } from '../owner/memory-selection'
+import { searchMemory } from './memory-selection'
 import {
   isManagementTool,
   managementTools,

@@ -129,6 +129,6 @@ describe('work task file', () => {
   it('derives safe file names from titles', () => {
     expect(workTaskFileName('底座右边加宽 5 mm')).toBe('底座右边加宽 5 mm.work.md')
     expect(workTaskFileName('a/b:c*?')).toBe('a b c.work.md')
-    expect(workTaskFileName('  ..  ')).toBe('新短工作.work.md')
+    expect(workTaskFileName('  ..  ')).toBe('新任务.work.md')
   })
 })

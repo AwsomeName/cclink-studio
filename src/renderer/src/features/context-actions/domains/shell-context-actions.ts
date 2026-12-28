@@ -1,3 +1,4 @@
+import { promotionStages } from '../../promotion/promotion-stages'
 import { refreshProjectTree } from '../../workspace-open/project-tools'
 import { toggleBrowserPanel } from '../../browser/toggle-browser-panel'
 import { workspaceRefLabel } from '@shared/workspace-ref'
@@ -39,9 +40,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'workspace-home': '项目首页',
   'company-workspace': '公司经营',
   'company-accounts': '公司账目',
-  'agent-roles': '角色',
   cclink: 'CCLink 远程',
-  'article-publishing': '文章发布',
   sessions: '会话',
   files: '文件',
   browser: '浏览器',
@@ -50,14 +49,13 @@ const ACTIVITY_LABELS: Record<string, string> = {
   operations: '网站与账号',
   'video-creation': '视频创作',
   production: '硬件生产',
-  'scheduled-tasks': '定时调度',
+  'scheduled-tasks': '定时任务',
   'short-work': '写作',
   writing: '写作',
   'product-shape': '结构设计',
-  longterm: '周期值守',
   handoffs: '交办',
-  promotion: '宣发',
-  bots: 'Bot',
+  ...Object.fromEntries(promotionStages.map((s) => [s.panelId, s.name])),
+  'project-bot': '项目 Bot',
   settings: '设置',
 }
 
