@@ -1,3 +1,4 @@
+import { assertProductIdle, type ProductRuns } from './product-runs'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -12,8 +13,6 @@ import type { FileService } from './file-service'
 import {
   assertSafeScreenId,
   fileExistsSafe,
-  isRecord,
-  readJsonFileStrict,
   resolveSafeSubdir,
   withFeatureLock,
   withProductRootLock,
@@ -24,7 +23,7 @@ import { adjustList, editYaml, rewriteIdentity } from './product-tree-yaml'
 
 type Target = { path: string; id: string }
 type Identified = ProductNode & Target
-type Options = { fs: FileService; assertCurrent: () => void }
+type Options = { runs?: ProductRuns; fs: FileService; assertCurrent: () => void }
 const directory = (node: ProductNode) => node.kind === 'feature' || node.kind === 'group'
 const yamlPath = (node: ProductNode) => (directory(node) ? node.path + '/node.yaml' : node.path)
 const ownerPath = (node: ProductNode) => dirname(dirname(node.path))
@@ -65,29 +64,6 @@ async function previewSource({ fs, assertCurrent }: Options, root: string) {
     }
   }
   return suggestions
-}
-
-async function assertIdle(ws: string, features: Set<string>) {
-  for (const path of features) {
-    const feature = await resolveSafeSubdir(ws, path.split('/'), false)
-    if (!feature) throw Error('功能目录已变化')
-    for (const [station, file] of [
-      ['2-develop', 'screens.json'],
-      ['3-cases', 'authoring.json'],
-      ['4-iterate', 'screens.json'],
-      ['4-iterate', 'station.json'],
-    ]) {
-      const state = await readJsonFileStrict(feature, ['runs', station], file)
-      if (state.jobs !== undefined && !isRecord(state.jobs))
-        throw Error('任务状态格式异常，请先核对 ' + path)
-      const jobs = isRecord(state.jobs) ? Object.values(state.jobs) : []
-      for (const job of [state, ...jobs]) {
-        if (!isRecord(job)) throw Error('任务记录损坏，请先核对 ' + path)
-        if (['排队中', '开发中', '待审查', '写作中', '检查中'].includes(String(job.status)))
-          throw Error(path + ' 有任务' + job.status + '，请先停止任务再操作')
-      }
-    }
-  }
 }
 
 async function writeScreen(
@@ -306,7 +282,7 @@ export async function executeProductTreeAction(
         if (item.kind === 'feature') affected.add(item.path)
         else if (!directory(item)) affected.add(ownerPath(item))
       }
-      await assertIdle(ws, affected)
+      await assertProductIdle(ws, affected, input.workspacePath, options.runs)
     }
     assertCurrent()
     await resolveSafeSubdir(ws, ['product'], true)

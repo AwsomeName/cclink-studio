@@ -410,6 +410,10 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
     }
   })
   runtime.activeDeviceManager = new ActiveDeviceManager()
+  const mirror = runtime.scrcpyBridge
+  runtime.activeDeviceManager.onChanged(() => {
+    void mirror.disconnect()
+  })
   runtime.physicalDeviceManager = new PhysicalDeviceManager(
     runtime.adbBridge,
     runtime.activeDeviceManager,

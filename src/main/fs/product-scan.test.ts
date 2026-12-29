@@ -196,7 +196,7 @@ describe('scanProduct', () => {
     expect(scene.screenWorkflow?.digest).toBeTruthy()
     expect(nodeAt(first, FEATURE).featureWorkflow).toMatchObject({ total: 1, designDone: false })
     tree[`${FEATURE}/runs/1-define/review.json`] = JSON.stringify({
-      screens: { sync: { digest: scene.screenWorkflow?.digest } },
+      screens: { sync: { digestVersion: 2, digest: scene.screenWorkflow?.digest } },
     })
     tree[path] = 'result: 已更新\nresponse: 同步\nid: sync\ntrigger: 联网 # 注释'
     expect(nodeAt(await scan(tree), FEATURE).featureWorkflow).toMatchObject({
@@ -623,7 +623,8 @@ describe('scanProduct 产品书目录原生兼容', () => {
       'product/1-基础界面/workbench/mockups/b/workbench.html': htmlA,
       'product/1-基础界面/workbench/screens/mode-default.yaml':
         'name: 默认模式工作台\nstates:\n  - {name: 默认}\n',
-      'product/1-基础界面/workbench/cases/WB-01/case.yaml': 'id: WB-01\n',
+      'product/1-基础界面/workbench/cases/WB-01/case.yaml':
+        'id: WB-01\nscreen: workbench\ntype: 正常进入\n',
     })
 
     expect(snapshot).toMatchObject({
@@ -713,4 +714,63 @@ describe('scanProduct 产品书目录原生兼容', () => {
       badgeText: '0/2',
     })
   })
+})
+
+it('兼容旧用例和跨画面块，无需确认或补齐六列，遇到待决问题和空清单拦截', async () => {
+  const { fingerprint, mockupDigest } = await import('./product-digest')
+  const { PRODUCT_CASE_SITUATIONS } = await import('../../shared/app-development')
+  const html = '<p>阅读页</p>'
+  const design = mockupDigest(html)
+  const cases = [
+    { id: 'c1', screen: 'page', type: '正常进入' },
+    { id: 'c2', screen: null, type: '正常进入' },
+  ]
+  const gaps = Object.fromEntries(
+    PRODUCT_CASE_SITUATIONS.slice(1).map((type) => [type, '无此情形']),
+  )
+  const confirmed = {
+    page: { digest: fingerprint([design, [fingerprint(cases[0])], gaps]) },
+    unassigned: { digest: fingerprint(['', [fingerprint(cases[1])], gaps]) },
+  }
+  const marks = FEATURE + '/runs/4-iterate/screens.json'
+  const tree: Record<string, string> = {
+    [FEATURE + '/node.yaml']: 'id: f\nkind: feature\nscreens: [page]',
+    [FEATURE + '/screens/page.yaml']: 'name: 阅读页',
+    [FEATURE + '/mockups/page.html']: html,
+    [FEATURE + '/runs/1-define/review.json']: JSON.stringify({
+      screens: { page: { digestVersion: 1, digest: design } },
+    }),
+    [FEATURE + '/runs/2-develop/screens.json']: JSON.stringify({
+      jobs: { j: { digestVersion: 1, status: '已完成', screens: { page: design } } },
+      verifiedRevision: fingerprint({ page: [design, 'j', null] }),
+    }),
+    [FEATURE + '/cases/c1/case.yaml']: JSON.stringify(cases[0]),
+    [FEATURE + '/cases/c2/case.yaml']: JSON.stringify(cases[1]),
+    [FEATURE + '/cases/index.yaml']: JSON.stringify({
+      gaps: ['page', null].flatMap((screen) =>
+        Object.entries(gaps).map(([type, reason]) => ({ screen, type, reason })),
+      ),
+    }),
+    [marks]: JSON.stringify({ confirmed: { page: confirmed.page } }),
+  }
+  const passed = async () => nodeAt(await scan(tree), FEATURE).featureWorkflow?.casesConfirmed
+  expect(await passed()).toBe(true)
+  tree[marks] = JSON.stringify({ confirmed: { ...confirmed, unassigned: { digest: 'stale' } } })
+  expect(await passed()).toBe(true)
+  tree[marks] = JSON.stringify({ confirmed })
+  expect(await passed()).toBe(true)
+  tree[FEATURE + '/runs/3-cases/authoring.json'] = JSON.stringify({
+    questions: [{ id: 'q', screen: 'page' }],
+  })
+  expect(await passed()).toBe(false)
+  delete tree[FEATURE + '/runs/3-cases/authoring.json']
+  tree[FEATURE + '/cases/c2/case.yaml'] = JSON.stringify({ ...cases[1], then: '更新断言' })
+  expect(await passed()).toBe(true)
+  delete tree[marks]
+  delete tree[FEATURE + '/cases/index.yaml']
+  delete tree[FEATURE + '/runs/2-develop/screens.json']
+  expect(await passed()).toBe(true)
+  delete tree[FEATURE + '/cases/c1/case.yaml']
+  delete tree[FEATURE + '/cases/c2/case.yaml']
+  expect(await passed()).toBe(false)
 })

@@ -297,6 +297,9 @@ it('resolves product references from the trusted project after moves, and fails 
     await writeFile(join(old, 'screens/S.yaml'), 'id: S\nname: 抽屉\n')
     await writeFile(join(old, 'mockups/b/S.html'), '<p>方案 B</p>')
     await writeFile(join(old, 'cases/C1/case.yaml'), 'id: C1\n')
+    const freeIssue = 'runs/4-iterate/issues/ISSUE-0002.md'
+    await mkdir(join(old, 'runs/4-iterate/issues'), { recursive: true })
+    await writeFile(join(old, freeIssue), '# 实机问题')
     const issue = 'cases/C1/issues/ISSUE-0001.md'
     await writeFile(join(old, issue), '# 问题')
     const node = { productId: 'P', kind: 'screen', nodeId: 'S', featureId: 'F' } as const
@@ -306,6 +309,7 @@ it('resolves product references from the trusted project after moves, and fails 
       { ...node, item: { type: 'mockup', variant: 'b', state: '打开' } as const },
       { ...feature, item: { type: 'case', caseId: 'C1' } as const },
       { ...feature, item: { type: 'issue', caseId: 'C1', issueId: 'ISSUE-0001' } as const },
+      { ...feature, item: { type: 'issue', issueId: 'ISSUE-0002' } as const },
     ].map((productNode) => ({
       kind: 'product-node',
       id: 'fake-path',
@@ -340,7 +344,13 @@ it('resolves product references from the trusted project after moves, and fails 
     await rename(old, dir)
     const text = await prompt(resources)
     expect(text).not.toMatch(/fake-path|product\/old|失联/)
-    for (const suffix of ['screens/S.yaml', 'mockups/b/S.html', 'cases/C1/case.yaml', issue])
+    for (const suffix of [
+      'screens/S.yaml',
+      'mockups/b/S.html',
+      'cases/C1/case.yaml',
+      issue,
+      freeIssue,
+    ])
       expect(text).toContain('product/new/' + suffix)
     expect(text).toContain('打开')
     await rename(join(dir, issue), join(path, 'outside.md'))

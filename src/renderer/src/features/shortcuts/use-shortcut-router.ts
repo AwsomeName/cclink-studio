@@ -387,7 +387,8 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         hold.cancel()
       }
       // The macOS Edit menu omits the native Cmd+A accelerator so Markdown
-      // can expand selections in stages. A focused draft needs a single step.
+      // can expand selections in stages. Plain text fields need a single step;
+      // xterm owns Cmd+A on its hidden textarea.
       const macSelectAll =
         mac &&
         event.metaKey &&
@@ -398,9 +399,9 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         !event.defaultPrevented
       if (
         macSelectAll &&
-        event.target instanceof HTMLTextAreaElement &&
+        (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) &&
         event.target === document.activeElement &&
-        event.target.closest('[data-agent-landmark="composer"]')
+        !event.target.closest('.xterm')
       ) {
         if (event.isComposing || event.keyCode === 229) return
         event.preventDefault()

@@ -58,11 +58,11 @@ function decodeHtmlEntities(input: string): string {
   return input.replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/g, (raw, dec, hex, name) => {
     if (dec) {
       const code = Number.parseInt(dec, 10)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : raw
+      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : raw
     }
     if (hex) {
       const code = Number.parseInt(hex, 16)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : raw
+      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : raw
     }
     return NAMED_ENTITIES[name] ?? raw
   })
@@ -101,7 +101,7 @@ type StructurePart =
 
 const ATTR_RE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gs
 
-function parseAttributes(raw: string): Array<[string, string | null]> {
+function parseAttributes(raw: string, version: 1 | 2): Array<[string, string | null]> {
   const fields: Array<[string, string | null]> = []
   ATTR_RE.lastIndex = 0
   let match: RegExpExecArray | null
@@ -111,7 +111,7 @@ function parseAttributes(raw: string): Array<[string, string | null]> {
     let value: string | null = hasValue
       ? decodeHtmlEntities(match[2] ?? match[3] ?? match[4] ?? '')
       : null
-    if (value) {
+    if (value && version === 1) {
       if (COPY_ATTRS.has(key) || key.startsWith('data-')) {
         value = literalText(value)
       } else if (key.startsWith('on')) {
@@ -126,9 +126,9 @@ function parseAttributes(raw: string): Array<[string, string | null]> {
 }
 
 /**
- * 归一化 HTML 样稿结构摘要：忽略中文文案变化，保留 DOM 标签、属性、图片路径与脚本/样式骨架。
+ * HTML 结构摘要。默认沿用 v1 的中文剥离规则，v2 保留文本、属性与脚本样式中的文案。
  */
-export function mockupDigest(html: string): string {
+export function mockupDigest(html: string, version: 1 | 2 = 1): string {
   const parts: StructurePart[] = []
   let textBuffer: string[] = []
 
@@ -151,7 +151,13 @@ export function mockupDigest(html: string): string {
       const end = closeMatch ? closeMatch.index : len
       const rawBody = html.slice(i, end)
       if (rawBody) {
-        textBuffer.push(cdataTag === 'script' ? scriptText(rawBody) : styleText(rawBody))
+        textBuffer.push(
+          version === 2
+            ? rawBody
+            : cdataTag === 'script'
+              ? scriptText(rawBody)
+              : styleText(rawBody),
+        )
       }
       if (!closeMatch) {
         i = len
@@ -167,12 +173,12 @@ export function mockupDigest(html: string): string {
     const lt = html.indexOf('<', i)
     if (lt === -1) {
       const rest = decodeHtmlEntities(html.slice(i))
-      if (rest) textBuffer.push(rest.replace(COPY_RE, ''))
+      if (rest) textBuffer.push(version === 2 ? rest : rest.replace(COPY_RE, ''))
       break
     }
     if (lt > i) {
       const text = decodeHtmlEntities(html.slice(i, lt))
-      if (text) textBuffer.push(text.replace(COPY_RE, ''))
+      if (text) textBuffer.push(version === 2 ? text : text.replace(COPY_RE, ''))
     }
 
     // Comment <!-- ... -->
@@ -239,7 +245,7 @@ export function mockupDigest(html: string): string {
     if (selfClosing) attrRaw = attrRaw.trimEnd().slice(0, -1)
 
     flushText()
-    parts.push(['open', tag, parseAttributes(attrRaw)])
+    parts.push(['open', tag, parseAttributes(attrRaw, version)])
     if (selfClosing) {
       parts.push(['close', tag])
     } else if (tag === 'script' || tag === 'style') {
@@ -250,4 +256,22 @@ export function mockupDigest(html: string): string {
 
   flushText()
   return fingerprint(parts)
+}
+
+// 未关联具体页面的决策属于整个功能；显式关联的决策只影响列出的页面。
+export function designDigest(
+  html: string | null,
+  spec: Record<string, unknown>,
+  screenId: string,
+  node: Record<string, unknown> = {},
+  answers: Record<string, unknown> = {},
+): string {
+  const links =
+    node.askLinks && typeof node.askLinks === 'object' ? Object.entries(node.askLinks) : []
+  const decisions = (Array.isArray(node.asks) ? node.asks : []).flatMap((ask: unknown, index) => {
+    const owners = links.filter(([, ids]) => Array.isArray(ids) && ids.includes(index))
+    if (owners.length && !owners.some(([id]) => id === screenId)) return []
+    return [[index, ask, answers[index] ?? null]]
+  })
+  return fingerprint([2, html === null ? null : mockupDigest(html, 2), spec, decisions])
 }

@@ -671,30 +671,28 @@ export function registerAndroidIpc(
 
   // ─── Scrcpy 投屏 ───
 
-  /**
-   * 重连当前物理真机，再 scrcpy connect。
-   */
-  registerTrustedIpcContract(androidIpcContracts.reconnect, trustedRendererGuard, async () => {
-    const serial = activeDeviceManager.getSerial()
-    if (!serial) {
-      throw new Error('真机未连接，请到顶栏「主机」工作台连接 USB 或 Wi-Fi ADB 设备')
-    }
-    await scrcpyBridge.connect(serial)
-  })
-
-  /** 连接 scrcpy 投屏 */
+  const subscribe = async (serial: string | null, leaseId: string) => {
+    if (!serial || serial !== activeDeviceManager.getSerial() || serial !== adbBridge.getDeviceId())
+      throw Error('真机未连接或已切换')
+    await scrcpyBridge.leases.acquire(serial, 'view:' + leaseId)
+  }
+  registerTrustedIpcContract(
+    androidIpcContracts.reconnect,
+    trustedRendererGuard,
+    (_event, leaseId) => subscribe(activeDeviceManager.getSerial(), leaseId),
+  )
   registerTrustedIpcContract(
     androidIpcContracts.connectMirror,
     trustedRendererGuard,
-    async (_event, deviceId) => scrcpyBridge.connect(deviceId),
+    (_event, serial, leaseId) => subscribe(serial, leaseId),
   )
 
   /** 断开 scrcpy 投屏 */
   registerTrustedIpcContract(
     androidIpcContracts.disconnectMirror,
     trustedRendererGuard,
-    async () => {
-      await scrcpyBridge.disconnect()
+    async (_event, leaseId) => {
+      await scrcpyBridge.leases.release('view:' + leaseId)
     },
   )
 

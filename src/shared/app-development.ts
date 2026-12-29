@@ -47,7 +47,14 @@ export const productScreenSpecSchema = z.object({
   steps: z.array(productScreenRouteSchema).optional(),
 })
 
+const productRunFields = {
+  conversationId: z.string().optional(),
+  runId: z.string().optional(),
+  reportedAt: z.string().optional(),
+}
 export const productScreenRedrawSchema = z.object({
+  ...productRunFields,
+  detail: z.string().optional(),
   turnId: z.string(),
   state: z.string(),
   engine: z.string().optional(),
@@ -55,7 +62,63 @@ export const productScreenRedrawSchema = z.object({
   startedAt: z.string().optional(),
 })
 
+const digestVersionSchema = z.union([z.literal(1), z.literal(2)])
+export const productRoundSchema = z.string().regex(/^R[1-9]\d*$/)
+const testRoundSchema = z.union([z.literal(1), z.literal(2)])
+
+export function nextProductRound(round: string) {
+  return 'R' + (BigInt(round.slice(1)) + 1n)
+}
+
+// 兼容既有 v1 证据，新增归档附带独立标识与实测包信息。
+const signoffEvidence = z
+  .object({
+    screenId: z.string().min(1),
+    productRound: productRoundSchema,
+    digestVersion: digestVersionSchema,
+    designDigest: z.string().min(1),
+    devRevision: z.string().min(1),
+    casesDigest: z.string().min(1),
+    revision: z.string().min(1),
+  })
+  .strict()
+  .readonly()
+export const productSignoffSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    signoffId: z.string().min(1).optional(),
+    apkSha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/i)
+      .nullish(),
+    appVersion: z.string().optional(),
+    designDigest: z.string().optional(),
+    devRevision: z.string().optional(),
+    featureId: z.string().min(1),
+    scope: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('feature') }).strict(),
+        z.object({ kind: z.literal('screen'), screenId: z.string().min(1) }).strict(),
+      ])
+      .readonly(),
+    productRound: productRoundSchema,
+    revision: z.string().min(1),
+    testedBuild: z.string().min(1),
+    screens: z.array(signoffEvidence).min(1).readonly(),
+    signedAt: z.string().datetime(),
+    signer: z.literal('user'),
+    note: z.string().optional(),
+  })
+  .strict()
+  .readonly()
+export type ProductSignoff = z.infer<typeof productSignoffSchema>
+
 export const productScreenWorkflowSchema = z.object({
+  productRound: productRoundSchema.optional(),
+  digestVersion: digestVersionSchema.optional(),
+  devRevision: z.string().optional(),
+  casesConfirmed: z.boolean().optional(),
+  finalSigned: z.boolean().optional(),
   design: z.enum(['已定', '未定', '挑 A/B', '需重定']),
   development: z.string(),
   badge: z.string(),
@@ -71,6 +134,9 @@ export const productScreenWorkflowSchema = z.object({
 })
 
 export const productDevelopJobSchema = z.object({
+  ...productRunFields,
+  evidence: z.string().optional(),
+  inventories: z.string().optional(),
   jobId: z.string(),
   status: z.string(),
   label: z.string(),
@@ -81,10 +147,33 @@ export const productDevelopJobSchema = z.object({
   attempt: z.number().int().positive().optional(),
   requestId: z.string().optional(),
   canCancel: z.boolean(),
+  retryableScreens: z.array(z.string()).optional(),
   canRetry: z.boolean(),
 })
 
+const caseRunSchema = z.object({
+  ...productRunFields,
+  jobId: z.string(),
+  status: z.string(),
+  startedAt: z.string().optional(),
+  active: z.boolean(),
+})
+
+export const productIterateJobSchema = z.object({
+  ...productRunFields,
+  jobId: z.string(),
+  kind: z.enum(['retest', 'repair', 'compare', 'install']),
+  status: z.string(),
+  label: z.string(),
+  screens: z.array(z.string()),
+  cases: z.array(z.string()),
+  detail: z.string().optional(),
+  startedAt: z.string().optional(),
+})
+
 export const productFeatureWorkflowSchema = z.object({
+  productRound: productRoundSchema.optional(),
+  signedScreens: z.number().int().nonnegative().optional(),
   total: z.number().int().nonnegative(),
   confirmed: z.number().int().nonnegative(),
   completed: z.number().int().nonnegative(),
@@ -94,8 +183,9 @@ export const productFeatureWorkflowSchema = z.object({
   casesCount: z.number().int().nonnegative(),
   gapsCount: z.number().int().nonnegative(),
   casesConfirmed: z.boolean(),
-  casesPreConfirmed: z.boolean().optional(),
+  caseRun: caseRunSchema.optional(),
   casesStatus: z.string().optional(),
+  iterateJobs: z.array(productIterateJobSchema).optional(),
   iterateStatus: z.string().optional(),
   finalSigned: z.boolean(),
   badgeText: z.string(),
@@ -261,7 +351,15 @@ export const productDefineActionSchema = z.discriminatedUnion('action', [
     side: z.enum(['a', 'b']),
   }),
   z.object({
+    action: z.literal('cancelRedraw'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    turnId: z.string().regex(/^[a-f0-9]{32}$/),
+  }),
+  z.object({
     action: z.literal('redraw'),
+    requestId: z.string().min(1).max(128).optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     screenId: z.string().min(1).max(200),
@@ -278,8 +376,10 @@ export const productDefineActionSchema = z.discriminatedUnion('action', [
 ])
 
 export const productDefineResultSchema = z.object({
+  ...productRunFields,
+  digestVersion: digestVersionSchema.optional(),
   ok: z.literal(true),
-  action: z.enum(['confirm', 'withdraw', 'pick', 'redraw', 'answerAsk']),
+  action: z.enum(['confirm', 'withdraw', 'pick', 'redraw', 'cancelRedraw', 'answerAsk']),
   featurePath: productPathSchema,
   screenId: z.string(),
   digest: z.string().optional(),
@@ -293,6 +393,15 @@ export const productDefineResultSchema = z.object({
 export const productDevelopActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('enqueue'),
+    additionalFeatures: z
+      .array(
+        z.object({
+          featurePath: productPathSchema,
+          screens: z.record(z.string().min(1).max(200), z.string().min(1)),
+        }),
+      )
+      .max(100)
+      .optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     screens: z.record(z.string().min(1).max(200), z.string().min(1)),
@@ -307,6 +416,7 @@ export const productDevelopActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('retry'),
+    screenId: z.string().min(1).max(200).optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     jobId: z.string().min(1).max(128),
@@ -331,6 +441,7 @@ export const productDevelopActionSchema = z.discriminatedUnion('action', [
 ])
 
 export const productDevelopResultSchema = z.object({
+  ...productRunFields,
   ok: z.literal(true),
   action: z.enum(['enqueue', 'cancel', 'retry', 'completeJob', 'verifyFeature']),
   featurePath: productPathSchema,
@@ -363,6 +474,8 @@ export const productCasesReadInputSchema = z.object({
 })
 
 export const productCaseItemSchema = z.object({
+  testRound: testRoundSchema.optional(),
+  caseDigest: z.string().optional(),
   id: z.string().min(1),
   screen: z.string().min(1),
   type: productCaseSituationSchema,
@@ -394,6 +507,9 @@ export const productCaseCellSchema = z.object({
 })
 
 export const productCaseBlockSchema = z.object({
+  digestVersion: digestVersionSchema.optional(),
+  devRevision: z.string().optional(),
+  developmentDone: z.boolean().optional(),
   screenId: z.string().min(1),
   title: z.string(),
   isUnassigned: z.boolean(),
@@ -404,14 +520,14 @@ export const productCaseBlockSchema = z.object({
   caseIds: z.array(z.string()),
   missing: z.number().int().nonnegative(),
   naCount: z.number().int().nonnegative(),
-  confirmed: z.boolean(),
+  syncDigest: z.string(),
   changed: z.boolean(),
   reviewStatus: z.enum(['checked', 'stale', 'unreviewed']),
-  confirmReason: z.string(),
   confirmationId: z.string().optional(),
 })
 
 export const productCaseQuestionSchema = z.object({
+  revision: z.string(),
   id: z.string(),
   screen: z.string(),
   targetScreen: z.string().optional(),
@@ -429,6 +545,7 @@ export const productCaseHistoryItemSchema = z.object({
 })
 
 export const productCasesSnapshotSchema = z.object({
+  devRevision: z.string().optional(),
   featurePath: productPathSchema,
   featureId: z.string(),
   featureName: z.string(),
@@ -440,14 +557,11 @@ export const productCasesSnapshotSchema = z.object({
   coveredCells: z.number().int().nonnegative(),
   naCells: z.number().int().nonnegative(),
   missingCells: z.number().int().nonnegative(),
-  confirmedBlocks: z.number().int().nonnegative(),
   totalBlocks: z.number().int().nonnegative(),
   designDone: z.boolean(),
   developmentDone: z.boolean(),
-  allCasesConfirmed: z.boolean(),
   stationPassed: z.boolean(),
-  canConfirmAll: z.boolean(),
-  confirmAllReason: z.string(),
+  caseRun: caseRunSchema.optional(),
   authoringStatus: z.string().optional(),
   authoringMessage: z.string().optional(),
   authoringRuns: z.number().int().nonnegative(),
@@ -456,6 +570,22 @@ export const productCasesSnapshotSchema = z.object({
   history: z.array(productCaseHistoryItemSchema),
   issues: z.array(z.string()),
 })
+
+export function checklistReady(totalCases: number, questions: readonly unknown[]) {
+  return totalCases > 0 && questions.length === 0
+}
+
+export function checklistQuestions(
+  questions: ProductCasesSnapshot['questions'],
+  screenId?: string,
+) {
+  return screenId
+    ? questions.filter((q) => {
+        const target = q.targetScreen ?? q.screen
+        return target === screenId || target === PRODUCT_CASE_UNASSIGNED
+      })
+    : questions
+}
 
 export const productCasesActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -498,7 +628,7 @@ export const productCasesActionSchema = z.discriminatedUnion('action', [
     caseId: z.string().min(1).max(120),
     screenId: z.string().min(1).max(200),
     expectedDigest: z.string().min(1),
-    emptyMode: z.enum(['keep', 'later', 'gap']),
+    emptyMode: z.enum(['keep', 'later', 'gap']).optional(),
     gapReason: z.string().max(500).optional(),
   }),
   z.object({
@@ -513,43 +643,47 @@ export const productCasesActionSchema = z.discriminatedUnion('action', [
     action: z.literal('author'),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
-    mode: z.enum(['missing', 'write', 'screen', 'cell', 'opinion', 'sync']),
+    mode: z.enum(['write', 'screen', 'sync']),
+    requestId: z.string().min(1).max(128),
     screenId: z.string().min(1).max(200).optional(),
-    situation: productCaseSituationSchema.optional(),
-    caseId: z.string().min(1).max(120).optional(),
-    note: z.string().max(2000).optional(),
     expectedDigest: z.string().min(1).optional(),
   }),
   z.object({
-    action: z.literal('confirmBlock'),
+    action: z.literal('cancelAuthor'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    jobId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('quickAdd'),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     screenId: z.string().min(1).max(200),
+    name: z.string().trim().min(1).max(200),
     expectedDigest: z.string().min(1),
   }),
   z.object({
-    action: z.literal('confirmAll'),
-    workspacePath: z.string().min(1),
-    featurePath: productPathSchema,
-    screens: z.record(z.string().min(1).max(200), z.string().min(1)),
-  }),
-  z.object({
-    action: z.literal('withdrawConfirm'),
+    action: z.literal('toggleVerify'),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     screenId: z.string().min(1).max(200),
+    caseId: z.string().min(1).max(120),
     expectedDigest: z.string().min(1),
   }),
   z.object({
-    action: z.literal('syncDesign'),
+    action: z.literal('answerQuestion'),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
-    screenId: z.string().min(1).max(200),
-    expectedDigest: z.string().min(1),
+    questionId: z.string().min(1),
+    expectedQuestion: z.string().min(1),
+    choice: z.string().trim().min(1).max(4000),
   }),
 ])
 
 export const productCasesResultSchema = z.object({
+  ...productRunFields,
+  jobId: z.string().optional(),
+  deduplicated: z.boolean().optional(),
   ok: z.literal(true),
   action: z.enum([
     'setGap',
@@ -558,16 +692,15 @@ export const productCasesResultSchema = z.object({
     'deleteCase',
     'toggleSeen',
     'author',
-    'confirmBlock',
-    'confirmAll',
-    'withdrawConfirm',
-    'syncDesign',
+    'cancelAuthor',
+    'quickAdd',
+    'toggleVerify',
+    'answerQuestion',
   ]),
   featurePath: productPathSchema,
   caseId: z.string().optional(),
   screenId: z.string().optional(),
   archivedPath: z.string().optional(),
-  prompt: z.string().optional(),
   message: z.string(),
 })
 
@@ -598,7 +731,43 @@ export const productIterateReadInputSchema = z.object({
   featurePath: productPathSchema,
 })
 
+export const productRoundPreviewInputSchema = productIterateReadInputSchema
+  .extend({
+    screenId: z.string().trim().min(1).max(200).optional(),
+    issueId: z
+      .string()
+      .regex(/^ISSUE-\d{4,}$/)
+      .optional(),
+  })
+  .strict()
+const roundPageSchema = z.object({
+  screenId: z.string(),
+  title: z.string(),
+  productRound: productRoundSchema,
+  accepted: z.boolean(),
+})
+export const productRoundPreviewSchema = z.object({
+  featurePath: productPathSchema,
+  screenId: z.string().optional(),
+  issueId: z.string().optional(),
+  from: productRoundSchema,
+  to: productRoundSchema,
+  affected: z.array(roundPageSchema).min(1),
+  unaffected: z.array(roundPageSchema),
+  cases: z.array(z.object({ id: z.string(), name: z.string(), screen: z.string() })),
+  comparisons: z.array(
+    z.object({ screenId: z.string(), title: z.string(), items: z.array(z.string()) }),
+  ),
+  revision: z.string().min(1),
+})
+export type ProductRoundPreviewInput = z.infer<typeof productRoundPreviewInputSchema>
+export type ProductRoundPreview = z.infer<typeof productRoundPreviewSchema>
+
 export const productCaseResultSummarySchema = z.object({
+  productRound: productRoundSchema.optional(),
+  devRevision: z.string().optional(),
+  caseDigest: z.string().optional(),
+  stale: z.boolean().optional(),
   state: z.enum(PRODUCT_ITERATE_RESULT_STATES),
   note: z.string().optional(),
   at: z.string().optional(),
@@ -620,6 +789,9 @@ export const productWalkSignSchema = z.object({
 })
 
 export const productIterateCaseSchema = z.object({
+  testRound: testRoundSchema.optional(),
+  devRevision: z.string().optional(),
+  caseDigest: z.string().optional(),
   id: z.string(),
   screen: z.string(),
   screenTitle: z.string(),
@@ -646,6 +818,7 @@ export const productComparisonItemSchema = z.object({
 })
 
 export const productScreenComparisonSchema = z.object({
+  digestVersion: digestVersionSchema.optional(),
   screenId: z.string(),
   valid: z.boolean(),
   checked: z.boolean(),
@@ -659,10 +832,15 @@ export const productScreenComparisonSchema = z.object({
 })
 
 export const productIterateIssueSchema = z.object({
+  device: z.string().optional(),
   id: z.string(),
   state: z.enum(PRODUCT_ISSUE_STATES),
   open: z.boolean(),
-  caseId: z.string(),
+  caseId: z.string().optional(),
+  apkSha256: z.string().optional(),
+  appVersion: z.string().optional(),
+  screenshots: z.array(z.string()).optional(),
+  logcatPath: z.string().optional(),
   caseName: z.string(),
   screenId: z.string().optional(),
   summary: z.string(),
@@ -677,18 +855,16 @@ export const productIterateIssueSchema = z.object({
   filePath: z.string(),
 })
 
-export const productIterateJobSchema = z.object({
-  jobId: z.string(),
-  kind: z.enum(['retest', 'repair', 'compare', 'install']),
-  status: z.string(),
-  label: z.string(),
-  screens: z.array(z.string()),
-  cases: z.array(z.string()),
-  detail: z.string().optional(),
-  startedAt: z.string().optional(),
-})
-
 export const productIterateBlockSchema = z.object({
+  requiresNewBuild: z.boolean().optional(),
+  productRound: productRoundSchema,
+  digestVersion: digestVersionSchema.optional(),
+  devRevision: z.string(),
+  developmentDone: z.boolean(),
+  ready: z.boolean(),
+  accepted: z.boolean(),
+  revision: z.string(),
+  signedAt: z.string().optional(),
   screenId: z.string(),
   title: z.string(),
   isUnassigned: z.boolean(),
@@ -715,12 +891,17 @@ export const productIterateGateCheckSchema = z.object({
 })
 
 export const productIterateSnapshotSchema = z.object({
+  signoffs: z.array(productSignoffSchema).optional(),
+  productRound: productRoundSchema,
+  devRevision: z.string(),
   featurePath: productPathSchema,
   featureId: z.string(),
   featureName: z.string(),
   testedBuild: z.string(),
+  appVersion: z.string().optional(),
+  device: z.string().optional(),
   developmentDone: z.boolean(),
-  allCasesConfirmed: z.boolean(),
+  checklistReady: z.boolean(),
   blocks: z.array(productIterateBlockSchema),
   cases: z.array(productIterateCaseSchema),
   issuesList: z.array(productIterateIssueSchema),
@@ -744,9 +925,72 @@ export const productIterateSnapshotSchema = z.object({
   issues: z.array(z.string()),
 })
 
+const evidencePath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4096)
+  .refine(
+    (path) =>
+      !/[\\\p{Cc}]/u.test(path) &&
+      !/^[A-Za-z]:/.test(path) &&
+      path.split('/').every((part) => part && part !== '.' && part !== '..'),
+  )
+const apkHash = z
+  .string()
+  .trim()
+  .regex(/^[a-fA-F0-9]{64}$/)
+export const iterateReportSchema = z.strictObject({
+  jobId: z.string().regex(/^[a-f0-9]{32}$/),
+  apkSha256: apkHash.optional(),
+  appVersion: z.string().trim().min(1).max(64).optional(),
+  device: z.string().trim().min(1).max(256).optional(),
+  results: z
+    .array(
+      z.strictObject({
+        caseId: z.string().min(1).max(120),
+        state: z.enum(['PASSED', 'FAILED', 'SKIPPED', 'BLOCKED']),
+        note: z.string().max(4000),
+        screenshots: z.array(evidencePath).max(20).optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+  comparisons: z
+    .array(
+      z.strictObject({
+        screenId: z.string().min(1).max(200),
+        conclusion: z.enum(['可交用户验收', '有差异', '需你定']),
+        note: z.string().max(2000).optional(),
+        items: z.array(productComparisonItemSchema.strict()).max(100).optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+  issues: z
+    .array(
+      z.strictObject({
+        issueId: z.string().regex(/^ISSUE-\d{4,}$/),
+        nextState: z.enum(['RETEST', 'BLOCKED', 'ACCEPTANCE', 'CONFIRMED', 'FIXING']),
+        note: z.string().trim().min(1).max(2000),
+        diagnosis: z.string().max(2000).optional(),
+        plan: z.string().max(2000).optional(),
+        fixVersion: z.string().max(128).optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+  failure: z.string().trim().min(1).max(2000).optional(),
+})
+export type IterateReport = z.infer<typeof iterateReportSchema>
+
 export const productIterateActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('recordResult'),
+    screenshots: z.array(evidencePath).max(20).optional(),
+    apkSha256: apkHash.optional(),
+    devRevision: z.string().trim().min(1).max(128).optional(),
+    caseDigest: z.string().trim().min(1).max(128).optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     caseId: z.string().min(1).max(120),
@@ -757,11 +1001,30 @@ export const productIterateActionSchema = z.discriminatedUnion('action', [
     openIssue: z.boolean().optional(),
   }),
   z.object({
+    action: z.literal('createIssue'),
+    capture: z.boolean().optional(),
+    device: z.string().trim().min(1).max(256).optional(),
+    pngBase64: z
+      .string()
+      .max(16 * 1024 * 1024)
+      .min(1)
+      .optional(),
+    caseId: z.string().min(1).max(120).optional(),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200).optional(),
+    summary: z.string().trim().min(1).max(4000),
+    apkSha256: apkHash.optional(),
+    appVersion: z.string().max(64).optional(),
+    screenshots: z.array(evidencePath).max(100).optional(),
+    logcatPath: evidencePath.optional(),
+  }),
+  z.object({
     action: z.literal('updateIssue'),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     issueId: z.string().regex(/^ISSUE-\d{4,}$/),
-    caseId: z.string().min(1).max(120),
+    caseId: z.string().min(1).max(120).optional(),
     nextState: z.enum(PRODUCT_ISSUE_STATES),
     note: z.string().max(2000).optional(),
     diagnosis: z.string().max(2000).optional(),
@@ -789,6 +1052,13 @@ export const productIterateActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('dispatch'),
+    requestId: z.string().min(1).max(128).optional(),
+    issueIds: z
+      .array(z.string().regex(/^ISSUE-\d{4,}$/))
+      .min(1)
+      .max(200)
+      .optional(),
+    device: z.string().trim().min(1).max(256).optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     kind: z.enum(['retest', 'repair', 'compare', 'install']),
@@ -805,8 +1075,14 @@ export const productIterateActionSchema = z.discriminatedUnion('action', [
     featurePath: productPathSchema,
     jobId: z.string().min(1).max(128),
   }),
+  productRoundPreviewInputSchema.extend({
+    action: z.literal('startRound'),
+    expectedRevision: z.string().min(1),
+    note: z.string().trim().max(2000),
+  }),
   z.object({
     action: z.literal('finish'),
+    screenId: z.string().min(1).max(200).optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
     expectedRevision: z.string().min(1),
@@ -814,15 +1090,19 @@ export const productIterateActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('withdrawFinal'),
+    screenId: z.string().min(1).max(200).optional(),
     workspacePath: z.string().min(1),
     featurePath: productPathSchema,
   }),
 ])
 
 export const productIterateResultSchema = z.object({
+  ...productRunFields,
+  deduplicated: z.boolean().optional(),
   ok: z.literal(true),
   action: z.enum([
     'recordResult',
+    'createIssue',
     'updateIssue',
     'recordComparison',
     'walkSign',
@@ -830,6 +1110,7 @@ export const productIterateResultSchema = z.object({
     'cancelJob',
     'finish',
     'withdrawFinal',
+    'startRound',
   ]),
   featurePath: productPathSchema,
   caseId: z.string().optional(),
@@ -843,6 +1124,11 @@ export const productIterateResultSchema = z.object({
 export type ProductScan = z.infer<typeof productScanSchema>
 export type ProductSnapshot = z.infer<typeof productSnapshotSchema>
 export type ProductNode = z.infer<typeof productNodeSchema>
+export function productNodeRound(node: ProductNode) {
+  return (
+    node.roundId ?? node.screenWorkflow?.productRound ?? node.featureWorkflow?.productRound ?? null
+  )
+}
 export type ProductScreenSpec = z.infer<typeof productScreenSpecSchema>
 export type ProductScreenState = z.infer<typeof productScreenStateSchema>
 export type ProductScreenWorkflow = z.infer<typeof productScreenWorkflowSchema>
@@ -908,7 +1194,7 @@ export const productNodeRefSchema = z
         z
           .object({
             type: z.literal('issue'),
-            caseId: caseIdentity,
+            caseId: caseIdentity.optional(),
             issueId: z
               .string()
               .max(120)

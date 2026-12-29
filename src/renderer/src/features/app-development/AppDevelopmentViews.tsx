@@ -1,5 +1,6 @@
 import { productMenuEvents } from '../context-actions/app-development-context-surface'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { productNodeRound } from '@shared/app-development'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
   ProductCasesActionInput,
@@ -13,11 +14,13 @@ import type {
   ProductIterateActionInput,
   ProductIterateResult,
   ProductIterateSnapshot,
+  ProductRoundPreview,
+  ProductRoundPreviewInput,
   ProductNode,
   ProductSnapshot,
 } from '@shared/app-development'
 import { CasesStationView } from './CasesStationView'
-import { DevelopStationView } from './DevelopStationView'
+import { DevelopStationView, readyForDevelopment } from './DevelopStationView'
 import { IterateStationView } from './IterateStationView'
 import { MockupViewer } from './MockupViewer'
 import { ProductTreeActions, type TreeAction } from './ProductTreeActions'
@@ -52,9 +55,13 @@ export type AppDevelopmentViewProps = {
   onDevelopAction?: (input: ProductDevelopActionInput) => Promise<ProductDevelopResult | null>
   onReadCases?: (featurePath: string) => Promise<ProductCasesSnapshot | null>
   onCasesAction?: (input: ProductCasesActionInput) => Promise<ProductCasesResult | null>
+  onPreviewRound?: (
+    input: Omit<ProductRoundPreviewInput, 'workspacePath'>,
+  ) => Promise<ProductRoundPreview>
   onReadIterate?: (featurePath: string) => Promise<ProductIterateSnapshot | null>
   onIterateAction?: (input: ProductIterateActionInput) => Promise<ProductIterateResult | null>
   onClearFeedback?: () => void
+  onViewRun?: (id: string) => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
   onOverview: () => void
@@ -129,6 +136,17 @@ function buildIndex(nodes: ProductNode[]): ProductIndex {
     else children.set(parent, [node])
   }
   return { byKey, byId, byScopedId, children }
+}
+
+// Only page edges inherit a feature's ledger. Nested features have their own batches.
+function ownedPages(index: ProductIndex, root: ProductNode): ProductNode[] {
+  return (index.children.get(root.key) ?? []).flatMap((child) =>
+    child.kind === 'scene'
+      ? [child]
+      : child.kind === 'screen'
+        ? [child, ...ownedPages(index, child)]
+        : [],
+  )
 }
 
 function resolveReferenceTargets(id: string, index: ProductIndex): ProductNode[] {
@@ -225,6 +243,8 @@ function isRunning(node: ProductNode): boolean {
   return (
     wf?.development === '开发中' ||
     wf?.lastRedraw?.state === 'running' ||
+    node.featureWorkflow?.caseRun?.active === true ||
+    node.featureWorkflow?.iterateJobs?.some((j) => j.status === 'running') ||
     [node.featureWorkflow?.casesStatus, node.featureWorkflow?.iterateStatus].some(
       (status) => status === '执行中' || status === '进行中' || status === 'running',
     )
@@ -737,6 +757,12 @@ export function AppDevelopmentTree({
                       <KindIcon kind={node.kind} nested={!!node.parentScreenId} />
                     )}
                     <span className="appdev-row-name">{reference?.name ?? node.name}</span>
+                    {!reference && productNodeRound(node) && (
+                      <span className="appdev-tree-round">
+                        {productNodeRound(node)}
+                        {(node.screenWorkflow ?? node.featureWorkflow)?.finalSigned ? ' ✓' : ''}
+                      </span>
+                    )}
                     {summary && (
                       <span className="appdev-rollup" title={summary}>
                         {summary}
@@ -864,19 +890,13 @@ function StationStepper({
     workflow && workflow.total > 0 && (workflow.designDone || workflow.completed > 0)
       ? `${workflow.completed}/${workflow.total}`
       : ''
-  const casesCount =
-    workflow && workflow.casesPreConfirmed && !workflow.casesConfirmed
-      ? '预确认'
-      : workflow && workflow.casesCount > 0
-        ? `${workflow.casesCount}`
-        : ''
+  const casesCount = workflow?.casesCount ? String(workflow.casesCount) : ''
   const items: Array<{
     key: StationKey
     num: string
     label: string
     meta: string
     done: boolean
-    locked: boolean
     title: string
   }> = [
     {
@@ -885,7 +905,6 @@ function StationStepper({
       label: '定产品',
       meta: defineCount,
       done: Boolean(workflow?.designDone),
-      locked: false,
       title: '确认功能待你定与各画面设计定稿',
     },
     {
@@ -894,7 +913,6 @@ function StationStepper({
       label: '开发',
       meta: devCount,
       done: Boolean(workflow?.developmentDone),
-      locked: false,
       title: '单张/合批派工开发并完成整功能复核',
     },
     {
@@ -903,12 +921,7 @@ function StationStepper({
       label: '验收清单',
       meta: casesCount,
       done: Boolean(workflow?.casesConfirmed),
-      locked: Boolean(
-        workflow && workflow.confirmed === 0 && !workflow.designDone && workflow.casesCount === 0,
-      ),
-      title: workflow?.casesPreConfirmed
-        ? '已预确认全部用例，② 开发完成后自动通过第 3 站'
-        : '六列覆盖表、缺格检查与确认（支持与 ② 开发并行预确认）',
+      title: '验收清单非空且无待拍板规则即可直通',
     },
     {
       key: 'iterate',
@@ -916,12 +929,7 @@ function StationStepper({
       label: '实机与迭代',
       meta: workflow?.finalSigned ? '已签收' : '',
       done: Boolean(workflow?.finalSigned),
-      locked: Boolean(workflow && !workflow.casesConfirmed && !workflow.iterateStatus),
-      title: workflow?.casesConfirmed
-        ? '真机测试、对照走查与本人签收'
-        : !workflow?.developmentDone
-          ? '需先完成 ② 开发整功能复核与 ③ 用例确认'
-          : '需先完成 ③ 用例确认',
+      title: '真机测试、对照走查与本人签收',
     },
   ]
 
@@ -933,7 +941,7 @@ function StationStepper({
           type="button"
           aria-pressed={activeStation === item.key}
           title={[item.title, item.meta].filter(Boolean).join(' · ')}
-          className={`appdev-station-pill${activeStation === item.key ? ' is-active' : ''}${item.done ? ' is-done' : ''}${item.locked ? ' is-locked' : ''}`}
+          className={`appdev-station-pill${activeStation === item.key ? ' is-active' : ''}${item.done ? ' is-done' : ''}`}
           onClick={() => onChange(item.key)}
         >
           <span className="appdev-station-num">{item.num}</span>
@@ -1216,6 +1224,7 @@ function ScreenWorkbench({
     if (!canMutateOwn || !feature || !node.id) return
     const res = await onDefineAction?.({
       action: 'redraw',
+      requestId: crypto.randomUUID(),
       featurePath: feature.path,
       screenId: node.id,
       ...(redrawNote.trim() ? { note: redrawNote.trim() } : {}),
@@ -1285,7 +1294,9 @@ function ScreenWorkbench({
           {swf?.lastRedraw && (
             <span
               className="appdev-status-pill is-muted"
-              title={swf.lastRedraw.note || `重画批次 ${swf.lastRedraw.turnId}`}
+              title={
+                swf.lastRedraw.detail || swf.lastRedraw.note || `重画批次 ${swf.lastRedraw.turnId}`
+              }
             >
               最近重画：{swf.lastRedraw.state}
             </span>
@@ -1346,18 +1357,39 @@ function ScreenWorkbench({
                   {swf.development === '需重开发' ? '重新开发' : '开始开发'}
                 </button>
               )}
-              <button
-                type="button"
-                className={`appdev-button${redrawOpen ? ' is-active' : ''}`}
-                disabled={actionBusy || Boolean(swf.busy)}
-                title={swf.busy ? '先停下本画面的开发任务' : '登记重画并在右侧对话生成重画指令'}
-                onClick={() => {
-                  setDispatchPreviewOpen(false)
-                  setRedrawOpen((v) => !v)
-                }}
-              >
-                重画
-              </button>
+              {swf.lastRedraw?.state === 'running' && feature && node.id ? (
+                <button
+                  type="button"
+                  className="appdev-button"
+                  disabled={actionBusy}
+                  onClick={() =>
+                    void onDefineAction?.({
+                      action: 'cancelRedraw',
+                      screenId: node.id!,
+                      featurePath: feature.path,
+                      turnId: swf.lastRedraw!.turnId,
+                    })
+                  }
+                >
+                  取消重画
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`appdev-button${redrawOpen ? ' is-active' : ''}`}
+                  disabled={actionBusy || Boolean(swf.busy)}
+                  title={swf.busy ? '先停下本画面的开发任务' : '在独立的后台会话中重画'}
+                  onClick={() => {
+                    setDispatchPreviewOpen(false)
+                    setRedrawOpen((v) => !v)
+                  }}
+                >
+                  {swf.lastRedraw &&
+                  ['已结束，未回传', '执行失败', '运行待核对'].includes(swf.lastRedraw.state)
+                    ? '重试重画'
+                    : '重画'}
+                </button>
+              )}
             </>
           )}
           {isLive && (
@@ -1478,7 +1510,7 @@ function ScreenWorkbench({
             <strong>单张派工预览 · {node.name}</strong>
             <span>
               将冻结当前定稿摘要（<code>{swf.digest?.slice(0, 10)}</code>）写入{' '}
-              <code>runs/2-develop/screens.json</code>，并生成右侧 Agent 开发指令。
+              <code>runs/2-develop/screens.json</code>，并自动启动后台开发会话。
             </span>
           </div>
           <div className="appdev-dispatch-meta">
@@ -1494,7 +1526,7 @@ function ScreenWorkbench({
               disabled={actionBusy || Boolean(swf.startReason)}
               onClick={() => void handleSingleDispatchConfirm()}
             >
-              确认派工并填入右侧对话
+              确认派发后台开发
             </button>
             {onOpenDevelopStation && siblingScreens.length > 1 && (
               <button
@@ -1506,7 +1538,7 @@ function ScreenWorkbench({
                   onOpenDevelopStation()
                 }}
               >
-                去 ② 开发合批选择
+                去 ② 开发查看本页
               </button>
             )}
             <button
@@ -1525,7 +1557,7 @@ function ScreenWorkbench({
         <div className="appdev-redraw-box" role="region" aria-label="发起重画">
           <div className="appdev-redraw-head">
             <strong>发起重画 · {node.name}</strong>
-            <span>将记录到 runs/1-define/redraw.json，并把重画指令填入右侧 Agent 对话框。</span>
+            <span>将启动独立后台会话，完成后自动回传样稿状态。</span>
           </div>
           <div className="appdev-redraw-form">
             <input
@@ -1545,7 +1577,7 @@ function ScreenWorkbench({
               disabled={actionBusy}
               onClick={() => void handleRedrawSubmit()}
             >
-              登记并填入右侧对话
+              派发后台重画
             </button>
             <button
               type="button"
@@ -1714,6 +1746,7 @@ function NodeDetail({
   onReadCases,
   onCasesAction,
   onReadIterate,
+  onPreviewRound,
   onIterateAction,
   onClearFeedback,
   onRefresh,
@@ -1739,6 +1772,7 @@ function NodeDetail({
   onDevelopAction?: AppDevelopmentViewProps['onDevelopAction']
   onReadCases?: AppDevelopmentViewProps['onReadCases']
   onCasesAction?: AppDevelopmentViewProps['onCasesAction']
+  onPreviewRound?: AppDevelopmentViewProps['onPreviewRound']
   onReadIterate?: AppDevelopmentViewProps['onReadIterate']
   onIterateAction?: AppDevelopmentViewProps['onIterateAction']
   onClearFeedback?: () => void
@@ -1752,15 +1786,11 @@ function NodeDetail({
   const children = isLive ? (index.children.get(node.key) ?? []) : []
   const sourceFeature = [...parents].reverse().find((parent) => parent.kind === 'feature')
   const parent = parents.at(-1)
-  // 只递归画面，子功能独立拥有自己的工作流。
-  const featureScreens = useMemo(() => {
-    function screensOf(key: string): ProductNode[] {
-      return (index.children.get(key) ?? []).flatMap((child) =>
-        child.kind === 'screen' ? [child, ...screensOf(child.key)] : [],
-      )
-    }
-    return ownerFeature ? screensOf(ownerFeature.key) : []
-  }, [index, ownerFeature])
+  const featureScreens = useMemo(
+    () =>
+      ownerFeature ? ownedPages(index, ownerFeature).filter((page) => page.kind === 'screen') : [],
+    [index, ownerFeature],
+  )
 
   const sameId = node.id ? (index.byId.get(node.id) ?? []) : []
   const otherPlaces =
@@ -1778,6 +1808,30 @@ function NodeDetail({
         })
       : []
   const isDirectory = node.kind === 'group' || node.kind === 'feature'
+  const stationScopes = useMemo(() => {
+    if ((station !== 'develop' && station !== 'cases') || !isLive) return []
+    if (!isDirectory)
+      return ownerFeature
+        ? [{ feature: ownerFeature, focus: node, screens: [node, ...ownedPages(index, node)] }]
+        : []
+    return snapshot.nodes
+      .filter(
+        (child) =>
+          child.kind === 'feature' && (child === node || ancestorsOf(child, index).includes(node)),
+      )
+      .map((feature) => ({ feature, focus: undefined, screens: ownedPages(index, feature) }))
+  }, [station, isLive, isDirectory, node, ownerFeature, snapshot, index])
+  const batches = stationScopes.flatMap(({ feature, screens }) => {
+    const ready = screens.filter(readyForDevelopment)
+    return ready.length && feature.bindable
+      ? [
+          {
+            featurePath: feature.path,
+            screens: Object.fromEntries(ready.map((s) => [s.id!, s.screenWorkflow!.digest!])),
+          },
+        ]
+      : []
+  })
   const showStations = Boolean(
     ownerFeature && (snapshot.format === 'book' || ownerFeature.featureWorkflow),
   )
@@ -1815,48 +1869,96 @@ function NodeDetail({
         </Section>
       )}
 
-      {showStations && ownerFeature && station === 'develop' ? (
-        <DevelopStationView
-          key={ownerFeature.key}
-          feature={ownerFeature}
-          screens={featureScreens}
-          actionBusy={actionBusy}
-          actionFeedback={actionFeedback}
-          onDevelopAction={isLive && !via && ownerFeature.bindable ? onDevelopAction : undefined}
-          onClearFeedback={onClearFeedback}
-          onOpenScreen={(screen) => {
-            setStation('define')
-            onClearFeedback?.()
-            onSelect(screen)
-          }}
-        />
-      ) : showStations && ownerFeature && station === 'cases' ? (
-        <CasesStationView
-          key={ownerFeature.key}
-          feature={ownerFeature}
-          screens={featureScreens}
-          reloadToken={casesReloadToken ?? 0}
-          actionBusy={actionBusy}
-          actionFeedback={actionFeedback}
-          onReadCases={isLive ? onReadCases : undefined}
-          onCasesAction={isLive && !via && ownerFeature.bindable ? onCasesAction : undefined}
-          onClearFeedback={onClearFeedback}
-          onOpenScreen={(screen) => {
-            setStation('define')
-            onClearFeedback?.()
-            onSelect(screen)
-          }}
-        />
+      {station === 'develop' && isLive && (isDirectory || showStations) ? (
+        <>
+          {stationScopes.length === 0 && <p>下属暂无可开发的功能。</p>}
+          {batches.length > 1 && !via && node.bindable && onDevelopAction && (
+            <div className="appdev-pick-bar">
+              <span>
+                共 {batches.length} 个功能，含{' '}
+                {batches.reduce((n, b) => n + Object.keys(b.screens).length, 0)}{' '}
+                个可派发页面或场景。共用一条会话，按功能回传。
+              </span>
+              <button
+                type="button"
+                className="appdev-button is-primary"
+                disabled={actionBusy}
+                onClick={() =>
+                  void onDevelopAction({
+                    action: 'enqueue',
+                    ...batches[0],
+                    additionalFeatures: batches.slice(1),
+                    requestId: crypto.randomUUID(),
+                  })
+                }
+              >
+                合批派发全部已定稿页面
+              </button>
+            </div>
+          )}
+          {stationScopes.map(({ feature, screens, focus }, i) => (
+            <DevelopStationView
+              key={JSON.stringify([node.key, feature.key])}
+              feature={feature}
+              focus={focus}
+              screens={screens}
+              actionBusy={actionBusy}
+              actionFeedback={i === 0 ? actionFeedback : null}
+              onDevelopAction={
+                !via && node.bindable && feature.bindable ? onDevelopAction : undefined
+              }
+              onClearFeedback={onClearFeedback}
+              onOpenScreen={(screen) => {
+                setStation('define')
+                onClearFeedback?.()
+                onSelect(screen)
+              }}
+            />
+          ))}
+        </>
+      ) : station === 'cases' && isLive && (isDirectory || showStations) ? (
+        <>
+          {!stationScopes.length && <p>下属暂无功能。</p>}
+          {stationScopes.map(({ feature, screens, focus }, i) => (
+            <CasesStationView
+              key={JSON.stringify([node.key, feature.key])}
+              feature={feature}
+              screens={screens}
+              focus={focus}
+              reloadToken={casesReloadToken ?? 0}
+              actionBusy={actionBusy}
+              actionFeedback={i === 0 ? actionFeedback : null}
+              onReadCases={onReadCases}
+              onCasesAction={!via && node.bindable && feature.bindable ? onCasesAction : undefined}
+              onClearFeedback={onClearFeedback}
+              onOpenScreen={(screen) => {
+                setStation('define')
+                onClearFeedback?.()
+                onSelect(screen)
+              }}
+              onIterate={() => {
+                if (isDirectory && feature.key !== node.key) onSelect(feature)
+                onClearFeedback?.()
+                setStation('iterate')
+              }}
+            />
+          ))}
+        </>
       ) : showStations && ownerFeature && station === 'iterate' ? (
         <IterateStationView
-          key={ownerFeature.key}
+          focusId={isDirectory ? undefined : (node.id ?? undefined)}
+          key={JSON.stringify([ownerFeature.key, node.key])}
+          mockupOrigin={mockupOrigin}
           feature={ownerFeature}
-          screens={featureScreens}
+          screens={ownedPages(index, ownerFeature)}
           reloadToken={casesReloadToken ?? 0}
           actionBusy={actionBusy}
           actionFeedback={actionFeedback}
+          onPreviewRound={isLive && !via ? onPreviewRound : undefined}
           onReadIterate={isLive ? onReadIterate : undefined}
-          onIterateAction={isLive && !via && ownerFeature.bindable ? onIterateAction : undefined}
+          onIterateAction={
+            isLive && !via && node.bindable && ownerFeature.bindable ? onIterateAction : undefined
+          }
           onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
@@ -1961,6 +2063,29 @@ function NodeDetail({
 
           {node.kind === 'scene' ? (
             <div className="appdev-scene" aria-label="无界面场景">
+              {isLive &&
+                !via &&
+                node.bindable &&
+                sourceFeature?.bindable &&
+                node.screenWorkflow &&
+                node.id &&
+                onDefineAction && (
+                  <button
+                    type="button"
+                    className="appdev-button"
+                    disabled={actionBusy || node.screenWorkflow.busy || !node.screenWorkflow.digest}
+                    onClick={() =>
+                      void onDefineAction({
+                        action: node.screenWorkflow!.confirmed ? 'withdraw' : 'confirm',
+                        featurePath: sourceFeature.path,
+                        screenId: node.id!,
+                        expectedDigest: node.screenWorkflow!.digest!,
+                      })
+                    }
+                  >
+                    {node.screenWorkflow.confirmed ? '撤回确认' : '确认设计'}
+                  </button>
+                )}
               {[
                 ['触发条件', node.sceneSpec?.trigger],
                 ['系统响应', node.sceneSpec?.response || node.description],
@@ -2214,7 +2339,94 @@ function NodeDetail({
   )
 }
 
+function projectTasks(nodes: ProductNode[]) {
+  const tasks: {
+    key: string
+    cancel?: ProductCasesActionInput
+    label: string
+    status: string
+    active: boolean
+    conversationId?: string
+    runId?: string
+    at: string
+  }[] = []
+  for (const node of nodes) {
+    for (const job of node.featureWorkflow?.devJobs ?? []) {
+      // Legacy draft registrations have no associated background turn.
+      if (!job.conversationId || !job.runId) continue
+      tasks.push({
+        key: node.key + job.jobId,
+        label: '开发 · ' + node.name + ' / ' + job.label,
+        status: (job.reportedAt ? '已回传 · ' : '') + job.status,
+        active: ['排队中', '开发中', '待审查'].includes(job.status),
+        conversationId: job.conversationId,
+        runId: job.runId,
+        at: job.startedAt ?? '',
+      })
+    }
+    for (const job of node.featureWorkflow?.iterateJobs ?? []) {
+      if (!job.conversationId || !job.runId) continue
+      tasks.push({
+        key: node.key + job.jobId,
+        label: '实机 · ' + job.label,
+        status: (job.reportedAt ? '已回传 · ' : '') + job.status,
+        active: job.status === 'running' || job.status === '排队中',
+        conversationId: job.conversationId,
+        runId: job.runId,
+        at: job.startedAt ?? '',
+      })
+    }
+    const author = node.featureWorkflow?.caseRun
+    if (author?.conversationId && author.runId)
+      tasks.push({
+        key: node.key + author.jobId,
+        label: '验收清单 · ' + node.name,
+        status: (author.reportedAt ? '已回传 · ' : '') + author.status,
+        active: author.active,
+        conversationId: author.conversationId,
+        runId: author.runId,
+        at: author.startedAt ?? '',
+        cancel:
+          author.active && node.bindable
+            ? { action: 'cancelAuthor', featurePath: node.path, jobId: author.jobId }
+            : undefined,
+      })
+    const redraw = node.screenWorkflow?.lastRedraw
+    if (redraw?.conversationId && redraw.runId)
+      tasks.push({
+        key: node.key + redraw.turnId,
+        label: '重画 · ' + node.name,
+        status:
+          (redraw.reportedAt ? '已回传 · ' : '') +
+          (redraw.state === 'running'
+            ? '重画中'
+            : redraw.state === 'queued'
+              ? '排队中'
+              : redraw.state),
+        active: ['running', 'queued'].includes(redraw.state),
+        conversationId: redraw.conversationId,
+        runId: redraw.runId,
+        at: redraw.startedAt ?? '',
+      })
+  }
+  const grouped = new Map<string, (typeof tasks)[number]>()
+  for (const t of tasks) {
+    const key = t.conversationId && t.runId ? JSON.stringify([t.conversationId, t.runId]) : t.key
+    const previous = grouped.get(key)
+    if (!previous) grouped.set(key, t)
+    else {
+      previous.label += '、' + t.label
+      previous.active ||= t.active
+      previous.status += ' / ' + t.status
+    }
+  }
+  return [...grouped.values()].sort(
+    (a, b) => Number(b.active) - Number(a.active) || b.at.localeCompare(a.at),
+  )
+}
+
 export function AppDevelopmentDetail({
+  onViewRun,
   onTreeAction,
   snapshot,
   mockupOrigin,
@@ -2233,6 +2445,7 @@ export function AppDevelopmentDetail({
   onReadCases,
   onCasesAction,
   onReadIterate,
+  onPreviewRound,
   onIterateAction,
   onClearFeedback,
   onRefresh,
@@ -2261,7 +2474,32 @@ export function AppDevelopmentDetail({
       busy={checking || actionBusy}
     />
   )
-  const running = useMemo(() => nodes.filter(isRunning).length, [nodes])
+  const tasks = useMemo(() => projectTasks(nodes), [nodes])
+  const [open, setOpen] = useState(false)
+  const popover = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: PointerEvent) => {
+      if (
+        !popover.current?.contains(e.target as Node) &&
+        !trigger.current?.contains(e.target as Node)
+      )
+        setOpen(false)
+    }
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        trigger.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
@@ -2284,27 +2522,71 @@ export function AppDevelopmentDetail({
             {shown?.name ?? '项目总览'}
           </strong>
           {shown && shown.kind !== 'group' && (
-            <span className="appdev-round">{shown.roundId ?? '未分轮'}</span>
+            <span className="appdev-round">{productNodeRound(shown) ?? '未分轮'}</span>
           )}
         </nav>
         <StationStepper
-          workflow={ownerFeature?.featureWorkflow}
+          workflow={
+            ownerFeature?.featureWorkflow && live?.screenWorkflow
+              ? {
+                  ...ownerFeature.featureWorkflow,
+                  casesConfirmed: !!live.screenWorkflow.casesConfirmed,
+                  finalSigned: !!live.screenWorkflow.finalSigned,
+                }
+              : ownerFeature?.featureWorkflow
+          }
           activeStation={station}
           onChange={(next) => {
             setStation(next)
             onClearFeedback?.()
           }}
         />
-        <span className="appdev-run-status" role="status">
-          {checking
-            ? '核对中'
-            : running
-              ? `${running} 项运行中`
-              : !snapshot?.complete
-                ? '待核对'
-                : '暂无运行'}
-        </span>
+        <button
+          type="button"
+          ref={trigger}
+          className="appdev-run-status"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {tasks.filter((t) => t.active).length} 执行中 ▾
+        </button>
       </header>
+      {open && (
+        <div ref={popover} className="appdev-run-popover" role="region" aria-label="项目后台任务">
+          <strong>项目后台任务</strong>
+          {!tasks.length && <p>暂无后台派发记录</p>}
+          {tasks.map((task) => (
+            <div key={task.key} className="appdev-run-row">
+              <div>
+                <strong>{task.label}</strong>
+                <span>{task.status}</span>
+              </div>
+              {task.cancel && onCasesAction && (
+                <button
+                  type="button"
+                  className="appdev-link"
+                  disabled={actionBusy}
+                  onClick={() => void onCasesAction(task.cancel!)}
+                >
+                  取消停跑
+                </button>
+              )}
+              {task.conversationId && onViewRun && (
+                <button
+                  type="button"
+                  className="appdev-link"
+                  onClick={() => {
+                    setOpen(false)
+                    onViewRun(task.conversationId!)
+                  }}
+                >
+                  看过程 ↗
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="appdev-detail-inner" ref={scroller}>
         {notice && (
           <div className="appdev-banner" role="status">
@@ -2344,6 +2626,7 @@ export function AppDevelopmentDetail({
               onDevelopAction={onDevelopAction}
               onReadCases={onReadCases}
               onCasesAction={onCasesAction}
+              onPreviewRound={onPreviewRound}
               onReadIterate={onReadIterate}
               onIterateAction={onIterateAction}
               onClearFeedback={onClearFeedback}

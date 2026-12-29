@@ -177,7 +177,7 @@ export class ProductTreeChange {
     return path
   }
 
-  async write(path: string, content: string, oldPath?: string, revision?: string) {
+  async write(path: string, content: string | Uint8Array, oldPath?: string, revision?: string) {
     await this.directory(dirname(path))
     let mode = 0o600
     if (oldPath) {

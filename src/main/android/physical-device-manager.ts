@@ -23,6 +23,7 @@ interface CachedDeviceMeta {
 }
 
 export class PhysicalDeviceManager {
+  private generation = 0
   private readonly metaCache = new Map<string, CachedDeviceMeta>()
 
   constructor(
@@ -126,8 +127,12 @@ export class PhysicalDeviceManager {
    * scrcpy 由调用方按需 connect）。
    */
   async connect(serial: string): Promise<{ deviceInfo: DeviceInfo }> {
+    // Read against the requested serial without retargeting existing tools mid-switch.
+    const generation = ++this.generation
+    if (serial.startsWith('emulator-')) throw Error('请选择物理真机')
+    const deviceInfo = await this.adbBridge.getDeviceInfo(serial)
+    if (generation !== this.generation) throw Error('真机选择已变化')
     this.adbBridge.setSerial(serial)
-    const deviceInfo = await this.adbBridge.getDeviceInfo()
     this.activeDeviceManager.set(serial, 'physical')
     this.metaCache.set(serial, {
       model: deviceInfo.model,
@@ -138,6 +143,7 @@ export class PhysicalDeviceManager {
 
   /** 断开真机：清除活跃设备（联动 unbind session + scrcpy disconnect）+ 解绑 serial */
   async disconnect(): Promise<void> {
+    this.generation++
     this.activeDeviceManager.clear()
     this.adbBridge.clearSerial()
   }

@@ -23,6 +23,8 @@ async function resolveOne(root: string, snapshot: ProductSnapshot, resource: Age
     const mockup = item.variant === 'b' ? node.alternativeMockupPath : node.mockupPath
     if (!mockup) return
     path = mockup
+  } else if (item?.type === 'issue' && !item.caseId) {
+    path += '/runs/4-iterate/issues/' + item.issueId + '.md'
   } else if (item) {
     path +=
       '/cases/' +

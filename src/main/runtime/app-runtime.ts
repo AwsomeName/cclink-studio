@@ -122,6 +122,7 @@ export interface CclinkStudioRuntimeState {
   localIdentityService: LocalIdentityService | null
   fileService: FileService | null
   editorModule: EditorToolModule | null
+  productRuns?: import('../fs/product-runs').ProductRuns
   sessionOpenCoordinator: SessionOpenCoordinator | null
   adbBridge: AdbBridge | null
   activeDeviceManager: ActiveDeviceManager | null

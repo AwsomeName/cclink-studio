@@ -107,6 +107,30 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+describe('macOS Cmd+A in plain text fields', () => {
+  const selectAll = { key: 'a', code: 'KeyA', metaKey: true }
+
+  it.each(['textarea', 'input'])('selects the whole %s', async (tag) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    await render()
+    const field = append(tag, {}) as HTMLTextAreaElement | HTMLInputElement
+    field.value = 'const a = 1'
+    field.focus()
+    field.setSelectionRange(2, 2)
+    expect((await press(selectAll)).defaultPrevented).toBe(true)
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length])
+  })
+
+  it('leaves the terminal helper textarea to xterm', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    await render()
+    const field = document.createElement('textarea')
+    append('div', { class: 'xterm' }).append(field)
+    field.focus()
+    expect((await press(selectAll)).defaultPrevented).toBe(false)
+  })
+})
+
 describe('plain Enter on a blank workbench', () => {
   it.each(['Enter', 'NumpadEnter'])('focuses the composer without sending on %s', async (code) => {
     const data = session()

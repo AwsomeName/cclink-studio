@@ -181,7 +181,7 @@ export const scrcpyTouchSchema = z
   .strict()
 
 export const androidIpcContracts = {
-  reconnect: bindLegacyNoArgs(androidIpc.reconnect),
+  reconnect: bindAsyncParser(androidIpc.reconnect, (args) => ipcArgs(z.uuid().parse(args[0]))),
   listPhysicalDevices: bindLegacyNoArgs(androidIpc.listPhysicalDevices),
   getHostsSnapshot: bindLegacyNoArgs(androidIpc.getHostsSnapshot),
   getDiagnostics: bindLegacyNoArgs(androidIpc.getDiagnostics),
@@ -261,7 +261,9 @@ export const androidIpcContracts = {
     ipcArgs(androidMigratePhoneBindingsSchema.parse(args[0])),
   ),
   connectMirror: bindAsyncParser(androidIpc.connectMirror, (args) =>
-    ipcArgs(androidDeviceIdSchema.parse(args[0])),
+    ipcArgs(androidDeviceIdSchema.parse(args[0]), z.uuid().parse(args[1])),
   ),
-  disconnectMirror: bindLegacyNoArgs(androidIpc.disconnectMirror),
+  disconnectMirror: bindAsyncParser(androidIpc.disconnectMirror, (args) =>
+    ipcArgs(z.uuid().parse(args[0])),
+  ),
 } as const

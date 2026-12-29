@@ -1,5 +1,6 @@
 import { CustomCapabilityService } from '../custom-capability/custom-capability-service'
 import { CapabilityViewManager } from '../custom-capability/capability-view-manager'
+import { ProductRuns } from '../fs/product-runs'
 import { registerRemotePromotion } from '../promotion/remote-ipc'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { ProjectFrontendsService } from '../project-frontends/project-frontends-service'
@@ -808,6 +809,23 @@ export async function bootstrapMainProcessServices(
     console.warn('[SessionDelegation]', { outcome: 'restore-failed' })
   })
   runtime.sessionOpenCoordinator = sessionOpenCoordinator
+  runtime.productRuns = new ProductRuns(sessionOpenCoordinator, () => {
+    const serial = runtime.activeDeviceManager?.getSerial()
+    const adb = runtime.adbBridge
+    const leases = runtime.scrcpyBridge?.leases
+    if (!serial || !adb || adb.getDeviceId() !== serial || !leases) return
+    return {
+      serial,
+      acquire: (owner) => leases.acquire(serial, owner),
+      release: (owner) => leases.release(owner),
+      async capture() {
+        const [png, logcat] = await Promise.all([adb.screenshot(), adb.recentLogcat()])
+        if (runtime.activeDeviceManager?.getSerial() !== serial || adb.getDeviceId() !== serial)
+          throw Error('取证期间真机已切换')
+        return { png, logcat }
+      },
+    }
+  })
   runtime.workspaceStateService?.onConversationDeleted(
     ({ workspaceKey, ownerKey, conversationId }) => {
       if (workspaceKey && ownerKey && ownerKey === runtime.localIdentityService?.currentOwnerKey)
@@ -1301,7 +1319,12 @@ export async function bootstrapMainProcessServices(
     `[CCLink Studio] 官方集成接口已注册 (id=${runtime.officialIntegration.id}, profile=${runtime.officialIntegration.buildProfile})`,
   )
 
-  registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
+  registerFsIpc(
+    runtime.fileService,
+    runtime.settingsService,
+    runtime.trustedRendererGuard,
+    runtime.productRuns,
+  )
   registerAltiumIpc(runtime.fileService, runtime.trustedRendererGuard)
   // ADR 0054: the only owner of open KiCad schematics; KiCad runs headless for checks.
   const symbolLibraries = new KicadSymbolLibraries()

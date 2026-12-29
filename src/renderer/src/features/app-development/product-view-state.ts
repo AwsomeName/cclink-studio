@@ -4,11 +4,14 @@ import type { AppDevelopmentViewProps } from './AppDevelopmentViews'
 import type { TreeEdit } from './ProductTreeActions'
 
 export type ProductView = AppDevelopmentViewProps & {
+  process?: { id: string; discussion: string }
   treeEdit?: { node: ProductNode; action: TreeEdit }
   conversationId: string | null
   checking: boolean
 }
 export const empty: ProductView = {
+  process: undefined,
+  onViewRun: undefined,
   treeEdit: undefined,
   snapshot: null,
   mockupOrigin: undefined,
@@ -29,6 +32,7 @@ export const empty: ProductView = {
   onDevelopAction: undefined,
   onReadCases: undefined,
   onCasesAction: undefined,
+  onPreviewRound: undefined,
   onReadIterate: undefined,
   onIterateAction: undefined,
   casesReloadToken: 0,

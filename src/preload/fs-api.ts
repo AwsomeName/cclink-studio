@@ -16,6 +16,7 @@ export const fsApi: FsApiContract = {
   productDevelopAction: (input) => invokeIpcContract(fsIpc.productDevelopAction, input),
   readProductCases: (input) => invokeIpcContract(fsIpc.readProductCases, input),
   productCasesAction: (input) => invokeIpcContract(fsIpc.productCasesAction, input),
+  previewProductRound: (input) => invokeIpcContract(fsIpc.previewProductRound, input),
   readProductIterate: (input) => invokeIpcContract(fsIpc.readProductIterate, input),
   productIterateAction: (input) => invokeIpcContract(fsIpc.productIterateAction, input),
   readDir: (dirPath) => invokeIpcContract(fsIpc.readDir, dirPath),

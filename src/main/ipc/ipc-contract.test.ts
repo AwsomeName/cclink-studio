@@ -65,6 +65,30 @@ import {
 import { ipcEventFlowInventory } from './ipc-event-flow-inventory'
 
 describe('IPC invoke contracts', () => {
+  it('产品轮次只读预览与本人应用分离，拒绝伪造影响范围、路径及无版本确认', () => {
+    const request = {
+      workspacePath: '/workspace',
+      featurePath: 'product/f',
+      issueId: 'ISSUE-0001',
+      screenId: 'login',
+    }
+    const apply = {
+      ...request,
+      action: 'startRound',
+      expectedRevision: 'revision',
+      note: '调整登录',
+    }
+    const { previewProductRound, productIterateAction } = fsIpcContracts
+    expect(previewProductRound.parseArgs([request])).toEqual([request])
+    expect(productIterateAction.parseArgs([apply])).toEqual([apply])
+    expect(() => previewProductRound.parseArgs([apply])).toThrow()
+    expect(() =>
+      previewProductRound.parseArgs([{ ...request, featurePath: 'product/../f' }]),
+    ).toThrow()
+    expect(() => productIterateAction.parseArgs([{ ...apply, expectedRevision: '' }])).toThrow()
+    expect(() => productIterateAction.parseArgs([{ ...apply, affected: ['other'] }])).toThrow()
+  })
+
   it('rejects unexpected arguments for no-argument channels', () => {
     const contract = defineNoArgsIpc<{ success: boolean }>('test:no-args')
 

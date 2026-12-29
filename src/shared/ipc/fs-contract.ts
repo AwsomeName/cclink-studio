@@ -11,6 +11,7 @@ import {
   productDevelopActionSchema,
   productIterateActionSchema,
   productIterateReadInputSchema,
+  productRoundPreviewInputSchema,
 } from '../app-development'
 import {
   fsDocumentPathPairSchema,
@@ -90,6 +91,10 @@ export const fsIpcContracts = {
   productCasesAction: bindIpcParser(fsIpc.productCasesAction, (args) => {
     requireArgs(args, 1, fsIpc.productCasesAction.channel)
     return ipcArgs(productCasesActionSchema.parse(args[0]))
+  }),
+  previewProductRound: bindIpcParser(fsIpc.previewProductRound, (args) => {
+    requireArgs(args, 1, fsIpc.previewProductRound.channel)
+    return ipcArgs(productRoundPreviewInputSchema.parse(args[0]))
   }),
   readProductIterate: bindIpcParser(fsIpc.readProductIterate, (args) => {
     requireArgs(args, 1, fsIpc.readProductIterate.channel)

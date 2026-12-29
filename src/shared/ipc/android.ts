@@ -254,6 +254,7 @@ export interface ScrcpyTouchPayload {
 }
 
 export interface ScrcpyVideoFrame {
+  leaseId?: string
   type: 'configuration' | 'data'
   data: ArrayBuffer
   keyframe?: boolean
@@ -272,6 +273,7 @@ export function parseAndroidEventMessage(value: unknown): string | null {
 export function parseScrcpyVideoFrame(value: unknown): ScrcpyVideoFrame | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const frame = value as Partial<ScrcpyVideoFrame>
+  if (frame.leaseId !== undefined && typeof frame.leaseId !== 'string') return null
   if (frame.type !== 'configuration' && frame.type !== 'data') return null
   if (!(frame.data instanceof ArrayBuffer) || frame.data.byteLength > MAX_SCRCPY_FRAME_BYTES) {
     return null
@@ -282,7 +284,7 @@ export function parseScrcpyVideoFrame(value: unknown): ScrcpyVideoFrame | null {
 }
 
 export interface AndroidApiContract {
-  reconnect(): Promise<void>
+  reconnect(leaseId: string): Promise<void>
 
   listPhysicalDevices(): Promise<PhysicalDevice[]>
   getHostsSnapshot(): Promise<AndroidHostsSnapshot>
@@ -330,8 +332,8 @@ export interface AndroidApiContract {
     input: AndroidMigratePhoneBindingsInput,
   ): Promise<AndroidMigratePhoneBindingsResult>
 
-  connectMirror(deviceId: string): Promise<void>
-  disconnectMirror(): Promise<void>
+  connectMirror(deviceId: string, leaseId: string): Promise<void>
+  disconnectMirror(leaseId: string): Promise<void>
   sendTouch(data: ScrcpyTouchPayload): void
   onVideoFrame(callback: (frame: ScrcpyVideoFrame) => void): () => void
   onMirrorError(callback: (error: string) => void): () => void
@@ -339,7 +341,7 @@ export interface AndroidApiContract {
 }
 
 export const androidIpc = {
-  reconnect: defineIpcCall<[], void>('android:reconnect'),
+  reconnect: defineIpcCall<[leaseId: string], void>('android:reconnect'),
   listPhysicalDevices: defineIpcCall<[], PhysicalDevice[]>('android:listPhysicalDevices'),
   getHostsSnapshot: defineIpcCall<[], AndroidHostsSnapshot>('android:getHostsSnapshot'),
   getDiagnostics: defineIpcCall<[], AndroidDiagnostics>('android:getDiagnostics'),
@@ -408,8 +410,8 @@ export const androidIpc = {
     [input: AndroidMigratePhoneBindingsInput],
     AndroidMigratePhoneBindingsResult
   >('android:migrateLegacyPhoneBindings'),
-  connectMirror: defineIpcCall<[deviceId: string], void>('scrcpy:connect'),
-  disconnectMirror: defineIpcCall<[], void>('scrcpy:disconnect'),
+  connectMirror: defineIpcCall<[deviceId: string, leaseId: string], void>('scrcpy:connect'),
+  disconnectMirror: defineIpcCall<[leaseId: string], void>('scrcpy:disconnect'),
 } as const
 
 export const androidIpcEvents = {

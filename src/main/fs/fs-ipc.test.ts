@@ -385,7 +385,8 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     const casesAction = getHandler('fs:productCasesAction')
     await expect(
       casesAction({ sender }, trustedRendererGuard.workspaceActivation().generation, {
-        action: 'confirmBlock',
+        action: 'quickAdd',
+        name: '登录后回首页',
         workspacePath: '/project',
         featurePath: 'product/f1',
         screenId: 's1',
@@ -397,6 +398,13 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     await expect(
       readIterate({ sender }, { workspacePath: '/project', featurePath: 'product/f1' }),
     ).rejects.toThrow('请在当前本地工作空间读取 App 开发验收数据')
+
+    await expect(
+      getHandler('fs:previewProductRound')(
+        { sender },
+        { workspacePath: '/project', featurePath: 'product/f1' },
+      ),
+    ).rejects.toThrow('请在当前本地工作空间预览下一轮迭代')
 
     const iterateAction = getHandler('fs:productIterateAction')
     await expect(

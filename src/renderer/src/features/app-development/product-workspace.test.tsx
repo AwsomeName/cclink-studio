@@ -7,7 +7,11 @@ import type { ProductScan } from '@shared/app-development'
 import { useFsStore } from '../../stores/fs-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { ProductDetail, useProductSession } from './product-workspace'
+import { useAgentStore } from '../../stores/agent-store'
+import { createProjectConversation } from '../agent-conversations/project-conversations'
+import { handleAgentOpenSessionRequest } from '../agent-conversations/agent-session-open'
+import { useProduct } from './product-view-state'
+import { ProductHeader, ProductDetail, useProductSession } from './product-workspace'
 
 const host = document.createElement('div')
 let root: ReturnType<typeof createRoot>
@@ -15,7 +19,12 @@ let scans: Array<{ path: string; finish: (value: ProductScan) => void; fail: () 
 
 function App({ tab }: { tab: string }) {
   useProductSession(tab)
-  return <ProductDetail />
+  return (
+    <>
+      <ProductDetail />
+      <ProductHeader />
+    </>
+  )
 }
 
 const scan = (path: string, name: string): ProductScan => ({
@@ -114,4 +123,76 @@ it('marks cached content as expired when the rescan fails', async () => {
   await act(async () => scans.at(-1)!.fail())
   expect(host.textContent).toContain('功能丙')
   expect(host.textContent).toContain('已过期')
+})
+
+it('后台派发保留讨论草稿，胶囊按批次计数，切到过程后可一键返回原讨论', async () => {
+  const path = '/process'
+  await open(path, 1)
+  let discussion = ''
+  await act(async () => {
+    discussion = createProjectConversation({ kind: 'local', path })
+  })
+  const data = scan(path, '首页')
+  const id = 'agent-12345678-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+  const job = {
+    jobId: 'j',
+    status: '开发中',
+    label: '首页、弹窗',
+    screens: ['a', 'b'],
+    outcomes: {},
+    canCancel: true,
+    canRetry: false,
+    conversationId: id,
+    runId: 'run',
+  }
+  data.nodes[0].featureWorkflow = {
+    total: 2,
+    confirmed: 2,
+    completed: 0,
+    pendingAsks: 0,
+    designDone: true,
+    developmentDone: false,
+    casesCount: 0,
+    gapsCount: 0,
+    casesConfirmed: false,
+    finalSigned: false,
+    badgeText: '开发中',
+    badgeTone: 'muted',
+    devJobs: [
+      job,
+      { ...job, jobId: 'peer', label: '另一功能' },
+      { ...job, jobId: 'legacy', status: '排队中', conversationId: undefined, runId: undefined },
+      { ...job, jobId: 'other', runId: 'old', status: '已结束，未回传' },
+      { ...job, jobId: 'done', runId: 'done', reportedAt: 'now', status: '已完成' },
+    ],
+  }
+  await act(async () => scans.at(-1)!.finish(data))
+  await act(async () => {
+    useAgentStore.getState().setInput('保留的讨论草稿', discussion)
+    const result = await handleAgentOpenSessionRequest({
+      workspaceKind: 'local',
+      workspaceKey: path,
+      requestId: id.slice(6),
+      sourceConversationId: 'ui-background',
+      send: true,
+      prompt: '后台指令',
+      focus: false,
+    })
+    expect(result.sessionId).toBe(id)
+  })
+  expect(useAgentStore.getState().activeConversationId).toBe(discussion)
+  const click = async (selector: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+  expect(host.querySelector('.appdev-run-status')?.textContent).toContain('1 执行中')
+  await click('.appdev-run-status')
+  expect(host.querySelectorAll('.appdev-run-row')).toHaveLength(3)
+  expect(host.textContent).toContain('已结束，未回传')
+  expect(host.textContent).toContain('已回传')
+  await click('.appdev-run-row button')
+  expect(useAgentStore.getState().activeConversationId).toBe(id)
+  expect(host.textContent).toContain('← 返回刚才的讨论')
+  await click('.appdev-context.is-process')
+  expect(useAgentStore.getState().activeConversationId).toBe(discussion)
+  expect(useAgentStore.getState().conversations[discussion].input).toBe('保留的讨论草稿')
+  expect(useProduct.getState().process).toBeUndefined()
 })

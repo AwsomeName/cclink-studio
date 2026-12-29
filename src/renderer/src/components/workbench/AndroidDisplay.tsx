@@ -30,14 +30,18 @@ export function AndroidDisplay(): React.JSX.Element {
   const storeInstall = useAndroidStore((s) => s.storeInstall)
   const setStoreInstall = useAndroidStore((s) => s.setStoreInstall)
   const deviceMode = useAndroidStore((s) => s.deviceMode)
-  const mirrorConnected = useAndroidStore((s) => s.mirrorConnected)
+  const serial = useAndroidStore((s) => s.activeSerial)
+  const lease = useRef<string | null>(null)
   const setMirrorConnected = useAndroidStore((s) => s.setMirrorConnected)
   const activeTabId = useTabStore((s) => s.activeTabId)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const showContextMenu = useContextMenuStore((s) => s.show)
 
-  /** 只释放 renderer 投屏资源；异常断连时不能再次调用 main disconnect。 */
+  /** 释放本视图自己的订阅与解码器，其他租约由主进程保留。 */
   const cleanupMirrorResources = useCallback(() => {
+    const owner = lease.current
+    lease.current = null
+    if (owner) void window.cclinkStudio.android.disconnectMirror(owner).catch(() => {})
     cleanupAndroidMirrorResources({
       videoFrameUnsubscribeRef,
       mirrorErrorUnsubscribeRef,
@@ -48,14 +52,13 @@ export function AndroidDisplay(): React.JSX.Element {
 
   /** 连接到 scrcpy 投屏（主进程只允许当前已连接真机重连） */
   const connectMirror = useCallback(async () => {
-    if (mirrorStatus === 'connecting' || mirrorStatus === 'connected') return
+    if (!serial || lease.current) return
+    const owner = crypto.randomUUID()
+    lease.current = owner
     setMirrorStatus('connecting')
     setMirrorError(null)
 
     try {
-      cleanupMirrorResources()
-      await window.cclinkStudio.android.reconnect()
-
       const canvas = canvasRef.current
       if (!canvas) throw new Error('Canvas 不可用')
 
@@ -63,6 +66,7 @@ export function AndroidDisplay(): React.JSX.Element {
       const { WebGLVideoFrameRenderer } = await import('@yume-chan/scrcpy-decoder-webcodecs')
       const { ScrcpyVideoCodecId } = await import('@yume-chan/scrcpy')
 
+      if (lease.current !== owner) return
       const renderer = new WebGLVideoFrameRenderer(canvas)
       const decoder = new WebCodecsVideoDecoder({
         codec: ScrcpyVideoCodecId.H264,
@@ -79,37 +83,35 @@ export function AndroidDisplay(): React.JSX.Element {
       streamControllerRef.current = controller!
 
       bridgeStream.pipeTo(decoder.writable).catch(() => {
-        // 断开连接时 pipe 中断属于正常路径
+        if (lease.current !== owner) return
+        cleanupMirrorResources()
+        setMirrorConnected(false)
+        setMirrorStatus('error')
+        setMirrorError('投屏解码失败，请重新连接')
       })
 
       videoFrameUnsubscribeRef.current?.()
-      videoFrameUnsubscribeRef.current = window.cclinkStudio.android.onVideoFrame(
-        (frame: {
-          type: 'configuration' | 'data'
-          data: ArrayBuffer
-          keyframe?: boolean
-          pts?: string
-        }) => {
-          if (!streamControllerRef.current) return
-          try {
-            const packet =
-              frame.type === 'configuration'
-                ? { type: 'configuration' as const, data: new Uint8Array(frame.data) }
-                : {
-                    type: 'data' as const,
-                    data: new Uint8Array(frame.data),
-                    keyframe: frame.keyframe,
-                    pts: frame.pts ? BigInt(frame.pts) : undefined,
-                  }
-            streamControllerRef.current.enqueue(packet)
-          } catch {
-            // stream 可能已关闭
-          }
-        },
-      )
+      videoFrameUnsubscribeRef.current = window.cclinkStudio.android.onVideoFrame((frame) => {
+        if (lease.current !== owner || frame.leaseId !== owner || !streamControllerRef.current)
+          return
+        try {
+          const packet =
+            frame.type === 'configuration'
+              ? { type: 'configuration' as const, data: new Uint8Array(frame.data) }
+              : {
+                  type: 'data' as const,
+                  data: new Uint8Array(frame.data),
+                  keyframe: frame.keyframe,
+                  pts: frame.pts ? BigInt(frame.pts) : undefined,
+                }
+          streamControllerRef.current.enqueue(packet)
+        } catch {
+          // stream 可能已关闭
+        }
+      })
 
       decoder.sizeChanged(({ width, height }: { width: number; height: number }) => {
-        if (canvasRef.current) {
+        if (lease.current === owner && canvasRef.current) {
           canvasRef.current.width = width
           canvasRef.current.height = height
         }
@@ -122,26 +124,23 @@ export function AndroidDisplay(): React.JSX.Element {
         setMirrorConnected(false)
       })
 
+      await window.cclinkStudio.android.connectMirror(serial, owner)
+      if (lease.current !== owner) return
       setMirrorStatus('connected')
       setMirrorConnected(true)
     } catch (err: any) {
+      if (lease.current !== owner) return
       cleanupMirrorResources()
       console.error('[AndroidDisplay] 连接失败:', err)
       setMirrorStatus('error')
       setMirrorError(err.message)
       setMirrorConnected(false)
     }
-  }, [cleanupMirrorResources, mirrorStatus, setMirrorConnected])
+  }, [cleanupMirrorResources, serial, setMirrorConnected])
 
   /** 断开投屏 */
   const disconnectMirror = useCallback(async () => {
     cleanupMirrorResources()
-
-    try {
-      await window.cclinkStudio.android.disconnectMirror()
-    } catch {
-      /* ignore */
-    }
 
     setMirrorStatus('disconnected')
     setMirrorConnected(false)
@@ -149,7 +148,7 @@ export function AndroidDisplay(): React.JSX.Element {
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (mirrorStatus !== 'connected') return
+      if (e.button !== 0 || e.ctrlKey || mirrorStatus !== 'connected') return
       const canvas = canvasRef.current
       if (!canvas) return
       const rect = canvas.getBoundingClientRect()
@@ -162,7 +161,7 @@ export function AndroidDisplay(): React.JSX.Element {
 
   const handleMouseUp = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (mirrorStatus !== 'connected') return
+      if (e.button !== 0 || e.ctrlKey || mirrorStatus !== 'connected') return
       const canvas = canvasRef.current
       if (!canvas) return
       const rect = canvas.getBoundingClientRect()
@@ -187,29 +186,21 @@ export function AndroidDisplay(): React.JSX.Element {
   )
 
   useEffect(() => {
-    const offDisconnected = window.cclinkStudio.android.onMirrorDisconnected(() => {
+    if (deviceMode !== 'physical' || !serial) return
+    const off = window.cclinkStudio.android.onMirrorDisconnected(() => {
+      if (!lease.current) return
       cleanupMirrorResources()
-      setMirrorStatus('disconnected')
       setMirrorConnected(false)
+      setMirrorStatus('error')
+      setMirrorError('视频流已断开，请检查真机连接后重试')
     })
+    void connectMirror()
     return () => {
-      offDisconnected()
-    }
-  }, [cleanupMirrorResources, setMirrorConnected])
-
-  useEffect(() => {
-    if (deviceMode === 'physical' && mirrorStatus === 'disconnected') {
-      connectMirror()
-    }
-  }, [deviceMode, mirrorStatus, connectMirror])
-
-  useEffect(() => {
-    return () => {
+      off()
       cleanupMirrorResources()
-      window.cclinkStudio.android.disconnectMirror().catch(() => {})
       setMirrorConnected(false)
     }
-  }, [cleanupMirrorResources, setMirrorConnected])
+  }, [deviceMode, serial, connectMirror, cleanupMirrorResources, setMirrorConnected])
 
   const handleRetryStoreInstall = useCallback(async () => {
     setStoreInstall({ phase: 'installing', message: '正在重试...' })
@@ -252,13 +243,12 @@ export function AndroidDisplay(): React.JSX.Element {
 
   useEffect(() => {
     if (!activeTabId) return
-    const tab = useTabStore.getState().tabs.find((item) => item.id === activeTabId)
-    if (tab?.type !== 'android') return
     return registerAndroidContextSurface(activeTabId, {
+      serial,
       connect: connectMirror,
       disconnect: disconnectMirror,
     })
-  }, [activeTabId, connectMirror, disconnectMirror])
+  }, [activeTabId, serial, connectMirror, disconnectMirror])
 
   const androidTarget = activeTabId
     ? {
@@ -266,7 +256,8 @@ export function AndroidDisplay(): React.JSX.Element {
         workspaceKey: workspaceRefKey(activeWorkspaceRef),
         tabId: activeTabId,
         available: deviceMode === 'physical',
-        connected: mirrorConnected,
+        connected: mirrorStatus === 'connected',
+        serial,
         unavailableReason:
           deviceMode === 'physical' ? undefined : '未连接用户真机；请确认本机 adb 可用且设备已授权',
       }

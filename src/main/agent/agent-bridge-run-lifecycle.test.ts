@@ -1293,6 +1293,51 @@ describe('AgentBridge run lifecycle', () => {
       await bridge.destroy()
     }
   })
+  it('starts a UI background turn through the ordinary local bridge without a parent run', async () => {
+    queryMock.mockImplementation(async function* () {
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'done' }
+    })
+    const state = new AgentRuntimeStateStore()
+    const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
+    const sessions: SessionOpenCoordinator = new SessionOpenCoordinator({
+      state: () => state,
+      bridge: () => bridge,
+      getWindow: () =>
+        ({
+          isDestroyed: () => false,
+          webContents: {
+            send: (_: string, req: { requestId: string }) => {
+              sessions.resolveOpenSession({
+                ok: true,
+                requestId: req.requestId,
+                sessionId: 'agent-' + req.requestId,
+              })
+            },
+          },
+        }) as never,
+    })
+    try {
+      const { conversationId, runId } = await sessions.startBackgroundSession(
+        '/tmp',
+        '后台开发',
+        '检查当前实现',
+        () => {},
+      )
+      expect(state.getRun(conversationId, runId)?.workspaceKey).toBe('/tmp')
+      const event = send.mock.calls.find(([name]) => name === agentIpcEvents.externalRun)?.[1]
+      expect(parseAgentExternalRunEvent(event)).toMatchObject({
+        conversationId,
+        runId,
+        workspacePath: '/tmp',
+        managedBy: 'user',
+      })
+      await vi.waitFor(() => expect(state.getRun(conversationId, runId)?.status).toBe('succeeded'))
+    } finally {
+      sessions.dispose()
+      await bridge.destroy()
+    }
+  })
+
   it('binds a delegated user chat and refuses Bot and foreign sessions', async () => {
     queryMock.mockImplementation(async function* () {
       yield { type: 'result', subtype: 'success', is_error: false, result: 'done' }

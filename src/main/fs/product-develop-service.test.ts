@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { executeProductDefineAction } from './product-define-service'
 import { executeProductDevelopAction } from './product-develop-service'
-import { mockupDigest } from './product-digest'
+import { parse } from 'yaml'
+import { designDigest } from './product-digest'
 
 const tempDirs: string[] = []
 
@@ -45,7 +46,20 @@ async function createDevelopWorkspace(): Promise<{
   await writeFile(join(featureDir, 'mockups/workbench.html'), htmlA)
   await writeFile(join(featureDir, 'mockups/mode-default.html'), htmlB)
 
-  return { ws, featurePath, digestA: mockupDigest(htmlA), digestB: mockupDigest(htmlB) }
+  return {
+    ws,
+    featurePath,
+    digestA: designDigest(
+      htmlA,
+      parse(await readFile(join(featureDir, 'screens/workbench.yaml'), 'utf8')),
+      'workbench',
+    ),
+    digestB: designDigest(
+      htmlB,
+      parse(await readFile(join(featureDir, 'screens/mode-default.yaml'), 'utf8')),
+      'mode-default',
+    ),
+  }
 }
 
 describe('executeProductDevelopAction', () => {
@@ -316,4 +330,45 @@ describe('executeProductDevelopAction', () => {
     expect(typeof devJson.verifiedRevision).toBe('string')
     expect(devJson.verifiedRevision.length).toBe(64)
   })
+})
+
+it('省略 screens 自动发现双画面和有效场景，忽略 B、无效场景，按 YAML 语义复核', async () => {
+  const { ws, featurePath, digestA, digestB } = await createDevelopWorkspace()
+  const dir = join(ws, featurePath)
+  const target = { workspacePath: ws, featurePath }
+  await writeFile(join(dir, 'node.yaml'), 'kind: feature\nid: f')
+  await mkdir(join(dir, 'scenes'))
+  await writeFile(join(dir, 'scenes/sync.yaml'), 'id: sync\nkind: scene')
+  await writeFile(join(dir, 'scenes/bad.yaml'), 'kind: feature')
+  await writeFile(join(dir, 'screens/other.b.yaml'), 'name: B')
+  const screens = {
+    workbench: digestA,
+    'mode-default': digestB,
+    sync: designDigest(null, { id: 'sync', kind: 'scene' }, 'sync'),
+  }
+  for (const [screenId, expectedDigest] of Object.entries(screens))
+    await executeProductDefineAction({ ...target, action: 'confirm', screenId, expectedDigest })
+  const batch = await executeProductDevelopAction({
+    ...target,
+    action: 'enqueue',
+    screens,
+    requestId: 'all',
+  })
+  expect(batch.prompt).toContain('scenes/sync.yaml')
+  expect(batch.prompt).not.toContain('mockups/sync.html')
+  await executeProductDevelopAction({
+    ...target,
+    action: 'completeJob',
+    jobId: batch.jobId,
+    expectedStatus: '排队中',
+    outcome: '已完成',
+  })
+  await writeFile(join(dir, 'scenes/sync.yaml'), 'kind: scene\nid: sync # 调整排版')
+  expect(
+    (await executeProductDevelopAction({ ...target, action: 'verifyFeature' })).message,
+  ).toContain('3/3')
+  await writeFile(join(dir, 'scenes/sync.yaml'), 'id: sync\nresult: 已同步')
+  await expect(executeProductDevelopAction({ ...target, action: 'verifyFeature' })).rejects.toThrow(
+    '定稿',
+  )
 })

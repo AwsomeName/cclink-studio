@@ -1,4 +1,5 @@
 export interface AndroidContextSurface {
+  serial: string | null
   connect: () => Promise<void>
   disconnect: () => Promise<void>
 }

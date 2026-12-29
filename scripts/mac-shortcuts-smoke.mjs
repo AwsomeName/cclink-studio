@@ -124,12 +124,7 @@ const originalMarkdown =
     'After the trip.',
   ].join('\n') + '\n'
 
-async function checkComposerSelectAll() {
-  await page.locator('.app-topbar-new').click()
-  const input = page.getByRole('textbox', { name: '对话消息', exact: true })
-  const draft = '第一行草稿\nSecond line 👋'
-  await input.fill(draft)
-  await input.evaluate((el) => el.setSelectionRange(2, 2))
+async function nativeSelectAll() {
   // Playwright's Meta+KeyA injects selectAll itself, masking a missing macOS accelerator.
   const win = await app.browserWindow(page)
   await win.evaluate((win) => {
@@ -137,6 +132,41 @@ async function checkComposerSelectAll() {
     for (const type of ['keyDown', 'keyUp'])
       win.webContents.sendInputEvent({ type, keyCode: 'A', modifiers: ['meta'] })
   })
+}
+
+async function checkSourceSelectAll() {
+  await page.locator('.file-tree-item').filter({ hasText: 'worker.js' }).first().click()
+  const area = page.getByRole('textbox', { name: '文件源码', exact: true })
+  await area.click()
+  await area.evaluate((el) => el.setSelectionRange(2, 2))
+  await nativeSelectAll()
+  await page.waitForFunction(
+    () => {
+      const el = document.activeElement
+      return (
+        el instanceof HTMLTextAreaElement &&
+        el.value.length > 0 &&
+        el.selectionStart === 0 &&
+        el.selectionEnd === el.value.length
+      )
+    },
+    null,
+    { timeout: 3000 },
+  )
+  console.log('PASS native Cmd+A selects the entire source file')
+  // Later steps depend on the tab order.
+  await press('Meta+KeyW')
+  await page.locator('.tab-title', { hasText: 'worker.js' }).waitFor({ state: 'detached' })
+  await page.locator('.file-tree-item').filter({ hasText: 'original.md' }).first().click()
+}
+
+async function checkComposerSelectAll() {
+  await page.locator('.app-topbar-new').click()
+  const input = page.getByRole('textbox', { name: '对话消息', exact: true })
+  const draft = '第一行草稿\nSecond line 👋'
+  await input.fill(draft)
+  await input.evaluate((el) => el.setSelectionRange(2, 2))
+  await nativeSelectAll()
   await page.waitForFunction(
     (draft) => {
       const el = document.activeElement
@@ -293,6 +323,7 @@ try {
   await mkdir(profile)
   await mkdir(workspace)
   await writeFile(join(workspace, 'original.md'), originalMarkdown)
+  await writeFile(join(workspace, 'worker.js'), 'const a = 1\nconst b = 2\n')
   await writeFile(
     join(profile, 'settings.json'),
     JSON.stringify({ componentSetupPageSeenVersion: 2, browserAutomationMode: 'legacy-cdp' }),
@@ -326,6 +357,7 @@ try {
   if (!(await page.locator('.file-tree').isVisible())) await selectCapability(page, '文件')
   await item.click()
   console.log('Opened original.md')
+  await checkSourceSelectAll()
   await checkMarkdownSelectAll()
   await page.locator('.tiptap').first().click()
   await press('Meta+KeyT')

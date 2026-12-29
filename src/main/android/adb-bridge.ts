@@ -266,7 +266,7 @@ export class AdbBridge {
   async execAdbWithSerial(
     serial: string,
     args: string[],
-    options?: { timeout?: number },
+    options?: { timeout?: number; maxBuffer?: number },
   ): Promise<AdbResult> {
     if (!serial || /[\0\r\n\s]/.test(serial) || serial.startsWith('-')) {
       throw new Error('无效的设备 serial')
@@ -280,7 +280,7 @@ export class AdbBridge {
         fullArgs,
         {
           timeout: options?.timeout ?? 15000,
-          maxBuffer: 50 * 1024 * 1024,
+          maxBuffer: options?.maxBuffer ?? 50 * 1024 * 1024,
         },
         (err, stdout, stderr) => {
           if (err) {
@@ -534,17 +534,22 @@ export class AdbBridge {
    * 执行 adb exec-out 命令并返回原始二进制输出（用于截图等）
    */
   async execOut(args: string[]): Promise<Buffer> {
-    const adb = await this.discoverAdb()
     const fullArgs = this.buildArgs(['exec-out', ...args])
+    const adb = await this.discoverAdb()
 
     return new Promise((resolve, reject) => {
-      execFile(adb, fullArgs, { encoding: 'buffer', timeout: 30000 }, (err, stdout) => {
-        if (err) {
-          reject(new Error(`adb exec-out ${args.join(' ')} 失败: ${err.message}`))
-        } else {
-          resolve(stdout)
-        }
-      })
+      execFile(
+        adb,
+        fullArgs,
+        { encoding: 'buffer', timeout: 10000, maxBuffer: 12 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err) {
+            reject(new Error(`adb exec-out ${args.join(' ')} 失败: ${err.message}`))
+          } else {
+            resolve(stdout)
+          }
+        },
+      )
     })
   }
 
@@ -587,6 +592,20 @@ export class AdbBridge {
     await this.execAdb(['shell', 'input', 'text', escaped])
   }
 
+  async recentLogcat(): Promise<string> {
+    const serial = this.serial
+    if (!serial || serial.startsWith('emulator-')) return ''
+    try {
+      const { stdout } = await this.execAdbWithSerial(serial, ['logcat', '-d', '-t', '200'], {
+        timeout: 3500,
+        maxBuffer: 256 * 1024,
+      })
+      return this.serial === serial ? stdout.trimEnd().split(/\r?\n/).slice(-200).join('\n') : ''
+    } catch {
+      return ''
+    }
+  }
+
   /** 截图，返回 PNG Buffer */
   async screenshot(): Promise<Buffer> {
     return this.execOut(['screencap', '-p'])
@@ -601,12 +620,14 @@ export class AdbBridge {
   }
 
   /** 获取设备属性 */
-  async getDeviceInfo(): Promise<DeviceInfo> {
+  async getDeviceInfo(serial = this.serial): Promise<DeviceInfo> {
+    if (!serial) throw Error('未连接真机')
+    const prop = (key: string) => this.execAdbWithSerial(serial, ['shell', 'getprop', key])
     const [model, androidVersion, sdkVersion, manufacturer] = await Promise.all([
-      this.shell('getprop ro.product.model'),
-      this.shell('getprop ro.build.version.release'),
-      this.shell('getprop ro.build.version.sdk'),
-      this.shell('getprop ro.product.manufacturer'),
+      prop('ro.product.model'),
+      prop('ro.build.version.release'),
+      prop('ro.build.version.sdk'),
+      prop('ro.product.manufacturer'),
     ])
     return {
       model: model.stdout.trim(),

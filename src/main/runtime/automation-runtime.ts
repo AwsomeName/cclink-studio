@@ -1,3 +1,4 @@
+import { AppDevelopmentTools } from '../mcp/modules/app-development'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { LocalDelegation } from '../session-delegation/local'
 import { cloudModule } from '../mcp/modules/cloud-services'
@@ -73,6 +74,8 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       runtime.mcpClientMgr ?? undefined,
       runtime.fileService.assertMachineBrowsable,
     )
+    if (runtime.productRuns)
+      runtime.toolHost.registerModule(new AppDevelopmentTools(runtime.productRuns))
     runtime.toolHost.registerModule(ownerCodexCommand)
     runtime.toolHost.registerModule(workspaceCommandModule)
     runtime.toolHost.registerModule(terminalReadModule(runtime))

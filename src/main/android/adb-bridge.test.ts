@@ -85,3 +85,55 @@ describe('AdbBridge.discoverAdb', () => {
     await expect(bridge.discoverAdb()).rejects.toThrow('未找到 adb')
   })
 })
+
+it('无设备、adb 缺失和超时静默降级，logcat 限定设备、时间、行数和字节数', async () => {
+  existsSync.mockReturnValue(false)
+  const bridge = new AdbBridge()
+  const exec = vi.spyOn(bridge, 'execAdbWithSerial')
+  expect(await bridge.recentLogcat()).toBe('')
+  expect(exec).not.toHaveBeenCalled()
+  bridge.setSerial('usb')
+  expect(await bridge.recentLogcat()).toBe('')
+  exec.mockRejectedValueOnce(Error('timeout'))
+  expect(await bridge.recentLogcat()).toBe('')
+  exec.mockResolvedValueOnce({
+    stdout: Array.from({ length: 260 }, (_, i) => String(i)).join('\n'),
+    stderr: '',
+  })
+  const logs = await bridge.recentLogcat()
+  expect(logs.split('\n')).toHaveLength(200)
+  expect(exec).toHaveBeenLastCalledWith('usb', ['logcat', '-d', '-t', '200'], {
+    timeout: 3500,
+    maxBuffer: 262144,
+  })
+})
+
+it('交错切换或断开时迟到的旧设备信息不能重新绑定 ADB', async () => {
+  const { PhysicalDeviceManager } = await import('./physical-device-manager')
+  const { ActiveDeviceManager } = await import('./active-device-manager')
+  const bridge = new AdbBridge()
+  const active = new ActiveDeviceManager()
+  const manager = new PhysicalDeviceManager(bridge, active)
+  const info = { model: 'A', androidVersion: '15', manufacturer: 'Test', sdkVersion: '35' }
+  let finish!: () => void
+  const late = () =>
+    new Promise<typeof info>((r) => {
+      finish = () => r(info)
+    })
+  vi.spyOn(bridge, 'getDeviceInfo')
+    .mockImplementationOnce(late)
+    .mockResolvedValueOnce(info)
+    .mockImplementationOnce(late)
+  const slow = manager.connect('A')
+  await manager.connect('B')
+  finish()
+  await expect(slow).rejects.toThrow('变化')
+  expect(active.getSerial()).toBe('B')
+  expect(bridge.getDeviceId()).toBe('B')
+  const last = manager.connect('C')
+  await manager.disconnect()
+  finish()
+  await expect(last).rejects.toThrow('变化')
+  expect(active.getSerial()).toBeNull()
+  expect(bridge.getDeviceId()).toBeNull()
+})

@@ -9,7 +9,7 @@ import {
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const androidApi: AndroidApiContract = {
-  reconnect: () => invokeIpcContract(androidIpc.reconnect),
+  reconnect: (leaseId) => invokeIpcContract(androidIpc.reconnect, leaseId),
   listPhysicalDevices: () => invokeIpcContract(androidIpc.listPhysicalDevices),
   getHostsSnapshot: () => invokeIpcContract(androidIpc.getHostsSnapshot),
   getDiagnostics: () => invokeIpcContract(androidIpc.getDiagnostics),
@@ -50,8 +50,9 @@ export const androidApi: AndroidApiContract = {
   unbindPhoneApp: (input) => invokeIpcContract(androidIpc.unbindPhoneApp, input),
   migrateLegacyPhoneBindings: (input) =>
     invokeIpcContract(androidIpc.migrateLegacyPhoneBindings, input),
-  connectMirror: (deviceId) => invokeIpcContract(androidIpc.connectMirror, deviceId),
-  disconnectMirror: () => invokeIpcContract(androidIpc.disconnectMirror),
+  connectMirror: (deviceId, leaseId) =>
+    invokeIpcContract(androidIpc.connectMirror, deviceId, leaseId),
+  disconnectMirror: (leaseId) => invokeIpcContract(androidIpc.disconnectMirror, leaseId),
   sendTouch: (data) => ipcRenderer.send(androidIpcEvents.touch, data),
   onVideoFrame: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {

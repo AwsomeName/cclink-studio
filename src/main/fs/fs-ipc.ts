@@ -1,3 +1,4 @@
+import type { ProductRuns } from './product-runs'
 import { executeProductTreeAction } from './product-tree-service'
 import { runPromotionWriting } from './promotion-writing'
 import { writingResultSchema } from '../../shared/promotion-writing'
@@ -7,7 +8,11 @@ import { scanProduct } from './product-scan'
 import { executeProductDefineAction } from './product-define-service'
 import { executeProductDevelopAction } from './product-develop-service'
 import { executeProductCasesAction, readProductCases } from './product-cases-service'
-import { executeProductIterateAction, readProductIterate } from './product-iterate-service'
+import {
+  executeProductIterateAction,
+  previewProductRound,
+  readProductIterate,
+} from './product-iterate-service'
 import { productMockupProtocol } from './product-mockup-protocol'
 import {
   productCasesResultSchema,
@@ -15,6 +20,7 @@ import {
   productTreeResultSchema,
   productDefineResultSchema,
   productDevelopResultSchema,
+  productRoundPreviewSchema,
   productIterateResultSchema,
   productIterateSnapshotSchema,
   productScanSchema,
@@ -43,6 +49,7 @@ export function registerFsIpc(
   fs: FileService,
   settingsService: SettingsService,
   trustedRendererGuard: TrustedRendererGuard,
+  runs?: ProductRuns,
 ): void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -214,7 +221,7 @@ export function registerFsIpc(
     const off = trustedRendererGuard.onWorkspaceChanged?.(stop)
     sender.once('destroyed', stop)
     try {
-      const snapshot = await scanProduct(fs, root, controller.signal)
+      const snapshot = await scanProduct(fs, root, controller.signal, runs)
       controller.signal.throwIfAborted()
       if (!current()) throw Error('工作空间已切换')
       const mockupOrigin =
@@ -255,7 +262,7 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间执行 App 开发操作',
     )
-    const result = await executeProductTreeAction(input, { assertCurrent, fs })
+    const result = await executeProductTreeAction(input, { assertCurrent, fs, runs })
     assertCurrent()
     return productTreeResultSchema.parse(result)
   })
@@ -265,7 +272,9 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间执行 App 开发操作',
     )
-    const result = await executeProductDefineAction(input, { assertCurrent })
+    if (!runs && (input.action === 'redraw' || input.action === 'cancelRedraw'))
+      throw Error('后台派发服务未就绪')
+    const result = await executeProductDefineAction(input, { assertCurrent, runs })
     assertCurrent()
     return productDefineResultSchema.parse(result)
   })
@@ -275,7 +284,9 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间执行 App 开发操作',
     )
-    const result = await executeProductDevelopAction(input, { assertCurrent })
+    if (!runs && ['enqueue', 'retry', 'cancel'].includes(input.action))
+      throw Error('后台派发服务未就绪')
+    const result = await executeProductDevelopAction(input, { assertCurrent, runs })
     assertCurrent()
     return productDevelopResultSchema.parse(result)
   })
@@ -285,7 +296,7 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间读取 App 开发用例',
     )
-    const result = await readProductCases(input)
+    const result = await readProductCases(input, { runs })
     assertCurrent()
     return productCasesSnapshotSchema.parse(result)
   })
@@ -295,9 +306,19 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间执行 App 开发操作',
     )
-    const result = await executeProductCasesAction(input, { assertCurrent })
+    const result = await executeProductCasesAction(input, { assertCurrent, runs })
     assertCurrent()
     return productCasesResultSchema.parse(result)
+  })
+
+  handle(fsIpc.previewProductRound, async (_event, input) => {
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间预览下一轮迭代',
+    )
+    const result = await previewProductRound(input, { assertCurrent, runs })
+    assertCurrent()
+    return productRoundPreviewSchema.parse(result)
   })
 
   handle(fsIpc.readProductIterate, async (_event, input) => {
@@ -305,7 +326,7 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间读取 App 开发验收数据',
     )
-    const result = await readProductIterate(input)
+    const result = await readProductIterate(input, { runs })
     assertCurrent()
     return productIterateSnapshotSchema.parse(result)
   })
@@ -315,7 +336,8 @@ export function registerFsIpc(
       input.workspacePath,
       '请在当前本地工作空间执行 App 开发操作',
     )
-    const result = await executeProductIterateAction(input, { assertCurrent })
+    if (!runs && ['dispatch', 'cancelJob'].includes(input.action)) throw Error('后台会话尚未就绪')
+    const result = await executeProductIterateAction(input, { assertCurrent, runs })
     assertCurrent()
     return productIterateResultSchema.parse(result)
   })

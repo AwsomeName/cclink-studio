@@ -19,7 +19,8 @@ import { app, type BrowserWindow } from 'electron'
 import { AdbServerClient, type Adb } from '@yume-chan/adb'
 import { AdbScrcpyClient, AdbScrcpyOptions2_3 } from '@yume-chan/adb-scrcpy'
 import { AndroidMotionEventAction } from '@yume-chan/scrcpy'
-import { androidIpcEvents } from '../../shared/ipc/android'
+import { MirrorLeases } from './mirror-leases'
+import { androidIpcEvents, type ScrcpyVideoFrame } from '../../shared/ipc/android'
 import { PushReadableStream, type MaybeConsumable } from '@yume-chan/stream-extra'
 import { NodeAdbServerConnector } from './node-adb-connector'
 import { selectScrcpyServerResource, type ScrcpyServerResource } from './scrcpy-server-resource'
@@ -79,16 +80,28 @@ export class ScrcpyBridge {
     return this._connected
   }
 
-  /**
-   * 连接设备并启动 scrcpy 投屏
-   *
-   * @param deviceId 设备序列号（由 AdbBridge.getDeviceId() 获取）
-   */
-  async connect(deviceId: string): Promise<void> {
-    if (this._connected) {
-      throw new Error('Scrcpy 已连接，请先断开')
-    }
+  // Cache only the current stream, and route all frames to subscribed views.
+  private config?: ScrcpyVideoFrame
+  private frames: ScrcpyVideoFrame[] = []
+  private bytes = 0
+  readonly leases = new MirrorLeases(
+    (serial) => this.connect(serial),
+    () => this.close(),
+    (owner) => {
+      if (!owner.startsWith('view:') || !this.config || this.mainWindow.isDestroyed()) return
+      for (const frame of [this.config, ...this.frames])
+        this.mainWindow.webContents.send(androidIpcEvents.videoFrame, {
+          ...frame,
+          leaseId: owner.slice(5),
+        })
+    },
+  )
 
+  disconnect() {
+    return this.leases.disconnect()
+  }
+
+  private async connect(deviceId: string): Promise<void> {
     console.log(`[ScrcpyBridge] 正在连接设备: ${deviceId}`)
 
     // 1. 验证 scrcpy-server.jar 存在
@@ -148,12 +161,14 @@ export class ScrcpyBridge {
     if (!videoStream) {
       throw new Error('scrcpy 视频流不可用')
     }
+    const client = this.client
     this.forwardVideoFrames(videoStream.stream)
 
     // 7. 记录 video 像素尺寸：scrcpy server 注入触摸时，需要按 videoWidth/videoHeight
     //    把客户端传入的坐标（video 像素空间）缩放到真实设备屏幕。
     //    若传 0，坐标会被除以 0 → 落在屏幕外，表现为点击无反应。
     videoStream.sizeChanged(({ width, height }: { width: number; height: number }) => {
+      if (client !== this.client) return
       this.videoWidth = width
       this.videoHeight = height
     })
@@ -170,12 +185,14 @@ export class ScrcpyBridge {
    * - bigint → string（IPC 不原生支持 bigint）
    */
   private forwardVideoFrames(stream: any): void {
+    const client = this.client
     const reader = stream.getReader()
 
     const pump = async () => {
       try {
         while (true) {
           const { done, value } = await reader.read()
+          if (client !== this.client) return
           if (done) break
           if (this.mainWindow.isDestroyed()) break
 
@@ -196,19 +213,35 @@ export class ScrcpyBridge {
             frame.pts = value.pts?.toString()
           }
 
+          // A late decoder needs SPS/PPS and the last GOP, even on a static screen.
+          if (frame.type === 'configuration' || frame.keyframe) {
+            this.frames = []
+            this.bytes = 0
+          }
+          if (frame.type === 'configuration') this.config = frame
+          else if (frame.keyframe || this.frames.length) {
+            this.bytes += frame.data.byteLength
+            if (this.bytes <= 8 * 1024 * 1024 && this.frames.length < 300) this.frames.push(frame)
+            else this.frames = []
+          }
           if (!this.mainWindow.isDestroyed()) {
-            this.mainWindow.webContents.send(androidIpcEvents.videoFrame, frame)
+            this.leases.forEachView((leaseId) =>
+              this.mainWindow.webContents.send(androidIpcEvents.videoFrame, { ...frame, leaseId }),
+            )
           }
         }
       } catch (err: any) {
+        if (client !== this.client) return
         console.error('[ScrcpyBridge] 视频流错误:', err.message)
         if (!this.mainWindow.isDestroyed()) {
           this.mainWindow.webContents.send(androidIpcEvents.mirrorError, err.message)
         }
       } finally {
-        this._connected = false
-        if (!this.mainWindow.isDestroyed()) {
-          this.mainWindow.webContents.send(androidIpcEvents.mirrorDisconnected)
+        if (client === this.client) {
+          void this.disconnect()
+          if (!this.mainWindow.isDestroyed()) {
+            this.mainWindow.webContents.send(androidIpcEvents.mirrorDisconnected)
+          }
         }
       }
     }
@@ -272,17 +305,22 @@ export class ScrcpyBridge {
   /**
    * 断开 scrcpy 连接
    */
-  async disconnect(): Promise<void> {
+  private async close(): Promise<void> {
+    const client = this.client
+    this.client = null
+    this.config = undefined
+    this.frames = []
+    this.bytes = 0
+    this._connected = false
     try {
-      await this.client?.close()
+      await client?.close()
     } catch (err: any) {
       console.warn('[ScrcpyBridge] 断开连接时出错:', err.message)
     }
-    this.client = null
+    await this.adb?.close().catch(() => {})
     this.adb = null
     this.videoWidth = 0
     this.videoHeight = 0
-    this._connected = false
     console.log('[ScrcpyBridge] 已断开连接')
   }
 }

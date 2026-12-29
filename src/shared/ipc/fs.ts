@@ -395,6 +395,9 @@ export interface FsApiContract {
   productCasesAction: (
     input: import('../app-development').ProductCasesAction,
   ) => Promise<import('../app-development').ProductCasesResult>
+  previewProductRound: (
+    input: import('../app-development').ProductRoundPreviewInput,
+  ) => Promise<import('../app-development').ProductRoundPreview>
   readProductIterate: (
     input: import('../app-development').ProductIterateReadInput,
   ) => Promise<import('../app-development').ProductIterateSnapshot>
@@ -480,6 +483,10 @@ export const fsIpc = {
     [import('../app-development').ProductCasesAction],
     import('../app-development').ProductCasesResult
   >('fs:productCasesAction', 'workspace'),
+  previewProductRound: defineIpcCall<
+    [import('../app-development').ProductRoundPreviewInput],
+    import('../app-development').ProductRoundPreview
+  >('fs:previewProductRound'),
   readProductIterate: defineIpcCall<
     [import('../app-development').ProductIterateReadInput],
     import('../app-development').ProductIterateSnapshot

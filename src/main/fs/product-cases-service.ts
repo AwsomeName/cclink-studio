@@ -1,8 +1,10 @@
+import { clearCaseSignoffs } from './product-signoffs'
 import { randomUUID } from 'node:crypto'
 import { lstat, readdir, rename } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { Document, parseDocument } from 'yaml'
 import {
+  checklistReady,
   PRODUCT_CASE_SITUATIONS,
   PRODUCT_CASE_UNASSIGNED,
   PRODUCT_CASE_VERIFY_TYPES,
@@ -16,10 +18,22 @@ import {
   type ProductCasesResult,
   type ProductCasesSnapshot,
 } from '../../shared/app-development'
-import { fingerprint, mockupDigest, sha256Text } from './product-digest'
+import {
+  discoverDeliverables,
+  readDesignSource,
+  evaluatePage,
+  getLatestJobByScreen,
+  type PageState,
+} from './product-deliverables'
+import {
+  runFields,
+  saveProductRecords,
+  type ProductBinding,
+  type ProductRuns,
+} from './product-runs'
+import { fingerprint } from './product-digest'
 import {
   assertSafeScreenId,
-  fileExistsSafe,
   isEnoent,
   isRecord,
   parseStrictYamlRecord,
@@ -35,10 +49,10 @@ import {
 } from './product-fs-guard'
 
 export interface ProductCasesActionOptions {
+  runs?: ProductRuns
   assertCurrent?: () => void
 }
 
-const DEV_DONE = new Set(['已完成', '已完成（原有实现）'])
 const ACTIVE_AUTHOR_STATUS = new Set(['排队中', '写作中', '检查中'])
 const SITUATION_SET = new Set<string>(PRODUCT_CASE_SITUATIONS)
 const VERIFY_SET = new Set<string>(PRODUCT_CASE_VERIFY_TYPES)
@@ -65,22 +79,14 @@ interface LoadedCase {
 }
 
 interface InternalCasesState {
-  featureReal: string
   featureId: string
   featureName: string
   ownScreens: string[]
-  screenTitles: Map<string, string>
-  screenDesigns: Map<string, string>
-  screenDesignConfirmed: Map<string, boolean>
-  refs: Set<string>
-  designDone: boolean
-  developmentDone: boolean
   cases: LoadedCase[]
   gaps: LoadedGap[]
   authoring: JsonRecord
   iterateState: JsonRecord
   blocks: ProductCaseBlock[]
-  caseItems: ProductCaseItem[]
   snapshot: ProductCasesSnapshot
 }
 
@@ -116,6 +122,13 @@ function caseDigest(raw: JsonRecord): string {
   return fingerprint(cleaned)
 }
 
+function blockBasis(screenId: string, design: string, records: JsonRecord[], gaps: LoadedGap[]) {
+  const gapsForBlock = Object.fromEntries(
+    gaps.filter((g) => g.screen === screenId).map((g) => [g.type, g.reason]),
+  )
+  return { gapsForBlock, digest: fingerprint([design, records.map(caseDigest), gapsForBlock]) }
+}
+
 function normalizeMaterials(value: unknown): string[] | undefined {
   if (typeof value === 'string' && value.trim()) return [value.trim()]
   if (Array.isArray(value)) {
@@ -125,19 +138,6 @@ function normalizeMaterials(value: unknown): string[] | undefined {
     return list.length > 0 ? list : undefined
   }
   return undefined
-}
-
-function parseNodeScreenIds(nodeData: JsonRecord): string[] {
-  const result: string[] = []
-  const raw = nodeData.screens
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (typeof item === 'string' && item.trim() && !result.includes(item.trim())) {
-        result.push(item.trim())
-      }
-    }
-  }
-  return result
 }
 
 function parseNodeRefs(nodeData: JsonRecord): Set<string> {
@@ -215,10 +215,11 @@ function parseGapsFromIndex(indexData: JsonRecord): LoadedGap[] {
   return gaps
 }
 
-async function loadFeatureCasesState(
+export async function loadFeatureCasesState(
   workspacePath: string,
   featurePath: string,
   strictRead: boolean,
+  runs?: ProductRuns,
 ): Promise<InternalCasesState> {
   const { featureReal } = await resolveVerifiedFeatureDir(workspacePath, featurePath)
   const issues: string[] = []
@@ -248,30 +249,7 @@ async function loadFeatureCasesState(
         ? nodeData.name.trim()
         : featureId
 
-  const refs = parseNodeRefs(nodeData)
-  const declaredScreens = parseNodeScreenIds(nodeData)
-
-  // 与 product-scan 保持一致：node.yaml 声明了 screens 时以声明为准，未声明时才扫描 screens/
-  const ownScreens: string[] = [...declaredScreens]
-  if (ownScreens.length === 0) {
-    const screensDirReal = await resolveSafeSubdir(featureReal, ['screens'], false)
-    if (screensDirReal) {
-      const discoveredScreens: string[] = []
-      const entries = await readdir(screensDirReal, { withFileTypes: true })
-      for (const entry of entries) {
-        if (!entry.name.endsWith('.yaml') || entry.name.endsWith('.b.yaml')) continue
-        if (entry.name.startsWith('.')) continue
-        const stem = entry.name.slice(0, -'.yaml'.length)
-        if (!stem) continue
-        const info = await lstat(join(screensDirReal, entry.name))
-        if (info.isSymbolicLink() || !info.isFile()) continue
-        discoveredScreens.push(stem)
-      }
-      discoveredScreens.sort(compareLex)
-      ownScreens.push(...discoveredScreens)
-    }
-  }
-
+  const { ids: ownScreens, scenes } = await discoverDeliverables(featureReal, nodeData)
   // 读取各画面标题、设计摘要与 1-define / 2-develop 状态（只读加载时单文件损坏降级到 issues，写盘严格 fail-closed）
   const readAuxJsonSafe = async (dirSegments: string[], fileName: string): Promise<JsonRecord> => {
     try {
@@ -286,123 +264,93 @@ async function loadFeatureCasesState(
     }
   }
   const reviewJson = await readAuxJsonSafe(['runs', '1-define'], 'review.json')
-  const reviewScreens = isRecord(reviewJson.screens) ? reviewJson.screens : {}
   const devJson = await readAuxJsonSafe(['runs', '2-develop'], 'screens.json')
   const authoring = await readAuxJsonSafe(['runs', '3-cases'], 'authoring.json')
+  runs?.reconcile(workspacePath, { authoring }, 'cases')
   const iterateState = await readAuxJsonSafe(['runs', '4-iterate'], 'screens.json')
 
-  const screenTitles = new Map<string, string>()
-  const screenDesigns = new Map<string, string>()
-  const screenSpecDigests = new Map<string, string>()
-  const screenDesignConfirmed = new Map<string, boolean>()
-
-  // 计算 pendingAsks（与 product-scan / product-develop-service 保持一致：按 node.yaml 原始下标对齐 askLinks）
-  const pendingAskIndices = new Set<number>()
-  const rawAsks = Array.isArray(nodeData.asks) ? nodeData.asks : []
-  const rawAskDecisions = isRecord(reviewJson.asks) ? reviewJson.asks : {}
-  for (let i = 0; i < rawAsks.length; i += 1) {
-    if (!rawAskDecisions[String(i)]) pendingAskIndices.add(i)
-  }
-
-  // 解析 2-develop jobs 以计算 developmentDone
-  const rawJobs = isRecord(devJson.jobs) ? devJson.jobs : {}
-  const sortedJobs = Object.entries(rawJobs)
-    .filter((entry): entry is [string, JsonRecord] => isRecord(entry[1]))
-    .sort(([, a], [, b]) => {
-      const oa = typeof a.order === 'number' ? a.order : 0
-      const ob = typeof b.order === 'number' ? b.order : 0
-      return oa - ob
-    })
-  const latestJobByScreen = new Map<string, { jobId: string; job: JsonRecord; baseline: string }>()
-  for (const [jid, job] of sortedJobs) {
-    const screensMap = isRecord(job.screens) ? job.screens : {}
-    for (const [sid, baseline] of Object.entries(screensMap)) {
-      latestJobByScreen.set(sid, {
-        jobId: jid,
-        job,
-        baseline: typeof baseline === 'string' ? baseline : '',
-      })
-    }
-  }
-
-  let confirmedScreensCount = 0
-  let completedScreensCount = 0
-  const revisionPayload: Record<string, [string, string, string | null]> = {}
-
+  const latest = getLatestJobByScreen(isRecord(devJson.jobs) ? devJson.jobs : {})
+  const pages = new Map<string, PageState>()
   for (const sid of ownScreens) {
-    const yamlText = await readRegularTextStrict(featureReal, ['screens'], `${sid}.yaml`)
-    let title = sid
-    if (yamlText !== null) {
-      try {
-        const spec = parseStrictYamlRecord(yamlText, `画面 ${sid}`)
-        if (typeof spec.title === 'string' && spec.title.trim()) title = spec.title.trim()
-        else if (typeof spec.name === 'string' && spec.name.trim()) title = spec.name.trim()
-      } catch (error) {
-        if (strictRead) throw error
-        issues.push(`画面说明 screens/${sid}.yaml 格式有误`)
-      }
-      screenSpecDigests.set(sid, sha256Text(yamlText))
+    try {
+      const source = await readDesignSource(featureReal, sid, scenes.has(sid))
+      pages.set(sid, evaluatePage(sid, source, nodeData, reviewJson, latest.get(sid)))
+    } catch (error) {
+      if (strictRead || (error instanceof Error && error.message.includes('符号链接'))) throw error
+      issues.push('画面或场景说明格式有误：' + sid)
     }
-    screenTitles.set(sid, title)
-
-    const htmlText = await readRegularTextStrict(featureReal, ['mockups'], `${sid}.html`)
-    const digest = yamlText !== null && htmlText !== null ? mockupDigest(htmlText) : ''
-    screenDesigns.set(sid, digest)
-
-    const hasAltB =
-      (await fileExistsSafe(featureReal, ['screens'], `${sid}.b.yaml`)) ||
-      (await fileExistsSafe(featureReal, ['mockups', 'b'], `${sid}.html`))
-    const mark = isRecord(reviewScreens[sid]) ? reviewScreens[sid] : {}
-    const markDigest = typeof mark.digest === 'string' ? mark.digest : ''
-    const markConfirmation = typeof mark.confirmation === 'string' ? mark.confirmation : null
-    const confirmed = Boolean(digest && markDigest === digest && !hasAltB)
-    screenDesignConfirmed.set(sid, confirmed)
-    if (confirmed) confirmedScreensCount += 1
-
-    const latest = latestJobByScreen.get(sid)
-    let devStatus = '未开始'
-    const jobId = latest?.jobId ?? ''
-    if (latest) {
-      const rawStatus = typeof latest.job.status === 'string' ? latest.job.status : '未开始'
-      const detail = typeof latest.job.detail === 'string' ? latest.job.detail : ''
-      const topStatus =
-        rawStatus === '需你定' &&
-        !('canResumeDraft' in latest.job) &&
-        detail.includes('命令执行失败')
-          ? '执行失败'
-          : rawStatus
-      devStatus = topStatus
-      if (DEV_DONE.has(devStatus)) {
-        const outcomes = isRecord(latest.job.outcomes) ? latest.job.outcomes : {}
-        if (typeof outcomes[sid] === 'string') devStatus = outcomes[sid]
-      }
-      if (DEV_DONE.has(devStatus)) {
-        const jobSpecs = isRecord(latest.job.specs) ? latest.job.specs : {}
-        const jobConfs = isRecord(latest.job.confirmations) ? latest.job.confirmations : {}
-        const currentSpecDigest = screenSpecDigests.get(sid) ?? ''
-        const specMismatch =
-          typeof jobSpecs[sid] === 'string' && jobSpecs[sid] !== currentSpecDigest
-        const confMismatch = typeof jobConfs[sid] === 'string' && jobConfs[sid] !== markConfirmation
-        if (digest !== latest.baseline || !confirmed || specMismatch || confMismatch) {
-          devStatus = '需重开发'
-        }
-      }
-    }
-    if (DEV_DONE.has(devStatus)) completedScreensCount += 1
-    revisionPayload[sid] = [digest, jobId, markConfirmation]
   }
-
-  const totalOwn = ownScreens.length
-  const designDone =
-    totalOwn > 0 && confirmedScreensCount === totalOwn && pendingAskIndices.size === 0
-  const revision = fingerprint(revisionPayload)
-  const verifiedRevision =
-    typeof devJson.verifiedRevision === 'string' ? devJson.verifiedRevision : ''
-  const developmentDone =
-    designDone && completedScreensCount === totalOwn && verifiedRevision === revision
-
-  // 读取 cases/index.yaml
   const indexText = await readRegularTextStrict(featureReal, ['cases'], 'index.yaml')
+  const caseTexts = new Map<string, string>()
+  for (const id of (await listSubdirsStrict(featureReal, ['cases'], strictRead)) ?? []) {
+    if (id === 'materials') continue
+    const text = await readRegularTextStrict(featureReal, ['cases', id], 'case.yaml')
+    if (text !== null) caseTexts.set(id, text)
+  }
+  return projectCases({
+    featurePath,
+    featureId,
+    featureName,
+    nodeData,
+    reviewJson,
+    devJson,
+    authoring,
+    iterateState,
+    ownScreens,
+    pages,
+    indexText,
+    caseTexts,
+    strictRead,
+    issues,
+  })
+}
+
+// 扫描与站内共用一个只读投影，调用方只负责按各自的文件边界读取原始资料。
+export function projectCases(input: {
+  featurePath: string
+  featureId: string
+  featureName: string
+  nodeData: JsonRecord
+  reviewJson: JsonRecord
+  devJson: JsonRecord
+  authoring: JsonRecord
+  iterateState: JsonRecord
+  ownScreens: string[]
+  pages: Map<string, PageState>
+  indexText: string | null
+  caseTexts: Map<string, string>
+  strictRead: boolean
+  issues: string[]
+}): InternalCasesState {
+  const {
+    featurePath,
+    featureId,
+    featureName,
+    nodeData,
+    reviewJson,
+    devJson,
+    authoring,
+    iterateState,
+    ownScreens,
+    pages,
+    indexText,
+    caseTexts,
+    strictRead,
+    issues,
+  } = input
+  const refs = parseNodeRefs(nodeData)
+  const answers = isRecord(reviewJson.asks) ? reviewJson.asks : {}
+  const designDone =
+    ownScreens.length > 0 &&
+    ownScreens.every((id) => pages.get(id)?.confirmed) &&
+    (!Array.isArray(nodeData.asks) || nodeData.asks.every((_, i) => !!answers[i]))
+  const revision = fingerprint(
+    Object.fromEntries(ownScreens.map((id) => [id, pages.get(id)?.baseline])),
+  )
+  const developmentDone =
+    designDone &&
+    ownScreens.every((id) => pages.get(id)?.devRevision) &&
+    devJson.verifiedRevision === revision
   let gaps: LoadedGap[] = []
   if (indexText !== null) {
     try {
@@ -416,58 +364,51 @@ async function loadFeatureCasesState(
 
   // 读取 cases/<caseId>/case.yaml
   const cases: LoadedCase[] = []
-  const caseDirs = await listSubdirsStrict(featureReal, ['cases'], strictRead)
   const seenCaseIds = new Set<string>()
-  if (caseDirs) {
-    for (const dirName of caseDirs) {
-      if (dirName === 'materials') continue
-      const yamlText = await readRegularTextStrict(featureReal, ['cases', dirName], 'case.yaml')
-      if (yamlText === null) continue
-      let raw: JsonRecord
-      try {
-        raw = parseStrictYamlRecord(yamlText, `cases/${dirName}/case.yaml`)
-      } catch (error) {
-        if (strictRead) throw error
-        issues.push(error instanceof Error ? error.message : `cases/${dirName}/case.yaml 格式损坏`)
-        continue
-      }
-      const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : dirName
-      if (id !== dirName || seenCaseIds.has(id)) {
-        const msg = `用例 ${dirName} 编号重复或与目录名不一致`
-        if (strictRead) throw new Error(msg)
-        issues.push(msg)
-        continue
-      }
-      const screen = normalizeScreenKey(raw.screen)
-      const type = typeof raw.type === 'string' ? raw.type.trim() : ''
-      const verify = typeof raw.verify === 'string' ? raw.verify.trim() : ''
-      const round =
-        typeof raw.round === 'number' && (raw.round === 1 || raw.round === 2) ? raw.round : 1
-      const name = typeof raw.name === 'string' ? raw.name.trim() : ''
-      const given = typeof raw.given === 'string' ? raw.given.trim() : ''
-      const when = typeof raw.when === 'string' ? raw.when.trim() : ''
-      const then = typeof raw.then === 'string' ? raw.then.trim() : ''
-      if (!SITUATION_SET.has(type)) {
-        const msg = `用例 ${id} 的情况分类无效：${type || '空'}`
-        if (strictRead) throw new Error(msg)
-        issues.push(msg)
-        continue
-      }
-      seenCaseIds.add(id)
-      cases.push({
-        id,
-        screen,
-        type: type as ProductCaseSituation,
-        round,
-        verify: (VERIFY_SET.has(verify) ? verify : '机器') as ProductCaseVerify,
-        name: name || id,
-        given,
-        when,
-        then,
-        materials: normalizeMaterials(raw.materials),
-        raw,
-      })
+  for (const [dirName, yamlText] of [...caseTexts].sort(([a], [b]) => compareLex(a, b))) {
+    let raw: JsonRecord
+    try {
+      raw = parseStrictYamlRecord(yamlText, `cases/${dirName}/case.yaml`)
+    } catch (error) {
+      if (strictRead) throw error
+      issues.push(error instanceof Error ? error.message : `cases/${dirName}/case.yaml 格式损坏`)
+      continue
     }
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : dirName
+    if (id !== dirName || seenCaseIds.has(id)) {
+      const msg = `用例 ${dirName} 编号重复或与目录名不一致`
+      if (strictRead) throw new Error(msg)
+      issues.push(msg)
+      continue
+    }
+    const screen = normalizeScreenKey(raw.screen)
+    const type = typeof raw.type === 'string' ? raw.type.trim() : ''
+    const verify = typeof raw.verify === 'string' ? raw.verify.trim() : ''
+    const round = (raw.testRound ?? raw.round) === 2 ? 2 : 1
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    const given = typeof raw.given === 'string' ? raw.given.trim() : ''
+    const when = typeof raw.when === 'string' ? raw.when.trim() : ''
+    const then = typeof raw.then === 'string' ? raw.then.trim() : ''
+    if (!SITUATION_SET.has(type)) {
+      const msg = `用例 ${id} 的情况分类无效：${type || '空'}`
+      if (strictRead) throw new Error(msg)
+      issues.push(msg)
+      continue
+    }
+    seenCaseIds.add(id)
+    cases.push({
+      id,
+      screen,
+      type: type as ProductCaseSituation,
+      round,
+      verify: (VERIFY_SET.has(verify) ? verify : '机器') as ProductCaseVerify,
+      name: name || id,
+      given,
+      when,
+      then,
+      materials: normalizeMaterials(raw.materials),
+      raw,
+    })
   }
 
   // 解析 authoring 元数据
@@ -476,12 +417,8 @@ async function loadFeatureCasesState(
   const authorRuns = typeof authoring.runs === 'number' && authoring.runs >= 0 ? authoring.runs : 0
   const authorRound =
     typeof authoring.round === 'number' && authoring.round >= 0 ? authoring.round : 0
-  const authorTargets = Array.isArray(authoring.targets)
-    ? authoring.targets.filter((t): t is string => typeof t === 'string')
-    : []
   const authorReviews = isRecord(authoring.reviews) ? authoring.reviews : {}
   const authorOpinions = isRecord(authoring.opinions) ? authoring.opinions : {}
-  const authorRequestedCells = isRecord(authoring.requestedCells) ? authoring.requestedCells : {}
   const authorSeen = isRecord(authoring.seen) ? authoring.seen : {}
   const authorItems = isRecord(authoring.items) ? authoring.items : {}
   const authorBlocking = isRecord(authoring.blocking) ? authoring.blocking : {}
@@ -489,10 +426,11 @@ async function loadFeatureCasesState(
     ? authoring.retainedScreens.filter((s): s is string => typeof s === 'string')
     : []
   const rawQuestions = Array.isArray(authoring.questions) ? authoring.questions : []
-  const questions = rawQuestions
-    .filter((q): q is JsonRecord => isRecord(q) && typeof q.id === 'string')
-    .map((q) => ({
-      id: String(q.id),
+  const questions = rawQuestions.map((raw) => {
+    const q: JsonRecord = isRecord(raw) ? raw : { text: typeof raw === 'string' ? raw : '' }
+    return {
+      revision: fingerprint(raw),
+      id: typeof q.id === 'string' && q.id ? q.id : fingerprint(raw),
       screen: normalizeScreenKey(q.screen),
       ...(typeof q.targetScreen === 'string' && q.targetScreen.trim()
         ? { targetScreen: q.targetScreen.trim() }
@@ -500,9 +438,12 @@ async function loadFeatureCasesState(
       type: typeof q.type === 'string' ? q.type : '',
       text: typeof q.text === 'string' ? q.text : '',
       options: Array.isArray(q.options)
-        ? q.options.filter((o): o is string => typeof o === 'string')
+        ? q.options
+            .filter((o): o is string => typeof o === 'string' && !!o.trim())
+            .map((o) => o.trim())
         : [],
-    }))
+    }
+  })
 
   const rawHistory = Array.isArray(authoring.history) ? authoring.history : []
   const history = rawHistory
@@ -538,12 +479,20 @@ async function loadFeatureCasesState(
   const blockMap = new Map<string, ProductCaseBlock>()
 
   for (const [sid, blockCases] of groups.entries()) {
-    const gapsForBlock: Record<string, string> = {}
-    for (const g of gaps) {
-      if (g.screen === sid) gapsForBlock[g.type] = g.reason
-    }
-    const design = screenDesigns.get(sid) ?? ''
-    const digest = fingerprint([design, blockCases.map((c) => caseDigest(c.raw)), gapsForBlock])
+    const page = pages.get(sid)
+    const cross = sid === PRODUCT_CASE_UNASSIGNED
+    // 旧跨画面块沿用空设计摘要；v2 跨画面用例绑定全部参与页面。
+    const design =
+      cross && ownScreens.some((id) => pages.get(id)?.version === 2)
+        ? fingerprint(Object.fromEntries(ownScreens.map((id) => [id, pages.get(id)?.digest])))
+        : (page?.digest ?? '')
+    const devRevision = cross ? (developmentDone ? revision : '') : (page?.devRevision ?? '')
+    const { digest, gapsForBlock } = blockBasis(
+      sid,
+      design,
+      blockCases.map((c) => c.raw),
+      gaps,
+    )
 
     const cells: ProductCaseCell[] = PRODUCT_CASE_SITUATIONS.map((situation) => {
       const count = blockCases.filter((c) => c.type === situation).length
@@ -581,56 +530,40 @@ async function loadFeatureCasesState(
     const checked = isRecord(authorReviews[sid]) ? (authorReviews[sid] as JsonRecord) : null
     const checkedDesign = checked && typeof checked.design === 'string' ? checked.design : ''
     const checkedDigest = checked && typeof checked.digest === 'string' ? checked.digest : ''
-    const changed = Boolean(checkedDesign && design && checkedDesign !== design)
-    const reviewStatus: ProductCaseBlock['reviewStatus'] = checkedDigest
-      ? checkedDigest === digest && !changed
-        ? 'checked'
-        : 'stale'
-      : 'unreviewed'
-
-    const pendingOpinion = blockCases.some((c) => {
-      const opinionVal = authorOpinions[c.id]
-      return typeof opinionVal === 'string' && opinionVal.trim().length > 0
-    })
-    const requested = Object.keys(authorRequestedCells).some((key) => key.startsWith(`${sid}:`))
-    const hasBlockQuestion = questions.some((q) => q.screen === sid || q.targetScreen === sid)
-    const taskStatus = authorTargets.includes(sid) ? authorStatus : undefined
-    const busy = Boolean(taskStatus && ACTIVE_AUTHOR_STATUS.has(taskStatus))
+    // 用例同步始终核对最新正文和规格。历史签收继续沿用当时的设计摘要版本。
+    const syncDigest = cross
+      ? fingerprint(Object.fromEntries(ownScreens.map((id) => [id, pages.get(id)?.v2])))
+      : (page?.v2 ?? design)
+    const changed = Boolean(
+      checkedDesign && checkedDesign !== (checked?.digestVersion === 2 ? syncDigest : design),
+    )
+    const reviewStatus: ProductCaseBlock['reviewStatus'] =
+      changed || (checkedDigest && checkedDigest !== digest)
+        ? 'stale'
+        : checkedDigest
+          ? 'checked'
+          : 'unreviewed'
 
     const designConfirmed =
-      sid === PRODUCT_CASE_UNASSIGNED ? designDone : (screenDesignConfirmed.get(sid) ?? false)
-
-    const confirmReason = !designConfirmed
-      ? '需先确认第 1 站设计定稿'
-      : changed
-        ? '设计已改 · 待同步'
-        : taskStatus === '执行失败' || taskStatus === '已停止'
-          ? `用例任务${taskStatus}`
-          : taskStatus === '要你看'
-            ? '请查看检查意见'
-            : pendingOpinion
-              ? '用户意见待修改'
-              : hasBlockQuestion
-                ? '需你定'
-                : requested
-                  ? '按意见补写中'
-                  : busy
-                    ? '等待用例任务完成'
-                    : missing > 0
-                      ? `覆盖表还有 ${missing} 格缺用例`
-                      : ''
+      sid === PRODUCT_CASE_UNASSIGNED ? designDone : (page?.confirmed ?? false)
 
     const mark = isRecord(confirmedMarks[sid]) ? (confirmedMarks[sid] as JsonRecord) : null
     const markDigest = mark && typeof mark.digest === 'string' ? mark.digest : ''
     const markConfirmation =
       mark && typeof mark.confirmation === 'string' ? mark.confirmation : undefined
-    const confirmed = Boolean(!confirmReason && markDigest === digest)
+    // 仅保留旧签收依据中的确认标识，不参与清单就绪判断。
+    const legacyMark = Boolean(
+      markDigest === digest &&
+      (mark?.digestVersion === undefined || mark.digestVersion === page?.version),
+    )
 
     const block: ProductCaseBlock = {
       screenId: sid,
-      title:
-        sid === PRODUCT_CASE_UNASSIGNED ? '未归属画面（跨画面）' : (screenTitles.get(sid) ?? sid),
-      isUnassigned: sid === PRODUCT_CASE_UNASSIGNED,
+      title: sid === PRODUCT_CASE_UNASSIGNED ? '未归属画面（跨画面）' : (page?.title ?? sid),
+      isUnassigned: cross,
+      digestVersion: page?.version,
+      devRevision,
+      developmentDone: !!devRevision,
       digest,
       designDigest: design,
       designConfirmed,
@@ -638,11 +571,10 @@ async function loadFeatureCasesState(
       caseIds: blockCases.map((c) => c.id),
       missing,
       naCount,
-      confirmed,
+      syncDigest,
       changed,
       reviewStatus,
-      confirmReason,
-      ...(confirmed && markConfirmation ? { confirmationId: markConfirmation } : {}),
+      ...(legacyMark && markConfirmation ? { confirmationId: markConfirmation } : {}),
     }
     blocks.push(block)
     blockMap.set(sid, block)
@@ -681,6 +613,8 @@ async function loadFeatureCasesState(
         screen: c.screen,
         type: c.type,
         round: c.round,
+        testRound: c.round === 2 ? 2 : 1,
+        caseDigest: caseDigest(c.raw),
         verify: c.verify,
         name: c.name,
         given: c.given,
@@ -710,18 +644,10 @@ async function loadFeatureCasesState(
   const coveredCells = blocks.reduce((sum, b) => sum + b.cells.filter((c) => c.count > 0).length, 0)
   const naCells = blocks.reduce((sum, b) => sum + b.naCount, 0)
   const missingCells = blocks.reduce((sum, b) => sum + b.missing, 0)
-  const confirmedBlocks = blocks.filter((b) => b.confirmed).length
-  const allCasesConfirmed = totalCases > 0 && totalBlocks > 0 && confirmedBlocks === totalBlocks
-  const stationPassed = developmentDone && allCasesConfirmed
-
-  const firstBlocker = blocks.find((b) => b.confirmReason)?.confirmReason ?? ''
-  let confirmAllReason = ''
-  if (totalBlocks === 0) confirmAllReason = '本功能还没有登记画面'
-  else if (totalCases === 0) confirmAllReason = '至少需要编写 1 条用例才能确认'
-  else if (firstBlocker) confirmAllReason = firstBlocker
-  const canConfirmAll = !confirmAllReason && !allCasesConfirmed
+  const stationPassed = checklistReady(totalCases, questions)
 
   const snapshot: ProductCasesSnapshot = {
+    devRevision: developmentDone ? revision : '',
     featurePath,
     featureId,
     featureName,
@@ -733,14 +659,21 @@ async function loadFeatureCasesState(
     coveredCells,
     naCells,
     missingCells,
-    confirmedBlocks,
     totalBlocks,
     designDone,
     developmentDone,
-    allCasesConfirmed,
     stationPassed,
-    canConfirmAll,
-    confirmAllReason,
+    ...(typeof authoring.jobId === 'string' && authorStatus
+      ? {
+          caseRun: {
+            ...runFields(authoring),
+            jobId: authoring.jobId,
+            status: authorStatus,
+            active: ACTIVE_AUTHOR_STATUS.has(authorStatus),
+            ...(typeof authoring.startedAt === 'string' ? { startedAt: authoring.startedAt } : {}),
+          },
+        }
+      : {}),
     ...(authorStatus ? { authoringStatus: authorStatus } : {}),
     ...(authorMessage ? { authoringMessage: authorMessage } : {}),
     authoringRuns: authorRuns,
@@ -751,22 +684,14 @@ async function loadFeatureCasesState(
   }
 
   return {
-    featureReal,
     featureId,
     featureName,
     ownScreens,
-    screenTitles,
-    screenDesigns,
-    screenDesignConfirmed,
-    refs,
-    designDone,
-    developmentDone,
     cases,
     gaps,
     authoring,
     iterateState,
     blocks,
-    caseItems,
     snapshot,
   }
 }
@@ -776,7 +701,21 @@ async function writeCasesIndexYaml(
   featureId: string,
   gaps: LoadedGap[],
   assertCurrent?: () => void,
-): Promise<void> {
+) {
+  await writeAtomicSafe(
+    featureReal,
+    ['cases'],
+    'index.yaml',
+    await casesIndexYaml(featureReal, featureId, gaps),
+    assertCurrent,
+  )
+}
+
+async function casesIndexYaml(
+  featureReal: string,
+  featureId: string,
+  gaps: LoadedGap[],
+): Promise<string> {
   const existing = await readRegularTextStrict(featureReal, ['cases'], 'index.yaml')
   const serializedGaps = gaps.map((g) => ({
     screen: g.screen === PRODUCT_CASE_UNASSIGNED ? null : g.screen,
@@ -797,21 +736,10 @@ async function writeCasesIndexYaml(
       gaps: serializedGaps,
     })
   }
-  const output = doc.toString({ lineWidth: 0 })
-  await writeAtomicSafe(
-    featureReal,
-    ['cases'],
-    'index.yaml',
-    output.endsWith('\n') ? output : `${output}\n`,
-    assertCurrent,
-  )
+  return doc.toString({ lineWidth: 0 })
 }
 
-async function allocateNextCaseId(
-  featureReal: string,
-  featureId: string,
-  authoring: JsonRecord,
-): Promise<string> {
+async function caseIdAllocator(featureReal: string, featureId: string, authoring: JsonRecord) {
   const usedNames = new Set<string>()
   const activeNames = await listEntryNamesSafe(featureReal, ['cases'])
   const removedNames = await listEntryNamesSafe(featureReal, ['runs', '3-cases', 'removed'])
@@ -823,120 +751,40 @@ async function allocateNextCaseId(
     }
   }
   const safePrefix = featureId.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'case'
-  const prefix = `${safePrefix}-`
+  const prefix = `${safePrefix.slice(0, 96)}-`
   let maxNum = 0
   for (const name of usedNames) {
     if (!name.startsWith(prefix)) continue
     const suffix = name.slice(prefix.length)
     if (/^\d+$/.test(suffix)) {
       const n = Number.parseInt(suffix, 10)
-      if (Number.isFinite(n) && n > maxNum) maxNum = n
+      if (Number.isSafeInteger(n) && n > maxNum) maxNum = n
     }
   }
   let candidateNum = maxNum + 1
-  for (let tries = 0; tries < 1000; tries += 1) {
-    const candidate = `${prefix}${String(candidateNum).padStart(2, '0')}`
-    if (!usedNames.has(candidate)) {
-      assertSafeCaseId(candidate)
-      return candidate
+  return () => {
+    for (let tries = 0; tries < 1000; tries += 1) {
+      const candidate = `${prefix}${String(candidateNum).padStart(2, '0')}`
+      if (!usedNames.has(candidate)) {
+        candidateNum++
+        assertSafeCaseId(candidate)
+        return candidate
+      }
+      candidateNum += 1
     }
-    candidateNum += 1
+    throw new Error('无法分配新的用例编号')
   }
-  throw new Error('无法分配新的用例编号')
-}
-
-async function clearStaleIterateConfirmation(
-  featureReal: string,
-  iterateState: JsonRecord,
-  screenId: string,
-  assertCurrent?: () => void,
-): Promise<void> {
-  const rawConfirmed = isRecord(iterateState.confirmed) ? iterateState.confirmed : null
-  const hasBlockConfirm = Boolean(rawConfirmed && screenId in rawConfirmed)
-  const hasFinal = 'final' in iterateState
-  if (!hasBlockConfirm && !hasFinal) return
-  const nextIterate: JsonRecord = { ...iterateState }
-  if (rawConfirmed && hasBlockConfirm) {
-    const nextConfirmed = { ...rawConfirmed }
-    delete nextConfirmed[screenId]
-    nextIterate.confirmed = nextConfirmed
-  }
-  delete nextIterate.final
-  await writeAtomicJsonSafe(
-    featureReal,
-    ['runs', '4-iterate'],
-    'screens.json',
-    nextIterate,
-    assertCurrent,
-  )
-}
-
-function buildAuthoringPrompt(
-  state: InternalCasesState,
-  featurePath: string,
-  action: Extract<ProductCasesAction, { action: 'author' }>,
-  targetCells: Array<{ screenId: string; title: string; situations: ProductCaseSituation[] }>,
-): string {
-  const lines: string[] = [
-    `请为 App 开发功能「${state.featureName}」（${state.featureId}）执行 ③ 写用例任务。`,
-    `- 功能目录：\`${featurePath}\``,
-    `- 用例索引：\`${featurePath}/cases/index.yaml\`（记录不适用格 \`gaps\`）`,
-    `- 用例文件：\`${featurePath}/cases/<caseId>/case.yaml\`（字段：\`id\`、\`screen\`、\`type\`、\`round\`、\`verify\`、\`name\`、\`given\`、\`when\`、\`then\`、可选 \`materials\`、\`script: null\`）`,
-    `- 编号规则：目录名与 \`id\` 一致，沿用 \`${state.featureId}-NN\` 递增编号，不得复用 \`runs/3-cases/removed/\` 中已删编号。`,
-  ]
-  const modeLabel: Record<typeof action.mode, string> = {
-    missing: '补齐覆盖表缺格',
-    write: '按第 1 站定稿生成/补全全部用例',
-    screen: '按定稿重补指定画面用例',
-    cell: '补写指定覆盖格用例',
-    opinion: '按用户修改意见改写指定用例',
-    sync: '设计已变更，同步更新受影响画面用例',
-  }
-  lines.push(`- 本次模式：${modeLabel[action.mode]}`)
-  if (action.caseId) {
-    const targetCase = state.caseItems.find((c) => c.id === action.caseId)
-    lines.push(
-      `- 目标用例：\`${action.caseId}\`${targetCase ? `（${targetCase.name} · ${targetCase.screen} × ${targetCase.type}）` : ''}`,
-    )
-  }
-  if (targetCells.length > 0) {
-    lines.push('- 目标覆盖范围：')
-    for (const item of targetCells) {
-      const specRef =
-        item.screenId === PRODUCT_CASE_UNASSIGNED
-          ? '跨画面（screen: null）'
-          : `\`${featurePath}/screens/${item.screenId}.yaml\` 与 \`${featurePath}/mockups/${item.screenId}.html\``
-      lines.push(
-        `  - ${item.title}（${item.screenId}，参考 ${specRef}）：${item.situations.join('、')}`,
-      )
-    }
-  }
-  if (action.note?.trim()) {
-    lines.push(`- 补充说明 / 修改意见：${action.note.trim()}`)
-  }
-  if (action.mode === 'opinion' && action.caseId) {
-    lines.push(
-      `- 状态同步：改完 \`${action.caseId}\` 后，请从 \`${featurePath}/runs/3-cases/authoring.json\` 的 \`opinions\` 中移除 \`${action.caseId}\`（或在 Studio 中重新编辑保存）。`,
-    )
-  } else if (action.mode === 'sync') {
-    lines.push(
-      `- 状态同步：按最新定稿同步完用例后，请同步更新 \`${featurePath}/runs/3-cases/authoring.json\` 中对应画面的 \`reviews\` 记录。`,
-    )
-  }
-  lines.push(
-    '- 覆盖要求：对每个目标格，要么在 `cases/<caseId>/case.yaml` 写入清晰可验证的用例，要么在 `cases/index.yaml` 的 `gaps` 中给出明确的不适用理由；不要修改第 1 站定稿文件，完成后我会在 Studio 中核对覆盖表并确认。',
-  )
-  return lines.join('\n')
 }
 
 export async function readProductCases(
   input: ProductCasesReadInput,
-  options?: { strictRead?: boolean },
+  options?: { strictRead?: boolean; runs?: ProductRuns },
 ): Promise<ProductCasesSnapshot> {
   const loaded = await loadFeatureCasesState(
     input.workspacePath,
     input.featurePath,
     options?.strictRead ?? false,
+    options?.runs,
   )
   return loaded.snapshot
 }
@@ -945,7 +793,7 @@ export async function executeProductCasesAction(
   input: ProductCasesAction,
   options: ProductCasesActionOptions = {},
 ): Promise<ProductCasesResult> {
-  const { assertCurrent } = options
+  const { assertCurrent, runs } = options
   assertCurrent?.()
   const { productReal, featureReal } = await resolveVerifiedFeatureDir(
     input.workspacePath,
@@ -954,7 +802,16 @@ export async function executeProductCasesAction(
 
   return withProductFeatureLock(productReal, featureReal, async () => {
     assertCurrent?.()
-    const state = await loadFeatureCasesState(input.workspacePath, input.featurePath, true)
+    const state = await loadFeatureCasesState(input.workspacePath, input.featurePath, true, runs)
+    const clearConfirmation = async (screenId: string) => {
+      const next = clearCaseSignoffs(state.iterateState, new Set([screenId]))
+      if (next)
+        await saveProductRecords(
+          productReal,
+          [[input.featurePath + '/runs/4-iterate/screens.json', next]],
+          assertCurrent,
+        )
+    }
     const blockById = new Map(state.blocks.map((b) => [b.screenId, b]))
 
     const requireBlock = (screenId: string, expectedDigest?: string): ProductCaseBlock => {
@@ -981,12 +838,7 @@ export async function executeProductCasesAction(
       )
       nextGaps.push({ screen: input.screenId, type: input.situation, reason })
       await writeCasesIndexYaml(featureReal, state.featureId, nextGaps, assertCurrent)
-      await clearStaleIterateConfirmation(
-        featureReal,
-        state.iterateState,
-        input.screenId,
-        assertCurrent,
-      )
+      await clearConfirmation(input.screenId)
       return {
         ok: true,
         action: 'setGap',
@@ -1005,12 +857,7 @@ export async function executeProductCasesAction(
         throw new Error('该格当前未标记不适用')
       }
       await writeCasesIndexYaml(featureReal, state.featureId, nextGaps, assertCurrent)
-      await clearStaleIterateConfirmation(
-        featureReal,
-        state.iterateState,
-        input.screenId,
-        assertCurrent,
-      )
+      await clearConfirmation(input.screenId)
       return {
         ok: true,
         action: 'clearGap',
@@ -1020,149 +867,170 @@ export async function executeProductCasesAction(
       }
     }
 
-    if (input.action === 'saveCase') {
-      assertSafeTargetScreenId(input.screenId)
-      if (
-        input.screenId !== PRODUCT_CASE_UNASSIGNED &&
-        !state.ownScreens.includes(input.screenId)
-      ) {
-        throw new Error(`画面 ${input.screenId} 未在本功能登记`)
+    if (input.action === 'author' || input.action === 'cancelAuthor') {
+      if (!runs) throw Error('后台派发服务未就绪')
+      const { workspacePath, featurePath } = input
+      const job = state.authoring
+      const task = { kind: 'cases' as const, workspacePath, productReal, featurePath }
+      const save = (check?: () => void) =>
+        writeAtomicJsonSafe(featureReal, ['runs', '3-cases'], 'authoring.json', job, check)
+      const result = { ok: true as const, action: input.action, featurePath }
+      if (input.action === 'cancelAuthor') {
+        if (job.jobId !== input.jobId || !state.snapshot.caseRun?.active)
+          throw Error('清单任务已变化，请刷新')
+        await runs.cancel({ ...task, jobId: input.jobId }, job)
+        Object.assign(job, {
+          status: '已取消',
+          message: '清单任务已取消',
+          completedAt: new Date().toISOString(),
+        })
+        await save()
+        return { ...result, jobId: input.jobId, message: '已停止后台清单任务' }
       }
-      const existingBlock = blockById.get(input.screenId)
-      if (existingBlock) {
-        if (existingBlock.digest !== input.expectedDigest) {
-          throw new Error('画面用例已变动，请刷新后再试')
+      if (job.requestId === input.requestId && typeof job.jobId === 'string')
+        return {
+          ...result,
+          jobId: job.jobId,
+          ...runFields(job),
+          deduplicated: true,
+          message: '已登记本次清单任务',
         }
-      } else if (input.screenId !== PRODUCT_CASE_UNASSIGNED) {
-        throw new Error(`未找到画面块：${input.screenId}`)
-      }
-
-      const name = input.name.trim()
-      const given = input.given.trim()
-      const when = input.when.trim()
-      const thenText = input.then.trim()
-      if (!name || !given || !when || !thenText) {
-        throw new Error('用例名称、前提、操作与预期结果均不能为空')
-      }
-      const materials = input.materials?.map((m) => m.trim()).filter((m) => m.length > 0)
-
-      let caseId: string
-      let isEdit = false
-      let existingRawYaml: string | null = null
-      if (input.caseId) {
-        assertSafeCaseId(input.caseId)
-        const existingCase = state.cases.find((c) => c.id === input.caseId)
-        if (!existingCase) throw new Error(`未找到用例：${input.caseId}`)
-        // 如果修改时跨画面移动，也需要校验原画面块的摘要防止并发覆盖
-        if (existingCase.screen !== input.screenId) {
-          throw new Error('暂不支持编辑时跨画面移动用例，请在目标画面新建并删除旧用例')
-        }
-        caseId = input.caseId
-        isEdit = true
-        existingRawYaml = await readRegularTextStrict(featureReal, ['cases', caseId], 'case.yaml')
-      } else {
-        caseId = await allocateNextCaseId(featureReal, state.featureId, state.authoring)
-      }
-
-      const screenYamlVal = input.screenId === PRODUCT_CASE_UNASSIGNED ? null : input.screenId
-      let doc: Document
-      if (existingRawYaml !== null) {
-        doc = parseDocument(existingRawYaml)
-        if (doc.errors.length > 0 || !isRecord(doc.toJS({ maxAliasCount: 20 }))) {
-          throw new Error(`用例文件 cases/${caseId}/case.yaml 格式损坏`)
-        }
-        doc.set('id', caseId)
-        doc.set('screen', screenYamlVal)
-        doc.set('type', input.situation)
-        doc.set('round', input.round)
-        doc.set('verify', input.verify)
-        doc.set('name', name)
-        doc.set('given', given)
-        doc.set('when', when)
-        doc.set('then', thenText)
-        if (materials && materials.length > 0) doc.set('materials', materials)
-        else doc.delete('materials')
-      } else {
-        const record: Record<string, unknown> = {
-          id: caseId,
-          screen: screenYamlVal,
-          type: input.situation,
-          round: input.round,
-          verify: input.verify,
-          name,
-          given,
-          when,
-          then: thenText,
-        }
-        if (materials && materials.length > 0) record.materials = materials
-        record.script = null
-        doc = new Document(record)
-      }
-
-      const yamlOut = doc.toString({ lineWidth: 0 })
-      await writeAtomicSafe(
-        featureReal,
-        ['cases', caseId],
-        'case.yaml',
-        yamlOut.endsWith('\n') ? yamlOut : `${yamlOut}\n`,
+      if (input.mode === 'screen' && !input.screenId) throw Error('请指定子页面')
+      const targets = (
+        input.screenId ? [requireBlock(input.screenId, input.expectedDigest)] : state.blocks
+      ).filter(
+        (b) =>
+          (state.ownScreens.includes(b.screenId) || b.isUnassigned) &&
+          b.designConfirmed &&
+          (input.mode !== 'sync' || b.changed),
+      )
+      if (!targets.length)
+        throw Error(input.mode === 'sync' ? '暂无已重新定稿的过期项' : '请先在 ① 确认设计定稿')
+      const jobId = randomUUID().replace(/-/g, '')
+      const caseScope = new Map(targets.map((b) => [b.screenId, authoringBaseline(b)]))
+      const action = input.mode === 'sync' ? '同步设计变更' : '提炼或更新验收清单'
+      Object.assign(job, {
+        jobId,
+        requestId: input.requestId,
+        mode: input.mode,
+        targets: [...caseScope.keys()],
+        startedAt: new Date().toISOString(),
+        runs: state.snapshot.authoringRuns + 1,
+        status: '排队中',
+        message: action,
+      })
+      delete job.detail
+      delete job.request
+      const prompt = [
+        action +
+          '。只读 ' +
+          featurePath +
+          ' 下的定稿样稿、screens / scenes 规格、规则决策和现有 cases。禁止直接改文件或代用户拍板、签收。',
+        '仅处理以下页面或场景（含设计摘要）：' +
+          JSON.stringify(
+            targets.map((b) => ({
+              screenId: b.screenId,
+              title: b.title,
+              designDigest: b.syncDigest,
+            })),
+          ),
+        '逐条写清触发动作与可观察结果，覆盖核心主流程、关键异常与打断。主观走查标为人工。保留用户增补和决定，更新旧项务必传原 caseId，避免重复。',
+        '只调用一次 appdev_report_cases，jobId=' +
+          jobId +
+          '。cases 提交新增和更新，syncedScreens 列出已完整核对的页面 ID。规则不明确时用 questions 给出具体备选结论，未解决的页面不要标为已同步。',
+      ].join('\n')
+      await runs.dispatch(
+        { ...task, jobId, caseScope },
+        job,
+        action + ' · ' + state.featureName,
+        prompt,
+        save,
         assertCurrent,
       )
+      return { ...result, jobId, ...runFields(job), message: '已派 AI 后台' + action }
+    }
 
-      // 若目标格原本标为不适用，有新用例后自动移除该不适用项
-      const nextGaps = state.gaps.filter(
-        (g) => !(g.screen === input.screenId && g.type === input.situation),
-      )
-      if (nextGaps.length !== state.gaps.length) {
-        await writeCasesIndexYaml(featureReal, state.featureId, nextGaps, assertCurrent)
-      }
-
-      // 若编辑/保存了带待修改意见、必须改标记或补写请求的用例，同步清理这些阻塞项
-      let authoringDirty = false
-      const nextAuthoring: JsonRecord = { ...state.authoring }
-      if (isEdit && isRecord(nextAuthoring.opinions) && caseId in nextAuthoring.opinions) {
-        const opinions = { ...nextAuthoring.opinions }
-        delete opinions[caseId]
-        nextAuthoring.opinions = opinions
-        authoringDirty = true
-      }
-      if (isEdit && isRecord(nextAuthoring.blocking) && caseId in nextAuthoring.blocking) {
-        const blocking = { ...nextAuthoring.blocking }
-        delete blocking[caseId]
-        nextAuthoring.blocking = blocking
-        authoringDirty = true
-      }
-      const cellKey = `${input.screenId}:${input.situation}`
-      if (isRecord(nextAuthoring.requestedCells) && cellKey in nextAuthoring.requestedCells) {
-        const requestedCells = { ...nextAuthoring.requestedCells }
-        delete requestedCells[cellKey]
-        nextAuthoring.requestedCells = requestedCells
-        authoringDirty = true
-      }
-      if (authoringDirty) {
-        await writeAtomicJsonSafe(
-          featureReal,
-          ['runs', '3-cases'],
-          'authoring.json',
-          nextAuthoring,
-          assertCurrent,
+    if (
+      input.action === 'saveCase' ||
+      input.action === 'quickAdd' ||
+      input.action === 'toggleVerify' ||
+      input.action === 'answerQuestion'
+    ) {
+      let patch: CasePatch
+      const authoring = { ...state.authoring }
+      if (input.action === 'answerQuestion') {
+        const q = state.snapshot.questions.find(
+          (q) => q.id === input.questionId && q.revision === input.expectedQuestion,
         )
+        const choice = input.choice.trim()
+        if (!q || !choice || (q.options.length && !q.options.includes(choice)))
+          throw Error('问题或选项已变化，请刷新')
+        const screenId =
+          [q.targetScreen, q.screen].find((id) => id && state.ownScreens.includes(id)) ??
+          PRODUCT_CASE_UNASSIGNED
+        patch = {
+          screenId,
+          name: (q.text + ' ' + choice).trim().slice(0, 200),
+          given: '按已拍板的规则验收',
+          when: q.text || '执行对应流程',
+          then: choice,
+          type: SITUATION_SET.has(q.type) ? (q.type as ProductCaseSituation) : '正常进入',
+        }
+        const raw = authoring.questions as unknown[]
+        const index = raw.findIndex((v) => fingerprint(v) === q.revision)
+        authoring.questions = raw.filter((_, i) => i !== index)
+        const decisions = Array.isArray(authoring.decisions) ? authoring.decisions : []
+        authoring.decisions = [
+          ...decisions,
+          {
+            questionId: q.id,
+            text: q.text,
+            screen: screenId,
+            choice,
+            at: new Date().toISOString(),
+          },
+        ]
+        if (
+          (!authoring.status ||
+            ['需你定', '要你看', '待确认'].includes(String(authoring.status))) &&
+          state.snapshot.questions.length === 1
+        ) {
+          authoring.status = '已完成'
+          authoring.message = '规则已拍板，已补入验收清单'
+        }
+      } else {
+        const { screenId, expectedDigest } = input
+        if (blockById.has(screenId) || screenId !== PRODUCT_CASE_UNASSIGNED)
+          requireBlock(screenId, expectedDigest)
+        if (input.action === 'toggleVerify') {
+          const item = state.cases.find((c) => c.id === input.caseId && c.screen === screenId)
+          if (!item) throw Error('未找到验收项')
+          patch = { screenId, caseId: item.id, verify: item.verify === '人工' ? '机器' : '人工' }
+        } else if (input.action === 'quickAdd') {
+          patch = { screenId, name: input.name.trim() }
+        } else {
+          if ([input.name, input.given, input.when, input.then].some((t) => !t.trim()))
+            throw Error('用例名称、前提、操作与预期结果均不能为空')
+          patch = { ...input, type: input.situation, materials: input.materials ?? [] }
+        }
       }
-
-      // 用例变更会使对应画面的旧确认与最终签收失效，同步清理 runs/4-iterate/screens.json
-      await clearStaleIterateConfirmation(
+      const [caseId] = await saveChecklist(
+        productReal,
         featureReal,
-        state.iterateState,
-        input.screenId,
+        state,
+        authoring,
+        [patch],
+        [],
         assertCurrent,
       )
-
       return {
         ok: true,
-        action: 'saveCase',
+        action: input.action,
         featurePath: input.featurePath,
+        screenId: patch.screenId,
         caseId,
-        screenId: input.screenId,
-        message: isEdit ? `已保存用例 ${caseId}` : `已新建用例 ${caseId}`,
+        message:
+          input.action === 'answerQuestion' ? '规则已拍板，已新增验收项' : '已保存验收项 ' + caseId,
       }
     }
 
@@ -1175,13 +1043,13 @@ export async function executeProductCasesAction(
       const cell = block.cells.find((c) => c.situation === target.type)
       const isLastInCell = (cell?.count ?? 0) === 1
       if (isLastInCell) {
-        if (input.emptyMode !== 'later' && input.emptyMode !== 'gap') {
+        if (input.emptyMode === 'keep') {
           throw new Error('删完该格将变空，请先选择标为不适用或先空着稍后补写')
         }
         if (input.emptyMode === 'gap' && !input.gapReason?.trim()) {
           throw new Error('标为不适用时请填写不适用理由')
         }
-      } else if (input.emptyMode !== 'keep') {
+      } else if (input.emptyMode && input.emptyMode !== 'keep') {
         throw new Error('该格仍有其他用例，无需填写空置处理方式')
       }
 
@@ -1270,12 +1138,7 @@ export async function executeProductCasesAction(
           nextAuthoring,
           assertCurrent,
         )
-        await clearStaleIterateConfirmation(
-          featureReal,
-          state.iterateState,
-          input.screenId,
-          assertCurrent,
-        )
+        await clearConfirmation(input.screenId)
       } catch (error) {
         if (indexUpdated) {
           if (originalIndexText !== null && originalIndexText !== undefined) {
@@ -1330,294 +1193,203 @@ export async function executeProductCasesAction(
       }
     }
 
-    if (input.action === 'author') {
-      const targetCells: Array<{
-        screenId: string
-        title: string
-        situations: ProductCaseSituation[]
-      }> = []
-      const targetsMap: Record<string, ProductCaseSituation[]> = {}
+    throw Error('未知的验收清单操作')
+  })
+}
 
-      if (input.mode === 'missing') {
-        for (const block of state.blocks) {
-          const missingSituations = block.cells
-            .filter((c) => c.count === 0 && !c.gap.trim())
-            .map((c) => c.situation)
-          if (missingSituations.length > 0) {
-            targetsMap[block.screenId] = missingSituations
-            targetCells.push({
-              screenId: block.screenId,
-              title: block.title,
-              situations: missingSituations,
-            })
-          }
-        }
-        if (targetCells.length === 0) throw new Error('当前覆盖表已无缺格')
-      } else if (input.mode === 'sync') {
-        for (const block of state.blocks) {
-          if (!block.changed) continue
-          targetsMap[block.screenId] = [...PRODUCT_CASE_SITUATIONS]
-          targetCells.push({
-            screenId: block.screenId,
-            title: block.title,
-            situations: [...PRODUCT_CASE_SITUATIONS],
-          })
-        }
-        if (targetCells.length === 0) throw new Error('当前没有设计已改待同步的画面')
-      } else if (input.mode === 'write') {
-        for (const block of state.blocks) {
-          targetsMap[block.screenId] = [...PRODUCT_CASE_SITUATIONS]
-          targetCells.push({
-            screenId: block.screenId,
-            title: block.title,
-            situations: [...PRODUCT_CASE_SITUATIONS],
-          })
-        }
-        if (targetCells.length === 0) throw new Error('本功能还没有登记画面')
-      } else if (input.mode === 'screen') {
-        if (!input.screenId) throw new Error('请指定要补写的画面')
-        const block = requireBlock(input.screenId, input.expectedDigest)
-        targetsMap[block.screenId] = [...PRODUCT_CASE_SITUATIONS]
-        targetCells.push({
-          screenId: block.screenId,
-          title: block.title,
-          situations: [...PRODUCT_CASE_SITUATIONS],
+function authoringBaseline(block: ProductCaseBlock) {
+  return fingerprint([block.digest, block.syncDigest])
+}
+
+interface CasePatch {
+  screenId: string
+  caseId?: string
+  name?: string
+  type?: ProductCaseSituation
+  verify?: ProductCaseVerify
+  round?: number
+  given?: string
+  when?: string
+  then?: string
+  materials?: string[]
+}
+
+// UI 轻编辑、规则拍板和后台回传共用同一份 YAML 更新与跨文件回滚日志。
+async function saveChecklist(
+  productReal: string,
+  featureReal: string,
+  state: InternalCasesState,
+  authoring: JsonRecord,
+  patches: CasePatch[],
+  synced: string[],
+  check?: () => void,
+) {
+  const base = state.snapshot.featurePath
+  const entries: [string, JsonRecord | string][] = []
+  const allocate = await caseIdAllocator(featureReal, state.featureId, state.authoring)
+  const ids = new Set<string>()
+  const changed = new Set<string>()
+  const records = new Map(state.cases.map((c) => [c.id, c.raw]))
+  let gaps = state.gaps
+  const reviews = isRecord(authoring.reviews) ? { ...authoring.reviews } : {}
+  for (const patch of patches) {
+    const { screenId } = patch
+    assertSafeTargetScreenId(screenId)
+    if (screenId !== PRODUCT_CASE_UNASSIGNED && !state.ownScreens.includes(screenId))
+      throw Error('页面未在本功能登记')
+    const id = patch.caseId ?? allocate()
+    assertSafeCaseId(id)
+    if (ids.has(id)) throw Error('重复的用例编号')
+    ids.add(id)
+    const existing = state.cases.find((c) => c.id === id)
+    if (patch.caseId && existing?.screen !== screenId) throw Error('用例不存在或不属于目标页面')
+    const original = existing
+      ? await readRegularTextStrict(featureReal, ['cases', id], 'case.yaml')
+      : null
+    if (existing && !original) throw Error('用例已变化，请刷新')
+    const block = state.blocks.find((b) => b.screenId === screenId)
+    const name = patch.name?.trim()
+    if (!existing && !name) throw Error('请填写验收项')
+    const doc = original
+      ? parseDocument(original)
+      : new Document({
+          id,
+          screen: screenId === PRODUCT_CASE_UNASSIGNED ? null : screenId,
+          type: '正常进入',
+          round: 1,
+          verify: '机器',
+          name,
+          given: block?.title ?? state.featureName,
+          when: name,
+          then: name,
+          script: null,
         })
-      } else if (input.mode === 'cell') {
-        if (!input.screenId || !input.situation) throw new Error('请指定要补写的画面和情况')
-        const block = requireBlock(input.screenId, input.expectedDigest)
-        targetsMap[block.screenId] = [input.situation]
-        targetCells.push({
-          screenId: block.screenId,
-          title: block.title,
-          situations: [input.situation],
-        })
-      } else if (input.mode === 'opinion') {
-        if (!input.screenId || !input.caseId || !input.note?.trim()) {
-          throw new Error('请填写要修改的用例与具体意见')
-        }
-        assertSafeCaseId(input.caseId)
-        const block = requireBlock(input.screenId, input.expectedDigest)
-        const targetCase = state.cases.find(
-          (c) => c.id === input.caseId && c.screen === input.screenId,
-        )
-        if (!targetCase) throw new Error(`未找到用例：${input.caseId}`)
-        targetsMap[block.screenId] = [targetCase.type]
-        targetCells.push({
-          screenId: block.screenId,
-          title: block.title,
-          situations: [targetCase.type],
-        })
-      }
-
-      const requestedIds = Object.keys(targetsMap)
-      const prevTargets = Array.isArray(state.authoring.targets)
-        ? state.authoring.targets.filter((t): t is string => typeof t === 'string')
-        : []
-      const prevStatus = typeof state.authoring.status === 'string' ? state.authoring.status : ''
-      const blockingPrevStatus =
-        prevStatus === '执行失败' || prevStatus === '已停止' || prevStatus === '要你看'
-      const remainingBlockedTargets = blockingPrevStatus
-        ? prevTargets.filter((t) => !requestedIds.includes(t))
-        : []
-
-      const nextAuthoring: JsonRecord = {
-        ...state.authoring,
-        updatedAt: new Date().toISOString(),
-        // 若其他未涉及画面此前处于执行失败/要你看，保留它们的告警目标，不静默抹除其阻塞状态。
-        status: remainingBlockedTargets.length > 0 ? prevStatus : '待补写',
-        message:
-          remainingBlockedTargets.length > 0
-            ? state.authoring.message
-            : '已生成写用例指令，等待 Agent 执行',
-        targets: remainingBlockedTargets.length > 0 ? remainingBlockedTargets : requestedIds,
-        request: {
-          mode: input.mode,
-          targets: targetsMap,
-          ...(input.caseId ? { case: input.caseId } : {}),
-          ...(input.note?.trim() ? { instruction: input.note.trim() } : {}),
-        },
-      }
-      if (input.mode === 'opinion' && input.caseId && input.note?.trim()) {
-        const opinions = isRecord(state.authoring.opinions) ? { ...state.authoring.opinions } : {}
-        opinions[input.caseId] = input.note.trim()
-        nextAuthoring.opinions = opinions
-      }
-      await writeAtomicJsonSafe(
-        featureReal,
-        ['runs', '3-cases'],
-        'authoring.json',
-        nextAuthoring,
-        assertCurrent,
-      )
-
-      const prompt = buildAuthoringPrompt(state, input.featurePath, input, targetCells)
-      return {
-        ok: true,
-        action: 'author',
-        featurePath: input.featurePath,
-        ...(input.caseId ? { caseId: input.caseId } : {}),
-        ...(input.screenId ? { screenId: input.screenId } : {}),
-        prompt,
-        message: '已生成写用例指令并登记到 runs/3-cases/authoring.json',
+    for (const key of ['name', 'type', 'verify', 'given', 'when', 'then', 'round'] as const) {
+      const value = patch[key]
+      if (value !== undefined) doc.set(key, typeof value === 'string' ? value.trim() : value)
+    }
+    if (patch.round !== undefined && doc.has('testRound')) doc.set('testRound', patch.round)
+    if (patch.materials) {
+      const materials = patch.materials.map((m) => m.trim()).filter(Boolean)
+      if (materials.length) doc.set('materials', materials)
+      else doc.delete('materials')
+    }
+    const raw = doc.toJS({ maxAliasCount: 20 }) as JsonRecord
+    records.set(id, raw)
+    entries.push([base + '/cases/' + id + '/case.yaml', doc.toString({ lineWidth: 0 })])
+    gaps = gaps.filter((g) => g.screen !== screenId || g.type !== raw.type)
+    changed.add(screenId)
+    if (block?.syncDigest && !isRecord(reviews[screenId]))
+      reviews[screenId] = { design: block.syncDigest, digestVersion: 2 }
+    if (patch.name) {
+      for (const field of ['opinions', 'blocking', 'requestedCells']) {
+        const prev = authoring[field]
+        if (!isRecord(prev)) continue
+        const next = { ...prev }
+        delete next[field === 'requestedCells' ? screenId + ':' + String(raw.type) : id]
+        authoring[field] = next
       }
     }
-
-    if (input.action === 'confirmBlock') {
-      const block = requireBlock(input.screenId, input.expectedDigest)
-      if (block.confirmReason) {
-        throw new Error(block.confirmReason)
-      }
-      if (block.confirmed) {
-        return {
-          ok: true,
-          action: 'confirmBlock',
-          featurePath: input.featurePath,
-          screenId: input.screenId,
-          message: `「${block.title}」用例已处于确认状态`,
-        }
-      }
-      const nextIterate: JsonRecord = { ...state.iterateState }
-      const confirmed = isRecord(nextIterate.confirmed) ? { ...nextIterate.confirmed } : {}
-      confirmed[input.screenId] = {
-        digest: block.digest,
-        confirmation: randomUUID().replace(/-/g, ''),
-      }
-      nextIterate.confirmed = confirmed
-      delete nextIterate.final
-      await writeAtomicJsonSafe(
-        featureReal,
-        ['runs', '4-iterate'],
-        'screens.json',
-        nextIterate,
-        assertCurrent,
-      )
-      return {
-        ok: true,
-        action: 'confirmBlock',
-        featurePath: input.featurePath,
-        screenId: input.screenId,
-        message: state.developmentDone
-          ? `已确认「${block.title}」用例覆盖`
-          : `已预确认「${block.title}」用例覆盖（② 开发完成后即可进入第 4 站）`,
-      }
-    }
-
-    if (input.action === 'confirmAll') {
-      if (state.blocks.length === 0) throw new Error('本功能还没有登记画面')
-      if (state.caseItems.length === 0) throw new Error('至少需要编写 1 条用例才能确认')
-      const reqKeys = Object.keys(input.screens).sort(compareLex)
-      const blockKeys = state.blocks.map((b) => b.screenId).sort(compareLex)
-      if (reqKeys.length !== blockKeys.length || reqKeys.some((k, idx) => k !== blockKeys[idx])) {
-        throw new Error('请确认全功能覆盖表')
-      }
-      for (const block of state.blocks) {
-        if (input.screens[block.screenId] !== block.digest) {
-          throw new Error('用例或覆盖已变动，请刷新后再试')
-        }
-        if (block.confirmReason) {
-          throw new Error(`${block.title}：${block.confirmReason}`)
-        }
-      }
-
-      const nextIterate: JsonRecord = { ...state.iterateState }
-      const confirmed = isRecord(nextIterate.confirmed) ? { ...nextIterate.confirmed } : {}
-      for (const block of state.blocks) {
-        if (!block.confirmed) {
-          confirmed[block.screenId] = {
-            digest: block.digest,
-            confirmation: randomUUID().replace(/-/g, ''),
-          }
-        }
-      }
-      nextIterate.confirmed = confirmed
-      delete nextIterate.final
-      await writeAtomicJsonSafe(
-        featureReal,
-        ['runs', '4-iterate'],
-        'screens.json',
-        nextIterate,
-        assertCurrent,
-      )
-      return {
-        ok: true,
-        action: 'confirmAll',
-        featurePath: input.featurePath,
-        message: state.developmentDone
-          ? '已确认全部用例覆盖，可进入 ④ 迭代与验收'
-          : '已预确认全部用例覆盖（② 开发完成后自动通过第 3 站）',
-      }
-    }
-
-    if (input.action === 'syncDesign') {
-      const block = requireBlock(input.screenId, input.expectedDigest)
-      const nextAuthoring: JsonRecord = { ...state.authoring }
-      const reviews = isRecord(nextAuthoring.reviews) ? { ...nextAuthoring.reviews } : {}
-      const prevReview = isRecord(reviews[input.screenId])
-        ? { ...(reviews[input.screenId] as JsonRecord) }
-        : {}
-      reviews[input.screenId] = {
-        ...prevReview,
-        design: block.designDigest,
-        digest: block.digest,
-        syncedAt: new Date().toISOString(),
-      }
-      nextAuthoring.reviews = reviews
-      if (Array.isArray(nextAuthoring.targets)) {
-        const remaining = nextAuthoring.targets.filter(
-          (t): t is string => typeof t === 'string' && t !== input.screenId,
-        )
-        nextAuthoring.targets = remaining
-        if (remaining.length === 0 && nextAuthoring.status !== '已检查') {
-          nextAuthoring.status = '待确认'
-          nextAuthoring.message = '已完成定稿同步'
-        }
-      }
-      await writeAtomicJsonSafe(
-        featureReal,
-        ['runs', '3-cases'],
-        'authoring.json',
-        nextAuthoring,
-        assertCurrent,
-      )
-      return {
-        ok: true,
-        action: 'syncDesign',
-        featurePath: input.featurePath,
-        screenId: input.screenId,
-        message: `已标记「${block.title}」用例已按最新定稿同步`,
-      }
-    }
-
-    // withdrawConfirm
-    const block = requireBlock(input.screenId, input.expectedDigest)
-    const nextIterate: JsonRecord = { ...state.iterateState }
-    const confirmed = isRecord(nextIterate.confirmed) ? { ...nextIterate.confirmed } : {}
-    if (!(input.screenId in confirmed)) {
-      return {
-        ok: true,
-        action: 'withdrawConfirm',
-        featurePath: input.featurePath,
-        screenId: input.screenId,
-        message: `「${block.title}」尚未确认`,
-      }
-    }
-    delete confirmed[input.screenId]
-    nextIterate.confirmed = confirmed
-    delete nextIterate.final
-    await writeAtomicJsonSafe(
-      featureReal,
-      ['runs', '4-iterate'],
-      'screens.json',
-      nextIterate,
-      assertCurrent,
+  }
+  if (gaps.length !== state.gaps.length)
+    entries.push([
+      base + '/cases/index.yaml',
+      await casesIndexYaml(featureReal, state.featureId, gaps),
+    ])
+  for (const sid of synced) {
+    const block = state.blocks.find((b) => b.screenId === sid)!
+    const members = [...records]
+      .sort(([a], [b]) => compareLex(a, b))
+      .filter(([, raw]) => normalizeScreenKey(raw.screen) === sid)
+    const { digest } = blockBasis(
+      sid,
+      block.designDigest,
+      members.map(([, raw]) => raw),
+      gaps,
     )
-    return {
-      ok: true,
-      action: 'withdrawConfirm',
-      featurePath: input.featurePath,
-      screenId: input.screenId,
-      message: `已撤回「${block.title}」的用例确认`,
+    reviews[sid] = {
+      design: block.syncDigest,
+      digestVersion: 2,
+      digest,
+      syncedAt: new Date().toISOString(),
     }
+  }
+  authoring.reviews = reviews
+  entries.push([base + '/runs/3-cases/authoring.json', authoring])
+  const iterate = clearCaseSignoffs(state.iterateState, changed)
+  if (iterate) entries.push([base + '/runs/4-iterate/screens.json', iterate])
+  await saveProductRecords(productReal, entries, check)
+  return [...ids]
+}
+
+export interface CasesReport {
+  jobId: string
+  cases?: CasePatch[]
+  syncedScreens?: string[]
+  questions?: { screenId: string; type?: ProductCaseSituation; text: string; options: string[] }[]
+}
+
+export async function reportProductCases(
+  runs: ProductRuns,
+  binding: ProductBinding,
+  report: CasesReport,
+  signal?: AbortSignal,
+) {
+  const { workspacePath, featurePath, caseScope, jobId } = binding
+  if (binding.kind !== 'cases' || jobId !== report.jobId || !caseScope)
+    throw Error('清单任务身份不符')
+  const { productReal, featureReal } = await resolveVerifiedFeatureDir(workspacePath, featurePath)
+  if (productReal !== binding.productReal) throw Error('工作空间已变化')
+  return runs.withReportLock(binding, featureReal, signal, async () => {
+    const state = await loadFeatureCasesState(workspacePath, featurePath, true)
+    const job = state.authoring
+    const check = () => {
+      signal?.throwIfAborted()
+      runs.assertReport(binding, job)
+      if (job.jobId !== jobId || job.status !== '写作中') throw Error('清单任务已结束或身份不符')
+    }
+    check()
+    const { cases = [], questions = [], syncedScreens = [] } = report
+    const touched = new Set(
+      [...cases, ...questions].map((item) => item.screenId).concat(syncedScreens),
+    )
+    if (!touched.size) throw Error('不能回传空清单')
+    for (const sid of touched) {
+      const block = state.blocks.find((b) => b.screenId === sid)
+      if (
+        !caseScope.has(sid) ||
+        !block?.designConfirmed ||
+        caseScope.get(sid) !== authoringBaseline(block)
+      )
+        throw Error('超出派发范围或设计、清单已变化，请重新派发')
+      if (
+        syncedScreens.includes(sid) &&
+        !block.caseIds.length &&
+        !cases.some((c) => c.screenId === sid)
+      )
+        throw Error('空页面不能标为已同步')
+    }
+    const pending = Array.isArray(job.questions) ? [...job.questions] : []
+    for (const { screenId, text, type, options } of questions) {
+      if (new Set(options).size !== options.length) throw Error('规则选项不能重复')
+      pending.push({ id: randomUUID(), screen: screenId, text, type, options })
+    }
+    const status = pending.length ? '需你定' : '已完成'
+    const at = new Date().toISOString()
+    const next = {
+      ...job,
+      status,
+      questions: pending,
+      reportedAt: at,
+      completedAt: at,
+      message: '已回传 ' + cases.length + ' 项，待拍板 ' + pending.length + ' 条',
+    }
+    const synced = [...new Set([...syncedScreens, ...cases.map((c) => c.screenId)])].filter(
+      (sid) =>
+        !questions.some((q) => q.screenId === sid) &&
+        (!state.blocks.find((b) => b.screenId === sid)?.changed || syncedScreens.includes(sid)),
+    )
+    const caseIds = await saveChecklist(productReal, featureReal, state, next, cases, synced, check)
+    return { jobId, status, caseIds, syncedScreens: synced }
   })
 }

@@ -362,3 +362,231 @@ it('normal and fullscreen frames only open menus for their own origin and bounde
     host.remove()
   }
 })
+
+it('独立派发深层子页，按需包含已定稿下级，分组和功能均按归属支持单行与合批', async () => {
+  const page = (item: ProductNode): ProductNode => ({
+    ...item,
+    screenWorkflow: { ...child.screenWorkflow!, digest: 'd-' + item.id, development: '未开始' },
+  })
+  const drawer = page(child)
+  const nested = page(node('screen', '弹窗', '抽屉'))
+  const offline = page(scene)
+  const view = props(drawer)
+  view.snapshot = {
+    ...snapshot,
+    nodes: [group, { ...feature, parentKey: group.key }, screen, drawer, nested, offline],
+  }
+  const send = vi.fn(async () => null)
+  view.onDevelopAction = send
+  const show = async (selected: ProductNode) =>
+    act(async () => root.render(<AppDevelopmentDetail {...view} selected={selected} />))
+  await show(drawer)
+  await click('.appdev-stations button:nth-child(2)')
+  expect(host.textContent).toContain('单独派发本页开发')
+  expect(host.querySelector('.appdev-station-panel')!.textContent).not.toContain('同步')
+  await click('.appdev-dev-box .is-primary')
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ featurePath: feature.path, screens: { 抽屉: 'd-抽屉' } }),
+  )
+  await click('.appdev-dev-box input')
+  await click('.appdev-dev-box .is-primary')
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ screens: { 抽屉: 'd-抽屉', 弹窗: 'd-弹窗' } }),
+  )
+  await show(offline)
+  await click('.appdev-dev-box .is-primary')
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ screens: { 同步: 'd-同步' } }))
+  for (const selection of [group, view.snapshot.nodes[1]]) {
+    await show(selection)
+    expect(host.querySelectorAll('.appdev-dev-check-row')).toHaveLength(3)
+    await click('.appdev-dev-check-row:nth-child(2) button')
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ screens: { 弹窗: 'd-弹窗' } }))
+    await click('.appdev-dev-box .is-primary')
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ screens: { 抽屉: 'd-抽屉', 弹窗: 'd-弹窗', 同步: 'd-同步' } }),
+    )
+  }
+})
+
+function checklistView(selected: ProductNode, question = false) {
+  const view = props(selected)
+  const owner = {
+    ...feature,
+    parentKey: group.key,
+    featureWorkflow: {
+      ...feature.featureWorkflow!,
+      caseRun: { active: true, status: '写作中', jobId: 'j', conversationId: 'c', runId: 'r' },
+    },
+  }
+  view.snapshot = { ...snapshot, nodes: [group, owner, screen, child, scene] }
+  const send = vi.fn(async () => null)
+  view.onCasesAction = send
+  view.onViewRun = vi.fn()
+  const common = { round: 1, given: '', when: '', then: '', seen: false, status: '待检查' as const }
+  view.onReadCases = async (featurePath) => ({
+    featurePath,
+    featureId: feature.id!,
+    featureName: feature.name,
+    situations: [],
+    totalCases: 3,
+    totalBlocks: 3,
+    totalCells: 18,
+    coveredCells: 3,
+    missingCells: 15,
+    naCells: 0,
+    developmentDone: false,
+    designDone: true,
+    stationPassed: !question,
+    authoringRuns: 0,
+    authoringRound: 0,
+    history: [],
+    issues: [],
+    blocks: [screen, child, scene].map((page) => ({
+      screenId: page.id!,
+      isUnassigned: false,
+      designDigest: 'd',
+      syncDigest: 'd',
+      cells: [],
+      caseIds: [],
+      missing: 5,
+      naCount: 0,
+      reviewStatus: 'unreviewed' as const,
+      title: page.name,
+      digest: 'd-' + page.id,
+      designConfirmed: true,
+      changed: page === child,
+    })),
+    cases: [
+      {
+        ...common,
+        id: 'c1',
+        name: '登录成功',
+        type: '正常进入',
+        screen: screen.id!,
+        verify: '机器',
+      },
+      {
+        ...common,
+        id: 'c2',
+        name: '切后台恢复',
+        type: '中途打断',
+        screen: child.id!,
+        verify: '素材',
+      },
+      {
+        ...common,
+        id: 'c3',
+        name: '观察动画',
+        type: '正常进入',
+        screen: scene.id!,
+        verify: '人工',
+      },
+    ],
+    questions: question
+      ? [
+          {
+            id: 'q',
+            type: '中途打断',
+            revision: 'v',
+            screen: child.id!,
+            text: '是否保留？',
+            options: ['保留', '清除'],
+          },
+        ]
+      : [],
+  })
+  return { view, send, owner }
+}
+it('CasesStationView 深层页和场景只显示本页，快捷增删、切换、同步和右键发送均绑定原功能', async () => {
+  const { view, send } = checklistView(child)
+  await act(async () => root.render(<AppDevelopmentDetail {...view} />))
+  await click('.appdev-stations button:nth-child(3)')
+  const list = () => host.querySelector('.appdev-checklist')!
+  expect(list().textContent).toContain('免审直通已就绪')
+  expect(list().textContent).not.toMatch(/登录成功|观察动画|全部确认|覆盖表/)
+  expect(host.querySelector('.appdev-stations button:nth-child(4)')?.className).not.toContain(
+    'is-locked',
+  )
+  const row = list().querySelector('article')!
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  expect(useContextMenuStore.getState().target).toMatchObject({
+    kind: 'app-development',
+    nodeKey: feature.key,
+    item: { type: 'case', caseId: 'c2' },
+  })
+  useContextMenuStore.getState().hide()
+  await click('.appdev-checklist-row .appdev-button')
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'toggleVerify', caseId: 'c2', screenId: child.id }),
+  )
+  await click('[aria-label="删除 切后台恢复"]')
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'deleteCase', caseId: 'c2' }),
+  )
+  await click('.appdev-checklist > .appdev-cases-hero-actions button:last-child')
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'author', mode: 'sync', screenId: child.id }),
+  )
+  const input = list().querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      '中断时不丢输入',
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }))
+  })
+  expect(send).toHaveBeenLastCalledWith({
+    action: 'quickAdd',
+    name: '中断时不丢输入',
+    screenId: child.id,
+    expectedDigest: 'd-抽屉',
+    featurePath: feature.path,
+  })
+  await act(async () => root.render(<AppDevelopmentDetail {...view} selected={scene} />))
+  expect(list().textContent).toContain('本人真机主观走查')
+  expect(list().textContent).not.toContain('切后台恢复')
+  await click('.appdev-checklist .appdev-cases-hero button')
+  expect(host.querySelector('.appdev-stations [aria-pressed=true]')?.textContent).toContain(
+    '实机与迭代',
+  )
+})
+it('CasesStationView 分组和功能汇总三组，歧义由用户选择，界面标签定位子页，胶囊支持查看与停止', async () => {
+  const { view, send, owner } = checklistView(group, true)
+  await act(async () => root.render(<AppDevelopmentDetail {...view} />))
+  await click('.appdev-stations button:nth-child(3)')
+  for (const selected of [group, owner]) {
+    await act(async () => root.render(<AppDevelopmentDetail {...view} selected={selected} />))
+    expect(host.querySelectorAll('.appdev-checklist-row')).toHaveLength(3)
+    for (const text of ['核心主流程', '关键异常与打断', '本人真机主观走查', '规则歧义 · 需你拍板'])
+      expect(host.textContent).toContain(text)
+    expect(host.textContent).not.toContain('免审直通已就绪')
+  }
+  await click('.appdev-cases-question-card button')
+  expect(send).toHaveBeenLastCalledWith({
+    action: 'answerQuestion',
+    questionId: 'q',
+    choice: '保留',
+    expectedQuestion: 'v',
+    featurePath: feature.path,
+  })
+  await click('.appdev-run-status')
+  await click('.appdev-run-row button')
+  expect(send).toHaveBeenLastCalledWith({
+    action: 'cancelAuthor',
+    jobId: 'j',
+    featurePath: feature.path,
+  })
+  await click('.appdev-run-row button:last-child')
+  expect(view.onViewRun).toHaveBeenCalledWith('c')
+  const link = [...host.querySelectorAll<HTMLButtonElement>('.appdev-checklist-copy button')].find(
+    (b) => b.textContent?.includes('抽屉'),
+  )!
+  await act(async () => link.click())
+  expect(view.onSelect).toHaveBeenCalledWith(child)
+  expect(host.querySelector('.appdev-stations [aria-pressed=true]')?.textContent).toContain(
+    '定产品',
+  )
+})

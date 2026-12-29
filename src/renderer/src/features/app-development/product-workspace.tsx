@@ -1,5 +1,6 @@
+import { selectProjectConversation } from '../agent-conversations/project-conversations'
 import { useLayoutEffect } from 'react'
-import { productObjectKey } from '@shared/app-development'
+import { productObjectKey, productNodeRound } from '@shared/app-development'
 import { useProduct, empty, type ProductView } from './product-view-state'
 import { ProductTreeActions } from './ProductTreeActions'
 import type {
@@ -49,35 +50,6 @@ function showProductPanel() {
 // through a temporary disappearance so a returning object can reclaim its draft.
 function objectKey(snapshot: ProductSnapshot, node: ProductNode) {
   return productObjectKey(snapshot.productId, node)
-}
-
-function isEligibleLocalConversation(chatId: string | undefined, root: string): boolean {
-  if (!chatId || isOwnerConversationId(chatId)) return false
-  const chat = useAgentStore.getState().conversations[chatId]
-  const ref = chat?.runtime.workspaceRef
-  return !!chat && !chat.archivedAt && ref?.kind === 'local' && ref.path === root
-}
-
-function deliverPromptToLocalComposer(
-  root: string,
-  prompt: string,
-  baseMessage: string,
-  promptLabel: string,
-): string {
-  const agent = useAgentStore.getState()
-  const chatId = agent.activeConversationId
-  if (!isEligibleLocalConversation(chatId, root)) {
-    return `${baseMessage}（仅已落盘登记，请切到当前项目的本地会话后再发送）`
-  }
-  const existing = agent.conversations[chatId]?.input ?? ''
-  if (existing.trim()) {
-    agent.setInput(`${existing.trimEnd()}\n\n---\n${prompt}`, chatId)
-    showProductPanel()
-    return `${baseMessage}，${promptLabel}已追加到右侧对话草稿末尾`
-  }
-  agent.setInput(prompt, chatId)
-  showProductPanel()
-  return `${baseMessage}，${promptLabel}已填入右侧 Agent 对话框`
 }
 
 function startSession(root: string, tabId: string, generation: number) {
@@ -145,7 +117,7 @@ function startSession(root: string, tabId: string, generation: number) {
       via: findVia(snapshot, node),
       actionFeedback: null,
       revealVersion: s.revealVersion + 1,
-      conversationId: useAgentStore.getState().activeConversationId,
+      conversationId: s.process?.discussion ?? useAgentStore.getState().activeConversationId,
       notice: node.bindable ? '' : '仅供查看，当前对象未绑定会话',
     }))
     showProductPanel()
@@ -290,10 +262,7 @@ function startSession(root: string, tabId: string, generation: number) {
       } as ProductDefineAction)
       if (!current()) return null
       const stillSameNode = useProduct.getState().selected?.key === startedKey
-      let feedbackText = result.message
-      if (result.action === 'redraw' && result.prompt && stillSameNode) {
-        feedbackText = deliverPromptToLocalComposer(root, result.prompt, result.message, '指令')
-      }
+      const feedbackText = result.message
       useProduct.setState({
         actionBusy: false,
         ...(stillSameNode
@@ -310,6 +279,7 @@ function startSession(root: string, tabId: string, generation: number) {
         actionBusy: false,
         ...(stillSameNode ? { actionFeedback: { tone: 'error', text } } : {}),
       })
+      observer.refresh()
       return null
     }
   }
@@ -327,14 +297,7 @@ function startSession(root: string, tabId: string, generation: number) {
       } as ProductDevelopAction)
       if (!current()) return null
       const stillSameNode = useProduct.getState().selected?.key === startedKey
-      let feedbackText = result.message
-      if (
-        (result.action === 'enqueue' || result.action === 'retry') &&
-        result.prompt &&
-        stillSameNode
-      ) {
-        feedbackText = deliverPromptToLocalComposer(root, result.prompt, result.message, '开发指令')
-      }
+      const feedbackText = result.message
       useProduct.setState({
         actionBusy: false,
         ...(stillSameNode
@@ -351,6 +314,7 @@ function startSession(root: string, tabId: string, generation: number) {
         actionBusy: false,
         ...(stillSameNode ? { actionFeedback: { tone: 'error', text } } : {}),
       })
+      observer.refresh()
       return null
     }
   }
@@ -377,20 +341,11 @@ function startSession(root: string, tabId: string, generation: number) {
       } as ProductCasesAction)
       if (!current()) return null
       const stillSameNode = useProduct.getState().selected?.key === startedKey
-      let feedbackText = result.message
-      if (result.action === 'author' && result.prompt && stillSameNode) {
-        feedbackText = deliverPromptToLocalComposer(
-          root,
-          result.prompt,
-          result.message,
-          '写用例指令',
-        )
-      }
       useProduct.setState((s) => ({
         actionBusy: false,
         casesReloadToken: (s.casesReloadToken ?? 0) + 1,
         ...(stillSameNode
-          ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
+          ? { actionFeedback: { tone: 'ok', text: result.message, action: result.action } }
           : {}),
       }))
       if (result.action !== 'toggleSeen') {
@@ -431,15 +386,7 @@ function startSession(root: string, tabId: string, generation: number) {
       } as ProductIterateAction)
       if (!current()) return null
       const stillSameNode = useProduct.getState().selected?.key === startedKey
-      let feedbackText = result.message
-      if (result.action === 'dispatch' && result.prompt && stillSameNode) {
-        feedbackText = deliverPromptToLocalComposer(
-          root,
-          result.prompt,
-          result.message,
-          '迭代验收指令',
-        )
-      }
+      const feedbackText = result.message
       useProduct.setState((s) => ({
         actionBusy: false,
         casesReloadToken: (s.casesReloadToken ?? 0) + 1,
@@ -482,6 +429,18 @@ function startSession(root: string, tabId: string, generation: number) {
       notice: '先显示上次内容，正在核对最新资料…',
     }),
     conversationId: useAgentStore.getState().activeConversationId,
+    onViewRun: (id) => {
+      if (!current()) return
+      const prior = useProduct.getState().process
+      const active = useAgentStore.getState().activeConversationId
+      const discussion = prior?.id === active ? prior.discussion : active
+      if (!selectProjectConversation({ kind: 'local', path: root }, undefined, id)) {
+        useProduct.setState({ notice: '该后台会话已关闭或不在当前项目，请在会话列表中核对。' })
+        return
+      }
+      useProduct.setState({ process: id === discussion ? undefined : { id, discussion } })
+      showProductPanel()
+    },
     onSelect,
     onSelectState,
     onTreeAction: async (input, preserveSelection) => {
@@ -511,6 +470,15 @@ function startSession(root: string, tabId: string, generation: number) {
     onDevelopAction,
     onReadCases,
     onCasesAction,
+    onPreviewRound: async (input) => {
+      if (!current()) throw Error('工作空间已切换')
+      const result = await window.cclinkStudio.fs.previewProductRound({
+        ...input,
+        workspacePath: root,
+      })
+      if (!current()) throw Error('工作空间已切换')
+      return result
+    },
     onReadIterate,
     onIterateAction,
     onClearFeedback: () => {
@@ -573,11 +541,35 @@ function startSession(root: string, tabId: string, generation: number) {
     onSelect(node)
     return true
   })
+  // A run may end without a receipt (and hence without a filesystem notification).
+  const unsubscribe = useAgentStore.subscribe((next, previous) => {
+    if (!current()) return
+    const { process, snapshot } = useProduct.getState()
+    if (process && next.activeConversationId !== process.id)
+      useProduct.setState({ process: undefined })
+    if (next.conversations === previous.conversations) return
+    const ended = (job?: { conversationId?: string; runId?: string }) =>
+      !!job?.conversationId &&
+      !!job.runId &&
+      previous.conversations[job.conversationId]?.activeRunId === job.runId &&
+      next.conversations[job.conversationId]?.activeRunId !== job.runId
+    if (
+      snapshot?.nodes.some(
+        (n) =>
+          ended(n.screenWorkflow?.lastRedraw) ||
+          ended(n.featureWorkflow?.caseRun) ||
+          n.featureWorkflow?.iterateJobs?.some(ended) ||
+          n.featureWorkflow?.devJobs?.some(ended),
+      )
+    )
+      observer.refresh()
+  })
   window.addEventListener('focus', observer.refresh)
   showProductPanel()
   return () => {
     setProductLocator()
     window.removeEventListener('focus', observer.refresh)
+    unsubscribe()
     observer.stop()
     const { selected, selectedState } = useProduct.getState()
     rememberProductView(
@@ -617,13 +609,19 @@ export function useProductSession(tabId: string | null) {
       !selected?.bindable
     )
       return
-    const key = JSON.stringify([root, objectKey(snapshot, selected), selected.roundId])
+    // 保留首轮原有草稿键。显式产品轮次独立于旧 rounds/*.yaml 的同名标识。
+    const round = selected.screenWorkflow?.productRound ?? selected.featureWorkflow?.productRound
+    const key = JSON.stringify([
+      root,
+      objectKey(snapshot, selected),
+      round && round !== 'R1' ? { productRound: round } : selected.roundId,
+    ])
     useAgentStore.getState().setProductContext(chatId, {
       key,
       target: objectKey(snapshot, selected),
       name: selected.name,
       path: selected.path,
-      round: selected.roundId,
+      round: productNodeRound(selected),
       checking: useProduct.getState().checking,
     })
     return () => useAgentStore.getState().setProductContext(chatId)
@@ -704,7 +702,7 @@ export function useProductComposerHints(conversationId: string) {
           ? ['接下来最该补哪一项？', '画面和场景有没有遗漏？']
           : ['这个分组里的功能划分合理吗？', '哪项功能应该先做？']
   return {
-    hint: `当前上下文：${targetName(view)}${via ? ' · 只读引用' : ''}（${selected.roundId ?? '未分轮'}）`,
+    hint: `当前上下文：${targetName(view)}${via ? ' · 只读引用' : ''}（${productNodeRound(selected) ?? '未分轮'}）`,
     prompts,
   }
 }
@@ -712,7 +710,8 @@ export function useProductComposerHints(conversationId: string) {
 export function ProductHeader() {
   const view = useProduct()
   const { selected, via, onSelect, checking, notice } = view
-  const project = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
+  const root = useActiveLocalRoot()
+  const project = root?.split('/').filter(Boolean).at(-1)
   const context = useAgentStore((s) => s.conversations[s.activeConversationId]?.productContext)
   const bound =
     context && selected && view.snapshot && context.target === objectKey(view.snapshot, selected)
@@ -727,6 +726,26 @@ export function ProductHeader() {
           : !bound
             ? '未关联当前会话'
             : ''
+  const process = view.process
+  if (process && root)
+    return (
+      <button
+        type="button"
+        className="appdev-context is-process"
+        onClick={() => {
+          if (
+            !selectProjectConversation({ kind: 'local', path: root }, undefined, process.discussion)
+          )
+            useProduct.setState({
+              process: undefined,
+              notice: '原讨论已关闭，请在会话列表中选择。',
+            })
+          else useProduct.setState({ process: undefined })
+        }}
+      >
+        ← 返回刚才的讨论
+      </button>
+    )
   const label = selected ? targetName(view) : '项目总览'
   return (
     <button
@@ -737,7 +756,7 @@ export function ProductHeader() {
       onClick={() => selected && onSelect(selected, via ?? undefined, view.selectedState)}
     >
       <strong>{label}</strong>
-      {selected && <span>{selected.roundId ?? '未分轮'}</span>}
+      {selected && <span>{productNodeRound(selected) ?? '未分轮'}</span>}
       {warning && <i>{warning}</i>}
       {selected && !checking && <em>{selected.bindable && !bound ? '关联当前会话' : '定位 ↖'}</em>}
     </button>

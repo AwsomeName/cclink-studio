@@ -5,6 +5,7 @@ import type { ReviewBasis } from '../agent-core/tools/ai-review'
 
 export type TurnSource =
   | { kind: 'user' }
+  | { kind: 'ui-background' }
   | { kind: 'delegation'; from: string }
   | { kind: 'wake' }
   | { kind: 'new-session'; from: string }

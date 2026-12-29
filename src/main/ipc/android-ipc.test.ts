@@ -391,6 +391,23 @@ describe('registerAndroidIpc', () => {
     expect(runtime.adbBridge.installApk).not.toHaveBeenCalled()
   })
 
+  it('只接受绑定真机与有效租约，释放仅限视图自己的命名空间', async () => {
+    const runtime = createRuntime()
+    runtime.adbBridge.getDeviceId.mockReturnValue('usb')
+    runtime.activeDeviceManager.getSerial.mockReturnValue('usb')
+    register(runtime)
+    const event = { sender: 'trusted' }
+    const connect = mockIpcMain.handlers.get('scrcpy:connect')!
+    const disconnect = mockIpcMain.handlers.get('scrcpy:disconnect')!
+    const id = crypto.randomUUID()
+    await expect(connect(event, 'other', id)).rejects.toThrow('切换')
+    await expect(disconnect(event, 'agent:foo')).rejects.toThrow()
+    await connect(event, 'usb', id)
+    await disconnect(event, id)
+    expect(runtime.scrcpyBridge.leases.acquire).toHaveBeenCalledWith('usb', 'view:' + id)
+    expect(runtime.scrcpyBridge.leases.release).toHaveBeenCalledWith('view:' + id)
+    expect(runtime.scrcpyBridge.disconnect).not.toHaveBeenCalled()
+  })
   it('drops malformed and untrusted touch events', () => {
     const runtime = createRuntime()
     register(runtime)
@@ -490,6 +507,7 @@ function createRuntime() {
       webContents: { send: vi.fn() },
     },
     scrcpyBridge: {
+      leases: { acquire: vi.fn(), release: vi.fn() },
       injectTouch: vi.fn(async () => undefined),
       connect: vi.fn(),
       disconnect: vi.fn(),

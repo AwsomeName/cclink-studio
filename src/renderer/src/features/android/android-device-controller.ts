@@ -36,12 +36,6 @@ export async function activateAndroidPhysicalDevice(
   await assertAndroidDeviceOnline(serial)
   intent?.assertCurrent()
 
-  const previousSerial = useAndroidStore.getState().activeSerial
-  if (previousSerial && previousSerial !== serial && useAndroidStore.getState().mirrorConnected) {
-    await window.cclinkStudio.android.disconnectMirror().catch(() => undefined)
-    useAndroidStore.getState().setMirrorConnected(false)
-  }
-
   const connection = await window.cclinkStudio.android.connectPhysical(serial)
   const diagnostics = await window.cclinkStudio.android.getDiagnostics()
   if (
@@ -64,7 +58,6 @@ export async function activateAndroidPhysicalDevice(
  * 取消当前全局活跃设备（断开投屏流并解绑活跃设备；不影响后台保活的 ADB Shell 终端）。
  */
 export async function deactivateAndroidPhysicalDevice(): Promise<void> {
-  await window.cclinkStudio.android.disconnectMirror().catch(() => undefined)
   await window.cclinkStudio.android.disconnectPhysical()
   const android = useAndroidStore.getState()
   android.setMirrorConnected(false)

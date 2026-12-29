@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -159,7 +160,7 @@ describe('product-cases-service', () => {
     })
     expect(login.missing).toBe(4)
     expect(login.naCount).toBe(1)
-    expect(login.confirmReason).toContain('缺用例')
+    expect(snap.stationPassed).toBe(true)
 
     const unassigned = snap.blocks[2]
     expect(unassigned.isUnassigned).toBe(true)
@@ -306,161 +307,18 @@ describe('product-cases-service', () => {
     })
   })
 
-  it('supports pre-confirmation, full confirmation into runs/4-iterate/screens.json, and withdrawal', async () => {
-    const { root, featurePath, featureDir } = await createCasesFixture({ withDevDone: false })
-
-    // 先把剩余缺格补齐为不适用
-    const fillMissing = async (screenId: string) => {
-      const snap = await readProductCases({ workspacePath: root, featurePath })
-      const block = snap.blocks.find((b) => b.screenId === screenId)!
-      for (const cell of block.cells) {
-        if (cell.state === 'missing') {
-          const latest = await readProductCases({ workspacePath: root, featurePath })
-          const latestBlock = latest.blocks.find((b) => b.screenId === screenId)!
-          await executeProductCasesAction({
-            action: 'setGap',
-            workspacePath: root,
-            featurePath,
-            screenId,
-            situation: cell.situation,
-            reason: `不适用：${screenId}-${cell.situation}`,
-            expectedDigest: latestBlock.digest,
-          })
-        }
-      }
-    }
-
-    await fillMissing('login')
-    await fillMissing('consent')
-
-    // 预先写入旧 final，验证确认用例时会清除 stale final
-    await mkdir(join(featureDir, 'runs', '4-iterate'), { recursive: true })
-    await writeFile(
-      join(featureDir, 'runs', '4-iterate', 'screens.json'),
-      JSON.stringify({ final: { signedAt: '2026-01-01' } }),
-    )
-
-    const readySnap = await readProductCases({ workspacePath: root, featurePath })
-    expect(readySnap.missingCells).toBe(0)
-    expect(readySnap.canConfirmAll).toBe(true)
-
-    // 单块确认（预确认）
-    await executeProductCasesAction({
-      action: 'confirmBlock',
-      workspacePath: root,
-      featurePath,
-      screenId: 'login',
-      expectedDigest: readySnap.blocks[0].digest,
-    })
-
-    // 全部确认
-    const midSnap = await readProductCases({ workspacePath: root, featurePath })
-    expect(midSnap.blocks[0].confirmed).toBe(true)
-    expect(midSnap.blocks[1].confirmed).toBe(false)
-
-    await executeProductCasesAction({
-      action: 'confirmAll',
-      workspacePath: root,
-      featurePath,
-      screens: Object.fromEntries(midSnap.blocks.map((b) => [b.screenId, b.digest])),
-    })
-
-    const confirmedSnap = await readProductCases({ workspacePath: root, featurePath })
-    expect(confirmedSnap.allCasesConfirmed).toBe(true)
-    expect(confirmedSnap.developmentDone).toBe(false)
-    expect(confirmedSnap.stationPassed).toBe(false)
-
-    const iterateRaw = JSON.parse(
-      await readFile(join(featureDir, 'runs', '4-iterate', 'screens.json'), 'utf8'),
-    ) as Record<string, unknown>
-    expect(iterateRaw.final).toBeUndefined()
-    expect(Object.keys(iterateRaw.confirmed as Record<string, unknown>).sort()).toEqual([
-      'consent',
-      'login',
-    ])
-
-    // 撤回 login 确认
-    await executeProductCasesAction({
-      action: 'withdrawConfirm',
-      workspacePath: root,
-      featurePath,
-      screenId: 'login',
-      expectedDigest: confirmedSnap.blocks[0].digest,
-    })
-    const withdrawnSnap = await readProductCases({ workspacePath: root, featurePath })
-    expect(withdrawnSnap.blocks[0].confirmed).toBe(false)
-    expect(withdrawnSnap.allCasesConfirmed).toBe(false)
-  })
-
-  it('marks stationPassed=true when developmentDone and all blocks confirmed', async () => {
-    const { root, featurePath } = await createCasesFixture({ withDevDone: true })
-    for (const screenId of ['login', 'consent']) {
-      for (const sit of [
-        '正常进入',
-        '另一种走法',
-        '输错或拒绝',
-        '中途打断',
-        '打断后恢复',
-        '和别的功能撞上',
-      ] as const) {
-        const snap = await readProductCases({ workspacePath: root, featurePath })
-        const block = snap.blocks.find((b) => b.screenId === screenId)!
-        const cell = block.cells.find((c) => c.situation === sit)!
-        if (cell.state === 'missing') {
-          await executeProductCasesAction({
-            action: 'setGap',
-            workspacePath: root,
-            featurePath,
-            screenId,
-            situation: sit,
-            reason: '已覆盖或无需测试',
-            expectedDigest: block.digest,
-          })
-        }
-      }
-    }
-    const ready = await readProductCases({ workspacePath: root, featurePath })
-    await executeProductCasesAction({
-      action: 'confirmAll',
-      workspacePath: root,
-      featurePath,
-      screens: Object.fromEntries(ready.blocks.map((b) => [b.screenId, b.digest])),
-    })
-    const passed = await readProductCases({ workspacePath: root, featurePath })
-    expect(passed.developmentDone).toBe(true)
-    expect(passed.allCasesConfirmed).toBe(true)
-    expect(passed.stationPassed).toBe(true)
-  })
-
-  it('records authoring request & opinion and generates prompt; rejects symlink escape and assertCurrent failure', async () => {
+  it('后台服务缺失不回退为草稿，切项目和符号链接拒绝写入', async () => {
     const { root, featurePath, featureDir } = await createCasesFixture()
     const snap = await readProductCases({ workspacePath: root, featurePath })
-
-    const authorRes = await executeProductCasesAction({
-      action: 'author',
-      workspacePath: root,
-      featurePath,
-      mode: 'missing',
-      note: '重点补齐弱网和拒绝权限',
-    })
-    expect(authorRes.prompt).toContain('补齐覆盖表缺格')
-    expect(authorRes.prompt).toContain('重点补齐弱网和拒绝权限')
-
-    const opinionRes = await executeProductCasesAction({
-      action: 'author',
-      workspacePath: root,
-      featurePath,
-      mode: 'opinion',
-      screenId: 'login',
-      caseId: 'readiness-01',
-      note: '补充失败后的错误提示断言',
-      expectedDigest: snap.blocks[0].digest,
-    })
-    expect(opinionRes.prompt).toContain('readiness-01')
-    const afterOpinion = await readProductCases({ workspacePath: root, featurePath })
-    expect(afterOpinion.cases[0].opinion).toBe('补充失败后的错误提示断言')
-    expect(afterOpinion.blocks[0].confirmReason).toBe('用户意见待修改')
-
+    await expect(
+      executeProductCasesAction({
+        action: 'author',
+        workspacePath: root,
+        featurePath,
+        mode: 'write',
+        requestId: 'test',
+      }),
+    ).rejects.toThrow('后台派发服务未就绪')
     // assertCurrent 拒绝
     await expect(
       executeProductCasesAction(
@@ -470,7 +328,7 @@ describe('product-cases-service', () => {
           featurePath,
           caseId: 'readiness-01',
           screenId: 'login',
-          expectedDigest: afterOpinion.blocks[0].digest,
+          expectedDigest: snap.blocks[0].digest,
         },
         {
           assertCurrent: () => {
@@ -499,21 +357,11 @@ describe('product-cases-service', () => {
       readProductCases({ workspacePath: root, featurePath: 'product/1-基础界面' }),
     ).rejects.toThrow('不是功能节点')
 
-    // 2) 未确认第 1 站设计时，拒绝确认用例块
+    // 2) 定稿与清单就绪独立
     await writeFile(join(featureDir, 'runs', '1-define', 'review.json'), '{"screens":{}}')
     const unconfirmedDesign = await readProductCases({ workspacePath: root, featurePath })
     expect(unconfirmedDesign.blocks[0].designConfirmed).toBe(false)
-    expect(unconfirmedDesign.blocks[0].confirmReason).toBe('需先确认第 1 站设计定稿')
-    await expect(
-      executeProductCasesAction({
-        action: 'confirmBlock',
-        workspacePath: root,
-        featurePath,
-        screenId: 'login',
-        expectedDigest: unconfirmedDesign.blocks[0].digest,
-      }),
-    ).rejects.toThrow('需先确认第 1 站设计定稿')
-
+    expect(unconfirmedDesign.stationPassed).toBe(true)
     // 3) 恢复设计定稿并模拟「已完成（原有实现）」验收 devDone 语义对齐
     const loginHtml = await readFile(join(featureDir, 'mockups', 'login.html'), 'utf8')
     const consentHtml = await readFile(join(featureDir, 'mockups', 'consent.html'), 'utf8')
@@ -635,7 +483,7 @@ describe('product-cases-service', () => {
     expect(iterateAfterGap.confirmed?.login).toBeUndefined()
   })
 
-  it('supports syncDesign, preserves unrelated screen failure status on author, removes empty unassigned row after deleting last unassigned case, and degrades gracefully on corrupted aux JSON when reading', async () => {
+  it('stale does not lock the checklist, preserves unrelated screen failures, removes empty unassigned row after deleting last unassigned case, and degrades gracefully on corrupted aux JSON when reading', async () => {
     const { root, featurePath, featureDir } = await createCasesFixture({ withUnassigned: true })
     await mkdir(join(featureDir, 'runs', '3-cases'), { recursive: true })
     await writeFile(
@@ -650,32 +498,10 @@ describe('product-cases-service', () => {
       }),
     )
 
-    // 1) login 显示设计已改·待同步，syncDesign 后解除 changed 阻塞
-    const beforeSync = await readProductCases({ workspacePath: root, featurePath })
-    expect(beforeSync.blocks[0].changed).toBe(true)
-    expect(beforeSync.blocks[0].confirmReason).toBe('设计已改 · 待同步')
-    await executeProductCasesAction({
-      action: 'syncDesign',
-      workspacePath: root,
-      featurePath,
-      screenId: 'login',
-      expectedDigest: beforeSync.blocks[0].digest,
-    })
-    const afterSync = await readProductCases({ workspacePath: root, featurePath })
-    expect(afterSync.blocks[0].changed).toBe(false)
-
-    // 2) 对 login 发起 author 不应抹除 consent 的执行失败告警目标
-    await executeProductCasesAction({
-      action: 'author',
-      workspacePath: root,
-      featurePath,
-      mode: 'screen',
-      screenId: 'login',
-      expectedDigest: afterSync.blocks[0].digest,
-    })
     const afterAuthor = await readProductCases({ workspacePath: root, featurePath })
-    expect(afterAuthor.blocks[1].confirmReason).toBe('用例任务执行失败')
-
+    expect(afterAuthor.blocks[0].changed).toBe(true)
+    expect(afterAuthor.stationPassed).toBe(true)
+    expect(afterAuthor.authoringStatus).toBe('执行失败')
     // 3) 删掉最后一条 unassigned 跨画面用例（later）后，空 unassigned 块不再残留阻塞
     const unassignedBlock = afterAuthor.blocks.find((b) => b.screenId === 'unassigned')!
     await executeProductCasesAction({
@@ -696,4 +522,176 @@ describe('product-cases-service', () => {
     expect(degraded.totalCases).toBe(1)
     expect(degraded.issues.some((i) => i.includes('authoring.json'))).toBe(true)
   })
+})
+
+it('旧版定稿混合新增场景时保留已开发页，关联决策更新只使场景摘要失效', async () => {
+  const { root, featureDir, featurePath } = await createCasesFixture({ withDevDone: true })
+  const { executeProductDefineAction } = await import('./product-define-service')
+  const target = { workspacePath: root, featurePath }
+  const node = join(featureDir, 'node.yaml')
+  await writeFile(node, (await readFile(node, 'utf8')) + 'asks: [同步时间]\naskLinks: {sync: [0]}')
+  await mkdir(join(featureDir, 'scenes'))
+  await writeFile(join(featureDir, 'scenes/sync.yaml'), 'id: sync\nname: 同步')
+  await executeProductDefineAction({ ...target, action: 'answerAsk', askIndex: 0, choice: '立即' })
+  const blocks = (await readProductCases(target)).blocks
+  expect(blocks.map((b) => b.screenId)).toEqual(['login', 'consent', 'sync'])
+  await executeProductDefineAction({
+    ...target,
+    action: 'confirm',
+    screenId: 'sync',
+    expectedDigest: blocks[2].designDigest,
+  })
+  const before = await readProductCases(target)
+  expect(before.designDone).toBe(true)
+  expect(before.developmentDone).toBe(false)
+  expect(before.blocks[0]).toMatchObject({ digestVersion: 1, developmentDone: true })
+  await executeProductDefineAction({ ...target, action: 'answerAsk', askIndex: 0, choice: '稍后' })
+  const after = await readProductCases(target)
+  expect(after.blocks[0].digest).toBe(before.blocks[0].digest)
+  expect(after.blocks[2].designConfirmed).toBe(false)
+  expect(after.blocks[2].digest).not.toBe(before.blocks[2].digest)
+})
+
+it('旧规则选择原子生成条目，保留其他问题与决定，拒绝伪造选择和重复拍板', async () => {
+  const { root, featurePath, featureDir } = await createCasesFixture()
+  const target = { workspacePath: root, featurePath }
+  const file = join(featureDir, 'runs/3-cases/authoring.json')
+  await mkdir(join(featureDir, 'runs/3-cases'))
+  await writeFile(
+    file,
+    JSON.stringify({
+      status: '需你定',
+      questions: [
+        {
+          id: 'q1',
+          screen: 'login',
+          targetScreen: 'consent',
+          type: '输错或拒绝',
+          text: '拒绝授权后',
+          options: ['回首页', '留在原页'],
+        },
+        { id: 'q2', screen: 'login', text: '弱网怎么办' },
+      ],
+    }),
+  )
+  const before = await readProductCases(target)
+  expect(before.stationPassed).toBe(false)
+  const answer = {
+    ...target,
+    action: 'answerQuestion' as const,
+    questionId: 'q1',
+    expectedQuestion: before.questions[0].revision,
+    choice: '回首页',
+  }
+  await expect(executeProductCasesAction({ ...answer, choice: '忽略' })).rejects.toThrow('选项')
+  const first = await executeProductCasesAction(answer)
+  await expect(executeProductCasesAction(answer)).rejects.toThrow('变化')
+  const mid = await readProductCases(target)
+  expect(mid.questions).toHaveLength(1)
+  expect(mid.cases.find((c) => c.id === first.caseId)).toMatchObject({
+    screen: 'consent',
+    type: '输错或拒绝',
+    then: '回首页',
+  })
+  await executeProductCasesAction({
+    ...answer,
+    questionId: 'q2',
+    expectedQuestion: mid.questions[0].revision,
+    choice: '允许重试',
+  })
+  expect(await readProductCases(target)).toMatchObject({
+    stationPassed: true,
+    totalCases: 3,
+    questions: [],
+  })
+  expect(
+    JSON.parse(await readFile(file, 'utf8')).decisions.map((d: { choice: string }) => d.choice),
+  ).toEqual(['回首页', '允许重试'])
+})
+it('快捷新增、切换校验类型与直接删除均校验当前页摘要，0 项不放行', async () => {
+  const { root, featurePath } = await createCasesFixture()
+  const target = { workspacePath: root, featurePath }
+  const read = () => readProductCases(target)
+  const changes = async () => ({
+    ...target,
+    screenId: 'login',
+    expectedDigest: (await read()).blocks[0].digest,
+  })
+  const before = await changes()
+  await executeProductCasesAction({ ...before, action: 'deleteCase', caseId: 'readiness-01' })
+  expect((await read()).stationPassed).toBe(false)
+  await expect(
+    executeProductCasesAction({ ...before, action: 'quickAdd', name: '拒绝后返回' }),
+  ).rejects.toThrow('已变动')
+  const { caseId } = await executeProductCasesAction({
+    ...(await changes()),
+    action: 'quickAdd',
+    name: '拒绝后返回',
+  })
+  for (const verify of ['人工', '机器']) {
+    await executeProductCasesAction({
+      ...(await changes()),
+      action: 'toggleVerify',
+      caseId: caseId!,
+    })
+    expect((await read()).cases[0]).toMatchObject({ verify, name: '拒绝后返回' })
+  }
+  expect((await read()).stationPassed).toBe(true)
+})
+
+it('拍板跨文件写入中断时原问题和用例目录同时回退', async () => {
+  const { root, featurePath, featureDir } = await createCasesFixture()
+  const target = { workspacePath: root, featurePath }
+  await mkdir(join(featureDir, 'runs/3-cases'))
+  const file = join(featureDir, 'runs/3-cases/authoring.json')
+  const original = JSON.stringify({
+    questions: [{ id: 'q', screen: 'login', text: '是否重试', options: ['重试', '取消'] }],
+  })
+  await writeFile(file, original)
+  const q = (await readProductCases(target)).questions[0]
+  const created = join(featureDir, 'cases/readiness-02/case.yaml')
+  let failed = false
+  await expect(
+    executeProductCasesAction(
+      {
+        ...target,
+        action: 'answerQuestion',
+        questionId: q.id,
+        expectedQuestion: q.revision,
+        choice: '重试',
+      },
+      {
+        assertCurrent: () => {
+          if (!failed && existsSync(created)) {
+            failed = true
+            throw Error('模拟写入中断')
+          }
+        },
+      },
+    ),
+  ).rejects.toThrow('模拟写入中断')
+  expect(await readFile(file, 'utf8')).toBe(original)
+  expect(existsSync(created)).toBe(false)
+  expect(existsSync(join(root, 'product/pending-change.yaml'))).toBe(false)
+})
+it('旧版定稿继续兼容，已记录的清单同步基线能识别中文和规格变化', async () => {
+  const { root, featurePath, featureDir } = await createCasesFixture()
+  const target = { workspacePath: root, featurePath }
+  const initial = await readProductCases(target)
+  await executeProductCasesAction({
+    ...target,
+    action: 'quickAdd',
+    screenId: 'login',
+    name: '检查登录按钮',
+    expectedDigest: initial.blocks[0].digest,
+  })
+  const path = join(featureDir, 'mockups/login.html')
+  const original = await readFile(path, 'utf8')
+  await writeFile(path, original.replace('登录', '注册'))
+  const after = await readProductCases(target)
+  expect(after.blocks[0]).toMatchObject({ changed: true, reviewStatus: 'stale', digestVersion: 1 })
+  expect(after.blocks[1].changed).toBe(false)
+  await writeFile(path, original)
+  await writeFile(join(featureDir, 'screens/login.yaml'), 'title: 登录页\nhappen: [手机登录]')
+  expect((await readProductCases(target)).blocks[0].changed).toBe(true)
 })

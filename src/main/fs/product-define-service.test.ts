@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mockupDigest } from './product-digest'
+import { parse } from 'yaml'
+import { designDigest } from './product-digest'
 import { executeProductDefineAction } from './product-define-service'
 
 const tempDirs: string[] = []
@@ -38,7 +39,16 @@ async function createSampleWorkspace(): Promise<{
     'name: 横屏工作台\nstates:\n  - {name: 首次进入, desc: 说明A}\n',
   )
   await writeFile(join(featureDir, 'mockups/workbench.html'), htmlA)
-  return { ws, featurePath, htmlA, digestA: mockupDigest(htmlA) }
+  return {
+    ws,
+    featurePath,
+    htmlA,
+    digestA: designDigest(
+      htmlA,
+      parse(await readFile(join(featureDir, 'screens/workbench.yaml'), 'utf8')),
+      'workbench',
+    ),
+  }
 }
 
 describe('executeProductDefineAction', () => {
@@ -314,7 +324,7 @@ describe('executeProductDefineAction', () => {
   })
 
   it('支持待你定决策写入与撤回，并在撤回设计定稿时联动清理 runs/4-iterate/screens.json', async () => {
-    const { ws, featurePath, digestA } = await createSampleWorkspace()
+    const { ws, featurePath, htmlA } = await createSampleWorkspace()
     const featureDir = join(ws, featurePath)
     await writeFile(
       join(featureDir, 'node.yaml'),
@@ -357,6 +367,13 @@ describe('executeProductDefineAction', () => {
     )
     expect(reviewAfterAsk.asks['0']).toBe('按推荐')
 
+    const digestA = designDigest(
+      htmlA,
+      parse(await readFile(join(featureDir, 'screens/workbench.yaml'), 'utf8')),
+      'workbench',
+      parse(await readFile(join(featureDir, 'node.yaml'), 'utf8')),
+      reviewAfterAsk.asks,
+    )
     // 确认设计后写入 runs/4-iterate/screens.json，再撤回设计定稿应清理过期确认与 final
     await executeProductDefineAction({
       action: 'confirm',
@@ -386,4 +403,30 @@ describe('executeProductDefineAction', () => {
     expect(iterateAfterWithdraw.confirmed?.workbench).toBeUndefined()
     expect(iterateAfterWithdraw.final).toBeUndefined()
   })
+})
+
+it('场景无需 HTML 即可定稿、撤回，旧的中文文案摘要不能重签', async () => {
+  const { ws, featurePath, htmlA, digestA } = await createSampleWorkspace()
+  const target = { workspacePath: ws, featurePath }
+  await mkdir(join(ws, featurePath, 'scenes'))
+  await writeFile(join(ws, featurePath, 'scenes/sync.yaml'), 'id: sync\nresult: 已同步')
+  const expectedDigest = designDigest(null, { id: 'sync', result: '已同步' }, 'sync')
+  const scene = { ...target, screenId: 'sync', expectedDigest }
+  expect(await executeProductDefineAction({ ...scene, action: 'confirm' })).toMatchObject({
+    digestVersion: 2,
+    digest: expectedDigest,
+  })
+  const path = join(ws, featurePath, 'runs/1-define/review.json')
+  expect(JSON.parse(await readFile(path, 'utf8')).screens.sync.digestVersion).toBe(2)
+  await executeProductDefineAction({ ...scene, action: 'withdraw' })
+  expect(JSON.parse(await readFile(path, 'utf8')).screens.sync.digest).toBeUndefined()
+  await writeFile(join(ws, featurePath, 'mockups/workbench.html'), htmlA.replace('方案A', '布局A'))
+  await expect(
+    executeProductDefineAction({
+      ...target,
+      action: 'confirm',
+      screenId: 'workbench',
+      expectedDigest: digestA,
+    }),
+  ).rejects.toThrow('变动')
 })

@@ -1,3 +1,4 @@
+import { runFields, unreported, unknownRun, type ProductRuns } from './product-runs'
 import { basename, join } from 'node:path'
 import { parseDocument } from 'yaml'
 import type {
@@ -9,7 +10,20 @@ import type {
   ProductSnapshot,
 } from '../../shared/app-development'
 import type { FileService } from './file-service'
-import { fingerprint, mockupDigest, sha256Text } from './product-digest'
+import {
+  deliverableIds,
+  RESERVED,
+  MAX_DEPTH,
+  evaluatePage,
+  getLatestJobByScreen,
+  sortedDevelopJobs,
+  normalizeJobStatus,
+  DEV_DONE,
+  validScene,
+  type PageState,
+} from './product-deliverables'
+import { projectCases } from './product-cases-service'
+import { projectIterate, type EvidenceReader } from './product-iterate-service'
 
 type ProductFiles = Pick<FileService, 'readDir' | 'readFile' | 'stat'>
 type Entry = Awaited<ReturnType<ProductFiles['readDir']>>[number]
@@ -36,7 +50,8 @@ interface Draft {
   /** 屏幕 YAML 原始内容（用于 specDigest）。 */
   rawYaml?: string
   parentScreenId?: string
-  sceneDigest?: string
+  data?: YamlRecord
+  hasAltSpec?: boolean
   /** 屏幕文件名（不含扩展名），产品书模式下可用于回退为 id。 */
   fileStem?: string
   /** 是否在扫描阶段因缺少 id 被暂记阻塞（若确认为产品书模式可由文件名补齐）。 */
@@ -45,6 +60,7 @@ interface Draft {
   feature: Draft | null
   /** 身份不可靠，影响自身和全部后代。 */
   identityBlocked: boolean
+  legacyRoundId?: string | null
   /** 轮次不可靠，影响本功能及其画面、场景，不影响有独立轮次的子功能。 */
   roundBlocked: boolean
   /** 影响自身和引用方，例如断引用，不影响后代。 */
@@ -60,22 +76,7 @@ const YAML_EXT = '.yaml'
 const ALT_B_YAML_EXT = '.b.yaml'
 const SHARED_DIR = '_shared'
 
-const RESERVED = new Set([
-  'screens',
-  'scenes',
-  'mockups',
-  'rounds',
-  'approvals',
-  'dispatches',
-  'cases',
-  'decisions',
-  'batches',
-  'signoffs',
-  'runs',
-  'stations',
-])
-
-export const MAX_DEPTH = 16
+export { MAX_DEPTH } from './product-deliverables'
 export const MAX_SCREEN_DEPTH = 8
 const MAX_ENTRIES = 10_000
 const MAX_YAML_FILES = 3_000
@@ -89,7 +90,6 @@ const MAX_DESCRIPTION_LENGTH = 300
 const MAX_LISTED_PATHS = 10
 
 const EXISTING_DONE = '已完成（原有实现）'
-const DEV_DONE = new Set(['已完成', EXISTING_DONE])
 const DEV_PAUSED = new Set(['执行失败', '需你定'])
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true })
@@ -99,8 +99,9 @@ export async function scanProduct(
   files: ProductFiles,
   workspacePath: string,
   signal?: AbortSignal,
+  runs?: ProductRuns,
 ): Promise<ProductSnapshot> {
-  return new ProductScanner(files, workspacePath, signal).scan()
+  return new ProductScanner(files, workspacePath, signal, runs).scan()
 }
 
 class ProductScanner {
@@ -127,6 +128,7 @@ class ProductScanner {
     private readonly files: ProductFiles,
     private readonly workspacePath: string,
     private readonly signal?: AbortSignal,
+    private readonly runs?: ProductRuns,
   ) {}
 
   async scan(): Promise<ProductSnapshot> {
@@ -357,11 +359,6 @@ class ProductScanner {
         response: text(data.response) || text(data.action),
         result: text(data.result) || text(data.outcome) || text(data.expect),
       }
-      try {
-        draft.sceneDigest = fingerprint(data)
-      } catch {
-        blockIdentity(draft, '场景内容无法规范化')
-      }
     }
     if (kind === 'screen' && data) {
       if (data.parent !== undefined) {
@@ -373,6 +370,7 @@ class ProductScanner {
       const spec = readScreenSpec(data)
       if (spec) draft.node.screenSpec = spec
       if (altBEntry) {
+        draft.hasAltSpec = true
         const altRes = await this.readYaml(`${directory}/${altBEntry.name}`, altBEntry)
         if (altRes.ok) {
           const altSpec = readScreenSpec(altRes.data)
@@ -398,6 +396,7 @@ class ProductScanner {
     }
     draft.rawYaml = result.raw
     const { data } = result
+    draft.data = data
     if (data.schemaVersion !== undefined) this.sawSchemaVersion = true
 
     const hasBookMeta =
@@ -537,7 +536,7 @@ class ProductScanner {
       const declared = data.screens.filter(
         (s): s is string => typeof s === 'string' && s.trim() !== '',
       )
-      if (declared.length > 0) draft.declaredScreens = declared
+      if (declared.length > 0) draft.declaredScreens = declared.map((id) => id.trim())
     }
     if (isRecord(data.askLinks)) {
       const askLinks: Record<string, number[]> = {}
@@ -605,7 +604,7 @@ class ProductScanner {
       owner.roundBlocked = true
       owner.node.issues.push(`轮次待核对：${current.issue}`)
     } else {
-      owner.node.roundId = current.id
+      owner.legacyRoundId = current.id
     }
   }
 
@@ -796,78 +795,61 @@ class ProductScanner {
       const devJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/2-develop/screens.json`)
         : null
+      this.runs?.reconcile(this.workspacePath, devJson?.jobs, 'develop')
+      this.runs?.reconcile(this.workspacePath, redrawJson, 'redraw')
       const authoringJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/3-cases/authoring.json`)
         : null
+      this.runs?.reconcile(this.workspacePath, { authoring: authoringJson }, 'cases')
       const iterateScreensJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/4-iterate/screens.json`)
         : null
+      this.runs?.reconcile(this.workspacePath, iterateScreensJson?.jobs, 'iterate')
       const iterateStationJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/4-iterate/station.json`)
         : null
 
-      let casesCount = 0
-      let gapsCount = 0
-      let hasUnassignedGap = false
+      const caseTexts = new Map<string, string>()
+      let indexText: string | null = null
       if (hasCases) {
-        const caseEntries = await this.list(`${draft.node.path}/cases`, false)
-        if (caseEntries) {
-          for (const ce of caseEntries) {
-            if (
-              ce.type === 'directory' &&
-              !ce.symbolicLink &&
-              !ce.name.startsWith('.') &&
-              ce.name !== 'materials'
-            ) {
-              const caseStat = await this.attempt(() =>
-                this.files.stat(this.absolute(`${draft.node.path}/cases/${ce.name}/case.yaml`)),
-              )
-              if (caseStat?.type === 'file') {
-                casesCount += 1
-              }
-            }
-          }
-          if (caseEntries.some((ce) => ce.name === 'index.yaml' && ce.type === 'file')) {
-            const idxText = await this.readAuxText(`${draft.node.path}/cases/index.yaml`)
-            if (idxText) {
-              const parsed = parseYaml(idxText)
-              if (parsed.ok && isRecord(parsed.data.gaps)) {
-                gapsCount = Object.keys(parsed.data.gaps).length
-                hasUnassignedGap = Object.keys(parsed.data.gaps).some((k) =>
-                  k.startsWith('unassigned:'),
-                )
-              } else if (parsed.ok && Array.isArray(parsed.data.gaps)) {
-                gapsCount = parsed.data.gaps.length
-                hasUnassignedGap = parsed.data.gaps.some(
-                  (g) =>
-                    isRecord(g) &&
-                    (g.screen === null ||
-                      g.screen === undefined ||
-                      g.screen === '' ||
-                      g.screen === 'unassigned'),
-                )
-              }
-            }
-          }
+        for (const ce of (await this.list(draft.node.path + '/cases')) ?? []) {
+          if (ce.symbolicLink || ce.name.startsWith('.') || ce.name === 'materials') continue
+          if (ce.type === 'file' && ce.name === 'index.yaml')
+            indexText = await this.readAuxText(draft.node.path + '/cases/index.yaml')
+          if (ce.type !== 'directory') continue
+          const text = await this.readAuxText(draft.node.path + '/cases/' + ce.name + '/case.yaml')
+          if (text !== null) caseTexts.set(ce.name, text)
         }
       }
 
-      const featureWorkflow = computeWorkflow({
-        draft,
-        screens,
-        mockupHtmlById,
-        altBMockupIds,
-        reviewJson,
-        redrawJson,
-        devJson,
-        authoringJson,
-        iterateScreensJson,
-        iterateStationJson,
-        casesCount,
-        gapsCount,
-        hasUnassignedGap,
-      })
-      draft.node.featureWorkflow = featureWorkflow
+      const evidence: EvidenceReader = {
+        read: (segments, name) => this.readAuxText([draft.node.path, ...segments, name].join('/')),
+        list: async (segments, type) =>
+          ((await this.list([draft.node.path, ...segments].join('/'))) ?? [])
+            .filter((e) => !e.symbolicLink && e.type === type)
+            .map((e) => e.name),
+      }
+      try {
+        const featureWorkflow = await computeWorkflow({
+          draft,
+          screens,
+          mockupHtmlById,
+          altBMockupIds,
+          reviewJson,
+          redrawJson,
+          devJson,
+          authoringJson,
+          iterateScreensJson,
+          iterateStationJson,
+          caseTexts,
+          indexText,
+          evidence,
+        })
+        draft.node.featureWorkflow = featureWorkflow
+      } catch {
+        this.signal?.throwIfAborted()
+        draft.node.issues.push('工作流资料无法核验，请检查规格与用例')
+      }
     }
   }
 
@@ -886,7 +868,10 @@ class ProductScanner {
     for (const draft of sorted) {
       const { node, feature } = draft
       node.featureId = feature?.node.id ?? null
-      node.roundId = feature?.node.roundId ?? null
+      // 旧 rounds/*.yaml 绑定在首次产品重开前保持原样。单页不能继承兄弟页推进的汇总轮次。
+      const productRound = node.screenWorkflow?.productRound ?? node.featureWorkflow?.productRound
+      node.roundId =
+        productRound && productRound !== 'R1' ? productRound : (feature?.legacyRoundId ?? null)
       node.bindable =
         this.complete && this.productId !== null && node.id !== null && !blocked.has(draft)
 
@@ -1063,12 +1048,12 @@ interface ComputeWorkflowInput {
   authoringJson: YamlRecord | null
   iterateScreensJson: YamlRecord | null
   iterateStationJson: YamlRecord | null
-  casesCount: number
-  gapsCount: number
-  hasUnassignedGap: boolean
+  caseTexts: Map<string, string>
+  indexText: string | null
+  evidence: EvidenceReader
 }
 
-function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
+async function computeWorkflow(input: ComputeWorkflowInput): Promise<ProductFeatureWorkflow> {
   const {
     draft,
     screens,
@@ -1080,9 +1065,9 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     authoringJson,
     iterateScreensJson,
     iterateStationJson,
-    casesCount,
-    gapsCount,
-    hasUnassignedGap,
+    caseTexts,
+    indexText,
+    evidence,
   } = input
 
   const screenById = new Map<string, Draft>()
@@ -1091,18 +1076,28 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
   }
 
   // 显式 screens 只限定画面；无界面场景使用同一进度和确认记录，不依赖 HTML。
-  const screenIds =
-    draft.declaredScreens && draft.declaredScreens.length > 0
-      ? [...new Set(draft.declaredScreens)]
-      : screens.map((s) => s.node.id).filter((id): id is string => Boolean(id))
-
+  const nodeData = draft.data ?? {}
+  const scenes: string[] = []
   for (const scene of draft.children) {
     const { kind, id } = scene.node
-    if (kind !== 'scene' || !id || scene.identityBlocked || scene.selfBlocked || !scene.sceneDigest)
+    if (
+      kind !== 'scene' ||
+      !id ||
+      scene.identityBlocked ||
+      scene.selfBlocked ||
+      !scene.data ||
+      !validScene(scene.data, scene.fileStem ?? '')
+    )
       continue
     screenById.set(id, scene)
-    if (!screenIds.includes(id)) screenIds.push(id)
+    scenes.push(id)
   }
+  const screenIds = deliverableIds(
+    nodeData,
+    screens.flatMap((s) => (s.node.id ? [s.node.id] : [])),
+    scenes,
+  )
+  const pages = new Map<string, PageState>()
 
   const rawAskCount = draft.rawAskCount ?? draft.node.asks?.length ?? 0
   const reviewAsks = isRecord(reviewJson?.asks) ? reviewJson.asks : {}
@@ -1122,74 +1117,39 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     })
   }
 
-  const reviewScreens = isRecord(reviewJson?.screens) ? reviewJson.screens : {}
   const jobsRecord = isRecord(devJson?.jobs) ? devJson.jobs : {}
-  const sortedJobs = Object.entries(jobsRecord)
-    .filter((entry): entry is [string, YamlRecord] => isRecord(entry[1]))
-    .sort((a, b) => {
-      const ao = typeof a[1].order === 'number' ? a[1].order : 0
-      const bo = typeof b[1].order === 'number' ? b[1].order : 0
-      return ao - bo
-    })
-
-  const latestJobByScreen = new Map<string, { jobId: string; job: YamlRecord; baseline: string }>()
-  for (const [jobId, job] of sortedJobs) {
-    const jobScreens = isRecord(job.screens) ? job.screens : {}
-    for (const [sid, baseline] of Object.entries(jobScreens)) {
-      if (typeof baseline === 'string') {
-        latestJobByScreen.set(sid, { jobId, job, baseline })
-      }
-    }
-  }
-
+  const sortedJobs = sortedDevelopJobs(jobsRecord)
+  const latestJobByScreen = getLatestJobByScreen(jobsRecord, sortedJobs)
   let confirmedCount = 0
   let completedCount = 0
   let hasPausedDev = false
-  const revisionPayload: Record<string, [string, string, string | null]> = {}
-
   for (const sid of screenIds) {
     const screenDraft = screenById.get(sid)
-    const html = mockupHtmlById.get(sid)
-    const digest =
-      screenDraft?.sceneDigest ?? (screenDraft?.rawYaml && html ? mockupDigest(html) : '')
-    const mark = isRecord(reviewScreens[sid]) ? reviewScreens[sid] : {}
-    const markDigest = typeof mark.digest === 'string' ? mark.digest : ''
-    const markConfirmation = typeof mark.confirmation === 'string' ? mark.confirmation : null
-    const hasAlternativeB = Boolean(screenDraft?.node.alternativeSpec) || altBMockupIds.has(sid)
-    const confirmed = Boolean(digest && markDigest === digest && !hasAlternativeB)
-
+    const page = evaluatePage(
+      sid,
+      {
+        title: screenDraft?.node.name ?? sid,
+        scene: screenDraft?.node.kind === 'scene',
+        html: mockupHtmlById.get(sid) ?? null,
+        raw: screenDraft?.rawYaml ?? null,
+        spec: screenDraft?.data ?? null,
+        hasB: !!screenDraft?.hasAltSpec || altBMockupIds.has(sid),
+      },
+      nodeData,
+      reviewJson ?? {},
+      latestJobByScreen.get(sid),
+    )
+    pages.set(sid, page)
+    const {
+      digest,
+      confirmed,
+      status: devStatus,
+      topStatus: latestJobTopStatus,
+      hasB: hasAlternativeB,
+    } = page
     const latest = latestJobByScreen.get(sid)
-    let devStatus = '未开始'
-    let latestJobTopStatus = '未开始'
     const jobId = latest?.jobId ?? ''
-    if (latest) {
-      const rawStatus = typeof latest.job.status === 'string' ? latest.job.status : '未开始'
-      const detail = typeof latest.job.detail === 'string' ? latest.job.detail : ''
-      latestJobTopStatus =
-        rawStatus === '需你定' &&
-        !('canResumeDraft' in latest.job) &&
-        detail.includes('命令执行失败')
-          ? '执行失败'
-          : rawStatus
-      devStatus = latestJobTopStatus
-      if (DEV_DONE.has(devStatus)) {
-        const outcomes = isRecord(latest.job.outcomes) ? latest.job.outcomes : {}
-        if (typeof outcomes[sid] === 'string') devStatus = outcomes[sid]
-      }
-      if (DEV_DONE.has(devStatus)) {
-        const jobSpecs = isRecord(latest.job.specs) ? latest.job.specs : {}
-        const jobConfs = isRecord(latest.job.confirmations) ? latest.job.confirmations : {}
-        const currentSpecDigest = screenDraft?.rawYaml ? sha256Text(screenDraft.rawYaml) : ''
-        const specMismatch =
-          typeof jobSpecs[sid] === 'string' && jobSpecs[sid] !== currentSpecDigest
-        const confMismatch = typeof jobConfs[sid] === 'string' && jobConfs[sid] !== markConfirmation
-        if (digest !== latest.baseline || !confirmed || specMismatch || confMismatch) {
-          devStatus = '需重开发'
-        }
-      }
-    }
-
-    const stale = Boolean(markDigest && !confirmed)
+    const stale = page.marked && !confirmed
     const design: ProductScreenWorkflow['design'] = hasAlternativeB
       ? '挑 A/B'
       : confirmed
@@ -1205,6 +1165,8 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
       需你定: '需你定',
       执行失败: '执行失败',
       已取消: '已取消',
+      [unreported]: unreported,
+      [unknownRun]: unknownRun,
       已完成: '✓ 已开发',
       [EXISTING_DONE]: '✓ 原有实现',
     }
@@ -1215,39 +1177,46 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     if (DEV_DONE.has(devStatus)) completedCount += 1
     if (DEV_PAUSED.has(devStatus)) hasPausedDev = true
 
-    revisionPayload[sid] = [digest, jobId, markConfirmation]
-
-    const busy = devStatus === '开发中' || devStatus === '待审查'
-    const confirmReason = busy
-      ? '先停下本画面的开发任务'
-      : hasAlternativeB
-        ? '先挑 A/B'
-        : !digest
-          ? '缺画面说明或效果图'
-          : ''
+    const rawRedraw = isRecord(redrawJson?.[sid]) ? redrawJson[sid] : null
+    const redrawing = rawRedraw?.state === 'running'
+    const busy = redrawing || devStatus === '开发中' || devStatus === '待审查'
+    const confirmReason = redrawing
+      ? '先停下本画面的重画任务'
+      : busy
+        ? '先停下本画面的开发任务'
+        : hasAlternativeB
+          ? '先挑 A/B'
+          : !digest
+            ? '缺画面说明或效果图'
+            : ''
     const relatedAskIndices = draft.askLinks?.[sid] ?? []
     const relatedPending = relatedAskIndices.some((idx) => pendingAskIndices.has(idx))
-    const startReason = hasAlternativeB
-      ? '先挑 A/B'
-      : !confirmed
-        ? '需先确认本画面设计'
-        : relatedPending
-          ? '先在总览选完和本画面有关的待你定'
-          : !DEV_DONE.has(latestJobTopStatus) && DEV_PAUSED.has(devStatus)
-            ? devStatus
-            : devStatus === '排队中' ||
-                devStatus === '开发中' ||
-                devStatus === '待审查' ||
-                DEV_DONE.has(devStatus)
-              ? `本画面${devStatus}`
-              : ''
+    const startReason = redrawing
+      ? '重画中'
+      : hasAlternativeB
+        ? '先挑 A/B'
+        : !confirmed
+          ? '需先确认本画面设计'
+          : relatedPending
+            ? '先在总览选完和本画面有关的待你定'
+            : !DEV_DONE.has(latestJobTopStatus) && DEV_PAUSED.has(devStatus)
+              ? devStatus
+              : devStatus === '排队中' ||
+                  devStatus === '开发中' ||
+                  devStatus === '待审查' ||
+                  DEV_DONE.has(devStatus)
+                ? `本画面${devStatus}`
+                : ''
     const rawDetail =
       latest && typeof latest.job.detail === 'string' ? latest.job.detail.trim() : ''
     const detailFirstLine = rawDetail ? rawDetail.split(/\r?\n/)[0].trim().slice(0, 120) : ''
-    const rawRedraw = isRecord(redrawJson?.[sid]) ? redrawJson[sid] : null
     const lastRedraw =
       rawRedraw && typeof rawRedraw.turnId === 'string' && typeof rawRedraw.state === 'string'
         ? {
+            ...runFields(rawRedraw),
+            ...(typeof rawRedraw.detail === 'string'
+              ? { detail: rawRedraw.detail.slice(0, 500) }
+              : {}),
             turnId: rawRedraw.turnId,
             state: rawRedraw.state,
             ...(typeof rawRedraw.engine === 'string' ? { engine: rawRedraw.engine } : {}),
@@ -1261,6 +1230,8 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     if (screenDraft) {
       screenDraft.node.screenWorkflow = {
         design,
+        digestVersion: page.version,
+        devRevision: page.devRevision,
         development: devStatus,
         badge,
         confirmed,
@@ -1277,12 +1248,8 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
   }
 
   const devJobs: ProductDevelopJob[] = [...sortedJobs].reverse().map(([jid, job]) => {
-    const rawStatus = typeof job.status === 'string' ? job.status : '未开始'
     const detail = typeof job.detail === 'string' ? job.detail.trim() : ''
-    const normalizedStatus =
-      rawStatus === '需你定' && !('canResumeDraft' in job) && detail.includes('命令执行失败')
-        ? '执行失败'
-        : rawStatus
+    const normalizedStatus = normalizeJobStatus(job)
     const jobScreenIds = isRecord(job.screens) ? Object.keys(job.screens) : []
     const rawOutcomes = isRecord(job.outcomes) ? job.outcomes : {}
     const outcomes: Record<string, string> = {}
@@ -1293,27 +1260,33 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
       typeof job.label === 'string' && job.label.trim()
         ? job.label.trim()
         : jobScreenIds.join('、') || jid.slice(0, 8)
-    const isLatestForAll =
-      jobScreenIds.length > 0 &&
-      jobScreenIds.every((sid) => latestJobByScreen.get(sid)?.jobId === jid)
-    const allConfirmed =
-      jobScreenIds.length > 0 &&
-      jobScreenIds.every((sid) => screenById.get(sid)?.node.screenWorkflow?.confirmed === true)
-    const noRelatedPendingAsks = jobScreenIds.every((sid) => {
-      const linked = draft.askLinks?.[sid] ?? []
-      return !linked.some((idx) => pendingAskIndices.has(idx))
+    const retryableScreens = jobScreenIds.filter((sid) => {
+      const page = screenById.get(sid)?.node.screenWorkflow
+      return (
+        latestJobByScreen.get(sid)?.jobId === jid &&
+        page?.confirmed &&
+        !page.busy &&
+        !page.devRevision &&
+        !(draft.askLinks?.[sid] ?? []).some((idx) => pendingAskIndices.has(idx))
+      )
     })
     const canCancel =
       normalizedStatus === '排队中' ||
       normalizedStatus === '开发中' ||
       normalizedStatus === '待审查' ||
-      DEV_PAUSED.has(normalizedStatus)
+      (!job.background && DEV_PAUSED.has(normalizedStatus))
     const canRetry =
-      (DEV_PAUSED.has(normalizedStatus) || normalizedStatus === '已取消') &&
-      isLatestForAll &&
-      allConfirmed &&
-      noRelatedPendingAsks
+      (DEV_PAUSED.has(normalizedStatus) ||
+        [unreported, unknownRun, '已取消'].includes(normalizedStatus)) &&
+      (job.background
+        ? retryableScreens.length > 0
+        : jobScreenIds.length > 0 && retryableScreens.length === jobScreenIds.length)
     return {
+      ...runFields(job),
+      ...(typeof job.evidence === 'string' ? { evidence: job.evidence.slice(0, 4000) } : {}),
+      ...(typeof job.inventories === 'string'
+        ? { inventories: job.inventories.slice(0, 4000) }
+        : {}),
       jobId: jid,
       status: normalizedStatus,
       label,
@@ -1324,53 +1297,52 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
       ...(typeof job.attempt === 'number' && job.attempt >= 1 ? { attempt: job.attempt } : {}),
       ...(typeof job.requestId === 'string' ? { requestId: job.requestId } : {}),
       canCancel,
+      ...(job.background && canRetry ? { retryableScreens } : {}),
       canRetry,
     }
   })
 
   const total = screenIds.length
   const pendingAsks = pendingAskIndices.size
-  const designDone = total > 0 && confirmedCount === total && pendingAsks === 0
-  const revision = fingerprint(revisionPayload)
-  const verifiedRevision =
-    typeof devJson?.verifiedRevision === 'string' ? devJson.verifiedRevision : ''
-  const developmentDone = designDone && completedCount === total && verifiedRevision === revision
-
-  // 用例确认与最终签收（gaps 为“不适用理由”，不阻塞确认；轻量扫描核对全部自有画面与可能存在的 unassigned 块均已登记确认标记）
-  const iterateConfirmed = isRecord(iterateScreensJson?.confirmed)
-    ? iterateScreensJson.confirmed
-    : null
-  const retainedUnassigned =
-    Array.isArray(authoringJson?.retainedScreens) &&
-    authoringJson.retainedScreens.includes('unassigned')
-  const requiredBlockIds =
-    hasUnassignedGap || retainedUnassigned ? [...screenIds, 'unassigned'] : screenIds
-  const allOwnBlocksMarked =
-    requiredBlockIds.length > 0 &&
-    Boolean(iterateConfirmed) &&
-    requiredBlockIds.every((sid) => {
-      const entry = iterateConfirmed?.[sid]
-      return isRecord(entry) && typeof entry.digest === 'string' && entry.digest.length > 0
-    })
-  const casesPreConfirmed = designDone && casesCount > 0 && allOwnBlocksMarked
-  const casesConfirmed = developmentDone && casesPreConfirmed
-  const casesStatus = typeof authoringJson?.status === 'string' ? authoringJson.status : undefined
+  const iterateState = iterateScreensJson ?? {}
+  const { snapshot: cases, gaps } = projectCases({
+    featurePath: draft.node.path,
+    featureId: draft.node.id ?? '',
+    featureName: draft.node.name,
+    nodeData,
+    reviewJson: reviewJson ?? {},
+    devJson: devJson ?? {},
+    authoring: authoringJson ?? {},
+    iterateState,
+    ownScreens: screenIds,
+    pages,
+    caseTexts,
+    indexText,
+    strictRead: false,
+    issues: [],
+  })
+  const { designDone, developmentDone, stationPassed: casesConfirmed } = cases
+  const casesStatus = cases.authoringStatus
   const iterateStatus =
     typeof iterateStationJson?.status === 'string' ? iterateStationJson.status : undefined
-  const rawFinal = iterateScreensJson?.final
-  const finalRev =
-    typeof rawFinal === 'string'
-      ? rawFinal.trim()
-      : isRecord(rawFinal) && typeof rawFinal.revision === 'string'
-        ? rawFinal.revision.trim()
-        : ''
-  const finalMeta = isRecord(iterateScreensJson?.finalMeta) ? iterateScreensJson.finalMeta : null
-  const finalDevRev =
-    finalMeta && typeof finalMeta.devRevision === 'string' ? finalMeta.devRevision : ''
-  const finalDevMatches = !finalDevRev || finalDevRev === revision
-  const finalSigned = Boolean(
-    developmentDone && casesConfirmed && finalRev.length > 0 && finalDevMatches,
+  // 未签收时不扫描实测证据。已有签收必须复用第四站完整门禁核验。
+  const checkEvidence = !!(iterateState.final || iterateState.screenSignoffs)
+  const iteration = await projectIterate(
+    cases,
+    iterateState,
+    checkEvidence ? evidence : null,
+    false,
   )
+  const finalSigned = iteration.accepted
+  let signedScreens = 0
+  for (const block of iteration.blocks) {
+    const workflow = screenById.get(block.screenId)?.node.screenWorkflow
+    if (!workflow) continue
+    workflow.productRound = block.productRound
+    workflow.casesConfirmed = block.casesConfirmed
+    workflow.finalSigned = block.accepted
+    if (block.accepted) signedScreens++
+  }
 
   let badgeText: string
   let badgeTone: ProductFeatureWorkflow['badgeTone']
@@ -1393,12 +1365,17 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     pendingAsks,
     designDone,
     developmentDone,
-    casesCount,
-    gapsCount,
+    casesCount: cases.totalCases,
+    gapsCount: gaps.length,
+    productRound: iteration.productRound,
+    signedScreens,
+    iterateJobs: iteration.jobs,
     casesConfirmed,
-    ...(casesPreConfirmed && !casesConfirmed ? { casesPreConfirmed: true } : {}),
+    caseRun: cases.caseRun,
     ...(casesStatus ? { casesStatus } : {}),
-    ...(iterateStatus ? { iterateStatus } : {}),
+    ...(iterateStatus
+      ? { iterateStatus: iterateStatus === '已验收' && !finalSigned ? '待验收' : iterateStatus }
+      : {}),
     finalSigned,
     badgeText,
     badgeTone,

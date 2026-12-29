@@ -12,7 +12,11 @@ import { WaitGraph, type WaitLease, type WaitNode } from '../session-delegation/
 import { DelegationRecords } from '../session-delegation/records'
 import { randomUUID } from 'node:crypto'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
-import { toLocalRuntimeBinding } from '../../shared/ipc/agent-session-open'
+import {
+  MAX_AGENT_OPEN_SESSION_PROMPT_CHARS,
+  MAX_AGENT_OPEN_SESSION_TITLE_CHARS,
+  toLocalRuntimeBinding,
+} from '../../shared/ipc/agent-session-open'
 import type { AgentBridge } from './agent-bridge'
 import type { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import type { SessionWorktreeRegistry } from '../session-delegation/session-worktrees'
@@ -216,6 +220,7 @@ export class SessionOpenCoordinator {
     path: string,
     source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
   ) {
+    if (source.kind === 'ui-background') throw Error('请从原任务显式重试后台派发')
     if (source.kind === 'wake') {
       this.wake.guard.waking(id, turn)
       return { confirm: () => {}, release: () => this.wake.guard.ended(id, turn) }
@@ -354,6 +359,61 @@ export class SessionOpenCoordinator {
         message: error instanceof Error ? error.message : '会话启动失败',
       }
     }
+  }
+
+  // UI actions have no parent turn. Only main issues the new thread and run ids.
+  async startBackgroundSession(
+    path: string,
+    title: string,
+    prompt: string,
+    bind: (conversationId: string, runId: string) => void,
+  ) {
+    const requestId = randomUUID()
+    const conversationId = 'agent-' + requestId
+    const runId = 'run-' + randomUUID()
+    if (!prompt.trim() || prompt.length > MAX_AGENT_OPEN_SESSION_PROMPT_CHARS)
+      throw Error('后台任务指令为空或过长，请缩小派发范围')
+    title = title.slice(0, MAX_AGENT_OPEN_SESSION_TITLE_CHARS)
+    const result = await this.open(
+      {
+        workspaceKind: 'local',
+        workspaceKey: path,
+        sourceConversationId: 'ui-background',
+        title,
+        prompt,
+        send: true,
+        focus: false,
+      },
+      requestId,
+    )
+    if (!result.ok || result.sessionId !== conversationId)
+      throw Error(result.message || '后台会话创建失败或身份不符')
+    bind(conversationId, runId)
+    const actual = await this.startLocalRun(
+      conversationId,
+      path,
+      prompt,
+      { runId, sessionId: null },
+      { kind: 'ui-background' },
+      title,
+    )
+    if (actual !== runId) throw Error('后台运行标识不符')
+    return { conversationId, runId }
+  }
+
+  backgroundStatus(path: string, id: string, runId: string) {
+    const run = this.options.state?.()?.getRun(id, runId)
+    return run?.workspaceKey === path ? run.status : undefined
+  }
+
+  async stopBackgroundSession(path: string, id: string, runId: string) {
+    const bridge = this.options.bridge?.()
+    const state = this.backgroundStatus(path, id, runId)
+    if (!bridge || !state) throw Error('无法核对后台运行归属')
+    if (state !== 'running' && state !== 'cancelling') return
+    const stopped = await bridge.abort(id, runId, true)
+    if (!stopped.accepted || this.options.state?.()?.getActiveRun(id)?.runId === runId)
+      throw Error(stopped.error || '后台任务尚未停止，请重试')
   }
 
   async startLocalRun(

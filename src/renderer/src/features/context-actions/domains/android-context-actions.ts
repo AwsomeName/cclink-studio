@@ -1,3 +1,14 @@
+import {
+  importAgentImageFiles,
+  MAX_AGENT_IMAGES,
+} from '../../agent-conversations/image-attachments'
+import { useAndroidStore } from '../../../stores/android-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
+import { useAgentStore } from '../../../stores/agent-store'
+import { useUIStore } from '../../../stores/ui-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
+import { currentConversationReason } from './tab-conversation-actions'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Command } from '../../../stores/command-store'
 import { useTabStore } from '../../../stores/tab-store'
@@ -13,12 +24,82 @@ function resolveAndroid(context?: CommandContext) {
   const target = androidTarget(context)
   const tab = target ? useTabStore.getState().tabs.find((item) => item.id === target.tabId) : null
   const surface = target ? getAndroidContextSurface(target.tabId) : null
-  if (!target || !tab || tab.type !== 'android' || !surface) return null
+  if (
+    !target ||
+    !tab ||
+    !surface ||
+    useTabStore.getState().activeTabId !== tab.id ||
+    surface.serial !== target.serial ||
+    target.serial !== useAndroidStore.getState().activeSerial ||
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== target.workspaceKey
+  )
+    return null
   return { target, surface }
+}
+
+function attachmentReason(context?: CommandContext) {
+  const resolved = resolveAndroid(context)
+  if (!resolved?.target.available || !resolved.target.serial) return '未连接真机'
+  return currentConversationReason()
+}
+
+async function attach(context: CommandContext | undefined, capture: boolean) {
+  const resolved = resolveAndroid(context)
+  const reason = attachmentReason(context)
+  if (!resolved || reason) throw Error(reason || '设备已变化')
+  const id = useAgentStore.getState().activeConversationId
+  const frame = capture ? await window.cclinkStudio.android.screenshot() : undefined
+  const images = frame
+    ? await importAgentImageFiles([
+        new File([Uint8Array.from(atob(frame.image), (c) => c.charCodeAt(0))], 'Android.png', {
+          type: frame.mimeType,
+        }),
+      ])
+    : undefined
+  const store = useAgentStore.getState()
+  if (
+    id !== store.activeConversationId ||
+    attachmentReason(context) ||
+    resolveAndroid(context)?.surface !== resolved.surface
+  )
+    throw Error('设备或会话已切换，请重新挂载')
+  if (images) {
+    if (!images.attachments.length) throw Error(images.errors[0] || '未取得真机截图')
+    if ((store.conversations[id].pendingImages?.length ?? 0) >= MAX_AGENT_IMAGES)
+      throw Error('当前会话图片已满，请先移除一张')
+    store.addPendingImages(images.attachments, id)
+  } else {
+    const { tabId, serial } = resolved.target
+    store.addMountedResource(
+      {
+        id: 'android:' + tabId,
+        kind: 'android',
+        label: 'Android 真机 · ' + serial,
+        detail: '当前真机',
+        ref: { type: 'android', tabId },
+      },
+      id,
+    )
+  }
+  useUIStore.getState().setAgentPanelMode('right', 'user')
+  revealAgentChatAndFocus({ conversationId: id })
 }
 
 export function createAndroidContextCommands(): Command[] {
   return [
+    ...[true, false].map(
+      (capture): Command => ({
+        id: capture ? 'android.captureFrame' : 'android.attachDevice',
+        label: capture ? '抓当前真机帧发送到当前会话' : '挂载 Android 真机设备上下文',
+        category: 'Android',
+        contextOnly: true,
+        enabled: (context) => {
+          const reason = attachmentReason(context)
+          return { enabled: !reason, reason }
+        },
+        action: (context) => attach(context, capture),
+      }),
+    ),
     {
       id: 'android.connectDisplay',
       label: '连接设备画面',
@@ -91,6 +172,20 @@ export function createAndroidContextCommands(): Command[] {
 }
 
 export const androidMenuContributions: MenuContribution[] = [
+  {
+    id: 'android.frame',
+    targetKinds: ['android'],
+    group: '00.session',
+    order: 10,
+    commandId: 'android.captureFrame',
+  },
+  {
+    id: 'android.device',
+    targetKinds: ['android'],
+    group: '00.session',
+    order: 20,
+    commandId: 'android.attachDevice',
+  },
   {
     id: 'android.connect',
     targetKinds: ['android'],

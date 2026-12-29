@@ -188,6 +188,7 @@ export type ContextTarget =
     }
   | {
       kind: 'android'
+      serial?: string | null
       workspaceKey: string | null
       tabId: string
       available: boolean
