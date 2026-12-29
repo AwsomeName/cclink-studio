@@ -16,7 +16,7 @@ import { createRoot } from 'react-dom/client'
 import type { Tab } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
 import { describe, it, expect, vi } from 'vitest'
-import { splitHitLine } from '../../components/workbench/source-text-surface'
+import { SourceTextArea, splitHitLine } from '../../components/workbench/source-text-surface'
 import { RemoteFileViewer } from '../cclink-remote/RemoteFileViewer'
 describe('read-only search location', () => {
   it('marks only the requested one-based line and preserves the original text', () => {
@@ -24,6 +24,33 @@ describe('read-only search location', () => {
     expect(splitHitLine('x', 1)).toEqual(['', 'x', ''])
     expect(splitHitLine('x', 2)).toBeNull()
   })
+})
+
+it('selects only the file text with select-all in read-only source', () => {
+  vi.stubGlobal('React', React)
+  const el = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(el)
+  act(() =>
+    root.render(
+      <>
+        <p>toolbar</p>
+        <SourceTextArea readOnly value={'const a = 1\nconst b = 2'} aria-label="源码" />
+      </>,
+    ),
+  )
+  const area = el.querySelector('[role="textbox"]')!
+  const press = new KeyboardEvent('keydown', {
+    key: 'a',
+    metaKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => void area.dispatchEvent(press))
+  expect(press.defaultPrevented).toBe(true)
+  expect(window.getSelection()?.toString()).toBe('const a = 1\nconst b = 2')
+  act(() => root.unmount())
+  el.remove()
+  vi.unstubAllGlobals()
 })
 
 it('moves an existing read-only file tab to the next chosen hit', () => {

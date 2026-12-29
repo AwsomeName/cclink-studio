@@ -56,6 +56,13 @@ export function SourceTextArea({
         aria-label={props['aria-label']}
         className={className}
         style={{ ...style, margin: 0, overflow: 'auto' }}
+        onKeyDown={(event) => {
+          // A <pre> has no native text scope, so select-all would cover the whole window.
+          if (event.key.toLowerCase() !== 'a' || !(event.metaKey || event.ctrlKey)) return
+          if (event.shiftKey || event.altKey) return
+          event.preventDefault()
+          window.getSelection()?.selectAllChildren(event.currentTarget)
+        }}
       >
         {highlight ? (
           <>

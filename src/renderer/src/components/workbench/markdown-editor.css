@@ -88,6 +88,8 @@ img.ProseMirror-separator {
   line-height: 1.6;
   tab-size: 2;
   white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .source-text-area.no-wrap {
