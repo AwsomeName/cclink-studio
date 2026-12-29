@@ -4,6 +4,8 @@ import {
   type CodexHostSessionSummary,
 } from '@shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useUIStore } from '../../stores/ui-store'
+import { sessionPinKey } from '../agent-conversations/session-pins'
 import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
 import {
   projectSessions,
@@ -80,13 +82,24 @@ export function codexHostNodes(
   })
 }
 
+export function projectCodexHostSessions(
+  ref: RemoteWorkspaceRef,
+  nodes: CodexHostNode[],
+  marks: Record<string, number>,
+) {
+  return projectSessions(
+    nodes.map((node) => ({ ...node, independentAt: marks[sessionPinKey(ref, node.id)] })),
+  )
+}
+
 /** The same projection the lists show, for commands that run outside a component. */
 export function currentCodexHostSessions(
   ref: RemoteWorkspaceRef,
 ): SessionProjection<CodexHostNode> {
   const state = useCodexHostSessionStore.getState()
   const entry = codexHostWorkspaceEntry(state, ref)
-  return projectSessions(
+  return projectCodexHostSessions(
+    ref,
     codexHostNodes(
       entry?.data?.sessions ?? [],
       state,
@@ -94,6 +107,7 @@ export function currentCodexHostSessions(
       entry?.selectedSessionId,
       activeTabSessionId(useTabStore.getState(), ref),
     ),
+    useUIStore.getState().independentSessions,
   )
 }
 

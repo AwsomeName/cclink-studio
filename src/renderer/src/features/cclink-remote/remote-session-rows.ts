@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useClearArchivedPins } from '../agent-conversations/session-pins'
+import { useClearArchivedMarks } from '../agent-conversations/session-pins'
 import { lastUserMessageAt, sessionSortTime } from '../agent-conversations/session-order'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { CclinkRemoteSession } from '@shared/cclink'
@@ -46,7 +46,7 @@ export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
     [sessions, ref],
   )
   const archivedSessions = useMemo(() => scoped.filter((s) => s.status === 'archived'), [scoped])
-  useClearArchivedPins(ref, archivedSessions)
+  useClearArchivedMarks(ref, archivedSessions)
   const rows = scoped.map((session) => {
     const badge = remoteSessionBadge({ messages, remoteMessageQueues }, ref, session)
     const archived = session.status === 'archived'

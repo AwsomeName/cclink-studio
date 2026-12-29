@@ -3,6 +3,8 @@ import {
   IconArrowRight,
   IconClipboard,
   IconHistory,
+  IconLevelUp,
+  IconLevelDown,
   IconPanelRight,
   IconPin,
   IconPencil,
@@ -22,6 +24,8 @@ export const sessionCommands = {
   thread: {
     open: 'agent.openConversation',
     pin: 'agent.toggleSessionPin',
+    promote: 'agent.promoteSession',
+    putBack: 'agent.returnSessionToParent',
     tab: 'agent.openConversationInWorkbench',
     stop: 'agent.stopConversationRun',
     rename: 'agent.renameConversation',
@@ -40,6 +44,8 @@ export const sessionCommands = {
   'codexhost-thread': {
     open: 'codexHost.openConversation',
     pin: 'codexHost.toggleSessionPin',
+    promote: 'codexHost.promoteSession',
+    putBack: 'codexHost.returnSessionToParent',
     stop: 'codexHost.stopConversation',
     rename: 'codexHost.renameConversation',
     archive: 'codexHost.archiveConversation',
@@ -86,6 +92,10 @@ export function sessionMenu(
   )
   add('open', commands.open, '10-open', 10, IconArrowRight)
   add('pin', commands.pin, '10-open', 15, IconPin)
+  if ('promote' in commands) {
+    add('promote', commands.promote, '10-open', 16, IconLevelUp)
+    add('put-back', commands.putBack, '10-open', 16, IconLevelDown)
+  }
   if ('tab' in commands)
     add('open-in-workbench', commands.tab, '10-open', 20, IconPanelRight, { icon: '▣' })
   if ('restore' in commands)

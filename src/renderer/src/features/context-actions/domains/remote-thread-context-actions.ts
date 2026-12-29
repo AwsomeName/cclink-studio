@@ -1,6 +1,6 @@
 import { trackConversationEntry } from '../../agent-conversations/conversation-entry'
 import { sessionPinCommand } from './session-pin-command'
-import { clearSessionPin, preparePinArchive } from '../../agent-conversations/session-pins'
+import { clearSessionMarks, prepareMarkArchive } from '../../agent-conversations/session-pins'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { Command } from '../../../stores/command-store'
 import { useCclinkStore } from '../../../stores/cclink-store'
@@ -68,7 +68,7 @@ export async function deleteConfirmedRemoteThread(context: CommandContext) {
   const workspace = captureActiveWorkspaceTarget()
   const deleted = await useCclinkStore.getState().deleteSession(ref, target.sessionId)
   if (!deleted) throw new Error(useCclinkStore.getState().error || '远程会话删除失败')
-  clearSessionPin(workspace, target.sessionId)
+  clearSessionMarks(workspace, target.sessionId)
   closeSessionTabs(target)
 }
 
@@ -171,10 +171,10 @@ export function createRemoteThreadContextCommands(): Command[] {
         const workspace = captureActiveWorkspaceTarget()
         const store = useCclinkStore.getState()
         const selected = store.selectedSessionId === session.id
-        const finishPinArchive = preparePinArchive(workspace, session)
+        const finishMarkArchive = prepareMarkArchive(workspace, session)
         if (!(await store.setSessionArchived(session.id, true)))
           throw new Error(useCclinkStore.getState().error || '归档失败')
-        const restorePin = finishPinArchive()
+        const restoreMarks = finishMarkArchive()
         const reopen = closeSessionTabs(target)
         if (!inDock(context)) return
         const fallback = useCclinkStore.getState().selectedSessionId
@@ -200,7 +200,7 @@ export function createRemoteThreadContextCommands(): Command[] {
               store.selectSession(session.id)
           },
           reopen && (() => reopen(() => openRemoteConversationInWorkbench(session.id, ref))),
-          restorePin,
+          restoreMarks,
         )
       },
     },

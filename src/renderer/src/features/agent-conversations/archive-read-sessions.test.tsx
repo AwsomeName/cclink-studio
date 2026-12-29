@@ -229,6 +229,67 @@ describe('archive read sessions', () => {
     expect(useAgentStore.getState().conversations['old-unread'].viewedCompletionAt).toBe(0)
   })
 
+  it('archives a parent separately, keeps today’s independent unread task and restores old marks on undo', async () => {
+    const today = new Date().setHours(0, 0, 0, 0)
+    const unread = {
+      delegationParentId: 'parent',
+      runStatus: 'completed' as const,
+      lastRunEventAt: today + 5,
+      viewedCompletionAt: 0,
+      createdAt: today,
+    }
+    seedLocal(
+      'active',
+      { id: 'active' },
+      { id: 'parent' },
+      { id: 'kept', ...unread },
+      { id: 'ordinary', ...unread },
+      { id: 'old', ...unread, createdAt: today - 1 },
+    )
+    const key = (id: string) => sessionPinKey(localWorkspace, id)
+    useUIStore.getState().setIndependentSessions([key('kept'), key('old')], 42)
+    mountDock(localWorkspace)
+    await click('.dock-archive-read')
+    const archived = () =>
+      Object.values(useAgentStore.getState().conversations)
+        .filter((c) => c.archivedAt)
+        .map((c) => c.id)
+        .sort()
+    expect(archived()).toEqual(['old', 'ordinary', 'parent'])
+    expect(useUIStore.getState().independentSessions).toEqual({ [key('kept')]: 42 })
+    await act(async () => {
+      useToastStore.getState().action!.run()
+    })
+    expect(archived()).toEqual([])
+    expect(useUIStore.getState().independentSessions[key('old')]).toBe(42)
+    expect(bySelector('[data-conversation-id="old"]')?.closest('.depth-1')).toBeNull()
+  })
+
+  it('rechecks an unread delegation promoted after selection before writing', async () => {
+    const now = Date.now()
+    seedLocal(
+      'p',
+      { id: 'p' },
+      {
+        id: 'task',
+        delegationParentId: 'p',
+        createdAt: now,
+        runStatus: 'completed',
+        lastRunEventAt: now,
+        viewedCompletionAt: 0,
+      },
+    )
+    useWorkspaceStore.getState().commitActiveWorkspace(localWorkspace)
+    const target = {
+      kind: 'thread' as const,
+      workspaceKey: localWorkspace.path,
+      conversationId: 'task',
+    }
+    useUIStore.getState().setIndependentSessions([sessionPinKey(localWorkspace, 'task')], now)
+    expect(await archiveReadSessions([target])).toEqual({ archived: 0, failed: 0 })
+    expect(useAgentStore.getState().conversations.task.archivedAt).toBeFalsy()
+  })
+
   it('hides the button when the dock is collapsed', () => {
     seedLocal('', { id: 'read-1', title: '已读一', updatedAt: 20 })
     useUIStore.setState({ leftSessionsExpanded: false })
@@ -460,6 +521,25 @@ describe('archive read sessions', () => {
       })
     return { calls, changeStamp, undo, store }
   }
+
+  it.each([undefined, '+g'])(
+    'restores all independent handoff marks on undo or rollback (%s)',
+    async (fail) => {
+      const { calls, undo } = mountFourLevels(fail)
+      const keys = ['old', 'g'].map((id) => sessionPinKey(hostWorkspace, id))
+      act(() => useUIStore.getState().setIndependentSessions(keys, 33))
+      await click('.dock-archive-read')
+      expect(calls).toContain('+old')
+      expect(calls).toContain('+g')
+      if (!fail) {
+        expect(useUIStore.getState().independentSessions).toEqual({})
+        await undo()
+      }
+      expect(calls).toContain('-old')
+      expect(keys.map((key) => useUIStore.getState().independentSessions[key])).toEqual([33, 33])
+      expect(bySelector('[data-conversation-id="g"]')?.closest('.depth-1')).toBeNull()
+    },
+  )
 
   it('archives four levels postorder and restores parents first, leaving pre-archived segments alone', async () => {
     const { calls, changeStamp, undo } = mountFourLevels()

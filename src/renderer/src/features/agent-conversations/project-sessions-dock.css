@@ -294,6 +294,17 @@
   background: none;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .dock-session-row.just-moved {
+    animation: dock-session-moved 1.1s ease-out;
+  }
+  @keyframes dock-session-moved {
+    from {
+      box-shadow: inset 0 0 0 2px var(--dock-running);
+    }
+    to {
+      box-shadow: inset 0 0 0 2px transparent;
+    }
+  }
   .dock-track.running i {
     animation: dock-spin 1.6s linear infinite;
   }

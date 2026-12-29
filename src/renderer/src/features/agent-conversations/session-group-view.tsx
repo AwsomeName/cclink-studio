@@ -4,6 +4,7 @@ import { IconChevronDown, IconChevronRight } from '../../components/common/Icons
 import {
   delegationSummary,
   opensByDefault,
+  independentText,
   orphanText,
   projectSessions,
   sessionAncestors,
@@ -13,16 +14,29 @@ import {
   type SessionNode,
   type SessionRelation,
 } from './session-groups'
+import type { useSessionMarks } from './session-pins'
 import './session-groups.css'
+
+let moveTimer: ReturnType<typeof setTimeout> | undefined
 
 /** What the user folded or opened, by the first segment's id; both lists of a project agree. */
 export const useSessionGroupExpansion = create<{
   expanded: Record<string, boolean>
+  moved?: string
+  markMoved: (key: string) => void
   lastSide?: string
   lastTab?: string
   setExpanded: (key: string, value: boolean) => void
 }>((set) => ({
   expanded: {},
+  markMoved: (key) => {
+    clearTimeout(moveTimer)
+    set({ moved: key })
+    moveTimer = setTimeout(
+      () => set((state) => (state.moved === key ? { moved: undefined } : state)),
+      1200,
+    )
+  },
   setExpanded: (key, value) => set((state) => ({ expanded: { ...state.expanded, [key]: value } })),
 }))
 
@@ -41,8 +55,18 @@ export function revealSession(session: LogicalSession) {
 
 /** Observe the unfiltered selection once across both lists. Redraws and opening the
  * second list must not undo a manual fold of an already active conversation. */
-export function useSessionProjection<T extends SessionNode>(rows: readonly T[]) {
-  const projection = projectSessions(rows)
+export function useSessionProjection<T extends SessionNode>(
+  rows: readonly T[],
+  marks: ReturnType<typeof useSessionMarks>,
+) {
+  // An archived segment can still supply the mark for a live handoff.
+  const projection = projectSessions<T>(
+    rows.map((row) => ({
+      ...row,
+      pinOrder: row.archived ? 0 : marks.order(row),
+      independentAt: marks.independentAt(row),
+    })),
+  )
   useLayoutEffect(() => {
     for (const source of ['active', 'activeTab'] as const) {
       const row = rows.find((item) => item[source] && !item.archived)
@@ -116,6 +140,7 @@ function relationSlots(session: LogicalSession): SessionRowSlots {
   const detail = [
     parent && '由「' + parent.row.title + '」派生给 ' + relation?.label,
     orphan && orphanText(orphan),
+    session.independent && independentText(session.independent),
     branch && '从较早一段继续的分支',
     session.segments.length > 1 && '接手 ' + line,
     relation?.worktree && 'worktree ' + relation.worktree,

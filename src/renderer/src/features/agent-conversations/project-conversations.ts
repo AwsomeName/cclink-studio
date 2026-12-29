@@ -1,4 +1,4 @@
-import { useClearArchivedPins, sessionPinKey } from './session-pins'
+import { useClearArchivedMarks, sessionPinKey } from './session-pins'
 import { revealSettingsAgent, useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -110,7 +110,7 @@ export function useProjectSessions(workspace: WorkspaceRef, source?: string) {
     () => projectConversationGroups(order, conversations, workspace, source),
     [order, conversations, workspace, source],
   )
-  useClearArchivedPins(workspace, workspace.kind === 'remote' ? [] : groups.closed)
+  useClearArchivedMarks(workspace, workspace.kind === 'remote' ? [] : groups.closed)
   return { groups, active, activeId: active?.id ?? '', pending }
 }
 
@@ -201,7 +201,9 @@ export function bindUnassignedConversations(workspace: WorkspaceRef, source: str
   for (const chat of [...current, ...closed]) {
     const key = sessionPinKey(workspace, chat.id)
     const pin = ui.sessionPins[key]
+    const at = ui.independentSessions[key]
     if (
+      !at &&
       !pin &&
       !chat.archivedAt &&
       chat.title === '新会话' &&
@@ -222,6 +224,10 @@ export function bindUnassignedConversations(workspace: WorkspaceRef, source: str
           ? { ...item, reference: { ...item.reference, source } }
           : item,
       ),
+    }
+    if (at) {
+      ui.setIndependentSessions([sessionPinKey(workspace, chat.id, source)], at)
+      ui.setIndependentSessions([key], null)
     }
     if (pin) {
       ui.setSessionPin(sessionPinKey(workspace, chat.id, source), pin)

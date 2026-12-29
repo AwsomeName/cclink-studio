@@ -19,7 +19,7 @@ import {
   type SessionRowSlots,
 } from './session-group-view'
 import { ArchiveReadSessionsButton } from './archive-read-sessions'
-import { useSessionPins } from './session-pins'
+import { useSessionMarks } from './session-pins'
 import {
   formatRelativeSessionTime,
   SessionSidebarRow,
@@ -83,7 +83,7 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
   const activityFilter = useUIStore((state) => state.sessionActivityFilter)
   const archivedOnly = useUIStore((state) => state.agentArchivedOnly) && !activityFilter
   const [query, setQuery] = useState('')
-  const pins = useSessionPins(workspaceRef, source)
+  const marks = useSessionMarks(workspaceRef, source)
   const scroll = useRef<HTMLDivElement>(null)
   const scrollKey = JSON.stringify([workspaceRefKey(workspaceRef), source])
   useLayoutEffect(() => {
@@ -91,9 +91,7 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
       scroll.current.scrollTop = activityFilter ? 0 : (scrollPositions.get(scrollKey) ?? 0)
   }, [scrollKey, activityFilter])
 
-  const { groups, sessions } = useSessionProjection(
-    rows.map((row) => ({ ...row, pinOrder: row.archived ? 0 : pins.order(row) })),
-  )
+  const { groups, sessions } = useSessionProjection(rows, marks)
   // The session on screen needs no reminder, so neither the count nor the filter includes it.
   const counts = countBadges(sessions.filter((session) => !session.archived && !session.active))
   const unarchivedGroups = groups.filter((group) => !group.root.archived)
@@ -205,7 +203,7 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
 }
 
 function ProjectSessionItem({
-  session: { row, badge, active, archived, sortedAt, pinOrder },
+  session: { row, badge, active, archived, sortedAt, pinOrder, segments },
   slots,
   details,
 }: {
@@ -238,6 +236,7 @@ function ProjectSessionItem({
     <SessionListRow slots={slots}>
       <ManagedSessionRow
         sessionId={row.id}
+        segmentIds={segments.map((node) => node.id)}
         hubSource={row.hubSource}
         title={row.title}
         annotation={details.annotation}

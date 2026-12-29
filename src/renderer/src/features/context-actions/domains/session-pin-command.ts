@@ -7,6 +7,18 @@ import { sessionPinKey, toggleSessionPin } from '../../agent-conversations/sessi
 import type { CommandContext } from '../context-target'
 import { sessionCommands, type SessionTarget } from './session-menu'
 
+export function sessionMarkWorkspace(kind: SessionTarget['kind'], context: CommandContext) {
+  const { activeWorkspaceRef: ref, committing } = useWorkspaceStore.getState()
+  if (
+    context.target?.kind !== kind ||
+    context.target.workspaceKey !== workspaceRefKey(ref) ||
+    committing ||
+    isWorkspaceStateRestoring()
+  )
+    return null
+  return ref
+}
+
 export function sessionPinCommand(
   kind: SessionTarget['kind'],
   resolve: (
@@ -15,15 +27,9 @@ export function sessionPinCommand(
 ): Command {
   /** The session's own key first, then those of the segments it went on from. */
   function keys(context?: CommandContext) {
-    const { activeWorkspaceRef: ref, committing } = useWorkspaceStore.getState()
-    if (
-      !context ||
-      context.target?.kind !== kind ||
-      context.target.workspaceKey !== workspaceRefKey(ref) ||
-      committing ||
-      isWorkspaceStateRestoring()
-    )
-      return null
+    if (!context) return null
+    const ref = sessionMarkWorkspace(kind, context)
+    if (!ref) return null
     const session = resolve(context)
     return (
       session &&

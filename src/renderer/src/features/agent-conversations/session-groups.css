@@ -241,6 +241,19 @@
   white-space: nowrap;
   cursor: pointer;
 }
+.session-relations > div > .session-independent {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.session-relations .session-relation-action {
+  color: var(--dock-running, #78b3ff);
+  white-space: normal;
+  height: auto;
+  min-height: 23px;
+}
+[data-theme='light'] .session-relations .session-relation-action {
+  color: var(--dock-running, #0061ad);
+}
 .session-relations button:hover {
   background: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }

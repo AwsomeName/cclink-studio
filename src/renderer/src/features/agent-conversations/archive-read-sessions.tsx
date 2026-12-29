@@ -42,7 +42,7 @@ import type { SessionRowActions } from './local-session-sidebar'
 import { selectedProjectConversation } from './project-conversations'
 import type { LogicalSession, SessionGroup, SessionNode } from './session-groups'
 import { localSessionSortTime } from './session-order'
-import { sessionPinKey } from './session-pins'
+import { prepareMarkArchive, sessionPinKey } from './session-pins'
 import { useToday } from './session-sidebar-primitives'
 
 type ArchiveCandidate = SessionNode & {
@@ -119,7 +119,8 @@ function canArchiveUnread(delegated: boolean, sortedAt: number, now = new Date()
 function isBadgeArchivable(session: LogicalSession<ArchiveCandidate>, now?: Date): boolean {
   if (session.badge === null) return true
   if (session.badge !== '新完成') return false
-  const delegated = session.segments.some((node) => node.relation?.delegation)
+  const delegated =
+    !session.independent && session.segments.some((node) => node.relation?.delegation)
   return canArchiveUnread(delegated, session.sortedAt, now)
 }
 
@@ -199,31 +200,39 @@ async function archiveSingleReadTarget(
       (item.hubSource ?? undefined) !== (hubScope ?? undefined)
     )
       return { status: 'skipped' }
+    const key = sessionPinKey(workspace.ref, item.id, item.hubSource)
+    const { sessionPins, independentSessions } = useUIStore.getState()
     if (
+      sessionPins[key] ||
       conversationBusyStatus(item, state.pendingConfirmations) ||
       (unseenCompletionAt(item) &&
-        !canArchiveUnread(Boolean(item.delegationParentId), localSessionSortTime(item))) ||
+        !canArchiveUnread(
+          Boolean(item.delegationParentId && !independentSessions[key]),
+          localSessionSortTime(item),
+        )) ||
       selectedProjectConversation(state, workspace.ref, item.hubSource ?? undefined)?.id === item.id
     )
       return { status: 'skipped' }
-    if (useUIStore.getState().sessionPins[sessionPinKey(workspace.ref, item.id, item.hubSource)])
-      return { status: 'skipped' }
 
+    const finish = prepareMarkArchive(workspace, item)
     const { id, updatedAt } = item
     await useAgentStore.getState().archiveConversation(id)
     const archivedAt = useAgentStore.getState().conversations[id]?.archivedAt
     if (!archivedAt) return { status: 'skipped' }
+    const restoreMarks = finish()
     const reopen = closeSessionTabs(target)
     return {
       status: 'archived',
       closedTab: Boolean(reopen),
       undo: {
-        restore: () =>
-          useAgentStore.getState().restoreArchivedConversation(id, {
+        restore: async () => {
+          await useAgentStore.getState().restoreArchivedConversation(id, {
             archivedAt,
             updatedAt,
             activate: false,
-          }),
+          })
+          restoreMarks?.()
+        },
         reopen: reopen ? () => reopen(() => openConversationInWorkbench(id)) : undefined,
       },
     }
@@ -259,6 +268,10 @@ async function archiveSingleReadTarget(
     const stillCurrent = () => isWorkspaceTargetCurrent(workspace) && currentHubScope() === hubScope
     const parentId = logical.parent?.row.id
     const stamps = new Map<string, number>()
+    const finish = new Map(
+      logical.segments.map((node) => [node.id, prepareMarkArchive(workspace, node)]),
+    )
+    const restoreMarks = new Map<string, () => void>()
     const currentSegment = (id: string) =>
       codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.data?.sessions.find(
         (item) => item.id === id,
@@ -277,6 +290,7 @@ async function archiveSingleReadTarget(
       await setCodexHostSessionArchived(ref, sessionId, false, [...stamps.keys()], (id) => {
         const restored = currentSegment(id)
         if (!stillCurrent() || !restored || restored.archivedAt) throw new Error('恢复结果未确认')
+        restoreMarks.get(id)?.()
         stamps.delete(id)
         checkStamps()
       })
@@ -292,6 +306,8 @@ async function archiveSingleReadTarget(
           const stamp = currentSegment(id)?.archivedAt
           if (!stamp) throw new Error('归档结果未确认')
           stamps.set(id, stamp)
+          const undo = finish.get(id)?.()
+          if (undo) restoreMarks.set(id, undo)
           if (id !== sessionId && (!stillCurrent() || liveTarget()?.key !== logical.key))
             throw new Error('归档期间会话状态已变化')
         },

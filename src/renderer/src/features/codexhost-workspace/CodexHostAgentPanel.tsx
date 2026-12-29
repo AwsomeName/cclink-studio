@@ -5,8 +5,8 @@ import { hostBranches } from './codexhost-branches'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { useToastStore } from '../../components/common/Toast'
 import { useHandoffTimeline } from './HostHandoff'
-import { codexHostNodes } from './codexhost-session-nodes'
-import { projectSessions } from '../agent-conversations/session-groups'
+import { codexHostNodes, projectCodexHostSessions } from './codexhost-session-nodes'
+import { useUIStore } from '../../stores/ui-store'
 import { SessionRelationStrip } from '../agent-conversations/session-relation-strip'
 import { CodexHostSlotMenu, sameProposal, type HostHandoffProposal } from './CodexHostSlotMenu'
 import { openRemoteConversationInWorkbench } from '../agent-conversations/conversation-workbench'
@@ -133,7 +133,7 @@ export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef, pinned = fal
 }
 
 /** Subscribes on its own: another session's progress must not redraw the whole conversation. */
-function CodexHostSessionRelations({
+export function CodexHostSessionRelations({
   workspaceRef,
   sessionId,
   onOpen,
@@ -146,19 +146,29 @@ function CodexHostSessionRelations({
   const link = useCodexHostSessionStore((state) => state.links[workspaceRef.endpointId])
   const activities = useCodexHostSessionStore((state) => state.activities)
   const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
+  const marks = useUIStore((state) => state.independentSessions)
   const projection = useMemo(
     () =>
-      projectSessions(
+      projectCodexHostSessions(
+        workspaceRef,
         codexHostNodes(
           entry?.data?.sessions ?? [],
           { activities, seenTurns },
           link ?? entry?.data?.link ?? 'idle',
           sessionId,
         ),
+        marks,
       ),
-    [entry, link, activities, seenTurns, sessionId],
+    [entry, link, activities, seenTurns, sessionId, workspaceRef, marks],
   )
-  return <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={onOpen} />
+  return (
+    <SessionRelationStrip
+      target={{ kind: 'codexhost-thread', workspaceKey: workspaceRefKey(workspaceRef)!, sessionId }}
+      projection={projection}
+      sessionId={sessionId}
+      onOpen={onOpen}
+    />
+  )
 }
 
 export function CodexHostAgentPanel({

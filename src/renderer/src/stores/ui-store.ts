@@ -75,6 +75,8 @@ export interface WorkspaceLayoutSnapshot {
   /** null follows the panel default (collapsed on the diary overview). */
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
+  /** Local display only. Delegation remains owned by the backend. */
+  independentSessions: Record<string, number>
   sessionPins: Record<string, number>
   /** Preferred shortcut viewport in px. null keeps the automatic row limit. */
   shortcutHeight: number | null
@@ -114,6 +116,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelMode: (mode: AgentPanelMode, source?: AgentPanelModeSource) => void
   applySystemWorkContext: (context: WorkContext) => void
   resetAgentLayout: () => void
+  setIndependentSessions: (keys: readonly string[], at: number | null) => void
   setSessionPin: (key: string, order: number | null) => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
@@ -159,6 +162,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarWidth: 250,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
+  independentSessions: {},
   sessionPins: {},
   shortcutHeight: null,
   agentPanelWidth: 350,
@@ -302,6 +306,35 @@ function restoredPanel(
   return normalizeActivityPanel(panel)
 }
 
+function isSessionMarkKey(key: string) {
+  try {
+    const parts: unknown = JSON.parse(key)
+    return (
+      Array.isArray(parts) &&
+      parts.length === 3 &&
+      (parts[0] === null || typeof parts[0] === 'string') &&
+      (parts[1] === null || typeof parts[1] === 'string') &&
+      typeof parts[2] === 'string' &&
+      parts[2].length > 0
+    )
+  } catch {
+    return false
+  }
+}
+
+function normalizeSessionMarks(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([key, order]) =>
+        isSessionMarkKey(key) &&
+        Number.isSafeInteger(order) &&
+        order > 0 &&
+        order < Number.MAX_SAFE_INTEGER,
+    ),
+  )
+}
+
 export function normalizeWorkspaceLayout(
   value: unknown,
   scope: ReturnType<typeof navigationScope> = currentScope(),
@@ -329,20 +362,8 @@ export function normalizeWorkspaceLayout(
     agentPanelVisible: agentVisibleFromMode(mode),
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
-    sessionPins:
-      parsed.sessionPins &&
-      typeof parsed.sessionPins === 'object' &&
-      !Array.isArray(parsed.sessionPins)
-        ? Object.fromEntries(
-            Object.entries(parsed.sessionPins).filter(
-              ([key, order]) =>
-                key.startsWith('[') &&
-                Number.isSafeInteger(order) &&
-                order > 0 &&
-                order < Number.MAX_SAFE_INTEGER,
-            ),
-          )
-        : {},
+    sessionPins: normalizeSessionMarks(parsed.sessionPins),
+    independentSessions: normalizeSessionMarks(parsed.independentSessions),
     shortcutHeight: normalizeShortcutHeight(parsed.shortcutHeight),
     leftSessionsHeight: normalizePaneHeight(
       parsed.leftSessionsHeight,
@@ -660,6 +681,16 @@ export const useUIStore = create<UIState>((set) => ({
       agentDrawerOpen: false,
     }),
   setShortcutHeight: (height) => set({ shortcutHeight: normalizeShortcutHeight(height) }),
+  setIndependentSessions: (keys, at) =>
+    set((state) => {
+      if (keys.every((key) => (state.independentSessions[key] ?? null) === at)) return state
+      const independentSessions = { ...state.independentSessions }
+      for (const key of keys) {
+        if (at === null) delete independentSessions[key]
+        else independentSessions[key] = at
+      }
+      return { independentSessions }
+    }),
   setSessionPin: (key, order) =>
     set((state) => {
       if ((state.sessionPins[key] ?? null) === order) return state
@@ -788,16 +819,22 @@ useUIStore.subscribe((state, previous) => {
   void saved.catch(() => {
     const current = () =>
       isWorkspaceTargetCurrent(captured.target) && captured.ownerKey === getWorkspaceStateOwnerKey()
-    if (
-      state.sessionPins !== previous.sessionPins &&
-      current() &&
-      state.sessionPins === useUIStore.getState().sessionPins
-    ) {
-      useToastStore.getState().show('会话置顶顺序未保存，当前窗口仍保留', 'error', {
+    for (const field of ['independentSessions', 'sessionPins'] as const) {
+      if (
+        state[field] === previous[field] ||
+        !current() ||
+        state[field] !== useUIStore.getState()[field]
+      )
+        continue
+      const message =
+        field === 'sessionPins'
+          ? '会话置顶顺序未保存，当前窗口仍保留'
+          : '会话层级未保存，当前窗口仍保留'
+      useToastStore.getState().show(message, 'error', {
         action: {
           label: '重试',
           run: () => {
-            if (current()) useUIStore.setState((s) => ({ sessionPins: { ...s.sessionPins } }))
+            if (current()) useUIStore.setState((s) => ({ [field]: { ...s[field] } }))
           },
         },
       })

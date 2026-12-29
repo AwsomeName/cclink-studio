@@ -46,7 +46,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 
-import { useSessionPins } from './session-pins'
+import { useSessionMarks } from './session-pins'
 import {
   countBadges,
   filterSessionGroups,
@@ -56,6 +56,7 @@ import {
 } from './session-groups'
 import {
   BADGE_CLASS,
+  useSessionGroupExpansion,
   useSessionProjection,
   SessionGroupView,
   type SessionRowSlots,
@@ -135,7 +136,7 @@ function SessionRows({
 }
 
 function CompactSessionRow({
-  session: { row: node, pinOrder, badge, sortedAt, active, archived },
+  session,
   slots,
   afterOpen,
   stamp,
@@ -148,6 +149,8 @@ function CompactSessionRow({
   slots: SessionRowSlots
   afterOpen: (archived: boolean, shouldFocus: () => boolean) => void
 }): React.ReactElement {
+  const { row: node, pinOrder, badge, sortedAt, active, archived, independent } = session
+  const moved = useSessionGroupExpansion((s) => s.moved === session.key)
   const { id, title, actions, detail } = node
   const [editing, setEditing] = useState(false)
   const renameHandled = useRef(false)
@@ -158,6 +161,20 @@ function CompactSessionRow({
   const openId = archived && 'restore' in commands ? commands.restore : commands.open
   const onExecuted = (commandId: string, workspace = captureActiveWorkspaceTarget()) => {
     if (!isWorkspaceTargetCurrent(workspace)) return
+    if (
+      'promote' in commands &&
+      (commandId === commands.promote || commandId === commands.putBack)
+    ) {
+      requestAnimationFrame(() => {
+        if (!isWorkspaceTargetCurrent(workspace)) return
+        const button = document.querySelector<HTMLButtonElement>(
+          `#project-sessions [data-conversation-id="${CSS.escape(id)}"]`,
+        )
+        button?.scrollIntoView({ block: 'nearest' })
+        button?.focus({ preventScroll: true })
+      })
+      return
+    }
     if (commandId === commands.pin) {
       const list = row.current?.closest('.dock-session-list')
       if (!pinOrder && list) list.scrollTop = 0
@@ -226,7 +243,20 @@ function CompactSessionRow({
       const menu = useContextMenuStore.getState()
       if (element && menu.rowAnchor?.element === element) menu.hide('target-invalidated')
     }
-  }, [id, badge, runId, epoch, canStop, archived, pinOrder])
+  }, [
+    id,
+    badge,
+    runId,
+    epoch,
+    canStop,
+    archived,
+    pinOrder,
+    session.parent?.key,
+    session.parent?.row.title,
+    independent?.at,
+    independent?.blocked,
+    independent?.parent?.row.title,
+  ])
   const [opening, setOpening] = useState(false)
   const execute = async (command: string, inputValue?: string) => {
     if (opening) return
@@ -280,6 +310,7 @@ function CompactSessionRow({
       ref={row}
       className={[
         'dock-session-row',
+        moved ? 'just-moved' : '',
         active ? 'active' : '',
         menuOpen ? 'menu-open' : '',
         archived ? 'archived' : '',
@@ -421,9 +452,9 @@ export function ProjectSessionsDock({
       <IconPlus size={14} />
     </button>
   )
-  const { order: pinOrder } = useSessionPins(workspace, hubSource)
+  const marks = useSessionMarks(workspace, hubSource)
   const frame = {
-    pinOrder,
+    marks,
     expanded,
     setExpanded,
     heading,
@@ -460,7 +491,7 @@ export function ProjectSessionsDock({
 }
 
 interface DockFrame {
-  pinOrder: (row: DockSession) => number
+  marks: ReturnType<typeof useSessionMarks>
   revealChatLayout: () => void
   setExpanded: (value: boolean) => void
   expanded: boolean
@@ -541,7 +572,7 @@ function CodexHostDockContent({
 }
 
 function DockContent({
-  pinOrder,
+  marks,
   expanded,
   setExpanded,
   heading,
@@ -563,9 +594,7 @@ function DockContent({
   const [showArchived, setShowArchived] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const projection = useSessionProjection(
-    sessions.map((row) => (row.archived ? row : { ...row, pinOrder: pinOrder(row) })),
-  )
+  const projection = useSessionProjection(sessions, marks)
   const current = projection.groups.filter((group) => !group.root.archived)
   const closed = projection.groups.filter((group) => group.root.archived)
   const closedCount = closed.length

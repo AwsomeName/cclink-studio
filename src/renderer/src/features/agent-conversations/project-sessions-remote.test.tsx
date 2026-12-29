@@ -21,6 +21,7 @@ import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
+import { CodexHostSessionRelations } from '../codexhost-workspace/CodexHostAgentPanel'
 import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
 import { CclinkSessionsList } from '../cclink-remote/cclink-session-list'
 import { handoffBinding } from '@shared/agent-handoff'
@@ -79,7 +80,7 @@ function seedLocal(...items: (Partial<LocalConversation> & { id: string })[]) {
   })
 }
 const key = workspaceRefKey(hostWorkspace)!
-function mount(workspace: WorkspaceRef) {
+function mount(workspace: WorkspaceRef, extra?: React.ReactNode) {
   useWorkspaceStore.getState().commitActiveWorkspace(workspace)
   function App() {
     useRegisterContextActions()
@@ -87,6 +88,7 @@ function mount(workspace: WorkspaceRef) {
       <>
         <ProjectSessionsDock workspace={workspace} defaultExpanded revealChatLayout={reveal} />
         <ContextMenuHost />
+        {extra}
       </>
     )
   }
@@ -1782,4 +1784,135 @@ it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
     }
   },
   20000,
+)
+
+it.each(['thread', 'codexhost-thread'] as const)(
+  'synchronizes both lists and the relation strip, restoring focus and archive marks for %s',
+  async (kind) => {
+    const remote = kind === 'codexhost-thread'
+    const workspace = remote ? hostWorkspace : localWorkspace
+    vi.stubGlobal('CSS', { escape: (value: string) => value })
+    const scroll = vi.fn()
+    const previous = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scroll
+    const child = '[data-conversation-id="task"]'
+    const left = '.dock-session-open' + child
+    const right = '.session-sidebar-row' + child
+    const store = codex.useCodexHostSessionStore
+    const entry = store.getState().workspaces[key]
+    const setHost = (archived = false) =>
+      store.setState({
+        workspaces: {
+          [key]: {
+            ...entry,
+            data: {
+              ...entry.data!,
+              sessions: [
+                { ...hostThread, title: '父会话' },
+                {
+                  ...hostThread,
+                  id: 'task',
+                  title: '测试任务',
+                  delegation: { parentId: 'one' },
+                  archivedAt: archived ? 123 : undefined,
+                },
+              ],
+            },
+          },
+        },
+      })
+    if (remote) {
+      setHost()
+      store.setState({ updateSession: async ({ archived }) => setHost(archived) })
+    } else {
+      seedLocal(
+        { id: 'one', title: '父会话', runtimeBinding: handoffBinding('codex') },
+        {
+          id: 'task',
+          title: '测试任务',
+          delegationParentId: 'one',
+          runtimeBinding: handoffBinding('agy'),
+        },
+      )
+      useAgentStore.setState({ activeConversationId: 'one' })
+    }
+    useSessionGroupExpansion.setState({ expanded: { one: true } })
+    const check = (independent: boolean) => {
+      expect(bySelector('.dock-heading span').textContent).toBe(independent ? '2' : '1')
+      for (const selector of [left, right]) {
+        expect(Boolean(bySelector(selector).closest('.depth-1'))).toBe(!independent)
+        expect(bySelector(selector).querySelector('.session-origin-tag')).toBeNull()
+      }
+      expect(bySelector('.session-relation-action').textContent).toBe(
+        independent ? '放回原父会话' : '提级为独立会话',
+      )
+    }
+    const command = (action: string) => click('[data-context-action="' + kind + '.' + action + '"]')
+    const more = async () =>
+      act(async () => {
+        bySelector(left).parentElement!.querySelector<HTMLButtonElement>('.dock-more')!.click()
+      })
+    try {
+      mount(
+        workspace,
+        remote ? (
+          <>
+            <CodexHostSessionsList workspaceRef={hostWorkspace} />
+            <CodexHostSessionRelations
+              workspaceRef={hostWorkspace}
+              sessionId="task"
+              onOpen={vi.fn()}
+            />
+          </>
+        ) : (
+          <>
+            <LocalSessionsList workspaceRef={localWorkspace} />
+            <LocalSessionRelations sessionId="task" pinned={false} />
+          </>
+        ),
+      )
+      check(false)
+      await more()
+      expect(menu()).toEqual(
+        remote
+          ? ['打开会话', '置顶会话', '提级为独立会话', '重命名F2', '归档会话']
+          : [
+              '打开会话',
+              '置顶会话',
+              '提级为独立会话',
+              '在中间标签页打开',
+              '重命名F2',
+              '复制诊断信息',
+              '归档会话',
+            ],
+      )
+      await command('promote')
+      check(true)
+      await vi.waitFor(() => expect(document.activeElement).toBe(bySelector(left)))
+      expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+      await click('.session-relation-action')
+      check(false)
+      await act(async () => {
+        bySelector(right).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+      })
+      await command('promote')
+      check(true)
+      await more()
+      expect(menu()[2]).toBe('放回「父会话」下')
+      await command('archive')
+      expect(useUIStore.getState().independentSessions).toEqual({})
+      await act(async () => {
+        useToastStore.getState().action!.run()
+      })
+      check(true)
+      await more()
+      await command('archive')
+      await click('.dock-filters [aria-label="已归档 1"]')
+      await more()
+      await command('restore')
+      check(false)
+    } finally {
+      HTMLElement.prototype.scrollIntoView = previous
+    }
+  },
 )

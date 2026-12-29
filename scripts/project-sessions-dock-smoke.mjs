@@ -426,6 +426,53 @@ try {
     .waitFor()
   assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
   await pin(target, '置顶会话')
+  // Project a real delegation event through preload, without starting an AI or creating a worktree.
+  await resizeSidebar(160)
+  const childId = await idOf(target)
+  const parentId = await idOf(active)
+  const rootCount = Number(await heading.locator('span').textContent())
+  await session.app.evaluate(
+    ({ BrowserWindow }, event) => {
+      BrowserWindow.getAllWindows()[0].webContents.send('agent:externalRun', event)
+    },
+    {
+      origin: 'session-delegation',
+      managedBy: 'user',
+      workspacePath: project,
+      parentId,
+      conversationId: childId,
+      runId: 'smoke-delegation',
+      worktree: 'delegate/smoke',
+      title: '检查侧栏',
+      text: '检查窄侧栏布局',
+    },
+  )
+  const nested = dock.locator('.depth-1 [data-conversation-id="' + childId + '"]')
+  await nested.waitFor()
+  assert.equal(Number(await heading.locator('span').textContent()), rootCount - 1)
+  const promote = async () => {
+    await nested.click({ button: 'right' })
+    const item = opt('提级为独立会话')
+    await item.waitFor()
+    const bounds = await dock.boundingBox()
+    const box = await menu.boundingBox()
+    assert(
+      box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width,
+      'promotion menu at 160px',
+    )
+    await item.click()
+    await nested.waitFor({ state: 'detached' })
+    await target.locator('.session-worktree-tag').waitFor()
+    assert.equal(Number(await heading.locator('span').textContent()), rootCount)
+    await page.waitForFunction(
+      (id) => document.activeElement?.dataset.conversationId === id,
+      childId,
+    )
+  }
+  await promote()
+  await page.locator('.toast-action').filter({ hasText: '撤销' }).click()
+  await nested.waitFor()
+  await promote()
   await session.close()
   const restarted = await session.launch({
     HOME: session.home,
@@ -436,6 +483,14 @@ try {
   await top.locator('.dock-pin').waitFor()
   assert.match(await top.textContent(), /检查侧栏/)
   console.log('PASS session pins: restored after Electron restart')
+  assert.equal(await top.getAttribute('data-conversation-id'), childId)
+  assert.match(await top.getAttribute('title'), /已提级为独立会话/)
+  await top.click({ button: 'right' })
+  await restarted.locator('[data-context-action="thread.put-back"]').click()
+  await restarted
+    .locator('#project-sessions .depth-1 [data-conversation-id="' + childId + '"]')
+    .waitFor()
+  console.log('PASS session independence: promote at 160px, focus, undo, restart and return')
   console.log('PASS session dock: stale menu, busy guard, collapse and completion')
   console.log(
     'PASS session dock: rename, selection, tabs, archive/undo, restore, search and equal filters at five widths',

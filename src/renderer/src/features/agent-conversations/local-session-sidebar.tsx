@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow'
-import { useClearArchivedPins } from './session-pins'
+import { useUIStore } from '../../stores/ui-store'
+import { sessionPinKey, useClearArchivedMarks } from './session-pins'
 import { memo, useMemo } from 'react'
 import { SessionRelationStrip } from './session-relation-strip'
 import { handoffKindOf, handoffLabels } from '@shared/agent-handoff'
@@ -61,7 +62,7 @@ export function useOtherConversationsWaiting(): boolean {
     (state) => state.page === 'project-hub' || (state.page === 'settings' && !!state.hubSource),
   )
   const hub = inHub ? source : undefined
-  // The app shell stays mounted when both lists are hidden. Only archived rows affect pin cleanup.
+  // The app shell stays mounted when both lists are hidden. Only archived rows affect mark cleanup.
   const archived = useAgentStore(
     useShallow((state) => {
       const rows: AgentConversationState[] = []
@@ -79,7 +80,7 @@ export function useOtherConversationsWaiting(): boolean {
       return rows
     }),
   )
-  useClearArchivedPins(workspace, archived)
+  useClearArchivedMarks(workspace, archived)
   return useAgentStore((state) => {
     if (inHub && workspace.kind === 'remote') return false
     const activeId = selectedProjectConversation(state, workspace, hub)?.id
@@ -248,14 +249,43 @@ function sameRelationInputs(before: AgentState, state: AgentState) {
   })
 }
 
-function localRelationSelector(sessionId: string) {
+function localProjection(
+  state: AgentState,
+  chat: AgentConversationState,
+  marks: Record<string, number>,
+) {
+  const workspace = chat.runtime.workspaceRef
+  if (workspace?.kind !== 'local') return null
+  const { current, closed } = projectConversationGroups(
+    state.conversationOrder,
+    state.conversations,
+    workspace,
+    chat.hubSource ?? undefined,
+  )
+  return projectSessions(
+    [...current, ...closed].map((c) => ({
+      ...localSessionNode(c, chat.id, state.pendingConfirmations),
+      independentAt: marks[sessionPinKey(workspace, c.id, c.hubSource)],
+    })),
+  )
+}
+
+export function currentLocalSession(conversation: AgentConversationState) {
+  return localProjection(
+    useAgentStore.getState(),
+    conversation,
+    useUIStore.getState().independentSessions,
+  )?.ownerOf(conversation.id)
+}
+
+function localRelationSelector(sessionId: string, marks: Record<string, number>) {
   let previous: AgentState | undefined
   let projection: SessionProjection<SessionNode> | null = null
   return (state: AgentState) => {
     const before = previous
     previous = state
     if (before && sameRelationInputs(before, state)) return projection
-    const { conversations, conversationOrder, pendingConfirmations } = state
+    const { conversations, conversationOrder } = state
     const chat = conversations[sessionId]
     const workspace = chat?.runtime.workspaceRef
     if (
@@ -266,15 +296,7 @@ function localRelationSelector(sessionId: string) {
     ) {
       projection = null
     } else {
-      const { current, closed } = projectConversationGroups(
-        conversationOrder,
-        conversations,
-        workspace,
-        chat.hubSource ?? undefined,
-      )
-      projection = projectSessions(
-        [...current, ...closed].map((c) => localSessionNode(c, sessionId, pendingConfirmations)),
-      )
+      projection = localProjection(state, chat, marks)
     }
     return projection
   }
@@ -287,7 +309,8 @@ export const LocalSessionRelations = memo(function LocalSessionRelations({
   sessionId: string
   pinned: boolean
 }) {
-  const select = useMemo(() => localRelationSelector(sessionId), [sessionId])
+  const marks = useUIStore((state) => state.independentSessions)
+  const select = useMemo(() => localRelationSelector(sessionId, marks), [sessionId, marks])
   const projection = useAgentStore(select)
   if (!projection) return null
   const open = (id: string) => {
@@ -296,7 +319,20 @@ export const LocalSessionRelations = memo(function LocalSessionRelations({
     if (pinned) openConversationInWorkbench(id)
     else void openProjectConversation(chat)
   }
-  return <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={open} />
+  const chat = projection.ownerOf(sessionId)?.row
+  const target = chat && {
+    kind: 'thread' as const,
+    workspaceKey: chat.relation?.scope ?? null,
+    conversationId: sessionId,
+  }
+  return (
+    <SessionRelationStrip
+      target={target}
+      projection={projection}
+      sessionId={sessionId}
+      onOpen={open}
+    />
+  )
 })
 
 export function useLocalSessionRows(

@@ -1,6 +1,7 @@
+import { sessionIndependenceCommands } from './session-independence-command'
 import { sessionPinCommand } from './session-pin-command'
 import { revealSession } from '../../agent-conversations/session-group-view'
-import { preparePinArchive } from '../../agent-conversations/session-pins'
+import { prepareMarkArchive } from '../../agent-conversations/session-pins'
 import { offerArchiveUndo } from './session-archive'
 import type { Command } from '../../../stores/command-store'
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
@@ -87,6 +88,10 @@ export async function openCodexHostSession(context?: CommandContext) {
 export function createCodexHostThreadContextCommands(): Command[] {
   const category = '远程会话'
   return [
+    ...sessionIndependenceCommands('codexhost-thread', (ctx) => {
+      const session = current(ctx)?.logical
+      return session ? { session } : null
+    }),
     sessionPinCommand('codexhost-thread', (ctx) => {
       const found = current(ctx)
       return found && !found.session.archivedAt
@@ -179,11 +184,11 @@ export function createCodexHostThreadContextCommands(): Command[] {
         const workspace = captureActiveWorkspaceTarget()
         const entry = () => useCodexHostSessionStore.getState().workspaces[workspaceRefKey(ref)!]
         const selected = [session.id, ...earlier].find((id) => id === entry()?.selectedSessionId)
-        const finishPins = [session.id, ...earlier].map((id) =>
-          preparePinArchive(workspace, { id }),
+        const finishMarks = [session.id, ...earlier].map((id) =>
+          prepareMarkArchive(workspace, { id }),
         )
         const archived = await setCodexHostSessionArchived(ref, session.id, true)
-        const restorePins = finishPins.map((finish) => finish())
+        const restoreMarks = finishMarks.map((finish) => finish())
         const stamp = current(context)?.session.archivedAt
         if (!inDock(context) || !stamp) return
         const fallback = entry()?.selectedSessionId
@@ -201,7 +206,7 @@ export function createCodexHostThreadContextCommands(): Command[] {
               store.select(ref, selected)
           },
           undefined,
-          () => restorePins.forEach((restore) => restore?.()),
+          () => restoreMarks.forEach((restore) => restore?.()),
         )
       },
     },

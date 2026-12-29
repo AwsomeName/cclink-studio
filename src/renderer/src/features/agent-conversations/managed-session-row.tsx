@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useToastStore } from '../../components/common/Toast'
 import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
 import { ConversationTitleEditor } from './conversation-title-editor'
-import { clearSessionPin } from './session-pins'
+import { clearSessionMarks } from './session-pins'
 
 export interface SessionRemoval {
   label: string
@@ -17,6 +17,7 @@ export interface SessionRemoval {
 /** One row of the right-hand list with its tools and delete confirmation, for every kind of project. */
 export function ManagedSessionRow({
   sessionId,
+  segmentIds,
   hubSource,
   title,
   annotation,
@@ -34,6 +35,7 @@ export function ManagedSessionRow({
   annotation?: string
   busy: boolean
   sessionId: string
+  segmentIds?: readonly string[]
   hubSource?: string | null
   removal: SessionRemoval
   /** The stop was requested and the remote has not answered yet. */
@@ -56,7 +58,7 @@ export function ManagedSessionRow({
       const workspace = captureActiveWorkspaceTarget()
       await action()
       if (action === onArchive || action === onDelete)
-        clearSessionPin(workspace, sessionId, hubSource)
+        for (const id of segmentIds ?? [sessionId]) clearSessionMarks(workspace, id, hubSource)
       if (action === onDelete) useToastStore.getState().show(removal.done, 'success')
       setConfirm(false)
     } catch (error) {

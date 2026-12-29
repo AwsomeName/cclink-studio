@@ -3,6 +3,7 @@ import {
   delegationSummary,
   filterSessionGroups,
   handoffLineage,
+  independentText,
   opensByDefault,
   projectSessions,
   type SessionNode,
@@ -334,4 +335,77 @@ it('keeps native branches sharing a worktree independent of delegation edges', (
   ]
   expect(shape(nodes)).toEqual([['a', 'child'], ['b']])
   expect(projectSessions(nodes).ownerOf('b')?.row.relation?.worktree).toBe(worktree)
+})
+
+it('lifts a pinned subtree at any depth without pinning its original group', () => {
+  const tree = [
+    node('a'),
+    node('b', by('a'), { pinOrder: 5 }),
+    node('c', by('b')),
+    node('d', by('c')),
+  ]
+  expect(projectSessions(tree).groups).toHaveLength(1)
+  for (const id of ['b', 'c']) {
+    const { groups, ownerOf } = projectSessions(
+      tree.map((item) => (item.id === id ? { ...item, independentAt: T } : item)),
+    )
+    expect(groups).toHaveLength(2)
+    expect(ownerOf(id)?.parent).toBeUndefined()
+    expect(ownerOf(id)?.orphan).toBeUndefined()
+    expect(ownerOf(id)?.independent?.parent).toBe(ownerOf(id === 'b' ? 'a' : 'b'))
+    expect(ownerOf('d')?.depth).toBe(id === 'b' ? 2 : 1)
+    expect(ownerOf('c')?.depth).toBe(id === 'b' ? 1 : 0)
+    expect(groups[0].root.key).toBe(id === 'b' ? 'b' : 'a')
+    expect(groups[0].pinOrder).toBe(5)
+    expect(groups[1].pinOrder).toBeFalsy()
+  }
+})
+
+it('keeps explicit independence distinct from orphaning and hides foreign titles', () => {
+  const task = node('task', by('parent'), { independentAt: T })
+  const resolve = (...parents: SessionNode[]) =>
+    projectSessions([task, ...parents]).ownerOf('task')!.independent!
+  expect(independentText(resolve(node('parent')))).toBe('已提级为独立会话（原派生自「parent」）')
+  const archived = resolve(node('parent', {}, { archived: true }))
+  expect(archived.blocked).toBe('archived')
+  expect(independentText(archived)).toContain('「parent」，已归档')
+  for (const missing of [resolve(), resolve(node('parent', { scope: 'private' }))]) {
+    expect(missing.blocked).toBe('unlisted')
+    expect(missing.parent).toBeUndefined()
+    expect(independentText(missing)).toBe('已提级为独立会话（原父会话不在当前列表）')
+  }
+  for (const item of [node('native'), node('external', { delegation: { client: 'cli' } })]) {
+    expect(
+      projectSessions([{ ...item, independentAt: T }]).ownerOf(item.id)?.independent,
+    ).toBeUndefined()
+  }
+})
+
+it('merges marks through later handoffs, partial archives and resuming earlier work', () => {
+  const old = node('old', by('p'))
+  const next = node('next', from('old'))
+  for (const [a, b] of [
+    [T, 0],
+    [0, T],
+    [T, T],
+  ]) {
+    const rows = [node('p'), { ...old, independentAt: a }, { ...next, independentAt: b }]
+    const projection = projectSessions([...rows, node('latest', from('next', 90_000))])
+    expect(projection.ownerOf('latest')?.independent?.at).toBe(T)
+    expect(projection.ownerOf('old')).toBe(projection.ownerOf('latest'))
+    expect(
+      projectSessions(rows.map((row) => ({ ...row, archived: row.id === 'old' }))).ownerOf('next')
+        ?.independent?.at,
+    ).toBe(T)
+    expect(
+      projectSessions(rows.map((row) => ({ ...row, archived: true }))).ownerOf('next')?.independent,
+    ).toBeUndefined()
+  }
+  const split = projectSessions([
+    node('p'),
+    { ...old, updatedAt: T + 120_000, independentAt: T },
+    { ...next, independentAt: T },
+  ])
+  expect(split.ownerOf('old')).not.toBe(split.ownerOf('next'))
+  expect(split.ownerOf('old')?.independent?.at).toBe(T)
 })

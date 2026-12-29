@@ -502,6 +502,32 @@ export function IconArrowLeft(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+export function IconLevelUp(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M3 9V3h6M3 3l10 10"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
+export function IconLevelDown(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M13 7v6H7M13 13L3 3"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 export function IconArrowRight(p: IconProps = defaults): React.ReactElement {
   return I(
     p,

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { useToastStore } from '../components/common/Toast'
 import { isViewingProjectNav, normalizeWorkspaceLayout, UI_DEFAULTS, useUIStore } from './ui-store'
 
 beforeEach(() => {
@@ -779,4 +780,53 @@ describe('promotion layout migration', () => {
       expect(normalizeWorkspaceLayout(result, scope)).toEqual(result)
     },
   )
+})
+
+it('round-trips a single atomic change across segments, layout resets and project switches', () => {
+  const ui = useUIStore.getState()
+  const keys = ['["a",null,"old"]', '["a",null,"new"]']
+  const changed = vi.fn()
+  const unsubscribe = useUIStore.subscribe(changed)
+  ui.setIndependentSessions(keys, 25)
+  ui.setIndependentSessions(keys, 25)
+  unsubscribe()
+  expect(changed).toHaveBeenCalledTimes(1)
+  ui.resetAgentLayout()
+  const saved = JSON.parse(JSON.stringify(normalizeWorkspaceLayout(useUIStore.getState())))
+  expect(saved.independentSessions).toEqual({ [keys[0]]: 25, [keys[1]]: 25 })
+  for (const independentSessions of [
+    undefined,
+    [],
+    null,
+    { bad: 1, '[invalid': 3, '[]': 4, '[null,null,0]': 5, [keys[0]]: -1, [keys[1]]: '25' },
+  ]) {
+    ui.hydrateFromWorkspaceState({ independentSessions })
+    expect(useUIStore.getState().independentSessions).toEqual({})
+  }
+  ui.hydrateFromWorkspaceState(saved)
+  expect(useUIStore.getState().independentSessions).toEqual(saved.independentSessions)
+  ui.setIndependentSessions(keys, null)
+  expect(useUIStore.getState().independentSessions).toEqual({})
+})
+
+it('retains the changed hierarchy on save failure and retries the latest layout', async () => {
+  const setSection = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('disk'))
+    .mockResolvedValue({ ok: true })
+  vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+  try {
+    const key = '["a",null,"task"]'
+    useUIStore.getState().setIndependentSessions([key], 42)
+    await vi.waitFor(() =>
+      expect(useToastStore.getState().message).toBe('会话层级未保存，当前窗口仍保留'),
+    )
+    expect(useToastStore.getState().action?.label).toBe('重试')
+    useToastStore.getState().action!.run()
+    await vi.waitFor(() => expect(setSection).toHaveBeenCalledTimes(2))
+    expect(setSection.mock.calls[1][2].independentSessions).toEqual({ [key]: 42 })
+  } finally {
+    useToastStore.getState().dismiss()
+    vi.unstubAllGlobals()
+  }
 })

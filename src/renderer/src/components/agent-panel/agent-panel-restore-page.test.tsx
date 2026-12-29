@@ -233,7 +233,10 @@ it('clears archived pins without a mounted list and ignores streaming updates in
   const key = sessionPinKey(WORKSPACE, child)
   const foreign = sessionPinKey(localWorkspaceRef('/other'), child)
   await React.act(async () => {
-    useUIStore.setState({ sessionPins: { [key]: 1, [foreign]: 2 } })
+    useUIStore.setState({
+      sessionPins: { [key]: 1, [foreign]: 2 },
+      independentSessions: { [key]: 3, [foreign]: 4 },
+    })
     state.startStreamingMessage('stream', child, state.beginRun(child))
   })
   expect(render).toHaveBeenLastCalledWith(true)
@@ -242,12 +245,14 @@ it('clears archived pins without a mounted list and ignores streaming updates in
   expect(render).not.toHaveBeenCalled()
   await React.act(async () => state.finishStreamingMessage(child))
   expect(render).toHaveBeenLastCalledWith(false)
+  expect(useUIStore.getState().independentSessions[key]).toBe(3)
   expect(useUIStore.getState().sessionPins[key]).toBe(1)
   await React.act(async () => state.archiveConversation(child))
+  expect(useUIStore.getState().independentSessions).toEqual({ [foreign]: 4 })
   expect(useUIStore.getState().sessionPins).toEqual({ [foreign]: 2 })
   await React.act(async () => state.restoreArchivedConversation(child))
   expect(useUIStore.getState().sessionPins[key]).toBeUndefined()
-  await React.act(async () => useUIStore.setState({ sessionPins: {} }))
+  await React.act(async () => useUIStore.setState({ sessionPins: {}, independentSessions: {} }))
 })
 
 it('opens delegated sessions in both directions and isolates the current project', async () => {

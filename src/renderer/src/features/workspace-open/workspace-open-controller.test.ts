@@ -554,6 +554,7 @@ describe('workspace-open-controller', () => {
       sidebarWidth: 420,
       leftSessionsExpanded: true,
       leftSessionsHeight: 275,
+      independentSessions: { '["/workspace/picked",null,"task"]': 123 },
       sessionPins: { '["/workspace/picked",null,"example"]': 100 },
       shortcutHeight: 128,
       agentPanelWidth: 600,

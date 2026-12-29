@@ -229,3 +229,40 @@ it('refreshes an independent local branch strip on projection alone and restores
     act(() => useAgentStore.setState(original))
   }
 })
+
+it('offers actions on deep paths and independent rows only with a target and available parent', () => {
+  const render = (rows: SessionNode[], id = 'g') =>
+    act(() =>
+      root.render(
+        <SessionRelationStrip
+          projection={projectSessions(rows)}
+          sessionId={id}
+          onOpen={open}
+          target={{ kind: 'thread', workspaceKey: 'p', conversationId: id }}
+        />,
+      ),
+    )
+  show('t')
+  expect(button('提级为独立会话')).toBeUndefined()
+  render(nodes, 't')
+  expect(button('提级为独立会话')).toBeTruthy()
+  expect(host.textContent).toContain('worktree · fix-1')
+  const task = node('g', '孙任务', { delegation: { parentId: 't' } })
+  render([...nodes, task])
+  expect(host.textContent).toContain('派生路径')
+  expect(button('提级为独立会话')).toBeTruthy()
+  const independent = { ...task, independentAt: 10 }
+  render([...nodes, independent])
+  expect(host.textContent).toContain('已提级为独立会话（原派生自「子任务」）')
+  expect(button('放回原父会话')).toBeTruthy()
+  for (const parent of [[], [{ ...nodes[2], archived: true }]]) {
+    render([...parent, independent])
+    expect(host.textContent).toContain(parent.length ? '已归档' : '不在当前列表')
+    expect(host.querySelector('button')).toBeNull()
+  }
+  render([
+    { ...nodes[2], archived: true },
+    { ...independent, archived: true },
+  ])
+  expect(host.querySelector('.session-relation-action')).toBeNull()
+})

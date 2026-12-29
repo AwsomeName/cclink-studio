@@ -1,5 +1,10 @@
+import { useToastStore } from '../../components/common/Toast'
+import { useCommandStore } from '../../stores/command-store'
+import { sessionCommands, type SessionTarget } from '../context-actions/domains/session-menu'
+import { IconLevelUp, IconLevelDown } from '../../components/common/Icons'
 import { Fragment } from 'react'
 import {
+  independentText,
   orphanText,
   sessionAncestors,
   type LogicalSession,
@@ -10,17 +15,19 @@ import { BADGE_CLASS, HarnessTag, revealSession } from './session-group-view'
 
 /** Below the title of an open conversation: where it came from and what it delegated. */
 export function SessionRelationStrip<T extends SessionNode>({
+  target,
   projection,
   sessionId,
   onOpen,
 }: {
+  target?: SessionTarget
   projection: SessionProjection<T>
   sessionId: string | null
   onOpen: (id: string) => void
 }): React.ReactElement | null {
   const session = sessionId ? projection.ownerOf(sessionId) : undefined
   if (!session) return null
-  const { parent, orphan, row, alert } = session
+  const { parent, orphan, row, alert, independent } = session
   const children = projection.sessions
     .filter((item) => item.parent === session)
     .sort((a, b) => a.sortedAt - b.sortedAt)
@@ -28,7 +35,28 @@ export function SessionRelationStrip<T extends SessionNode>({
   const worktree = viewed.relation?.worktree
   const earlier = viewed !== row
   const waiting = alert && alert !== viewed ? alert : undefined
-  if (!parent && !orphan && !children.length && !earlier && !waiting && !worktree) return null
+  if (!independent && !parent && !orphan && !children.length && !earlier && !waiting && !worktree)
+    return null
+  const action = () => {
+    if (!target || target.kind === 'remote-thread' || session.archived || independent?.blocked)
+      return null
+    const commands = sessionCommands[target.kind]
+    const execute = async () => {
+      const result = await useCommandStore
+        .getState()
+        .executeCommand(independent ? commands.putBack : commands.promote, {
+          source: 'toolbar',
+          target,
+        })
+      if (!result.ok) useToastStore.getState().show(result.message ?? '会话层级已变化', 'error')
+    }
+    return (
+      <button type="button" className="session-relation-action" onClick={execute}>
+        {independent ? <IconLevelDown size={14} /> : <IconLevelUp size={14} />}
+        {independent ? '放回原父会话' : '提级为独立会话'}
+      </button>
+    )
+  }
   const ancestors = sessionAncestors(session)
   const openTask = (target: LogicalSession<T>, id = target.row.id) => {
     revealSession(target)
@@ -56,7 +84,7 @@ export function SessionRelationStrip<T extends SessionNode>({
           </button>
         </div>
       )}
-      {(parent || orphan || worktree) && (
+      {(parent || independent || orphan || worktree) && (
         <div>
           {parent ? (
             <>
@@ -74,6 +102,12 @@ export function SessionRelationStrip<T extends SessionNode>({
                   </button>
                 </Fragment>
               ))}
+              {action()}
+            </>
+          ) : independent ? (
+            <>
+              <span className="session-independent">{independentText(independent)}</span>
+              {action()}
             </>
           ) : (
             orphan && <span>↳ {orphanText(orphan)}</span>

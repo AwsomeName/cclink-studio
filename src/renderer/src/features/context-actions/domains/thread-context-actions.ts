@@ -1,5 +1,6 @@
+import { sessionIndependenceCommands } from './session-independence-command'
 import { sessionPinCommand } from './session-pin-command'
-import { preparePinArchive } from '../../agent-conversations/session-pins'
+import { prepareMarkArchive } from '../../agent-conversations/session-pins'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
@@ -23,7 +24,10 @@ import { openConversationInWorkbench } from '../../agent-conversations/conversat
 
 import { conversationBusyStatus } from '../../agent-conversations/conversation-state'
 
-import { openProjectConversation } from '../../agent-conversations/local-session-sidebar'
+import {
+  currentLocalSession,
+  openProjectConversation,
+} from '../../agent-conversations/local-session-sidebar'
 
 export function canStopThread(
   target: ContextTarget | undefined,
@@ -44,11 +48,11 @@ async function archiveThread(context?: CommandContext) {
   const { id, updatedAt } = item
   const workspace = captureActiveWorkspaceTarget()
   const selected = useAgentStore.getState().activeConversationId === id
-  const finishPinArchive = preparePinArchive(workspace, item)
+  const finishMarkArchive = prepareMarkArchive(workspace, item)
   await useAgentStore.getState().archiveConversation(id)
   const archivedAt = useAgentStore.getState().conversations[id]?.archivedAt
   if (!archivedAt) return
-  const restorePin = finishPinArchive()
+  const restoreMarks = finishMarkArchive()
   const reopen = closeSessionTabs(target)
   if (!inDock(context)) return
   const fallback = useAgentStore.getState().activeConversationId
@@ -61,7 +65,7 @@ async function archiveThread(context?: CommandContext) {
         activate: selected && useAgentStore.getState().activeConversationId === fallback,
       }),
     reopen && (() => reopen(() => openConversationInWorkbench(id))),
-    restorePin,
+    restoreMarks,
   )
 }
 
@@ -88,6 +92,11 @@ function canOpenProjectThread(context?: CommandContext): boolean {
 
 export function createThreadContextCommands(): Command[] {
   return [
+    ...sessionIndependenceCommands('thread', (ctx) => {
+      const chat = canOpenProjectThread(ctx) && currentThread(ctx)
+      const session = chat && currentLocalSession(chat)
+      return session && chat ? { session, hubSource: chat.hubSource } : null
+    }),
     sessionPinCommand('thread', (ctx) => {
       return canOpenProjectThread(ctx) ? currentThread(ctx) : null
     }),

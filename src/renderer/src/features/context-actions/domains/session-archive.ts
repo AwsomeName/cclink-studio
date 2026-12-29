@@ -49,32 +49,47 @@ export interface BatchArchiveUndoEntry {
   reopen?: () => void
 }
 
-export function offerArchiveUndo(
+export function offerSessionUndo(
   workspace: WorkspaceTarget,
-  restore: () => Promise<void>,
-  reopen?: () => void,
-  restorePin?: () => void,
+  message: string,
+  undo: () => void | Promise<void>,
+  { durationMs, staleMessage }: { durationMs: number; staleMessage: string },
 ) {
   if (!isWorkspaceTargetCurrent(workspace)) return
-  const undo = async () => {
-    if (!isWorkspaceTargetCurrent(workspace))
-      throw new Error('项目已切换，请在原项目的已归档列表中恢复')
-    await restore()
-    restorePin?.()
-    if (isWorkspaceTargetCurrent(workspace)) reopen?.()
+  const run = async () => {
+    if (!isWorkspaceTargetCurrent(workspace)) throw new Error(staleMessage)
+    await undo()
   }
-  useToastStore.getState().show(reopen ? '已归档并关闭关联标签页' : '已归档会话', 'info', {
-    durationMs: 4000,
+  useToastStore.getState().show(message, 'info', {
+    durationMs,
     action: {
       label: '撤销',
       run: () =>
-        void undo().catch((error) =>
+        void run().catch((error) =>
           useToastStore
             .getState()
             .show(error instanceof Error ? error.message : '恢复会话失败', 'error'),
         ),
     },
   })
+}
+
+export function offerArchiveUndo(
+  workspace: WorkspaceTarget,
+  restore: () => Promise<void>,
+  reopen?: () => void,
+  restoreMarks?: () => void,
+) {
+  offerSessionUndo(
+    workspace,
+    reopen ? '已归档并关闭关联标签页' : '已归档会话',
+    async () => {
+      await restore()
+      restoreMarks?.()
+      if (isWorkspaceTargetCurrent(workspace)) reopen?.()
+    },
+    { durationMs: 4000, staleMessage: '项目已切换，请在原项目的已归档列表中恢复' },
+  )
 }
 
 export function offerBatchArchiveUndo(

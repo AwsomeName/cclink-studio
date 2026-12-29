@@ -35,11 +35,14 @@ export function comparePinOrder(a = 0, b = 0) {
 }
 
 type PinRow = { id: string; hubSource?: string | null }
-export function useSessionPins(ref: WorkspaceRef, source?: string) {
+export function useSessionMarks(ref: WorkspaceRef, source?: string) {
   const pins = useUIStore((s) => s.sessionPins)
+  const independent = useUIStore((s) => s.independentSessions)
   const order = ({ id, hubSource }: PinRow) =>
     pins[sessionPinKey(ref, id, hubSource ?? source)] ?? 0
-  return { order }
+  const independentAt = ({ id, hubSource }: PinRow) =>
+    independent[sessionPinKey(ref, id, hubSource ?? source)]
+  return { order, independentAt }
 }
 
 export function toggleSessionPin(key: string) {
@@ -51,49 +54,59 @@ export function toggleSessionPin(key: string) {
 }
 
 // Only an explicit archive is evidence. Search, pagination and disconnection can all hide live rows.
-export function useClearArchivedPins(ref: WorkspaceRef, archived: readonly PinRow[]) {
+export function useClearArchivedMarks(ref: WorkspaceRef, archived: readonly PinRow[]) {
   const pins = useUIStore((s) => s.sessionPins)
+  const independent = useUIStore((s) => s.independentSessions)
   const committing = useWorkspaceStore((s) => s.committing)
   const { generation, ownerRevision } = captureActiveWorkspaceTarget()
   useEffect(() => {
-    if (committing || !archived.length || !Object.keys(pins).length) return
+    if (
+      committing ||
+      !archived.length ||
+      (!Object.keys(pins).length && !Object.keys(independent).length)
+    )
+      return
     if (
       !isWorkspaceTargetCurrent({ generation, ownerRevision, ref }) ||
       isWorkspaceStateRestoring()
     )
       return
     const store = useUIStore.getState()
-    if (store.sessionPins !== pins) return
-    for (const row of archived) {
-      const key = sessionPinKey(ref, row.id, row.hubSource)
-      if (pins[key]) store.setSessionPin(key, null)
-    }
-  }, [archived, committing, pins, ref, generation, ownerRevision])
+    if (store.sessionPins !== pins || store.independentSessions !== independent) return
+    for (const row of archived)
+      clearSessionMarks({ generation, ownerRevision, ref }, row.id, row.hubSource)
+  }, [archived, committing, pins, independent, ref, generation, ownerRevision])
 }
 
-export function clearSessionPin(workspace: WorkspaceTarget, id: string, source?: string | null) {
+function marksFor(key: string) {
+  const { sessionPins, independentSessions } = useUIStore.getState()
+  return { order: sessionPins[key], at: independentSessions[key] }
+}
+
+export function clearSessionMarks(workspace: WorkspaceTarget, id: string, source?: string | null) {
   if (!isWorkspaceTargetCurrent(workspace) || isWorkspaceStateRestoring()) return
   const key = sessionPinKey(workspace.ref, id, source)
-  const { sessionPins, setSessionPin } = useUIStore.getState()
-  const order = sessionPins[key]
-  if (order) setSessionPin(key, null)
-  return order
+  const marks = marksFor(key)
+  const ui = useUIStore.getState()
+  if (marks.order) ui.setSessionPin(key, null)
+  if (marks.at) ui.setIndependentSessions([key], null)
+  return marks
 }
 
 // The list can receive the confirmed archive before the command's promise settles.
-export function preparePinArchive(workspace: WorkspaceTarget, { id, hubSource }: PinRow) {
+export function prepareMarkArchive(workspace: WorkspaceTarget, { id, hubSource }: PinRow) {
   const key = sessionPinKey(workspace.ref, id, hubSource)
-  const before = useUIStore.getState().sessionPins[key]
+  const before = marksFor(key)
   return () => {
-    const order = clearSessionPin(workspace, id, hubSource) ?? before
-    if (!order) return
+    const latest = clearSessionMarks(workspace, id, hubSource)
+    const order = latest?.order ?? before.order
+    const at = latest?.at ?? before.at
+    if (!order && !at) return
     return () => {
-      if (
-        isWorkspaceTargetCurrent(workspace) &&
-        !isWorkspaceStateRestoring() &&
-        !useUIStore.getState().sessionPins[key]
-      )
-        useUIStore.getState().setSessionPin(key, order)
+      if (!isWorkspaceTargetCurrent(workspace) || isWorkspaceStateRestoring()) return
+      const ui = useUIStore.getState()
+      if (order && !ui.sessionPins[key]) ui.setSessionPin(key, order)
+      if (at && !ui.independentSessions[key]) ui.setIndependentSessions([key], at)
     }
   }
 }

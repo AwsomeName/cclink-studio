@@ -6,7 +6,7 @@ import {
 } from './codexhost-session-nodes'
 import type { SessionBadge } from '../agent-conversations/session-groups'
 import { ProjectSessionList } from '../agent-conversations/project-session-list'
-import { pinnedSessionIds, useClearArchivedPins } from '../agent-conversations/session-pins'
+import { pinnedSessionIds, useClearArchivedMarks } from '../agent-conversations/session-pins'
 import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useEffect, useMemo, useState } from 'react'
@@ -69,7 +69,7 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
     () => sessions?.filter((session) => session.archivedAt) ?? [],
     [sessions],
   )
-  useClearArchivedPins(workspaceRef, archived)
+  useClearArchivedMarks(workspaceRef, archived)
   // Pins restored after the first read still have to reach the list.
   const pins = useUIStore((state) => state.sessionPins)
   const listedIds = new Set(sessions?.map((session) => session.id))

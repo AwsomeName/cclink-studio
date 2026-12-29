@@ -39,6 +39,7 @@ export interface SessionNode {
   activeTab?: boolean
   sortedAt: number
   updatedAt: number
+  independentAt?: number
   pinOrder?: number
   /** Absent where the backend records no relation: such a session is simply its own row. */
   relation?: SessionRelation
@@ -64,6 +65,12 @@ export interface LogicalSession<T extends SessionNode = SessionNode> {
   depth: number
   /** Session that delegated this one, when it is in the same list. */
   parent?: LogicalSession<T>
+  /** Explicitly displayed at the top level, never a passive orphan. */
+  independent?: {
+    at: number
+    parent?: LogicalSession<T>
+    blocked?: 'archived' | 'unlisted'
+  }
   /** Delegated, but the parent is not in this list. */
   orphan?: { reason: 'archived' | 'unlisted' | 'client'; title?: string }
 }
@@ -243,6 +250,17 @@ export function projectSessions<T extends SessionNode>(nodes: readonly T[]): Ses
     const candidate = parentId ? owners.get(parentId) : undefined
     const parent = candidate?.row.relation?.scope === from.scope ? candidate : undefined
     if (parent === session) continue
+    const at = session.archived
+      ? 0
+      : Math.max(0, ...session.segments.map((node) => node.independentAt ?? 0))
+    if (parentId && at) {
+      session.independent = {
+        at,
+        parent,
+        blocked: !parent ? 'unlisted' : parent.archived ? 'archived' : undefined,
+      }
+      continue
+    }
     if (parent && parent.archived === session.archived) session.parent = parent
     else
       session.orphan = parent
@@ -375,4 +393,18 @@ export function orphanText(orphan: NonNullable<LogicalSession['orphan']>): strin
   if (orphan.reason === 'client') return '由外部客户端 ' + orphan.title + ' 发起'
   if (orphan.reason === 'archived') return '派生自「' + orphan.title + '」（已归档）'
   return '派生自' + (orphan.title ? '「' + orphan.title + '」' : '另一个会话') + '（不在当前列表）'
+}
+
+export function independentText({
+  parent,
+  blocked,
+}: NonNullable<LogicalSession['independent']>): string {
+  if (!parent) return '已提级为独立会话（原父会话不在当前列表）'
+  return (
+    '已提级为独立会话（原派生自「' +
+    parent.row.title +
+    '」' +
+    (blocked === 'archived' ? '，已归档' : '') +
+    '）'
+  )
 }

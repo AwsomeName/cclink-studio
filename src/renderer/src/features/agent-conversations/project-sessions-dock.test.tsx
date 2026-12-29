@@ -309,6 +309,7 @@ describe('project session dock', () => {
       }))
       const other = store.createConversation({ runtime, hubSource: 'org/b' })
       ui.setSessionPin(sessionPinKey(workspace, id), 55)
+      ui.setIndependentSessions([sessionPinKey(workspace, id)], 56)
       bindUnassignedConversations(workspace, 'org/a')
       bindUnassignedConversations(workspace, 'org/b')
       const { conversations, conversationOrder } = useAgentStore.getState()
@@ -320,6 +321,10 @@ describe('project session dock', () => {
         ),
       ).toEqual([archived])
       expect(useUIStore.getState().sessionPins[sessionPinKey(workspace, id, 'org/a')]).toBe(55)
+      const marks = useUIStore.getState().independentSessions
+      expect(marks[sessionPinKey(workspace, id, 'org/a')]).toBe(56)
+      expect(marks[sessionPinKey(workspace, id)]).toBeUndefined()
+      expect(marks[sessionPinKey(workspace, id, 'org/b')]).toBeUndefined()
     } finally {
       useFixedSpacesStore.setState({ spaces })
       useUIStore.setState(ui)
