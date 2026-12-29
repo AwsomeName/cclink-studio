@@ -12,6 +12,7 @@ import type {
   AccessStatus,
   RouteStates,
 } from '../../shared/codexhost-access'
+import { encodeAccessQr } from './codexhost-access-qr'
 import { hostLaunchEnvironment } from './codexhost-desktop'
 import { inspectWebInstallation, type Launcher } from './codexhost-desktop-install'
 import {
@@ -262,7 +263,7 @@ const uncertain: AccessStatus = {
 export class CodexHostAccess {
   private readonly lifetime = new AbortController()
   private busy?: AccessAction
-  private copying = false
+  private readingLink = false
   constructor(
     private readonly ops = {
       inspect: inspectWebInstallation,
@@ -286,13 +287,14 @@ export class CodexHostAccess {
     if (!valid()) return uncertain
     // Relay provisioning can take a minute. A verified LAN link stays usable
     // while it runs. A LAN change, on the other hand, may restart Web.
-    const parallelCopy =
+    const usesLink = input.action === 'copy' || input.action === 'qr'
+    const parallelLink =
       this.busy?.action === 'enable' &&
       this.busy.route === 'relay' &&
-      input.action === 'copy' &&
+      usesLink &&
       input.route === 'lan'
-    if (this.copying || (this.busy && !parallelCopy)) return { state: 'busy' }
-    if (parallelCopy) this.copying = true
+    if (this.readingLink || (this.busy && !parallelLink)) return { state: 'busy' }
+    if (parallelLink) this.readingLink = true
     else this.busy = input
     try {
       const check = await this.ops.inspect()
@@ -306,17 +308,25 @@ export class CodexHostAccess {
       const saved = await this.ops.saved()
       if (!valid()) return uncertain
       const status = project(current, saved)
-      if (status.routes?.relay === 'v2' && (input.action !== 'copy' || input.route !== 'lan'))
-        return status
-      if (input.action === 'copy') {
+      if (status.routes?.relay === 'v2' && (!usesLink || input.route !== 'lan')) return status
+      if (usesLink) {
         const target = status.endpoints?.find(
           (e) => e.route === input.route && e.origin === input.origin,
         )
         if (!target || !current)
-          return { ...status, message: '入口已变化，未复制。请核对当前状态。' }
+          return {
+            ...status,
+            message:
+              input.action === 'qr'
+                ? '入口已变化，未能生成二维码。请刷新状态后重试。'
+                : '入口已变化，未复制。请核对当前状态。',
+          }
         const link = target.origin + '/#token=' + encodeURIComponent(current.secret)
         const parsed = parseCodexHostConnection({ kind: 'paste', text: link })
-        if (!parsed.ok || parsed.token !== current.secret) return uncertain
+        if (!parsed.ok || parsed.token !== current.secret || parsed.origin !== target.origin)
+          return uncertain
+        if (input.action === 'qr')
+          return valid() ? { ...status, qr: encodeAccessQr(link) } : uncertain
         try {
           if (valid() && write(link)) return { ...status, copied: true }
         } catch {
@@ -385,7 +395,7 @@ export class CodexHostAccess {
       // Child/RPC errors can contain raw links. Do not forward or log them.
       return uncertain
     } finally {
-      if (parallelCopy) this.copying = false
+      if (parallelLink) this.readingLink = false
       else this.busy = undefined
     }
   }

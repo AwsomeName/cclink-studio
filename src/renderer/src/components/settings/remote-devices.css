@@ -347,3 +347,85 @@
 .settings-secondary-btn.rd-primary:hover:not(:disabled) {
   filter: brightness(1.1);
 }
+
+.rd-section .rd-qr-button {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-color));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-primary));
+}
+.rd-section .rd-qr-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-primary));
+}
+.rd-section .rd-qr-dialog {
+  width: min(460px, calc(100vw - 32px));
+  padding: 18px 20px 16px;
+  gap: 12px;
+}
+.rd-qr-dialog > * {
+  flex: none;
+  min-width: 0;
+}
+.rd-qr-head,
+.rd-qr-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rd-qr-head h3 {
+  margin: 0 0 5px;
+}
+.rd-qr-meta code {
+  padding: 1px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.rd-qr-dialog .rd-qr-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.rd-qr-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 6px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+.rd-qr-plate {
+  max-width: 100%;
+  background: #fff;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 20%);
+}
+.rd-qr-plate svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.rd-qr-stage p {
+  margin: 11px 0 0;
+  max-width: 340px;
+  text-align: center;
+}
+.rd-qr-foot {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rd-qr-foot .cs-actions {
+  margin-left: auto;
+}
+.rd-qr-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

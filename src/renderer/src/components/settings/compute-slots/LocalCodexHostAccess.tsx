@@ -1,9 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
-import type { AccessAction, AccessRoute, AccessStatus, RouteState } from '@shared/codexhost-access'
+import {
+  isAccessQr,
+  type AccessAction,
+  type AccessQr,
+  type AccessRoute,
+  type AccessStatus,
+  type RouteState,
+} from '@shared/codexhost-access'
 import { useEscapeDismiss } from '../../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../common/floating-surface-registry'
-import { IconMonitor, IconClipboard, IconCheck } from '../../common/Icons'
+import { IconMonitor, IconClipboard, IconCheck, IconClose, IconQrCode } from '../../common/Icons'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 
 const routes = { relay: '官方加密中转', lan: '可信局域网' }
@@ -11,10 +18,10 @@ const labels: Record<AccessStatus['state'], string> = {
   missing: '等待本机 CodexHost 组件就绪。',
   conflict: '安装版本或已有网络设置冲突。请先在本机 CodexHost 的「连接设备」核对配置。',
   idle: '两个入口可以同时开启。复制所需的登录链接，在另一台 Mac 添加本机。',
-  unchecked: '可直接核实并复制所需地址。只想查看时，点击「检查访问状态」。',
+  unchecked: '可直接核实并复制地址。如需二维码或登录链接，请先点击「检查访问状态」。',
   busy: '正在处理另一项请求，请稍后刷新状态。',
   ready:
-    '点击地址只复制地址。添加主机请用「复制登录链接」。两个入口共用整机授权，登录链接仅分享给可信设备。',
+    '点击地址只复制地址。手机扫码请点「二维码」，另一台电脑添加主机请用「复制登录链接」。两个入口共用整机授权，仅分享给可信设备。',
   unknown: '入口状态待核实。请刷新或在本机 CodexHost 的「连接设备」检查。',
   unsupported: '',
 }
@@ -36,6 +43,159 @@ function originsFor(status: AccessStatus | undefined, route: AccessRoute) {
     .map((e) => e.origin)
 }
 
+function AccessDialogShell({
+  titleId,
+  className,
+  close,
+  dismissOnBackdrop,
+  children,
+}: {
+  titleId: string
+  className?: string
+  close: () => void
+  dismissOnBackdrop?: boolean
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEscapeDismiss(true, close)
+  useFloatingSurfaceRegistration(true)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      className={['cs-dialog', 'rd-dialog', className].filter(Boolean).join(' ')}
+      onMouseDown={(event) => {
+        if (!dismissOnBackdrop || event.target !== event.currentTarget) return
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
+        if (
+          event.clientX < left ||
+          event.clientX >= right ||
+          event.clientY < top ||
+          event.clientY >= bottom
+        )
+          close()
+      }}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+    >
+      {children}
+    </dialog>
+  )
+}
+
+function AccessQrImage({ qr: { size, modules } }: { qr: AccessQr }) {
+  const side = size + 8
+  const pixels = side * Math.max(4, Math.floor(232 / side))
+  let path = ''
+  for (let i = 0; i < modules.length; i++) {
+    if (modules[i] === '1') path += `M${(i % size) + 4} ${Math.floor(i / size) + 4}h1v1h-1z`
+  }
+  return (
+    <svg
+      role="img"
+      aria-label="登录二维码"
+      viewBox={`0 0 ${side} ${side}`}
+      width={pixels}
+      height={pixels}
+      shapeRendering="crispEdges"
+    >
+      <rect width={side} height={side} fill="#fff" />
+      <path d={path} fill="#000" />
+    </svg>
+  )
+}
+
+interface QrView {
+  route: AccessRoute
+  origin: string
+  qr: AccessQr
+}
+
+function AccessQrDialog({
+  view: { route, origin, qr },
+  computer,
+  copied,
+  copyError,
+  locked,
+  copy,
+  close,
+}: {
+  view: QrView
+  computer?: string
+  copied: boolean
+  copyError: boolean
+  locked: boolean
+  copy: () => void
+  close: () => void
+}) {
+  return (
+    <AccessDialogShell
+      titleId="access-qr-title"
+      className="rd-qr-dialog"
+      close={close}
+      dismissOnBackdrop
+    >
+      <div className="rd-qr-head">
+        <div>
+          <h3 id="access-qr-title">扫码登录本机 · {routes[route]}</h3>
+          <div className="rd-qr-meta cs-small cs-muted">
+            {computer && <span>{computer} · </span>}
+            <code>{origin}</code>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="rd-qr-close"
+          aria-label="关闭弹窗"
+          title="关闭 (Esc)"
+          onClick={close}
+        >
+          <IconClose />
+        </button>
+      </div>
+      <div className="rd-qr-stage">
+        <div className="rd-qr-plate">
+          <AccessQrImage qr={qr} />
+        </div>
+        <p className="cs-small cs-muted">
+          {route === 'lan'
+            ? '用手机相机扫描，将在浏览器中打开并登录本机 CodexHost。手机需与本机在同一 Wi-Fi（HTTP 明文，仅限可信内网）。'
+            : '用手机相机扫描，将在浏览器中跨网络打开并登录本机 CodexHost。'}
+        </p>
+      </div>
+      <div className="cs-callout cs-callout-warn">
+        二维码包含整机长期登录令牌，与「复制登录链接」权限相同。请勿在投屏、录屏或他人可见时展示，也不要截屏转发。关闭弹窗后立即清除画面。
+      </div>
+      <div className="rd-qr-foot">
+        {copyError ? (
+          <span role="alert" className="cs-small cs-bad">
+            未能复制，请重试或关闭后刷新状态。
+          </span>
+        ) : (
+          <span role="status" className="cs-small rd-success">
+            {copied && '登录链接已复制到剪贴板'}
+          </span>
+        )}
+        <div className="cs-actions">
+          <button type="button" disabled={locked} onClick={copy}>
+            <IconClipboard size={14} /> {copied ? '已复制' : '复制登录链接'}
+          </button>
+          <button type="button" className="cs-primary" onClick={close}>
+            关闭
+          </button>
+        </div>
+      </div>
+    </AccessDialogShell>
+  )
+}
+
 function AccessDialog({
   mode,
   restoring,
@@ -47,27 +207,11 @@ function AccessDialog({
   close: () => void
   enable: (route: AccessRoute) => void
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
   const manage = mode === 'manage'
   const [restoreConfirmed, setRestoreConfirmed] = useState(false)
   const [agree, setAgree] = useState(false)
-  useEscapeDismiss(true, close)
-  useFloatingSurfaceRegistration(true)
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
   return (
-    <dialog
-      ref={ref}
-      aria-labelledby="access-title"
-      className="cs-dialog rd-dialog"
-      onCancel={(e) => {
-        e.preventDefault()
-        close()
-      }}
-    >
+    <AccessDialogShell titleId="access-title" close={close}>
       <h3 id="access-title">
         {mode === 'manage' ? '管理远程访问' : '开启' + routes[mode]} · CodexHost
       </h3>
@@ -123,7 +267,7 @@ function AccessDialog({
           </button>
         )}
       </div>
-    </dialog>
+    </AccessDialogShell>
   )
 }
 
@@ -143,17 +287,49 @@ const order: AccessRoute[] = ['lan', 'relay']
 // flag survives a remount, never an address or the previous tab's feedback.
 const useAddressWritePending = create<boolean>(() => false)
 
-export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
+function splitReply({ qr, ...status }: AccessStatus) {
+  return { qr, status }
+}
+
+export function LocalCodexHostAccess({
+  onReady,
+  computer,
+}: {
+  onReady: () => void
+  computer?: string
+}) {
   const api = window.cclinkStudio.computeSlots.localAccess
   const [status, setStatus] = useState<AccessStatus>()
   const [busy, setBusy] = useState<AccessAction>()
   const [copied, setCopied] = useState<string>()
-  const [copying, setCopying] = useState(false)
+  const [readingLink, setReadingLink] = useState(false)
   const [copyFailure, setCopyFailure] = useState(false)
   const [address, setAddress] = useState<{ origin: string; ok: boolean }>()
   const writing = useAddressWritePending()
   const [note, setNote] = useState<string>()
   const [dialog, setDialog] = useState<AccessRoute | 'manage'>()
+  const [qrView, setQrView] = useState<QrView>()
+  const [qrPending, setQrPending] = useState<string>()
+  const [copyError, setCopyError] = useState(false)
+  const qrEpoch = useRef(0)
+  const clearQr = useCallback(() => {
+    qrEpoch.current++
+    setQrView(undefined)
+  }, [])
+  useEffect(() => {
+    const visibilityChanged = () => {
+      if (document.hidden) clearQr()
+    }
+    window.addEventListener('blur', clearQr)
+    window.addEventListener('pagehide', clearQr)
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      qrEpoch.current++
+      window.removeEventListener('blur', clearQr)
+      window.removeEventListener('pagehide', clearQr)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [clearQr])
   const epoch = useRef(0)
   // Separate from epoch: copying a LAN address must not discard a pending relay enable.
   const addressEpoch = useRef(0)
@@ -167,7 +343,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
     const id = ++epoch.current
     void api({ action: 'inspect' })
       .then((r) => {
-        if (epoch.current === id) setStatus(r.success ? r.value : unknown)
+        if (epoch.current === id) setStatus(r.success ? splitReply(r.value).status : unknown)
       })
       .catch(() => {
         if (epoch.current === id) setStatus(unknown)
@@ -177,6 +353,11 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
       addressEpoch.current++
     }
   }, [api])
+  // Relay setup can finish first and revoke the LAN origin while its QR is still in flight.
+  if (qrView && !originsFor(status, qrView.route).includes(qrView.origin)) {
+    setQrView(undefined)
+    setCopyFailure(true)
+  }
   if (!api || status?.state === 'unsupported') return null
   function clearFeedback() {
     addressEpoch.current++
@@ -184,6 +365,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
     setNote(undefined)
     setCopied(undefined)
     setCopyFailure(false)
+    setCopyError(false)
   }
   async function copyAddress(origin: string) {
     clearFeedback()
@@ -201,20 +383,43 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
   }
   async function run(input: AccessAction, copyRoute?: AccessRoute) {
     setDialog(undefined)
-    const parallelCopy = input.action === 'copy' && busy?.action === 'enable'
-    const id = parallelCopy ? epoch.current : ++epoch.current
-    if (parallelCopy) setCopying(true)
+    const usesLink = input.action === 'copy' || input.action === 'qr'
+    const parallelLink = usesLink && busy?.action === 'enable'
+    if (input.action !== 'copy') clearQr()
+    const qrId = qrEpoch.current
+    if (input.action === 'qr') setQrPending(input.origin)
+    const id = parallelLink ? epoch.current : ++epoch.current
+    if (parallelLink) setReadingLink(true)
     else setBusy(input)
     clearFeedback()
     const verifyFailed = '核实失败，未复制地址。请点「刷新状态」重试。'
     try {
       const result = await api(input)
       if (epoch.current !== id) return
-      const next = result.success ? result.value : unknown
-      // A simultaneous copy must not replace the newer status from enabling relay.
-      if (!parallelCopy) setStatus(next)
-      if (input.action === 'copy' && next.copied) setCopied(input.origin)
-      else if (parallelCopy) setCopyFailure(true)
+      const { qr, status: next } = splitReply(result.success ? result.value : unknown)
+      // A parallel LAN read must not overwrite the result of enabling relay.
+      if (!parallelLink) setStatus(next)
+      if (input.action === 'qr') {
+        const { route, origin } = input
+        if (qrId !== qrEpoch.current) {
+          setNote('窗口已切到后台，未显示二维码。请重新点击。')
+        } else if (isAccessQr(qr) && originsFor(next, route).includes(origin)) {
+          setQrView({ route, origin, qr })
+        } else if (parallelLink) setCopyFailure(true)
+        else if (!next.message && next.state === 'ready')
+          setNote('未能生成二维码。请刷新状态后重试。')
+      } else {
+        setQrView((view) =>
+          view && originsFor(next, view.route).includes(view.origin) ? view : undefined,
+        )
+        if (input.action === 'copy') {
+          if (next.copied) setCopied(input.origin)
+          else {
+            setCopyError(true)
+            if (parallelLink) setCopyFailure(true)
+          }
+        }
+      }
       if (copyRoute) {
         const origins = originsFor(next, copyRoute)
         if (next.state === 'unknown') setNote(verifyFailed)
@@ -222,20 +427,29 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
         else if (origins.length > 1) setNote('有多个可用地址，尚未复制。请点选要复制的地址。')
         else setNote(`${routes[copyRoute]}暂无可用地址，未复制。`)
       }
-      if (next.state === 'ready' && input.action !== 'copy') onReady()
+      if (next.state === 'ready' && !usesLink) onReady()
     } catch {
       if (id === epoch.current) {
-        if (parallelCopy) setCopyFailure(true)
-        else setStatus(unknown)
+        if (input.action === 'copy') setCopyError(true)
+        if (parallelLink) setCopyFailure(true)
+        else {
+          clearQr()
+          setStatus(unknown)
+        }
         if (copyRoute) setNote(verifyFailed)
       }
     } finally {
       if (id === epoch.current) {
-        if (parallelCopy) setCopying(false)
+        if (input.action === 'qr') setQrPending(undefined)
+        if (parallelLink) setReadingLink(false)
         else setBusy(undefined)
       }
     }
   }
+  const linkLocked = (route: AccessRoute) =>
+    readingLink ||
+    writing ||
+    (!!busy && !(busy.action === 'enable' && busy.route === 'relay' && route === 'lan'))
   const restoring =
     dialog === 'lan'
       ? status?.routes?.relay === 'saved'
@@ -259,12 +473,12 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
         </div>
         <div className="cs-actions">
           {status?.routes && (
-            <button className="cs-link" onClick={() => setDialog('manage')}>
+            <button className="cs-link" disabled={!!qrPending} onClick={() => setDialog('manage')}>
               管理远程访问
             </button>
           )}
           <button
-            disabled={!!busy || copying || !status}
+            disabled={!!busy || readingLink || !status}
             onClick={() => void run({ action: 'refresh' })}
           >
             {checking ? '核实中…' : status?.state === 'unchecked' ? '检查访问状态' : '刷新状态'}
@@ -275,10 +489,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
         const state = status?.routes?.[route]
         const starting = busy?.action === 'enable' && busy.route === route
         const origins = originsFor(status, route)
-        const locked =
-          copying ||
-          writing ||
-          (!!busy && !(busy.action === 'enable' && busy.route === 'relay' && route === 'lan'))
+        const locked = linkLocked(route)
         return (
           <div className="rd-row rd-endpoint" key={route} role="group" aria-label={routes[route]}>
             <div className="rd-route">
@@ -304,6 +515,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
             </span>
             <div className="rd-grow rd-addresses">
               {origins.map((origin) => {
+                const generating = qrPending === origin
                 const result = address?.origin === origin ? address : undefined
                 return (
                   <div key={origin} className="rd-row">
@@ -323,6 +535,16 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
                       ) : (
                         <IconClipboard size={14} />
                       )}
+                    </button>
+                    <button
+                      type="button"
+                      className="rd-qr-button"
+                      aria-label={`${generating ? '正在生成' : '显示'}登录二维码 ${origin}`}
+                      title="弹出扫码登录二维码（含整机令牌）"
+                      disabled={locked}
+                      onClick={() => void run({ action: 'qr', route, origin })}
+                    >
+                      <IconQrCode size={14} /> {generating ? '生成中…' : '二维码'}
                     </button>
                     <button
                       className="cs-primary"
@@ -361,7 +583,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
               )}
               {status?.state === 'unknown' && !state && (
                 <button
-                  disabled={!!busy || copying}
+                  disabled={!!busy || readingLink}
                   onClick={() => void run({ action: 'refresh' })}
                 >
                   重试核实
@@ -370,7 +592,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
               {(state === 'off' || state === 'saved') && (
                 <button
                   className="cs-primary"
-                  disabled={!!busy || copying}
+                  disabled={!!busy || readingLink}
                   onClick={() => setDialog(route)}
                 >
                   开启{routes[route]}
@@ -386,6 +608,17 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
         <p className="rd-success" role="status">
           已复制。请在另一台 Mac 打开「设置 → CodexHost → 添加主机」，粘贴并测试连接。
         </p>
+      )}
+      {qrView && (
+        <AccessQrDialog
+          view={qrView}
+          computer={computer}
+          copied={copied === qrView.origin}
+          copyError={copyError}
+          locked={linkLocked(qrView.route)}
+          close={clearQr}
+          copy={() => void run({ action: 'copy', route: qrView.route, origin: qrView.origin })}
+        />
       )}
       {dialog && (
         <AccessDialog

@@ -89,6 +89,7 @@ export function CodexHostHostsPanel({
               onRecheck={() => setComponentCheck((i) => i + 1)}
             />
             <LocalCodexHostAccess
+              computer={local?.endpointSummary}
               key={installed}
               onReady={() => {
                 setDesktopCheck((i) => i + 1)

@@ -407,6 +407,18 @@ export function IconFile(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+export function IconQrCode(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5H11V11H9.5zM13 9.5h1v1M9.5 13v1h1M12.5 12.5H14V14h-1.5z"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 export function IconClipboard(p: IconProps = defaults): React.ReactElement {
   return I(
     p,

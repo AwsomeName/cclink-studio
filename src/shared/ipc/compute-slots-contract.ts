@@ -170,7 +170,7 @@ export const computeSlotsContracts = {
           .strict(),
         z
           .object({
-            action: z.literal('copy'),
+            action: z.enum(['copy', 'qr']),
             route: z.enum(['relay', 'lan']),
             origin: z.string().max(256),
           })
