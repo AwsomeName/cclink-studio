@@ -20,6 +20,12 @@ export const hubImageInput = z
     readAt: z.number().int().positive(),
   })
   .strict()
+export const hubDocumentInput = hubImageInput.extend({
+  path: z
+    .string()
+    .max(512)
+    .regex(/^reports\/[a-z][a-z0-9-]*\/\d{4}-\d{2}-\d{2}\.md$/),
+})
 export type HubImageInput = z.infer<typeof hubImageInput>
 export type HubAction = z.infer<typeof hubAction>
 

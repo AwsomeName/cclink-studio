@@ -31,6 +31,7 @@ export interface AgentSendMessageContext {
   /** This turn includes mounted resources or external research results. */
   externalInput?: boolean
   /** Internal prediction only. May be cancelled before the runtime has a Run. */
+  textSignal?: AbortSignal
   predictionSignal?: AbortSignal
   automaticRuntime?: boolean
   runtimeBinding?: AgentRuntimeBinding

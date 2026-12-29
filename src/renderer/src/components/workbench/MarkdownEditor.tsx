@@ -136,6 +136,7 @@ interface MarkdownEditorProps {
   /** Slim toolbar for an editor embedded in a page (the My Space today page). */
   compact?: boolean
   /** Page-owned status and actions shown at the right of the compact toolbar. */
+  belowToolbar?: React.ReactNode
   toolbarExtra?: React.ReactNode
   /** Page-owned controls shown right before the save status in the compact toolbar. */
   toolbarBeforeSave?: React.ReactNode
@@ -178,6 +179,7 @@ function MarkdownEditorSession({
   filePath,
   tabId,
   compact,
+  belowToolbar,
   toolbarExtra,
   toolbarBeforeSave,
   toolbarLead,
@@ -1495,6 +1497,7 @@ function MarkdownEditorSession({
         onInsertTable={handleInsertTable}
         onEditImage={handleEditImage}
       />
+      {belowToolbar}
       {compact && findOpen && <MarkdownFindBar find={find} />}
       {saveProblem && (
         <div className="markdown-conflict-banner" role="alert">

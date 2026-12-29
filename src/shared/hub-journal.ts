@@ -127,21 +127,6 @@ export const journalCommand = z
         .strict(),
       update.extend({ kind: z.literal('edit'), node: journalNode }).strict(),
       update.extend({ kind: z.literal('undo'), index: z.number().int().nonnegative() }).strict(),
-      update.extend({ kind: z.literal('policy'), policy: journalPolicy }).strict(),
-      update
-        .extend({
-          kind: z.literal('collect'),
-          manual: z.boolean(),
-          reapplyRules: z.boolean().optional(),
-        })
-        .strict(),
-      update
-        .extend({
-          kind: z.literal('synthesis'),
-          status: z.enum(['applied', 'skipped']),
-          detail: z.string().max(500).optional(),
-        })
-        .strict(),
       update
         .extend({
           kind: z.literal('suggest'),
@@ -170,10 +155,6 @@ export interface JournalView {
   markdown?: string
   /** The same for the closest earlier recorded day. An empty string is a saved empty document. */
   previousMarkdown?: string
-  /** Full synthesized Markdown document returned by AI collection, applied safely in the editor. */
-  synthesizedMarkdown?: string
-  /** The exact saved text that document was generated from. Never apply it over anything else. */
-  synthesizedBase?: string
   /** Absolute path of this source's generation rules Markdown file (`生成规则.md`). */
   rulesPath?: string
   /** Saved text of the generation rules Markdown file. */

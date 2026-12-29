@@ -185,6 +185,11 @@ import { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
 import { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
+import { ProjectRollupService } from '../project-rollup/project-rollup-service'
+import { HubMirror } from '../project-rollup/hub-mirror'
+import { registerProjectRollupIpc } from '../project-rollup/project-rollup-ipc'
+import { projectRollupIpcEvents } from '../../shared/ipc/project-rollup'
+import { localOrder } from '../../shared/runtime-order'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
 import { DietService } from '../diet/diet-service'
@@ -1016,6 +1021,36 @@ export async function bootstrapMainProcessServices(
     () => runtime.browserManager?.documents,
   )
 
+  const root = app.getPath('userData')
+  const rollup = (runtime.projectRollupService = new ProjectRollupService({
+    root,
+    spaces: () => runtime.workspaceStateService!.getFixedSpaces(),
+    files: runtime.fileService!,
+    editor: async (path) => {
+      if (!runtime.editorModule || !runtime.mainWindow || runtime.mainWindow.isDestroyed())
+        throw Error('编辑器状态未知')
+      return runtime.editorModule.querySessionState(path)
+    },
+    order: () => localOrder(runtime.settingsService?.getAll().runtimeOrders),
+    generate: async (input) => {
+      if (!runtime.agentBridge) throw Error('本机 Agent 尚未就绪')
+      return runtime.agentBridge.runTextWithFallback(input)
+    },
+    mirror: new HubMirror(root, {
+      authentication: async (url) =>
+        runtime.gitBackupService?.getAuthenticationForRemote(url) ?? null,
+      token: () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
+    }),
+    changed: (change) => {
+      const win = runtime.mainWindow
+      if (win && !win.isDestroyed()) win.webContents.send(projectRollupIpcEvents.changed, change)
+    },
+    refresh: () => {
+      void runtime.scheduledTaskService?.refreshBuiltInFlows()
+    },
+  }))
+  runtime.scheduledTaskService?.registerBuiltInFlow(rollup.flow)
+  registerProjectRollupIpc(rollup, runtime.trustedRendererGuard)
   try {
     const credentials = (): NonNullable<typeof runtime.credentialService> => {
       if (!runtime.credentialService) throw new Error('凭证存储不可用')
@@ -2081,6 +2116,8 @@ export async function bootstrapMainProcessServices(
 export async function shutdownMainProcessServices(
   runtime: CclinkStudioRuntimeState,
 ): Promise<void> {
+  await runShutdownStep('ProjectRollup', () => runtime.projectRollupService?.close())
+  runtime.projectRollupService = null
   runtime.settingsDomainSyncCleanup?.()
   runtime.settingsDomainSyncCleanup = null
   runtime.cloudCleanup?.()

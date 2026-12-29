@@ -27,6 +27,7 @@ import { fsIpcEvents } from '../../shared/ipc/fs'
 import { terminalIpcEvents } from '../../shared/ipc/terminal'
 import { windowIpcEvents } from '../../shared/ipc/window'
 import { workbenchWindowIpcEvents } from '../../shared/ipc/workbench-window'
+import { projectRollupIpcEvents } from '../../shared/ipc/project-rollup'
 import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
 import { settingsIpcEvents } from '../../shared/ipc/settings'
 import { updateIpcEvents } from '../../shared/update/update-contract'
@@ -895,6 +896,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
       'onRelocationCommitRequest',
       'onRelocationAbort',
     ],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: projectRollupIpcEvents,
+    owner: 'ProjectRollup',
+    definitionFile: 'src/shared/ipc/project-rollup.ts',
+    definitionName: 'projectRollupIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/project-rollup-api.ts'],
+    consumerFiles: ['src/renderer/src/features/project-hub/use-project-rollup.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onRollupChanged'],
   }),
   ...expandEventGroup({
     keys: ['briefChanged'],

@@ -118,13 +118,11 @@ function useHubState(active: boolean) {
     return () => useAppPageStore.setState({ hubSource: undefined })
   }, [active, source, workspace])
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
-  const localRefresh = useRef(false)
   // Only the project document opens a day. The overview never creates one.
   const panorama = usePanorama(
     research,
     active && activePath?.at(-1) === 'journal' && sourcesPath !== activePath,
     busy,
-    localRefresh,
   )
   useLayoutEffect(() => {
     if (!research || category.kind !== 'product') return
@@ -166,6 +164,31 @@ function useHubState(active: boolean) {
     useAppPageStore.setState({ hubSettingsRequested: false })
   }, [active, settingsRequested])
   const route = path.at(-1)!
+  useEffect(() => {
+    if (!data || !route.startsWith('file:reports/')) return
+    const file = route.slice(5)
+    if (
+      data.documents[file] !== undefined ||
+      !data.files.includes(file) ||
+      !/^reports\/[^/]+\/\d{4}-\d{2}-\d{2}\.md$/.test(file)
+    )
+      return
+    let live = true
+    void window.cclinkStudio.workspaceState
+      .hubDocument({ readAt: data.readAt, path: file })
+      .then((body) => {
+        if (live && body !== null)
+          setData((current) =>
+            current === data
+              ? { ...current, documents: { ...current.documents, [file]: body } }
+              : current,
+          )
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [route, data])
   useLayoutEffect(() => {
     if (!research || !activePath) return
     const valid = path.filter((entry) => {
@@ -254,7 +277,6 @@ function useHubState(active: boolean) {
     useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已在本机隐藏'), 'info')
   }
   async function load(action: HubAction, automatic = false) {
-    localRefresh.current = action === 'refresh'
     const id = ++request.current
     setPending(action)
     setError('')

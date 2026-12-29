@@ -7,6 +7,7 @@ import {
 } from '../../shared/hub-journal'
 import type { FixedSpaces, WorkspaceActivation } from '../../shared/ipc/workspace-state'
 import {
+  hubDocumentInput,
   offlineHubSnapshot,
   type HubAction,
   type HubImageInput,
@@ -15,9 +16,9 @@ import {
 import { HubJournal, journalMessage } from './hub-journal'
 import { readHubBinding, readHubOverview } from './project-hub'
 import { readHubCache, writeHubCache } from './project-hub-cache'
-import { hubCliTransport, readGithubCliBoard } from './project-hub-cli'
+import { readGithubCliBoard } from './project-hub-cli'
 import { githubTransport, HubReadError, readGithubBoard } from './project-hub-github'
-import { imageInventory, readHubImage } from './project-hub-image'
+import { imageInventory, readHubFile, readHubImage } from './project-hub-image'
 import { readWorkspaceSettings } from './workspace-settings-files'
 
 export interface ProjectHubFixedSpaceTransaction {
@@ -144,7 +145,6 @@ export class ProjectHubSession {
 
   async requestJournal(
     input: JournalCommand,
-    confirm: (detail: string) => Promise<boolean>,
     generate?: (prompt: string, signal: AbortSignal) => Promise<string>,
   ): Promise<JournalResult> {
     const selectedBoard = this.journalBoard
@@ -208,22 +208,6 @@ export class ProjectHubSession {
         board,
         check,
         signal,
-        confirm,
-        connect: async () => {
-          check()
-          const token = this.host.githubToken()
-          const cli = token ? undefined : await hubCliTransport(signal)
-          if (board.repository && board.cliLogin !== cli?.login) throw Error('请重新同步')
-          const api = cli?.api ?? githubTransport(token!, signal)
-          return async (path, query) => {
-            check()
-            if (this.host.githubToken() !== token) throw Error('连接已变化')
-            const result = await api(path, query)
-            check()
-            if (this.host.githubToken() !== token) throw Error('连接已变化')
-            return result
-          }
-        },
         generate: async (prompt) => {
           check()
           if (!generate) throw Error('AI 暂不可用')
@@ -238,6 +222,25 @@ export class ProjectHubSession {
     }
   }
 
+  async hubDocument(input: HubImageInput) {
+    const { path, readAt } = hubDocumentInput.parse(input)
+    const source = this.activeHub
+    if (
+      !source ||
+      source.offline ||
+      source.readAt !== readAt ||
+      !this.journalBoard?.files.includes(path)
+    )
+      return null
+    const signal = AbortSignal.any([this.hubStop.signal, AbortSignal.timeout(20000)])
+    const token = source.repository ? this.host.githubToken() : null
+    const text = await readHubFile(source, path, token, signal, true).catch(() => null)
+    return this.activeHub === source &&
+      !signal.aborted &&
+      (!source.repository || this.host.githubToken() === token)
+      ? text
+      : null
+  }
   async hubImage({ readAt, path }: HubImageInput) {
     const source = this.activeHub
     if (

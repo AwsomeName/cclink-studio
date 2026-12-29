@@ -44,7 +44,7 @@ const snapshot = hubRegistry.extend({
   ),
   hubHistory: history.optional(),
 })
-const limit = 16 * 1024 * 1024
+const limit = 96 * 1024 * 1024
 const filename = 'project-board-cache.json'
 export async function readHubCache(root: string, repo: string): Promise<HubOverview | undefined> {
   const path = join(root, filename)
@@ -57,7 +57,7 @@ export async function readHubCache(root: string, repo: string): Promise<HubOverv
       if (data.repository !== repo) return
       // v2 mixed per-machine card overrides with Hub files. Keep the original
       // documents for offline use, but never project those overrides or old repo histories.
-      if (data.readerVersion !== 3 && data.readerVersion !== 4)
+      if (data.readerVersion !== 3 && data.readerVersion !== 4 && data.readerVersion !== 5)
         return { ...data, catalog: undefined, hubHistory: undefined }
       const head = data.hubHistory
       // Do not mix another branch or a previous refresh's history with this snapshot.

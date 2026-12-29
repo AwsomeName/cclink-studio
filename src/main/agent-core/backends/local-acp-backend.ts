@@ -551,6 +551,7 @@ export class LocalAcpBackend implements IAgentBackend {
           text: this.currentText,
           usage: result.usage ?? null,
         },
+        ...(this.activeModel ? { model: this.activeModel } : {}),
         result: this.currentText,
         session_id: sessionId,
         is_error: false,

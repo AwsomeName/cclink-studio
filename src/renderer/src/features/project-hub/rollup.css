@@ -1,0 +1,201 @@
+.ru-strip,
+.ru-pending,
+.ru-sources,
+.ru-narrow,
+.ru-wide {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.ru-strip,
+.ru-pending header,
+.ru-pending footer,
+.ru-tabs,
+.ru-narrow,
+.ru-wide {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ru-strip,
+.ru-narrow {
+  background: color-mix(in srgb, var(--bg-sidebar) 56%, var(--bg-workbench));
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.ru-wide {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.ru-narrow {
+  display: none;
+}
+@container (max-width:950px) {
+  .ru-wide {
+    display: none;
+  }
+  .ru-narrow {
+    display: flex;
+  }
+}
+.ru-strip code,
+.ru-sources code {
+  font-family: var(--font-mono, monospace);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.ru-strip .ru-link {
+  margin-left: auto;
+  color: var(--text-accent);
+  border-color: transparent;
+  background: none;
+}
+.ru-pill {
+  display: inline-block;
+  font-weight: 500;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  padding: 0 7px;
+  border-radius: 11px;
+}
+.ru-pill.synthesized,
+.ru-pill.succeeded {
+  color: light-dark(#117238, #7ee787);
+}
+.ru-pill.pending-apply,
+.ru-pill.partial,
+.ru-note {
+  color: light-dark(#855408, #f2c478);
+}
+.ru-pill.failed,
+.ru-strip [role='alert'] {
+  color: light-dark(#a61922, #ffa198);
+}
+.ru-pill:is(.archiving, .collecting, .synthesizing) {
+  color: light-dark(#005eb4, #84caff);
+}
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) :is(button, select) {
+  cursor: pointer;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  color: var(--text-primary);
+  padding: 3px 8px;
+  font: inherit;
+}
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) button:is(:hover, [aria-pressed='true']) {
+  background: var(--bg-hover);
+  border-color: var(--text-accent);
+  color: var(--text-active);
+}
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) button.ru-primary {
+  background: var(--text-accent);
+  color: white;
+}
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ru-pending {
+  margin: 8px 18px 0;
+  border: 1px solid color-mix(in srgb, var(--text-accent) 40%, var(--border-color));
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 43%;
+  flex: none;
+  user-select: text;
+}
+.ru-pending header,
+.ru-pending footer,
+.ru-tabs {
+  padding: 6px 12px;
+  background: var(--bg-sidebar);
+}
+.ru-pending header {
+  background: color-mix(in srgb, var(--text-accent) 12%, var(--bg-sidebar));
+}
+.ru-pending footer {
+  justify-content: flex-end;
+}
+.ru-tabs > span {
+  margin-right: auto;
+}
+.ru-diff {
+  font-family: var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 210px;
+  overflow: auto;
+  padding: 5px 0;
+}
+.ru-diff > div,
+.ru-diff article {
+  padding: 1px 14px;
+}
+.ru-diff [data-op='+'] {
+  background: #3fb95024;
+  color: light-dark(#13602a, #a6f0b0);
+}
+.ru-diff [data-op='-'] {
+  background: #f16d6d24;
+  color: light-dark(#961624, #ffaba4);
+  text-decoration: line-through;
+}
+.ru-sources {
+  container-type: inline-size;
+}
+.ru-sources .ru-tabs {
+  justify-content: space-between;
+}
+.ru-settings,
+.ru-evidence {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ru-settings section,
+.ru-evidence article {
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ru-settings section,
+.ru-evidence aside,
+.ru-evidence aside button {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.ru-evidence {
+  grid-template-columns: minmax(155px, 26%) minmax(0, 1fr);
+  align-items: start;
+}
+.ru-sources small {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.ru-evidence pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--bg-workbench);
+  padding: 10px;
+}
+@container (max-width:600px) {
+  .ru-settings,
+  .ru-evidence {
+    grid-template-columns: 1fr;
+  }
+}

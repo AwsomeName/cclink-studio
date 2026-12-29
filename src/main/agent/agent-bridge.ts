@@ -8,6 +8,7 @@ import { DelegationRefusal } from '../session-delegation/delegation'
 import { TurnSources, type TurnSource } from './turn-source'
 import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
 import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../shared/agent-error'
+import { reportedModel, runText, type TextRequest } from './text-runtime'
 import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
 import { probeLocalAgy } from '../compute-slots/local-slot-adapter'
 import {
@@ -802,6 +803,7 @@ export class AgentBridge {
     )
       throw Error('项目 Bot 需要本地算力位')
     if (effectiveRuntime.kind === 'claude-local') await this.prepareLocalClaude()
+    context?.textSignal?.throwIfAborted()
     if (prediction) context?.predictionSignal?.throwIfAborted()
     if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
     if (isOwnerConversationId(conversationId)) throw Error('旧版 Bot 会话已停用')
@@ -1232,7 +1234,7 @@ export class AgentBridge {
         }),
         conversationId,
         {
-          ...(prediction ? { ephemeral: true as const } : {}),
+          ...(prediction || context?.textSignal ? { ephemeral: true as const } : {}),
           ...sendPlan.options,
           ...(worker
             ? {
@@ -1442,6 +1444,41 @@ export class AgentBridge {
     signal?: AbortSignal
     predictionBinding?: AgentRuntimeBinding
   }): Promise<string> {
+    return this.internalText(input)
+  }
+  async runTextWithFallback(input: TextRequest) {
+    return runText(
+      input,
+      async (slot) => {
+        if (this.configurationChangePending) throw Error('配置切换中')
+        if (slot === 'claude-local') {
+          await this.prepareLocalClaude()
+          if (!this.localClaudeStatus?.installed) throw Error('未安装本机 Claude')
+        } else {
+          const ready = await selectAutomaticTaskAgent({
+            order: [slot],
+            signal: input.signal,
+            claudeConfig: this.defaultAgentConfig,
+          })
+          if (handoffKindOf(ready.binding) !== slot) throw Error('引擎不匹配')
+        }
+      },
+      async (slot) => {
+        let model: string | undefined
+        const text = await this.internalText(input, {
+          binding: handoffBinding(slot),
+          report: (value) => {
+            model = value
+          },
+        })
+        return { text, model }
+      },
+    )
+  }
+  private async internalText(
+    input: Parameters<AgentBridge['requestInternalText']>[0],
+    explicit?: { binding: AgentRuntimeBinding; report: (model: string | undefined) => void },
+  ): Promise<string> {
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
     }
@@ -1478,6 +1515,7 @@ export class AgentBridge {
               finish(() => reject(new EmptyInternalText('Agent 未返回可解析的文本结果')))
               return
             }
+            explicit?.report(reportedModel(event.data))
             finish(() => resolve(text.trim()))
           } else if (event.type === 'error') {
             finish(() => reject(new Error(this.extractErrorMessage(event.data))))
@@ -1501,7 +1539,8 @@ export class AgentBridge {
       // Observe rejection immediately even when a backend holds sendMessage until completion.
       void result.catch(() => undefined)
       const sending = this.sendMessage(input.prompt, conversationId, {
-        automaticRuntime: true,
+        automaticRuntime: !explicit,
+        ...(explicit ? { runtimeBinding: explicit.binding, textSignal: input.signal } : {}),
         ...(input.predictionBinding
           ? { runtimeBinding: input.predictionBinding, predictionSignal: input.signal }
           : {}),
@@ -1519,7 +1558,7 @@ export class AgentBridge {
       if (timer) clearTimeout(timer)
       if (cancel) input.signal?.removeEventListener('abort', cancel)
       unsubscribe()
-      if (input.predictionBinding && cancellation) await cancellation
+      if ((explicit || input.predictionBinding) && cancellation) await cancellation
       await this.closeConversation(conversationId).catch(() => undefined)
       this.rendererSuppressedConversationIds.delete(conversationId)
       if (this.predictionConversationId === conversationId)
@@ -3599,7 +3638,7 @@ export class AgentBridge {
         type: 'system',
         subtype: 'runtime-selected',
         runtimeBinding: selected.binding,
-        message: `任务已自动选择 ${selected.binding.kind === 'codex' ? 'Codex' : 'Claude Code'}`,
+        message: `任务已自动选择 ${handoffLabels[handoffKindOf(selected.binding) ?? 'claude-code']}`,
       },
     })
   }

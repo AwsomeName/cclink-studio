@@ -844,7 +844,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         settings: {
           skillOverrides: { loop: 'off' },
           // CLI settings hooks are independent of Studio's SDK PreToolUse callback.
-          ...(nativeMcp ? { disableAllHooks: true, disableClaudeAiConnectors: true } : {}),
+          ...(nativeMcp || noTools
+            ? { disableAllHooks: true, disableClaudeAiConnectors: true }
+            : {}),
         },
         ...(!this.connection && (options?.modelId?.trim() || this.modelName)
           ? { model: options?.modelId?.trim() || this.modelName }

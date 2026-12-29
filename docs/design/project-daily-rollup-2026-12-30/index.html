@@ -1,0 +1,2399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio · 项目每日汇总线 交互原型（ADR 0106）</title>
+<style>
+  :root {
+    --bg-titlebar: #191c22;
+    --titlebar-top: #1f232a;
+    --titlebar-label: #adb7c6;
+    --titlebar-icon: #8996a9;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-agent: #252526;
+    --bg-statusbar: #007acc;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-input: #3c3c3c;
+    --bg-secondary: #2d2d2d;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e7681;
+    --text-active: #ffffff;
+    --text-accent: #007acc;
+    --text-accent-hover: #1a8ad4;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+    --green: #3fb950;
+    --green-bg: rgba(63, 185, 80, 0.14);
+    --amber: #e2a74d;
+    --amber-bg: rgba(226, 167, 77, 0.14);
+    --red: #f16d6d;
+    --red-bg: rgba(241, 109, 109, 0.14);
+    --blue-bg: rgba(0, 122, 204, 0.18);
+    --blue-border: rgba(0, 122, 204, 0.45);
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #111317;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+  }
+  button:disabled { opacity: 0.48; cursor: not-allowed; }
+
+  /* ====== 原型场景切换栏（顶部细窄条） ====== */
+  .proto-bar {
+    height: 36px;
+    background: #12151a;
+    border-bottom: 1px solid #2b313c;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 10px;
+    flex-shrink: 0;
+    z-index: 40;
+  }
+  .proto-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: #9fb0c7;
+    white-space: nowrap;
+  }
+  .proto-tag {
+    background: rgba(0, 122, 204, 0.24);
+    color: #7cc4ff;
+    border: 1px solid rgba(0, 122, 204, 0.45);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .proto-scenes {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .proto-scene-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    color: #9aa7b8;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    transition: background 120ms, color 120ms, border-color 120ms;
+  }
+  .proto-scene-btn:hover { background: #1e232c; color: #e2e8f0; }
+  .proto-scene-btn.active {
+    background: rgba(0, 122, 204, 0.22);
+    border-color: rgba(65, 165, 255, 0.45);
+    color: #ffffff;
+    font-weight: 500;
+  }
+  .proto-hint {
+    font-size: 11px;
+    color: #738297;
+    white-space: nowrap;
+  }
+
+  /* ====== Studio 完整桌面壳层 ====== */
+  .studio-shell {
+    height: calc(100vh - 36px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* 顶栏 Titlebar */
+  .titlebar {
+    height: 44px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .tb-left, .tb-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tb-icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--titlebar-icon);
+  }
+  .tb-icon-btn:hover { background: rgba(255,255,255,0.06); color: #fff; }
+  .tb-space-pill {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: #2b303b;
+    border: 1px solid #3f4756;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tb-search {
+    width: 220px;
+    height: 26px;
+    background: #232730;
+    border: 1px solid #343a46;
+    border-radius: 6px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #7d8797;
+    font-size: 12px;
+  }
+  .tb-action {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--titlebar-label);
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tb-action:hover { background: rgba(255,255,255,0.06); color: #fff; }
+  .tb-action.primary-chat {
+    background: #23476b;
+    border: 1px solid #386ca0;
+    color: #ffffff;
+  }
+
+  /* 三栏主体 */
+  .main-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* ====== 左栏 Sidebar（完全还原 current-doc.png） ====== */
+  .sidebar {
+    width: 244px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sb-cap-bar {
+    height: 36px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+  }
+  .sb-cap-current {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #ffffff;
+    font-weight: 500;
+  }
+  .sb-cap-all {
+    color: var(--text-secondary);
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sb-section-head {
+    height: 32px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  /* 月历 */
+  .calendar {
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .cal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .cal-head button { color: var(--text-secondary); padding: 0 6px; }
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+    text-align: center;
+    font-size: 11.5px;
+  }
+  .cal-dow { color: var(--text-secondary); height: 20px; line-height: 20px; }
+  .cal-day {
+    height: 23px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    color: #9e9e9e;
+  }
+  .cal-day:hover { background: var(--bg-hover); color: #fff; }
+  .cal-day.has-entry { color: #e6e6e6; font-weight: 500; }
+  .cal-day.has-entry::after {
+    content: "";
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #58a6ff;
+    position: absolute;
+    bottom: 2px;
+  }
+  .cal-day.selected {
+    background: var(--text-accent);
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .cal-day.selected::after { background: #ffffff; }
+  .cal-foot {
+    margin-top: 6px;
+    text-align: right;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  /* 大纲 */
+  .outline-list {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 0;
+  }
+  .outline-item {
+    width: 100%;
+    text-align: left;
+    padding: 4px 14px;
+    font-size: 12px;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .outline-item:hover { background: var(--bg-hover); color: #fff; }
+  .outline-item.h1 { font-weight: 600; color: #e2e2e2; }
+  .outline-item.h2 { padding-left: 24px; color: #b9b9b9; }
+  .outline-badge {
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--amber-bg);
+    color: var(--amber);
+  }
+  /* 底部会话 Dock */
+  .sb-sessions {
+    border-top: 1px solid var(--border-color);
+    padding: 8px 10px;
+  }
+  .sb-sess-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-primary);
+    margin-bottom: 6px;
+  }
+  .sb-sess-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .sb-sess-tab {
+    height: 22px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    text-align: center;
+  }
+  .sb-sess-tab.active { background: #343438; color: #fff; }
+  .sb-sess-row {
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: #313136;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #fff;
+  }
+  .sb-foot {
+    height: 34px;
+    padding: 0 12px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* ====== 中栏 Workbench ====== */
+  .workbench {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-workbench);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  /* Tab 栏 */
+  .tabbar {
+    height: 36px;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .tabs-left { display: flex; align-items: stretch; }
+  .wb-tab {
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border-subtle);
+    position: relative;
+  }
+  .wb-tab.active {
+    background: var(--bg-workbench);
+    color: #ffffff;
+  }
+  .wb-tab.active::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--text-accent);
+  }
+  .tabs-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-right: 10px;
+    color: var(--text-secondary);
+  }
+
+  /* 编辑器工具栏（沿用 .editor-toolbar.compact） */
+  .editor-toolbar {
+    min-height: 40px;
+    padding: 5px 14px;
+    background: var(--bg-workbench);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+  .toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .pj-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
+    gap: 2px;
+  }
+  .pj-mode-switch button {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pj-mode-switch button:hover:not(.active) { color: #fff; background: var(--bg-hover); }
+  .pj-mode-switch button.active {
+    background: var(--text-accent);
+    color: #ffffff;
+    font-weight: 500;
+  }
+  .pj-rule-dot {
+    width: 5px; height: 5px; border-radius: 50%; background: var(--green);
+  }
+  .pj-mode-switch button.active .pj-rule-dot { background: #fff; }
+  .doc-filename {
+    font-weight: 600;
+    color: #e6e6e6;
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .readonly-pill {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-secondary);
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #2b2b2e;
+  }
+  .fmt-divider { width: 1px; height: 16px; background: var(--border-color); margin: 0 2px; }
+  .fmt-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .fmt-btn {
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 4px;
+    color: var(--text-secondary);
+  }
+  .fmt-btn:hover { background: var(--bg-hover); color: #fff; }
+
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .save-state {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-right: 4px;
+  }
+  .save-state.dirty { color: var(--amber); }
+  .tb-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-sidebar);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 120ms, border-color 120ms, color 120ms;
+  }
+  .tb-btn:hover:not(:disabled) { background: #31343a; color: #fff; border-color: #525763; }
+  .tb-btn.accent {
+    background: rgba(0, 122, 204, 0.2);
+    border-color: rgba(0, 122, 204, 0.5);
+    color: #cde8ff;
+  }
+  .tb-btn.accent:hover:not(:disabled) {
+    background: rgba(0, 122, 204, 0.34);
+    color: #fff;
+  }
+  .tb-btn.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+  }
+  .tb-btn.ghost:hover { background: var(--bg-hover); color: #fff; }
+
+  /* ====== 双状态轻条（Rollup Status Strip） ====== */
+  .rollup-strip {
+    padding: 7px 16px;
+    background: #212226;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .strip-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .status-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .status-label { color: var(--text-secondary); font-size: 11.5px; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 21px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    border: 1px solid transparent;
+  }
+  .pill-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .pill.green { background: var(--green-bg); color: #7ee787; border-color: rgba(63,185,80,0.3); }
+  .pill.green .pill-dot { background: var(--green); }
+  .pill.amber { background: var(--amber-bg); color: #f2c478; border-color: rgba(226,167,77,0.35); }
+  .pill.amber .pill-dot { background: var(--amber); }
+  .pill.blue { background: var(--blue-bg); color: #84caff; border-color: var(--blue-border); }
+  .pill.blue .pill-dot { background: #38a6ff; }
+  .pill.muted { background: #2c2d31; color: #b5bac4; border-color: #3f424a; }
+  .pill.muted .pill-dot { background: #8b949e; }
+  .pill.red { background: var(--red-bg); color: #ffa198; border-color: rgba(241,109,109,0.35); }
+  .pill.red .pill-dot { background: var(--red); }
+
+  .strip-meta {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .engine-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #2b2d34;
+    border: 1px solid #3c404b;
+    color: #d0d7de;
+  }
+  .fallback-note {
+    color: var(--amber);
+    font-size: 11.5px;
+  }
+  .strip-right {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+  .late-btn {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 5px;
+    background: rgba(0, 122, 204, 0.25);
+    border: 1px solid rgba(56, 166, 255, 0.55);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .late-btn:hover { background: rgba(0, 122, 204, 0.42); }
+  .retry-archive-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 5px;
+    background: var(--amber-bg);
+    border: 1px solid rgba(226,167,77,0.45);
+    color: #f4cb86;
+    font-size: 11.5px;
+  }
+  .retry-archive-btn:hover { background: rgba(226,167,77,0.24); }
+  .link-btn {
+    font-size: 11.5px;
+    color: #6ab7ff;
+    padding: 2px 5px;
+    border-radius: 4px;
+  }
+  .link-btn:hover { background: rgba(106,183,255,0.12); text-decoration: underline; }
+
+  /* ====== 持久化待应用对比卡片（同卡片内逐行 Diff） ====== */
+  .pending-card {
+    margin: 12px 24px 0;
+    background: #24262b;
+    border: 1px solid #3c5472;
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.28);
+  }
+  .pending-head {
+    padding: 10px 14px;
+    background: rgba(0, 122, 204, 0.12);
+    border-bottom: 1px solid #334255;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pending-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #ffffff;
+    font-weight: 500;
+  }
+  .persist-tag {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(63, 185, 80, 0.15);
+    border: 1px solid rgba(63, 185, 80, 0.35);
+    color: #7ee787;
+    font-weight: 400;
+  }
+  .pending-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn-apply {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 5px;
+    background: var(--text-accent);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .btn-apply:hover { background: var(--text-accent-hover); }
+  .btn-secondary {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 5px;
+    background: #2f3238;
+    border: 1px solid #444954;
+    color: #d6dbe2;
+    font-size: 12px;
+  }
+  .btn-secondary:hover { background: #3a3e46; color: #fff; }
+  .pending-sub {
+    padding: 7px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid #2f323a;
+    background: #202227;
+  }
+  .diff-tabs {
+    display: inline-flex;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .diff-tab {
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .diff-tab.active { background: #323741; color: #fff; }
+  .diff-body {
+    max-height: 210px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.62;
+    padding: 8px 0;
+    background: #1a1c20;
+  }
+  .diff-line {
+    padding: 1px 14px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .diff-line.ctx { color: #8d96a3; }
+  .diff-line.add { background: rgba(63, 185, 80, 0.14); color: #a6f0b0; }
+  .diff-line.del { background: rgba(241, 109, 109, 0.14); color: #ffaba4; text-decoration: line-through; }
+  .diff-line.hunk { color: #6ab7ff; background: rgba(0, 122, 204, 0.09); padding-top: 3px; padding-bottom: 3px; }
+  .chunk-list {
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 210px;
+    overflow: auto;
+    background: #1c1e22;
+  }
+  .chunk-item {
+    border: 1px solid #303540;
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: #23252b;
+  }
+  .chunk-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .chunk-item-head b { color: #e6edf3; }
+  .chunk-item-head span { font-size: 11px; color: #7ee787; }
+  .chunk-item p { margin: 0; font-size: 12px; color: #c7ced8; line-height: 1.55; }
+
+  /* ====== 正文文档编辑区（完全沿用现网 Tiptap 样式） ====== */
+  .doc-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 22px 34px 72px;
+  }
+  .doc-h1 {
+    font-size: 24px;
+    font-weight: 700;
+    color: #ffffff;
+    margin: 0 0 12px;
+    letter-spacing: -0.01em;
+  }
+  .doc-callout {
+    margin: 0 0 20px;
+    padding: 10px 14px;
+    border-left: 3px solid #4d5564;
+    background: rgba(255,255,255,0.025);
+    border-radius: 0 5px 5px 0;
+    color: #d4d8df;
+    line-height: 1.68;
+  }
+  .doc-callout-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .protected-tag {
+    font-size: 10.5px;
+    color: #84caff;
+    background: rgba(0, 122, 204, 0.14);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .doc-h2 {
+    font-size: 16.5px;
+    font-weight: 600;
+    color: #f0f3f7;
+    margin: 24px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .doc-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    margin-bottom: 16px;
+  }
+  .doc-table th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    padding: 8px 16px 8px 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .doc-table td {
+    vertical-align: top;
+    padding: 12px 16px 14px 0;
+    border-bottom: 1px solid #2c2d31;
+    line-height: 1.68;
+    color: #d8dce3;
+  }
+  .doc-table th:nth-child(1), .doc-table td:nth-child(1) { width: 15%; }
+  .doc-table th:nth-child(2), .doc-table td:nth-child(2) { width: 51%; }
+  .doc-table th:nth-child(3), .doc-table td:nth-child(3) { width: 34%; }
+  .item-name {
+    font-weight: 600;
+    color: #ffffff;
+    font-size: 13.5px;
+  }
+  .item-sub {
+    display: block;
+    margin-top: 3px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-weight: 400;
+  }
+  .editable-cell {
+    outline: none;
+    border-radius: 4px;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    transition: background 120ms;
+  }
+  .editable-cell:hover { background: rgba(255,255,255,0.03); }
+  .editable-cell:focus { background: rgba(0, 122, 204, 0.12); box-shadow: inset 0 0 0 1px rgba(0,122,204,0.45); }
+
+  .entry-block {
+    margin-bottom: 8px;
+    padding-left: 8px;
+    border-left: 2px solid transparent;
+  }
+  .entry-block.new-today {
+    border-left-color: #2f81f7;
+    background: rgba(47, 129, 247, 0.055);
+    padding: 6px 8px;
+    border-radius: 0 5px 5px 0;
+  }
+  .entry-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #84caff;
+    margin-bottom: 3px;
+  }
+  .entry-src {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #8d96a3;
+    background: #272930;
+    padding: 0 5px;
+    border-radius: 3px;
+  }
+  .entry-img-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 7px;
+    flex-wrap: wrap;
+  }
+  .entry-thumb {
+    width: 146px;
+    border-radius: 5px;
+    border: 1px solid #3a3f4a;
+    background: #17191d;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 120ms, transform 120ms;
+  }
+  .entry-thumb:hover { border-color: #58a6ff; transform: translateY(-1px); }
+  .entry-thumb-cap {
+    padding: 3px 6px;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-top: 1px solid #2b2f38;
+  }
+  .unclassified-box {
+    margin-top: 8px;
+    border: 1px dashed #4a4f5c;
+    border-radius: 6px;
+    padding: 10px 14px;
+    background: rgba(255,255,255,0.02);
+  }
+  .unclassified-box p { margin: 4px 0; color: #cfd5df; }
+
+  /* ====== 规则编辑器视图 ====== */
+  .rules-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .rules-editor {
+    flex: 1;
+    padding: 20px 34px;
+    background: var(--bg-workbench);
+    color: #dcdcdc;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.72;
+    border: none;
+    outline: none;
+    resize: none;
+  }
+  .rules-footer {
+    padding: 7px 16px;
+    border-top: 1px solid var(--border-color);
+    background: #23252a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* ====== 更新依据与汇总设置面板（演进 current-sources.png） ====== */
+  .sources-panel {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 14px 24px 60px;
+  }
+  .sources-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 14px;
+  }
+  .settings-card {
+    background: #24262b;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .set-col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-right: 1px solid #32353d;
+    padding-right: 12px;
+  }
+  .set-col:last-child { border-right: none; padding-right: 0; }
+  .set-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #e6edf3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .set-desc { font-size: 11.5px; color: var(--text-secondary); line-height: 1.5; }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #fff;
+    margin-top: 2px;
+  }
+  .switch {
+    width: 34px;
+    height: 18px;
+    border-radius: 999px;
+    background: #424651;
+    position: relative;
+    transition: background 150ms;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .switch.on { background: var(--text-accent); }
+  .switch::after {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    transition: transform 150ms;
+  }
+  .switch.on::after { transform: translateX(16px); }
+  .select-input {
+    background: #1c1e22;
+    border: 1px solid var(--border-color);
+    color: #e6edf3;
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: var(--font-sans);
+  }
+  .evidence-split {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .ev-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ev-item {
+    width: 100%;
+    text-align: left;
+    padding: 9px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+  }
+  .ev-item:hover { background: var(--bg-hover); }
+  .ev-item.active {
+    background: rgba(0, 122, 204, 0.2);
+    border-color: rgba(0, 122, 204, 0.45);
+  }
+  .ev-item b { display: block; font-size: 12.5px; color: #f0f3f7; margin-bottom: 2px; }
+  .ev-item small { font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; gap: 5px; }
+  .ev-detail {
+    background: #23252a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .ev-detail h3 { margin: 0 0 6px; font-size: 15px; color: #fff; display: flex; align-items: center; gap: 8px; }
+  .ev-kv {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 10px 0 12px;
+    padding: 10px;
+    background: #1c1e22;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .ev-kv span { color: var(--text-secondary); display: block; font-size: 11px; }
+  .ev-kv code { font-family: var(--font-mono); color: #d6deea; }
+  .ev-commit-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .ev-commit {
+    padding: 7px 10px;
+    border-radius: 5px;
+    background: #1c1e22;
+    border: 1px solid #2e3139;
+    font-size: 12px;
+  }
+  .ev-commit code { color: #6ab7ff; margin-right: 6px; font-family: var(--font-mono); }
+
+  /* ====== 右栏 Agent Panel（还原 current-doc.png） ====== */
+  .agent-panel {
+    width: 320px;
+    flex-shrink: 0;
+    background: var(--bg-agent);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .ap-top {
+    height: 36px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  .ap-scope {
+    background: #303238;
+    border: 1px solid #414550;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    color: #e6e6e6;
+  }
+  .ap-suggest {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #6ab7ff;
+    border-bottom: 1px solid var(--border-subtle);
+    line-height: 1.5;
+  }
+  .ap-session-head {
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: #fff;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .ap-messages {
+    flex: 1;
+    padding: 12px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ap-card {
+    background: #2c2e34;
+    border: 1px solid #3c404b;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #cfd5df;
+  }
+  .ap-card b { color: #fff; display: block; margin-bottom: 4px; }
+  .ap-composer {
+    margin: 10px;
+    background: #1f2126;
+    border: 1px solid #3c404b;
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .ap-composer-placeholder { color: #7c8594; font-size: 12px; min-height: 44px; }
+  .ap-composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    padding-top: 8px;
+    border-top: 1px solid #2e3139;
+  }
+
+  /* 底栏 Statusbar */
+  .statusbar {
+    height: 24px;
+    background: var(--bg-statusbar);
+    color: #ffffff;
+    font-size: 11.5px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .sb-status-group { display: flex; align-items: center; gap: 14px; }
+
+  /* Toast 提示 */
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 38px;
+    background: #282c34;
+    border: 1px solid #485468;
+    color: #ffffff;
+    padding: 9px 14px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 180ms, transform 180ms;
+    z-index: 80;
+    max-width: 420px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* 图片大图预览 Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 90;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    width: min(680px, 92vw);
+    background: #23252a;
+    border: 1px solid #454a56;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 16px 48px rgba(0,0,0,0.6);
+  }
+  .modal-head {
+    padding: 10px 14px;
+    border-bottom: 1px solid #343842;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: #fff;
+  }
+  .modal-content { padding: 16px; background: #181a1f; }
+  .modal-foot {
+    padding: 8px 14px;
+    border-top: 1px solid #343842;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- 原型交互演示场景切换条 -->
+<div class="proto-bar">
+  <div class="proto-brand">
+    <span class="proto-tag">ADR 0106 原型</span>
+    <span>项目每日汇总线</span>
+  </div>
+  <div class="proto-scenes" id="sceneBar">
+    <button class="proto-scene-btn active" data-scene="normal">① 今日已整理（正常态）</button>
+    <button class="proto-scene-btn" data-scene="late">② 晚到汇报待补录</button>
+    <button class="proto-scene-btn" data-scene="pending">③ 手改/重写待应用（持久化对比）</button>
+    <button class="proto-scene-btn" data-scene="fallback">④ 归档失败不阻塞 + 引擎回退</button>
+    <button class="proto-scene-btn" data-scene="carryover">⑤ 仅顺延底稿（副机未开自动）</button>
+    <button class="proto-scene-btn" data-scene="sources">⑥ 更新依据与汇总设置</button>
+  </div>
+  <div class="proto-hint">正文可直接手改 · 切日历可看历史只读</div>
+</div>
+
+<!-- Studio 主壳层 -->
+<div class="studio-shell">
+  <!-- 顶栏 Titlebar -->
+  <header class="titlebar">
+    <div class="tb-left">
+      <span class="tb-icon-btn" title="侧栏">◧</span>
+      <span class="tb-icon-btn" title="我的空间">⌂</span>
+      <span class="tb-icon-btn" title="我的公司">🏢</span>
+      <span class="tb-space-pill">⊞ 项目管理</span>
+      <span class="tb-icon-btn" title="主机">🖥</span>
+      <span class="tb-icon-btn">+</span>
+    </div>
+    <div class="tb-search">
+      <span>⌕ 全局搜索</span>
+      <span>⌘P</span>
+    </div>
+    <div class="tb-right">
+      <span class="tb-action">微信</span>
+      <span class="tb-action">记忆</span>
+      <span class="tb-action">设置</span>
+      <span class="tb-action">CCLink 登录 / 注册</span>
+      <span class="tb-action">Bot</span>
+      <span class="tb-action primary-chat">💬 对话</span>
+    </div>
+  </header>
+
+  <!-- 三栏主体 -->
+  <div class="main-body">
+    <!-- 左栏 Sidebar -->
+    <aside class="sidebar">
+      <div class="sb-cap-bar">
+        <span class="sb-cap-current">⊞ 项目 ▾</span>
+        <span class="sb-cap-all">⊞ 全部</span>
+      </div>
+      <div class="sb-section-head">⊞ 项目</div>
+
+      <!-- 月历 -->
+      <div class="calendar">
+        <div class="cal-head">
+          <button type="button">‹</button>
+          <span>2026 年 12 月</span>
+          <button type="button">›</button>
+        </div>
+        <div class="cal-grid" id="calGrid"></div>
+        <div class="cal-foot">本月 6 天有记录</div>
+      </div>
+
+      <!-- 文档大纲 -->
+      <nav class="outline-list" id="outlineList">
+        <button class="outline-item h1" data-jump="docTop"><span>项目进度与计划</span></button>
+        <button class="outline-item h2" data-jump="secCore"><span>核心产品研发</span></button>
+        <button class="outline-item h2" data-jump="secHardware"><span>硬件与穿戴</span></button>
+        <button class="outline-item h2" data-jump="secUnclassified">
+          <span>待归类进展</span>
+          <span class="outline-badge" id="unclassBadge">1</span>
+        </button>
+      </nav>
+
+      <!-- 底部项目会话 -->
+      <div class="sb-sessions">
+        <div class="sb-sess-head">
+          <span>▾ 项目会话 1</span>
+          <span style="color:var(--text-secondary)">⌕ ＋</span>
+        </div>
+        <div class="sb-sess-tabs">
+          <div class="sb-sess-tab active">全部</div>
+          <div class="sb-sess-tab">归档 0</div>
+        </div>
+        <div class="sb-sess-row">
+          <span>研发总览 · 本机</span>
+          <span style="font-size:11px;color:var(--text-secondary)">01:02</span>
+        </div>
+      </div>
+      <div class="sb-foot">
+        <span>⚙ 项目设置</span>
+        <span>hub</span>
+      </div>
+    </aside>
+
+    <!-- 中栏 Workbench -->
+    <main class="workbench">
+      <!-- Tab 栏 -->
+      <div class="tabbar">
+        <div class="tabs-left">
+          <div class="wb-tab">⌂ 首页</div>
+          <div class="wb-tab active">⊞ 项目 <span style="opacity:.6;margin-left:4px">×</span></div>
+        </div>
+        <div class="tabs-right">
+          <span class="tb-icon-btn">+</span>
+          <span class="tb-icon-btn">◫</span>
+        </div>
+      </div>
+
+      <!-- 视图 A/B：正文与规则的共享工具栏 -->
+      <div class="editor-toolbar" id="docToolbar">
+        <div class="toolbar-left">
+          <div class="pj-mode-switch" role="group" aria-label="切换内容与生成规则">
+            <button type="button" id="modeDocBtn" class="active">内容</button>
+            <button type="button" id="modeRulesBtn">规则 <span class="pj-rule-dot" id="ruleDot" title="已自定义"></span></button>
+          </div>
+          <span class="doc-filename" id="toolbarFileName">2026-12-30.md</span>
+          <span class="fmt-divider"></span>
+          <div class="fmt-group" id="fmtGroup">
+            <button class="fmt-btn">正文 ▾</button>
+            <button class="fmt-btn"><b>B</b></button>
+            <button class="fmt-btn"><i>I</i></button>
+            <button class="fmt-btn">• 列表</button>
+            <button class="fmt-btn">图片</button>
+            <button class="fmt-btn">表格</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <span class="save-state" id="saveState">✓ 已保存</span>
+          <button type="button" class="tb-btn accent" id="btnIncremental" title="只插入或替换今日新增进展，绝不改写手写段落与计划">增量整理</button>
+          <button type="button" class="tb-btn" id="btnRewrite" title="按最新 生成规则.md 全文重排，先出逐行对比预览再由你确认应用">按规则重写</button>
+          <button type="button" class="tb-btn ghost" id="btnOpenSources">更新依据</button>
+          <button type="button" class="tb-btn ghost" id="btnMore" title="更多操作">•••</button>
+        </div>
+      </div>
+
+      <!-- 双状态轻条（仅在内容/规则视图且为今日时展示） -->
+      <div class="rollup-strip" id="rollupStrip">
+        <div class="strip-left" id="stripLeft"></div>
+        <div class="strip-right" id="stripRight"></div>
+      </div>
+
+      <!-- 持久化待应用对比卡片 -->
+      <section class="pending-card hidden" id="pendingCard" aria-label="待应用候选结果">
+        <div class="pending-head">
+          <div class="pending-title">
+            <span id="pendingTitleText">待应用候选结果（插入式整理）</span>
+            <span class="persist-tag">已落盘保存 · 重启不丢</span>
+          </div>
+          <div class="pending-actions">
+            <button type="button" class="btn-secondary" id="btnSimRestart" title="验证候选结果持久化在磁盘，重启后不会丢失">模拟重启 Studio</button>
+            <button type="button" class="btn-apply" id="btnApplyPending">按最新正文安全应用</button>
+            <button type="button" class="btn-secondary" id="btnDiscardPending">放弃候选</button>
+          </div>
+        </div>
+        <div class="pending-sub">
+          <span id="pendingReasonText">因当天手改过正文，候选结果已落盘等待确认，未自动覆盖。</span>
+          <div class="diff-tabs">
+            <button type="button" class="diff-tab active" data-difftab="lines">逐行对比 (Diff)</button>
+            <button type="button" class="diff-tab" data-difftab="chunks">按插入块查看</button>
+          </div>
+        </div>
+        <div class="diff-body" id="diffLinesView"></div>
+        <div class="chunk-list hidden" id="diffChunksView"></div>
+      </section>
+
+      <!-- 主内容容器 1：今日/历史 Markdown 文档 -->
+      <div class="doc-scroll" id="docView">
+        <div id="docTop"></div>
+        <h1 class="doc-h1">项目进度与计划</h1>
+
+        <div class="doc-callout">
+          <div class="doc-callout-label">
+            <span>总体判断（手写自由段落 · 点击可直接编辑）</span>
+            <span class="protected-tag">插入式更新永不改写此段</span>
+          </div>
+          <div class="editable-cell" id="manualSummary" contenteditable="true">本周主线收口两件事：一是 Studio 桌面端每日汇总与汇报双线解耦、保证凌晨后台稳定落地；二是轻量眼镜 Rev.B 镜腿试装完成并锁定下一版结构件公差。</div>
+        </div>
+
+        <h2 class="doc-h2" id="secCore">核心产品研发</h2>
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>事项</th>
+              <th>进展记录</th>
+              <th>计划（手写保护）</th>
+            </tr>
+          </thead>
+          <tbody id="coreTbody"></tbody>
+        </table>
+
+        <h2 class="doc-h2" id="secHardware">硬件与穿戴</h2>
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>事项</th>
+              <th>进展记录</th>
+              <th>计划（手写保护）</th>
+            </tr>
+          </thead>
+          <tbody id="hardwareTbody"></tbody>
+        </table>
+
+        <h2 class="doc-h2" id="secUnclassified">待归类进展 <span class="pill muted" style="font-weight:400">未匹配到现有事项 · 安全兜底</span></h2>
+        <div class="unclassified-box" id="unclassifiedBox"></div>
+      </div>
+
+      <!-- 主内容容器 2：生成规则.md（改完不弹提示条，常驻「按规则重写」） -->
+      <div class="rules-wrap hidden" id="rulesView">
+        <textarea class="rules-editor" id="rulesTextarea"># 生成规则.md
+
+## 1. 分组与排序
+- 第一组：核心产品研发（CCLink Studio、CCLink 业务云）
+- 第二组：硬件与穿戴（CCLink AIR 轻量眼镜）
+- 无法归属到现有项目的汇报，统一放入末尾「待归类进展」，不得丢弃。
+
+## 2. 日常插入式更新要求
+- 仅基于 `report/<project-id>` 中的真实提交、图文汇报与 `latest.json` 提炼当日进展。
+- 严格区分「代码已提交」「工程门禁通过」与「真机/实物验收」，禁止夸大。
+- 保留图片引用，采用本地相对路径 `../../assets/<hash>.jpg`。
+- 严禁修改文档中的「总体判断」、自由段落与所有「计划」列。
+
+## 3. 全文重排（仅手动点击「按规则重写」时生效）
+- 按上述分组重新排序章节与表格行，并先生成逐行 Diff 预览经确认后再应用。
+</textarea>
+        <div class="rules-footer">
+          <span>修改规则后自动保存（不弹干扰提示）；需要按新规则调整全文结构时，随时点击右上角「按规则重写」（强制先对比再应用）。</span>
+          <button type="button" class="tb-btn" id="btnResetRules">恢复默认规则</button>
+        </div>
+      </div>
+
+      <!-- 主内容容器 3：更新依据与汇总设置（演进 current-sources.png） -->
+      <div class="sources-panel hidden" id="sourcesView">
+        <div class="sources-topbar">
+          <div style="display:flex;align-items:center;gap:10px">
+            <button type="button" class="tb-btn" id="btnBackDoc">‹ 返回正文</button>
+            <b style="color:#fff">更新依据与汇总设置 · 2026-12-30</b>
+            <span class="pill muted">输入范围：底稿 + 生成规则 + 项目汇报（不含个人日记）</span>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="tb-btn accent" id="btnSourcesRun">立即增量整理</button>
+          </div>
+        </div>
+
+        <!-- 汇总设置三联卡 -->
+        <div class="settings-card">
+          <div class="set-col">
+            <div class="set-title">
+              <span>本机每日自动汇总</span>
+              <span class="pill muted" id="autoBadge">默认关闭</span>
+            </div>
+            <div class="toggle-row">
+              <div class="switch" id="autoSwitch" role="switch" aria-checked="false" tabindex="0"></div>
+              <span id="autoSwitchLabel">已关闭（仅在主力 Mac 开启）</span>
+            </div>
+            <div class="set-desc">开启后每天 01:00 在主进程后台自动归档并插入更新；若 01:00 关机，下次开机先等本机汇报线跑完（或超时跳过离线项）再补跑。</div>
+          </div>
+
+          <div class="set-col">
+            <div class="set-title">
+              <span>整理引擎（纯文本）</span>
+              <span class="engine-chip" id="activeEngineChip">agy</span>
+            </div>
+            <select class="select-input" id="engineSelect">
+              <option value="follow">跟随全局（agy → Codex → Claude）</option>
+              <option value="agy">优先：本机 agy（Gemini Neon）</option>
+              <option value="codex">优先：本机 Codex</option>
+              <option value="claude-local">优先：本机 Claude</option>
+            </select>
+            <div class="set-desc">遵循 <code>settings.runtimeOrders.local</code>；首选不可用或失败时自动按序切下一个重试一次并明示原因。</div>
+          </div>
+
+          <div class="set-col">
+            <div class="set-title">
+              <span>Hub 分支归档状态</span>
+              <span class="pill green" id="archiveStatusPill"><span class="pill-dot"></span>已归档 main</span>
+            </div>
+            <div class="set-desc" id="archiveStatusDesc">
+              裸仓 <code>userData/hub-sync/hub.git</code> 程序直拼目录树并普通推送（不强推、不删分支）。推送失败时标「待归档」但不阻塞今日文档生成。
+            </div>
+            <div style="margin-top:4px">
+              <button type="button" class="tb-btn" id="btnRetryArchiveInPanel">重新归档到 main</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 沿用 current-sources.png 的双栏依据浏览器 -->
+        <div class="evidence-split">
+          <div class="ev-list" id="evList"></div>
+          <div class="ev-detail" id="evDetail"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 右栏 Agent Panel（还原现网） -->
+    <aside class="agent-panel">
+      <div class="ap-top">
+        <span class="ap-scope">跟随页面 · 全公司研发 ▾</span>
+        <span style="color:var(--text-secondary)">引用预览 &nbsp; 查看规则</span>
+      </div>
+      <div class="ap-suggest">
+        帮我修改生成规则.md，把「核心产品研发」放在最前面，忽略纯格式化提交。
+      </div>
+      <div class="ap-session-head">
+        <span><span style="color:#38a6ff">┃</span> 研发总览 · 本机</span>
+        <span class="pill muted" style="height:20px">• 空闲</span>
+      </div>
+      <div class="ap-messages">
+        <div class="ap-card">
+          <b>ADR 0106 汇总线边界</b>
+          后台汇总由主进程 <code>ProjectRollupService</code> 独立执行：切页或切工作空间不中断，且只消费三路输入（昨日底稿、生成规则、<code>report/*</code> 图文汇报），不触碰个人日记。
+        </div>
+        <div class="ap-card" id="agentLiveNote">
+          <b>本次运行回执（01:02）</b>
+          实际引擎：<code>agy / Gemini Neon</code><br />
+          已纳入 3 个合法分支，1 个越界分支已隔离拒绝；核心档案全载入，未触发 500 份文件截断。
+        </div>
+      </div>
+      <div class="ap-composer">
+        <div class="ap-composer-placeholder">继续提问，或用 @ 引用汇报与规则…</div>
+        <div class="ap-composer-foot">
+          <span>📎</span>
+          <span>跟随排序 (agy) ▾ &nbsp; 权限: 自动 ▾</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底部 Statusbar -->
+  <footer class="statusbar">
+    <div class="sb-status-group">
+      <span>⚙ 后台</span>
+      <span>📁 项目管理</span>
+    </div>
+    <div>2026/12/30 周三 · 09:15</div>
+    <div class="sb-status-group">
+      <span>🖥 主力 Mac · 汇总已就绪</span>
+      <span>CCLink Studio v0.3.x</span>
+    </div>
+  </footer>
+</div>
+
+<!-- 图片预览 Modal -->
+<div class="modal-backdrop" id="imgModal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span id="modalTitle">图片预览</span>
+      <button type="button" class="tb-btn" id="closeModal">关闭</button>
+    </div>
+    <div class="modal-content" id="modalContent"></div>
+    <div class="modal-foot">
+      <span id="modalPath">../../assets/9f3c2a1b.png</span>
+      <span>已按内容哈希本地化 · 跨月跨年不破图</span>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  // ===== 内联高清示意 SVG（零外网依赖） =====
+  const SVG_STUDIO = `
+    <svg viewBox="0 0 320 150" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="display:block;background:#161920">
+      <rect x="0" y="0" width="320" height="22" fill="#20252f"/>
+      <circle cx="12" cy="11" r="3.5" fill="#f16d6d"/><circle cx="24" cy="11" r="3.5" fill="#e2a74d"/><circle cx="36" cy="11" r="3.5" fill="#3fb950"/>
+      <text x="54" y="14" fill="#9fb0c7" font-size="9" font-family="sans-serif">ProjectRollupService · 裸仓直拼管线</text>
+      <rect x="14" y="34" width="84" height="44" rx="5" fill="#222a36" stroke="#3b6ea5"/>
+      <text x="22" y="52" fill="#cde8ff" font-size="9" font-family="monospace">report/*</text>
+      <text x="22" y="66" fill="#8d96a3" font-size="8" font-family="sans-serif">围栏校验通过</text>
+      <path d="M100 56 L122 56" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr)"/>
+      <rect x="124" y="34" width="86" height="44" rx="5" fill="#1e2d24" stroke="#3fb950"/>
+      <text x="132" y="52" fill="#7ee787" font-size="9" font-family="sans-serif">程序直拼 main</text>
+      <text x="132" y="66" fill="#8d96a3" font-size="8" font-family="sans-serif">零冲突 · 不强推</text>
+      <path d="M212 56 L234 56" stroke="#58a6ff" stroke-width="1.6"/>
+      <rect x="236" y="34" width="70" height="44" rx="5" fill="#272434" stroke="#8a75ff"/>
+      <text x="244" y="52" fill="#d3c8ff" font-size="9" font-family="sans-serif">插入式更新</text>
+      <text x="244" y="66" fill="#8d96a3" font-size="8" font-family="sans-serif">保手写/计划</text>
+      <rect x="14" y="92" width="292" height="42" rx="5" fill="#1c2028" stroke="#2f3644"/>
+      <text x="24" y="109" fill="#7ee787" font-size="9" font-family="monospace">✓ 3/3 合法分支入树 · 0 冲突 · agy (Gemini Neon) 4.2s</text>
+      <text x="24" y="124" fill="#9fb0c7" font-size="8.5" font-family="monospace">assets/9f3c2a1b.png -> ../../assets/9f3c2a1b.png</text>
+    </svg>`;
+
+  const SVG_AIR = `
+    <svg viewBox="0 0 320 150" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="display:block;background:#15181e">
+      <rect x="0" y="0" width="320" height="22" fill="#20242c"/>
+      <text x="12" y="14" fill="#e2a74d" font-size="9" font-family="sans-serif">CCLink AIR Rev.B · 镜腿铰链公差实测</text>
+      <path d="M36 92 C60 54, 128 52, 160 72 C192 52, 260 54, 284 92" fill="none" stroke="#6ab7ff" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="96" cy="70" r="18" fill="rgba(106,183,255,0.12)" stroke="#6ab7ff" stroke-width="1.5"/>
+      <circle cx="224" cy="70" r="18" fill="rgba(106,183,255,0.12)" stroke="#6ab7ff" stroke-width="1.5"/>
+      <rect x="26" y="106" width="268" height="30" rx="5" fill="#1e222b" stroke="#343b48"/>
+      <text x="36" y="124" fill="#d8dce3" font-size="9" font-family="monospace">左铰链间隙 0.14mm (合格) · 整机重 31.8g · 晚到补录附图</text>
+    </svg>`;
+
+  // ===== 状态数据 =====
+  const state = {
+    scene: 'normal',
+    selectedDate: '2026-12-30',
+    viewMode: 'doc', // 'doc' | 'rules' | 'sources'
+    dirtyDoc: false,
+    autoRollupEnabled: false, // 每台 Mac 默认关闭
+    engineChoice: 'follow',
+    archiveStatus: 'archived', // 'archived' | 'pending-archive'
+    lateCount: 0,
+    lateMerged: false,
+    pending: null, // { mode: 'incremental'|'rewrite', title, reason, engine, lines:[], chunks:[] }
+    diffTab: 'lines',
+    selectedEvId: 'cclink-studio',
+  };
+
+  const branches = [
+    {
+      id: 'cclink-studio',
+      branch: 'report/cclink-studio',
+      name: 'CCLink Studio',
+      status: '已归档',
+      statusKind: 'green',
+      reporter: 'macbook-pro-main',
+      window: '12-29 00:00 ~ 12-30 00:00',
+      range: 'a18f2c0..9b4e11d（6 commits）',
+      engine: 'codex / gpt-5.3',
+      images: [{ name: 'rollup-pipeline.png', path: '../../assets/9f3c2a1b.png', svg: SVG_STUDIO }],
+      summary: '完成主进程汇总服务基础骨架与裸仓直拼实验，修复 500 份文件截断问题。',
+      commits: [
+        { sha: '9b4e11d', title: 'feat(hub): 裸仓拉取 report/* 并校验目录围栏' },
+        { sha: '6d201a4', title: 'fix(hub): 核心档案全载入，reports 仅预载 latest + 7 天' },
+      ],
+      targetSection: '核心产品研发 · CCLink Studio',
+    },
+    {
+      id: 'cclink-cloud',
+      branch: 'report/cclink-cloud',
+      name: 'CCLink 业务云',
+      status: '已归档',
+      statusKind: 'green',
+      reporter: 'mac-mini-build',
+      window: '12-29 00:00 ~ 12-30 00:00',
+      range: '4c1209e..e73b009（2 commits）',
+      engine: 'agy / Gemini Neon',
+      images: [],
+      summary: '补充账号续期接口超时重试单测，生产环境尚未切换统一账号包。',
+      commits: [
+        { sha: 'e73b009', title: 'test(auth): 补充 refresh token 网络抖动重试用例' },
+      ],
+      targetSection: '核心产品研发 · CCLink 业务云',
+    },
+    {
+      id: 'cclink-air',
+      branch: 'report/cclink-air',
+      name: 'CCLink AIR 轻量眼镜',
+      status: '晚到待补录',
+      statusKind: 'blue',
+      reporter: 'macbook-air-lab',
+      window: '12-29 00:00 ~ 12-30 08:40（开机补推）',
+      range: '19ab04c..5f8d22e（3 commits）',
+      engine: 'agy / Gemini Neon',
+      images: [{ name: 'air-hinge-revb.png', path: '../../assets/4e7a10cd.png', svg: SVG_AIR }],
+      summary: '实验室 MacBook Air 早晨开机补推：Rev.B 镜腿铰链实测间隙 0.14mm，整机 31.8g。',
+      commits: [
+        { sha: '5f8d22e', title: 'docs(revb): 上传铰链实测数据与公差截图' },
+      ],
+      targetSection: '硬件与穿戴 · CCLink AIR 轻量眼镜',
+    },
+    {
+      id: 'rogue-branch',
+      branch: 'report/temp-script',
+      name: 'temp-script（未登记/越界）',
+      status: '越界已拒收',
+      statusKind: 'red',
+      reporter: 'unknown-host',
+      window: '12-30 00:12',
+      range: '—',
+      engine: '—',
+      images: [],
+      summary: '该分支修改了 projects/registry.json 与 reports/cclink-studio/，违反单项目目录围栏；已隔离拒收，不影响其余 3 个项目归档与文档生成。',
+      commits: [],
+      targetSection: '已拒收（不进入 main 与今日正文）',
+    },
+  ];
+
+  // ===== Toast =====
+  let toastTimer;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  }
+
+  // ===== 场景初始化 =====
+  function applyScene(scene) {
+    state.scene = scene;
+    state.selectedDate = '2026-12-30';
+    state.dirtyDoc = false;
+    state.lateMerged = false;
+    state.viewMode = scene === 'sources' ? 'sources' : 'doc';
+
+    if (scene === 'normal') {
+      state.autoRollupEnabled = true;
+      state.archiveStatus = 'archived';
+      state.lateCount = 0;
+      state.pending = null;
+    } else if (scene === 'late') {
+      state.autoRollupEnabled = true;
+      state.archiveStatus = 'archived';
+      state.lateCount = 1;
+      state.pending = null;
+    } else if (scene === 'pending') {
+      state.autoRollupEnabled = true;
+      state.archiveStatus = 'archived';
+      state.lateCount = 0;
+      state.dirtyDoc = true;
+      state.pending = makeIncrementalPending();
+    } else if (scene === 'fallback') {
+      state.autoRollupEnabled = true;
+      state.archiveStatus = 'pending-archive';
+      state.lateCount = 0;
+      state.pending = null;
+    } else if (scene === 'carryover') {
+      state.autoRollupEnabled = false;
+      state.archiveStatus = 'archived';
+      state.lateCount = 0;
+      state.pending = null;
+    } else if (scene === 'sources') {
+      state.autoRollupEnabled = false;
+      state.archiveStatus = 'archived';
+      state.lateCount = 1;
+      state.pending = null;
+    }
+
+    document.querySelectorAll('.proto-scene-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.scene === scene);
+    });
+    renderAll();
+  }
+
+  function makeIncrementalPending() {
+    return {
+      mode: 'incremental',
+      title: '待应用候选结果（插入式增量整理 · agy / Gemini Neon）',
+      reason: '检测到今日正文存在未应用前手改内容，候选已持久化落盘（userData/project-panorama/.../pending/2026-12-30.json），不会静默覆盖。',
+      lines: [
+        { cls: 'hunk', text: '@@ 核心产品研发 / CCLink Studio · 进展记录（仅精准插入当日条目，计划列未改动） @@' },
+        { cls: 'ctx', text: '  2026-12-29：完成项目内 HTML 自定义能力原型确认与 ADR 0102。' },
+        { cls: 'add', text: '+ 2026-12-30：主进程裸仓直拼与围栏校验通过单元测试；解除 500 份文件截断上限（附示意图 ../../assets/9f3c2a1b.png）。[report/cclink-studio]' },
+        { cls: 'hunk', text: '@@ 硬件与穿戴 / CCLink AIR · 进展记录 @@' },
+        { cls: 'ctx', text: '  2026-12-29：完成 Rev.B 镜腿 3D 打印件首轮装配。' },
+        { cls: 'add', text: '+ 2026-12-30：Rev.B 左铰链实测间隙 0.14mm（合格），整机实测 31.8g（附实测图 ../../assets/4e7a10cd.png）。[report/cclink-air]' },
+      ],
+      chunks: [
+        { target: '核心产品研发 · CCLink Studio', action: '精准插入/幂等替换', text: '2026-12-30：主进程裸仓直拼与围栏校验通过单元测试；解除 500 份文件截断上限（附示意图）。' },
+        { target: '硬件与穿戴 · CCLink AIR 轻量眼镜', action: '精准插入/幂等替换', text: '2026-12-30：Rev.B 左铰链实测间隙 0.14mm（合格），整机实测 31.8g（附实测图）。' },
+        { target: '手写总体判断 & 全部计划列', action: '未触碰（0 改动）', text: '保持用户原文完整不变，不经 AI 重写。' },
+      ],
+    };
+  }
+
+  function makeRewritePending() {
+    return {
+      mode: 'rewrite',
+      title: '待应用候选结果（按规则重写 · 全文重排预览 · agy / Gemini Neon）',
+      reason: '由你手动点击「按规则重写」触发。已按最新《生成规则.md》分段重排并落盘保存，确认对比后才会写入正文。',
+      lines: [
+        { cls: 'hunk', text: '@@ 按 生成规则.md 章节顺序重排（已通过保留性校验，手写判断与计划 100% 保留） @@' },
+        { cls: 'ctx', text: '  # 项目进度与计划' },
+        { cls: 'ctx', text: '  > 本周主线收口两件事：一是 Studio 桌面端每日汇总与汇报双线解耦…' },
+        { cls: 'del', text: '- ## 其他项目' },
+        { cls: 'add', text: '+ ## 核心产品研发（按规则置顶）' },
+        { cls: 'add', text: '+ | CCLink Studio | 2026-12-30：主进程裸仓直拼… | 推进 ADR 0106 评审与阶段 1 开发 |' },
+        { cls: 'add', text: '+ | CCLink 业务云 | 2026-12-30：补充续期重试单测（尚未切换生产包） | 维持现网稳定 |' },
+        { cls: 'add', text: '+ ## 硬件与穿戴' },
+        { cls: 'add', text: '+ | CCLink AIR | 2026-12-29：Rev.B 镜腿首轮装配 | 周五前锁定公差并小批开模 |' },
+      ],
+      chunks: [
+        { target: '结构重排', action: '章节归组', text: '按《生成规则.md》将「核心产品研发」置顶、「硬件与穿戴」次之，合并历史零散分组。' },
+        { target: '手写内容完整性校验', action: '100% 通过', text: '总体判断、计划列与已有图片引用均完整保留，无删减。' },
+      ],
+    };
+  }
+
+  // ===== 渲染月历 =====
+  function renderCalendar() {
+    const grid = document.getElementById('calGrid');
+    const dows = ['一','二','三','四','五','六','日'];
+    const entries = new Set([3, 18, 25, 28, 29, 30]);
+    let html = dows.map(d => `<div class="cal-dow">${d}</div>`).join('');
+    // 2026-12-01 是周二 -> 前补 1 空位
+    html += `<div></div>`;
+    for (let d = 1; d <= 31; d++) {
+      const iso = `2026-12-${String(d).padStart(2,'0')}`;
+      const cls = [
+        'cal-day',
+        entries.has(d) ? 'has-entry' : '',
+        state.selectedDate === iso ? 'selected' : '',
+      ].filter(Boolean).join(' ');
+      html += `<button type="button" class="${cls}" data-date="${iso}">${d}</button>`;
+    }
+    grid.innerHTML = html;
+    grid.querySelectorAll('.cal-day').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedDate = btn.dataset.date;
+        if (state.viewMode === 'sources') state.viewMode = 'doc';
+        renderAll();
+        if (state.selectedDate !== '2026-12-30') {
+          showToast(`已打开历史记录 ${state.selectedDate}.md（只读模式）`);
+        }
+      });
+    });
+  }
+
+  // ===== 渲染工具栏与双状态条 =====
+  function renderToolbarAndStrip() {
+    const isToday = state.selectedDate === '2026-12-30';
+    const isDoc = state.viewMode === 'doc';
+    const isRules = state.viewMode === 'rules';
+    const isSources = state.viewMode === 'sources';
+
+    document.getElementById('docToolbar').classList.toggle('hidden', isSources);
+    document.getElementById('modeDocBtn').classList.toggle('active', isDoc);
+    document.getElementById('modeRulesBtn').classList.toggle('active', isRules);
+    document.getElementById('fmtGroup').classList.toggle('hidden', !isDoc || !isToday);
+
+    const fn = document.getElementById('toolbarFileName');
+    if (isRules) {
+      fn.innerHTML = '生成规则.md';
+    } else if (!isToday) {
+      fn.innerHTML = `${state.selectedDate}.md <span class="readonly-pill">历史只读</span>`;
+    } else {
+      fn.innerHTML = '2026-12-30.md';
+    }
+
+    const saveEl = document.getElementById('saveState');
+    if (!isToday && isDoc) {
+      saveEl.textContent = '只读';
+      saveEl.className = 'save-state';
+    } else if (state.dirtyDoc) {
+      saveEl.textContent = '● 已手改';
+      saveEl.title = '今日正文已手改并自动保存，后续整理结果将进入持久化待应用对比';
+      saveEl.className = 'save-state dirty';
+    } else {
+      saveEl.textContent = '✓ 已保存';
+      saveEl.className = 'save-state';
+    }
+
+    document.getElementById('btnIncremental').classList.toggle('hidden', !isToday);
+    document.getElementById('btnRewrite').classList.toggle('hidden', !isToday);
+
+    // 双状态轻条
+    const strip = document.getElementById('rollupStrip');
+    strip.classList.toggle('hidden', isSources || !isToday);
+    if (isSources || !isToday) return;
+
+    let docPill = '';
+    if (state.pending) {
+      docPill = `<span class="pill amber"><span class="pill-dot"></span>有待应用内容</span>`;
+    } else if (state.scene === 'carryover') {
+      docPill = `<span class="pill muted"><span class="pill-dot"></span>仅顺延底稿（昨日 12-29）</span>`;
+    } else {
+      docPill = `<span class="pill green"><span class="pill-dot"></span>已整理</span>`;
+    }
+
+    let runPill = '';
+    let metaHtml = '';
+    if (state.scene === 'carryover') {
+      runPill = `<span class="pill muted"><span class="pill-dot"></span>等待 · 本机未开启自动汇总</span>`;
+      metaHtml = `<span>可在「更新依据」为主力 Mac 开启 01:00 自动汇总，或随时点右上角手动整理</span>`;
+    } else if (state.scene === 'fallback') {
+      runPill = `<span class="pill amber"><span class="pill-dot"></span>部分完成 · 01:03</span>`;
+      metaHtml = `
+        <span class="engine-chip">Codex / gpt-5.3</span>
+        <span class="fallback-note">首选 agy 超时已自动切 Codex 重试成功 · main 受保护（待归档，已直接用 report/* 生成）</span>
+      `;
+    } else if (state.pending) {
+      runPill = `<span class="pill blue"><span class="pill-dot"></span>完成 · 等待确认应用</span>`;
+      metaHtml = `<span class="engine-chip">agy / Gemini Neon</span><span>3 合法分支 · 1 越界已拒</span>`;
+    } else {
+      runPill = `<span class="pill green"><span class="pill-dot"></span>完成 · 01:02</span>`;
+      const engineLabel = state.engineChoice === 'codex' ? 'Codex / gpt-5.3' : state.engineChoice === 'claude-local' ? '本机 Claude' : 'agy / Gemini Neon';
+      metaHtml = `
+        <span class="engine-chip">${engineLabel}</span>
+        <span>已归档 main · ${state.lateMerged ? '4' : '3'} 份汇报已纳入（1 越界已拒）</span>
+      `;
+    }
+
+    document.getElementById('stripLeft').innerHTML = `
+      <span class="status-pair"><span class="status-label">今日文档</span>${docPill}</span>
+      <span class="status-pair"><span class="status-label">本次运行</span>${runPill}</span>
+      <span class="strip-meta">${metaHtml}</span>
+    `;
+
+    let rightHtml = '';
+    if (state.lateCount > 0 && !state.lateMerged) {
+      rightHtml += `<button type="button" class="late-btn" id="btnMergeLate">● 收到 ${state.lateCount} 份晚到汇报 · 手动补录</button>`;
+    }
+    if (state.archiveStatus === 'pending-archive') {
+      rightHtml += `<button type="button" class="retry-archive-btn" id="btnRetryArchiveTop">待归档 · 重试推 main</button>`;
+    }
+    rightHtml += `<button type="button" class="link-btn" id="btnStripSources">详情与设置 ›</button>`;
+    document.getElementById('stripRight').innerHTML = rightHtml;
+
+    const mergeBtn = document.getElementById('btnMergeLate');
+    if (mergeBtn) {
+      mergeBtn.addEventListener('click', () => {
+        if (state.dirtyDoc) {
+          state.pending = makeIncrementalPending();
+          state.pending.title = '待应用候选结果（补录晚到汇报 report/cclink-air）';
+          state.pending.reason = '因你正在手改今日正文，晚到汇报的增量补录已落盘至待应用卡片，确认后合入。';
+          state.lateCount = 0;
+          renderAll();
+          showToast('已生成晚到汇报的增量补录候选，请确认后应用');
+        } else {
+          state.lateMerged = true;
+          state.lateCount = 0;
+          renderAll();
+          showToast('已将晚到汇报 report/cclink-air 增量插入今日正文，未重做整篇');
+        }
+      });
+    }
+    const retryTop = document.getElementById('btnRetryArchiveTop');
+    if (retryTop) {
+      retryTop.addEventListener('click', () => {
+        state.archiveStatus = 'archived';
+        state.scene = 'normal';
+        document.querySelectorAll('.proto-scene-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === 'normal'));
+        renderAll();
+        showToast('已重新普通推送归档提交到 main（零冲突，未强推、未删分支）');
+      });
+    }
+    document.getElementById('btnStripSources').addEventListener('click', () => {
+      state.viewMode = 'sources';
+      renderAll();
+    });
+  }
+
+  // ===== 渲染待应用持久化卡片 =====
+  function renderPendingCard() {
+    const card = document.getElementById('pendingCard');
+    const show = Boolean(state.pending) && state.viewMode === 'doc' && state.selectedDate === '2026-12-30';
+    card.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    document.getElementById('pendingTitleText').textContent = state.pending.title;
+    document.getElementById('pendingReasonText').textContent = state.pending.reason;
+
+    const linesEl = document.getElementById('diffLinesView');
+    const chunksEl = document.getElementById('diffChunksView');
+    linesEl.innerHTML = state.pending.lines
+      .map(l => `<div class="diff-line ${l.cls}">${escapeHtml(l.text)}</div>`)
+      .join('');
+    chunksEl.innerHTML = state.pending.chunks
+      .map(c => `<div class="chunk-item"><div class="chunk-item-head"><b>${escapeHtml(c.target)}</b><span>${escapeHtml(c.action)}</span></div><p>${escapeHtml(c.text)}</p></div>`)
+      .join('');
+
+    linesEl.classList.toggle('hidden', state.diffTab !== 'lines');
+    chunksEl.classList.toggle('hidden', state.diffTab !== 'chunks');
+    document.querySelectorAll('.diff-tab').forEach(t => t.classList.toggle('active', t.dataset.difftab === state.diffTab));
+  }
+
+  // ===== 渲染正文内容 =====
+  function renderDocument() {
+    const isToday = state.selectedDate === '2026-12-30';
+    const isCarryOnly = state.scene === 'carryover' && isToday;
+    const ce = isToday ? 'contenteditable="true"' : '';
+
+    document.getElementById('manualSummary').contentEditable = isToday ? 'true' : 'false';
+
+    const studioNew = !isCarryOnly && isToday ? `
+      <div class="entry-block new-today">
+        <div class="entry-meta">
+          <span>2026-12-30 · 插入式新增</span>
+          <span class="entry-src">report/cclink-studio</span>
+        </div>
+        <div>完成主进程裸仓直拼与目录围栏校验单测；核心档案改为全载入，解除 500 份文件截断（尚未做真机验收）。</div>
+        <div class="entry-img-row">
+          <div class="entry-thumb" data-img="studio">
+            ${SVG_STUDIO}
+            <div class="entry-thumb-cap">../../assets/9f3c2a1b.png</div>
+          </div>
+        </div>
+      </div>` : '';
+
+    const cloudNew = !isCarryOnly && isToday ? `
+      <div class="entry-block new-today">
+        <div class="entry-meta">
+          <span>2026-12-30 · 插入式新增</span>
+          <span class="entry-src">report/cclink-cloud</span>
+        </div>
+        <div>补充 refresh token 网络抖动重试单测；生产部署未切换统一账号包。</div>
+      </div>` : '';
+
+    document.getElementById('coreTbody').innerHTML = `
+      <tr>
+        <td><span class="item-name">CCLink Studio</span><span class="item-sub">cclink-studio</span></td>
+        <td>
+          ${studioNew}
+          <div class="entry-block">
+            <div style="color:var(--text-secondary);font-size:11.5px">2026-12-29</div>
+            <div>确认项目内 HTML 自定义能力交互原型与 ADR 0102。</div>
+          </div>
+        </td>
+        <td><div class="editable-cell" ${ce}>1. 确认项目每日汇总线 ADR 0106 与原型；<br/>2. 阶段 1 先落主进程裸仓归档与候选落盘。</div></td>
+      </tr>
+      <tr>
+        <td><span class="item-name">CCLink 业务云</span><span class="item-sub">cclink-cloud</span></td>
+        <td>
+          ${cloudNew}
+          <div class="entry-block">
+            <div style="color:var(--text-secondary);font-size:11.5px">2026-12-29</div>
+            <div>保持现有云函数稳定运行，统一账号服务仅隔离联测。</div>
+          </div>
+        </td>
+        <td><div class="editable-cell" ${ce}>维持现网登录与配对稳定，不随桌面汇总改动生产接口。</div></td>
+      </tr>
+    `;
+
+    const airLate = (state.lateMerged || (state.scene === 'normal' && false)) && isToday ? `
+      <div class="entry-block new-today">
+        <div class="entry-meta">
+          <span>2026-12-30 · 晚到手动补录</span>
+          <span class="entry-src">report/cclink-air</span>
+        </div>
+        <div>实验室 MacBook Air 早晨开机补推：Rev.B 左铰链实测间隙 0.14mm（合格），整机实测 31.8g。</div>
+        <div class="entry-img-row">
+          <div class="entry-thumb" data-img="air">
+            ${SVG_AIR}
+            <div class="entry-thumb-cap">../../assets/4e7a10cd.png</div>
+          </div>
+        </div>
+      </div>` : '';
+
+    document.getElementById('hardwareTbody').innerHTML = `
+      <tr>
+        <td><span class="item-name">CCLink AIR 轻量眼镜</span><span class="item-sub">cclink-air</span></td>
+        <td>
+          ${airLate}
+          <div class="entry-block">
+            <div style="color:var(--text-secondary);font-size:11.5px">2026-12-29</div>
+            <div>完成 Rev.B 镜腿 3D 打印件首轮试装，待补测左铰链公差。</div>
+          </div>
+        </td>
+        <td><div class="editable-cell" ${ce}>周五前锁定镜腿铰链公差并确认下一轮小批打样（手写计划，整理永不改写）。</div></td>
+      </tr>
+    `;
+
+    const unclassBox = document.getElementById('unclassifiedBox');
+    const unclassBadge = document.getElementById('unclassBadge');
+    if (isCarryOnly || !isToday) {
+      unclassBox.innerHTML = `<p style="color:var(--text-secondary)">今日暂无未归属到现有事项的零散进展。</p>`;
+      unclassBadge.classList.add('hidden');
+    } else {
+      unclassBadge.classList.remove('hidden');
+      unclassBox.innerHTML = `
+        <p><b style="color:#f0f3f7">2026-12-30 · docs-site-experiment</b> <span class="entry-src">report/docs-site</span></p>
+        <p>新建开源文档站脚手架并提交首页目录草案（因正文尚无对应事项行，已自动收入此处防丢失，可随时手工归并到正式分组）。</p>
+      `;
+    }
+
+    // 绑定正文手改监听
+    document.querySelectorAll('#docView .editable-cell').forEach(el => {
+      el.oninput = () => {
+        if (!state.dirtyDoc) {
+          state.dirtyDoc = true;
+          renderToolbarAndStrip();
+          showToast('你已手改今日正文：此时点击「增量整理」将进持久化待应用对比，绝不直接覆盖');
+        }
+      };
+    });
+
+    // 绑定图片预览点击
+    document.querySelectorAll('.entry-thumb').forEach(el => {
+      el.addEventListener('click', () => {
+        const isAir = el.dataset.img === 'air';
+        document.getElementById('modalTitle').textContent = isAir
+          ? 'CCLink AIR Rev.B 镜腿铰链实测（来自 report/cclink-air）'
+          : 'ProjectRollupService 裸仓直拼管线图（来自 report/cclink-studio）';
+        document.getElementById('modalContent').innerHTML = isAir ? SVG_AIR : SVG_STUDIO;
+        document.getElementById('modalPath').textContent = isAir ? '../../assets/4e7a10cd.png' : '../../assets/9f3c2a1b.png';
+        document.getElementById('imgModal').classList.add('open');
+      });
+    });
+  }
+
+  // ===== 渲染更新依据与设置面板 =====
+  function renderSources() {
+    const sw = document.getElementById('autoSwitch');
+    sw.classList.toggle('on', state.autoRollupEnabled);
+    sw.setAttribute('aria-checked', String(state.autoRollupEnabled));
+    document.getElementById('autoBadge').textContent = state.autoRollupEnabled ? '主力机已开启' : '默认关闭';
+    document.getElementById('autoBadge').className = state.autoRollupEnabled ? 'pill green' : 'pill muted';
+    document.getElementById('autoSwitchLabel').textContent = state.autoRollupEnabled
+      ? '已开启 · 每日 01:00 自动汇总 + 开机补跑'
+      : '已关闭（多台 Mac 仅在主力机开启）';
+
+    document.getElementById('engineSelect').value = state.engineChoice;
+    document.getElementById('activeEngineChip').textContent =
+      state.engineChoice === 'follow' ? 'agy (首)' : state.engineChoice;
+
+    const archPill = document.getElementById('archiveStatusPill');
+    const archDesc = document.getElementById('archiveStatusDesc');
+    if (state.archiveStatus === 'pending-archive') {
+      archPill.className = 'pill amber';
+      archPill.innerHTML = '<span class="pill-dot"></span>待归档（main 受保护）';
+      archDesc.innerHTML = '远端 <code>main</code> 推送被保护规则拒绝；已直接使用裸仓拉取的 <code>report/*</code> 生成今日文档，不阻塞生成。';
+    } else {
+      archPill.className = 'pill green';
+      archPill.innerHTML = '<span class="pill-dot"></span>已归档 main';
+      archDesc.innerHTML = '裸仓 <code>userData/hub-sync/hub.git</code> 程序直拼目录树并普通推送（零冲突、不强推、不删分支）。';
+    }
+
+    const listEl = document.getElementById('evList');
+    listEl.innerHTML = branches.map(b => {
+      const liveStatus = (b.id === 'cclink-air' && state.lateMerged) ? '已手动补录' : b.status;
+      const liveKind = (b.id === 'cclink-air' && state.lateMerged) ? 'green' : b.statusKind;
+      return `
+        <button type="button" class="ev-item ${b.id === state.selectedEvId ? 'active' : ''}" data-ev="${b.id}">
+          <b>${escapeHtml(b.name)}</b>
+          <small><span class="pill ${liveKind}" style="height:17px;padding:0 6px;font-size:10.5px">${liveStatus}</span> ${escapeHtml(b.branch)}</small>
+        </button>`;
+    }).join('');
+    listEl.querySelectorAll('.ev-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedEvId = btn.dataset.ev;
+        renderSources();
+      });
+    });
+
+    const cur = branches.find(b => b.id === state.selectedEvId) || branches[0];
+    const curStatus = (cur.id === 'cclink-air' && state.lateMerged) ? '已手动补录' : cur.status;
+    const curKind = (cur.id === 'cclink-air' && state.lateMerged) ? 'green' : cur.statusKind;
+    document.getElementById('evDetail').innerHTML = `
+      <h3>${escapeHtml(cur.name)} <span class="pill ${curKind}"><span class="pill-dot"></span>${curStatus}</span></h3>
+      <div style="font-size:12px;color:var(--text-secondary)">交接契约回执：<code>reports/${escapeHtml(cur.id)}/latest.json</code></div>
+      <div class="ev-kv">
+        <div><span>分支来源</span><code>${escapeHtml(cur.branch)}</code></div>
+        <div><span>汇报主机与引擎</span><code>${escapeHtml(cur.reporter)} · ${escapeHtml(cur.engine)}</code></div>
+        <div><span>覆盖时段</span><code>${escapeHtml(cur.window)}</code></div>
+        <div><span>提交区间</span><code>${escapeHtml(cur.range)}</code></div>
+      </div>
+      <p style="margin:0 0 10px;line-height:1.65;color:#dce1e8">${escapeHtml(cur.summary)}</p>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px">正文定位：<b style="color:#d0d7de">${escapeHtml(cur.targetSection)}</b></div>
+      ${cur.commits.length ? `<div class="ev-commit-list">${cur.commits.map(c => `<div class="ev-commit"><code>${c.sha}</code>${escapeHtml(c.title)}</div>`).join('')}</div>` : ''}
+      ${cur.images.length ? `<div class="entry-img-row" style="margin-top:12px">${cur.images.map(img => `<div class="entry-thumb" data-evimg="${cur.id}">${img.svg}<div class="entry-thumb-cap">${img.path}</div></div>`).join('')}</div>` : ''}
+      <div style="margin-top:14px;display:flex;gap:8px">
+        ${cur.id !== 'rogue-branch' ? `<button type="button" class="tb-btn accent" id="btnJumpFromEv">在正文中定位 ›</button>` : ''}
+        ${cur.id === 'cclink-air' && !state.lateMerged ? `<button type="button" class="late-btn" id="btnMergeLateInEv">手动补录进今日文档</button>` : ''}
+      </div>
+    `;
+
+    const jumpBtn = document.getElementById('btnJumpFromEv');
+    if (jumpBtn) {
+      jumpBtn.addEventListener('click', () => {
+        state.viewMode = 'doc';
+        renderAll();
+        showToast(`已定位到 ${cur.targetSection}`);
+      });
+    }
+    const mergeEvBtn = document.getElementById('btnMergeLateInEv');
+    if (mergeEvBtn) {
+      mergeEvBtn.addEventListener('click', () => {
+        state.lateMerged = true;
+        state.lateCount = 0;
+        state.viewMode = 'doc';
+        renderAll();
+        showToast('已手动补录 report/cclink-air 到「硬件与穿戴」表格中');
+      });
+    }
+  }
+
+  // ===== 主渲染 =====
+  function renderAll() {
+    renderCalendar();
+    renderToolbarAndStrip();
+    renderPendingCard();
+    document.getElementById('docView').classList.toggle('hidden', state.viewMode !== 'doc');
+    document.getElementById('rulesView').classList.toggle('hidden', state.viewMode !== 'rules');
+    document.getElementById('sourcesView').classList.toggle('hidden', state.viewMode !== 'sources');
+    renderDocument();
+    renderSources();
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // ===== 顶层事件绑定 =====
+  document.querySelectorAll('.proto-scene-btn').forEach(btn => {
+    btn.addEventListener('click', () => applyScene(btn.dataset.scene));
+  });
+
+  document.getElementById('modeDocBtn').addEventListener('click', () => {
+    state.viewMode = 'doc';
+    renderAll();
+  });
+  document.getElementById('modeRulesBtn').addEventListener('click', () => {
+    state.viewMode = 'rules';
+    renderAll();
+  });
+  document.getElementById('btnOpenSources').addEventListener('click', () => {
+    state.viewMode = 'sources';
+    renderAll();
+  });
+  document.getElementById('btnBackDoc').addEventListener('click', () => {
+    state.viewMode = 'doc';
+    renderAll();
+  });
+
+  // 规则文本修改：按用户决定绝不弹自动提示条，仅静默保存
+  document.getElementById('rulesTextarea').addEventListener('input', () => {
+    document.getElementById('saveState').textContent = '✓ 规则已保存';
+  });
+
+  // 常驻「增量整理」按钮
+  document.getElementById('btnIncremental').addEventListener('click', () => {
+    state.viewMode = 'doc';
+    if (state.dirtyDoc) {
+      state.pending = makeIncrementalPending();
+      renderAll();
+      showToast('检测到你今天手改过正文：已生成插入式候选并落盘，请确认对比后应用');
+    } else {
+      state.scene = 'normal';
+      state.pending = null;
+      document.querySelectorAll('.proto-scene-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === 'normal'));
+      renderAll();
+      showToast('增量整理完成（agy / Gemini Neon）：已精准插入/替换今日进展，手写与计划未改动');
+    }
+  });
+
+  // 常驻「按规则重写」按钮：一律先出持久化逐行 Diff 预览
+  document.getElementById('btnRewrite').addEventListener('click', () => {
+    state.viewMode = 'doc';
+    state.pending = makeRewritePending();
+    renderAll();
+    showToast('已按《生成规则.md》生成全文重排预览并落盘，确认逐行 Diff 后才会写入正文');
+  });
+
+  // 待应用卡片操作
+  document.querySelectorAll('.diff-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      state.diffTab = tab.dataset.difftab;
+      renderPendingCard();
+    });
+  });
+
+  document.getElementById('btnSimRestart').addEventListener('click', () => {
+    const card = document.getElementById('pendingCard');
+    card.style.opacity = '0.25';
+    setTimeout(() => {
+      card.style.opacity = '1';
+      showToast('模拟重启 Studio 完成：已从磁盘 userData/project-panorama/.../pending/ 恢复待应用候选，零丢失');
+    }, 320);
+  });
+
+  document.getElementById('btnApplyPending').addEventListener('click', () => {
+    const isRewrite = state.pending?.mode === 'rewrite';
+    state.pending = null;
+    state.dirtyDoc = false;
+    state.lateMerged = true;
+    state.scene = 'normal';
+    document.querySelectorAll('.proto-scene-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === 'normal'));
+    renderAll();
+    showToast(isRewrite
+      ? '已确认并应用「按规则重写」结果，手写总体判断与计划全部保留'
+      : '已按最新正文锚点安全合入候选进展，你的手写编辑已保留');
+  });
+
+  document.getElementById('btnDiscardPending').addEventListener('click', () => {
+    state.pending = null;
+    renderAll();
+    showToast('已放弃待应用候选，保留当前正文不变');
+  });
+
+  // 设置面板交互
+  document.getElementById('autoSwitch').addEventListener('click', () => {
+    state.autoRollupEnabled = !state.autoRollupEnabled;
+    renderSources();
+    showToast(state.autoRollupEnabled
+      ? '已在本机开启每日 01:00 自动汇总（请确保仅主力 Mac 开启）'
+      : '已关闭本机每日自动汇总');
+  });
+  document.getElementById('engineSelect').addEventListener('change', (e) => {
+    state.engineChoice = e.target.value;
+    renderSources();
+    showToast('汇总引擎配置已更新');
+  });
+  document.getElementById('btnRetryArchiveInPanel').addEventListener('click', () => {
+    state.archiveStatus = 'archived';
+    renderSources();
+    showToast('裸仓归档校验通过并已普通推送到 main');
+  });
+  document.getElementById('btnSourcesRun').addEventListener('click', () => {
+    state.viewMode = 'doc';
+    state.scene = 'normal';
+    renderAll();
+    showToast('增量整理完成（agy / Gemini Neon）');
+  });
+  document.getElementById('btnResetRules').addEventListener('click', () => {
+    showToast('已恢复默认生成规则.md');
+  });
+  document.getElementById('btnMore').addEventListener('click', () => {
+    showToast('更多菜单：查看变化 / 查看原文 / 显示文件位置 / 数据来源');
+  });
+
+  // 大纲跳转
+  document.querySelectorAll('#outlineList .outline-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (state.viewMode !== 'doc') { state.viewMode = 'doc'; renderAll(); }
+      const target = document.getElementById(btn.dataset.jump);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  // 图片 Modal
+  document.getElementById('closeModal').addEventListener('click', () => {
+    document.getElementById('imgModal').classList.remove('open');
+  });
+  document.getElementById('imgModal').addEventListener('click', (e) => {
+    if (e.target.id === 'imgModal') document.getElementById('imgModal').classList.remove('open');
+  });
+
+  // 初始化
+  applyScene('normal');
+})();
+</script>
+</body>
+</html>

@@ -131,7 +131,9 @@ const markdownStructureParser = new MarkdownIt({
  * a file an earlier version already wrote that way.
  */
 export function replaceTableCellLineSeparators(source: string): string {
-  return source.includes('\u001f') ? source.replace(/\u001f/g, ' ') : source
+  return source.includes('\u001f')
+    ? source.replace(/\u001f(?=<br\s*\/?>)/gi, '').replace(/\u001f/g, ' ')
+    : source
 }
 
 export function normalizeMarkdownSource(source: string): string {

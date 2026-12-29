@@ -183,3 +183,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0103 项目内 HTML 自定义能力](0103-html-custom-capabilities.md) accepted（2026-12-29 用户确认交互原型并进入分阶段实施）。下线供应商比选/逐条评审固定模板，改为项目内落盘的原生 HTML 自定义左栏（可选）与中栏，走主进程隔离视图与最小桥接协议，右侧绑定真实双模式（定制/工作）Agent 会话并沿用统一权限体系。
 - [0104 前端页面与后端服务入口](0104-frontend-backend-hosting.md) proposed（2026-12-29）。收编应用、云服务与后台，保留运行和授权边界。
 - [0105 远程项目 HTML 自定义能力](0105-remote-html-custom-capabilities.md) accepted（2026-12-29 用户选定路线 1）。
+- [0106 项目每日汇总线](0106-project-daily-rollup-pipeline.md) proposed（2026-12-30）。主进程归档汇报、插入式更新和持久化待应用。

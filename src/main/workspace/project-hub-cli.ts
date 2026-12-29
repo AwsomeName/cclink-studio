@@ -9,7 +9,7 @@ import { HubReadError, readGithubBoard, type HubTransport } from './project-hub-
 const loginHelp = '请先用 gh auth login 登录 github.com，或在 Studio 设置中配置 GitHub 连接。'
 
 // Finder does not inherit the interactive shell PATH. Never search a project directory.
-async function installedGh(): Promise<string> {
+export async function installedGh(): Promise<string> {
   const candidates =
     process.platform === 'win32'
       ? [join(process.env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI', 'gh.exe')]
@@ -87,7 +87,7 @@ function requestOnce(
         windowsHide: true,
         signal,
         timeout: 18000,
-        maxBuffer: 10 * 1024 * 1024,
+        maxBuffer: 48 * 1024 * 1024,
       },
       (error, stdout, stderr) => {
         // gh exits 1 for partial GraphQL errors. Keep successful sibling repositories.

@@ -444,6 +444,7 @@ export class ScheduledTaskService {
     await this.planBuiltInFlows('if-unplanned', undefined, true)
     const timestamp = this.now()
     for (const [id, entry] of this.builtInFlows) {
+      entry.flow.onWake?.(timestamp)
       const plan = entry.plan
       if (!plan || plan.dueAt > timestamp) continue
       entry.plan = null
@@ -1276,7 +1277,7 @@ export class ScheduledTaskService {
         null,
       )
     const builtInDue = [...this.builtInFlows.values()]
-      .map((entry) => entry.plan?.dueAt ?? null)
+      .flatMap((entry) => [entry.plan?.dueAt ?? null, entry.flow.nextWakeAt?.() ?? null])
       .filter((dueAt): dueAt is number => dueAt !== null)
     const earliest = [reminderDue, ...(ready ? [nextRunAt, ...builtInDue] : [])].filter(
       (dueAt): dueAt is number => dueAt !== null,

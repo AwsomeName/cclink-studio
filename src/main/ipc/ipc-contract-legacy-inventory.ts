@@ -9,6 +9,7 @@ import { webSearchIpc } from '../../shared/ipc/web-search'
 import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
 import { studioPairingIpc } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
+import { projectRollupIpc } from '../../shared/ipc/project-rollup'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { dietIpc } from '../../shared/ipc/diet'
 import { personalAppIpc } from '../../shared/ipc/personal-app'
@@ -421,6 +422,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: cloudServicesIpc,
     handlerFiles: ['src/main/cloud-services/cloud-services-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'ProjectRollup',
+    definitionFile: 'src/shared/ipc/project-rollup.ts',
+    definitionName: 'projectRollupIpc',
+    definitions: projectRollupIpc,
+    handlerFiles: ['src/main/project-rollup/project-rollup-ipc.ts'],
+    preloadFiles: ['src/preload/project-rollup-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'TechDaily',

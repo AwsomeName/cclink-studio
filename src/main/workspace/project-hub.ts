@@ -14,7 +14,10 @@ import {
 } from '../../shared/project-hub'
 
 export const MAX_FILE = 512 * 1024
-const MAX_BYTES = 8 * 1024 * 1024
+const daily = /^reports\/[a-z][a-z0-9-]*\/(\d{4}-\d{2}-\d{2})\.md$/
+export function reportWindowStart(today: string) {
+  return new Date(Date.parse(today) - 6 * 86400000).toISOString().slice(0, 10)
+}
 export const REGISTRY = 'projects/registry.json'
 export const BOARD = 'projects/board.json'
 const POST_FILE = 'publishing/发布记录.csv'
@@ -68,19 +71,26 @@ export async function loadHubText(
   texts: Map<string, string>,
   load: (batch: HubFile[]) => Promise<void>,
 ) {
-  let budget = MAX_BYTES,
-    left = 500
+  const budget = { core: 9 * 1024 * 1024, reports: 6 * 1024 * 1024 }
+  const today = new Date().toLocaleDateString('sv-SE')
+  const start = reportWindowStart(today)
+  function recent(path: string) {
+    const day = daily.exec(path)?.[1]
+    return !day || (day >= start && day <= today)
+  }
   const candidates = files.filter(
     (f) =>
+      recent(f.path) &&
       knownFile(f.path) &&
       (f.path === POST_FILE || /\.(md|json)$/i.test(f.path)) &&
       !f.path.startsWith('publishing/发布记录附件/') &&
       (!f.path.startsWith('changes/') || validChange.test(f.path)),
   )
-  const primary = (p: string) => p === REGISTRY || homeFile.test(p) || statusFile.test(p)
+  const primary = (p: string) =>
+    p === REGISTRY || p === BOARD || homeFile.test(p) || statusFile.test(p)
   const refs = new Set<string>()
   const rank = (p: string) =>
-    p === REGISTRY
+    p === REGISTRY || p === BOARD
       ? 0
       : homeFile.test(p) || statusFile.test(p)
         ? 1
@@ -100,12 +110,13 @@ export async function loadHubText(
     for (const f of candidates
       .filter((f) => primary(f.path) === first)
       .sort((a, b) => rank(a.path) - rank(b.path) || b.path.localeCompare(a.path))) {
-      if (f.size > MAX_FILE || f.size > budget || left === 0) {
-        if (issues.length < 50) issues.push(f.path + ' 超出预览限制')
+      const group =
+        daily.test(f.path) || /^reports\/[^/]+\/latest\.json$/.test(f.path) ? 'reports' : 'core'
+      if (f.size > MAX_FILE || f.size > budget[group]) {
+        issues.push(f.path + ' 超出预览限制')
         continue
       }
-      budget -= f.size
-      left--
+      budget[group] -= f.size
       selected.push(f)
     }
     if (selected.length) await load(selected)
@@ -238,7 +249,7 @@ export function parseHub(
   }
   changes.sort((a, b) => b.id.localeCompare(a.id))
   return withHomeReceipts({
-    readerVersion: 4,
+    readerVersion: 5,
     directory,
     repository,
     revision,
@@ -253,7 +264,7 @@ export function parseHub(
   })
 }
 
-async function safeBuffer(path: string, limit: number) {
+export async function safeBuffer(path: string, limit: number) {
   const info = await lstat(path)
   if (!info.isFile() || info.size > limit || (await realpath(path)) !== path) throw Error()
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -302,12 +313,10 @@ export async function readHubOverview(directory: string): Promise<HubOverview> {
     throw Error('目录不可用')
   const files: HubFile[] = [],
     issues: string[] = []
-  let left = 6000
   async function visit(rel: string, depth: number): Promise<void> {
     const dir = join(root, rel)
     if (!(await lstat(dir)).isDirectory() || (await realpath(dir)) !== dir) throw Error()
     for await (const entry of await opendir(dir)) {
-      if (--left < 0) break
       const path = rel ? rel + '/' + entry.name : entry.name
       if (!safeName(path)) continue
       if (
@@ -328,7 +337,6 @@ export async function readHubOverview(directory: string): Promise<HubOverview> {
     }
   }
   await visit('', 0)
-  if (left < 0) issues.push('目录扫描达到上限，资料可能不完整')
   const texts = new Map<string, string>()
   await loadHubText(files, issues, texts, async (work) => {
     for (const { path } of work) {

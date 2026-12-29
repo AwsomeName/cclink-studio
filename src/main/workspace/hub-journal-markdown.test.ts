@@ -56,10 +56,6 @@ const run = (action: JournalCommand['action'], source = '/registry') =>
       readAt: 5,
       projects: [{ id: 'a', repo: null, scope: '结构', state: 'unlinked' }],
     },
-    confirm: async () => true,
-    connect: async () => {
-      throw Error('unused')
-    },
     generate: async () => '建议',
   })
 const openDay = (source?: string, nodes = [section, item]) =>
@@ -101,7 +97,6 @@ it('never overwrites edits on reopening, new reports or structured actions, and 
   expect(edited.markdown).toBe('手改\r\n')
   await writeFile(markdownPath!, '外部改动')
   const at = { date: edited.day!.date, revision: edited.day!.revision }
-  expect((await run({ kind: 'collect', manual: true, ...at })).markdown).toBe('外部改动')
   expect((await run({ kind: 'suggest', id: 'shell', instruction: '延后', ...at })).markdown).toBe(
     '外部改动',
   )
@@ -349,7 +344,7 @@ it('escapes table cells while keeping bold, links and existing escapes', () => {
   expect(text.indexOf('置顶项')).toBeLessThan(text.indexOf('A\\|B'))
 })
 
-it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows custom templates, and resets cleanly', async () => {
+it('creates 生成规则.md once, retains custom templates, and resets cleanly', async () => {
   const repoSource = 'org/hub'
   const repoBoard = {
     repository: repoSource,
@@ -368,9 +363,7 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
         board: repoBoard,
         workspace,
         check: () => {},
-        connect: async () => async () => ({}),
         generate: async () => '',
-        confirm: async () => true,
         signal: AbortSignal.timeout(5000),
       },
     )
@@ -394,247 +387,6 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
   expect(reopened.rulesMarkdown).toBe(customRules)
   expect(reopened.rulesCustomized).toBe(true)
 
-  // Enable AI collection for the registered repo.
-  const withPolicy = await service.run(
-    {
-      source: repoSource,
-      readAt: 5,
-      action: {
-        kind: 'policy',
-        date: '2026-12-21',
-        revision: reopened.day!.revision,
-        policy: { repos: ['org/a'], ai: true },
-      },
-    },
-    {
-      board: repoBoard,
-      workspace,
-      check: () => {},
-      connect: async () => async () => ({}),
-      generate: async () => '',
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-
-  let capturedPrompt = ''
-  const customListMarkdown = [
-    '# 项目进度与计划',
-    '',
-    '## 供应链优先',
-    '',
-    '### 外壳',
-    '- 进展：2026-12-21 完成首轮验证',
-    '- 计划：周五复核',
-  ].join('\n')
-
-  const collected = await service.run(
-    {
-      source: repoSource,
-      readAt: 5,
-      action: {
-        kind: 'collect',
-        date: '2026-12-21',
-        revision: withPolicy.day!.revision,
-        manual: true,
-      },
-    },
-    {
-      board: repoBoard,
-      workspace,
-      check: () => {},
-      connect: async () => async (path) => {
-        if (path === 'graphql') {
-          return {
-            data: {
-              repository: {
-                defaultBranchRef: {
-                  name: 'main',
-                  target: {
-                    history: {
-                      nodes: [
-                        {
-                          sha: 'a'.repeat(40),
-                          title: 'feat: 首轮验证完成',
-                          date: '2026-12-21T01:00:00Z',
-                        },
-                      ],
-                    },
-                  },
-                },
-                latestRelease: null,
-                studioHome: null,
-                readme: null,
-                docsReadme: null,
-                changelog: null,
-              },
-            },
-          }
-        }
-        return { files: [] }
-      },
-      generate: async (prompt) => {
-        capturedPrompt = prompt
-        return JSON.stringify({
-          markdown: customListMarkdown,
-          summaries: [{ repo: 'org/a', summary: '完成首轮验证' }],
-        })
-      },
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-
-  expect(capturedPrompt).toContain('generationRules')
-  expect(capturedPrompt).toContain('不用表格，改为按项目分小节的清单形式')
-  // Custom-template output without Markdown tables is accepted when rules are customized.
-  expect(collected.synthesizedMarkdown?.trim()).toBe(customListMarkdown)
-
-  // Mark today's synthesis as applied, then edit 生成规则.md again without any new git commits.
-  const applied = await service.run(
-    {
-      source: repoSource,
-      readAt: 5,
-      action: {
-        kind: 'synthesis',
-        date: '2026-12-21',
-        revision: collected.day!.revision,
-        status: 'applied',
-      },
-    },
-    {
-      board: repoBoard,
-      workspace,
-      check: () => {},
-      connect: async () => async () => ({}),
-      generate: async () => '',
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  await writeFile(first.rulesPath!, customRules + '\n- 每次整理在开头补充一句风险提醒。')
-  let rerunPrompt = ''
-  const rerun = await service.run(
-    {
-      source: repoSource,
-      readAt: 5,
-      action: {
-        kind: 'collect',
-        date: '2026-12-21',
-        revision: applied.day!.revision,
-        manual: true,
-      },
-    },
-    {
-      board: repoBoard,
-      workspace,
-      check: () => {},
-      connect: async () => async (path) => {
-        if (path === 'graphql') {
-          return {
-            data: {
-              repository: {
-                defaultBranchRef: {
-                  name: 'main',
-                  target: {
-                    history: {
-                      nodes: [
-                        {
-                          sha: 'a'.repeat(40),
-                          title: 'feat: 首轮验证完成',
-                          date: '2026-12-21T01:00:00Z',
-                        },
-                      ],
-                    },
-                  },
-                },
-                latestRelease: null,
-                studioHome: null,
-                readme: null,
-                docsReadme: null,
-                changelog: null,
-              },
-            },
-          }
-        }
-        return { files: [] }
-      },
-      generate: async (prompt) => {
-        rerunPrompt = prompt
-        return JSON.stringify({
-          markdown:
-            '# 项目进度与计划\n\n> 风险提醒：核对交期\n\n## 供应链优先\n\n### 外壳\n- 进展：2026-12-21 完成首轮验证',
-          summaries: [{ repo: 'org/a', summary: '无新提交，已按新规则重排' }],
-        })
-      },
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  expect(rerunPrompt).toContain('每次整理在开头补充一句风险提醒')
-  expect(rerun.synthesizedMarkdown).toContain('风险提醒：核对交期')
-
-  // Sensitive text in 生成规则.md must never be sent to AI synthesis and must report skipped cleanly.
-  await writeFile(first.rulesPath!, '# 生成规则\napi_key=sk-1234567890abcdef123456')
-  const blockedPrompts: string[] = []
-  const blocked = await service.run(
-    {
-      source: repoSource,
-      readAt: 5,
-      action: {
-        kind: 'collect',
-        date: '2026-12-21',
-        revision: rerun.day!.revision,
-        manual: true,
-      },
-    },
-    {
-      board: repoBoard,
-      workspace,
-      check: () => {},
-      connect: async () => async (path) => {
-        if (path === 'graphql') {
-          return {
-            data: {
-              repository: {
-                defaultBranchRef: {
-                  name: 'main',
-                  target: {
-                    history: {
-                      nodes: [
-                        {
-                          sha: 'a'.repeat(40),
-                          title: 'feat: 首轮验证完成',
-                          date: '2026-12-21T01:00:00Z',
-                        },
-                      ],
-                    },
-                  },
-                },
-                latestRelease: null,
-                studioHome: null,
-                readme: null,
-                docsReadme: null,
-                changelog: null,
-              },
-            },
-          }
-        }
-        return { files: [] }
-      },
-      generate: async (prompt) => {
-        blockedPrompts.push(prompt)
-        return JSON.stringify([{ index: 0, summary: '完成首轮验证' }])
-      },
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  expect(blocked.synthesizedMarkdown).toBeUndefined()
-  expect(blocked.day?.synthesis?.status).toBe('skipped')
-  expect(blocked.day?.synthesis?.detail).toContain('生成规则包含疑似敏感信息')
-  expect(blockedPrompts.join('\n')).not.toContain('sk-1234567890abcdef123456')
-
   // Resetting rules restores default content and clears customized flag.
   const reset = await service.run(
     {
@@ -646,9 +398,7 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
       board: repoBoard,
       workspace,
       check: () => {},
-      connect: async () => async () => ({}),
       generate: async () => '',
-      confirm: async () => true,
       signal: AbortSignal.timeout(5000),
     },
   )
@@ -656,7 +406,7 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
   expect(reset.rulesMarkdown).toContain('默认使用三列表格')
 })
 
-it('keeps rulesCustomized consistent on past days and triggers rerun for legacy synthesis without rulesHash', async () => {
+it('keeps rulesCustomized consistent on past days', async () => {
   const repoSource = 'org/rules-past-hub'
   day = 20
   const day1Board = {
@@ -673,9 +423,7 @@ it('keeps rulesCustomized consistent on past days and triggers rerun for legacy 
       board: day1Board,
       workspace,
       check: () => {},
-      connect: async () => async () => ({}),
       generate: async () => '',
-      confirm: async () => true,
       signal: AbortSignal.timeout(5000),
     },
   )
@@ -696,15 +444,13 @@ it('keeps rulesCustomized consistent on past days and triggers rerun for legacy 
     ...day1Seed,
     { ...item, id: 'battery', links: ['b'], title: '电池', rank: 2 },
   ]
-  const day2 = await service.run(
+  await service.run(
     { source: repoSource, readAt: 2, action: { kind: 'open', seed: day2Seed, reports: [] } },
     {
       board: day2Board,
       workspace,
       check: () => {},
-      connect: async () => async () => ({}),
       generate: async () => '',
-      confirm: async () => true,
       signal: AbortSignal.timeout(5000),
     },
   )
@@ -714,9 +460,7 @@ it('keeps rulesCustomized consistent on past days and triggers rerun for legacy 
       board: day2Board,
       workspace,
       check: () => {},
-      connect: async () => async () => ({}),
       generate: async () => '',
-      confirm: async () => true,
       signal: AbortSignal.timeout(5000),
     },
   )
@@ -728,152 +472,9 @@ it('keeps rulesCustomized consistent on past days and triggers rerun for legacy 
       board: day2Board,
       workspace,
       check: () => {},
-      connect: async () => async () => ({}),
       generate: async () => '',
-      confirm: async () => true,
       signal: AbortSignal.timeout(5000),
     },
   )
   expect(openPast.rulesCustomized).toBe(false)
-
-  // Simulate legacy applied synthesis record lacking rulesHash, then customize rules and collect.
-  const policySaved = await service.run(
-    {
-      source: repoSource,
-      readAt: 2,
-      action: {
-        kind: 'policy',
-        date: '2026-12-21',
-        revision: day2.day!.revision,
-        policy: { repos: ['org/a'], ai: true },
-      },
-    },
-    {
-      board: day2Board,
-      workspace,
-      check: () => {},
-      connect: async () => async () => ({}),
-      generate: async () => '',
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  const gqlMock = async (path: string) =>
-    path === 'graphql'
-      ? {
-          data: {
-            repository: {
-              defaultBranchRef: {
-                name: 'main',
-                target: {
-                  history: {
-                    nodes: [
-                      {
-                        sha: 'b'.repeat(40),
-                        title: 'feat: 首版提交',
-                        date: '2026-12-21T01:00:00Z',
-                      },
-                    ],
-                  },
-                },
-              },
-              latestRelease: null,
-              studioHome: null,
-              readme: null,
-              docsReadme: null,
-              changelog: null,
-            },
-          },
-        }
-      : { files: [] }
-  const firstCollect = await service.run(
-    {
-      source: repoSource,
-      readAt: 2,
-      action: {
-        kind: 'collect',
-        date: '2026-12-21',
-        revision: policySaved.day!.revision,
-        manual: true,
-      },
-    },
-    {
-      board: day2Board,
-      workspace,
-      check: () => {},
-      connect: async () => gqlMock,
-      generate: async () =>
-        JSON.stringify({
-          markdown: day2.markdown!,
-          summaries: [{ repo: 'org/a', summary: '首版提交' }],
-        }),
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  const applied = await service.run(
-    {
-      source: repoSource,
-      readAt: 2,
-      action: {
-        kind: 'synthesis',
-        date: '2026-12-21',
-        revision: firstCollect.day!.revision,
-        status: 'applied',
-      },
-    },
-    {
-      board: day2Board,
-      workspace,
-      check: () => {},
-      connect: async () => async () => ({}),
-      generate: async () => '',
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  // Strip rulesHash from the persisted JSON to simulate pre-rules legacy data.
-  const { createHash } = await import('node:crypto')
-  const key = createHash('sha256')
-    .update(JSON.stringify([workspace, repoSource]))
-    .digest('hex')
-  const dayJsonPath = join(root, 'data', 'project-panorama', key, '2026-12-21.json')
-  const stored = JSON.parse(await readFile(dayJsonPath, 'utf8'))
-  delete stored.synthesis.rulesHash
-  await writeFile(dayJsonPath, JSON.stringify(stored))
-
-  await writeFile(
-    day2.rulesPath!,
-    '# 项目进度与计划 · 生成规则\n\n## 1. 分组与项目顺序\n- 改为精简列表格式\n',
-  )
-  let rerunCalled = false
-  const rerun = await service.run(
-    {
-      source: repoSource,
-      readAt: 2,
-      action: {
-        kind: 'collect',
-        date: '2026-12-21',
-        revision: applied.day!.revision,
-        manual: true,
-      },
-    },
-    {
-      board: day2Board,
-      workspace,
-      check: () => {},
-      connect: async () => gqlMock,
-      generate: async () => {
-        rerunCalled = true
-        return JSON.stringify({
-          markdown: '# 项目进度与计划\n\n## 精简列表\n- 外壳：2026-12-21 首版提交',
-          summaries: [{ repo: 'org/a', summary: '按自定义规则重新整理' }],
-        })
-      },
-      confirm: async () => true,
-      signal: AbortSignal.timeout(5000),
-    },
-  )
-  expect(rerunCalled).toBe(true)
-  expect(rerun.synthesizedMarkdown).toContain('精简列表')
 })

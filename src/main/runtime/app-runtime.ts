@@ -54,6 +54,7 @@ import type { DataSourceService } from '../data-source/data-source-service'
 import type { CompanyAccountsService } from '../company-accounts/company-accounts-service'
 import type { WebSearchService } from '../web-search/web-search-service'
 import type { ComputeSlotService } from '../compute-slots/compute-slot-service'
+import type { ProjectRollupService } from '../project-rollup/project-rollup-service'
 import type { TechDailyService } from '../techdaily/techdaily-service'
 import type { DietService } from '../diet/diet-service'
 import type { DiaryDietExtractor } from '../diet/diary-diet-extractor'
@@ -184,6 +185,7 @@ export interface CclinkStudioRuntimeState {
   companyAccountsService: CompanyAccountsService | null
   webSearchService: WebSearchService | null
   computeSlotService: ComputeSlotService | null
+  projectRollupService: ProjectRollupService | null
   techDailyService: TechDailyService | null
   dietService: DietService | null
   foodPurchaseService: FoodPurchaseService | null
@@ -305,6 +307,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     companyAccountsService: null,
     webSearchService: null,
     computeSlotService: null,
+    projectRollupService: null,
     techDailyService: null,
     dietService: null,
     foodPurchaseService: null,

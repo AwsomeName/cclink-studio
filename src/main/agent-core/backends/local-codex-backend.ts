@@ -223,6 +223,7 @@ export class LocalCodexBackend implements IAgentBackend {
     })
     let exhausted = false
     let succeeded = false
+    let reportedModel = ''
     let completedTurnId: string | null = null
     this.cancelled = false
     this.currentText = ''
@@ -632,7 +633,8 @@ export class LocalCodexBackend implements IAgentBackend {
           this.externalTools.set(name, new Set(Object.keys(record(entry.tools))))
       }
       this.sessionId = establishedSessionId
-      this.model = text(response.model) || options.modelId || null
+      reportedModel = text(response.model)
+      this.model = reportedModel || options.modelId || null
       try {
         this.usage = this.usageOptions.createUsageObserver?.({
           workspace: this.cwd,
@@ -792,6 +794,7 @@ export class LocalCodexBackend implements IAgentBackend {
         protocol: 'studio-agent-event-v1',
         event: { type: 'complete', sessionId: this.sessionId, text: this.currentText },
         result: this.finalText || this.currentText,
+        ...(reportedModel ? { model: reportedModel } : {}),
         branchTurnId: completedTurnId,
         session_id: this.sessionId,
         is_error: false,

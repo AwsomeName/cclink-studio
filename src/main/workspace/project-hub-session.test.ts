@@ -245,10 +245,11 @@ describe('ProjectHubSession', () => {
       },
     })
 
-    const blocked = await session.requestJournal(
-      { source: standaloneJournal, readAt: 1, action: { kind: 'open' } },
-      async () => true,
-    )
+    const blocked = await session.requestJournal({
+      source: standaloneJournal,
+      readAt: 1,
+      action: { kind: 'open' },
+    })
     expect(blocked.ok).toBe(false)
     if (!blocked.ok) {
       expect(blocked.message).toContain('已绑定的汇总来源暂时无法读取')
@@ -266,10 +267,11 @@ describe('ProjectHubSession', () => {
         ref: { kind: 'local', path: join(homeDir, 'other-workspace') },
       },
     })
-    const wrongWorkspace = await other.session.requestJournal(
-      { source: standaloneJournal, readAt: 1, action: { kind: 'open' } },
-      async () => true,
-    )
+    const wrongWorkspace = await other.session.requestJournal({
+      source: standaloneJournal,
+      readAt: 1,
+      action: { kind: 'open' },
+    })
     expect(wrongWorkspace.ok).toBe(false)
     if (!wrongWorkspace.ok) {
       expect(wrongWorkspace.message).toContain('请在当前项目管理工作空间打开项目文档')

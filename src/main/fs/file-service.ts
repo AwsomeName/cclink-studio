@@ -111,6 +111,8 @@ export interface FileAccessContext {
   assertCurrent?: () => void
   /** Internal, exact target for a compiled edit. Never populated by Agent tools or IPC. */
   spaceEdit?: { path: string; active: () => boolean }
+  /** Main-only verbatim Markdown save with the same queued CAS checks as task files. */
+  preserveMarkdown?: boolean
   ownerDeskFiles?: import('./file-access-roots').FileAccessRoots
   rendererId?: number
   /**
@@ -1684,7 +1686,9 @@ export class FileService {
    */
   onStudioSave?: (path: string, previous: string | null, hash: string) => void
   async saveTextDocument(input: FsSaveTextDocumentInput): Promise<FsSaveTextDocumentResult> {
-    return this.withEditorSaveAs(input.saveAsId, input.filePath, () => this.saveTextSnapshot(input))
+    return this.withEditorSaveAs(input.saveAsId, input.filePath, () =>
+      this.saveTextSnapshot(input, this.accessContexts.getStore()?.preserveMarkdown),
+    )
   }
 
   /** Preserve task Markdown verbatim, with the same access, conflict and atomic-write checks. */
@@ -1767,6 +1771,7 @@ export class FileService {
           }
         }
         if (mode === undefined) {
+          callerContext?.assertCurrent?.()
           const published = await publishNewFile(tempPath, diskPath)
           await unlink(tempPath).catch(() => {})
           if (!published) {

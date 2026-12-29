@@ -4,7 +4,6 @@ import { mkdir, readdir, stat } from 'node:fs/promises'
 import { z } from 'zod'
 import {
   journalDay,
-  journalBrief,
   journalPolicy,
   localJournalDate,
   undoJournalChange,
@@ -15,7 +14,7 @@ import {
   type JournalNode,
 } from '../../shared/hub-journal'
 import type { HubOverview } from '../../shared/project-hub'
-import { collectEvidence, pendingSources, registeredRepos } from './hub-journal-evidence'
+import { pendingSources } from './hub-journal-evidence'
 import {
   JournalDocuments,
   JournalError,
@@ -25,7 +24,6 @@ import {
   renderJournalMarkdown,
   writeAtomic,
 } from './hub-journal-markdown'
-import { type HubTransport } from './project-hub-github'
 import { filterAgentEvidence } from './workspace-brief-ai'
 
 type Context = {
@@ -33,31 +31,8 @@ type Context = {
   board: Pick<HubOverview, 'readAt' | 'projects' | 'revision' | 'repository' | 'directory'>
   workspace: string
   check: () => void
-  connect: () => Promise<HubTransport>
   generate: (prompt: string) => Promise<string>
-  confirm: (detail: string) => Promise<boolean>
   signal: AbortSignal
-  /** Time for reading and AI together. Must end before `signal` does, see `withinBudget`. */
-  budgetMs?: number
-}
-// The caller aborts the whole request after 180 seconds.
-const defaultBudgetMs = 165_000
-
-/** A slow model may only cost its own answer. Evidence already read is still saved afterwards. */
-async function withinBudget<T>(deadline: number, task: () => Promise<T>): Promise<T> {
-  const left = deadline - Date.now()
-  if (left <= 0) throw new JournalError('AI 整理超时')
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      task(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new JournalError('AI 整理超时')), left)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
 }
 async function read<T>(file: string, schema: z.ZodType<T>) {
   return schema.parse(JSON.parse(await readRegular(file)))
@@ -115,9 +90,13 @@ function updateReports(day: JournalDay, before: JournalDay['reports']) {
   }
 }
 
+export function journalSourceKey(workspace: string, source: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([workspace, source]))
+    .digest('hex')
+}
 export class HubJournal {
   private queue = Promise.resolve()
-  private jobs = new Set<string>()
   constructor(
     private readonly root: string,
     private readonly clock = () => new Date(),
@@ -135,9 +114,7 @@ export class HubJournal {
     const { action, source, readAt } = cmd
     const { board } = ctx
     const today = localJournalDate(this.clock(), ctx.timezone)
-    const key = createHash('sha256')
-      .update(JSON.stringify([ctx.workspace, source]))
-      .digest('hex')
+    const key = journalSourceKey(ctx.workspace, source)
     const dir = join(this.root, 'project-panorama', key)
     const settings = join(dir, 'access.json')
     const file = (date: string) => join(dir, z.iso.date().parse(date) + '.json')
@@ -290,16 +267,6 @@ export class HubJournal {
         const fallbackDate = dates.includes(today) ? today : dates.at(-1)
         const latestDay = fallbackDate ? await load(fallbackDate) : day
         await documents.writeRules(renderDefaultJournalRules(latestDay?.nodes ?? []), check)
-      } else if (action.kind === 'synthesis') {
-        if (!day || day.date !== today) throw new JournalError('历史记录只读')
-        if (day.synthesis) {
-          day.synthesis = {
-            ...day.synthesis,
-            status: action.status,
-            ...(action.detail ? { detail: action.detail } : {}),
-          }
-          await commit(day)
-        }
       } else {
         if (!day || day.date !== today || day.revision !== action.revision)
           throw new JournalError('内容已变化，未覆盖其他修改。请重新读取后核对。')
@@ -355,177 +322,34 @@ export class HubJournal {
         },
       }
     })
-    if (
-      action.kind === 'open' ||
-      action.kind === 'edit' ||
-      action.kind === 'undo' ||
-      action.kind === 'synthesis' ||
-      action.kind === 'reset-rules'
-    )
-      return view
+    if (action.kind !== 'suggest') return view
     const day = view.day!
     const latestTexts = () => texts(today, view.dates, day.nodes)
-    if (action.kind === 'policy') {
-      const allowed = registeredRepos(board.projects)
-      if (action.policy.repos.some((r) => !allowed.has(r))) throw new JournalError('仓库登记已改变')
-      if (
-        action.policy.repos.length &&
-        !(await ctx.confirm(
-          '每个有记录日首次进入时只读获取以下仓库默认分支的近期提交、变更文件、最新发布及关键文档（STUDIO_HOME.md、README.md、CHANGELOG.md、docs/README.md），不会写回仓库。' +
-            (action.policy.ai
-              ? '上述资料与当前项目正文（脱敏后）将交给当前 Agent 模型，用于综合整理今日项目文档。'
-              : '仅在本地展示于更新依据，不发给 AI。') +
-            '\n' +
-            source +
-            '\n' +
-            action.policy.repos.join('\n'),
-        ))
-      )
-        return { ...view, ...(await latestTexts()) }
-      return this.serial(async () => {
-        check()
-        await save(settings, action.policy, check)
-        return {
-          ...view,
-          ...(await latestTexts()),
-          day: await load(today),
-          policy: action.policy,
-        }
-      })
-    }
-    if (action.kind === 'suggest') {
-      const n = day.nodes.find((n) => n.id === action.id)
-      if (!n || !n.parent) throw new JournalError('事项不存在')
-      const input = JSON.stringify({
-        事项: n.title,
-        计划: action.plan ?? n.plan,
-        要求: action.instruction,
-      })
-      const prompt = filterAgentEvidence(input)
-      if (!prompt || prompt !== input) throw new JournalError('存在敏感内容，未发送')
-      let suggestion: string
-      try {
-        suggestion = filterAgentEvidence(
-          (
-            await ctx.generate(
-              '根据要求改写该事项的下一步计划。只输出计划文本，不执行操作，不添加事实。' + prompt,
-            )
-          ).trim(),
-        )
-      } catch {
-        throw new JournalError('AI 暂不可用，原计划未修改')
-      }
-      check()
-      if (!suggestion || suggestion.length > 32000)
-        throw new JournalError('建议内容无效，已保留原计划')
-      return { ...view, ...(await latestTexts()), suggestion }
-    }
-    if (!view.policy.repos.length || (!action.manual && day.collected)) return view
-    if (this.jobs.has(key)) throw new JournalError('正在读取项目更新')
-    this.jobs.add(key)
+    const n = day.nodes.find((n) => n.id === action.id)
+    if (!n || !n.parent) throw new JournalError('事项不存在')
+    const input = JSON.stringify({
+      事项: n.title,
+      计划: action.plan ?? n.plan,
+      要求: action.instruction,
+    })
+    const prompt = filterAgentEvidence(input)
+    if (!prompt || prompt !== input) throw new JournalError('存在敏感内容，未发送')
+    let suggestion: string
     try {
-      const sources = pendingSources(board.projects, day.sources).map((s) => {
-        const prior = day.sources.find((x) => x.repo === s.repo)
-        return {
-          ...s,
-          before: prior?.status === '首次读取' ? undefined : (prior?.before ?? s.head),
-        }
-      })
-      const deadline = Date.now() + (ctx.budgetMs ?? defaultBudgetMs)
-      const baseMarkdown = (await documents.read(today)) ?? ''
-      const rulesMarkdown = await documents.readRules()
-      const defaultRules = renderDefaultJournalRules(day.nodes)
-      const normalizedRules =
-        rulesMarkdown !== undefined ? normalizeJournalRules(rulesMarkdown) : ''
-      const rulesCustomized =
-        rulesMarkdown !== undefined && normalizedRules !== normalizeJournalRules(defaultRules)
-      const rulesHash = normalizedRules
-        ? createHash('sha256').update(normalizedRules).digest('hex').slice(0, 16)
-        : undefined
-      const rulesChanged = Boolean(
-        action.reapplyRules ||
-        (rulesHash &&
-          (day.synthesis?.rulesHash ? rulesHash !== day.synthesis.rulesHash : rulesCustomized)),
+      suggestion = filterAgentEvidence(
+        (
+          await ctx.generate(
+            '根据要求改写该事项的下一步计划。只输出计划文本，不执行操作，不添加事实。' + prompt,
+          )
+        ).trim(),
       )
-      const {
-        sources: collected,
-        synthesizedMarkdown,
-        synthesis,
-      } = await collectEvidence(
-        sources,
-        view.policy,
-        ctx.connect,
-        async (prompt) => {
-          check()
-          if (JSON.stringify(await policy()) !== JSON.stringify(view.policy))
-            throw new JournalError('读取范围已改变')
-          return withinBudget(deadline, () => ctx.generate(prompt))
-        },
-        ctx.signal,
-        today,
-        {
-          baseMarkdown,
-          nodes: day.nodes,
-          reports: day.reports,
-          manual: action.manual,
-          alreadySynthesized: day.synthesis?.status === 'applied',
-          rulesMarkdown,
-          rulesCustomized,
-          rulesHash,
-          rulesChanged,
-        },
-      )
-      return await this.serial(async () => {
-        check()
-        if (JSON.stringify(await policy()) !== JSON.stringify(view.policy))
-          throw new JournalError('读取范围已改变，已忽略本次结果')
-        // Merge evidence into the most recent text even when an edit finished during collection.
-        const latest = await load(today)
-        latest.sources = collected.map((row) => {
-          const prior = latest.sources.find((s) => s.repo === row.repo)
-          if (prior?.commits.length && row.status === '读取失败')
-            return {
-              ...prior,
-              checked: row.checked,
-              status: row.status,
-              detail: (row.detail + '。下方保留上次成功读取的记录。').slice(0, 500),
-            }
-          if (row.status === '无新提交' && !row.commits.length && prior?.commits.length) {
-            return {
-              ...row,
-              commits: prior.commits,
-              changedFiles: row.changedFiles?.length ? row.changedFiles : prior.changedFiles,
-              summary: row.summary || prior.summary,
-              lastUpdate: prior.lastUpdate ?? row.lastUpdate,
-            }
-          }
-          if (row.status === '有更新' || row.status === '首次读取' || row.status === '部分记录') {
-            if (prior && prior.head === row.head) {
-              return {
-                ...row,
-                summary: row.summary || prior.summary,
-                lastUpdate: row.summary ? row.lastUpdate : prior.lastUpdate,
-              }
-            }
-            if (row.status === '有更新' || (row.status === '首次读取' && row.summary))
-              addProgress(latest.nodes, row.projects, journalBrief(row))
-          }
-          return row
-        })
-        if (synthesis) latest.synthesis = synthesis
-        latest.collected = this.clock().getTime()
-        await commit(latest)
-        return {
-          ...view,
-          ...(await latestTexts()),
-          day: latest,
-          // The text the AI started from. The file may have been saved again in the meantime.
-          ...(synthesizedMarkdown ? { synthesizedMarkdown, synthesizedBase: baseMarkdown } : {}),
-        }
-      })
-    } finally {
-      this.jobs.delete(key)
+    } catch {
+      throw new JournalError('AI 暂不可用，原计划未修改')
     }
+    check()
+    if (!suggestion || suggestion.length > 32000)
+      throw new JournalError('建议内容无效，已保留原计划')
+    return { ...view, ...(await latestTexts()), suggestion }
   }
 }
 export function journalMessage(error: unknown) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { diffLines } from '@shared/diary-change-report'
 import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import {
@@ -6,7 +6,6 @@ import {
   type JournalDay,
   type JournalNode,
   type JournalView,
-  type JournalPolicy,
   journalBrief as brief,
 } from '@shared/hub-journal'
 import { diffText } from '../space-views/diary-affairs'
@@ -188,9 +187,7 @@ export function JournalChanges({
               />
             </article>
           ))}
-          {!auto.length && !reports.length && (
-            <p>没有可比较的新增资料。首次读取、未授权和读取异常请查看更新依据。</p>
-          )}
+          {!auto.length && !reports.length && <p>没有可比较的历史资料。</p>}
         </>
       )}
       {mode === '早期修改记录' && day && (
@@ -224,19 +221,7 @@ export function JournalSources({
   jump: (title: string) => void
   focus: string
 }) {
-  const { panorama: p, go, research } = useHub()
-  const registered = useMemo(() => new Set(day.sources.map((s) => s.repo)), [day.sources])
-  const sanitizePolicy = (raw: JournalPolicy): JournalPolicy => ({
-    ...raw,
-    repos: raw.repos.filter((repo) => registered.has(repo)),
-  })
-  const [policy, configure] = useState<JournalPolicy>(() => sanitizePolicy(view.policy))
-  useEffect(() => {
-    configure({
-      ...view.policy,
-      repos: view.policy.repos.filter((repo) => registered.has(repo)),
-    })
-  }, [view.policy, registered])
+  const { go, research } = useHub()
   const [id, choose] = useState(focus)
   const active = day.sources.find((s) => s.projects.includes(id))
   const report = day.reports.find((r) => r.id === id)
@@ -246,68 +231,6 @@ export function JournalSources({
   const editable = day.date === view.today
   return (
     <>
-      {editable && (
-        <details className="pj-access" open={view.policy.repos.length === 0}>
-          <summary>
-            每日读取范围 · 已授权 {view.policy.repos.length} 个仓库 ·{' '}
-            {view.policy.ai ? 'AI 综合整理已开启' : '仅采集提交与文档'}
-          </summary>
-          <p>
-            每日首次进入或手动触发时，只读获取所选仓库默认分支的近期提交、变更文件、最新发布及关键文档（STUDIO_HOME.md、README.md、CHANGELOG.md、docs/README.md），不会写回仓库。
-            开启 AI 后，将基于昨日/当前正文与采集依据综合整理今日文档，保留你的总体判断与计划。
-          </p>
-          <div className="pj-tools">
-            <button
-              onClick={() =>
-                configure({ repos: day.sources.slice(0, 100).map((s) => s.repo), ai: true })
-              }
-            >
-              选择全部（最多 100）
-            </button>
-            <button onClick={() => configure({ repos: [], ai: false })}>全部取消</button>
-          </div>
-          {day.sources.map((s) => (
-            <label key={s.repo}>
-              <input
-                type="checkbox"
-                checked={policy.repos.includes(s.repo)}
-                onChange={(e) =>
-                  configure({
-                    ...policy,
-                    repos: e.target.checked
-                      ? [...policy.repos, s.repo]
-                      : policy.repos.filter((r) => r !== s.repo),
-                  })
-                }
-              />
-              {s.repo}
-            </label>
-          ))}
-          <label>
-            <input
-              type="checkbox"
-              checked={policy.ai}
-              onChange={(e) => configure({ ...policy, ai: e.target.checked })}
-            />
-            允许当前 Agent 模型基于昨日/当前正文、各仓库近期提交变更与文档综合整理今日项目文档
-          </label>
-          <button
-            disabled={p.collecting || p.saving || policy.repos.length > 100}
-            onClick={async () => {
-              const cleaned = sanitizePolicy(policy)
-              const result = await p.change({
-                kind: 'policy',
-                date: day.date,
-                revision: day.revision,
-                policy: cleaned,
-              })
-              if (result) configure(sanitizePolicy(result.policy))
-            }}
-          >
-            保存读取范围
-          </button>
-        </details>
-      )}
       <div className="pj-evidence">
         <aside>
           {day.sources.map((s) => (

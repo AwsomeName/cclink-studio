@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { app } from 'electron'
 import { GitBackupError } from './git-backup-error'
 
@@ -17,6 +17,8 @@ export interface GitCommandResult {
 }
 
 interface GitExecutorOptions {
+  signal?: AbortSignal
+  ghHelper?: string
   indexFile?: string
   isolatedConfig?: boolean
   gitPath?: string
@@ -40,7 +42,7 @@ export class GitExecutor {
   private readonly isolatedConfig: boolean
   private askPassPath: string | null = null
 
-  constructor(options: GitExecutorOptions = {}) {
+  constructor(private readonly options: GitExecutorOptions = {}) {
     this.indexFile = options.indexFile
     this.isolatedConfig = options.isolatedConfig ?? false
     this.gitPath = options.gitPath ?? 'git'
@@ -111,7 +113,12 @@ export class GitExecutor {
     }
     // Explicit authentication settings must take precedence over inherited Git and SSH settings.
     for (const key of Object.keys(env))
-      if (key.startsWith('GIT_') || key.startsWith('CCLINK_GIT_') || key === 'SSH_ASKPASS')
+      if (
+        key.startsWith('GIT_') ||
+        key.startsWith('CCLINK_GIT_') ||
+        key === 'SSH_ASKPASS' ||
+        /^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN|DEBUG|HOST)$/.test(key)
+      )
         delete env[key]
     env.GIT_NO_REPLACE_OBJECTS = '1'
     // A background status refresh must not compete with a foreground merge for index.lock.
@@ -131,6 +138,17 @@ export class GitExecutor {
       first += ['-c', '-C'].includes(args[first]) ? 2 : 1
     const network = ['clone', 'fetch', 'push', 'ls-remote', 'pull'].includes(args[first])
     const authenticated = network && authentication
+    const helper = network && !authenticated && this.isolatedConfig && this.options.ghHelper
+    if (helper) {
+      if (
+        !isAbsolute(helper) ||
+        !/^[\w /.:\\-]+$/.test(helper) ||
+        !args.some((a) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\.git$/.test(a))
+      )
+        throw Error('GitHub 认证目标无效')
+      env.GH_PROMPT_DISABLED = '1'
+      env.GH_NO_UPDATE_NOTIFIER = '1'
+    }
     if (authenticated) {
       env.GIT_ASKPASS = await this.ensureAskPass()
       env.CCLINK_GIT_USERNAME = authenticated.username
@@ -145,7 +163,17 @@ export class GitExecutor {
         [
           '-c',
           'credential.helper=',
-          ...(authenticated
+          ...(helper
+            ? [
+                '-c',
+                "credential.https://github.com.helper=!'" +
+                  helper.replaceAll('\\', '/') +
+                  "' auth git-credential",
+                '-c',
+                'http.followRedirects=false',
+              ]
+            : []),
+          ...(authenticated || this.isolatedConfig
             ? ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null')]
             : []),
           ...(authenticated && authenticated.githubUrl ? ['-c', 'http.followRedirects=false'] : []),
@@ -158,7 +186,8 @@ export class GitExecutor {
           env,
           encoding: 'buffer',
           timeout: timeoutMs,
-          maxBuffer: 4 * 1024 * 1024,
+          signal: this.options.signal,
+          maxBuffer: (this.isolatedConfig ? 32 : 4) * 1024 * 1024,
           windowsHide: true,
         },
         (error, stdout, stderr) => {

@@ -33,10 +33,26 @@ const MAX_LINES = 400
 export function diffLines(
   before: string,
   after: string,
+  complete = false,
 ): { diff: string[]; added: number; removed: number } {
   const lines = (text: string): string[] => (text ? text.replace(/\n$/, '').split('\n') : [])
-  const a = lines(before)
-  const b = lines(after)
+  let a = lines(before)
+  let b = lines(after)
+  const common: Array<[' ', string]> = []
+  const suffix: Array<[' ', string]> = []
+  if (complete) {
+    // Long daily documents usually change in just one row. Bound LCS by the changed region.
+    let start = 0
+    while (start < a.length && a[start] === b[start]) {
+      common.push([' ', a[start++]])
+    }
+    while (a.length > start && b.length > start && a.at(-1) === b.at(-1)) {
+      suffix.push([' ', a.pop()!])
+      b.pop()
+    }
+    a = a.slice(start)
+    b = b.slice(start)
+  }
   let ops: Array<[' ' | '+' | '-', string]>
   if ((a.length + 1) * (b.length + 1) > MAX_CELLS) {
     ops = [
@@ -66,6 +82,12 @@ export function diffLines(
     while (i < a.length) ops.push(['-', a[i++]])
     while (j < b.length) ops.push(['+', b[j++]])
   }
+  if (complete)
+    return {
+      diff: [...common, ...ops, ...suffix.reverse()].map(([op, line]) => op + ' ' + line),
+      added: ops.filter(([op]) => op === '+').length,
+      removed: ops.filter(([op]) => op === '-').length,
+    }
   const keep = new Set<number>()
   ops.forEach(([kind], index) => {
     if (kind === ' ') return
@@ -78,7 +100,7 @@ export function diffLines(
     if (last >= 0 && index > last + 1) diff.push('…')
     diff.push(ops[index][0] + ' ' + ops[index][1])
     last = index
-    if (diff.length >= MAX_LINES) {
+    if (!complete && diff.length >= MAX_LINES) {
       diff.push('…（差异过长，已截断）')
       break
     }

@@ -22,7 +22,7 @@ const ref = {
 }
 const repo = 'demo/hub'
 const previous: HubOverview = {
-  readerVersion: 4,
+  readerVersion: 5,
   directory: '',
   repository: repo,
   revision,

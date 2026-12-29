@@ -36,11 +36,8 @@ export function JournalSidebar() {
             unit="天有记录"
             open={(date) => {
               void (async () => {
-                if (date === p.selected) {
-                  if (!(await p.setPanel('doc'))) return
-                } else if (!(await p.select(date, true, 'doc'))) {
-                  return
-                }
+                // A second click on today must also invalidate an in-flight history read.
+                if (!(await p.select(date, 'doc'))) return
                 if (route !== 'journal') go('journal')
               })()
             }}

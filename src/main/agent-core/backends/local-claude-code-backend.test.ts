@@ -1871,16 +1871,20 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
   })
 
-  it('exposes neither SDK tools nor MCP servers on a text-only turn', async () => {
-    const { backend } = createBackendFixture()
-    await backend.sendMessage('核对证据', { disableBuiltinTools: true, allowedTools: [] })
-    expect(getLastQueryParams().options).toMatchObject({
-      tools: [],
-      allowedTools: [],
-      strictMcpConfig: true,
-    })
-    expect(Object.keys(getLastQueryParams().options.mcpServers ?? {})).toHaveLength(0)
-  })
+  it.each(['own-login', 'studio-api-key'] as const)(
+    'exposes neither SDK tools nor MCP servers on a text-only %s turn',
+    async (credentialMode) => {
+      const { backend } = createBackendFixture(undefined, undefined, undefined, { credentialMode })
+      await backend.sendMessage('核对证据', { disableBuiltinTools: true, allowedTools: [] })
+      expect(getLastQueryParams().options).toMatchObject({
+        tools: [],
+        settingSources: [],
+        allowedTools: [],
+        strictMcpConfig: true,
+      })
+      expect(Object.keys(getLastQueryParams().options.mcpServers ?? {})).toHaveLength(0)
+    },
+  )
 
   it.each([{}, { forceVisibleBrowser: true }, { disableBuiltinTools: true }])(
     'allows WebFetch through both SDK authorization entries with policy %j',

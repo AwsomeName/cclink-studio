@@ -17,6 +17,8 @@ export type BuiltInDailyTrigger = 'scheduled' | 'catch-up'
 export interface BuiltInDailyFlow {
   id: string
   /** Read fresh on every evaluation; null = off. */
+  onWake?(timestamp: number): void
+  nextWakeAt?(): number | undefined
   readSchedule(): Promise<BuiltInDailySchedule | null>
   /** Must return quickly; the flow decides itself whether today still needs a run. */
   trigger(trigger: BuiltInDailyTrigger, scheduledFor: number): Promise<void>

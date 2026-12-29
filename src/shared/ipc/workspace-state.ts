@@ -367,6 +367,7 @@ export interface WorkspaceStateApiContract {
   hubJournal: (
     input: import('../hub-journal').JournalCommand,
   ) => Promise<import('../hub-journal').JournalResult>
+  hubDocument: (input: import('../project-hub').HubImageInput) => Promise<string | null>
   hubImage: (input: import('../project-hub').HubImageInput) => Promise<string | null>
   hubOverview: (
     action: import('../project-hub').HubAction,
@@ -450,6 +451,9 @@ export const workspaceStateIpc = {
     [import('../hub-journal').JournalCommand],
     import('../hub-journal').JournalResult
   >('workspaceState:hubJournal'),
+  hubDocument: defineIpcCall<[import('../project-hub').HubImageInput], string | null>(
+    'workspaceState:hubDocument',
+  ),
   hubImage: defineIpcCall<[import('../project-hub').HubImageInput], string | null>(
     'workspaceState:hubImage',
   ),

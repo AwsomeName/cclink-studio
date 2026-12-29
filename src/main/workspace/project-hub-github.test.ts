@@ -60,7 +60,7 @@ it('only queries the pinned Hub even with registered, external and unlinked proj
   expect(calls).toHaveLength(4)
   expect(b.projects).toEqual(registry.projects)
   const migrated = await readGithubBoard(api, repo, { ...a, readerVersion: 2 })
-  expect(migrated.readerVersion).toBe(4)
+  expect(migrated.readerVersion).toBe(5)
   expect(calls.filter((path) => path.includes('/git/trees/'))).toHaveLength(2)
   for (const call of calls.filter((x) => x.startsWith('query'))) {
     expect(call.match(/repository\(owner:[^)]+\)/g)).toEqual([

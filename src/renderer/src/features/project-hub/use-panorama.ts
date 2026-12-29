@@ -6,17 +6,11 @@ import {
   type JournalView,
   type JournalNode,
 } from '@shared/hub-journal'
-import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
+import { useProjectRollup } from './use-project-rollup'
 import { useToastStore } from '../../components/common/Toast'
 import { useEditorStore } from '../../stores/editor-store'
 import type { Research } from './research-model'
-import {
-  saveJournalDocument,
-  applyJournalEvidence,
-  applyPendingSynthesisDocument,
-  journalReadBase,
-  journalReadNotice,
-} from './journal-document'
+import { saveJournalDocument, journalSavedText } from './journal-document'
 
 export type JournalPanel = 'doc' | 'rules' | 'today' | 'changes' | 'sources' | 'source'
 function emptyNode(
@@ -81,12 +75,7 @@ export function initialJournal(r: Research) {
   }))
   return { seed, reports }
 }
-export function usePanorama(
-  r: Research | null,
-  active: boolean,
-  busy: boolean,
-  localRefresh: React.RefObject<boolean>,
-) {
+export function usePanorama(r: Research | null, active: boolean, busy: boolean) {
   const [panel, setPanel] = useState<JournalPanel>('doc')
   const source = r?.data.repository ?? r?.data.directory ?? standaloneJournal
   const [record, setRecord] = useState<{ source: string; view: JournalView }>()
@@ -99,22 +88,11 @@ export function usePanorama(
   const following = useRef(true)
   const zone = useRef<string | undefined>(undefined)
   const [message, setMessage] = useState('')
-  const [deferred, setDeferred] = useState<{ source: string; date: string; revision: number }>()
-  const [pendingSynth, setPendingSynth] = useState<{
-    source: string
-    date: string
-    markdown: string
-    baseContent?: string
-  }>()
-  const [collecting, setCollecting] = useState(false)
   const [month, setMonth] = useState('')
   const [selected, setSelected] = useState('')
   const displayed = useRef('')
   const [saving, setSaving] = useState(false)
   const seq = useRef(0)
-  const collectingKeys = useRef(new Set<string>())
-  const sourceRef = useRef(source)
-  sourceRef.current = source
   const navigation = useRef(0)
   const panelMove = useRef(0)
   const selection = useRef('')
@@ -129,28 +107,6 @@ export function usePanorama(
           readAt: r?.data.readAt ?? 1,
           action,
         })
-        if (
-          action.kind === 'collect' &&
-          result.ok &&
-          result.view.day &&
-          (!current() || selection.current !== action.date) &&
-          (result.view.synthesizedMarkdown ||
-            result.view.day.sources.some(
-              (s) => s.status === '有更新' || s.status === '首次读取' || s.status === '部分记录',
-            ))
-        ) {
-          setDeferred({ source, date: action.date, revision: result.view.day.revision })
-          if (result.view.synthesizedMarkdown) {
-            setPendingSynth({
-              source,
-              date: action.date,
-              markdown: stripCclinkMarkdownMetadata(result.view.synthesizedMarkdown),
-              baseContent: stripCclinkMarkdownMetadata(
-                result.view.synthesizedBase ?? result.view.markdown ?? '',
-              ),
-            })
-          }
-        }
         if (!current()) return
         if (!result.ok) {
           setMessage(result.message)
@@ -177,141 +133,10 @@ export function usePanorama(
     },
     [source],
   )
-  const confirmSynthesis = useCallback(
-    async (
-      targetSource: string,
-      readAt: number,
-      date: string,
-      revision: number,
-      status: 'applied' | 'skipped',
-      detail?: string,
-    ) => {
-      try {
-        const result = await window.cclinkStudio.workspaceState.hubJournal({
-          source: targetSource,
-          readAt,
-          action: { kind: 'synthesis', date, revision, status, ...(detail ? { detail } : {}) },
-        })
-        return result.ok ? result.view : undefined
-      } catch {
-        return undefined
-      }
-    },
-    [],
-  )
-  const collect = useCallback(
-    async (v: JournalView, manual: boolean, reapplyRules = false) => {
-      if (!v.day || !v.policy.repos.length || (!manual && v.day.collected)) return
-      const key = source + ':' + v.today
-      if (collectingKeys.current.has(key)) return
-      const id = seq.current
-      const readAt = r?.data.readAt ?? 1
-      if (manual && v.rulesPath) {
-        const rulesSaved = await saveJournalDocument(v.rulesPath)
-        if (id !== seq.current) return
-        if (!rulesSaved) {
-          setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再整理。')
-          return
-        }
-      }
-      if (manual && v.markdownPath) {
-        const saved = await saveJournalDocument(v.markdownPath)
-        if (id !== seq.current) return
-        if (!saved) {
-          setMessage('当前文档未保存或存在外部冲突，请先处理后再整理。')
-          return
-        }
-      }
-      const snapshot = journalReadBase(v, manual)
-      collectingKeys.current.add(key)
-      setCollecting(true)
-      setMessage('')
-      if (manual) {
-        setDeferred((prev) => (prev?.source === source && prev.date === v.today ? undefined : prev))
-        setPendingSynth((prev) =>
-          prev?.source === source && prev.date === v.today ? undefined : prev,
-        )
-      }
-      try {
-        const next = await request({
-          kind: 'collect',
-          date: v.today,
-          revision: v.day.revision,
-          manual,
-          ...(reapplyRules ? { reapplyRules: true } : {}),
-        })
-        if (id !== seq.current) return
-        if (next) {
-          const current = () => id === seq.current && selection.current === v.today
-          const result = await applyJournalEvidence(v, next, current, snapshot)
-          // Always persist synthesis confirmation once disk .md was written (or rejected), even if the tab switched mid-save.
-          let confirmedView: JournalView | undefined
-          if (result.synthesisApplied && next.day) {
-            confirmedView = await confirmSynthesis(
-              source,
-              readAt,
-              v.today,
-              next.day.revision,
-              'applied',
-              next.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
-            )
-          } else if (result.synthesisRejected && next.day) {
-            confirmedView = await confirmSynthesis(
-              source,
-              readAt,
-              v.today,
-              next.day.revision,
-              'skipped',
-              'AI 返回的 Markdown 存在结构异常，已保留原正文。',
-            )
-          }
-          if (id !== seq.current) return
-          const publishedView = confirmedView
-            ? { ...confirmedView, markdown: result.view.markdown }
-            : result.view
-          if (result.synthesisApplied) {
-            setDeferred((prev) =>
-              prev?.source === source && prev.date === v.today ? undefined : prev,
-            )
-            setPendingSynth((prev) =>
-              prev?.source === source && prev.date === v.today ? undefined : prev,
-            )
-          } else if (result.pendingSynthesis) {
-            setPendingSynth({
-              source,
-              date: v.today,
-              markdown: result.pendingSynthesis.markdown,
-              baseContent: result.pendingSynthesis.baseContent,
-            })
-          }
-          if (current() && result.message) setMessage(result.message)
-          else if (manual && current() && !next.synthesizedMarkdown) {
-            const notice = journalReadNotice(v, next)
-            if (notice.failed) setMessage(notice.text)
-            else useToastStore.getState().show(notice.text, 'info')
-          }
-          publish(publishedView, v.today)
-        }
-      } finally {
-        collectingKeys.current.delete(key)
-        if (sourceRef.current === source) {
-          const stillCollecting = Array.from(collectingKeys.current).some((k) =>
-            k.startsWith(source + ':'),
-          )
-          setCollecting(stillCollecting)
-        }
-      }
-    },
-    [request, publish, source, r, confirmSynthesis],
-  )
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const openDate = useCallback(
     // Undefined keeps the workday rollover pending, including when opening the next day failed.
-    async (
-      date?: string,
-      allowCollection = true,
-      nextPanel?: JournalPanel,
-    ): Promise<JournalView | undefined> => {
+    async (date?: string, nextPanel?: JournalPanel): Promise<JournalView | undefined> => {
       const today = localJournalDate(new Date(), zone.current)
       const target = date ?? today
       const id = seq.current
@@ -326,7 +151,7 @@ export function usePanorama(
           return undefined
         }
       }
-      if (previous && target !== previous) {
+      if (previous && (target !== previous || nextPanel === 'doc')) {
         const saved = await saveJournalDocument(openPath.current)
         if (!current()) return undefined
         if (!saved) {
@@ -353,7 +178,7 @@ export function usePanorama(
           // The previous editor was saved above. Never leave yesterday editable after midnight.
           setRecord((prev) => {
             if (!prev || prev.source !== source || prev.view.today !== previous) return prev
-            const markdown = journalReadBase(prev.view, true)?.content ?? prev.view.markdown
+            const markdown = journalSavedText(prev.view)
             return { ...prev, view: { ...prev.view, today, markdown } }
           })
         }
@@ -371,14 +196,13 @@ export function usePanorama(
         setPanel(nextPanel)
       }
       publish(v, opened)
-      if (opened === v.today && allowCollection) void collect(v, false)
       return v
     },
-    [seed, request, publish, collect, source],
+    [seed, request, publish, source],
   )
   const select = useCallback(
-    async (date?: string, allowCollection = true, nextPanel?: JournalPanel): Promise<boolean> =>
-      Boolean(await openDate(date, allowCollection, nextPanel)),
+    async (date?: string, nextPanel?: JournalPanel): Promise<boolean> =>
+      Boolean(await openDate(date, nextPanel)),
     [openDate],
   )
   const previousSource = useRef(source)
@@ -396,16 +220,13 @@ export function usePanorama(
       setMessage('')
       setPanel('doc')
     }
-    setCollecting(Array.from(collectingKeys.current).some((k) => k.startsWith(source + ':')))
     if (!active) {
-      // A refresh made on another page must not suppress the first daily read here.
-      localRefresh.current = false
       return
     }
     if (busy || !source) return
     // Returning to the document keeps the chosen day.
     const kept = () => (following.current ? undefined : selection.current || undefined)
-    void select(kept(), !localRefresh.current)
+    void select(kept())
     let opened = localJournalDate(new Date(), zone.current)
     let moving = false
     const timer = setInterval(() => {
@@ -425,21 +246,9 @@ export function usePanorama(
       seq.current++
       clearInterval(timer)
     }
-  }, [active, busy, select, source, localRefresh])
-  const pendingEvidence =
-    deferred?.source === source && deferred.date === selected ? deferred : undefined
-  useEffect(() => {
-    if (
-      active &&
-      !busy &&
-      pendingEvidence &&
-      view?.day &&
-      view.day.revision < pendingEvidence.revision
-    )
-      void select(selected, false)
-  }, [active, busy, pendingEvidence, view?.day?.revision, select, selected])
+  }, [active, busy, select, source])
   // The Markdown file owns the text. The page never writes the legacy nodes back.
-  async function change(action: Extract<JournalCommand['action'], { kind: 'policy' | 'suggest' }>) {
+  async function change(action: Extract<JournalCommand['action'], { kind: 'suggest' }>) {
     const id = seq.current
     setSaving(true)
     setMessage('')
@@ -448,78 +257,7 @@ export function usePanorama(
     setSaving(false)
     if (!next) return
     if (!next.suggestion) publish(next, action.date)
-    if (
-      action.kind === 'policy' &&
-      next.policy.repos.length &&
-      JSON.stringify(action.policy) === JSON.stringify(next.policy)
-    )
-      void collect(next, true)
     return next
-  }
-  // A past day is read-only, so its unapplied result can no longer be used.
-  const pendingSynthesis =
-    pendingSynth?.source === source && pendingSynth.date === selected && selected === view?.today
-      ? pendingSynth
-      : undefined
-  async function applyPendingSynthesis() {
-    if (!pendingSynthesis || !view?.markdownPath || !view.day || selected !== view.today) return
-    const result = await applyPendingSynthesisDocument(
-      view.markdownPath,
-      pendingSynthesis.markdown,
-      pendingSynthesis.baseContent,
-    )
-    if (!result.ok) {
-      setMessage(result.reason)
-      return
-    }
-    setPendingSynth(undefined)
-    setDeferred(undefined)
-    setMessage('')
-    const confirmed = await confirmSynthesis(
-      source,
-      r?.data.readAt ?? 1,
-      view.today,
-      view.day.revision,
-      'applied',
-      view.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
-    )
-    if (confirmed) {
-      publish({ ...confirmed, markdown: pendingSynthesis.markdown }, view.today)
-      return
-    }
-    setRecord((prev) =>
-      prev && prev.source === source && prev.view.day?.date === selected
-        ? {
-            source,
-            view: {
-              ...prev.view,
-              markdown: pendingSynthesis.markdown,
-              day: prev.view.day.synthesis
-                ? {
-                    ...prev.view.day,
-                    synthesis: { ...prev.view.day.synthesis, status: 'applied' },
-                  }
-                : prev.view.day,
-            },
-          }
-        : prev,
-    )
-  }
-  function dismissPendingSynthesis() {
-    setPendingSynth(undefined)
-    setDeferred(undefined)
-    if (view?.day && selected === view.today && view.day.synthesis?.status === 'pending') {
-      void confirmSynthesis(
-        source,
-        r?.data.readAt ?? 1,
-        view.today,
-        view.day.revision,
-        'skipped',
-        '已保留原正文，暂未应用本次 AI 整理结果。',
-      ).then((next) => {
-        if (next) publish(next, view.today)
-      })
-    }
   }
   const resetRules = useCallback(async () => {
     if (!view) return
@@ -591,34 +329,12 @@ export function usePanorama(
       setPanel('sources')
       return
     }
-    await openDate(view.today, false, 'sources')
+    await openDate(view.today, 'sources')
   }, [view, selected, openDate])
 
-  const collectFromRules = useCallback(async () => {
-    if (!view) return
-    const id = seq.current
-    const move = navigation.current
-    if (view.rulesPath) {
-      const saved = await saveJournalDocument(view.rulesPath)
-      if (id !== seq.current || move !== navigation.current) return
-      if (!saved) {
-        setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再整理。')
-        return
-      }
-    }
-    let targetView: JournalView | undefined
-    if (selected === view.today && view.day?.date === view.today) {
-      targetView = view
-      panelMove.current++
-      setPanel('doc')
-    } else {
-      targetView = await openDate(view.today, false, 'doc')
-    }
-    if (id !== seq.current || !targetView) return
-    void collect(targetView, true, true)
-  }, [view, selected, openDate, collect])
-
+  const rollup = useProjectRollup(source, active && selected === view?.today ? view : undefined)
   return {
+    rollup,
     panel,
     setPanel: openPanel,
     view,
@@ -627,19 +343,11 @@ export function usePanorama(
     month,
     setMonth,
     message,
-    pendingEvidence,
-    dismissEvidence: () => setDeferred(undefined),
-    pendingSynthesis,
-    applyPendingSynthesis,
-    dismissPendingSynthesis,
-    retry: () => select(following.current ? undefined : selected || undefined, false),
+    retry: () => select(following.current ? undefined : selected || undefined),
     setMessage,
     change,
     resetRules,
     saving,
-    collecting,
-    collect,
-    collectFromRules,
     openSourcesFromRules,
   }
 }

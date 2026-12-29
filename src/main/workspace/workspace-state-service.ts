@@ -977,10 +977,13 @@ export class WorkspaceStateService {
 
   requestJournal(
     input: JournalCommand,
-    confirm: (detail: string) => Promise<boolean>,
     generate?: (prompt: string, signal: AbortSignal) => Promise<string>,
   ): Promise<JournalResult> {
-    return this.hubSession.requestJournal(input, confirm, generate)
+    return this.hubSession.requestJournal(input, generate)
+  }
+
+  hubDocument(input: HubImageInput) {
+    return this.hubSession.hubDocument(input)
   }
 
   hubImage(input: HubImageInput) {

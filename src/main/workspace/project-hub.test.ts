@@ -198,8 +198,8 @@ it('loads a referenced report and profile before optional documents using the sh
       )
   })
   expect([...texts.keys()].slice(0, 4)).toEqual(['projects/registry.json', status, readme, report])
-  expect(texts.size).toBe(500)
-  expect(issues.join(' ')).toContain('超出预览限制')
+  expect(texts.size).toBe(505)
+  expect(issues).toEqual([])
 })
 
 it('rejects cached history from a different branch or revision before displaying it offline', async () => {
@@ -270,4 +270,29 @@ it('binds the evidence list to exact project bytes and identity', async () => {
   const invalid = await readHubOverview(root)
   expect(invalid.homeReceipts?.app).toBeUndefined()
   expect(invalid.issues.join(' ')).toContain('回执')
+})
+
+it('keeps core profiles alongside 100 days from ten projects and opens history on demand', async () => {
+  const today = new Date()
+  today.setHours(12)
+  for (let i = 0; i < 10; i++) {
+    const dir = join(root, 'reports', 'p' + i)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'latest.json'), '{}')
+    for (let j = 0; j < 100; j++)
+      await writeFile(
+        join(dir, new Date(+today - j * 86400000).toLocaleDateString('sv-SE') + '.md'),
+        'history',
+      )
+  }
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const board = (await service.requestHub('choose', root))!
+  expect(Object.keys(board.documents)).toHaveLength(81)
+  expect(board.files).toHaveLength(1011)
+  expect(board.documents['projects/registry.json']).toBeTruthy()
+  const path = board.files.find((f) => !board.documents[f])!
+  expect(await service.hubDocument({ path, readAt: board.readAt })).toBe('history')
+  expect(await service.hubDocument({ path, readAt: 1 })).toBeNull()
+  await service.flush()
 })

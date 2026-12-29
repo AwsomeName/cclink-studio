@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MarkdownCellBreak } from './markdown-table-breaks'
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
@@ -22,6 +23,7 @@ beforeEach(() => {
     extensions: [
       StarterKit.configure({ link: false }),
       Markdown,
+      MarkdownCellBreak,
       Table,
       TableRow,
       TableCell,
@@ -47,6 +49,14 @@ function output(reference: string): string {
 }
 
 describe('images inside Markdown table cells', () => {
+  it('keeps a rollup image adjacent to a cell break', () => {
+    const source =
+      HEAD +
+      '| device | 2026-12-30：完成（report/device） ![汇报图片](../../assets/hash.png)<br>测试项目 |\n'
+    load(source)
+    expect(output(source)).toContain('![汇报图片](../../assets/hash.png)<br>测试项目')
+  })
+
   it('parses text and images in one cell into valid blocks', () => {
     load(`${HEAD}| 外壳 | 喇叭集成 ![图](./a.jpg) 光机修角 |\n`)
     expect(() => editor.state.doc.check()).not.toThrow()

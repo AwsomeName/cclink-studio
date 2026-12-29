@@ -10,6 +10,7 @@ import type { WebSearchApiContract } from '../shared/ipc/web-search'
 import type { ComputeSlotsApiContract } from '../shared/ipc/compute-slots'
 import type { PublicationMetricsApiContract } from '../shared/ipc/publication-metrics'
 import type { CodexHostWorkspaceApiContract } from '../shared/ipc/codexhost-workspace'
+import type { ProjectRollupApiContract } from '../shared/ipc/project-rollup'
 import type { TechDailyApiContract } from '../shared/ipc/techdaily'
 import type { DietApiContract } from '../shared/ipc/diet'
 import type { WorkTaskApiContract } from '../shared/ipc/work-task'
@@ -83,6 +84,7 @@ export interface CCLinkStudioAPI {
     input: import('../shared/ipc/studio-pairing').PairAction,
   ) => Promise<import('../shared/ipc/studio-pairing').PairResult>
   codexHostWorkspace: CodexHostWorkspaceApiContract
+  projectRollup: ProjectRollupApiContract
   techDaily: TechDailyApiContract
   diet: DietApiContract
   botSupervisor: import('../shared/ipc/bot-supervisor').BotSupervisorApiContract

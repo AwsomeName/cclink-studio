@@ -44,6 +44,7 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
         if (fixture.failure) throw new Error('model request failed')
         if (fixture.pending) return
         handler('complete', {
+          model: 'backend-v1',
           result: fixture.errorResult ? 'provider refused' : fixture.result,
           is_error: fixture.errorResult,
         })
@@ -722,4 +723,25 @@ describe('ordinary chat handoff', () => {
     await state.beginRun({ conversationId: id, runId: 'run', workspaceKey: workspaceRef.path })
     await expect(bridge.handoff(id, request, () => true)).rejects.toThrow()
   })
+})
+it('dispatches the first agy slot to text ACP and attributes its returned model', async () => {
+  select.mockResolvedValueOnce({
+    binding: { kind: 'acp', implementationId: 'agy' },
+    reason: 'AGY_READY',
+  })
+  const result = await bridge.runTextWithFallback({
+    purpose: 'rollup',
+    prompt: 'test',
+    signal: new AbortController().signal,
+    order: ['agy', 'codex'],
+    validate: () => true,
+  })
+  expect(result.engine).toMatchObject({ slot: 'agy', model: 'backend-v1' })
+  expect(select).toHaveBeenCalledTimes(1)
+  expect(fixture.sends).toEqual([
+    {
+      type: 'local-acp',
+      options: expect.objectContaining({ disableBuiltinTools: true, allowedTools: [] }),
+    },
+  ])
 })

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path'
@@ -164,6 +164,46 @@ export class JournalDocuments {
     )
   }
 
+  async saveAsset(bytes: Buffer, ext: string, check: () => void) {
+    if (!['png', 'jpg'].includes(ext)) throw Error('图片类型无效')
+    const dir = join(this.root, 'assets')
+    check()
+    await this.folder(dir, true)
+    const name = createHash('sha256').update(bytes).digest('hex') + '.' + ext
+    const path = join(dir, name)
+    const tmp = join(dir, '.' + randomUUID())
+    const file = await open(tmp, 'wx', 0o600)
+    try {
+      try {
+        await file.writeFile(bytes)
+      } finally {
+        await file.close()
+      }
+      await this.folder(dir)
+      check()
+      if (!(await publishNewFile(tmp, path))) {
+        const existing = await open(
+          path,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        )
+        try {
+          const info = await existing.stat()
+          if (
+            !info.isFile() ||
+            info.size !== bytes.length ||
+            !(await existing.readFile()).equals(bytes)
+          )
+            throw Error('图片内容不一致')
+        } finally {
+          await existing.close()
+        }
+      }
+      return '../../assets/' + name
+    } finally {
+      await rm(tmp, { force: true })
+    }
+  }
+
   async readRules() {
     const path = this.rulesPath()
     if (!(await this.folder(dirname(path)))) return undefined
@@ -231,7 +271,7 @@ const inline = (text: string) =>
     )
     .join('')
 
-const cell = (text: string) =>
+export const cell = (text: string) =>
   inline(text.trim())
     // A pipe already preceded by an odd number of backslashes is escaped.
     .replace(/(\\*)\|/g, (all, slashes: string) => (slashes.length % 2 ? all : slashes + '\\|'))
@@ -304,7 +344,7 @@ export function renderDefaultJournalRules(nodes: JournalNode[] = []) {
     '',
     '> 本文件位于项目管理工作空间内，由你与 Agent 共同维护。',
     '> - **生效范围**：控制每日项目文档的分组顺序、结构模板、内容过滤与 AI 整理口径。',
-    '> - **安全边界**：本文件不授予新的仓库读取权限；允许读取哪些仓库及是否开启 AI，仍在「更新依据」中单独授权。',
+    '> - **安全边界**：仅依据当前正文和项目汇报整理，不读取业务仓库、个人日记和会话。增量整理只插入进展，按规则重写需先确认差异。',
     '',
     '## 1. 分组与项目顺序',
     '',

@@ -1,11 +1,11 @@
 import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
-const root = await mkdtemp(join(tmpdir(), 'studio-panorama-'))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-panorama-')))
 console.log('Isolated sample', root)
 let session
 const shared = process.env.JOURNAL_SINGLE !== '1'
@@ -45,67 +45,21 @@ try {
     ],
   })
   await writeFile(registry, fixture)
-  async function launch({
-    first = false,
-    later = false,
-    unavailable = false,
-    aiSummary = false,
-  } = {}) {
+  async function launch({ first = false, unavailable = false } = {}) {
     const page = await session.launch({
       HOME: session.home,
       GH_CONFIG_DIR: join(session.home, 'empty-gh'),
     })
-    await session.app.evaluate(({ dialog }, later) => {
+    await session.app.evaluate(({ dialog }) => {
       globalThis.panoramaCalls = []
-      dialog.showMessageBox = async (_parent, options) => ({
-        response: options.detail?.includes('demo/device') ? 1 : 0,
-      })
+      dialog.showMessageBox = async () => ({ response: 0 })
       const original = globalThis.fetch
       globalThis.fetch = async (url, options) => {
         if (!String(url).startsWith('https://api.github.com/')) return original(url, options)
-        if (!options?.body) {
-          return Response.json({
-            files: [
-              { filename: 'firmware/standby.c', status: 'modified', additions: 12, deletions: 2 },
-            ],
-          })
-        }
-        const { query } = JSON.parse(options.body)
-        globalThis.panoramaCalls.push(query)
-        const commit = (h) => ({
-          sha: h.repeat(40),
-          title: '实测记录 ' + h,
-          body: '记录待机功耗 ' + h,
-          date: '2026-12-21T07:00:00Z',
-          changedFiles: 1,
-          additions: 12,
-          deletions: 2,
-        })
-        const nodes = later
-          ? [commit('c'), commit('b'), commit('a')]
-          : globalThis.panoramaCalls.length === 1
-            ? [commit('a')]
-            : [commit('b'), commit('a')]
-        if (globalThis.holdJournalRead) {
-          await new Promise((resolve) => {
-            globalThis.releaseJournalRead = resolve
-          })
-          nodes.unshift(commit('d'))
-        }
-        return Response.json({
-          data: {
-            repository: {
-              latestRelease: { tagName: 'v0.2.0', publishedAt: '2026-12-20T09:00:00Z' },
-              defaultBranchRef: { name: 'main', target: { history: { nodes } } },
-              studioHome: { isBinary: false, isTruncated: false, text: '# Device\n\n样机待机测量。' },
-              readme: { isBinary: false, isTruncated: false, text: '# Demo Device' },
-              docsReadme: null,
-              changelog: null,
-            },
-          },
-        })
+        globalThis.panoramaCalls.push(String(url))
+        throw Error('Business repo read is forbidden')
       }
-    }, later)
+    })
     const dismiss = page.getByRole('button', { name: '关闭首次使用' })
     if (await dismiss.isVisible()) await dismiss.click()
     await page.locator('.project-strip-spaces button').nth(2).click()
@@ -150,14 +104,14 @@ try {
     assert.equal(await homeTab.getAttribute('data-home-tab'), 'true')
     const toolbar = page.locator('.pj-doc .editor-toolbar.compact:visible')
     assert.equal(await toolbar.count(), 1)
-    const path = await page.locator('.pj-doc').getAttribute('data-document')
+    const path = await page.locator('.pj-doc:visible').getAttribute('data-document')
     assert.ok(path)
-    assert.ok((await toolbar.innerText()).startsWith(basename(path)))
+    assert.ok((await toolbar.innerText()).includes(basename(path)))
     for (const name of ['大纲', '更多']) {
       assert.equal(await toolbar.locator('[aria-label="' + name + '"]').count(), 1, name)
     }
     // Raw commit titles must not be labelled as AI edits.
-    assert.equal((await toolbar.innerText()).includes('AI 更新'), aiSummary)
+    assert.equal((await toolbar.innerText()).includes('AI 更新'), false)
     assert.equal(
       await page.locator('.pj-doc [aria-label="切换日期"], .hub-nav [data-route=panorama]').count(),
       0,
@@ -213,7 +167,7 @@ try {
     (await readdir(workspace, { recursive: true })).filter((f) => /\d{4}-\d\d-\d\d\.md$/.test(f))
   const names = await files()
   assert.equal(names.length, shared ? 1 : 2)
-  const md = await page.locator('.pj-doc').getAttribute('data-document')
+  const md = await page.locator('.pj-doc:visible').getAttribute('data-document')
   assert.ok(names.some((n) => join(workspace, n) === md))
   const initial = await readFile(md, 'utf8')
   assert.match(initial, /项目进度与计划/)
@@ -222,12 +176,13 @@ try {
   assert.deepEqual(await calls(), [])
   if (shared) {
     const toolbar = page.locator('.pj-doc .editor-toolbar.compact:visible')
+    await page.locator('.pj-doc:visible').evaluate((el) => (el.style.width = '1500px'))
     for (const name of ['正文与标题', '粗体', '插入图片', '插入表格']) {
       await toolbar.locator('[aria-label="' + name + '"]').waitFor()
     }
     // Simulate narrowing the editor pane while the cursor is inside a table.
     await editor().locator('td').first().click()
-    const doc = page.locator('.pj-doc')
+    const doc = page.locator('.pj-doc:visible')
     await doc.evaluate((el) => (el.style.width = '550px'))
     await toolbar.getByRole('button', { name: '工具', exact: true }).click()
     const tools = page.getByRole('menu')
@@ -248,8 +203,9 @@ try {
     await more.click()
     await page.getByRole('menuitem', { name: '查看变化' }).waitFor()
     await page.keyboard.press('Escape')
-    await doc.evaluate((el) => el.style.removeProperty('width'))
+    await doc.evaluate((el) => (el.style.width = '1500px'))
     await toolbar.locator('[aria-label="插入表格"]').waitFor()
+    await doc.evaluate((el) => el.style.removeProperty('width'))
     await session.close()
     await rm(md)
     page = await launch()
@@ -303,7 +259,7 @@ try {
   assert.ok((await editor().innerText()).includes(plan))
   assert.ok((await editor().innerText()).includes('先做实物试装'))
   const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
-  await page.locator('.pj-doc button[aria-label="更多"]').click()
+  await page.locator('.pj-doc:visible button[aria-label="更多"]').click()
   await page.getByRole('menuitem', { name: '今日工作' }).click()
   await page.locator('.pj-queue').filter({ hasText: plan }).first().waitFor()
   if (shared) {
@@ -312,33 +268,11 @@ try {
     await projects()
     await editor().waitFor({ state: 'visible', timeout: 3000 })
   } else await click('‹ 返回正文')
-  await page.locator('.pj-doc button[aria-label="更多"]').click()
+  await page.locator('.pj-doc:visible button[aria-label="更多"]').click()
   await page.getByRole('menuitem', { name: '更新依据' }).click()
-  if (!(await page.locator('.pj-access').evaluate((el) => el.open))) {
-    await page.locator('.pj-access summary').click()
-  }
-  await page.locator('.pj-access input').first().check()
-  await click('保存读取范围')
-  await page.locator('.pj-commit').filter({ hasText: '实测记录 a' }).waitFor()
-  await page.getByText('已读取仓库文档：STUDIO_HOME.md、README.md').waitFor()
-  assert.equal((await calls()).length, 1)
-  const amendment = '手动补充验证范围。'
-  if (!shared) {
-    await click('‹ 返回正文')
-    await enterCell(amendment)
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
-    await saved(md, amendment)
-    await page.locator('.pj-doc button[aria-label="更多"]').click()
-    await page.getByRole('menuitem', { name: '更新依据' }).click()
-  }
-  await click('重新读取提交')
-  await page.locator('.pj-commit').filter({ hasText: '实测记录 b' }).waitFor()
-  assert.equal((await calls()).length, 2)
-  if (shared) assert.ok(!(await readFile(md, 'utf8')).includes('实测记录 b'))
-  else {
-    await saved(md, '实测记录 b')
-    assert.ok((await readFile(md, 'utf8')).includes(amendment))
-  }
+  await page.getByRole('switch', { name: /默认关闭/ }).waitFor()
+  assert.equal(await page.locator('.pj-access').count(), 0)
+  assert.equal((await calls()).length, 0)
   assert.ok((await readFile(md, 'utf8')).includes(plan))
   await session.close()
   const store = join(session.profile, 'project-panorama')
@@ -348,30 +282,6 @@ try {
   )
   const filename = (await readdir(folder)).find((n) => /^\d{4}-\d\d-\d\d\.json$/.test(n))
   const record = JSON.parse(await readFile(join(folder, filename), 'utf8'))
-  if (!shared) {
-    // Replay a saved AI summary and its matching source. No model or real repository is called.
-    const original = await readFile(md, 'utf8')
-    const summary = '补充待机测量结果'
-    const source = record.sources.find((s) => s.repo === 'demo/device')
-    const ai = { ...source, summary, lastUpdate: { date: record.date, text: summary, ai: true } }
-    await writeFile(join(folder, filename), JSON.stringify({ ...record, sources: [ai] }))
-    await writeFile(
-      md,
-      original.replace('样机试装与待机测量', record.date + ' · AI 摘要 · ' + summary),
-    )
-    page = await launch({ aiSummary: true })
-    await page.locator('.pj-doc').evaluate((el) => (el.style.width = '320px'))
-    await page.locator('.pj-doc [aria-label="粗体"]').waitFor({ state: 'detached' })
-    assert.ok(
-      await page
-        .locator('.pj-doc .editor-toolbar')
-        .evaluate((el) => el.scrollWidth <= el.clientWidth),
-    )
-    await click('AI 更新')
-    await page.getByText('AI 摘要 · ' + summary, { exact: true }).waitFor()
-    await session.close()
-    await writeFile(md, original)
-  }
   const previous = new Date(record.date + 'T12:00:00Z')
   previous.setUTCDate(previous.getUTCDate() - 1)
   const day = previous.toISOString().slice(0, 10)
@@ -391,30 +301,11 @@ try {
   record.date = day
   await writeFile(join(folder, day + '.json'), JSON.stringify(record), { flag: 'wx' })
   await rm(join(folder, filename))
-  page = await launch({ later: true })
+  page = await launch()
   await editor().getByText('暂缓，保留设备。').first().waitFor()
   assert.ok((await editor().innerText()).includes(plan))
   await page.waitForFunction(() => document.body.innerText.includes('待样机试戴后再评估'))
-  assert.equal((await calls()).length, 1)
-  if (!shared) {
-    await saved(md, '实测记录 c')
-    assert.equal((await readFile(md, 'utf8')).split('实测记录 b').length, 2)
-    await editor().getByText('实测记录 c', { exact: false }).first().waitFor()
-    await session.app.evaluate(() => {
-      globalThis.holdJournalRead = true
-    })
-    await page.locator('.pj-doc button[aria-label="更多"]').click()
-    await page.getByRole('menuitem', { name: '重新读取提交' }).click()
-    for (let i = 0; i < 40 && (await calls()).length < 2; i++) await page.waitForTimeout(50)
-    await home()
-    await page.locator('.hub-card').first().waitFor()
-    await session.app.evaluate(() => globalThis.releaseJournalRead())
-    await projects()
-    await click('查看更新依据')
-    await page.locator('.pj-commit').filter({ hasText: '实测记录 d' }).waitFor()
-    assert.ok(!(await readFile(md, 'utf8')).includes('实测记录 d'))
-    await click('‹ 返回正文')
-  }
+  assert.equal((await calls()).length, 0)
   await enterCell('仅今天可见。')
   if (day.slice(0, 7) !== filename.slice(0, 7)) await click('上个月')
   await page.evaluate((day) => {
@@ -490,12 +381,12 @@ try {
   await page
     .locator('.hub-nav .diary-calendar-day[aria-label^="' + priorDate + '"]:visible')
     .click()
-  await page.locator('.pj-doc').getByText('磁盘文件已在外部修改').first().waitFor()
+  await page.locator('.pj-doc:visible').getByText('磁盘文件已在外部修改').first().waitFor()
   assert.match(await editor().innerText(), /保留编辑中的修改/)
   assert.equal(await readFile(conflictFile, 'utf8'), external)
   assert.equal(await readFile(oldMd, 'utf8'), priorText)
   console.log(
-    'PASS: original home, separate project, Markdown file save and restart, read-only evidence, single shared read, cross-day carry and immediate date switch',
+    'PASS: original home, separate project, Markdown file save and restart, read-only evidence, no business repository reads, cross-day carry and immediate date switch',
   )
 } catch (e) {
   if (session?.page && !session.page.isClosed()) {

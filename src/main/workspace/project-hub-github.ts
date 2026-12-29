@@ -24,7 +24,7 @@ const tree = z.object({
         size: z.number().int().nonnegative().optional(),
       }),
     )
-    .max(30000),
+    .max(100000),
 })
 const response = z.object({
   data: z.record(z.string(), z.unknown()).nullish(),
@@ -75,7 +75,7 @@ export function githubTransport(token: string, signal: AbortSignal): HubTranspor
       for (;;) {
         const { value, done } = await reader.read()
         if (done) break
-        if ((size += value.length) > 10 * 1024 * 1024)
+        if ((size += value.length) > 48 * 1024 * 1024)
           throw new HubReadError('GitHub 返回内容超出读取上限。')
         parts.push(value)
       }
@@ -185,7 +185,7 @@ export async function readGithubBoard(
   const prior = previous?.repository === repo ? previous : undefined
   // Registry URLs are navigation targets only. Never query repositories listed in a Hub.
   const data =
-    prior?.revision === revision && prior.readerVersion === 4 && !prior.issues.length
+    prior?.revision === revision && prior.readerVersion === 5 && !prior.issues.length
       ? { ...prior, offline: false, cliLogin: undefined }
       : await getDocuments(api, repo, revision)
   return { ...data, hubHistory: head, readAt: Date.now() }

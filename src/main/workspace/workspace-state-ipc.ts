@@ -455,25 +455,12 @@ export function registerWorkspaceStateIpc(
   registerTrustedIpcContract(
     workspaceStateIpcContracts.hubJournal,
     trustedRendererGuard,
-    (event, input) =>
-      workspaceStateService.requestJournal(
-        input,
-        async (detail) => {
-          const { dialog, BrowserWindow } = await import('electron')
-          const parent = BrowserWindow.fromWebContents(event.sender)
-          if (!parent) return false
-          const choice = await dialog.showMessageBox(parent, {
-            type: 'question',
-            message: '允许项目管理按日读取所选资料？',
-            detail,
-            buttons: ['取消', '允许'],
-            cancelId: 0,
-            defaultId: 0,
-          })
-          return !event.sender.isDestroyed() && choice.response === 1
-        },
-        requestBriefText,
-      ),
+    (_event, input) => workspaceStateService.requestJournal(input, requestBriefText),
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.hubDocument,
+    trustedRendererGuard,
+    (_event, input) => workspaceStateService.hubDocument(input),
   )
   registerTrustedIpcContract(
     workspaceStateIpcContracts.hubImage,

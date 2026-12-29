@@ -9,7 +9,11 @@ import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
 import { loadMarkdownImageBlob } from '../markdown/markdown-image-clipboard'
 import { useHub } from './hub-context'
 import { JournalSources, JournalChanges } from './JournalChanges'
-import { journalPlans, journalAiWrites } from './journal-increments'
+import { RollupStatusStrip, RollupActions } from './RollupStatusStrip'
+import { RollupPendingCard } from './RollupPendingCard'
+import { RollupSources } from './RollupSources'
+import './rollup.css'
+import { journalPlans } from './journal-increments'
 import {
   revealJournalLine,
   revealJournalText,
@@ -176,8 +180,9 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
         )}
         {item(titles.changes, () => p.setPanel('changes'))}
         {item(titles.source, () => p.setPanel('source'))}
-        {p.view?.rulesPath &&
-          item('恢复默认生成规则', () => void p.resetRules(), p.saving || p.collecting)}
+        {editable &&
+          p.view?.rulesPath &&
+          item('恢复默认生成规则', () => void p.resetRules(), p.saving || p.rollup.busy)}
         {(p.panel === 'rules' ? p.view?.rulesPath : p.view?.markdownPath) &&
           item('显示文件位置', () => {
             const target =
@@ -189,19 +194,6 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
               )
           })}
         <div className="page-bar-menu-divider" role="separator" />
-        {(editable || p.panel === 'rules') &&
-          !!p.view?.policy.repos.length &&
-          item(
-            p.collecting
-              ? p.view.policy.ai
-                ? '正在采集并由 AI 整理…'
-                : '正在读取提交…'
-              : p.view.policy.ai
-                ? 'AI 整理今日文档'
-                : '重新读取提交',
-            () => void (p.panel === 'rules' ? p.collectFromRules() : p.collect(p.view!, true)),
-            p.collecting || (p.panel !== 'rules' && !day),
-          )}
         {item('刷新汇总资料', () => void load('refresh'), busy)}
         {item('数据来源', () => setShow(true))}
       </FloatingSurface>
@@ -300,13 +292,18 @@ function TodayWork({
           {editable && row.node && <PlanAdvice day={day} node={row.node} />}
         </article>
       ))}
-      <h3>本次新增提交 · {active.length} 个仓库</h3>
+      {editable &&
+        p.rollup.view?.state.run?.branches.map((b) => (
+          <button key={b.projectId} onClick={() => evidence(b.projectId)}>
+            report/{b.projectId} · {b.summary ?? b.reason ?? '查看更新依据'}
+          </button>
+        ))}
+      {active.length > 0 && <h3>历史提交记录 · {active.length} 个仓库</h3>}
       {active.map((s) => (
         <button key={s.repo} onClick={() => evidence(s.projects[0])}>
           {s.repo} · {brief(s) || s.detail}
         </button>
       ))}
-      {!active.length && <p>没有新增提交记录，读取范围和状态请查看更新依据。</p>}
     </>
   )
 }
@@ -322,27 +319,6 @@ export function ProjectJournal() {
             重新读取
           </button>
           {!research && <button onClick={() => setShow(true)}>数据来源</button>}
-        </div>
-      )}
-      {p.pendingSynthesis && !p.collecting && (
-        <div className="pj pj-message" role="status">
-          AI 已生成今日综合整理结果，因当时正在编辑或已切离正文而未自动覆盖。
-          <button onClick={() => void p.applyPendingSynthesis()}>应用整理结果</button>
-          <button onClick={p.dismissPendingSynthesis}>暂不应用</button>
-        </div>
-      )}
-      {p.pendingEvidence && !p.pendingSynthesis && !p.message && (
-        <div className="pj pj-message" role="status">
-          离开正文期间收到了提交记录，未自动修改正文。
-          <button
-            onClick={() => {
-              p.setPanel('sources')
-              p.dismissEvidence()
-            }}
-          >
-            查看更新依据
-          </button>
-          <button onClick={p.dismissEvidence}>关闭提示</button>
         </div>
       )}
       {p.view ? (
@@ -393,55 +369,30 @@ function JournalBody() {
   const modeSwitch = (
     <JournalModeSwitch
       panel={panel}
-      hasRules={Boolean(v.rulesPath)}
+      hasRules={editable && Boolean(v.rulesPath)}
       customized={rulesCustomized}
       onSelect={(next) => setPanel(next)}
     />
   )
-  // Show provenance when AI synthesized today's document (and it was applied) or wrote an AI-labelled progress item.
-  const aiWritten = useMemo(() => {
-    if (!editable || !day) return undefined
-    if (day.synthesis?.status === 'applied' && !p.pendingSynthesis) {
-      const repo = day.synthesis.repos[0]
-      const matched = day.sources.find((s) => s.repo === repo) ?? day.sources[0]
-      return { projectId: matched?.projects[0] ?? '' }
-    }
-    const cell = journalAiWrites(text, day)[0]
-    return cell ? { projectId: cell.projects[0] ?? '' } : undefined
-  }, [editable, day, text, p.pendingSynthesis])
+  const rollup = p.rollup
+  const actions = <RollupActions rollup={rollup} open={() => void setPanel('sources')} />
   const more = (
     <>
-      {aiWritten && (
-        <button
-          type="button"
-          className="toolbar-context-command"
-          title="查看 AI 更新依据"
-          onClick={() => evidence(aiWritten.projectId)}
-        >
-          AI 更新
-        </button>
-      )}
+      {editable && <span className="ru-wide">{actions}</span>}
       <MoreMenu day={day} editable={editable} />
     </>
   )
-  const rulesExtra = (
+  const strip = editable && (
     <>
-      {v.policy.repos.length > 0 && (
-        <button
-          type="button"
-          className="toolbar-context-command pj-rules-run"
-          disabled={p.collecting}
-          title={
-            v.policy.ai
-              ? '保存当前规则并按最新规则重新整理今日文档'
-              : '重新读取已授权仓库提交（尚未开启 AI 整理）'
-          }
-          onClick={() => void p.collectFromRules()}
-        >
-          {p.collecting ? '整理中…' : v.policy.ai ? '整理今日' : '读取提交'}
-        </button>
+      <div className="ru-narrow">{actions}</div>
+      <RollupStatusStrip rollup={rollup} open={() => void setPanel('sources')} />
+      {rollup.view?.candidate && (
+        <RollupPendingCard
+          key={rollup.view.candidate.diffHash}
+          rollup={rollup}
+          candidate={rollup.view.candidate}
+        />
       )}
-      <MoreMenu day={day} editable={editable} />
     </>
   )
   const shown =
@@ -451,13 +402,6 @@ function JournalBody() {
   const showingRules = panel === 'rules' && Boolean(v.rulesPath)
   return (
     <>
-      {editable && p.collecting && (
-        <div className="pj pj-message" role="status">
-          {v.policy.ai
-            ? '正在读取各仓库近期提交变更与文档，并由 AI 综合整理今日文档…'
-            : '正在读取各仓库近期提交变更与文档…'}
-        </div>
-      )}
       <div className="diary-today-editor pj-doc" data-document={path} hidden={!shown}>
         {editable && path ? (
           <MarkdownEditor
@@ -472,6 +416,7 @@ function JournalBody() {
               </span>
             }
             toolbarExtra={more}
+            belowToolbar={shown ? strip : null}
           />
         ) : !editable && v.markdown !== undefined ? (
           <PastDay title={name} path={path} source={v.markdown} lead={modeSwitch} extra={more} />
@@ -489,7 +434,7 @@ function JournalBody() {
                 ? '当天的文档尚未就绪。'
                 : p.selected + ' 没有记录，请从左侧日历选择有标记的日期。'}
               {editable && (
-                <button className="hub-btn" onClick={() => void p.select(p.selected, false)}>
+                <button className="hub-btn" onClick={() => void p.select(p.selected)}>
                   重新读取
                 </button>
               )}
@@ -514,24 +459,22 @@ function JournalBody() {
                 <FileName name="生成规则.md" />
               </span>
             }
-            toolbarExtra={rulesExtra}
+            toolbarExtra={more}
+            belowToolbar={showingRules ? strip : null}
           />
           <div className="pj pj-rules-banner" role="note">
-            <span>
-              控制项目文档的分组顺序、结构模板与 AI
-              整理方式；仓库读取权限仍在「更新依据」单独授权。也可直接让右侧 Agent 修改。
-            </span>
+            <span>修改规则后自动保存。增量整理只更新进展记录，手写内容和计划保持原样。</span>
             <span className="pj-rules-banner-actions">
               <button
                 type="button"
-                disabled={p.saving || p.collecting}
+                disabled={p.saving || p.rollup.busy}
                 onClick={() => void p.openSourcesFromRules()}
               >
-                仓库授权 ({v.policy.repos.length})
+                汇总设置
               </button>
               <button
                 type="button"
-                disabled={p.saving || p.collecting}
+                disabled={p.saving || p.rollup.busy}
                 onClick={() => void p.resetRules()}
               >
                 恢复默认
@@ -545,22 +488,16 @@ function JournalBody() {
           <div className="pj-bar pj-tools">
             <button onClick={() => setPanel('doc')}>‹ 返回正文</button>
             <b>
-              {titles[panel as Exclude<typeof panel, 'doc' | 'rules'>]} · {p.selected}
+              {panel === 'sources' && editable
+                ? '更新依据与汇总设置'
+                : titles[panel as Exclude<typeof panel, 'doc' | 'rules'>]}{' '}
+              · {p.selected}
             </b>
             <span className="hub-grow" />
-            {panel === 'sources' && editable && v.policy.repos.length > 0 && (
-              <button disabled={p.collecting} onClick={() => void p.collect(v, true)}>
-                {p.collecting
-                  ? v.policy.ai
-                    ? '正在采集并由 AI 整理…'
-                    : '正在读取提交…'
-                  : v.policy.ai
-                    ? 'AI 整理今日文档'
-                    : '重新读取提交'}
-              </button>
-            )}
           </div>
-          {panel === 'source' ? (
+          {panel === 'sources' && editable ? (
+            <RollupSources rollup={rollup} focus={focus} jump={jump} />
+          ) : panel === 'source' ? (
             <pre>{text || '空文件'}</pre>
           ) : panel === 'changes' ? (
             <JournalChanges day={day} view={v} text={text} evidence={evidence} />
