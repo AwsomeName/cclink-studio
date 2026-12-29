@@ -1,6 +1,7 @@
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { editingLastQueuedMessage } from '../agent-conversations/conversation-queue'
+import { queueGate, nextQueueReadDelay } from '../agent-conversations/conversation-queue'
+import { deviceAvailable } from './remote-message-queue-state'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 
 /** One application subscription; both panel layouts only project the CCLink-owned queue. */
@@ -8,12 +9,56 @@ export function installRemoteMessageQueue(): () => void {
   let disposed = false
   let scheduled = false
   const lifecycle = new AbortController()
+  // Bootstrap performs the initial reconnect read. Retry a missing idle confirmation
+  // once per active workspace, regardless of how many conversations are waiting.
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let delay = 0
+  const cancelRetry = () => {
+    clearTimeout(retry)
+    retry = undefined
+    delay = 0
+  }
+  const waitingWorkspace = () => {
+    const state = useCclinkStore.getState()
+    const ref = state.activeSessionsRef
+    if (
+      !ref ||
+      !deviceAvailable(state, ref) ||
+      !sameWorkspaceIdentity(ref, useWorkspaceStore.getState().activeWorkspaceRef)
+    )
+      return
+    if (
+      Object.values(state.remoteMessageQueues).some(
+        (q) =>
+          q.needsReconcile &&
+          !q.dispatchId &&
+          q.items.length &&
+          sameWorkspaceIdentity(q.ref, ref) &&
+          (!q.pauseReason ||
+            !state.sessions.some(
+              (s) => s.id === q.sessionId && s.statusUnconfirmed === 'unsupported',
+            )),
+      )
+    )
+      return ref
+  }
   const schedule = (): void => {
     if (disposed || scheduled) return
     scheduled = true
     queueMicrotask(() => {
       scheduled = false
       if (disposed) return
+      if (!waitingWorkspace()) cancelRetry()
+      else if (!retry && !useCclinkStore.getState().loading) {
+        delay = nextQueueReadDelay(delay)
+        retry = setTimeout(() => {
+          retry = undefined
+          const ref = waitingWorkspace()
+          const state = useCclinkStore.getState()
+          if (ref && !disposed && !state.loading) void state.loadSessions(ref)
+        }, delay)
+        retry.unref?.()
+      }
       for (const key of Object.keys(useCclinkStore.getState().remoteMessageQueues)) {
         void useCclinkStore.getState().dispatchRemoteMessage(key, lifecycle.signal)
       }
@@ -30,30 +75,36 @@ export function installRemoteMessageQueue(): () => void {
         )
       : []
     if (disconnected || lost.length) {
+      cancelRetry()
       const remoteMessageQueues = { ...state.remoteMessageQueues }
       for (const [key, queue] of Object.entries(remoteMessageQueues)) {
         if (!disconnected && !lost.some((server) => server.id === queue.ref.endpointId)) continue
         remoteMessageQueues[key] = {
           ...queue,
-          needsReconcile: queue.awaitingCompletion,
-          pauseReason: editingLastQueuedMessage(queue)
-            ? queue.pauseReason
-            : '远程连接已中断，请恢复连接并核对执行结果后继续队列',
+          needsReconcile:
+            !!queue.sessionId &&
+            (queue.awaitingCompletion || !!queue.items.length || !!queue.needsReconcile),
+          pauseReason:
+            queueGate({
+              pauseReason: queue.pauseReason,
+              interruptedDelivery: queue.awaitingCompletion,
+            }).pauseReason ?? null,
         }
       }
       useCclinkStore.setState({ remoteMessageQueues })
     }
     const active = state.activeSessionsRef
+    const pending =
+      active &&
+      Object.values(state.remoteMessageQueues).some(
+        (q) => sameWorkspaceIdentity(q.ref, active) && q.needsReconcile,
+      )
     if (
-      changes &&
       active &&
       sameWorkspaceIdentity(active, useWorkspaceStore.getState().activeWorkspaceRef) &&
       state.realtime.state === 'online' &&
-      (previous.serversCheckedAt !== null ||
-        previous.servers.length > 0 ||
-        Object.values(state.remoteMessageQueues).some(
-          (q) => q.ref.endpointId === active.endpointId && q.needsReconcile,
-        )) &&
+      changes &&
+      (previous.serversCheckedAt !== null || previous.servers.length || pending) &&
       state.servers.some((s) => s.id === active.endpointId && s.status === 'online') &&
       !previous.servers.some((s) => s.id === active.endpointId && s.status === 'online')
     ) {
@@ -61,7 +112,10 @@ export function installRemoteMessageQueue(): () => void {
     }
     schedule()
   })
-  const unsubscribeWorkspace = useWorkspaceStore.subscribe(schedule)
+  const unsubscribeWorkspace = useWorkspaceStore.subscribe((state, previous) => {
+    if (!sameWorkspaceIdentity(state.activeWorkspaceRef, previous.activeWorkspaceRef)) cancelRetry()
+    schedule()
+  })
   const unsubscribeUpload = window.cclinkStudio.cclink.onImageUploadProgress((progress) => {
     useCclinkStore.setState((state) => {
       const entry = Object.entries(state.remoteMessageQueues).find(
@@ -79,6 +133,7 @@ export function installRemoteMessageQueue(): () => void {
   schedule()
   return () => {
     disposed = true
+    cancelRetry()
     lifecycle.abort()
     unsubscribe()
     unsubscribeWorkspace()

@@ -872,7 +872,11 @@ describe('CodexHostSessionService', () => {
           stub,
         ),
       )
-      expect((await service.readSession('th1')).delivery?.state).toBe('accepted')
+      expect((await service.readSession('th1')).delivery).toMatchObject({
+        state: 'accepted',
+        turnId: 'new',
+        messageId: clientId,
+      })
       expect(client.chat).toHaveBeenCalledTimes(1)
     })
   })

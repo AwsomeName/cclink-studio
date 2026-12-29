@@ -330,6 +330,23 @@ describe('AgentPanelView product contract', () => {
     expect(html).toContain('aria-label="取消图片上传"')
   })
 
+  it('shows a temporary wait and keeps the pause action available', () => {
+    const waiting = model('local', 'idle')
+    waiting.composer.queue = {
+      items: [{ id: 'q', content: 'next', pendingImages: [] }],
+      waitReason: '等待重新连接，恢复后自动继续',
+      canEdit: false,
+      onEdit: vi.fn(),
+      onRemove: vi.fn(),
+      onPause: vi.fn(),
+      onResume: vi.fn(),
+    }
+    const html = renderToStaticMarkup(<AgentPanelView model={waiting} />)
+    expect(html).toContain('等待重新连接，恢复后自动继续')
+    expect(html).toContain('暂停队列')
+    expect(html).not.toContain('已暂停')
+  })
+
   it('keeps stop available with an empty draft while exposing a separately disabled queue button', () => {
     const running = model('remote', 'running')
     running.composer.canSubmit = false

@@ -2538,7 +2538,7 @@ export class CodexHostSessionService {
           this.images.confirm(key, text(matches[0].id)!, runtime.pendingImages)
           runtime.pendingImages = undefined
         }
-        runtime.delivery = { ...runtime.delivery, state: 'accepted' }
+        runtime.delivery = { ...runtime.delivery, state: 'accepted', turnId: text(matches[0].id) }
         if (!runtime.home) this.rememberParticipation(session, true)
         if (watched) watched.lastSend = 'confirmed-by-snapshot'
       }

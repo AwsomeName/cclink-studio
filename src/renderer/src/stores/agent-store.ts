@@ -18,6 +18,7 @@ import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { cancelImageImport } from '../features/agent-conversations/image-import-jobs'
 import {
   queueFull,
+  queueGate,
   insertWaiting,
   pauseAfterEnqueue,
   WAIT_FOR_STOP,
@@ -607,10 +608,14 @@ function updateConversation(
   ) {
     next = {
       ...next,
-      messageQueuePauseReason:
-        next.lastRunTerminalReason === 'cancelled'
-          ? STOP_PAUSE
-          : '上一轮已失败或中断，请检查后继续队列',
+      messageQueuePauseReason: queueGate({
+        pauseReason:
+          next.messageQueuePauseReason === WAIT_FOR_STOP ? undefined : next.messageQueuePauseReason,
+        review:
+          next.lastRunTerminalReason === 'cancelled'
+            ? STOP_PAUSE
+            : '上一轮已失败或中断，请检查后继续队列',
+      }).pauseReason,
     }
   }
   const conversations = {

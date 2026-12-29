@@ -286,7 +286,9 @@ describe('send a selected queue row now', () => {
       await settle()
       expect(texts()).toEqual(['A', 'C'])
       expect(conversation().input).toBe('draft')
-      expect(conversation().messageQueuePauseReason).toContain('上一轮已失败')
+      expect(conversation().lastRunTerminalReason).toBe('error')
+      expect(conversation().messageQueuePauseReason).toBe('paused')
+      expect(conversation().queuedMessageDispatchId).toBeNull()
       expect(api.sendMessage).toHaveBeenCalledOnce()
     },
   )
@@ -598,6 +600,17 @@ describe('browser targets during pending sends', () => {
       completedAt: 2,
     })
   }
+
+  it('preserves a manual queue pause when the running task later fails', async () => {
+    const { controller, api } = harness()
+    await controller.send('first')
+    await controller.send('second')
+    useAgentStore.getState().setMessageQueuePauseReason('manual', id)
+    failRuntime()
+    await settle()
+    expect(conversation().messageQueuePauseReason).toBe('manual')
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+  })
 
   it.each(['empty', 'new draft', 'deleted', 'accepted'] as const)(
     'recovers the original queue item once when runtime failure precedes IPC (%s)',

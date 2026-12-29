@@ -34,6 +34,7 @@ import {
 import { toUnifiedRemoteMessage } from './remote-message-projection'
 export { toUnifiedRemoteMessage } from './remote-message-projection'
 import type { TransientImageAttachment } from '@shared/image-attachment'
+import { queueGate } from '../agent-conversations/conversation-queue'
 import { approvalKey, needsApproval } from './remote-control-state'
 import {
   pendingRemotePause,
@@ -625,7 +626,12 @@ export function RemoteAgentController({
           imageDraftKey: String(workspaceGeneration),
           queue: {
             items: queue?.items ?? [],
-            pauseReason: pendingRemotePause(queue),
+            ...queueGate({
+              pauseReason: pendingRemotePause(queue),
+              offline: realtimeState !== 'online' || (!!hostPresence && hostPresence !== 'online'),
+              checking: queue?.needsReconcile || (!!queue?.sessionId && !activeSession),
+              running,
+            }),
             dispatchId: queue?.dispatchId || (replying ? questionControl?.queuedMessageId : null),
             sendNow: {
               reason: () => (running ? '远程任务执行中，暂不支持直接补充' : null),

@@ -3,6 +3,8 @@ import type { AgentConversationState } from './conversation-state'
 import type { ConversationRunController } from './conversation-run-controller'
 import { queuedEditBlock } from './product-composer'
 import { queuedSendReason } from './follow-up-actions'
+import { boundTabFor } from './bound-tab-context'
+import { queueGate } from './conversation-queue'
 import type { QueueFacts } from './queued-message-list'
 
 export function localMessageQueueModel(
@@ -10,9 +12,17 @@ export function localMessageQueueModel(
   controller: ConversationRunController,
   onError: (error: string) => void,
 ): QueueFacts {
+  const phase = boundTabFor(conversation.id)?.phase
   return {
     items: conversation.queuedMessages ?? [],
-    pauseReason: conversation.messageQueuePauseReason,
+    ...queueGate({
+      pauseReason: conversation.messageQueuePauseReason,
+      checking:
+        phase === 'checking' ||
+        phase === 'rechecking' ||
+        conversation.contextCompaction.status === 'compacting',
+      running: conversation.loading || !!conversation.remoteReview,
+    }),
     dispatchId: conversation.queuedMessageDispatchId,
     sendNow: {
       reason: (id) =>

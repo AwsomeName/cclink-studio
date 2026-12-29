@@ -247,6 +247,8 @@ export interface CodexHostInteractionView {
 }
 
 export interface CodexHostDelivery {
+  /** Set only when a unique user item in the snapshot matches this client message ID. */
+  turnId?: string
   messageId: string
   state: 'unknown' | 'accepted'
 }

@@ -28,6 +28,51 @@ export const WAIT_FOR_STOP = '等待当前任务停止确认；原队列保持�
 export const EDIT_PAUSE = '正在编辑待发送消息；重新发送后点击继续队列'
 export const STOP_PAUSE = '已手动停止，请确认后继续队列'
 
+export function nextQueueReadDelay(previous = 0) {
+  return Math.min(60_000, previous ? previous * 2 : 5_000)
+}
+
+// Only pauseReason belongs in a queue. Derive waits on each projection and dispatch check.
+export function queueGate(facts: {
+  pauseReason?: string | null
+  review?: string
+  interruptedDelivery?: boolean
+  offline?: boolean
+  readFailed?: boolean
+  checking?: boolean
+  running?: boolean
+}) {
+  const pauseReason =
+    facts.pauseReason ||
+    facts.review ||
+    (facts.interruptedDelivery ? INTERRUPTED_DELIVERY : undefined)
+  const waitReason = pauseReason
+    ? undefined
+    : facts.offline
+      ? '等待重新连接，恢复后自动继续'
+      : facts.readFailed
+        ? '会话读取失败，重试成功后自动继续'
+        : facts.checking
+          ? '正在核对会话，确认后自动继续'
+          : facts.running
+            ? '等待当前任务完成，成功后自动继续'
+            : undefined
+  return { pauseReason, waitReason }
+}
+
+export const DELIVERY_REVIEW = '送达待核对，队列已暂停'
+export const INTERRUPTED_DELIVERY = '远程连接已中断，请恢复连接并核对执行结果后继续队列'
+
+/** Only a matching receipt or completion can lift a delivery hold. Never lift a user pause. */
+export function afterDeliveryReview(
+  reason: string | null | undefined,
+  hold: string,
+  confirmed: boolean,
+) {
+  if (reason && reason !== hold) return reason
+  return confirmed ? undefined : (reason ?? undefined)
+}
+
 // Only consuming the composer ends an edit. A separate instruction or a BUSY
 // retry can enter the same queue while the draft is still being edited.
 export function pauseAfterEnqueue(reason: string | null | undefined, consumedDraft: boolean) {

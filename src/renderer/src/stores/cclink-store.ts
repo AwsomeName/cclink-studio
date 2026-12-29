@@ -1,3 +1,4 @@
+import { INTERRUPTED_DELIVERY } from '../features/agent-conversations/conversation-queue'
 import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
 import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import {
@@ -18,7 +19,9 @@ import { registerPromptSuggestionTurn } from '../features/agent-composer/use-pro
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from './workspace-store'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import {
+  TRACKING_STOPPED,
   createRemoteMessageQueueSlice,
+  deviceAvailable,
   projectRemoteQueueEvent,
   remoteAgentComposerKey,
   type RemoteMessageQueueSlice,
@@ -142,17 +145,25 @@ function projectSessionList(
   sessions = sessions.filter((item) => sessionMatchesRemoteWorkspace(item, ref))
   const selectedSessionId = selectRemoteComposerSession({ ...state, sessions }, ref)?.id ?? null
   let queues = state.remoteMessageQueues
-  if (state.realtime.state === 'online') {
+  if (deviceAvailable(state, ref)) {
     for (const session of sessions) {
       if (
         session.serverId !== ref.endpointId ||
         session.workspaceId !== ref.workspaceId ||
-        session.status !== 'idle'
+        session.statusUnconfirmed === true ||
+        session.status === 'archived'
       )
         continue
       const key = remoteAgentComposerKey(ref, session.id)
       const queue = queues[key]
       if (!queue?.needsReconcile || queue.dispatchId) continue
+      if (session.statusUnconfirmed === 'unsupported') {
+        if (queue.pauseReason && queue.pauseReason !== INTERRUPTED_DELIVERY) continue
+        if (queues === state.remoteMessageQueues) queues = { ...queues }
+        queues[key] = { ...queue, pauseReason: '远端未提供任务状态，请核对后继续' }
+        continue
+      }
+      if (session.status !== 'idle') continue
       if (queues === state.remoteMessageQueues) queues = { ...queues }
       // An idle snapshot releases only the stale run. Only the user can resume a paused queue.
       queues[key] = {
@@ -564,10 +575,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     const scope = sessionMutationScope(get(), sessionId, ref)
     if (!scope) return false
     const current = () => scope.sameAccount() && get().sessions.some(scope.matches)
-    get().pauseRemoteMessageQueue(
-      remoteAgentComposerKey(ref, sessionId),
-      '已停止跟踪，不代表远端已取消；请确认远端状态后继续队列',
-    )
+    get().pauseRemoteMessageQueue(remoteAgentComposerKey(ref, sessionId), TRACKING_STOPPED)
     set({ error: null })
     try {
       const result = await window.cclinkStudio.cclink.stopTrackingAgentRun({ ref, sessionId })
@@ -689,7 +697,11 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         (item) => item.id === sessionId && item.serverId === event.serverId,
       )
       const ref = event.ref ?? (row && remoteSessionRef(row))
-      const remoteMessageQueues = projectRemoteQueueEvent(state.remoteMessageQueues, event)
+      const remoteMessageQueues = projectRemoteQueueEvent(
+        state.remoteMessageQueues,
+        event,
+        state.realtime.state === 'online',
+      )
       if (!ref || ref.endpointId !== event.serverId) return { remoteMessageQueues }
       const workspaceKey = workspaceRefKey(ref)
       if (workspaceKey && event.message?.type === 'user' && event.phase === 'started') {
@@ -710,6 +722,9 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           session.id === sessionId && sessionMatchesRemoteWorkspace(session, ref)
             ? {
                 ...session,
+                ...(event.phase === 'started' || event.phase === 'streaming'
+                  ? { statusUnconfirmed: undefined }
+                  : {}),
                 status:
                   event.phase === 'started' || event.phase === 'streaming'
                     ? ('active' as const)

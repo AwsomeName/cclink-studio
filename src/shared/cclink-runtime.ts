@@ -13,6 +13,8 @@ export interface CclinkRemoteSession {
   workspaceId: string
   workspacePath: string
   serverId: string
+  /** Projection only. Only a successful sync missing active_turn identifies a legacy Agent. */
+  statusUnconfirmed?: true | 'unsupported'
   status: 'active' | 'idle' | 'archived'
   createdAt: number
   updatedAt: number

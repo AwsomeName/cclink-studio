@@ -19,7 +19,7 @@ import {
 import { messageSummary, userCopyText } from '../agent-conversations/pasted-text'
 import { hostTerminalTarget } from './codexhost-terminal-target'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
-import { shouldEnqueue } from '../agent-conversations/conversation-queue'
+import { shouldEnqueue, queueGate } from '../agent-conversations/conversation-queue'
 import {
   ProjectConversation,
   type ProjectSession,
@@ -89,6 +89,7 @@ import {
   codexHostActivityBadge,
   EMPTY_DRAFT,
   enqueueCodexHostMessage,
+  waitForBusyTurn,
   stopCodexHost,
   sendToCodexHostSession,
   settleHere,
@@ -661,34 +662,33 @@ function CodexHostController({
           const current = useCodexHostSessionStore.getState()
           const latest = current.views[sessionId]
           const competing = latest?.activeTurnId ?? latest?.turns.at(-1)?.id
-          const machine = workspaceRef.endpointId
-          // A failed or stale read can still expose the completed turn from before BUSY.
           const unconfirmed =
             !latest ||
             current.viewErrors[sessionId] ||
             current.restoring[sessionId] ||
-            current.held[sessionId] ||
-            !hasCodexHostStream(current.links[machine]) ||
-            current.interruptedAt[machine] !== store.interruptedAt[machine] ||
-            latest.epoch !== view?.epoch ||
             !competing ||
             competing === lastTurn?.id
           enqueueCodexHostMessage(
             sessionId,
             message,
             attached,
-            latest,
+            unconfirmed ? view : latest,
             undefined,
             submission.terminalMounts,
           )
           submission.cancel()
-          if (unconfirmed) {
+          if (
+            current.held[sessionId] ||
+            (latest?.epoch !== view?.epoch &&
+              !latest?.turns.some((t) => t.id === lastTurn?.id && t.state === 'completed'))
+          ) {
             store.updateOutbox(sessionId, (box) => ({
               ...box,
               pauseReason: box.pauseReason ?? '未确认远端新轮次，请刷新会话并核对后继续',
             }))
             return
           }
+          if (unconfirmed) return waitForBusyTurn(sessionId)
           // Changing the side selection does not cancel the original queue. A workspace
           // switch, on the other hand, must wait for a fresh read on return.
           const head = useCodexHostSessionStore.getState().outboxes[sessionId]?.items[0]
@@ -1581,6 +1581,21 @@ function CodexHostController({
         queue && sessionId
           ? {
               ...queue,
+              ...queueGate({
+                pauseReason: queue.pauseReason,
+                offline: !hasStream,
+                checking: !!(
+                  restoring ||
+                  awaitingRead ||
+                  !entry?.data ||
+                  !view ||
+                  link === 'checking' ||
+                  queue.busy ||
+                  (queue.previousTurn && queue.previousTurn === lastTurn?.id)
+                ),
+                readFailed: !!viewError,
+                running: active,
+              }),
               sendNow: {
                 reason: (id) => {
                   if (

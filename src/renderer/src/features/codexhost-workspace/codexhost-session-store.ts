@@ -30,6 +30,11 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
 import {
   changeWaiting,
+  queueGate,
+  DELIVERY_REVIEW,
+  INTERRUPTED_DELIVERY,
+  nextQueueReadDelay,
+  afterDeliveryReview,
   EDIT_PAUSE,
   editingLastQueuedMessage,
   dispatchableHead,
@@ -100,6 +105,8 @@ interface Outbox {
   items: TerminalQueueMessage[]
   turnId?: string
   epoch?: CodexHostSessionView['epoch']
+  /** Preflight refusal. A successful read does not reset the send backoff. */
+  busy?: { delay: number; retryAt: number }
   previousTurn?: string
   pauseReason?: string
   dispatchId?: string
@@ -210,7 +217,12 @@ interface CodexHostSessionState {
   outboxes: Record<string, Outbox>
   changeQueuedMessage(id: string, messageId: string, action: 'edit' | 'remove'): boolean
   updateOutbox(id: string, change: (box: Outbox) => Outbox): void
-  advance(id: string, resumeIfCurrent?: () => boolean, selectedId?: string): Promise<void>
+  advance(
+    id: string,
+    resumeIfCurrent?: () => boolean,
+    selectedId?: string,
+    readStartedAt?: number,
+  ): Promise<void>
   workspaces: Record<string, WorkspaceEntry>
   syncNotices: Record<string, SyncNotice>
   views: Record<string, CodexHostSessionView>
@@ -237,7 +249,7 @@ interface CodexHostSessionState {
     restore(target?: string): void
   }
   forgetView(sessionId: string): void
-  loadSession(sessionId: string, recent?: boolean, retry?: boolean): Promise<void>
+  loadSession(sessionId: string, recent?: boolean, verifyTurn?: boolean): Promise<void>
 }
 
 const workspaceRefs = new Map<string, RemoteWorkspaceRef>()
@@ -700,6 +712,21 @@ function mapSessions(
 }
 
 // An archive may be visible for only one list refresh before it drops off page one.
+function projectListQueues(
+  state: CodexHostSessionState,
+  ref: RemoteWorkspaceRef,
+  data: CodexHostWorkspaceSessions,
+) {
+  let outboxes = pauseUnavailableQueues(state, data.sessions)
+  if (!data.chatEnabled) {
+    for (const [id, box] of Object.entries(outboxes)) {
+      if ((!box.pauseReason || box.replacement) && codexHostTabSession(state, ref, id))
+        outboxes = withOutbox(outboxes, id, { ...box, pauseReason: '对话授权已关闭，请开启后继续' })
+    }
+  }
+  return outboxes
+}
+
 function pauseUnavailableQueues(
   state: CodexHostSessionState,
   sessions: CodexHostSessionSummary[],
@@ -768,7 +795,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       return
     set((state) => ({ held: { ...state.held, [id]: message } }))
     if (get().outboxes[id])
-      get().updateOutbox(id, (b) => ({ ...b, pauseReason: '送达待核对，队列已暂停' }))
+      get().updateOutbox(id, (b) => ({
+        ...b,
+        pauseReason:
+          afterDeliveryReview(b.pauseReason, INTERRUPTED_DELIVERY, true) ?? DELIVERY_REVIEW,
+      }))
   },
   async resolveHeld(id, message, retry) {
     if (get().held[id] !== message) return
@@ -893,7 +924,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         sessions.map((item) => (item.id === input.sessionId ? result.value : item)),
       ),
     }))
-    if (input.archived && get().outboxes[input.sessionId])
+    if (
+      input.archived &&
+      get().outboxes[input.sessionId] &&
+      !get().outboxes[input.sessionId].pauseReason
+    )
       get().updateOutbox(input.sessionId, (b) => ({ ...b, pauseReason: '会话已归档，队列已暂停' }))
     if (input.archived) {
       clearPendingHostHarness(input.sessionId)
@@ -942,7 +977,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       outboxes: withOutbox(state.outboxes, id, change(state.outboxes[id] ?? { items: [] })),
     }))
   },
-  async advance(id, resumeIfCurrent, selectedId) {
+  async advance(id, resumeIfCurrent, selectedId, readStartedAt) {
     if (
       get().handoffs[id] ||
       get().pendingHarnesses[id] ||
@@ -968,9 +1003,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         box.items.some((item) => item.afterCancellation))
     )
       return
-    if (box.dispatchId || state.steering[id]?.status === 'pending') return
+    if (box.dispatchId || state.steering[id]?.status === 'pending' || state.awaitingRead[id]) return
     const view = state.views[id]
-    const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))
+    const pause = (pauseReason: string) =>
+      state.updateOutbox(id, (b) => ({
+        ...b,
+        pauseReason: b.replacement ? pauseReason : (b.pauseReason ?? pauseReason),
+      }))
     if (box.pauseReason && !resume && !box.replacement) return
     const activeRef = useWorkspaceStore.getState().activeWorkspaceRef
     if (
@@ -981,20 +1020,29 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       if (box.replacement) pause('工作空间已切换，新消息已保留')
       return
     }
-    if (view && state.links[view.session.machineId] === 'checking') return
     const workspace = codexHostWorkspaceEntry(state, activeRef)?.data
-    if (
-      !view ||
-      view.removed ||
-      view.session.archivedAt ||
-      state.viewErrors[id] ||
-      state.links[view.session.machineId] !== 'online' ||
-      !workspace?.chatEnabled ||
-      !codexHostTabSession(state, activeRef, id)
-    )
-      return pause('请检查远程连接、会话和对话授权后继续')
+    const link = state.links[activeRef.endpointId]
+    const gate = queueGate({
+      review:
+        workspace?.chatEnabled === false
+          ? '对话授权已关闭，请开启后继续'
+          : view &&
+              (view.removed ||
+                view.session.archivedAt ||
+                (workspace && !codexHostTabSession(state, activeRef, id)))
+            ? '远端会话已删除或归档，请核对后继续'
+            : undefined,
+      offline: !hasCodexHostStream(link),
+      readFailed: !!state.viewErrors[id],
+      checking: link !== 'online' || !workspace || !view || !!(view.link && view.link !== 'online'),
+    })
+    if (gate.pauseReason) return pause(gate.pauseReason)
+    if (gate.waitReason || !view || !workspace) {
+      if (!resume && link === 'online' && !readRetries.has(id)) scheduleReadRetry(id)
+      return
+    }
     const last = view.turns.at(-1)
-    const running = view.activeTurnId ?? (isRunning(last?.state) ? last?.id : undefined)
+    const running = view.activeTurnId ?? view.turns.findLast((t) => isRunning(t.state))?.id
     const turnId = running ?? last?.id
     let items = box.items
     const replacement = box.replacement
@@ -1029,16 +1077,49 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       ? items.find((entry) => entry.id === selectedId)
       : dispatchableHead(items, { paused: box.pauseReason, resume, sending: !!running })
     if (!item && !running) return
-    // A successful send may be followed by a snapshot of the preceding turn.
-    if (!resume && box.previousTurn && box.previousTurn === turnId) return
-    if (!resume && (box.epoch !== view.epoch || (box.turnId && box.turnId !== turnId)))
-      return pause('远端会话已变化，请核对后继续')
+    if (!resume && !replacement) {
+      const tracked = view.turns.findIndex((turn) => turn.id === box.turnId)
+      const sameRun = running && running === box.turnId
+      // A current active ID is enough to wait, never enough to dispatch.
+      if (
+        sameRun &&
+        box.epoch === view.epoch &&
+        last?.state !== 'stopping' &&
+        (tracked < 0 || isRunning(view.turns[tracked].state))
+      )
+        return
+      if (tracked < 0) {
+        if (box.previousTurn && box.previousTurn === turnId) return
+        return pause('远端会话已变化，请核对后继续')
+      }
+      const turns = view.turns.slice(tracked)
+      if (
+        turns[0].state !== 'completed' ||
+        turns.some((t) => t.id !== running && t.state !== 'completed')
+      )
+        return pause('上一轮未正常完成，请检查后继续')
+      if (running && running !== last?.id && view.turns.some((t) => t.id === running))
+        return pause('远端会话已变化，请核对后继续')
+      // An immediate re-read may still show the completion that preceded BUSY.
+      // A later read can prove the same turn is free once its interactions clear.
+      if (
+        !running &&
+        (view.interactions.length ||
+          (box.busy &&
+            turnId === box.turnId &&
+            (readStartedAt === undefined || readStartedAt < box.busy.retryAt)))
+      ) {
+        scheduleReadRetry(id)
+        return
+      }
+    }
     if (running) {
       if (last?.state === 'stopping') return pause('正在停止，队列已暂停')
-      if (resume || !box.turnId)
+      if (resume || box.turnId !== turnId)
         state.updateOutbox(id, (b) => ({
           ...b,
           turnId,
+          busy: undefined,
           epoch: view.epoch,
           previousTurn: undefined,
           items: resume ? pauseReplacements(b.items, false) : b.items,
@@ -1054,6 +1135,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       items: pauseReplacements(items, false),
       replacement: undefined,
       dispatchId: item.id,
+      busy: undefined,
+      turnId,
+      epoch: view.epoch,
       pauseReason: selectedId ? b.pauseReason : replacement ? STOP_PAUSE : undefined,
     }))
     const preview = { ...submissionPreview(item), text: clipCodexHostText(item.content) }
@@ -1098,7 +1182,20 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           removeLocalSend(id, marker)
           return
         }
-        if (result.error.code === 'BUSY') void state.loadSession(id, true)
+        // requireFree rejects before turn/start. No other failure is an automatic retry.
+        if (result.error.code === 'BUSY' && !selectedId && !replacement) {
+          removeLocalSend(id, marker)
+          state.updateOutbox(id, (b) => ({
+            ...b,
+            dispatchId: undefined,
+            busy: busyBackoff(box.busy),
+            pauseReason: afterDeliveryReview(b.pauseReason, INTERRUPTED_DELIVERY, true),
+          }))
+          if (box.busy) scheduleReadRetry(id)
+          else if (get().links[view.session.machineId] === 'online')
+            await state.loadSession(id, true)
+          return
+        }
         throw new Error(result.error.message)
       }
       acceptedTurn = result.value.turnId
@@ -1110,10 +1207,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           ? {
               ...b,
               dispatchId: undefined,
-              pauseReason:
-                get().held[id] || !hasCodexHostStream(get().links[view.session.machineId])
-                  ? (b.pauseReason ?? pauseReason)
-                  : pauseReason,
+              pauseReason: b.pauseReason ?? pauseReason,
             }
           : b,
       )
@@ -1126,6 +1220,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       localSends: acceptedSends(latest, id, id, preview, acceptedTurn),
       outboxes: withOutbox(latest.outboxes, id, {
         ...boxAtReceipt,
+        pauseReason: afterDeliveryReview(boxAtReceipt.pauseReason, INTERRUPTED_DELIVERY, true),
         items: boxAtReceipt.items.filter((entry) => entry.id !== item.id),
         dispatchId: undefined,
         // A stale read may still show previousTurn. Only the turn just accepted
@@ -1159,7 +1254,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const key = workspaceRefKey(ref)!
     workspaceRefs.set(key, ref)
     const current = listTicket(key)
-    if (!codexHostWorkspaceEntry(get(), ref)?.data) firstLoads.set(key, listOnly)
+    const hadList = !!codexHostWorkspaceEntry(get(), ref)?.data
+    if (!hadList) firstLoads.set(key, listOnly)
     const result = await window.cclinkStudio.codexHostWorkspace
       .listSessions(listInput(ref))
       .catch(() => ({
@@ -1192,7 +1288,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         ...(result.success
           ? {
               seenTurns: hydrateSeenTurns(state.seenTurns, result.value.sessions),
-              outboxes: pauseUnavailableQueues(state, result.value.sessions),
+              outboxes: projectListQueues(state, ref, result.value),
             }
           : {}),
         // Change notifications own the link state; this answer may be older than the last one,
@@ -1207,8 +1303,23 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const loadSelected = Boolean(
       !listOnly && selected && hasCodexHostStream(get().links[ref.endpointId]),
     )
-    if (result.success) void get().refreshActivities(ref, false, loadSelected)
-    if (loadSelected && selected) await get().loadSession(selected, !!get().views[selected])
+    if (!result.success && !hadList) {
+      const waiting = Object.keys(get().outboxes).find(
+        (id) => needsQueueRead(get().outboxes[id]) && codexHostTabSession(get(), ref, id),
+      )
+      if (waiting) scheduleReadRetry(waiting)
+    }
+    if (result.success) {
+      void get().refreshActivities(ref, false, loadSelected)
+      if (!hadList && get().links[ref.endpointId] === 'online')
+        for (const [id, box] of Object.entries(get().outboxes)) {
+          if (loadSelected && id === selected) continue
+          if (needsQueueRead(box) && codexHostTabSession(get(), ref, id))
+            void get().loadSession(id, true)
+        }
+    }
+    if ((result.success || hadList) && loadSelected && selected)
+      await get().loadSession(selected, !!get().views[selected])
   },
   async loadMore(ref) {
     const key = workspaceRefKey(ref)!
@@ -1227,6 +1338,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const known = sessionId ? get().views[sessionId]?.session : undefined
     if (known && !belongsToRef(known, ref)) return
     const before = get().workspaces[workspaceRefKey(ref)!]?.selectedSessionId
+    if (before && before !== sessionId && (sessionId || !needsQueueRead(get().outboxes[before])))
+      clearReadRetry(before)
     if (before && before !== sessionId && get().outboxes[before]?.replacement)
       get().updateOutbox(before, (b) => ({ ...b, pauseReason: '会话已切换，新消息已保留' }))
     const key = workspaceRefKey(ref)!
@@ -1314,6 +1427,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     for (const entry of get().localSends[sessionId] ?? []) clearTimeout(entry.timer)
     for (const mount of terminalMountKeys(get().terminalMounts[sessionId]))
       void window.cclinkStudio.terminal.access({ action: 'revoke', mount }).catch(() => undefined)
+    clearReadRetry(sessionId)
     clearPendingRefresh(sessionId, true)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
     readsStarted.set(sessionId, ticket)
@@ -1341,7 +1455,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       seenTurns: omit(state.seenTurns, sessionId),
     }))
   },
-  async loadSession(sessionId, recent = false, retry = false) {
+  async loadSession(sessionId, recent = false, verifyTurn = false) {
+    const readStartedAt = Date.now()
+    clearReadRetry(sessionId, false)
     // Reads overlap (notifications, sends, approvals). A reply older than the one on screen is
     // dropped, or it could bring back an approval that was already answered. Newer replies always
     // land, so a steady stream of reads cannot starve the view.
@@ -1365,6 +1481,27 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       (readsLanded.get(sessionId) ?? 0) < ticket
     )
       result = await read(recent)
+    // Verify against the actual response, before merging cached history for display.
+    // The first snapshot after acceptance often still ends on the preceding turn.
+    const box = get().outboxes[sessionId]
+    const missingTurn = (snapshot: CodexHostSessionView) =>
+      box?.turnId &&
+      snapshot.session.id === sessionId &&
+      snapshot.delivery?.state !== 'unknown' &&
+      !snapshot.removed &&
+      !snapshot.session.archivedAt &&
+      snapshot.activeTurnId !== box.turnId &&
+      !snapshot.turns.some((t) => t.id === box.turnId)
+    if (
+      result.success &&
+      needsQueueRead(box) &&
+      missingTurn(result.value) &&
+      !verifyTurn &&
+      (!box.previousTurn || box.previousTurn !== result.value.turns.at(-1)?.id) &&
+      readsStarted.get(sessionId) === ticket &&
+      (readsLanded.get(sessionId) ?? 0) < ticket
+    )
+      result = await read(false)
     if ((readsLanded.get(sessionId) ?? 0) > ticket) {
       // A slow full-history read may finish after a newer recent-only streaming refresh landed.
       // Keep the fresher tail/interactions intact and only prepend the missing older turns.
@@ -1420,6 +1557,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     // A recent read replaces the tail only if the same thread generation overlaps.
     // Never splice across a gap, an epoch change or a reset.
     const previous = get().views[sessionId]
+    const snapshot = result.success ? result.value : undefined
+    const missing = snapshot && missingTurn(snapshot)
     if (
       result.success &&
       result.value.historyIncomplete &&
@@ -1438,8 +1577,19 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (result.success && result.value.delivery) {
       const held = get().held[sessionId]
       const delivery = result.value.delivery
-      if (delivery.state === 'accepted' && held?.messageId === delivery.messageId)
-        finishHeld(sessionId, held, true)
+      if (delivery.state === 'accepted' && held?.messageId === delivery.messageId) {
+        finishHeld(sessionId, held, true, delivery.turnId, result.value.epoch)
+        // The main process may have confirmed a client ID outside the projected tail.
+        if (
+          held.queueId &&
+          delivery.turnId &&
+          !verifyTurn &&
+          needsQueueRead(get().outboxes[sessionId]) &&
+          snapshot?.activeTurnId !== delivery.turnId &&
+          !snapshot?.turns.some((turn) => turn.id === delivery.turnId)
+        )
+          return get().loadSession(sessionId, false, true)
+      }
       if (delivery.state === 'unknown' && !held)
         get().hold(sessionId, { messageId: delivery.messageId })
     }
@@ -1487,65 +1637,67 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     })
     if (persistSeen !== undefined) persistSeenTurn(sessionId, persistSeen)
     if (!result.success) {
-      // A terminal event may be the last one. Re-read the projection, never repeat a write.
-      const offline = result.error.code === 'OFFLINE'
-      const box = get().outboxes[sessionId]
-      if (!offline) {
-        if (!needsQueueRead(box) || !['FAILED', 'STALE'].includes(result.error.code)) return
-        if (retry) {
-          // Repeated generic failures need user review. A replacement has its own deadline.
-          if (!box.replacement)
-            get().updateOutbox(sessionId, (b) => ({
-              ...b,
-              pauseReason: '会话读取失败，请刷新并核对后继续',
-            }))
-          return
-        }
-      }
-      const retryRead = () => {
-        if (
-          readsStarted.get(sessionId) !== ticket ||
-          (readsLanded.get(sessionId) ?? 0) > ticket ||
-          pending.has(sessionId)
-        )
-          return
-        const state = get()
-        const view = state.views[sessionId]
-        const active = useWorkspaceStore.getState().activeWorkspaceRef
-        const queued =
-          view &&
-          needsQueueRead(state.outboxes[sessionId]) &&
-          active.kind === 'remote' &&
-          active.transport === 'codexhost' &&
-          belongsToRef(view.session, active)
-        const ref = queued
-          ? active
-          : offline &&
-            [...workspaceRefs.values()].find((ref) => openedSessions(state, ref).has(sessionId))
-        if (!ref) return
-        const link = state.links[ref.endpointId]
-        if (link === 'checking') setTimeout(retryRead, 5000).unref?.()
-        else if (link === 'online') void state.loadSession(sessionId, true, true)
-      }
-      setTimeout(retryRead, 5000).unref?.()
+      if (['NOT_FOUND', 'CHAT_DISABLED'].includes(result.error.code)) {
+        if (needsQueueRead(get().outboxes[sessionId]))
+          get().updateOutbox(sessionId, (b) => ({
+            ...b,
+            pauseReason: result.error.message || '请核对会话和对话授权后继续',
+          }))
+      } else if (needsQueueRead(get().outboxes[sessionId]) || result.error.code === 'OFFLINE')
+        scheduleReadRetry(sessionId, verifyTurn)
       return
     }
+    const current = get().outboxes[sessionId]
+    if (readsStarted.get(sessionId) !== ticket && needsQueueRead(current)) return
+    if (
+      missing &&
+      current?.turnId === box?.turnId &&
+      needsQueueRead(current) &&
+      !current.replacement
+    ) {
+      if (
+        !verifyTurn &&
+        current.previousTurn &&
+        current.previousTurn === result.value.turns.at(-1)?.id
+      )
+        scheduleReadRetry(sessionId, true)
+      else
+        get().updateOutbox(sessionId, (b) => ({
+          ...b,
+          pauseReason: '远端会话已变化，请核对后继续',
+        }))
+      return
+    }
+    if (
+      !result.value.interactions.length &&
+      (!current?.busy || current.turnId !== result.value.turns.at(-1)?.id)
+    )
+      clearReadRetry(sessionId)
     if (get().handoffs[sessionId]) {
       await settleHostSwitch(sessionId)
       return
     }
-    await get().advance(sessionId)
+    await get().advance(sessionId, undefined, undefined, readStartedAt)
   },
 }))
 
-function finishHeld(id: string, held: HeldMessage, received: boolean) {
+function finishHeld(
+  id: string,
+  held: HeldMessage,
+  received: boolean,
+  turnId?: string,
+  epoch?: string,
+) {
   const store = useCodexHostSessionStore.getState()
   if (store.held[id] !== held) return
   if (held.queueId && store.outboxes[id])
     store.updateOutbox(id, (b) => ({
       ...b,
       items: received ? b.items.filter((row) => row.id !== held.queueId) : b.items,
-      pauseReason: '请核对后手动继续队列',
+      ...(turnId ? { turnId, epoch, previousTurn: b.turnId } : {}),
+      pauseReason:
+        afterDeliveryReview(b.pauseReason, DELIVERY_REVIEW, true) ??
+        (turnId ? undefined : '请核对后手动继续队列'),
       dispatchId: undefined,
     }))
   useCodexHostSessionStore.setState((state) => ({ held: omit(state.held, id) }))
@@ -1567,7 +1719,7 @@ function setWorkspaceData(ref: RemoteWorkspaceRef, data: CodexHostWorkspaceSessi
       },
     },
     seenTurns: hydrateSeenTurns(state.seenTurns, data.sessions),
-    outboxes: pauseUnavailableQueues(state, data.sessions),
+    outboxes: projectListQueues(state, ref, data),
   }))
 }
 
@@ -1669,6 +1821,73 @@ function withOutbox(outboxes: Record<string, Outbox>, id: string, box: Outbox) {
 }
 
 let started = false
+const readRetries = new Map<string, { timer?: ReturnType<typeof setTimeout>; delay: number }>()
+useCodexHostSessionStore.subscribe((state, previous) => {
+  if (state.outboxes === previous.outboxes && state.views === previous.views) return
+  for (const id of readRetries.keys()) {
+    if (
+      (previous.views[id] && !state.views[id]) ||
+      (previous.outboxes[id] && !needsQueueRead(state.outboxes[id]))
+    )
+      clearReadRetry(id)
+  }
+})
+function clearReadRetry(id: string, reset = true) {
+  const retry = readRetries.get(id)
+  if (!retry) return
+  clearTimeout(retry.timer)
+  if (reset) readRetries.delete(id)
+  else retry.timer = undefined
+}
+
+function busyBackoff(previous?: Outbox['busy']) {
+  const delay = nextQueueReadDelay(previous?.delay)
+  return { delay, retryAt: Date.now() + delay }
+}
+
+export function waitForBusyTurn(id: string) {
+  const state = useCodexHostSessionStore.getState()
+  if (!needsQueueRead(state.outboxes[id])) return
+  state.updateOutbox(id, (box) => ({ ...box, busy: busyBackoff(box.busy) }))
+  if (!readRetries.get(id)?.timer) scheduleReadRetry(id)
+}
+
+function scheduleReadRetry(id: string, verifyTurn = false) {
+  const state = useCodexHostSessionStore.getState()
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  if (
+    ref.kind !== 'remote' ||
+    ref.transport !== 'codexhost' ||
+    state.links[ref.endpointId] !== 'online'
+  )
+    return
+  if (!codexHostTabSession(state, ref, id) && !openedSessions(state, ref).has(id)) return
+  // Refreshes before the deadline must neither advance nor postpone it.
+  const busy = state.outboxes[id]?.busy
+  const remaining = busy ? busy.retryAt - Date.now() : 0
+  const delay = busy && remaining > 0 ? busy.delay : nextQueueReadDelay(readRetries.get(id)?.delay)
+  clearReadRetry(id)
+  const timeout = remaining > 0 ? remaining : delay
+  const timer = setTimeout(() => {
+    const latest = useCodexHostSessionStore.getState()
+    if (
+      !sameWorkspaceIdentity(ref, useWorkspaceStore.getState().activeWorkspaceRef) ||
+      latest.links[ref.endpointId] !== 'online' ||
+      (!needsQueueRead(latest.outboxes[id]) && !openedSessions(latest, ref).has(id))
+    ) {
+      clearReadRetry(id)
+      return
+    }
+    if (!codexHostWorkspaceEntry(latest, ref)?.data) {
+      void latest.loadWorkspace(ref, true)
+      return
+    }
+    void latest.loadSession(id, !verifyTurn, verifyTurn)
+  }, timeout)
+  timer.unref?.()
+  readRetries.set(id, { timer, delay })
+}
+
 const pending = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingDelay = new Map<string, number>()
 const refreshing = new Set<string>()
@@ -1770,6 +1989,8 @@ function scheduleSessionRefresh(sessionId: string, urgent = false): void {
     Boolean(state.views[sessionId]) ||
     Object.values(state.workspaces).some((entry) => entry.selectedSessionId === sessionId)
   const initialState = useCodexHostSessionStore.getState()
+  // Invalidations during an outage must not bypass the read backoff.
+  if (initialState.viewErrors[sessionId] && readRetries.get(sessionId)?.timer) return
   const isOpened = opened(initialState)
   const delay =
     urgent ||
@@ -1822,6 +2043,7 @@ export function startCodexHostSessionSync(): void {
     if (state.activeWorkspaceRef === previous.activeWorkspaceRef) return
     const store = useCodexHostSessionStore.getState()
     const ref = state.activeWorkspaceRef
+    for (const id of readRetries.keys()) clearReadRetry(id)
     for (const [id, box] of Object.entries(store.outboxes)) {
       if (box.replacement && box.replacement.workspaceKey !== workspaceRefKey(ref))
         store.updateOutbox(id, (b) => ({ ...b, pauseReason: '工作空间已切换，新消息已保留' }))
@@ -1869,19 +2091,35 @@ export function startCodexHostSessionSync(): void {
     const prevLink = store.links[event.machineId]
     const recovering =
       hasCodexHostStream(event.link) &&
-      event.sessionIds === 'all' &&
-      (!hasCodexHostStream(prevLink) ||
-        event.refreshFiles ||
-        (event.deferBackground && !store.deferBackground[event.machineId]))
+      ((!hasCodexHostStream(prevLink) && prevLink !== undefined) ||
+        (event.sessionIds === 'all' &&
+          (prevLink === undefined ||
+            event.refreshFiles ||
+            (event.deferBackground && !store.deferBackground[event.machineId]))))
     if (
       recovering ||
       hasCodexHostStream(event.link) !== hasCodexHostStream(store.links[event.machineId])
     ) {
       invalidateCodexHostModels(event.machineId)
     }
-    const selectedOnMachine = [...workspaceRefs.values()].flatMap((ref) =>
-      ref.endpointId === event.machineId ? [...openedSessions(store, ref)] : [],
+    const sessionsToRestore = new Set(
+      [...workspaceRefs.values()].flatMap((ref) =>
+        ref.endpointId === event.machineId ? [...openedSessions(store, ref)] : [],
+      ),
     )
+    for (const [id, box] of Object.entries(store.outboxes)) {
+      if (
+        box.items.length &&
+        (store.views[id]?.session.machineId === event.machineId ||
+          (!store.views[id] &&
+            Object.values(store.workspaces).some((entry) =>
+              entry.data?.sessions.some(
+                (row) => row.id === id && row.machineId === event.machineId,
+              ),
+            )))
+      )
+        sessionsToRestore.add(id)
+    }
     if (!hasCodexHostStream(event.link) || recovering) {
       for (const [id, action] of Object.entries(store.pendingActions)) {
         if (action.kind === 'model' && store.views[id]?.session.machineId === event.machineId)
@@ -1906,7 +2144,8 @@ export function startCodexHostSessionSync(): void {
             clearPendingRefresh(item.id, true)
           }
         }
-      for (const id of selectedOnMachine) {
+      for (const id of sessionsToRestore) {
+        clearReadRetry(id)
         clearPendingRefresh(id, true)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
       }
@@ -1918,9 +2157,15 @@ export function startCodexHostSessionSync(): void {
       deferBackground: { ...state.deferBackground, [event.machineId]: !!event.deferBackground },
       localOffline: { ...state.localOffline, [event.machineId]: !!event.localOffline },
       restoring: !hasCodexHostStream(event.link)
-        ? { ...state.restoring, ...Object.fromEntries(selectedOnMachine.map((id) => [id, false])) }
+        ? {
+            ...state.restoring,
+            ...Object.fromEntries([...sessionsToRestore].map((id) => [id, false])),
+          }
         : recovering
-          ? { ...state.restoring, ...Object.fromEntries(selectedOnMachine.map((id) => [id, true])) }
+          ? {
+              ...state.restoring,
+              ...Object.fromEntries([...sessionsToRestore].map((id) => [id, true])),
+            }
           : state.restoring,
       interruptedAt:
         event.link !== 'idle' && event.link !== 'connecting' && !hasCodexHostStream(event.link)
@@ -1944,16 +2189,23 @@ export function startCodexHostSessionSync(): void {
               : undefined,
       },
     }))
-    if (!hasCodexHostStream(event.link) && event.link !== prevLink)
-      for (const [id, box] of Object.entries(store.outboxes)) {
-        if (
-          store.views[id]?.session.machineId === event.machineId &&
-          !editingLastQueuedMessage(box)
-        )
-          store.updateOutbox(id, (b) => ({ ...b, pauseReason: '连接中断，请重新连接后继续' }))
+    if (!hasCodexHostStream(event.link))
+      for (const id of sessionsToRestore) {
+        const box = store.outboxes[id]
+        if (box?.dispatchId && store.steering[id]?.status !== 'pending') {
+          store.updateOutbox(id, (b) => ({
+            ...b,
+            pauseReason: queueGate({ pauseReason: b.pauseReason, interruptedDelivery: true })
+              .pauseReason,
+          }))
+        }
+        if (box?.replacement)
+          store.updateOutbox(id, (b) => ({
+            ...b,
+            pauseReason: '连接中断，停止未确认，请核对后继续',
+          }))
       }
     if (!hasCodexHostStream(event.link)) return
-    const shown = new Set(selectedOnMachine)
     const reloaded = new Set<string>()
     if (recovering) {
       for (const [key, ref] of workspaceRefs) {
@@ -1970,7 +2222,8 @@ export function startCodexHostSessionSync(): void {
           }
         }
       }
-      for (const id of selectedOnMachine) {
+      for (const id of sessionsToRestore) {
+        if (event.link === 'checking' && needsQueueRead(store.outboxes[id])) continue
         clearPendingRefresh(id, true)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
         void store.loadSession(id, true)
@@ -1987,7 +2240,7 @@ export function startCodexHostSessionSync(): void {
         if (
           (checked && needsQueueRead(box)) ||
           (event.sessionIds === 'all' &&
-            (shown.has(id) ||
+            (sessionsToRestore.has(id) ||
               view.activeTurnId ||
               view.interactions.length ||
               latest.held[id] ||
@@ -2002,8 +2255,8 @@ export function startCodexHostSessionSync(): void {
       ),
     )
     for (const id of refresh) {
-      if (recovering && shown.has(id)) continue
-      if (shown.has(id) || latest.views[id] || listed.has(id))
+      if (recovering && sessionsToRestore.has(id)) continue
+      if (sessionsToRestore.has(id) || latest.views[id] || listed.has(id))
         scheduleSessionRefresh(
           id,
           (checked && needsQueueRead(latest.outboxes[id])) ||

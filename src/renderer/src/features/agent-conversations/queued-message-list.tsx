@@ -7,6 +7,7 @@ import './queued-message-list.css'
 export interface QueueFacts {
   items: Array<QueueMessage & { missingImages?: boolean }>
   pauseReason?: string | null
+  waitReason?: string
   dispatchId?: string | null
   sendNow?: {
     reason(id: string): string | null
@@ -54,7 +55,9 @@ export function QueuedMessageList({
           {model.pauseReason ? '继续队列' : '暂停队列'}
         </button>
       </div>
-      {model.pauseReason ? <p role="status">{model.pauseReason}</p> : null}
+      {model.pauseReason || model.waitReason ? (
+        <p role="status">{model.pauseReason || model.waitReason}</p>
+      ) : null}
       <ol>
         {model.items.map((item, index) => {
           const { text, target } = parseProductMessage(item.content)

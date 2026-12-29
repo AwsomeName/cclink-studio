@@ -757,6 +757,187 @@ describe('remote conversation message queue', () => {
     expect(api.sendAgentMessage).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])(
+    'requires fresh idle after a drop before dispatch (manual pause %s)',
+    async (manual) => {
+      const list = deferred<CclinkRemoteSession[]>()
+      const listSessions = vi.fn(() => list.promise)
+      Object.assign(api, { listSessions })
+      enqueue('one')
+      if (manual) store().pauseRemoteMessageQueue(key, 'manual')
+      useCclinkStore.setState({ realtime: { state: 'offline' } })
+      expect(queue().pauseReason).toBe(manual ? 'manual' : null)
+      useCclinkStore.setState({ realtime: { state: 'online' } })
+      await settle()
+      expect(api.sendAgentMessage).not.toHaveBeenCalled()
+      // The app-level remote restore owns reconnect reads.
+      void store().loadSessions(ref)
+      expect(listSessions).toHaveBeenCalledWith(ref)
+      list.resolve([{ ...session(), statusUnconfirmed: true }])
+      await settle()
+      expect(api.sendAgentMessage).not.toHaveBeenCalled()
+      store().handleRealtimeEvent({
+        type: 'sessions',
+        serverId: ref.endpointId,
+        sessions: [{ ...session(), status: 'active' }],
+      })
+      await settle()
+      expect(api.sendAgentMessage).not.toHaveBeenCalled()
+      store().handleRealtimeEvent({
+        type: 'sessions',
+        serverId: ref.endpointId,
+        sessions: [session()],
+      })
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(manual ? 0 : 1)
+      if (manual) expect(queue().pauseReason).toBe('manual')
+    },
+  )
+
+  it.each([false, true])(
+    'requires review and resumes only the next item on a legacy Agent (in flight %s)',
+    async (active) => {
+      if (active) {
+        submit('one')
+        await settle()
+      }
+      enqueue('two')
+      useCclinkStore.setState({ realtime: { state: 'offline' } })
+      useCclinkStore.setState({ realtime: { state: 'online' } })
+      Object.assign(api, {
+        listSessions: async () => [
+          { ...session(), status: active ? 'active' : 'idle', statusUnconfirmed: 'unsupported' },
+        ],
+      })
+      await store().loadSessions(ref)
+      await settle()
+      expect(queue().pauseReason).toBe('远端未提供任务状态，请核对后继续')
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(active ? 1 : 0)
+      store().pauseRemoteMessageQueue(key, null)
+      await settle()
+      expect(api.stopTrackingAgentRun).toHaveBeenCalledTimes(active ? 1 : 0)
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(active ? 2 : 1)
+      expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ content: 'two' }),
+      )
+    },
+  )
+
+  it.each([false, true])(
+    'lets an explicit resume resolve cached idle while awaiting sync (in flight %s)',
+    async (active) => {
+      if (active) {
+        submit('one')
+        await settle()
+      }
+      enqueue('two')
+      useCclinkStore.setState({ realtime: { state: 'offline' } })
+      useCclinkStore.setState({ realtime: { state: 'online' } })
+      store().handleRealtimeEvent({
+        type: 'sessions',
+        serverId: ref.endpointId,
+        sessions: [{ ...session(), statusUnconfirmed: true }],
+      })
+      await settle()
+      expect(queue().needsReconcile).toBe(true)
+      if (!active) store().pauseRemoteMessageQueue(key, 'manual')
+      expect(queue().pauseReason).toBeTruthy()
+      store().pauseRemoteMessageQueue(key, null)
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(active ? 2 : 1)
+      expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ content: 'two' }),
+      )
+    },
+  )
+
+  it('preserves an existing pause on a legacy sync and waits for a newer live task', async () => {
+    enqueue('two')
+    store().pauseRemoteMessageQueue(key, 'manual')
+    useCclinkStore.setState({ realtime: { state: 'offline' } })
+    useCclinkStore.setState({ realtime: { state: 'online' } })
+    store().handleRealtimeEvent({
+      type: 'sessions',
+      serverId: ref.endpointId,
+      sessions: [{ ...session(), statusUnconfirmed: 'unsupported' }],
+    })
+    expect(queue().pauseReason).toBe('manual')
+    event('started')
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(api.stopTrackingAgentRun).not.toHaveBeenCalled()
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+    event('completed')
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the review if releasing stale tracking fails and prevents overlapping retries', async () => {
+    submit('one')
+    submit('two')
+    await settle()
+    useCclinkStore.setState({ realtime: { state: 'offline' } })
+    useCclinkStore.setState({ realtime: { state: 'online' } })
+    store().handleRealtimeEvent({
+      type: 'sessions',
+      serverId: ref.endpointId,
+      sessions: [{ ...session(), status: 'active', statusUnconfirmed: 'unsupported' }],
+    })
+    api.stopTrackingAgentRun.mockResolvedValueOnce({ success: false })
+    store().pauseRemoteMessageQueue(key, null)
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(api.stopTrackingAgentRun).toHaveBeenCalledTimes(1)
+    expect(queue().pauseReason).toBe('远端未提供任务状态，请核对后继续')
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
+    expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: 'two' }),
+    )
+  })
+
+  it('retries only the idle check after reconnect if the first sync returned cached history', async () => {
+    vi.useFakeTimers()
+    try {
+      const listSessions = vi
+        .fn()
+        .mockResolvedValueOnce([{ ...session(), statusUnconfirmed: true }])
+        .mockResolvedValue([session()])
+      Object.assign(api, { listSessions })
+      enqueue('one')
+      useCclinkStore.setState({ realtime: { state: 'offline' } })
+      useCclinkStore.setState({ realtime: { state: 'online' } })
+      await store().loadSessions(ref)
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(api.sendAgentMessage).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(listSessions).toHaveBeenCalledTimes(2)
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never uses a later unrelated completion to clear a missed run review', async () => {
+    submit('one')
+    submit('two')
+    await settle()
+    useCclinkStore.setState({ realtime: { state: 'offline' } })
+    useCclinkStore.setState({ realtime: { state: 'online' } })
+    store().handleRealtimeEvent({
+      type: 'sessions',
+      serverId: ref.endpointId,
+      sessions: [session()],
+    })
+    event('started')
+    event('completed')
+    await settle()
+    expect(queue().pauseReason).toContain('中断')
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+
   it('pauses only the affected Agent on restart even when the controller stays online', async () => {
     const host = {
       id: ref.endpointId,
@@ -845,7 +1026,7 @@ describe('remote conversation message queue', () => {
     },
   )
 
-  it('pauses on failure, untracking and disconnection without resuming on reconnect', async () => {
+  it('pauses on failure and untracking, and accepts real completion across reconnect', async () => {
     enqueue('one')
     enqueue('two')
     await settle()
@@ -860,9 +1041,17 @@ describe('remote conversation message queue', () => {
     useCclinkStore.setState({ realtime: { state: 'online' } })
     await settle()
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
-    expect(queue().pauseReason).toContain('中断')
-    store().pauseRemoteMessageQueue(key, null)
+    store().handleRealtimeEvent({
+      type: 'sessions',
+      serverId: ref.endpointId,
+      sessions: [session()],
+    })
     await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(3)
+    expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: 'three' }),
+    )
+    expect(queue().pauseReason).toBeNull()
     enqueue('four')
     await store().stopTrackingAgentRun(ref, 'session-1')
     await settle()

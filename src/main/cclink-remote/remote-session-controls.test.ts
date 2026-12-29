@@ -57,6 +57,39 @@ async function fixture() {
 }
 
 describe('remote session controls', () => {
+  it('distinguishes a live idle confirmation from retained idle history after reconnect', async () => {
+    const { service, request, sync } = await fixture()
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    request
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce(sync([]))
+      .mockResolvedValueOnce(sync([{ ...remote, active_turn: undefined }]))
+      .mockResolvedValueOnce(sync([remote]))
+    for (let i = 0; i < 2; i++)
+      expect(await service.listSessions(ref)).toMatchObject([
+        { status: 'idle', statusUnconfirmed: true },
+      ])
+    expect(await service.listSessions(ref)).toMatchObject([
+      { status: 'idle', statusUnconfirmed: 'unsupported' },
+    ])
+    expect((await service.listSessions(ref))[0]).not.toHaveProperty('statusUnconfirmed')
+  })
+
+  it.each([false, true])(
+    'keeps a racing turn change unconfirmed instead of declaring a legacy Agent (ending %s)',
+    async (ending) => {
+      const { service, state, request, sync } = await fixture()
+      vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+      if (ending) state.activeAgentRequests.set('session', { requestId: 'turn' })
+      request.mockImplementationOnce(async () => {
+        if (ending) state.activeAgentRequests.delete('session')
+        else state.activeAgentRequests.set('session', { requestId: 'turn' })
+        return sync([{ ...remote, active_turn: undefined }])
+      })
+      expect(await service.listSessions(ref)).toMatchObject([{ statusUnconfirmed: true }])
+    },
+  )
+
   it('does not read history through a different directory or host with the same session id', async () => {
     const { service } = await fixture()
     expect(() => service.listMessages('session', { ...ref, path: '/other' })).toThrow(

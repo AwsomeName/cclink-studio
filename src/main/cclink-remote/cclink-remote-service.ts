@@ -115,6 +115,9 @@ function retryableApproval(result: ApprovalResult) {
   )
 }
 
+// Evidence belongs to this response and this exact session revision, never to stored history.
+type SessionSyncEvidence = Map<CclinkRemoteSession, 'confirmed' | 'unsupported'>
+
 interface ActiveAgentRequest {
   stopping?: boolean
   fileReplies?: Map<string, { operation: string; failed: boolean; retried: boolean }>
@@ -665,14 +668,15 @@ export class CclinkRemoteService implements RemoteProvider {
   async listSessions(ref: RemoteWorkspaceRef): Promise<CclinkRemoteSession[]> {
     this.assertHistoryRecovered(ref.endpointId)
     const status = await this.connect()
+    const evidence: SessionSyncEvidence = new Map()
     if (status.state === 'online') {
-      await this.syncSessions(ref.endpointId).catch((error: unknown) => {
+      await this.syncSessions(ref.endpointId, evidence).catch((error: unknown) => {
         this.recordDiagnostic('session.sync', ref.endpointId, error)
       })
     }
     return [...this.sessions.values()]
       .filter((session) => sessionMatchesRemoteWorkspace(session, ref))
-      .map((session) => this.projectSession(session))
+      .map((session) => this.projectSession(session, evidence))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
@@ -2417,7 +2421,10 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
-  private async syncSessions(serverId: string): Promise<CclinkSessionSyncResponseMessage> {
+  private async syncSessions(
+    serverId: string,
+    evidence?: SessionSyncEvidence,
+  ): Promise<CclinkSessionSyncResponseMessage> {
     const requestId = randomUUID()
     const trackedAtStart = new Map(this.activeAgentRequests)
     this.pendingSessionSyncs.add(requestId)
@@ -2429,7 +2436,7 @@ export class CclinkRemoteService implements RemoteProvider {
         15_000,
       )) as CclinkSessionSyncResponseMessage
       if (!Array.isArray(response.sessions)) throw new Error('远端会话同步结果无效')
-      this.applySessionSync(serverId, response, trackedAtStart)
+      this.applySessionSync(serverId, response, trackedAtStart, evidence)
       return response
     } finally {
       this.pendingSessionSyncs.delete(requestId)
@@ -3208,6 +3215,7 @@ export class CclinkRemoteService implements RemoteProvider {
     serverId: string,
     response: CclinkSessionSyncResponseMessage,
     trackedAtStart?: Map<string, ActiveAgentRequest>,
+    evidence: SessionSyncEvidence = new Map(),
   ): void {
     if (this.historyRecoveryError) {
       this.recordDiagnostic('session.restore', serverId, this.historyRecoveryError)
@@ -3252,10 +3260,9 @@ export class CclinkRemoteService implements RemoteProvider {
           : normalizeTimestamp(item.updated_at)
       const trackedRequest = this.activeAgentRequests.get(item.session_id)
       // A turn started/ended while this snapshot was in flight. Preserve the newer fact.
-      const activeTurn =
+      const changedDuringSync =
         trackedAtStart && trackedAtStart.get(item.session_id) !== trackedRequest
-          ? undefined
-          : item.active_turn
+      const activeTurn = changedDuringSync ? undefined : item.active_turn
       if (activeTurn?.request_id) {
         if (trackedRequest?.requestId !== activeTurn.request_id) {
           this.clearToolApprovals(item.session_id)
@@ -3290,11 +3297,14 @@ export class CclinkRemoteService implements RemoteProvider {
         contextUsage: item.context_usage ?? 0,
       }
       this.sessions.set(session.id, session)
+      if (activeTurn === null || activeTurn?.request_id) evidence.set(session, 'confirmed')
+      else if (!changedDuringSync && item.active_turn === undefined)
+        evidence.set(session, 'unsupported')
     }
     // A sync response is only a snapshot of sessions the current Agent still knows about.
     // Locally imported or offline-only history is retained until an explicit user deletion.
     this.persistState()
-    this.emitRealtime({ type: 'sessions', serverId })
+    this.emitRealtime({ type: 'sessions', serverId }, evidence)
   }
 
   private recordSessionProtocolEvent(
@@ -3397,8 +3407,16 @@ export class CclinkRemoteService implements RemoteProvider {
     throw this.historyRecoveryError
   }
 
-  private projectSession(session: CclinkRemoteSession): CclinkRemoteSession {
-    return { ...session, permissionMode: this.activeAgentRequests.get(session.id)?.permissionMode }
+  private projectSession(
+    session: CclinkRemoteSession,
+    evidence?: SessionSyncEvidence,
+  ): CclinkRemoteSession {
+    const status = evidence?.get(session)
+    return {
+      ...session,
+      ...(status === 'confirmed' ? {} : { statusUnconfirmed: status ?? (true as const) }),
+      permissionMode: this.activeAgentRequests.get(session.id)?.permissionMode,
+    }
   }
 
   // The protocol keeps requiresApproval until an exact ACK. IPC exposes an
@@ -3412,7 +3430,7 @@ export class CclinkRemoteService implements RemoteProvider {
     return { ...message, tool: { ...message.tool, requiresApproval: false } }
   }
 
-  private emitRealtime(event: CclinkRealtimeEvent): void {
+  private emitRealtime(event: CclinkRealtimeEvent, evidence?: SessionSyncEvidence): void {
     if (event.type === 'conversation') {
       const session = event.sessionId && this.sessions.get(event.sessionId)
       if (!session || session.serverId !== event.serverId) return
@@ -3430,7 +3448,7 @@ export class CclinkRemoteService implements RemoteProvider {
             ...event,
             sessions: [...this.sessions.values()]
               .filter((session) => session.serverId === event.serverId)
-              .map((session) => this.projectSession(session))
+              .map((session) => this.projectSession(session, evidence))
               .sort((a, b) => b.updatedAt - a.updatedAt),
           }
         : event

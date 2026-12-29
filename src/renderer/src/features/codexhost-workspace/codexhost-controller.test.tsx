@@ -637,7 +637,10 @@ it('continues another client’s session: older pages, permission, and a turn al
       const box = useCodexHostSessionStore.getState().outboxes.desk
       expect(sendMessage).toHaveBeenCalledTimes(1)
       expect(box.items.map((row) => row.content)).toEqual([outcome])
-      expect(box.pauseReason).toBeTruthy()
+      if (outcome === 'stale' || outcome === 'read-error') {
+        expect(box.pauseReason).toBeUndefined()
+        expect(model.composer.queue?.waitReason).toContain('自动继续')
+      } else expect(box.pauseReason).toBeTruthy()
       if (outcome === 'paused') expect(box.pauseReason).toBe('paused')
       failRead = false
       state = 'completed'
@@ -646,6 +649,24 @@ it('continues another client’s session: older pages, permission, and a turn al
         store.changeQueuedMessage('desk', box.items[0].id, 'remove')
         await store.loadSession('desk', true)
       })
+    }
+
+    vi.useFakeTimers()
+    try {
+      sendMessage
+        .mockClear()
+        .mockResolvedValueOnce(refuse('BUSY'))
+        .mockResolvedValueOnce(ok({ turnId: 'retry' }))
+      await act(async () => model.composer.onChange('same turn'))
+      await act(async () => void (await model.composer.onSubmit()))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(4999)))
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)))
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+      expect(sendMessage).toHaveBeenLastCalledWith({ sessionId: 'desk', text: 'same turn' })
+      expect(useCodexHostSessionStore.getState().outboxes.desk).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
     }
 
     // Another client started a turn a moment ago: the message waits for it.

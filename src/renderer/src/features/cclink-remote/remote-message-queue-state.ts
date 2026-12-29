@@ -7,7 +7,9 @@ import {
   omitKey,
 } from '../agent-conversations/conversation-submission'
 import {
-  EDIT_PAUSE,
+  INTERRUPTED_DELIVERY,
+  afterDeliveryReview,
+  queueGate,
   editingLastQueuedMessage,
   shouldEnqueue,
   insertWaiting,
@@ -35,6 +37,8 @@ export function remoteMessageSizeError(content: string): string | undefined {
     return '单条远程消息不能超过 8 KiB，请拆分后发送'
   return undefined
 }
+
+export const TRACKING_STOPPED = '已停止跟踪，不代表远端已取消；请确认远端状态后继续队列'
 
 export type RemoteQueuedMessage = TerminalQueueMessage
 
@@ -66,7 +70,7 @@ export function remoteHostPresence(
   )
 }
 
-function deviceAvailable(state: CclinkState, ref: RemoteWorkspaceRef) {
+export function deviceAvailable(state: CclinkState, ref: RemoteWorkspaceRef) {
   const presence = remoteHostPresence(state, ref.endpointId)
   return state.realtime.state === 'online' && (!presence || presence === 'online')
 }
@@ -98,6 +102,7 @@ export interface RemoteMessageQueueSlice {
 export function projectRemoteQueueEvent(
   queues: Record<string, RemoteMessageQueue>,
   event: CclinkRealtimeEvent,
+  online = true,
 ): Record<string, RemoteMessageQueue> {
   if (event.type !== 'conversation') return queues
   const entries = Object.entries(queues).filter(
@@ -130,14 +135,21 @@ export function projectRemoteQueueEvent(
         : {}),
       awaitingCompletion: active,
       lastTerminal: terminal ? event.phase : undefined,
-      needsReconcile: false,
-      pauseReason: editingLastQueuedMessage(queue)
-        ? EDIT_PAUSE
-        : event.phase === 'error' && hasPendingMessages
-          ? '上一轮远程任务失败，请检查消息和诊断后继续队列'
-          : event.phase === 'untracked'
-            ? '已停止跟踪，不代表远端已取消；请确认远端状态后继续队列'
-            : queue.pauseReason,
+      needsReconcile: queue.needsReconcile && (!terminal || !online),
+      pauseReason:
+        queueGate({
+          pauseReason: afterDeliveryReview(
+            queue.pauseReason,
+            INTERRUPTED_DELIVERY,
+            !!queue.needsReconcile && queue.awaitingCompletion && event.phase === 'completed',
+          ),
+          review:
+            event.phase === 'error' && hasPendingMessages
+              ? '上一轮远程任务失败，请检查消息和诊断后继续队列'
+              : event.phase === 'untracked'
+                ? TRACKING_STOPPED
+                : undefined,
+        }).pauseReason ?? null,
     },
   }
 }
@@ -206,6 +218,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
         forceQueue ||
         current?.dispatchId ||
         current?.awaitingCompletion ||
+        current?.needsReconcile ||
         session?.status === 'active' ||
         state.remoteQuestionControls[key]?.submitting,
       ),
@@ -243,11 +256,12 @@ export const createRemoteMessageQueueSlice: StateCreator<
           ...(current ?? {
             ref: { ...ref },
             sessionId,
-            pauseReason:
-              state.realtime.state === 'online' ? null : '远程连接不可用，请恢复连接后继续队列',
+            pauseReason: null,
+
             dispatchId: null,
             awaitingCompletion: session?.status === 'active',
           }),
+          needsReconcile: current?.needsReconcile || (!!sessionId && !deviceAvailable(state, ref)),
           items: mustQueue ? insertWaiting(current?.items, item) : [],
           ...(mustQueue
             ? current && {
@@ -269,14 +283,56 @@ export const createRemoteMessageQueueSlice: StateCreator<
   },
   removeRemoteQueuedMessage: (key, id) =>
     set((state) => changeRemoteWaiting(state, key, id, 'remove') ?? state),
-  pauseRemoteMessageQueue: (key, pauseReason) =>
-    set((state) => {
-      const queue = state.remoteMessageQueues[key]
-      if (!queue) return state
-      return {
-        remoteMessageQueues: { ...state.remoteMessageQueues, [key]: { ...queue, pauseReason } },
+  pauseRemoteMessageQueue: (key, pauseReason) => {
+    const state = get()
+    const queue = state.remoteMessageQueues[key]
+    if (!queue || (!pauseReason && state.remoteControls[key]?.submitting)) return
+    let next = { ...queue, pauseReason }
+    if (pauseReason === null && queue.pauseReason && queue.needsReconcile) {
+      const target = captureActiveWorkspaceTarget()
+      const session = state.sessions.find(
+        (s) => s.id === queue.sessionId && sessionMatchesRemoteWorkspace(s, queue.ref),
+      )
+      if (
+        queue.dispatchId ||
+        !session ||
+        session.status === 'archived' ||
+        !deviceAvailable(state, queue.ref) ||
+        !sameWorkspaceIdentity(target.ref, queue.ref)
+      )
+        return
+      if (session.status === 'active' && session.statusUnconfirmed === 'unsupported') {
+        // A legacy Agent cannot retire the cached active request. Only the user's
+        // explicit review may release it, through the existing tracking owner.
+        const control = { submitting: true }
+        set({ remoteControls: { ...state.remoteControls, [key]: control } })
+        void state.stopTrackingAgentRun(queue.ref, session.id).then((ok) => {
+          const controls = get().remoteControls
+          if (controls[key] !== control) return
+          set({ remoteControls: omitKey(controls, key) })
+          const current = get().remoteMessageQueues[key]
+          if (current?.pauseReason !== TRACKING_STOPPED) return
+          if (!ok) get().pauseRemoteMessageQueue(key, queue.pauseReason)
+          else if (
+            isWorkspaceTargetCurrent(target) &&
+            current.items[0] === queue.items[0] &&
+            !current.needsReconcile &&
+            !current.awaitingCompletion
+          )
+            get().pauseRemoteMessageQueue(key, null)
+        })
+        return
       }
-    }),
+      if (session.status === 'idle')
+        next = {
+          ...next,
+          acceptedSubmission: undefined,
+          awaitingCompletion: false,
+          needsReconcile: false,
+        }
+    }
+    set({ remoteMessageQueues: { ...state.remoteMessageQueues, [key]: next } })
+  },
   dispatchRemoteMessage: async (initialKey, signal, selectedId) => {
     let key = initialKey
     const queue = get().remoteMessageQueues[key]
@@ -290,8 +346,9 @@ export const createRemoteMessageQueueSlice: StateCreator<
       !item ||
       queue.dispatchId ||
       queue.awaitingCompletion ||
+      queue.needsReconcile ||
       (selectedId
-        ? queue.directSubmission || queue.needsReconcile || get().remoteControls[key]?.submitting
+        ? queue.directSubmission || get().remoteControls[key]?.submitting
         : queue.pauseReason) ||
       get().remoteQuestionControls[key]?.submitting ||
       !get().session.loggedIn ||
@@ -352,7 +409,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
               directSubmission: undefined,
               awaitingCompletion: false,
               needsReconcile: false,
-              pauseReason: items.length ? reason : null,
+              pauseReason: items.length ? (current.pauseReason ?? reason) : null,
             },
           },
         }
@@ -368,6 +425,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
     try {
       const status = await window.cclinkStudio.remote.getStatus(queue.ref)
       if (!ownsDispatch()) return
+      if (!direct && !selectedId && get().remoteMessageQueues[key].needsReconcile) return
+      if (!direct && !selectedId && queue.sessionId && status.state === 'offline') {
+        update({ needsReconcile: true })
+        return
+      }
       if (signal?.aborted) throw new Error('队列调度已停止，请确认后继续队列')
       if (
         status.state !== 'online' ||
@@ -458,6 +520,13 @@ export const createRemoteMessageQueueSlice: StateCreator<
         )
       const session = get().sessions.find((entry) => entry.id === sessionId)
       if (
+        !direct &&
+        !selectedId &&
+        session?.status === 'active' &&
+        sessionMatchesRemoteWorkspace(session, queue.ref)
+      )
+        return
+      if (
         !session ||
         session.status !== 'idle' ||
         !sessionMatchesRemoteWorkspace(session, queue.ref)
@@ -510,7 +579,10 @@ export const createRemoteMessageQueueSlice: StateCreator<
     } finally {
       // An idle snapshot received while the IPC write was unresolved cannot prove
       // this run ended. Re-read after releasing the lock, leaving follow-ups paused.
-      const reconcile = ownsDispatch() && get().remoteMessageQueues[key].needsReconcile
+      const reconcile =
+        ownsDispatch() &&
+        get().remoteMessageQueues[key].needsReconcile &&
+        get().remoteMessageQueues[key].awaitingCompletion
       update({
         dispatchId: null,
         projectedDispatch: undefined,

@@ -245,6 +245,425 @@ describe('CodexHost session store', () => {
     value: { ...view(0), epoch: 'e', turns: [{ id: 't', state: 'completed', items: [] }] },
   })
 
+  describe('automatic queue recovery', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    async function connectedQueue() {
+      vi.useFakeTimers()
+      vi.resetModules()
+      const fixture = activeSession()
+      let emit!: (event: CodexHostSessionChangedEvent) => void
+      const { views, links, workspaces, outboxes } = useCodexHostSessionStore.getState()
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        watch: vi.fn(),
+        listSessions: vi
+          .fn()
+          .mockResolvedValue({ success: true, value: workspaces[workspaceRefKey(ref)!].data }),
+        onSessionChanged: (callback: typeof emit) => (emit = callback),
+      })
+      const { useCodexHostSessionStore: store, startCodexHostSessionSync } =
+        await import('./codexhost-session-store')
+      const { useWorkspaceStore: workspace } = await import('../../stores/workspace-store')
+      workspace.setState({ activeWorkspaceRef: ref })
+      store.setState({ views, links, workspaces, outboxes })
+      startCodexHostSessionSync()
+      const get = store.getState
+      await get().loadWorkspace(ref, true)
+      const link = (
+        link: 'reconnecting' | 'online',
+        sessionIds: CodexHostSessionChangedEvent['sessionIds'] = link === 'online' ? 'all' : [],
+      ) => emit({ machineId: ref.endpointId, link, sessionIds, contentOnly: true })
+      return { ...fixture, get, link, workspace }
+    }
+
+    it.each(['completed', 'failed', 'interrupted', 'unknown', 'paused'])(
+      'rechecks after repeated disconnects (%s)',
+      async (outcome) => {
+        const { get, link, readSession, sendMessage } = await connectedQueue()
+        if (outcome === 'paused')
+          get().updateOutbox('th1', (b) => ({ ...b, pauseReason: 'manual' }))
+        const done = settledView()
+        if (outcome !== 'paused') done.value.turns[0].state = outcome
+        readSession.mockResolvedValue(done)
+        for (let n = 0; n < 3; n++) {
+          link('reconnecting')
+          expect(get().outboxes.th1.pauseReason).toBe(outcome === 'paused' ? 'manual' : undefined)
+          link('online')
+          await get().advance('th1')
+        }
+        await vi.advanceTimersByTimeAsync(500)
+        if (outcome === 'completed') {
+          expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+          expect(get().outboxes.th1.items.map((i) => i.content)).toEqual(['C'])
+        } else {
+          expect(sendMessage).not.toHaveBeenCalled()
+          expect(get().outboxes.th1.pauseReason).toBeTruthy()
+          if (outcome === 'paused') expect(get().outboxes.th1.pauseReason).toBe('manual')
+        }
+      },
+    )
+
+    it('ignores pre-drop reads and waits for the owner workspace on return', async () => {
+      const { get, link, workspace, readSession, sendMessage } = await connectedQueue()
+      get().select(ref, null)
+      const stale = Promise.withResolvers<ReturnType<typeof settledView>>()
+      const fresh = Promise.withResolvers<ReturnType<typeof settledView>>()
+      readSession
+        .mockReturnValueOnce(stale.promise)
+        .mockReturnValueOnce(fresh.promise)
+        .mockResolvedValue(settledView())
+      const old = get().loadSession('th1')
+      link('reconnecting')
+      link('online')
+      stale.resolve(settledView())
+      await old
+      expect(sendMessage).not.toHaveBeenCalled()
+      workspace.setState({ activeWorkspaceRef: { ...ref, path: '/other', workspaceId: '/other' } })
+      fresh.resolve(settledView())
+      await vi.advanceTimersByTimeAsync(500)
+      expect(sendMessage).not.toHaveBeenCalled()
+      workspace.setState({ activeWorkspaceRef: ref })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+    })
+
+    it('never retries a write whose reply is lost across a reconnect', async () => {
+      const { get, link, readSession, sendMessage } = await connectedQueue()
+      const receipt = Promise.withResolvers<void>()
+      sendMessage.mockReturnValueOnce(receipt.promise)
+      readSession.mockResolvedValue(settledView())
+      const first = get().loadSession('th1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(get().outboxes.th1.dispatchId).toBeTruthy()
+      link('reconnecting')
+      expect(get().outboxes.th1.pauseReason).toContain('核对')
+      link('online')
+      receipt.reject(new Error('timeout'))
+      await first
+      await get().loadSession('th1')
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      expect(get().outboxes.th1.pauseReason).toBeTruthy()
+      expect(get().outboxes.th1.items.map((i) => i.content)).toEqual(['B', 'C'])
+    })
+
+    it.each(['completed', 'interrupted', 'running'])(
+      'verifies the tracked turn across epochs (%s)',
+      async (state) => {
+        const { sendMessage, readSession } = activeSession()
+        const next = settledView()
+        next.value.epoch = 'new'
+        next.value.turns[0].state = state
+        readSession.mockResolvedValue(next)
+        const get = useCodexHostSessionStore.getState
+        await get().loadSession('th1')
+        expect(sendMessage).toHaveBeenCalledTimes(state === 'completed' ? 1 : 0)
+        if (state !== 'completed') expect(get().outboxes.th1.pauseReason).toBeTruthy()
+      },
+    )
+
+    it.each([true, false])(
+      'follows a Host wakeup only after proving the old completion (BUSY %s)',
+      async (busy) => {
+        const { sendMessage, readSession } = activeSession()
+        const get = useCodexHostSessionStore.getState
+        const next = settledView()
+        next.value.turns.push({ id: 'wake', state: 'running', items: [] })
+        if (busy) {
+          readSession.mockResolvedValueOnce(settledView())
+          sendMessage.mockResolvedValueOnce({
+            success: false,
+            error: { code: 'BUSY', message: 'busy' },
+          })
+        }
+        readSession.mockResolvedValue(next)
+        await get().loadSession('th1')
+        expect(get().outboxes.th1.pauseReason).toBeUndefined()
+        expect(get().outboxes.th1.turnId).toBe('wake')
+        expect(sendMessage).toHaveBeenCalledTimes(busy ? 1 : 0)
+        next.value.turns[1].state = 'completed'
+        await get().loadSession('th1')
+        expect(sendMessage.mock.calls.map(([input]) => input.text)).toEqual(
+          busy ? ['B', 'B'] : ['B'],
+        )
+        expect(get().outboxes.th1.items.map((i) => i.content)).toEqual(['C'])
+      },
+    )
+
+    it.each([true, false])(
+      'requires the tracked completion outside the recent window (found %s)',
+      async (found) => {
+        const { sendMessage, readSession } = activeSession()
+        const get = useCodexHostSessionStore.getState
+        const full = settledView()
+        const tail = { id: 'wake', state: 'completed', items: [] }
+        if (!found) full.value.turns = []
+        full.value.turns.push(tail)
+        readSession
+          .mockResolvedValueOnce({
+            success: true,
+            value: { ...full.value, historyIncomplete: true, turns: [tail] },
+          })
+          .mockResolvedValue(full)
+        await get().loadSession('th1', true)
+        expect(readSession).toHaveBeenNthCalledWith(2, { sessionId: 'th1' })
+        expect(sendMessage).toHaveBeenCalledTimes(found ? 1 : 0)
+        if (!found) expect(get().outboxes.th1.pauseReason).toContain('已变化')
+      },
+    )
+
+    it.each([false, true])(
+      'retries only B on the same completed turn after BUSY (interaction %s)',
+      async (pending) => {
+        vi.useFakeTimers()
+        const { sendMessage, readSession } = activeSession()
+        const get = useCodexHostSessionStore.getState
+        sendMessage.mockResolvedValueOnce({
+          success: false,
+          error: { code: 'BUSY', message: 'busy' },
+        })
+        const snapshot = settledView()
+        if (pending) snapshot.value.interactions = view(1).interactions
+        readSession.mockResolvedValueOnce(settledView()).mockResolvedValue(snapshot)
+        await get().loadSession('th1')
+        await vi.advanceTimersByTimeAsync(4999)
+        expect(sendMessage).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        if (pending) {
+          expect(sendMessage).toHaveBeenCalledTimes(1)
+          readSession.mockResolvedValue(settledView())
+          await vi.advanceTimersByTimeAsync(10000)
+        }
+        await vi.advanceTimersByTimeAsync(30 * 60000)
+        expect(sendMessage.mock.calls.map(([i]) => i.text)).toEqual(['B', 'B'])
+        expect(get().outboxes.th1.items.map((i) => i.content)).toEqual(['C'])
+      },
+    )
+
+    it('backs off repeated BUSY across successful reads and refreshes', async () => {
+      vi.useFakeTimers()
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      sendMessage.mockResolvedValue({ success: false, error: { code: 'BUSY', message: 'busy' } })
+      readSession.mockResolvedValue(settledView())
+      await get().loadSession('th1')
+      let calls = 1
+      for (const delay of [5000, 10000, 20000, 40000, 60000, 60000]) {
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        await get().loadSession('th1')
+        expect(sendMessage).toHaveBeenCalledTimes(calls)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(sendMessage).toHaveBeenCalledTimes(++calls)
+      }
+      expect(sendMessage.mock.calls.map(([i]) => i.text)).toEqual(Array(calls).fill('B'))
+    })
+
+    it('does not spin or retry BUSY against the unchanged stale completion', async () => {
+      vi.useFakeTimers()
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      sendMessage.mockResolvedValueOnce({
+        success: false,
+        error: { code: 'BUSY', message: 'busy' },
+      })
+      readSession.mockResolvedValue(settledView())
+      await get().loadSession('th1')
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      expect(get().outboxes.th1.pauseReason).toBeUndefined()
+      const next = settledView()
+      next.value.turns.push({ id: 'other', state: 'completed', items: [] })
+      readSession.mockResolvedValue(next)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(sendMessage.mock.calls.map(([i]) => i.text)).toEqual(['B', 'B'])
+    })
+
+    it('keeps the retry backoff while content notifications keep arriving', async () => {
+      const { readSession, link, get } = await connectedQueue()
+      readSession.mockClear().mockRejectedValue(new Error('timeout'))
+      await get().loadSession('th1')
+      for (let i = 0; i < 10; i++) {
+        link('online', ['th1'])
+        await vi.advanceTimersByTimeAsync(200)
+      }
+      expect(readSession).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(readSession).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not dispatch an unrelated turn when a cached prefix hides a missing turn', async () => {
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      const cached = settledView()
+      cached.value.turns.push({ id: 'new', state: 'completed', items: [] })
+      useCodexHostSessionStore.setState({ views: { th1: cached.value as CodexHostSessionView } })
+      readSession.mockResolvedValue({
+        success: true,
+        value: { ...cached.value, historyIncomplete: true, turns: cached.value.turns.slice(1) },
+      })
+      await get().loadSession('th1', true)
+      expect(readSession).toHaveBeenCalledTimes(2)
+      expect(sendMessage).not.toHaveBeenCalled()
+      expect(get().outboxes.th1.pauseReason).toBeTruthy()
+    })
+
+    it.each(['FAILED', 'STALE', 'OFFLINE', 'BUSY_ELSEWHERE', 'UNATTENDED', 'DELIVERY_UNKNOWN'])(
+      'never retries an unconfirmed or blocked %s write',
+      async (code) => {
+        const { sendMessage, readSession } = activeSession()
+        const get = useCodexHostSessionStore.getState
+        sendMessage.mockResolvedValueOnce({ success: false, error: { code, message: code } })
+        readSession.mockResolvedValue(settledView())
+        await get().loadSession('th1')
+        await get().loadSession('th1')
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+        expect(get().outboxes.th1.items.map((i) => i.content)).toEqual(['B', 'C'])
+        expect(get().outboxes.th1.pauseReason).toBeTruthy()
+      },
+    )
+
+    it('stops retrying offline and after forgetting the session', async () => {
+      const { readSession, sendMessage, link, get } = await connectedQueue()
+      readSession.mockResolvedValue({
+        success: false,
+        error: { code: 'FAILED', message: 'timeout' },
+      })
+      await get().loadSession('th1')
+      link('reconnecting')
+      readSession.mockClear()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(readSession).not.toHaveBeenCalled()
+      link('online')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      get().forgetView('th1')
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      expect(sendMessage).not.toHaveBeenCalled()
+    })
+
+    it('holds a revoked chat grant even if the next list enables it again', async () => {
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      const data = get().workspaces[workspaceRefKey(ref)!].data
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        listSessions: vi
+          .fn()
+          .mockResolvedValueOnce({ success: true, value: { ...data, chatEnabled: false } })
+          .mockResolvedValue({ success: true, value: data }),
+      })
+      await get().loadWorkspace(ref, true)
+      await get().loadWorkspace(ref, true)
+      readSession.mockResolvedValue(settledView())
+      await get().loadSession('th1')
+      expect(sendMessage).not.toHaveBeenCalled()
+      expect(get().outboxes.th1.pauseReason).toContain('授权')
+    })
+
+    it('does not use a cached completed turn after a reconnect without a full invalidation', async () => {
+      const { get, link, readSession, sendMessage } = await connectedQueue()
+      const fresh = Promise.withResolvers<ReturnType<typeof settledView>>()
+      get().select(ref, null)
+      readSession.mockClear().mockReturnValueOnce(fresh.promise)
+      link('reconnecting')
+      link('online', [])
+      await vi.advanceTimersByTimeAsync(200)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      expect(get().restoring.th1).toBeTruthy()
+      fresh.resolve(settledView())
+      await vi.advanceTimersByTimeAsync(100)
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+    })
+
+    it('retains an explicit pause across an automatically confirmed delivery', async () => {
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      const id = get().outboxes.th1.items[0].id
+      get().updateOutbox('th1', (b) => ({ ...b, pauseReason: 'manual' }))
+      get().hold('th1', { queueId: id, messageId: 'receipt' })
+      readSession.mockResolvedValue({
+        success: true,
+        value: {
+          ...settledView().value,
+          delivery: { state: 'accepted', messageId: 'receipt', turnId: 't' },
+        },
+      })
+      await get().loadSession('th1')
+      expect(get().outboxes.th1.pauseReason).toBe('manual')
+      expect(get().outboxes.th1.items.map((i) => i.content)).toEqual(['C'])
+      expect(sendMessage).not.toHaveBeenCalled()
+    })
+
+    it('rechecks missing list data without converting the wait to a pause', async () => {
+      const { readSession, sendMessage } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      const data = get().workspaces[workspaceRefKey(ref)!].data
+      useCodexHostSessionStore.setState({ workspaces: {} })
+      readSession.mockResolvedValue(settledView())
+      await get().loadSession('th1')
+      expect(get().outboxes.th1.pauseReason).toBeUndefined()
+      expect(sendMessage).not.toHaveBeenCalled()
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        listSessions: vi.fn().mockResolvedValue({ success: true, value: data }),
+      })
+      await get().loadWorkspace(ref, true)
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+    })
+
+    it('verifies the confirmed delivery outside a truncated tail before dispatching', async () => {
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      get().hold('th1', { queueId: get().outboxes.th1.items[0].id, messageId: 'receipt' })
+      const full = settledView()
+      full.value.turns.push(
+        { id: 'received', state: 'completed', items: [] },
+        { id: 'later', state: 'completed', items: [] },
+      )
+      readSession
+        .mockResolvedValueOnce({
+          success: true,
+          value: {
+            ...full.value,
+            historyIncomplete: true,
+            turns: full.value.turns.slice(-1),
+            delivery: { state: 'accepted', messageId: 'receipt', turnId: 'received' },
+          },
+        })
+        .mockResolvedValue(full)
+      await get().loadSession('th1', true)
+      expect(readSession).toHaveBeenNthCalledWith(2, { sessionId: 'th1' })
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'C' })
+    })
+
+    it('only releases the next row on completion of the exact snapshot-confirmed delivery', async () => {
+      const { sendMessage, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      sendMessage.mockResolvedValueOnce({
+        success: false,
+        error: { code: 'DELIVERY_UNKNOWN', message: 'unknown', pendingMessageId: 'receipt' },
+      })
+      readSession.mockResolvedValue(settledView())
+      await get().loadSession('th1')
+      const next = settledView()
+      next.value.turns.push({ id: 'delivered', state: 'running', items: [] })
+      readSession.mockResolvedValue({
+        success: true,
+        value: {
+          ...next.value,
+          delivery: { state: 'accepted', messageId: 'receipt', turnId: 'delivered' },
+        },
+      })
+      await get().loadSession('th1')
+      expect(get().outboxes.th1.turnId).toBe('delivered')
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      next.value.turns[1].state = 'completed'
+      await get().loadSession('th1')
+      expect(sendMessage.mock.calls.map(([input]) => input.text)).toEqual(['B', 'C'])
+    })
+  })
+
   it.each(['FAILED', 'OFFLINE', 'STALE'])(
     'recovers a background queue after %s without another event',
     async (code) => {
@@ -273,7 +692,7 @@ describe('CodexHost session store', () => {
     },
   )
 
-  it('stops retrying a persistent read error and leaves the rows for manual review', async () => {
+  it('backs off repeatedly and recovers without a new event', async () => {
     vi.useFakeTimers()
     try {
       const { readSession, sendMessage } = activeSession()
@@ -284,9 +703,13 @@ describe('CodexHost session store', () => {
       })
       await get().loadSession('th1')
       await vi.advanceTimersByTimeAsync(30_000)
-      expect(readSession).toHaveBeenCalledTimes(2)
-      expect(get().outboxes.th1.pauseReason).toContain('刷新')
+      expect(readSession).toHaveBeenCalledTimes(3)
+      expect(get().outboxes.th1.pauseReason).toBeUndefined()
+      readSession.mockResolvedValue(settledView())
+      await vi.advanceTimersByTimeAsync(4999)
       expect(sendMessage).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
     } finally {
       vi.useRealTimers()
     }
@@ -339,7 +762,7 @@ describe('CodexHost session store', () => {
     useCodexHostSessionStore.setState({ viewErrors: { th1: '读取失败' } })
     const get = useCodexHostSessionStore.getState
     await get().advance('th1', () => true)
-    expect(get().outboxes.th1.pauseReason).toBe('请检查远程连接、会话和对话授权后继续')
+    expect(get().outboxes.th1.pauseReason).toBeUndefined()
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
@@ -356,7 +779,7 @@ describe('CodexHost session store', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
-  it('wakes queued background turns after checking and lag resync, but pauses on disconnect', async () => {
+  it('wakes queued background turns after checking and lag resync, and rechecks on reconnect', async () => {
     vi.useFakeTimers()
     vi.resetModules()
     try {
@@ -405,12 +828,14 @@ describe('CodexHost session store', () => {
       store.setState({ outboxes })
       emit({ machineId, link: 'checking', sessionIds: [] })
       emit({ machineId, link: 'reconnecting', sessionIds: [] })
-      expect(get().outboxes.th1.pauseReason).toBe('连接中断，请重新连接后继续')
+      expect(get().outboxes.th1.pauseReason).toBeUndefined()
+      readSession.mockResolvedValue({ success: true, value: views.th1 })
       readSession.mockClear()
       emit({ machineId, link: 'checking', sessionIds: [] })
       emit({ machineId, link: 'online', sessionIds: [] })
       await vi.advanceTimersByTimeAsync(150)
-      expect(readSession).not.toHaveBeenCalled()
+      expect(readSession).toHaveBeenCalledTimes(1)
+      expect(sendMessage).toHaveBeenCalledTimes(2)
 
       // Full recovery already reads the selected conversation immediately.
       const data = workspaces[workspaceRefKey(ref)!].data
@@ -523,20 +948,19 @@ describe('CodexHost session store', () => {
     ['主机忙。', '主机忙，请核对后再继续'],
     ['主机忙，', '主机忙，请核对后再继续'],
     ['主机忙，请核对后再继续', '主机忙，请核对后再继续'],
-  ])('refreshes on queued BUSY and pauses once for “%s”', async (message, reason) => {
+  ])('formats non-retryable FAILED and pauses once for “%s”', async (message, reason) => {
     const { sendMessage, readSession, current } = activeSession()
     const get = useCodexHostSessionStore.getState
     readSession.mockResolvedValueOnce(settledView()).mockResolvedValue({
       success: true,
       value: { ...current, activeTurnId: 'other' },
     })
-    sendMessage.mockResolvedValueOnce({ success: false, error: { code: 'BUSY', message } })
+    sendMessage.mockResolvedValueOnce({ success: false, error: { code: 'FAILED', message } })
     await get().loadSession('th1')
     expect(get().outboxes.th1.pauseReason).toBe(reason)
     expect(get().outboxes.th1.dispatchId).toBeUndefined()
     expect(get().localSends.th1).toBeUndefined()
-    expect(readSession).toHaveBeenLastCalledWith({ sessionId: 'th1', recent: true })
-    expect(get().views.th1.activeTurnId).toBe('other')
+    expect(readSession).toHaveBeenCalledTimes(1)
     expect(sendMessage).toHaveBeenCalledTimes(1)
   })
 
