@@ -93,7 +93,7 @@ try {
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('.project-strip-item.active[data-project-path="' + project + '"]').waitFor()
-  const expectedTiles = ['默认能力','文件','交办','终端','浏览器','写作']
+  const expectedTiles = ['默认能力','文件','交办','终端','浏览器','前端','后端','写作']
   assert.deepEqual(await pinnedNames(page), expectedTiles)
   const bounds = await bar.boundingBox()
   const nav = bar.locator('.activity-nav')
@@ -499,7 +499,7 @@ try {
   await choose('文件')
   await checkPanelControls()
   await allButton.click()
-  for (const name of ['新建能力', '后台', '结构设计', '定时调度'])
+  for (const name of ['新建能力','前端','后端', '结构设计', '定时任务'])
     assert(await popup.getByRole('button', { name, exact: true }).isDisabled())
   await page.keyboard.press('Escape')
   await toggle.click()

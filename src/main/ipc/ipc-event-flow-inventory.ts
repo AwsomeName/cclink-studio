@@ -4,6 +4,7 @@ import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
 import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
+import { cloudServicesIpcEvents } from '../../shared/ipc/cloud-services'
 import { promotionTopicsIpcEvents } from '../../shared/promotion-topics'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
@@ -116,6 +117,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/features/hosts/HostsRuntime.tsx'],
     payloadBoundary: 'no-payload',
     evidenceTerms: ['onUsageChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: cloudServicesIpcEvents,
+    owner: 'CloudServices',
+    definitionFile: 'src/shared/ipc/cloud-services.ts',
+    definitionName: 'cloudServicesIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/cloud-services/cloud-store.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

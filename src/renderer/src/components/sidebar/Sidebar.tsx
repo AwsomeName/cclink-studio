@@ -1,3 +1,4 @@
+import { FrontendSidebar, BackendSidebar } from '../../features/hosting/HostingSidebar'
 import { promotionPanel } from '../../features/promotion/promotion-stages'
 import {
   runProjectCommand,
@@ -86,6 +87,10 @@ function getSidebarTitle(
   workspacePath: string | null,
 ): string {
   switch (activePanel) {
+    case 'frontend-hosting':
+      return '前端'
+    case 'backend-hosting':
+      return '后端'
     case 'workspace-home':
       return '工作台'
     case 'projects':
@@ -244,6 +249,13 @@ export function Sidebar(): React.ReactElement {
       {children}
     </div>
   )
+  if (
+    activeWorkspaceRef.kind === 'local' &&
+    (activePanel === 'frontend-hosting' || activePanel === 'backend-hosting')
+  ) {
+    const Panel = activePanel === 'frontend-hosting' ? FrontendSidebar : BackendSidebar
+    return renderSidebar(<Panel key={activeWorkspaceRef.path} root={activeWorkspaceRef.path} />)
+  }
   if (promotion)
     return renderSidebar(
       <PromotionSidebar stage={promotion.id} key={workspaceRefKey(activeWorkspaceRef)} />,

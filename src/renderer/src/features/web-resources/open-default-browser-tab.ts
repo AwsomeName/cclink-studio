@@ -20,6 +20,7 @@ export interface OpenWebAccountDraftTabResult {
 }
 
 export interface OpenDefaultBrowserTabOptions {
+  hostingEntryId?: string
   fromGlobalSearch?: boolean
   initialUrl?: string
   title?: string
@@ -168,6 +169,7 @@ async function openBrowserTab(
     fields = draftFields(allocation)
   }
   const tab = {
+    hostingEntryId: options.hostingEntryId,
     title: options.title?.trim() || '浏览器',
     initialUrl,
     workspaceRef,

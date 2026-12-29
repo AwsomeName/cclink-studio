@@ -108,7 +108,7 @@ describe('ActivityBar', () => {
       click(selector())
       return names
     }
-    const defaults = ['默认能力', '文件', '交办', '终端', '浏览器', '写作']
+    const defaults = ['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '写作']
     const optional = ['App 开发', '进度', '视频创作']
     expect(labels()).toEqual(defaults)
     click(button('全部'))
@@ -287,6 +287,9 @@ describe('ActivityBar', () => {
   })
 
   it('keeps a temporary tab capability when a terminal replaces its tab', async () => {
+    useUIStore.setState({
+      capabilities: { legacy: false, visible: [], order: [], hidden: ['backend-hosting'] },
+    })
     const previous = useTabStore.getState()
     const command = vi
       .spyOn(useCommandStore.getState(), 'executeCommand')
@@ -300,12 +303,12 @@ describe('ActivityBar', () => {
     try {
       await act(async () => root.render(<ActivityBar />))
       click(button('全部'))
-      click(popupButton('云服务'))
-      expect(selector().textContent).toBe('云服务')
+      click(popupButton('后端'))
+      expect(selector().textContent).toBe('后端')
       expect(openList().textContent).toContain('当前临时打开')
       click(popupButton('终端'))
       expect(command).toHaveBeenCalledWith('terminal.newTab', { source: 'toolbar' })
-      expect(selector().textContent).toBe('云服务')
+      expect(selector().textContent).toBe('后端')
       expect(document.querySelector('.activity-popup')).toBeNull()
       expect(useUIStore.getState().capabilities.visible).toEqual([])
     } finally {
@@ -317,10 +320,10 @@ describe('ActivityBar', () => {
     const previous = useTabStore.getState()
     try {
       await act(async () => root.render(<ActivityBar />))
-      expect(button('云服务')).toBeNull()
+      choose('后端')
       click(button('全部'))
-      click(popupButton('云服务'))
-      const tabs = useTabStore.getState().tabs.filter((t) => t.type === 'cloud-services')
+      click(popupButton('后端'))
+      const tabs = useTabStore.getState().tabs.filter((t) => t.type === 'backend-hosting')
       expect(tabs).toHaveLength(1)
       expect(tabs[0].workspaceRef).toEqual(workspace)
     } finally {
@@ -464,8 +467,8 @@ describe('ActivityBar', () => {
         '交办',
         '终端',
         '浏览器',
-        '应用',
-        '后台',
+        '前端',
+        '后端',
         '写作',
         '视频创作',
         '结构设计',
@@ -557,8 +560,8 @@ describe('ActivityBar', () => {
         '交办',
         '终端',
         '浏览器',
-        '应用',
-        '后台',
+        '前端',
+        '后端',
         '写作',
         '视频创作',
         '结构设计',
@@ -608,8 +611,17 @@ describe('ActivityBar', () => {
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
     const grid = document.querySelector('.cap-directory section')!
-    expect(grid.querySelectorAll('button[data-capability]')).toHaveLength(6)
-    for (const id of ['default', 'files', 'handoffs', 'new-terminal', 'browser', 'writing'])
+    expect(grid.querySelectorAll('button[data-capability]')).toHaveLength(8)
+    for (const id of [
+      'default',
+      'files',
+      'handoffs',
+      'new-terminal',
+      'browser',
+      'frontend-hosting',
+      'backend-hosting',
+      'writing',
+    ])
       expect(grid.querySelector(`button[data-capability="${id}"]`)).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()
@@ -647,9 +659,9 @@ describe('ActivityBar', () => {
     }
   })
   it.each([
-    ['workspace-apps', '应用'],
-    ['workspace-services', '后台'],
-    ['workspace-frontend', '应用'],
+    ['frontend-hosting', '前端'],
+    ['backend-hosting', '后端'],
+    ['workspace-frontend', '前端'],
   ] as const)(
     'shows a single current capability when leaving %s for a work mode',
     async (type, label) => {
@@ -730,7 +742,7 @@ describe('ActivityBar', () => {
     expect(
       [...grid.querySelectorAll('button')].slice(0, 4).map((b) => b.dataset.capability),
     ).toEqual(['default', 'browser', 'files', 'handoffs'])
-    expect(button('后台')).toBeTruthy()
+    expect(button('后端')).toBeTruthy()
     expect(button('写作')).toBeNull()
     const toggle = selector()
     click(toggle)
@@ -912,9 +924,7 @@ describe('ActivityBar', () => {
       click(button('全部'))
       for (const name of promotionNames) expect(popupButton(name).disabled).toBe(false)
       const note = document.querySelector('.activity-popup .remote-tools-note')?.textContent
-      expect(note).toBe(
-        '本地交办、App 开发、应用、后台、云服务、自定义能力、定时任务需要本地项目。',
-      )
+      expect(note).toBe('本地交办、App 开发、前端、后端、自定义能力、定时任务需要本地项目。')
       const createBtn = document.querySelector<HTMLButtonElement>('.activity-popup .cap-new')!
       expect(createBtn.disabled).toBe(true)
       expect(createBtn.title).toBe('此工作空间不支持创建能力')
@@ -927,7 +937,7 @@ describe('ActivityBar', () => {
       expect(popupHandoffs.textContent).toContain('远程项目暂不支持运行本地交办')
       expect(lockedButtons.some((el) => el.textContent?.includes('项目 Bot'))).toBe(false)
 
-      for (const name of ['App 开发', '应用', '结构设计', '后台', '云服务', '定时任务']) {
+      for (const name of ['App 开发', '前端', '结构设计', '后端', '定时任务']) {
         const item = popupButton(name)
         expect(item.disabled).toBe(true)
         expect(item.title).toBe('需要本地项目')

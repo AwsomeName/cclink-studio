@@ -118,3 +118,18 @@ it('places recommended App development second without overriding the next drag o
     ),
   ).toEqual(['workspace-home', 'progress', 'files'])
 })
+
+it('merges legacy hosting placements with explicit pins taking precedence', () => {
+  const next = readCapabilities({
+    order: ['services', 'files', 'apps', 'cloud-services'],
+    visible: ['cloud-services'],
+    hidden: ['services', 'apps'],
+  })
+  expect(next).toEqual({
+    legacy: false,
+    order: ['backend-hosting', 'files', 'frontend-hosting'],
+    visible: ['backend-hosting'],
+    hidden: ['frontend-hosting'],
+  })
+  expect(readCapabilities(next)).toEqual(next)
+})

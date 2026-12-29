@@ -200,7 +200,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     ])
     expect(getFeatureLabels()).not.toContain('个性化')
     await openDirectory()
-    for (const label of ['应用', '后台'])
+    for (const label of ['前端', '后端'])
       expect(document.querySelector(`.cap-popup [aria-label="${label}"]`)).toBeTruthy()
   })
 })

@@ -1,4 +1,5 @@
 import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
+import { projectFrontendsIpc } from '../../shared/ipc/project-frontends'
 import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
 import { hostsIpc } from '../../shared/ipc/hosts'
 import { localCaptureIpc } from '../../shared/ipc/local-capture'
@@ -402,6 +403,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
       'src/main/codexhost/codexhost-workspace-ipc.ts',
       'src/main/codexhost/codexhost-session-ipc.ts',
     ],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'ProjectFrontends',
+    definitionFile: 'src/shared/ipc/project-frontends.ts',
+    definitionName: 'projectFrontendsIpc',
+    definitions: projectFrontendsIpc,
+    handlerFiles: ['src/main/project-frontends/project-frontends-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

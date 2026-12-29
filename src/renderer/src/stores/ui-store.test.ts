@@ -19,6 +19,23 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it.each([
+    ['apps', 'frontend-hosting'],
+    ['workspace-apps', 'frontend-hosting'],
+    ['services', 'backend-hosting'],
+    ['workspace-services', 'backend-hosting'],
+    ['cloud-services', 'backend-hosting'],
+  ])('restores the %s panel and order together', (id, panel) => {
+    const restored = normalizeWorkspaceLayout(
+      { activePanel: id, capabilities: { order: [id, 'writing'], visible: [id] } },
+      'project',
+    )
+    expect(restored).toMatchObject({
+      activePanel: panel,
+      capabilities: { order: [panel, 'writing'], visible: [panel] },
+    })
+    expect(normalizeWorkspaceLayout(restored, 'project')).toEqual(restored)
+  })
   it('normalizes retired publishing preferences once, without pinning replacement capabilities', () => {
     const old = 'article-publishing'
     const layout = normalizeWorkspaceLayout(

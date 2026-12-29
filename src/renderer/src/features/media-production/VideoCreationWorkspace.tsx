@@ -1,13 +1,10 @@
+import { boundConversationId } from '../../utils/conversation-workspace'
 import { getWorkspaceOwnerRevision } from '../../utils/workspace-state'
 import { useAgentStore } from '../../stores/agent-store'
 import { belongsToProject } from '../agent-conversations/project-conversations'
 import { useBoundTabAgent } from '../agent-conversations/use-bound-tab-agent'
 import { setVideoRechecking, type VideoContext } from '../agent-conversations/bound-tab-context'
-import {
-  sameWorkspaceIdentity,
-  workspaceRefKey,
-  type LocalWorkspaceRef,
-} from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, type LocalWorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 
 import { VideoEditor } from './VideoEditor'
@@ -25,11 +22,7 @@ import { registerMediaProjectDraft } from './media-project-draft-registry'
 import './video-creation.css'
 
 export async function videoConversationId(ref: LocalWorkspaceRef, projectId: string) {
-  const data = JSON.stringify([workspaceRefKey(ref), projectId])
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
-  return (
-    'video-' + Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
-  )
+  return boundConversationId(ref, 'video', projectId)
 }
 
 function normalizeProject(project: MediaProject): MediaProject & { narration: NarrationScript } {

@@ -18,7 +18,7 @@ import {
 import type { Tab } from '../../types'
 import { publishingTabConversation } from '../article-publishing/article-publishing-tab'
 import { selectBrowserTabConversationTask } from './browser-task-binding'
-import { useBoundTab, type VideoContext } from './bound-tab-context'
+import { useBoundTab, type Binding, type VideoContext } from './bound-tab-context'
 import {
   isOrdinaryConversation,
   lastOrdinaryConversation,
@@ -44,7 +44,7 @@ function kindOf(tab?: Tab) {
 }
 
 // Remember O across any number of bound tabs. Only the active workbench restores O.
-export function useBoundTabNavigation(tab?: Tab) {
+export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const committing = useWorkspaceStore((s) => s.committing)
   const generation = useWorkspaceStore((s) => s.generation)
@@ -62,7 +62,7 @@ export function useBoundTabNavigation(tab?: Tab) {
     remember()
     return useBoundTab.subscribe(remember)
   }, [])
-  const kind = kindOf(tab)
+  const kind = hosting ?? kindOf(tab)
   const tabId = tab?.id
   const type = tab?.type
   // A work form has no session. Saved work selects its own session asynchronously
@@ -78,7 +78,7 @@ export function useBoundTabNavigation(tab?: Tab) {
     const state = useAgentStore.getState()
     const selected = selectedProjectConversation(state, workspace, undefined)
     if (kind) {
-      if (kind === '视频工程') {
+      if (hosting || kind === '视频工程') {
         const ui = useUIStore.getState()
         if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
         ui.showAgentChat()
@@ -111,7 +111,7 @@ export function useBoundTabNavigation(tab?: Tab) {
     const next = available.find((c) => c.id === ordinary) ?? available[0]
     if (next) selectProjectConversation(workspace, undefined, next.id)
     else createProjectConversation(workspace)
-  }, [workspace, generation, committing, tabId, type, kind, ownsSession])
+  }, [workspace, generation, committing, tabId, type, kind, ownsSession, hosting])
 }
 
 const restoring = new Map<string, Promise<void>>()
@@ -123,6 +123,8 @@ interface Options {
   error?: string
   reload?: () => void
   pending?: boolean
+  contextHeader?: Binding['contextHeader']
+  hosting?: Binding['hosting']
   video?: () => VideoContext | undefined
 }
 export function useBoundTabAgent({
@@ -133,6 +135,8 @@ export function useBoundTabAgent({
   error,
   reload,
   video,
+  hosting,
+  contextHeader,
   pending,
 }: Options) {
   const owner = useWorkspacePersistenceStore((s) => s.ownerKey)
@@ -166,7 +170,12 @@ export function useBoundTabAgent({
     const leave = () => {
       if (!current() || interrupted.current) return
       interrupted.current = true
-      useBoundTab.setState({ phase: 'left', error: undefined, video: undefined })
+      useBoundTab.setState({
+        phase: 'left',
+        error: undefined,
+        video: undefined,
+        hosting: undefined,
+      })
     }
     const base = {
       tabId,
@@ -174,6 +183,8 @@ export function useBoundTabAgent({
       leave,
       workspacePath: ref.path,
       current,
+      hosting,
+      contextHeader,
       retry: () => {
         if (current()) {
           if (error) reload?.()
@@ -240,7 +251,7 @@ export function useBoundTabAgent({
         agent.renameConversation(id, title)
       if (!current() || interrupted.current) return
       if (!selectProjectConversation(ref, undefined, id)) throw Error('未能恢复专属会话')
-      useBoundTab.setState({ ...base, phase: 'ready', video }, true)
+      useBoundTab.setState({ ...base, phase: 'ready', video, hosting }, true)
     }
     void bind().catch((e) => fail(e instanceof Error ? e.message : String(e)))
     return () => {
@@ -261,6 +272,8 @@ export function useBoundTabAgent({
     error,
     reload,
     video,
+    hosting,
+    contextHeader,
     pending,
     attempt,
   ])
@@ -274,7 +287,7 @@ registerAgentPanelSurface({
     const center = useUIStore((s) => s.agentPanelMode === 'center')
     const binding = useBoundTab()
     const selected = useAgentStore((s) => s.activeConversationId)
-    const kind = kindOf(tab)
+    const kind = binding?.tabId === tab?.id && binding?.hosting ? '托管' : kindOf(tab)
     if (center || !kind || !tab) return null
     const bound = binding?.tabId === tab.id && binding.current() ? binding : null
     if (bound?.phase === 'left') return null
@@ -291,6 +304,14 @@ registerAgentPanelSurface({
       (kind === '视频工程' && !video)
     )
       return () => <p className="project-panel-empty">正在核对{kind}专属会话…</p>
+    const Header = bound?.contextHeader
+    if (Header)
+      return (standard) => (
+        <div className="bound-video-agent">
+          <Header />
+          {standard}
+        </div>
+      )
     if (!video) return null
     return (standard) => (
       <div className="bound-video-agent">

@@ -1,7 +1,7 @@
 import { authorizeCloudRequest } from '../agent-core/tools/run-access'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
 import { MemoryAccount } from '../personal-memory/cloudflare'
-import { observe } from './observability'
+import { hostingProvider } from './backend-hosting-provider'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { z } from 'zod'
@@ -21,8 +21,8 @@ import {
 } from '../../shared/ipc/cloud-services'
 import type { CredentialService } from '../credentials/credential-service'
 import type { DataAndCloudDeclarativeSettings } from '../../shared/settings-declarative-schema'
-import { Cloudflare, CloudError, pagesEnvironment, reason } from './provider'
-import { Actions, workspaceRepo } from './workflow'
+import { CloudError, pagesEnvironment, reason } from './provider'
+import { workspaceRepo } from './workflow'
 
 const prefix = 'extension:cloudflare:'
 const rowSchema = z.strictObject({
@@ -64,24 +64,24 @@ function assertCurrent(scope: CloudScope) {
 export class CloudService {
   private queue = Promise.resolve()
   private tickets = new Map<string, Ticket>()
-  private readonly changeListeners = new Set<() => void>()
+  private readonly changeListeners = new Set<(root: string) => void>()
   constructor(
     private file: string,
     private credentials: Credentials,
     private repo = workspaceRepo,
   ) {}
 
-  onDidChange(listener: () => void): () => void {
+  onDidChange(listener: (root: string) => void): () => void {
     this.changeListeners.add(listener)
     return () => {
       this.changeListeners.delete(listener)
     }
   }
 
-  private notifyChanged(): void {
+  private notifyChanged(root: string): void {
     for (const listener of this.changeListeners) {
       try {
-        listener()
+        listener(root)
       } catch (error) {
         console.warn('[CloudService] 变更监听器异常:', error)
       }
@@ -101,7 +101,7 @@ export class CloudService {
       throw new CloudError('storage', '云服务记录无法读取，已停止写入')
     }
   }
-  private async persist(rows: Row[], notify = true) {
+  private async persist(rows: Row[], root?: string) {
     const tmp = this.file + '.' + randomUUID()
     try {
       await writeFile(tmp, JSON.stringify(fileSchema.parse({ version: 1, rows })), {
@@ -113,7 +113,7 @@ export class CloudService {
       await unlink(tmp).catch(() => {})
       throw new CloudError('storage', '云服务记录保存失败，请检查磁盘和权限')
     }
-    if (notify) this.notifyChanged()
+    if (root) this.notifyChanged(root)
   }
 
   toDeclarativeBindings(): Promise<DataAndCloudDeclarativeSettings['cloudBindings']> {
@@ -186,7 +186,7 @@ export class CloudService {
         }
       })
 
-      await this.persist(nextRows, false)
+      await this.persist(nextRows)
       return true
     })
     this.queue = run.then(
@@ -237,17 +237,15 @@ export class CloudService {
   memoryAccount(account: string) {
     return new MemoryAccount(account, () => this.token(account))
   }
-  private cf(account: string) {
-    return new Cloudflare(account, this.token(account))
-  }
-  private github(repository: string) {
+  private readonly provider = hostingProvider('cloudflare')
+  private githubToken() {
     const token = this.credentials.resolveCredential('git:github')?.token
     if (!token)
       throw new CloudError(
         'github',
         '请先在「Git 备份」中配置 GitHub，部署需目标仓库 Actions 写入和内容读取权限',
       )
-    return new Actions(repository, token)
+    return token
   }
   private revision(account: string) {
     return JSON.stringify(
@@ -268,7 +266,7 @@ export class CloudService {
           throw new CloudError('token', '请填写 Token，更换已验证的密钥须先验证')
         const fields: Record<string, string> = { alias: input.alias, token }
         if (input.verify) {
-          const check = await new Cloudflare(input.account, token).discover(true)
+          const check = await this.provider.verify(input.account, token)
           fields.verified = new Date().toISOString()
           fields.access = check.access.join(',')
           warnings.push(...check.warnings)
@@ -324,18 +322,26 @@ export class CloudService {
           accounts: this.accounts(rows.filter((r) => r.root === root)),
           items: rows
             .filter((r) => r.root === root)
-            .map(({ binding, last, history }) => ({ ...binding, last, history })),
+            .map(({ binding, last, history }) => ({
+              ...binding,
+              platform: this.provider.descriptor.platform,
+              last,
+              history,
+            })),
           ...extra,
         }
       }
       if (input.action === 'list') return view()
       if (input.action === 'discover') {
-        const { resources, warnings } = await this.cf(input.account).discover()
+        const { resources, warnings } = await this.provider.discover(
+          input.account,
+          this.token(input.account),
+        )
         return view({ resources, warnings })
       }
       if (input.action === 'bind' || input.action === 'pipeline') {
         const target = input.target
-        const cf = this.cf(target.account)
+        const token = this.token(target.account)
         if (
           rows.some(
             (r) =>
@@ -350,14 +356,18 @@ export class CloudService {
         const repository =
           target.pipeline || input.action === 'pipeline' ? await this.repo(root) : undefined
         if (repository) {
-          const { pipeline } = await this.github(repository).match(target)
+          const { pipeline } = await this.provider.matchRelease(
+            repository,
+            this.githubToken(),
+            target,
+          )
           if (input.action === 'pipeline') return view({ pipeline })
         }
-        const last = await cf.inspect(target)
+        const { observation: last } = await this.provider.inspect(target, token)
         await scope.checkOrigin()
         assertCurrent(scope)
         rows.push({ root, directory, binding: { ...target, id: randomUUID() }, last, history: [] })
-        await this.persist(rows)
+        await this.persist(rows, root)
         return view()
       }
       const ticket = input.action === 'deploy' ? this.tickets.get(input.ticket) : undefined
@@ -369,9 +379,9 @@ export class CloudService {
       const op = row.history[0]
       if (input.action === 'logs' || input.action === 'usage') {
         const token = this.token(b.account)
-        await this.cf(b.account).assertResource(b)
-        assertCurrent(scope)
-        const metrics = await observe(b, token, input.action)
+        const metrics = await this.provider.observe(b, token, input.action, () =>
+          assertCurrent(scope),
+        )
         if (this.token(b.account) !== token)
           throw new CloudError('disconnected', '连接已更换，请刷新')
         return view({ metrics })
@@ -380,28 +390,30 @@ export class CloudService {
         if (pending(op)) throw new CloudError('pending', '请先核验原部署')
         for (const [key, t] of this.tickets) if (t.binding.id === b.id) this.tickets.delete(key)
         rows.splice(rows.indexOf(row), 1)
-        await this.persist(rows)
+        await this.persist(rows, root)
         return view()
       }
-      const cf = this.cf(b.account)
+      const token = this.token(b.account)
       if (input.action === 'versions') {
         if (b.kind !== 'Worker') throw new CloudError('kind', '仅 Worker 支持回滚')
-        row.last = await cf.inspect(b)
-        return view({ versions: cf.history })
+        const inspection = await this.provider.inspect(b, token)
+        row.last = inspection.observation
+        return view({ versions: inspection.versions })
       }
       if (input.action === 'status') {
         const warnings: string[] = []
-        row.last = await cf.inspect(b, op)
+        const inspection = await this.provider.inspect(b, token, op)
+        row.last = inspection.observation
         if (b.pipeline && pending(op)) {
           try {
-            await this.github(b.pipeline.repository).follow(b.pipeline, op, cf.receipt, row.last)
+            await this.provider.follow(this.githubToken(), b.pipeline, op, inspection)
           } catch (e) {
             warnings.push(reason(e))
           }
         }
         await scope.checkOrigin()
         assertCurrent(scope)
-        await this.persist(rows)
+        await this.persist(rows, root)
         return view({ warnings })
       }
       if (
@@ -411,16 +423,17 @@ export class CloudService {
       )
         throw new CloudError('blocked', '服务仅查看或已有未决部署，请先核验')
       const revision = this.revision(b.account)
-      const actions = this.github(await this.repo(root))
-      const { sha, supportsRollback } = await actions.match(b)
-      const live = await cf.inspect(b)
+      const repository = await this.repo(root)
+      const githubToken = this.githubToken()
+      const { sha, supportsRollback } = await this.provider.matchRelease(repository, githubToken, b)
+      const { observation: live, versions } = await this.provider.inspect(b, token)
       if (!live.version || live.traffic !== 100)
         throw new CloudError('traffic', '需确认当前 Worker 有唯一的 100% 流量版本')
       const version = live.version
       const rollback = input.action === 'review' ? input.rollback : ticket?.rollback
       if (rollback && !supportsRollback)
         throw new CloudError('unsupported', '请先按新版工作流样例接入 rollback 输入和回滚步骤')
-      if (rollback && !cf.history.some((v) => v.version === rollback))
+      if (rollback && !versions.some((v) => v.version === rollback))
         throw new CloudError('version', '请选择该 Worker 当前可核对的历史全量版本')
       assertCurrent(scope)
       const now = Date.now()
@@ -477,7 +490,7 @@ export class CloudService {
       }
       row.history = [operation, ...row.history].slice(0, 20)
       // Journal before sending. A lost response must never cause a second POST.
-      await this.persist(rows)
+      await this.persist(rows, root)
       try {
         await scope.checkOrigin()
         assertCurrent(scope)
@@ -485,12 +498,12 @@ export class CloudService {
       } catch (e) {
         operation.phase = 'failed'
         operation.result = '未提交'
-        await this.persist(rows)
+        await this.persist(rows, root)
         throw e
       }
       const warnings: string[] = []
       try {
-        operation.run = await actions.dispatch(b.pipeline, operation, version)
+        operation.run = await this.provider.dispatch(githubToken, b.pipeline, operation, version)
         operation.phase = 'queued'
       } catch (e) {
         if (
@@ -502,7 +515,7 @@ export class CloudService {
         }
         warnings.push(reason(e))
       }
-      await this.persist(rows)
+      await this.persist(rows, root)
       return view({ warnings })
     })
   }

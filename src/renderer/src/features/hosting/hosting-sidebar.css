@@ -1,0 +1,67 @@
+.hosting-sidebar {
+  padding: 8px;
+  overflow: auto;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.hosting-sidebar h3 {
+  font-size: 12px;
+  margin: 14px 6px 8px;
+  color: var(--text-secondary);
+}
+.hosting-sidebar :is(button, input, select) {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+.hosting-sidebar :is(input, select) {
+  border-color: var(--border-color);
+  margin-bottom: 5px;
+}
+.hosting-sidebar button {
+  cursor: pointer;
+}
+.hosting-sidebar button:hover {
+  background: var(--bg-hover);
+}
+.hosting-sidebar button[aria-pressed='true'] {
+  background: rgba(59, 130, 246, 0.17);
+  color: var(--text-primary);
+}
+.hosting-sidebar small {
+  display: block;
+  opacity: 0.75;
+  margin-top: 4px;
+}
+
+.hosting-sidebar .hosting-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.hosting-actions button + button {
+  width: auto;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+.hosting-sidebar summary {
+  cursor: pointer;
+  margin: 10px 6px;
+}
+.hosting-sidebar form {
+  border: 1px solid var(--border-color);
+  padding: 8px;
+  border-radius: 6px;
+}
+.hosting-sidebar button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.hosting-sidebar [role='alert'] {
+  color: var(--error, #e58476);
+}

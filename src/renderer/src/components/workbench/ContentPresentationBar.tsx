@@ -1,3 +1,4 @@
+import { useUIStore } from '../../stores/ui-store'
 import { useTabStore } from '../../stores/tab-store'
 import type { Tab } from '../../types'
 import { contentPresentation } from '../../utils/content-presentation'
@@ -64,7 +65,39 @@ export function OpenAsSelect({
 }
 /** Browser toolbar slot: only rendered when the page has a real alternative (local HTML source). */
 export function BrowserOpenAs({ tab }: { tab: Tab }): React.ReactElement | null {
+  const hosting = useUIStore((s) => s.activePanel === 'frontend-hosting')
   const presentation = contentPresentation(tab)
+  if (
+    tab.hostingNarrow ||
+    (hosting && (tab.hostingEntryId || presentation?.options.some((o) => o.id === 'source')))
+  )
+    return (
+      <>
+        {presentation?.options.some((o) => o.id === 'source') && (
+          <button className="page-bar-button" onClick={() => openAs(tab, 'source')}>
+            源码
+          </button>
+        )}
+        {tab.filePath && (
+          <button
+            className="page-bar-button"
+            onClick={() => void window.cclinkStudio.fs.revealLocalPath(tab.filePath!)}
+          >
+            定位文件
+          </button>
+        )}
+        <button
+          className="page-bar-button"
+          title="仅切换预览宽度，不模拟设备"
+          aria-pressed={!!tab.hostingNarrow}
+          onClick={() =>
+            useTabStore.getState().setHostingBrowser(tab.id, { hostingNarrow: !tab.hostingNarrow })
+          }
+        >
+          {tab.hostingNarrow ? '桌面' : '窄屏'}
+        </button>
+      </>
+    )
   if (!presentation || presentation.options.length < 2) return null
   return <OpenAsSelect tab={tab} presentation={presentation} />
 }

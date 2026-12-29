@@ -4,6 +4,8 @@
 
 Studio 是本地优先的桌面工作台。本地能力免费、免登录。CCLink 托管远程服务按需连接，自有 CodexHost 单独配对。查阅功能时先区分代码支持、平台条件和真人验收范围。
 
+[项目托管](design/auto-hosting-2026-12-29/product-logic.md) · [Cloudflare 操作与核验](features/cloud-services.md) · [一期工程验证记录](design/auto-hosting-2026-12-29/engineering-checks.md)
+
 ## 第一次参与开发
 
 1. 阅读[项目协作规则](../AGENTS.md)和[架构宪法](architecture.md#架构宪法)，确定状态归属、失败降级和授权边界。

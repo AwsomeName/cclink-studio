@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, realpath, rm, writeFile, readFile, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sidebarEntry, selectCapability } from './sidebar-entry-lib.mjs'
+import { selectHosting, selectCapability } from './sidebar-entry-lib.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'project-app-')))
@@ -71,7 +71,7 @@ try {
   const resumeApp = async () => {
     await selectCapability(page, '默认能力')
     await page.getByRole('group', { name: '项目首页工具栏' }).waitFor()
-    await (await sidebarEntry(page, '应用')).click()
+    await selectHosting(page,'frontend')
     await page
       .locator('.hosting-page article')
       .filter({ hasText: '项目自定义应用' })
@@ -105,6 +105,7 @@ try {
   await page.keyboard.press('Escape')
   await settings(folder)
   assert.equal(await toolbar.count(), 0)
+  await page.locator('details.project-app-choice:not([open]) summary').click()
   await click('添加空白模板并预览')
   await click('确认启用此版本')
   await page.locator('.custom-status').waitFor()
@@ -173,7 +174,10 @@ try {
   await s.close()
   git(imported, 'remote', 'set-url', 'origin', 'https://fixture.invalid/other.git')
   await launch()
-  await resumeApp()
+  await page.locator('.project-strip-item.active[data-project-path="' + imported + '"]').waitFor()
+  // The new origin invalidates approval. The sidebar still opens the existing review surface.
+  await selectHosting(page, 'frontend')
+  await page.locator('.hosting-sidebar').getByRole('button', {name:'项目自定义应用',exact:true}).click()
   await page
     .locator('.custom-empty')
     .getByText(/other\.git/)
@@ -199,11 +203,11 @@ try {
   await writeFile(doc, original.replace('2026-12-21', 'invalid-date'))
   await selectCapability(page, '默认能力')
   await page.locator('.ph-host [role=alert]').filter({ hasText: '首页读取失败' }).waitFor()
-  await (await sidebarEntry(page, '应用')).click()
+  await selectHosting(page,'frontend')
   await page.locator('.hosting-page article').filter({ hasText: '项目自定义应用' }).waitFor()
   await writeFile(doc, original)
   await writeFile(join(imported, 'studio.apps.json'), '{}')
-  await (await sidebarEntry(page, '后台')).click()
+  await selectHosting(page,'local')
   await page.locator('.hosting-page [role=alert]').first().waitFor()
   await selectCapability(page, '默认能力')
   await page.locator('.ph-host').getByText('示例项目主页', { exact: true }).first().waitFor()

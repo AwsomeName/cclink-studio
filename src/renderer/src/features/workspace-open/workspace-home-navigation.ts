@@ -1,3 +1,5 @@
+import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { useFixedSpacesStore } from './fixed-spaces-state'
 import {
   isHostsWorkspace,
   isHubWorkspace,
@@ -59,12 +61,10 @@ export function showWorkspaceHome(
     if (home) activateTab(home.id)
     return true
   }
-  const snapshot = useWorkspaceStore.getState().settingsSnapshot
   if (
     section === 'personalization' &&
     ref.kind === 'local' &&
-    snapshot?.workspacePath === ref.path &&
-    snapshot.customSpace
+    !isFixedSpacePath(useFixedSpacesStore.getState().spaces, ref.path)
   ) {
     openHosting(ref.path, 'apps')
     return true

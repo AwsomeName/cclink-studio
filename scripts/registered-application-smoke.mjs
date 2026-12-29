@@ -1,6 +1,6 @@
 // Point LOCAL_APP_FIXTURE at a trusted checkout with installed dependencies and a production build.
 // Only the system job lookup is simulated. No real launch agents, data directories or .env files.
-import { selectCapability } from './sidebar-entry-lib.mjs'
+import { selectHosting, selectCapability } from './sidebar-entry-lib.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
 import {
@@ -189,14 +189,14 @@ async function run() {
   await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).first().click()
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
   const openRegistered = async () => {
-    await selectCapability(page, '应用')
+    await selectHosting(page, 'frontend')
     await page
       .locator('.hosting-page article')
       .filter({ hasText: '本机管理后台' })
       .getByRole('button', { name: /^(打开|返回应用)$/ })
       .click()
   }
-  await selectCapability(page, '后台')
+  await selectHosting(page, 'local')
   await page.locator('.hosting-page article').filter({ hasText: '系统管理 · 仅连接' }).waitFor()
   assert.equal(await page.locator('.hosting-page').getByText('停止', { exact: true }).count(), 0)
   await openRegistered()
@@ -238,7 +238,7 @@ async function run() {
         .filter((p) => p.url().startsWith('https://studio-local-')).length,
       1,
     )
-    await selectCapability(page, '后台')
+    await selectHosting(page, 'local')
     await page
       .locator('.hosting-page')
       .getByText(/系统管理 · 仅连接/)
@@ -286,7 +286,7 @@ async function run() {
   )
   console.log('PASS original login, add item, batch, note and independent readback')
   await selectCapability(page, '默认能力')
-  await selectCapability(page, '应用')
+  await selectHosting(page, 'frontend')
   const hosting = page.locator('.hosting-page')
   await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
   await hosting.getByLabel('前端名称').fill('运营看板')
@@ -322,10 +322,10 @@ async function run() {
       .filter((p) => p.url().startsWith('studio-personal://')).length,
     1,
   )
-  await selectCapability(page, '后台')
+  await selectHosting(page, 'local')
   await hosting.getByText('后台服务', { exact: true }).waitFor()
   assert.equal(await hosting.getByText('＋ 添加前端').count(), 0)
-  await selectCapability(page, '应用')
+  await selectHosting(page, 'frontend')
   await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
   await hosting.getByLabel('前端名称').fill('版本看板')
   await hosting.getByText('创建并预览').click()
@@ -356,7 +356,7 @@ async function run() {
   await page.locator('.hosting-preview').getByText('运营看板', { exact: true }).waitFor()
   console.log('PASS separate frontend origins, scoped panels and unchanged default')
   if (process.env.HOSTING_SHOTS) {
-    await selectCapability(page, '应用')
+    await selectHosting(page, 'frontend')
     await hosting.getByText('运营看板', { exact: true }).waitFor()
     await page.screenshot({ path: join(process.env.HOSTING_SHOTS, 'hosting-live.png') })
   }
@@ -385,10 +385,10 @@ async function run() {
   await studio.pickDirectory(secondProject)
   await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).first().click()
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
-  await selectCapability(page, '后台')
+  await selectHosting(page, 'local')
   await hosting.getByText('暂无可用的托管服务。').waitFor()
   assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
-  await selectCapability(page, '应用')
+  await selectHosting(page, 'frontend')
   await hosting.getByText(/还没有自定义前端/).waitFor()
   assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
   await waitFor(

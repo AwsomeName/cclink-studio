@@ -1,16 +1,18 @@
+import { publishCloud, useCloudSnapshot } from './cloud-store'
+import type { HostingTarget } from '@shared/backend-hosting'
+import { openHosting } from '../personal-app/hosting-navigation'
 import { CloudInsights } from './CloudInsights'
 import { askCloudAgent, useCloudLink } from './CloudProposal'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useEffect, useState, useRef, useCallback } from 'react'
 import {
   pending,
-  type CloudSnapshot,
   type CloudWorkspaceInput,
   type Review,
   type CloudItem,
   type Deployment,
 } from '@shared/ipc/cloud-services'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { waitForSettingsNavigationIdle, useAppPageStore } from '../../stores/app-page-store'
 import { IconCloud } from '../../components/common/Icons'
 import { AddService, TargetDetails, environment } from './AddService'
 import './cloud-services.css'
@@ -67,24 +69,43 @@ function History({ item }: { item: CloudItem }) {
     </section>
   )
 }
-export function CloudPage({ root }: { root: string }) {
+export function CloudPage({ root, target }: { root: string; target?: HostingTarget }) {
   const page = useAppPageStore((s) => s.page)
-  const [data, update] = useState<CloudSnapshot>({ items: [], accounts: [] })
-  const [selected, select] = useState('')
+  const data = useCloudSnapshot(root)
+  const generation = useWorkspaceStore((s) => s.generation)
+  const cloud = target?.platform === 'cloudflare' ? target : undefined
+  const selected = cloud?.id
+  const select = (id?: string) => openHosting(root, { platform: 'cloudflare', id })
   const [view, show] = useState<
     'list' | 'add' | 'remove' | 'history' | 'logs' | 'usage' | 'versions'
-  >('list')
+  >(cloud?.add ? 'add' : 'list')
   const [review, setReview] = useState<Review>()
-  const [filter, filterBy] = useState('all')
+  const dispatched = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!review) return
+    return () => {
+      if (dispatched.current !== review.ticket)
+        void window.cclinkStudio.cloudServices
+          .workspace(root, { action: 'cancel', ticket: review.ticket })
+          .catch(() => {})
+    }
+  }, [review, root])
   const [busy, setBusy] = useState(false)
   const [message, notify] = useState('')
   const [loaded, ready] = useState(false)
   const [verified, mark] = useState('')
   const [resume, resumeAt] = useState('')
   const epoch = useRef(0)
-  const returning = useRef(false)
-  const visible = data.items.filter((b) => filter === 'all' || b.environment === filter)
-  const item = visible.find((b) => b.id === selected) ?? visible[0]
+  const verifiedAccount = useCloudLink((s) =>
+    s.resume?.root === root && s.resume.generation === generation ? s.resume : undefined,
+  )
+  useEffect(() => {
+    if (!verifiedAccount || !loaded || busy || page !== 'workbench') return
+    useCloudLink.setState({ resume: undefined })
+    show('add')
+    resumeAt(verifiedAccount.account)
+  }, [verifiedAccount, loaded, busy, page])
+  const item = selected ? data.items.find((i) => i.id === selected) : data.items[0]
   const account = data.accounts.find((a) => a.account === item?.account)
   const connected = !!account?.verified
   const operation = item?.history[0]
@@ -98,13 +119,19 @@ export function CloudPage({ root }: { root: string }) {
       notify('')
       try {
         const result = await window.cclinkStudio.cloudServices.workspace(root, input)
-        if (epoch.current !== n) return
+        if (epoch.current !== n) {
+          if (input.action === 'review' && result.ok && result.value.review)
+            void window.cclinkStudio.cloudServices
+              .workspace(root, { action: 'cancel', ticket: result.value.review.ticket })
+              .catch(() => {})
+          return
+        }
         if (!result.ok) {
           notify(result.error)
           mark('')
           return
         }
-        update(result.value)
+        publishCloud(root, generation, result.value)
         ready(true)
         notify(result.value.warnings?.join(' · ') ?? '')
         if (input.action === 'status') mark(input.id)
@@ -118,11 +145,10 @@ export function CloudPage({ root }: { root: string }) {
         if (epoch.current === n) setBusy(false)
       }
     },
-    [root],
+    [root, generation],
   )
   useEffect(() => {
-    if (page === 'workbench' && !returning.current) void call({ action: 'list' })
-    returning.current = false
+    if (page === 'workbench') void call({ action: 'list' })
     return () => {
       epoch.current++
       mark('')
@@ -131,7 +157,6 @@ export function CloudPage({ root }: { root: string }) {
   }, [call, page])
   const id = item?.id
   const details = view !== 'remove' && view !== 'add'
-  const generation = useWorkspaceStore((s) => s.generation)
   const link = useCloudLink((s) =>
     s.request?.root === root && s.request.generation === generation ? s.request : undefined,
   )
@@ -152,12 +177,14 @@ export function CloudPage({ root }: { root: string }) {
           if (token !== epoch.current) return
           setBusy(false)
           const found = response.ok ? response.value.review : undefined
-          if (!found || found.ticket !== link.ticket) {
+          if (
+            !found ||
+            found.ticket !== link.ticket ||
+            (selected && found.binding.id !== selected)
+          ) {
             notify('Agent 提案已失效，请重新发起')
             return
           }
-          filterBy('all')
-          select(found.binding.id)
           setReview(found)
           notify('')
         },
@@ -169,7 +196,7 @@ export function CloudPage({ root }: { root: string }) {
         },
       )
     // The request is consumed once. Dispatch still rechecks workspace generation and binding.
-  }, [link, root, page, busy, loaded, details, review])
+  }, [link, root, page, busy, loaded, details, review, selected])
   useEffect(() => {
     if (
       page === 'workbench' &&
@@ -197,14 +224,13 @@ export function CloudPage({ root }: { root: string }) {
       message
     )
       return
-    const timer = setTimeout(() => void call({ action: 'status', id }), 8000)
-    return () => clearTimeout(timer)
+    const timer = setInterval(() => {
+      if (!document.hidden) void call({ action: 'status', id })
+    }, 8000)
+    return () => clearInterval(timer)
   }, [waiting, busy, id, connected, details, message, page, call, link, review])
   function back() {
-    if (review)
-      void window.cclinkStudio.cloudServices
-        .workspace(root, { action: 'cancel', ticket: review.ticket })
-        .catch(() => {})
+    if (cloud?.add) select()
     show('list')
     setReview(undefined)
     resumeAt('')
@@ -226,10 +252,22 @@ export function CloudPage({ root }: { root: string }) {
     useAppPageStore.getState().openSettings(
       'connections:cloudflare' + (!fromAdd && account ? ':' + account.account : ''),
       fromAdd
-        ? (account) => {
-            returning.current = true
-            resumeAt(account)
-            useAppPageStore.getState().showWorkbench()
+        ? async (account) => {
+            // Settings owns a fixed workspace. The originating page can unmount while it is open.
+            const app = useAppPageStore.getState()
+            app.showWorkbench()
+            await waitForSettingsNavigationIdle()
+            const state = useWorkspaceStore.getState()
+            const ref = state.activeWorkspaceRef
+            if (
+              useAppPageStore.getState().page !== 'workbench' ||
+              state.committing ||
+              app.settingsRequest !== useAppPageStore.getState().settingsRequest
+            )
+              return
+            if (ref.kind !== 'local' || ref.path !== root) return
+            openHosting(root, { platform: 'cloudflare', add: true })
+            useCloudLink.setState({ resume: { root, generation: state.generation, account } })
           }
         : undefined,
     )
@@ -253,9 +291,8 @@ export function CloudPage({ root }: { root: string }) {
           feedback={feedback}
           cancel={back}
           saved={(key) => {
+            show('list')
             select(key)
-            filterBy('all')
-            back()
           }}
         />
       </div>
@@ -308,6 +345,8 @@ export function CloudPage({ root }: { root: string }) {
             className="primary"
             disabled={busy}
             onClick={async () => {
+              if (dispatched.current === review.ticket) return
+              dispatched.current = review.ticket
               const result = await call({ action: 'deploy', ticket: review.ticket })
               setReview(undefined)
               show('history')
@@ -323,21 +362,7 @@ export function CloudPage({ root }: { root: string }) {
     <div className="studio-cloud">
       <header>
         <IconCloud />
-        <h2>云服务</h2>
-        {['all', 'production', 'staging'].map((f) => (
-          <button
-            key={f}
-            disabled={busy}
-            aria-pressed={filter === f}
-            onClick={() => {
-              filterBy(f)
-              back()
-            }}
-          >
-            {f === 'all' ? '全部' : environment[f as keyof typeof environment]}{' '}
-            {data.items.filter((i) => f === 'all' || i.environment === f).length}
-          </button>
-        ))}
+        <h2>Cloudflare</h2>
         <span className="spacer" />
         <button disabled={busy} onClick={() => settings()}>
           {account?.alias ?? '连接设置'}
@@ -352,23 +377,6 @@ export function CloudPage({ root }: { root: string }) {
           ＋ 添加云服务
         </button>
       </header>
-      {visible.length > 0 && (
-        <nav>
-          {visible.map((i) => (
-            <button
-              key={i.id}
-              disabled={busy}
-              aria-pressed={item?.id === i.id}
-              onClick={() => {
-                select(i.id)
-                back()
-              }}
-            >
-              {i.alias} <small>{environment[i.environment]}</small>
-            </button>
-          ))}
-        </nav>
-      )}
       <main>
         {feedback}
         {!loaded && !busy && (
@@ -429,7 +437,10 @@ export function CloudPage({ root }: { root: string }) {
                   <button
                     disabled={busy}
                     onClick={async () => {
-                      if (await call({ action: 'unbind', id: item.id })) back()
+                      if (await call({ action: 'unbind', id: item.id })) {
+                        back()
+                        select()
+                      }
                     }}
                   >
                     确认移除
@@ -446,14 +457,17 @@ export function CloudPage({ root }: { root: string }) {
               <button aria-pressed={view === 'list'} onClick={() => show('list')}>
                 概览与运行
               </button>
-              <button aria-pressed={view === 'usage'} onClick={() => show('usage')}>
-                用量
+              <button
+                aria-pressed={view === 'history' || view === 'versions'}
+                onClick={() => show('history')}
+              >
+                部署与版本
               </button>
-              <button aria-pressed={view === 'logs'} onClick={() => show('logs')}>
-                日志
-              </button>
-              <button aria-pressed={view === 'history'} onClick={() => show('history')}>
-                版本与发布
+              <button
+                aria-pressed={view === 'logs' || view === 'usage'}
+                onClick={() => show('usage')}
+              >
+                日志与用量
               </button>
               <span className="spacer" />
               <button
@@ -469,6 +483,30 @@ export function CloudPage({ root }: { root: string }) {
                 请 Agent 分析
               </button>
             </nav>
+            {(view === 'logs' || view === 'usage') && (
+              <nav>
+                <button aria-pressed={view === 'usage'} onClick={() => show('usage')}>
+                  用量
+                </button>
+                <button aria-pressed={view === 'logs'} onClick={() => show('logs')}>
+                  日志
+                </button>
+              </nav>
+            )}
+            {(view === 'history' || view === 'versions') && item.kind === 'Worker' && (
+              <nav>
+                <button aria-pressed={view === 'history'} onClick={() => show('history')}>
+                  发布记录
+                </button>
+                <button
+                  disabled={!connected}
+                  aria-pressed={view === 'versions'}
+                  onClick={() => show('versions')}
+                >
+                  历史全量版本
+                </button>
+              </nav>
+            )}
             {view === 'logs' || view === 'usage' || view === 'versions' ? (
               connected && (
                 <CloudInsights
@@ -500,6 +538,16 @@ export function CloudPage({ root }: { root: string }) {
                   <dl>
                     <dt>状态</dt>
                     <dd>{item.last?.summary ?? '尚未查询'}</dd>
+                    {item.pipeline && (
+                      <>
+                        <dt>上次发布的健康检查</dt>
+                        <dd>
+                          {operation?.phase === 'verified'
+                            ? '已通过 · 发布于 ' + new Date(operation.started).toLocaleString()
+                            : '无通过证据'}
+                        </dd>
+                      </>
+                    )}
                     <dt>查询时间</dt>
                     <dd>{item.last && new Date(item.last.checked).toLocaleString()}</dd>
                     {item.last?.version && (

@@ -20,9 +20,8 @@ const focus = {
 const model = { type: 'model' as const, title: '装配.step', icon: 'M', filePath: '/air/装配.step' }
 const allTypes = {
   'project-hub': 1,
-  'workspace-apps': 1,
-  'workspace-services': 1,
-  'cloud-services': 1,
+  'frontend-hosting': 1,
+  'backend-hosting': 1,
   'workspace-frontend': 1,
   'workspace-progress': 1,
   promotion: 1,

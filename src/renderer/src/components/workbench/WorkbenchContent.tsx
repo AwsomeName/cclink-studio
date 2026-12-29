@@ -1,4 +1,5 @@
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
+import { backendPlatforms } from '@shared/backend-hosting'
 import { CloudPage } from '../../features/cloud-services/CloudPage'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { openLocalFile } from '../../features/local-browse/open-local-path'
@@ -15,6 +16,7 @@ import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-cont
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { LocalServicePage } from '../../features/hosting/LocalServicePage'
 import { HostingPage, FrontendTab } from '../../features/personal-app/HostingPage'
 import { isRegisteredSite } from '@shared/registered-application'
 import { legacyApp } from '../../features/personal-app/hosting-navigation'
@@ -159,9 +161,8 @@ export function WorkbenchContent({
   const homeTab = (groupTabs ?? tabs).find((t) => t.type === 'workspace-home' && !t.hubPath)
   const showHome = !activeTab || (activeTab.type === 'workspace-home' && !activeTab.hubPath)
   const appTab =
-    activeTab?.type === 'workspace-apps' ||
-    activeTab?.type === 'cloud-services' ||
-    activeTab?.type === 'workspace-services' ||
+    activeTab?.type === 'frontend-hosting' ||
+    activeTab?.type === 'backend-hosting' ||
     activeTab?.type === 'workspace-frontend' ||
     (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))
   const revision = useSpacePanel((s) => s.revision)
@@ -174,7 +175,16 @@ export function WorkbenchContent({
   }, [browserPreviewDataUrl, clearBrowserPreview, contextMenuOpen])
 
   return (
-    <div className="workbench-content" data-workbench-content-tab={activeTab?.id} ref={contentRef}>
+    <div
+      className="workbench-content"
+      style={
+        isBrowserTab && activeTab?.hostingNarrow
+          ? { maxWidth: 390, marginInline: 'auto', width: '100%' }
+          : undefined
+      }
+      data-workbench-content-tab={activeTab?.id}
+      ref={contentRef}
+    >
       <ErrorBoundary
         fallback={(error, retry) => (
           <PanelErrorFallback error={error} retry={retry} title="Tab 内容" />
@@ -195,9 +205,7 @@ export function WorkbenchContent({
         {!spacePath &&
           activeTab?.type === 'settings' &&
           activeTab.settingsSection === 'personalization' &&
-          activeWorkspaceRef.kind === 'local' && (
-            <HostingPage root={activeWorkspaceRef.path} services={false} />
-          )}
+          activeWorkspaceRef.kind === 'local' && <HostingPage root={activeWorkspaceRef.path} />}
         {personalSettings && spacePath && (
           <div
             className="project-home-shell"
@@ -253,24 +261,49 @@ export function WorkbenchContent({
             ) : null,
           )}
         {activeWorkspaceRef.kind === 'local' &&
-          (activeTab?.type === 'workspace-apps' || activeTab?.type === 'workspace-services') &&
+          (activeTab?.type === 'frontend-hosting' ||
+            (activeTab?.type === 'backend-hosting' &&
+              activeTab.hostingTarget?.platform === 'local-service')) &&
           activeTab.workspaceRef?.kind === 'local' &&
-          activeTab.workspaceRef.path === activeWorkspaceRef.path && (
+          activeTab.workspaceRef.path === activeWorkspaceRef.path &&
+          (activeTab.type === 'backend-hosting' ? (
+            <LocalServicePage
+              key={activeTab.id + ':' + workspaceGeneration}
+              root={activeWorkspaceRef.path}
+            />
+          ) : (
             <HostingPage
               key={activeTab.id + ':' + workspaceGeneration}
               root={activeWorkspaceRef.path}
-              services={activeTab.type === 'workspace-services'}
             />
-          )}
+          ))}
         {activeWorkspaceRef.kind === 'local' &&
-          activeTab?.type === 'cloud-services' &&
+          activeTab?.type === 'backend-hosting' &&
+          activeTab.hostingTarget?.platform !== 'local-service' &&
           activeTab.workspaceRef?.kind === 'local' &&
-          activeTab.workspaceRef.path === activeWorkspaceRef.path && (
+          activeTab.workspaceRef.path === activeWorkspaceRef.path &&
+          (activeTab.hostingTarget?.platform === 'google-cloud-run' ? (
+            <div className="studio-cloud">
+              <main>
+                <section>
+                  <h2>{backendPlatforms['google-cloud-run'].label}</h2>
+                  <p>二期规划 · 尚未接入</p>
+                  <p>
+                    计划支持账号关联、镜像版本部署和流量分配。当前无法连接、查询或操作 Google Cloud
+                    Run。
+                  </p>
+                </section>
+              </main>
+            </div>
+          ) : (
             <CloudPage
-              key={activeTab.id + ':' + workspaceGeneration}
+              target={activeTab.hostingTarget}
+              key={
+                activeTab.id + ':' + workspaceGeneration + JSON.stringify(activeTab.hostingTarget)
+              }
               root={activeWorkspaceRef.path}
             />
-          )}
+          ))}
         {isBrowserTab && browserPreviewDataUrl && (
           <img
             className="browser-context-preview"

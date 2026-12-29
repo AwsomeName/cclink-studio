@@ -1,5 +1,8 @@
 import { registerRemotePromotion } from '../promotion/remote-ipc'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
+import { ProjectFrontendsService } from '../project-frontends/project-frontends-service'
+import { registerProjectFrontendsIpc } from '../project-frontends/project-frontends-ipc'
+import { cloudServicesIpcEvents } from '../../shared/ipc/cloud-services'
 import { CloudService } from '../cloud-services/service'
 import { registerCloudServicesIpc } from '../cloud-services/cloud-services-ipc'
 import { AiReviews } from '../agent-core/tools/ai-review'
@@ -1786,13 +1789,26 @@ export async function bootstrapMainProcessServices(
     join(app.getPath('userData'), 'cloud-services.json'),
     runtime.credentialService,
   )
-  registerCloudServicesIpc(
+  const hostingProject = (root: string) =>
+    !!runtime.workspaceStateService &&
+    !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root)
+  runtime.projectFrontends ??= new ProjectFrontendsService()
+  registerProjectFrontendsIpc(
     runtime.trustedRendererGuard,
-    runtime.cloudService,
-    (root) =>
-      !!runtime.workspaceStateService &&
-      !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root),
+    runtime.projectFrontends,
+    hostingProject,
   )
+  registerCloudServicesIpc(runtime.trustedRendererGuard, runtime.cloudService, hostingProject)
+  runtime.cloudCleanup?.()
+  runtime.cloudCleanup = runtime.cloudService.onDidChange((root) => {
+    const win = runtime.mainWindow
+    if (
+      win &&
+      !win.isDestroyed() &&
+      runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath === root
+    )
+      win.webContents.send(cloudServicesIpcEvents.changed, root)
+  })
   registerCredentialsIpc(
     runtime.credentialService,
     runtime.trustedRendererGuard,
@@ -1957,6 +1973,8 @@ export async function shutdownMainProcessServices(
 ): Promise<void> {
   runtime.settingsDomainSyncCleanup?.()
   runtime.settingsDomainSyncCleanup = null
+  runtime.cloudCleanup?.()
+  runtime.cloudCleanup = undefined
   await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
   runtime.workTaskCleanup = null
   runtime.botSupervisor = null

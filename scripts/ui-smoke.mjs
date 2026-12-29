@@ -614,7 +614,7 @@ async function main() {
     const bar = page.locator('.activity-bar')
     const labels = await pinnedNames(page)
     assert(
-      JSON.stringify(labels) === JSON.stringify(['默认能力','文件','交办','终端','浏览器','写作']),
+      JSON.stringify(labels) === JSON.stringify(['默认能力','文件','交办','终端','浏览器','前端','后端','写作']),
       'pinned capability order: ' + labels,
 
     )
@@ -623,8 +623,8 @@ async function main() {
     for (const name of [
       'App 开发',
       '进度',
-      '应用',
-      '后台',
+      '前端',
+      '后端',
       '写作',
       '素材库',
       '选题排期',

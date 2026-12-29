@@ -1,4 +1,4 @@
-import { useBoundTabNavigation } from './features/agent-conversations/use-bound-tab-agent'
+import { useHostingAgent } from './features/hosting/hosting-agent'
 import { isWorkspaceStateRestoring } from './utils/workspace-state'
 import { promotionPanel, promotionPage, panelForStage } from './features/promotion/promotion-stages'
 import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
@@ -420,8 +420,31 @@ function MainLayout(): React.ReactElement {
     activeTab.workspaceRef?.kind === 'local' &&
     activeTab.workspaceRef.path === activeWorkspaceRef.path
   useProductSession(productActive ? activeTab.id : null)
-  useBoundTabNavigation(activeTab)
+  useHostingAgent(activeTab, activePanel, !fixedBotSpace && !inHub && !inSettings && !inMemory)
   const promotionProject = useProjectNavigationScope().projectRef
+  const committingWorkspace = useWorkspaceStore((s) => s.committing)
+  // A restored legacy tab may already be active before subscriptions are installed.
+  // Only explicit hosting tabs select a panel. HTML opened from Files stays in Files.
+  const hostingPanel =
+    activeTab?.type === 'backend-hosting'
+      ? 'backend-hosting'
+      : activeTab?.type === 'frontend-hosting' || activeTab?.type === 'workspace-frontend'
+        ? 'frontend-hosting'
+        : undefined
+  const ownsHostingTab =
+    !!hostingPanel &&
+    promotionProject?.kind === 'local' &&
+    !!activeTab?.workspaceRef &&
+    sameWorkspaceIdentity(activeTab.workspaceRef, promotionProject)
+  useLayoutEffect(() => {
+    if (
+      !committingWorkspace &&
+      ownsHostingTab &&
+      hostingPanel &&
+      useUIStore.getState().activePanel !== hostingPanel
+    )
+      useUIStore.getState().showPanel(hostingPanel)
+  }, [activeTabId, activeWorkspaceKey, committingWorkspace, ownsHostingTab, hostingPanel])
   useLayoutEffect(
     () =>
       useTabStore.subscribe((state, previous) => {

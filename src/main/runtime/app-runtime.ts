@@ -138,6 +138,8 @@ export interface CclinkStudioRuntimeState {
   personalApp: PersonalAppRuntime | null
   personalizationService: PersonalizationService | null
   cclinkAgentHostService: CclinkAgentHostService | null
+  projectFrontends?: import('../project-frontends/project-frontends-service').ProjectFrontendsService
+  cloudCleanup?: () => void
   cloudService?: CloudService
   credentialService: CredentialService | null
   workspaceStateService: WorkspaceStateService | null

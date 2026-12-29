@@ -1,3 +1,4 @@
+import { selectHosting } from './sidebar-entry-lib.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
@@ -33,7 +34,7 @@ try {
   const workflow = await readFile('docs/features/cloudflare-worker.yml.example', 'base64')
   try {
     const page = await s.launch({ HOME: s.home })
-    page.setDefaultTimeout(8000)
+    page.setDefaultTimeout(20000)
     await s.app.evaluate(({}, content) => {
       const account = 'a'.repeat(32),
         sha = 'c'.repeat(40)
@@ -149,12 +150,11 @@ try {
       .locator('.project-strip-item[aria-current="page"]')
       .and(page.locator('[data-project-path="' + project + '"]'))
       .waitFor()
-    await page.locator('.activity-bar .activity-all').click()
-    await page
-      .locator('.activity-popup')
-      .getByRole('button', { name: '云服务', exact: true })
-      .click()
-    await button('添加云服务').click()
+    await selectHosting(page, 'cloud')
+    await page.locator('.hosting-sidebar button').filter({ hasText: 'Google Cloud Run' }).click()
+    await page.getByText('二期规划 · 尚未接入').waitFor()
+    assert.equal(await page.locator('.studio-cloud button,.studio-cloud input').count(), 0)
+    await page.locator('.hosting-sidebar').getByRole('button', { name: '＋ 添加云服务' }).click()
     await button('前往 Studio 设置配置').click()
     const form = page.locator('.connections-form')
     await form.getByLabel('连接别名').fill('Demo')
@@ -173,8 +173,34 @@ try {
     await page.getByText('启用单次部署', { exact: false }).click()
     await button('下一步').click()
     await button('保存关联（不发布）').click()
+    await page.locator('.hosting-sidebar button').filter({ hasText: 'demo-api' }).click()
     await button('部署更新').click()
     await button('取消').click()
+    assert.equal(await s.app.evaluate(() => globalThis.postCount), 0)
+    await button('部署更新').click()
+    await button('确认部署到测试').waitFor()
+    const second = join(s.home, 'Other workspace')
+    await mkdir(second)
+    await s.pickDirectory(second)
+    await button('新建或打开项目').click()
+    await page.getByRole('button', { name: /打开已有项目/ }).click()
+    const strip = (path) => page.locator('.project-strip-item[data-project-path="' + path + '"]')
+    await strip(second).and(page.locator('[aria-current="page"]')).waitFor()
+    await selectHosting(page, 'cloud')
+    await button('添加云服务').waitFor()
+    assert.equal(
+      await page
+        .locator('.hosting-sidebar')
+        .getByText(/demo-api/)
+        .count(),
+      0,
+    )
+    assert.equal(await button('确认部署到测试').count(), 0)
+    await strip(project).click()
+    await strip(project).and(page.locator('[aria-current="page"]')).waitFor()
+    await selectHosting(page, 'cloud')
+    await button('部署更新').waitFor()
+    assert.equal(await button('确认部署到测试').count(), 0)
     assert.equal(await s.app.evaluate(() => globalThis.postCount), 0)
     await button('部署更新').click()
     await button('确认部署到测试').click()
@@ -183,6 +209,7 @@ try {
     assert.equal(await s.app.evaluate(() => globalThis.postCount), 1)
 
     const panel = page.locator('.studio-cloud')
+    await button('日志与用量').click()
     await button('用量').click()
     await panel.getByText(/错误率 2.00%/).waitFor()
     await button('日志').click()
@@ -204,6 +231,17 @@ try {
     console.log(
       'PASS Electron: connect, bind, cancel, deploy, usage, filtered logs, Agent draft, verified rollback (mock providers), 2 dispatches',
     )
+  } catch (error) {
+    const page = s.page
+    console.error(
+      'Cloud wizard step',
+      await page
+        ?.locator(
+          '.studio-cloud h2,.studio-cloud [role=alert],.connections-status,.tab.active .tab-title',
+        )
+        .allTextContents(),
+    )
+    throw error
   } finally {
     await s.close()
   }

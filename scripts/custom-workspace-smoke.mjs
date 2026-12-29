@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir, homedir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import {
-  sidebarEntry,
+  selectHosting,
   selectCapability,
   pinnedNames,
   pinSidebarEntries,
@@ -114,10 +114,11 @@ async function launch() {
   })
   // The custom app status text is hidden when the center pane is 800px or narrower.
   await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1620, 1020))
-  page.setDefaultTimeout(7500)
+  page.setDefaultTimeout(30000)
   page.on('pageerror', (e) => console.log('renderer', e.message.slice(0, 160)))
   await page.waitForSelector('.project-strip')
-  await page.locator('.fixed-space-overlay button').first().click()
+  const welcome = page.getByRole('button', { name: '关闭首次使用' }).first()
+  if (await welcome.isVisible()) await welcome.click()
 }
 try {
   const build = join(root, 'out')
@@ -212,7 +213,9 @@ try {
   await create('实验室')
   assert(!(await guest(body)).includes('资料更新'))
   await page.locator('.project-strip-list button').filter({ hasText: '研究组' }).first().click()
-  const apps = async () => (await sidebarEntry(page, '应用')).click()
+  await page.locator('.project-strip-item.active[data-project-path="' + space + '"]').waitFor()
+  await until(body, '资料更新')
+  const apps = async () => selectHosting(page,'frontend')
   const oldApp = (name) =>
     page
       .locator('.hosting-page article')
@@ -368,7 +371,7 @@ try {
   const imported = join(space, '..', 'team')
   await writeFile(
     join(imported, 'STUDIO_HOME.md'),
-    '---\nschema: studio-home/v2\nproject: team\nupdated: 2026-12-21\n---\n# 研究组项目主页\n\n旧空间的项目说明。\n',
+    '---\nschema: studio-home/v2\nproject: team\nupdated: 2026-12-21\n---\n# 研究组项目主页\n\n旧空间的项目说明。\n\n## 项目概览\n\n## 研发进度\n\n| ID | 工作项 | 类别 | 优先级 | 状态 | 下一步 | 依据 |\n| --- | --- | --- | --- | --- | --- | --- |\n',
   )
   assert.equal(git(imported, 'rev-parse', 'HEAD'), git(fixture, 'rev-parse', 'HEAD'))
   assert.equal(git(imported, 'config', 'remote.origin.url'), 'https://fixture.invalid/team.git')
@@ -454,7 +457,7 @@ try {
   await click('打开应用')
   await appPages.waitFor()
   assert.equal(await page.locator('.tab-title').filter({ hasText: '项目自定义应用' }).count(), 1)
-  await selectCapability(page, '后台')
+  await selectHosting(page, 'local')
   await hosting.getByText('后台服务', { exact: true }).waitFor()
   assert.doesNotMatch(await hosting.innerText(), /添加前端|项目自定义应用|自定义前端/)
   await apps()

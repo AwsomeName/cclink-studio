@@ -1,4 +1,5 @@
 import { forgetSource } from '../features/remote-desktop/local-capture/last-source'
+import { migrateHostingTab, mergeHostingTabs } from '../features/hosting/hosting-tab-migration'
 import {
   matchesPublishingTab,
   restorablePublishingTab,
@@ -419,7 +420,7 @@ function normalizeTabsSnapshot(
     const key = pageKey(tab)
     if (!writingPages.has(key) || tab.id === parsed.activeTabId) writingPages.set(key, tab)
   }
-  const tabs = restored
+  const normalized = restored
     .filter(
       (tab) =>
         tab.type !== 'promotion' ||
@@ -440,6 +441,10 @@ function normalizeTabsSnapshot(
           ? { ...tab, title: workspaceSettingsTitle(tab.workspaceRef) }
           : tab,
     )
+  const tabs = mergeHostingTabs(
+    normalized.map((tab) => ({ ...tab, ...migrateHostingTab(tab.type) })),
+    parsed.activeTabId,
+  )
   tabs.sort(compareTabGroups)
   if (tabs.length === 0 && Array.isArray(parsed.tabs)) return { tabs: [], activeTabId: null }
   if (tabs.length === 0) return null
@@ -532,7 +537,9 @@ interface OpenTabOptions {
   /** CCLink 远程会话 Tab 引用 */
   remoteConversation?: Tab['remoteConversation']
   /** 本项目内的独立前端标识 */
+  hostingEntryId?: string
   frontendId?: string
+  hostingTarget?: Tab['hostingTarget']
   /** 设置页目标分组 */
   settingsSection?: string
   /** Gerber 生产包层预览 */
@@ -643,6 +650,7 @@ interface TabState {
   setRemoteTextPreview: (id: string, available: boolean) => void
   updateWriting: (id: string, update: (writing: WritingTabRef) => WritingTabRef) => void
   updateTabDirty: (id: string, dirty: boolean) => void
+  setHostingBrowser: (id: string, fields: Pick<Tab, 'hostingEntryId' | 'hostingNarrow'>) => void
   setTabLayout: (id: string, layout: 'standard' | 'focus') => void
   /** 远程文件或目录重命名后同步相关 Tab。 */
   rebaseRemoteFilePaths: (ref: RemoteWorkspaceRef, oldPrefix: string, newPrefix: string) => void
@@ -822,7 +830,9 @@ export const useTabStore = create<TabState>((set, get) => ({
       restore,
       conversation,
       remoteConversation,
+      hostingEntryId,
       frontendId,
+      hostingTarget,
       settingsSection,
       hardwareGerber,
       terminal,
@@ -945,16 +955,14 @@ export const useTabStore = create<TabState>((set, get) => ({
         (type === 'article-publishing' && articlePublishing?.submission) ||
         type === 'workspace-home' ||
         type === 'app-development' ||
-        type === 'workspace-apps' ||
-        type === 'cloud-services' ||
-        type === 'workspace-services'
+        type === 'frontend-hosting' ||
+        type === 'backend-hosting'
       ) {
         if (
           type === 'app-development' ||
           type === 'workspace-progress' ||
-          type === 'workspace-apps' ||
-          type === 'cloud-services' ||
-          type === 'workspace-services' ||
+          type === 'frontend-hosting' ||
+          type === 'backend-hosting' ||
           type === 'company-accounts' ||
           type === 'company-workspace' ||
           type === 'workspace-home'
@@ -967,6 +975,7 @@ export const useTabStore = create<TabState>((set, get) => ({
                   ? {
                       ...tab,
                       ...(type === 'workspace-home' ? { title, settingsSection } : {}),
+                      ...(hostingTarget ? { hostingTarget } : {}),
                       companyWorkspace: companyWorkspace ?? tab.companyWorkspace,
                       companyAccounts: companyAccounts ?? tab.companyAccounts,
                     }
@@ -1195,7 +1204,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         restore,
         conversation,
         remoteConversation,
+        hostingEntryId,
         frontendId,
+        hostingTarget,
         settingsSection,
         hardwareGerber,
         terminal,
@@ -1531,6 +1542,10 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
     })),
 
+  setHostingBrowser: (id, fields) =>
+    set((s) => ({
+      tabs: s.tabs.map((t) => (t.id === id && t.type === 'browser' ? { ...t, ...fields } : t)),
+    })),
   setTabLayout: (id, layout) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, workbenchLayout: layout } : tab)),

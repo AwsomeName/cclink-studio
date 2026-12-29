@@ -1,3 +1,4 @@
+import { migrateHostingTab, mergeHostingTabs } from '../hosting/hosting-tab-migration'
 import type { Tab, TabType } from '../../types'
 import { validPromotion } from '../promotion/promotion-stages'
 
@@ -75,9 +76,8 @@ const TAB_TYPES = new Set<TabType>([
   'workspace-progress',
   'promotion',
   'app-development',
-  'workspace-apps',
-  'workspace-services',
-  'cloud-services',
+  'frontend-hosting',
+  'backend-hosting',
   'workspace-frontend',
   'browser',
   'editor',
@@ -252,7 +252,14 @@ export function removeClosedEntries(
 
 function normalizeEntry(value: unknown): ClosedTabEntry | null {
   if (!value || typeof value !== 'object') return null
-  const raw = value as Partial<ClosedTabEntry>
+  const raw = { ...value } as Partial<ClosedTabEntry>
+  const migration = migrateHostingTab(raw.tabType ?? '')
+  if (migration) {
+    raw.tabType = migration.type
+    raw.title = migration.title
+    if ('hostingTarget' in migration)
+      raw.snapshot = { ...raw.snapshot, hostingTarget: migration.hostingTarget }
+  }
   if (typeof raw.id !== 'string' || !raw.id) return null
   if (!raw.tabType || !TAB_TYPES.has(raw.tabType)) return null
   if (typeof raw.title !== 'string' || typeof raw.icon !== 'string') return null
@@ -323,7 +330,10 @@ export function normalizeRecentlyClosedSection(value: unknown): ClosedTabBatch[]
       closedAt: batch.closedAt,
       activeTabIdBefore:
         typeof batch.activeTabIdBefore === 'string' ? batch.activeTabIdBefore : null,
-      entries,
+      entries: mergeHostingTabs(
+        entries.map((e) => ({ ...e, type: e.tabType })),
+        batch.activeTabIdBefore,
+      ).map(({ type: _type, ...e }) => e),
     })
   }
   return batches

@@ -1,6 +1,6 @@
 import { promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
-import { IconCloud, IconMobile } from '../common/Icons'
+import { IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
 import {
   runProjectCommand,
@@ -322,36 +322,26 @@ function ProjectActivities(): React.ReactElement {
   const hostingEntries: Capability[] = hosting
     ? [
         {
-          id: 'apps',
-          label: '应用',
+          id: 'frontend-hosting',
+          label: '前端',
           Icon: ActivityProjectsIcon,
-          hint: '项目应用',
-          recommended: custom,
+          hint: 'HTML 页面与项目应用',
           active:
-            nav &&
-            (activeTab?.type === 'workspace-apps' ||
-              activeTab?.type === 'workspace-frontend' ||
-              (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))),
+            activePanel === 'frontend-hosting' ||
+            (nav &&
+              (activeTab?.type === 'frontend-hosting' ||
+                activeTab?.type === 'workspace-frontend' ||
+                (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl)))),
           open: () => openHosting(activeRef.path, 'apps'),
         },
         {
-          id: 'cloud-services',
-          label: '云服务',
-          Icon: IconCloud,
-          hint: 'Cloudflare · 查看状态与部署',
-          recommended: false,
-          legacy: false,
-          active: nav && activeTab?.type === 'cloud-services',
-          open: () => openHosting(activeRef.path, 'cloud'),
-        },
-        {
-          id: 'services',
-          label: '后台',
+          id: 'backend-hosting',
+          label: '后端',
           Icon: standard || custom ? ActivityServicesIcon : IconCube,
-          hint: '后台管理',
-          recommended: custom,
-          active: nav && activeTab?.type === 'workspace-services',
-          open: () => openHosting(activeRef.path, 'services'),
+          hint: 'Cloudflare 与本机后台服务',
+          active:
+            activePanel === 'backend-hosting' || (nav && activeTab?.type === 'backend-hosting'),
+          open: () => openHosting(activeRef.path, 'cloud'),
           badge: customNav?.root === activeRef.path && customNav?.state.service?.running && (
             <span className="hosting-running" aria-label="本项目清单服务运行中" />
           ),
@@ -416,7 +406,7 @@ function ProjectActivities(): React.ReactElement {
   }
   const fixedCompany = workspaceType === 'company' && !hosting && activeRef.kind === 'local'
   if (workspaceType === 'diary') {
-    entries.push(...hostingEntries, ...pages.filter((p) => p.id !== '记忆').map(diaryEntry))
+    entries.push(...pages.filter((p) => p.id !== '记忆').map(diaryEntry), ...hostingEntries)
   } else {
     if (hosting && activeRef.kind === 'local') {
       entries.push({
@@ -549,10 +539,9 @@ function ProjectActivities(): React.ReactElement {
   if (activeRef.kind === 'remote') {
     for (const [id, label, Icon] of [
       ['app-development', 'App 开发', IconMobile],
-      ['apps', '应用', ActivityProjectsIcon],
+      ['frontend-hosting', '前端', ActivityProjectsIcon],
       ['product-shape', '结构设计', ActivityStructureIcon],
-      ['services', '后台', ActivityServicesIcon],
-      ['cloud-services', '云服务', IconCloud],
+      ['backend-hosting', '后端', ActivityServicesIcon],
       ['scheduled-tasks', '定时任务', ActivityScheduledTasksIcon],
     ] as const)
       entries.push({
@@ -594,7 +583,7 @@ function ProjectActivities(): React.ReactElement {
         root={root}
         note={
           activeRef.kind === 'remote'
-            ? '本地交办、App 开发、应用、后台、云服务、自定义能力、定时任务需要本地项目。'
+            ? '本地交办、App 开发、前端、后端、自定义能力、定时任务需要本地项目。'
             : undefined
         }
         terminalActive={activeTab?.type === 'terminal'}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { FrontendStatus, FrontendRequest, WorkspaceFrontend } from '@shared/ipc/personal-app'
 import { observeNativeSlot } from '../../components/workbench/native-slot'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
@@ -13,12 +13,15 @@ import { hideCustomizer, showCustomizer } from './SpaceAgentPanel'
 import { openWebAccountDraftTab } from '../web-resources/open-default-browser-tab'
 import { isRegisteredSite } from '@shared/registered-application'
 import { legacyApp, openHosting } from './hosting-navigation'
-import { ProjectTasksPanel } from './ProjectTasksPanel'
+import { create } from 'zustand'
 import './hosting.css'
 
-function useCatalog(root: string) {
+const catalog = create<{ root?: string; generation?: number; state?: FrontendStatus }>(() => ({}))
+export function useCatalog(root: string) {
   const generation = useWorkspaceStore((s) => s.generation)
-  const [state, set] = useState<FrontendStatus>()
+  const state = catalog((s) =>
+    s.root === root && s.generation === generation ? s.state : undefined,
+  )
   const [busy, wait] = useState(false)
   const sequence = useRef(0)
   const send = useCallback(
@@ -42,11 +45,21 @@ function useCatalog(root: string) {
           workspacePath: root,
         })
         if (!valid()) return
-        set((prev) => (data.error ? { ...prev, error: data.error } : data))
+        catalog.setState((prev) => ({
+          root,
+          generation,
+          state: data.error
+            ? {
+                ...(prev.root === root && prev.generation === generation ? prev.state : {}),
+                error: data.error,
+              }
+            : data,
+        }))
         if (data.created) void useFsStore.getState().refreshWorkspace()
         return data
       } catch {
-        if (valid()) set({ error: '无法读取项目应用，请重试。' })
+        if (valid())
+          catalog.setState({ root, generation, state: { error: '无法读取项目应用，请重试。' } })
       } finally {
         if (valid()) wait(false)
       }
@@ -62,7 +75,7 @@ function useCatalog(root: string) {
   return { state, send, busy, generation }
 }
 
-function useLauncher(root: string, state?: FrontendStatus) {
+export function useLauncher(root: string, state?: FrontendStatus) {
   const site = useRegisteredSite()
   const registered = useWorkspaceStore(
     (s) => s.settingsSnapshot?.workspacePath === root && !!s.settingsSnapshot.customSpace,
@@ -163,12 +176,12 @@ async function openManaged(root: string, generation: number, managed: Managed) {
   siteTabs.set(root + '|' + generation + '|' + managed.revision, opened.tabId)
 }
 
-export function HostingPage({ root, services }: { root: string; services: boolean }) {
+export function useHostingCatalog(root: string) {
   const { state, send, busy, generation } = useCatalog(root)
-  const { entries, site, launch, legacy } = useLauncher(root, state)
+  const { entries, site, launch } = useLauncher(root, state)
   const managed = state?.managed
-  const [taskRefresh, refreshTasks] = useState(0)
-  const [standalone, setStandalone] = useState(false)
+  const [notice, message] = useState('')
+  const ref = { kind: 'local' as const, path: root }
   const [working, work] = useState(false)
   const control = async (operation: 'open' | 'start' | 'stop') => {
     if (!managed || working || busy) return
@@ -211,15 +224,150 @@ export function HostingPage({ root, services }: { root: string; services: boolea
       if (current()) void send({ action: 'list' })
     }
   }
+  const connected = useTabStore(
+    (s) =>
+      !!site?.tabId &&
+      s.tabs.some(
+        (t) =>
+          t.id === site.tabId && t.workspaceRef?.kind === 'local' && t.workspaceRef.path === root,
+      ),
+  )
+
+  return {
+    root,
+    ref,
+    generation,
+    state,
+    managed,
+    site,
+    entries,
+    launch,
+    connected,
+    send,
+    busy,
+    working,
+    control,
+    message,
+    notice,
+  }
+}
+
+// Both pages share the same site facts and commands. Only their controls differ.
+export function HostingCatalogFrame({
+  catalog,
+  title,
+  section,
+  description,
+  heading,
+  extra,
+  onRefresh,
+  managedTitle,
+  managedDetails,
+  managedActions,
+  siteActions,
+  showDefault,
+  children,
+}: {
+  catalog: ReturnType<typeof useHostingCatalog>
+  title: string
+  section: string
+  description: string
+  heading: string
+  extra?: ReactNode
+  onRefresh?: () => void
+  managedTitle?: string
+  managedDetails?: ReactNode
+  managedActions?: ReactNode
+  siteActions?: ReactNode
+  showDefault?: boolean
+  children: ReactNode
+}) {
+  const { root, managed, site, connected, working, state, notice, busy, send } = catalog
+  return (
+    <section className="hosting-page" aria-label={title}>
+      <div>
+        <small>
+          {root.split('/').at(-1)}　/　{section}
+        </small>
+        <header>
+          <h1>{title}</h1>
+          <button
+            disabled={busy || working}
+            onClick={() => {
+              onRefresh?.()
+              void send({ action: 'list' })
+            }}
+          >
+            <IconRefresh size={14} />
+            重新检查
+          </button>
+
+          {extra}
+        </header>
+        <p>{description}</p>
+        {state?.siteError && <p role="alert">{state.siteError}</p>}
+        <h2>{heading}</h2>
+        {managed && !site && (
+          <article className="hosting-managed">
+            <IconCube size={20} />
+            <div>
+              <strong>{managedTitle ?? managed.name}</strong>
+              {showDefault && state?.pinned === 'managed' && <em>默认</em>}{' '}
+              <em>{managed.running ? '运行中' : managed.cached ? '已安装' : '待安装'}</em>
+              <p>
+                {managed.publisher} · v{managed.version} · {Math.ceil(managed.bytes / 1048576)} MiB
+                · Node 22 + SQLite
+              </p>
+              <p>仅限本机，禁用邮箱和云端。首次启动创建独立数据库和管理员。</p>
+              <p>数据目录　{managed.dataPath}</p>
+              {managedDetails}
+            </div>
+            {managedActions}
+          </article>
+        )}
+        {working && <p role="status">正在处理管理端，请稍候。首次下载需要一些时间。</p>}
+        {(notice || state?.error) && <p role="alert">{notice || state?.error}</p>}
+        {site && (
+          <article>
+            <IconCube size={20} />
+            <div>
+              <strong>{site.application.name}</strong>
+              {showDefault && state?.pinned === 'registered' && <em>默认</em>}
+              <p>v{site.application.version} · 系统管理 · 仅连接</p>
+            </div>
+            <span>{connected ? '已打开' : '待核验'}</span>
+            {siteActions}
+          </article>
+        )}
+        {children}
+      </div>
+    </section>
+  )
+}
+
+export function HostingPage({ root }: { root: string }) {
+  const catalog = useHostingCatalog(root)
+  const {
+    state,
+    send,
+    busy,
+    generation,
+    entries,
+    site,
+    launch,
+    managed,
+    connected,
+    working,
+    control,
+    message,
+    ref,
+  } = catalog
+  const [standalone, setStandalone] = useState(false)
   const [adding, toggle] = useState(false)
   const [name, rename] = useState('')
   const [pin, setPin] = useState(false)
-  const [notice, message] = useState('')
-  const [details, expand] = useState(false)
-  const ref = { kind: 'local' as const, path: root }
   const nav = useCustomNavigation((s) => s.current)
   const active = nav?.root === root && nav.generation === generation ? nav : undefined
-  const svc = active?.state.service
   const enabled = active ? active.state.mode === 'live' : state?.legacyEnabled
   const custom = entries.filter((item) => item.id !== 'registered' && item.id !== 'managed')
   const pinButton = (id: string) => (
@@ -229,14 +377,6 @@ export function HostingPage({ root, services }: { root: string; services: boolea
     >
       {id === state?.pinned ? '取消默认' : '设为默认'}
     </button>
-  )
-  const connected = useTabStore(
-    (s) =>
-      !!site?.tabId &&
-      s.tabs.some(
-        (t) =>
-          t.id === site.tabId && t.workspaceRef?.kind === 'local' && t.workspaceRef.path === root,
-      ),
   )
   const init = async () => {
     try {
@@ -248,23 +388,6 @@ export function HostingPage({ root, services }: { root: string; services: boolea
     } catch {
       message('初始化失败，请在项目设置检查 Git')
     }
-  }
-  const command = async () => {
-    if (!active || !svc || active.busy) return
-    if (
-      svc.running &&
-      !window.confirm('停止发版测试清单？项目自定义应用将无法继续读取清单，保留本机数据。')
-    )
-      return
-    if (
-      !svc.running &&
-      !window.confirm(
-        '启动独立只读清单？将校验运行包并使用本项目独立数据库，不访问原管理端或邮箱。',
-      )
-    )
-      return
-    if (active === useCustomNavigation.getState().current)
-      await active.serviceAction(svc.running ? 'stopService' : 'startService')
   }
   const add = async () => {
     if (!name.trim() || busy || !state?.git) return
@@ -282,305 +405,135 @@ export function HostingPage({ root, services }: { root: string; services: boolea
     }
   }
   return (
-    <section className="hosting-page" aria-label={services ? '后台管理' : '项目应用'}>
-      <div>
-        <small>
-          {root.split('/').at(-1)}　/　{services ? '后台' : '应用'}
-        </small>
-        <header>
-          <h1>{services ? '后台管理' : '项目应用'}</h1>
-          <button
-            disabled={busy || working}
-            onClick={() => {
-              refreshTasks((n) => n + 1)
-              void send({ action: 'list' })
-            }}
-          >
-            <IconRefresh size={14} />
-            重新检查
-          </button>
-          {!services && (
-            <button className="primary" onClick={() => toggle(!adding)}>
-              {adding ? '取消添加' : '＋ 添加前端'}
+    <HostingCatalogFrame
+      catalog={catalog}
+      title="项目应用"
+      section="前端"
+      heading="项目原版前端"
+      showDefault
+      description="每个前端使用独立标签。自定义源码保存在本项目 Git 工作树。"
+      extra={
+        <button className="primary" onClick={() => toggle(!adding)}>
+          {adding ? '取消添加' : '＋ 添加前端'}
+        </button>
+      }
+      managedDetails={
+        managed && (
+          <p>项目原版前端 · 管理后台 API · {managed.keepAlive ? '切换项目后保留' : '随项目停止'}</p>
+        )
+      }
+      managedActions={
+        managed && (
+          <>
+            {pinButton('managed')}
+            <button
+              className="primary"
+              disabled={working || busy}
+              onClick={() => void control('open')}
+            >
+              {working
+                ? '处理中…'
+                : managed.running
+                  ? '打开原版管理端'
+                  : managed.cached
+                    ? '启动并打开'
+                    : '安装、启动并打开'}
             </button>
-          )}
-        </header>
-        <p>
-          {services
-            ? '只显示当前项目的服务和任务。'
-            : '每个前端使用独立标签。自定义源码保存在本项目 Git 工作树。'}
+          </>
+        )
+      }
+      siteActions={
+        site && (
+          <>
+            {pinButton('registered')}
+            <button className="primary" onClick={() => openRegisteredSite(site)}>
+              {connected ? '返回应用' : '打开'}
+            </button>
+          </>
+        )
+      }
+    >
+      {!site && !managed && state && !state.siteError && <p>未发现可用的原版前端。</p>}
+      {!!state?.invalid && (
+        <p role="alert">
+          已跳过 {state.invalid} 个异常前端，请检查「应用/前端」下的 frontend.json 和目录。
         </p>
-        {state?.siteError && <p role="alert">{state.siteError}</p>}
-        <h2>{services ? '后台服务' : '项目原版前端'}</h2>
-        {managed && !site && (
-          <article className="hosting-managed">
-            <IconCube size={20} />
-            <div>
-              <strong>{services ? '管理后台 API' : managed.name}</strong>
-              {!services && state?.pinned === 'managed' && <em>默认</em>}{' '}
-              <em>{managed.running ? '运行中' : managed.cached ? '已安装' : '待安装'}</em>
-              <p>
-                {managed.publisher} · v{managed.version} · {Math.ceil(managed.bytes / 1048576)} MiB
-                · Node 22 + SQLite
-              </p>
-              <p>仅限本机，禁用邮箱和云端。首次启动创建独立数据库和管理员。</p>
-              <p>数据目录　{managed.dataPath}</p>
-              {services ? (
-                <label className="hosting-keep">
+      )}
+      {adding && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void add()
+          }}
+        >
+          <h2>添加自定义前端</h2>
+          {state?.git ? (
+            <>
+              <input
+                aria-label="前端名称"
+                placeholder="前端名称，例如运营看板"
+                maxLength={32}
+                autoFocus
+                value={name}
+                onChange={(e) => rename(e.target.value)}
+              />
+              <label>
+                <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />{' '}
+                设为默认应用
+              </label>
+              {managed && (
+                <label>
                   <input
                     type="checkbox"
-                    checked={managed.keepAlive}
-                    disabled={working || busy}
-                    onChange={(e) => {
-                      message('')
-                      void send({
-                        action: 'setSiteKeepAlive',
-                        generation: managed.generation,
-                        revision: managed.revision,
-                        keepAlive: e.currentTarget.checked,
-                      })
-                    }}
-                  />
-                  切换项目后保留
+                    checked={!standalone}
+                    onChange={(e) => setStandalone(!e.target.checked)}
+                  />{' '}
+                  关联管理后台 API · 测试统计
                 </label>
-              ) : (
-                <p>
-                  项目原版前端 · 管理后台 API ·{' '}
-                  {managed.keepAlive ? '切换项目后保留' : '随项目停止'}
-                </p>
               )}
-              {services && (
-                <p>
-                  {managed.keepAlive
-                    ? '切走后仍占用本机资源，需切回本项目管理。'
-                    : '默认随项目停止。开启后切走仍占用本机资源，需切回本项目管理。'}
-                  切走时清除登录和看板授权，关闭项目或退出 Studio 时停止。
-                </p>
-              )}
-            </div>
-            {services ? (
-              <>
-                <details>
-                  <summary>依赖与运行记录</summary>
-                  <p>关联应用及任务　{['原版管理端', ...managed.dependents].join('、')}</p>
-                  {managed.events.length ? (
-                    managed.events.map(({ at, message }, index) => (
-                      <p key={at + ':' + index}>
-                        <time>{new Date(at).toLocaleString()}</time>　{message}
-                      </p>
-                    ))
-                  ) : (
-                    <p>本次会话暂无启停记录。</p>
-                  )}
-                </details>
-                <button
-                  disabled={working || busy}
-                  onClick={() => void control(managed.running ? 'stop' : 'start')}
-                >
-                  {working
-                    ? '处理中…'
-                    : managed.running
-                      ? '停止管理端'
-                      : managed.cached
-                        ? '启动服务'
-                        : '安装并启动'}
-                </button>
-              </>
-            ) : (
-              <>
-                {pinButton('managed')}
-                <button
-                  className="primary"
-                  disabled={working || busy}
-                  onClick={() => void control('open')}
-                >
-                  {working
-                    ? '处理中…'
-                    : managed.running
-                      ? '打开原版管理端'
-                      : managed.cached
-                        ? '启动并打开'
-                        : '安装、启动并打开'}
-                </button>
-              </>
-            )}
-          </article>
-        )}
-        {working && <p role="status">正在处理管理端，请稍候。首次下载需要一些时间。</p>}
-        {(notice || state?.error) && <p role="alert">{notice || state?.error}</p>}
-        {site && (
-          <article>
-            <IconCube size={20} />
-            <div>
-              <strong>{site.application.name}</strong>
-              {!services && state?.pinned === 'registered' && <em>默认</em>}
-              <p>v{site.application.version} · 系统管理 · 仅连接</p>
-            </div>
-            <span>{connected ? '已打开' : '待核验'}</span>
-            {services ? (
-              <button onClick={() => openHosting(root, 'apps')}>前往应用</button>
-            ) : (
-              <>
-                {pinButton('registered')}
-                <button className="primary" onClick={() => openRegisteredSite(site)}>
-                  {connected ? '返回应用' : '打开'}
-                </button>
-              </>
-            )}
-          </article>
-        )}
-        {!services && !site && !managed && state && !state.siteError && (
-          <p>未发现可用的原版前端。</p>
-        )}
-        {!services && !!state?.invalid && (
-          <p role="alert">
-            已跳过 {state.invalid} 个异常前端，请检查「应用/前端」下的 frontend.json 和目录。
-          </p>
-        )}
-        {!services && adding && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              void add()
-            }}
-          >
-            <h2>添加自定义前端</h2>
-            {state?.git ? (
-              <>
-                <input
-                  aria-label="前端名称"
-                  placeholder="前端名称，例如运营看板"
-                  maxLength={32}
-                  autoFocus
-                  value={name}
-                  onChange={(e) => rename(e.target.value)}
-                />
-                <label>
-                  <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />{' '}
-                  设为默认应用
-                </label>
-                {managed && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!standalone}
-                      onChange={(e) => setStandalone(!e.target.checked)}
-                    />{' '}
-                    关联管理后台 API · 测试统计
-                  </label>
-                )}
-                <p>
-                  {managed && !standalone
-                    ? '先显示示例。需管理端批准和本机授权后，才可读取最新批次汇总。'
-                    : '独立 React 页面 · 隔离预览。'}
-                  源码写入应用/前端/，不会自动提交。
-                </p>
-                <button className="primary" disabled={busy || !name.trim()}>
-                  创建并预览
-                </button>
-              </>
-            ) : (
-              <>
-                <p>自定义前端需要独立的本地 Git 仓库。</p>
-                <button type="button" disabled={busy} onClick={() => void init()}>
-                  初始化本地 Git
-                </button>
-              </>
-            )}
-          </form>
-        )}
-        {services && (
-          <>
-            {svc && active ? (
-              <>
-                <article>
-                  <IconCube size={20} />
-                  <div>
-                    <strong>发版测试清单</strong>
-                    <p>独立只读服务 · {svc.granted ? '已授权' : '未授权'} · 切换项目时停止</p>
-                  </div>
-                  <span className={svc.running ? 'online' : ''}>
-                    {svc.running
-                      ? '运行中'
-                      : svc.phase
-                        ? '准备中'
-                        : svc.cached
-                          ? '已停止'
-                          : '未安装'}
-                  </span>
-                  <button onClick={() => expand(!details)}>详情</button>
-                  {svc.running || active.state.mode === 'live' ? (
-                    <button
-                      disabled={active.busy || (!svc.running && !!active.state.changed)}
-                      onClick={() => void command()}
-                    >
-                      {svc.running ? '停止' : '启动'}
-                    </button>
-                  ) : (
-                    <button onClick={legacy}>预览并确认</button>
-                  )}
-                </article>
-                {details && (
-                  <article>
-                    <div>
-                      {svc.publisher} · v1.0.0 · {Math.ceil(svc.size / 1048576)} MiB
-                      <p>只供项目自定义应用读取测试项。不会启动原版管理端。</p>
-                    </div>
-                    <button onClick={legacy}>管理授权</button>
-                  </article>
-                )}
-                {(svc.error || active.state.error) && (
-                  <p role="alert">{svc.error || active.state.error}</p>
-                )}
-              </>
-            ) : active?.state.serviceError ? (
-              <p role="alert">{active.state.serviceError}</p>
-            ) : !active && state?.checklistDeclared ? (
-              <article>
-                <div>
-                  发版测试清单 · 待核验<p>打开关联应用核对后台声明和签名。不会执行仓库脚本。</p>
-                </div>
-                <button onClick={legacy}>预览应用</button>
-              </article>
-            ) : (
-              !site && !managed && <p>{state ? '暂无可用的托管服务。' : '正在核对项目…'}</p>
-            )}
-            <ProjectTasksPanel
-              key={root + generation}
-              root={root}
-              generation={generation}
-              refresh={taskRefresh}
-            />
-          </>
-        )}
-        {!services && (
-          <>
-            <h2>自定义前端 · {custom.length}</h2>
-            {custom.map((item) => (
-              <article key={item.id}>
-                <IconList size={19} />
-                <div>
-                  <strong>{item.name}</strong>
-                  {item.id === state?.pinned && <em>默认</em>}
-                  <p>
-                    {item.id === legacyApp.id
-                      ? state?.legacy
-                        ? '应用/App.tsx · ' + (enabled ? '已启用' : '待预览')
-                        : '未检测到入口 · 可检查源码或添加模板'
-                      : '自定义前端 · 本地 Git'}
-                  </p>
-                </div>
-                {pinButton(item.id)}
-                <button className="primary" disabled={busy} onClick={() => launch(item)}>
-                  {item.id === legacyApp.id && !enabled && state?.legacy ? '预览' : '打开'}
-                </button>
-              </article>
-            ))}
-            {!custom.length && state && <p>还没有自定义前端。点击「添加前端」创建独立页面。</p>}
-          </>
-        )}
-      </div>
-    </section>
+              <p>
+                {managed && !standalone
+                  ? '先显示示例。需管理端批准和本机授权后，才可读取最新批次汇总。'
+                  : '独立 React 页面 · 隔离预览。'}
+                源码写入应用/前端/，不会自动提交。
+              </p>
+              <button className="primary" disabled={busy || !name.trim()}>
+                创建并预览
+              </button>
+            </>
+          ) : (
+            <>
+              <p>自定义前端需要独立的本地 Git 仓库。</p>
+              <button type="button" disabled={busy} onClick={() => void init()}>
+                初始化本地 Git
+              </button>
+            </>
+          )}
+        </form>
+      )}
+      <h2>自定义前端 · {custom.length}</h2>
+      {custom.map((item) => (
+        <article key={item.id}>
+          <IconList size={19} />
+          <div>
+            <strong>{item.name}</strong>
+            {item.id === state?.pinned && <em>默认</em>}
+            <p>
+              {item.id === legacyApp.id
+                ? state?.legacy
+                  ? '应用/App.tsx · ' + (enabled ? '已启用' : '待预览')
+                  : '未检测到入口 · 可检查源码或添加模板'
+                : '自定义前端 · 本地 Git'}
+            </p>
+          </div>
+          {pinButton(item.id)}
+          <button className="primary" disabled={busy} onClick={() => launch(item)}>
+            {item.id === legacyApp.id && !enabled && state?.legacy ? '预览' : '打开'}
+          </button>
+        </article>
+      ))}
+      {!custom.length && state && <p>还没有自定义前端。点击「添加前端」创建独立页面。</p>}
+    </HostingCatalogFrame>
   )
 }
 

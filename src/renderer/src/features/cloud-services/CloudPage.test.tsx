@@ -25,6 +25,10 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
+  const prevWorkspace = useWorkspaceStore.getState()
+  const prevTabs = useTabStore.getState()
+  const prevUi = useUIStore.getState()
+  useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/app') })
   const account = 'a'.repeat(32)
   const accounts: CloudAccount[] = []
   const items: CloudItem[] = []
@@ -134,6 +138,9 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
       app.unmount()
     })
     useAppPageStore.getState().showWorkbench()
+    useWorkspaceStore.setState(prevWorkspace, true)
+    useTabStore.setState(prevTabs, true)
+    useUIStore.setState(prevUi, true)
     vi.unstubAllGlobals()
   }
 })
@@ -304,6 +311,53 @@ it('still checks the foreground project when a proposal link was left in another
     await act(async () => app.unmount())
     useCloudLink.setState({ request: undefined })
     useWorkspaceStore.setState(old)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('only inspects the selected binding and ignores late results after switching projects', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const prev = useWorkspaceStore.getState()
+  const host = document.createElement('div')
+  const app = createRoot(host)
+  let finish = () => {}
+  const workspace = vi.fn(async (root: string, input: CloudWorkspaceInput) => {
+    const items = ['a', 'b'].map((id) => ({
+      id,
+      alias: root + id,
+      kind: 'Worker',
+      account: 'demo',
+      environment: 'staging',
+      history: [],
+    }))
+    if (input.action === 'status' && root === '/one')
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    return { ok: true, value: { items, accounts: [{ account: 'demo', verified: 'now' }] } }
+  })
+  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace } })
+  try {
+    const activate = async (path: string, generation: number) =>
+      act(async () => {
+        useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef(path), generation })
+        app.render(
+          <CloudPage root={path} key={path} target={{ platform: 'cloudflare', id: 'b' }} />,
+        )
+      })
+    await activate('/one', 30)
+    await activate('/two', 31)
+    await act(async () => finish())
+    expect(host.textContent).toContain('/twob')
+    expect(host.textContent).not.toContain('/one')
+    expect(workspace.mock.calls.filter(([, input]) => input.action === 'status')).toEqual([
+      ['/one', { action: 'status', id: 'b' }],
+      ['/two', { action: 'status', id: 'b' }],
+    ])
+  } finally {
+    await act(async () => app.unmount())
+    useWorkspaceStore.setState(prev)
     vi.unstubAllGlobals()
   }
 })

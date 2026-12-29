@@ -107,8 +107,10 @@ const checkGrid = async (company = false) => {
     '交办',
     '终端',
     '浏览器',
+    '前端',
+    '后端',
     '写作',
-    ...(company ? ['视频创作', '项目', '推广', '客户', '账目'] : []),
+    ...(company ? ['视频创作', '业务项目', '推广', '客户与售后', '公司账目'] : []),
   ])
   const list = await openCapabilityList(page)
   assert(

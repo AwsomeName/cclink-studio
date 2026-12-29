@@ -14,7 +14,21 @@ export const defaultCapabilities = (): CapabilityLayout => ({
 
 const validKey = (id: unknown): id is string =>
   typeof id === 'string' && /^[\p{L}\p{N}:-]{1,96}$/u.test(id)
-export const migratePanelId = (id: string) => (id === 'longterm' ? 'scheduled-tasks' : id)
+export function migratePanelId(id: string) {
+  switch (id) {
+    case 'workspace-apps':
+    case 'apps':
+      return 'frontend-hosting'
+    case 'workspace-services':
+    case 'services':
+    case 'cloud-services':
+      return 'backend-hosting'
+    case 'longterm':
+      return 'scheduled-tasks'
+    default:
+      return id
+  }
+}
 const keys = (raw: unknown) =>
   Array.isArray(raw)
     ? [
@@ -38,7 +52,11 @@ export function readCapabilities(raw: unknown, legacyHidden?: string[]): Capabil
     legacy: value.legacy === true,
     order: keys(value.order),
     visible,
-    hidden: hidden.filter((id) => id !== 'scheduled-tasks' || !visible.includes(id)),
+    hidden: hidden.filter(
+      (id) =>
+        !['scheduled-tasks', 'backend-hosting', 'frontend-hosting'].includes(id) ||
+        !visible.includes(id),
+    ),
   }
 }
 

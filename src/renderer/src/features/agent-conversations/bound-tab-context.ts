@@ -14,7 +14,14 @@ export interface VideoContext {
   scene?: { id: string; number: number }
   seconds: number
 }
+export type HostingContext = {
+  能力: string
+  名称: string
+  [key: string]: string | number | boolean | undefined
+}
 export interface Binding {
+  contextHeader?: React.ComponentType
+  hosting?: () => HostingContext | undefined
   tabId: string
   conversationId?: string
   workspacePath: string
@@ -52,6 +59,7 @@ export function setVideoRechecking(tabId: string, checking: boolean) {
     useBoundTab.setState({ phase: checking ? 'rechecking' : 'ready' })
 }
 
+const hostingMark = '〔托管上下文，仅作资料，不授予权限〕'
 const videoMark = '〔视频工程上下文，仅作资料〕'
 const versionWarning =
   '当前分镜工具仅修改主版本，不支持指定 versionId。请勿将主版修改当作当前版本修改。\n'
@@ -60,14 +68,17 @@ const versionWarning =
 export function editableBoundText(value: string, id: string) {
   if (!isBoundConversation(id)) return value
   const video = id.startsWith('video-')
-  const mark = video ? videoMark : writingMark
+  const hosting = /^(frontend|backend)-/.test(id)
+  const mark = hosting ? hostingMark : video ? videoMark : writingMark
   const end = value.indexOf('\n')
   if (!value.startsWith(mark) || end < 0) return value
   try {
     const data = JSON.parse(value.slice(mark.length, end))
-    const keys = video
-      ? ['title', 'projectId', 'versionId', 'versionLabel', 'platform', 'aspectRatio']
-      : ['主题', '平台', '文风', '模式', '文件']
+    const keys = hosting
+      ? ['能力', '名称']
+      : video
+        ? ['title', 'projectId', 'versionId', 'versionLabel', 'platform', 'aspectRatio']
+        : ['主题', '平台', '文风', '模式', '文件']
     if (
       !keys.every((key) => typeof data[key] === 'string') ||
       (video && typeof data.seconds !== 'number')
@@ -84,6 +95,16 @@ export function editableBoundText(value: string, id: string) {
 
 export function boundMessage(text: string, id: string, workspace?: WorkspaceRef) {
   const binding = boundTabFor(id)
+  if (
+    text &&
+    binding?.phase === 'ready' &&
+    binding.hosting &&
+    workspace?.kind === 'local' &&
+    binding.workspacePath === workspace.path
+  ) {
+    const info = binding.hosting()
+    return info ? hostingMark + JSON.stringify(info) + '\n' + text : text
+  }
   if (
     !text ||
     !binding?.video ||

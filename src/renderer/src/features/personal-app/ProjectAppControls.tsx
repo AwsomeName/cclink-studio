@@ -137,7 +137,7 @@ function Controls({ root, generation }: { root: string; generation: number }) {
           ? '项目应用已启用。'
           : state.exists
             ? '应用/App.tsx · 预览后可在独立标签中启用。'
-            : '在「应用」中添加独立的自定义前端。'}
+            : '在「前端」中添加独立的自定义前端。'}
       </span>
       {state.git && (
         <small>

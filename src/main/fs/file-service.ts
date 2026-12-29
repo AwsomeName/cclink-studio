@@ -1,3 +1,4 @@
+import { NON_PROJECT_DIRECTORIES, SEARCH_IGNORED_DIRECTORIES } from './search-directories'
 import type { ClipboardSource } from './file-clipboard'
 import { externalOpenQueue } from './external-open-queue'
 import { checkLocalAvailability, inspectLocalContent } from './inspect-local-file'
@@ -102,14 +103,6 @@ import {
 const MAX_PASTE_FILE_BYTES = 256 * 1024 * 1024
 const FILE_PICKER_CAPABILITY_TTL_MS = 2 * 60 * 1000
 const FILE_PICKER_CAPABILITY_MAX_USES = 32
-const NON_PROJECT_DIRECTORIES = new Set(['.git', '.hg', '.svn', 'node_modules'])
-const SEARCH_IGNORED_DIRECTORIES = new Set([
-  ...NON_PROJECT_DIRECTORIES,
-  'dist',
-  'build',
-  'out',
-  'coverage',
-])
 const DEFAULT_SEARCH_RESULT_LIMIT = 200
 const BROWSE_DIRECTORY_LIMIT = 5000
 

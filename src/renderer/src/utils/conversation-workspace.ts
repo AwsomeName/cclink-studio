@@ -5,8 +5,21 @@ import { globalWorkspaceRef, localWorkspaceRef, workspaceRefKey } from '@shared/
 
 const LEGACY_DEFAULT_CONVERSATION_ID = 'agent-default'
 
+export async function boundConversationId(
+  ref: WorkspaceRef,
+  prefix: 'frontend' | 'backend' | 'video',
+  projectId: string,
+) {
+  const data = JSON.stringify([workspaceRefKey(ref), projectId])
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
+  return (
+    prefix +
+    '-' +
+    Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
+  )
+}
 export function isBoundConversation(id: string) {
-  return /^(video|writing)-[a-f0-9]{64}$/.test(id)
+  return /^(video|writing|frontend|backend)-[a-f0-9]{64}$/.test(id)
 }
 
 export function workspaceRefFromKey(workspaceKey: string | null | undefined): WorkspaceRef {

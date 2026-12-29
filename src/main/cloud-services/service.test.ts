@@ -43,8 +43,7 @@ const target: CloudDraft = {
   alias: 'API',
   environment: 'staging',
 }
-const file = 'cclink-staging-demo-api.yml'
-const path = '.github/workflows/' + file
+let file: string, path: string
 const old = '12345678-1234-4321-8123-123456789abc'
 const fresh = '12345678-1234-4321-8123-123456789abd'
 let creds: CredentialService, service: CloudService, workflow: string
@@ -65,6 +64,8 @@ function ok(result: CloudResult) {
   return result.value
 }
 beforeEach(async () => {
+  file = 'cclink-staging-demo-api.yml'
+  path = '.github/workflows/' + file
   paths.dir = await realpath(await mkdtemp(join(tmpdir(), 'cloud-test-')))
   workflow = await readFile('docs/features/cloudflare-worker.yml.example', 'utf8')
   creds = new CredentialService()
@@ -483,7 +484,7 @@ it.each(['codex', 'claude-code', 'opencode'] as const)(
     try {
       const port = await host.start()
       const context = {
-        conversationId: 'chat',
+        conversationId: 'backend-' + 'a'.repeat(64),
         agentRunId: 'run',
         agentBackend,
         permissionMode: 'full' as const,
@@ -653,3 +654,47 @@ it.each(['deploy', 'rollback'] as const)(
     expect(ok(await service.workspace(other, { action: 'list' })).items).toEqual([])
   },
 )
+
+it('dispatches production once under full access and notifies only the owning workspace', async () => {
+  file = file.replace('staging', 'production')
+  path = '.github/workflows/' + file
+  workflow = workflow.replaceAll('staging', 'production')
+  const rootPath = paths.dir
+  const changes = vi.fn()
+  const off = service.onDidChange(changes)
+  ok(await service.settings(setup))
+  const mod = cloudModule(
+    {
+      workspaceActivation: () => ({ workspacePath: rootPath, generation: 1 }),
+    } as unknown as TrustedRendererGuard,
+    () => service,
+    () => true,
+  )
+  const ctx = {
+    agentBackend: 'codex' as const,
+    agentRunId: 'production-run',
+    conversationId: 'backend-' + 'a'.repeat(64),
+    permissionMode: 'full' as const,
+    confirmationGranted: true,
+    trustedWorkspace: {
+      kind: 'local' as const,
+      rootPath,
+      workspaceKey: rootPath,
+      fullLocalAccess: true as const,
+    },
+  }
+  const { id } = (await mod.execute(
+    'cloud_manage',
+    { action: 'bind', target: { ...target, environment: 'production' }, enableDeployment: true },
+    ctx,
+  )) as { id: string }
+  expect(posts).toBe(0)
+  expect((await service.workspace(other, { action: 'status', id })).ok).toBe(false)
+  expect(await mod.execute('cloud_manage', { action: 'deploy', id }, ctx)).toMatchObject({
+    operation: { phase: 'queued', run: 72 },
+  })
+  expect(posts).toBe(1)
+  expect(changes.mock.calls.length).toBeGreaterThan(0)
+  expect(changes.mock.calls.every((args) => args.length === 1 && args[0] === rootPath)).toBe(true)
+  off()
+})

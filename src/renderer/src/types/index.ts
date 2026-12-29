@@ -15,6 +15,8 @@ export type { LocalIdentity } from '@shared/ipc/identity'
 
 /** Activity Bar 面板类型 */
 export type ActivityPanel =
+  | 'frontend-hosting'
+  | 'backend-hosting'
   | 'workspace-home'
   | 'projects'
   | 'browser'
@@ -41,9 +43,8 @@ export type ActivityPanel =
 /** Workbench Tab 类型 */
 export type TabType =
   | 'project-hub'
-  | 'workspace-apps'
-  | 'workspace-services'
-  | 'cloud-services'
+  | 'frontend-hosting'
+  | 'backend-hosting'
   | 'workspace-frontend'
   | 'app-development'
   | 'workspace-progress'
@@ -295,7 +296,10 @@ export interface Tab {
     sessionId: string | null
   }
   /** 本项目内的独立前端标识 */
+  hostingEntryId?: string
+  hostingNarrow?: boolean
   frontendId?: string
+  hostingTarget?: import('@shared/backend-hosting').HostingTarget
   /** 设置页目标分组 */
   settingsSection?: string
   /** Gerber 生产包层预览 */

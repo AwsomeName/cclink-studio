@@ -1,4 +1,10 @@
 // @vitest-environment jsdom
+import { askCloudAgent } from '../cloud-services/CloudProposal'
+import { publishCloud } from '../cloud-services/cloud-store'
+import type { CloudItem } from '@shared/ipc/cloud-services'
+import { useHostingAgent } from '../hosting/hosting-agent'
+import { boundConversationId } from '../../utils/conversation-workspace'
+import { editableBoundText } from './bound-tab-context'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
@@ -358,4 +364,121 @@ it('persists the last ordinary selection across a publishing session and video',
   const snapshot = buildAgentConversationWorkspaceSnapshot(agent(), ref.path)
   expect(snapshot.activeConversationId).toBe(ordinary)
   expect(snapshot.conversationOrder).toContain(newer)
+})
+
+it('shares one frontend session, strips URL secrets and keeps the queued page when focus changes', async () => {
+  const id = await boundConversationId(ref, 'frontend', 'frontend')
+  function Host({ tab, files }: { tab: Tab; files: boolean }) {
+    useHostingAgent(tab, files ? 'files' : 'frontend-hosting', true)
+    return null
+  }
+  const show = async (tab: Tab, files = false) => {
+    await act(async () => {
+      useTabStore.setState({ activeTabId: tab.id, tabs: [tab] })
+      root.render(<Host tab={tab} files={files} />)
+    })
+  }
+  const tab: Tab = {
+    type: 'browser',
+    title: 'demo',
+    id: 'site',
+    icon: 'x',
+    workspaceRef: ref,
+    hostingEntryId: 'reg',
+    initialUrl: 'https://example.org/path?q=secret#secret',
+  }
+  await show(tab)
+  await vi.waitFor(() => expect(selected()).toBe(id))
+  const queued = boundMessage('test', id, ref)
+  expect(queued).toContain('example.org/path')
+  expect(queued).not.toContain('secret')
+  expect(editableBoundText(queued, id)).toBe('test')
+  expect(boundMessage('test', id, localWorkspaceRef('/other'))).toBe('test')
+  const next: Tab = {
+    ...tab,
+    type: 'editor',
+    id: 'html',
+    filePath: '/project/demo.html',
+    dirty: true,
+  }
+  await show(next)
+  expect(selected()).toBe(id)
+  expect(boundMessage('test', id, ref)).toContain('demo.html')
+  expect(queued).not.toContain('demo.html')
+  await show(next, true)
+  expect(selected()).toBe(ordinary)
+})
+
+it('keeps backend drafts during a run and switches targets without injecting account data', async () => {
+  vi.stubGlobal('cclinkStudio', { cloudServices: { onChanged: () => () => {} } })
+  const id = await boundConversationId(ref, 'backend', 'backend')
+  function Host({ tab }: { tab: Tab }) {
+    useHostingAgent(tab, 'backend-hosting', true)
+    return null
+  }
+  const select = async (key: string) => {
+    const tab: Tab = {
+      id: 'backend',
+      workspaceRef: ref,
+      type: 'backend-hosting',
+      title: '后端',
+      icon: 'x',
+      hostingTarget: { platform: 'cloudflare', id: key },
+    }
+    await act(async () => {
+      useTabStore.setState({ activeTabId: tab.id, tabs: [tab] })
+      root.render(<Host tab={tab} />)
+    })
+  }
+  await select('one')
+  await vi.waitFor(() => expect(selected()).toBe(id))
+  const items: CloudItem[] = ['one', 'two'].map((key) => ({
+    alias: key,
+    id: key,
+    kind: 'Worker',
+    key,
+    name: key,
+    account: 'account-secret',
+    environment: 'staging',
+    history: [],
+  }))
+  publishCloud(ref.path, useWorkspaceStore.getState().generation, { items, accounts: [] })
+  const message = boundMessage('inspect', id, ref)
+  expect(message).toContain('one')
+  expect(message).not.toContain('account-secret')
+  await act(async () => {
+    agent().setInput('draft', id)
+    useAgentStore.setState((s) => ({
+      conversations: { ...s.conversations, [id]: { ...s.conversations[id], activeRunId: 'busy' } },
+    }))
+    askCloudAgent(ref.path, items[0], 'status')
+  })
+  expect(agent().conversations[id].input).toMatch(/draft[\s\S]*cloud_service/)
+  await select('two')
+  expect(selected()).toBe(id)
+  expect(boundMessage('inspect', id, ref)).toContain('two')
+  expect(editableBoundText(message, id)).toBe('inspect')
+  const manual = createProjectConversation(ref, undefined, undefined, undefined, {
+    activate: false,
+  })
+  act(() => agent().switchConversation(manual))
+  expect(useBoundTab.getState()?.phase).toBe('left')
+  await act(async () => askCloudAgent(ref.path, items[1], 'logs'))
+  await vi.waitFor(() => expect(selected()).toBe(id))
+  expect(agent().conversations[id].input).toMatch(/draft[\s\S]*one[\s\S]*two/)
+  expect(agent().conversations[manual].input).not.toContain('cloud_service')
+  const restore = vi.fn(async () => {
+    useAgentStore.setState((s) => ({
+      conversations: { ...s.conversations, [id]: { ...s.conversations[id], archivedAt: null } },
+    }))
+  })
+  await act(async () => {
+    useAgentStore.setState((s) => ({
+      restoreArchivedConversation: restore,
+      conversations: { ...s.conversations, [id]: { ...s.conversations[id], archivedAt: 123 } },
+    }))
+    askCloudAgent(ref.path, items[1], 'usage')
+  })
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce())
+  expect(agent().conversations[id].input).toContain('用量并分析变化')
 })

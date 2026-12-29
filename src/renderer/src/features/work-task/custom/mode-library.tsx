@@ -77,6 +77,8 @@ export function updateRecipe(
           ...promotionStages.map((s) => s.name),
           '结构设计',
           '首页',
+          '前端',
+          '后端',
           '应用',
           '后台',
           '进度',

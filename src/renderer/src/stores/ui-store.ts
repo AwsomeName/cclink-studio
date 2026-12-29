@@ -191,6 +191,8 @@ export function isHideableMode(key: unknown): key is WorkModeKey {
 
 const UI_STORAGE_KEY = 'cclink-studio-ui-state'
 const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
+  'frontend-hosting',
+  'backend-hosting',
   'workspace-home',
   'company-workspace',
   'company-accounts',

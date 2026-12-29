@@ -4,12 +4,16 @@ import { create } from 'zustand'
 import type { Review, CloudItem } from '@shared/ipc/cloud-services'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { useBoundTab } from '../agent-conversations/bound-tab-context'
+import { parsePastedText, withPastedText } from '../agent-conversations/pasted-text'
+import { useToastStore } from '../../components/common/Toast'
+import { useTabStore } from '../../stores/tab-store'
 import { revealAgentChatAndFocus } from '../agent-conversations/project-conversations'
 import { openHosting } from '../personal-app/hosting-navigation'
 
 // Navigation only. The main process owns the proposal and its expiration.
 export const useCloudLink = create<{
+  resume?: { root: string; generation: number; account: string }
   request?: { root: string; generation: number; ticket: string; conversation: string; run: string }
 }>(() => ({}))
 export function CloudProposal({ conversation }: { conversation: string }) {
@@ -59,7 +63,7 @@ export function CloudProposal({ conversation }: { conversation: string }) {
             useCloudLink.setState({
               request: { root, generation, ticket: review.ticket, conversation, run },
             })
-            openHosting(root, 'cloud')
+            openHosting(root, { platform: 'cloudflare', id: review.binding.id })
             display(undefined)
           }}
         >
@@ -77,8 +81,6 @@ export function askCloudAgent(
 ) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (ref.kind !== 'local' || ref.path !== root) return
-  const s = useAgentStore.getState()
-  const current = s.conversations[s.activeConversationId]
   const prompt =
     '请用 cloud_service 核对当前项目' +
     (item.environment === 'production' ? '生产' : '测试') +
@@ -98,22 +100,53 @@ export function askCloudAgent(
             status: '状态与最近发布结果',
           }[action] +
           '。仅分析，不执行变更。')
-  const workspace = current?.runtime.workspaceRef
+  const tab = useTabStore.getState().getActiveTab()
+  const binding = useBoundTab.getState()
   if (
-    !current ||
-    isOwnerConversationId(current.id) ||
-    current.input ||
-    current.activeRunId ||
-    current.archivedAt ||
-    workspace?.kind !== 'local' ||
-    workspace.path !== root ||
-    current.scope.kind !== 'all'
+    tab?.type !== 'backend-hosting' ||
+    !binding?.current() ||
+    binding.workspacePath !== root ||
+    binding.tabId !== tab.id
   )
-    s.createConversation({
-      runtime: createConversationRuntimeForWorkspace(ref),
-      activate: true,
-      input: prompt,
+    return
+  const fill = () => {
+    const live = useBoundTab.getState()
+    const active = useTabStore.getState().getActiveTab()
+    if (
+      !live?.current() ||
+      live.tabId !== tab.id ||
+      active?.hostingTarget !== tab.hostingTarget ||
+      live.workspacePath !== root ||
+      live.phase === 'failed'
+    )
+      return true
+    if (live.phase === 'left' && live !== binding) return true
+    if (live.phase !== 'ready') return false
+    const id = live.conversationId
+    if (!id?.startsWith('backend-')) return true
+    const s = useAgentStore.getState()
+    const chat = s.conversations[id]
+    if (chat?.archivedAt) return false
+    if (!chat || s.activeConversationId !== id) return true
+    const draft = parsePastedText(chat.input)
+    s.setInput(withPastedText([draft.body, prompt].filter(Boolean).join('\n\n'), draft.files), id)
+    if (chat.input) useToastStore.getState().show('已追加到后端助手草稿，原内容已保留', 'info')
+    revealAgentChatAndFocus()
+    return true
+  }
+  if (fill()) return
+  // An archive restore or explicit retry replaces the binding in the same layout pass.
+  // Read it after cleanup and setup, and consume this request only once.
+  let done = false
+  const generation = useWorkspaceStore.getState().generation
+  const off = useBoundTab.subscribe(() => {
+    queueMicrotask(() => {
+      if (done) return
+      if (useWorkspaceStore.getState().generation !== generation || fill()) {
+        done = true
+        off()
+      }
     })
-  else s.setInput(prompt, current.id)
-  revealAgentChatAndFocus()
+  })
+  if (binding.phase === 'left') binding.retry()
 }

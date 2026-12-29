@@ -1,12 +1,12 @@
 // Run against an isolated electron-vite build via DIARY_BUILD.
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { realpath, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { makeHome } from './diary-acceptance-lib.mjs'
-import { sidebarEntry, openCapabilityList, pinnedNames } from './sidebar-entry-lib.mjs'
+import { sidebarEntry, openCapabilityList, pinnedNames, selectCapability } from './sidebar-entry-lib.mjs'
 
-const root = await mkdtemp(join(tmpdir(), 'studio-review-'))
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-review-')))
 console.log('Review smoke:', root)
 let s, page
 const problems = []
@@ -14,6 +14,7 @@ async function launch() {
   page = await s.launch()
   page.on('pageerror', (e) => problems.push(e.message))
   await page.locator('.main-window').waitFor()
+  await page.locator('.project-strip').waitFor()
 }
 const button = (name, parent = page) => parent.getByRole('button', { name, exact: true })
 const main = () => page.locator('.rv-main')
@@ -50,33 +51,12 @@ try {
     join(project, '.cclink-studio', 'workspace-settings.json'),
     JSON.stringify({ version: 1, name: 'sample', type: 'electronics' }),
   )
-  const settings = join(s.profile, 'settings.json')
-  await writeFile(
-    settings,
-    JSON.stringify({
-      ...JSON.parse(await readFile(settings, 'utf8')),
-      lastWorkspacePath: project,
-      recentWorkspacePaths: [project],
-    }),
-  )
-  await writeFile(
-    join(s.profile, 'workspace-state.json'),
-    JSON.stringify({
-      version: 2,
-      workspaces: {},
-      localWorkspaces: {
-        smoke: {
-          workspaceKey: project,
-          workspacePath: project,
-          ownerKey: null,
-          updatedAt: Date.now(),
-          storage: 'fallback',
-          projectId: null,
-        },
-      },
-    }),
-  )
   await launch()
+  await s.pickDirectory(project)
+  await click('新建或打开项目')
+  await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).click()
+  await page.locator('.wo-panel').waitFor({state:'hidden'})
+  await page.locator('.activity-all').waitFor()
   await (await sidebarEntry(page, '新建能力')).click()
   await click('高级定制')
   await has(main(), '通用基础版')
@@ -212,7 +192,7 @@ try {
     await dialog.screenshot({ path: join(process.env.CAP_SMOKE_DIR, 'new-capability.png') })
   await click('保存能力', dialog)
   assert((await sequence()).includes('镜架选厂'))
-  await main().getByLabel('工作名称').waitFor()
+  await main().getByLabel('任务名称').waitFor()
   await tile('全部').click()
   await click('上移镜架选厂')
   await click('移出常用：镜架选厂')
@@ -225,13 +205,21 @@ try {
   await dialog.getByLabel('能力名称').fill('样机复盘')
   await dialog.getByLabel(/创建后加入/).uncheck()
   await click('保存能力', dialog)
-  await main().getByLabel('工作名称').waitFor()
+  await main().getByLabel('任务名称').waitFor()
   assert(!(await sequence()).includes('样机复盘'))
   await tile('全部').click()
   await page.getByRole('button', { name: '固定到常用：样机复盘' }).waitFor()
   await page.keyboard.press('Escape')
   console.log('PASS: drag order, create from both templates, pin preferences, temporary open')
 
+  // Switch away first so the shutdown flush cannot overwrite the legacy layout fixture.
+  await selectCapability(page, '默认能力')
+  const other = join(s.home,'other')
+  await mkdir(other)
+  await s.pickDirectory(other)
+  await click('新建或打开项目')
+  await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).click()
+  await page.locator('.project-strip-item.active[data-project-path="' + other + '"]').waitFor()
   // Replace only this disposable project's layout with an actual pre-directory snapshot.
   const result = await page.evaluate(async (path) => {
     const api = window.cclinkStudio.workspaceState
@@ -248,20 +236,29 @@ try {
   assert(result.success)
   await s.close()
   await launch()
-  await tile('结构设计').waitFor()
+  await page.locator('.project-strip-item.active[data-project-path="' + other + '"]').waitFor()
+  await page.locator('.project-strip-item[data-project-path="' + project + '"]').click()
+  await page.locator('.project-strip-item.active[data-project-path="' + project + '"]').waitFor()
   await page.locator('.promotion-sidebar .submission-sidebar').waitFor()
-  for (const name of ['宣发', '文章发布', '投稿管理']) assert.equal(await tile(name).count(), 0)
+  await openCapabilityList(page)
+  await tile('结构设计').waitFor()
+  for (const name of ['宣发', '文章发布']) assert.equal(await tile(name).count(), 0)
+  // Restored publishing is the current temporary option, not a pinned capability.
+  assert.equal(await tile('投稿管理').getAttribute('data-pinned'), 'false')
   assert.equal(await tile('视频创作').count(), 0)
   assert.equal(await tile('写作').count(), 0)
-  await tile('应用').waitFor()
+  await tile('前端').waitFor()
+  await tile('后端').waitFor()
   await tile('镜架选厂').waitFor()
+  await page.keyboard.press('Escape')
   await tile('全部').click()
   await click('恢复默认')
   await page.keyboard.press('Escape')
   await openCapabilityList(page)
   await tile('写作').waitFor()
   await tile('硬件生产').waitFor()
-  assert.equal(await tile('应用').count(), 0)
+  assert.equal(await tile('前端').count(), 1)
+  assert.equal(await tile('后端').count(), 1)
   const defaults = await sequence()
   for (const name of ['供应商比选', '镜架选厂', '样机复盘']) assert(!defaults.includes(name))
   await s.close()

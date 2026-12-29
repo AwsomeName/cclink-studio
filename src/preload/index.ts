@@ -5,7 +5,12 @@ import {
   promotionTopicsIpc,
   type PromotionTopicsApi,
 } from '../shared/promotion-topics'
-import { cloudServicesIpc, type CloudServicesApi } from '../shared/ipc/cloud-services'
+import { projectFrontendsIpc, type ProjectFrontendsApi } from '../shared/ipc/project-frontends'
+import {
+  cloudServicesIpcEvents,
+  cloudServicesIpc,
+  type CloudServicesApi,
+} from '../shared/ipc/cloud-services'
 import { contextBridge, ipcRenderer } from 'electron'
 import { hostsApi } from './hosts-api'
 import { localCaptureApi } from './local-capture-api'
@@ -257,7 +262,17 @@ const remoteApi: RemoteApiContract = {
   rebaseDraftPrefix: (input) => invokeIpcContract(remoteIpc.rebaseDraftPrefix, input),
 }
 
+const projectFrontendsApi: ProjectFrontendsApi = {
+  request: (root, input) => invokeIpcContract(projectFrontendsIpc.request, root, input),
+}
 const cloudServicesApi: CloudServicesApi = {
+  onChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, root: unknown) => {
+      if (typeof root === 'string' && root.length > 0 && root.length <= 4096) callback(root)
+    }
+    ipcRenderer.on(cloudServicesIpcEvents.changed, listener)
+    return () => ipcRenderer.removeListener(cloudServicesIpcEvents.changed, listener)
+  },
   settings: (input) => invokeIpcContract(cloudServicesIpc.settings, input),
   workspace: (root, input) => invokeIpcContract(cloudServicesIpc.workspace, root, input),
 }
@@ -519,6 +534,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   // Agent
   agent: agentApi,
 
+  projectFrontends: projectFrontendsApi,
   cloudServices: cloudServicesApi,
   credentials: credentialsApi,
 

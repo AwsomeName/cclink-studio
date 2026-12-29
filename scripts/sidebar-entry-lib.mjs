@@ -66,3 +66,9 @@ export async function openAffairHistory(page) {
   await openPanelCommand(page, '查看历史网页事务')
   await page.locator('.activity-panel[data-panel="affairs"]').waitFor()
 }
+
+export async function selectHosting(page, target) {
+  await selectCapability(page, target === 'frontend' ? '前端' : '后端')
+  if (target === 'local')
+    await page.getByRole('button', { name: '本机后台服务与任务', exact: true }).click()
+}

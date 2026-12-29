@@ -1,0 +1,1702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio · 自动化前后端托管交互原型</title>
+<style>
+  :root {
+    --bg-titlebar: #181a1f;
+    --bg-sidebar: #1b1d23;
+    --bg-workbench: #13151a;
+    --bg-panel: #191b21;
+    --bg-card: #1d2027;
+    --bg-card-hover: #242833;
+    --bg-input: #14161c;
+    --bg-elevated: #232732;
+    --border: #2a2e39;
+    --border-subtle: #222630;
+    --text-primary: #e6eaf2;
+    --text-secondary: #98a2b3;
+    --text-muted: #667085;
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --accent-border: rgba(59, 130, 246, 0.45);
+    --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.15);
+    --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.14);
+    --purple: #a855f7;
+    --purple-soft: rgba(168, 85, 247, 0.15);
+    --statusbar: #007acc;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --font-mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    background: var(--bg-workbench);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  button {
+    font-family: inherit; font-size: inherit; color: inherit;
+    background: none; border: none; cursor: pointer;
+  }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  input, select, textarea {
+    font-family: inherit; font-size: 12.5px; color: var(--text-primary);
+    background: var(--bg-input); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+  /* Shell layout */
+  .app-shell {
+    display: grid;
+    grid-template-rows: 38px 1fr 24px;
+    height: 100vh; width: 100vw;
+  }
+
+  /* Titlebar */
+  .titlebar {
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; gap: 12px; user-select: none;
+  }
+  .tb-left { display: flex; align-items: center; gap: 8px; }
+  .traffic-lights { display: flex; gap: 6px; margin-right: 6px; }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.r { background: #ff5f57; } .tl.y { background: #febc2e; } .tl.g { background: #28c840; }
+  .tb-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 6px;
+    font-size: 12px; color: var(--text-secondary);
+  }
+  .tb-chip:hover { background: rgba(255,255,255,0.05); color: var(--text-primary); }
+  .tb-chip.active {
+    background: var(--accent-soft); color: #8ec5ff;
+    border: 1px solid var(--accent-border); font-weight: 500;
+  }
+  .tb-search {
+    flex: 0 1 340px; height: 26px;
+    background: #12141a; border: 1px solid var(--border);
+    border-radius: 6px; padding: 0 10px;
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--text-muted); font-size: 12px;
+  }
+  .tb-right { display: flex; align-items: center; gap: 6px; }
+  .tb-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 6px;
+    font-size: 12px; color: var(--text-secondary);
+    border: 1px solid transparent;
+  }
+  .tb-pill:hover { background: rgba(255,255,255,0.05); color: var(--text-primary); }
+  .tb-pill.on {
+    background: var(--accent-soft); color: #93c5fd;
+    border-color: var(--accent-border);
+  }
+  .proto-badge {
+    font-size: 11px; padding: 2px 7px; border-radius: 999px;
+    background: rgba(245, 158, 11, 0.14); color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+
+  /* Main 3-column body */
+  .main-body {
+    display: grid;
+    grid-template-columns: 256px 1fr 336px;
+    min-height: 0; overflow: hidden;
+  }
+  .main-body.hide-agent { grid-template-columns: 256px 1fr 0px; }
+
+  /* Left Sidebar */
+  .sidebar {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .cap-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    padding: 10px 8px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .cap-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; padding: 7px 2px; border-radius: 7px;
+    color: var(--text-secondary); font-size: 11px;
+    border: 1px solid transparent; transition: all 0.12s;
+    position: relative;
+  }
+  .cap-btn:hover { background: rgba(255,255,255,0.04); color: var(--text-primary); }
+  .cap-btn.active {
+    background: var(--accent-soft); color: #7cc0ff;
+    border-color: var(--accent-border); font-weight: 500;
+  }
+  .cap-btn .cap-ico { font-size: 15px; line-height: 1; }
+  .cap-dot {
+    position: absolute; top: 5px; right: 9px;
+    width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+  }
+
+  /* Sidebar Content */
+  .side-scroll {
+    flex: 1; overflow-y: auto; padding: 10px 8px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .side-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 4px;
+  }
+  .side-title { font-size: 12px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 6px; }
+  .side-act {
+    font-size: 11.5px; padding: 3px 8px; border-radius: 5px;
+    background: var(--bg-elevated); border: 1px solid var(--border);
+    color: var(--text-primary);
+  }
+  .side-act:hover { border-color: var(--accent); color: #93c5fd; }
+
+  .env-filter {
+    display: flex; gap: 4px; padding: 0 4px;
+  }
+  .env-pill {
+    flex: 1; text-align: center; padding: 4px 0; border-radius: 5px;
+    font-size: 11px; color: var(--text-secondary);
+    background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle);
+  }
+  .env-pill.active {
+    background: var(--accent-soft); color: #93c5fd; border-color: var(--accent-border);
+  }
+
+  .side-group { display: flex; flex-direction: column; gap: 3px; }
+  .group-label {
+    font-size: 11px; color: var(--text-muted); font-weight: 500;
+    padding: 2px 6px 4px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .list-item {
+    display: flex; flex-direction: column; gap: 3px;
+    padding: 7px 8px; border-radius: 7px; text-align: left;
+    border: 1px solid transparent; transition: all 0.1s;
+  }
+  .list-item:hover { background: rgba(255,255,255,0.04); }
+  .list-item.active {
+    background: #212a3d; border-color: var(--accent-border);
+  }
+  .li-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .li-name {
+    font-size: 12.5px; font-weight: 500; color: var(--text-primary);
+    display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .li-sub {
+    font-size: 11px; color: var(--text-muted);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding-left: 14px;
+  }
+  .li-sub > span:last-child { flex-shrink: 0; white-space: nowrap; }
+  .li-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; min-width: 0; }
+
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .dot.green { background: var(--green); box-shadow: 0 0 0 2px rgba(34,197,94,0.18); }
+  .dot.amber { background: var(--amber); }
+  .dot.gray { background: #64748b; }
+  .dot.blue { background: var(--accent); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 500; flex-shrink: 0;
+  }
+  .badge.staging { background: rgba(59,130,246,0.16); color: #7cc0ff; border: 1px solid rgba(59,130,246,0.3); }
+  .badge.prod { background: rgba(245,158,11,0.15); color: #fbbf24; border: 1px solid rgba(245,158,11,0.32); }
+  .badge.ok { background: var(--green-soft); color: #4ade80; border: 1px solid rgba(34,197,94,0.28); }
+  .badge.slot { background: var(--purple-soft); color: #c084fc; border: 1px solid rgba(168,85,247,0.32); }
+  .badge.muted { background: rgba(255,255,255,0.06); color: var(--text-secondary); border: 1px solid var(--border); }
+  .badge.danger { background: var(--red-soft); color: #f87171; border: 1px solid rgba(239,68,68,0.32); }
+
+  .side-footer {
+    border-top: 1px solid var(--border);
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+    background: #181a20;
+  }
+  .side-sess-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; color: var(--text-secondary); padding: 4px 6px;
+    border-radius: 6px; background: rgba(255,255,255,0.03);
+  }
+  .side-settings {
+    font-size: 11.5px; color: var(--text-muted); padding: 2px 6px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  /* Center Workbench */
+  .workbench {
+    background: var(--bg-workbench);
+    display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  }
+  .tabbar {
+    height: 36px; background: #181a20;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: stretch; padding: 0 8px; gap: 2px;
+    overflow-x: auto; user-select: none;
+  }
+  .wb-tab {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 0 12px; font-size: 12px; color: var(--text-secondary);
+    border-bottom: 2px solid transparent; white-space: nowrap;
+    border-radius: 6px 6px 0 0; margin-top: 3px;
+  }
+  .wb-tab:hover { background: rgba(255,255,255,0.04); color: var(--text-primary); }
+  .wb-tab.active {
+    background: var(--bg-workbench); color: var(--text-primary);
+    border-bottom-color: var(--accent); font-weight: 500;
+  }
+  .wb-tab .tab-x {
+    font-size: 12px; color: var(--text-muted); padding: 0 2px; border-radius: 3px;
+  }
+  .wb-tab .tab-x:hover { background: rgba(255,255,255,0.1); color: var(--text-primary); }
+  .tab-add {
+    padding: 0 10px; color: var(--text-muted); font-size: 15px;
+  }
+  .tab-add:hover { color: var(--text-primary); }
+
+  .wb-content {
+    flex: 1; min-height: 0; overflow-y: auto;
+    display: flex; flex-direction: column;
+  }
+
+  /* Frontend Native HTML Tab */
+  .html-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 14px; background: #181b22; border-bottom: 1px solid var(--border);
+  }
+  .html-addr {
+    flex: 1; display: flex; align-items: center; gap: 8px;
+    background: #12141a; border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 10px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary);
+    min-width: 0;
+  }
+  .html-addr span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seg-group {
+    display: inline-flex; background: #12141a; border: 1px solid var(--border);
+    border-radius: 6px; padding: 2px;
+  }
+  .seg-btn {
+    padding: 3px 10px; border-radius: 4px; font-size: 11.5px; color: var(--text-secondary);
+  }
+  .seg-btn.active { background: var(--accent-soft); color: #93c5fd; font-weight: 500; }
+  .tool-btn {
+    padding: 4px 9px; border-radius: 6px; font-size: 11.5px;
+    background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-secondary);
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .tool-btn:hover { color: var(--text-primary); border-color: #3f4656; }
+  .tool-btn.primary {
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500;
+  }
+  .tool-btn.primary:hover { background: #2563eb; }
+  .tool-btn.warn {
+    background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.4); color: #fbbf24;
+  }
+
+  .html-stage {
+    flex: 1; padding: 18px; display: flex; justify-content: center; align-items: flex-start;
+    overflow: auto; background: #0f1116;
+  }
+  .preview-frame {
+    width: 100%; max-width: 100%; background: #ffffff; color: #111827;
+    border-radius: 10px; overflow: hidden;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+    border: 1px solid #2b303c;
+    transition: width 0.2s;
+  }
+  .preview-frame.mobile { width: 390px; }
+  .code-viewer {
+    width: 100%; background: #14171f; border: 1px solid var(--border);
+    border-radius: 8px; padding: 16px; font-family: var(--font-mono);
+    font-size: 12px; line-height: 1.65; color: #cbd5e1; white-space: pre-wrap;
+  }
+
+  /* Mock rendered HTML pages inside native tab */
+  .mock-hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color: #fff; padding: 28px 28px 24px;
+  }
+  .mock-nav {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 24px; font-size: 12px; opacity: 0.9;
+  }
+  .mock-hero h1 { font-size: 24px; line-height: 1.3; margin-bottom: 10px; }
+  .mock-hero p { font-size: 13.5px; opacity: 0.85; max-width: 520px; line-height: 1.6; }
+  .mock-cta-row { display: flex; gap: 10px; margin-top: 18px; }
+  .mock-cta {
+    padding: 8px 16px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+    background: #38bdf8; color: #0f172a;
+  }
+  .mock-cta.ghost { background: rgba(255,255,255,0.12); color: #fff; }
+  .mock-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
+    padding: 22px 28px 26px; background: #f8fafc;
+  }
+  .preview-frame.mobile .mock-grid { grid-template-columns: 1fr; }
+  .mock-card {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px;
+  }
+  .mock-card h3 { font-size: 13.5px; color: #0f172a; margin-bottom: 5px; }
+  .mock-card p { font-size: 12px; color: #475569; line-height: 1.5; }
+  .mock-api-bar {
+    padding: 10px 28px; background: #eff6ff; border-top: 1px solid #dbeafe;
+    font-size: 12px; color: #1e40af; display: flex; align-items: center; justify-content: space-between;
+  }
+
+  /* Backend Management Tab */
+  .be-wrap { padding: 18px 20px 26px; display: flex; flex-direction: column; gap: 16px; }
+  .be-header {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    flex-wrap: wrap;
+  }
+  .be-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .be-title { font-size: 17px; font-weight: 600; }
+  .be-meta {
+    margin-top: 5px; font-size: 12px; color: var(--text-secondary);
+    display: flex; align-items: center; gap: 12px; font-family: var(--font-mono);
+  }
+  .be-actions { display: flex; align-items: center; gap: 8px; }
+
+  .subtabs {
+    display: flex; gap: 18px; border-bottom: 1px solid var(--border);
+  }
+  .subtab {
+    padding: 8px 2px; font-size: 12.5px; color: var(--text-secondary);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .subtab:hover { color: var(--text-primary); }
+  .subtab.active { color: #7cc0ff; border-bottom-color: var(--accent); font-weight: 500; }
+
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+  }
+  .kpi-card {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius-md); padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .kpi-top { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-secondary); }
+  .kpi-val { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .spark { height: 22px; width: 100%; margin-top: 2px; }
+
+  .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .panel-card {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius-md); padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .pc-head { display: flex; align-items: center; justify-content: space-between; }
+  .pc-title { font-size: 13px; font-weight: 600; }
+  .kv-row {
+    display: grid; grid-template-columns: 110px 1fr; gap: 8px;
+    font-size: 12px; padding: 3px 0;
+  }
+  .kv-k { color: var(--text-muted); }
+  .kv-v { color: var(--text-primary); word-break: break-all; }
+  .kv-v.mono { font-family: var(--font-mono); font-size: 11.5px; }
+
+  /* Tables inside Backend */
+  .data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .data-table th {
+    text-align: left; padding: 8px 10px; color: var(--text-muted);
+    font-weight: 500; border-bottom: 1px solid var(--border);
+  }
+  .data-table td {
+    padding: 9px 10px; border-bottom: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+  }
+  .data-table tr:hover td { background: rgba(255,255,255,0.02); }
+
+  /* Review / Deploy Confirm View */
+  .review-banner {
+    padding: 11px 14px; border-radius: var(--radius-md);
+    background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.32);
+    color: #bfdbfe; font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .review-banner.prod {
+    background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.38); color: #fde68a;
+  }
+  .diff-boxes {
+    display: grid; grid-template-columns: 1fr 28px 1fr; align-items: center; gap: 10px;
+  }
+  .diff-box {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md);
+    padding: 12px 14px;
+  }
+  .diff-box.target { border-color: var(--accent-border); background: #192233; }
+  .diff-arrow { text-align: center; color: var(--accent); font-size: 16px; }
+  .review-footer {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-top: 12px; border-top: 1px solid var(--border);
+  }
+
+  /* Slot card (Google Cloud Run) */
+  .slot-hero {
+    background: linear-gradient(135deg, rgba(168,85,247,0.12), rgba(59,130,246,0.08));
+    border: 1px dashed rgba(168,85,247,0.45);
+    border-radius: var(--radius-lg); padding: 20px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+
+  /* Right Agent Panel */
+  .agent-panel {
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .ap-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .ap-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .ap-ctx {
+    padding: 8px 12px; background: #15171d; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 4px; font-size: 11.5px;
+  }
+  .ap-ctx-row { display: flex; justify-content: space-between; gap: 8px; }
+  .ap-ctx-k { color: var(--text-muted); }
+  .ap-ctx-v { color: #93c5fd; font-family: var(--font-mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .ap-msgs {
+    flex: 1; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .msg {
+    padding: 9px 11px; border-radius: 8px; font-size: 12px; line-height: 1.55;
+    border: 1px solid var(--border-subtle);
+  }
+  .msg.assistant { background: #1d2028; color: var(--text-primary); }
+  .msg.user { background: #1d2b44; border-color: rgba(59,130,246,0.3); color: #e2ecff; align-self: flex-end; max-width: 92%; }
+  .msg-meta { font-size: 10.5px; color: var(--text-muted); margin-bottom: 4px; display: flex; justify-content: space-between; }
+  .proposal-card {
+    margin-top: 8px; padding: 9px 10px; border-radius: 7px;
+    background: #141923; border: 1px solid var(--accent-border);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .proposal-card strong { font-size: 12px; color: #93c5fd; }
+
+  .ap-suggestions {
+    padding: 0 12px 8px; display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .sug-chip {
+    font-size: 11px; padding: 4px 8px; border-radius: 6px;
+    background: #1f232c; border: 1px solid var(--border); color: var(--text-secondary);
+    text-align: left;
+  }
+  .sug-chip:hover { border-color: var(--accent); color: var(--text-primary); }
+
+  .ap-composer {
+    border-top: 1px solid var(--border); padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 7px; background: #16181e;
+  }
+  .ap-textarea {
+    width: 100%; min-height: 54px; resize: none; padding: 8px 10px;
+    line-height: 1.45;
+  }
+  .ap-comp-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--text-muted);
+  }
+  .perm-select {
+    font-size: 11px; padding: 2px 6px; border-radius: 5px;
+    background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-secondary);
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+    display: flex; align-items: center; justify-content: center; z-index: 50;
+  }
+  .modal {
+    width: 560px; max-width: 92vw; background: #1b1e25;
+    border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.6); overflow: hidden;
+  }
+  .modal-head {
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .modal-foot {
+    padding: 12px 18px; border-top: 1px solid var(--border);
+    display: flex; justify-content: flex-end; gap: 8px; background: #171920;
+  }
+  .provider-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .prov-card {
+    padding: 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg-card); text-align: left; display: flex; flex-direction: column; gap: 6px;
+  }
+  .prov-card:hover { border-color: #4b5563; }
+  .prov-card.selected { border-color: var(--accent); background: #1b2538; }
+
+  /* Status Bar */
+  .statusbar {
+    background: var(--statusbar); color: #fff;
+    font-size: 11.5px; padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    user-select: none;
+  }
+  .sb-group { display: flex; align-items: center; gap: 14px; }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%);
+    background: #1f2937; color: #f8fafc; border: 1px solid #3b82f6;
+    padding: 8px 14px; border-radius: 8px; font-size: 12px; z-index: 60;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+</style>
+</head>
+<body>
+<div class="app-shell" id="app"></div>
+
+<script>
+const state = {
+  mode: 'frontend', // 'frontend' | 'backend'
+  showAgent: true,
+  permission: 'auto', // 'full' | 'auto' | 'strict'
+  toast: '',
+
+  // Frontend state
+  frontends: [
+    {
+      id: 'fe-landing',
+      kind: 'html',
+      name: '产品官网落地页',
+      path: 'web/landing.html',
+      status: '预览就绪',
+      viewport: 'desktop',
+      viewMode: 'preview',
+      linkedApi: 'https://staging-api.xinghe.example.com',
+      accent: '#1e3a8a',
+      headline: '星河智能 · 本地优先的实时协作平台',
+      sub: '直接基于项目内原生 HTML Tab 预览与修改，保存即刷新，并可一键联调 Cloudflare 测试后端。',
+      code: `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>星河智能 · 产品官网</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="hero">
+    <h1>星河智能 · 本地优先的实时协作平台</h1>
+    <p>直接基于项目内原生 HTML Tab 预览与修改，保存即刷新。</p>
+    <button id="try-api">测试连通性</button>
+  </header>
+  <script>
+    const API = "https://staging-api.xinghe.example.com/healthz";
+    document.getElementById("try-api").onclick = () => fetch(API);
+  <\/script>
+</body>
+</html>`
+    },
+    {
+      id: 'fe-dashboard',
+      kind: 'html',
+      name: '数据看板单页',
+      path: 'web/dashboard.html',
+      status: '已保存',
+      viewport: 'desktop',
+      viewMode: 'preview',
+      linkedApi: 'https://staging-api.xinghe.example.com',
+      accent: '#0f766e',
+      headline: '实时运营看板 · 内部单页工具',
+      sub: '零构建单文件 HTML，在 Studio 前端入口打开即用，右侧前端助手可直接改图表与样式。',
+      code: `<!DOCTYPE html>
+<html lang="zh-CN">
+<body>
+  <h1>实时运营看板 · 内部单页工具</h1>
+  <section id="metrics">24h 请求 21.6k · 错误率 0.18%</section>
+</body>
+</html>`
+    },
+    {
+      id: 'fe-pages',
+      kind: 'url',
+      name: '线上预览站点（Pages）',
+      path: 'https://preview.xinghe.pages.dev',
+      status: '已部署',
+      viewport: 'desktop',
+      viewMode: 'preview',
+      linkedApi: 'https://staging-api.xinghe.example.com',
+      accent: '#312e81',
+      headline: '星河官网 · Cloudflare Pages 预览环境',
+      sub: '支持在前端列表统一登记本地 Dev 地址、已部署 Pages 预览或收编后的原项目应用，全部复用原生 Tab 打开。',
+      code: `<!-- 远端 URL：https://preview.xinghe.pages.dev -->\n<!-- 如需改源码，请切回本地 HTML 或对应仓库文件 -->`
+    }
+  ],
+  activeFrontendId: 'fe-landing',
+  openFrontendTabs: ['fe-landing', 'fe-dashboard'],
+
+  // Backend state
+  envFilter: 'all', // 'all' | 'staging' | 'production'
+  backends: [
+    {
+      id: 'be-cf-staging',
+      provider: 'cloudflare',
+      providerLabel: 'Cloudflare Workers',
+      name: '星河测试网关',
+      resource: 'xinghe-api-staging',
+      env: 'staging',
+      envLabel: '测试',
+      status: '运行正常',
+      dot: 'green',
+      latency: '24 ms',
+      traffic: '100%',
+      version: 'v2.15.0-rc.1 (d92e6b0)',
+      nextCommit: 'bf82c17 · fix(api): 修正测试网关健康检查超时',
+      endpoint: 'https://staging-api.xinghe.example.com',
+      healthUrl: 'https://staging-api.xinghe.example.com/healthz',
+      workflow: '.github/workflows/cclink-staging-xinghe-api.yml',
+      account: '星河云基础设施 (acc_8f3a29c10e74)',
+      kpis: [
+        { label: '24h 请求量', delta: '+2.1%', val: '21.6k', color: '#3b82f6' },
+        { label: 'P95 响应延迟', delta: 'Workers', val: '24 ms', color: '#f59e0b' },
+        { label: '错误率', delta: '近 12 时段', val: '0.18%', color: '#22c55e' },
+        { label: '健康核验', delta: '100% 流量', val: '200 OK', color: '#22c55e' },
+      ],
+      history: [
+        { op: 'op-2901', time: '今天 16:40', type: '单次部署', target: 'v2.15.0-rc.1 (d92e6b0)', state: '已验证', badge: 'ok' },
+        { op: 'op-2894', time: '昨天 21:15', type: '单次部署', target: 'v2.14.9 (7a1c30e)', state: '已验证', badge: 'ok' },
+        { op: 'op-2880', time: '12-27 14:02', type: '回滚切流', target: 'v2.14.8 (3c91f10)', state: '已验证', badge: 'ok' },
+      ],
+      logs: [
+        { ts: '16:42:18', level: 'INFO', status: 200, dur: '19ms', msg: 'GET /healthz · ok (d92e6b0)' },
+        { ts: '16:41:55', level: 'WARN', status: 429, dur: '4ms', msg: 'POST /v1/sync · rate_limit_hint' },
+        { ts: '16:40:12', level: 'ERROR', status: 503, dur: '312ms', msg: 'GET /v1/quota · upstream_timeout (已自动恢复)' },
+        { ts: '16:40:01', level: 'INFO', status: 200, dur: '21ms', msg: 'CCLink health check passed · traffic 100%' },
+      ]
+    },
+    {
+      id: 'be-cf-prod',
+      provider: 'cloudflare',
+      providerLabel: 'Cloudflare Workers',
+      name: '星河主网关',
+      resource: 'xinghe-api-prod',
+      env: 'production',
+      envLabel: '生产',
+      status: '运行正常',
+      dot: 'green',
+      latency: '18 ms',
+      traffic: '100%',
+      version: 'v2.14.9 (7a1c30e)',
+      nextCommit: 'd92e6b0 · release: 合并测试网关已验证版本',
+      endpoint: 'https://api.xinghe.example.com',
+      healthUrl: 'https://api.xinghe.example.com/healthz',
+      workflow: '.github/workflows/cclink-production-xinghe-api.yml',
+      account: '星河云基础设施 (acc_8f3a29c10e74)',
+      kpis: [
+        { label: '24h 请求量', delta: '+4.8%', val: '184.2k', color: '#3b82f6' },
+        { label: 'P95 响应延迟', delta: 'Workers', val: '18 ms', color: '#f59e0b' },
+        { label: '错误率', delta: '近 12 时段', val: '0.04%', color: '#22c55e' },
+        { label: '健康核验', delta: '100% 流量', val: '200 OK', color: '#22c55e' },
+      ],
+      history: [
+        { op: 'op-2890', time: '昨天 22:10', type: '单次部署', target: 'v2.14.9 (7a1c30e)', state: '已验证', badge: 'ok' },
+        { op: 'op-2841', time: '12-25 11:30', type: '单次部署', target: 'v2.14.8 (3c91f10)', state: '已验证', badge: 'ok' },
+      ],
+      logs: [
+        { ts: '16:42:10', level: 'INFO', status: 200, dur: '15ms', msg: 'GET /healthz · ok (7a1c30e)' },
+        { ts: '16:41:02', level: 'INFO', status: 200, dur: '22ms', msg: 'POST /v1/events · ok' },
+      ]
+    },
+    {
+      id: 'be-cf-d1',
+      provider: 'cloudflare',
+      providerLabel: 'Cloudflare D1',
+      name: '星河业务库（只读）',
+      resource: 'xinghe-main-db',
+      env: 'staging',
+      envLabel: '测试',
+      status: '只读查看',
+      dot: 'blue',
+      latency: '42 MB',
+      traffic: '—',
+      version: 'SQLite · D1',
+      nextCommit: '',
+      endpoint: 'db_91a8c20f · 只读指标（不读表数据）',
+      healthUrl: '—',
+      workflow: '—',
+      account: '星河云基础设施 (acc_8f3a29c10e74)',
+      readonly: true,
+      kpis: [
+        { label: '7日读查询', delta: 'D1 Analytics', val: '92.4k', color: '#3b82f6' },
+        { label: '7日写查询', delta: 'D1 Analytics', val: '11.2k', color: '#a855f7' },
+        { label: '存储占用', delta: '只读统计', val: '42 MB', color: '#22c55e' },
+        { label: '表数据读取', delta: '安全策略', val: '已禁止', color: '#64748b' },
+      ],
+      history: [],
+      logs: [
+        { ts: '今日汇总', level: 'INFO', status: 200, dur: '—', msg: '仅展示每日读写摘要，不拉取原始 SQL 或业务表行。' }
+      ]
+    },
+    {
+      id: 'be-gcp-slot',
+      provider: 'google',
+      providerLabel: 'Google Cloud Run',
+      name: 'Google Cloud Run（预留）',
+      resource: '二期接入 · 架构槽位',
+      env: 'staging',
+      envLabel: '预留',
+      status: '槽位预留',
+      dot: 'gray',
+      latency: '二期',
+      slot: true
+    },
+    {
+      id: 'be-local-svc',
+      provider: 'local',
+      providerLabel: '本机后台服务',
+      name: '项目本机清单服务',
+      resource: '127.0.0.1:4318',
+      env: 'staging',
+      envLabel: '本机',
+      status: '运行中',
+      dot: 'green',
+      latency: '本地进程',
+      localService: true,
+      running: true,
+      endpoint: 'http://127.0.0.1:4318',
+      version: '收编自原「后台」入口'
+    }
+  ],
+  activeBackendId: 'be-cf-staging',
+  backendSubtab: 'overview', // 'overview' | 'versions' | 'logs'
+  backendView: 'detail', // 'detail' | 'deploy-review' | 'rollback-review'
+  rollbackTarget: 'v2.14.9 (7a1c30e)',
+
+  // Modals
+  modal: null, // null | 'add-frontend' | 'add-backend'
+  addBackendProvider: 'cloudflare',
+
+  // Separate fixed agent histories (proving zero cross-talk)
+  frontendMsgs: [
+    {
+      role: 'assistant',
+      time: '刚刚',
+      text: '已绑定当前项目的「前端托管助手」。切换左侧 HTML 页面或 URL 时，我会自动跟随当前原生 Tab 的路径与视口状态。你可以让我直接修改当前页样式、结构，或把按钮连上测试后端接口。'
+    }
+  ],
+  backendMsgs: [
+    {
+      role: 'assistant',
+      time: '刚刚',
+      text: '已绑定当前项目的「后端托管助手」，并接入 Cloudflare 托管上下文（凭证保留在主进程）。检测到测试网关最新提交 bf82c17 已就绪，可先核查近 1 小时脱敏日志或发起单次测试部署审查。',
+      proposal: {
+        kind: 'deploy',
+        title: '部署审查提案 · 星河测试网关（测试）',
+        detail: '目标提交 bf82c17 → Cloudflare Workers (xinghe-api-staging)，自动/严格档需在中间审查单确认后执行。'
+      }
+    }
+  ],
+  composerText: ''
+};
+
+function notify(msg) {
+  state.toast = msg;
+  render();
+  clearTimeout(window.__toastT);
+  window.__toastT = setTimeout(() => { state.toast = ''; render(); }, 2800);
+}
+
+function getActiveFe() {
+  return state.frontends.find(f => f.id === state.activeFrontendId) || state.frontends[0];
+}
+function getActiveBe() {
+  return state.backends.find(b => b.id === state.activeBackendId) || state.backends[0];
+}
+
+function sparkSVG(color) {
+  return `<svg class="spark" viewBox="0 0 140 24" preserveAspectRatio="none">
+    <path d="M0 18 L18 15 L36 17 L54 11 L72 13 L90 7 L108 10 L126 6 L140 9" fill="none" stroke="${color}" stroke-width="1.8" />
+    <path d="M0 18 L18 15 L36 17 L54 11 L72 13 L90 7 L108 10 L126 6 L140 9 L140 24 L0 24 Z" fill="${color}" fill-opacity="0.12" />
+  </svg>`;
+}
+
+function renderSidebar() {
+  const caps = [
+    { id: 'home', label: '首页', ico: '⌂' },
+    { id: 'files', label: '文件', ico: '◫' },
+    { id: 'frontend', label: '前端', ico: '🌐', live: true },
+    { id: 'backend', label: '后端', ico: '☁', live: true },
+    { id: 'terminal', label: '终端', ico: '›_' },
+    { id: 'browser', label: '浏览器', ico: '🧭' },
+    { id: 'bot', label: 'Bot', ico: '🤖' },
+    { id: 'all', label: '全部', ico: '⊞' },
+  ];
+
+  let listHtml = '';
+  if (state.mode === 'frontend') {
+    const htmlItems = state.frontends.filter(f => f.kind === 'html');
+    const urlItems = state.frontends.filter(f => f.kind === 'url');
+    listHtml = `
+      <div class="side-head">
+        <span class="side-title">前端页面管理 <span class="badge muted">${state.frontends.length}</span></span>
+        <button class="side-act" data-act="open-add-fe">+ 添加</button>
+      </div>
+      <div class="side-group">
+        <div class="group-label"><span>项目内 HTML（原生 Tab）</span><span>${htmlItems.length}</span></div>
+        ${htmlItems.map(f => `
+          <button class="list-item ${f.id === state.activeFrontendId ? 'active' : ''}" data-select-fe="${f.id}">
+            <div class="li-top">
+              <span class="li-name"><span class="dot green"></span>${f.name}</span>
+              <span class="badge muted">HTML</span>
+            </div>
+            <div class="li-sub">
+              <span class="li-path">${f.path}</span>
+              <span>${f.viewMode === 'code' ? '源码' : '预览'}</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+      <div class="side-group">
+        <div class="group-label"><span>关联地址 / 原项目应用</span><span>${urlItems.length}</span></div>
+        ${urlItems.map(f => `
+          <button class="list-item ${f.id === state.activeFrontendId ? 'active' : ''}" data-select-fe="${f.id}">
+            <div class="li-top">
+              <span class="li-name"><span class="dot blue"></span>${f.name}</span>
+              <span class="badge staging">URL</span>
+            </div>
+            <div class="li-sub">
+              <span class="li-path">${f.path}</span>
+              <span>${f.status}</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  } else {
+    const cfItems = state.backends.filter(b => b.provider === 'cloudflare' && (state.envFilter === 'all' || b.env === state.envFilter));
+    const gcpItems = state.backends.filter(b => b.provider === 'google');
+    const localItems = state.backends.filter(b => b.provider === 'local');
+    listHtml = `
+      <div class="side-head">
+        <span class="side-title">后端托管列表 <span class="badge muted">${state.backends.length - 1}</span></span>
+        <button class="side-act" data-act="open-add-be">+ 添加</button>
+      </div>
+      <div class="env-filter">
+        <button class="env-pill ${state.envFilter === 'all' ? 'active' : ''}" data-env="all">全部</button>
+        <button class="env-pill ${state.envFilter === 'staging' ? 'active' : ''}" data-env="staging">测试</button>
+        <button class="env-pill ${state.envFilter === 'production' ? 'active' : ''}" data-env="production">生产</button>
+      </div>
+      <div class="side-group">
+        <div class="group-label"><span>Cloudflare · 已验证连接</span><span>${cfItems.length}</span></div>
+        ${cfItems.map(b => `
+          <button class="list-item ${b.id === state.activeBackendId ? 'active' : ''}" data-select-be="${b.id}">
+            <div class="li-top">
+              <span class="li-name"><span class="dot ${b.dot}"></span>${b.name}</span>
+              <span class="badge ${b.env === 'production' ? 'prod' : 'staging'}">${b.envLabel}</span>
+            </div>
+            <div class="li-sub">
+              <span class="li-path">${b.providerLabel.replace('Cloudflare ', '')} · ${b.resource}</span>
+              <span>${b.latency}</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+      <div class="side-group">
+        <div class="group-label"><span>Google 托管 · 预留槽位</span><span class="badge slot">二期</span></div>
+        ${gcpItems.map(b => `
+          <button class="list-item ${b.id === state.activeBackendId ? 'active' : ''}" data-select-be="${b.id}">
+            <div class="li-top">
+              <span class="li-name"><span class="dot gray"></span>${b.name}</span>
+              <span class="badge slot">槽位</span>
+            </div>
+            <div class="li-sub">
+              <span class="li-path">Cloud Run · 架构已预留</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+      <div class="side-group">
+        <div class="group-label"><span>本机后台（收编原「后台」）</span><span>${localItems.length}</span></div>
+        ${localItems.map(b => `
+          <button class="list-item ${b.id === state.activeBackendId ? 'active' : ''}" data-select-be="${b.id}">
+            <div class="li-top">
+              <span class="li-name"><span class="dot ${b.running ? 'green' : 'gray'}"></span>${b.name}</span>
+              <span class="badge ${b.running ? 'ok' : 'muted'}">${b.running ? '运行中' : '已停止'}</span>
+            </div>
+            <div class="li-sub">
+              <span class="li-path">${b.resource}</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  return `
+    <aside class="sidebar">
+      <div class="cap-grid">
+        ${caps.map(c => `
+          <button class="cap-btn ${(c.id === state.mode) ? 'active' : ''}" data-cap="${c.id}">
+            <span class="cap-ico">${c.ico}</span>
+            <span>${c.label}</span>
+            ${c.live ? '<span class="cap-dot"></span>' : ''}
+          </button>
+        `).join('')}
+      </div>
+      <div class="side-scroll">${listHtml}</div>
+      <div class="side-footer">
+        <div class="side-sess-row">
+          <span>固定绑定会话</span>
+          <span style="color:#93c5fd">${state.mode === 'frontend' ? '前端托管助手' : '后端托管助手'}</span>
+        </div>
+        <div class="side-settings">
+          <span>⚙ 项目设置（本机）</span>
+          <span style="color:var(--green)">● 凭证隔离</span>
+        </div>
+      </div>
+    </aside>
+  `;
+}
+
+function renderFrontendWorkbench() {
+  const fe = getActiveFe();
+  const tabsHtml = state.openFrontendTabs.map(id => {
+    const item = state.frontends.find(f => f.id === id);
+    if (!item) return '';
+    return `
+      <div class="wb-tab ${id === fe.id ? 'active' : ''}" data-select-fe="${id}">
+        <span>${item.kind === 'html' ? '🌐' : '🔗'}</span>
+        <span>${item.name}</span>
+        ${state.openFrontendTabs.length > 1 ? `<button class="tab-x" data-close-fe="${id}">×</button>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  const body = fe.viewMode === 'code'
+    ? `<div class="code-viewer">${fe.code.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`
+    : `
+      <div class="preview-frame ${fe.viewport === 'mobile' ? 'mobile' : ''}">
+        <div class="mock-hero" style="background: linear-gradient(135deg, #0f172a 0%, ${fe.accent} 100%)">
+          <div class="mock-nav">
+            <strong>✦ 星河后台 · ${fe.name}</strong>
+            <span>原生 HTML Tab 预览 · ${fe.viewport === 'mobile' ? '390px 移动视口' : '桌面自适应'}</span>
+          </div>
+          <h1>${fe.headline}</h1>
+          <p>${fe.sub}</p>
+          <div class="mock-cta-row">
+            <button class="mock-cta" data-act="ping-api">测试调用关联后端</button>
+            <button class="mock-cta ghost" data-act="ask-fe-style">让右侧前端助手优化样式</button>
+          </div>
+        </div>
+        <div class="mock-grid">
+          <div class="mock-card">
+            <h3>零重复容器</h3>
+            <p>直接复用 Studio 原生浏览器 / HTML Tab，不维护第二套网页预览内核。</p>
+          </div>
+          <div class="mock-card">
+            <h3>源码与预览同页切</h3>
+            <p>点顶部「源码」即编辑本文件，保存后切回预览自动刷新。</p>
+          </div>
+          <div class="mock-card">
+            <h3>右侧固定前端 Agent</h3>
+            <p>自动带入当前页面路径与关联测试端点，多页面共享一套设计上下文。</p>
+          </div>
+        </div>
+        <div class="mock-api-bar">
+          <span>关联后端：<code>${fe.linkedApi}</code></span>
+          <button style="color:#1d4ed8;font-weight:600" data-cap="backend">去后端托管查看网关 →</button>
+        </div>
+      </div>
+    `;
+
+  return `
+    <div class="tabbar">
+      <div class="wb-tab" data-act="noop-home">⌂ 首页</div>
+      ${tabsHtml}
+      <button class="tab-add" data-act="open-add-fe" title="添加前端页面">+</button>
+    </div>
+    <div class="html-toolbar">
+      <div class="html-addr">
+        <span class="badge ${fe.kind === 'html' ? 'muted' : 'staging'}">${fe.kind === 'html' ? '本地 HTML' : 'URL'}</span>
+        <span>${fe.path}</span>
+      </div>
+      <div class="seg-group">
+        <button class="seg-btn ${fe.viewMode === 'preview' ? 'active' : ''}" data-fe-view="preview">预览</button>
+        <button class="seg-btn ${fe.viewMode === 'code' ? 'active' : ''}" data-fe-view="code">源码</button>
+      </div>
+      <div class="seg-group">
+        <button class="seg-btn ${fe.viewport === 'desktop' ? 'active' : ''}" data-fe-vp="desktop">桌面</button>
+        <button class="seg-btn ${fe.viewport === 'mobile' ? 'active' : ''}" data-fe-vp="mobile">窄屏</button>
+      </div>
+      <button class="tool-btn" data-act="reload-fe">↻ 刷新</button>
+      <button class="tool-btn" data-act="locate-fe">📂 定位</button>
+    </div>
+    <div class="html-stage">${body}</div>
+  `;
+}
+
+function renderBackendWorkbench() {
+  const be = getActiveBe();
+
+  // Google Cloud Run Slot view
+  if (be.slot) {
+    return `
+      <div class="tabbar">
+        <div class="wb-tab" data-act="noop-home">⌂ 首页</div>
+        <div class="wb-tab active">☁ 后端托管 · Google Cloud Run（槽位）</div>
+      </div>
+      <div class="wb-content">
+        <div class="be-wrap">
+          <div class="slot-hero">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div class="be-title-row">
+                <span class="be-title">Google Cloud Run 后端托管</span>
+                <span class="badge slot">二期接入 · 平台槽位已预留</span>
+              </div>
+              <button class="tool-btn" data-select-be="be-cf-staging">返回 Cloudflare 测试网关</button>
+            </div>
+            <p style="color:var(--text-secondary);line-height:1.65;max-width:720px;">
+              一期优先打磨通 Cloudflare 完整闭环，同时在主进程统一抽象 <code>BackendHostingProvider</code> 适配器契约，为 Google Cloud Run 预留相同的侧栏列表、部署审查单、健康核验与右侧 Agent 上下文槽位。未接入前绝不伪造在线状态或执行部署。
+            </p>
+            <div class="info-grid" style="margin-top:4px;">
+              <div class="panel-card">
+                <div class="pc-head"><span class="pc-title">预留接入契约（二期）</span><span class="badge muted">架构复用</span></div>
+                <div class="kv-row"><span class="kv-k">认证方式</span><span class="kv-v">本机权限受限凭证 / 服务账号（遵循 NO_SYSTEM_KEYCHAIN）</span></div>
+                <div class="kv-row"><span class="kv-k">资源粒度</span><span class="kv-v">GCP Project → Region → Cloud Run Service & Revision</span></div>
+                <div class="kv-row"><span class="kv-k">部署与回滚</span><span class="kv-v">复用统一审查单：100% 流量切分 + /healthz 核验</span></div>
+              </div>
+              <div class="panel-card">
+                <div class="pc-head"><span class="pc-title">红线约束</span><span class="badge prod">安全边界</span></div>
+                <div class="kv-row"><span class="kv-k">权限一致</span><span class="kv-v">与 Cloudflare 共用宿主权限逻辑，生产切流必须确认</span></div>
+                <div class="kv-row"><span class="kv-k">范围控制</span><span class="kv-v">仅覆盖 Cloud Run 服务状态、日志与发布，不做通用 GCP 控制台</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Local background service view (consolidated from legacy 后台)
+  if (be.localService) {
+    return `
+      <div class="tabbar">
+        <div class="wb-tab" data-act="noop-home">⌂ 首页</div>
+        <div class="wb-tab active">▤ 后端托管 · ${be.name}</div>
+      </div>
+      <div class="wb-content">
+        <div class="be-wrap">
+          <div class="be-header">
+            <div>
+              <div class="be-title-row">
+                <span class="be-title">${be.name}</span>
+                <span class="badge ${be.running ? 'ok' : 'muted'}">${be.running ? '● 运行中' : '已停止'}</span>
+                <span class="badge muted">收编自原「后台」</span>
+              </div>
+              <div class="be-meta"><span>${be.endpoint}</span><span>仅本机回环访问</span></div>
+            </div>
+            <div class="be-actions">
+              <button class="tool-btn ${be.running ? 'warn' : 'primary'}" data-act="toggle-local-svc">
+                ${be.running ? '停止本机服务' : '确认启动本机服务'}
+              </button>
+            </div>
+          </div>
+          <div class="panel-card">
+            <div class="pc-head"><span class="pc-title">收编说明</span><span class="badge ok">同一后端入口</span></div>
+            <div class="kv-row"><span class="kv-k">复用底层</span><span class="kv-v">继续复用原 <code>workspace-services</code> 主进程生命周期与启停授权，不再单独占一个左侧能力图标。</span></div>
+            <div class="kv-row"><span class="kv-k">访问端点</span><span class="kv-v mono">${be.endpoint}</span></div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Deploy / Rollback Review Screen
+  if (state.backendView === 'deploy-review' || state.backendView === 'rollback-review') {
+    const isRollback = state.backendView === 'rollback-review';
+    const isProd = be.env === 'production';
+    return `
+      <div class="tabbar">
+        <div class="wb-tab" data-act="noop-home">⌂ 首页</div>
+        <div class="wb-tab active">☁ 后端托管 · ${isRollback ? '回滚核验审查' : '单次部署核验审查'}</div>
+      </div>
+      <div class="wb-content">
+        <div class="be-wrap">
+          <div class="be-header">
+            <div>
+              <div class="be-title-row">
+                <span class="be-title">${isRollback ? '确认执行历史版本回滚' : '确认执行单次部署'}</span>
+                <span class="badge ${isProd ? 'prod' : 'staging'}">${be.envLabel}环境</span>
+              </div>
+              <div class="be-meta"><span>${be.providerLabel} · ${be.resource}</span></div>
+            </div>
+            <button class="tool-btn" data-act="cancel-review">← 返回服务详情</button>
+          </div>
+          <div class="review-banner ${isProd ? 'prod' : ''}">
+            <span>${isProd
+              ? '⚠ 生产环境变更强提醒：确认后将触发生产受保护工作流并切分 100% 线上流量，请先核对健康检查与数据兼容。'
+              : 'ℹ 测试环境单次变更确认：仅当目标提交、100% 单版本流量与健康检查三项均通过后才标记为「已验证」。'}</span>
+          </div>
+          <div class="diff-boxes">
+            <div class="diff-box">
+              <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">当前线上版本（100% 流量）</div>
+              <div style="font-family:var(--font-mono);font-size:13px;font-weight:600;">${be.version}</div>
+            </div>
+            <div class="diff-arrow">→</div>
+            <div class="diff-box target">
+              <div style="font-size:11px;color:#93c5fd;margin-bottom:4px;">${isRollback ? '目标回滚历史版本' : '目标部署提交'}</div>
+              <div style="font-family:var(--font-mono);font-size:13px;font-weight:600;">${isRollback ? state.rollbackTarget : be.nextCommit}</div>
+            </div>
+          </div>
+          <div class="panel-card">
+            <div class="pc-head"><span class="pc-title">变更核验清单（切换项目自动失效）</span><span class="badge muted">5 分钟有效期</span></div>
+            <div class="kv-row"><span class="kv-k">所属项目</span><span class="kv-v">星河后台（本机项目 · 切换工作空间立即作废本审查）</span></div>
+            <div class="kv-row"><span class="kv-k">托管账号</span><span class="kv-v mono">${be.account}</span></div>
+            <div class="kv-row"><span class="kv-k">目标资源</span><span class="kv-v mono">${be.resource} · ${be.providerLabel}</span></div>
+            <div class="kv-row"><span class="kv-k">发布工作流</span><span class="kv-v mono">${be.workflow}</span></div>
+            <div class="kv-row"><span class="kv-k">健康检查</span><span class="kv-v mono">${be.healthUrl}</span></div>
+          </div>
+          <div class="review-footer">
+            <button class="tool-btn" data-act="cancel-review">取消（不触发工作流）</button>
+            <button class="tool-btn ${isProd ? 'warn' : 'primary'}" data-act="confirm-review">
+              ${isRollback ? `确认回滚到 ${be.envLabel}` : `确认执行${be.envLabel}部署`}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Main Cloudflare Detail View
+  let subContent = '';
+  if (state.backendSubtab === 'overview') {
+    subContent = `
+      <div class="kpi-grid">
+        ${be.kpis.map(k => `
+          <div class="kpi-card">
+            <div class="kpi-top"><span>${k.label}</span><span style="color:${k.color}">${k.delta}</span></div>
+            <div class="kpi-val">${k.val}</div>
+            ${sparkSVG(k.color)}
+          </div>
+        `).join('')}
+      </div>
+      <div class="info-grid">
+        <div class="panel-card">
+          <div class="pc-head"><span class="pc-title">运行与绑定信息</span><span class="badge ok">${be.status}</span></div>
+          <div class="kv-row"><span class="kv-k">所属项目</span><span class="kv-v">星河后台（按项目隔离保存）</span></div>
+          <div class="kv-row"><span class="kv-k">平台与资源</span><span class="kv-v mono">${be.providerLabel} · ${be.resource}</span></div>
+          <div class="kv-row"><span class="kv-k">托管账号</span><span class="kv-v mono">${be.account}</span></div>
+          <div class="kv-row"><span class="kv-k">访问端点</span><span class="kv-v mono">${be.endpoint}</span></div>
+          <div class="kv-row"><span class="kv-k">当前版本</span><span class="kv-v mono">${be.version}</span></div>
+        </div>
+        <div class="panel-card">
+          <div class="pc-head"><span class="pc-title">部署能力与健康核验</span><span class="badge ${be.readonly ? 'muted' : 'staging'}">${be.readonly ? '仅只读查看' : '可部署与回滚'}</span></div>
+          <div class="kv-row"><span class="kv-k">发布工作流</span><span class="kv-v mono">${be.workflow}</span></div>
+          <div class="kv-row"><span class="kv-k">健康地址</span><span class="kv-v mono">${be.healthUrl}</span></div>
+          <div class="kv-row"><span class="kv-k">待发提交</span><span class="kv-v mono">${be.nextCommit || '—'}</span></div>
+          <div style="margin-top:6px;display:flex;gap:8px;">
+            <button class="tool-btn" data-act="verify-be">↻ 立即核验状态</button>
+            ${!be.readonly ? `<button class="tool-btn" data-act="ask-be-logs">请右侧助手分析异常</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (state.backendSubtab === 'versions') {
+    subContent = `
+      <div class="panel-card">
+        <div class="pc-head">
+          <span class="pc-title">版本与发布记录</span>
+          <span style="font-size:11.5px;color:var(--text-muted)">仅在运行成功 + 提交匹配 + 100% 单版本流量 + 健康检查通过后标记「已验证」</span>
+        </div>
+        ${be.history.length ? `
+          <table class="data-table">
+            <thead><tr><th>操作号</th><th>时间</th><th>类型</th><th>目标版本 / 提交</th><th>核验状态</th><th>操作</th></tr></thead>
+            <tbody>
+              ${be.history.map((h, i) => `
+                <tr>
+                  <td style="font-family:var(--font-mono)">${h.op}</td>
+                  <td>${h.time}</td>
+                  <td>${h.type}</td>
+                  <td style="font-family:var(--font-mono)">${h.target}</td>
+                  <td><span class="badge ${h.badge}">${h.state}</span></td>
+                  <td>${i > 0 ? `<button class="tool-btn" data-rollback="${h.target}">回滚到此版本</button>` : '<span style="color:var(--text-muted)">当前线上</span>'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        ` : `<div style="color:var(--text-muted);padding:12px 0;">当前资源为只读类型（D1），不提供发布与回滚操作。</div>`}
+      </div>
+    `;
+  } else {
+    subContent = `
+      <div class="panel-card">
+        <div class="pc-head">
+          <span class="pc-title">脱敏实时日志（近 1 小时 · 不写入项目仓库）</span>
+          <button class="tool-btn" data-act="ask-be-logs">发给右侧后端助手排查</button>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>时间</th><th>级别</th><th>状态码</th><th>耗时</th><th>脱敏事件摘要</th></tr></thead>
+          <tbody>
+            ${be.logs.map(l => `
+              <tr>
+                <td style="font-family:var(--font-mono)">${l.ts}</td>
+                <td><span class="badge ${l.level === 'ERROR' ? 'danger' : l.level === 'WARN' ? 'prod' : 'ok'}">${l.level}</span></td>
+                <td style="font-family:var(--font-mono)">${l.status}</td>
+                <td style="font-family:var(--font-mono)">${l.dur}</td>
+                <td style="font-family:var(--font-mono)">${l.msg}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="tabbar">
+      <div class="wb-tab" data-act="noop-home">⌂ 首页</div>
+      <div class="wb-tab active">☁ 后端托管 · ${be.name}</div>
+    </div>
+    <div class="wb-content">
+      <div class="be-wrap">
+        <div class="be-header">
+          <div>
+            <div class="be-title-row">
+              <span class="be-title">${be.name}</span>
+              <span class="badge ${be.env === 'production' ? 'prod' : 'staging'}">${be.envLabel}</span>
+              <span class="badge muted">${be.providerLabel}</span>
+              <span class="badge ok">● ${be.status}</span>
+            </div>
+            <div class="be-meta">
+              <span>${be.resource}</span>
+              <span>${be.version}</span>
+              <span>流量 ${be.traffic}</span>
+            </div>
+          </div>
+          <div class="be-actions">
+            ${!be.readonly ? `
+              <button class="tool-btn primary" data-act="open-deploy-review">↑ 部署更新</button>
+              <button class="tool-btn" data-act="open-rollback-review">↺ 回滚</button>
+            ` : ''}
+            <button class="tool-btn" data-act="verify-be">↻ 刷新核验</button>
+          </div>
+        </div>
+        <div class="subtabs">
+          <button class="subtab ${state.backendSubtab === 'overview' ? 'active' : ''}" data-subtab="overview">概览与运行</button>
+          <button class="subtab ${state.backendSubtab === 'versions' ? 'active' : ''}" data-subtab="versions">部署与版本</button>
+          <button class="subtab ${state.backendSubtab === 'logs' ? 'active' : ''}" data-subtab="logs">日志与用量</button>
+        </div>
+        ${subContent}
+      </div>
+    </div>
+  `;
+}
+
+function renderAgentPanel() {
+  if (!state.showAgent) return '<aside class="agent-panel"></aside>';
+  const isFe = state.mode === 'frontend';
+  const fe = getActiveFe();
+  const be = getActiveBe();
+  const msgs = isFe ? state.frontendMsgs : state.backendMsgs;
+
+  const ctxRows = isFe
+    ? `
+      <div class="ap-ctx-row"><span class="ap-ctx-k">绑定能力</span><span class="ap-ctx-v">前端页面托管（单一专属会话）</span></div>
+      <div class="ap-ctx-row"><span class="ap-ctx-k">当前 Tab</span><span class="ap-ctx-v">${fe.path} · ${fe.viewMode === 'code' ? '源码' : fe.viewport === 'mobile' ? '移动预览' : '桌面预览'}</span></div>
+    `
+    : `
+      <div class="ap-ctx-row"><span class="ap-ctx-k">绑定能力</span><span class="ap-ctx-v">后端服务托管（单一专属会话）</span></div>
+      <div class="ap-ctx-row"><span class="ap-ctx-k">当前服务</span><span class="ap-ctx-v">${be.name} · ${be.providerLabel} · ${be.envLabel}</span></div>
+    `;
+
+  const suggestions = isFe
+    ? ['把当前页改成深青色主题并刷新预览', '检查当前 HTML 在窄屏移动端是否溢出', '把按钮接入测试网关 /healthz']
+    : ['分析近 1 小时 503 异常原因', '提议测试网关单次部署审查', '对比当前线上版本与上一稳定版'];
+
+  return `
+    <aside class="agent-panel">
+      <div class="ap-head">
+        <span class="ap-title">${isFe ? '🌐 前端托管助手' : '☁ 后端托管助手'} <span class="badge ok">固定绑定</span></span>
+        <span style="font-size:11px;color:var(--text-muted)">空闲</span>
+      </div>
+      <div class="ap-ctx">${ctxRows}</div>
+      <div class="ap-msgs" id="ap-msgs">
+        ${msgs.map(m => `
+          <div class="msg ${m.role}">
+            <div class="msg-meta"><span>${m.role === 'user' ? '你' : (isFe ? '前端托管助手' : '后端托管助手')}</span><span>${m.time}</span></div>
+            <div>${m.text}</div>
+            ${m.proposal ? `
+              <div class="proposal-card">
+                <strong>${m.proposal.title}</strong>
+                <div style="font-size:11.5px;color:var(--text-secondary)">${m.proposal.detail}</div>
+                <div style="display:flex;gap:6px;margin-top:2px;">
+                  <button class="tool-btn primary" data-act="${m.proposal.kind === 'rollback' ? 'open-rollback-review' : 'open-deploy-review'}">在中间审查并确认</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `).join('')}
+      </div>
+      <div class="ap-suggestions">
+        ${suggestions.map(s => `<button class="sug-chip" data-sug="${s}">${s}</button>`).join('')}
+      </div>
+      <div class="ap-composer">
+        <textarea class="ap-textarea" id="composer" placeholder="${isFe ? `围绕 ${fe.name} 提问或下达修改指令...` : `围绕 ${be.name} 排查日志、核对版本或提议部署...`}">${state.composerText}</textarea>
+        <div class="ap-comp-bar">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span>统一权限：</span>
+            <select class="perm-select" id="perm-select">
+              <option value="full" ${state.permission === 'full' ? 'selected' : ''}>完全访问（测试可直执）</option>
+              <option value="auto" ${state.permission === 'auto' ? 'selected' : ''}>自动（提案后确认）</option>
+              <option value="strict" ${state.permission === 'strict' ? 'selected' : ''}>严格（逐项确认）</option>
+            </select>
+          </div>
+          <button class="tool-btn primary" data-act="send-msg">发送 ↑</button>
+        </div>
+      </div>
+    </aside>
+  `;
+}
+
+function renderModal() {
+  if (!state.modal) return '';
+  if (state.modal === 'add-frontend') {
+    return `
+      <div class="modal-backdrop" data-act="close-modal">
+        <div class="modal" onclick="event.stopPropagation()">
+          <div class="modal-head">
+            <strong>添加前端页面（复用原生 HTML Tab）</strong>
+            <button data-act="close-modal">✕</button>
+          </div>
+          <div class="modal-body">
+            <div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">页面名称</div>
+              <input id="new-fe-name" style="width:100%;padding:7px 10px;" value="活动专题页" />
+            </div>
+            <div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">来源类型与路径 / 地址</div>
+              <input id="new-fe-path" style="width:100%;padding:7px 10px;font-family:var(--font-mono);" value="web/campaign.html" />
+            </div>
+            <div style="font-size:11.5px;color:var(--text-muted);line-height:1.5;">
+              支持登记项目内 <code>.html</code> 文件，或登记本地开发地址 / 已部署 Cloudflare Pages URL；保存后均在中央以原生 Tab 打开。
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="tool-btn" data-act="close-modal">取消</button>
+            <button class="tool-btn primary" data-act="confirm-add-fe">加入前端列表并打开 Tab</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="modal-backdrop" data-act="close-modal">
+      <div class="modal" onclick="event.stopPropagation()">
+        <div class="modal-head">
+          <strong>添加后端托管服务</strong>
+          <button data-act="close-modal">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="provider-grid">
+            <button class="prov-card ${state.addBackendProvider === 'cloudflare' ? 'selected' : ''}" data-prov="cloudflare">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>Cloudflare</strong><span class="badge ok">一期可用</span>
+              </div>
+              <div style="font-size:11px;color:var(--text-secondary);line-height:1.45;">Workers 部署与回滚核验，Pages / D1 状态与用量查看。</div>
+            </button>
+            <button class="prov-card ${state.addBackendProvider === 'google' ? 'selected' : ''}" data-prov="google">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>Google Cloud Run</strong><span class="badge slot">预留槽位</span>
+              </div>
+              <div style="font-size:11px;color:var(--text-secondary);line-height:1.45;">二期接入容器服务状态、日志与 Revision 流量切分。</div>
+            </button>
+            <button class="prov-card ${state.addBackendProvider === 'local' ? 'selected' : ''}" data-prov="local">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>本机后台服务</strong><span class="badge muted">已收编</span>
+              </div>
+              <div style="font-size:11px;color:var(--text-secondary);line-height:1.45;">收编原「后台」能力，在本机受控启停本地服务进程。</div>
+            </button>
+          </div>
+          ${state.addBackendProvider === 'google' ? `
+            <div class="review-banner" style="background:rgba(168,85,247,0.12);border-color:rgba(168,85,247,0.38);color:#e9d5ff;">
+              Google Cloud Run 已在架构中预留适配器槽位，一期先打磨通 Cloudflare 体验后再启用真实连接与部署。
+            </div>
+          ` : `
+            <div class="panel-card">
+              <div class="kv-row"><span class="kv-k">已验证连接</span><span class="kv-v mono">星河云基础设施 · acc_8f3a29c10e74</span></div>
+              <div class="kv-row"><span class="kv-k">发现候选资源</span><span class="kv-v mono">xinghe-webhook-worker (Workers · 测试)</span></div>
+              <div class="kv-row"><span class="kv-k">默认策略</span><span class="kv-v">仅关联查看，勾选「启用单次部署」才绑定受保护 GitHub 工作流</span></div>
+            </div>
+          `}
+        </div>
+        <div class="modal-foot">
+          <button class="tool-btn" data-act="close-modal">取消</button>
+          <button class="tool-btn primary" data-act="confirm-add-be" ${state.addBackendProvider === 'google' ? 'disabled' : ''}>
+            ${state.addBackendProvider === 'google' ? '二期开放接入' : '保存关联（不自动发布）'}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <header class="titlebar">
+      <div class="tb-left">
+        <div class="traffic-lights"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+        <span class="tb-chip">我的空间</span>
+        <span class="tb-chip">项目管理</span>
+        <span class="tb-chip active">◫ 星河后台</span>
+        <span class="proto-badge">原型预览 · 待确认</span>
+      </div>
+      <div class="tb-search">
+        <span>全局搜索文件、页面、后端服务或动作...</span>
+        <span>⌘P</span>
+      </div>
+      <div class="tb-right">
+        <button class="tb-pill" data-cap="frontend" style="${state.mode === 'frontend' ? 'color:#93c5fd' : ''}">前端</button>
+        <button class="tb-pill" data-cap="backend" style="${state.mode === 'backend' ? 'color:#93c5fd' : ''}">后端</button>
+        <button class="tb-pill">设置</button>
+        <button class="tb-pill ${state.showAgent ? 'on' : ''}" data-act="toggle-agent">💬 对话</button>
+      </div>
+    </header>
+    <div class="main-body ${state.showAgent ? '' : 'hide-agent'}">
+      ${renderSidebar()}
+      <main class="workbench">
+        ${state.mode === 'frontend' ? renderFrontendWorkbench() : renderBackendWorkbench()}
+      </main>
+      ${renderAgentPanel()}
+    </div>
+    <footer class="statusbar">
+      <div class="sb-group">
+        <span>本机 · 星河后台</span>
+        <span>⎇ main</span>
+        <span>前端 ${state.frontends.length} 页 · Cloudflare 已验证（${state.backends.filter(b => b.provider === 'cloudflare').length} 项）· Google Cloud Run 槽位已预留</span>
+      </div>
+      <div class="sb-group">
+        <span>权限档位：${state.permission === 'full' ? '完全访问' : state.permission === 'auto' ? '自动' : '严格'}</span>
+        <span>离线交互原型 · 模拟数据</span>
+      </div>
+    </footer>
+    ${renderModal()}
+    ${state.toast ? `<div class="toast">${state.toast}</div>` : ''}
+  `;
+  bindEvents();
+}
+
+function handleAgentSend(promptText) {
+  const text = (promptText || state.composerText).trim();
+  if (!text) return;
+  state.composerText = '';
+  if (state.mode === 'frontend') {
+    const fe = getActiveFe();
+    state.frontendMsgs.push({ role: 'user', time: '刚刚', text });
+    if (text.includes('青色') || text.includes('样式')) {
+      fe.accent = '#0f766e';
+      state.frontendMsgs.push({
+        role: 'assistant', time: '刚刚',
+        text: `已修改 ${fe.path} 的主视觉渐变配色并刷新中央原生 HTML Tab 预览。如需回看改动可点顶部「源码」。`
+      });
+    } else if (text.includes('窄屏') || text.includes('移动')) {
+      fe.viewport = 'mobile';
+      state.frontendMsgs.push({
+        role: 'assistant', time: '刚刚',
+        text: `已将 ${fe.path} 切到 390px 移动视口：三列卡片已自动折为单列，按钮无横向溢出。`
+      });
+    } else {
+      state.frontendMsgs.push({
+        role: 'assistant', time: '刚刚',
+        text: `已基于当前原生 Tab（${fe.path}）完成检查：页面已指向测试网关 ${fe.linkedApi}，无未处理引用错误。`
+      });
+    }
+  } else {
+    const be = getActiveBe();
+    state.backendMsgs.push({ role: 'user', time: '刚刚', text });
+    if (text.includes('部署')) {
+      if (state.permission === 'full' && be.env === 'staging' && !be.readonly && !be.slot) {
+        be.version = 'v2.15.0 (bf82c17)';
+        be.history.unshift({ op: 'op-2908', time: '刚刚', type: '完全访问直执部署', target: 'v2.15.0 (bf82c17)', state: '已验证', badge: 'ok' });
+        state.backendMsgs.push({
+          role: 'assistant', time: '刚刚',
+          text: `完全访问模式已直接执行测试环境部署（操作号 op-2908）：目标提交 bf82c17 已获 100% 流量，/healthz 返回 200 OK，状态已更新为「已验证」。`
+        });
+      } else {
+        state.backendMsgs.push({
+          role: 'assistant', time: '刚刚',
+          text: `已按「${state.permission === 'auto' ? '自动' : state.permission === 'strict' ? '严格' : '生产保护'}」策略生成单次部署提案（5 分钟内有效，不自动触发工作流）：`,
+          proposal: {
+            kind: 'deploy',
+            title: `部署审查提案 · ${be.name}（${be.envLabel}）`,
+            detail: `待核对目标：${be.nextCommit || be.version} → 点击下方按钮在中间 Tab 核对后手动确认。`
+          }
+        });
+      }
+    } else {
+      state.backendMsgs.push({
+        role: 'assistant', time: '刚刚',
+        text: `已调用 cloud_service 核对 ${be.name}：近 1 小时仅 16:40:12 出现 1 次 503 上游超时（312ms），随后健康检查已恢复 200 OK，当前 100% 流量版本为 ${be.version || '—'}。`
+      });
+    }
+  }
+  render();
+  const box = document.getElementById('ap-msgs');
+  if (box) box.scrollTop = box.scrollHeight;
+}
+
+function bindEvents() {
+  document.querySelectorAll('[data-cap]').forEach(el => {
+    el.onclick = () => {
+      const id = el.dataset.cap;
+      if (id === 'frontend' || id === 'backend') {
+        state.mode = id;
+        state.backendView = 'detail';
+        render();
+      } else {
+        notify(`「${el.textContent.trim()}」为 Studio 现有能力占位，本原型聚焦「前端 / 后端」入口联动`);
+      }
+    };
+  });
+  document.querySelectorAll('[data-select-fe]').forEach(el => {
+    el.onclick = () => {
+      const id = el.dataset.selectFe;
+      state.activeFrontendId = id;
+      if (!state.openFrontendTabs.includes(id)) state.openFrontendTabs.push(id);
+      render();
+    };
+  });
+  document.querySelectorAll('[data-close-fe]').forEach(el => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const id = el.dataset.closeFe;
+      state.openFrontendTabs = state.openFrontendTabs.filter(x => x !== id);
+      if (state.activeFrontendId === id) state.activeFrontendId = state.openFrontendTabs[0];
+      render();
+    };
+  });
+  document.querySelectorAll('[data-fe-view]').forEach(el => {
+    el.onclick = () => { getActiveFe().viewMode = el.dataset.feView; render(); };
+  });
+  document.querySelectorAll('[data-fe-vp]').forEach(el => {
+    el.onclick = () => { getActiveFe().viewport = el.dataset.feVp; render(); };
+  });
+  document.querySelectorAll('[data-env]').forEach(el => {
+    el.onclick = () => { state.envFilter = el.dataset.env; render(); };
+  });
+  document.querySelectorAll('[data-select-be]').forEach(el => {
+    el.onclick = () => {
+      state.activeBackendId = el.dataset.selectBe;
+      state.backendView = 'detail';
+      render();
+    };
+  });
+  document.querySelectorAll('[data-subtab]').forEach(el => {
+    el.onclick = () => { state.backendSubtab = el.dataset.subtab; render(); };
+  });
+  document.querySelectorAll('[data-rollback]').forEach(el => {
+    el.onclick = () => {
+      state.rollbackTarget = el.dataset.rollback;
+      state.backendView = 'rollback-review';
+      render();
+    };
+  });
+  document.querySelectorAll('[data-prov]').forEach(el => {
+    el.onclick = () => { state.addBackendProvider = el.dataset.prov; render(); };
+  });
+  document.querySelectorAll('[data-sug]').forEach(el => {
+    el.onclick = () => handleAgentSend(el.dataset.sug);
+  });
+  document.querySelectorAll('[data-act]').forEach(el => {
+    el.onclick = () => {
+      const act = el.dataset.act;
+      if (act === 'toggle-agent') { state.showAgent = !state.showAgent; render(); }
+      else if (act === 'open-add-fe') { state.modal = 'add-frontend'; render(); }
+      else if (act === 'open-add-be') { state.modal = 'add-backend'; render(); }
+      else if (act === 'close-modal') { state.modal = null; render(); }
+      else if (act === 'confirm-add-fe') {
+        const name = (document.getElementById('new-fe-name')?.value || '新页面').trim();
+        const path = (document.getElementById('new-fe-path')?.value || 'web/new.html').trim();
+        const id = 'fe-' + Date.now();
+        state.frontends.push({
+          id, kind: path.startsWith('http') ? 'url' : 'html', name, path,
+          status: '预览就绪', viewport: 'desktop', viewMode: 'preview',
+          linkedApi: 'https://staging-api.xinghe.example.com', accent: '#1d4ed8',
+          headline: name, sub: '新登记的前端页面，已在中央以原生 HTML Tab 打开。',
+          code: `<!DOCTYPE html>\n<html><body><h1>${name}</h1></body></html>`
+        });
+        state.activeFrontendId = id;
+        state.openFrontendTabs.push(id);
+        state.modal = null;
+        notify(`已添加「${name}」并在原生 Tab 打开`);
+      } else if (act === 'confirm-add-be') {
+        state.modal = null;
+        notify('已保存关联（仅查看，未自动发布）');
+      } else if (act === 'open-deploy-review') { state.backendView = 'deploy-review'; render(); }
+      else if (act === 'open-rollback-review') { state.backendView = 'rollback-review'; render(); }
+      else if (act === 'cancel-review') { state.backendView = 'detail'; notify('已取消审查，未触发任何工作流'); }
+      else if (act === 'confirm-review') {
+        const be = getActiveBe();
+        const isRollback = state.backendView === 'rollback-review';
+        be.version = isRollback ? state.rollbackTarget : 'v2.15.0 (bf82c17)';
+        be.history.unshift({
+          op: 'op-' + Math.floor(2902 + Math.random() * 90),
+          time: '刚刚',
+          type: isRollback ? '回滚切流' : '单次部署',
+          target: be.version,
+          state: '已验证',
+          badge: 'ok'
+        });
+        state.backendView = 'detail';
+        state.backendSubtab = 'versions';
+        notify(`${isRollback ? '回滚' : '部署'}已完成健康检查与 100% 流量核验`);
+      } else if (act === 'verify-be') {
+        notify(`已重查 ${getActiveBe().name}：200 OK · 100% 流量版本一致`);
+      } else if (act === 'reload-fe') {
+        notify(`已重新加载原生 HTML Tab · ${getActiveFe().path}`);
+      } else if (act === 'locate-fe') {
+        notify(`已在文件树定位 ${getActiveFe().path}`);
+      } else if (act === 'ping-api') {
+        notify('GET https://staging-api.xinghe.example.com/healthz → 200 OK (21 ms)');
+      } else if (act === 'ask-fe-style') {
+        handleAgentSend('把当前页改成深青色主题并刷新预览');
+      } else if (act === 'ask-be-logs') {
+        handleAgentSend('分析近 1 小时 503 异常原因');
+      } else if (act === 'toggle-local-svc') {
+        const be = getActiveBe();
+        be.running = !be.running;
+        be.status = be.running ? '运行中' : '已停止';
+        notify(be.running ? '已启动本机后台服务' : '已停止本机后台服务');
+      } else if (act === 'send-msg') {
+        handleAgentSend();
+      }
+    };
+  });
+
+  const ta = document.getElementById('composer');
+  if (ta) {
+    ta.oninput = () => { state.composerText = ta.value; };
+    ta.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleAgentSend(); }
+    };
+  }
+  const perm = document.getElementById('perm-select');
+  if (perm) {
+    perm.onchange = () => {
+      state.permission = perm.value;
+      notify(`权限档位已切换为「${perm.options[perm.selectedIndex].text}」（仅影响下一轮）`);
+    };
+  }
+}
+
+render();
+</script>
+</body>
+</html>

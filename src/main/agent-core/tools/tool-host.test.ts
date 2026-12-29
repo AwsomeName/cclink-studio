@@ -263,7 +263,7 @@ describe('McpToolHost tool session context', () => {
     'uses the same turn for %s inventory, execution and revocation',
     async (agentBackend) => {
       const requestConfirmation = vi.fn(async () => false)
-      let mode: 'strict' | 'full' = 'full'
+      let mode: 'strict' | 'full' | 'auto' = 'full'
       host = new McpToolHost({
         getMode: () => mode,
         needsConfirmation: () => true,
@@ -298,7 +298,7 @@ describe('McpToolHost tool session context', () => {
       )
       const port = await host.start()
       const context = {
-        conversationId: 'chat',
+        conversationId: 'backend-' + 'b'.repeat(64),
         agentRunId: 'run',
         agentBackend,
         trustedWorkspace: { kind: 'local' as const, rootPath, workspaceKey: rootPath },
@@ -349,6 +349,18 @@ describe('McpToolHost tool session context', () => {
       expect((await call(next, 'notify_user', { body: 'sample' })).isError).toBe(true)
       expect(requestConfirmation).toHaveBeenCalledOnce()
       expect(message).toHaveBeenCalledOnce()
+      mode = 'auto'
+      const auto = host.createToolSession({ ...context, agentRunId: 'auto' })
+      const tools = host.getToolSessionTools(auto).map((t) => t.name)
+      expect(tools).toContain('cloud_service')
+      expect(tools).not.toContain('cloud_manage')
+      expect((await call(auto, 'cloud_manage', { action: 'accounts' })).isError).toBe(true)
+      mode = 'full'
+      expect(
+        host
+          .getToolSessionTools(host.createToolSession({ ...context, agentRunId: 'again' }))
+          .some((t) => t.name === 'cloud_manage'),
+      ).toBe(true)
       host.setModuleEnabled('cloud-services', false)
       expect((await call(token, 'cloud_manage', { action: 'accounts' })).isError).toBe(true)
       expect(workspace).toHaveBeenCalledOnce()

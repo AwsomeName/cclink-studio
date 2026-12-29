@@ -112,7 +112,11 @@ export const observationSchema = z.strictObject({
   bytes: z.number().optional(),
 })
 export type Observation = z.infer<typeof observationSchema>
-export type CloudItem = CloudBinding & { last?: Observation; history: Deployment[] }
+export type CloudItem = CloudBinding & {
+  platform?: import('../backend-hosting').BackendPlatform
+  last?: Observation
+  history: Deployment[]
+}
 export type CloudLog = { at: number; level: 'INFO' | 'WARN' | 'ERROR'; text: string }
 export type CloudMetrics = {
   source: string
@@ -151,7 +155,9 @@ export const cloudServicesIpc = {
     'local-root',
   ),
 }
+export const cloudServicesIpcEvents = { changed: 'cloud-services:changed' } as const
 export interface CloudServicesApi {
+  onChanged(callback: (root: string) => void): () => void
   settings(input: CloudSettingsInput): Promise<CloudResult>
   workspace(root: string, input: CloudWorkspaceInput): Promise<CloudResult>
 }
