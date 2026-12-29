@@ -342,11 +342,17 @@ export function MockupViewer({
       <div className="appdev-mockup-card">
         {toolbar}
         <div className="appdev-mockup-empty">
-          <strong>暂无效果图文件</strong>
-          <p>
-            当前画面尚未关联 HTML
-            效果图（mockups/&lt;画面标识&gt;.html），右侧仍可查看完整行为与视觉说明。
-          </p>
+          {effectivePath ? (
+            <strong>效果图将在资料核对完成后显示</strong>
+          ) : (
+            <>
+              <strong>暂无效果图文件</strong>
+              <p>
+                当前画面尚未关联 HTML
+                效果图（mockups/&lt;画面标识&gt;.html），右侧仍可查看完整行为与视觉说明。
+              </p>
+            </>
+          )}
         </div>
       </div>
     )

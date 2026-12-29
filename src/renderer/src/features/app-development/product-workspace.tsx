@@ -35,6 +35,7 @@ import {
 } from './AppDevelopmentViews'
 import { setProductLocator } from './product-locate'
 import { observeProduct } from './product-observer'
+import { recallProduct, rememberProduct, rememberProductView } from './product-snapshot-cache'
 
 type ProductView = AppDevelopmentViewProps & { conversationId: string | null; checking: boolean }
 const empty: ProductView = {
@@ -279,6 +280,8 @@ function startSession(root: string, tabId: string, generation: number) {
         checking: false,
         casesReloadToken: (s.casesReloadToken ?? 0) + 1,
       }))
+      if (snapshot && snapshot.status !== 'error')
+        rememberProduct(root, { snapshot, mockupOrigin, generation })
       if (target) {
         const owner = request?.via
           ? snapshot?.nodes.find((n) => objectKey(snapshot, n) === request.via)
@@ -475,8 +478,27 @@ function startSession(root: string, tabId: string, generation: number) {
       return null
     }
   }
+  // Show the last good result at once. It stays in the checking state, so edits
+  // and sending wait for the scan that the observer has just started.
+  const cached = recallProduct(root, generation)
+  const restored =
+    cached?.snapshot.nodes.find((n) => n.bindable && objectKey(cached.snapshot, n) === wanted) ??
+    null
   useProduct.setState({
     ...empty,
+    ...(cached && {
+      snapshot: cached.snapshot,
+      mockupOrigin: cached.mockupOrigin,
+      selected: restored,
+      selectedState:
+        restored && cached.view?.selectedKey === restored.key
+          ? cached.view.selectedState
+          : (restored?.screenSpec?.states[0]?.name ??
+            restored?.alternativeSpec?.states[0]?.name ??
+            null),
+      via: findVia(cached.snapshot, restored),
+      notice: '先显示上次内容，正在核对最新资料…',
+    }),
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
     onSelectState,
@@ -552,6 +574,11 @@ function startSession(root: string, tabId: string, generation: number) {
     setProductLocator()
     window.removeEventListener('focus', observer.refresh)
     observer.stop()
+    const { selected, selectedState } = useProduct.getState()
+    rememberProductView(
+      root,
+      selected ? { selectedKey: selected.key, selectedState: selectedState ?? null } : undefined,
+    )
     useProduct.setState(empty)
   }
 }
