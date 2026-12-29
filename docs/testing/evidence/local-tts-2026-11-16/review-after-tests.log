@@ -1,5 +1,5 @@
 
- RUN  v3.2.6 /Users/apple/Desktop/cclink-dev/cclink-studio
+ RUN  v3.2.6 evidence-055
 
  ✓ src/renderer/src/features/local-tts/tts-controller.test.ts (5 tests) 253ms
  ✓ src/main/browser/browser-context-menu.test.ts (5 tests) 22ms

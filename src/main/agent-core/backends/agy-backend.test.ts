@@ -10,6 +10,7 @@ import {
   realpath,
   rm,
   symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,6 +18,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ComputeSlotRuntime } from '../../../shared/compute-slots'
 import { McpToolHost } from '../tools/tool-host'
+import { AgySessionConfig, resolveAgySessionModel } from './local-acp-backend'
 import { AgyBackend } from './agy-backend'
 import type { AgentSendOptions } from './types'
 
@@ -26,7 +28,14 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step()
 })
 
-async function setup(options: { approve?: boolean; exhausted?: boolean; real?: boolean } = {}) {
+async function setup(
+  options: {
+    beforeDecision?: () => Promise<void>
+    approve?: boolean
+    exhausted?: boolean
+    real?: boolean
+  } = {},
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-agy-')))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const project = join(root, 'project')
@@ -36,6 +45,7 @@ async function setup(options: { approve?: boolean; exhausted?: boolean; real?: b
   const asked: string[] = []
   const decide = async (request: { toolName: string }) => {
     asked.push(request.toolName)
+    await options.beforeDecision?.()
     return options.approve === true
   }
   const host = new McpToolHost({
@@ -193,6 +203,75 @@ describe('agy in an ordinary chat', () => {
     expect(t.asked).toEqual([])
   })
 
+  it('checks separate model and reasoning values including default retries', async () => {
+    const payload = (model: string, level?: string) => ({
+      models: { currentModelId: 'stale' },
+      configOptions: [
+        { id: 'model', type: 'select', currentValue: model },
+        ...(level ? [{ id: 'thought_level', type: 'select', currentValue: level }] : []),
+      ],
+    })
+    const config = new AgySessionConfig()
+    const base = 'gemini-4-carbon'
+    const medium = payload(base, 'medium'),
+      high = payload(base, 'high'),
+      initial = payload('gemini-4-neon', 'high')
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(medium)
+      .mockResolvedValueOnce(high)
+      .mockResolvedValueOnce(high)
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(payload('gemini-pro-orchestrator'))
+    const apply = (opened: unknown, model?: string) =>
+      config.apply({ request } as never, 'id', opened, opened === initial, model)
+    expect(await apply(initial, base + '-medium')).toBe(base + '-medium')
+    expect(await apply(medium, base + '-high')).toBe(base + '-high')
+    expect(await apply(high, base)).toBe(base + '-high')
+    await expect(apply(high)).rejects.toThrow('未接受')
+    expect(await apply(high)).toBe('gemini-4-neon-high')
+    expect(await apply(initial, 'gemini-pro-orchestrator')).toBe('gemini-pro-orchestrator')
+    expect(request.mock.calls.map(([, o]) => o.value)).toEqual([
+      base + '-medium',
+      base + '-high',
+      base,
+      'gemini-4-neon-high',
+      'gemini-4-neon-high',
+      'gemini-pro-orchestrator',
+    ])
+    request.mockResolvedValueOnce(high)
+    await expect(apply(initial, base + '-medium')).rejects.toThrow('未接受')
+    expect(resolveAgySessionModel({ models: { currentModelId: 'model' } }).effectiveModel).toBe(
+      'model',
+    )
+    expect(
+      resolveAgySessionModel({
+        models: { currentModelId: 'model' },
+        configOptions: [{ id: 'model', currentValue: 42 }],
+      }).effectiveModel,
+    ).toBe('')
+    request.mockResolvedValueOnce(high)
+    await expect(
+      apply({ configOptions: [{ id: 'mode', type: 'select', currentValue: 'auto' }] }),
+    ).rejects.toThrow('权限模式')
+  })
+  it('restores the original default after a failed change across resumed processes', async () => {
+    const t = await setup()
+    const modelId = 'gemini-4-carbon-medium'
+    await t.send('USAGE', 'full', { modelId })
+    expect((await t.backend.getContextUsage())?.model).toBe(modelId)
+    await t.send('STATE', 'full', { modelId: 'gemini-4-carbon' })
+    expect(t.result()).toContain('gemini-4-carbon-high')
+    await t.send('STATE', 'full', { modelId })
+    expect(t.result()).toContain(modelId)
+    const flag = join(t.project, 'reject-default')
+    await writeFile(flag, '1')
+    await expect(t.send('STATE', 'full')).rejects.toThrow('切换 agy 模型失败')
+    await rm(flag)
+    await t.send('STATE', 'full')
+    expect(t.result()).toContain('resume mode=default model=gemini-4-neon')
+  }, 20000)
   it('applies requested modelId via session/set_config_option', async () => {
     const t = await setup()
     await t.send('STATE', 'full', { modelId: 'gemini-4-carbon-high' })
@@ -207,6 +286,142 @@ describe('agy in an ordinary chat', () => {
     )
   })
 
+  it.each(['single', 'batch'] as const)(
+    'R2 rejects changed physical targets after %s approval',
+    async (mode) => {
+      const linkName = 'current'
+      const t = await setup({
+        approve: true,
+        beforeDecision: async () => {
+          await unlink(link)
+          await symlink(other, link)
+        },
+      })
+      const link = join(t.project, linkName),
+        other = join(t.project, 'other')
+      await mkdir(other)
+      await symlink(t.project, link)
+      const path = join(link, 'write')
+      const stable = join(t.project, 'stable')
+      await t.send(
+        call({
+          name: mode === 'single' ? 'write_file' : 'batch',
+          kind: 'edit',
+          rawInput: { testWrite: true, Path: path, Content: 'x' },
+          locations: mode === 'single' ? [{ path }] : [{ path: stable }, { path }],
+        }),
+        'strict',
+      )
+      expect(t.asked).toHaveLength(1)
+      await expect(access(join(other, 'write'))).rejects.toThrow()
+      await expect(access(stable)).rejects.toThrow()
+      expect(t.result()).not.toContain('allowed')
+    },
+  )
+  it.each(['DECLINE', 'EXHAUST'])('R2 consumes the final correction %s', async (mode) => {
+    const t = await setup()
+    await t.send(mode, 'auto', { machineAccess: { automaticProject: true, protectedRoots: [] } })
+    expect(t.asked).toHaveLength(mode === 'DECLINE' ? 1 : 0)
+    const notices = t.events.filter((e) => e.data?.event?.type === 'notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0].data.event.text).toContain(mode === 'DECLINE' ? '已拒绝' : '拆分')
+    expect(
+      t.events.filter((e) => e.data?.event?.type === 'tool' && e.data.event.action === 'start'),
+    ).toHaveLength(4)
+  })
+  it.each(['AUTH', 'CANCEL_ERROR', 'OTHER_ERROR'])(
+    'R2 never returns a raw prompt diagnostic %s',
+    async (mode) => {
+      const t = await setup()
+      const error = await t.send(mode, 'full').catch((error: Error) => error)
+      expect(error).toBeInstanceOf(Error)
+      expect(String(error)).not.toContain('MOCK_PARAMETER')
+      expect(String(error)).toMatch(
+        mode === 'AUTH' ? /登录/ : mode === 'CANCEL_ERROR' ? /取消/ : /network/,
+      )
+    },
+  )
+  it('R1 checks batch writes in automatic projects before allowing execution', async () => {
+    const t = await setup()
+    const outside = join(t.root, 'outside')
+    const opts = { machineAccess: { protectedRoots: [], automaticProject: true as const } }
+    const batch = {
+      kind: 'edit',
+      name: 'batch',
+      rawInput: { testWrite: true },
+      locations: [{ path: join(t.project, 'inside') }, { path: outside }],
+    }
+    await t.send(call(write(outside)), 'auto', opts)
+    expect(t.asked).toHaveLength(1)
+    expect(t.result()).not.toContain('allowed')
+    await t.send(call(batch), 'auto', opts)
+    expect(t.asked).toHaveLength(2)
+    expect(t.result()).not.toContain('allowed')
+    await t.send(
+      call({ ...batch, locations: batch.locations.slice(0, 1), rawInput: { Path: outside } }),
+      'auto',
+      opts,
+    )
+    expect(t.asked).toHaveLength(3)
+    expect(t.result()).not.toContain('allowed')
+    await expect(access(outside)).rejects.toThrow()
+    await expect(access(join(t.project, 'inside'))).rejects.toThrow()
+    await t.send(call(batch), 'full')
+    expect(t.result()).toContain('allowed')
+    expect(await readFile(outside, 'utf8')).toBe('approved')
+    expect(await readFile(join(t.project, 'inside'), 'utf8')).toBe('approved')
+    expect(t.asked).toHaveLength(3)
+  }, 20000)
+  it('R1 returns a correctable card error without inventing a refusal', async () => {
+    const t = await setup()
+    await t.send(
+      call({
+        ...write(join(t.root, 'outside')),
+        rawInput: { Path: join(t.root, 'outside'), Content: 'x'.repeat(13000) },
+      }),
+      'auto',
+      { machineAccess: { protectedRoots: [], automaticProject: true } },
+    )
+    expect(t.asked).toHaveLength(0)
+    expect(t.result()).toContain('CARD_UNSAFE')
+    expect(t.result()).toContain('拆分')
+  })
+  it('checks every location, raw path and symlink against the turn grant', async () => {
+    const t = await setup({ approve: true })
+    const link = join(t.project, 'link'),
+      outside = join(t.root, 'outside')
+    await symlink(t.root, link)
+    const multi = (target: string, raw?: string) =>
+      call({
+        kind: 'edit',
+        name: 'batch',
+        locations: [{ path: join(t.project, 'a') }, { path: target }],
+        rawInput: { Path: raw },
+      })
+    for (const request of [
+      multi(outside),
+      multi(join(link, 'outside')),
+      multi(join(t.project, 'b'), outside),
+    ]) {
+      await t.send(request, 'auto')
+      expect(t.result()).toContain('只允许访问本项目')
+    }
+    await t.send(multi(outside), 'strict')
+    expect(t.result()).toContain('只允许访问本项目')
+    expect(t.asked).toHaveLength(0)
+    await t.send(multi(outside), 'full')
+    expect(t.result()).toContain('allowed')
+    await t.send(multi(outside), 'auto', { machineAccess: { protectedRoots: [] } })
+    expect(t.result()).toContain('allowed')
+    await t.send(multi(outside), 'auto', { machineAccess: { protectedRoots: [outside] } })
+    expect(t.result()).toContain('不能修改 Studio')
+  }, 20000)
+  it('does not turn cancellation or authentication failure into quota exhaustion', async () => {
+    const t = await setup({ exhausted: true })
+    await expect(t.send('REMOTE_CANCEL', 'full')).rejects.toThrow('已取消')
+    await expect(t.send('AUTH', 'full')).rejects.toThrow('401')
+    expect(t.events.some((e) => e.type === 'error')).toBe(false)
+  })
   it('keeps auto inside the project and says why, without ending the turn', async () => {
     const t = await setup()
     await t.send(call(write(join(t.project, 'a'))), 'auto')
@@ -321,6 +536,45 @@ describe('agy in an ordinary chat', () => {
     expect(t.events.some((e) => e.type === 'complete')).toBe(false)
   })
 
+  it('removes isolated temporary directories after completion, failure and abort', async () => {
+    const t = await setup()
+    const file = join(t.project, 'tmpdir')
+    await t.send('TEMP', 'full')
+    const a = await readFile(file, 'utf8')
+    await expect(t.send('TEMP FAIL', 'full')).rejects.toThrow('backend failed')
+    const b = await readFile(file, 'utf8')
+    const pending = t.send('TEMP WAIT', 'full')
+    await vi.waitFor(async () => expect(await readFile(file, 'utf8')).not.toBe(b), 5000)
+    const c = await readFile(file, 'utf8')
+    await t.backend.abort()
+    await pending
+    expect(new Set([a, b, c]).size).toBe(3)
+    for (const dir of [a, b, c]) await expect(access(dir)).rejects.toThrow()
+  }, 15000)
+  it.each(['KEEP', 'FAIL'])('R2 leaves independent commands running after %s', async (mode) => {
+    const t = await setup()
+    const file = join(t.project, 'pid')
+    const result = await t.send(mode + ' SPAWN ' + file, 'full').catch((e) => e)
+    const pid = Number(await readFile(file, 'utf8'))
+    try {
+      if (mode === 'FAIL') expect(result).toBeInstanceOf(Error)
+      expect(() => process.kill(pid, 0)).not.toThrow()
+    } finally {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* already gone */
+      }
+    }
+  })
+  it('retains an expired session without including the ACP diagnostic', async () => {
+    const t = await setup()
+    t.backend.setSessionId('expired')
+    await expect(t.send('STATE', 'full')).rejects.toThrow(
+      /^原 agy 会话不存在或已过期，已保留历史，可切换算力位或新建会话继续$/,
+    )
+    expect(t.backend.getSessionId()).toBe('expired')
+  })
   it('ends a command that agy left running in its own process group', async () => {
     const t = await setup()
     const pidFile = join(t.project, 'pid')
@@ -350,6 +604,9 @@ describe('agy in an ordinary chat', () => {
       (event) => event.type === 'system' && event.data?.subtype === 'context_usage',
     )
     expect(usageEvents).toHaveLength(1)
+    expect(await t.backend.getContextUsage()).toEqual(usageEvents[0].data.contextUsage)
+    t.backend.resetSession()
+    expect(await t.backend.getContextUsage()).toBeNull()
     expect(usageEvents[0].data.contextUsage).toMatchObject({
       totalTokens: 25_000,
       maxTokens: 100_000,
@@ -419,10 +676,10 @@ describe.skipIf(!real)('real agy', () => {
 const FAKE_AGY = `#!/usr/bin/env node
 import readline from 'node:readline'
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { writeFileSync,readFileSync,existsSync } from 'node:fs'
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const sessionId = 'fake-session'
-let opened, cwd, mode = 'auto', model = 'gemini-4-neon', server, prompt, text, step = 0
+let requested, opened, cwd, mode = 'auto', model = 'gemini-4-neon', server, prompt, text, step = 0
 const say = (t) => send({ method: 'session/update', params: { sessionId, update: {
   sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } })
 const end = (stopReason) => { send({ id: prompt, result: { stopReason } }); prompt = undefined }
@@ -430,6 +687,7 @@ const finish = () => text.includes('FAIL')
   ? send({ id: prompt, error: { code: -32603, message: 'backend failed' } })
   : end('end_turn')
 const ask = (toolCall) => {
+  requested = toolCall
   const call = { toolCallId: 'c' + ++step, title: 'call', status: 'pending', ...toolCall }
   send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', ...call } } })
   send({ id: 'ask', method: 'session/request_permission', params: { sessionId, toolCall: call, options: [
@@ -438,7 +696,8 @@ const ask = (toolCall) => {
 }
 const options = () => [
   { id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: [{ value: mode, name: mode }] },
-  { id: 'model', name: 'Model', type: 'select', currentValue: model, options: [{ value: model, name: model }] },
+  { id: 'model', name: 'Model', type: 'select', currentValue: model.replace(/-(medium|high)$/,''), options: [{ value: model, name: model }] },
+  ...(/-(medium|high)$/.test(model)?[{id:'thought_level',type:'select',name:'Effort',currentValue:model.split('-').at(-1),options:[{name:'high',value:'high'},{name:'medium',value:'medium'}]}]:[]),
 ]
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params, result } = JSON.parse(line)
@@ -448,7 +707,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   else if (method === 'session/new' || method === 'session/resume') {
     opened = method.slice(8)
     cwd = params.cwd
+    if(opened==='resume'&&existsSync(cwd+'/model'))model=readFileSync(cwd+'/model','utf8')
     server = params.mcpServers[0].name
+    if(params.sessionId==='expired')return send({id,error:{code:-32002,message:'unknown session http://127.0.0.1/mcp?session=secret'}})
     send({ id, result: { ...(opened === 'new' ? { sessionId } : {}), configOptions: options() } })
   } else if (method === 'session/set_config_option') {
     if (params.configId === 'model') {
@@ -456,21 +717,39 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         send({ id, error: { code: -32602, message: 'unknown model' } })
         return
       }
-      model = params.value
+      if(params.value==='gemini-4-neon'&&existsSync(cwd+'/reject-default'))return send({id,error:{code:-32602,message:'not ready'}})
+      model = params.value==='gemini-4-carbon'?'gemini-4-carbon-high':params.value
+      writeFileSync(cwd+'/model',model)
     } else mode = params.value
     send({ id, result: { configOptions: options() } })
   } else if (method === 'session/prompt') {
     prompt = id
     const full = params.prompt[0].text
     text = full.split('用户消息：\\n').at(-1)
+    if(text==='DECLINE'||text==='EXHAUST'||(full.startsWith('[Studio 权限提示') && requested?.rawInput?.correction)){
+      const correction=requested?.rawInput?.correction||text
+      const Path=cwd+'/../outside'
+      if(step>3)return say('unexpected fifth attempt')
+      return ask({kind:'edit',name:'write_file',rawInput:{correction,Path,Content:correction==='DECLINE'&&step===3?'x':'x'.repeat(13000)}})
+    }
     if (full.startsWith('[Studio 权限提示')) { say(full); return end('end_turn') }
     const call = /CALL (.*)/.exec(text)
     const studio = /STUDIO (\\w+)/.exec(text)
+    if(text.startsWith('TEMP'))writeFileSync(cwd+'/tmpdir',process.env.TMPDIR)
+    if(text==='TEMP') {say('ok');return end('end_turn')}
+    if(text==='REMOTE_CANCEL')return end('cancelled')
+    if(['AUTH','CANCEL_ERROR','OTHER_ERROR'].includes(text)){
+      const reason=text==='AUTH'?'401 login':text==='CANCEL_ERROR'?'cancelled':'network'
+      return send({id,error:{code:text==='AUTH'?-32000:-32603,message:reason+' http://127.0.0.1/mcp?session=MOCK_PARAMETER'}})
+    }
     if (text.includes('WAIT')) return
     const file = /SPAWN (.*)/.exec(text)
     if (file) {
       const child = spawn('/bin/sleep', ['60'], { detached: true, stdio: 'ignore' })
-      return writeFileSync(file[1], String(child.pid))
+      writeFileSync(file[1], String(child.pid))
+      if(text.startsWith('FAIL')){say('partial');finish()}
+      if(text.startsWith('KEEP')){say('ok');end('end_turn')}
+      return
     }
     if (call) ask(JSON.parse(call[1]))
     else if (studio) ask({ rawInput: { ServerName: server, ToolName: studio[1], Arguments: {} } })
@@ -486,7 +765,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     else if (text.includes('STATE')) { say(opened + ' mode=' + mode + ' model=' + model); end('end_turn') }
     else finish()
   } else if (id === 'ask') {
-    if (result.outcome.optionId === 'allow') { say('allowed'); finish() } else end('end_turn')
+    if (result.outcome.optionId === 'allow') {
+      if(requested.rawInput?.testWrite) for(const location of requested.locations)writeFileSync(location.path,'approved')
+      say('allowed'); finish()
+    } else end('end_turn')
   } else if (method === 'session/cancel' && prompt !== undefined) end('cancelled')
 })
 `

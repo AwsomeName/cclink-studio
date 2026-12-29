@@ -6,7 +6,7 @@
 
 末次打开方式守卫补充：
 
- RUN  v3.2.6 /Users/apple/Desktop/cclink-dev/cclink-studio-typed-workspaces
+ RUN  v3.2.6 evidence-070
 
  ✓ src/renderer/src/features/context-actions/domains/tab-context-actions.test.ts (12 tests) 15ms
 

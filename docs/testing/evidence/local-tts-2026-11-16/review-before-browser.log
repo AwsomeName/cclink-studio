@@ -10,7 +10,7 @@ AssertionError [ERR_ASSERTION]: nested list must be read once
 
 2 !== 1
 
-    at file:///Users/apple/Desktop/cclink-dev/cclink-studio/scripts/local-tts-smoke.mjs:235:10 {
+    at evidence-055/scripts/local-tts-smoke.mjs:235:10 {
   generatedMessage: false,
   code: 'ERR_ASSERTION',
   actual: 2,
@@ -18,5 +18,5 @@ AssertionError [ERR_ASSERTION]: nested list must be read once
   operator: 'strictEqual',
   diff: 'simple'
 }
-SNAPSHOT {"revision":26,"sessionId":"5fad702c-ee52-49e9-a146-c90ab76bf99a","generation":6,"phase":"playing","wantPlaying":true,"source":{"kind":"browser","workspaceKey":"/Users/apple/Desktop/cclink-dev/cclink-studio/.cache/local-tts-acceptance-workspace-1794836949744","tabId":"tab-2-1794836977512","title":"网页朗读验收","selection":false},"segments":["网页正文朗读","这是网页正文第一段，我们使用真实浏览器验证本地语音播放。","第二段介绍离线语音功能，文本只在本机处理。","父列表正文子列表正文","子列表正文","正常正文隐藏提示不应朗读按钮文字不应朗读"],"index":0,"voice":3,"rate":1.5,"volume":0.5,"audioKey":"5fad702c-ee52-49e9-a146-c90ab76bf99a:6:0","error":null,"resource":{"componentId":"kokoro-tts-model","displayName":"Kokoro 本地中文/英文朗读","constrainedVersion":"1.1-zh","availableVersion":"1.1-zh","updateAvailable":false,"health":"healthy","installedVersion":"1.1-zh","phase":"installed","activation":"domain-managed","progress":null,"failure":null}}
+SNAPSHOT {"revision":26,"sessionId":"5fad702c-ee52-49e9-a146-c90ab76bf99a","generation":6,"phase":"playing","wantPlaying":true,"source":{"kind":"browser","workspaceKey":"evidence-056","tabId":"tab-2-1794836977512","title":"网页朗读验收","selection":false},"segments":["网页正文朗读","这是网页正文第一段，我们使用真实浏览器验证本地语音播放。","第二段介绍离线语音功能，文本只在本机处理。","父列表正文子列表正文","子列表正文","正常正文隐藏提示不应朗读按钮文字不应朗读"],"index":0,"voice":3,"rate":1.5,"volume":0.5,"audioKey":"5fad702c-ee52-49e9-a146-c90ab76bf99a:6:0","error":null,"resource":{"componentId":"kokoro-tts-model","displayName":"Kokoro 本地中文/英文朗读","constrainedVersion":"1.1-zh","availableVersion":"1.1-zh","updateAvailable":false,"health":"healthy","installedVersion":"1.1-zh","phase":"installed","activation":"domain-managed","progress":null,"failure":null}}
 [ELIFECYCLE] Command failed with exit code 1.

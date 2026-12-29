@@ -1,3 +1,4 @@
+import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
 import { terminalToolSummary, isTerminalRead } from './terminal-tool-summary'
 import {
   ClaudeSuggestionProjection,
@@ -213,6 +214,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     this.adbBridge = adbBridge
     this.claudeCodePath = options?.claudeCodePath?.trim() || undefined
     this.runtimeError = options?.runtimeError
+      ? unwrapRemoteIpcErrorMessage(options.runtimeError)
+      : undefined
     this.runtimeErrorCode = options?.runtimeErrorCode
     this.createUsageObserver = options?.createUsageObserver
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
@@ -274,7 +277,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             ? '本机 Claude 的模型服务拒绝了凭证（HTTP 401）。请检查启动 Studio 时的 ANTHROPIC_BASE_URL 和对应的本机 Claude 凭证，更新后重启 Studio。'
             : localClaudeLoginMessage(this.claudeCodePath),
       }
-    const failure = classifySdkFailure(message, operation)
+    const failure = classifySdkFailure(unwrapRemoteIpcErrorMessage(message), operation)
     if (this.ownLogin && /mcp|bearer |authorization|https?:\/\//i.test(message))
       return { ...failure, message: '本机 Claude 请求失败，请检查 CLI 登录、网络和 MCP 配置。' }
     return failure
@@ -610,6 +613,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       !this.connection &&
       (!this.apiKey || this.apiKey === 'studio-managed-connection')
     ) {
+      // Interactive sends restore the draft from the rejected receipt. Background
+      // callers listen for the operation's terminal event instead.
+      if (options?.interactiveLocalMessage)
+        throw new ClaudeRuntimeUnavailableError('AUTH_REQUIRED', STUDIO_CLAUDE_AUTH_REQUIRED)
       this.emit('error', {
         type: 'error',
         operation,
@@ -704,6 +711,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       terminalMounts: options?.terminalMounts,
       permissionMode: options?.permissionMode,
       workspaceAccess: options?.workspaceAccess,
+      allowedTools: options?.allowedTools,
       ...(operation === 'message' ? { agentGoal: options?.agentGoal } : {}),
       ...(options?.scheduledTaskPolicy ? { scheduledTaskPolicy: options.scheduledTaskPolicy } : {}),
       ...(options?.articlePublishingPolicy
@@ -732,284 +740,295 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const noTools = options?.disableBuiltinTools === true && options.allowedTools?.length === 0
     const mcpServers: Record<string, ClaudeMcpServerConfig> = Object.create(null)
     let studioTools: readonly ToolDefinition[] = []
-    if (!noTools) {
-      this.mcpSessionToken = this.toolHost.createToolSession(toolExecutionContext)
-      // Snapshot the built-in inventory before external discovery adds third-party descriptions.
-      studioTools = this.toolHost.getToolSessionTools(this.mcpSessionToken)
-      if (nativeMcp) await this.toolHost.prepareExternalTools?.(this.mcpSessionToken)
-      if (abortController.signal.aborted) return
-      const config = this.mcpClientMgr.composeMcpConfig(
-        this.toolHost.getPort(),
-        this.mcpSessionToken,
-      )
-      // The CLI alone loads native servers. Never pass Studio-stored external credentials.
-      const internalMcpServer = (config as { mcpServers?: Record<string, ClaudeMcpServerConfig> })
-        .mcpServers?.[this.hostContext.mcpServerName]
-      if (internalMcpServer) {
-        // The SDK timeout covers both Studio's confirmation wait and the tool execution. Keep the
-        // server bound above the narrower per-capability limits so a verified result can return.
-        // External MCP servers are excluded above and never inherit this bound.
-        mcpServers[this.hostContext.mcpServerName] =
-          internalMcpServer.type === 'http'
-            ? {
-                ...internalMcpServer,
-                timeout: options?.articlePublishingPolicy
-                  ? ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS
-                  : INTERNAL_MCP_TOOL_TIMEOUT_MS,
-              }
-            : internalMcpServer
+    let attemptToken: string | undefined
+    let transferred = false
+    try {
+      if (!noTools) {
+        attemptToken = this.toolHost.createToolSession(toolExecutionContext)
+        this.mcpSessionToken = attemptToken
+        studioTools = this.toolHost.getToolSessionTools(attemptToken)
+        if (nativeMcp) await this.toolHost.prepareExternalTools?.(attemptToken)
+        if (abortController.signal.aborted) return
+        const config = this.mcpClientMgr.composeMcpConfig(this.toolHost.getPort(), attemptToken)
+        // The CLI alone loads native servers. Never pass Studio-stored external credentials.
+        const internalMcpServer = (config as { mcpServers?: Record<string, ClaudeMcpServerConfig> })
+          .mcpServers?.[this.hostContext.mcpServerName]
+        if (internalMcpServer) {
+          // The SDK timeout covers both Studio's confirmation wait and the tool execution. Keep the
+          // server bound above the narrower per-capability limits so a verified result can return.
+          // External MCP servers are excluded above and never inherit this bound.
+          mcpServers[this.hostContext.mcpServerName] =
+            internalMcpServer.type === 'http'
+              ? {
+                  ...internalMcpServer,
+                  timeout: options?.articlePublishingPolicy
+                    ? ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS
+                    : INTERNAL_MCP_TOOL_TIMEOUT_MS,
+                }
+              : internalMcpServer
+        }
       }
-    }
-    const allowedTools = options?.allowedTools
-      ? [...options.allowedTools]
-      : this.scope.kind === 'all'
-        ? Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`)
-        : scopeToAllowedTools(this.scope)
+      const allowedTools = options?.allowedTools
+        ? [...options.allowedTools]
+        : this.scope.kind === 'all'
+          ? Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`)
+          : scopeToAllowedTools(this.scope)
 
-    // Claude Code can skip the optional prediction request entirely in a
-    // tool-enabled DeepSeek session. Keep native hints for turns without a line.
-    const inline =
-      !this.ownLogin &&
-      operation === 'message' &&
-      (this.connection
-        ? this.connection.selection.provider === 'deepseek'
-        : this.apiBaseUrl?.replace(/\/$/, '') === 'https://api.deepseek.com/anthropic')
-    let toolsClosed = false
-    const toolGate = this.createStudioToolGate(
-      workspacePath,
-      !!(
+      // Claude Code can skip the optional prediction request entirely in a
+      // tool-enabled DeepSeek session. Keep native hints for turns without a line.
+      const inline =
+        !this.ownLogin &&
+        operation === 'message' &&
+        (this.connection
+          ? this.connection.selection.provider === 'deepseek'
+          : this.apiBaseUrl?.replace(/\/$/, '') === 'https://api.deepseek.com/anthropic')
+      let toolsClosed = false
+      const toolGate = this.createStudioToolGate(
+        workspacePath,
+        !!(
+          options?.forceVisibleBrowser ||
+          options?.browserAttachment ||
+          options?.disableBuiltinTools
+        ),
+        toolExecutionContext,
+        () => toolsClosed,
+      )
+      if (!this.claudeCodePath) {
+        throw !this.ownLogin
+          ? new ClaudeRuntimeUnavailableError(
+              'MANAGED_RUNTIME_MISSING',
+              'Claude Code 可执行文件路径未就绪，请到 设置 → 组件管理 检查安装。',
+            )
+          : new Error('未找到本机 Claude Code 可执行文件，请检查安装后重试。')
+      }
+      const sdkOptions: ClaudeQueryStartOptions = {
+        lane: this.ownLogin ? 'own-login' : 'studio-api-key',
+        executablePath: this.claudeCodePath,
+        cwd: workspacePath || tmpdir(),
+        additionalDirectories: workspacePath ? [workspacePath] : [],
+        ...(sandboxFiles && {
+          sandbox: {
+            enabled: true,
+            failIfUnavailable: true,
+            allowUnsandboxedCommands: false,
+            autoAllowBashIfSandboxed: false,
+            filesystem: sandboxFiles,
+          },
+        }),
+        env: {
+          ...this.buildProcessEnv(),
+        },
+        // Project and local settings may contain executable workspace content.
+        settingSources: nativeMcp ? ['user'] : [],
+        ...(options?.ephemeral ? { persistSession: false } : {}),
+        includePartialMessages: true,
+        mcpServers,
+        strictMcpConfig: !nativeMcp,
+        hasPreToolUseHook: true,
+        preToolUseTimeoutSec: 75,
+        hasCanUseTool: true,
+        allowedTools,
+        systemPrompt: {
+          type: 'preset',
+          preset: 'claude_code',
+          append:
+            this.buildToolContextPrompt(
+              toolExecutionContext,
+              mcpServers[this.hostContext.mcpServerName] ? studioTools : [],
+              options,
+            ) +
+            (nativeMcp
+              ? '\n可按用户要求使用本机已启用的 MCP，遵守本轮授权。不得绕过拒绝、索取凭据或代替人工专属操作。'
+              : ''),
+        },
+        settings: {
+          skillOverrides: { loop: 'off' },
+          // CLI settings hooks are independent of Studio's SDK PreToolUse callback.
+          ...(nativeMcp ? { disableAllHooks: true, disableClaudeAiConnectors: true } : {}),
+        },
+        ...(!this.connection && (options?.modelId?.trim() || this.modelName)
+          ? { model: options?.modelId?.trim() || this.modelName }
+          : {}),
+        ...(this.sessionId ? { resume: this.sessionId } : {}),
+      }
+      sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS, ...CLAUDE_INTERACTIVE_TOOLS]
+      if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
+        sdkOptions.tools = noTools ? [] : ['WebFetch']
+      }
+      if (
         options?.forceVisibleBrowser ||
         options?.browserAttachment ||
         options?.disableBuiltinTools
-      ),
-      toolExecutionContext,
-      () => toolsClosed,
-    )
-    if (!this.claudeCodePath) {
-      await this.cleanupMcpConfig()
-      throw !this.ownLogin
-        ? new ClaudeRuntimeUnavailableError(
-            'MANAGED_RUNTIME_MISSING',
-            'Claude Code 可执行文件路径未就绪，请到 设置 → 组件管理 检查安装。',
-          )
-        : new Error('未找到本机 Claude Code 可执行文件，请检查安装后重试。')
-    }
-    const sdkOptions: ClaudeQueryStartOptions = {
-      lane: this.ownLogin ? 'own-login' : 'studio-api-key',
-      executablePath: this.claudeCodePath,
-      cwd: workspacePath || tmpdir(),
-      additionalDirectories: workspacePath ? [workspacePath] : [],
-      ...(sandboxFiles && {
-        sandbox: {
-          enabled: true,
-          failIfUnavailable: true,
-          allowUnsandboxedCommands: false,
-          autoAllowBashIfSandboxed: false,
-          filesystem: sandboxFiles,
-        },
-      }),
-      env: {
-        ...this.buildProcessEnv(),
-      },
-      // Project and local settings may contain executable workspace content.
-      settingSources: nativeMcp ? ['user'] : [],
-      ...(options?.ephemeral ? { persistSession: false } : {}),
-      includePartialMessages: true,
-      mcpServers,
-      strictMcpConfig: !nativeMcp,
-      hasPreToolUseHook: true,
-      preToolUseTimeoutSec: 75,
-      hasCanUseTool: true,
-      allowedTools,
-      systemPrompt: {
-        type: 'preset',
-        preset: 'claude_code',
-        append:
-          this.buildToolContextPrompt(
-            toolExecutionContext,
-            mcpServers[this.hostContext.mcpServerName] ? studioTools : [],
-            options,
-          ) +
-          (nativeMcp
-            ? '\n可按用户要求使用本机已启用的 MCP，遵守本轮授权。不得绕过拒绝、索取凭据或代替人工专属操作。'
-            : ''),
-      },
-      settings: {
-        skillOverrides: { loop: 'off' },
-        // CLI settings hooks are independent of Studio's SDK PreToolUse callback.
-        ...(nativeMcp ? { disableAllHooks: true, disableClaudeAiConnectors: true } : {}),
-      },
-      ...(options?.modelId?.trim() || this.modelName
-        ? { model: options?.modelId?.trim() || this.modelName }
-        : {}),
-      ...(this.sessionId ? { resume: this.sessionId } : {}),
-    }
-    sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS, ...CLAUDE_INTERACTIVE_TOOLS]
-    if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
-      sdkOptions.tools = noTools ? [] : ['WebFetch']
-    }
-    if (options?.forceVisibleBrowser || options?.browserAttachment || options?.disableBuiltinTools)
-      sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
+      )
+        sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
 
-    const initialMessage = createInitialUserMessage(userMessage, options?.images)
-    let usage: ModelUsageObserver | undefined
-    try {
-      let provider: string | null = null
-      const baseUrl = sdkOptions.env?.ANTHROPIC_BASE_URL
-      if (baseUrl) {
-        try {
-          provider = new URL(baseUrl).hostname
-        } catch {
-          /* unknown provider */
-        }
-      }
-      usage = this.createUsageObserver?.({
-        workspace: workspacePath || null,
-        runId: options?.runId,
-        conversationId: options?.conversationId,
-        sessionId: this.sessionId,
-        taskId: options?.scheduledTaskPolicy?.taskId ?? options?.articlePublishingPolicy?.affairId,
-        provider: this.connection
-          ? 'Claude Code · ' + this.connection.selection.provider + ' · ' + this.connection.label
-          : provider,
-        transcriptRoot: join(
-          this.ownLogin
-            ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-            : this.claudeConfigDir,
-          'projects',
-        ),
-      })
-    } catch {
-      console.warn('[ModelUsage] observer unavailable; Agent continues')
-    }
-    let managed: Awaited<ReturnType<typeof openClaudeConnection>> | undefined
-    let sdkInput: ClaudePromptHandle | null = null
-    try {
-      if (this.connection) {
-        // Picking this connection in the compute-slot menu is the consent; no second dialog.
-        const { selection } = this.connection
-        managed = await openClaudeConnection(this.connection, abortController.signal)
-        abortController.signal.throwIfAborted()
-        sdkOptions.env = {
-          ...sdkOptions.env,
-          ANTHROPIC_API_KEY: managed.token,
-          ANTHROPIC_BASE_URL: managed.url,
-          ANTHROPIC_MODEL: selection.model,
-          ANTHROPIC_DEFAULT_OPUS_MODEL: selection.model,
-          ANTHROPIC_DEFAULT_SONNET_MODEL: selection.model,
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: selection.model,
-        }
-      }
-      if (options?.images?.length) {
-        console.info(
-          `[ClaudeCodeBackend] 图片附件已提交给 SDK: count=${options.images.length}, items=${options.images
-            .map((image) => `${image.mediaType}:${image.size}`)
-            .join(',')}`,
-        )
-      }
-      abortController.signal.throwIfAborted()
-      const target =
-        operation === 'message' && !options?.promptSuggestion?.signal.aborted
-          ? options?.promptSuggestion
-          : undefined
-      if (target) {
-        sdkOptions.promptSuggestions = true
-        if (
-          inline &&
-          typeof sdkOptions.systemPrompt === 'object' &&
-          'append' in sdkOptions.systemPrompt
-        ) {
-          sdkOptions.systemPrompt.append +=
-            '\n\n<studio_output>\n' + SUGGESTION_INSTRUCTION + '\n</studio_output>\n'
-        }
-      }
-      const sdkQuery = await this.resolveTransport().startQuery(sdkOptions, {
-        onPreToolUse: preToolUseHook(toolGate),
-        onCanUseTool: async (toolName, input, permissionOptions) => {
-          const decision = await toolGate(
-            toolName,
-            input,
-            permissionOptions.toolUseID,
-            permissionOptions.decisionReason,
-          )
-          return decision.behavior === 'allow'
-            ? {
-                behavior: 'allow' as const,
-                updatedInput: decision.input,
-                toolUseID: permissionOptions.toolUseID,
-              }
-            : {
-                behavior: 'deny' as const,
-                message: decision.reason,
-                toolUseID: permissionOptions.toolUseID,
-              }
-        },
-        onStderr: (data) => this.rememberStderr(data),
-      })
-      if (abortController.signal.aborted) {
-        sdkQuery.close()
-        managed?.close()
-        await this.cleanupMcpConfig()
-        return
-      }
-      sdkInput = createPromptHandle(sdkQuery, abortController.signal)
-      sdkInput.push(initialMessage)
-      this.currentQuery = sdkQuery
-      this.currentInput = sdkInput
-      this.supplementRunId = options?.runId ?? null
-      this.supplementSupported = false
-      this.supplementReceipts.clear()
-      this.unstartedSupplementIds.clear()
-      this.currentOperation = operation
-      this.abortController = abortController
-      const queryDone = this.consumeQuery(
-        sdkQuery,
-        operation,
-        sdkInput.close,
-        usage,
-        options?.interactiveLocalMessage,
-        target,
-        inline && (target || this.sessionId) ? new ClaudeSuggestionProjection() : undefined,
-        () => {
-          toolsClosed = true
-        },
-      )
-      this.currentQueryDone = queryDone.finally(() => managed?.close())
-      void this.currentQueryDone
-    } catch (err) {
-      managed?.close()
+      const initialMessage = createInitialUserMessage(userMessage, options?.images)
+      let usage: ModelUsageObserver | undefined
       try {
-        usage?.finish(abortController.signal.aborted ? 'interrupted' : 'failed')
-      } catch {
-        console.warn('[ModelUsage] failed to record startup failure')
-      }
-      sdkInput?.close()
-      await this.cleanupMcpConfig()
-      if (abortController.signal.aborted) return
-      if (err instanceof ClaudeSdkUnavailableError) {
-        if (!this.ownLogin) {
-          throw new ClaudeRuntimeUnavailableError(err.code, err.message)
+        let provider: string | null = null
+        const baseUrl = sdkOptions.env?.ANTHROPIC_BASE_URL
+        if (baseUrl) {
+          try {
+            provider = new URL(baseUrl).hostname
+          } catch {
+            /* unknown provider */
+          }
         }
-        this.terminalEventEmitted = true
-        this.emit('error', {
-          type: 'error',
-          operation,
-          code: err.code,
-          message: err.message,
+        usage = this.createUsageObserver?.({
+          workspace: workspacePath || null,
+          runId: options?.runId,
+          conversationId: options?.conversationId,
+          sessionId: this.sessionId,
+          taskId:
+            options?.scheduledTaskPolicy?.taskId ?? options?.articlePublishingPolicy?.affairId,
+          provider: this.connection
+            ? 'Claude Code · ' + this.connection.selection.provider + ' · ' + this.connection.label
+            : provider,
+          transcriptRoot: join(
+            this.ownLogin
+              ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+              : this.claudeConfigDir,
+            'projects',
+          ),
         })
-        return
+      } catch {
+        console.warn('[ModelUsage] observer unavailable; Agent continues')
       }
-      this.terminalEventEmitted = true
-      const failure = this.classifyFailure(
-        err instanceof Error ? err.message : String(err),
-        operation,
-      )
-      this.emit('error', {
-        type: 'error',
-        operation,
-        code: failure.code,
-        message: failure.code ? failure.message : `无法启动 Claude Agent SDK: ${failure.message}`,
-      })
+      let managed: Awaited<ReturnType<typeof openClaudeConnection>> | undefined
+      let sdkInput: ClaudePromptHandle | null = null
+      try {
+        if (this.connection) {
+          // Picking this connection in the compute-slot menu is the consent; no second dialog.
+          const { selection } = this.connection
+          managed = await openClaudeConnection(this.connection, abortController.signal)
+          abortController.signal.throwIfAborted()
+          sdkOptions.env = {
+            ...sdkOptions.env,
+            ANTHROPIC_API_KEY: managed.token,
+            ANTHROPIC_BASE_URL: managed.url,
+            ANTHROPIC_MODEL: selection.model,
+            ANTHROPIC_DEFAULT_OPUS_MODEL: selection.model,
+            ANTHROPIC_DEFAULT_SONNET_MODEL: selection.model,
+            ANTHROPIC_DEFAULT_HAIKU_MODEL: selection.model,
+          }
+        }
+        if (options?.images?.length) {
+          console.info(
+            `[ClaudeCodeBackend] 图片附件已提交给 SDK: count=${options.images.length}, items=${options.images
+              .map((image) => `${image.mediaType}:${image.size}`)
+              .join(',')}`,
+          )
+        }
+        abortController.signal.throwIfAborted()
+        const target =
+          operation === 'message' && !options?.promptSuggestion?.signal.aborted
+            ? options?.promptSuggestion
+            : undefined
+        if (target) {
+          sdkOptions.promptSuggestions = true
+          if (
+            inline &&
+            typeof sdkOptions.systemPrompt === 'object' &&
+            'append' in sdkOptions.systemPrompt
+          ) {
+            sdkOptions.systemPrompt.append +=
+              '\n\n<studio_output>\n' + SUGGESTION_INSTRUCTION + '\n</studio_output>\n'
+          }
+        }
+        const sdkQuery = await this.resolveTransport().startQuery(sdkOptions, {
+          onPreToolUse: preToolUseHook(toolGate),
+          onCanUseTool: async (toolName, input, permissionOptions) => {
+            const decision = await toolGate(
+              toolName,
+              input,
+              permissionOptions.toolUseID,
+              permissionOptions.decisionReason,
+            )
+            return decision.behavior === 'allow'
+              ? {
+                  behavior: 'allow' as const,
+                  updatedInput: decision.input,
+                  toolUseID: permissionOptions.toolUseID,
+                }
+              : {
+                  behavior: 'deny' as const,
+                  message: decision.reason,
+                  toolUseID: permissionOptions.toolUseID,
+                }
+          },
+          onStderr: (data) => this.rememberStderr(data),
+        })
+        if (abortController.signal.aborted) {
+          sdkQuery.close()
+          managed?.close()
+
+          return
+        }
+        sdkInput = createPromptHandle(sdkQuery, abortController.signal)
+        sdkInput.push(initialMessage)
+        transferred = true
+        this.currentQuery = sdkQuery
+        this.currentInput = sdkInput
+        this.supplementRunId = options?.runId ?? null
+        this.supplementSupported = false
+        this.supplementReceipts.clear()
+        this.unstartedSupplementIds.clear()
+        this.currentOperation = operation
+        this.abortController = abortController
+        const queryDone = this.consumeQuery(
+          sdkQuery,
+          operation,
+          sdkInput.close,
+          usage,
+          options?.interactiveLocalMessage,
+          target,
+          inline && (target || this.sessionId) ? new ClaudeSuggestionProjection() : undefined,
+          () => {
+            toolsClosed = true
+          },
+        )
+        this.currentQueryDone = queryDone.finally(() => managed?.close())
+        void this.currentQueryDone
+      } catch (err) {
+        managed?.close()
+        try {
+          usage?.finish(abortController.signal.aborted ? 'interrupted' : 'failed')
+        } catch {
+          console.warn('[ModelUsage] failed to record startup failure')
+        }
+        sdkInput?.close()
+
+        if (abortController.signal.aborted) return
+        if (err instanceof ClaudeSdkUnavailableError) {
+          if (!this.ownLogin) {
+            throw new ClaudeRuntimeUnavailableError(err.code, unwrapRemoteIpcErrorMessage(err))
+          }
+          if (options?.interactiveLocalMessage) throw sanitizedAgentError(err)
+          this.terminalEventEmitted = true
+          this.emit('error', {
+            type: 'error',
+            operation,
+            code: err.code,
+            message: unwrapRemoteIpcErrorMessage(err),
+          })
+          return
+        }
+        const failure = this.classifyFailure(
+          err instanceof Error ? err.message : String(err),
+          operation,
+        )
+        const message = failure.code
+          ? failure.message
+          : `无法启动 Claude Agent SDK: ${failure.message}`
+        if (options?.interactiveLocalMessage)
+          throw Object.assign(new Error(message), { code: failure.code })
+        this.terminalEventEmitted = true
+        this.emit('error', { type: 'error', operation, code: failure.code, message })
+      }
+    } finally {
+      // abort() may already have drained this token and a newer query may now own the slot.
+      if (!transferred && attemptToken && this.mcpSessionToken === attemptToken)
+        await this.cleanupMcpConfig()
     }
   }
 
@@ -1331,6 +1350,15 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       if (this.currentQuery === sdkQuery) {
         this.detachQuery(sdkQuery)
         void this.cleanupMcpConfig()
+        // A rejected close can leave the query alive. Its later silent EOF
+        // is the exit confirmation, even when the SDK sent no result.
+        if (this.aborted && !this.abortPromise && !this.terminalEventEmitted)
+          this.emit('error', {
+            type: 'error',
+            operation,
+            code: 'query_aborted',
+            message: '查询已停止',
+          })
       }
     }
   }
@@ -1362,6 +1390,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           event.subtype === 'status' && event.compact_result === 'failed'
             ? {
                 ...payload,
+                ...(typeof event.compact_error === 'string'
+                  ? { compact_error: unwrapRemoteIpcErrorMessage(event.compact_error) }
+                  : {}),
                 compact_failure_code: classifySdkFailure(
                   typeof event.compact_error === 'string' ? event.compact_error : '',
                   'compact',
@@ -1457,7 +1488,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       .catch((error: unknown) => {
         console.warn(
           '[ClaudeCodeBackend] getContextUsage failed:',
-          error instanceof Error ? error.message : String(error),
+          unwrapRemoteIpcErrorMessage(error),
         )
         return this.lastContextUsage
       })
@@ -1503,7 +1534,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           try {
             sdkQuery.forceKill()
           } catch (error) {
-            console.warn('[ClaudeCodeBackend] 强制结束 Claude Code 失败', error)
+            console.warn(
+              '[ClaudeCodeBackend] 强制结束 Claude Code 失败',
+              unwrapRemoteIpcErrorMessage(error),
+            )
           }
         }
         if (await settlesWithin(runtimeExited, ABORT_FORCED_EXIT_GRACE_MS)) return

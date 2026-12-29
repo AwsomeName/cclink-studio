@@ -1,4 +1,6 @@
 import { localDelegationPrompt } from '../runtime/local-delegation-guidance'
+import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
+import type { ToolAuthorizationResult } from '../tools/agent-tool-authorization-broker'
 import type {
   NewSessionRequest,
   NewSessionResponse,
@@ -12,7 +14,7 @@ import type {
 } from '@agentclientprotocol/sdk'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, realpath, rm, rmdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -21,10 +23,14 @@ import { agyPoolId, isWindowStale } from '../../../shared/compute-slots'
 import type { McpToolHost } from '../tools/tool-host'
 import type { ToolExecutionContext } from '../tools/types'
 import { AcpChatBackend, AcpTurnFailure } from './acp-chat-backend'
-import { agyMcpCall, agyToolRequest } from './agy-tool-request'
+import { agyMcpCall, agyToolRequest, agyMcpName, agyTargetPaths } from './agy-tool-request'
 import {
   AGY_PROFILE,
+  acpAccessError,
+  agyModelPool,
+  AgySessionConfig,
   connectAcp,
+  classifyAcpSessionOpenError,
   resolveAcpExecutable,
   type AcpConnection,
 } from './local-acp-backend'
@@ -38,9 +44,7 @@ const MCP_CACHE = join(homedir(), '.gemini', 'antigravity-cli', 'mcp')
 /** Corrections after a denial the user did not make, so agy can change course (see Codex). */
 const MAX_CORRECTIONS = 3
 
-export function agyModelPool(model: string) {
-  return /^gemini/i.test(model) ? 'gemini' : 'claude-gpt'
-}
+export { agyModelPool }
 
 /**
  * agy as an ordinary local chat (ADR 0092). It runs in its default mode, and every permission
@@ -53,6 +57,12 @@ export class AgyBackend extends AcpChatBackend {
     private readonly resolveExecutable = () => resolveAcpExecutable(AGY_PROFILE),
   ) {
     super('本机 agy', 'agy', host)
+  }
+
+  private readonly configuration = new AgySessionConfig()
+  override setSessionId(id: string | null) {
+    if (!id || id !== this.sessionId) this.configuration.reset()
+    super.setSessionId(id)
   }
 
   protected async turn(message: string, o: AgentSendOptions, id: string, signal: AbortSignal) {
@@ -69,8 +79,7 @@ export class AgyBackend extends AcpChatBackend {
     const cache = join(MCP_CACHE, server)
     // agy writes inside TMPDIR without asking. Give it a directory of its own, so files elsewhere
     // in the system temp folder (including a project there) still reach the permission check.
-    const temporary = join(tmpdir(), server)
-    await mkdir(temporary, { recursive: true, mode: 0o700 })
+    let temporary: string | undefined
     const context: ToolExecutionContext = {
       ...this.toolContext(o, cwd),
       abortSignal: signal,
@@ -79,7 +88,7 @@ export class AgyBackend extends AcpChatBackend {
     if (o.workspaceAccess) this.bindWorkspaceCommand(context, o, cwd, signal)
     let model = ''
     const map = this.createUpdateMapper(() => model || null)
-    const denials: { reason: string; byUser: boolean }[] = []
+    const denials: ToolAuthorizationResult[] = []
     const hidden = new Set<string>()
     const names = new Map<string, string>()
     let studioTools = new Set<string>()
@@ -95,6 +104,7 @@ export class AgyBackend extends AcpChatBackend {
       commands ??= acp?.child.pid ? commandGroups(acp.child.pid) : undefined
       if (acp && sessionId)
         void acp.connection.agent.notify('session/cancel', { sessionId }).catch(() => {})
+      acp?.connection.close(Error('agy 已取消'))
     }
 
     const update = ({ sessionId: from, update: u }: SessionNotification) => {
@@ -106,11 +116,7 @@ export class AgyBackend extends AcpChatBackend {
         if (hidden.has(u.toolCallId)) return
         usedTool = true
         const mcp = agyMcpCall(u)
-        if (mcp)
-          names.set(
-            u.toolCallId,
-            `mcp__${mcp.server === server ? 'cclink_studio' : mcp.server}__${mcp.tool}`,
-          )
+        if (mcp) names.set(u.toolCallId, agyMcpName(mcp.server, mcp.tool, server))
         map(u, names.get(u.toolCallId))
         return
       }
@@ -121,24 +127,30 @@ export class AgyBackend extends AcpChatBackend {
         p.options.find((candidate) => candidate.kind === kind)
       const cancelled = { outcome: { outcome: 'cancelled' as const } }
       if (signal.aborted || !sessionId || p.sessionId !== sessionId) return cancelled
-      const decision = await this.authorize(p, context, server, studioTools, cwd).catch(
-        (error: unknown) => ({
-          behavior: 'deny' as const,
-          reason: error instanceof Error ? error.message : '无法核对本次操作',
-        }),
-      )
+      const decision: ToolAuthorizationResult = await this.authorize(
+        p,
+        context,
+        server,
+        studioTools,
+        cwd,
+      ).catch((error: unknown) => ({
+        behavior: 'deny' as const,
+        reason: error instanceof Error ? unwrapRemoteIpcErrorMessage(error) : '无法核对本次操作',
+      }))
       if (signal.aborted) return cancelled
       const allow = option('allow_once')
       if (decision.behavior === 'allow' && allow)
         return { outcome: { outcome: 'selected', optionId: allow.optionId } }
       const reason = decision.reason ?? '本次操作未获批准'
-      denials.push({ reason, byUser: /^用户拒绝|\bUSER_DECLINED\b/.test(reason) })
+      denials.push({ ...decision, reason })
       const reject = option('reject_once')
       return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : cancelled
     }
 
     signal.addEventListener('abort', cancel, { once: true })
     try {
+      signal.throwIfAborted()
+      temporary = await mkdtemp(join(tmpdir(), server + '-tmp-'))
       signal.throwIfAborted()
       if (!this.host.getPort()) throw Error('Studio 工具服务未就绪，未发送请求')
       token = this.host.createToolSession(context)
@@ -150,7 +162,7 @@ export class AgyBackend extends AcpChatBackend {
         executable,
         cwd,
         { onPermission: permission, onUpdate: update, onExit: () => {} },
-        { detached: true, environment: { TMPDIR: temporary } },
+        { signal, detached: true, environment: { TMPDIR: temporary } },
       )
       signal.throwIfAborted()
       const { agent } = acp.connection
@@ -163,65 +175,26 @@ export class AgyBackend extends AcpChatBackend {
         },
       ]
       const previous = this.sessionId
-      const opened = previous
-        ? await agent
-            .request<
-              ResumeSessionResponse,
-              ResumeSessionRequest
-            >('session/resume', { sessionId: previous, cwd, mcpServers })
-            .catch(() => {
-              throw Error('agy 原生会话恢复失败，已保留历史，可切换算力位后从新会话段继续')
+      const opened = await (
+        previous
+          ? agent.request<ResumeSessionResponse, ResumeSessionRequest>('session/resume', {
+              sessionId: previous,
+              cwd,
+              mcpServers,
             })
-        : await agent
-            .request<NewSessionResponse, NewSessionRequest>('session/new', { cwd, mcpServers })
-            .catch((error: unknown) => {
-              const reason = error instanceof Error ? error.message : String(error)
-              throw Error(
-                /sign in|auth|login|unauthenticated/i.test(reason)
-                  ? 'agy 未登录。' + AGY_PROFILE.loginHint
-                  : reason,
-              )
-            })
+          : agent.request<NewSessionResponse, NewSessionRequest>('session/new', { cwd, mcpServers })
+      ).catch((error) => {
+        signal.throwIfAborted()
+        throw classifyAcpSessionOpenError(
+          error,
+          previous ? 'resume' : 'new',
+          'agy',
+          AGY_PROFILE.loginHint,
+        )
+      })
       sessionId = previous ?? ('sessionId' in opened ? String(opened.sessionId) : '')
       if (!sessionId) throw Error('agy 会话标识无效')
-      // The user's own agy default may be a self-approving mode; Studio's mode decides instead.
-      const mode = opened.configOptions?.find((c) => c.id === 'mode')
-      if (mode && mode.currentValue !== 'default')
-        await agent.request('session/set_config_option', {
-          sessionId,
-          configId: 'mode',
-          value: 'default',
-        })
-      const requestedModel = o.modelId?.trim() || ''
-      model = String(opened.configOptions?.find((c) => c.id === 'model')?.currentValue ?? '')
-      if (requestedModel && requestedModel !== model) {
-        const updated = await agent
-          .request<{ configOptions?: Array<{ id?: string; currentValue?: unknown }> } | undefined>(
-            'session/set_config_option',
-            {
-              sessionId,
-              configId: 'model',
-              value: requestedModel,
-            },
-          )
-          .catch((error: unknown) => {
-            const reason = error instanceof Error ? error.message : String(error)
-            throw Error(
-              `切换 agy 模型失败（${requestedModel}）：${reason}。可在输入框模型选择器中改选其他模型或恢复“跟随工具默认”。`,
-            )
-          })
-        const updatedModel = updated?.configOptions?.find((c) => c.id === 'model')?.currentValue
-        if (
-          typeof updatedModel === 'string' &&
-          updatedModel.trim() &&
-          updatedModel.trim() !== requestedModel
-        ) {
-          throw Error(
-            `agy 未接受所选模型（${requestedModel}），当前仍为 ${updatedModel}。可在输入框模型选择器中改选其他模型或恢复“跟随工具默认”。`,
-          )
-        }
-        model = String(updatedModel ?? requestedModel)
-      }
+      model = await this.configuration.apply(agent, sessionId, opened, !previous, o.modelId, signal)
       signal.throwIfAborted()
       this.announceSession(sessionId, !!previous)
       settled = true
@@ -262,11 +235,20 @@ export class AgyBackend extends AcpChatBackend {
       }
       let result = await ask(first, true)
       // agy ends the turn silently after any denial. Tell it when the user was not the one.
-      for (let round = 0; round < MAX_CORRECTIONS && !signal.aborted; round++) {
+      for (let round = 0; !signal.aborted; round++) {
         const last = denials.splice(0)
         if (!last.length) break
-        if (last.some((d) => d.byUser)) {
-          this.stream({ type: 'notice', text: '已拒绝，本轮已结束，可以继续发消息。' })
+        const stopped = last.some((d) => d.byUser || d.nonRetryable)
+        if (stopped || round >= MAX_CORRECTIONS) {
+          this.stream({
+            type: 'notice',
+            text: last.some((d) => d.byUser)
+              ? '已拒绝，本轮已结束，可以继续发消息。'
+              : stopped
+                ? '本次操作未获确认，本轮已结束。'
+                : '纠正次数已用完，操作未执行。' +
+                  unwrapRemoteIpcErrorMessage(last.map((d) => d.reason).join('；')).slice(0, 1000),
+          })
           return { sessionId, text, stopReason: result.stopReason, usage: result.usage }
         }
         result = await ask(
@@ -281,8 +263,12 @@ export class AgyBackend extends AcpChatBackend {
       return { sessionId, text, stopReason: result.stopReason, usage: result.usage }
     } finally {
       signal.removeEventListener('abort', cancel)
-      if (acp) await stopProcess(acp, signal.aborted, await commands)
-      if (token) await this.host.cancelToolSession(token)
+      if (acp) {
+        if ((!settled || signal.aborted) && acp.child.pid) commands ??= commandGroups(acp.child.pid)
+        await stopProcess(acp, signal.aborted, await commands).catch(() => {})
+      }
+      if (token) await this.host.cancelToolSession(token).catch(() => {})
+      if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
       await rm(cache, { recursive: true, force: true }).catch(() => {})
       // Only removes it when empty.
       if (scratch) await rmdir(scratch).catch(() => {})
@@ -308,35 +294,72 @@ export class AgyBackend extends AcpChatBackend {
         behavior: 'deny' as const,
         reason: `本轮用户限定了操作目标，请只使用 MCP 服务器 ${server} 提供的工具，失败时如实说明`,
       }
-    if (request.via === 'classified')
-      return this.host.authorizeClassifiedTool({ ...request, context })
-    let { params } = request
     const workspace = context.trustedWorkspace
-    const machineAccess = workspace?.kind === 'local' ? workspace.machineAccess : undefined
-    // Applies without a project as well: only full access reaches beyond the working directory.
-    const policy = await resolveWorkspaceToolInput(
-      request.toolName,
-      params,
-      cwd,
-      machineAccess,
-      !machineAccess && this.host.hasFullLocalAccess(context),
-    )
-    if (policy.escapedPath || policy.error)
-      return {
-        behavior: 'deny' as const,
-        reason: policy.error
-          ? '无法安全验证文件路径'
-          : machineAccess
-            ? `不能修改 Studio 自己的数据目录：${policy.escapedPath}`
-            : `当前权限档只允许访问${workspace?.kind === 'local' ? '本项目' : '本会话工作目录'}内的文件：${policy.escapedPath}`,
-      }
-    params = policy.updatedInput ?? params
-    return this.host.authorizeSdkTool({
-      toolName: request.toolName,
-      params,
-      context,
-      authorizationId: p.toolCall.toolCallId,
+    const machine = workspace?.kind === 'local' ? workspace.machineAccess : undefined
+    const full = !machine && this.host.hasFullLocalAccess(context)
+    const check = (name: string, params: Record<string, unknown>) =>
+      resolveWorkspaceToolInput(name, params, cwd, machine, full)
+    const deny = (policy: Awaited<ReturnType<typeof check>>) => ({
+      behavior: 'deny' as const,
+      reason: policy.error
+        ? '无法安全验证文件路径'
+        : machine
+          ? '不能修改 Studio 自己的数据目录：' + policy.escapedPath
+          : '当前权限档只允许访问' +
+            (workspace?.kind === 'local' ? '本项目' : '本会话工作目录') +
+            '内的文件：' +
+            policy.escapedPath,
     })
+    const paths = agyTargetPaths(p.toolCall)
+    const read =
+      request.via === 'classified' ? request.riskLevel === 'read' : request.toolName === 'Read'
+    const fileTool =
+      request.via === 'classified' || ['Read', 'Write', 'Edit'].includes(request.toolName)
+    // Keep the original order, including aliases. Comparing a set would miss a swap.
+    const resolveTargets = async () => {
+      const targets: string[] = []
+      for (const path of paths) {
+        const policy = await check(read ? 'Read' : 'Write', { file_path: path })
+        if (policy.error || policy.escapedPath) return deny(policy)
+        targets.push(String(policy.updatedInput?.file_path ?? path))
+      }
+      return targets
+    }
+    const before = await resolveTargets()
+    if (!Array.isArray(before)) return before
+    let decision: ToolAuthorizationResult
+    if (request.via === 'classified' || (fileTool && paths.length > 1)) {
+      const fileTargets = [...new Set(before)]
+      decision = await this.host.authorizeClassifiedTool({
+        context,
+        toolName: request.toolName,
+        riskLevel: request.via === 'classified' ? request.riskLevel : read ? 'read' : 'write',
+        params: fileTargets.length ? { ...request.params, paths: fileTargets } : request.params,
+        ...(fileTargets.length ? { fileTargets } : {}),
+      })
+    } else {
+      const policy =
+        fileTool && before.length
+          ? { updatedInput: { ...request.params, file_path: before[0] } }
+          : await check(request.toolName, request.params)
+      if (policy.error || policy.escapedPath) return deny(policy)
+      decision = await this.host.authorizeSdkTool({
+        toolName: request.toolName,
+        params: policy.updatedInput ?? request.params,
+        context,
+        authorizationId: p.toolCall.toolCallId,
+      })
+    }
+    if (decision.behavior === 'allow' && paths.length) {
+      const after = await resolveTargets()
+      if (!Array.isArray(after) || before.some((path, index) => after[index] !== path))
+        return {
+          behavior: 'deny' as const,
+          reason: '审批期间文件目标发生变化，整批操作未执行。请重新核对目标。',
+          nonRetryable: true,
+        }
+    }
+    return decision
   }
 
   /**
@@ -344,7 +367,9 @@ export class AgyBackend extends AcpChatBackend {
    * live usage check shows the pool of the model it used at 100 %.
    */
   private async classify(error: unknown, model: string, review: boolean): Promise<Error> {
-    const failure = error instanceof Error ? error : Error(String(error))
+    const access = acpAccessError(error, 'agy', AGY_PROFILE.loginHint)
+    if (access) return access
+    const failure = sanitizedAgentError(error)
     const slot = await this.config.agy
       .probeQuota?.(AbortSignal.timeout(15_000))
       .catch(() => undefined)

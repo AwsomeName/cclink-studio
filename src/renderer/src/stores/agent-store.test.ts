@@ -1,3 +1,13 @@
+import {
+  buildAgentSendPayload,
+  buildConversationContinuity,
+} from '../features/agent-conversations/payload'
+import {
+  applyAgentStreamEventToStore,
+  applyAgentErrorToStore,
+  applyAgentRunStatusToStore,
+} from '../bootstrap/use-agent-stream-events'
+import { createConversationRunController } from '../features/agent-conversations/conversation-run-controller'
 import { scopeLegacyConversationId } from '../utils/conversation-workspace'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
@@ -66,6 +76,48 @@ describe('useAgentStore', () => {
   })
 
   describe('addSystemMessage', () => {
+    it('完整保留长评审及下一轮引用的链接，同时清洗失败消息', async () => {
+      const { refreshReview } = await import('../features/agent-conversations/remote-review')
+      const store = useAgentStore.getState()
+      const id = store.activeConversationId
+      const machineId = crypto.randomUUID()
+      const reply = '评审内容'.repeat(525) + '\nhttps://example.org/page?section=2#docs\n评审末尾'
+      const readSession = async () => ({
+        success: true,
+        value: {
+          session: { id: 'review', machineId },
+          turns: [{ id: 'one', state: 'completed', items: [{ kind: 'assistant', text: reply }] }],
+        },
+      })
+      vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+      store.updateHandoff(id, {
+        remoteReview: {
+          name: 'Mac',
+          machineId,
+          sessionId: 'review',
+          turnId: 'one',
+          digest: '0'.repeat(64),
+        },
+      })
+      await refreshReview(id)
+      const chat = useAgentStore.getState().conversations[id]
+      const review = chat.messages.at(-1)!
+      const context = buildAgentSendPayload('继续', chat).reviewContext
+      expect(review.rawText.endsWith('评审末尾')).toBe(true)
+      expect(context?.endsWith('评审末尾')).toBe(true)
+      expect.soft(review.rawText).toContain(reply)
+      expect.soft(review.content).toEqual([{ type: 'text', text: review.rawText }])
+      expect.soft(context).toBe(review.rawText)
+
+      store.addSystemMessage(
+        "发送失败: Error invoking remote method 'agent:sendMessage': Error: Bearer MOCK_PARAMETER",
+        id,
+      )
+      expect(useAgentStore.getState().conversations[id].messages.at(-1)?.rawText).toBe(
+        '发送失败: Bearer [REDACTED]',
+      )
+    })
+
     it('添加一条系统消息', () => {
       useAgentStore.getState().addSystemMessage('连接错误')
 
@@ -77,6 +129,442 @@ describe('useAgentStore', () => {
   })
 
   describe('run lifecycle', () => {
+    it.each(['old', null])('R1 retires even an empty session after handoff %s', (previous) => {
+      const state = useAgentStore.getState(),
+        id = state.activeConversationId
+      state.addUserMessage('旧内容', id)
+      state.setSessionId(previous, id, 'a'.repeat(64))
+      state.submitUserMessage('本轮要求', id, [])
+      const runId = state.beginRun(id)
+      const event = {
+        conversationId: id,
+        type: 'system',
+        subtype: 'runtime-selected',
+        retiredSessionId: previous ?? undefined,
+        sessionCompatibilityFingerprint: null,
+      }
+      applyAgentStreamEventToStore({ ...event, runId: 'older' })
+      expect(useAgentStore.getState().conversations[id].sessionId).toBe(previous)
+      applyAgentStreamEventToStore({ ...event, runId })
+      applyAgentRunStatusToStore({
+        conversationId: id,
+        runId,
+        workspaceKey: null,
+        status: 'cancelled',
+        startedAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+      })
+      const chat = useAgentStore.getState().conversations[id]
+      expect(chat.sessionId).toBeNull()
+      expect(JSON.stringify(buildConversationContinuity(chat, 'next'))).toContain('本轮要求')
+      expect(chat.messages.some((m) => m.rawText === '旧内容')).toBe(true)
+      expect(JSON.stringify(buildConversationContinuity(chat, 'next') ?? {})).not.toContain(
+        '旧内容',
+      )
+    })
+    it('R1 does not turn automatic selection into memory revocation', () => {
+      const state = useAgentStore.getState(),
+        id = state.activeConversationId
+      state.addUserMessage('history', id)
+      state.setSessionId('old', id)
+      const runId = state.beginRun(id)
+      applyAgentStreamEventToStore({
+        conversationId: id,
+        runId,
+        type: 'system',
+        subtype: 'runtime-selected',
+        sessionCompatibilityFingerprint: 'a'.repeat(64),
+      })
+      expect(
+        useAgentStore
+          .getState()
+          .conversations[id].messages.some((m) => m.id.startsWith('workspace-binding-')),
+      ).toBe(false)
+    })
+    function acceptingController(conversationId: string) {
+      return createConversationRunController({
+        conversationId,
+        agentApi: {
+          sendMessage: async () => {
+            const chat = useAgentStore.getState().conversations[conversationId]
+            return {
+              success: true,
+              configurationReceipt: {
+                conversationId,
+                runId: chat.activeRunId,
+                configurationRevision: chat.configuration.revision,
+                configurationFingerprint: 'a'.repeat(64),
+                skills: [],
+                runtimeSessionMode: 'new',
+              },
+            }
+          },
+        } as never,
+      })
+    }
+    it.each(['rejected', 'pending', 'missing fields', 'unchanged'])(
+      'R4 restores idle history without blocking sends or writing unchanged data (%s)',
+      async (mode) => {
+        const { reconcileAgentRuntimeStatuses } = await import('../utils/workspace-runtime')
+        const state = useAgentStore.getState(),
+          id = 'agent-1-reload'
+        const chat = createAgentConversationState(id)
+        chat.updatedAt = 100
+        chat.messages.push({
+          id: 'old',
+          role: 'user',
+          rawText: 'BEFORE',
+          content: [{ type: 'text', text: 'BEFORE' }],
+          timestamp: 1,
+        })
+        const setSection = vi.fn().mockResolvedValue({ success: true })
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const getStatus = vi.fn(async () => {
+          if (mode === 'pending') await gate
+          if (mode === 'rejected') throw Error('offline')
+          return mode === 'missing fields' ? {} : { ready: true, connected: false, sessionId: null }
+        })
+        vi.stubGlobal('window', {
+          cclinkStudio: { agent: { getStatus }, workspaceState: { setSection } },
+        })
+        beginWorkspaceStateRestore()
+        try {
+          state.hydrateFromWorkspaceState({
+            conversations: { [id]: chat },
+            conversationOrder: [id],
+            activeConversationId: id,
+          })
+        } finally {
+          endWorkspaceStateRestore()
+        }
+        const current = () => useAgentStore.getState().conversations[id]
+        const restored = current()
+        const reconciliation = reconcileAgentRuntimeStatuses(null)
+        try {
+          if (mode !== 'pending') await reconciliation
+          expect(getStatus).toHaveBeenCalledOnce()
+          expect(restored.loading).toBe(false)
+          if (mode === 'unchanged') {
+            await flushAgentConversationWorkspaceState()
+            expect.soft(current().updatedAt).toBe(chat.updatedAt)
+            expect.soft(current()).toBe(restored)
+            expect(setSection).not.toHaveBeenCalled()
+          }
+          expect(current().loading).toBe(false)
+          expect((await acceptingController(id).send('DRAFT')).status).toBe('accepted')
+          expect(current().queuedMessages).toHaveLength(0)
+        } finally {
+          release()
+          await reconciliation
+          await flushAgentConversationWorkspaceState()
+        }
+      },
+    )
+    it('R4 isolates unowned history once and reuses the reconciled snapshot', () => {
+      const state = useAgentStore.getState(),
+        id = state.activeConversationId
+      const current = () => useAgentStore.getState().conversations[id]
+      state.addUserMessage('BEFORE', id)
+      const status = {
+        connected: false,
+        sessionId: null,
+        contextBoundary: {
+          runId: 'unknown',
+          workspaceKey: null,
+          startedAt: 1,
+          sessionId: null,
+          sessionCompatibilityFingerprint: null,
+        },
+      }
+      state.reconcileRuntimeStatus(status, id)
+      state.addUserMessage('AFTER', id)
+      const snapshot = current()
+      state.reconcileRuntimeStatus(status, id)
+      const history = JSON.stringify(buildConversationContinuity(current(), 'next'))
+      expect(history).toContain('AFTER')
+      expect(history).not.toContain('BEFORE')
+      expect(current()).toBe(snapshot)
+    })
+    it('R4 places each reset before the dispatched queue item exactly once', async () => {
+      const state = useAgentStore.getState(),
+        id = state.activeConversationId
+      const current = () => useAgentStore.getState().conversations[id]
+      state.addUserMessage('PREVIOUS', id)
+      const controller = acceptingController(id)
+      for (const text of ['FIRST', 'SECOND']) {
+        state.enqueueMessage(text, id)
+        expect((await controller.sendQueued(current().queuedMessages![0])).status).toBe('accepted')
+        const runId = current().activeRunId!
+        state.setSessionId(null, id, null)
+        state.setSessionId(null, id, null)
+        expect(
+          current().messages.filter((m) => m.id === 'workspace-binding-reset-' + runId),
+        ).toHaveLength(1)
+        state.finishStreamingMessage(id, runId)
+        const history = JSON.stringify(buildConversationContinuity(current(), 'next'))
+        expect(history).toContain(text)
+        expect(history).not.toContain(text === 'FIRST' ? 'PREVIOUS' : 'FIRST')
+      }
+    })
+    it('R3 enables stop only on a confirmed rollback for this running task', () => {
+      const store = useAgentStore.getState(),
+        id = store.activeConversationId,
+        runId = store.beginRun(id)
+      const record = {
+        conversationId: id,
+        runId,
+        workspaceKey: null,
+        startedAt: 1,
+        updatedAt: 2,
+        completedAt: null,
+        status: 'running' as const,
+      }
+      const current = () => useAgentStore.getState().conversations[id]
+      store.markRunCancelling(id, runId)
+      applyAgentRunStatusToStore(record)
+      applyAgentStreamEventToStore({
+        conversationId: id,
+        runId,
+        type: 'stream_event',
+        event: { type: 'message_start', message: { id: 'late' } },
+        session_id: 'fresh',
+      })
+      expect(current().runStatus).toBe('cancelling')
+      applyAgentRunStatusToStore({
+        ...record,
+        errorCode: 'abort_failed',
+        errorMessage: '停止失败，请重试',
+      })
+      expect(current()).toMatchObject({ runStatus: 'running', loading: true, activeRunId: runId })
+      expect(current().messages.filter((m) => m.rawText.includes('停止失败'))).toHaveLength(1)
+      store.markRunCancelling(id, runId)
+      expect(current().runStatus).toBe('cancelling')
+    })
+    it('R2 rebuilds the boundary when reload reconciliation has only a cancelled record', () => {
+      const state = useAgentStore.getState(),
+        id = state.activeConversationId
+      state.addUserMessage('PRE-RESET', id)
+      const runId = state.beginRun(id)
+      const record = {
+        conversationId: id,
+        runId,
+        workspaceKey: null,
+        status: 'cancelled' as const,
+        startedAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+        contextReset: true as const,
+      }
+      applyAgentRunStatusToStore(record)
+      const chat = useAgentStore.getState().conversations[id]
+      expect(JSON.stringify(buildConversationContinuity(chat, 'retry') ?? {})).not.toContain(
+        'PRE-RESET',
+      )
+    })
+    it('R2 preserves a second same-text delegation failure without a matching run receipt', () => {
+      const state = useAgentStore.getState(),
+        id = state.activeConversationId
+      const runId = state.beginRun(id)
+      applyAgentRunStatusToStore({
+        conversationId: id,
+        runId,
+        workspaceKey: null,
+        status: 'failed',
+        startedAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+        errorMessage: 'disk',
+      })
+      state.addUserMessage('new delegation', id)
+      state.addSystemMessage('会话启动失败：disk', id)
+      expect(
+        useAgentStore
+          .getState()
+          .conversations[id].messages.filter((m) => m.rawText.includes('disk')),
+      ).toHaveLength(2)
+    })
+    it.each(['MANAGED_RUNTIME_MISSING', 'AUTH_REQUIRED', 'run_start_failed'])(
+      'R2 recovers an unaccepted draft by phase, code %s',
+      (errorCode) => {
+        const state = useAgentStore.getState(),
+          id = state.activeConversationId
+        state.submitUserMessage('retry this', id, [])
+        const runId = state.beginRun(id)
+        applyAgentRunStatusToStore({
+          conversationId: id,
+          runId,
+          workspaceKey: null,
+          status: 'failed',
+          startedAt: 1,
+          updatedAt: 2,
+          completedAt: 2,
+          errorMessage: 'bad model',
+          errorCode,
+          startRejected: true,
+        })
+        const chat = useAgentStore.getState().conversations[id]
+        expect(chat.messages.filter((m) => m.rawText.includes('bad model'))).toHaveLength(1)
+        expect(chat.input).toBe('retry this')
+      },
+    )
+    it.each(['accepted', 'new draft', 'queued', 'streamed'])(
+      'R2 does not restore over %s',
+      (mode) => {
+        const state = useAgentStore.getState(),
+          id = state.activeConversationId
+        state.submitUserMessage('old', id, [])
+        const runId = state.beginRun(id)
+        if (mode === 'new draft') state.setInput('new', id)
+        if (mode === 'queued') state.enqueueMessage('old', id)
+        if (mode === 'streamed')
+          applyAgentStreamEventToStore({
+            conversationId: id,
+            runId,
+            protocol: 'studio-agent-event-v1',
+            event: { type: 'text-delta', text: 'partial' },
+          } as never)
+        applyAgentRunStatusToStore({
+          conversationId: id,
+          runId,
+          workspaceKey: null,
+          status: 'failed',
+          startedAt: 1,
+          updatedAt: 2,
+          completedAt: 2,
+          errorMessage: 'network http://localhost/mcp?session=MOCK_PARAMETER',
+          errorCode: 'AUTH_REQUIRED',
+          ...(mode === 'accepted' ? {} : { startRejected: true }),
+        })
+        const chat = useAgentStore.getState().conversations[id]
+        expect(chat.input).toBe(mode === 'new draft' ? 'new' : '')
+        expect(JSON.stringify(chat.messages)).not.toContain('MOCK_PARAMETER')
+      },
+    )
+    it.each([
+      'early-file',
+      'preflight',
+      'no-key',
+      'cancelled',
+      'stream',
+      'stream-file',
+      'stream-image',
+    ])('settles %s with one failure channel and a single draft owner', async (mode) => {
+      const state = useAgentStore.getState()
+      const id = state.activeConversationId
+      const chat = () => useAgentStore.getState().conversations[id]
+      const file = {
+        id: 'file:/tmp/a.pdf',
+        label: 'a.pdf',
+        kind: 'file' as const,
+        ref: { type: 'file' as const, path: '/tmp/a.pdf' },
+        messageOnly: true as const,
+      }
+      if (mode.endsWith('file')) {
+        vi.stubGlobal('window', {
+          cclinkStudio: { fs: { resolveLocalFile: async () => ({ path: file.ref.path }) } },
+        })
+        state.addMountedResource(file, id)
+      }
+      if (mode === 'stream-image')
+        state.addPendingImages(
+          [{ id: 'pic', name: 'pic.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+          id,
+        )
+      state.setInput('hello', id)
+      const reason = mode === 'no-key' ? '请在 Studio 设置中保存 API Key' : '模型无效'
+      const controller = createConversationRunController({
+        conversationId: id,
+        agentApi: {
+          saveMessageImages: async () => ({ success: true, assets: [] }),
+          sendMessage: async () => {
+            const runId = chat().activeRunId!
+            const record = {
+              conversationId: id,
+              runId,
+              workspaceKey: null,
+              startedAt: 1,
+              updatedAt: 2,
+              completedAt: 2,
+            }
+            if (mode.startsWith('stream')) {
+              applyAgentStreamEventToStore({
+                conversationId: id,
+                runId,
+                protocol: 'studio-agent-event-v1',
+                event: { type: 'text-delta', text: '半截回复' },
+              } as never)
+              if (mode === 'stream') state.enqueueMessage('next', id)
+              applyAgentErrorToStore({ conversationId: id, runId, message: '断开' })
+              applyAgentRunStatusToStore({ ...record, status: 'failed', errorMessage: '断开' })
+              return {
+                success: true,
+                configurationReceipt: {
+                  conversationId: id,
+                  runId,
+                  configurationRevision: chat().configuration.revision,
+                  configurationFingerprint: 'a'.repeat(64),
+                  skills: [],
+                  runtimeSessionMode: 'new',
+                },
+              }
+            }
+            if (mode !== 'early-file')
+              applyAgentRunStatusToStore({
+                ...record,
+                status: mode === 'cancelled' ? 'cancelled' : 'failed',
+                ...(mode === 'preflight' || mode === 'no-key'
+                  ? {
+                      errorMessage: reason,
+                      errorCode: mode === 'no-key' ? 'AUTH_REQUIRED' : 'run_start_failed',
+                    }
+                  : {}),
+              })
+            return { success: false, error: reason }
+          },
+        } as never,
+      })
+      await controller.send('hello')
+      const current = chat()
+      expect(current.loading).toBe(false)
+      expect(current.runStatus).toBe(mode === 'cancelled' ? 'cancelled' : 'failed')
+      const errors = current.messages.filter(
+        (m) => m.role === 'system' && m.rawText.includes('失败'),
+      )
+      expect(errors).toHaveLength(mode === 'cancelled' ? 0 : 1)
+      if (mode === 'preflight' || mode === 'no-key')
+        expect(errors[0].rawText).toBe('发送失败: ' + reason)
+      if (mode.startsWith('stream'))
+        expect(current.messages.some((m) => m.rawText.includes('半截回复'))).toBe(true)
+      if (mode === 'stream') expect(current.messageQueuePauseReason).toContain('上一轮已失败')
+      else expect(current.queuedMessages ?? []).toHaveLength(0)
+      if (mode.endsWith('file')) expect(current.mountedResources).toEqual([file])
+      if (mode === 'stream-image') expect(current.pendingImages).toHaveLength(1)
+      expect(current.input).toBe(mode === 'stream' || mode === 'cancelled' ? '' : 'hello')
+    })
+    it.each(['codex', 'claude-code', 'claude-local', 'agy', 'opencode'])(
+      'pauses queued messages on %s stream failure',
+      (kind) => {
+        const state = useAgentStore.getState()
+        const id = state.activeConversationId
+        const runId = state.beginRun(id)
+        state.applyRunRuntimeBinding(
+          (kind === 'agy' || kind === 'opencode'
+            ? { kind: 'acp', implementationId: kind }
+            : { kind }) as never,
+          id,
+          runId,
+        )
+        state.enqueueMessage('next', id)
+        applyAgentErrorToStore({ conversationId: id, runId, message: '断开' })
+        expect(useAgentStore.getState().conversations[id].messageQueuePauseReason).toContain(
+          '上一轮已失败',
+        )
+      },
+    )
     it.each([null, 'claude-session'])(
       '恢复 Codex 会话时忽略临时 Claude 状态（%s）',
       (sessionId) => {
@@ -162,11 +650,29 @@ describe('useAgentStore', () => {
           status,
         })
         expect(useAgentStore.getState().contextCompaction.status).toBe(
-          status === 'succeeded' ? 'completed' : 'failed',
+          status === 'succeeded' ? 'completed' : status === 'cancelled' ? 'idle' : 'failed',
         )
       },
     )
 
+    it('清洗压缩错误并结束加载，忽略旧用量快照', () => {
+      const state = useAgentStore.getState()
+      const id = state.activeConversationId
+      const run = state.beginContextCompaction(id)
+      state.setLoading(true, id)
+      const error = "Error invoking remote method 'agent:compactConversation': Error: 压缩出错"
+      state.setContextCompaction({ status: 'failed', error }, id)
+      expect(useAgentStore.getState().contextCompaction.error).toBe('压缩出错')
+      state.finishContextCompaction(false, id, run, error)
+      state.setContextUsage({ capturedAt: 20 } as never, id)
+      state.setContextUsage({ capturedAt: 10 } as never, id)
+      expect(useAgentStore.getState().conversations[id]).toMatchObject({
+        loading: false,
+        backendState: 'error',
+        contextUsage: { capturedAt: 20 },
+        contextCompaction: { status: 'failed', error: '压缩出错' },
+      })
+    })
     it('发送后立即进入启动中，不等待首个流事件', () => {
       useAgentStore.getState().addUserMessage('开始执行')
       useAgentStore.getState().beginRun()

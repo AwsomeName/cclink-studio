@@ -3,9 +3,9 @@
 > 历史状态：本手册保存 2026-08-05“账号属于项目”的 W1–A4 验收口径，已由
 > `docs/decisions/0014-global-web-account-catalog.md` 取代，不得继续作为当前账号产品验收。
 > 全局账号、跨项目 Profile/Session、运营矩阵和项目事务引用的当前验收链见
-> `docs/features/global-web-accounts-development-plan.md` 第 2、6、8 节。Agent 调用账号已由
+> `docs/features/ai-web-affairs-agent.md#v2-至-v3-全局账号迁移与隔离不变式`。Agent 调用账号已由
 > ADR 0016 决定，X0–X5 已形成代码闭环并进入统一验收；新执行链的验收见
-> `docs/features/ai-web-affairs-agent-development-plan.md` 第 16 节，本文旧 AI 步骤不能替代。
+> `docs/features/ai-web-affairs-agent.md#全局账号与网页事务状态边界`，本文旧 AI 步骤不能替代。
 > 2026-08-24 普通浏览会话模式已更正：本文 2026-08-21 “所有网页入口创建账号草稿”的记录
 > 仅是历史证据，不再执行。当前验收以
 > `docs/testing/browser-session-mode-separation.md` 为准。
@@ -52,7 +52,7 @@
 > 当前范围：W1–A4“项目网站资源 Tab、持久事务、AI 交接、外部等待和动态流程”
 > 当前状态：2026-08-05 W1-A–W1-C 与 A1–A4 的既定实现已结束并进入统一
 > Acceptance；全量自动化门禁已通过，真实需登录网站真人验收待执行
-> 管理事实源：`docs/features/ai-web-affairs-agent-development-plan.md`
+> 管理事实源：`docs/features/ai-web-affairs-agent.md#全局账号与网页事务状态边界`
 
 > 2026-07-31 决策：用户明确批准本次真人登录验收延期，以继续开发不产生网页外部副作用
 > 的 A1 手工事务能力。该决定不代表本验收通过；A2 真实网页执行前必须补测。

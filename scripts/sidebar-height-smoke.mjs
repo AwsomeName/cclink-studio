@@ -1,4 +1,5 @@
-// Run against a built Studio. Check both sidebar separators in disposable local and offline remote workspaces.
+// Run against a built Studio. Check the fixed navigation and resizable sessions in disposable local and offline remote workspaces.
+import { openCapabilityList, selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,26 +73,16 @@ try {
       TMPDIR: root,
     })
     page.setDefaultTimeout(20000)
-    const grid = page.locator('.standard-project-grid')
-    await grid.waitFor()
+    await page.locator('.cap-select-btn').waitFor()
     const wizard = page.getByRole('button', { name: '关闭首次使用' })
     if (await wizard.isVisible()) await wizard.click()
-    const button = grid.locator('button').filter({ hasText: '结构设计' }).first()
-    await grid.getByRole('button', { name: '写作', exact: true }).waitFor()
-    if (!(await button.count())) {
-      await page.locator('.activity-bar .activity-all').click()
-      await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
-      await page.keyboard.press('Escape')
-    }
-    await button.waitFor({ state: 'attached' })
-    if (!(await button.evaluate((el) => el.classList.contains('active')))) await button.click()
-    await page.locator('.shortcut-sash').waitFor()
+    await selectCapability(page, '结构设计')
+    await page.locator('.activity-panel[data-panel="product-shape"]').waitFor()
     return page
   }
   let page = await open()
   const height = async (selector) => page.locator(selector).evaluate((el) => el.offsetHeight)
-  const grid = '.standard-project-grid'
-  const sash = '.shortcut-sash'
+  const nav = '.activity-nav'
   const drag = async (selector, dy, { cancel = false, edge } = {}) => {
     const handle = page.locator(selector)
     await handle.hover()
@@ -107,12 +98,7 @@ try {
     await page.mouse.move(x + width / 2, startY + dy, { steps: 6 })
     if (cancel) await page.keyboard.press('Escape')
     if (!cancel) {
-      const preview = await handle.evaluate((el) => {
-        const pane = el.classList.contains('shortcut-sash')
-          ? el.previousElementSibling.querySelector('.standard-project-grid')
-          : el.nextElementSibling
-        return pane.offsetHeight
-      })
+      const preview = await handle.evaluate((el) => el.nextElementSibling.offsetHeight)
       console.log(selector, 'drag', dy, 'preview', preview)
     }
     await page.mouse.up()
@@ -121,168 +107,72 @@ try {
       assert.equal(after.y, startY + (cancel ? 0 : dy), edge + ' follows pointer')
     }
   }
-  const initial = await height(grid)
-  console.log('Initial height', initial)
-  assert.ok(initial > 96)
-  await drag(sash, 96 - initial)
-  assert.equal(await height(grid), 96)
-  await drag(sash, 25, { cancel: true })
-  assert.equal(await height(grid), 96)
-  await drag(sash, 32)
-  assert.equal(await height(grid), 128)
-  const selected = page.locator(grid + ' .active').first()
-  await page.waitForFunction(() => {
-    const area = document.querySelector('.standard-project-grid')
-    const button = area.querySelector('.active')
-    if (!button) return false
-    const rect = area.getBoundingClientRect()
-    const item = button.getBoundingClientRect()
-    return item.top >= rect.top && item.bottom <= rect.bottom
-  })
-  assert.match(await selected.innerText(), /结构设计/)
-  if (process.env.SIDEBAR_EVIDENCE) {
-    await page.locator(sash).hover()
-    await page.locator('#workspace-sidebar').screenshot({ path: process.env.SIDEBAR_EVIDENCE })
+  const checkFixed = async () => {
+    assert.equal(await height(nav), 36)
+    assert.equal(await page.locator('.shortcut-sash').count(), 0)
+    const before = await page.locator('#project-sessions').boundingBox()
+    await openCapabilityList(page)
+    assert.deepEqual(await page.locator('#project-sessions').boundingBox(), before)
+    await page.keyboard.press('Escape')
   }
+  await checkFixed()
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
   const before = await height('#project-sessions')
+  await drag('.dock-sash', 24, { cancel: true })
+  assert.equal(await height('#project-sessions'), before)
   await drag('.dock-sash', 24)
   assert.equal(await height('#project-sessions'), before - 24)
-  assert.equal(await height(grid), 128)
-  await page.locator(grid).locator('button').filter({ hasText: '文件' }).first().click()
+  await selectCapability(page, '文件')
   await page.locator('.activity-panel[data-panel="files"]').waitFor()
-  assert.equal(await height(grid), 128)
-  console.log('Both drags, cancellation and panel switch passed')
+  await checkFixed()
   await session.close()
   page = await open()
-  assert.equal(await height(grid), 128)
-  console.log('Restart restored 128px')
-  await page.locator(sash).press('ArrowUp')
-  assert.equal(await height(grid), 112)
-  await drag(sash, -86)
-  assert.equal(await height(grid), 46)
-  await page.locator('.activity-bar .activity-all').click()
-  await page.getByLabel('查找能力').waitFor()
-  await page.keyboard.press('Escape')
-  assert.ok(await page.locator(grid).evaluate((el) => el.scrollHeight > el.clientHeight))
-  await page.locator(sash).dblclick()
-  assert.equal(await height(grid), initial)
-  console.log('Minimum, overflow, keyboard and reset passed')
-
-  const sidebar = page.locator('#workspace-sidebar')
-  const resizeWidth = async (width) => {
-    const handle = page.getByRole('separator', { name: '侧栏宽度', exact: true })
-    await handle.hover()
-    const box = await handle.boundingBox()
-    const delta = width - (await sidebar.boundingBox()).width
-    await page.mouse.down()
-    await page.mouse.move(box.x + box.width / 2 + delta, box.y + box.height / 2, { steps: 6 })
-    await page.mouse.up()
-    await page.waitForFunction(
-      (target) => document.querySelector('#workspace-sidebar').offsetWidth === target,
-      width,
-    )
-  }
-  const originalWidth = (await sidebar.boundingBox()).width
-  await page.locator(sash).press('ArrowUp')
-  assert.equal(await height(grid), initial - 16)
-  await resizeWidth(400)
-  assert.ok((await height(grid)) < initial - 16)
-  await page.locator(sash).press('ArrowDown')
-  await resizeWidth(originalWidth)
-  assert.equal(await height(grid), initial - 16)
-  await page.locator(sash).press('Home')
-  assert.equal(await height(grid), initial)
-  await drag(sash, -16)
-  assert.equal(await height(grid), initial - 16)
-  await page.locator(sash).dblclick()
-  assert.equal(await height(grid), initial)
-  console.log('Width reflow preserved the preferred height at the keyboard limit')
-
-  const data = page.locator(grid).getByRole('button', { name: '数据源', exact: true })
+  await checkFixed()
+  assert.equal(await height('#project-sessions'), before - 24)
+  console.log('Session drag, cancellation and restart passed')
   await page.locator('.activity-bar .activity-all').click()
   await page.getByLabel('查找能力').fill('数据源')
   await page.keyboard.press('Enter')
   await page.locator('.activity-panel[data-panel="data-sources"]').waitFor()
-  assert.equal(await data.count(), 0)
+  assert(!(await pinnedNames(page)).includes('数据源'))
   await page.locator('.activity-bar .activity-all').click()
   await page.getByRole('button', { name: '固定到常用：数据源' }).click()
   await page.getByRole('button', { name: '调整数据源顺序' }).press('ArrowUp')
   await page.keyboard.press('Escape')
-  await data.waitFor()
-  const order = () =>
-    page
-      .locator(grid + ' button')
-      .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('aria-label')))
-  const savedOrder = await order()
+  const savedOrder = await pinnedNames(page)
+  assert.equal(savedOrder[0], '默认能力')
   assert.equal(savedOrder.at(-2), '数据源')
   const other = join(session.home, 'second-project')
   await mkdir(other)
-  await drag(sash, 96 - initial)
-  assert.equal(await height(grid), 96)
   const selectProject = async (dir) => {
     await session.pickDirectory(dir)
     await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
     await page.getByRole('button', { name: /打开已有项目/ }).click()
     await page.locator(`.project-strip-item.active[data-project-path="${dir}"]:enabled`).waitFor()
-    if (!(await page.locator('.activity-panel').isVisible())) {
-      await page.locator(grid).getByRole('button', { name: '文件', exact: true }).click()
-    }
-    await page.locator(sash).waitFor()
+    await checkFixed()
   }
   await selectProject(other)
-  assert.equal(await data.count(), 0)
-  assert.equal(await height(grid), initial)
-  await drag(sash, 146 - initial)
-  assert.equal(await height(grid), 146)
+  assert(!(await pinnedNames(page)).includes('数据源'))
   await selectProject(project)
-  await data.waitFor()
-  assert.deepEqual(await order(), savedOrder)
-  assert.equal(await height(grid), 96)
-  await selectProject(other)
-  assert.equal(await height(grid), 146)
-  console.log('Workspace heights restored independently')
-
-  const checkDirectResize = async () => {
-    const close = page.locator('.activity-panel-close')
-    if (await close.isVisible()) await close.click()
-    const heading = page.locator('.dock-heading')
-    if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
-    await page.locator('.shortcut-sash + #project-sessions.fill').waitFor()
-    assert.equal(await page.locator('.sidebar-height-sash').count(), 1)
-    const start = await height(grid)
-    const sessions = await height('#project-sessions')
-    await drag(sash, -48)
-    assert.equal(await height(grid), start - 48)
-    assert.equal(await height('#project-sessions'), sessions + 48)
-    await drag(sash, 16)
-    assert.equal(await height(grid), start - 32)
-    assert.equal(await height('#project-sessions'), sessions + 32)
-    await page.locator(grid).getByRole('button', { name: '文件', exact: true }).click()
-    await page.locator('.activity-panel').waitFor()
-    assert.equal(await height(grid), start - 32)
-    await close.click()
-    assert.equal(await height(grid), start - 32)
-    return start - 32
+  assert.deepEqual(await pinnedNames(page), savedOrder)
+  const checkDefault = async () => {
+    await selectCapability(page, '文件')
+    await page.locator('.activity-panel[data-panel="files"]').waitFor()
+    await checkFixed()
+    await selectCapability(page, '默认能力')
+    await page.locator('.activity-bar + #project-sessions.fill').waitFor()
+    assert.equal(await page.locator('.sidebar-height-sash').count(), 0)
+    await checkFixed()
   }
-  const localHeight = await checkDirectResize()
-  const remote = page.locator('.project-strip-remote-item .project-strip-item')
-  const openRemote = async () => {
-    await remote.click()
-    await page.locator('.project-strip-remote-item .active:enabled').waitFor()
-  }
-  await openRemote()
-  const remoteHeight = await checkDirectResize()
-  await page.locator(sash).press('ArrowUp')
-  assert.equal(await height(grid), remoteHeight - 16)
-  await selectProject(other)
-  assert.equal(await height(grid), localHeight)
-  await openRemote()
-  assert.equal(await height(grid), remoteHeight - 16)
-  console.log('Direct resize, panel switch and local/remote height restoration passed')
+  await checkDefault()
+  await page.locator('.project-strip-remote-item .project-strip-item').click()
+  await page.locator('.project-strip-remote-item .active:enabled').waitFor()
+  await checkDefault()
+  await selectProject(project)
+  assert.deepEqual(await pinnedNames(page), savedOrder)
+  console.log('Local and remote default navigation and workspace preferences passed')
 
-  // 我的空间：快捷入口/日历、日历/项目会话两条边界。
   await session.close()
   session = await makeHome(root, 'diary', { browserAutomationMode: 'legacy-cdp', background: true })
   page = await session.launch({ HOME: session.home, CODEX_HOME: join(root, 'codex'), TMPDIR: root })
@@ -291,22 +181,14 @@ try {
   const heading = page.locator('.dock-heading')
   if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
   await page.locator('.dock-sash').waitFor()
-  assert.equal(await page.locator('.shortcut-sash').count(), 1)
-  const shortcuts = await height(grid)
+  await checkFixed()
   const sessions = await height('#project-sessions')
-  const calendarEdge = { edge: '.activity-calendar' }
   const sessionsEdge = { edge: '#project-sessions' }
-  await drag(sash, -48, calendarEdge)
-  assert.equal(await height(grid), shortcuts - 48)
-  assert.equal(await height('#project-sessions'), sessions)
-  await drag(sash, 16, calendarEdge)
-  assert.equal(await height(grid), shortcuts - 32)
   await drag('.dock-sash', -32, sessionsEdge)
   assert.equal(await height('#project-sessions'), sessions + 32)
   await drag('.dock-sash', 16, sessionsEdge)
   assert.equal(await height('#project-sessions'), sessions + 16)
-  assert.equal(await height(grid), shortcuts - 32)
-  console.log('Diary home: both boundaries drag independently')
+  await checkFixed()
 
   const settle = () =>
     page.evaluate(
@@ -345,7 +227,7 @@ try {
   await resizeWindow(820)
   await dockExpanded(true)
   await resizeWindow(759)
-  await page.locator(grid).getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await page.locator('.activity-panel').waitFor()
   await dockExpanded(false)
   await page.locator('.activity-panel-close').click()
@@ -355,14 +237,11 @@ try {
 
   // 2. 下边线拖到最上时只压缩日历；键盘和双击同样互不影响。
   await page.locator('.dock-sash').dblclick()
-  await page.locator(sash).dblclick()
   await settle()
-  const shortcutsHeight = await height(grid)
-  assert.equal(shortcutsHeight, shortcuts)
   const dragDockToTop = async () => {
-    const top = (await page.locator(grid).boundingBox()).y
+    const top = (await page.locator(nav).boundingBox()).y
     await drag('.dock-sash', top - (await page.locator(dockPane).boundingBox()).y)
-    assert.equal(await height(grid), shortcutsHeight)
+    assert.equal(await height(nav), 36)
     assert.ok((await height(below)) >= 30)
   }
   const defaultDock = await height(dockPane)
@@ -371,25 +250,16 @@ try {
   assert.ok(tallDock > defaultDock)
   await page.locator('.dock-sash').press('ArrowUp')
   assert.equal(await height(dockPane), tallDock)
-  assert.equal(await height(grid), shortcutsHeight)
+  assert.equal(await height(nav), 36)
   await page.locator('.dock-sash').press('ArrowDown')
   assert.equal(await height(dockPane), tallDock - 16)
-  assert.equal(await height(grid), shortcutsHeight)
+  assert.equal(await height(nav), 36)
   await page.locator('.dock-sash').press('ArrowUp')
-  await page.locator(sash).press('ArrowUp')
-  assert.equal(await height(grid), shortcutsHeight - 16)
   assert.equal(await height(dockPane), tallDock)
-  // 会话区占掉让出的空间后，恢复快捷入口默认高度也不能推动下边线。
-  await page.locator('.dock-sash').press('ArrowUp')
-  const fullDock = await height(dockPane)
-  await page.locator(sash).dblclick()
-  assert.equal(await height(dockPane), fullDock)
-  assert.ok((await height(below)) >= 30)
   await page.locator('.dock-sash').dblclick()
   assert.equal(await height(dockPane), defaultDock)
-  await page.locator(sash).press('Home')
   await settle()
-  assert.equal(await height(grid), shortcutsHeight)
+  assert.equal(await height(nav), 36)
   await dragDockToTop()
   assert.equal(await height(dockPane), tallDock)
   console.log('Sessions boundary stops at the calendar minimum')
@@ -405,24 +275,23 @@ try {
         const inside = top >= bounds.top - 1 && bottom <= bounds.bottom + 1
         return { name, top, bottom, ok: height > 0 && inside && el.contains(hit) }
       }
-      const area = document.querySelector('.standard-project-grid')
-      const tiles = [...area.querySelectorAll('.activity-bar-icon')].map((el) =>
-        check('shortcut row', el, area.getBoundingClientRect()),
-      )
       return [
-        tiles.find((tile) => tile.ok) ?? tiles[0],
-        ...['.shortcut-sash', '.activity-calendar summary', '.dock-sash', '.dock-heading'].map(
-          (selector) => check(selector, document.querySelector(selector)),
-        ),
+        ...[
+          '.cap-select-btn',
+          '.activity-all',
+          '.activity-calendar summary',
+          '.dock-sash',
+          '.dock-heading',
+        ].map((selector) => check(selector, document.querySelector(selector))),
       ]
     })
     for (const area of areas) assert.ok(area.ok, label + ' ' + JSON.stringify(area))
-    assert.ok((await height(grid)) >= 46, label + ' keeps one shortcut row')
+    assert.equal(await height(nav), 36, label)
     assert.ok((await height(below)) >= 30, label + ' keeps the calendar viewport')
   }
   const assertRestored = async () => {
     await resizeWindow(759)
-    assert.equal(await height(grid), shortcutsHeight)
+    assert.equal(await height(nav), 36)
     assert.equal(await height(dockPane), tallDock)
   }
   for (const h of [650, 400, 300]) {

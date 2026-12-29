@@ -203,7 +203,63 @@ describe('McpToolHost tool session context', () => {
     expect(execute).toHaveBeenCalledTimes(2)
   })
 
-  it.each(['codex', 'claude-code', 'opencode'] as const)(
+  it.each(['disable', 'release'])(
+    'stops before execution after %s during approval',
+    async (action) => {
+      let resolve!: (ok: boolean) => void
+      const wait = new Promise<boolean>((done) => {
+        resolve = done
+      })
+      const requestConfirmation = vi.fn(() => wait)
+      const execute = vi.fn(async () => ({ ok: true }))
+      host = new McpToolHost({
+        getMode: () => 'strict',
+        needsConfirmation: () => true,
+        requestConfirmation,
+      })
+      host.registerModule(createModule(execute))
+      const port = await host.start()
+      const token = host.createToolSession({ allowedTools: ['mcp__cclink_studio__test_*'] })
+      const response = callMcp(port, token, 'tools/call', { name: 'test_write', arguments: {} })
+      try {
+        await vi.waitFor(() => expect(requestConfirmation).toHaveBeenCalledOnce())
+        if (action === 'disable') host.setModuleEnabled('test', false)
+        else host.releaseToolSession(token)
+      } finally {
+        resolve(true)
+      }
+      expect((await response).result.isError).toBe(true)
+      expect(execute).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['full', 'auto', 'strict'] as const)(
+    'enforces a frozen task limit on list and direct calls in %s',
+    async (permissionMode) => {
+      const execute = vi.fn(async () => ({ ok: true }))
+      host = new McpToolHost({
+        needsConfirmation: () => false,
+        requestConfirmation: async () => true,
+      })
+      host.registerModule(createModule(execute))
+      const port = await host.start()
+      const allowedTools = ['other']
+      const token = host.createToolSession({
+        allowedTools,
+        permissionMode,
+        agentBackend: 'codex',
+        trustedWorkspace: { kind: 'local', rootPath: '/tmp', workspaceKey: '/tmp' },
+      })
+      allowedTools.push('test_write')
+      expect(host.getToolSessionTools(token)).toEqual([])
+      expect((await callMcp(port, token, 'tools/list', {})).result.tools).toEqual([])
+      expect(
+        (await callMcp(port, token, 'tools/call', { name: 'test_write', arguments: {} })).result
+          .isError,
+      ).toBe(true)
+      expect(execute).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['codex', 'claude-code', 'opencode', 'agy'] as const)(
     'uses the same turn for %s inventory, execution and revocation',
     async (agentBackend) => {
       const requestConfirmation = vi.fn(async () => false)

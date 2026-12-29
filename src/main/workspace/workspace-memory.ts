@@ -124,11 +124,21 @@ export class WorkspaceMemory {
     let error: string | undefined
     let check: MemoryCheck | undefined
     const auto = request.action === 'check'
+    const now = Date.now()
+    const retryAt = this.retry.get(root) ?? 0
+    if (
+      auto &&
+      state.enabled &&
+      now < retryAt &&
+      this.current?.index.root === root &&
+      this.current.sender === sender &&
+      active()
+    ) {
+      this.current.index.recordPoll(now)
+    }
     if (
       ((request.action === 'refresh' && state.enabled !== undefined) ||
-        (auto &&
-          state.enabled &&
-          Date.now() >= Math.max(state.updated + 60000, this.retry.get(root) ?? 0))) &&
+        (auto && state.enabled && now >= Math.max(state.updated + 60000, retryAt))) &&
       active() &&
       !this.jobs.has(root) &&
       state.locked.length < 5

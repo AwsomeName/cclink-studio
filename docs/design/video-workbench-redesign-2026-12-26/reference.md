@@ -1,8 +1,10 @@
 # Studio 视频工作台重设计 · 真实界面参考与 7 态交互清单（reference.md）
 
+> 旧版对照，轻量起步页已撤回。当前实现与验收范围见[视频工作台规格](../../features/promotional-video-workbench.md)。
+
 基于亲自查看的 Studio 真实运行截图核对整理：
 - 全局三栏与底栏参考：[studio.png](../sidebar-navigation-fold-2026-12-25/studio.png)
-- 左栏顶部导航折叠/展开参考：[video-folded.png](../../../outputs/sidebar-navigation-fold-2026-12-25/video-folded.png)、[video-expanded.png](../../../outputs/sidebar-navigation-fold-2026-12-25/video-expanded.png)
+- 左栏顶部导航折叠/展开参考：video-folded.png（历史记录）、video-expanded.png（历史记录）
 - 现有视频编辑页实机参考：`6-edit.png`（v4 开发实机截图）
 
 ---

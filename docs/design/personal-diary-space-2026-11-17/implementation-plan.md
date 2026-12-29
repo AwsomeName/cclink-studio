@@ -15,7 +15,7 @@
 | 在默认或已有目录上勾选 Git 后确认 | 两种选择都能进入仓库地址配置页，然后返回本地首页。[实际配置页](acceptance/optional-git.png) |
 | 已关联外部资料的旧项目选择「将原资料目录用作项目目录」并确认 | 真实切换到原项目，保留模拟任务关联 ID、日记时区和原文。重启和终端工作目录通过。 |
 
-工程验证通过主进程与渲染层类型检查、Electron 构建及 28 项相关测试，覆盖确认时版本变化、链接目录与重复项目身份。复现命令为 `pnpm exec electron-vite build --outDir .cache/diary-build` 和 `node scripts/diary-first-use-smoke.mjs`。
+工程验证通过主进程与渲染层类型检查、Electron 构建及 28 项相关测试，覆盖确认时版本变化、链接目录与重复项目身份。旧脚本已退出。当前首次使用检查见[第二版脚本](../../../scripts/diary-v2-first-use-smoke.mjs)。
 
 首批当时待继续验收旧根移走后的重新定位、双方均有资料时的核对、日常编辑与任务实际产物、指定空目录 Git 拉取和换机。上述 Git 流程验收止于配置页。
 
@@ -79,7 +79,7 @@
 | 选择已有目录 | 只读识别日记目录、篇数、最近一篇和是否为 Git 仓库，确认后原位使用。 | [已有目录](acceptance/v2-first-existing.png) |
 | 今天 · 等待自动起草 | 显示起草时间与时区、将写入的路径；可现在起草、空白模板或修改时间。同步状态自动检查。 | [等待](acceptance/v2-today-waiting.png) |
 | 起草前同步 | 另一台设备已推送当天日记时，点击「现在起草」先快进拉取，运行记为「跳过：远端已有当天日记，已同步到本机，未重复生成」，首页显示拉取到的日记。 | [同步后](acceptance/v2-today-synced.png) |
-| AI 修改与撤销 | 点击「让 AI 修改…」，在会话中提出修改要求；真实 Codex 修改当天日记后，首页出现改动报告（文件、+/−、差异），「撤销本次修改」恢复原文。 | [改动报告](acceptance/v2-ai-change-report.png) · [撤销后](acceptance/v2-ai-change-undone.png) |
+| AI 修改与撤销 | 点击「让 AI 修改…」，在会话中提出修改要求；真实 Codex 修改当天日记后，首页出现改动报告（文件、+/−、差异），「撤销本次修改」恢复原文。 | 改动报告（历史记录） · 撤销后（历史记录） |
 | 历史 | 按年月翻页；同日下划线与短横线两份分别列出；合并月份 `07-08` 的文件归入七月；无日期文稿归入「未识别日期」；项目记录不计入。 | [历史](acceptance/v2-history.png) |
 | 含原始 HTML 的日记 | 打开后自动切到源码编辑，不再拒绝。 | [源码模式](acceptance/v2-html-source.png) |
 | 计划与定时整理 | 计划分周计划与长期计划；定时整理直接列出全部任务，无「关联」勾选，显示本机启用与下次时间、最近运行与产物。 | [计划](acceptance/v2-plans.png) · [定时整理](acceptance/v2-tasks.png) |
@@ -183,7 +183,7 @@
 
 ## 开工基线
 
-在独立本地分支与工作树记录 Studio 基线 SHA、工作区状态和当前构建版本。准备干净的模拟日记项目、隔离 userData、测试用本地 bare Git 远端和第二设备目录。以 woniu-forward 迁移版目录为样本，只对独立副本运行写操作。记录原文件列表、相对路径、哈希、任务 ID 和启用状态。截图使用模拟正文。
+在独立本地分支与工作树记录 Studio 基线 SHA、工作区状态和当前构建版本。准备干净的模拟日记项目、隔离 userData、测试用本地 bare Git 远端和第二设备目录。以 demo-journal 迁移版目录为样本，只对独立副本运行写操作。记录原文件列表、相对路径、哈希、任务 ID 和启用状态。截图使用模拟正文。
 
 优先核对 workspace-state-service 中 ensurePersonalSpace、setPersonalSpace 与默认目录绑定流程，WorkspaceSettingsForm、PersonalDiaryHome 中配置与本机旧来源的优先级，以及 PersonalDiaryGit 中切换副本后任务关联的赋值。首页分类与任务查重已有实现进展，先用回归样本复核。Git transfer 的现有独立副本操作与“空目标就是本次所选项目位置”须分别验证，不能把生成于其他路径的副本显示为所选路径。
 

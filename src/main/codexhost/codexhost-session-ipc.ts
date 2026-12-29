@@ -9,6 +9,7 @@ import {
   HARNESS_ID_PATTERN,
   MAX_CODEXHOST_MESSAGE_LENGTH,
   MAX_CODEXHOST_TERMINAL_MOUNTS,
+  MAX_PINNED_SESSIONS,
   parseCodexHostModelRef,
 } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
@@ -96,6 +97,7 @@ export function registerCodexHostSessionIpc(
             ref: codexHostWorkspaceRefSchema,
             probeHarnesses: z.union([z.boolean(), z.literal('refresh')]).optional(),
             more: z.boolean().optional(),
+            pinned: z.array(z.string().min(1).max(256)).max(MAX_PINNED_SESSIONS).optional(),
           })
           .strict(),
       ),
@@ -105,7 +107,7 @@ export function registerCodexHostSessionIpc(
     (_event, input) =>
       result(async (service) => ({
         ...(await service
-          .listWorkspace(input.ref, { more: input.more })
+          .listWorkspace(input.ref, { more: input.more, pinned: input.pinned })
           .then((list) => ({ ...list, sessions: list.sessions.map(projectSession) }))),
         ...(input.probeHarnesses
           ? {

@@ -1,4 +1,5 @@
 // Shared helpers for real-Electron diary acceptance runs (isolated home/profile, simulated data).
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { mkdtemp, mkdir, writeFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -136,11 +137,7 @@ export async function firstUse(s, { importFrom, url, shot } = {}) {
     await panel.getByRole('button', { name: /连接已有仓库/ }).click()
     await connect(panel)
     await panel.getByRole('heading', { name: '已同步' }).waitFor()
-    await page
-      .locator('.workspace-sidebar-shell')
-      .getByRole('button', { name: '今天', exact: true })
-      .first()
-      .click()
+    await selectCapability(page, '今天')
   }
   return s.fixedRoot()
 }

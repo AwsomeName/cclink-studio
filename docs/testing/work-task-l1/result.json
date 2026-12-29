@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "workspace": "/Users/apple/.cclink-studio-longterm-smoke-i9SHat",
-  "runDir": "/var/folders/8p/y388yyk13db7phrvgrlw58h40000gn/T/studio-longterm-XD5cCl",
+  "workspace": "evidence-085",
+  "runDir": "evidence-086",
   "observed": {
     "steps": [
       {

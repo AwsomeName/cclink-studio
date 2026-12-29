@@ -38,13 +38,26 @@ export const useDiaryNavigation = create<{
   personal?: { path: string; layout: SpaceLayout; calendar?: Record<string, boolean> }
   syncReturn?: { path: string; id: string }
   page: DiaryPage
+  defaultPage: boolean
+  showHome: (path: string) => void
   setPage: (page: DiaryPage) => void
   planByRoot: Record<string, { mode: PlanTaskKind; offset: number; selected: string }>
   openPlanByWorkspace: Record<string, string | null>
   setOpenPlan: (workspacePath: string, planPath: string | null) => void
-}>((set) => ({
+}>((set, get) => ({
   page: '今天',
-  setPage: (page) => set(page === 'Git' ? { page } : { page, syncReturn: undefined }),
+  defaultPage: true,
+  showHome: (path) => {
+    const { personal } = get()
+    const home = personal?.path === path ? personal.layout.home : undefined
+    set({
+      page: home && home !== '文件' && home !== '记忆' ? home : '今天',
+      defaultPage: true,
+      syncReturn: undefined,
+    })
+  },
+  setPage: (page) =>
+    set({ page, defaultPage: false, ...(page === 'Git' ? {} : { syncReturn: undefined }) }),
   planByRoot: {},
   openPlanByWorkspace: {},
   setOpenPlan: (workspacePath, planPath) =>

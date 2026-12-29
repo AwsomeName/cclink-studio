@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 const exec = promisify(execFile)
@@ -173,13 +174,13 @@ try {
     .getByRole('button')
     .filter({ hasText: filename })
     .waitFor()
-  await page.getByRole('button', { name: '计划', exact: true }).click()
+  await selectCapability(page, '计划')
   await page
     .locator('.personal-diary-home')
     .getByRole('button')
     .filter({ hasText: '一日生活计划.md' })
     .waitFor()
-  await page.getByRole('button', { name: '定时整理', exact: true }).click()
+  await selectCapability(page, '定时整理')
   await page.getByLabel('每日简报', { exact: true }).check()
   await page.getByLabel('每周计划和总结', { exact: true }).check()
   await page.getByRole('button', { name: '保存任务关联', exact: true }).click()
@@ -193,7 +194,7 @@ try {
     tasks.map((t) => t.definition.id).sort(),
   )
   assert(after.tasks.every((t) => !t.activation.enabled))
-  await page.getByRole('button', { name: '项目首页', exact: true }).click()
+  await selectCapability(page, '默认能力')
   await page.getByRole('article', { name: '日记正文预览' }).waitFor()
   const layout = await page
     .locator('.workspace-home')
@@ -329,7 +330,7 @@ try {
   await git(seed, ['push', '-u', 'origin', 'main'])
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-  await page.getByRole('button', { name: '项目首页', exact: true }).click()
+  await selectCapability(page, '默认能力')
   await page.getByRole('button', { name: '项目设置', exact: true }).click()
   await page.getByRole('button', { name: 'Git 配置与更新', exact: true }).click()
   await page.getByLabel('仓库地址', { exact: true }).fill(remote)
@@ -381,7 +382,7 @@ try {
   await git(seed, ['push'])
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-  await page.getByRole('button', { name: '项目首页', exact: true }).click()
+  await selectCapability(page, '默认能力')
   await page.getByRole('button', { name: '项目设置', exact: true }).click()
   await page.getByRole('button', { name: 'Git 配置与更新', exact: true }).click()
   await page.getByRole('button', { name: '检查远程更新', exact: true }).click()

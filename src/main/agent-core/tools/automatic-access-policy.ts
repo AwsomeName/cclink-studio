@@ -205,6 +205,7 @@ export async function automaticAccessRisk(
   params: Record<string, unknown>,
   root: string,
   grant: MachineAccessGrant,
+  fileTargets?: readonly string[],
 ): Promise<Risk | undefined> {
   try {
     if (name === 'Bash' || name === 'workspace_command') {
@@ -220,11 +221,13 @@ export async function automaticAccessRisk(
     )
       return deny('请求含凭证，禁止外发')
     const reading = tool === 'Read' || tool === 'editor_read'
-    const paths = reading
-      ? [params.file_path, params.filePath, params.path].filter(
-          (p): p is string => typeof p === 'string',
-        )
-      : targetPaths(tool, params)
+    const paths =
+      fileTargets ??
+      (reading
+        ? [params.file_path, params.filePath, params.path].filter(
+            (p): p is string => typeof p === 'string',
+          )
+        : targetPaths(tool, params))
     if (!paths.length) return
     const base = await resolveProjectedSymlinkTarget(root)
     let risk: Risk | undefined

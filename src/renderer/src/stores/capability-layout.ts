@@ -80,6 +80,9 @@ export function layoutEntries<T extends Placement>(items: T[], layout: Capabilit
   const appended = new Map(layout.visible.map((id, i) => [id, i]))
   const position = (id: string) => order.get(id) ?? order.size + (appended.get(id) ?? -1) + 1
   pinned.sort((a, b) => position(a.id) - position(b.id))
+  // The ordinary workspace view precedes every saved order, including legacy layouts.
+  const home = pinned.findIndex((item) => item.id === 'default')
+  if (home > 0) pinned.unshift(...pinned.splice(home, 1))
   // Existing explicit orders put every new item last. Only supply the initial
   // slot until a drag or an explicit visibility choice has recorded this item.
   const app = 'app-development'

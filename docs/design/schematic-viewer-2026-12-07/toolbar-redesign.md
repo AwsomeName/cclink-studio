@@ -53,7 +53,7 @@
                电路 | 打开方式 [电路预览（只读）▾(disabled)] | 只读查看图纸 / 板层；不会修改原工程
 [层 2 · 54px]  .file-preview-toolbar（AltiumPreview.tsx / KicadPreview.tsx）
                power_audio.SchDoc · 原理图 · 只读                          [重新加载] [系统打开]
-               /Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/power_audio.SchDoc
+               /example/hardware/power_audio.SchDoc
 [层 3 · 46px]  .altium-controls（AltiumPreview.tsx / KicadPreview.tsx）
                ☐ 显示隐藏文字  缩放灵敏度 ——●—— 30%  [−] 480% [+] [适合窗口] [定位 U9 · 带我读图]   元件 71 · 引脚 200 · 导线 174
 ────────────── 实际图纸画布被大幅下压 ──────────────

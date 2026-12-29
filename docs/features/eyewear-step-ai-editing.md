@@ -1,7 +1,11 @@
 # 眼镜 STEP AI 简单修改
 
 > 状态：最小闭环已实现；固定区域算法于 2026-10-10 修正，并重新通过核心用例与真实 FreeCAD 扩展矩阵。最后更新：2026-10-10。
-> 关联：[开发与验收记录](./eyewear-step-ai-editing-development-plan.md)、[最小页面示意](../design/eyewear-step-ai-editing/pages.html)、[架构约束](../architecture.md)。
+> 关联：[开发与验收记录](eyewear-step-ai-editing-development-plan.md)、[最小页面示意](../design/eyewear-step-ai-editing/pages.html)、[架构约束](../architecture.md)。
+
+## 开发落点与回归验收记录
+
+[修改服务](../../src/main/cad/cad-modification-service.ts)与 [FreeCAD 截面插入](../../src/main/cad/freecad-section-insert-script.ts)承接几何处理。对同一基线分别试正常截面、保护区域冲突、无效尺寸和引擎缺失。检查原件哈希、候选可重开、几何与尺寸变化，失败保留上一次可用结果。FreeCAD 用例不替代整机干涉、材料和实物装配验收。
 
 ## 结论
 
@@ -10,7 +14,7 @@ Studio 现在支持这一条最小闭环：
 ```text
 打开真实 STEP
 → 告诉本地 Agent 沿一个坐标轴做截面插入式加长或加宽
-→ 查看并确认完整参数快照
+→ 校验完整参数快照，按当轮权限授权
 → FreeCADCmd 后台生成新的 STEP 副本
 → 程序重新导入并核验实体、体积、完整性和尺寸
 → Studio 自动打开新版 STEP，并在 Agent 中显示核验证据
@@ -24,7 +28,7 @@ Studio 现在支持这一条最小闭环：
 
 1. 在本地工作空间打开 STEP，旋转、缩放、显示网格或线框；
 2. 让 Agent 对当前单实体 STEP 规划一次沿 X、Y 或 Z 轴的截面插入；
-3. 在强制确认卡中核对源文件哈希、轴、方向、距离、截面、固定端、输出文件和预期尺寸；
+3. 需要人工确认时在卡片中核对源文件哈希、轴、方向、距离、截面、固定端、输出文件和预期尺寸；
 4. 允许后生成一个不覆盖原文件的新 STEP；
 5. 自动打开新版，并看到 B-Rep 尺寸、实体数量、体积、闭合状态、基础完整性和 BOP 检查结论。
 
@@ -97,7 +101,7 @@ Studio 现在支持这一条最小闭环：
 - 预期 X/Y/Z 尺寸；
 - “基础核验不等于可制造”的边界提示。
 
-一次确认只授权这一份 snapshot。源哈希、参数或输出路径变化后必须重新规划并确认。工具入口还会检查 `confirmationGranted === true`，防止绕过确认卡。
+一次授权只覆盖当前 snapshot。源哈希、参数或输出路径变化后必须重新规划并重新核验。工具入口要求 `confirmationGranted === true`。该标记也可以由[主进程](../../src/main/agent-core/tools/agent-tool-authorization-broker.ts#L590-L591)按本轮完全访问签发，不能由它推断用户点击过确认卡。
 
 文件权限继续由现有 `FileService` 和 ToolHost 的可信工作空间上下文拥有：
 
@@ -165,7 +169,7 @@ Claude Agent SDK 对内部 MCP 的计时同时包含确认等待和工具执行�
 
 ## 真实验收记录
 
-样本：`/Users/apple/Desktop/生产/外壳结构/20260716/光机左镜框精简20260716.STEP`
+样本：`样本 A（2026-07-16，左镜框 STEP）`
 
 2026-10-09 在真实 Electron 开发版完成：
 

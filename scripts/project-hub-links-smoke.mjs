@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,14 +73,14 @@ try {
     }
     throw new Error('No visible authenticated browser view for ' + path)
   }
-  await button('浏览器').dblclick()
+  await selectCapability(page, '浏览器')
   await page.locator('.browser-new-tab').waitFor()
   const addr = page.locator('input.url-input')
   await addr.fill('https://github.com/demo/seed')
   await addr.press('Enter')
   await verifyAccount('seed')
   const original = await tabs()
-  await button('文件').click()
+  await selectCapability(page, '文件')
   const files = page.locator('.activity-panel[data-panel="files"]')
   await files.waitFor()
   const hub = button('项目管理')

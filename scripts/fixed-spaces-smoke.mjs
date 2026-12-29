@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { sidebarEntry, selectCapability } from './sidebar-entry-lib.mjs'
 // Real Electron UI and IPC. Every profile, workspace and write stays in an isolated test home.
 // Build first; CCLINK_FIXED_SPACES_BUILD_ROOT can select an isolated electron-vite outDir.
 import assert from 'node:assert/strict'
@@ -552,7 +552,7 @@ try {
   await measure('new-tab')
   await web.evaluate(() => history.pushState({}, '', '#in-page'))
   await measure('in-page')
-  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await measure('sidebar-open')
   await page.keyboard.press('ControlOrMeta+B')
   await measure('pane-wider')
@@ -633,7 +633,7 @@ try {
   assert.equal((await fixed()).company.workspacePath, companyPaths[0])
   await page.locator(`.project-strip-item[data-project-path="${companyPaths[1]}"]`).click()
   await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
-  await page.getByRole('button', { name: '业务项目', exact: true }).click()
+  await selectCapability(page, '业务项目')
   assert.equal(
     await page.locator('.workspace-data-location').getAttribute('title'),
     companyPaths[1],

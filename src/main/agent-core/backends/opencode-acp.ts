@@ -1,3 +1,4 @@
+import { classifyAcpSessionOpenError } from './local-acp-backend'
 import {
   client,
   ndJsonStream,
@@ -100,7 +101,9 @@ export async function openCodeSession(
   )
   const unexpected = () => connection.close(Error('OpenCode 进程已退出'))
   child.once('error', unexpected)
-  child.once('exit', unexpected)
+  child.once('exit', (code, signal) =>
+    connection.close(Error('OpenCode 已退出（code=' + code + ', signal=' + signal + '）')),
+  )
   child.stdin.on('error', unexpected)
   let stopped = false
   const stop = () => {
@@ -118,7 +121,7 @@ export async function openCodeSession(
   const close = async () => {
     signal.removeEventListener('abort', stop)
     stop()
-    await closed
+    await Promise.race([closed, delay(2000, undefined, { ref: false })])
   }
   signal.addEventListener('abort', stop, { once: true })
   const deadline = setTimeout(stop, endpoint ? 60000 : 120000)
@@ -139,19 +142,27 @@ export async function openCodeSession(
       ? [{ type: 'http' as const, name: 'studio', url: endpoint.mcp, headers: [] }]
       : []
     const previous = endpoint?.previous
-    const session = previous
-      ? await connection.agent
-          .request<
-            ResumeSessionResponse,
-            ResumeSessionRequest
-          >('session/resume', { sessionId: previous, cwd, mcpServers })
-          .catch(() => {
-            throw Error('OpenCode 原生会话恢复失败，已保留历史，请检查后重试')
+    const classify = (error: unknown): never => {
+      signal.throwIfAborted()
+      throw classifyAcpSessionOpenError(
+        error,
+        previous ? 'resume' : 'new',
+        'OpenCode',
+        '请检查模型连接和项目密钥',
+      )
+    }
+    const session = await (
+      previous
+        ? connection.agent.request<ResumeSessionResponse, ResumeSessionRequest>('session/resume', {
+            sessionId: previous,
+            cwd,
+            mcpServers,
           })
-      : await connection.agent.request<NewSessionResponse, NewSessionRequest>('session/new', {
-          cwd,
-          mcpServers,
-        })
+        : connection.agent.request<NewSessionResponse, NewSessionRequest>('session/new', {
+            cwd,
+            mcpServers,
+          })
+    ).catch(classify)
     const sessionId = previous ?? ('sessionId' in session ? session.sessionId : undefined)
     if (typeof sessionId !== 'string' || !/^ses_[a-zA-Z0-9]+$/.test(sessionId))
       throw Error('OpenCode 会话标识无效')
@@ -168,10 +179,12 @@ export async function openCodeSession(
       )
         break
       await delay(Math.min(150 * 2 ** attempt, 2000), undefined, { signal })
-      const ready = await connection.agent.request<ResumeSessionResponse, ResumeSessionRequest>(
-        'session/resume',
-        { sessionId, cwd, mcpServers },
-      )
+      const ready = await connection.agent
+        .request<
+          ResumeSessionResponse,
+          ResumeSessionRequest
+        >('session/resume', { sessionId, cwd, mcpServers })
+        .catch(classify)
       options = ready.configOptions ?? []
     }
     for (const [configId, value] of [

@@ -1,7 +1,7 @@
 // Real Electron + real local Codex login: user-authored section requirements for the daily
 // briefing and weekly review, saved/reopened verbatim, then manual and scheduled runs whose
 // Markdown is inspected. Simulated diary text only; isolated profile; tasks are test-only.
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { readFile, copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -84,11 +84,7 @@ async function waitRun(taskId, predicate, timeout = 12 * 60_000) {
 
 async function editRequirement(title, requirement, { enable = false, time } = {}) {
   const page = s.page
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '定时整理', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '定时整理')
   await page.locator('.diary-task-row').filter({ hasText: title }).click()
   const box = page.getByLabel('任务内容')
   await box.waitFor()
@@ -157,11 +153,7 @@ try {
     { p: project, id: weeklyId },
   )
   assert.equal(reopened.task.definition.instruction, WEEKLY_REQ)
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '定时整理', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '定时整理')
   await page.locator('.diary-task-row').filter({ hasText: '验收周复盘' }).click()
   assert.equal(await page.getByLabel('任务内容').inputValue(), WEEKLY_REQ)
 
@@ -218,11 +210,7 @@ try {
     tableInCheckin: /\|\s*时间\s*\|\s*事项\s*\|\s*详细记录\s*\|/.test(dsi.section('今日打卡')),
   }
   // Manual daily run afterwards must not overwrite today's diary.
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '定时整理', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '定时整理')
   await page.locator('.diary-task-row').filter({ hasText: '验收每日简报' }).click()
   await page.getByRole('button', { name: '立即运行', exact: true }).click()
   const dailyManual = await waitRun(dailyId, (r) => r.trigger === 'manual', 3 * 60_000)
@@ -246,11 +234,7 @@ try {
     mondayInThird: (wsi.headings[2] ?? '').includes(monday),
     tableInIssues: /\|.*\|/.test(wsi.section('遗留问题')),
   }
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '定时整理', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '定时整理')
   await page.locator('.diary-task-row').filter({ hasText: '验收周复盘' }).click()
   await page.screenshot({ path: join(shots, 'tasks-weekly-history.png') })
   // Leave the isolated test tasks disabled.

@@ -1,6 +1,6 @@
 # 「本机 Claude 用量卡片」产品逻辑重评估
 
-- 评估日期：2026-12-21
+- 历史评估日期：2026-12-21。下文卡片名称和渲染顺序为当日观察。现行本机视图由 [LocalQuotaPanel](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L419-L425) 渲染。
 - 范围：只评估产品逻辑与技术边界，不修改 `src/` 代码
 - 关联基线：[AGENTS.md](../../../AGENTS.md)（NO_SYSTEM_KEYCHAIN、同类产品逻辑共用一套实现、产品交付纪律）、[docs/architecture.md](../../architecture.md)（架构宪法）、[ADR 0050](../../decisions/0050-two-claude-lanes-and-local-agent-credentials.md)
 - 交互原型：[mockup.html](./mockup.html)（本地静态 HTML，覆盖全部 6 种状态及同机 CodexHost 去重态）
@@ -68,9 +68,9 @@
 
 **有位置，但只在「有至少一条有效窗口」时出现；没有任何空态或说明。**
 
-- `popoverSections()`（[quota-view.ts:757-764](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L757-L764)）过滤 `local.runtimes` 时只排除 `not-installed`、按量计费和 `isStudioDirectPaygClaude`（仅匹配 `runtimeId === 'claude-code'`，[quota-view.ts:108-123](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L108-L123)）。因此 `runtimeId: 'claude-local'` 只要进入 `local.runtimes`，就会进入 `sections.localRuntimes`。
-- `QuotaPopover`（[QuotaStatusItem.tsx:708-711](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L708-L711)）遍历 `sections.localRuntimes` 渲染 `<RuntimeCard>`，标题为 `本机 Claude`、图标复用 Claude 星芒（[RuntimeIcon.tsx:38-44](../../../src/renderer/src/features/runtime-quota/RuntimeIcon.tsx#L38-L44)）、账号栏写死 `本机 Claude Code 登录`（[local-slot-adapter.ts:160](../../../src/main/compute-slots/local-slot-adapter.ts#L160)），测试 [QuotaStatusItem.test.tsx:405-425](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.test.tsx#L405-L425) 也覆盖了这种有数据态。
-- 但 `claudeSubscriptionCard(board)`（[quota-view.ts:805-823](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L805-L823)）只扫描 `host.source !== 'local' && host.thisMachine` 的本机 CodexHost 节点，与 `claude-local` 完全脱节；且 [QuotaStatusItem.tsx:712-713](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L712-L713) 明确注释 `no placeholder card`。
+- `popoverSections()`（`quota-view.ts`）过滤 `local.runtimes` 时只排除 `not-installed`、按量计费和 `isStudioDirectPaygClaude`（仅匹配 `runtimeId === 'claude-code'`，`quota-view.ts`）。因此 `runtimeId: 'claude-local'` 只要进入 `local.runtimes`，就会进入 `sections.localRuntimes`。
+- `QuotaPopover`（`QuotaStatusItem.tsx`）遍历 `sections.localRuntimes` 渲染 `<RuntimeCard>`，标题为 `本机 Claude`、图标复用 Claude 星芒（`RuntimeIcon.tsx`）、账号栏写死 `本机 Claude Code 登录`（`local-slot-adapter.ts`），测试 `QuotaStatusItem.test.tsx` 也覆盖了这种有数据态。
+- 但 `claudeSubscriptionCard(board)`（`quota-view.ts`）只扫描 `host.source !== 'local' && host.thisMachine` 的本机 CodexHost 节点，与 `claude-local` 完全脱节；且 `QuotaStatusItem.tsx` 明确注释 `no placeholder card`。
 
 ### 1.2 唯一能显示本机 Claude 卡片的条件（全部同时满足）
 
@@ -78,32 +78,32 @@
 
 | # | 必要条件 | 代码证据 |
 | --- | --- | --- |
-| 1 | 用户在 Studio 中显式选择 `本机 Claude（我的登录）`（`runtimeBinding.kind === 'claude-local'`）发起过至少一次对话 | [agent-bridge.ts:2353-2358](../../../src/main/agent/agent-bridge.ts#L2353-L2358)、[local-claude-code-backend.ts:226-227](../../../src/main/agent-core/backends/local-claude-code-backend.ts#L226-L227)（内置 Claude 的 `onRateLimit` 为 `undefined`） |
-| 2 | 本机 CLI 使用的是 Anthropic 第一方 claude.ai 订阅（非 API Key / Bedrock / Vertex / 第三方代理），且服务端在对话流中下发了 `type: 'rate_limit_event'` | [local-claude-code-backend.ts:1195-1201](../../../src/main/agent-core/backends/local-claude-code-backend.ts#L1195-L1201)、[claude-process-environment.ts:81-88](../../../src/main/agent-core/runtime/claude-process-environment.ts#L81-L88) |
-| 3 | 事件必须命中 4 个写死窗口名之一（`five_hour` / `seven_day` / `seven_day_opus` / `seven_day_sonnet`），且必须携带数值型 `utilization` 且 `0 <= utilization <= 1` | [local-claude-quota-store.ts:5-10](../../../src/main/compute-slots/local-claude-quota-store.ts#L5-L10)、[19-22](../../../src/main/compute-slots/local-claude-quota-store.ts#L19-L22)、[52-68](../../../src/main/compute-slots/local-claude-quota-store.ts#L52-L68) |
-| 4 | 至少一个窗口写入 `this.windows`（重启后需 `userData/local-claude-quota.json` 存在且通过 `snapshotSchema` 校验） | [local-claude-quota-store.ts:32-36](../../../src/main/compute-slots/local-claude-quota-store.ts#L32-L36)、[69-75](../../../src/main/compute-slots/local-claude-quota-store.ts#L69-L75) |
-| 5 | `observedRuntimes()` 读到 `windows.length > 0` 才会生成 `claude-local` 运行时 | [local-slot-adapter.ts:141-171](../../../src/main/compute-slots/local-slot-adapter.ts#L141-L171) |
+| 1 | 用户在 Studio 中显式选择 `本机 Claude（我的登录）`（`runtimeBinding.kind === 'claude-local'`）发起过至少一次对话 | `agent-bridge.ts`、`local-claude-code-backend.ts`（内置 Claude 的 `onRateLimit` 为 `undefined`） |
+| 2 | 本机 CLI 使用的是 Anthropic 第一方 claude.ai 订阅（非 API Key / Bedrock / Vertex / 第三方代理），且服务端在对话流中下发了 `type: 'rate_limit_event'` | `local-claude-code-backend.ts`、`claude-process-environment.ts` |
+| 3 | 事件必须命中 4 个写死窗口名之一（`five_hour` / `seven_day` / `seven_day_opus` / `seven_day_sonnet`），且必须携带数值型 `utilization` 且 `0 <= utilization <= 1` | `local-claude-quota-store.ts`、当时实现、当时实现 |
+| 4 | 至少一个窗口写入 `this.windows`（重启后需 `userData/local-claude-quota.json` 存在且通过 `snapshotSchema` 校验） | `local-claude-quota-store.ts`、当时实现 |
+| 5 | `observedRuntimes()` 读到 `windows.length > 0` 才会生成 `claude-local` 运行时 | `local-slot-adapter.ts` |
 
-> **补充路径**：如果用户在**本机**额外运行并接入了 CodexHost（`thisMachine: true`），且该 CodexHost 上报了非按量 `claude-code` 且 `windows.length > 0`，弹窗会通过另一套路径 `claudeSubscriptionCard()` 显示一张叫「Claude 订阅」的卡（[quota-view.ts:805-823](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L805-L823)）。
+> **补充路径**：如果用户在**本机**额外运行并接入了 CodexHost（`thisMachine: true`），且该 CodexHost 上报了非按量 `claude-code` 且 `windows.length > 0`，弹窗会通过另一套路径 `claudeSubscriptionCard()` 显示一张叫「Claude 订阅」的卡（`quota-view.ts`）。
 
 ### 1.3 永远显示不出来的条件（逐条代码证据）
 
 | 场景 | 为什么永远出不来 | 代码证据 |
 | --- | --- | --- |
-| **A. 已安装本机 Claude，但从未在 Studio 用过该通道**（例如默认用 Codex、或只在终端/Claude Desktop 用） | `LocalSlotAdapter.probeNode()` 只探测 `codex`、`antigravity`、`claude-code`（Studio Key），不探测本机 Claude CLI 安装态；`local-claude-quota.json` 不存在 → `observedRuntimes()` 返回 `[]` → 弹窗和完整看板完全无此项 | [local-slot-adapter.ts:96-100](../../../src/main/compute-slots/local-slot-adapter.ts#L96-L100)、[141-170](../../../src/main/compute-slots/local-slot-adapter.ts#L141-L170) |
-| **B. 用过本机 Claude，但 `rate_limit_event` 处于常规 `allowed` 且不带 `utilization`** | SDK 定义 `SDKRateLimitInfo.utilization?: number` 为可选；但 `sampleSchema` 要求 `utilization: z.number().min(0).max(1)` 必填，解析失败直接 `continue`，`changed === false` 静默丢弃且**无任何日志** | [sdk.d.ts:4151-4155](../../../node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts#L4151-L4155)、[local-claude-quota-store.ts:19-22](../../../src/main/compute-slots/local-claude-quota-store.ts#L19-L22)、[57-69](../../../src/main/compute-slots/local-claude-quota-store.ts#L57-L69) |
-| **C. 本机 Claude 被限流拒答（`status: 'rejected'`），但事件不含 `utilization`** | `claudeUsageLimit()` 能识别 `{ rateLimitType: 'five_hour', status: 'rejected' }` 为超限（单测 [local-claude-code-backend.test.ts:322](../../../src/main/agent-core/backends/local-claude-code-backend.test.ts#L322) 明确构造了无 `utilization` 的 `rejected` 事件），但 `LocalClaudeQuotaStore.record()` 仍因缺 `utilization` 整条丢弃！用户已经被限流了，额度卡却一片空白 | [quota-handoff.ts:1-15](../../../src/main/agent-core/backends/quota-handoff.ts#L1-L15)、[local-claude-quota-store.ts:19-22](../../../src/main/compute-slots/local-claude-quota-store.ts#L19-L22) |
-| **D. 事件是 `overage` / `seven_day_overage_included` 或缺 `rateLimitType`** | `claudeWindowTypes` 仅包含 4 个窗口，`unifiedWindows` 在 `SDKRateLimitInfo` 中并不存在；不命中白名单即丢弃 | [local-claude-quota-store.ts:5-10](../../../src/main/compute-slots/local-claude-quota-store.ts#L5-L10)、[23-26](../../../src/main/compute-slots/local-claude-quota-store.ts#L23-L26)、[sdk.d.ts:4151-4166](../../../node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts#L4151-L4166) |
-| **E. `utilization` 量纲不为 `0..1`（若 CLI 变更返回 `0..100`）** | `sampleSchema` 硬编码 `.max(1)`，任何 `> 1` 的值直接拒收 | [local-claude-quota-store.ts:20](../../../src/main/compute-slots/local-claude-quota-store.ts#L20) |
-| **F. 本机 CLI 走 API Key / 第三方代理 / Bedrock / Vertex** | `buildOwnLoginClaudeEnvironment()` 继承用户环境（包含 `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY`），不产生订阅 `rate_limit_event` | [claude-process-environment.ts:81-88](../../../src/main/agent-core/runtime/claude-process-environment.ts#L81-L88) |
-| **G. 本机仅装了内置 Claude（Studio Key）或未安装本机 CLI** | 内置 Claude 故意屏蔽 `onRateLimit`，且被 `isStudioDirectPaygClaude()` 过滤出弹窗主区（只留底部按量说明） | [local-claude-code-backend.ts:227](../../../src/main/agent-core/backends/local-claude-code-backend.ts#L227)、[quota-view.ts:108-123](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L108-L123)、[762](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L762) |
+| **A. 已安装本机 Claude，但从未在 Studio 用过该通道**（例如默认用 Codex、或只在终端/Claude Desktop 用） | `LocalSlotAdapter.probeNode()` 只探测 `codex`、`antigravity`、`claude-code`（Studio Key），不探测本机 Claude CLI 安装态；`local-claude-quota.json` 不存在 → `observedRuntimes()` 返回 `[]` → 弹窗和完整看板完全无此项 | `local-slot-adapter.ts`、当时实现 |
+| **B. 用过本机 Claude，但 `rate_limit_event` 处于常规 `allowed` 且不带 `utilization`** | SDK 定义 `SDKRateLimitInfo.utilization?: number` 为可选；但 `sampleSchema` 要求 `utilization: z.number().min(0).max(1)` 必填，解析失败直接 `continue`，`changed === false` 静默丢弃且**无任何日志** | sdk.d.ts:4151-4155（历史记录）、`local-claude-quota-store.ts`、当时实现 |
+| **C. 本机 Claude 被限流拒答（`status: 'rejected'`），但事件不含 `utilization`** | `claudeUsageLimit()` 能识别 `{ rateLimitType: 'five_hour', status: 'rejected' }` 为超限（单测 `local-claude-code-backend.test.ts` 明确构造了无 `utilization` 的 `rejected` 事件），但 `LocalClaudeQuotaStore.record()` 仍因缺 `utilization` 整条丢弃！用户已经被限流了，额度卡却一片空白 | `quota-handoff.ts`、`local-claude-quota-store.ts` |
+| **D. 事件是 `overage` / `seven_day_overage_included` 或缺 `rateLimitType`** | `claudeWindowTypes` 仅包含 4 个窗口，`unifiedWindows` 在 `SDKRateLimitInfo` 中并不存在；不命中白名单即丢弃 | `local-claude-quota-store.ts`、当时实现、sdk.d.ts:4151-4166（历史记录） |
+| **E. `utilization` 量纲不为 `0..1`（若 CLI 变更返回 `0..100`）** | `sampleSchema` 硬编码 `.max(1)`，任何 `> 1` 的值直接拒收 | `local-claude-quota-store.ts` |
+| **F. 本机 CLI 走 API Key / 第三方代理 / Bedrock / Vertex** | `buildOwnLoginClaudeEnvironment()` 继承用户环境（包含 `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY`），不产生订阅 `rate_limit_event` | `claude-process-environment.ts` |
+| **G. 本机仅装了内置 Claude（Studio Key）或未安装本机 CLI** | 内置 Claude 故意屏蔽 `onRateLimit`，且被 `isStudioDirectPaygClaude()` 过滤出弹窗主区（只留底部按量说明） | `local-claude-code-backend.ts`、`quota-view.ts`、当时实现 |
 
 ### 1.4 顺带查出的 4 个现有显示缺陷（即使满足条件也会出错）
 
-1. **底栏排序缺失导致被挤进 `+1`**：`RUNTIME_ORDER = ['codex', 'antigravity', 'claude-code']`（[quota-view.ts:183](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L183)）没有 `'claude-local'`，导致 `claude-local` 排在最后（权重 99），超过 `MAX_STATUS_SEGMENTS = 3` 时会被折叠。
-2. **过期记录仍显示红色 `已耗尽` 且无法刷新消除**：`observedRuntimes()` 调用 `quotaStatus(windows)`（[local-slot-adapter.ts:154](../../../src/main/compute-slots/local-slot-adapter.ts#L154)、[478-480](../../../src/main/compute-slots/local-slot-adapter.ts#L478-L480)）不检查 `resetsAt <= now`。若昨天 5h 窗口到过 100%，今天卡片顶部仍挂红色 `已耗尽` 徽章，下方进度条却写 `上次 100% · 已过重置点 · 待刷新`——而且点“刷新”永远不会更新本机 Claude，底栏也永远挂着 `Claude 待刷`（[quota-view.ts:349-352](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L349-L352)）。
-3. **首次未探测前掩盖 Codex/agy 探测提示**：只要磁盘已有 `local-claude-quota.json`，`ComputeSlotService.getBoard()`（[compute-slot-service.ts:127-141](../../../src/main/compute-slots/compute-slot-service.ts#L127-L141)）在 `local.probedAt === null` 时就会塞进 `claude-local`，使弹窗第 704 行跳过“正在检查本机 Codex、agy…”占位提示（[QuotaStatusItem.tsx:704-708](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L704-L708)）。
-4. **Agent 运行环境选择器不一致**：非 compact 菜单里 Codex 显示了缓存额度（[managed-runtime-options.tsx:122-126](../../../src/renderer/src/features/agent-composer/managed-runtime-options.tsx#L122-L126)），「本机 Claude（我的登录）」按钮下完全没接 `runtimeQuotaLine`（[146-161](../../../src/renderer/src/features/agent-composer/managed-runtime-options.tsx#L146-L161)）；compact 菜单虽接了，但只读 `local` 节点 `claude-local`（[316](../../../src/renderer/src/features/agent-composer/managed-runtime-options.tsx#L316)），读不到本机 CodexHost 的 `claude-code`。
+1. **底栏排序缺失导致被挤进 `+1`**：`RUNTIME_ORDER = ['codex', 'antigravity', 'claude-code']`（`quota-view.ts`）没有 `'claude-local'`，导致 `claude-local` 排在最后（权重 99），超过 `MAX_STATUS_SEGMENTS = 3` 时会被折叠。
+2. **过期记录仍显示红色 `已耗尽` 且无法刷新消除**：`observedRuntimes()` 调用 `quotaStatus(windows)`（`local-slot-adapter.ts`、当时实现）不检查 `resetsAt <= now`。若昨天 5h 窗口到过 100%，今天卡片顶部仍挂红色 `已耗尽` 徽章，下方进度条却写 `上次 100% · 已过重置点 · 待刷新`——而且点“刷新”永远不会更新本机 Claude，底栏也永远挂着 `Claude 待刷`（`quota-view.ts`）。
+3. **首次未探测前掩盖 Codex/agy 探测提示**：只要磁盘已有 `local-claude-quota.json`，`ComputeSlotService.getBoard()`（`compute-slot-service.ts`）在 `local.probedAt === null` 时就会塞进 `claude-local`，使弹窗第 704 行跳过“正在检查本机 Codex、agy…”占位提示（`QuotaStatusItem.tsx`）。
+4. **Agent 运行环境选择器不一致**：非 compact 菜单里 Codex 显示了缓存额度（`managed-runtime-options.tsx`），「本机 Claude（我的登录）」按钮下完全没接 `runtimeQuotaLine`（当时实现）；compact 菜单虽接了，但只读 `local` 节点 `claude-local`（当时实现），读不到本机 CodexHost 的 `claude-code`。
 
 ---
 
@@ -125,7 +125,7 @@
 
 ### 2.2 六态完整展示规格
 
-> 原则：严守 [src/shared/compute-slots.ts](../../../src/shared/compute-slots.ts#L5-L7) 铁律——**未报告的百分比保持 `null`，绝不编造 `0%` 或 `100%`**；被动观测来源绝不用“待刷新”误导用户点击刷新按钮。
+> 原则：严守 `src/shared/compute-slots.ts` 铁律——**未报告的百分比保持 `null`，绝不编造 `0%` 或 `100%`**；被动观测来源绝不用“待刷新”误导用户点击刷新按钮。
 
 | 状态 | 触发条件 | 底栏（Status Bar） | 额度弹窗（Popover） | 设置 → 运行时额度（完整看板） |
 | --- | --- | --- | --- | --- |
@@ -145,19 +145,19 @@
 对照 `AGENTS.md`「同类产品逻辑必须共用一套实现」，当前代码在 **4 处**出现明确分叉：
 
 1. **同一订阅被拆成两个 `runtimeId`，导致所有去重失效**：
-   - `local` 节点用 `'claude-local'`（[local-slot-adapter.ts:153](../../../src/main/compute-slots/local-slot-adapter.ts#L153)），而 `'claude-code'` 被 Studio 内置按量通道占用（[local-slot-adapter.ts:421](../../../src/main/compute-slots/local-slot-adapter.ts#L421)）。
-   - 本机 CodexHost 节点用 `'claude-code'`（[codexhost-slot-adapter.ts:446](../../../src/main/codexhost/codexhost-slot-adapter.ts#L446)）。
+   - `local` 节点用 `'claude-local'`（`local-slot-adapter.ts`），而 `'claude-code'` 被 Studio 内置按量通道占用（`local-slot-adapter.ts`）。
+   - 本机 CodexHost 节点用 `'claude-code'`（`codexhost-slot-adapter.ts`）。
    - 结果：
-     - **弹窗同时渲染两张卡**：`QuotaPopover` 在同一个 `.rq-section` 里先渲染 `sections.localRuntimes`（`claude-local` → 标题 **`本机 Claude`**），紧接着第 713 行又渲染 `{claudeCard && <ClaudeSubscriptionCard />}`（CodexHost `claude-code` → 标题 **`Claude 订阅`**）（[QuotaStatusItem.tsx:708-713](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L708-L713)）。
-     - **底栏同时产出两个 Claude 段**：`quotaStatusSummary()` 用 `localSubIds.has(runtime.runtimeId)` 对本机 CodexHost 去重（[quota-view.ts:487-506](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L487-L506)），`'claude-local' !== 'claude-code'` 导致两边全保留！
-     - **`localHostRow()` 重复统计**：[quota-view.ts:388-404](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L388-L404) 同样把两者都塞进 `runtimes`。
+     - **弹窗同时渲染两张卡**：`QuotaPopover` 在同一个 `.rq-section` 里先渲染 `sections.localRuntimes`（`claude-local` → 标题 **`本机 Claude`**），随后又渲染 `{claudeCard && <ClaudeSubscriptionCard />}`（CodexHost `claude-code` → 标题 **`Claude 订阅`**）（`QuotaStatusItem.tsx`）。
+     - **底栏同时产出两个 Claude 段**：`quotaStatusSummary()` 用 `localSubIds.has(runtime.runtimeId)` 对本机 CodexHost 去重（`quota-view.ts`），`'claude-local' !== 'claude-code'` 导致两边全保留！
+     - **`localHostRow()` 重复统计**：`quota-view.ts` 同样把两者都塞进 `runtimes`。
 2. **弹窗存在两套复制粘贴的卡片组件**：
-   - `<ClaudeSubscriptionCard>`（[QuotaStatusItem.tsx:830-861](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L830-L861)）与 `<RuntimeCard>`（[983-1013](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx#L983-L1013)）结构、样式、`sortedCardWindows`、`worstLiveUsedPercent`、`QuotaWindowRows` 几乎一字不差。
+   - `<ClaudeSubscriptionCard>`（`QuotaStatusItem.tsx`）与 `<RuntimeCard>`（当时实现）结构、样式、`sortedCardWindows`、`worstLiveUsedPercent`、`QuotaWindowRows` 几乎一字不差。
 3. **`popoverSections` 对 Claude 做单独特判，与其他运行时走不同路径**：
    - `codex` / `antigravity` 在本机与本机 CodexHost 之间走 `localIds` 去重 + `duplicates` 折叠；
-   - `claude-code` 却在 [quota-view.ts:769](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L769) 被硬编码排除出 `hosts`，另起一个 `claudeSubscriptionCard()` 单独捞出来。
+   - `claude-code` 却在 `quota-view.ts` 被硬编码排除出 `hosts`，另起一个 `claudeSubscriptionCard()` 单独捞出来。
 4. **运行环境菜单 `runtimeQuotaLine()` 另写了一套只查 `local` 节点的读取**：
-   - [quota-view.ts:716-733](../../../src/renderer/src/features/runtime-quota/quota-view.ts#L716-L733) 不复用底栏/弹窗的同机合并逻辑，读不到本机 CodexHost 的 Claude 订阅额度，也没复用 `compareWindowsByUrgency`。
+   - `quota-view.ts` 不复用底栏/弹窗的同机合并逻辑，读不到本机 CodexHost 的 Claude 订阅额度，也没复用 `compareWindowsByUrgency`。
 
 ### 3.2 收敛方案：如何让三者不重复、不打架、共用一套逻辑
 
@@ -178,7 +178,7 @@
    - **优先级 4**：若一边在线有有效数据、另一边为空态/过期，主区直接展示有效一方，**绝不同时弹出空态卡**；
    - **优先级 5**：两边都没有有效窗口时：若有离线 CodexHost 历史缓存则优先于“从未用过”空态（标注 `机器离线`），否则显示 `local` 对应状态（状态 2/3/6）。
 3. 来源透明标注：
-   - 主来源为本机 CodexHost 时：底栏保留现有 `宿` 角标，弹窗卡片右侧显示 `zh****@gmail.com · Max`（或 `经本机 CodexHost`），并支持点刷新更新；
+   - 主来源为本机 CodexHost 时：底栏保留现有 `宿` 角标，弹窗卡片右侧显示 `z***@example.com · Max`（或 `经本机 CodexHost`），并支持点刷新更新；
    - 主来源为 `local:claude-local` 时：弹窗卡片右侧显示 `本机登录 · 被动记录`（或脱敏邮箱+套餐），并清晰告知“仅在对话后更新”。
 
 ---
@@ -189,7 +189,7 @@
 
 | 候选途径 | 实际情况（代码/本机 CLI 核实） | 是否合规（NO_SYSTEM_KEYCHAIN / ADR 0050） | 结论与硬伤 |
 | --- | --- | --- | --- |
-| **A. SDK `query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()`**（control `subtype: 'get_usage'`） | **真实存在**：`node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts:2389-2401`、`3122-3200`、`sdk.mjs`；返回 `subscription_type`、`rate_limits_available`、`rate_limits.{five_hour, seven_day, seven_day_opus, seven_day_sonnet, model_scoped, extra_usage}`（`utilization` 为 `0-100`，`resets_at` 为 ISO 8601）。理论上可像 `probeNativeCommands()`（[local-claude-code-backend.ts:285-327](../../../src/main/agent-core/backends/local-claude-code-backend.ts#L285-L327)）一样用 idle prompt 建控不发模型请求。 | **代码边界不违 NO_SYSTEM_KEYCHAIN**（ADR 0050 §4 允许本机 CLI 自行管理凭证，同 Codex/agy 探针边界）；**但违背 ADR 0050 现行“手动刷新不请求 Claude 额度”段落**，需先修订 ADR。 | **不能作为主路径（极高不稳定风险）**：<br>1. 官方在方法名和注释中明示不稳定、随时改名或删除；<br>2. 依赖**用户本机 CLI 版本**，旧版 CLI 不认识 `get_usage` 直接报错；<br>3. `get_usage` 同时扫描本地 transcripts 算 `behaviors`（`sdk.d.ts:3200`），重度用户机器可能极慢或超时；<br>4. Anthropic `/api/oauth/usage` 限流严，频繁刷新易 429；<br>5. CLI 自己读 macOS 钥匙串时可能弹系统密码授权框，用户观感等同“Studio 读钥匙串”；<br>6. 本次只读评估未在真实登录态实测 idle query 能否稳定返回 `rate_limits`。 |
+| **A. SDK `query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()`**（control `subtype: 'get_usage'`） | **真实存在**：`node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts:2389-2401`、`3122-3200`、`sdk.mjs`；返回 `subscription_type`、`rate_limits_available`、`rate_limits.{five_hour, seven_day, seven_day_opus, seven_day_sonnet, model_scoped, extra_usage}`（`utilization` 为 `0-100`，`resets_at` 为 ISO 8601）。理论上可像 `probeNativeCommands()`（`local-claude-code-backend.ts`）一样用 idle prompt 建控不发模型请求。 | **代码边界不违 NO_SYSTEM_KEYCHAIN**（ADR 0050 §4 允许本机 CLI 自行管理凭证，同 Codex/agy 探针边界）；**但违背 ADR 0050 现行“手动刷新不请求 Claude 额度”段落**，需先修订 ADR。 | **不能作为主路径（极高不稳定风险）**：<br>1. 官方在方法名和注释中明示不稳定、随时改名或删除；<br>2. 依赖**用户本机 CLI 版本**，旧版 CLI 不认识 `get_usage` 直接报错；<br>3. `get_usage` 同时扫描本地 transcripts 算 `behaviors`（`sdk.d.ts:3200`），重度用户机器可能极慢或超时；<br>4. Anthropic `/api/oauth/usage` 限流严，频繁刷新易 429；<br>5. CLI 自己读 macOS 钥匙串时可能弹系统密码授权框，用户观感等同“Studio 读钥匙串”；<br>6. 本次只读评估未在真实登录态实测 idle query 能否稳定返回 `rate_limits`。 |
 | **B. SDK `query.accountInfo()`** | **真实存在且正式稳定**：`sdk.d.ts:23-35`、`2434`，返回 `initialize` 握手中的 `{ email, organization, subscriptionType, apiProvider, ... }`。 | 同 A，由本机 CLI 自行返回，Studio 不碰凭证。 | **不含任何额度窗口或百分比**！只适合在用户**已经发起真实对话**时顺手调用（零额外进程开销），补全脱敏邮箱、套餐（Pro/Max）及判断是否 `firstParty` 订阅。 |
 | **C. `claude auth status --json`** | **真实存在**：本机 Claude Desktop CLI `2.1.353` 的 `auth status --help` 确认支持 `--json`。 | 同 A。 | **只返回登录/认证状态，不返回用量额度**；同样有旧版 CLI 兼容和子进程开销问题。 |
 | **D. 非交互执行 `/usage` 或 PTY 模拟终端** | `sdk.d.ts:3108` 注明非交互 `/usage` 只输出会话费用文本（空会话 `$0.00`）；PTY 抓 TUI 输出极脆弱。 | 风险高（可能触发 trust prompt / 意外执行 / 模型计费）。 | **否决**，违反契约优先原则。 |
@@ -245,18 +245,18 @@
 
 | 文件 | 改动职责 |
 | --- | --- |
-| [src/shared/compute-slots.ts](../../../src/shared/compute-slots.ts) | `ComputeSlotRuntime` 新增可选 `observationMode?: 'active' | 'passive'`；`ComputeSlotQuotaWindow` 可选增加 `limitState?: 'normal' | 'warning' | 'rejected'`（或复用现有字段扩展，保持向后兼容） |
-| [src/main/compute-slots/local-claude-quota-store.ts](../../../src/main/compute-slots/local-claude-quota-store.ts) | 放宽 `sampleSchema` 接受无 `utilization` 事件和 `rejected`；持久化 `lastRunAt` / `lastEventStatus` / 脱敏 `account`；兼容旧 JSON；增加脱敏诊断日志 |
-| [src/main/compute-slots/local-claude-quota-store.test.ts](../../../src/main/compute-slots/local-claude-quota-store.test.ts) | 覆盖 6 态解析、旧快照兼容、无 `utilization` 的 `allowed`/`rejected` 保留、敏感字段剥离 |
-| [src/main/agent-core/backends/local-claude-code-backend.ts](../../../src/main/agent-core/backends/local-claude-code-backend.ts) | `ownLogin` 真实对话时顺带读取 `sdkQuery.accountInfo()`（仅脱敏元数据）并在本轮结束回调 `onRunObserved` |
-| [src/main/agent-core/backends/types.ts](../../../src/main/agent-core/backends/types.ts) & [backend-factory.ts](../../../src/main/agent-core/backends/backend-factory.ts) & [src/main/agent/agent-bridge.ts](../../../src/main/agent/agent-bridge.ts) & [src/main/runtime/agent-runtime.ts](../../../src/main/runtime/agent-runtime.ts) | 透传 `onLocalClaudeObserved`（或复用现有 `onLocalClaudeRateLimit` 扩展回调，保持最小契约） |
-| [src/main/compute-slots/local-slot-adapter.ts](../../../src/main/compute-slots/local-slot-adapter.ts) & [local-slot-adapter.test.ts](../../../src/main/compute-slots/local-slot-adapter.test.ts) | 复用 `detectLocalClaudeForOwnLogin()` 探测安装态；按 6 态构造 `claude-local`；修复 `quotaStatus()` 过期窗口不再标 `exhausted` |
-| [src/main/compute-slots/compute-slot-service.ts](../../../src/main/compute-slots/compute-slot-service.ts) | 修复 `probedAt === null` 时不因历史 `observedRuntimes` 掩盖未探测态 |
-| [src/renderer/src/features/runtime-quota/quota-view.ts](../../../src/renderer/src/features/runtime-quota/quota-view.ts) & [quota-view.test.ts](../../../src/renderer/src/features/runtime-quota/quota-view.test.ts) | 统一 `resolveThisMachineRuntimes()` 同机去重与择优；修复 `RUNTIME_ORDER`；区分主动/被动过期文案；统一 `runtimeQuotaLine` |
-| [src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx) & [QuotaStatusItem.test.tsx](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.test.tsx) | 删除 `<ClaudeSubscriptionCard>`，统一 `<RuntimeCard>` 渲染 6 态与来源标注；微调底部按量说明 |
-| [src/renderer/src/components/settings/compute-slots/ComputeSlotsSettings.tsx](../../../src/renderer/src/components/settings/compute-slots/ComputeSlotsSettings.tsx) & [compute-slots-view.ts](../../../src/renderer/src/components/settings/compute-slots/compute-slots-view.ts) | 完整看板区分「本机 Claude（我的登录）」与「内置 Claude（Studio Key）」，同步被动过期文案与 `boardSummary` 不把过期窗口计入 `tight` |
-| [src/renderer/src/features/agent-composer/managed-runtime-options.tsx](../../../src/renderer/src/features/agent-composer/managed-runtime-options.tsx) | 非 compact 运行环境选择器也为「本机 Claude（我的登录）」显示合并后的额度行 |
-| [src/renderer/src/features/runtime-quota/runtime-quota.css](../../../src/renderer/src/features/runtime-quota/runtime-quota.css) | 补充空态/被动提示微弱样式（若有需要，复用现有 `.rq-card`、`.rq-muted`） |
+| `src/shared/compute-slots.ts` | `ComputeSlotRuntime` 新增可选 `observationMode?: 'active' | 'passive'`；`ComputeSlotQuotaWindow` 可选增加 `limitState?: 'normal' | 'warning' | 'rejected'`（或复用现有字段扩展，保持向后兼容） |
+| `src/main/compute-slots/local-claude-quota-store.ts` | 放宽 `sampleSchema` 接受无 `utilization` 事件和 `rejected`；持久化 `lastRunAt` / `lastEventStatus` / 脱敏 `account`；兼容旧 JSON；增加脱敏诊断日志 |
+| `src/main/compute-slots/local-claude-quota-store.test.ts` | 覆盖 6 态解析、旧快照兼容、无 `utilization` 的 `allowed`/`rejected` 保留、敏感字段剥离 |
+| `src/main/agent-core/backends/local-claude-code-backend.ts` | `ownLogin` 真实对话时顺带读取 `sdkQuery.accountInfo()`（仅脱敏元数据）并在本轮结束回调 `onRunObserved` |
+| `src/main/agent-core/backends/types.ts` & `backend-factory.ts` & `src/main/agent/agent-bridge.ts` & `src/main/runtime/agent-runtime.ts` | 透传 `onLocalClaudeObserved`（或复用现有 `onLocalClaudeRateLimit` 扩展回调，保持最小契约） |
+| `src/main/compute-slots/local-slot-adapter.ts` & `local-slot-adapter.test.ts` | 复用 `detectLocalClaudeForOwnLogin()` 探测安装态；按 6 态构造 `claude-local`；修复 `quotaStatus()` 过期窗口不再标 `exhausted` |
+| `src/main/compute-slots/compute-slot-service.ts` | 修复 `probedAt === null` 时不因历史 `observedRuntimes` 掩盖未探测态 |
+| `src/renderer/src/features/runtime-quota/quota-view.ts` & `quota-view.test.ts` | 统一 `resolveThisMachineRuntimes()` 同机去重与择优；修复 `RUNTIME_ORDER`；区分主动/被动过期文案；统一 `runtimeQuotaLine` |
+| `src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx` & `QuotaStatusItem.test.tsx` | 删除 `<ClaudeSubscriptionCard>`，统一 `<RuntimeCard>` 渲染 6 态与来源标注；微调底部按量说明 |
+| `src/renderer/src/components/settings/compute-slots/ComputeSlotsSettings.tsx` & `compute-slots-view.ts` | 完整看板区分「本机 Claude（我的登录）」与「内置 Claude（Studio Key）」，同步被动过期文案与 `boardSummary` 不把过期窗口计入 `tight` |
+| `src/renderer/src/features/agent-composer/managed-runtime-options.tsx` | 非 compact 运行环境选择器也为「本机 Claude（我的登录）」显示合并后的额度行 |
+| `src/renderer/src/features/runtime-quota/runtime-quota.css` | 补充空态/被动提示微弱样式（若有需要，复用现有 `.rq-card`、`.rq-muted`） |
 
 > 注：如果仅做 P0，**不需要**改 `NO_SYSTEM_KEYCHAIN`，也**不需要**引入新的架构例外；仅需在完成后同步更新 [ADR 0050](../../decisions/0050-two-claude-lanes-and-local-agent-credentials.md) 末尾「本机 Claude 额度」中“首次收到数据前隐藏该卡”那半句描述，保持文档与事实源一致。
 
@@ -290,7 +290,7 @@
    - 本次只读评估没有用真实订阅账号发对话抓包，因此**尚未实证**当前 Claude Desktop CLI `2.1.353` 在常规 `allowed` 轮次中到底是一定不带 `utilization`、还是偶发带、还是连 `rate_limit_event` 本身都不发（仅在 `allowed_warning` / `rejected` 时才发）。
    - **缓解**：P0 里加的脱敏诊断日志会在首轮真人测试时立刻给出真相；即便 CLI 常规轮次根本不发 `rate_limit_event`，我们的状态 3b（`lastRunAt` + `无订阅数据/未收到限额事件`）也能兜底，不会让用户卡死在“未用过”。
 3. **`detectLocalClaudeForOwnLogin()` 在 `probeNode()` 中的延迟风险**：
-   - 当已知路径都不存在时，`detectLocalClaudeForOwnLogin()` 会调用 `/bin/zsh -lc 'command -v claude'`（最长 5 秒超时，[claude-code-detector.ts:37-53](../../../src/main/agent/claude-code-detector.ts#L37-L53)），用户如果 `.zshrc` 很慢可能拖慢本机刷新。
+   - 当已知路径都不存在时，`detectLocalClaudeForOwnLogin()` 会调用 `/bin/zsh -lc 'command -v claude'`（最长 5 秒超时，`claude-code-detector.ts`），用户如果 `.zshrc` 很慢可能拖慢本机刷新。
    - **缓解**：在 `LocalSlotAdapter` 里并行执行，并优先走快路径（已知路径 + Claude Desktop `.verified` 目录纯 `stat`，均 <10ms），将 shell lookup 放到最后且做进程内缓存 + 响应 `options.signal` 中止。
 4. **`sdkQuery.accountInfo()` 的时序与兼容风险**：
    - 需确认在真实对话调用 `sdkQuery.accountInfo()` 不会阻塞首 token 流式输出，也不能因为旧版 CLI 未返回 `account` 而中断对话（必须 `.catch(() => null)` 异步旁路）。

@@ -77,8 +77,8 @@ pre{margin:0;font:13px ui-monospace,Menlo,monospace}
 const q=new URLSearchParams(location.search)
 const P={home:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',clock:'M12 3a9 9 0 1 0 .01 0M12 7v5l4 2',task:'M5 6h3l8 12h3M5 18h3l3-4M13 9l3-3h3',bot:'M5 8h14v11H5zM12 8V4M9 13v1M15 13v1',file:'M3 6h6l2 2h10v11H3z',more:'M5 12h.01M12 12h.01M19 12h.01',pen:'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',send:'M5 3h10l4 4v14H5zM8 11h8M8 15h5',video:'M3 7h18v13H3zM3 11h18M8 3l2 4M14 3l2 4M10 14l5 2-5 2z',cube:'M12 3l8 4v10l-8 4-8-4V7zM4 7l8 4 8-4M12 11v10',chip:'M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4',gear:'M12 9a3 3 0 1 0 .01 0M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3',globe:'M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18',term:'M3 5h18v14H3zM7 9l3 3-3 3M12 15h5',md:'M6 3h9l4 4v14H6zM9 12h7M9 16h7',screen:'M3 5h18v11H3zM8 20h8M12 16v4',plus:'M12 5v14M5 12h14',find:'M10 4a6 6 0 1 0 .01 0M15 15l5 5',x:'M6 6l12 12M18 6L6 18',down:'M7 10l5 5 5-5',right:'M10 7l5 5-5 5',side:'M4 5h16v14H4zM9 5v14',split:'M4 5h16v14H4zM12 5v14',back:'M19 12H5M11 6l-6 6 6 6',fwd:'M5 12h14M13 6l6 6-6 6',load:'M19 12a7 7 0 1 1-2-5M19 4v4h-4',star:'M7 4h10v16l-5-4-5 4z',dl:'M12 4v11M7 11l5 5 5-5M5 20h14',user:'M12 4a4 4 0 1 0 .01 0M4 21c1-5 4-7 8-7s7 2 8 7',list:'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',money:'M12 3a9 9 0 1 0 .01 0M8 7l4 5 4-5M8 13h8M12 12v6',heart:'M12 20S4 15 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z',bowl:'M3 11h18c0 5-4 8-9 8s-9-3-9-8zM8 7V4M12 7V4M16 7V4',mind:'M9 20v-4c-3-1-4-4-4-6a7 7 0 0 1 14 0l2 4h-2v4h-4v2',news:'M4 5h13v14H4zM17 9h3v10h-3M7 9h7M7 13h7',sync:'M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5',db:'M5 6c0-4 14-4 14 0v12c0 4-14 4-14 0zM5 6c0 4 14 4 14 0M5 12c0 4 14 4 14 0',win:'M8 4h12v12H8zM4 8v12h12'}
 const I=(n,s=16)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n=='more'?3:1.6}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`
-const SITES=[['版','#2b6cb0','中国版权保护中心','ccopyright.com.cn'],['M','#6b46c1','云服务健康检查','api.meetmou.com'],['腾','#1f78d1','轻量应用服务器 - 控制台','console.cloud.tencent.com'],['G','#4a5568','AwsomeName/air-app','github.com'],['知','#1772f6','知乎创作中心','zhihu.com']]
-const FILES=[['pdf','ower.pdf'],['md','项目日志.md'],['term','Terminal · air-app'],['md','power_audio 原理图'],['md','发布说明.md']]
+const SITES=[['版','#2b6cb0','中国版权保护中心','ccopyright.com.cn'],['M','#6b46c1','云服务健康检查','api.meetmou.com'],['腾','#1f78d1','轻量应用服务器 - 控制台','console.cloud.tencent.com'],['G','#4a5568','AwsomeName/demo-hardware','github.com'],['知','#1772f6','知乎创作中心','zhihu.com']]
+const FILES=[['pdf','ower.pdf'],['md','项目日志.md'],['term','Terminal · demo-hardware'],['md','power_audio 原理图'],['md','发布说明.md']]
 const EXTRA=['域名解析 - 控制台','证书管理','微信公众平台','博客园后台','嘉立创下单','STM32 数据手册','ADB 命令参考','Flutter 蓝牙权限','百度统计','备案查询','安卓权限说明','蓝牙配网文档','音频功放选型']
 const MODES=[['写作','pen'],['文章发布','send',2],['视频创作','video'],['产品造型','cube'],['硬件生产','chip'],['周期值守','clock']]
 const TOOLS=[['网页事务','task'],['定时调度','clock'],['网站与账号','user'],['数据源','db']]
@@ -116,7 +116,7 @@ function viewBody(){
   if(v=='交办')return [['版权登记材料补交','等你处理','w'],['服务器续费提醒','进行中','r'],['整理 12 月发布记录','已完成']].map(r=>`<button class="row"><i class="dot ${r[2]||''}"></i><span class="t">${r[0]}</span><span class="m ${r[2]||''}">${r[1]}</span></button>`).join('')
   if(v=='Bot')return ['发布助手','资料整理','服务器值守'].map(r=>`<button class="row">${I('bot',15)}<span class="t">${r}</span></button>`).join('')
   const a=v=='文章发布'?[['蓝牙配网踩坑记录','等你确认','w'],['0.2 版发布说明','草稿']]:[['新的一件'+v,'进行中','r']]
-  return `<div class="sub">正在做</div>${a.map(r=>`<button class="row"><i class="dot ${r[2]||''}"></i><span class="t">${r[0]}</span><span class="m ${r[2]||''}">${r[1]}</span></button>`).join('')}<div class="sub">${v=='文章发布'?'发布记录':'资料'}</div>${(v=='文章发布'?['电源板设计复盘','为什么换功放芯片','air-app 开发周记']:['参考资料','历史记录']).map(t=>`<button class="row">${I('md',15)}<span class="t">${t}</span></button>`).join('')}`
+  return `<div class="sub">正在做</div>${a.map(r=>`<button class="row"><i class="dot ${r[2]||''}"></i><span class="t">${r[0]}</span><span class="m ${r[2]||''}">${r[1]}</span></button>`).join('')}<div class="sub">${v=='文章发布'?'发布记录':'资料'}</div>${(v=='文章发布'?['电源板设计复盘','为什么换功放芯片','demo-hardware 开发周记']:['参考资料','历史记录']).map(t=>`<button class="row">${I('md',15)}<span class="t">${t}</span></button>`).join('')}`
 }
 const viewSec=()=>`<section class="sec grow" data-m="view"><div class="hd"><span style="padding-left:4px">${S.view}</span><span class="g"></span><button aria-label="新建">${I('plus',15)}</button><button data-view="" title="关闭${S.view}" aria-label="关闭${S.view}">${I('x',13)}</button></div><div class="list">${viewBody()}</div></section>`
 const GEN=[['首页','home'],['进度','clock'],['交办','task',1],['Bot','bot'],['文件','file'],['更多','more']]
@@ -158,7 +158,7 @@ function cont(g){
   if(S.home)return `<div class="cont"><h2>${S.home}</h2><p>这里照旧显示「${S.home}」页面，本次不改。</p></div>`
   const p=S.pages.find(p=>p.id==S.act[g]);if(!p)return '<div class="cont"><p>没有打开的页面。</p></div>'
   if(p.u=='api.meetmou.com')return '<div class="cont"><pre>{"status":"ready"}</pre></div>'
-  if(p.k=='term')return '<div class="cont"><pre>air-app $ git status\nOn branch main\nnothing to commit, working tree clean\nair-app $ ▌</pre></div>'
+  if(p.k=='term')return '<div class="cont"><pre>demo-hardware $ git status\nOn branch main\nnothing to commit, working tree clean\nair-app $ ▌</pre></div>'
   return `<div class="cont"><h2>${esc(p.t)}</h2><p>${p.u?'网页内容显示在这里。':'文件内容显示在这里。'}</p></div>`
 }
 function pop(){
@@ -174,8 +174,8 @@ function render(){
   const seg=(k,o)=>`<div>${Object.entries(o).map(([v,l])=>`<button class="${S[k]==v?'on':''}" data-set="${k}:${v}">${l}</button>`).join('')}</div>`
   ctl.innerHTML=`<b>原型切换</b>${seg('plan',{2:'单列分区（推荐）',1:'图标轨 + 面板',0:'现状'})}${seg('scene',SC)}${seg('theme',{dark:'深色',light:'浅色'})}`
   app.className='app '+(S.theme=='light'?'light':'')
-  const cur={diary:'',company:'mou 公司',general:'air-app'}[S.kind]
-  app.innerHTML=`<header class="strip"><button class="ic" data-do="shut" title="收起或展开左栏" aria-label="收起或展开左栏">${I('side')}</button><button class="ic ${S.kind=='diary'?'on':''}" title="我的空间" aria-label="我的空间">${I('home')}</button>${(S.kind=='company'?['mou 公司','air-app']:['air-app','研发日记','桌面机器人','neu-risk','临时项目','cclink-studio']).map(n=>`<button class="${n==cur?'on':''}">${n}</button>`).join('')}</header>
+  const cur={diary:'',company:'mou 公司',general:'demo-hardware'}[S.kind]
+  app.innerHTML=`<header class="strip"><button class="ic" data-do="shut" title="收起或展开左栏" aria-label="收起或展开左栏">${I('side')}</button><button class="ic ${S.kind=='diary'?'on':''}" title="我的空间" aria-label="我的空间">${I('home')}</button>${(S.kind=='company'?['mou 公司','demo-hardware']:['demo-hardware','研发日记','桌面机器人','demo-risk','临时项目','cclink-studio']).map(n=>`<button class="${n==cur?'on':''}">${n}</button>`).join('')}</header>
   <div class="body">${S.shut?'':[sidePlan0,sidePlan1,sidePlan2][S.plan]()}<main class="main">${(S.split?[0,1]:[S.foc]).map(g=>`<div class="grp">${bar(g)}${cont(g)}</div>`).join('')}</main></div><footer class="status"><span>main</span><span>已同步</span></footer>${pop()}`
   const l=document.getElementById('plist');if(l){l.scrollTop=keep;if(S.reveal)l.querySelector('.row.on')?.scrollIntoView({block:'nearest'})}S.reveal=0
 }

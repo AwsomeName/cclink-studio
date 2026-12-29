@@ -1,49 +1,9 @@
 .activity-bar {
   container-type: inline-size;
-  min-height: 0;
-  overflow: auto;
-  flex: 0 1 auto;
-  /* The navigation row sits flush with the top and side edges. */
-  --nav-inset: 4px;
-  /* Navigation row, one row of tiles, padding and border. */
-  --shortcuts-min: 97px;
-  padding: 0 var(--nav-inset) 4px;
-  background: var(--bg-sidebar);
-}
-.activity-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-.activity-grid.project-grid {
-  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
-}
-.activity-grid.custom-project-grid {
-  /* Keep the existing four columns, dropping to three in a narrow sidebar. */
-  grid-template-columns: repeat(auto-fit, minmax(max(48px, 25%), 1fr));
-}
-.activity-grid.application-grid {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-}
-.activity-grid .activity-bar-icon {
-  width: 100%;
-  height: 43px;
-  padding: 2px;
-  gap: 1px;
+  display: flex;
   flex-direction: column;
-  justify-content: center;
-  line-height: 13px;
-  font-size: 11px;
-  text-align: center;
-}
-.activity-grid .activity-bar-label {
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-}
-.activity-grid .activity-bar-badge {
-  position: absolute;
-  top: 0;
-  right: 0;
+  flex: none;
+  background: var(--bg-sidebar);
 }
 .activity-popup {
   min-width: 170px;
@@ -154,12 +114,6 @@
 .activity-calendar:not([open]) .calendar-expanded {
   display: none;
 }
-@container (max-width: 202px) {
-  .activity-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @container (max-width: 210px) {
   .activity-panel .file-tree-toolbar {
     padding-inline-start: 4px;
@@ -199,162 +153,23 @@
   flex: none;
 }
 
-/* The custom homepage keeps its existing four-column grid. */
-.activity-bar:has(.custom-project-grid) {
-  max-height: var(--pane-preview, var(--shortcut-height, 45vh));
-}
-/* 6px edges + n × 52px + (n − 1) × 4px. The seventh column fits at 400px.
-   Keep scrollbar width out of this calculation when rows start overflowing. */
-.activity-bar:has(.standard-project-grid) {
-  --nav-inset: 6px;
-  padding-bottom: 8px;
-}
-/* Space navigation shares the responsive grid, but the calendar, plan slot and
-   company shortcuts below it must remain scrollable on short windows. */
-.activity-bar:has(.standard-project-grid:not(.space-grid)) {
-  border-bottom: 1px solid var(--border-color);
+.activity-bar:has(.activity-calendar, .activity-plan-slot:not(:empty)) {
+  flex: 1 1 0;
+  min-height: 66px;
   overflow: hidden;
-  max-height: none;
-  flex: 0 1 auto;
-  min-height: var(--shortcuts-min);
 }
-/* Let the viewport shrink in a short window while retaining the preferred height. */
-.workspace-sidebar-shell > .activity-bar:has(+ .shortcut-sash) {
-  flex: 0 1 auto;
-  min-height: var(--shortcuts-min);
-  border-bottom: 1px solid var(--border-color);
-}
-.activity-bar:has(.standard-project-grid:not(.space-grid)),
-.activity-bar:has(+ .shortcut-sash):has(.standard-project-grid),
-.activity-bar-main:has(.standard-project-grid) {
-  display: flex;
-  flex-direction: column;
-}
-.activity-bar-main:has(.standard-project-grid) {
-  min-height: 88px;
-}
-.activity-bar:has(+ .shortcut-sash) .standard-project-grid,
-.activity-bar-main:has(+ .shortcut-sash) .standard-project-grid {
-  min-height: 46px;
-}
-/* Reserve one shortcut row (including padding and the border) and a scrollable
-   calendar. Only the space left by the dock is available to the shortcuts. */
-.activity-bar:has(> .shortcut-sash) {
-  --activity-below-min: 30px;
+.activity-below {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  min-height: calc(var(--shortcuts-min) + var(--activity-below-min));
-  max-height: none;
-  overflow: hidden;
-}
-.activity-bar-main:has(+ .shortcut-sash) {
-  border-bottom: 1px solid var(--border-color);
-}
-.activity-bar-main:has(+ .shortcut-sash):has(.custom-project-grid) {
-  /* This viewport has no padding for the navigation row to extend into. */
-  --nav-inset: 0px;
-  min-height: 85px;
-  max-height: var(--pane-preview, var(--shortcut-height, 45vh));
+  min-height: 30px;
   overflow: auto;
+  padding-inline: 6px;
 }
-/* Folded: only the navigation row remains, and its own border closes the area. */
-.activity-bar:has(.activity-nav[data-collapsed]) {
-  --shortcuts-min: 36px;
-  border-bottom: 0;
-}
-.activity-bar:not(:has(> .shortcut-sash)):has(.activity-nav[data-collapsed]) {
-  padding-bottom: 0;
-}
-.activity-bar .activity-bar-main:has(.activity-nav[data-collapsed]) {
-  flex: none;
-  min-height: 36px;
-  border-bottom: 0;
-}
-/* There is no tile height to adjust; keep the saved height for the next expansion. */
-.activity-bar:has(.activity-nav[data-collapsed]) + .shortcut-sash,
-.activity-bar-main:has(.activity-nav[data-collapsed]) + .shortcut-sash {
-  display: none;
-}
-.shortcut-sash + .activity-below {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
-  min-height: var(--activity-below-min);
-  overflow: auto;
+.activity-below:has(.activity-plan-slot:only-child:empty) {
+  min-height: 0;
 }
 
-.activity-grid.standard-project-grid {
-  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-  gap: 4px;
-  max-height: var(--pane-preview, var(--shortcut-height, min(196px, calc(40vh - 15px))));
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  /* Place the scroll thumb in the right inset, including at a column boundary. */
-  margin-inline-end: -4px;
-  scrollbar-gutter: stable;
-  overflow-anchor: none;
-  --tile-fg: #aeb2b8;
-  --tile-icon: #9ea4ac;
-  --tile-selected: #253443;
-  --tile-selected-fg: #f3f8ff;
-  --tile-selected-icon: #7cc4ff;
-  --tile-outline: rgb(86 168 240 / 44%);
-}
-.activity-grid.standard-project-grid::-webkit-scrollbar {
-  width: 4px;
-}
-[data-theme='light'] .activity-grid.standard-project-grid {
-  --tile-fg: var(--text-primary);
-  --tile-icon: var(--text-secondary);
-  --tile-selected: #e1efff;
-  --tile-selected-fg: #12477c;
-  --tile-selected-icon: #005ba1;
-  --tile-outline: rgb(30 112 183 / 50%);
-}
-.standard-project-grid .activity-bar-icon {
-  height: 46px;
-  min-width: 0;
-  padding: 0 2px;
-  gap: 4px;
-  line-height: 14px;
-  border-radius: 6px;
-  color: var(--tile-fg);
-  transition:
-    background-color 120ms ease,
-    color 120ms ease,
-    box-shadow 120ms ease;
-}
-.standard-project-grid .activity-bar-icon > svg {
-  color: var(--tile-icon);
-}
-.standard-project-grid .activity-bar-icon:is(:hover, [aria-expanded='true']) {
-  background: var(--bg-hover);
-  color: var(--text-active);
-}
-.standard-project-grid .activity-bar-icon:is(:hover, [aria-expanded='true']) > svg {
-  color: inherit;
-}
-.standard-project-grid .activity-bar-icon.active {
-  background: var(--tile-selected);
-  color: var(--tile-selected-fg);
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--tile-outline);
-}
-.standard-project-grid .activity-bar-icon.active::before {
-  content: none;
-}
-.standard-project-grid .activity-bar-icon.active > svg {
-  color: var(--tile-selected-icon);
-}
-.standard-project-grid .activity-bar-icon.active:is(:hover, [aria-expanded='true']) {
-  background: color-mix(in srgb, var(--tile-selected) 92%, var(--tile-selected-icon));
-}
-.standard-project-grid :is(.project-mode-dot, .activity-handoff-dot, .hosting-running) {
-  top: 5px;
-  right: 6px;
-  box-shadow: 0 0 0 1.5px var(--bg-sidebar);
-}
 @container (max-width: 210px) {
   .activity-panel .work-task-sidebar .work-task-filters {
     padding-inline: 5px;

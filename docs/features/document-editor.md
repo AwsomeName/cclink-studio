@@ -1,74 +1,23 @@
 # CCLink Studio 文档编辑器
 
-> 状态：Markdown 首轮功能已实现，但 2026-08-18 审查发现阻断性产品与架构问题，当前不再
-> 视为 S 级稳定完成；整改事实源为
-> `docs/features/markdown-editor-review-and-stabilization-plan.md`。AI 写作辅助仍属后续专项。
-> Markdown S 级产品规格：`docs/features/markdown-wysiwyg.md`。
-> 多格式 S 级状态：`docs/features/wysiwyg-editor.md`。
+## 支持格式与双模式架构
 
-## 产品方向
+Markdown 正文用 Tiptap / ProseMirror 编辑，源码视图使用 CodeMirror 6。切换前核对当前文件与未保存内容，不能用旧视图覆盖更新的文本。不能安全往返的结构优先保留源码。外部修改、保存失败与恢复遵循[自动保存](document-autosave.md)。其他格式按[文件支持表](file-type-support.md)路由，只读预览不提供写回。回归用[稳定性矩阵](../testing/markdown-stability-matrix.md)。
 
-文档编辑器的长期方向是：
+## 正文、源码与保存
 
-- **写文档**：Markdown / 富文本 / AI 辅助写作
-- **看文档**：PDF / Word / Excel / PPT 预览
-- **做文档**：AI 生成、改写、翻译、排版
-- **发文档**：本地导出；官方消息分享由 CCLink 网络提供
+本地和远程 Markdown 共用正文解析、排版、图片和 Mermaid 预览。HTML 按来源使用本地浏览器或远程隔离视图。Office、PDF、媒体和压缩包的预览范围以[文件支持表](file-type-support.md)为准。
 
-**核心差异化**：不是"编辑器 + AI 插件"，而是 AI 和编辑器深度集成——你跟 AI 说"帮我写一份产品方案"，AI 直接在编辑器里生成，你可以实时看到、实时干预。
+- **CCLink**。[远程编辑器](../../src/renderer/src/features/cclink-remote/RemoteFileViewer.tsx)在设备在线、有读写能力、内容完整、已有 SHA-256 且无冲突时，允许直接编辑 Markdown 正文，也可切到源码。加载时暂停编辑，保存时按原哈希写回远端。离线、能力不足、内容截断、缺哈希或冲突时正文降为只读。复验时在远端另改同一文件，核实保存会报告冲突并保留本地修改。
+- **CodexHost**。[文件通道](../../src/main/codexhost/codexhost-remote-provider.ts#L64-L75)固定只读，切到源码也不能直接写回。远端 Agent 的操作另按该会话授权。
 
-以上是产品方向，不代表所有格式和 AI 交互已经实现。实际完成度以本文的格式表和各专项规格为准。
-
-## 当前技术基础
-
-```
-Workbench Editor Tab
-├── Tiptap / ProseMirror
-│   ├── Markdown 解析与序列化
-│   ├── 常用富文本扩展
-│   └── 撤销与重做
-├── EditorStore
-│   ├── Markdown 文本
-│   ├── dirty 与 loading
-│   ├── 工作台恢复草稿
-│   └── Agent 更新队列
-├── 本地文件 IPC
-│   ├── UTF-8 读取
-│   └── 手动保存
-└── MCP EditorToolModule
-    ├── 全文写入、追加和首尾插入
-    ├── 全文读取
-    └── 保存请求
-```
-
-### 文件格式支持
-
-| 格式               | 当前编辑 | 当前预览     | 当前事实                                                                                      |
-| ------------------ | -------- | ------------ | --------------------------------------------------------------------------------------------- |
-| `.md`, `.markdown` | 支持     | 所见即所得   | 标准 Markdown 正文；本地附件使用同级可见 `<文件名>.assets/` 资源组，支持完整性检查与 ZIP 导出 |
-| `.docx`            | 不支持   | 只读内容预览 | 提取标题、段落、列表和表格，不支持保存回 DOCX                                                 |
-| `.pptx`            | 不支持   | 只读内容预览 | 按幻灯片提取标题和正文，不支持保存回 PPTX                                                     |
-| `.pdf`             | 不支持   | 支持         | 内嵌只读预览                                                                                  |
-| `.xlsx`            | 不支持   | 不支持       | 识别后明确降级                                                                                |
-| `.txt` 和代码文本  | 文本编辑 | 文本编辑     | 当前与 Markdown 共用编辑 Tab 路径，后续可独立文本编辑器                                       |
-
-## 当前数据流
-
-```
-文件系统 → 安全 IPC → Markdown 文本 → Tiptap / ProseMirror
-                                      ↑↓
-                                  用户编辑
-                                      ↓
-                              Markdown 序列化
-                                      ↓
-                           EditorStore → 手动保存
-```
+普通编辑经工作台草稿和保存链路写回，保留未保存提示。保存前核对磁盘或远端版本。手动保存、自动保存、切项目和重启时都要检查外部修改与冲突，不能靠清空草稿恢复。
 
 ## 当前用户能力
 
 - 在工作台 Tab 中打开 Markdown 和文本文件。
 - 使用基础富文本工具栏和 Markdown 快捷输入。
-- 手动保存文件并恢复未保存草稿。
+- 按[自动保存约定](document-autosave.md)或手动保存文件并恢复未保存草稿。
 - 让当前 Agent 会话读取、覆盖、追加或保存 Markdown。
 - 将 Markdown 转换为微信公众号兼容 HTML；预览、复制和保存共用同一文档级转换结果。
 - 微信转换会隐藏 CCLink 文档元数据和有效 YAML frontmatter，不修改原 Markdown。
@@ -77,63 +26,27 @@ Workbench Editor Tab
 - 保存的 HTML 可离线携带已内嵌图片。复制到公众号会携带同一 HTML 和图片数据，但微信后台
   是否接受、压缩或重新上传图片由微信编辑器决定，粘贴后仍需人工检查。
 
-Markdown S 级保持单一所见即所得文档体验，只支持明确列出的常用 Markdown。完整图片和表格交互、保存冲突以及选区带行号发送到会话已完成。本地与远程 Markdown 共用 Mermaid 图表预览，点击编辑仅对可写正文开放。Frontmatter、原始 HTML、MDX、公式、脚注和 directives 不在首轮范围。AI 行内改写、翻译、续写等能力属于后续专项。
+Markdown S 级保持单一所见即所得文档体验，只支持明确列出的常用 Markdown。完整图片和表格交互、保存冲突以及选区带行号发送到会话已完成。本地与远程 Markdown 共用 Mermaid 图表预览，点击编辑仅对可写正文开放。公式等结构按[正文规格](markdown-wysiwyg.md)核对，复杂结构保留源码。AI 行内改写、翻译、续写等能力属于后续专项。
 
 ## MCP 工具集成 ✅ 已实现
 
-Agent 通过 `EditorToolModule`（`src/main/mcp/modules/editor/index.ts`）操作编辑器，共 **6 个工具**。
+Agent 通过 `EditorToolModule`（`src/main/mcp/modules/editor/index.ts`）操作编辑器，共 **8 个工具**。
 写入、追加和插入由主进程直接写入并回读校验目标文件；读取当前活跃编辑器和请求保存仍通过有界
 IPC 请求/响应完成：
 
 | 工具            | 说明                                                      |
 | --------------- | --------------------------------------------------------- |
-| `editor_write`  | 将 Markdown 写入编辑器（替换全部内容），无 Tab 时自动创建 |
+| `editor_mkdir` | 在本地工作空间递归创建目录，遇到同名文件拒绝 |
+| `editor_move` | 移动或改名，同名和未保存草稿拒绝，Markdown 附件随迁 |
+| `editor_write`  | 必传 `filePath` 和完整 `content`，按磁盘版本写入并校验。脏稿、未解决的冲突或写入期间版本变化均拒绝。成功返回 `persisted`、`verified`、路径和字节数，不创建 Tab |
 | `editor_append` | 在文档末尾追加 Markdown                                   |
 | `editor_insert` | 在指定位置（start/end）插入 Markdown                      |
 | `editor_read`   | 读取当前编辑器的 Markdown 内容                            |
 | `editor_list`   | 列出本地目录中的文件和子目录                              |
 | `editor_save`   | 保存当前编辑器内容到磁盘（需已关联文件路径）              |
 
-**数据流**：`editor_write/append/insert` → 主进程文件服务写入并回读校验；无明确文件路径的
-`editor_read` → `editor:readRequest/readResponse`；`editor_save` → `editor:saveRequest/saveResult`。
+**数据流**：`editor_write`、`editor_append`、`editor_insert` → 主进程文件服务写入并回读校验；无明确文件路径的
+`editor_read` → `editor:readRequest` / `editor:readResponse`，`editor_save` → `editor:saveRequest` / `editor:saveResult`。
 read/save 订阅允许 Markdown 与源码编辑器等 consumer 并存；每个 disposer 只移除自身 handler，后
 订阅不会替换已有订阅。
-历史 `editor:contentUpdate/contentUpdateAck` 没有 main 生产者，已作为死接口删除，不再作为产品能力
-或 renderer API 对外声明。
-
-## 开发任务拆解
-
-### 已有基础
-
-- [x] Tiptap 集成到 Workbench Tab 系统
-- [x] 基础格式工具栏（标题、强调、列表、引用、代码块）
-- [x] Markdown 快捷输入支持
-- [x] 文件读写（.md 文件）
-- [x] 手动保存和工作台恢复草稿
-- [x] editor-store
-- [x] Agent 全文读取、覆盖、追加和保存
-
-### Markdown S 级
-
-产品边界、支持范围、选区行号引用、保存安全和里程碑统一见
-`docs/features/markdown-wysiwyg.md`，本文不重复维护第二套清单。
-
-### 后续 AI 写作辅助
-
-- [ ] AI 续写 Extension
-- [ ] AI 改写（选中 → 改写）
-- [ ] AI 翻译
-- [ ] AI 总结
-- [ ] 选区内联生成结果的接受、拒绝和逐段应用交互
-
-### MCP + 分享集成
-
-- [x] EditorToolModule（Agent 操作编辑器，5 个工具）
-- [ ] 官方构建中的文档消息分享（不属于 OSS 默认路径）
-- [ ] 官方构建中从消息打开文档（不属于 OSS 默认路径）
-
-### 高级功能（后续）
-
-- [ ] AI 生成大纲
-- [ ] AI 一键排版
-- [ ] 协同编辑（Yjs）
+旧的内容广播机制已退役，写入结果以文件服务回读为准。

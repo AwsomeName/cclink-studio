@@ -116,7 +116,7 @@ Browser runtime 是可选能力：reconcile IPC 不可用或失败时记录诊�
 
 后续复验确认固定测试邮箱连续查询时可三次均停在 identifier，而独立对照仍完成账号校验。为避免固定不存在账号触发 Google 缓存或节流，每个认证子进程改用唯一的 `example.com` 测试邮箱；成功条件保持不变。
 
-S3.2a 提交为 `d81c21b`，认证门禁修复为 `bd841a8`。当前工作树和全新 detached worktree `/tmp/cclink-studio-s3-ipc-verify.6aEmjj` 均通过 139 个测试文件/828 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 和工作树干净。GitHub Actions run `29805001919` 在 `bd841a8` 完成且结论为 `success`。S3.2a 已关闭，S3.2b 继续。
+S3.2a 提交为 `d81c21b`，认证门禁修复为 `bd841a8`。当前工作树和全新 detached worktree `evidence-007` 均通过 139 个测试文件/828 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 和工作树干净。GitHub Actions run `29805001919` 在 `bd841a8` 完成且结论为 `success`。S3.2a 已关闭，S3.2b 继续。
 
 ### S3.2b1 验收
 
@@ -128,7 +128,7 @@ S3.2a 提交为 `d81c21b`，认证门禁修复为 `bd841a8`。当前工作树和
 
 当前工作树 `pnpm verify` 通过 140 个测试文件/832 项测试，standalone 24/24 与严格认证 smoke 通过。S3.2b1 仍需在提交后完成 detached 和远端 CI 复验，且不代表其他 IPC 域已经迁移。
 
-S3.2b1 实现提交为 `1eb10c1`，认证探针稳定化提交为 `995f747`。全新 detached worktree `/tmp/cclink-studio-s3-contract-verify.3PsEAj` 从 `995f747` 完成锁定安装并通过相同门禁，HEAD 和工作树干净；GitHub Actions run `29805753076` 成功。S3.2b1 已关闭，下一批迁移带参数 contract。
+S3.2b1 实现提交为 `1eb10c1`，认证探针稳定化提交为 `995f747`。全新 detached worktree `evidence-008` 从 `995f747` 完成锁定安装并通过相同门禁，HEAD 和工作树干净；GitHub Actions run `29805753076` 成功。S3.2b1 已关闭，下一批迁移带参数 contract。
 
 ### S3.2b2 验收
 
@@ -142,7 +142,7 @@ S3.2b1 实现提交为 `1eb10c1`，认证探针稳定化提交为 `995f747`。�
 
 首次 standalone 复验发现 renderer preload 未暴露 `window.cclinkStudio`，local smoke 失败 8/9。根因是最初把 Zod parser 与 preload 客户端定义放在同一模块，sandbox preload 产物因此产生 `require("zod")`。修复后轻量 definition 与 runtime parser binding 分层，preload 产物由 31.60 kB 回落到 26.62 kB 且不再外部加载 Zod；对应源码边界测试防止回退。
 
-S3.2b2 实现提交为 `bcaadc9`。当前工作树与全新 detached worktree `/tmp/cclink-studio-s3-contract2-verify.ejGI7y` 均通过 `pnpm verify`（140 个测试文件/836 项测试）、standalone 24/24 与严格认证 smoke，detached HEAD 和工作树干净；GitHub Actions run `29807348621` 的 `verify` 与 `smoke` job 均成功。S3.2b2 已关闭，下一批迁移 FS、Agent 与 Browser contract。
+S3.2b2 实现提交为 `bcaadc9`。当前工作树与全新 detached worktree `evidence-009` 均通过 `pnpm verify`（140 个测试文件/836 项测试）、standalone 24/24 与严格认证 smoke，detached HEAD 和工作树干净；GitHub Actions run `29807348621` 的 `verify` 与 `smoke` job 均成功。S3.2b2 已关闭，下一批迁移 FS、Agent 与 Browser contract。
 
 ### S3.2b3 验收
 
@@ -154,7 +154,7 @@ S3.2b2 实现提交为 `bcaadc9`。当前工作树与全新 detached worktree `/
 - [x] 测试覆盖 definition/parser 完整对应、参数个数、NUL 路径、watch UUID 和非法参数不进入 FileService。
 - [x] 当前工作树、全新 detached worktree 和远端 CI 门禁通过。
 
-S3.2b3 实现提交为 `34af454`。当前工作树与全新 detached worktree `/tmp/cclink-studio-s3-fs-contract-verify.XhPvTp` 均完成 `pnpm install --frozen-lockfile` 后通过 `pnpm verify`（140 个测试文件/838 项测试）、standalone 24/24 与严格认证 smoke；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 和工作树干净，临时 worktree 已清理。GitHub Actions run `29808826150` 的 `verify` 与 `smoke` job 均成功。S3.2b3 已关闭，下一批迁移 Agent 与 Browser contract。
+S3.2b3 实现提交为 `34af454`。当前工作树与全新 detached worktree `evidence-010` 均完成 `pnpm install --frozen-lockfile` 后通过 `pnpm verify`（140 个测试文件/838 项测试）、standalone 24/24 与严格认证 smoke；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 和工作树干净，临时 worktree 已清理。GitHub Actions run `29808826150` 的 `verify` 与 `smoke` job 均成功。S3.2b3 已关闭，下一批迁移 Agent 与 Browser contract。
 
 ### S3.2b4 验收
 
@@ -166,7 +166,7 @@ S3.2b3 实现提交为 `34af454`。当前工作树与全新 detached worktree `/
 - [x] 测试覆盖 definition/parser 完整对应、重载参数、可选 conversation、权限结果及凭证 URL 非法配置。
 - [x] 当前工作树、全新 detached worktree 和远端 CI 门禁通过。
 
-S3.2b4 实现提交为 `8a27c90`。当前工作树与全新 detached worktree `/tmp/cclink-studio-s3-agent-contract-verify.Vzd01q` 均完成锁定安装后通过 `pnpm verify`（140 个测试文件/839 项测试）、standalone 24/24、严格认证 smoke 和 preload 无 Zod 产物检查；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 和工作树干净，临时 worktree 已清理。GitHub Actions run `29810751046` 成功。S3.2b4 已关闭，下一批迁移 Browser contract。
+S3.2b4 实现提交为 `8a27c90`。当前工作树与全新 detached worktree `evidence-011` 均完成锁定安装后通过 `pnpm verify`（140 个测试文件/839 项测试）、standalone 24/24、严格认证 smoke 和 preload 无 Zod 产物检查；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 和工作树干净，临时 worktree 已清理。GitHub Actions run `29810751046` 成功。S3.2b4 已关闭，下一批迁移 Browser contract。
 
 ### S3.2b5 验收
 
@@ -178,7 +178,7 @@ S3.2b4 实现提交为 `8a27c90`。当前工作树与全新 detached worktree `/
 - [x] 测试覆盖 definition/parser 完整对应、可选参数、非法协议、缩放上限、空任务目标及多余参数。
 - [x] 当前工作树、全新 detached worktree 和远端 CI 门禁通过。
 
-S3.2b5 实现提交为 `dee51b6`。当前工作树与全新 detached worktree `/tmp/cclink-studio-s3-browser-contract-verify.X9hh7Z` 均完成锁定安装后通过 `pnpm verify`（140 个测试文件/840 项测试）、standalone 24/24、严格认证 smoke 和 preload 无 Zod 产物检查；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 和工作树干净，临时 worktree 已清理。GitHub Actions run `29812695777` 成功。S3.2b5 与 S3.2 已关闭，下一工作包为 S3.3 项目切换资源解绑。
+S3.2b5 实现提交为 `dee51b6`。当前工作树与全新 detached worktree `evidence-012` 均完成锁定安装后通过 `pnpm verify`（140 个测试文件/840 项测试）、standalone 24/24、严格认证 smoke 和 preload 无 Zod 产物检查；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 和工作树干净，临时 worktree 已清理。GitHub Actions run `29812695777` 成功。S3.2b5 与 S3.2 已关闭，下一工作包为 S3.3 项目切换资源解绑。
 
 ## 当前门禁证据
 
@@ -188,7 +188,7 @@ S3.2b5 实现提交为 `dee51b6`。当前工作树与全新 detached worktree `/
 - `pnpm smoke:standalone`：local 9/9、UI 6/6、workflow 5/5、restore 4/4。
 - `CCLINK_AUTH_SMOKE_REQUIRE_GOOGLE=1 pnpm smoke:auth-window`：Profile Cookie/localStorage 跨进程持久化通过；干净认证进程到达 Google account validation，CDP 对照被识别为不安全浏览器。
 
-提交 `3030828` 的全新 detached worktree `/tmp/cclink-studio-s3-verify.7gwcNm` 完成 `pnpm install --frozen-lockfile` 后通过相同三组门禁，HEAD 与工作树均干净。GitHub Actions push run `29804363879` 在同一提交上完成且结论为 `success`。
+提交 `3030828` 的全新 detached worktree `evidence-013` 完成 `pnpm install --frozen-lockfile` 后通过相同三组门禁，HEAD 与工作树均干净。GitHub Actions push run `29804363879` 在同一提交上完成且结论为 `success`。
 
 2026-07-21 S3.2b2 最新证据：实现提交 `bcaadc9` 在当前工作树和全新 detached worktree 均通过 140 个测试文件/836 项测试、standalone 24/24 与严格认证 smoke；远端 CI run `29807348621` 成功。下一阻断项仍是 FS、Agent、Browser contract 和 S3.3 项目切换资源解绑。
 
@@ -198,7 +198,7 @@ S3.2b5 实现提交为 `dee51b6`。当前工作树与全新 detached worktree `/
 
 2026-07-21 S3.2b5 最新证据：实现提交 `dee51b6` 在当前工作树和全新 detached worktree 均通过 140 个测试文件/840 项测试、standalone 24/24、严格认证 smoke 和 preload 无 Zod 产物检查；远端 CI run `29812695777` 成功。S3.2 已关闭，S3 的剩余阻断项为 S3.3 项目切换资源解绑。
 
-2026-07-21 S3.3 最新证据：实现提交 `57f1ed2` 在当前工作树与全新 detached worktree `/tmp/cclink-studio-s3-workspace-verify.Imu5cl` 均通过 `pnpm verify`（141 个测试文件/845 项测试）、standalone 24/24 和严格认证 smoke；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 与工作树干净，GitHub Actions run `29814488957` 成功。S3.1-S3.3 全部关闭，S3 完成。
+2026-07-21 S3.3 最新证据：实现提交 `57f1ed2` 在当前工作树与全新 detached worktree `evidence-014` 均通过 `pnpm verify`（141 个测试文件/845 项测试）、standalone 24/24 和严格认证 smoke；Profile Cookie/localStorage 跨进程保持成功，clean 与 automation-controlled 探针到达 Google account validation。detached HEAD 与工作树干净，GitHub Actions run `29814488957` 成功。S3.1-S3.3 全部关闭，S3 完成。
 
 ## 拷问
 

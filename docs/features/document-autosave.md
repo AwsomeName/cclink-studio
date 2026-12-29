@@ -77,6 +77,6 @@ Markdown 的保存、等待自动保存、保存中、已保存、错误重试�
 
 隔离真实 Electron 的 A1–A10 及新增布局检查通过：等待自动保存与已保存共用固定区域，
 正文 y 坐标不变，保存区域边界相同；真实只读目录失败后可重试原内容，重启恢复通过。
-证据：`/Users/apple/.cclink-command-commit-RVGy9M/autosave-evidence/results.json`。
+证据：`~/.cclink-command-commit-RVGy9M/autosave-evidence/results.json`。
 附带的定时任务草稿评估仍为 `taskDraftPreserved: false`，与此前已记录缺陷一致；
 本轮没有修改任务表单，也没有把 Markdown 通过扩大成全部 Tab 的草稿闭环。

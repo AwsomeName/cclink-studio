@@ -15,6 +15,7 @@
 }
 .browser-automation-choice [role='group'] {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
 }
 .browser-automation-choice [aria-pressed='true'] {
@@ -23,11 +24,16 @@
 }
 .browser-automation-settings > p {
   margin: 8px 0 0;
-  color: var(--warning, #c68d32);
+  color: var(--text-primary);
 }
 .browser-automation-change {
   margin-top: 10px;
   padding: 10px 12px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-radius: 6px;
+}
+
+.browser-automation-choice [aria-pressed='true'],
+.browser-automation-change .settings-description {
+  color: var(--text-primary);
 }

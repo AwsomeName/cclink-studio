@@ -31,7 +31,7 @@ Session 重启恢复、停止后继续发送，以及 Claude Code 备选入口�
 | 拒绝原生命令及补丁删除 | 请求进入 Studio 权限 broker，被拒绝后测试文件仍存在               |
 
 UI 证据目录：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-codex-ui-uJC9Ly`。
+`evidence-044`。
 包含 `result.json`、`codex-read.png`、`claude-choice.png` 和重启前后测试事件。
 Claude 回归见 [Claude 登录隔离](claude-auth-isolation.md)。
 
@@ -78,7 +78,7 @@ Codex 自己使用本机文件登录和模型配置，并保存原生 Session。
   同时补测替代认证拒绝、默认模式删除确认，以及真实目录和符号链接路径边界。
 - 复查后 96 项受影响测试通过，真实后端 smoke 3 项通过；真实 Electron 的默认选择、读写、
   同一原生 Session 重启恢复、停止再发送与 Claude 备选均再次通过。窗口证据目录：
-  `/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-codex-ui-dsSnUc`。
+  `evidence-045`。
 
 ### DeepSeek 备用配置交叉验收
 
@@ -121,7 +121,7 @@ Codex 版本未经本轮真实验收。权限策略返回值与 MCP 隔离在每
 4. 停止正在输出的回复，再发送消息；取消状态及后续回复均正常。
 
 真实窗口 smoke 全部通过，证据目录：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-codex-ui-Eovkeg`，包含截图、事件与
+`evidence-046`，包含截图、事件与
 `result.json`。这是源码构建的验收结果；本次未发布或替换用户已安装的 0.1.136。
 
 工程验证：6 项代理用例（其中 2 项使用真实 app-server 与 ToolHost、无模型调用）、12 项
@@ -161,7 +161,7 @@ CCLINK_CODEX_REAL_SMOKE=1 pnpm exec vitest run src/main/agent-core/backends/code
    后立即重发读取 `marker.md` 的请求：同一会话实际调用 `editor_read` 并返回文件标记。
 
 以上在 `593dbdf0` 加本轮源码修复的独立工作树中通过。证据目录：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-codex-routing-SIkZBu`，
+`evidence-047`，
 包含 `result.json`、`native-default.png`、`acp-failed.png` 和 `acp-recovered.png`。
 未发布新版本，未替换用户安装的 0.1.137，不能宣称其安装版已修复。
 

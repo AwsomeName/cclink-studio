@@ -9,7 +9,7 @@
 - CodexHost 0.37.1，安装在隔离前缀，数据放在独立 `--data` 目录，监听 `127.0.0.1:4410`。
 - 鉴权：Bearer token 取自数据目录下的 `web/auth.json`，全程未打印。
 - Harness：Codex（ready）、Antigravity（ready）。Claude Code 显示 unavailable（`loadTimeout`），原因是本机未装 CLI，本次没有测。
-- 测试结束后已经停掉全部进程，删除安装前缀、数据目录、测试新建的 `~/.codexhost`，以及无项目会话建出的 `~/Documents/Codex/2026-12-06/studio-probe`。原生 Codex 线程记录留在本机 Codex 状态中，没有动。
+- 测试结束后已经停掉全部进程，删除安装前缀、数据目录、测试新建的 `~/.codexhost`，以及无项目会话建出的 `/example/projects/probe`。原生 Codex 线程记录留在本机 Codex 状态中，没有动。
 
 ## 结果
 

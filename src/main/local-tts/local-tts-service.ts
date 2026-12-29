@@ -13,6 +13,7 @@ import type { TtsEngine } from './tts-engine'
 import { speechSegments, speechText } from './tts-text'
 
 export interface LocalTtsDependencies {
+  onChanged?(): void
   resource(): RuntimeResourceStatus | null
   install(): Promise<{ success: boolean; error?: string }>
   createEngine(): Promise<TtsEngine>
@@ -291,8 +292,14 @@ export class LocalTtsService {
     this.state.audioKey = null
     this.filling = null
   }
+  resourceChanged(): void {
+    this.changed()
+  }
+
   private changed(): void {
+    if (this.disposed) return
     this.state.revision += 1
+    this.deps.onChanged?.()
   }
   private fail(code: string, message: string): TtsResult {
     this.invalidate()

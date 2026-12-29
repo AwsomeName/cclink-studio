@@ -109,7 +109,7 @@ Draft documents, operate real web portals, prepare video storyboards, and run ob
 - **Dual-Mode Markdown & Local Office/PDF Previews**: Tiptap WYSIWYG + CodeMirror 6 source editing with autosave, external-edit conflict protection, local images, and AI illustrations; read-only previews for PDF, Word, Excel, and PPTX; voice input and offline Kokoro TTS.
 - **Embedded Chromium & Isolated Account Catalog**: Per-account isolated browser sessions—sign in normally and save the live session in place without relogging; detach tabs into separate windows; on-demand Playwright automation runs strictly inside visible tabs.
 - **Observable Publishing & Video Projects**:
-  - _Article Publishing_: `WebAffair` acts as single state owner driving receipt-verified steps (account check → draft SHA check → body fill → zero-broken-image verification → remote draft save → human release confirmation → live URL check), plus restart recovery, physical Android app delivery, and read-only publication metrics (_note: the observable step protocol and draft verification have landed; full public-release loops across platforms are being accepted batch-by-batch on live accounts_).
+  - _Article Publishing_ — The upper sidebar action creates a draft-only task for CSDN or Zhihu. The lower action opens [direct publishing for seven platforms](docs/features/article-platform-publishing.md#用户入口). Submission requires a valid adapter pack, the matching account and authorization for that article. `WebAffair` tracks content and image checks, saving, dispatch, recovery and the public result for each platform.
   - _Promotional Video_: Generates voiceover/storyboard projects and binds media assets from manuscripts (_pay-per-call confirmation for cloud video providers and local FFmpeg MP4 export pipelines are wired in code; current product polish prioritizes the voiceover-first loop_).
 - **Real Terminal, Data, Cloudflare & Physical Android**: Built-in `node-pty` terminal linked to chat code blocks (jump in whenever a command awaits interactive input), bottom-left Git status/diff/private sync, read-only local data queries, linked Cloudflare Worker / Pages / D1 status & log inspection (with reviewed deploys and rollbacks for Workers wired to protected GitHub Actions workflows), and physical USB/Wi-Fi Android device control.
 
@@ -133,7 +133,7 @@ Adapt the workbench to your domain and business workflow instead of forcing your
 
 ### 5. One-Person Company (OPC) Hub, Project Bots & Multi-Backend Compute Slots
 
-Four pinned topbar spaces—**My Space**, **My Company**, **Project Management**, and **Hosts**—share the exact same workspace activation, session binding, and state-recovery core as your project tabs while keeping data strictly isolated.
+Five fixed workspaces, including Studio Settings and four pinned topbar entries—**My Space**, **My Company**, **Project Management**, and **Hosts**—share the exact same workspace activation, session binding, and state-recovery core as your project tabs while keeping data strictly isolated.
 
 ![CCLink Studio OPC Company Hub and multi-backend compute slot menu UI: real blocker overview, 4 pending monthly ledger items, Bot decision card, and isolated AI compute slots](docs/images/readme/feature-opc-slots-en.png)
 
@@ -174,7 +174,7 @@ Download the latest `cclink-studio-<version>-arm64.dmg` from [GitHub Releases](h
 
 ### Option B: Run from Source (4 Commands)
 
-**Requirements**: `macOS 13+` · `Node.js 20+` · `pnpm 11` (enable `corepack` to match `packageManager: pnpm@11.5.0` automatically, or use `pnpm 9+`)
+**Requirements**: `macOS 13+` · `Node.js 22` · `pnpm 11` (enable `corepack` to match `packageManager: pnpm@11.5.0` automatically)
 
 ```bash
 git clone https://github.com/AwsomeName/cclink-studio.git

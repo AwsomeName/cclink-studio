@@ -1,10 +1,12 @@
 # CodexHost 的远程项目能力与“本地项目借远程算力”（2026-12-06）
 
+> 历史调查，旧接口及本地借算力设想不代表现行授权。见[当前限制](../features/codexhost-integration.md)。
+
 > 起因：用户问“本地会话有本地项目路径，CodexHost 能不能让远程算力位计算、和远程项目路径全部解耦”，并指出 CodexHost 宣称有这个能力。
 >
 > 做法：
 >
-> - Claude 读 GitHub `BytePioneer-AI/codex-host` main 分支的公开文档（README、`docs/product/multi-remote-peers.md`、`docs/architecture/{host-client-channel,external-clients,delegation-worktrees}.md`、`docs/product/standalone-web.md`）；
+> - Claude 阅读上游 CodexHost 的 README、多主机、客户端通道、外部客户端、工作树委派和独立 Web 文档。
 > - 把原文摘录交给 agy 独立分析，两边结论一致。
 >
 > 没有读 CodexHost 源码，也没有实机验证。本文只是调研结论，不授权开发。
@@ -18,7 +20,7 @@
 2. **公开文档里没有找到“按单个会话注入 MCP”或“关闭 Harness 自带工具”。** 所以“远程只负责思考，工具回到本机执行”目前没有依据。要最终下结论，得读源码。
 3. **CodexHost 确实有完整的远程项目能力，值得兼容。**
 4. **CodexHost 支持“无项目会话”（`projectlessWorkspace`）。**
-   - 调用 `thread/start` 时不传 `cwd`，执行的 Host 会自动建一个目录 `~/Documents/Codex/<日期>/<名称>/`；
+   - 调用 `thread/start` 时不传 `cwd`，执行的 Host 会自动建一个目录 `示例文档目录/Codex/<日期>/<名称>/`；
    - 用户不用选远程路径，但 Agent 看不到本机代码；
    - 它写的文件落在那台电脑的这个目录里，补丁要回到本机再应用。
 

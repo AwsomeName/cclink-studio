@@ -81,7 +81,7 @@ describe('remote Mac screenshot shortcut', () => {
     test.reply.resolve('unsupported')
     await test.reply.promise
     expect(test.sendKey).not.toHaveBeenCalled()
-    expect(test.report).toHaveBeenCalledWith('这台 Mac 未提供图片剪贴板。')
+    expect(test.report).toHaveBeenCalledWith('这台 Mac 未提供共享剪贴板，未粘贴。')
     test.dispose()
   })
 

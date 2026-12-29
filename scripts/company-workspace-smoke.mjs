@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { mkdtemp, mkdir, realpath, writeFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -90,9 +91,7 @@ async function until(operation, predicate, description) {
 }
 /** Company pages live in the activity bar's 公司经营 group; 项目首页 is the project sidebar entry. */
 async function companyNav(label) {
-  const bar = page.locator(`.activity-bar-icon[aria-label="${label}"]`)
-  if (await bar.count()) return bar.first().click()
-  return page.getByRole('button', { name: label, exact: true }).first().click()
+  return selectCapability(page, label === '项目首页' ? '默认能力' : label)
 }
 async function launch() {
   app = await _electron.launch({
@@ -405,7 +404,7 @@ try {
   await companyNav('项目首页')
   await page.getByRole('button', { name: '关闭公司视图', exact: true }).click()
   await page.getByRole('heading', { name: '启用公司视图', exact: true }).waitFor()
-  await page.getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await page.locator('.sidebar').waitFor()
   pass('关闭公司视图后本地文件能力继续可用')
   console.log(JSON.stringify({ runDir, results }, null, 2))

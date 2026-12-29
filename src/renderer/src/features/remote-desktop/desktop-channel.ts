@@ -14,6 +14,10 @@ export class DesktopChannel {
   onrefused: ((reason: Extract<DesktopOpenResult, { ok: false }>['reason']) => void) | null = null
   private readonly api = window.cclinkStudio.remoteDesktop
   private pointerMessages?: Uint8Array[]
+  private sends = 0
+  get sendCount(): number {
+    return this.sends
+  }
   constructor(private readonly input: DesktopConnection) {}
   async start(onOpened?: () => void): Promise<void> {
     const id = this.input.sessionId
@@ -48,6 +52,7 @@ export class DesktopChannel {
       this.pointerMessages.push(bytes.slice())
       return
     }
+    this.sends++
     void this.api
       .write(this.input.sessionId, bytes)
       .then((ok) => {
@@ -55,8 +60,8 @@ export class DesktopChannel {
         console.warn('[RemoteDesktop] write rejected by main process; closing channel')
         this.close()
       })
-      .catch((error) => {
-        console.warn('[RemoteDesktop] write failed; closing channel', String(error))
+      .catch(() => {
+        console.warn('[RemoteDesktop] write failed; closing channel')
         this.close()
       })
   }

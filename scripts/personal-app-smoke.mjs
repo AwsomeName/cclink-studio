@@ -1,5 +1,5 @@
 // Run after electron-vite build. All fixture edits take place in an isolated personal workspace.
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, rename, realpath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -84,7 +84,10 @@ const launch = async () => {
   page.on('pageerror', (e) => console.error('renderer', e.message.slice(0, 180)))
 }
 const button = (name) => page.getByRole('button', { name, exact: true }).first()
-const click = async (name) => button(name).click()
+const click = async (name) =>
+  ['个性化', '今天', '日记', '主页', '同步'].includes(name)
+    ? selectCapability(page, name)
+    : button(name).click()
 const settings = async () => {
   if (!(await page.locator('.space-settings').isVisible())) await click('个性化')
 }

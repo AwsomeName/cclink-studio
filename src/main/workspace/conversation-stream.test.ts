@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { CONVERSATION_CHUNK_BYTES as size } from '../../shared/ipc/workspace-state'
 import { conversationJsonParts } from '../../shared/conversation-json'
 import { ConversationChunks } from './conversation-chunks'
-import { readConversationJson } from './conversation-json-file'
+import { ConversationText, readConversationJson } from './conversation-json-file'
 import {
   conversationFilePath,
   readConversationBody,
@@ -357,3 +357,49 @@ it('keeps long object keys intact after many small string values fill the inline
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it('perf D2 measures independent cold and hot 16 MiB reads and verifies every deferred download', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-json-perf-'))
+  try {
+    const rawText = 'x'.repeat(16 * 1024 * 1024)
+    const json = JSON.stringify({ conversation: { id: 'c', messages: [{ rawText }] } })
+    const samples = []
+    for (let round = 0; round < 5; round++) {
+      const path = join(dir, String(round))
+      await writeFile(path, json)
+      const fields: ConversationText[] = []
+      for (let pass = 0; pass < 3; pass++) {
+        const handle = await open(path, 'r')
+        try {
+          const read = vi.spyOn(handle, 'read')
+          const start = performance.now()
+          const cpu = process.threadCpuUsage()
+          const value = (await readConversationJson(handle, path, true)) as {
+            conversation: { messages: { rawText: ConversationText }[] }
+          }
+          const { user, system } = process.threadCpuUsage(cpu)
+          const ms = performance.now() - start
+          // FileHandle.read has multiple overloads. The parser uses the positional one.
+          const calls: readonly unknown[][] = read.mock.calls
+          const indexed = calls[0]![2] === 1024 * 1024
+          expect(calls.reduce((sum, call) => sum + Number(call[2]), 0)).toBe(json.length)
+          samples.push({ pass, indexed, cpu: (user + system) / 1000, ms })
+          fields.push(value.conversation.messages[0]!.rawText)
+          read.mockRestore()
+        } finally {
+          await handle.close()
+        }
+      }
+      for (const field of fields) {
+        const pieces: string[] = []
+        for await (const batch of ConversationText.download([field]))
+          for (const part of batch.parts) pieces.push(part.text)
+        expect(pieces.join('') === rawText).toBe(true)
+      }
+    }
+    console.info('perf D2', JSON.stringify(samples))
+    expect(samples.filter((sample) => sample.indexed)).toHaveLength(0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 60000)

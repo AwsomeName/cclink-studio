@@ -76,6 +76,11 @@ export class WorkspaceMemoryIndex {
     this.watcher = undefined
     this.dirty.clear()
   }
+  recordPoll(at: number) {
+    // A gap during backoff must survive subsequent polls until the next rebuild.
+    if (at - this.lastCheck > 180000) this.invalid = true
+    this.lastCheck = at
+  }
   private change(path: string, rename: boolean) {
     if (this.invalid || this.stopped) return
     const name = relative(this.root, path).split(sep).join('/')
@@ -138,13 +143,9 @@ export class WorkspaceMemoryIndex {
       }
       this.watcher = watcher
     }
-    const rebuild =
-      check.manual ||
-      this.invalid ||
-      this.owner !== sources.ownerKey ||
-      check.at - this.lastCheck > 180000
+    this.recordPoll(check.at)
+    const rebuild = check.manual || this.invalid || this.owner !== sources.ownerKey
     this.owner = sources.ownerKey
-    this.lastCheck = check.at
     const changes = this.dirty
     this.dirty = new Map()
     this.invalid = !this.watcher
@@ -157,6 +158,7 @@ export class WorkspaceMemoryIndex {
     )
       return this.cachedRows
     try {
+      this.warned = false
       if (rebuild) {
         this.documents = { documents: new Map() }
         this.tasks.clear()
@@ -201,8 +203,7 @@ export class WorkspaceMemoryIndex {
             if (rename)
               for (const key of this.tasks.keys())
                 if (key.startsWith(path + sep)) this.tasks.delete(key)
-            if (valid && meta.isFile() && matches(name) && this.tasks.size < 5000)
-              this.tasks.set(path, null)
+            if (valid && meta.isFile() && matches(name)) this.addTask(path)
           } else if (rename) {
             for (const key of this.tasks.keys())
               if (key.startsWith(path + sep)) this.tasks.delete(key)
@@ -248,20 +249,34 @@ export class WorkspaceMemoryIndex {
     }
   }
 
+  private addTask(path: string) {
+    if (this.tasks.size < 5000 || this.tasks.has(path)) this.tasks.set(path, null)
+    else this.warnLimit()
+  }
+
+  private warned = false
+  private warnLimit() {
+    if (!this.warned) console.warn('项目记忆：任务列表不完整，已达到扫描上限')
+    this.warned = true
+  }
+
   private async scan(files: FileService, path: string, check: MemoryCheck, signal: AbortSignal) {
     const found = await scanTaskFiles(
       files,
       path,
       matches,
       (warning) => {
+        if (warning.includes('扫描上限')) this.warnLimit()
         if (warning.includes('读取失败')) throw Error('工作目录读取不完整')
       },
       () => {
         signal.throwIfAborted()
         check.directories++
       },
+      { signal, prefetch: !check.manual },
     )
-    for (const name of found) if (this.tasks.size < 5000) this.tasks.set(name, null)
+    signal.throwIfAborted()
+    for (const name of found) this.addTask(name)
   }
 
   private async refreshReplies(sources: MemorySources, check: MemoryCheck, signal: AbortSignal) {

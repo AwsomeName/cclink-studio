@@ -1,4 +1,5 @@
 // Offline by default. --real-images uses the installed Codex login with synthetic data only.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -171,15 +172,14 @@ try {
   await session.pickDirectory(source)
   await page.locator('.project-hub').getByText('选择汇总目录').click()
   await page.locator('.hub-card').first().waitFor()
-  const tools = page.getByRole('group', { name: '项目管理工具' })
   const sidebar = page.locator('#workspace-sidebar')
   const nav = page.locator('[data-project-nav-button]')
-  await tools.getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await sidebar.getByRole('tree').waitFor()
   assert.equal(await nav.getAttribute('aria-label'), '返回项目导览')
   await nav.click()
   await sidebar.getByText('研发总览', { exact: true }).waitFor()
-  await tools.getByRole('button', { name: '搜索', exact: true }).click()
+  await selectCapability(page, '搜索')
   await sidebar.getByPlaceholder('搜索文件名和正文').fill('registry')
   await sidebar.getByRole('button', { name: '关闭面板' }).click()
   assert.equal(await nav.getAttribute('aria-label'), '收起项目导览')
@@ -200,7 +200,7 @@ try {
   assert.equal(initial.length, 1)
   assert.ok(!personal.includes(initial[0]))
   await page.locator('.hub-context').getByRole('button', { name: '收起', exact: true }).click()
-  await tools.getByRole('button', { name: '首页' }).click()
+  await selectCapability(page, '默认能力')
   const keepScope = page.getByRole('button', { name: '保留原范围' })
   if (await keepScope.isVisible()) await keepScope.click()
   await checkImages(true)
@@ -218,17 +218,17 @@ try {
         (el) => el.offsetWidth && el.value === '同一草稿',
       ).length === 2,
   )
-  await tools.getByRole('button', { name: '首页' }).click()
+  await selectCapability(page, '默认能力')
   await composer().nth(1).waitFor({ state: 'hidden' })
   console.log('PASS: open conversation in tab and share the same composer state')
   await composer().fill('研发草稿')
-  await page.locator('[data-capability="hub:projects"]').click()
+  await selectCapability(page, '项目')
   const header = page.locator('.hub-context')
   await header.getByRole('button', { name: '查看规则' }).click()
   await expectDraft('研发草稿')
   await header.getByRole('button', { name: '查看内容' }).click()
   await expectDraft('研发草稿')
-  await tools.getByRole('button', { name: '首页' }).click()
+  await selectCapability(page, '默认能力')
   await expectDraft('研发草稿')
   console.log('PASS: journal, rules and overview share one draft')
   await dock().getByRole('button', { name: '新建项目会话', exact: true }).click()

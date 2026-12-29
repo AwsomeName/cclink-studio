@@ -43,7 +43,7 @@
 
 ## 4. 文档校正与验证范围
 
-- [文档索引](../README.md)原先指向 12 月 13 日稿。[12 月 21 日网格稿](../design/work-modes-grid-b-2026-12-21/README.md)的 14 项是当轮样本。当前尺寸与 19 项顺序见[左侧导航](../features/unified-left-navigation.md)。旧截图与验收记录保留当时含义。
+- [文档索引](../README.md)原先指向 12 月 13 日稿。12 月 21 日网格中的 14 项仅为当轮样本。当前尺寸与 19 项顺序见[左侧导航](../features/unified-left-navigation.md)。旧截图与验收记录保留当时含义。
 - [工作模式](../features/work-modes.md)保留任务文件设计和历史决定。[自定义工作模式](../features/custom-work-modes.md)记录当前可做的结构化评审和比选。自由生成交互仍是独立提案。交办遵循 [ADR 0079](../decisions/0079-handoff-workbench.md)。
 - [侧栏测试辅助函数](../../scripts/sidebar-entry-lib.mjs)按名称猜「模式」或「更多」，[组件测试](../../src/renderer/src/components/activity-bar/ActivityBar.test.tsx)、[工作台](../../scripts/ui-smoke.mjs)、[自定义工作](../../scripts/custom-work-smoke.mjs)和[自定义空间](../../scripts/custom-workspace-smoke.mjs)脚本直接依赖旧菜单。实施时一起更新查找路径，保留对原业务结果的断言。
 - 实机回归还需覆盖 160、250、400px 下的导航和键盘操作、隐藏待确认工作、跨项目重启、从远程直达三个固定入口并返回、缺模板和断线恢复。已有[切换验收记录](../features/workspace-switch-isolation-plan.md)只支持其中已测的旧行为。

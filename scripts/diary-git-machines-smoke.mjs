@@ -2,6 +2,7 @@
 // My Space and syncs it to My Space's own Git address; machine B enters the same address in first
 // use and gets the diaries back, then a later update. Simulated data only; the only remote is a
 // bare repository inside the test folder.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -35,12 +36,7 @@ const launch = (s) =>
   s.launch({ HOME: s.home, CFFIXED_USER_HOME: s.home, CODEX_HOME: join(s.home, 'codex') })
 try {
   const result = {}
-  const nav = (page, name) =>
-    page
-      .locator('.workspace-sidebar-shell')
-      .getByRole('button', { name, exact: true })
-      .first()
-      .click()
+  const nav = (page, name) => selectCapability(page, name)
 
   // Machine A: an existing diary project; first use creates disabled built-in tasks, plus one more
   // shared task that another device must enable by itself.

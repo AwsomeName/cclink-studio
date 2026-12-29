@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import type { SaveWorkspaceSettings, WorkspaceSettingsSnapshot } from '@shared/workspace-settings'
 import type { RemoteStatus } from '@shared/remote-protocol'
-import { WorkspaceSettingsForm } from './WorkspaceSettingsForm'
+import { WorkspaceGitAcquire, WorkspaceSettingsForm } from './WorkspaceSettingsForm'
+import * as remoteGitAccess from '../project-sync/use-remote-git-access'
 import { useRemoteWorkspaceStatus } from './use-remote-workspace-status'
 
 const mockState = vi.hoisted(() => ({
@@ -39,7 +40,12 @@ const mockState = vi.hoisted(() => ({
     refresh: vi.fn(async () => {}),
     openOperationDialog: vi.fn(),
   },
+  openSettings: vi.fn(),
+  clone: vi.fn(),
+  pick: vi.fn(),
+  refreshFixedSpaces: vi.fn(),
   setPage: vi.fn(),
+  showHome: vi.fn(),
   showWorkspaceHome: vi.fn(),
   toastShow: vi.fn(),
   runProjectCommand: vi.fn(async () => {}),
@@ -62,7 +68,12 @@ vi.mock('../../stores/workspace-store', () => ({
   ),
 }))
 
+vi.mock('../../stores/app-page-store', () => ({
+  useAppPageStore: { getState: () => ({ openSettings: mockState.openSettings }) },
+}))
+vi.mock('./local-workspace-open', () => ({ cloneAndOpenWorkspace: mockState.clone }))
 vi.mock('./fixed-spaces-store', () => ({
+  refreshFixedSpaces: mockState.refreshFixedSpaces,
   useFixedSpacesStore: (sel: (s: typeof mockState.fixedSpaces) => unknown) =>
     sel(mockState.fixedSpaces),
 }))
@@ -79,6 +90,7 @@ vi.mock('../../components/common/Toast', () => ({
 
 vi.mock('./workspace-home-navigation', () => ({
   showWorkspaceHome: mockState.showWorkspaceHome,
+  showDefaultWorkspaceHome: mockState.showHome,
 }))
 
 vi.mock('./project-tools', () => ({
@@ -116,7 +128,7 @@ vi.mock('../techdaily/TechDailySettingsSection', () => ({
 }))
 
 vi.mock('./personal-diary-navigation', () => ({
-  useDiaryNavigation: { getState: () => ({ setPage: mockState.setPage }) },
+  useDiaryNavigation: { getState: () => ({ showHome: mockState.showHome }) },
 }))
 
 describe('WorkspaceSettingsForm', () => {
@@ -154,6 +166,7 @@ describe('WorkspaceSettingsForm', () => {
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
       workspaceState: { saveSettings },
       fs: { revealPath },
+      dialog: { showOpenDialog: mockState.pick },
       scheduledTasks: { list: vi.fn(async () => ({ success: true, tasks: [] })) },
     }
     node = document.createElement('div')
@@ -162,6 +175,11 @@ describe('WorkspaceSettingsForm', () => {
     mockState.workspace.generation = 1
     mockState.workspace.committing = false
     mockState.setPage.mockReset()
+    mockState.openSettings.mockReset()
+    mockState.clone.mockReset()
+    mockState.pick.mockReset()
+    mockState.refreshFixedSpaces.mockReset().mockResolvedValue(undefined)
+    mockState.showHome.mockReset()
     revealPath.mockReset()
     Object.assign(mockState.git, {
       loading: false,
@@ -427,7 +445,10 @@ describe('WorkspaceSettingsForm', () => {
     await render()
     expect(node.querySelector('select')!.value).toBe('electronics')
     expect(button('保存项目设置').disabled).toBe(true)
+    expect(node.textContent).toContain('有未保存修改')
     await act(async () => button('重新加载').click())
+    expect(mockState.workspace.refreshSettings).toHaveBeenCalledOnce()
+    expect(button('放弃修改')).toBeUndefined()
     expect(node.querySelector('select')!.value).toBe('general')
     await selectType('company')
     mockState.workspace.activeWorkspaceRef = localWorkspaceRef('/other')
@@ -435,6 +456,7 @@ describe('WorkspaceSettingsForm', () => {
     expect(node.querySelector('select')).toBeNull()
     local('/other')
     await render()
+    expect(button('放弃修改')).toBeUndefined()
     expect(node.querySelector('select')!.value).toBe('general')
   })
 
@@ -453,7 +475,7 @@ describe('WorkspaceSettingsForm', () => {
       })
       await render()
     }
-    expect(mockState.setPage).toHaveBeenCalledExactlyOnceWith('今天')
+    expect(mockState.showHome).toHaveBeenCalledExactlyOnceWith('/demo')
     expect(mockState.showWorkspaceHome).not.toHaveBeenCalled()
   })
 
@@ -470,7 +492,7 @@ describe('WorkspaceSettingsForm', () => {
     })
     await act(async () => button('保存项目设置').click())
     expect(mockState.toastShow).not.toHaveBeenCalled()
-    expect(mockState.setPage).not.toHaveBeenCalled()
+    expect(mockState.showHome).not.toHaveBeenCalled()
     expect(node.textContent).toContain('重新读取')
   })
 
@@ -529,4 +551,237 @@ describe('WorkspaceSettingsForm', () => {
     expect(node.querySelector('.workspace-settings-card-foot')).toBeNull()
     expect(node.textContent).toContain('设备离线')
   })
+
+  const editInput = (field: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const input = (label: string) =>
+    node.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+  const click = (name: string) => act(async () => button(name).click())
+  it('discards name, type and cached diary edits against the latest snapshot without IPC', async () => {
+    local()
+    await render()
+    expect(button('放弃修改')).toBeUndefined()
+    await editInput(input('项目显示名称'), '草稿')
+    expect(node.textContent).toContain('有未保存修改')
+    await selectType('diary')
+    const enable = () =>
+      act(async () => node.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    await enable()
+    const original = input('项目内日记目录').value
+    await editInput(input('项目内日记目录'), '待丢弃目录')
+    await enable()
+    expect(input('项目内日记目录')).toBeNull()
+    const snapshot = mockState.workspace.settingsSnapshot!
+    mockState.workspace.settingsSnapshot = {
+      ...snapshot,
+      revision: 'newer',
+      settings: { ...snapshot.settings, name: '外部更新' },
+    }
+    await render()
+    expect(button('保存项目设置').disabled).toBe(true)
+    expect(input('项目显示名称').value).toBe('草稿')
+    await click('放弃修改')
+    expect(input('项目显示名称').value).toBe('外部更新')
+    expect(node.querySelector('select')!.value).toBe('general')
+    expect(node.textContent).not.toContain('有未保存修改')
+    expect(button('保存项目设置').disabled).toBe(false)
+    expect(saveSettings).not.toHaveBeenCalled()
+    expect(mockState.workspace.refreshSettings).not.toHaveBeenCalled()
+    expect(mockState.toastShow).not.toHaveBeenCalled()
+    await selectType('diary')
+    await enable()
+    expect(input('项目内日记目录').value).toBe(original)
+  })
+
+  it('ignores stale discard and disables it until a verified save clears the draft', async () => {
+    local()
+    await render()
+    await selectType('electronics')
+    mockState.workspace.generation++
+    await click('放弃修改')
+    expect(node.querySelector('select')!.value).toBe('electronics')
+    await render()
+    expect(button('放弃修改')).toBeUndefined()
+    await selectType('company')
+    let finish!: () => void
+    mockState.workspace.refreshSettings.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done
+        }),
+    )
+    await click('保存项目设置')
+    expect(button('放弃修改').disabled).toBe(true)
+    await act(async () => finish())
+    expect(button('放弃修改')).toBeUndefined()
+    expect(mockState.toastShow).toHaveBeenCalledOnce()
+  })
+
+  it('shows status cards for global, checking, excluded and loading targets, including retry', async () => {
+    const status = () => node.querySelector('.workspace-settings-group[role=status]')!.textContent
+    Object.assign(mockState.workspace, { activeWorkspaceRef: { kind: 'global' } })
+    await render()
+    expect(status()).toBe('请先打开项目。')
+    local()
+    const spaces = mockState.fixedSpaces.spaces
+    try {
+      Object.assign(mockState.fixedSpaces, { spaces: null })
+      await render()
+      expect(status()).toContain('正在核对固定空间…')
+      mockState.refreshFixedSpaces.mockRejectedValueOnce(Error('读取失败'))
+      await click('重试')
+      expect(mockState.toastShow).toHaveBeenCalledWith('Error: 读取失败', 'error')
+      await click('重试')
+      expect(mockState.refreshFixedSpaces).toHaveBeenCalledTimes(2)
+    } finally {
+      mockState.fixedSpaces.spaces = spaces
+    }
+    local('/spaces/hub')
+    await render()
+    expect(status()).toBe('此固定空间不使用普通项目设置。')
+    local()
+    mockState.workspace.settingsSnapshot = null
+    await render()
+    expect(status()).toBe('正在读取项目设置…')
+  })
+
+  it('keeps Git acquisition inputs, clears the token on failure and opens only on success', async () => {
+    const onOpened = vi.fn(),
+      onBusy = vi.fn()
+    await act(async () => root.render(<WorkspaceGitAcquire onOpened={onOpened} onBusy={onBusy} />))
+    const panel = node.querySelector('[aria-label="从 Git 获取项目"]')!
+    const url = 'https://example.com/demo.git'
+    await editInput(input('获取项目仓库地址'), url)
+    expect(panel.querySelector<HTMLInputElement>('input[maxlength="120"]')!.value).toBe('demo')
+    expect(input('Git 保存位置').readOnly).toBe(true)
+    expect(button('下载并打开').disabled).toBe(true)
+    mockState.pick.mockResolvedValue({ canceled: false, filePaths: ['/projects'] })
+    await click('选择 Git 保存位置')
+    expect(mockState.pick).toHaveBeenCalledWith({
+      selectDirectory: true,
+      title: '选择 Git 副本的父目录',
+    })
+    expect(input('Git 保存位置').value).toBe('/projects')
+    const auth = panel.querySelector('details')!
+    expect(auth.open).toBe(false)
+    expect(auth.querySelector('summary')!.textContent).toBe('本次认证（可选）')
+    await act(async () => auth.querySelector('summary')!.click())
+    const [username, token, key] = auth.querySelectorAll('input')
+    await editInput(username, 'example')
+    await editInput(token, 'test-only')
+    await editInput(key, '/example/key')
+    mockState.clone.mockRejectedValueOnce(Error('下载失败'))
+    await click('下载并打开')
+    const args = {
+      action: 'clone',
+      url,
+      destinationParent: '/projects',
+      destinationName: 'demo',
+      username: 'example',
+      token: 'test-only',
+      sshKeyPath: '/example/key',
+    }
+    expect(mockState.clone).toHaveBeenCalledExactlyOnceWith(args)
+    expect(token.value).toBe('')
+    expect(button('下载并打开').disabled).toBe(false)
+    expect(node.querySelector('[role=alert]')!.textContent).toContain('下载失败')
+    expect(onOpened).not.toHaveBeenCalled()
+    const ref = localWorkspaceRef('/projects/demo')
+    mockState.clone.mockResolvedValueOnce({ ref })
+    await click('下载并打开')
+    expect(mockState.clone).toHaveBeenLastCalledWith({ ...args, token: undefined })
+    expect(mockState.showHome).toHaveBeenCalledExactlyOnceWith(ref)
+    expect(onOpened).toHaveBeenCalledOnce()
+    expect(onBusy.mock.calls).toEqual([[true], [false], [true], [false]])
+  })
+
+  it('honors the shared remote action guard for connection management', async () => {
+    mockState.workspace.activeWorkspaceRef = remoteWorkspaceRef({
+      endpointId: 'device',
+      workspaceId: 'project',
+      path: '/remote',
+    })
+    mockState.workspace.remoteStatus = null
+    const isCurrent = vi.fn(() => false)
+    const useAccess = remoteGitAccess.useRemoteGitAccess
+    const hook = vi.spyOn(remoteGitAccess, 'useRemoteGitAccess').mockImplementation((...args) => ({
+      ...useAccess(...args),
+      isCurrent,
+    }))
+    try {
+      await render()
+      await click('打开 CCLink 设置')
+      expect(mockState.openSettings).not.toHaveBeenCalled()
+      isCurrent.mockReturnValue(true)
+      await click('打开 CCLink 设置')
+      expect(mockState.openSettings).toHaveBeenCalledExactlyOnceWith('cclink')
+      expect(isCurrent).toHaveBeenCalledTimes(2)
+    } finally {
+      hook.mockRestore()
+    }
+  })
+
+  it.each(['codexhost', 'cclink'] as const)(
+    'only offers %s management for confirmed connection issues, rejecting stale actions',
+    async (transport) => {
+      const ref = remoteWorkspaceRef(
+        { endpointId: 'device', workspaceId: 'project', path: '/remote' },
+        transport,
+      )
+      mockState.workspace.activeWorkspaceRef = ref
+      const online: RemoteStatus = {
+        ref,
+        state: 'online',
+        compatibility: 'compatible',
+        workspacePath: ref.path,
+        capabilities: {
+          file: {
+            tree: true,
+            read: true,
+            write: false,
+            create: false,
+            rename: false,
+            delete: false,
+          },
+          shell: { pty: false },
+          agent: { session: true, stream: true },
+        },
+      }
+      const name = transport === 'codexhost' ? '管理 CodexHost 连接' : '打开 CCLink 设置'
+      for (const status of [undefined, { ...online, state: 'connecting' as const }, online]) {
+        mockState.workspace.remoteStatus = status
+        await render()
+        expect(button(name)).toBeUndefined()
+        expect(node.querySelector('.workspace-settings-card-foot')).toBeNull()
+      }
+      for (const status of [
+        null,
+        { ...online, state: 'unknown' as const },
+        { ...online, compatibility: 'upgrade-required' as const },
+        { ...online, state: 'offline' as const },
+      ]) {
+        mockState.workspace.remoteStatus = status
+        await render()
+        expect(node.querySelector('.workspace-settings-card-foot')).toBeNull()
+        mockState.openSettings.mockClear()
+        await click(name)
+        expect(mockState.openSettings).toHaveBeenCalledExactlyOnceWith(
+          transport === 'codexhost' ? 'codexhost:device' : 'cclink',
+        )
+      }
+      expect(mockState.workspace.refreshRemoteStatus).not.toHaveBeenCalled()
+      await click('刷新连接状态')
+      expect(mockState.workspace.refreshRemoteStatus).toHaveBeenCalledOnce()
+      const previous = mockState.workspace.remoteStatus
+      mockState.workspace.remoteStatus = online
+      await click(name)
+      mockState.workspace.remoteStatus = previous
+      mockState.workspace.generation++
+      await click(name)
+      expect(mockState.openSettings).toHaveBeenCalledOnce()
+    },
+  )
 })

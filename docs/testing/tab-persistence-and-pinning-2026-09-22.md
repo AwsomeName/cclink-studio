@@ -1,5 +1,7 @@
 # 项目网页恢复与标签固定（2026-09-22）
 
+> 历史回归证据，按[工作空间规格](../features/workspace-system.md#标签页边界)核对当前行为。
+
 ## 用户验收动作
 
 1. 打开本地项目 A，新建网页，访问网址并导航到第二页，不点击保存账号。
@@ -26,7 +28,7 @@
   runtime 和 transition；首次新增测试的 helper 作用域错误已修正并重跑对应 11 项）。
 - `pnpm typecheck`、`pnpm verify:context-actions`、改动 TypeScript 的 ESLint、格式化及
   `git diff --check` 通过。未执行全库 verify；本轮受影响 smoke 已通过。未提交或打包发布。
-- 成功运行目录：`/tmp/cclink-tab-pin-smoke-1790047359437`。
+- 成功运行目录：`隔离验收目录`。
 - renderer 截图 `tab-pin-acceptance.png` 仅用于标签栏视觉检查；CDP renderer 截图不包含
   原生 WebContentsView。网页恢复另由真实页面 URL 和 Cookie 断言验证。
 

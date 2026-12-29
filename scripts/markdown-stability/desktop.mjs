@@ -1,4 +1,5 @@
 // Local Electron only. No real workspace, system clipboard, user files or model calls.
+import { selectCapability } from '../sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, mkdir, readFile, writeFile, rename, chmod, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -85,7 +86,7 @@ async function launch() {
     !(await tree('doc.md').isVisible()) &&
     !(await page.locator('.tab-title').getByText('crash.md', { exact: true }).count())
   )
-    await page.getByRole('button', { name: '文件', exact: true }).first().click()
+    await selectCapability(page, '文件')
 }
 async function shutdown(crash = false) {
   if (!app) return

@@ -1,0 +1,38 @@
+.updates-settings .update-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.updates-settings progress {
+  max-width: 100%;
+  accent-color: var(--accent);
+}
+.updates-settings .update-risk {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+:is(.updates-settings, .about-settings) .st-card p:not([role='alert']) {
+  font-size: 13px;
+  color: var(--st-muted);
+  line-height: 1.7;
+}
+.about-settings .license,
+.updates-settings [role='status'] {
+  background: var(--bg-secondary);
+  border-radius: 14px;
+  font-size: 12px;
+  padding: 3px 10px;
+}
+.updates-settings .st-actions + .st-actions {
+  margin-top: 14px;
+}
+@container settings-content (max-width:680px) {
+  .updates-settings .settings-control,
+  .updates-settings select {
+    width: 100%;
+  }
+  .about-settings .st-actions {
+    row-gap: 10px;
+  }
+}

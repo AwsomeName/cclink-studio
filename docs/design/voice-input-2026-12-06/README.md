@@ -105,7 +105,7 @@ Slice 0 已完成：Go，D1 改为 X-ASR 离线版，见 [slice0-probe.md](./sli
 
 ### 2.1 首期覆盖的输入位置
 
-核实仓库发现，全应用有 30+ 处 `<textarea>`，但**核心对话入口高度收敛**：本地 Agent、远程 Agent（[AgentPanelView](../../../src/renderer/src/components/agent-panel/agent-panel-view.tsx#L842-L1052)）和员工/Bot 事务主对话（[research-view.tsx](../../../src/renderer/src/features/owner/research-view.tsx#L1044)）全部复用同一个 `ComposerFrame`！
+核实仓库发现，全应用有 30+ 处 `<textarea>`，但**核心对话入口高度收敛**：本地 Agent、远程 Agent（[AgentPanelView](../../../src/renderer/src/components/agent-panel/agent-panel-view.tsx#L842-L1052)）和员工/Bot 事务主对话（[research-view.tsx](../../../src/renderer/src/features/owner/research-view.tsx)）全部复用同一个 `ComposerFrame`！
 
 因此首期采取**「显式按钮少而精 + 快捷键泛化支持普通文本框」**的双层策略：
 
@@ -132,7 +132,7 @@ Slice 0 已完成：Go，D1 改为 X-ASR 离线版，见 [slice0-probe.md](./sli
 ### 3.1 触发方式
 
 - **方式一：按钮点按**
-  - 在 `ComposerFrame` 的工具栏右侧、**紧贴「发送」按钮左侧**放一个麦克风图标按钮（本地模式放在 [AgentComposerToolbar.tsx](../../../src/renderer/src/features/agent-composer/AgentComposerToolbar.tsx#L671) 的 `sendButton` 之前；简洁栏/远程栏同样放在 `primaryAction` 左侧）。
+  - 在 `ComposerFrame` 的工具栏右侧、**紧贴「发送」按钮左侧**放一个麦克风图标按钮（本地模式放在 [AgentComposerToolbar.tsx](../../../src/renderer/src/features/agent-composer/AgentComposerToolbar.tsx) 的 `sendButton` 之前；简洁栏/远程栏同样放在 `primaryAction` 左侧）。
   - 悬停 tooltip：`语音输入（⌥Space）`（随用户自定义快捷键动态显示）。
   - 录音中点击同一按钮 = 停止录音并完成识别。
 - **方式二：快捷键点按切换（Toggle）**

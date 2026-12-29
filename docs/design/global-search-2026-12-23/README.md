@@ -45,4 +45,4 @@ Skills 目录、仓库和版本均为演示数据。模拟安装仅改变页面�
 - 本地无匹配时保留关键词，用户自行决定是否扩大范围或搜索外部站点。选择来源、键入和修改关键词都不发起外部请求。确认搜索时只向选中的站点提交查询词，不附加本地命中或会话上下文。
 - 真实接入时，顶栏和快捷键应共用同一命令。外部网页沿用 Studio 内嵌浏览器。站点不可用时保留输入，允许重试或退回本地。当前内容查找和命令面板保留原有入口。
 
-agy 的实拍参考包括 [Studio 工作台](../handoff-work-mode-2026-12-21/workbench/studio.png)、[会话与输入区](../sidebar-sessions-home-2026-12-08/acceptance/09-drag-session-to-workbench.png)、[多项目栏](../project-strip-order-2026-12-23/studio.png)、[浏览器设置](../../testing/download-location-2026-12-08/02-settings-default.png)、外部 MCP 列表和添加服务表单。
+agy 的实拍参考包括 [Studio 工作台](../handoff-work-mode-2026-12-21/workbench/studio.png)、[多项目栏](../project-strip-order-2026-12-23/studio.png)、[浏览器设置](../../testing/download-location-2026-12-08/02-settings-default.png)、外部 MCP 列表和添加服务表单。

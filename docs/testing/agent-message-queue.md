@@ -28,9 +28,9 @@ Claude Code 真实模型验收通过：
 3. 不再手动发送，等待三轮执行结束。
 4. 实际得到 `QUEUE_ONE → QUEUE_TWO → QUEUE_THREE`，每条用户消息与对应助手回复交替出现，最终 `runStatus=completed` 且队列清空。
 
-真实运行证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-message-queue-TK0MwC/result.json`（`runtimeWasStubbed=false`），同目录 `queue-side.png` 记录第一轮执行时的两项队列。
+真实运行证据：`evidence-023/result.json`（`runtimeWasStubbed=false`），同目录 `queue-side.png` 记录第一轮执行时的两项队列。
 
-默认 UI smoke 证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-message-queue-fRjwig/result.json`（`runtimeWasStubbed=true`）；对应 side/center 截图验证可见操作。该 smoke 通过实际输入框入队，用替身发送 API 验证发送控制器，不冒充真实模型执行。
+默认 UI smoke 证据：`evidence-024/result.json`（`runtimeWasStubbed=true`）；对应 side/center 截图验证可见操作。该 smoke 通过实际输入框入队，用替身发送 API 验证发送控制器，不冒充真实模型执行。
 
 首次真实测试的等待判断过早结束；将等待改为显式读取运行状态、队列长度和消息数量，并强制验证三条真实助手回复后重跑通过。
 
@@ -63,13 +63,13 @@ Claude Code 真实模型验收通过：
 5. 远程复验需要登录后选择在线设备与工作空间，重复三条纯文本动作；“停止等待”仅停止 Studio 跟踪，保留暂停队列，不能视作远端取消。
 
 本地真实模型证据（`runtimeWasStubbed=false`）：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-message-queue-cDjqWG/result.json`，同目录 `queue-side.png`。
+`evidence-025/result.json`，同目录 `queue-side.png`。
 
 本地编辑、删除、右侧/居中布局的 Electron UI 夹具证据（`runtimeWasStubbed=true`）：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-message-queue-Itm7ON/result.json`。
+`evidence-026/result.json`。
 
 远程 Electron + IPC 夹具证据（`runtimeWasStubbed=true`）：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-remote-queue-QBQD0L/result.json`，同目录 `remote-queue-side.png` 与 `remote-queue-center-paused.png`。实际操作真实输入框、共用面板、CCLink store、队列消费及原 preload 通道，夹具按明确操作发出远程终态；三条回复、暂停当前轮后的接续、编辑后重新入队、停止等待后保留暂停项及删除均通过。该证据不代表腾讯 IM 或真实远端模型通过。
+`evidence-027/result.json`，同目录 `remote-queue-side.png` 与 `remote-queue-center-paused.png`。实际操作真实输入框、共用面板、CCLink store、队列消费及原 preload 通道，夹具按明确操作发出远程终态；三条回复、暂停当前轮后的接续、编辑后重新入队、停止等待后保留暂停项及删除均通过。该证据不代表腾讯 IM 或真实远端模型通过。
 
 ### 工程准备度
 
@@ -78,7 +78,7 @@ Claude Code 真实模型验收通过：
 - 新增 `scripts/remote-message-queue-smoke.mjs`：默认使用隔离 Electron 和远程 IPC 夹具；离线运行使用 `--offline`。显式 `--real` 模式需要 RemoteWorkspaceRef，并等待在单独启动的测试窗口中登录。可用 `--profile-root=<专用测试目录>` 复用测试资料。不会附加到正在使用的 Studio。
 - UI 验证发现并修复了发送区外层 `aria-disabled` 将空草稿时的停止按钮一并标成不可用的问题。按钮现在分别表达自身可用状态。
 - 本次提交前补跑全仓 `pnpm verify`：424 个测试文件、3597 项通过，10 项按原条件跳过；补齐了图片上传进度监听迁移后的 IPC 事件清单。
-- 隔离远程 Electron IPC 夹具复验通过（`runtimeWasStubbed=true`）：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-remote-queue-gSR19X/result.json`。本次未打包或发布。
+- 隔离远程 Electron IPC 夹具复验通过（`runtimeWasStubbed=true`）：`evidence-028/result.json`。本次未打包或发布。
 
 ### 残余边界与 /grilling
 
@@ -100,7 +100,7 @@ Claude Code 真实模型验收通过：
 - 新增回归在修复前复现两条失败：普通报错后再次发送未派发、错误先于回执时遗留暂停；修复后通过。
 - 队列、远程面板、共用面板和 CCLink store 共 4 个测试文件、52 项测试通过；`pnpm typecheck:web`、受影响 TypeScript ESLint、Prettier 与 diff 检查通过。
 - `node scripts/remote-message-queue-smoke.mjs --renderer=http://127.0.0.1:43867` 通过。侧栏 Enter 重试与中间面板点击发送均经过真实输入框、store、队列消费和 preload 通道；确认失败不会自动重试，新提交只派发一次。原有 FIFO、手动暂停/继续、编辑、停止等待和删除回归也通过。
-- 证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-remote-queue-wzP1lA/result.json`（`runtimeWasStubbed=true`）；同目录 `remote-failure-ready-right.png`、`remote-failure-ready-center.png` 为报错后恢复发送，`remote-failure-retry-right.png`、`remote-failure-retry-center.png` 为手动重试进入执行。
+- 证据：`evidence-029/result.json`（`runtimeWasStubbed=true`）；同目录 `remote-failure-ready-right.png`、`remote-failure-ready-center.png` 为报错后恢复发送，`remote-failure-retry-right.png`、`remote-failure-retry-center.png` 为手动重试进入执行。
 - 首次复用已有开发 renderer 时，在发出第一条消息前遇到 `Maximum update depth exceeded`；改用独立 renderer，并为夹具补齐现有会话恢复所需的 `listSessions` 响应后通过。本次未修改产品初始化链路，不能据此声明该开发环境异常已修复。
 
 残余边界：发送结果不明确、用户停止跟踪、手动暂停和断线后的队列仍要求核对后继续；本次不处理模型服务自身的 402 响应。
@@ -119,8 +119,8 @@ Claude Code 真实模型验收通过：
 工程准备度与证据：
 
 - 相关 7 个测试文件共 137 项通过（问答状态新增最后一项后定向复验 17 项）；覆盖自定义答案原文、匹配问题、提交互斥、失败重试、草稿保护、队列移除、终态/回执乱序、历史问题、账号隔离和主进程答案归一化。`pnpm typecheck`、受影响 ESLint、Prettier 和 diff 检查通过。
-- `node scripts/remote-message-queue-smoke.mjs --renderer=http://127.0.0.1:43867` 通过，证据为 `/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-remote-queue-voHMR7/result.json`。侧栏 Enter 直接回复、失败后按钮重试、中间面板队列回复、队列回复失败重试、确认前保留与确认后移除、选项始终未被代选、没有重复普通消息均通过；同目录 `remote-question-reply-pending-*.png` 和 `remote-question-replied-*.png` 记录界面。
-- `node scripts/remote-question-smoke.mjs` 原选项回答回归通过：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-question-Wt4m1h/result.json`。缺项提示、单选/多选、超时续接、失败保留选项和新回合确认仍可用。
+- `node scripts/remote-message-queue-smoke.mjs --renderer=http://127.0.0.1:43867` 通过，证据为 `evidence-030/result.json`。侧栏 Enter 直接回复、失败后按钮重试、中间面板队列回复、队列回复失败重试、确认前保留与确认后移除、选项始终未被代选、没有重复普通消息均通过；同目录 `remote-question-reply-pending-*.png` 和 `remote-question-replied-*.png` 记录界面。
+- `node scripts/remote-question-smoke.mjs` 原选项回答回归通过：`evidence-031/result.json`。缺项提示、单选/多选、超时续接、失败保留选项和新回合确认仍可用。
 
 拷问结论：复用既有 `answerQuestion` 通道与主进程确认，用户原文作为整组问题的自定义答案，不推断选择；不通过停止跟踪、假造取消或新建并行任务绕过等待。提交 UI 状态归现有 CCLink store，问题终态仍由远端与主进程拥有，未修改云端或 Agent runtime。
 
@@ -141,6 +141,6 @@ Claude Code 真实模型验收通过：
 
 - 6 个定向测试文件共 83 项通过，其中远程队列 27 项，覆盖首条在所有状态变更中从未进入待发送数组、独立于队列订阅直接提交、新会话原子绑定、回执与终态乱序、草稿和图片恢复、新草稿与后续顺序保护、离线及工作空间切换。
 - `pnpm typecheck:web`、本轮受影响 TypeScript 文件 ESLint、代码及 smoke 脚本 Prettier、`git diff --check` 均通过；未运行全仓 `pnpm verify`。
-- `node scripts/remote-message-queue-smoke.mjs --renderer=http://127.0.0.1:43867` 通过。证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-remote-queue-7uRDs6/result.json`（`runtimeWasStubbed=true`）；同目录 `remote-first-direct.png`、`remote-direct-right.png`、`remote-direct-center.png` 记录等待回执时无队列卡片与“发送中…”状态，已查看截图。
+- `node scripts/remote-message-queue-smoke.mjs --renderer=http://127.0.0.1:43867` 通过。证据：`evidence-032/result.json`（`runtimeWasStubbed=true`）；同目录 `remote-first-direct.png`、`remote-direct-right.png`、`remote-direct-center.png` 记录等待回执时无队列卡片与“发送中…”状态，已查看截图。
 
 拷问结论：直接发送是入口行为，复用既有派发器、账号与工作空间校验和主进程终态；没有另建运行状态所有者。空队列的历史暂停不能阻断新的手动消息，有真实后续项的异常暂停仍保留。发送结果不明确时仍须核对历史再重试，不能承诺恰好一次执行。

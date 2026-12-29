@@ -1,5 +1,6 @@
 // macOS, after electron-vite build. Only --privacy visits the real Desktop and Downloads.
 // Native picker and save responses are scripted. EACCES comes from an actual unreadable directory.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import {
   realpath,
@@ -459,8 +460,7 @@ try {
   await tab('inside.md').waitFor()
   assert.equal(await p.locator('[data-workbench-tab-id]').filter({ hasText: 'note.md' }).count(), 1)
   const tree = p.locator('.file-tree-name').getByText('inside.md', { exact: true })
-  if (!(await tree.isVisible()))
-    await p.getByRole('button', { name: '文件', exact: true }).first().click()
+  if (!(await tree.isVisible())) await selectCapability(p, '文件')
   await p.locator('.file-tree-name').getByText('inside-link.md', { exact: true }).dblclick()
   await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   assert.equal(await tab('inside-link.md').count(), 0)

@@ -32,8 +32,8 @@
 ## 记录
 
 - 2026-12-16：开工。
-- **代码位置**：工作树 `/Users/apple/Desktop/cclink-studio-worktrees/personal-space-full-access`，分支 `feat/personal-space-full-access`，起点 `489a53a0`。未提交的改动都在那里。
-- **文档位置**：ADR 0060、开发要求和本页在主目录 `docs/` 下，未提交；合并代码时一起提交。
+- 2026-12-16 的开发记录以 `489a53a0` 为起点。当时的工作副本仅用于开发，接手时以已提交版本和当前授权实现为准。
+- 当时的文档交接范围包括 ADR 0060、开发要求和本页。
 - ADR 0061（“自动”档由独立 AI 审核风险操作）在开工后合入 `main`。ADR 0060 已对齐：删除类不再一律弹确认，按权限模式处理。
 - 前提验证（真实 Codex 0.178.0-alpha.5，临时目录）：`danger-full-access` + `untrusted` 下，命令和补丁都发来审批；拒绝 `rm` 后文件仍在；`curl` 可联网。恢复旧会话时，沙箱随新参数从目录内放开到全机，也能从全机收回到目录内。注意必须等旧进程退出再恢复，否则报 `already has an active writer`。
 - 设计定稿：授权放在 `trustedWorkspace.machineAccess = { protectedRoots }`，由主进程签发。各模块已统一传递 `trustedWorkspace`，所以文件服务无需新增第二条通道。`protectedRoots` 目前只有 `userData`，只挡写入。

@@ -405,3 +405,54 @@
 .project-sync-panel textarea {
   font-family: var(--font-mono, monospace);
 }
+
+.workspace-settings-group > .project-sync-panel {
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.project-sync-panel > footer.project-sync-actions {
+  margin-top: 0;
+}
+.project-sync-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--settings-warn);
+  background: color-mix(in srgb, var(--settings-warn) 8%, transparent);
+}
+.project-sync-confirm button:first-child {
+  color: var(--settings-warn);
+  border-color: currentColor;
+}
+:is(.project-sync-panel, .project-sync-options) > .workspace-settings-disclosure,
+.project-sync-panel > button.project-sync-change {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  margin: 0;
+  padding: 0;
+}
+:is(.project-sync-panel, .project-sync-options) > .workspace-settings-disclosure > summary,
+.project-sync-panel > button.project-sync-change {
+  align-self: stretch;
+  padding: 10px 12px;
+  background: var(--bg-sidebar);
+}
+.project-sync-panel .workspace-settings-disclosure > summary:hover,
+.project-sync-panel > button.project-sync-change:hover {
+  background: var(--bg-hover);
+}
+:is(.project-sync-panel, .project-sync-options) > .workspace-settings-disclosure > .git-sync-block {
+  margin: 0;
+  padding: 12px;
+  border: 0;
+}
+.project-sync-panel > details > .project-sync-scope {
+  padding: 12px;
+}
+.project-sync-panel > .project-sync-history .workspace-settings-disclosure-left {
+  flex: 1;
+}
+.project-sync-panel > .project-sync-history .muted {
+  margin-left: auto;
+}

@@ -27,7 +27,7 @@
   `reports/scheduled.md`。
 - 两次主进程查询均为 `runtimeBinding.kind=codex`，有真实原生 Session，流事件含 `editor_read`；
   产物包含只存在于测试资料中的标记。
-- 本机临时证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-scheduled-codex-WIAYzU`，
+- 本机临时证据：`evidence-084`，
   包含 `result.json` 和 UI 截图。临时测试工作空间已清理。
 
 ## 根因、边界与工程验证

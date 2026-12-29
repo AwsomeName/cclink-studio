@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Opt-in real Agent acceptance. The supplied recording will be sampled by the configured model.
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { cp, mkdir, mkdtemp, readFile, writeFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
@@ -96,7 +96,7 @@ try {
     await runVoice(page, workspace, join(workspace, '录屏', basename(source)), output)
   } else if (source === '--capture') await runCapture(page, workspace, output)
   else {
-    await (await sidebarEntry(page, '视频创作')).click({ timeout: 15000 })
+    await selectCapability(page, '视频创作')
     if (saved && !resume) {
       const p = JSON.parse(await readFile(saved, 'utf8'))
       await page.locator('.video-switcher select').selectOption(p.id)

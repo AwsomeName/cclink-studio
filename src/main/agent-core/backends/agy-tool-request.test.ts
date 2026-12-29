@@ -42,6 +42,11 @@ it('separates Studio tools from other MCP servers', () => {
     via: 'studio',
     tool: 'open_page',
   })
+  for (const ServerName of ['cclink studio', 'cclink_studio'])
+    expect(map({ rawInput: { ...rawInput, ServerName } })).toMatchObject({
+      via: 'sdk',
+      toolName: 'mcp__external_cclink_studio__open_page',
+    })
   expect(map({ rawInput: { ...rawInput, ServerName: 'my srv' } })).toEqual({
     via: 'sdk',
     toolName: 'mcp__my_srv__open_page',

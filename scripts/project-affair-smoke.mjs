@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { execFileSync } from 'node:child_process'
 // Run against an isolated electron-vite build via DIARY_BUILD. No live account or model.
 import assert from 'node:assert/strict'
@@ -61,7 +62,7 @@ try {
     .locator(`.project-strip-item[data-project-path="${project}"][aria-current="page"]`)
     .first()
     .waitFor()
-  await button('交办').click()
+  await selectCapability(page, '交办')
   const create = async (title) => {
     await button('交办一件新事').click()
     await page.getByLabel('标题', { exact: true }).fill(title)

@@ -2,7 +2,7 @@
 // mockup-v5.html for the sleep / exercise / bowel charts and the folded details).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-ledger-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, appendFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -55,10 +55,9 @@ try {
   const page = await s.launch()
   const space = await firstUse(s, { importFrom: project })
   await pinSidebarEntries(s.page, '健康', '财务')
-  const bar = page.getByRole('group', { name: '项目功能' })
 
   // 健康: details folded until asked, diary rows, weight line, and a record of my own.
-  await bar.getByRole('button', { name: '健康', exact: true }).click()
+  await selectCapability(page, '健康')
   const health = page.getByLabel('健康', { exact: true }).and(page.locator('.diary-ledger'))
   await health.getByRole('figure', { name: /体重/ }).waitFor()
   assert.equal(await health.getByRole('table', { name: '明细' }).count(), 0)
@@ -108,7 +107,7 @@ try {
   assert.equal(await health.getByRole('table', { name: '明细' }).count(), 0)
 
   // 财务: bars from diary amounts, hover shows the day's text, a record of my own.
-  await bar.getByRole('button', { name: '财务', exact: true }).click()
+  await selectCapability(page, '财务')
   const finance = page.locator('.diary-ledger[aria-label="财务"]')
   await finance.getByRole('button', { name: /展开最近一周/ }).click()
   await finance.getByText('午饭 32，打车 46，晚上喇叭 25').waitFor()
@@ -130,8 +129,8 @@ try {
 
   // A row the page cannot read is reported, not shown and not rewritten.
   await appendFile(join(space, '财务.md'), '| 昨天 | 8 |  |\n')
-  await bar.getByRole('button', { name: '健康', exact: true }).click()
-  await bar.getByRole('button', { name: '财务', exact: true }).click()
+  await selectCapability(page, '健康')
+  await selectCapability(page, '财务')
   await finance.getByText('财务.md 有 1 行没读出来').waitFor()
   await finance.getByRole('button', { name: /展开最近一周/ }).click()
 

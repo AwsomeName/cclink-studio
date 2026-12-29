@@ -8,12 +8,12 @@
 
 ## 目录
 
-1. [World Model + VLA 统一融合方案](#一-world-model--vla-统一融合方案)
-2. [纯 VLA 方案](#二-纯-vla-方案不涉及-world-model-融合)
-3. [非 VLA 的机器人学习方案](#三-非-vla-的机器人学习方案)
-4. [纯 World Model 方案](#四-纯-world-model-方案)
-5. [数据与基础设施](#五-数据与基础设施)
-6. [行业格局总结](#六-行业格局总结)
+1. [World Model + VLA 统一融合方案](#一world-model--vla-统一融合方案)
+2. [纯 VLA 方案](#二纯-vla-方案不涉及-world-model-融合)
+3. [非 VLA 的机器人学习方案](#三非-vla-的机器人学习方案)
+4. [纯 World Model 方案](#四纯-world-model-方案)
+5. [数据与基础设施](#五数据与基础设施)
+6. [行业格局总结](#六行业格局总结)
 
 ---
 

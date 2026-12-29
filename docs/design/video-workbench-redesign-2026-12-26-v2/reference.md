@@ -1,6 +1,8 @@
 # Studio 视频工作台重设计 v2 · 架构收敛与交互清单（reference.md）
 
-基于用户对 v1 原型的审阅标注与真实 Studio 界面（[studio.png](../sidebar-navigation-fold-2026-12-25/studio.png)、[video-folded.png](../../../outputs/sidebar-navigation-fold-2026-12-25/video-folded.png)）制定，保留 v1 目录对照，本目录为 **v2 定稿原型**。
+> 定稿，新建直接进入工作台。当前实现与验收范围见[视频工作台规格](../../features/promotional-video-workbench.md)。
+
+基于用户对 v1 原型的审阅标注与真实 Studio 界面（[studio.png](../sidebar-navigation-fold-2026-12-25/studio.png)、video-folded.png（历史记录））制定，保留 v1 目录对照，本目录为 **v2 定稿原型**。
 
 ---
 

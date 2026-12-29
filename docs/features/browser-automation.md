@@ -1,262 +1,22 @@
-# 内嵌浏览器 & Playwright 自动化
+# 内嵌浏览器与按需自动化
 
-> 状态：主体已实现；HTTP Basic Auth 已实现，等待真实 FRP 人工验收。最后更新：2026-08-21。
+## 第一部分：用户浏览器壳层、下载目录与历史管理
 
-## 概述
+普通网页由 BrowserManager 持有 WebContentsView。切换项目和标签时核对可见区域与归属，页面浏览无需先连接自动化。按[同站登录规则](../decisions/0074-browser-site-login.md)复用已保存的登录环境，遇到身份不符先核实账号。
 
-CCLink Studio 在应用窗口内嵌入一个完整的 Chrome 浏览器，支持通过 Playwright 进行自动化操作。这是与"打开外部浏览器"或"调用 headless Chrome"完全不同的方案——浏览器渲染在窗口内部，用户可以实时看到并参与操作。
+在设置选择系统下载目录、自定义目录或每次询问。[下载存储](../../src/main/browser/browser-download-store.ts)核对用户下载和图片保存位置。自定义目录丢失、卷未挂载或不可写时不重建、不改偏好，安全时仅本次回退系统目录并说明原因。回退会重建原目录或系统目录也不可用时提示另选。取消另存不记成功，核对实际落盘路径。Agent 临时下载与用户下载隔离。
 
-> ✅ **已实现。** WebContentsView 已在窗口内正确嵌入，Playwright 通过 CDP 连接后支持 46 个 MCP 工具（见 `src/main/mcp/modules/browser/index.ts`）。这是 CCLink Studio 的 Web 自动化支柱。
+清空[本地浏览历史](../../src/renderer/src/features/browser/use-browser-history.ts)影响各工作空间的历史列表，不注销已保存账号，不删除下载文件。新标签页、侧栏、菜单和地址栏建议同步更新，收藏不变。写入失败保留原记录并允许重试。旧请求不能把清空前的记录填回。新标签页的「最近访问」最多显示 8 条，有记录时必须在点击前常显「清空会删除本机所有工作空间的浏览记录，无法撤销」。一次点击直接执行，不再弹窗。无记录、加载或清空中禁用按钮。
 
-## 设计原则
+回归时在两个空间访问至少 9 个不同网址，点击一次，检查未展示的第 9 条、另一空间和重启后也无旧记录。排除恢复页面产生的新访问。核对收藏、登录、缓存、页面前进后退、最近关闭均不变，再验证写入失败与重试。见[按钮及范围提示](../../src/renderer/src/components/workbench/BrowserNewTabPage.tsx)。
 
-1. **窗口内嵌入** — 浏览器是窗口的一部分，不是独立窗口
-2. **可视化优先** — 用户必须能看到浏览器的一切行为
-3. **可控可中断** — 用户随时可接管或中断自动化
-4. **Agent 驱动** — 自动化由 AI Agent 发起（通过本地 Claude Code）
-5. **完整 Playwright** — 必须支持 Playwright 的所有核心能力，不做阉割
+## 第二部分：按需自动化与后台标签页项目归属
 
-## 技术方案
+[浏览器 MCP 模块](../../src/main/mcp/modules/browser/index.ts)定义 **44 个** `browser_*` 工具。按需接入 Playwright/CDP，可用范围仍由本轮签发和实际页面决定。对照[逐项库存](../testing/browser-on-demand-automation.md)检查工具发现、调用、撤权、手动接管和断线降级。自动化不可用时普通浏览继续可用。
 
-### WebContentsView 嵌入
+按 [ADR 0087](../decisions/0087-background-project-browser.md)，本地交互会话切到后台后开页仍归发起项目，不抢当前焦点。回到原项目核对标签与会话。原目标关闭或失效时先确认恢复目标，不得改用前台同站页面。需要本人操作时暂停并提示接管。
 
-使用 Electron 的 `WebContentsView` API（Electron 30+，替代旧的 BrowserView）将 Chromium 嵌入主窗口：
-
-```typescript
-// src/main/browser/browser-manager.ts
-
-import { WebContentsView, BrowserWindow } from 'electron'
-
-export class BrowserManager {
-  private view: WebContentsView | null = null
-  private mainWindow: BrowserWindow
-
-  constructor(mainWindow: BrowserWindow) {
-    this.mainWindow = mainWindow
-  }
-
-  /**
-   * 创建内嵌浏览器视图
-   */
-  create(): void {
-    this.view = new WebContentsView({
-      webPreferences: {
-        contextIsolation: true,
-        sandbox: true,
-      },
-    })
-    this.mainWindow.contentView.addChildView(this.view)
-    this.updateBounds()
-  }
-
-  /**
-   * 更新浏览器视图在窗口中的位置和大小
-   * 对应主工作区区域（由渲染进程通过 ResizeObserver 上报坐标）
-   */
-  updateBounds(bounds: { x: number; y: number; width: number; height: number }): void {
-    this.view?.setBounds(bounds)
-    // 注意: WebContentsView 没有 setAutoResize
-    // 需要在 win.on('resize') 中手动调用 updateBounds
-  }
-
-  /**
-   * 获取 CDP 端点 URL
-   * Playwright 通过此 URL 连接到内嵌浏览器
-   */
-  async getCdpEndpoint(): Promise<string> {
-    // 通过 Chrome DevTools Protocol 获取调试端口
-    // 方式: 启动时设置 --network-debugging-port
-    return `http://127.0.0.1:${this.cdpPort}`
-  }
-
-  /**
-   * 导航到指定 URL
-   */
-  async navigate(url: string): Promise<void> {
-    await this.view?.webContents.loadURL(url)
-  }
-
-  /**
-   * 截取当前页面截图
-   */
-  async screenshot(): Promise<Buffer> {
-    const image = await this.view?.webContents.capturePage()
-    return image?.toPNG() ?? Buffer.alloc(0)
-  }
-
-  destroy(): void {
-    if (this.view) {
-      this.mainWindow.contentView.removeChildView(this.view)
-      this.view = null
-    }
-  }
-}
-```
-
-### Playwright CDP 集成
-
-```typescript
-// src/main/playwright/playwright-bridge.ts
-
-import { chromium, type Browser, type Page } from 'playwright'
-
-export class PlaywrightBridge {
-  private browser: Browser | null = null
-  private page: Page | null = null
-
-  /**
-   * 通过 CDP 连接到内嵌的 WebContentsView
-   */
-  async connect(cdpEndpoint: string): Promise<void> {
-    this.browser = await chromium.connectOverCDP(cdpEndpoint)
-    const contexts = this.browser.contexts()
-    this.page = contexts[0]?.pages()[0] ?? (await contexts[0]?.newPage())
-  }
-
-  /**
-   * 执行浏览器操作（由 Agent 发起）
-   * 每个操作返回结果供 Agent 分析
-   */
-  async executeAction(action: BrowserAction): Promise<ActionResult> {
-    switch (action.type) {
-      case 'navigate':
-        await this.page!.goto(action.url)
-        return { success: true, screenshot: await this.screenshot() }
-
-      case 'click':
-        await this.page!.click(action.selector)
-        return { success: true, screenshot: await this.screenshot() }
-
-      case 'fill':
-        await this.page!.fill(action.selector, action.value)
-        return { success: true }
-
-      case 'screenshot':
-        const buffer = await this.page!.screenshot()
-        return { success: true, screenshot: buffer.toString('base64') }
-
-      case 'extract':
-        const content = await this.page!.textContent(action.selector)
-        return { success: true, data: content }
-
-      // ... 更多操作类型
-    }
-  }
-
-  async disconnect(): Promise<void> {
-    await this.browser?.close()
-    this.browser = null
-    this.page = null
-  }
-}
-```
-
-### 启动时的 CDP 端口配置
-
-```typescript
-// src/main/index.ts
-
-import { app, BrowserWindow } from 'electron'
-
-// 在应用启动时，通过命令行开关开启 CDP
-app.commandLine.appendSwitch('network-debugging-port', '0') // 0 = 随机端口
-
-// 获取实际分配的端口
-app.on('ready', () => {
-  // 读取实际端口（从 DevTools API 或进程信息获取）
-  // 传递给 PlaywrightBridge.connect()
-})
-```
-
-## 功能清单
-
-### P0 — 窗口内浏览器 + 完整 Playwright 🔴 最高优先级
-
-> 必须在 Phase 1 完成。Playwright 的所有核心功能都要验证通过。
-
-- [x] WebContentsView 创建与嵌入主窗口（多视图，按 tabId 索引）
-- [x] setBounds() 正确定位到中间工作区
-- [x] 窗口 resize 时 WebContentsView 自动跟随（ResizeObserver + IPC）
-- [x] CDP 端口自动获取（`--network-debugging-port=0`）
-- [x] Playwright 通过 `chromium.connectOverCDP()` 连接
-- [x] 浏览器工具栏 UI（地址栏、前进/后退/刷新）
-
-**完整 Playwright 功能验证清单（全部已实现 ✅）：**
-
-| 功能            | Playwright API                       | 用途                  | 状态 |
-| --------------- | ------------------------------------ | --------------------- | ---- |
-| 页面导航        | `page.goto()`                        | 打开任意 URL          | ✅   |
-| 元素点击        | `page.click()`                       | 点击按钮/链接         | ✅   |
-| 表单填写        | `page.fill()`                        | 填写输入框/文本域     | ✅   |
-| 文件上传        | `page.setInputFiles()`               | 上传简历/附件         | ✅   |
-| 截图            | `page.screenshot()`                  | Agent 感知页面状态    | ✅   |
-| DOM 提取        | `page.textContent()` / `innerHTML`   | 提取 JD、岗位信息     | ✅   |
-| 网络拦截        | `page.route()` / `intercept`         | 拦截 API 请求获取数据 | ✅   |
-| 多 Tab          | `browser.newPage()` / `pages()`      | 同时操作多个页面      | ✅   |
-| 等待元素        | `page.waitForSelector()`             | 等待动态加载内容      | ✅   |
-| 键盘输入        | `page.keyboard`                      | 模拟键盘操作          | ✅   |
-| 鼠标操作        | `page.mouse`                         | 拖拽、悬停等          | ✅   |
-| 下拉选择        | `page.selectOption()`                | 选择城市、薪资范围    | ✅   |
-| 复选框/单选     | `page.check()` / `uncheck()`         | 勾选同意条款等        | ✅   |
-| 拖拽上传        | `page.dragAndDrop()`                 | 拖拽文件上传          | ✅   |
-| iframe 操作     | `frameLocator()`                     | 处理嵌套 iframe       | ✅   |
-| 对话框处理      | `page.on('dialog')`                  | 处理 alert/confirm    | ✅   |
-| 新窗口自动化    | `page.waitForEvent('popup')`         | Agent 捕获新页面      | ✅   |
-| 新窗口可视接管  | `setWindowOpenHandler.createWindow`  | 工作台新 Tab 展示     | 🚧   |
-| Cookie 操作     | `context.cookies()` / `addCookies()` | 保持登录态            | ✅   |
-| 页面等待        | `page.waitForLoadState()`            | 等待页面加载完成      | ✅   |
-| JavaScript 执行 | `page.evaluate()`                    | 在页面中执行自定义 JS | ✅   |
-
-> 上述 20 项核心能力已全部封装为 **46 个 MCP 工具**（`browser_*` 前缀），按类别含：只读、导航、交互、对话框、Cookie、网络拦截/mock、多 Tab、文件下载、iframe、控制台日志、弹窗、坐标鼠标等。完整清单见 `src/main/mcp/modules/browser/index.ts` 的 `BROWSER_TOOL_DEFINITIONS`。
-
-### P1 — 浏览器增强
-
-- [ ] Cookie 持久化（保持登录态跨会话；Cookie 读写工具已实现）
-- [ ] 书签管理
-- [x] 工作台主动创建的多 Tab 可视化管理（Tab 栏 UI + `browser_new_tab`/`list_tabs`/`switch_tab`）
-- [ ] 网页自身 `window.open` / `target=_blank` 接管为工作台 Tab（开发方案见 `browser-popup-tabs-development-plan.md`）
-- [x] 下载管理（`browser_wait_for_download`/`save_download`）
-- [ ] 代理设置
-- [x] HTTP Basic Auth challenge 交互（真实 FRP 最终验收待完成；缺陷记录见
-      `docs/testing/browser-http-basic-auth.md`）
-- [x] 与 Agent 对话面板联动（工具调用桥接，46 个 `browser_*` 工具）
-
-### P2 — 高级
-
-- [ ] 录制回放（记录用户手动操作，生成 Agent 指令）
-- [ ] 页面智能提取（结构化提取页面内容）
-- [ ] 多浏览器 Profile 支持
-- [ ] DevTools 面板嵌入
-
-## UI 设计
-
-> 浏览器 UI 遵循 VSCode 设计精神。浏览器是主工作区中的一个 Tab，与编辑器 Tab 并列，切换方式与 VSCode 切换文件 Tab 一致。
-
-### 浏览器 Tab
-
-浏览器作为主工作区的 Tab 存在，工具栏类似 VSCode 编辑器的面包屑栏位置：
-
-```
-┌──────────────────────────────────────────────────────────┐
-│ Tab: [📄 简历.md] [🌐 浏览器 ✕] [📄 笔记.md ✕]           │
-├──────────────────────────────────────────────────────────┤
-│ ← → 🔄 │ https://example.com                      │ ⋮ │
-├──────────────────────────────────────────────────────────┤
-│                                                          │
-│              (内嵌浏览器内容 — WebContentsView)               │
-│                                                          │
-└──────────────────────────────────────────────────────────┘
-```
-
-### Agent 操作状态
-
-当 Agent 控制浏览器时，工具栏变为状态指示：
-
-```
-┌─────────────────────────────────────────────┐
-│ 🤖 Agent 正在操作... │ 正在填写表单  │ ⏸ ⏹ │
-└─────────────────────────────────────────────┘
-```
+缩放异常需在真实视图核对三次稳定测量、导航代次、实际缩放与 visual scale。自动适宽低于 50% 时保持 100% 并允许横向滑动。不得用刷新掩盖问题。详见[30% 缩放事故回归](../testing/browser-fit-width-30-percent.md)。
 
 ## 排错：「只显示左半边」不是 bounds/DPI bug
 
@@ -305,14 +65,6 @@ JSON.stringify({
 > `docs/testing/browser-fit-width-30-percent.md`。
 
 详见 `.cursor/rules/embedded-browser-viewport.mdc`。
-
-## 安全考量
-
-- 内嵌浏览器开启 `sandbox` 模式
-- 禁止访问 `file://` 协议（除非用户明确打开本地文件）
-- Playwright 操作范围仅限于当前 WebContentsView
-- 网络请求不经过主进程代理（避免性能瓶颈）
-- Cookie 和登录态隔离（不与系统 Chrome 共享）
 
 ## 待关闭缺陷：HTTP Basic Auth 真实 FRP 验收
 

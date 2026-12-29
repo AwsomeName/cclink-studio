@@ -13,4 +13,4 @@
 
 实际实现已把四张草稿合并成一个账目工作台，没有继续补独立页面。首次进入只显示“开始使用”和“从备份恢复”，点击开始后直接进入导入，不出现公司、账户、分类、项目或会计期间配置向导。
 
-能力范围与实施顺序见 [最小开发计划](../../features/company-accounts-development-plan.md)。
+当前验收条件见 [实施边界](../../features/company-accounts-product-design.md#实施边界与真实账目退出条件)。

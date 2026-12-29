@@ -42,14 +42,14 @@
 
 ### 2.1 「打开的页面」：彻底删除，不留开关
 
-**结论**：删除 [src/renderer/src/features/open-pages/](../../../src/renderer/src/features/open-pages/open-pages.tsx) 整套列表与左栏 `＋` 菜单（仅保留右键菜单辅助函数 `show-tab-menu.ts` 供切页栏复用）。从 `user.png` 可见，9 个页面就吃掉左栏近一半高度，把真正该在左栏看的文件树和项目会话挤没了。
+**结论**：删除 src/renderer/src/features/open-pages/（历史记录） 整套列表与左栏 `＋` 菜单（仅保留右键菜单辅助函数 `show-tab-menu.ts` 供切页栏复用）。从 `user.png` 可见，9 个页面就吃掉左栏近一半高度，把真正该在左栏看的文件树和项目会话挤没了。
 
 | 删除后失去的能力 | 代码核实现状 | 去哪里补 / 是否需要补 |
 | :--- | :--- | :--- |
 | **左右分栏归属** | [Workbench.tsx](../../../src/renderer/src/components/workbench/Workbench.tsx#L502-L580) 分栏时左右两组各自有独立的切页栏、本页栏和合并按钮，支持跨组拖拽。 | **不必补**。主区左右并排的两条切页栏比左栏文字写“左侧 / 右侧”直观得多。 |
-| **独立窗口找回** | **真缺口**：[Workbench.tsx](../../../src/renderer/src/components/workbench/Workbench.tsx#L109) 把 `isDetachedFromMain` 的网页从切页栏和 `+N` 中过滤掉了，目前只有 `OpenPages` 标“独立窗口”并调 `focusTabWindow`（[open-pages.tsx](../../../src/renderer/src/features/open-pages/open-pages.tsx#L29-L45)）。 | **补到切页栏右端 `+N` 弹层 + 命令面板**：当存在独立窗口标签时（即使主栏未溢出也显示入口，如 `独立窗口 1 ▾` 或并入 `+N` 底部「独立窗口」分组），点击聚焦该窗口；命令面板加「聚焦独立窗口页面」。 |
-| **20+ 页面查找** | [TabOverflowMenu.tsx](../../../src/renderer/src/components/workbench/TabOverflowMenu.tsx#L78-L95) 在标签 `> 8` 个时已有搜索框（搜标题和网址），但漏了本地/远程文件路径匹配，且未溢出时无键盘唤起口。 | **在 `+N` 搜索里补齐文件路径匹配**（移植 [page-list.ts](../../../src/renderer/src/features/open-pages/page-list.ts#L26-L48) 的 `filePath` 匹配与同名目录前缀），命令面板补「搜索已打开的标签页」。 |
-| **左栏 `＋` 菜单内容** | [create-menu.tsx](../../../src/renderer/src/features/open-pages/create-menu.tsx#L30-L65) 前 5 项与顶部切页栏 `＋` 完全重复；末 2 项是「收藏与浏览记录」「终端管理」。 | 新建 4 项与重开标签**不必补**（顶部 `＋` 已有）；「浏览器」升入左栏第一排，「终端」回左栏「更多」。 |
+| **独立窗口找回** | **真缺口**：[Workbench.tsx](../../../src/renderer/src/components/workbench/Workbench.tsx#L109) 把 `isDetachedFromMain` 的网页从切页栏和 `+N` 中过滤掉了，目前只有 `OpenPages` 标“独立窗口”并调 `focusTabWindow`（open-pages.tsx（历史记录））。 | **补到切页栏右端 `+N` 弹层 + 命令面板**：当存在独立窗口标签时（即使主栏未溢出也显示入口，如 `独立窗口 1 ▾` 或并入 `+N` 底部「独立窗口」分组），点击聚焦该窗口；命令面板加「聚焦独立窗口页面」。 |
+| **20+ 页面查找** | [TabOverflowMenu.tsx](../../../src/renderer/src/components/workbench/TabOverflowMenu.tsx#L78-L95) 在标签 `> 8` 个时已有搜索框（搜标题和网址），但漏了本地/远程文件路径匹配，且未溢出时无键盘唤起口。 | **在 `+N` 搜索里补齐文件路径匹配**（移植 page-list.ts（历史记录） 的 `filePath` 匹配与同名目录前缀），命令面板补「搜索已打开的标签页」。 |
+| **左栏 `＋` 菜单内容** | create-menu.tsx（历史记录） 前 5 项与顶部切页栏 `＋` 完全重复；末 2 项是「收藏与浏览记录」「终端管理」。 | 新建 4 项与重开标签**不必补**（顶部 `＋` 已有）；「浏览器」升入左栏第一排，「终端」回左栏「更多」。 |
 | **最近关闭** | 顶部切页栏 `＋ → 最近关闭…`（[RecentlyClosedMenu.tsx](../../../src/renderer/src/components/workbench/RecentlyClosedMenu.tsx)）已有按批次恢复和未读蓝点，比左栏 `＋` 更完整。 | **不必补**。把其中「查看全部历史 →」保持指向左栏「浏览器」面板的历史区即可。 |
 
 - **反方最强理由**：打开 20 个工程文件与网页时，横向标签最窄压到 96px 会截断标题，不如左栏纵向列表一眼看全名。
@@ -94,7 +94,7 @@
   - **删掉 3 块重复内容**：① 顶部重复显示项目名的灰条；②「已打开（N）」网页列表（归顶部切页栏）；③「刷新 / 桌面 / 手机 / 适应宽度」四个大按钮（归顶部第二行本页栏与 `•••`）。
   - **保留并补强 3 块持久资产**：① 面板顶栏 `浏览器` + `＋`（新建网页并聚焦地址栏）；② **项目收藏**（本项目专属书签，关掉标签也永久保留）；③ **浏览记录**（给现有 [browser-history-section.tsx](../../../src/renderer/src/components/sidebar/browser-history-section.tsx) 增加一个关键词过滤框，方便从几百条历史里秒找旧网页，底部附「管理已保存账号 ›」跳到「网站与账号」）。
 - **终端、网站与账号适用同一条总规则，结论是不进第一排、固定放进「更多」**：
-  - **终端**：新建和切页都在顶部 `＋` 与切页栏；侧栏 [TerminalSidebarView](../../../src/renderer/src/components/sidebar/Sidebar.tsx#L964-L1167) 同样**删掉重复的“已打开终端 Tab 列表”**，只保留“恢复断线 PTY 会话 + 查看历史只读终端记录”（顶栏保留 `＋`）。这是低频恢复/排障面板，放回「更多 → 终端」（解除 `ActivityBar.tsx` 第 292 行对它的屏蔽）。
+  - **终端**：新建和切页都在顶部 `＋` 与切页栏；侧栏 [TerminalSidebarView](../../../src/renderer/src/components/sidebar/Sidebar.tsx) 同样**删掉重复的“已打开终端 Tab 列表”**，只保留“恢复断线 PTY 会话 + 查看历史只读终端记录”（顶栏保留 `＋`）。这是低频恢复/排障面板，放回「更多 → 终端」（解除 `ActivityBar.tsx` 第 292 行对它的屏蔽）。
   - **网站与账号**：日常打开已保存账号在新建网页页（[BrowserNewTabPage.tsx](../../../src/renderer/src/components/workbench/BrowserNewTabPage.tsx#L164)）和文章发布页直接选；侧栏面板负责改名、查掉线、移除与恢复（按 [web-accounts-redesign.md](../../../docs/features/web-accounts-redesign.md) 改造），属低频维护，在所有本地项目统一放「更多 → 网站与账号」。
 
 - **反方最强理由**：写代码的人开终端比开浏览器还勤，只把浏览器放第一排而不放终端，或者不留自定义固定，不够灵活。
@@ -198,7 +198,7 @@
 
 | 刀次 | 用户直接看到的变化 | 涉及的主要文件 |
 | :--- | :--- | :--- |
-| **第一刀**<br>删打开的页面 + 补切页栏缺口 | 左栏「打开的页面」与第二个 `＋` 消失，文件树和会话区变宽敞；顶部切页栏 `+N` 支持搜文件路径，且有独立窗口时可直接点选聚焦该窗口。 | 删除 [open-pages.tsx](../../../src/renderer/src/features/open-pages/open-pages.tsx)、[create-menu.tsx](../../../src/renderer/src/features/open-pages/create-menu.tsx)、[page-list.ts](../../../src/renderer/src/features/open-pages/page-list.ts)、[open-pages.css](../../../src/renderer/src/features/open-pages/open-pages.css)；改 [app-sidebar-sections.tsx](../../../src/renderer/src/features/open-pages/app-sidebar-sections.tsx)、[TabOverflowMenu.tsx](../../../src/renderer/src/components/workbench/TabOverflowMenu.tsx)、[TabBar.tsx](../../../src/renderer/src/components/workbench/TabBar.tsx)、[Workbench.tsx](../../../src/renderer/src/components/workbench/Workbench.tsx)、[ui-store.ts](../../../src/renderer/src/stores/ui-store.ts) |
+| **第一刀**<br>删打开的页面 + 补切页栏缺口 | 左栏「打开的页面」与第二个 `＋` 消失，文件树和会话区变宽敞；顶部切页栏 `+N` 支持搜文件路径，且有独立窗口时可直接点选聚焦该窗口。 | 删除 open-pages.tsx（历史记录）、create-menu.tsx（历史记录）、page-list.ts（历史记录）、open-pages.css（历史记录）；改 app-sidebar-sections.tsx（历史记录）、[TabOverflowMenu.tsx](../../../src/renderer/src/components/workbench/TabOverflowMenu.tsx)、[TabBar.tsx](../../../src/renderer/src/components/workbench/TabBar.tsx)、[Workbench.tsx](../../../src/renderer/src/components/workbench/Workbench.tsx)、[ui-store.ts](../../../src/renderer/src/stores/ui-store.ts) |
 | **第二刀**<br>定死第一排 6 格 + 浏览器/终端瘦身 + 删固定机制 | 第一排锁定 `首页/进度/文件/浏览器/交办/更多`；浏览器面板去掉已开标签和操控按钮、加上历史搜索；终端回「更多」并去掉已开标签；项目设置删「本机侧栏」；公司主区删重复顶条。 | [ActivityBar.tsx](../../../src/renderer/src/components/activity-bar/ActivityBar.tsx)、[ActivityBar.css](../../../src/renderer/src/components/activity-bar/ActivityBar.css)、[Sidebar.tsx](../../../src/renderer/src/components/sidebar/Sidebar.tsx)、[browser-history-section.tsx](../../../src/renderer/src/components/sidebar/browser-history-section.tsx)、[WorkspaceSettingsForm.tsx](../../../src/renderer/src/features/workspace-open/WorkspaceSettingsForm.tsx)、[Workbench.tsx](../../../src/renderer/src/components/workbench/Workbench.tsx) |
 | **第三刀**<br>下架网页事务入口与新建 | 「更多」里网页事务消失，无法再新建流程图事务；状态栏「进行中的工作」修复文章发布点击跳转，命令面板加「查看历史网页事务」兜底旧数据与认领。 | [ActivityBar.tsx](../../../src/renderer/src/components/activity-bar/ActivityBar.tsx)、[Sidebar.tsx](../../../src/renderer/src/components/sidebar/Sidebar.tsx)、[WebAffairsSidebar.tsx](../../../src/renderer/src/features/web-affairs/WebAffairsSidebar.tsx)、[WorkbenchContent.tsx](../../../src/renderer/src/components/workbench/WorkbenchContent.tsx)、[RunningWork.tsx](../../../src/renderer/src/components/status-bar/RunningWork.tsx)（主进程 `WebAffairService` 零改动） |
 | **第四刀**<br>合并定时调度 + 账号入口收口 | 「更多」只剩 `终端 / 网站与账号 / 数据源` 3 项；项目原有独立定时任务在「周期值守」下区可见可控；Studio 设置页删重复账号列表改跳转。 | [Longterm.tsx](../../../src/renderer/src/features/work-task/Longterm.tsx)、[ActivityBar.tsx](../../../src/renderer/src/components/activity-bar/ActivityBar.tsx)、[SettingsPage.tsx](../../../src/renderer/src/components/settings/SettingsPage.tsx)、[CompanyWorkbench.tsx](../../../src/renderer/src/features/company-workspace/CompanyWorkbench.tsx) |

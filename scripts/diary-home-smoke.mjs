@@ -3,7 +3,7 @@
 // mockup data (docs/design/my-space-home-2026-12-13/mockup.html).
 // Run:
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-home-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -546,12 +546,11 @@ try {
     const emptySpace = await firstUse(sEmpty, { importFrom: emptyHistory })
     await pinSidebarEntries(sEmpty.page, '主页')
 
-    const bar = page.getByRole('group', { name: '项目功能' })
-    const navButtons = (await bar.locator('button').allInnerTexts()).map((t) => t.trim())
-    assert.deepEqual(navButtons.slice(0, 3), ['今天', '日记', '计划'])
-    assert.equal(navButtons.at(-2), '主页')
+    const navButtons = await pinnedNames(page)
+    assert.deepEqual(navButtons.slice(0, 4), ['默认能力', '今天', '日记', '计划'])
+    assert.equal(navButtons.at(-1), '主页')
 
-    await bar.getByRole('button', { name: '主页', exact: true }).click()
+    await selectCapability(page, '主页')
     const home = page.locator('.diary-long-term-home')
     await home.getByRole('heading', { name: '还没有长期计划' }).waitFor()
     assert.equal(await home.locator('.plan-card').count(), 0)
@@ -569,10 +568,7 @@ try {
       .locator('.plan-detail-editor[data-file="职业计划.md"] .tiptap[contenteditable="true"]')
       .waitFor()
     assert.equal(await home.getAttribute('data-view'), 'detail')
-    assert.equal(
-      await bar.getByRole('button', { name: '主页', exact: true }).getAttribute('aria-current'),
-      'page',
-    )
+    assert.equal(await page.locator('.activity-nav-current').innerText(), '主页')
     const careerFile = join(emptySpace, '计划', '长期', '职业计划.md')
     const initialCareerDisk = await readFile(careerFile, 'utf8')
     assert.equal(initialCareerDisk, '# 职业计划\n\n## 计划\n\n## 正在做的事\n\n## 记录\n')
@@ -658,7 +654,7 @@ try {
     )
 
     // Switch to `计划` page and verify only 周度 / 月度 / 年度 remain.
-    await bar.getByRole('button', { name: '计划', exact: true }).click()
+    await selectCapability(page, '计划')
     const plansView = page.locator('.workspace-sidebar-shell .plan-navigation')
     await plansView.locator('.diary-plan-modes').waitFor()
     assert.deepEqual(
@@ -714,8 +710,6 @@ try {
   await writeFile(join(longDir, '人生计划.md'), LIFE_PLAN_MD, 'utf8')
   await writeFile(join(longDir, '商业计划.md'), BUSINESS_PLAN_MD, 'utf8')
   await writeFile(join(longDir, '职业计划.md'), CAREER_PLAN_MD, 'utf8')
-
-  const bar = page.getByRole('group', { name: '项目功能' })
 
   // Ensure we are on `今天` with today's diary open, record disk bytes before capture, select via real mouse drag, then right-click.
   await page.locator('.diary-today-editor .tiptap[contenteditable="true"]').waitFor()
@@ -778,16 +772,13 @@ try {
     (window.getSelection()?.toString() ?? '').trim(),
   )
   assert.equal(selectedAfterTodayRecord, TODAY_DECISION, '记入后日记选区文字不应改变')
-  assert.equal(
-    await bar.getByRole('button', { name: '今天', exact: true }).getAttribute('aria-current'),
-    'page',
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '今天')
   const businessPath = join(longDir, '商业计划.md')
   const businessAfterRecord = await readFile(businessPath, 'utf8')
   assert(businessAfterRecord.includes(`- ${today.iso} ${TODAY_DECISION}`), businessAfterRecord)
 
   // Open `主页` overview: check 5 cards sorted in zh-CN order, 3-section summaries, dark & light screenshots.
-  await bar.getByRole('button', { name: '主页', exact: true }).click()
+  await selectCapability(page, '主页')
   const home = page.locator('.diary-long-term-home')
   await home.locator('.plan-card').nth(4).waitFor()
   await assertTopbarNoOverlapOrOverflow(page, '.home-topbar', '1440w 总览')
@@ -839,10 +830,7 @@ try {
   await businessCard.focus()
   await page.keyboard.press('Enter')
   await home.locator('.plan-detail-editor[data-file="商业计划.md"]').waitFor()
-  assert.equal(
-    await bar.getByRole('button', { name: '主页', exact: true }).getAttribute('aria-current'),
-    'page',
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '主页')
   await assertTopbarNoOverlapOrOverflow(page, '.plan-detail-topbar', '1440w 单份页')
 
   // Verify reading column width <= 760px.
@@ -861,10 +849,7 @@ try {
   // actually type characters and verify on disk that they land on the `- 2026-09-16 ...` record line.
   const sep16Box = await sep16Span.boundingBox()
   await page.mouse.click(sep16Box.x + sep16Box.width + 48, sep16Box.y + sep16Box.height / 2)
-  assert.equal(
-    await bar.getByRole('button', { name: '主页', exact: true }).getAttribute('aria-current'),
-    'page',
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '主页')
   const INLINE_EDIT_TOKEN = '【已核实】'
   await page.keyboard.insertText(INLINE_EDIT_TOKEN)
   await page.keyboard.press('Meta+s')
@@ -950,10 +935,7 @@ try {
   await sep16Span.scrollIntoViewIfNeeded()
   await sep16Span.click()
   await page.locator('.diary-today-editor').getByText('2026-09-16 周三').first().waitFor()
-  assert.equal(
-    await bar.getByRole('button', { name: '日记', exact: true }).getAttribute('aria-current'),
-    'page',
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '日记')
   const sep16Cell = page
     .locator('.diary-calendar')
     .getByRole('gridcell', { name: /2026-09-16 有日记/ })
@@ -975,7 +957,7 @@ try {
   assert(workPlanDisk.includes(`- 2026-09-16 ${SEP16_DECISION}`), workPlanDisk)
 
   // Click left sidebar `主页` again: because `‹ 主页` was NOT clicked before leaving for `日记`, returns directly to `商业计划`.
-  await bar.getByRole('button', { name: '主页', exact: true }).click()
+  await selectCapability(page, '主页')
   await home.locator('.plan-detail-editor[data-file="商业计划.md"]').waitFor()
   assert.equal(await home.getAttribute('data-view'), 'detail')
 
@@ -983,7 +965,7 @@ try {
   // paragraph, and record it via `+ 新建长期计划` with a 30-Chinese-character plan name:
   // 1) 30-character name toast in 1440w window is not truncated and carries full `title`;
   // 2) rewritten relative link & image paths in the plan file resolve on disk to the original files.
-  await bar.getByRole('button', { name: '日记', exact: true }).click()
+  await selectCapability(page, '日记')
   const sep18Cell = page
     .locator('.diary-calendar')
     .getByRole('gridcell', { name: /2026-09-18 有日记/ })

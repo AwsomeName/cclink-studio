@@ -2,7 +2,7 @@
 
 [打开交互原型](index.html) · [完整工作台](preview.png) · [全部能力](catalog.png) · [创建能力](create.png) · [两轮比选](comparison.png)
 
-2026-12-21 · [产品定义](../../features/workspace-capabilities.md)已确认，首版原型已确认。[开发版使用说明](../../features/unified-left-navigation.md)。agy 制作了常用区、全部目录、显隐与排序、待确认提示和创建表单。Codex 复用[眼镜项目工作台](../work-modes-grid-b-2026-12-21/README.md)的视觉与素材，接入空间切换和示例工作，校正窄栏、表单和提醒跳转。
+2026-12-21 · [产品定义](../../features/workspace-capabilities.md)已确认，首版原型已确认。[开发版使用说明](../../features/unified-left-navigation.md)。agy 制作了常用区、全部目录、显隐与排序、待确认提示和创建表单。Codex 沿用当时的网格布局，按[统一导航](../../features/unified-left-navigation.md#左上角全部与能力网格)核对入口，接入空间切换和示例工作，校正窄栏、表单和提醒跳转。
 
 ## 试一遍
 

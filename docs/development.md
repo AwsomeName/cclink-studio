@@ -1,12 +1,12 @@
 # CCLink Studio 开发指南
 
-> 当前事实源。最后更新：2026-12-18。
+> 当前事实源。最后更新：2026-12-27。
 
 ## 结论
 
 本仓库是唯一 CCLink Studio 桌面 App。本地能力默认启动、免费且免登录；右上角 CCLink 账号入口异步恢复已有会话，无凭据时不请求业务云。远程设备和工作区按需连接。缺配置、未登录和远程故障都不得影响本地功能。
 
-本地主进程 Agent 是 Studio 本地聊天的唯一运行面：默认 Codex，另有内置 Claude 和本机 Claude
+本地主进程 Agent 是 Studio 本地聊天的唯一运行面：默认 Codex，另有内置 Claude、本机 Claude、OpenCode 与本机 agy
 （ADR 0022、0050）。开发本地发送、流、取消、run 终态或
 Claude Session 恢复时，必须扩展现有 Agent IPC/Runtime，不得新增
 `chatcc cclink-studio --local-runtime` 或其他并行本地服务。现有 `chatcc cclink-studio`
@@ -22,7 +22,7 @@ CCLink 业务云和远程 Agent 分仓维护、独立交付，详见[项目边�
 
 所有功能开发必须遵守 `docs/architecture.md` 的“架构宪法”。S0-S4 稳定化阶段已经关闭，后续功能可以从当前 `main` 稳定基线受控推进，但不得重新引入跨模块硬依赖、第二状态所有者或未经验证的权限扩张。
 
-第三方凭证边界见 `docs/features/local-credentials.md` 和 ADR 0003。CCLink Session 是明确例外：只用权限为 `0600` 的本地 Session 文件持久化 refresh token；access token、IM UserSig 和完整远程身份只驻留主进程内存。禁止使用或迁移任何系统钥匙串数据，旧密文只能隔离并要求重新登录。
+第三方凭证边界见 `docs/features/local-credentials.md` 和 ADR 0003。CCLink Session 是明确例外：只用权限为 `0600` 的本地 Session 文件持久化 refresh token；access token、IM UserSig 和完整远程身份只驻留主进程内存。Studio 不读取或迁移系统钥匙串数据（网页认证例外条件见[授权与状态边界](architecture.md#授权与状态边界)），旧密文只能隔离并要求重新登录。
 
 统一右键、命令面板、快捷键和工具栏入口的产品与工程事实源见 `docs/features/context-action-system.md`，区域 owner 库存见 `docs/ops/context-action-inventory.md`。新增区域只能贡献结构化 target、command 和 contribution；不得新增独立菜单 Host、第二个菜单 Store 或未登记的原生菜单。`pnpm verify:context-actions` 会执行该边界门禁。
 
@@ -33,8 +33,8 @@ CCLink 业务云和远程 Agent 分仓维护、独立交付，详见[项目边�
 ## 环境准备
 
 - macOS 13+ 优先。
-- Node.js 20+。
-- pnpm 9+。
+- Node.js 22，与仓库工作流一致。
+- pnpm 11.5.0，按 package.json 中的 packageManager 选择版本。
 
 ```bash
 pnpm install
@@ -97,6 +97,7 @@ pnpm smoke:local
 pnpm smoke:ui
 pnpm smoke:workflow
 pnpm smoke:restore
+pnpm smoke:update-recovery
 pnpm smoke:standalone
 git diff --check
 ```
@@ -105,58 +106,18 @@ git diff --check
 
 ## 仓库结构
 
-```text
-cclink-studio/
-├── AGENTS.md
-├── README.md
-├── docs/
-│   ├── README.md
-│   ├── architecture.md
-│   ├── development.md
-│   ├── official-integration-contract.md
-│   ├── ops/local-smoke-check.md
-│   └── ops/cclink-dev-official-integration-handoff.md
-├── scripts/
-│   ├── local-smoke.mjs
-│   ├── ui-smoke.mjs
-│   ├── workflow-smoke.mjs
-│   ├── restore-smoke.mjs
-│   ├── studio.sh
-│   ├── verify-oss-boundary.mjs
-│   ├── package.sh
-│   ├── restart.sh
-│   └── baidu-login.mjs
-├── src/
-│   ├── main/
-│   │   ├── agent/              # Agent bridge and conversation context
-│   │   ├── agent-core/         # Codex, built-in Claude, local Claude and agy backends
-│   │   ├── android/            # local physical-device integration
-│   │   ├── browser/            # WebContentsView browser shell
-│   │   ├── cdp/                # CDP port discovery
-│   │   ├── cclink-remote/      # optional CCLink remote domain
-│   │   ├── codexhost/          # optional CodexHost remote projects
-│   │   ├── compute-slots/      # runtime accounts and quota
-│   │   ├── eda/, kicad/        # KiCad editing and kicad-cli engine
-│   │   ├── fs/, git/           # file access and Git
-│   │   ├── ipc/                # local-safe IPC handlers
-│   │   ├── mcp/                # MCP tool host and modules
-│   │   ├── owner/              # Bot and affairs
-│   │   ├── playwright/         # browser automation bridge
-│   │   ├── runtime/            # app lifecycle and service composition
-│   │   ├── scheduled-task/     # scheduled tasks
-│   │   ├── terminal/           # local terminal execution
-│   │   ├── update/             # app update check, download and install
-│   │   ├── web-affairs/        # web affairs and article publishing state
-│   │   ├── work-task/          # .work.md work modes and project affairs
-│   │   └── workspace/          # workspace state and brief (other domains omitted)
-│   ├── preload/                # contextBridge API
-│   ├── renderer/               # React UI
-│   └── shared/                 # public IPC/contracts shared by main/renderer
-├── electron.vite.config.ts
-├── electron-builder.yml
-├── package.json
-└── pnpm-lock.yaml
-```
+从[文档导航](README.md)查阅架构与开发基线。功能约束见 features，架构决策见 decisions，待确认设计见 design，操作与发版见 ops，产品回归证据见 testing，评审及调研分别见 reviews 和 research。
+
+| 入口 | 修改前先查 |
+| --- | --- |
+| [命令](../package.json)和 [scripts](../scripts) | 开发进程由 `restart.sh` 管理，发布检查与本地冒烟分开执行。 |
+| [主进程](../src/main) | runtime 装配服务，ipc 注册接口，workspace 和 workbench 管理工作区与窗口。 |
+| [Agent](../src/main/agent)、[后端](../src/main/agent-core)、[工具](../src/main/mcp) | 核对签发、切档和撤权，检查 owner、bot-supervisor 与 session-delegation 各自的运行范围。 |
+| [浏览器](../src/main/browser)、[网页事务](../src/main/web-affairs) | playwright 承接自动化，web-resources 管理账号，article-publishing 提供发布能力。 |
+| [远程](../src/main/remote) | cclink-remote 与 codexhost 分别处理传输，terminal 复用会话和进程生命周期。 |
+| [共享契约](../src/shared)、[预加载](../src/preload)、[界面](../src/renderer/src) | 先核对类型和运行时校验，再改投影、命令与恢复。 |
+
+针对文档涉及的边界，可分别运行 `pnpm verify:oss-boundary`、`pnpm verify:package-boundary`、`pnpm verify:credential-boundary`、`pnpm verify:claude-scheduling-boundary`、`pnpm verify:context-actions`、`pnpm verify:article-publishing-boundary` 和 `pnpm verify:release`。最后一项运行发布脚本测试，不执行发布。
 
 ## 当前边界
 
@@ -183,7 +144,7 @@ cclink-studio/
 
 ## Runtime 组件与已暂停的能力插件扩展
 
-固定版本 Runtime 的按需安装和 App 替换复用已经实现；真实双版本更新、远程版本目录、内容包和能力插件自 2026-08-15 起暂停。产品边界以 `docs/features/runtime-components-and-capability-plugins.md` 为准；`docs/features/runtime-components-and-capability-plugins-development-plan.md` 只是重启后的冻结参考，不是当前开发计划。
+固定版本 Runtime 的按需安装和 App 替换复用已经实现；真实双版本更新、远程版本目录、内容包和能力插件自 2026-08-15 起暂停。产品边界以 `docs/features/runtime-components-and-capability-plugins.md` 为准；`docs/features/runtime-components-and-capability-plugins.md#第二部分已暂停的通用能力插件扩展` 列明暂停范围与重启条件。
 
 ADR 0007/0010 已处理 Claude Runtime 独立安装和瘦包边界。若未来通过新 ADR 重启能力插件，仍遵守：
 
@@ -286,18 +247,18 @@ Developer ID 签名和公证配置。唯一 Studio 打包目标的强制检查�
 
 ```bash
 pnpm release -- --patch
-# 或指定版本
-pnpm release -- --version 0.1.3
+# 或将 VERSION 设为获准且高于候选版本的稳定三段版本号，不含 v
+pnpm release -- --version "$VERSION"
 ```
 
-正式命令先集中检查并推送已登记的本地提交，再复用同一 SHA 已通过的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。只创建修改 `package.json.version` 的版本
+用户明确授权 Codex 正式发布时，在二选一的命令末尾加 `--yes`。正式命令先集中检查并推送已登记的本地提交，再复用同一 SHA 已通过的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。只创建修改 `package.json.version` 的版本
 提交和不可变 Tag，在独立临时 worktree 中完成发布预检，然后原子推送并触发
 GitHub 发布工作流，等待公开稳定 Release 完成。正式签名、公证和 DMG 只在线上
 执行；需要额外本地 ad-hoc 包时显式提供 `--local-artifacts`。
 若 main 与 Tag 已成功推送，但工作流触发失败，可只重试远端构建：
 
 ```bash
-pnpm release -- --dispatch-only v0.1.3
+pnpm release -- --dispatch-only "v$VERSION"
 ```
 
 命令会在全部自动门禁通过后公开稳定 Release，但不会把签名、公证或 GitHub 凭证写入

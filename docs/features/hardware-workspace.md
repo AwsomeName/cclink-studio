@@ -280,16 +280,16 @@ window.cclinkStudio.hardware.createOrderRecord(input)
 src/main/mcp/modules/hardware/index.ts
 ```
 
-第一批工具：
+[主进程硬件模块](../../src/main/mcp/modules/hardware/index.ts)提供以下工具。
 
 - `hardware_scan_project`
 - `hardware_inspect_production_package`
-- `hardware_read_bom`
-- `hardware_read_centroid`
-- `hardware_create_order_record`
-- `hardware_prepare_jlc_order_context`
+- `hardware_write_production_report`
+- `hardware_prepare_fpc_shape_context`
+- `hardware_read_gerber_layer_geometry`
+- `hardware_read_schematic_netlist`
 
-工具只返回结构化结果和建议，不直接点击下单按钮。嘉立创网页操作继续走 browser MCP 工具，硬件模块只负责给 browser 任务提供上下文。
+模块可读取工程和生产包、写本地检查报告，不提供下单或付款工具。BOM 与坐标检查通过生产包检查入口核对。
 
 ### 渲染进程
 
@@ -386,7 +386,7 @@ interface HardwareRisk {
 
 ## 权限与安全
 
-低风险动作可自动执行：
+工具执行按[统一权限](agent-system.md#确认机制)处理，已授权目标可按本轮档位执行。以下为 2026-07-28 的生产助手流程设计，草稿、生产包和下单步骤不代表已有独立工具。
 
 - 扫描工作空间。
 - 读取 Gerber zip 目录结构。
@@ -396,7 +396,7 @@ interface HardwareRisk {
 - 填写草稿参数。
 - 写入本地订单记录草稿。
 
-高风险动作必须确认：
+设计中须单独核实业务授权的动作如下。
 
 - 修改源工程。
 - 生成新版生产包。

@@ -61,7 +61,7 @@ SSE 断开写成 `cancelled`。
 - 历史失败：本机 `chatcc-agent 0.8.42` 首轮文本流到达，但 SSE `done` 缺少
   `runtime_session_id`，Studio 以 `cclink_agent_session_id_missing` 失败关闭，未执行第二轮；
 - 0.8.49 环境：全局 CLI 位于
-  `/Users/apple/.local/node-v22.22.2-darwin-arm64/bin/chatcc`，`chatcc --version` 返回 `0.8.49`；
+  `~/.local/node-v22.22.2-darwin-arm64/bin/chatcc`，`chatcc --version` 返回 `0.8.49`；
 - 未登录前置：真实 Electron 使用全新隔离 `userData`，`auth.checkSession()` 返回
   `loggedIn: false`，且目录中不存在 `cclink-session.json`；当前本地工作区由主进程成功绑定；
 - 两轮对话：首轮回复包含“已记住”并以 `text-delta` 事件到达，Studio 保存服务返回的
@@ -69,7 +69,7 @@ SSE 断开写成 `cancelled`。
 - 生命周期：验收退出后无 `chatcc cclink-studio` 残留进程；不带实验环境变量重启时，
   日志为 `Agent 后端就绪 (local-claude-code, system, Claude Code 2.1.122)`；
 - 最终真实 App smoke：`pnpm smoke:cclink-agent` 通过，证据目录为
-  `/tmp/cclink-agent-0849-final3.tFQ2Nz`；默认后端复核证据目录为
-  `/tmp/cclink-agent-default-check.0PC5XL`。
+  `evidence-004`；默认后端复核证据目录为
+  `evidence-005`。
 - 结论：用户现在可在显式实验开关下完成未登录两轮文本续聊；默认后端未切换。精确取消、
   服务侧 run 恢复和工具/权限闭环仍不支持。

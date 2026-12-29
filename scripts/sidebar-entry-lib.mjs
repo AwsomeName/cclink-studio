@@ -1,23 +1,38 @@
-export async function sidebarGridRows(buttons) {
-  return buttons.evaluateAll((nodes) => {
-    const counts = new Map()
-    for (const button of nodes) {
-      if (button.scrollWidth > button.clientWidth) throw Error(button.innerText + ' 超出按钮')
-      counts.set(button.offsetTop, (counts.get(button.offsetTop) ?? 0) + 1)
-    }
-    return [...counts.values()]
-  })
+// Both menus are portalled outside the sidebar. Open them through the real controls.
+export async function openCapabilityList(page) {
+  const trigger = page.locator('.activity-nav .cap-select-btn')
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
+  const list = page.getByRole('listbox', { name: '常驻能力列表' })
+  await list.waitFor()
+  return list
+}
+
+export async function selectCapability(page, name) {
+  const list = await openCapabilityList(page)
+  const option = list.getByRole('option', { name, exact: true })
+  if (await option.count()) await option.click()
+  else await (await sidebarEntry(page, name)).click()
+  await list.waitFor({ state: 'detached' })
+}
+
+export async function pinnedNames(page) {
+  const list = await openCapabilityList(page)
+  const names = await list
+    .locator('[data-pinned="true"]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')))
+  await page.keyboard.press('Escape')
+  await list.waitFor({ state: 'detached' })
+  return names
 }
 
 // Popup contents are portalled outside the navigation grid.
 export async function sidebarEntry(page, name) {
   const bar = page.locator('.activity-bar')
   if (!(await bar.isVisible())) await page.locator('[data-project-nav-button]').click()
-  const direct = bar.getByRole('button', { name, exact: true })
-  if (await direct.isVisible()) return direct
   const trigger = bar.locator('.activity-all')
+  if (name === '全部') return trigger
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
-  const popup = page.locator('.activity-popup')
+  const popup = page.locator('.cap-directory')
   await popup.getByRole('button').first().waitFor()
   return popup.getByRole('button', { name, exact: true })
 }
@@ -29,10 +44,12 @@ export async function pinSidebarEntries(page, ...names) {
   const directory = page.locator('.cap-directory')
   await directory.waitFor()
   for (const name of names) {
-    const tile = bar.getByRole('button', { name, exact: true })
-    if (!(await tile.count())) {
-      await directory.getByRole('button', { name: '固定到常用：' + name, exact: true }).click()
-      await tile.waitFor()
+    const pin = directory
+      .locator('.cap-pin')
+      .and(directory.getByRole('button', { name: '固定到常用：' + name, exact: true }))
+    if (await pin.count()) {
+      await pin.click()
+      await directory.getByRole('button', { name: '移出常用：' + name, exact: true }).waitFor()
     }
   }
   await page.keyboard.press('Escape')

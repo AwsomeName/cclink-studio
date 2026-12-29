@@ -15,11 +15,15 @@ const profile = join(root, 'profile')
 const home = join(root, 'home')
 const documents = join(root, 'documents')
 const repository = resolve(import.meta.dirname, '..')
-const evidence = join(repository, 'docs/testing/network-proxy')
-await Promise.all([profile, home, documents, evidence].map((p) => mkdir(p, { recursive: true })))
+await Promise.all([profile, home, documents].map((p) => mkdir(p, { recursive: true })))
 await writeFile(
   join(profile, 'settings.json'),
-  JSON.stringify({ componentSetupPageSeenVersion: 2, claudeRuntimeSource: 'system' }),
+  JSON.stringify({
+    // Playwright Electron needs a DevTools endpoint in this disposable profile.
+    browserAutomationMode: 'legacy-cdp',
+    componentSetupPageSeenVersion: 2,
+    claudeRuntimeSource: 'system',
+  }),
 )
 const launcher = join(root, 'launch.cjs')
 await writeFile(
@@ -108,6 +112,11 @@ async function applyManual(url) {
 }
 
 try {
+  // Keep screenshots disposable by default and never replace an existing evidence set.
+  const evidenceRoot = process.argv[2] ? resolve(process.argv[2]) : root
+  await mkdir(evidenceRoot, { recursive: true })
+  const evidence = await mkdtemp(join(evidenceRoot, 'network-proxy-'))
+  console.log('Proxy screenshots:', evidence)
   await launch()
   await page.getByText('已关闭：Studio 不接管网络', { exact: false }).waitFor()
   pass('default mode is 关闭 (Studio does not take over any traffic)')

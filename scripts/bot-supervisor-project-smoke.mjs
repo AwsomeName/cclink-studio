@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile, rm, realpath, copyFile } from 'node:fs/promises'
@@ -53,7 +54,8 @@ try {
       .locator('.project-strip-item[data-project-path="' + project + '"][aria-current="page"]')
       .first()
       .waitFor()
-    if (!(await page.locator('.bot-workspace').isVisible())) await click('项目 Bot')
+    if (!(await page.locator('.bot-workspace').isVisible()))
+      await selectCapability(page, '项目 Bot')
   }
   page = await s.launch(env)
   await s.pickDirectory(project)

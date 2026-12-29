@@ -1,5 +1,5 @@
 // Real Electron: one-click import of an earlier project's diary tasks and duplicate cleanup.
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { makeRoot, makeHome, writeDiary, firstUse, shots } from './diary-acceptance-lib.mjs'
@@ -59,12 +59,7 @@ try {
     task(oldProject, '备份照片', { kind: 'daily', time: '03:00', timezone: TZ }, false),
   )
   await page.locator(`.project-strip-item[data-project-path="${space}"]`).click()
-  const nav = (name) =>
-    page
-      .locator('.workspace-sidebar-shell')
-      .getByRole('button', { name, exact: true })
-      .first()
-      .click()
+  const nav = (name) => selectCapability(page, name)
   await nav('定时整理')
   const home = page.locator('.personal-diary-home')
   assert.equal(await home.getByText('打开原任务与历史').count(), 0)

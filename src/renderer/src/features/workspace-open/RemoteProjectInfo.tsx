@@ -8,7 +8,8 @@ import {
   getGitBranchLabel,
 } from '../../components/status-bar/git-status-view-model'
 import { useRemoteGitAccess } from '../project-sync/use-remote-git-access'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useAppPageStore } from '../../stores/app-page-store'
+import type { WorkspaceRemoteStatus } from '../../stores/workspace-store'
 
 type CapabilityTone = 'allow' | 'readonly' | 'off'
 
@@ -19,7 +20,7 @@ interface CapabilityItem {
   description: string
 }
 
-function statusPill(status: ReturnType<typeof useWorkspaceStore.getState>['remoteStatus']): {
+function statusPill(status: WorkspaceRemoteStatus | null | undefined): {
   label: string
   tone: 'ok' | 'warn' | 'muted'
 } {
@@ -34,6 +35,7 @@ function statusPill(status: ReturnType<typeof useWorkspaceStore.getState>['remot
 /** 远程项目只读信息与能力边界视图（替代空壳项目设置表单）。 */
 export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorkspaceRef }) {
   const {
+    isCurrent,
     status,
     online,
     terminalAvailable,
@@ -50,6 +52,21 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
     run,
   } = useRemoteGitAccess(workspaceRef)
   const badge = statusPill(status)
+  const canManage =
+    status === null ||
+    (status &&
+      status.state !== 'connecting' &&
+      (status.state === 'offline' ||
+        status.state === 'unknown' ||
+        status.compatibility === 'upgrade-required'))
+  const manageConnection = () => {
+    if (!canManage || !isCurrent()) return
+    useAppPageStore
+      .getState()
+      .openSettings(
+        workspaceRef.transport === 'codexhost' ? 'codexhost:' + workspaceRef.endpointId : 'cclink',
+      )
+  }
   const file = online ? status?.capabilities.file : undefined
   const agent = online ? status?.capabilities.agent : undefined
   const fileActions = file
@@ -153,9 +170,16 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
           </div>
           <p className="workspace-settings-subtitle">{workspaceRef.path}</p>
         </div>
-        <button type="button" disabled={status === undefined} onClick={retry}>
-          刷新连接状态
-        </button>
+        <div className="workspace-form-actions">
+          <button type="button" disabled={status === undefined} onClick={retry}>
+            刷新连接状态
+          </button>
+          {canManage && (
+            <button type="button" onClick={manageConnection}>
+              {workspaceRef.transport === 'codexhost' ? '管理 CodexHost 连接' : '打开 CCLink 设置'}
+            </button>
+          )}
+        </div>
       </header>
 
       <section className="workspace-settings-group" aria-label="连接与来源">

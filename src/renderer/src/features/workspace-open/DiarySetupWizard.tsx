@@ -11,7 +11,7 @@ import {
 import { useToastStore } from '../../components/common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openFixedSpace, useFixedSpacesStore } from './fixed-spaces-store'
-import { showWorkspaceHome } from './workspace-home-navigation'
+import { showDefaultWorkspaceHome, showWorkspaceHome } from './workspace-home-navigation'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { DiaryImportPicker, ipcMessage } from './DiaryImport'
 import { DiaryRepositoryForm, type DiaryConnection } from './DiaryRepositoryForm'
@@ -85,8 +85,7 @@ export function DiarySetupWizard({
             .show('定时任务初始化失败，可稍后在定时页重试。' + ipcMessage(e), 'warning')
         }
       }
-      useDiaryNavigation.getState().setPage('今天')
-      if (!showWorkspaceHome(active)) throw Error('工作空间已切换，请重新打开我的空间。')
+      if (!showDefaultWorkspaceHome(active)) throw Error('工作空间已切换，请重新打开我的空间。')
       onDone?.()
       if (notice) useToastStore.getState().show(notice, 'success')
     } catch (e) {

@@ -1,6 +1,6 @@
 # CCLink Studio 架构说明
 
-> 当前事实源。最后更新：2026-12-26。
+> 当前事实源。最后更新：2026-12-27。
 
 ## 结论
 
@@ -307,9 +307,8 @@ loopback、默认关闭实验适配器外，不得借机新建本地 HTTP/SSE �
 第二状态账本；其他已存在的 runtime 选择不在这批保证范围内，也不因本决策删除。
 
 桌面发布与更新的状态所有权、发布权限边界、R0 发布基线和 U0-U5 更新验收以
-`docs/features/desktop-release-and-updates.md` 为产品事实源，任务拆解、代码落点、
-工作量、失败矩阵和验收证据以
-`docs/features/desktop-update-development-plan.md` 为执行事实源。Developer ID
+`docs/features/desktop-release-and-updates.md` 为产品事实源，失败处理和回归检查以
+`docs/features/desktop-release-and-updates.md#u0-u5-更新门禁与失败恢复矩阵` 为执行事实源。Developer ID
 直接分发是当前默认路线；Mac App Store 需要独立 ADR。
 
 ### Runtime 组件与已暂停的能力插件扩展
@@ -319,8 +318,8 @@ loopback、默认关闭实验适配器外，不得借机新建本地 HTTP/SSE �
 [ADR 0068](decisions/0068-custom-workspace.md) 与 [ADR 0072](decisions/0072-project-app.md) 允许本地项目按本机选择运行隔离业务页面。依照 [ADR 0081](decisions/0081-project-home-and-app-tabs.md)，项目首页独立于前端和服务。「应用」使用独立标签，「后台」只管理服务和任务。旧自定义空间保留原登记与目录。普通项目经用户明确选用后，由同一工作空间登记与应用运行时核对身份、Git、代码版本和源码保护。停用不解除源码保护。托管服务和数据授权继续遵循 [ADR 0071](decisions/0071-managed-space-services.md)。
 
 Runtime 组件与受限能力插件的产品边界见
-`docs/features/runtime-components-and-capability-plugins.md`，已暂停的参考计划见
-`docs/features/runtime-components-and-capability-plugins-development-plan.md`。ADR 0007 已实现
+`docs/features/runtime-components-and-capability-plugins.md`，暂停范围和重启条件见
+`docs/features/runtime-components-and-capability-plugins.md#第二部分已暂停的通用能力插件扩展`。ADR 0007 已实现
 固定 Claude Runtime 的 npm 安装与 App 替换复用；ADR 0008 已实现 OCCT WASM、scrcpy server
 和 agent-device Android Helper 的固定目录下载、校验与安装，其中 OCCT/scrcpy 已接入领域回退，
 Android Helper 仍待宿主注入接口。通用插件安装、隔离 Plugin Host、远程签名目录和真实双版本
@@ -341,10 +340,7 @@ ADR 0010 已将 Claude 可执行文件移出 `.app`，由组件页按需安装�
 - 新安装必须保留离线启动和内置保底或明确降级，公开源失败不能阻断工作台。
 - Studio 本地默认路径不要求账号、私有 Registry 或 CCLink 服务；远程客户端只在显式入口内访问公开配置的服务。
 
-ADR 0007 已取代 ADR 0002 中“内置 Claude Code 只随 Studio 更新”的限制，允许
-Studio 从受限 npm 平台包安装 managed Claude Runtime。Agent SDK 仍属于完整 App 核心代码；
-Runtime 独立更新必须保持 selection、probe、generation、provenance、会话兼容指纹和
-安全点约束。当前只冻结 `2.1.211` 用于托管安装；独立更新已暂停，不得宣称已交付或暗示为当前路线图。
+[ADR 0093](decisions/0093-isolated-managed-claude-sdk-worker.md) 将受管 Claude SDK 固定版本和摘要，按需安装，由隔离 Worker 加载。执行引擎和 SDK 分目录管理。组件缺失不阻断本地工作台。
 
 这些能力不需要用户登录 CCLink，也不依赖官方云服务。
 
@@ -368,7 +364,7 @@ ADR 0045 为 `RemoteWorkspaceRef` 增加 `codexhost` transport。用户连接自
 发送、图片、停止、审批和提问应答。
 
 - Thread、Turn 和终态归 CodexHost；Studio 只保存连接配置和会话索引，其余为可重建投影，不按断流推测终态。
-- 能力按 `RemoteCapabilitySet` 声明：远程文件只读，没有 PTY，Bot 不能使用 CodexHost 算力位。
+- 能力按 `RemoteCapabilitySet` 声明：远程文件视图只读，[交互终端](decisions/0091-codexhost-terminal.md)限支持该能力的直连主机，Relay v2 和共享目录不可用，Bot 不能使用 CodexHost 算力位。
 - 访问令牌由主进程持久化在 0600 文件中。用户手动粘贴时 renderer 的输入框会短暂接触令牌；已保存的令牌不回传
   renderer，也不进入日志或诊断。
 - CodexHost 故障只影响对应远程项目。单机真机脚本已通过；跨两台电脑的连接与断网恢复、
@@ -470,7 +466,7 @@ Agent 发起的浏览器任务在创建时固定 `workspaceKey`、`conversationI
 - `docs/development.md`
 - `docs/features/context-action-system.md`
 - `docs/features/runtime-components-and-capability-plugins.md`
-- `docs/features/runtime-components-and-capability-plugins-development-plan.md`
+- `docs/features/runtime-components-and-capability-plugins.md#第二部分已暂停的通用能力插件扩展`
 - `docs/official-integration-contract.md`
 - `docs/decisions/0009-single-studio-remote-service-boundary.md`
 - `docs/decisions/0045-codexhost-remote-workspace.md`

@@ -659,3 +659,31 @@ describe('统一三栏壳层模式', () => {
     }
   })
 })
+
+describe('设置子页入口与搜索', () => {
+  it.each(['browser', 'cad', 'network', 'agent-capabilities', 'updates', 'about'])(
+    '%s 不显示全局重置，设置字段均能定位',
+    (section) => {
+      useSettingsStore.setState({
+        settings: { ...DEFAULT_SETTINGS },
+        loading: false,
+      })
+      const html = renderToStaticMarkup(<SettingsPage initialSection={section} />)
+      expect(html).not.toContain('恢复所有设置')
+      for (const hit of searchSettings('').filter((item) => item.sectionId === section))
+        expect(html).toContain('data-setting-key="' + hit.key + '"')
+      if (section === 'updates') {
+        expect(html.match(/<select\b/g)).toHaveLength(1)
+      }
+      if (section === 'about') expect(html).toContain('GPL-3.0-only')
+    },
+  )
+  it('保留旧关于路由，补齐网站和数据源检索', () => {
+    expect(settingTarget('search:about/开源壳边界')?.sectionId).toBe('about')
+    for (const [term, section] of [
+      ['网站与账号', 'web-accounts'],
+      ['数据源连接', 'data-connections'],
+    ])
+      expect(searchSettings(term).some((item) => item.sectionId === section)).toBe(true)
+  })
+})

@@ -158,7 +158,7 @@
 - **必须通过的专项测试与门禁**：
   - 下方第六节「统一 Agent 权限回归矩阵」全部单测；
   - 组件与布局测试（`ActivityBar.test.tsx`、`ui-store.test.ts`、`BotSupervisionTaskView.test.tsx`）；
-  - 真实 Electron 隔离 smoke：`node scripts/bot-supervisor-project-smoke.mjs` 与既有 `node scripts/project-affair-smoke.mjs`、`node scripts/project-affair-compat-smoke.mjs`；
+  - 真实 Electron 隔离 smoke：拟新增的项目督导脚本（完成后运行） 与既有 `node scripts/project-affair-smoke.mjs`、`node scripts/project-affair-compat-smoke.mjs`；
   - `pnpm typecheck && pnpm lint && pnpm test`。
 
 ---

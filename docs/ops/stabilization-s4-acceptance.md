@@ -14,7 +14,7 @@
 - 当前工作树 `pnpm verify`：通过，145 个测试文件/878 项测试，typecheck 与生产构建成功。
 - 当前工作树 `pnpm smoke:standalone`：通过，local 9/9、UI 6/6、workflow 5/5、restore 4/4。
 - 当前工作树严格 `smoke:auth-window`：通过；Profile Cookie/localStorage 跨进程重启保留，干净认证进程到达 Google account validation，CDP 对照被拒绝。
-- detached worktree 路径与结果：`/tmp/cclink-studio-s4-h4-verify.t0YF07`，从 `f07dbea` 执行锁定安装、145/878、standalone 24/24、严格认证 smoke，全部通过且 HEAD 与工作树干净。
+- detached worktree 路径与结果：`evidence-015`，从 `f07dbea` 执行锁定安装、145/878、standalone 24/24、严格认证 smoke，全部通过且 HEAD 与工作树干净。
 - GitHub Actions run：`29841461326`，绑定 `f07dbea`，`verify` 与确定性 `smoke` job 成功。
 - 安全检查：复制报告不得包含真实 Session ID、Cookie 值、密码、验证码、token 或完整手机号/邮箱。
 
@@ -31,7 +31,7 @@
 
 - 结果：通过
 - 时间：2026-07-21 22:35 CST
-- 证据：真人在 `woniu-forward` 的 `V2EX操作会话` 完成只读页面标题与首屏概括。复制诊断显示关联状态 `matched`，workspace/conversation/tab/default profile 均一致，BrowserTask 终态为 `completed`；title、extract、screenshot、evaluate 的 action 起止事件携带同一 `taskRunId`。UI/Main Session 一致且只输出进程内随机引用，未输出 Session ID、Cookie 值或其他登录凭证。同会话此前一次 429 作为旧时间线保留，但未污染本次任务归因。
+- 证据：真人在 `demo-journal` 的 `V2EX操作会话` 完成只读页面标题与首屏概括。复制诊断显示关联状态 `matched`，workspace/conversation/tab/default profile 均一致，BrowserTask 终态为 `completed`；title、extract、screenshot、evaluate 的 action 起止事件携带同一 `taskRunId`。UI/Main Session 一致且只输出进程内随机引用，未输出 Session ID、Cookie 值或其他登录凭证。同会话此前一次 429 作为旧时间线保留，但未污染本次任务归因。
 
 ### H2：人工取消收敛
 

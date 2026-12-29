@@ -56,7 +56,7 @@ node scripts/agent-image-input-smoke.mjs
 
 使用独立 Studio userData、真实生产 renderer、Worker、IPC、图片存储和 Claude CLI；模型 API 是本机回环 fixture。这项测试验证传输和 UI，不替代真实模型识图。2026-11-11 自查后十一项场景全部通过，包括连续添加提示、五图发送、重载后字节一致的图片恢复、接口拒绝后的草稿恢复。
 
-回环证据目录：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-agent-images-MtqJ1d`，含 `result.json`、`20mb-preview.png`、`concurrent-selection-warning.png`、`five-sent.png`。20MiB 原图处理为 3,141,814 字节，Claude CLI 在回环 API 前再次转为 435,900 字节 JPEG。
+回环证据目录：`evidence-021`，含 `result.json`、`20mb-preview.png`、`concurrent-selection-warning.png`、`five-sent.png`。20MiB 原图处理为 3,141,814 字节，Claude CLI 在回环 API 前再次转为 435,900 字节 JPEG。
 
 真实模型验收（使用本机已登录 Codex，只发送合成截图，会消耗模型额度）：
 
@@ -66,6 +66,6 @@ node scripts/agent-image-real-smoke.mjs /path/to/image-0.png /path/to/image-1.pn
 
 五个输入文件使用前一个 smoke 生成的合成 `image-*.png`，不使用个人图片。2026-11-11 已通过：真实 Codex 逐张准确回复 `CCLink image test 12345 中文截图`，共五行，未产生错误。
 
-证据目录：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-image-real-FtUXHO`，含 `result.json` 和 `real-model-read.png`。
+证据目录：`evidence-022`，含 `result.json` 和 `real-model-read.png`。
 
 远程在线 Agent / 腾讯 IM 上传尚未完成真实账号验收；当前仅有共享处理、远程 Schema 与队列自动化证据。Claude 已验证真实 CLI 到回环模型 API，未验证外部 Claude 模型识图。长截图缩小后文字可能难以辨认，可按需预览。

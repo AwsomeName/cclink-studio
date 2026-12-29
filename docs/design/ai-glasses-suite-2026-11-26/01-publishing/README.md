@@ -22,7 +22,7 @@
 
 真人验收用同一平台的两个账号：让其中一个退出登录，核对另一个仍可选；在失效账号自己的窗口重新登录，再从原稿选择该账号，核对真实身份；最后从账号详情打开既有发布任务，检查账号引用、原提交次数及历史结果。
 
-现有 Studio 已支持从公司推广选择写好的 Markdown，进入平台发布任务。本轮设计首先补上独立成稿入口，并将知乎专栏作为文章发布的首站验收。两个入口分别开发、分别验收。[现有推广入口](../../../../src/renderer/src/features/company-workspace/CompanyPromote.tsx) · [发布实测](../../../testing/article-day197-2026-09-28.md)
+现有 Studio 已支持从公司推广选择写好的 Markdown，进入平台发布任务。本轮设计首先补上独立成稿入口，并将知乎专栏作为文章发布的首站验收。两个入口分别开发、分别验收。[现有推广入口](../../../../src/renderer/src/features/company-workspace/CompanyPromote.tsx) · [发布实测](../../../testing/article-publishing-stability-2026-09-28.md#air-第197天)
 
 [打开交互原型](preview.html) · [稿件生成](prepare.png) · [文章发布](publish.png) · [冻稿与授权](authorize.png) · [渠道与模型比对](research.md)
 
@@ -67,7 +67,7 @@
 | B 站动态 | 本轮排除 | 公开全文、作者、范围与三图已核验 | 从原 Attempt 第四代恢复后已核验 |
 | 小红书图文 | 平台本地草稿已核，提交后无匹配回执，管理页未见本篇 | 本轮禁止 | 本轮禁止 |
 
-第 196 天在开发协助下最终六站公开核验通过。第 197 天六站均有提交动作，只有三站自动取得完整公开证据。两轮都不能给出今天“六站全自动成功”的承诺。小红书第 188 天另有作品公开并由人在轮播中看过三图的记录，平台转换图片 ID 后主进程尚缺可信映射；这是人工观察和自动核验差异的实例。[第 190 天](../../../testing/article-day190-six-platforms-2026-09-15.md) · [第 196 天末次更新](../../../testing/article-day196-2026-09-28.md) · [第 197 天](../../../testing/article-day197-2026-09-28.md) · [固定版本稳定性记录](../../../testing/article-publishing-stability-2026-09-28.md) · [小红书第 188 天](../../../testing/article-publishing-xiaohongshu-2026-09-11.md)
+第 196 天在开发协助下最终六站公开核验通过。第 197 天六站均有提交动作，只有三站自动取得完整公开证据。两轮都不能给出今天“六站全自动成功”的承诺。小红书第 188 天另有作品公开并由人在轮播中看过三图的记录，平台转换图片 ID 后主进程尚缺可信映射；这是人工观察和自动核验差异的实例。[第 196 天末次更新](../../../testing/article-day196-2026-09-28.md) · [第 190 天](../../../testing/article-publishing-stability-2026-09-28.md#air-第190天) · [第 197 天](../../../testing/article-publishing-stability-2026-09-28.md#air-第197天) · [第 188 天逐站实测](../../../testing/article-publishing-stability-2026-09-28.md#air-第188天)
 
 ### 谁负责哪些数据
 

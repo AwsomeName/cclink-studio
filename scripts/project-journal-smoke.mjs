@@ -1,7 +1,7 @@
 // Real Electron + real Git: 进度 board of an ordinary project (docs/features/project-journal.md,
 // J1–J4). Isolated home/profile and a simulated project; nothing touches real projects.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/project-journal-smoke.mjs
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -68,7 +68,7 @@ try {
   const page = await s.launch()
 
   // J1: first visit offers to turn the journal on; AGENTS.md gets the block only once chosen.
-  await (await sidebarEntry(page, '进度')).click()
+  await selectCapability(page, '进度')
   await page.getByRole('tab', { name: '进度', exact: true }).waitFor()
   await page.locator('[data-home-tab]').click()
   await page

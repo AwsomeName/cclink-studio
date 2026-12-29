@@ -1,8 +1,18 @@
 import { join } from 'node:path'
-import { mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AGY_PROFILE, buildAcpEnvironment, LocalAcpBackend } from './local-acp-backend'
+import {
+  AGY_PROFILE,
+  probeAcpRuntime,
+  buildAcpEnvironment,
+  LocalAcpBackend,
+  AgySessionConfig,
+  connectAcp,
+  resolveAcpExecutable,
+  resolveAgySessionModel,
+  classifyAcpSessionOpenError,
+} from './local-acp-backend'
 
 const temporaryDirectories: string[] = []
 const textOnly = { disableBuiltinTools: true, allowedTools: [] as string[] }
@@ -43,8 +53,140 @@ it.each(['WRITE', 'FOREIGN_WRITE', 'PERMANENT_WRITE'])(
     }
   },
 )
+it.runIf(process.env.CCLINK_AGY_CONFIG_SMOKE === '1')(
+  'checks installed agy through the Studio ACP negotiator without a prompt',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-agy-config-')))
+    temporaryDirectories.push(root)
+    console.info('ACP scratch', root)
+    const signal = AbortSignal.timeout(30000)
+    const exe = await resolveAcpExecutable(AGY_PROFILE)
+    const { child, connection } = await connectAcp(
+      AGY_PROFILE,
+      exe!,
+      root,
+      {
+        onPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+        onUpdate: () => {},
+        onExit: () => {},
+      },
+      { signal, detached: true, environment: { TMPDIR: root } },
+    )
+    const abort = () => connection.close(Error('timeout'))
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const { agent } = connection
+      const opened = await agent.request('session/new', { cwd: root, mcpServers: [] })
+      const config = new AgySessionConfig()
+      const initial = resolveAgySessionModel(opened).effectiveModel
+      console.info('initial model', initial)
+      await config.apply(agent, opened.sessionId, opened, true, undefined, signal)
+      for (const target of [
+        'gemini-4-carbon-medium',
+        'gemini-4-carbon-high',
+        'gemini-4-carbon',
+        'gemini-4-carbon-medium',
+        undefined,
+      ]) {
+        const model = await config.apply(agent, opened.sessionId, undefined, false, target, signal)
+        console.info('requested', target ?? 'default', 'verified', model)
+        expect(model).toBe(
+          target === 'gemini-4-carbon' ? 'gemini-4-carbon-high' : (target ?? initial),
+        )
+      }
+      await expect(
+        config.apply(agent, opened.sessionId, undefined, false, 'retired-model-x', signal),
+      ).rejects.toThrow('切换 agy 模型失败')
+      await agent.request('session/close', { sessionId: opened.sessionId }).catch(() => {})
+    } finally {
+      signal.removeEventListener('abort', abort)
+      connection.close()
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+        try {
+          process.kill(-child.pid, 'SIGKILL')
+        } catch {
+          child.kill('SIGKILL')
+        }
+        await exited
+      }
+    }
+  },
+  40000,
+)
 
 describe('text-only ACP runtime (agy)', () => {
+  it.each([
+    ['401 auth', '未登录'],
+    ['unknown session', '已过期'],
+    ['ETIMEDOUT', '网络异常'],
+    ['已退出（code=1）', 'code=1'],
+    ['internal', '恢复失败'],
+  ])('only exposes safe session errors for %s', (reason, expected) => {
+    for (const label of ['agy', 'OpenCode']) {
+      const message = classifyAcpSessionOpenError(
+        Error(reason + ': http://127.0.0.1:1/mcp?session=secret Bearer private'),
+        'resume',
+        label,
+        '登录',
+      ).message
+      expect(message).toContain(expected)
+      expect(message).not.toMatch(/127\.0|secret|Bearer|private/)
+    }
+  })
+  it.each([
+    ['echo "Error:  network unavailable" >&2; exit 1', 'failed'],
+    ['echo "gemini-4-carbon  Carbon" ; exit 1', 'failed'],
+    ['echo "Error:  network unavailable" >&2', 'failed'],
+    ['echo "not logged in" >&2; exit 1', 'not-logged-in'],
+    ['echo "gemini-4-carbon  Carbon"', 'ready'],
+  ])('R1 judges model readiness from successful stdout only %s', async (command, state) => {
+    const { root } = await fakeBackend()
+    const executable = join(root, 'fake-agy.mjs')
+    await writeFile(
+      executable,
+      '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.6.4; exit 0; fi\n' + command + '\n',
+    )
+    const result = await probeAcpRuntime({ ...AGY_PROFILE, locations: () => [executable] })
+    expect(result.state).toBe(state)
+    expect(result.message).not.toContain('network unavailable')
+  })
+  it('cancels a stalled handshake and drains its process group on destroy', async () => {
+    const { backend, root } = await fakeBackend()
+    const file = join(root, 'ready')
+    await writeFile(
+      join(root, 'fake-agy.mjs'),
+      // Only signal readiness once the subprocess has received initialize.
+      '#!/bin/sh\nIFS= read -r request || exit 1\nprintf "%s" "$$" > ' +
+        JSON.stringify(file) +
+        '\nexec /bin/sleep 60\n',
+    )
+    const pending = backend.sendMessage('never prompt', textOnly)
+    try {
+      await vi.waitFor(
+        async () => expect(await readFile(file, 'utf8')).toMatch(/^[1-9]\d*$/),
+        10000,
+      )
+      const pid = Number(await readFile(file, 'utf8'))
+      await backend.destroy()
+      await pending
+      expect(() => process.kill(-pid, 0)).toThrow()
+      expect(await readdir(join(root, 'workspaces'))).toEqual([])
+    } finally {
+      await backend.destroy()
+    }
+  }, 15000)
+  it('retains an unavailable native session without sending a new prompt', async () => {
+    const { backend, events } = await fakeBackend()
+    backend.setSessionId('original')
+    try {
+      await expect(backend.sendMessage('no fallback', textOnly)).rejects.toThrow('已过期')
+      expect(backend.getSessionId()).toBe('original')
+      expect(events).toEqual([])
+    } finally {
+      await backend.destroy()
+    }
+  })
   it('refuses turns that would carry tools', async () => {
     const backend = new LocalAcpBackend({
       profile: AGY_PROFILE,
@@ -63,6 +205,10 @@ describe('text-only ACP runtime (agy)', () => {
       const environment = buildAcpEnvironment()
       expect(environment).not.toHaveProperty('ANTHROPIC_API_KEY')
       expect(environment.HOME).toBeTruthy()
+      expect(environment.NO_PROXY).toBe(environment.no_proxy)
+      expect(environment.NO_PROXY?.split(',')).toEqual(
+        expect.arrayContaining(['127.0.0.1', 'localhost', '::1']),
+      )
     } finally {
       if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
       else process.env.ANTHROPIC_API_KEY = saved
@@ -146,6 +292,8 @@ lines.on('line', (line) => {
       agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
       authMethods: [{ id: 'oauth-personal', name: 'Google' }]
     } })
+  } else if(message.method==='session/resume'){
+    send({jsonrpc:'2.0',id:message.id,error:{code:-32002,message:'unknown session secret'}})
   } else if (message.method === 'session/new') {
     send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'fake-session-1' } })
   } else if (message.method === 'session/prompt') {

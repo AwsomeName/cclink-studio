@@ -1,13 +1,13 @@
 {
   "startedAt": "2026-12-08T13:54:42.482Z",
   "pageUrl": "http://127.0.0.1:55450/agent-browser-regression.html",
-  "saveTarget": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt",
-  "workspace": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno",
-  "runDir": "/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-nodefaults-reg-LzJqkl",
+  "saveTarget": "evidence-075/saved-by-agent.txt",
+  "workspace": "evidence-075",
+  "runDir": "evidence-076",
   "confirmationsApproved": 0,
   "agentComplete": true,
   "agentErrors": [],
-  "agentReply": "我会在当前标签页按顺序操作，先读取提交结果并截图，再触发下载、核对文件名并保存。已完成提交、截图和下载保存。\n\n- `#result` 文本为 `ACCEPTED:NODEFAULTS_OK_2026|focusEvents=1|inputEvents=1|hasFocus=true`\n- `browser_download_info` 返回的文件名为 `cclink-agent-regression.txt`\n- 保存路径为 [/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt](/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt)",
+  "agentReply": "我会在当前标签页按顺序操作，先读取提交结果并截图，再触发下载、核对文件名并保存。已完成提交、截图和下载保存。\n\n- `#result` 文本为 `ACCEPTED:NODEFAULTS_OK_2026|focusEvents=1|inputEvents=1|hasFocus=true`\n- `browser_download_info` 返回的文件名为 `cclink-agent-regression.txt`\n- 保存路径为 [evidence-075/saved-by-agent.txt](evidence-075/saved-by-agent.txt)",
   "toolCalls": [
     {
       "action": "start",
@@ -157,7 +157,7 @@
       "status": "inProgress",
       "input": {
         "downloadId": "99e96501-9641-4f76-a44b-69932bf24159",
-        "path": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt"
+        "path": "evidence-075/saved-by-agent.txt"
       },
       "outputPreview": null
     },
@@ -167,9 +167,9 @@
       "status": "completed",
       "input": {
         "downloadId": "99e96501-9641-4f76-a44b-69932bf24159",
-        "path": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt"
+        "path": "evidence-075/saved-by-agent.txt"
       },
-      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"saved\\\": \\\"/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt\\\",\\n  \\\"filename\\\": \\\"cclink-agent-regression.txt\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"saved\\\": \\\"evidence-075/saved-by-agent.txt\\\",\\n  \\\"filename\\\": \\\"cclink-agent-regression.txt\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
     }
   ],
   "webResultText": "ACCEPTED:NODEFAULTS_OK_2026|focusEvents=1|inputEvents=1|hasFocus=true",
@@ -199,10 +199,10 @@
       "retention": "kept",
       "taskRunId": "238e32a4-2f46-414e-96d9-40cbf70dbdc6",
       "tabId": "tab-2-1796738095246",
-      "workspaceKey": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno",
+      "workspaceKey": "evidence-075",
       "sourceUrl": "http://127.0.0.1:55450/agent-download.txt",
       "suggestedFilename": "cclink-agent-regression.txt",
-      "savedPath": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt",
+      "savedPath": "evidence-075/saved-by-agent.txt",
       "status": "completed",
       "createdAt": 1796738125008,
       "receivedBytes": 47,

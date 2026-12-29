@@ -176,7 +176,7 @@
           "agentPanelMode": "right",
           "agentPanelLastVisibleMode": "right",
           "agentPanelModeSource": "system",
-          "workspaceKey": "/Users/apple/.cclink-workspace-layout-decuko/settings-default"
+          "workspaceKey": "/example/layout/settings-default"
         },
         "userLayout": {
           "activePanel": "company-accounts",
@@ -187,7 +187,7 @@
           "agentPanelMode": "hidden",
           "agentPanelLastVisibleMode": "right",
           "agentPanelModeSource": "user",
-          "workspaceKey": "/Users/apple/.cclink-workspace-layout-decuko/layout-b"
+          "workspaceKey": "/example/layout/layout-b"
         }
       }
     },
@@ -210,5 +210,5 @@
       }
     }
   ],
-  "evidenceDir": "/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-cCkUaG"
+  "evidenceDir": "evidence-003"
 }

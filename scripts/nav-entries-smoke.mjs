@@ -1,4 +1,10 @@
-import { openAffairHistory, sidebarGridRows } from './sidebar-entry-lib.mjs'
+import {
+  openAffairHistory,
+  pinnedNames,
+  selectCapability,
+  sidebarEntry,
+  openCapabilityList,
+} from './sidebar-entry-lib.mjs'
 // Real renderer, local HTTP origin and a private Studio profile.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -56,8 +62,9 @@ const file = async (path) => {
 const checkSections = async (remote = false) => {
   assert.equal(await page.locator('.open-pages,[data-open-page]').count(), 0)
   assert.equal(await page.locator('.project-sessions-dock').count(), 1)
-  await button('浏览器').waitFor()
-  assert.equal(await page.locator('.activity-grid [aria-label="写作"]').count(), remote ? 0 : 1)
+  const labels = await pinnedNames(page)
+  assert(labels.includes('浏览器'))
+  assert.equal(labels.includes('写作'), !remote)
   assert.equal(await page.locator('.activity-tools-row').count(), 0)
   assert.equal(await button('工作模式').count(), 0)
   assert.equal(await page.locator('.activity-bar .activity-all').count(), 1)
@@ -92,10 +99,9 @@ const resizeSidebar = async (width) => {
 }
 const checkGrid = async (company = false) => {
   await resizeSidebar(250)
-  const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
-  assert.deepEqual(await buttons.allInnerTexts(), [
-    '首页',
-    ...(company ? ['App 开发'] : []),
+  assert.deepEqual(await pinnedNames(page), [
+    '默认能力',
+    ...(company ? ['App 开发']:[]),
     '文件',
     ...(company ? ['进度'] : []),
     '交办',
@@ -104,9 +110,9 @@ const checkGrid = async (company = false) => {
     '写作',
     ...(company ? ['视频创作', '项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 1] : [4, 2])
+  const list = await openCapabilityList(page)
   assert(
-    await button('浏览器').evaluate((n) => {
+    await list.getByRole('option', { name: '浏览器' }).evaluate((n) => {
       const label = n.querySelector('span'),
         range = document.createRange()
       range.selectNodeContents(label)
@@ -120,6 +126,7 @@ const checkGrid = async (company = false) => {
       )
     }),
   )
+  await page.keyboard.press('Escape')
 }
 try {
   server.listen(0, '127.0.0.1')
@@ -141,10 +148,10 @@ try {
     await page.getByRole('button', { name: '固定到常用：' + name, exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await checkDirectory()
-  await button('浏览器').dblclick()
+  await selectCapability(page, '浏览器')
   await page.locator('.browser-new-tab').waitFor()
   assert.equal(await page.locator('.tab:not([data-home-tab])').count(), 1)
-  await button('浏览器').click()
+  await selectCapability(page, '浏览器')
   const panel = page.locator('.activity-panel[data-panel=browser]')
   await panel.waitFor()
   await panel.getByText('项目收藏', { exact: true }).waitFor()
@@ -160,8 +167,8 @@ try {
     document.querySelector('.tab.active')?.textContent.includes('Page Two'),
   )
   const browserId = await web.getAttribute('data-workbench-tab-id')
-  await button('浏览器').click()
-  await button('浏览器').click()
+  await selectCapability(page, '浏览器')
+  await selectCapability(page, '浏览器')
   assert.equal(await web.getAttribute('data-workbench-tab-id'), browserId)
   const filter = panel.getByRole('searchbox')
   await filter.fill('nonexistent')
@@ -203,10 +210,10 @@ try {
   await page.locator('.browser-strip-controls').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('[data-project-nav-button]').click()
-  await button('文件').click()
+  await selectCapability(page, '文件')
   await file('note-1.md')
   const fileId = await web.getAttribute('data-workbench-tab-id')
-  await button('浏览器').click()
+  await selectCapability(page, '浏览器')
   await panel.waitFor()
   assert.equal(await web.getAttribute('data-workbench-tab-id'), fileId)
   await page.locator('.tab[data-workbench-tab-id="' + browserId + '"]').click({ button: 'right' })
@@ -216,9 +223,9 @@ try {
   ])
   const trigger = page.locator('.tab-overflow-trigger')
   assert.match(await trigger.innerText(), /独立窗口 1/)
-  if (await panel.isVisible()) await button('浏览器').click()
+  if (await panel.isVisible()) await panel.locator('.activity-panel-close').click()
   const currentBeforePanel = await page.locator('.tab.active').getAttribute('data-workbench-tab-id')
-  await button('浏览器').click()
+  await selectCapability(page, '浏览器')
   await panel.waitFor()
   assert.equal(
     await page.locator('.tab.active').getAttribute('data-workbench-tab-id'),
@@ -249,7 +256,7 @@ try {
   assert(await until(auxNative, true), '辅助窗口应先最小化')
   for (const overflow of [false, true]) {
     if (overflow) {
-      await button('文件').click()
+      await selectCapability(page, '文件')
       for (let i = 2; i <= 20; i++) await file('note-' + i + '.md')
       assert.match(await trigger.innerText(), /^\+\d+/)
       await auxNative.evaluate((win) => win.minimize())
@@ -302,12 +309,10 @@ try {
   await openDirectory()
   await page.locator('.activity-popup').waitFor()
   await page.keyboard.press('Escape')
-  assert.equal(
+  assert(
     await page
-      .locator('.activity-grid')
-      .first()
-      .evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length),
-    2,
+      .locator('.activity-nav')
+      .evaluate((el) => el.clientWidth >= el.scrollWidth && el.offsetHeight === 36),
   )
   // Only the sidebar: the terminal prompt beside it names the local account.
   await shot('窄侧栏', page.locator('#workspace-sidebar'))
@@ -316,7 +321,7 @@ try {
   await checkSections()
   await checkDirectory(true)
   await shot('我的空间')
-  await button('浏览器').click()
+  await selectCapability(page, '浏览器')
   await page.locator('.browser-new-tab').waitFor()
   const personalWeb = page.locator('.tab.active:not([data-home-tab])')
   await personalWeb.click({ button: 'right' })
@@ -369,10 +374,8 @@ try {
   await page.getByLabel('新项目名称', { exact: true }).fill('公司示例')
   await button('选择父目录').click()
   await button('仅在本机创建').click()
-  await page
-    .locator('.activity-grid')
-    .getByRole('button', { name: '业务项目', exact: true })
-    .waitFor()
+  await (await sidebarEntry(page, '业务项目')).waitFor()
+  await page.keyboard.press('Escape')
   await checkSections()
   await checkGrid(true)
   await checkDirectory()

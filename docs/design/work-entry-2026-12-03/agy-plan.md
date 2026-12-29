@@ -36,7 +36,7 @@
   网站与账号          (补回统一入口，唯一所有者 WebResourceService)
 ```
 
-> 电子/硬件类项目不再在顶部重复插入「生产资料与检查」（[ActivityBar.tsx](file:///Users/apple/Desktop/cclink-studio/src/renderer/src/components/activity-bar/ActivityBar.tsx#L402-L412)），改为将「硬件生产」在工作模式内高亮前置。
+> 电子/硬件类项目不再在顶部重复插入「生产资料与检查」（[ActivityBar.tsx](../../../src/renderer/src/components/activity-bar/ActivityBar.tsx)），改为将「硬件生产」在工作模式内高亮前置。
 
 ---
 
@@ -65,7 +65,7 @@
 
 ## 4. 「事务」与「定时任务」的处理
 
-- **「事务」→「网页事务」（留在工具区）**：原实现本就只显示 `generic` 与 `image-research` 两类网页事务（[WebAffairsSidebar.tsx](file:///Users/apple/Desktop/cclink-studio/src/renderer/src/features/web-affairs/WebAffairsSidebar.tsx#L69)），改名后与「进度」「Owner」彻底消歧；文章发布类 `WebAffair` 继续由 `WebAffairService` 唯一拥有，但只在「文章发布」展示。
+- **「事务」→「网页事务」（留在工具区）**：原实现本就只显示 `generic` 与 `image-research` 两类网页事务（[WebAffairsSidebar.tsx](../../../src/renderer/src/features/web-affairs/WebAffairsSidebar.tsx)），改名后与「进度」「Owner」彻底消歧；文章发布类 `WebAffair` 继续由 `WebAffairService` 唯一拥有，但只在「文章发布」展示。
 - **「定时任务」→「定时调度」（留在工具区）**：定位为**本机触发器与运行控制台**（含纯本机定时任务与日记整理）。由 `*.longterm.md` 派生的调度条目带「来自周期值守」标记，在调度面板仅可启停/看运行/补跑，**定义只读并一键跳回 `.longterm.md` 编辑**，防止双源漂移。
 
 ---
@@ -74,7 +74,7 @@
 
 核心原则：**先选“做什么”，不再让用户先选“短/长”**。
 
-1. **模式内新建（主路径）**：点左栏具体模式 → 点侧栏「＋新建」→ 跳过 `mode` 选择（[work-task-file.ts](file:///Users/apple/Desktop/cclink-studio/src/shared/work-task/work-task-file.ts#L17-L23)），直接填目标、选绑定文件/资料并启动。
+1. **模式内新建（主路径）**：点左栏具体模式 → 点侧栏「＋新建」→ 跳过 `mode` 选择（[work-task-file.ts](../../../src/shared/work-task/work-task-file.ts)），直接填目标、选绑定文件/资料并启动。
 2. **文件上下文直达**：在文件树右键文件/目录 →「发起工作…」→ 按扩展名自动匹配模式（`.md`→写作/发布，Gerber/BOM→硬件生产，STEP/STL→产品造型，目录可一键建「周期值守」）。
 3. **持续/自治路径**：需周期跑进「周期值守 → ＋新建」；需跨会话拆步骤进「Owner ↗」。
 

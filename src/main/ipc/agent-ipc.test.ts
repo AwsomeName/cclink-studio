@@ -181,6 +181,52 @@ describe('registerAgentIpc', () => {
     expect(getRun).toHaveBeenCalledWith('conversation-1', 'run-before-restart')
   })
 
+  it.each(['grant', 'send'])(
+    'returns clean %s rejection without throwing over IPC',
+    async (stage) => {
+      const deps = createDeps()
+      const fail = new Error("Error invoking remote method 'agent:sendMessage': Error: 未登录")
+      if (stage === 'send') deps.agentBridge.sendMessage.mockRejectedValueOnce(fail)
+      registerAgentIpc({
+        ...deps,
+        issueMachineAccess: async () => {
+          if (stage === 'grant') throw fail
+        },
+      } as never)
+      await expect(
+        mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, 'conversation-1', {
+          message: 'hello',
+          workspaceRef: { kind: 'local', path: '/tmp/project' },
+        }),
+      ).resolves.toEqual({ success: false, error: '未登录' })
+    },
+  )
+  it.each(['failed', 'cancelled'])(
+    'only suppresses a verified compact cancellation (%s)',
+    async (status) => {
+      const deps = createDeps()
+      deps.agentBridge.getRunStatus.mockReturnValue({ status })
+      deps.agentBridge.compactConversation.mockRejectedValueOnce(Error('compact failed'))
+      registerAgentIpc(deps as never)
+      const result = await mockIpcMain.handlers.get('agent:compactConversation')?.(
+        { sender: 'trusted' },
+        'conversation-1',
+        {
+          sessionId: 'session-1',
+          runId: 'compact-1',
+          configuration: {
+            schemaVersion: 1,
+            revision: 1,
+            updatedAt: 1,
+          },
+          workspaceRef: { kind: 'local', path: '/tmp/project' },
+        },
+      )
+      expect(result).toEqual(
+        status === 'cancelled' ? { success: true } : { success: false, error: 'compact failed' },
+      )
+    },
+  )
   it('normalizes a valid bounded message before forwarding it', async () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)

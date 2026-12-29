@@ -2,7 +2,7 @@
 // An older 每日起草 (text in JSON, separate template) is upgraded; the Agent is then asked in plain
 // words to add a reminder to the diary template, and the next draft and blank day both carry it.
 // Build first; run with DIARY_BUILD=out node scripts/scheduled-task-markdown-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -96,11 +96,7 @@ try {
   await idle(space, id)
 
   // The task page shows the file, then follows what the Agent writes while it stays open.
-  await s.page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '定时整理', exact: true })
-    .first()
-    .click()
+  await selectCapability(s.page, '定时整理')
   await s.page.locator('.diary-task-row').filter({ hasText: '每日起草' }).click()
   const box = s.page.getByLabel('任务内容')
   await box.waitFor()

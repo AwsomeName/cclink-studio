@@ -63,6 +63,7 @@ export interface TtsReport {
   audioKey: string
   event: 'playing' | 'paused' | 'ended' | 'error'
 }
+export const localTtsIpcEvents = { changed: 'local-tts:changed' } as const
 export const localTtsIpc = {
   getSnapshot: defineIpcCall<[], TtsSnapshot>('local-tts:get-snapshot'),
   start: defineIpcCall<[TtsStartInput], TtsResult>('local-tts:start'),
@@ -72,6 +73,7 @@ export const localTtsIpc = {
   install: defineIpcCall<[], TtsResult>('local-tts:install'),
 } as const
 export interface LocalTtsApi {
+  onChanged(callback: () => void): () => void
   getSnapshot(): Promise<TtsSnapshot>
   start(input: TtsStartInput): Promise<TtsResult>
   control(input: TtsControl): Promise<TtsResult>

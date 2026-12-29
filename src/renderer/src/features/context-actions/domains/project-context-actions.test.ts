@@ -1,3 +1,4 @@
+import type { WorkspaceSettingsSnapshot } from '@shared/workspace-settings'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { useToastStore } from '../../../components/common/Toast'
 import { beginWorkspaceRuntimeTransition } from '../../../utils/workspace-transition'
@@ -7,7 +8,10 @@ import { openCompanySpaceHome, useFixedSpacesStore } from '../../workspace-open/
 import { openSettingsWorkbench } from '../../../components/settings/settings-workspace-navigation'
 import { openResearchBoard } from '../../project-hub/navigation'
 import { openHostsWorkbench } from '../../hosts/navigation'
-import { showWorkspaceHome } from '../../workspace-open/workspace-home-navigation'
+import {
+  showDefaultWorkspaceHome,
+  showWorkspaceHome,
+} from '../../workspace-open/workspace-home-navigation'
 import { createProjectContextCommands } from './project-context-actions'
 
 vi.mock('../../../components/settings/settings-workspace-navigation', () => ({
@@ -16,6 +20,7 @@ vi.mock('../../../components/settings/settings-workspace-navigation', () => ({
 vi.mock('../../project-hub/navigation', () => ({ openResearchBoard: vi.fn(async () => true) }))
 vi.mock('../../hosts/navigation', () => ({ openHostsWorkbench: vi.fn(async () => true) }))
 vi.mock('../../workspace-open/workspace-home-navigation', () => ({
+  showDefaultWorkspaceHome: vi.fn(() => true),
   showWorkspaceHome: vi.fn(() => true),
 }))
 
@@ -29,7 +34,13 @@ const spaces = {
   hub: fixed('/hub'),
   hosts: fixed('/hosts'),
 }
-const refreshSettings = vi.fn(async () => {})
+const snapshot = (workspacePath: string): WorkspaceSettingsSnapshot => ({
+  workspacePath,
+  settings: { version: 1, name: 'Test', type: 'company' },
+  status: 'saved',
+  revision: 'a',
+})
+const getSettings = vi.fn(async (path: string) => snapshot(path))
 const openRecentWorkspace = vi.fn(async (path: string) => {
   useFsStore.setState({ workspacePath: path })
   useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path } })
@@ -44,11 +55,12 @@ const show = vi.fn()
 beforeEach(() => {
   useToastStore.setState({ show })
   useFixedSpacesStore.setState({ spaces, setup: null })
-  useWorkspaceStore.setState({ ...useWorkspaceStore.getInitialState(), refreshSettings })
+  useWorkspaceStore.setState(useWorkspaceStore.getInitialState())
   useFsStore.setState({ ...useFsStore.getInitialState(), openRecentWorkspace })
   vi.stubGlobal('window', {
     cclinkStudio: {
       workspaceState: {
+        getSettings,
         getFixedSpaces: vi.fn(async () => spaces),
         ensurePersonalSpace: async () => spaces,
         resolveFixedSpace: vi.fn(async () => ({ success: true, workspacePath: '/company' })),
@@ -58,7 +70,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   useToastStore.setState(useToastStore.getInitialState())
-  refreshSettings.mockReset()
+  getSettings.mockReset()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
@@ -69,31 +81,69 @@ it('opens the company home from the menu after refreshing settings', async () =>
     kind: 'local',
     path: '/company',
   })
-  expect(refreshSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))
+  expect(getSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))
   expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith({ kind: 'local', path: '/company' })
 })
-it('reports failed menu refresh without revealing the company home', async () => {
-  refreshSettings.mockRejectedValueOnce(Error('refresh failed'))
-  await run('/company')
-  expect(show).toHaveBeenCalledExactlyOnceWith('Error: refresh failed', 'error')
-  expect(showWorkspaceHome).not.toHaveBeenCalled()
-})
+it.each(['menu', 'strip'])(
+  'reports a rejected settings IPC once from %s without opening a home',
+  async (entry) => {
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: { kind: 'local', path: '/company' },
+      settingsSnapshot: snapshot('/company'),
+    })
+    getSettings.mockRejectedValueOnce(Error('refresh failed'))
+    if (entry === 'menu') await run('/company')
+    else expect(await openCompanySpaceHome()).toBe(false)
+    expect(getSettings).toHaveBeenCalledExactlyOnceWith('/company')
+    expect(useWorkspaceStore.getState().settingsSnapshot?.status).toBe('unavailable')
+    expect(show).toHaveBeenCalledExactlyOnceWith('Error: refresh failed', 'error')
+    expect(showWorkspaceHome).not.toHaveBeenCalled()
+  },
+)
+it.each(['invalid', 'wrong path'])(
+  'rejects %s settings without showing a stale home',
+  async (mode) => {
+    useWorkspaceStore.setState({ settingsSnapshot: snapshot('/company') })
+    getSettings.mockResolvedValueOnce(
+      mode === 'invalid'
+        ? { ...snapshot('/company'), status: 'invalid', error: 'invalid settings' }
+        : snapshot('/other'),
+    )
+    expect(await openCompanySpaceHome()).toBe(false)
+    expect(show).toHaveBeenCalledOnce()
+    expect(showWorkspaceHome).not.toHaveBeenCalled()
+  },
+)
+it.each(['saved', 'missing'] as const)(
+  'allows a general project shortcut with %s settings',
+  async (status) => {
+    getSettings.mockResolvedValueOnce({
+      ...snapshot('/company'),
+      settings: { version: 1, name: 'Test', type: 'general' },
+      status,
+    })
+    expect(await openCompanySpaceHome()).toBe(true)
+    expect(show).not.toHaveBeenCalled()
+    expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith({ kind: 'local', path: '/company' })
+  },
+)
 it.each(['menu', 'strip'])(
   'keeps same-company settings when an earlier %s home refresh finishes',
   async (entry) => {
     let release!: () => void
-    refreshSettings.mockImplementationOnce(
+    getSettings.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve
+        new Promise<WorkspaceSettingsSnapshot>((resolve) => {
+          release = () => resolve(snapshot('/company'))
         }),
     )
     const first = entry === 'menu' ? run('/company') : openCompanySpaceHome()
-    await vi.waitFor(() => expect(refreshSettings).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(getSettings).toHaveBeenCalledOnce())
     await run('/company', 'project.settings')
     release()
     if (entry === 'strip') expect(await first).toBe(false)
     else await first
+    expect(show).not.toHaveBeenCalled()
     expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith(
       { kind: 'local', path: '/company' },
       'user',
@@ -103,7 +153,7 @@ it.each(['menu', 'strip'])(
 )
 it('refreshes settings before revealing the company home', async () => {
   expect(await openCompanySpaceHome()).toBe(true)
-  expect(refreshSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))
+  expect(getSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))
   expect(showWorkspaceHome).toHaveBeenCalledWith({ kind: 'local', path: '/company' })
 })
 it('propagates a failed home identity check after refresh', async () => {
@@ -122,7 +172,7 @@ it.each(['unbound', 'failed'])('does not reveal an unavailable company (%s)', as
     })
   expect(await openCompanySpaceHome()).toBe(false)
   expect(show).not.toHaveBeenCalled()
-  expect(refreshSettings).not.toHaveBeenCalled()
+  expect(getSettings).not.toHaveBeenCalled()
   expect(showWorkspaceHome).not.toHaveBeenCalled()
 })
 it.each(['strip', 'menu'])('reports company IPC failures exactly once via %s', async (entry) => {
@@ -149,7 +199,7 @@ it('returns false when activation rejects', async () => {
 })
 it.each(['/company', '/personal'])('opens %s settings directly', async (path) => {
   await run(path, 'project.settings')
-  expect(refreshSettings).not.toHaveBeenCalled()
+  expect(getSettings).not.toHaveBeenCalled()
   expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith(
     { kind: 'local', path },
     'user',
@@ -169,5 +219,5 @@ it('routes the hub, hosts and personal home through their own navigation', async
   await run('/personal')
   expect(openResearchBoard).toHaveBeenCalledOnce()
   expect(openHostsWorkbench).toHaveBeenCalledOnce()
-  expect(showWorkspaceHome).toHaveBeenCalledWith({ kind: 'local', path: '/personal' })
+  expect(showDefaultWorkspaceHome).toHaveBeenCalledWith({ kind: 'local', path: '/personal' })
 })

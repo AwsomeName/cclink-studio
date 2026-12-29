@@ -233,8 +233,9 @@ async function exercise(runtime) {
   const file = path.join(PROFILE, 'workspace', 'offline.txt')
   let blank
   if (MODE === 'dev' && process.env.WITH_BLANK === '1') {
+    await host.webContents.executeJavaScript("document.querySelector('.activity-all').click()")
     await host.webContents.executeJavaScript(
-      `document.querySelector('.activity-bar-icon[aria-label="浏览器"]').click(); true`,
+      `document.querySelector('.cap-directory .activity-bar-icon[aria-label="浏览器"]').click(); true`,
     )
     await wait(async () => {
       const id = await host.webContents.executeJavaScript(

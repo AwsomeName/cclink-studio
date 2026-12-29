@@ -62,11 +62,11 @@ node scripts/claude-auth-isolation-ui-smoke.mjs
 ```
 
 UI smoke 使用独立临时 userData，输出 `result.json`、`configured.png` 和 `cleared.png` 的目录。
-本次成功记录：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-auth-ui-tBEPd1`。
+本次成功记录：`evidence-040`。
 
 Codex 默认接入后的真实 Electron 回归再次通过：有效 Key 对话与连接测试成功，无效 Key
 返回 401，清空 Key 后即时及重启均拒绝 Claude 请求且无订阅回退。证据目录：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-auth-ui-uk4eOX`。
+`evidence-041`。
 
 ### 同日真实 DeepSeek 备用方案验收
 
@@ -97,7 +97,7 @@ Codex 默认接入后的真实 Electron 回归再次通过：有效 Key 对话�
 执行。类型检查、构建、受影响 ESLint、格式检查和凭证边界检查通过。
 
 真实窗口及事件证据：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-provider-ui-ZxcXqI`。
+`evidence-042`。
 最终结论见 `verified-result.json`。原 `result.json` 保留了最后一项测试断言失败：它把
 分段流式文本当作完整字符串搜索；实际回复为 `CODEX_STILL_READY`。脚本已改为拼接文本
 增量，并用保存的 `turn-5.json` 完整事件验证修正后的断言，没有重复消耗模型额度。
@@ -141,5 +141,5 @@ Studio 数据目录内新增原生会话文件，继续同一会话、重启后�
 | 默认 Claude 配置目录读写保护 | 5 项隔离 smoke 全通过，包含真实 macOS 拒绝外部凭证读写                 |
 
 结果文件：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-auth-ui-UJeqfV/result.json`。
+`evidence-043/result.json`。
 本轮仅补回归验证和记录，没有更改生产存储路径、桌面端配置、登录或历史会话。

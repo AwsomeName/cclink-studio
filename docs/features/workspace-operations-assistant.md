@@ -1,14 +1,15 @@
 # 工作空间内运营助手
 
-> 状态：M7.1-M7.5 已实现，待人工验收
+> 以下为 2026-08-04 历史实现和验收计划。“运营”已改为「网站与账号」。权限按[当轮授权](agent-system.md#确认机制)和[浏览器任务限制](ai-work-browser.md#权限模型)核对。对识别为本人专属的提交，完全访问拒绝代办。
+> 当时状态：M7.1-M7.5 已实现，待人工验收
 > 最后更新：2026-08-04
 > 关联文档：`docs/features/browser-automation.md`、`docs/features/document-editor.md`、`docs/features/agent-diagnostic-log.md`
 >
-> 产品演进：本文记录当前已存在的轻量工作空间运营能力。跨网站、跨多次运行、支持
+> 产品演进：本文记录当时已存在的轻量工作空间运营能力。跨网站、跨多次运行、支持
 > 人与 AI 双向交接并持续负责结果的后续产品目标，以
 > `docs/features/ai-web-affairs-agent.md` 为事实源；不得继续扩张本模块形成第二套
 > 事务状态或调度系统。“运营”改造为“网站与账号”以及旧配置迁移的实施顺序，以
-> `docs/features/ai-web-affairs-agent-development-plan.md` 为准。目标“网站与账号”只管理
+> `docs/features/ai-web-affairs-agent.md#全局账号与网页事务状态边界` 为准。目标“网站与账号”只管理
 > 当前项目，侧栏资源直接打开实际 Browser Tab；本文中的 Profile、默认平台和操作会话
 > 只属于待迁移的历史实现，不再定义目标产品交互。
 

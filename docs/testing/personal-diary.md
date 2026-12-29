@@ -1,6 +1,6 @@
 # 我的空间：日记、计划、定时整理与 Git 验收
 
-> **现状（2026-12-14）：** 文中的 `scripts/personal-diary-smoke.mjs` 已移除，当前用 `scripts/diary-*-smoke.mjs`；原引用和复现命令保留作记录。
+> **现状（2026-12-14）：** 文中的 `scripts/personal-diary-smoke.mjs` 已移除，当前用 `scripts/diary-*-smoke.mjs`；下文保留当时的观察结果。
 
 ## 2026-11-22　我的空间双向同步
 
@@ -34,7 +34,7 @@ Git 已提供新目录 Clone、已有仓库检查、Fetch、文件清单与正�
 
 ## 真人可执行验收
 
-1. 打开原 woniu-forward，然后进入固定“我的空间”。在“资料接入”选择原根目录与 `000-个人计划`，确认时区。首页应显示原今日正文；“日记”和“计划”可选择原文件预览，继续写进入原空间的同一路径编辑器。
+1. 打开原 demo-journal，然后进入固定“我的空间”。在“资料接入”选择原根目录与 `000-个人计划`，确认时区。首页应显示原今日正文；“日记”和“计划”可选择原文件预览，继续写进入原空间的同一路径编辑器。
 2. 在“定时整理”勾选原每日简报和每周计划并保存。打开原任务与历史，核对原指令、计划、启用和 ID；连接本身不执行任务。换机时检查原指令中的电脑绝对路径。
 3. 对尚无今日日记的模拟目录点击“创建今日空白模板”。检查年/月目录与四段正文；未知信息为空。再次准备应复用同一文件。已有日记直接继续写。
 4. Git 页填仓库地址、分支和需要的本次认证，点击“从 Git 拉取到新目录”。成功后显示新目录，尚不切换来源；核对个人子目录及旧任务提示，勾选确认后改用该副本。
@@ -44,7 +44,7 @@ Git 已提供新目录 Clone、已有仓库检查、Fetch、文件清单与正�
 
 ## 隔离真实应用结果
 
-脚本：[personal-diary-smoke.mjs](../../scripts/personal-diary-smoke.mjs)。使用实际 Electron 主进程、preload、React 界面与本地 Git bare remote，通过可见按钮操作。Git 接入和更新不是 mock API。模拟源包含按年/月组织的日记、计划、附件、两个原私有任务，以及远程仓库的一项共享任务定义。
+当前[首页回归脚本](../../scripts/diary-home-smoke.mjs)覆盖首页操作。原综合验证使用实际 Electron 主进程、preload、React 界面与本地 Git bare remote，通过可见按钮操作。Git 接入和更新不是 mock API。模拟源包含按年/月组织的日记、计划、附件、两个原私有任务，以及远程仓库的一项共享任务定义。
 
 20 项检查通过，包含首次空白来源、原正文预览、侧栏可点击、原编辑器/任务入口、原任务 ID 与停用状态、创建一次保护、任务输出不匹配时拒绝运行、拉取失败保留旧连接、三次启动恢复、Clone、Fetch、主进程及 UI 拦截、独立副本更新与原字节保护。正文区域无横向溢出。
 
@@ -57,7 +57,7 @@ Git 已提供新目录 Clone、已有仓库检查、Fetch、文件清单与正�
 - 来源连接仍由 WorkspaceStateService 保存；跨空间正文读取只开放已连接目录内的有界 Markdown。定时任务和 Git 分别沿用原 owner，无第二调度器或同步器。
 - Git 新接口返回带操作名和错误码的失败，客户端展示真实失败；认证不进入普通配置、仓库或日志。
 
-复现：`node_modules/.bin/electron-vite build --outDir .cache/diary-build`，然后 `node scripts/personal-diary-smoke.mjs`。脚本只使用其自行新建的隔离 home/profile/资料，不连接正式用户数据。
+原综合脚本已移除。当前按[首次使用](../../scripts/diary-v2-first-use-smoke.mjs)、[日常操作](../../scripts/diary-v2-daily-smoke.mjs)和[同步](../../scripts/diary-sync-smoke.mjs)分别复核。脚本只使用其自行新建的隔离 home/profile/资料，不连接正式用户数据。
 
 ## 验证边界与残余风险
 

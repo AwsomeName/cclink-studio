@@ -1,5 +1,7 @@
 # 工作台个性化
 
+macOS 桌面替身由[主进程](../../src/main/personalization/finder-alias.ts)维护。保存名称和图标后核对原替身，重名时保护已有文件。删除后由用户显式重建，桌面访问被拒绝时提示重试。按[验收步骤](../design/desktop-alias-2026-12-22/README.md)检查 Finder、Dock 和双击启动。
+
 > Finder 和 Dock 的图标显示、系统授权弹窗仍待安装版真人复核。
 
 在「设置 → 通用 → 外观」中，界面和工作台个性化分开生效。

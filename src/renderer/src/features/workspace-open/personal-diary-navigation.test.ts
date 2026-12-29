@@ -109,14 +109,19 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       root!.render(createElement(ActivityBar))
     })
 
+    const toggle = container!.querySelector<HTMLButtonElement>('.cap-select-btn')!
+    const openList = () =>
+      act(async () => container!.querySelector<HTMLButtonElement>('.cap-select-btn')!.click())
+    await openList()
     const getFeatureLabels = (): string[] => {
-      const buttons = container!.querySelectorAll('[role="group"][aria-label="项目功能"] button')
+      const buttons = document.querySelectorAll('[role="listbox"] button')
       return Array.from(buttons, (btn) =>
         (btn.querySelector('.activity-bar-label')?.textContent ?? '').trim(),
       )
     }
 
     expect(getFeatureLabels()).toEqual([
+      '默认能力',
       '今天',
       '日记',
       '计划',
@@ -129,8 +134,18 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     ])
     const openDirectory = () =>
       act(async () => container!.querySelector<HTMLButtonElement>('.activity-all')!.click())
-    const toggle = container!.querySelector<HTMLButtonElement>('.activity-nav-toggle')!
-    await act(async () => toggle.click())
+    for (const label of ['计划', '文件', '默认能力', '今天', '默认能力']) {
+      if (toggle.getAttribute('aria-expanded') !== 'true') await openList()
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>(`[role="option"][aria-label="${label}"]`)!
+          .click(),
+      )
+      expect(toggle.textContent).toBe(label)
+      expect(document.querySelector('[role="listbox"]')).toBeNull()
+    }
+    expect(useDiaryNavigation.getState().page).toBe('今天')
+    expect(container!.querySelector('.activity-calendar')).toBeTruthy()
     await openDirectory()
     const sync = [...document.querySelectorAll<HTMLButtonElement>('.cap-popup .cap-locked')].find(
       (item) => item.textContent?.startsWith('同步'),
@@ -150,10 +165,10 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
         .querySelector<HTMLButtonElement>('.cap-pin[aria-label="固定到常用：个性化"]')!
         .click(),
     )
-    await openDirectory()
+    await openList()
     await act(async () => {
       useDiaryNavigation.getState().setPage('日记')
-      const entry = container!.querySelector<HTMLButtonElement>('button[aria-label="个性化"]')!
+      const entry = document.querySelector<HTMLButtonElement>('button[aria-label="个性化"]')!
       entry.click()
       entry.click()
     })
@@ -174,10 +189,18 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       })
     })
 
-    expect(getFeatureLabels().slice(0, 5)).toEqual(['今天', '主页', '日记', '计划', '文件'])
-    await act(async () => container!.querySelector<HTMLButtonElement>('.activity-all')!.click())
+    await openList()
+    expect(getFeatureLabels().slice(0, 6)).toEqual([
+      '默认能力',
+      '今天',
+      '主页',
+      '日记',
+      '计划',
+      '文件',
+    ])
+    expect(getFeatureLabels()).not.toContain('个性化')
+    await openDirectory()
     for (const label of ['应用', '后台'])
       expect(document.querySelector(`.cap-popup [aria-label="${label}"]`)).toBeTruthy()
-    expect(getFeatureLabels()).not.toContain('个性化')
   })
 })

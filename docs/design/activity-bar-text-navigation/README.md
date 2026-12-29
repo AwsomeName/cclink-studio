@@ -1,10 +1,12 @@
 # Activity Bar 文字横排实施与验收记录
 
+> 历史测量，140px 等数值仅适用当时版本。当前布局见[统一导航](../../features/unified-left-navigation.md)。
+
 > 日期：2026-10-15；拖拽预算回归及 140px 收窄补充：2026-10-16。验证平台：macOS arm64、Electron 43.1.1、DPR 2。
 >
 > 状态：最小实现、相关工程门禁与真实 Electron 自动化已通过；用户本人使用签收未执行。本轮未打包或发布。
 >
-> 范围：[产品方案](../../features/activity-bar-text-navigation-product-design.md)、[开发方案](../../features/activity-bar-text-navigation-development-plan.md)。
+> 对照[现行入口](../../features/unified-left-navigation.md#历史演进与现行入口对照)与[布局回归](../../testing/workspace-layout-memory.md)。
 
 ## 用户现在可以做什么
 

@@ -458,7 +458,7 @@
               stroke-width="1.6"
             >
               <path d="M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10" /></svg></span
-          >CCLink Studio<span class="repo">sszz-admin</span
+          >CCLink Studio<span class="repo">demo-admin</span
           ><span class="muted desktop">自定义空间</span>
         </div>
         <main class="content" aria-live="polite"></main>
@@ -479,7 +479,7 @@
         const actions = (...v) => '<div class="actions">' + v.join('') + '</div>'
         const status = (t, c) => '<span class="state ' + c + '">' + t + '</span>'
         const service =
-          '<div class="lead"><div class="symbol"><svg width="27" height="27" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2M14 6.5h4M14 17.5h4"/></svg></div><div class="fill"><h1>发版测试清单</h1><div class="muted">AwsomeName / sszz-admin　·　服务 v1.0.0</div></div></div>'
+          '<div class="lead"><div class="symbol"><svg width="27" height="27" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2M14 6.5h4M14 17.5h4"/></svg></div><div class="fill"><h1>发版测试清单</h1><div class="muted">AwsomeName / demo-admin　·　服务 v1.0.0</div></div></div>'
         const labels = [
           '检查系统与发布者',
           '下载运行包',
@@ -534,7 +534,7 @@
               row('运行方式', '禁止联网，不占用本机端口。关闭此空间后自动停止。') +
               '</div>' +
               notice('点击启动即允许 Studio 运行此版本的本地服务。页面读取清单需要单独授权。') +
-              '<details><summary>查看版本和权限详情</summary><p>发布者 AwsomeName / sszz-admin · 签名清单已核验（模拟）<br>服务 release-checklist · macOS arm64 · 独立进程<br>仅可使用私有通信管道和专属数据目录。不会修改系统环境或执行仓库脚本。</p></details>' +
+              '<details><summary>查看版本和权限详情</summary><p>发布者 AwsomeName / demo-admin · 签名清单已核验（模拟）<br>服务 release-checklist · macOS arm64 · 独立进程<br>仅可使用私有通信管道和专属数据目录。不会修改系统环境或执行仓库脚本。</p></details>' +
               actions(
                 btn('page', enabled ? '暂不启动' : '仅启用页面'),
                 btn('run', enabled ? '启动服务' : '启用空间并启动', 'main'),
@@ -571,7 +571,7 @@
           } else if (phase === 'page') {
             html +=
               mode === 'none'
-                ? '<h2>sszz-admin · 仓库文件</h2><div class="section">' +
+                ? '<h2>demo-admin · 仓库文件</h2><div class="section">' +
                   row('目录', 'frontend / routes / services') +
                   row('文件', 'README.md · package.json · server.js') +
                   '</div>'

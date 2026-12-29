@@ -566,17 +566,17 @@
     const machines = [
       {
         name: '开发 Pro',
-        host: 'appledeMacBook-Pro.local',
+        host: 'demo-host-001.local',
         addr: '127.0.0.1:4400',
         color: '#9ad7c2',
         version: '0.35.1',
-        dir: 'cclink-dev/',
+        dir: 'projects/',
         task: '检查工作区改动',
         reply: '已整理开发分支中的改动，尚未提交。',
       },
       {
         name: '随身 Air',
-        host: 'appledeMacBook-Air.local',
+        host: 'demo-host-006.local',
         addr: '192.168.1.23:4400',
         color: '#88caff',
         version: '0.41.0',
@@ -586,7 +586,7 @@
       },
       {
         name: '办公室 Air',
-        host: 'appledeMacBook-Air.local',
+        host: 'demo-host-006.local',
         addr: '192.168.1.58:4400',
         color: '#d1b0fa',
         version: '0.41.0',
@@ -597,7 +597,7 @@
     ].map((m, i) => ({
       ...m,
       i,
-      path: '/Users/apple/Desktop/' + m.dir + 'cclink-studio',
+      path: '~/Desktop/' + m.dir + 'cclink-studio',
       mode: 0,
       draft: '',
       sent: [],
@@ -1810,7 +1810,7 @@
             mode: 0,
             draft: '',
             sent: [],
-            path: '/Users/apple/Desktop/cclink-studio',
+            path: '~/Desktop/cclink-studio',
           }
       const opts = m
         ? '<option value="pass">同一台电脑 · 新地址</option><option value="wrong">链接来自另一台电脑</option>'

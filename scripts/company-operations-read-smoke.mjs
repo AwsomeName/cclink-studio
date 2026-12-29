@@ -3,6 +3,7 @@
  * 真实窗口核对运营数据读取：隔离数据里放两条已发布记录，指向公开文章，走完整的
  * “全部更新 → 后台打开作品页 → 读数 → 落盘 → 显示”。需要联网，只读，不登录、不评论。
  */
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -53,9 +54,7 @@ const assert = (value, message) => {
 }
 const pass = (name) => console.log('PASS ' + name)
 async function nav(label) {
-  const bar = page.locator(`.activity-bar-icon[aria-label="${label}"]`)
-  if (await bar.count()) return bar.first().click()
-  return page.getByRole('button', { name: label, exact: true }).first().click()
+  return selectCapability(page, label === '项目首页' ? '默认能力' : label)
 }
 async function launch() {
   app = await _electron.launch({

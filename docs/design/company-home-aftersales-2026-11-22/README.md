@@ -2,7 +2,7 @@
 
 日期：2026-11-22。状态：**用户已于 2026-11-22 确认方向**；核心首版已实现，见[公司首页 v1 验收](../../testing/company-home-v1.md)（网店读取、Agent 起草、产品事实表与自建待办推迟）。数据、人名、订单与账号为示意。
 
-按用户 2026-11-22 的要求：本版不包含试用者招募；产品直接销售，上市后重点是售后服务。取代 [每日经营检查](../company-home-2026-11-22/README.md)（招募版，只留截图）、[经营与销售 v3](../company-home-sales-2026-11-22/README.md)（含试用者开关）和[市场与用户主页面](../company-marketing-2026-11-22/README.md)，成为公司首页方案。同日确认的[经营决策卡](../company-home-decision-2026-11-22/README.md)在写代码前并入本版首页左栏最上方。写代码前的前置条件见 `docs/project-memo.md`“公司首页：直接销售与售后”。
+2026-11-22 确认公司首页面向直接销售和售后，取消此前版本的试用者招募及开关。[经营决策卡](../company-home-decision-2026-11-22/README.md)并入左栏顶部。[市场与用户](../../features/company-marketing-product-vision.md#在公司项目里的位置)另列业务方向，实现范围以[公司首页验收](../../testing/company-home-v1.md)为准。
 
 ## 每天打开看什么（AR 眼镜一代在售）
 

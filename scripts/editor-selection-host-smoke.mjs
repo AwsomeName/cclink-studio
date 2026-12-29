@@ -1,5 +1,6 @@
 // Real Electron: 「添加到会话」from the Markdown editor embedded in 项目管理 → 项目.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/editor-selection-host-smoke.mjs
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -40,7 +41,7 @@ try {
   await session.pickDirectory(source)
   await page.locator('.project-hub').getByText('选择汇总目录').click()
   await page.locator('.hub-card').first().waitFor()
-  await page.locator('[data-capability="hub:projects"]').click()
+  await selectCapability(page, '项目')
 
   const doc = page.locator('.pj-doc:not(.pj-rules-doc)')
   const editor = doc.locator('.tiptap[contenteditable=true]')

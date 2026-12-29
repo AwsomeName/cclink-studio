@@ -18,6 +18,18 @@ export function sessionPinKey(ref: WorkspaceRef, id: string, source?: string | n
   ])
 }
 
+/** Ids pinned in this project, whether or not their rows are listed at the moment. */
+export function pinnedSessionIds(ref: WorkspaceRef, pins: Record<string, number>): string[] {
+  return Object.keys(pins).flatMap((key) => {
+    try {
+      const id: unknown = JSON.parse(key)[2]
+      return typeof id === 'string' && sessionPinKey(ref, id) === key ? [id] : []
+    } catch {
+      return []
+    }
+  })
+}
+
 export function comparePinOrder(a = 0, b = 0) {
   return b - a
 }

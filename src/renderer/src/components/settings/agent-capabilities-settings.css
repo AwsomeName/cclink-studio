@@ -1,0 +1,224 @@
+/* Explicitly opted-in settings cards. Never target the sidebar hosts. */
+.st-surface {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  color: var(--text-primary);
+  --st-muted: color-mix(in srgb, var(--text-secondary), var(--text-primary) 35%);
+  --st-danger: #ff9b9e;
+  --st-ok: #85d9ac;
+}
+[data-theme='light'] .st-surface {
+  --st-danger: #a32430;
+  --st-ok: #146136;
+}
+.st-surface > h2 {
+  margin: 0 0 8px;
+}
+.st-surface .st-fields {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.st-surface .st-card,
+.st-surface .st-card:last-child {
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-sidebar);
+  padding: 14px 16px;
+  margin: 14px 0;
+}
+.st-surface .st-card h3 {
+  font-size: 14px;
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.st-surface .st-card-rows > .settings-row {
+  margin-inline: -16px;
+  padding: 12px 16px;
+  border-radius: 0;
+  gap: 12px;
+}
+.st-surface .st-card-rows > .settings-row:not(:last-child) {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.st-surface .st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.st-surface .st-actions > strong:first-child {
+  margin-right: auto;
+}
+.st-surface :is(button, input, textarea, select) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.st-surface input::placeholder,
+.agent-capabilities-settings .agent-mcp-form textarea::placeholder {
+  color: var(--st-muted);
+}
+.st-surface
+  :is(
+    .st-button,
+    .st-actions button,
+    .agent-mcp-row > button,
+    .web-resource-row-confirm,
+    .web-resource-group-row > button
+  ) {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  border-radius: 5px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: normal;
+}
+.st-surface
+  :is(
+    .st-button,
+    .st-actions button,
+    .agent-mcp-row > button,
+    .web-resource-row-confirm,
+    .web-resource-group-row > button
+  ):enabled:hover {
+  background: var(--bg-hover);
+}
+.st-surface button.st-danger-confirm:enabled {
+  color: var(--st-danger);
+  border-color: currentColor;
+}
+.st-surface button.st-primary.st-primary,
+.st-surface .st-actions button.st-primary {
+  background: #165eb1;
+  color: white;
+  border-color: transparent;
+}
+.st-surface button.st-primary.st-primary:enabled:hover {
+  background: #134f96;
+}
+.st-surface button:disabled:not(.toggle) {
+  opacity: 1;
+  color: var(--st-muted);
+  cursor: default;
+  background: var(--bg-secondary);
+}
+.st-surface .st-feedback,
+.st-surface .st-actions[role='group'] {
+  padding: 9px 12px;
+  margin-block: 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 13px;
+  flex-basis: 100%;
+  scroll-margin: 12px;
+}
+.st-surface [role='alert'],
+.st-surface .agent-tool-risk.destructive {
+  color: var(--st-danger);
+}
+.st-surface .st-feedback[role='status'] {
+  color: var(--st-ok);
+}
+.agent-capabilities-settings
+  :is(.agent-module-copy span, .agent-mcp-copy span, .agent-tool-row > span, .agent-tool-row code) {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.agent-capabilities-settings
+  :is(
+    .agent-module-copy small,
+    .agent-tool-risk.write,
+    .agent-capabilities-note,
+    .agent-runtime-item small
+  ) {
+  color: var(--st-muted);
+}
+.agent-capabilities-settings .agent-capabilities-note {
+  display: block;
+  margin: 10px 0;
+}
+.agent-capabilities-settings
+  :is(
+    .agent-capabilities-actions,
+    .agent-mcp-row,
+    .agent-capabilities-heading,
+    .agent-capabilities-block-title,
+    .agent-mcp-form-footer
+  ) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agent-capabilities-settings .agent-mcp-form {
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  border-radius: 0;
+  padding: 14px 0 0;
+}
+.agent-capabilities-settings .agent-mcp-enabled input {
+  width: auto;
+  height: auto;
+}
+.agent-capabilities-settings .agent-mcp-copy {
+  flex-basis: 200px;
+}
+.agent-capabilities-settings .agent-module-copy {
+  flex-basis: 145px;
+}
+.agent-capabilities-settings .agent-module-row {
+  flex-wrap: wrap;
+}
+@container settings-content (max-width:680px) {
+  .st-surface .st-card-rows > .settings-row,
+  .st-surface .settings-control {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .st-surface .settings-control {
+    max-width: 100%;
+  }
+  .st-surface .settings-label {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  .agent-capabilities-settings
+    :is(.agent-runtime-grid, .agent-mcp-form, .agent-tool-row, .web-search-access-grid) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .agent-capabilities-settings .agent-tool-list {
+    padding-inline: 0;
+  }
+  .agent-capabilities-settings .agent-tool-risk {
+    text-align: left;
+  }
+  .agent-capabilities-settings .agent-mcp-row {
+    justify-content: flex-start;
+  }
+  .agent-capabilities-settings .agent-mcp-copy {
+    flex-basis: 100%;
+  }
+}
+
+.agent-capabilities-settings .agent-mcp-row button.danger:hover {
+  color: var(--st-danger);
+}
+.st-surface .settings-row .settings-reset-setting:focus-visible {
+  opacity: 1;
+  color: var(--text-primary);
+}
+.st-surface :is(select, textarea, input):disabled {
+  opacity: 1;
+  color: var(--text-primary);
+  -webkit-text-fill-color: var(--text-primary);
+}
+.st-surface .settings-description {
+  color: var(--st-muted);
+}

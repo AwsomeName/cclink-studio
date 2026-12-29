@@ -1,6 +1,6 @@
 // Real Electron + real local Codex: today's draft run does not complete (interrupted by quitting,
 // handled like a failure); the first visit to Today afterwards starts generation automatically.
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { rename } from 'node:fs/promises'
@@ -20,11 +20,7 @@ try {
   const project = await firstUse(s)
   await pinSidebarEntries(s.page, '定时整理')
   await page.getByRole('article', { name: '今天的日记' }).waitFor()
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '定时整理', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '定时整理')
   // Simulate an unvisited day in this disposable home. First use now opens a blank diary.
   const blank = await page.evaluate(async (workspacePath) => {
     const result = await window.cclinkStudio.workspaceState.diaryDocument({

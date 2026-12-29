@@ -64,7 +64,7 @@
   cursor: pointer;
 }
 .download-location-actions button:disabled {
-  opacity: 0.45;
+  color: var(--st-muted);
   cursor: not-allowed;
 }
 .download-location-health {
@@ -73,9 +73,22 @@
   padding: 2px 7px;
   border-radius: 10px;
   font-size: 11px;
-  color: var(--success-color, #38956c);
+  color: var(--st-ok);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .download-location-health.degraded {
-  color: var(--warning-color, #bc8b24);
+  color: var(--text-primary);
+}
+.download-location .download-location-detail {
+  border: none;
+  background: var(--bg-secondary);
+}
+@container settings-content (max-width:680px) {
+  .download-location .download-location-modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.download-location-modes label.selected small {
+  color: var(--text-primary);
 }

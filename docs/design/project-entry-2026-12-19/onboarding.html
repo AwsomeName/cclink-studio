@@ -1190,7 +1190,7 @@
         data-i="side"
       ></button>
       <span class="sub row" data-i="grid">项目管理</span><span class="divider"></span>
-      <button id="adminProject" data-i="box">sszz-admin</button>
+      <button id="adminProject" data-i="box">demo-admin</button>
       <button id="notesProject" data-i="folder" title="试试没有应用的项目">研发笔记</button>
       <span class="end tag">离线演示 <span class="hideSmall">· 不会实际安装或启动</span></span>
     </header>
@@ -1278,7 +1278,7 @@
         .forEach((el) => el.insertAdjacentHTML('afterbegin', icon(el.dataset.i)))
       const projects = [
         {
-          name: 'sszz-admin',
+          name: 'demo-admin',
           title: '深芯智造运维后台',
           desc: '集中处理用户咨询、管理账号与核对发版记录。这里收录后台的开发计划、待办和使用说明。',
           phases: [
@@ -1623,13 +1623,13 @@
       const steps = {
         trust: {
           title: '首次打开管理后台',
-          sub: '项目应用 · sszz-admin',
+          sub: '项目应用 · demo-admin',
           ico: 'chip',
           intro: '请先确认这个项目要打开的应用。确认后，Studio 只检查这台 Mac 上已登记的后台。',
           facts: [
             ['应用', host],
             ['发布者', '深芯智造'],
-            ['来源', 'sszz-admin · 正式发布包'],
+            ['来源', 'demo-admin · 正式发布包'],
             ['应用版本', version + '　' + ok('发布者已核验')],
           ],
           tip: '这一步不会启动服务、安装软件或读取业务数据。来源或版本变化时会再次确认。',
@@ -1656,7 +1656,7 @@
           intro: 'Studio 将自动准备前端、后台和数据库。无需打开终端或手动安装 Node.js。',
           facts: [
             ['应用', host + ' · ' + version],
-            ['安装来源', '深芯智造 · sszz-admin 正式发布包'],
+            ['安装来源', '深芯智造 · demo-admin 正式发布包'],
             ['运行平台', 'macOS · Apple 芯片'],
             ['下载大小', '128 MB　·　安装后约 360 MB'],
             ['安装位置', '~/Applications/深芯智造运维后台.app'],
@@ -1739,7 +1739,7 @@
           '</div></div>'
         el.scrollTop = 0
         if (!el.hidden) {
-          $('status').textContent = 'sszz-admin　/　应用　/　' + title
+          $('status').textContent = 'demo-admin　/　应用　/　' + title
           const head = el.querySelector('h1')
           if (head) {
             head.tabIndex = -1

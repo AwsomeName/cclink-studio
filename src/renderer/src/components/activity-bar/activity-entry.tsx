@@ -14,7 +14,7 @@ export function ActivityButton({
   className = '',
   contextTarget,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+}: React.ComponentPropsWithRef<'button'> & {
   Icon: React.ComponentType<{ size?: number }>
   label: string
   active?: boolean

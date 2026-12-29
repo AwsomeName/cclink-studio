@@ -262,8 +262,21 @@ export interface AgentSupplementResult {
 
 export type AgentRuntimeRunStatus = 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled'
 
-/** 主进程持久拥有的单轮运行事实；不包含消息正文、凭证或原生 Session ID。 */
+export interface AgentContextBoundary {
+  runId: string
+  startedAt?: number
+  workspaceKey: string | null
+  runtimeBindingKey?: string
+  sessionId: string | null
+  sessionCompatibilityFingerprint: string | null
+}
+
+/** 主进程持久拥有的单轮运行事实。原生会话只在读取时投影，不写入运行历史。 */
 export interface AgentRuntimeRunRecord {
+  contextReset?: true
+  contextEstablished?: true
+  startRejected?: true
+  contextBoundary?: AgentContextBoundary | null
   /** Main-issued restriction, never accepted from the incoming message. */
   boardDesign?: true
   /** Main-process permission at run start, absent on historical records. */
@@ -315,6 +328,7 @@ export interface AgentCompactConversationPayload {
 }
 
 export interface AgentStatus {
+  contextBoundary?: AgentContextBoundary | null
   connected: boolean
   /** 当前会话是否仍有一轮 Agent 查询在执行。 */
   busy?: boolean

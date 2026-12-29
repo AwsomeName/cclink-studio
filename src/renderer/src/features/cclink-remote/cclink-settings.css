@@ -1,0 +1,92 @@
+.cc-settings .cclink-account-row,
+.cc-settings .rd-account,
+.cc-settings .cclink-panel-state,
+.cc-settings .cclink-login-card,
+.cc-settings .cclink-tim-foot {
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  padding: 14px 16px;
+  flex-wrap: wrap;
+}
+.cc-settings .rd-access,
+.cc-settings > .rd-account {
+  margin-bottom: 12px;
+}
+.cc-settings .cclink-server-panel {
+  padding: 0;
+  gap: 12px;
+}
+.cc-settings .cclink-tim-foot {
+  --error-color: var(--st-danger);
+}
+.cc-settings .cclink-account-row > div {
+  flex: 1 1 210px;
+}
+.cc-settings .cclink-account-row > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cc-settings :is(.rd-grow, .cclink-login-heading > div, .rd-sdk-notice-body) {
+  min-width: 0;
+}
+.cc-settings .cclink-primary {
+  background: #165eb1;
+  color: white;
+}
+.cc-agent-settings .cc-host-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  justify-content: space-between;
+}
+.cc-agent-settings .settings-label {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.cc-agent-settings .settings-input-group {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.cc-agent-settings .settings-input-group .settings-input {
+  min-width: 0;
+  width: min(270px, 100%);
+}
+.cc-agent-settings .st-actions[role='alertdialog'] {
+  background: var(--bg-sidebar);
+  border-radius: 6px;
+  padding: 12px;
+  margin-block: 10px;
+}
+.cc-agent-settings .st-actions[role='alertdialog'] button {
+  flex: none;
+}
+.cc-settings .cclink-tim-foot,
+.cc-settings .cclink-account-row span,
+.cc-agent-settings .settings-description {
+  font-size: 12px;
+  color: var(--st-muted);
+}
+@container settings-content (max-width:680px) {
+  .cc-settings .rd-row .rd-grow,
+  .cc-agent-settings .cc-host-row .settings-label {
+    flex-basis: 100%;
+  }
+  .cc-settings .cclink-login-heading {
+    align-items: flex-start;
+  }
+  .cc-settings .cclink-phone-form {
+    max-width: 100%;
+  }
+}
+
+.rd-section:has(.cc-settings, .cc-agent-settings) .rd-directions button[aria-pressed='true'] {
+  color: var(--text-primary);
+}
+.cc-settings button.cclink-primary:enabled:hover {
+  background: #134f96;
+  color: white;
+}

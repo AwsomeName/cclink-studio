@@ -1,5 +1,9 @@
 # Altium 原理图与 PCB 只读预览
 
+## 对话位号超链接定位与高亮规则
+
+在当前本地项目中，按 [Altium 索引](../../src/main/altium/altium-part-indexer.ts)识别对话里的器件位号。只有实际命中的 .SchDoc / .PcbDoc 器件才可定位。同一位号对应多张图时核对候选图纸和器件，不能猜测目标。点击后打开或聚焦原图，居中、放大并高亮。项目已切换、索引过期或文件失效时停止并提示。此[定位操作](../../src/renderer/src/features/altium/altium-part-navigation.ts)只读，不扩展到 KiCad 写入。
+
 ## 用户验收动作
 
 1. 在 Studio 打开包含 Altium 文件的本地工作区。

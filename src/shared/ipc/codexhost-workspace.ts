@@ -98,6 +98,8 @@ export interface CodexHostWorkspaceApiContract {
     probeHarnesses?: boolean | 'refresh'
     /** Loads the next page of older sessions first. */
     more?: boolean
+    /** Pinned sessions are listed however old they are. */
+    pinned?: string[]
     ref: RemoteWorkspaceRef
   }): Promise<CodexHostWorkspaceResult<CodexHostWorkspaceSessions>>
   /** Machines with an open CodexHost workspace; their change streams stay connected. */

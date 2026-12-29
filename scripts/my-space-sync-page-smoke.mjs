@@ -1,4 +1,5 @@
 // Isolated Electron profile, real Git over a local bare repository. No external accounts.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, realpath, rm, readFile, writeFile, mkdir, rename } from 'node:fs/promises'
@@ -119,10 +120,7 @@ try {
   await panel.getByRole('button', { name: /查看全部/ }).click()
   assert((await panel.locator('.ds-record').count()) >= 4)
   await panel.locator('.ds-history').getByText('收起').click()
-  await p
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '同步', exact: true })
-    .click()
+  await selectCapability(p, '同步')
   await state('已同步')
   await shot('synced')
   const replacement = join(s.home, 'other.git')

@@ -170,6 +170,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       lastSend?: string
       resets?: number
       lagResets?: number
+      sessions?: Record<'rows' | 'more' | 'pinned' | 'pinnedMissing' | 'restarts', number>
     },
   ) {
     return this.options.connections.list().map(({ id }, index) => {
@@ -189,6 +190,15 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         `reconnectAttempts=${link.retries}`,
         `resets=${link.resets ?? 0}`,
         `lagResets=${link.lagResets ?? 0}`,
+        ...(link.sessions
+          ? [
+              `sessionList=${link.sessions.rows}`,
+              `olderPages=${link.sessions.more}`,
+              `listRestarts=${link.sessions.restarts}`,
+              `pinned=${link.sessions.pinned}`,
+              `pinnedMissing=${link.sessions.pinnedMissing}`,
+            ]
+          : []),
         `disconnect=${link.lastDisconnect ?? '-'}`,
         `send=${link.lastSend ?? '-'}`,
       ].join(' · ')

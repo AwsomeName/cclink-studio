@@ -1,5 +1,7 @@
 # 内置 Claude Code 运行时 M0 证据
 
+> 历史技术证据，未获再分发结论。现行[受管下载](../features/runtime-components-and-capability-plugins.md)另有边界。
+
 - 状态：technical-complete / legal-blocked
 - 日期：2026-07-22
 - 对应决策：`docs/decisions/0002-bundled-claude-code-runtime.md`

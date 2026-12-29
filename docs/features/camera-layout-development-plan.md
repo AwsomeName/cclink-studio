@@ -1,5 +1,7 @@
 # 机位稿第一版开发计划
 
+> 首版提案与止损条件。12 月 4 日的本机渲染已补测，下文四页骨架及 Blender 缺失均是当时假设，当前见[视频工作台](promotional-video-workbench.md)。见[实测与未验项](video-creation-project-design.md#机位稿前置实验与未交付边界)。
+
 > 2026-12-04 · 计划，尚未开工。产品设计：[机位稿：先在本机定机位，再选渲染方式](../design/ai-glasses-suite-2026-11-26/02-video/camera-layout/README.md)。
 > 本计划不提前消耗付费调用；C0 中唯一一次真实生成需要用户对具体账号、镜头和费用单独授权。
 
@@ -71,7 +73,7 @@
 - 旧版工作台的场景详情里，来源多一个「机位稿」。选中后打开 `CameraLayoutEditor`：左侧模板、中间预演播放与版本条、右侧俯视机位图和参数，与原型第二页一致。
 - 俯视图由参数纯函数计算，前端和 `orbit.py` 共用同一套插值规则，并用一组固定参数的相机位置快照测试两边一致。
 
-**验证：** 参数 schema、版本不可改、渲染中断恢复、Blender 缺失降级的单测；新增 `smoke:camera-layout-real`（需本机 Blender）在真实 Electron 中新建、渲染两版、设为素材、导出、重开。
+**验证：** 参数 schema、版本不可改、渲染中断恢复、Blender 缺失降级的单测；计划新增机位稿真实回归脚本（尚未注册）（需本机 Blender）在真实 Electron 中新建、渲染两版、设为素材、导出、重开。
 
 ### C2　渲染方式与提交
 
@@ -108,7 +110,7 @@
 
 ### C5　统一验收
 
-真人按设计验收 1–7 操作并截图；`pnpm verify`、`smoke:media-production`、`smoke:camera-layout-real`；真实渠道结果与模拟结果在验收记录中分开写。
+真人按设计验收 1–7 操作并截图；`pnpm verify`、`pnpm smoke:media-production` 及计划中的机位稿专项回归（待实现）；真实渠道结果与模拟结果在验收记录中分开写。
 
 ## 4　状态所有者（修正设计稿）
 

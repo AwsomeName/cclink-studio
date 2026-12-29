@@ -8,9 +8,6 @@
   cursor: ns-resize;
   touch-action: none;
 }
-.shortcut-sash {
-  margin-top: -5px;
-}
 .sidebar-height-sash:is(:hover, :focus-visible, :active) {
   background: var(--accent);
   background-clip: content-box;

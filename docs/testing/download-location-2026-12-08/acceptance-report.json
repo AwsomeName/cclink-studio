@@ -1,8 +1,8 @@
 {
   "startedAt": "2026-12-08T15:06:33.368Z",
   "prefix": "dlv-93367",
-  "root": "/Users/apple/.cclink-dl-verify-d63mDK",
-  "realDownloadsDir": "/Users/apple/Downloads",
+  "root": "evidence-052",
+  "realDownloadsDir": "/example/home/Downloads",
   "checks": [
     {
       "id": "2",
@@ -77,7 +77,7 @@
             "customStill": ""
           },
           "userData": {
-            "path": "/Users/apple/.cclink-dl-verify-d63mDK/profile",
+            "path": "evidence-052/profile",
             "result": {
               "success": false,
               "errorCode": "forbidden_path",
@@ -87,7 +87,7 @@
             "customStill": ""
           },
           "userDataSymlink": {
-            "path": "/Users/apple/.cclink-dl-verify-d63mDK/alias-userdata",
+            "path": "evidence-052/alias-userdata",
             "result": {
               "success": false,
               "errorCode": "forbidden_path",
@@ -97,7 +97,7 @@
             "customStill": ""
           },
           "plainFile": {
-            "path": "/Users/apple/.cclink-dl-verify-d63mDK/not-a-dir.txt",
+            "path": "evidence-052/not-a-dir.txt",
             "result": {
               "success": false,
               "errorCode": "not_directory",
@@ -107,7 +107,7 @@
             "customStill": ""
           },
           "readonlyDir": {
-            "path": "/Users/apple/.cclink-dl-verify-d63mDK/只读测试目录",
+            "path": "evidence-052/只读测试目录",
             "result": {
               "success": false,
               "errorCode": "permission_denied",
@@ -138,8 +138,8 @@
       "evidence": {
         "manual": {
           "status": "completed",
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-manual.txt",
-          "expectedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-manual.txt",
+          "savedPath": "evidence-052/素材验收目录/dlv-93367-manual.txt",
+          "expectedPath": "evidence-052/素材验收目录/dlv-93367-manual.txt",
           "contentMatch": true,
           "directoryLabel": "素材验收目录",
           "toast": {
@@ -155,8 +155,8 @@
           "verificationMethod": "Equivalent IPC browser.saveImage({ sourceTabId, sourceUrl, destination: \"downloads\" }) on direct image tab",
           "success": true,
           "errorMessage": null,
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-bimg.png",
-          "expectedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-bimg.png",
+          "savedPath": "evidence-052/素材验收目录/dlv-93367-bimg.png",
+          "expectedPath": "evidence-052/素材验收目录/dlv-93367-bimg.png",
           "bytesMatch": true,
           "toast": {
             "className": "toast toast-success toast-with-action",
@@ -170,7 +170,7 @@
         "messageCard": {
           "verificationMethod": "Real UI click on MessageImageCard「保存图片」button",
           "status": "completed",
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-custom.png",
+          "savedPath": "evidence-052/素材验收目录/dlv-93367-custom.png",
           "inCustomDir": true,
           "bytesMatch": true,
           "directoryLabel": "素材验收目录",
@@ -185,14 +185,14 @@
           "cardUiState": {
             "status": "已保存",
             "dataState": "saved",
-            "location": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-custom.png · 1 KB"
+            "location": "evidence-052/素材验收目录/dlv-93367-custom.png · 1 KB"
           }
         },
         "agentIsolation": {
           "taskId": "135f72ad-fb6c-48e8-b51f-cf565f9b3db4",
           "trigger": "agent",
           "retention": "temporary",
-          "tempPath": "/Users/apple/.cclink-dl-verify-d63mDK/profile/agent-downloads/135f72ad-fb6c-48e8-b51f-cf565f9b3db4/dlv-93367-agent.txt",
+          "tempPath": "evidence-052/profile/agent-downloads/135f72ad-fb6c-48e8-b51f-cf565f9b3db4/dlv-93367-agent.txt",
           "savedPath": null,
           "inAgentTempRoot": true,
           "notInCustomDir": true,
@@ -212,7 +212,7 @@
         ],
         "cardSave": {
           "customDirRecreated": false,
-          "savedPath": "/Users/apple/Downloads/dlv-93367-fb.png",
+          "savedPath": "/example/home/Downloads/dlv-93367-fb.png",
           "inRealDownloads": true,
           "bytesMatch": true,
           "fallbackReason": {
@@ -230,7 +230,7 @@
         },
         "manualDownload": {
           "customDirRecreated": false,
-          "savedPath": "/Users/apple/Downloads/dlv-93367-fb.txt",
+          "savedPath": "/example/home/Downloads/dlv-93367-fb.txt",
           "inRealDownloads": true,
           "contentMatch": true,
           "fallbackReason": {
@@ -248,7 +248,7 @@
         },
         "configPreserved": {
           "mode": "custom",
-          "customDownloadDirectory": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录",
+          "customDownloadDirectory": "evidence-052/素材验收目录",
           "matchesOriginal": true
         },
         "settingsJumpAndWarning": {
@@ -261,7 +261,7 @@
         "popoverShowsDegraded": true,
         "afterRestore": {
           "statusIssue": null,
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-rest.png",
+          "savedPath": "evidence-052/素材验收目录/dlv-93367-rest.png",
           "backInCustomDir": true,
           "fallbackReason": null,
           "toast": {
@@ -290,14 +290,14 @@
         "imageAskSave": {
           "dialogOpts": {
             "hasParent": true,
-            "defaultPath": "/Users/apple/Downloads/dlv-93367-ask.png",
+            "defaultPath": "/example/home/Downloads/dlv-93367-ask.png",
             "properties": [
               "createDirectory",
               "showOverwriteConfirmation"
             ]
           },
           "initialDirWasDownloads": true,
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/询问目录一/renamed-ask-card.png",
+          "savedPath": "evidence-052/询问目录一/renamed-ask-card.png",
           "bytesMatch": true,
           "toast": {
             "className": "toast toast-success toast-with-action",
@@ -320,7 +320,7 @@
             "presetSavePathEmpty": true,
             "proposedDirRememberedAskDir1": true,
             "state": "completed",
-            "recordedSavedPath": "/Users/apple/.cclink-dl-verify-d63mDK/询问目录二/renamed-manual-ask.txt",
+            "recordedSavedPath": "evidence-052/询问目录二/renamed-manual-ask.txt",
             "recordedFilename": "renamed-manual-ask.txt",
             "contentMatch": true,
             "toast": {
@@ -342,7 +342,7 @@
           }
         },
         "agentInAskMode": {
-          "presetSavePath": "/Users/apple/.cclink-dl-verify-d63mDK/profile/agent-downloads/4da66e60-cf32-44de-b0a8-0ca8671bfce8/dlv-93367-agent-ask.txt",
+          "presetSavePath": "evidence-052/profile/agent-downloads/4da66e60-cf32-44de-b0a8-0ca8671bfce8/dlv-93367-agent-ask.txt",
           "inAgentTempRoot": true,
           "state": "completed"
         }
@@ -355,25 +355,25 @@
       "evidence": {
         "oldDefaultRecord": {
           "id": "f7d56eeb-1752-4c0d-a0fb-f64d65c3ce64",
-          "savedPath": "/Users/apple/Downloads/dlv-93367-hist.png",
+          "savedPath": "/example/home/Downloads/dlv-93367-hist.png",
           "savedPathUnchanged": true,
           "fileMissing": false,
           "revealCalledWithOldPath": false
         },
         "deletedCustomRecord": {
           "id": "e8d9b600-544a-4613-bc0d-7ab38ba6e22f",
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-custom.png",
+          "savedPath": "evidence-052/素材验收目录/dlv-93367-custom.png",
           "fileMissing": true,
           "revealMissingRejected": true
         },
         "restoredCustomRecord": {
           "id": "65dc7fc2-9788-4519-9729-0370f97c1172",
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-rest.png",
+          "savedPath": "evidence-052/素材验收目录/dlv-93367-rest.png",
           "fileMissing": false
         },
         "renamedAskRecord": {
           "id": "2ce9fa9c-0be7-4c72-ba38-6a4e79e6a26a",
-          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/询问目录二/renamed-manual-ask.txt",
+          "savedPath": "evidence-052/询问目录二/renamed-manual-ask.txt",
           "fileMissing": false
         }
       }
@@ -434,17 +434,17 @@
   ],
   "cleanup": {
     "deletedRealDownloads": [
-      "/Users/apple/Downloads/dlv-93367-fb.png",
-      "/Users/apple/Downloads/dlv-93367-fb.txt",
-      "/Users/apple/Downloads/dlv-93367-hist.png"
+      "/example/home/Downloads/dlv-93367-fb.png",
+      "/example/home/Downloads/dlv-93367-fb.txt",
+      "/example/home/Downloads/dlv-93367-hist.png"
     ],
     "remainingRealDownloads": [],
     "tempDirRemoved": true
   },
   "serverOrigin": "http://127.0.0.1:57446",
   "runtimePaths": {
-    "userData": "/Users/apple/.cclink-dl-verify-d63mDK/profile",
-    "downloads": "/Users/apple/Downloads"
+    "userData": "evidence-052/profile",
+    "downloads": "/example/home/Downloads"
   },
   "seededConversation": {},
   "cardsVisibleAfterSeed": true,
@@ -457,7 +457,7 @@
         "复制路径"
       ]
     },
-    "savedPath": "/Users/apple/Downloads/dlv-93367-hist.png",
+    "savedPath": "/example/home/Downloads/dlv-93367-hist.png",
     "directoryLabel": "~/Downloads"
   },
   "diagnosticsSummaryText": "定时任务\n\n可调度 · 0 个已启用 · 0 个排队\n\n下载保存位置\n\n系统下载文件夹\n\n可选组件\n\n0 / 6 项已安装且通过原服务检查；详情见组件管理",

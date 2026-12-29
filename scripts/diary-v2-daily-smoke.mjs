@@ -1,6 +1,6 @@
 // Real Electron + real git + real local Codex: second-version daily use. Simulated data only;
 // the only remote is a bare repository inside the test folder.
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -77,12 +77,7 @@ try {
   })
   await pinSidebarEntries(s.page, '定时整理')
   const home = page.locator('.personal-diary-home')
-  const nav = (name) =>
-    page
-      .locator('.workspace-sidebar-shell')
-      .getByRole('button', { name, exact: true })
-      .first()
-      .click()
+  const nav = (name) => selectCapability(page, name)
 
   // Today: first use took back the other device's diary first, so it opens as is (no new draft).
   const todayArticle = home.getByRole('article', { name: '今天的日记' })

@@ -4,9 +4,13 @@
 >
 > 最后更新：2026-12-07
 >
-> 开发计划：`docs/features/git-source-control-development-plan.md`
+> 同步范围与例外见 [ADR 0046](../decisions/0046-git-one-click-sync.md)。
 >
 > 现有能力：`docs/features/manual-git-backup.md`
+
+## 失败矩阵与退出门禁
+
+检查当前仓、分支与上游，再核对勾选变更和提交说明。无上游、身份缺失、凭证失效或网络失败时说明停止点。合并冲突交由用户处理，禁止用强推或丢弃本地改动恢复。若提交已成功而上传失败，重试先查已有提交。最终核验本地 HEAD、上游差异和剩余工作区变更，见[一键同步决策](../decisions/0046-git-one-click-sync.md#adr-0046--底栏-git-一键同步)。
 
 ## 2026-11-17 个人资料入口增量
 

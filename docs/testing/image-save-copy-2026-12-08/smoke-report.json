@@ -1,7 +1,7 @@
 {
   "startedAt": "2026-12-08T13:41:38.904Z",
-  "runDir": "/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-image-save-copy-7CsTlT",
-  "workspace": "/Users/apple/.cclink-studio-image-save-copy-smoke-lZrw9Z",
+  "runDir": "evidence-079",
+  "workspace": "evidence-080",
   "rendererOrigin": "http://localhost:46873",
   "downloadsReaddirProbe": {
     "ok": false,
@@ -52,7 +52,7 @@
           "record": {
             "id": "aed5a9d1-d921-4ac3-bd0f-8920f7b2c5e7",
             "status": "completed",
-            "savedPath": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+            "savedPath": "/example/home/Downloads/cclink-smoke-blue-panel.png",
             "suggestedFilename": "cclink-smoke-blue-panel.png",
             "imageErrorCode": null,
             "errorMessage": null,
@@ -74,7 +74,7 @@
           "record": {
             "id": "42742ef2-0250-40a3-be59-192b2a783308",
             "status": "completed",
-            "savedPath": "/Users/apple/Downloads/cclink-smoke-blue-panel-1.png",
+            "savedPath": "/example/home/Downloads/cclink-smoke-blue-panel-1.png",
             "suggestedFilename": "cclink-smoke-blue-panel-1.png",
             "imageErrorCode": null,
             "errorMessage": null,
@@ -96,7 +96,7 @@
           "record": {
             "id": "d18b4aa3-13b0-4cf2-a6cf-b39e130306a5",
             "status": "completed",
-            "savedPath": "/Users/apple/Downloads/cclink-smoke-webp-banner.webp",
+            "savedPath": "/example/home/Downloads/cclink-smoke-webp-banner.webp",
             "suggestedFilename": "cclink-smoke-webp-banner.webp",
             "imageErrorCode": null,
             "errorMessage": null,
@@ -118,7 +118,7 @@
           "record": {
             "id": "1c511112-67a6-4677-a02f-a042e501f093",
             "status": "completed",
-            "savedPath": "/Users/apple/Downloads/银翼杀手雨中独白.jpg",
+            "savedPath": "/example/home/Downloads/银翼杀手雨中独白.jpg",
             "suggestedFilename": "银翼杀手雨中独白.jpg",
             "imageErrorCode": null,
             "errorMessage": null,
@@ -140,7 +140,7 @@
           "record": {
             "id": "31db86f9-67eb-4fe1-9276-427ea8171fe2",
             "status": "completed",
-            "savedPath": "/Users/apple/Downloads/result.png",
+            "savedPath": "/example/home/Downloads/result.png",
             "suggestedFilename": "result.png",
             "imageErrorCode": null,
             "errorMessage": null,
@@ -153,7 +153,7 @@
           }
         },
         "toastCopyPathCheck": {
-          "pasted": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+          "pasted": "/example/home/Downloads/cclink-smoke-blue-panel.png",
           "matches": true
         },
         "screenshot": "02-card-save-png-result.png"
@@ -174,10 +174,10 @@
           "trigger": "user",
           "retention": "kept",
           "tabId": "tab-4-1796737331162",
-          "workspaceKey": "/Users/apple/.cclink-studio-image-save-copy-smoke-lZrw9Z",
+          "workspaceKey": "evidence-080",
           "sourceUrl": "http://127.0.0.1:54895/manual-download.txt",
           "suggestedFilename": "cclink-smoke-manual-download.txt",
-          "savedPath": "/Users/apple/Downloads/cclink-smoke-manual-download.txt",
+          "savedPath": "/example/home/Downloads/cclink-smoke-manual-download.txt",
           "status": "completed",
           "createdAt": 1796737333992,
           "receivedBytes": 55,
@@ -252,7 +252,7 @@
             "tabId": "tab-2-1796737324242",
             "trigger": "user",
             "retention": "kept",
-            "workspaceKey": "/Users/apple/.cclink-studio-image-save-copy-smoke-lZrw9Z",
+            "workspaceKey": "evidence-080",
             "sourceUrl": "http://127.0.0.1:54895/assets/cclink-smoke-direct-tab.png",
             "suggestedFilename": "cclink-smoke-direct-tab.png",
             "imageDestination": "downloads",
@@ -260,7 +260,7 @@
             "createdAt": 1796737328198,
             "receivedBytes": 177,
             "totalBytes": 177,
-            "savedPath": "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
+            "savedPath": "/example/home/Downloads/cclink-smoke-direct-tab.png",
             "completedAt": 1796737328202
           }
         },
@@ -287,8 +287,8 @@
           "naturalHeight": 64
         },
         "pastedDirectPngUrl": "http://127.0.0.1:54895/assets/cclink-smoke-direct-tab.png",
-        "pastedDirectPngSavedPath": "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
-        "expectedSavedPath": "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
+        "pastedDirectPngSavedPath": "/example/home/Downloads/cclink-smoke-direct-tab.png",
+        "expectedSavedPath": "/example/home/Downloads/cclink-smoke-direct-tab.png",
         "pastedWebText": "CCLink Studio 图片验收可选中文本 20261208",
         "clipWebTextInfo": "«class HTML», 628, «class utf8», 50, «class ut16», 66, string, 14, Unicode text, 64",
         "copiedEvents": [
@@ -380,8 +380,8 @@
           }
         ],
         "escapeClosedBoth": true,
-        "pastedFromContextMenu": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
-        "expectedPngPath": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+        "pastedFromContextMenu": "/example/home/Downloads/cclink-smoke-blue-panel.png",
+        "expectedPngPath": "/example/home/Downloads/cclink-smoke-blue-panel.png",
         "screenshots": ["03-card-context-menu-unsaved.png", "08-card-context-menu-saved.png"]
       },
       "at": "2026-12-08T13:42:16.950Z"
@@ -396,15 +396,15 @@
         "pngSavedCardState": {
           "status": "已保存",
           "dataState": "saved",
-          "location": "/Users/apple/Downloads/cclink-smoke-blue-panel.png · 1 KB",
+          "location": "/example/home/Downloads/cclink-smoke-blue-panel.png · 1 KB",
           "buttons": ["在浏览器打开", "复制图片", "复制路径", "在 Finder 中显示", "预览"]
         },
         "activeIsPngCard": true,
         "clipPngBtn": "«class PNGf», 326, «class AVIF», 517, «class 8BPS», 4080, GIF picture, 568, «class jp2 », 3406, JPEG picture, 799, TIFF picture, 15692, «class BMP », 12342, «class TPIC», 274",
         "clipWebpBtn": "«class PNGf», 291, «class AVIF», 517, «class 8BPS», 5498, GIF picture, 568, «class jp2 », 3459, JPEG picture, 799, TIFF picture, 19804, «class BMP », 16522, «class TPIC», 338",
         "clipPngCardCmdC": "«class PNGf», 326, «class AVIF», 517, «class 8BPS», 4080, GIF picture, 568, «class jp2 », 3406, JPEG picture, 799, TIFF picture, 15692, «class BMP », 12342, «class TPIC», 274",
-        "pastedPngCardOptCmdC": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
-        "expectedPngPath": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+        "pastedPngCardOptCmdC": "/example/home/Downloads/cclink-smoke-blue-panel.png",
+        "expectedPngPath": "/example/home/Downloads/cclink-smoke-blue-panel.png",
         "webpShortcut": {
           "focused": true,
           "documentFocused": true,
@@ -567,13 +567,13 @@
   ],
   "cleanup": {
     "deletedDownloads": [
-      "/Users/apple/Downloads/cclink-smoke-blue-panel-1.png",
-      "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
-      "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
-      "/Users/apple/Downloads/cclink-smoke-manual-download.txt",
-      "/Users/apple/Downloads/cclink-smoke-webp-banner.webp",
-      "/Users/apple/Downloads/result.png",
-      "/Users/apple/Downloads/银翼杀手雨中独白.jpg"
+      "/example/home/Downloads/cclink-smoke-blue-panel-1.png",
+      "/example/home/Downloads/cclink-smoke-blue-panel.png",
+      "/example/home/Downloads/cclink-smoke-direct-tab.png",
+      "/example/home/Downloads/cclink-smoke-manual-download.txt",
+      "/example/home/Downloads/cclink-smoke-webp-banner.webp",
+      "/example/home/Downloads/result.png",
+      "/example/home/Downloads/银翼杀手雨中独白.jpg"
     ],
     "remainingTestDownloads": [],
     "tempDirsRemoved": true,

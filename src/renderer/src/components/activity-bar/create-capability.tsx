@@ -153,7 +153,7 @@ export function CreateCapability({
           </label>
           <label>
             <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />
-            创建后固定到左上角常用区
+            创建后加入左上角常驻列表
           </label>
           <small>
             保存后填写第一轮资料。规则调整只影响新任务。固定能力不会自动将资料发送给模型。

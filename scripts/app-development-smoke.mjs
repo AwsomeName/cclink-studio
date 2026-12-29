@@ -1,4 +1,4 @@
-import { pinSidebarEntries, sidebarEntry } from './sidebar-entry-lib.mjs'
+import { selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
@@ -109,10 +109,8 @@ try {
       await openWorkspaceRef({ kind: 'local', path })
     }, target)
   await openProject(workspace)
-  const entry = page.locator('.activity-grid [data-capability="app-development"]')
-  assert.equal(await entry.count(), 0)
-  await pinSidebarEntries(page, 'App 开发')
-  await entry.click()
+  assert.deepEqual((await pinnedNames(page)).slice(0, 4), ['默认能力','文件','交办','终端'])
+  await selectCapability(page, 'App 开发')
   const select = async (name) => {
     await page.locator('.appdev-row-name').filter({ hasText: name }).first().click()
     await page.locator('.appdev-context:enabled strong').filter({ hasText: name }).waitFor()
@@ -159,7 +157,7 @@ try {
   // Home hides the tree. Coming back restores the object, the draft and what was folded.
   const feature = page.locator('.appdev-row').filter({ hasText: '离线收藏' })
   await feature.locator('.appdev-chevron').click()
-  await page.locator('[data-capability]').filter({ hasText: '首页' }).first().click()
+  await selectCapability(page, '默认能力')
   await page.locator('.appdev-tree').waitFor({ state: 'detached' })
   assert.equal(await page.locator('.appdev-context, .appdev-composer-hints').count(), 0)
   assert.equal(await input.inputValue(), '')
@@ -167,7 +165,7 @@ try {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setAgentPanelMode('center', 'user')
   })
-  await entry.click()
+  await selectCapability(page, 'App 开发')
   await page.locator('.appdev-context:enabled').filter({ hasText: '阅读页' }).waitFor()
   assert.equal(await feature.getAttribute('aria-expanded'), 'false')
   assert.equal(await input.inputValue(), '核对离线体验')
@@ -254,13 +252,12 @@ try {
   assert.deepEqual(await hash(), initial)
   console.log('PASS: root recovery, reference source and missing reference')
   await openProject(other)
-  assert.equal(await entry.count(), 0)
-  await (await sidebarEntry(page, 'App 开发')).click()
+  await selectCapability(page, 'App 开发')
   await select('阅读页')
   assert.equal(await input.inputValue(), '')
   await input.fill('另一个项目')
   await openProject(workspace)
-  await entry.click()
+  await selectCapability(page, 'App 开发')
   await header.filter({ hasText: '阅读页' }).waitFor()
   assert.equal(await input.inputValue(), '核对离线体验')
   console.log('PASS: separate workspaces with identical product, feature and screen IDs')
@@ -309,7 +306,7 @@ try {
     const { useFsStore } = await import('/src/stores/fs-store.ts')
     return useFsStore.getState().selectedPath?.endsWith('/收藏/screens/阅读页.yaml')
   })
-  await entry.click()
+  await selectCapability(page, 'App 开发')
   await page.locator('.appdev-row.is-active').waitFor()
   assert.deepEqual(await hash(), expectedAt('阅读体验/收藏'))
   console.log('PASS: move, duplicate, recovery, file location, unchanged product files')
@@ -330,7 +327,7 @@ try {
   if (await welcome.isVisible()) await welcome.click()
   const home = page.getByRole('button', { name: '返回工作台', exact: true })
   if (await home.isVisible()) await home.click()
-  await page.locator('[data-capability="app-development"]').first().click({ timeout: 10000 })
+  await selectCapability(page, 'App 开发')
   await page
     .locator('.appdev-context:enabled strong')
     .filter({ hasText: '阅读页' })
@@ -361,7 +358,7 @@ try {
     await reply.getByText('重命名/screens/阅读页.yaml').last().click()
     await back.waitFor()
     // From another tab, the sent message reopens the same single tab on its object.
-    await page.locator('[data-capability]').filter({ hasText: '首页' }).first().click()
+    await selectCapability(page, '默认能力')
     await page.locator('.appdev-tree').waitFor({ state: 'detached' })
     await sent.locator('.message-product-target').click()
     await back.waitFor()

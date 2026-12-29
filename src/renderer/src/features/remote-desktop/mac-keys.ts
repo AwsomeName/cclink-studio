@@ -18,18 +18,68 @@ type KeyHandler = (
   capslock?: boolean,
 ) => void
 
-/** Pinned to noVNC 1.7.0 internals; returns false when the hook is missing. */
-export function applyMacServerModifiers(
-  rfb: RFB,
-  onSent?: (keysym: number, down: boolean) => void,
-): boolean {
-  const keyboard = (rfb as unknown as { _keyboard?: { onkeyevent?: KeyHandler } })._keyboard
+// Pinned to noVNC 1.7.0. Its Keyboard remains the only owner of pressed keys.
+interface ViewerKeyboard {
+  _keyboard?: {
+    onkeyevent: KeyHandler
+    _eventHandlers?: Record<'keydown' | 'keyup', (event: KeyboardEvent) => void>
+    _keyDownList: Readonly<Record<string, number>>
+    _sendKeyEvent: KeyHandler
+    _allKeysUp?: () => void
+    ungrab(): void
+    grab(): void
+  }
+  _rfbConnectionState: string
+}
+
+export function releaseDesktopKeys(rfb: RFB): void {
+  const { _keyboard: keyboard, _rfbConnectionState: state } = rfb as unknown as ViewerKeyboard
+  if (!keyboard || state !== 'connected' || rfb.viewOnly) return
+  if (keyboard._allKeysUp) keyboard._allKeysUp()
+  else {
+    keyboard.ungrab()
+    if (!rfb.viewOnly) keyboard.grab()
+  }
+}
+
+export function applyMacServerModifiers(rfb: RFB): boolean {
+  const keyboard = (rfb as unknown as ViewerKeyboard)._keyboard
   const forward = keyboard?.onkeyevent
   if (!keyboard || typeof forward !== 'function') return false
   keyboard.onkeyevent = (keysym, code, down, numlock, capslock) => {
-    const mapped = MAC_SERVER_MODIFIERS[code] ?? keysym
-    onSent?.(mapped, down)
-    forward(mapped, code, down, numlock, capslock)
+    forward(MAC_SERVER_MODIFIERS[code] ?? keysym, code, down, numlock, capslock)
+  }
+  // Install before grab(). noVNC quick-releases ordinary Meta chords on macOS,
+  // but Shift must stay down through the final key. Keep native event receivers.
+  const handlers = keyboard._eventHandlers
+  if (!handlers?.keydown || !handlers.keyup) return false
+  const { keydown, keyup } = handlers
+  // A Shift keyup can be lost during a Meta chord. Let noVNC remove any stale
+  // entries itself, after normal keyup handling and before the next keydown.
+  const reconcileShift = (event: KeyboardEvent) => {
+    if (event.shiftKey !== false) return
+    for (const code of ['ShiftLeft', 'ShiftRight']) {
+      const keysym = keyboard._keyDownList[code]
+      if (keysym !== undefined) keyboard._sendKeyEvent(keysym, code, false)
+    }
+  }
+  handlers.keyup = (event) => {
+    keyup(event)
+    reconcileShift(event)
+  }
+  handlers.keydown = (event) => {
+    reconcileShift(event)
+    if (!event.metaKey || (event.code !== 'ShiftLeft' && event.code !== 'ShiftRight'))
+      return keydown(event)
+    keydown(
+      new Proxy(event, {
+        get(target, prop) {
+          if (prop === 'metaKey') return false
+          const value = Reflect.get(target, prop)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }),
+    )
   }
   return true
 }

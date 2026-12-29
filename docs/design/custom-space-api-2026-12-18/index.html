@@ -21,9 +21,9 @@
     }
   </style>
   <body>
-    <div id="sszz-space-pilot" aria-label="Studio 后台服务授权原型">
+    <div id="demo-space-pilot" aria-label="Studio 后台服务授权原型">
       <style>
-        #sszz-space-pilot {
+        #demo-space-pilot {
           container-type: inline-size;
           --bg: light-dark(#fff, #1f1f1f);
           --layer: light-dark(#f6f7f9, #272727);
@@ -44,43 +44,43 @@
             sans-serif;
           letter-spacing: 0;
         }
-        #sszz-space-pilot * {
+        #demo-space-pilot * {
           box-sizing: border-box;
         }
-        #sszz-space-pilot :is(h1, h2, h3, p) {
+        #demo-space-pilot :is(h1, h2, h3, p) {
           margin: 0;
           line-height: 1.5;
           color: inherit;
         }
-        #sszz-space-pilot h1 {
+        #demo-space-pilot h1 {
           font-size: 21px;
           font-weight: 600;
           letter-spacing: -0.4px;
         }
-        #sszz-space-pilot h2 {
+        #demo-space-pilot h2 {
           font-size: 15px;
           font-weight: 600;
         }
-        #sszz-space-pilot h3 {
+        #demo-space-pilot h3 {
           font-size: 13px;
           font-weight: 550;
         }
-        #sszz-space-pilot .app {
+        #demo-space-pilot .app {
           border: 1px solid var(--line);
           border-radius: 9px;
           background: var(--bg);
           overflow: hidden;
         }
-        #sszz-space-pilot .row {
+        #demo-space-pilot .row {
           display: flex;
           align-items: center;
           gap: 9px;
           flex-wrap: wrap;
         }
-        #sszz-space-pilot .spread {
+        #demo-space-pilot .spread {
           justify-content: space-between;
         }
-        #sszz-space-pilot :is(button, select) {
+        #demo-space-pilot :is(button, select) {
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -98,49 +98,49 @@
           white-space: normal;
           max-width: 100%;
         }
-        #sszz-space-pilot select {
+        #demo-space-pilot select {
           font-size: 12px;
           padding: 3px 7px;
           appearance: auto;
         }
-        #sszz-space-pilot button:hover {
+        #demo-space-pilot button:hover {
           background: var(--bar);
           border-color: var(--sub);
         }
-        #sszz-space-pilot button.main {
+        #demo-space-pilot button.main {
           background: #0868b5;
           color: #fff;
           border-color: #0868b5;
         }
-        #sszz-space-pilot button.main:hover {
+        #demo-space-pilot button.main:hover {
           background: #095996;
         }
-        #sszz-space-pilot .quiet {
+        #demo-space-pilot .quiet {
           color: var(--blue);
           background: transparent;
           border-color: transparent;
           padding: 4px;
         }
-        #sszz-space-pilot .danger {
+        #demo-space-pilot .danger {
           color: var(--red);
         }
-        #sszz-space-pilot .muted {
+        #demo-space-pilot .muted {
           color: var(--sub);
           font-size: 12px;
           overflow-wrap: anywhere;
         }
-        #sszz-space-pilot .demo {
+        #demo-space-pilot .demo {
           font-size: 12px;
           margin: 0 0 10px;
           min-height: 32px;
           gap: 7px;
           color: var(--sub);
         }
-        #sszz-space-pilot .demo strong {
+        #demo-space-pilot .demo strong {
           font-weight: 550;
           color: var(--ink);
         }
-        #sszz-space-pilot .chrome {
+        #demo-space-pilot .chrome {
           background: var(--bar);
           border-bottom: 1px solid var(--line);
           padding: 0 13px;
@@ -148,23 +148,23 @@
           font-size: 12px;
           gap: 12px;
         }
-        #sszz-space-pilot .logo {
+        #demo-space-pilot .logo {
           color: var(--blue);
           display: flex;
         }
-        #sszz-space-pilot .repo {
+        #demo-space-pilot .repo {
           border-bottom: 2px solid var(--blue);
           padding: 9px 11px 7px;
           background: var(--layer);
           font-weight: 550;
         }
-        #sszz-space-pilot .tabs {
+        #demo-space-pilot .tabs {
           gap: 0;
           background: var(--layer);
           border-bottom: 1px solid var(--line);
           padding-left: 8px;
         }
-        #sszz-space-pilot .tabs button {
+        #demo-space-pilot .tabs button {
           padding: 9px 15px;
           border: 0;
           border-top: 2px solid transparent;
@@ -173,25 +173,25 @@
           background: transparent;
           color: var(--sub);
         }
-        #sszz-space-pilot .tabs button[aria-pressed='true'] {
+        #demo-space-pilot .tabs button[aria-pressed='true'] {
           border-top-color: var(--blue);
           color: var(--ink);
           background: var(--bg);
         }
-        #sszz-space-pilot .tabs button:hover {
+        #demo-space-pilot .tabs button:hover {
           color: var(--blue);
         }
-        #sszz-space-pilot svg {
+        #demo-space-pilot svg {
           display: block;
           flex: none;
         }
-        #sszz-space-pilot .content {
+        #demo-space-pilot .content {
           min-height: 424px;
           max-width: 840px;
           margin: auto;
           padding: 26px 32px 28px;
         }
-        #sszz-space-pilot .caption {
+        #demo-space-pilot .caption {
           display: flex;
           align-items: center;
           gap: 7px;
@@ -199,26 +199,26 @@
           font-size: 12px;
           margin-bottom: 6px;
         }
-        #sszz-space-pilot .section {
+        #demo-space-pilot .section {
           border: 1px solid var(--line);
           border-radius: 7px;
           margin-top: 18px;
         }
-        #sszz-space-pilot .unit {
+        #demo-space-pilot .unit {
           padding: 16px 17px;
           display: flex;
           align-items: center;
           gap: 14px;
           flex-wrap: wrap;
         }
-        #sszz-space-pilot .unit + .unit {
+        #demo-space-pilot .unit + .unit {
           border-top: 1px solid var(--line);
         }
-        #sszz-space-pilot .fill {
+        #demo-space-pilot .fill {
           flex: 1 1 200px;
           min-width: 0;
         }
-        #sszz-space-pilot .badge {
+        #demo-space-pilot .badge {
           color: var(--blue);
           background: var(--sky);
           width: 36px;
@@ -228,27 +228,27 @@
           border-radius: 8px;
           flex: none;
         }
-        #sszz-space-pilot .state {
+        #demo-space-pilot .state {
           color: var(--sub);
           font-size: 12px;
           display: inline-flex;
           gap: 6px;
           align-items: center;
         }
-        #sszz-space-pilot .state:before {
+        #demo-space-pilot .state:before {
           content: '';
           background: currentColor;
           width: 7px;
           height: 7px;
           border-radius: 50%;
         }
-        #sszz-space-pilot .ok {
+        #demo-space-pilot .ok {
           color: var(--good);
         }
-        #sszz-space-pilot .warn {
+        #demo-space-pilot .warn {
           color: var(--warn);
         }
-        #sszz-space-pilot .notify {
+        #demo-space-pilot .notify {
           display: flex;
           align-items: flex-start;
           gap: 9px;
@@ -257,31 +257,31 @@
           background: var(--layer);
           margin-top: 16px;
         }
-        #sszz-space-pilot .notify svg {
+        #demo-space-pilot .notify svg {
           margin-top: 2px;
           color: var(--blue);
         }
-        #sszz-space-pilot .notify.warn svg {
+        #demo-space-pilot .notify.warn svg {
           color: var(--warn);
         }
-        #sszz-space-pilot .notify p {
+        #demo-space-pilot .notify p {
           font-size: 12px;
         }
-        #sszz-space-pilot .tag {
+        #demo-space-pilot .tag {
           font-size: 11px;
           color: var(--blue);
           background: var(--sky);
           border-radius: 4px;
           padding: 2px 6px;
         }
-        #sszz-space-pilot .foot {
+        #demo-space-pilot .foot {
           font-size: 11px;
           color: var(--sub);
           padding: 5px 14px;
           background: var(--layer);
           border-top: 1px solid var(--line);
         }
-        #sszz-space-pilot .mono {
+        #demo-space-pilot .mono {
           font:
             12px/1.6 ui-monospace,
             SFMono-Regular,
@@ -289,16 +289,16 @@
           overflow-wrap: anywhere;
           color: var(--sub);
         }
-        #sszz-space-pilot .scope {
+        #demo-space-pilot .scope {
           display: flex;
           align-items: center;
           gap: 12px;
           padding: 12px 14px;
         }
-        #sszz-space-pilot .scope + .scope {
+        #demo-space-pilot .scope + .scope {
           border-top: 1px solid var(--line);
         }
-        #sszz-space-pilot input {
+        #demo-space-pilot input {
           appearance: auto;
           width: 16px;
           height: 16px;
@@ -306,18 +306,18 @@
           accent-color: #0873c7;
           flex: none;
         }
-        #sszz-space-pilot .actions {
+        #demo-space-pilot .actions {
           display: flex;
           justify-content: flex-end;
           gap: 9px;
           flex-wrap: wrap;
           margin-top: 20px;
         }
-        #sszz-space-pilot .narrow {
+        #demo-space-pilot .narrow {
           max-width: 590px;
           margin: auto;
         }
-        #sszz-space-pilot .pair {
+        #demo-space-pilot .pair {
           background: var(--sky);
           color: var(--blue);
           font:
@@ -329,24 +329,24 @@
           margin: 16px 0;
           border-radius: 6px;
         }
-        #sszz-space-pilot .audit {
+        #demo-space-pilot .audit {
           padding: 11px 0;
           border-bottom: 1px solid var(--line);
           font-size: 12px;
         }
-        #sszz-space-pilot .summary {
+        #demo-space-pilot .summary {
           display: grid;
           grid-template-columns: repeat(3, 1fr);
           gap: 10px;
           margin: 18px 0 12px;
         }
-        #sszz-space-pilot .metric {
+        #demo-space-pilot .metric {
           padding: 14px 16px;
           background: var(--layer);
           border-radius: 6px;
           min-width: 0;
         }
-        #sszz-space-pilot .metric b {
+        #demo-space-pilot .metric b {
           display: block;
           line-height: 1.25;
           font-size: 26px;
@@ -354,80 +354,80 @@
           font-weight: 550;
           font-variant-numeric: tabular-nums;
         }
-        #sszz-space-pilot .plots {
+        #demo-space-pilot .plots {
           display: flex;
           flex-wrap: wrap;
           gap: 12px;
         }
-        #sszz-space-pilot .plot {
+        #demo-space-pilot .plot {
           border: 1px solid var(--line);
           padding: 14px 16px;
           border-radius: 6px;
           flex: 2 1 290px;
           min-width: 0;
         }
-        #sszz-space-pilot .plans {
+        #demo-space-pilot .plans {
           flex: 1 1 170px;
         }
-        #sszz-space-pilot .bar {
+        #demo-space-pilot .bar {
           background: var(--line);
           height: 5px;
           margin: 4px 0 10px;
           border-radius: 3px;
           overflow: hidden;
         }
-        #sszz-space-pilot .bar span {
+        #demo-space-pilot .bar span {
           display: block;
           height: 100%;
           background: var(--blue);
         }
-        #sszz-space-pilot .agent {
+        #demo-space-pilot .agent {
           margin-top: 16px;
           border-top: 1px solid var(--line);
           padding-top: 14px;
         }
-        #sszz-space-pilot .pad {
+        #demo-space-pilot .pad {
           margin-top: 16px;
         }
         @container (max-width:580px) {
-          #sszz-space-pilot .content {
+          #demo-space-pilot .content {
             padding: 17px 14px;
             min-height: 0;
           }
-          #sszz-space-pilot .chrome {
+          #demo-space-pilot .chrome {
             gap: 8px;
           }
-          #sszz-space-pilot .tabs button {
+          #demo-space-pilot .tabs button {
             padding: 8px 10px;
           }
-          #sszz-space-pilot .unit {
+          #demo-space-pilot .unit {
             padding: 14px;
             gap: 10px;
           }
-          #sszz-space-pilot .unit .fill {
+          #demo-space-pilot .unit .fill {
             flex-basis: 160px;
           }
-          #sszz-space-pilot .unit > button {
+          #demo-space-pilot .unit > button {
             width: 100%;
           }
-          #sszz-space-pilot .metric {
+          #demo-space-pilot .metric {
             padding: 10px 8px;
           }
-          #sszz-space-pilot .metric b {
+          #demo-space-pilot .metric b {
             font-size: 19px;
           }
-          #sszz-space-pilot .summary {
+          #demo-space-pilot .summary {
             gap: 6px;
           }
-          #sszz-space-pilot .desktop {
+          #demo-space-pilot .desktop {
             display: none;
           }
-          #sszz-space-pilot .scope {
+          #demo-space-pilot .scope {
             padding: 10px;
           }
         }
         @media (pointer: coarse) {
-          #sszz-space-pilot :is(button, select) {
+          #demo-space-pilot :is(button, select) {
             min-height: 44px;
           }
         }
@@ -447,7 +447,7 @@
       </div>
       <div class="app">
         <div class="chrome row">
-          <span class="logo"></span>CCLink Studio<span class="repo">sszz-admin</span
+          <span class="logo"></span>CCLink Studio<span class="repo">demo-admin</span
           ><span class="muted desktop">深芯智造 · 运维</span>
         </div>
         <div class="tabs row"></div>
@@ -456,7 +456,7 @@
       </div>
       <script>
         ;(() => {
-          const root = document.getElementById('sszz-space-pilot')
+          const root = document.getElementById('demo-space-pilot')
           const select = root.querySelector('select'),
             view = root.querySelector('.content')
           const paths = {
@@ -628,7 +628,7 @@
                 : ''
             return (
               '<div class="row spread"><div>' +
-              title('个性化设置 / sszz-admin', '后台服务') +
+              title('个性化设置 / demo-admin', '后台服务') +
               '</div>' +
               b('log', '访问记录', 'quiet') +
               '</div>' +
@@ -695,7 +695,7 @@
             if (s.page === 'ask')
               body =
                 title('Studio · 1 / 2', '允许此版本读取哪些数据？') +
-                '<div class="muted">sszz-admin · ' +
+                '<div class="muted">demo-admin · ' +
                 version() +
                 ' · 整个空间页面共享 · 本次打开，最长 8 小时</div><div class="row pad">' +
                 icon('server') +
@@ -714,7 +714,7 @@
             if (s.page === 'admin')
               body =
                 title('深芯智造运维后台 · 模拟独立窗口 · 2 / 2', '确认来自 Studio 的访问申请') +
-                '<p class="muted">已登录操作员 · sszz-admin · ' +
+                '<p class="muted">已登录操作员 · demo-admin · ' +
                 version() +
                 ' · 本次打开，最长 8 小时</p><div class="pair">483 219</div><p>只读 · ' +
                 grantedNames() +

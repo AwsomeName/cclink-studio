@@ -575,7 +575,13 @@ function OperationsSidebarView({
   workspaceRef: WorkspaceRef
   workspacePath: string | null
 }): React.ReactElement | null {
-  return <WebResourcesSidebar workspaceRef={workspaceRef} workspacePath={workspacePath} />
+  return (
+    <WebResourcesSidebar
+      surface="sidebar"
+      workspaceRef={workspaceRef}
+      workspacePath={workspacePath}
+    />
+  )
 }
 
 function FilesSidebarView({

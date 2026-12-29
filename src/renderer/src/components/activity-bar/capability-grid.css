@@ -1,4 +1,4 @@
-.activity-grid .activity-bar-label,
+.cap-select-menu .activity-bar-label,
 .cap-directory .activity-bar-label,
 .cap-alerts button,
 .cap-current {
@@ -7,15 +7,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.activity-grid .activity-bar-icon {
-  min-width: 0;
-  padding-inline: 0;
-}
-.activity-grid .activity-bar-icon[aria-expanded='true'] {
-  color: var(--text-active);
-  background: var(--bg-hover);
-}
-.activity-grid [data-drop],
 .cap-row[data-drop] {
   box-shadow: inset 3px 0 var(--text-accent);
 }
@@ -34,11 +25,6 @@
 }
 .project-mode-dot::after {
   content: attr(data-count);
-}
-.activity-grid :is(.project-mode-dot, .cap-error) {
-  position: absolute;
-  top: 2px;
-  right: 2px;
 }
 .activity-popup.cap-popup {
   width: min(350px, calc(100vw - 16px));
@@ -90,7 +76,7 @@
 }
 .cap-directory button:disabled,
 .cap-create button:disabled,
-.activity-grid button:disabled {
+.cap-select-menu button:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -193,8 +179,9 @@
 .cap-row[data-active='true'] {
   background: color-mix(in srgb, var(--text-accent) 11%, transparent);
 }
-.cap-row .activity-bar-icon,
-.cap-row .cap-locked {
+.cap-row .activity-bar-icon {
+  min-height: 32px;
+  height: auto;
   flex: 1;
   min-width: 0;
   padding: 3px 5px;
@@ -204,9 +191,6 @@
 }
 .cap-row .activity-bar-label {
   font-size: 12px;
-}
-.cap-row .cap-locked small {
-  margin-left: auto;
 }
 .cap-row .cap-pin[aria-pressed='true'],
 .cap-row[data-active='true'] .activity-bar-icon {
@@ -227,10 +211,6 @@
 }
 .cap-grip {
   cursor: grab !important;
-}
-.cap-row > small {
-  max-width: 50%;
-  padding: 3px;
 }
 .cap-create {
   border: 1px solid var(--border-color);
@@ -297,73 +277,66 @@
 .cap-error::after {
   content: '!';
 }
-/* Fixed navigation row: the fold toggle fills the left, the directory stays on the right. */
-.activity-nav {
+.activity-nav,
+.cap-select-menu {
   --nav-accent: #7cc4ff;
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  box-sizing: border-box;
+}
+[data-theme='light'] :is(.activity-nav, .cap-select-menu) {
+  --nav-accent: #005ba1;
+}
+.activity-nav {
   flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
   height: 36px;
-  margin: 0 calc(-1 * var(--nav-inset, 0px)) 6px;
+  box-sizing: border-box;
   padding: 0 6px;
-  background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-color);
 }
-[data-theme='light'] .activity-nav {
-  --nav-accent: #005ba1;
-}
-.activity-nav[data-collapsed] {
-  margin-bottom: 0;
-}
-.activity-grid[hidden] {
-  display: none;
-}
-.activity-nav-toggle {
+.cap-select-btn {
   flex: 1;
   min-width: 0;
   height: 28px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   padding: 0 8px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: none;
   color: var(--nav-accent);
   font: inherit;
-  font-size: 12px;
-  text-align: left;
+  font-size: 12.5px;
   cursor: pointer;
 }
-.activity-nav-toggle:hover {
+.cap-select-btn:hover,
+.cap-manage:hover {
   background: var(--bg-hover);
 }
-.activity-nav-toggle:focus-visible {
+.cap-select-btn:focus-visible {
   outline: 1px solid var(--focus-border, var(--text-accent));
   outline-offset: -2px;
 }
-.activity-nav-toggle > svg {
+.cap-select-btn > svg {
   flex: none;
+}
+.cap-select-btn > svg:last-child {
+  color: var(--text-secondary);
+  margin-left: auto;
+  transition: transform 140ms ease;
+}
+.cap-select-btn[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+  color: inherit;
 }
 .activity-nav-current {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-primary);
-}
-.activity-nav-action {
-  flex: none;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.activity-nav-current + .activity-nav-action {
-  margin-left: auto;
+  color: var(--text-active);
+  font-weight: 500;
 }
 .activity-nav .activity-all {
   flex: none;
@@ -376,39 +349,91 @@
   color: inherit;
   font-size: 12px;
 }
-.activity-nav .activity-all:is(.active, [aria-expanded='true']) {
+.activity-nav .activity-all:is(.active, [aria-expanded='true']),
+.cap-select-btn[aria-expanded='true'],
+.cap-select-menu .activity-bar-icon.active {
   color: var(--nav-accent);
   background: color-mix(in srgb, var(--nav-accent) 14%, transparent);
 }
-.activity-nav .activity-all.active::before {
+.cap-select-btn[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--nav-accent) 45%, transparent);
+}
+.activity-nav .activity-all.active::before,
+.activity-popup .activity-bar-icon.active::before {
   content: none;
 }
-/* In a narrow sidebar the current name wins; the action stays in the accessible name. */
-@container (max-width: 230px) {
+@container (max-width: 215px) {
   .activity-nav {
-    padding-inline: 3px;
+    padding-inline: 4px;
     gap: 2px;
   }
-  .activity-nav-toggle,
+  .cap-select-btn,
   .activity-nav .activity-all {
     padding-inline: 3px;
     gap: 3px;
   }
-  .activity-nav-current + .activity-nav-action {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-}
-@container (max-width: 180px) {
-  .activity-nav[data-collapsed] .activity-all > svg,
-  .activity-nav[data-collapsed] .activity-nav-toggle > svg:nth-child(2) {
+  .activity-nav .activity-all .activity-bar-label {
     display: none;
   }
 }
-
+.activity-popup.cap-select-menu {
+  min-width: 224px;
+  padding: 5px;
+  border-radius: 8px;
+  overscroll-behavior: contain;
+}
+.cap-select-menu .activity-bar-icon {
+  gap: 8px;
+  border-radius: 6px;
+  padding: 5px 8px;
+  height: auto;
+  min-height: 32px;
+}
+.cap-select-menu .activity-bar-label {
+  flex: 1;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.cap-select-menu .cap-section,
+.cap-manage {
+  border-top: 1px solid var(--border-color);
+  margin-top: 4px;
+}
+.cap-select-menu small,
+.cap-row small {
+  font-size: 11px;
+  max-width: 50%;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.cap-select-menu .activity-bar-icon:has(.cap-description) {
+  padding-bottom: 19px;
+}
+.cap-select-menu .cap-description {
+  position: absolute;
+  left: 34px;
+  bottom: 4px;
+  max-width: calc(100% - 40px);
+}
+.cap-manage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.activity-popup .activity-bar-icon :is(.activity-handoff-dot, .hosting-running, .ds-dot) {
+  position: static;
+  flex: none;
+}
 .cap-directory > :not(.cap-list) {
   flex-shrink: 0;
 }

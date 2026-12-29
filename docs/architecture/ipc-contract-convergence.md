@@ -103,7 +103,7 @@ P0-P5 的代码迁移与自动化工程门禁已按顺序完成，未引入新 I
    `adb` 时 Studio 仍能启动，其他本地能力不受影响。
 4. 在已配置只读测试数据源的环境中列出数据源、测试连接、列出集合、执行查询、保存并重新打开
    Saved Query；除上述已批准复合场景外，非法输入仍返回改造前相同的结构化错误。复制诊断并检查
-   workspace 持久化结果，password、token、apiKey 和完整凭证不得出现。
+   workspace 持久化结果，password、token、apiKey 和完整凭证不得出现。完整的追读、重启与凭证隔离验收见[真实 ES 验收](../features/data-sources.md#d12-真实-es-验收)。
 5. 在 Terminal、Android 或数据源不可用时，文件、编辑器、浏览器和本地 Agent 仍可使用。
 
 只有 contract、单元测试或构建通过，不能声明用户能力完成；上述真实应用动作必须完成对应复验。
@@ -222,13 +222,7 @@ registerTrustedIpcContract(terminalIpcContracts.startPty, trustedRendererGuard, 
 所有事件发送和监听使用 shared 常量。renderer→main 的单向事件继续使用 trusted listener 和 main
 侧 schema；main→renderer 的不可信 payload 在进入 renderer 回调前进行有界解析或 safe-parse。
 
-每次 preload 监听必须返回只移除自身 handler 的 disposer。Android 现有
-`removeAllListeners('scrcpy:*')` 会删除同 channel 的其他订阅者，应改成精确 listener 生命周期；
-`onVideoFrame` 与 `onMirrorError` 的 API 返回值应调整为 disposer，并同步调用方清理。
-
-当前源码中未找到 `android:deviceLost` 和 `android:storeInstallResult` 的 main 生产点。迁移 Android
-事件前必须确认它们是遗漏的真实能力还是废弃接口：真实能力应补唯一生产者与测试；废弃接口应在
-确认无调用后删除，不能只把死 channel 搬进 shared。
+2026-08-29 迁移记录中的 Android 连接与安装事件已调整。现行[事件登记](../../src/main/ipc/ipc-event-flow-inventory.ts)包含 `android:storeInstallProgress`。通过 `android:listPhysicalDevices` 读取真机列表，避免把历史连接通知当作现行订阅。
 
 ## 能力边界与所有权
 
@@ -239,7 +233,7 @@ registerTrustedIpcContract(terminalIpcContracts.startPty, trustedRendererGuard, 
 | trusted sender、注册与释放         | main IPC infrastructure           | 复用现有 registrar/scope        | 新建旁路注册器或裸 `ipcMain.handle/on`             |
 | Terminal 状态与执行                | main Terminal domain              | handler 接收已解析参数          | 把 registry/store/orchestrator 移入 shared/preload |
 | Android 设备与投屏                 | main Android domain               | 复用现有 bridge/action executor | renderer 直连 ADB、合并 Android 与 Terminal 状态   |
-| 数据源与凭证                       | main DataSource/CredentialService | 保持结构化结果                  | 凭证进入 renderer、workspace 或普通设置            |
+| 数据源与凭证                       | main DataSource/CredentialService | 保持结构化结果                  | 已存凭证回传数据源界面、写入 workspace 或普通设置            |
 
 ## 兼容性要求
 
@@ -295,10 +289,7 @@ trusted sender 校验 → 参数 parser → 服务可用性判断 → 业务执�
   disposer。必须区分“shared interface 声明了回调”“preload 提供了订阅方法”“renderer 生产代码
   实际调用该订阅”三种状态。
 - 为 Terminal、Android、数据源补迁移前行为测试，尤其是逐通道错误映射、字段保留与可选参数。
-- 确认 Android 两个疑似无生产者事件的去留。
-- 将 `android:physicalConnected`、`android:physicalDisconnected` 标为“有 main producer、preload
-  API、无 renderer 生产 consumer”，P2 决定补真实消费方或删除冗余推送，不能把 preload 方法本身
-  误计为完成消费。
+- 迁移时核对旧 Android 事件的真实生产者和消费者，仅有 preload 方法不能证明已经接入。
 - 记录 preload 当前 schema/Zod 的源码依赖和构建产物基线，区分“被打包的运行时校验”与 sandbox
   无法加载的外部依赖。
 - 在 P0 就加入机器可枚举的 IPC 库存门禁：先以带 owner、原因和删除阶段的窄 allowlist 接纳存量，
@@ -307,7 +298,7 @@ trusted sender 校验 → 参数 parser → 服务可用性判断 → 业务执�
   当前事实和证据，不等到最终阶段才修正文档。
 - 在进入 P1 前处理 Editor 三处 `removeAllListeners`：read request、save request 增加并存订阅与精确
   释放测试；每次订阅只移除自身 handler。实施库存确认 content update 没有 main 生产者，而
-  `editor_write/append/insert` 的当前事实是主进程直接写盘并回读校验，因此删除
+  `editor_write`、`editor_append`、`editor_insert` 的当前事实是主进程直接写盘并回读校验，因此删除
   `contentUpdate/contentUpdateAck` 及 renderer 订阅，不恢复死 channel，并同步产品事实源。
 
 P0 是进入 P1 的硬门槛，必须同时满足：库存中的每个通道有 owner、producer、实际 consumer 和
@@ -387,12 +378,12 @@ Scrcpy namespace 随本阶段退出 P0 allowlist。
 - 修改 `src/preload/data-source-api.ts`。
 
 需要为 parser 使用 `mapParseError` 或等价边界，确保 schema 失败仍返回现有
-`DATA_SOURCE_QUERY_INVALID`，业务异常仍由 `runOperation` 归一化，且 renderer 永远拿不到凭证。
+`DATA_SOURCE_QUERY_INVALID`，业务异常仍由 `runOperation` 归一化，且数据源 IPC 不向 renderer 返回已存凭证。创建表单由用户输入密钥并提交给主进程。
 
 退出标准：7 个 invoke 同源；真实只读数据源的连接、查询和 Saved Query 验收通过；除已批准的双故障
 parser-first 场景外，逐通道非法参数、服务不可用错误码和关键错误文本与基线一致；创建、测试、查询、
-复制诊断和工作空间持久化均证明 password、token、apiKey 及完整 credential 不进入 renderer
-payload、日志、诊断或 workspace。数据源 namespace 随本阶段退出 P0 allowlist。
+复制诊断和工作空间持久化均证明 password、token、apiKey 及完整 credential 不进入数据源 IPC 返回值、
+日志、诊断或 workspace。数据源 namespace 随本阶段退出 P0 allowlist。
 
 ### P4：收敛剩余直接字面量
 
@@ -436,7 +427,7 @@ payload、日志、诊断或 workspace。数据源 namespace 随本阶段退出 
 | 事件库存         | 每个事件记录 producer 与实际 consumer；无生产者/无消费者事件必须有删除或补齐结论        |
 | 事件生命周期     | Terminal/Editor/Android 多订阅者互不删除，disposer 幂等，重建后无重复 listener          |
 | 能力降级         | Terminal/Android/数据源分别故障时 Studio 和其他本地能力继续可用                         |
-| 安全回归         | 除批准的双故障例外外保持精确错误兼容；数据源凭证不进入 renderer、日志、诊断或 workspace |
+| 安全回归         | 除批准的双故障例外外保持精确错误兼容；数据源凭证不进入 IPC 返回值、日志、诊断或 workspace |
 | 应用内 smoke     | Terminal 原有闭环、Android 重复连接真机闭环、真实只读数据源闭环                         |
 | 增量/全量门禁    | P0 禁新增、每阶段缩 allowlist；最终 `pnpm verify` 和受影响 smoke 全部通过               |
 
@@ -471,7 +462,7 @@ key 对齐只证明工程边界，不能替代真实 Electron IPC 和设备/数�
 - 防回退测试是在枚举全库存，还是又维护了一份容易漏项的手工文件清单？
 - Android 的事件真有生产者吗？如果没有，为什么继续暴露给 renderer？
 - Terminal parser 前移后，人工确认、workspace 过滤和 session 唯一所有者是否保持不变？
-- 数据源 schema 失败是否仍是结构化错误，凭证是否仍只在 main？
+- 数据源 schema 失败是否仍是结构化错误，已存凭证是否仍由 main 解析且不回传数据源界面？
 - preload 当前为什么加载 Zod？新增迁移是否扩大了该依赖，构建后是内联代码还是 sandbox 无法解析的
   外部 require？
 - mock 测试绿色以后，是否真的在 Electron、真机和真实只读数据源上走过用户动作？

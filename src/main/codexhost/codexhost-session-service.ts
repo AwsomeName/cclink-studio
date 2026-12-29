@@ -515,12 +515,12 @@ export class CodexHostSessionService {
 
   async listWorkspace(
     ref: RemoteWorkspaceRef,
-    options: { more?: boolean } = {},
+    options: { more?: boolean; pinned?: readonly string[] } = {},
   ): Promise<CodexHostWorkspaceSessions> {
     const connection = this.connection(ref.endpointId)
     const list = options.more
       ? await this.remote(connection, () => this.directory.more(connection.id, ref.path))
-      : await this.directory.list(connection.id, ref.path)
+      : await this.directory.list(connection.id, ref.path, options.pinned)
     return {
       canHandoff: this.handoffAvailable(connection.id),
       machineName: connection.name,
@@ -670,6 +670,7 @@ export class CodexHostSessionService {
       lastSend: link?.lastSend,
       resets: link?.resets ?? 0,
       lagResets: link?.lagResets ?? 0,
+      sessions: this.directory.diagnostics(machineId),
     }
   }
 

@@ -42,7 +42,7 @@
    - 把“现状”也画出来，便于对比。
    - 沿用真实配色：深色 sidebar #252526、activitybar #333333、workbench #1e1e1e、tab #2d2d2d、border #3c3c3c、文字 #cccccc/#969696、active #37373d、accent #0078d4；浅色 sidebar #f3f3f3、workbench #ffffff、tab #ececec、border #d4d4d4、文字 #1e1e1e/#616161、active #d6d6d6。图标用内联 SVG 线条，不用 emoji。
    - 真能点：切换/关闭页面、展开折叠、点文件与模式、拖动会话区高度、收起左栏。URL 支持 `?plan=1|2|0&scene=daily|many|files|mode|collapsed|split|diary|company&theme=dark|light&bare=1`（bare=1 隐藏工具条），便于截图。
-   - 示例内容用截图里真实出现的名字（air-app、研发日记、桌面机器人、neu-risk、临时项目、cclink-studio；页面 ower.pdf、中国版权保护中心、云服务健康检查 api.meetmou.com；会话“是不是我们云服务到期了，停止服务了”），其他示例保持朴素可信。
+   - 示例内容用截图里真实出现的名字（demo-hardware、研发日记、桌面机器人、demo-risk、临时项目、cclink-studio；页面 ower.pdf、中国版权保护中心、云服务健康检查 api.meetmou.com；会话“是不是我们云服务到期了，停止服务了”），其他示例保持朴素可信。
 
 禁止运行任何 shell/终端命令（会被自动拒绝并导致整轮没有产出），只用内置的读文件、搜索、写文件工具。
-仓库在 /Users/apple/Desktop/cclink-studio，先读上述代码和 docs/design/sidebar-sessions-home-2026-12-08、docs/design/work-entry-2026-12-03/README.md，再设计。完成后用五行以内总结推荐。
+先读上述代码和[会话侧栏第四版](../project-sessions-agy-2026-12-22/README.md#项目会话侧栏第四版)、docs/design/work-entry-2026-12-03/README.md，再设计。完成后用五行以内总结推荐。

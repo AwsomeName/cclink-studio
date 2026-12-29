@@ -5,8 +5,24 @@
 > 关联文档：`docs/architecture.md`、`docs/features/workspace-system.md`、
 > `docs/features/agent-panel-product-model.md`、`docs/features/context-action-system.md`、
 > `docs/features/workspace-operations-assistant.md`、
-> `docs/features/scheduled-tasks-development-plan.md`、
+> [本机启用状态](../../src/main/scheduled-task/scheduled-task-activation-store.ts)、
 > `docs/features/scheduled-task-git-sharing.md`
+
+## 调度生命周期与验收门禁
+
+[删除定义](../../src/main/scheduled-task/scheduled-task-service.ts#L882-L910)按预期版本核对，版本变化时拒绝删除。删除会取消未开始的排队项、移除本机启用记录并保留运行历史。正在执行的工作需单独核对终态，不能以删除成功推断已经停止。[出队前](../../src/main/scheduled-task/scheduled-task-service.ts#L1417-L1441)复核定义版本、执行摘要和共享任务的本机确认。发生变化则取消旧排队项，核对当前定义后再运行。
+
+主进程[任务服务](../../src/main/scheduled-task/scheduled-task-service.ts)读取定义与本机启用状态，核对触发时间和运行条件，交给执行器并持久化运行结果。分别检查手动运行、到时触发、取消、失败、重启对账与关闭后的下一次触发。运行结束核对实际文件或通知，避免重复触发。跨机规则见[任务共享](scheduled-task-git-sharing.md)。
+
+## 每日日志模板兜底规则
+
+[9 月 22 日回归](../testing/scheduled-task-fallback-2026-09-22.md)只覆盖隔离实例的内容拒绝。实际资料与既有任务另验。
+
+启用每日日志模板后，若模型补充失败且资源、路径与创建条件有效，可生成空模板供人工继续。保留四个章节、七个空字段和示例标识，不把错误响应写入正文。运行仍标失败，用户可打开文件。正常生成不重复创建，取消、路径无效、同名冲突和写入失败不能伪装成功。需在目标设备另验真实资料。
+
+## 我的空间定时整理逐条启停
+
+在「我的空间」选择一条整理任务，核对本机启用状态再切换。共享任务需确认在本机启用，取消则不变。保存时防止重复提交。只更新这一条的本机调度，不批量改变其他任务或远端设备。失败显示实际状态。重启后逐条对照下次触发时间和已有记录，关闭只停止后续触发，保留历史和当前运行。开启每日起草可能补跑今天的任务。
 
 ## 结论
 
@@ -20,7 +36,7 @@
 
 第一版只承诺 CCLink Studio 运行期间的本地调度。应用完全退出后不会伪装成仍能准时
 执行；错过的任务在下次启动时按明确的补执行策略处理。发布、发送、删除、支付等
-不可逆外部动作仍必须由用户逐次确认。
+不可逆外部操作不在定时任务默认工具范围内，启用调度不授予这些权限。
 
 第一版调度器只存在于 CCLink Studio 主进程，随 App runtime 启动和停止。不得注册
 macOS LaunchAgent、Windows Task Scheduler、Linux cron/systemd timer、登录启动项、
@@ -145,7 +161,7 @@ Agent 正常完成时保存生成正文；Agent 返回失败、拒绝、空结�
 - 用户可以立即运行已保存 revision，查看排队、运行、终态、错误和产物。
 - 另存工作空间 Markdown 时，文件名模板支持 `{date}`、`{monthDay}`、`{weekday}`、
   `{time}`、`{taskId}` 和 `{runId}`；界面按下一次计划时间和任务时区预览文件名。
-- 受限 Agent 只获得 `editor_read/list`；全局权限模式不能扩大 scheduled allowlist。
+- 受限 Agent 只获得 `editor_read` 和 `editor_list`；全局权限模式不能扩大 scheduled allowlist。
 - Markdown 由主进程按声明目录 create-only 原子写入，并校验 UTF-8、字节数和 SHA-256。
 - 主进程只维护一个 nearest-due timer；关闭任务 Tab 不影响到点运行。
 - App 退出时清 timer、取消队列、中断 Agent；重启把旧运行恢复为 interrupted。
@@ -171,7 +187,7 @@ Agent 正常完成时保存生成正文；Agent 返回失败、拒绝、空结�
 
 | 决策         | 首版结论                                                     |
 | ------------ | ------------------------------------------------------------ |
-| 产品入口     | 独立 Activity Bar 按钮、当前工作空间侧栏、独立定时任务 Tab   |
+| 产品入口 | 全部 → 定时调度、当前工作空间侧栏和独立任务 Tab |
 | 资源归属     | 每个定时任务严格绑定一个本地工作空间                         |
 | 调度所有者   | 当前 CCLink Studio 主进程内的 `ScheduledTaskService`         |
 | 系统集成     | 不注册系统计划任务、后台服务、登录项或常驻 Helper            |
@@ -196,7 +212,7 @@ Agent 正常完成时保存生成正文；Agent 返回失败、拒绝、空结�
 7. 用户可以点击“立即运行”，并在同一个 Tab 看到运行步骤、结果和产物。
 8. 到达计划时间后，任务在 Studio 运行期间自动开始；用户不需要停留在该 Tab。
 9. 用户切换到另一个工作空间时，原任务继续运行，但不会混入新工作空间侧栏。
-10. 任务完成、失败或需要处理时，Activity Bar 出现徽标；用户点击通知后回到任务所属
+10. 任务排队或运行时核对入口计数。收到通知后点击，回到任务所属
     工作空间并打开原任务 Tab。
 11. 用户关闭并重新打开 Studio 后，能够看到历史运行和明确的中断、错过或下次运行
     状态，不出现看不出任务是否执行过的空白状态。
@@ -278,25 +294,9 @@ conversation 或 scheduler 名称。
 
 ### Activity Bar
 
-Activity Bar 增加独立的“定时任务”时钟按钮，不放入“运营”侧栏。
+普通本地项目的「定时调度」位于「全部」，可固定到快捷入口。「我的空间」不显示此工具项，远程项目显示需要本地项目。任务侧栏只显示当前工作空间。
 
-原因是定时任务可以编排文件、Agent、浏览器、数据源、Terminal 和 Android，它不是
-运营专属能力。
-
-图标徽标规则：
-
-| 徽标     | 含义                             |
-| -------- | -------------------------------- |
-| 蓝色数字 | 正在运行的任务数量               |
-| 黄色数字 | 等待确认或需要用户处理的任务数量 |
-| 红色数字 | 最近新增且尚未查看的失败数量     |
-
-多个状态同时存在时，优先显示需要处理和失败；悬停信息列出各状态数量。徽标不能只根据
-当前工作空间 renderer store 猜测，必须来自主进程运行事实。
-
-Activity Bar 徽标统计所有已知工作空间的运行、失败和待处理状态；侧栏仍然只展示当前
-工作空间。其他工作空间存在待处理项时，侧栏底部显示“其他工作空间还有 N 项需要
-处理”，只有用户点击后才切换工作空间。
+[活动栏](../../src/renderer/src/components/activity-bar/ActivityBar.tsx#L565-L593)徽标展示排队或运行中的任务数量，超过 99 显示 99+。失败和等待处理应打开任务查看。
 
 ### 定时任务侧栏
 
@@ -371,7 +371,7 @@ Workbench Tab。提交请求时显示“启动中”，主进程返回排队或�
   或：另存为 docs/周报/{yyyy}-W{week}.md
 
 权限与确认
-  可读取工作空间 · 可写入 docs/周报 · 外部提交逐次确认
+  只读指定资源 · 输出到指定文件 · 不代为执行外部提交
 
 最近运行
   2026-07-29 09:00  已完成
@@ -812,7 +812,7 @@ command、contribution 和 owner 必须登记到 Context Action inventory。
 
 用户可以：
 
-- 从 Activity Bar 打开定时任务侧栏。
+- 从「全部 → 定时调度」打开任务侧栏。
 - 在当前工作空间新建任务。
 - 在独立 Tab 编辑、保存、启用和暂停。
 - 关闭并重新打开 Tab 后继续看到同一个任务。

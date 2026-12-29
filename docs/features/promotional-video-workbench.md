@@ -5,9 +5,15 @@
 消息发送或排队时记录当前工程、版本、平台、画幅、所选片段与时间点。非主版本会提示分镜工具只能修改主版本。大纲、粗剪和改段操作只预填，核对后再发送。
 
 > 产品与架构事实源。M0–M6 已形成代码纵向闭环，完整 V0 尚未通过外部与真人验收。
-> 最后更新：2026-09-29。
+> 下方四页流程记录 9 月版本。当前工作台的入口和验证范围见下一节。
 
-## 待确认的下一版产品设计
+## 实施进度与真人验收边界
+
+12 月 26 日的 [v2 定稿说明](../design/video-workbench-redesign-2026-12-26-v2/reference.md)与[原型](../design/video-workbench-redesign-2026-12-26-v2/index.html)要求新建直接建目录进工作台，取消轻量起步页。[v1 说明](../design/video-workbench-redesign-2026-12-26/reference.md)和[原型](../design/video-workbench-redesign-2026-12-26/index.html)只供对照。现行[侧栏](../../src/renderer/src/features/media-production/PromotionalVideoSidebar.tsx)通过[工程和版本导航](../../src/renderer/src/features/media-production/video-navigation.tsx)新建并打开 v1 初版，切换前保存失败会停留原处。[编辑器](../../src/renderer/src/features/media-production/VideoEditor.tsx)已接入视频与大纲切换、多轨时间轴和导出，[工作台](../../src/renderer/src/features/media-production/VideoCreationWorkspace.tsx)可对已保存的版本发起本地配音。原型选项、真实付费调用、最终音画与跨机恢复仍需逐项验证。
+
+[媒体工程](../../src/main/media-production)串接素材、口播、分镜、生成和渲染。先以本地素材核对工程重开、逐段编辑、候选采纳和导出文件可播放，再按具体供应商、账号及费用授权验证外部生成。失败应保留已确认内容和可重试阶段。既有代码与样例不能覆盖付费实测、最终成片质量及真人验收。
+
+## 9 月便携工程提案与旧版实现记录
 
 四步效果图的持久化与交互细化见
 [视频创作：流程与自包含工程设计](./video-creation-project-design.md)。
@@ -16,8 +22,8 @@
 
 ## 本轮收敛：首步口播 + 后续页面骨架（2026-09-29）
 
-按用户最新范围，新版视频创作默认展示四页，但只实现“稿件与口播”的业务。
-开发与验收计划见 [首步交付计划](./video-creation-step-one-plan.md)。
+当时新版视频创作默认展示四页，但只实现“稿件与口播”的业务。
+当时的验收范围见[首步实机截图](../design/video-creation-step-one/README.md)。
 
 - 首步保存独立 `narration`：段落 ID/文本、改写要求、版本与确认版本、最近候选、采用来源和最近任务状态；
   不修改旧 `scenes[].narration`。AI 生成/精简/改写复用现有无工具 Agent 文本请求，结果只进入候选。

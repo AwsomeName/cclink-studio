@@ -150,6 +150,19 @@ describe('RuntimeModelCatalogService', () => {
     expect(startQuery).not.toHaveBeenCalled()
   })
 
+  it('drops a pending probe when clearing the catalog', async () => {
+    const probeAgy = vi.fn(async (signal: AbortSignal) => ({
+      runtimeKey: 'agy' as const,
+      models: [],
+      status: 'failed' as const,
+      fetchedAt: signal.aborted ? 0 : 1,
+    }))
+    const service = new RuntimeModelCatalogService({ probeAgy })
+    const first = service.listModels('agy')
+    service.clearCache()
+    await Promise.all([first, service.listModels('agy')])
+    expect(probeAgy.mock.calls.map(([signal]) => signal.aborted)).toEqual([true, false])
+  })
   it('prevents an older slow probe from overwriting cache after a newer force refresh completes', async () => {
     let resolveSlow!: (v: Awaited<ReturnType<RuntimeModelCatalogService['listModels']>>) => void
     const probeAgy = vi
@@ -170,6 +183,7 @@ describe('RuntimeModelCatalogService', () => {
 
     const slowPromise = service.listModels('agy')
     const fresh = await service.listModels('agy', { force: true })
+    expect(probeAgy.mock.calls[0][0].aborted).toBe(true)
     expect(fresh.models[0]?.id).toBe('gemini-4-carbon-high')
 
     resolveSlow({

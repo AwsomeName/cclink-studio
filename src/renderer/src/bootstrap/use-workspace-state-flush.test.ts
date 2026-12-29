@@ -1,10 +1,12 @@
+import * as React from 'react'
+import { useEditorStore } from '../stores/editor-store'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createConversationRunController } from '../features/agent-conversations/conversation-run-controller'
 import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
 import { normalizeConversationSnapshot } from '../features/agent-conversations/conversation-workspace-state'
 import { useAgentStore } from '../stores/agent-store'
 import { useTabStore } from '../stores/tab-store'
-import { inspectRendererUpdateImpacts } from './use-workspace-state-flush'
+import { inspectRendererUpdateImpacts, useWorkspaceStateFlush } from './use-workspace-state-flush'
 
 afterEach(() => {
   useAgentStore.setState(useAgentStore.getInitialState(), true)
@@ -60,3 +62,67 @@ describe('update readiness in the workbench', () => {
     expect(inspectRendererUpdateImpacts()).toEqual([])
   })
 })
+
+vi.mock('react', async (original) => ({ ...(await original<typeof React>()), useEffect: vi.fn() }))
+
+it.each(['window:close', 'quit:app'])(
+  'waits for the last editor acknowledgement before replying to %s',
+  async (requestId) => {
+    let request!: (id: string) => void
+    let release!: () => void
+    let dispose!: () => void
+    const unsubscribe = vi.fn()
+    const acknowledgeFlush = vi.fn()
+    const setSection = vi.fn(async (_key, section) => {
+      if (section === 'editorDrafts')
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+      return { success: true }
+    })
+    const effect = vi.mocked(React.useEffect).mockImplementationOnce((fn) => {
+      dispose = fn() as () => void
+    })
+    const previous = useEditorStore.getState()
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      cclinkStudio: {
+        workspaceState: {
+          onFlushRequest: (fn: typeof request) => {
+            request = fn
+            return unsubscribe
+          },
+          setSection,
+          acknowledgeFlush,
+        },
+      },
+    })
+    try {
+      useWorkspaceStateFlush()
+      useEditorStore.setState({
+        files: {
+          note: { savedContent: '', currentContent: requestId, dirty: true, loading: false },
+        },
+      })
+      request(requestId)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(acknowledgeFlush).not.toHaveBeenCalled()
+      release()
+      await vi.waitFor(() =>
+        expect(acknowledgeFlush).toHaveBeenCalledWith(
+          expect.objectContaining({ requestId, success: true }),
+        ),
+      )
+      expect(
+        setSection.mock.calls.filter(([, section]) => section === 'editorDrafts'),
+      ).toHaveLength(1)
+    } finally {
+      dispose?.()
+      effect.mockRestore()
+      vi.unstubAllGlobals()
+      useEditorStore.setState(previous, true)
+    }
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  },
+)

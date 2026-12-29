@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FsSaveTextDocumentResult, FsTextDocumentSnapshot } from '@shared/ipc/fs'
-import { useEditorStore } from './editor-store'
+import { drainRendererWork } from '../features/diagnostics/renderer-work-stats'
+import {
+  beginWorkspaceStateRestore,
+  endWorkspaceStateRestore,
+  setWorkspaceStateOwnerKey,
+  setWorkspaceStateKey,
+} from '../utils/workspace-state'
+import { persistEditorDrafts, useEditorStore } from './editor-store'
 import { registerEditorSaveGuard } from '../features/editor-save-guard'
 
 beforeEach(() => {
@@ -880,5 +887,123 @@ describe('Markdown disk transitions', () => {
       currentContent: '外部',
       dirty: false,
     })
+  })
+})
+
+describe('draft acknowledgements', () => {
+  const file = (currentContent: string) => ({
+    currentContent,
+    savedContent: '',
+    dirty: true,
+    loading: false,
+    diagnostics: [],
+  })
+  const write = (text: string) => useEditorStore.setState({ files: { note: file(text) } })
+  const setup = () => {
+    const setSection = vi.fn().mockResolvedValue({ success: true })
+    vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+    setWorkspaceStateOwnerKey('one')
+    setWorkspaceStateKey('/a')
+    beginWorkspaceStateRestore()
+    try {
+      useEditorStore.getState().hydrateFromWorkspaceState({
+        files: { note: file('A') },
+        markdownViewStates: { note: { scrollTop: 1, updatedAt: 2 } },
+      })
+    } finally {
+      endWorkspaceStateRestore()
+    }
+    return setSection
+  }
+  afterEach(() => {
+    setWorkspaceStateKey(null)
+    setWorkspaceStateOwnerKey(null)
+  })
+  it('perf C2 avoids serializing 66 equivalent revisions and persists nested edits and the final clear', async () => {
+    const save = setup()
+    drainRendererWork()
+    const start = performance.now()
+    for (let i = 0; i < 66; i++) {
+      useEditorStore.setState({
+        files: {
+          note: { ...file('A'), sessionId: i, saving: true, loading: true },
+          clean: { ...file(String(i)), dirty: false },
+        },
+        markdownViewStates: { note: { updatedAt: 2, scrollTop: 1 } },
+      })
+      await persistEditorDrafts()
+    }
+    const serialized =
+      drainRendererWork().find((row) => row.key.endsWith('editorDrafts'))?.count ?? 0
+    console.info('perf C2', {
+      serialized,
+      writes: save.mock.calls.length,
+      ms: performance.now() - start,
+    })
+    expect(serialized).toBe(0)
+    expect(save).not.toHaveBeenCalled()
+    write('B')
+    await persistEditorDrafts()
+    useEditorStore.setState({
+      files: { note: { ...file('B'), externalContent: 'disk', externalHash: 'changed' } },
+    })
+    await persistEditorDrafts()
+    useEditorStore
+      .getState()
+      .updateMarkdownTableColumnWidths('note', [{ index: 0, header: 'abc', widths: [42, null] }])
+    await persistEditorDrafts()
+    useEditorStore.setState({ files: {} })
+    await persistEditorDrafts({ switching: true })
+    expect(save).toHaveBeenCalledTimes(4)
+    expect(save.mock.calls[1]![2].files.note.externalContent).toBe('disk')
+    expect(save.mock.calls[3]![2]).toMatchObject({
+      files: {},
+      markdownViewStates: { note: { tableColumnWidths: [{ widths: [42, null] }] } },
+    })
+    expect(Object.keys(save.mock.calls[3]![2].files)).toEqual([])
+  })
+  it('waits for an in-flight B and the edit back to A, without duplicating equivalent writes', async () => {
+    const save = setup()
+    let finish!: () => void
+    save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true })
+        }),
+    )
+    write('B')
+    const waiting = persistEditorDrafts({ switching: true })
+    write('B')
+    write('A')
+    expect(save).toHaveBeenCalledOnce()
+    finish()
+    await waiting
+    expect(save.mock.calls.map((call) => call[2].files.note.currentContent)).toEqual(['B', 'A'])
+  })
+  it('retries failed writes and never shares an acknowledgement between owners or projects', async () => {
+    const save = setup()
+    save.mockResolvedValueOnce({ success: false, error: 'disk failed' })
+    write('B')
+    await expect(persistEditorDrafts()).rejects.toThrow('disk failed')
+    await persistEditorDrafts()
+    for (const [workspace, owner] of [
+      ['/b', 'one'],
+      ['/a', 'one'],
+      ['/a', 'two'],
+    ] as const) {
+      setWorkspaceStateKey(workspace)
+      setWorkspaceStateOwnerKey(owner)
+      write('B')
+      await persistEditorDrafts({ switching: true })
+    }
+    expect(
+      save.mock.calls.map(([key, , value, owner]) => [key, owner, value.files.note.currentContent]),
+    ).toEqual([
+      ['/a', 'one', 'B'],
+      ['/a', 'one', 'B'],
+      ['/b', 'one', 'B'],
+      ['/a', 'one', 'B'],
+      ['/a', 'two', 'B'],
+    ])
   })
 })

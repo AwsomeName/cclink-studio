@@ -2,7 +2,7 @@
 
 > **历史评审与设计**　保留本轮讨论与原型供对照。当时采纳的范围见[ADR 0056](../../../decisions/0056-affairs-as-markdown-engineering.md)。
 
-> 日期：2026-12-12 · 仓库：`/Users/apple/Desktop/cclink-dev/cclink-studio`
+> 日期：2026-12-12 · 仓库：`cclink-studio`
 > 文档性质：**供用户评估对比的替代方案试写稿**（未覆盖 `product.md`），纯文字，不画图、不写 mockup、不改 `src/`、不改 ADR、不提交。
 > 继承的既定前提：
 > 1. **以事务为核心，不以对话上下文为核心**（可视化、结构化、文本化、持久化）。

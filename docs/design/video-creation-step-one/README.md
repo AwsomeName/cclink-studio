@@ -1,7 +1,9 @@
 # 视频创作 · 首步实现与后三页骨架
 
+> 历史实机截图，区别于[后续设计](../video-workbench-redesign-2026-12-26-v2/reference.md)。
+
 2026-09-29，以下为真实 Electron 测试实例截图，不是 AI 效果图。
-正文与候选为测试数据，未调用真实模型。开发范围见 [首步计划](../../features/video-creation-step-one-plan.md)。
+正文与候选为测试数据，未调用真实模型。开发范围见 [首步口播范围](../../features/video-creation-project-design.md#首步口播闭环与分期状态)。
 
 ## 01 稿件与口播
 

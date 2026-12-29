@@ -1,6 +1,6 @@
 # Owner 第一刀「负责人上岗」开发计划
 
-> 状态：**已实现，随 v0.2.51 发布**；自动走查记录和待执行的真人验收步骤见 [`docs/testing/owner-slice-1.md`](../testing/owner-slice-1.md)。本文是 2026-12-04 的计划与实施记录，之后的改动以 ADR 0042–0056 为准。依据 [ADR 0038–0041](../decisions/0038-owner-as-long-lived-responsible.md) 和用户选定的 [agy 第一刀效果图](../design/owner-first-slice-2026-12-03/agy/mockup.html)（会话列表只留左侧）。四刀总览见 [`owner-slices-2026-12-04`](../design/owner-slices-2026-12-04/README.md)。
+> 状态：**已实现，随 v0.2.51 发布**；自动走查记录和待执行的真人验收步骤见 [`docs/testing/owner-slice-1.md`](../testing/owner-slice-1.md)。本文是 2026-12-04 的计划与实施记录，之后的改动以 ADR 0042–0056 为准。依据 [ADR 0038–0041](../decisions/0038-owner-as-long-lived-responsible.md) 和用户选定的 [agy 第一刀效果图](../design/owner-first-slice-2026-12-03/agy/mockup.html)（会话列表只留左侧）。后续架构见 [Bot 与项目交办](ai-employees.md#bot-与交办现行架构)。
 >
 > **开工前的情况（历史）：** 当时只能用 0.1 版 Owner，即一件事务一个 Owner、编排跑在界面里。还不能新建长期存在的 Owner，不能让一个 Owner 负责多件事，Owner 也没有记忆、没有看板。本计划交付的就是这些。
 
@@ -31,7 +31,7 @@
 6. 把事务换绑给另一个 Owner；停用 Owner 后，它名下的事务暂停，等你改派。
 7. 你说的规则弹出确认卡，确认后写进 Owner 的记忆；下一件事务不用再交代，约定里标“来自记忆”；运行回执列出这一轮注入了哪几条记忆；撤销后不再生效。
 
-**不在本刀：** 定时和事件唤起、四档权限真正生效、代批、熔断以外的无人值守保护（第二刀）；手机（第三刀）；记忆整理提案、全局偏好、工作模式交给 Owner（第四刀）。
+**不在本刀：** 定时和事件唤起、[统一权限](../architecture.md#授权与状态边界)、代批、熔断以外的无人值守保护（第二刀）；手机（第三刀）；记忆整理提案、全局偏好、工作模式交给 Owner（第四刀）。
 
 ## 二、按 agy 方案定下的界面取舍
 

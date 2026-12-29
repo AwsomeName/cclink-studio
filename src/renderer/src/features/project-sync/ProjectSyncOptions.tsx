@@ -21,9 +21,11 @@ import {
 export function ProjectSyncOptionsPanel({
   path,
   showSchedule = true,
+  collapsible = false,
 }: {
   path: string
   showSchedule?: boolean
+  collapsible?: boolean
 }): React.ReactElement {
   const { prefs } = useGitRemoteState(path)
   const [error, setError] = useState('')
@@ -45,9 +47,14 @@ export function ProjectSyncOptionsPanel({
       setError(e instanceof Error ? e.message : String(e))
     }
   }
-  return (
-    <div className="git-sync-block" aria-label="项目同步设置">
-      <h4>同步设置（即时保存，只在这台电脑）</h4>
+  const title = '同步设置（即时保存，只在这台电脑）'
+  const problems = parsed.problems.length > 0 && (
+    <p role="alert">不能使用：{parsed.problems.slice(0, 5).join('；')}</p>
+  )
+  const failure = error && <p role="alert">{error}</p>
+  const fields = (
+    <div className="git-sync-block" aria-label={collapsible ? undefined : '项目同步设置'}>
+      {!collapsible && <h4>{title}</h4>}
       {showSchedule && (
         <label>
           什么时候同步
@@ -79,9 +86,7 @@ export function ProjectSyncOptionsPanel({
           加回已排除的内容。已经同步过的文件仍留在仓库里，需要时请先移出项目。
         </small>
       </label>
-      {parsed.problems.length > 0 && (
-        <p role="alert">不能使用：{parsed.problems.slice(0, 5).join('；')}</p>
-      )}
+      {!collapsible && problems}
       <footer>
         <button
           disabled={!changed || parsed.problems.length > 0}
@@ -152,14 +157,35 @@ export function ProjectSyncOptionsPanel({
         </select>
         <small>两种方式都会先暂停等你决定，不会覆盖任何一份；公司记录始终由你逐项选择。</small>
       </label>
-      {error && <p role="alert">{error}</p>}
+      {!collapsible && failure}
       {notice && <p role="status">{notice}</p>}
+    </div>
+  )
+  if (!collapsible) return fields
+  return (
+    <div className="project-sync-options" aria-label="项目同步设置">
+      <details className="workspace-settings-disclosure">
+        <summary>
+          <span className="workspace-settings-disclosure-left">
+            <strong className="workspace-settings-disclosure-title">{title}</strong>
+          </span>
+        </summary>
+        {fields}
+      </details>
+      {problems}
+      {failure}
     </div>
   )
 }
 
 /** 更换私有仓库地址：同样只接受 GitHub 私有仓库，换完立即同步一轮。 */
-export function ChangeRepository({ path }: { path: string }): React.ReactElement {
+export function ChangeRepository({
+  path,
+  confirmingStop,
+}: {
+  path: string
+  confirmingStop: boolean
+}): React.ReactElement {
   const state = useProjectSync(path)
   const [open, setOpen] = useState(false)
   const [url, setUrl] = useState('')
@@ -167,8 +193,15 @@ export function ChangeRepository({ path }: { path: string }): React.ReactElement
   const parsed = parseGitHubHttpsRepository(url)
   if (!open)
     return (
-      <button className="project-sync-link" onClick={() => setOpen(true)}>
-        更换私有仓库地址…
+      <button
+        className="project-sync-change"
+        aria-expanded={false}
+        disabled={state.busy || confirmingStop}
+        onClick={() => setOpen(true)}
+      >
+        <span className="workspace-settings-disclosure-left workspace-settings-disclosure-title">
+          更换私有仓库地址…
+        </span>
       </button>
     )
   return (
@@ -191,7 +224,7 @@ export function ChangeRepository({ path }: { path: string }): React.ReactElement
       <footer>
         <button
           className="primary"
-          disabled={!parsed || state.busy}
+          disabled={!parsed || state.busy || confirmingStop}
           onClick={async () => {
             setError('')
             const failed = await changeProjectRepository(path, parsed!.url)
@@ -202,7 +235,7 @@ export function ChangeRepository({ path }: { path: string }): React.ReactElement
             }
           }}
         >
-          {state.busy ? '正在同步…' : '更换并同步'}
+          {state.busy && !confirmingStop ? '正在同步…' : '更换并同步'}
         </button>
         <button disabled={state.busy} onClick={() => setOpen(false)}>
           取消

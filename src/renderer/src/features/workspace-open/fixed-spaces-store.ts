@@ -1,6 +1,5 @@
 import type { FixedSpaceRole } from '@shared/fixed-spaces'
 import type { LocalWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
-import { useDiaryNavigation } from './personal-diary-navigation'
 import { isHubWorkspace, useFixedSpacesStore } from './fixed-spaces-state'
 import { useToastStore } from '../../components/common/Toast'
 import { useAppPageStore, type FixedPage } from '../../stores/app-page-store'
@@ -13,7 +12,7 @@ import { openWorkspaceRef } from './workspace-open-controller'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
 import type { CompanySection } from '../company-workspace/company-workspace-commands'
-import { showWorkspaceHome } from './workspace-home-navigation'
+import { showDefaultWorkspaceHome, showWorkspaceHome } from './workspace-home-navigation'
 
 export { isHubWorkspace, useFixedSpacesStore }
 
@@ -62,10 +61,7 @@ export function workspacePage(
 export async function openPersonalSpace(): Promise<LocalWorkspaceRef | null> {
   const ref = await openFixedSpace('personal')
   if (!ref) return null
-  const nav = useDiaryNavigation.getState()
-  const home = nav.personal?.path === ref.path ? nav.personal.layout.home : undefined
-  nav.setPage(home && home !== '文件' && home !== '记忆' ? home : '今天')
-  return showWorkspaceHome(ref) ? ref : null
+  return showDefaultWorkspaceHome(ref) ? ref : null
 }
 
 export async function openBoundCompany(
@@ -136,9 +132,23 @@ export async function openCompanySpaceHome(): Promise<boolean> {
   try {
     if (!(await openBoundCompany('overview', generation))) return false
     if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-    const ref = useWorkspaceStore.getState().activeWorkspaceRef
-    await useWorkspaceStore.getState().refreshSettings()
+    const {
+      activeWorkspaceRef: ref,
+      settingsSnapshot: previous,
+      refreshSettings,
+    } = useWorkspaceStore.getState()
+    if (ref.kind !== 'local') return false
+    await refreshSettings()
     if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
+    const { activeWorkspaceRef: active, settingsSnapshot: snapshot } = useWorkspaceStore.getState()
+    if (active.kind !== 'local' || active.path !== ref.path) return false
+    // refreshSettings ignores mismatched IPC replies and keeps the previous snapshot.
+    if (snapshot === previous || snapshot?.workspacePath !== ref.path)
+      throw Error('项目设置未刷新，请重试')
+    if (snapshot.status === 'unavailable' || snapshot.status === 'invalid') {
+      useToastStore.getState().show(snapshot.error || '无法读取项目设置，请重试', 'error')
+      return false
+    }
     return showWorkspaceHome(ref)
   } catch (error) {
     if (isWorkspaceRuntimeTransitionCurrent(generation))

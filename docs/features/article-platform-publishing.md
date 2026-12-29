@@ -23,15 +23,15 @@ Studio 两次读取并核对稿件，文件夹每次重新列目录。首次逐�
 
 用户从项目「全部 → 投稿管理」或公司「推广」选稿，在投稿页核对平台、账号和发布字段。「仅保存本地任务」只写入本机，不写入平台草稿箱。可能公开提交的启动、恢复和重发都需要本人在原生弹窗确认，确认后再次核对原稿和配图。已提交后的只读核验、仅准备图文和旧草稿门禁任务不弹公开授权框。Studio 打开绑定账号的可见 Browser Tab 和专属 Agent，按固定步骤填写正文、上传图片、保存草稿、发布并核验结果。
 
-关闭 Tab、Agent 中断或 Studio 重启后，任务仍是同一个 WebAffair/Attempt。继续时必须先进入原账号草稿箱找到原 draftId，再从未完成步骤继续，不能使用失效旧 URL 猜页面，也不能静默新建文章。
+关闭 Tab、Agent 中断或重启后，从同一 WebAffair 恢复。未提交的 CSDN 草稿须按原账号和 draftId 找回。已派发、核验中或结果未知的 CSDN 稿件无单独重试授权时只核验原作品，不依赖旧 Tab，不发草稿写许可，不回退到编辑或再次提交。见[提交后核验和头条等待上限](article-publishing-restart-recovery.md#提交后恢复与候选作品匹配规则)。
 
-完整恢复规则见 [article-publishing-restart-recovery.md](article-publishing-restart-recovery.md)，开发与验收状态见 [article-publishing-restart-recovery-development-plan.md](article-publishing-restart-recovery-development-plan.md)。
+完整恢复规则见 [article-publishing-restart-recovery.md](article-publishing-restart-recovery.md)，状态转换见 [中断恢复状态转换与幂等守卫](article-publishing-restart-recovery.md#中断恢复状态转换与幂等守卫)。
 
 执行计划现在将原有 8 个业务 checkpoint 展开为由真实执行驱动的细项，展示条件、动作、回读、失败原因和下一步；
 checkpoint 继续承担原有执行门禁。完整要求见
 [article-publishing-observable-execution-protocol.md](article-publishing-observable-execution-protocol.md)，
 施工事实源见
-[article-publishing-observable-execution-development-plan.md](article-publishing-observable-execution-development-plan.md)。
+[主进程状态所有权与分步核验闭环](article-publishing-observable-execution-protocol.md#主进程状态所有权与分步核验闭环)。
 
 ## 知乎图文分支（2026-09-08）
 
@@ -46,7 +46,7 @@ checkpoint 继续承担原有执行门禁。完整要求见
 
 未知发布仅核验；已观测到同 ID 的公开 URL 时优先在该页核验原账号、标题、全文和图片，不重新提交。
 没有可识别公开结果时仍停住。自动新建空白知乎草稿、发布设置扩展和完全无人值守上传不在本轮已验收范围内。
-真人步骤、实际问题及证据见 [知乎图文验收](../testing/article-publishing-zhihu-2026-09-08.md)。
+真人步骤、实际问题及证据见 [知乎图文验收](../testing/article-publishing-stability-2026-09-28.md#知乎三图公开)。
 
 ## 用户入口
 
@@ -90,7 +90,7 @@ checkpoint 继续承担原有执行门禁。完整要求见
 - 账号、draftId、标题或保存状态不一致：停止写入；
 - 图片 URL 变化：已完成图片不倒退；未决图片让用户目视选择“存在/缺失”，不填写 URL；
 - 上传或保存结果未知：先核对，不直接重放；
-- 发布结果未知：只查文章管理页，不再次发布；
+- 发布结果未知时默认只读查原作品，不重发。CSDN 的一次例外见[独立重试授权](article-publishing-restart-recovery.md#发布结果未知)；
 - 多个同名公开文章：人工选择；
 - Runtime 身份变化：旧写入许可立即失效。
 
@@ -100,8 +100,8 @@ checkpoint 继续承担原有执行门禁。完整要求见
 
 业务细步骤事实由 WebAffair 持久拥有，账号/原稿、正文、逐图、平台字段、保存和发布都接入观测。
 正文→重启恢复→摘要→保存已在真实 Electron/CSDN 运行，见
-[2026-09-08 验收记录](../testing/article-publishing-plan-acceptance-2026-09-08.md)。
+[9 月 8 日无图保存](../testing/article-publishing-stability-2026-09-28.md#csdn-无图保存)。
 用户随后明确授权公开提交。同一原稿已完成自动正文、摘要、标签、保存、一次发布和公开结果核验，
-见 [真实发布闭环记录](../testing/article-publishing-public-closure-2026-09-08.md)。
-用户随后指定的三图文章已完成真实逐张上传、同稿中断恢复、格式化正文及位置核验、字段保存和一次自动提交；平台实际“审核未通过”，作者页可读、匿名 404，最后步骤显示平台卡点，未重发。见 [三图与审核结果验收](../testing/article-publishing-images-2026-09-08.md)。
+见 [真实发布闭环记录](../testing/article-publishing-stability-2026-09-28.md#csdn-无图公开)。
+用户随后指定的三图文章已完成真实逐张上传、同稿中断恢复、格式化正文及位置核验、字段保存和一次自动提交；平台实际“审核未通过”，作者页可读、匿名 404，最后步骤显示平台卡点，未重发。见 [三图与审核结果验收](../testing/article-publishing-stability-2026-09-28.md#csdn-三图拒审)。
 复杂分类/封面和完整中断矩阵尚未真人验收；不能把单篇执行扩大为所有场景已通过。

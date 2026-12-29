@@ -1995,9 +1995,9 @@
     ctx.fillRect(splitX, topH, rightW, h - topH)
     ctx.fillStyle = '#fca5a5'
     ctx.font = '9.5px monospace'
-    ctx.fillText('env: /Users/apple/.keys/prod_token_98a1', splitX + 10, topH + 20)
+    ctx.fillText('env: /example/home/.keys/sample-reference', splitX + 10, topH + 20)
     ctx.fillStyle = '#64748b'
-    ctx.fillText('workspace: /Users/apple/client-nda/ring', splitX + 10, topH + 34)
+    ctx.fillText('workspace: /example/home/project-a', splitX + 10, topH + 34)
 
     ctx.fillStyle = '#25334a'
     ctx.fillRect(splitX + 12, topH + 54, rightW - 22, 32)

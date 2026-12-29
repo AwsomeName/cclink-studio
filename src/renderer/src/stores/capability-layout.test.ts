@@ -17,6 +17,23 @@ const entries: Placement[] = [
 ]
 const names = (list: Placement[]) => list.map((item) => item.id)
 describe('workspace capabilities', () => {
+  it('keeps the default view first through legacy hides and a subsequent reorder', () => {
+    const catalog = [...entries, { id: 'default', locked: true }]
+    const old = readCapabilities({
+      order: ['writing', 'workspace-home', 'files', 'default'],
+      hidden: ['default'],
+    })
+    const { pinned, movable } = layoutEntries(catalog, old)
+    expect(names(pinned).slice(0, 3)).toEqual(['default', 'writing', 'files'])
+    expect(names(movable)).not.toContain('default')
+    const moved = moveCapability(old, pinned, 'files', 'writing')
+    expect(names(layoutEntries(catalog, moved).pinned).slice(0, 3)).toEqual([
+      'default',
+      'files',
+      'writing',
+    ])
+  })
+
   it('distinguishes old defaults, explicit hides, and fresh recommendations', () => {
     expect(names(layoutEntries(entries, defaultCapabilities()).pinned)).toEqual([
       'files',

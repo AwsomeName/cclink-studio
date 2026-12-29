@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Real Electron, production IPC/UI and optional live model. All writes use an isolated home/profile.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'

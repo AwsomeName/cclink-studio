@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { closeFirstUseDialog } from './first-use-dialog.mjs'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { sidebarEntry, selectCapability } from './sidebar-entry-lib.mjs'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { openSync, closeSync } from 'node:fs'
@@ -696,17 +696,22 @@ try {
     await page.locator('[data-project-nav-button]').click()
     await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
     await page.locator('#studio-settings-page').waitFor({ state: 'detached' })
-    const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
     await page.evaluate(async () =>
       (await import('/src/stores/ui-store.ts')).useUIStore.getState().showProjectNav(),
     )
-    await files.click()
-    await files.click()
+    await selectCapability(page, '文件')
+    await selectCapability(page, '文件')
     assert(
-      (await files.isVisible()) && (await page.locator('.activity-panel').count()) === 0,
-      'Repeated click must only close panel',
+      await page.locator('.activity-panel[data-panel=files]').isVisible(),
+      'Reselection keeps the panel open',
     )
-    await files.click()
+    await page.locator('.activity-panel-close').click()
+    assert(
+      (await page.locator('.cap-select-btn').isVisible()) &&
+        !(await page.locator('.activity-panel').count()),
+      'Close only the panel',
+    )
+    await selectCapability(page, '文件')
     assert(
       await page.locator('.activity-panel[data-panel=files]').isVisible(),
       'Repeated ordinary click must reopen',
@@ -1030,7 +1035,7 @@ try {
             await page.evaluate(async () =>
               (await import('/src/stores/ui-store.ts')).useUIStore.getState().showPanel('files'),
             )
-            await page.locator('.activity-grid').waitFor()
+            await page.locator('.activity-nav').waitFor()
             await page.evaluate(
               async (value) =>
                 (await import('/src/stores/theme-store.ts')).useThemeStore
@@ -1040,7 +1045,9 @@ try {
             )
             const geometry = await page.locator('.activity-bar').evaluate((bar) => {
               const nav = bar.getBoundingClientRect()
-              const labels = [...bar.querySelectorAll('.activity-bar-label')].map((label) => {
+              const labels = [
+                ...bar.querySelectorAll('.activity-nav-current, .activity-all .activity-bar-label'),
+              ].map((label) => {
                 const rect = label.getBoundingClientRect(),
                   button = label.parentElement.getBoundingClientRect()
                 const range = document.createRange()
@@ -1048,9 +1055,10 @@ try {
                 return {
                   text: label.textContent,
                   fits:
-                    range.getBoundingClientRect().width <= rect.width + 0.5 &&
-                    rect.left >= button.left &&
-                    rect.right <= button.right,
+                    !rect.width ||
+                    (range.getBoundingClientRect().width <= rect.width + 0.5 &&
+                      rect.left >= button.left &&
+                      rect.right <= button.right),
                   font: getComputedStyle(label).fontSize,
                 }
               })
@@ -1066,28 +1074,26 @@ try {
             })
             assert(
               geometry.width >= 160 &&
-                geometry.labels.length >= 3 &&
-                geometry.labels.every((label) => label.fits && label.font === '11px'),
+                geometry.labels.length === 2 &&
+                geometry.labels.every((label) => label.fits && parseFloat(label.font) >= 12),
               `Text does not fit: ${JSON.stringify(geometry)}`,
             )
             assert(
               geometry.settingsBottom <= geometry.viewport.height,
               'Settings outside real window',
             )
-            const file = page
-              .locator('.activity-bar')
-              .getByRole('button', { name: '文件', exact: true })
-            await file.click()
+            await page.locator('.activity-panel-close').click()
             assert(
-              (await file.isVisible()) && (await page.locator('.activity-panel').count()) === 0,
-              'Repeated files closes only the panel',
+              (await page.locator('.cap-select-btn').isVisible()) &&
+                !(await page.locator('.activity-panel').count()),
+              'Files panel closes independently',
             )
-            await file.click()
-            const bot = page.locator('.app-topbar-right [aria-label="项目 Bot"]')
+            await selectCapability(page, '文件')
+            const bot = page.locator('[aria-label="主机 Bot"]')
             await bot.hover()
             await bot.focus()
             assert(
-              (await file.getAttribute('aria-pressed')) === 'true',
+              (await page.locator('.activity-nav-current').innerText()) === '文件',
               'Hover/focus changed selection',
             )
             const mode = await sidebarEntry(page, '结构设计')

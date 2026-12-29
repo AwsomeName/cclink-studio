@@ -1,5 +1,5 @@
 {
-  "root": "/Users/apple/.cclink-typed-smoke-nPkXdD",
+  "root": "evidence-072",
   "passed": [
     "new diary project and display name saved through UI",
     "existing destination rejected without overwriting settings",

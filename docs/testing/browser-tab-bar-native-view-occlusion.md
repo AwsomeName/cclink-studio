@@ -6,7 +6,7 @@
 
 ## 用户影响
 
-用户在本地工作空间 `~/Desktop/woniu-forward` 中打开内嵌浏览器后，工作台表现为“整体卡死”：
+用户在本地工作空间 `~/Desktop/demo-journal` 中打开内嵌浏览器后，工作台表现为“整体卡死”：
 网页仍然可见，但 Tab 无法切换。同期诊断中存在大量腾讯 IM 网络错误和 WebSocket 关闭异常，
 因此现场还产生了“本地项目为什么连接 CCLink、它到底是本地还是远程项目”的疑问。
 
@@ -62,7 +62,7 @@ CCLink 连接没有合法的远程项目使用者。修复关闭的是已确认�
 Studio 的项目条可以同时保存多个本地和远程工作空间。以下状态完全合法：
 
 ```text
-当前激活：local:/Users/.../woniu-forward
+当前激活：local:/Users/.../demo-journal
 打开的远程工作空间：2
 CCLink realtime：online
 ```

@@ -1,4 +1,5 @@
 import { projectIdentity } from './workspace-identity'
+import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
 /**
  * McpToolHost — 统一 MCP 工具注册中心
  *
@@ -56,8 +57,24 @@ interface McpToolSession {
   tools: readonly ToolDefinition[]
 }
 
+export function taskAllowsStudioTool(
+  allowed: readonly string[] | undefined,
+  name: string,
+): boolean {
+  const qualified = 'mcp__cclink_studio__' + name
+  return (
+    !allowed ||
+    allowed.some((pattern) =>
+      pattern.endsWith('*')
+        ? qualified.startsWith(pattern.slice(0, -1))
+        : qualified === pattern || name === pattern,
+    )
+  )
+}
+
 function runDenial(context: ToolExecutionContext, name: string): string | undefined {
   if (
+    !taskAllowsStudioTool(context.allowedTools, name) ||
     (context.backendToolNames && !context.backendToolNames.includes(name)) ||
     (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name))
   )
@@ -160,6 +177,7 @@ export class McpToolHost {
   }
 
   authorizeClassifiedTool(input: {
+    fileTargets?: readonly string[]
     toolName: string
     params: Record<string, unknown>
     riskLevel: 'read' | 'write' | 'destructive'
@@ -236,9 +254,16 @@ export class McpToolHost {
     const release = new AbortController()
     const sessionContext = {
       ...context,
+      ...(context.allowedTools ? { allowedTools: Object.freeze([...context.allowedTools]) } : {}),
       permissionMode: context.permissionMode ?? this.getPermissionMode(),
-      abortSignal: cancel.signal,
-      sessionEndSignal: AbortSignal.any([cancel.signal, release.signal]),
+      abortSignal: context.abortSignal
+        ? AbortSignal.any([cancel.signal, context.abortSignal])
+        : cancel.signal,
+      sessionEndSignal: AbortSignal.any([
+        cancel.signal,
+        release.signal,
+        ...(context.abortSignal ? [context.abortSignal] : []),
+      ]),
     }
     // MCP advertises listChanged: false. A workspace switch during thread startup
     // must not change the inventory that the backend will verify for this run.
@@ -282,7 +307,11 @@ export class McpToolHost {
       if (end.aborted) return
       for (const tool of tools) {
         const name = tool.definition.name
-        if (!this.toolToModule.has(name) && !session.external.has(name))
+        if (
+          taskAllowsStudioTool(context.allowedTools, name) &&
+          !this.toolToModule.has(name) &&
+          !session.external.has(name)
+        )
           session.external.set(name, tool)
       }
       session.tools = [
@@ -428,11 +457,11 @@ export class McpToolHost {
       } catch (err) {
         if (err instanceof McpHttpRequestError) {
           if (!res.headersSent) {
-            this.writeHttpError(res, err.status, err.rpcCode, err.message)
+            this.writeHttpError(res, err.status, err.rpcCode, unwrapRemoteIpcErrorMessage(err))
           }
           return
         }
-        console.error('[McpToolHost] 请求处理错误:', err)
+        console.error('[McpToolHost] 请求处理错误:', unwrapRemoteIpcErrorMessage(err))
         if (!res.headersSent) {
           res.writeHead(500, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify(jsonRpcError(null, -32603, 'Internal error')))
@@ -453,8 +482,8 @@ export class McpToolHost {
       })
 
       this.httpServer!.on('error', (err) => {
-        console.error('[McpToolHost] HTTP 服务器错误:', err)
-        reject(err)
+        console.error('[McpToolHost] HTTP 服务器错误:', unwrapRemoteIpcErrorMessage(err))
+        reject(sanitizedAgentError(err))
       })
     })
   }
@@ -576,8 +605,8 @@ export class McpToolHost {
           return jsonRpcError(id, -32601, `Method not found: ${method}`)
       }
     } catch (err) {
-      console.error(`[McpToolHost] JSON-RPC 错误 (${method}):`, err)
-      return jsonRpcError(id, -32603, `Internal error: ${(err as Error).message}`)
+      console.error(`[McpToolHost] JSON-RPC 错误 (${method}):`, unwrapRemoteIpcErrorMessage(err))
+      return jsonRpcError(id, -32603, `Internal error: ${unwrapRemoteIpcErrorMessage(err)}`)
     }
   }
 
@@ -719,8 +748,21 @@ export class McpToolHost {
           isError: true,
         }
       }
-      if (this.cancelledToolSessions.has(context) || commandSignal?.aborted)
+      if (
+        context.sessionEndSignal?.aborted ||
+        this.cancelledToolSessions.has(context) ||
+        commandSignal?.aborted
+      )
         return cancelledToolResult()
+      if (
+        !this.isModuleEnabled(moduleName) ||
+        this.modules.get(moduleName) !== module ||
+        (module.isVisible && !module.isVisible(context))
+      )
+        return {
+          content: [{ type: 'text', text: '工具模块已禁用或不可用，请重新操作' }],
+          isError: true,
+        }
 
       if (!this.isModuleEnabled(moduleName)) throw Error('工具模块已禁用，操作未执行')
       if (fullLocal && !this.hasFullLocalAccess(context)) throw Error('完全访问已关闭，请重新操作')
@@ -773,7 +815,7 @@ export class McpToolHost {
       if (err instanceof ToolPreviewRefusal)
         return { content: [{ type: 'text' as const, text: JSON.stringify(err.result) }] }
       if (command) {
-        const message = err instanceof Error ? err.message : ''
+        const message = err instanceof Error ? unwrapRemoteIpcErrorMessage(err) : ''
         const reason =
           /^(?:INVALID_REQUEST|RUN_EXPIRED|CWD_OUTSIDE|PROCESS_UNAVAILABLE|PROCESS_LIMIT) /.test(
             message,
@@ -788,7 +830,7 @@ export class McpToolHost {
         }
       }
       return {
-        content: [{ type: 'text' as const, text: `操作失败: ${(err as Error).message}` }],
+        content: [{ type: 'text' as const, text: `操作失败: ${unwrapRemoteIpcErrorMessage(err)}` }],
         isError: true,
       }
     } finally {

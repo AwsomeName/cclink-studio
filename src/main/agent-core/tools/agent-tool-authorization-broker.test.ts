@@ -356,6 +356,75 @@ describe('AgentToolAuthorizationBroker', () => {
     expect(requestConfirmation).toHaveBeenCalledOnce()
   })
 
+  it('normalizes the whole SDK payload and rechecks a changed nested argument', async () => {
+    const { broker, requestConfirmation } = createBroker({
+      mode: 'strict',
+      needsConfirmation: true,
+    })
+    const request = { context, toolName: 'Write', authorizationId: 'same-id' }
+    for (const metadata of [
+      { a: 1, b: 2 },
+      { b: 2, a: 1 },
+      { a: 1, b: 3 },
+    ]) {
+      await broker.authorizeSdkTool({
+        ...request,
+        params: { file_path: '/workspace/a/file', metadata },
+      })
+    }
+    expect(requestConfirmation).toHaveBeenCalledTimes(2)
+  })
+  it('R2 refuses a late one-shot approval even before timers run', async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const broker = new AgentToolAuthorizationBroker({
+        needsConfirmation: () => true,
+        requestConfirmation: async () => true,
+        requestCommandDecision: async () => {
+          clock.mockReturnValue(now + 61000)
+          return 'approved'
+        },
+      })
+      await expect(
+        broker.authorizeSdkTool({
+          context: { ...context, permissionMode: 'strict', nativeMcp: true },
+          toolName: 'mcp__external__example',
+          params: {},
+        }),
+      ).resolves.toMatchObject({ behavior: 'deny', nonRetryable: true })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+  it.each(['denied', 'timeout', 'cancelled', 'window-closed', 'mode-changed'] as const)(
+    'attributes only an explicit refusal to the user for a one-shot %s decision',
+    async (outcome) => {
+      const broker = new AgentToolAuthorizationBroker({
+        needsConfirmation: () => true,
+        requestConfirmation: async () => true,
+        requestCommandDecision: async () => outcome,
+      })
+      const decision = await broker.authorizeSdkTool({
+        context: { ...context, permissionMode: 'strict', nativeMcp: true },
+        toolName: 'mcp__external__example',
+        params: {},
+      })
+      expect(decision.behavior).toBe('deny')
+      expect(decision.byUser).toBe(outcome === 'denied' ? true : undefined)
+      expect(decision.nonRetryable).toBe(outcome === 'denied' ? undefined : true)
+    },
+  )
+  it('never attributes a boolean false to the user', async () => {
+    const { broker } = createBroker({ mode: 'strict', needsConfirmation: true, approved: false })
+    const decision = await broker.authorizeSdkTool({
+      context,
+      toolName: 'Write',
+      params: { file_path: '/workspace/a/file' },
+    })
+    expect(decision).toMatchObject({ behavior: 'deny', nonRetryable: true })
+    expect(decision.byUser).toBeUndefined()
+  })
   it('does not duplicate confirmation for an exact bounded host authorization', async () => {
     const { broker, requestConfirmation } = createBroker({ needsConfirmation: true })
 

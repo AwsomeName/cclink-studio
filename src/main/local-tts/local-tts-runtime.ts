@@ -1,3 +1,4 @@
+import { localTtsIpcEvents } from '../../shared/local-tts'
 import { speechSegments } from './tts-text'
 import type { IpcMainInvokeEvent } from 'electron'
 import { localTtsIpcContracts } from '../../shared/local-tts-contract'
@@ -65,7 +66,20 @@ export function createLocalTtsRuntime(runtime: CclinkStudioRuntimeState): Runtim
           },
         }
       }
+      const notify = () => {
+        const win = runtime.mainWindow
+        if (!win || win.isDestroyed()) return
+        const sender = win.webContents
+        if (sender.isDestroyed()) return
+        try {
+          if (trusted.isTrusted({ sender, senderFrame: sender.mainFrame } as IpcMainInvokeEvent))
+            sender.send(localTtsIpcEvents.changed)
+        } catch {
+          // The main frame can disappear during navigation. Remount reads the latest state.
+        }
+      }
       const current = new LocalTtsService({
+        onChanged: notify,
         resource: () =>
           runtime.runtimeComponentManager
             ?.listRuntimeResources()
@@ -133,10 +147,32 @@ export function createLocalTtsRuntime(runtime: CclinkStudioRuntimeState): Runtim
           }),
         )
       }
+      let progress: ReturnType<typeof setTimeout> | undefined
+      const cancelProgress = () => {
+        clearTimeout(progress)
+        progress = undefined
+      }
+      const publishResource = () => {
+        cancelProgress()
+        current.resourceChanged()
+      }
+      if (runtime.runtimeComponentManager) {
+        cleanups.push(
+          runtime.runtimeComponentManager.onRuntimeResourceChanged((id, progressOnly) => {
+            if (id !== 'kokoro-tts-model') return
+            if (progressOnly) progress ??= setTimeout(publishResource, 250)
+            else publishResource()
+          }),
+          cancelProgress,
+        )
+      }
+      notify()
       const wc = runtime.mainWindow?.webContents
       if (wc) {
-        const stop = () =>
+        const stop = () => {
+          cancelProgress()
           current.control({ sessionId: current.snapshot().sessionId, action: 'stop' })
+        }
         wc.on('render-process-gone', stop)
         wc.on('did-start-navigation', stop)
         cleanups.push(() => {

@@ -281,3 +281,34 @@ describe('RuntimeResourceManager', () => {
     10 * 60 * 1000,
   )
 })
+
+it('publishes Kokoro progress, failure and uninstall completion until disposed', async () => {
+  const id = 'kokoro-tts-model'
+  let cancel = true
+  const manager = new RuntimeResourceManager(await temporaryRoot(), {
+    downloadDirect: async (_url, _target, _size, _hash, progress) => {
+      progress({ receivedBytes: 1, totalBytes: 2, percent: 50 })
+      if (!cancel) throw new RuntimeComponentInstallError('INSTALL_FAILED', 'failed')
+      throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', 'cancelled')
+    },
+  })
+  const phases: string[] = []
+  const stop = manager.onChanged((key, progress) => {
+    expect(key).toBe(id)
+    const status = manager.getStatus(id)
+    phases.push(progress ? String(status.progress?.percent) : status.phase)
+  })
+  await manager.install(id)
+  expect(phases).toContain('downloading')
+  expect(phases).toContain('50')
+  expect(phases.at(-1)).toBe('idle')
+  cancel = false
+  await manager.install(id)
+  expect(phases.at(-1)).toBe('failed')
+  await manager.uninstall(id)
+  expect(phases.slice(-2)).toEqual(['uninstalling', 'idle'])
+  stop()
+  const count = phases.length
+  await manager.check(id)
+  expect(phases).toHaveLength(count)
+})

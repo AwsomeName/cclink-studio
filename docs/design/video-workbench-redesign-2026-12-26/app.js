@@ -2040,9 +2040,9 @@
     // Sensitive path row near top of right chat (target for privacy mask!)
     ctx.fillStyle = '#fca5a5'
     ctx.font = '9.5px monospace'
-    ctx.fillText('env: /Users/apple/.keys/prod_token_98a1', splitX + 10, topH + 22)
+    ctx.fillText('env: /example/home/.keys/sample-reference', splitX + 10, topH + 22)
     ctx.fillStyle = '#64748b'
-    ctx.fillText('workspace: /Users/apple/client-nda/ring', splitX + 10, topH + 36)
+    ctx.fillText('workspace: /example/home/project-a', splitX + 10, topH + 36)
 
     // Chat bubble 1 (User)
     ctx.fillStyle = '#25334a'

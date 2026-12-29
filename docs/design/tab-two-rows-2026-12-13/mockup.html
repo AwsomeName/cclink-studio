@@ -151,13 +151,13 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3;stroke
 </div>
 <div id="win">
   <div id="title">
-    <button class="on" data-proj="air-app">air-app</button>
+    <button class="on" data-proj="demo-hardware">demo-hardware</button>
     <button data-proj="研发日记">研发日记</button>
     <button data-proj="桌面机器人">桌面机器人</button>
     <button data-proj="我的空间">我的空间</button>
   </div>
   <div id="mid"><aside id="side"></aside><main id="main"></main></div>
-  <div id="status"><span id="st-l">air-app · 就绪</span><span id="st-r">快捷键：⌘T 新建草稿 · ⌘L 网址 · ⌘F 查找 · ⌘S 保存 · ⌘W 关闭 · 中键关标签</span></div>
+  <div id="status"><span id="st-l">demo-hardware · 就绪</span><span id="st-r">快捷键：⌘T 新建草稿 · ⌘L 网址 · ⌘F 查找 · ⌘S 保存 · ⌘W 关闭 · 中键关标签</span></div>
 </div>
 <script>
 const I={
@@ -221,7 +221,7 @@ const SRC=[
   {type:'pdf',title:'合同扫描件.pdf',dir:'archive',page:3,pages:8,zoom:100}
 ]
 
-const S={mode:'two',n:9,w:0,split:0,note:0,proj:'air-app'}
+const S={mode:'two',n:9,w:0,split:0,note:0,proj:'demo-hardware'}
 let groups=[],focus=0,seq=0,editing=null,finding=null,findQ='顶栏',findIdx=1,closed=[],lockW=null,flash={},timers={}
 const clone=t=>({...t,hist:t.hist?t.hist.map(x=>({...x})):undefined,lines:t.lines?[...t.lines]:undefined,id:++seq})
 
@@ -693,7 +693,7 @@ document.addEventListener('click',e=>{
   const d=e.target.closest('#demo button')
   if(d){
     const k=d.parentNode.dataset.k;S[k]=d.dataset.v;closePop();lockW=null
-    if(k==='n'||k==='split'){if(S.proj==='我的空间')S.proj='air-app';reset()}
+    if(k==='n'||k==='split'){if(S.proj==='我的空间')S.proj='demo-hardware';reset()}
     render();return
   }
   const pj=e.target.closest('#title [data-proj]')

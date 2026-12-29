@@ -6,6 +6,10 @@
 
 > 默认入口与资料归属的后续调整见[默认工作空间与业务数据归属设计](default-workspace-data-design.md)及[实施计划](default-workspace-data-development-plan.md)。第一批默认本地入口及原功能保存恢复已实现，见[真实 App 自动验收](../testing/default-workspace-first-batch.md)；事务目录化、备份移动与副本恢复仍未实现。Home 保持全局 Tab，global 保持未归档归属。
 
+## 工作空间级三栏布局记忆与切换守卫
+
+在 A 调整侧栏、工作台与 Agent 面板，切到 B 后独立调整，再返回 A 并重启，核对显隐、宽度与活动标签。按工作空间身份保存与恢复，切换时不能把加载中的默认值或前一项目迟到的测量写给新项目。窗口变窄时保证可操作宽度，浏览器视图随有效布局重排。见[布局回归](../testing/workspace-layout-memory.md)。
+
 ## 结论
 
 CCLink Studio 以本地工作空间为免登录默认能力，并内置按需登录的 CCLink 远程工作空间。
@@ -201,7 +205,7 @@ Home 展示：
 三栏布局同样属于工作空间现场。当前实现通过 WorkspaceState 的 `layout` 分区保存并恢复左右栏
 目标宽度、可见性和 Agent 布局；切换使用现有 generation/restore guard，缺失布局回完整默认值。
 旧 localStorage 只作启动时的一次性兼容输入；窗口 clamp 不写回保存目标，拖拽在切换时同步取消。
-实现边界见 `docs/features/workspace-layout-development-plan.md`，工程验证与真实 Electron 回归记录见
+工程验证与真实 Electron 回归记录见
 `docs/testing/workspace-layout-memory.md`。2026-10-16 用户初步确认本地可用并要求收尾归档；此前工程
 门禁记录保留。本地逐项结果未完整补录，真实在线远程及事故页专项复验仍待完成，不将使用反馈或
 自动化结果扩写为全部真人产品验收通过。
@@ -315,6 +319,8 @@ v0.1.69 已把该链路收敛为显式 file-relocation transition：
 
 ## 标签页边界
 
+[固定与重启回归](../testing/tab-persistence-and-pinning-2026-09-22.md)覆盖项目网页切换后的 Profile、最新 URL 和固定状态。固定标签靠前，批量关闭时保留，仍可单独关闭。固定不创建网站账号，不改变项目归属，也不扩大全局临时页的恢复范围。
+
 工作空间标签页：
 
 - Markdown
@@ -397,7 +403,7 @@ Terminal 是当前工作空间里的高风险 Tab 类型。
 - 把 `workspacePath` 机械替换为新对象模型。
 
 CCLink 远程客户端已经是 Studio 内置功能域；云端账号、授权、收费和 Agent runtime 的服务端
-实现仍分别属于 `/Users/apple/Desktop/chat-cc/deploy` 与 `/Users/apple/Desktop/chat-cc/Agent`。
+实现分别由独立业务云与[远程 Agent](https://github.com/AwsomeName/agent) 维护，旧副本仅供历史参考。
 
 ## 拷问
 

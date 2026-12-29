@@ -1,5 +1,7 @@
 # 本机 OpenCode 多服务商后台方案
 
+> 历史方案。凭证和账户以[现行连接设计](../studio-connections-2026-12-19/README.md)为准。保留来源差异、协议验证与费用风险。
+
 凭证归属、授权和数据迁移以[共享密钥后台提案](../studio-connections-2026-12-19/backend.md)为准。本页保留 OpenCode 的协议、兼容性和计费核验细节。
 
 2026-12-19 · proposed · [用户验收与原型](./README.md) · [架构宪法](../../architecture.md#架构宪法) · [ADR 0067](../../decisions/0067-local-opencode.md) · [ADR 0003](../../decisions/0003-plaintext-local-credentials.md)

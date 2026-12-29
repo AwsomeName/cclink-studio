@@ -1,5 +1,6 @@
 // Build Studio first. DIARY_BUILD can point to a separate electron-vite output directory.
 // Uses only local fixtures, an isolated home and real, silent H.264 recordings.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
@@ -55,7 +56,7 @@ try {
       .first()
       .click()
     await strip(path).waitFor()
-    await button('文件').first().click()
+    await selectCapability(page, '文件')
     await page.locator('.file-tree-item').filter({ hasText: file }).first().click()
   }
   const model = page.locator('.model-viewer-canvas canvas').first()

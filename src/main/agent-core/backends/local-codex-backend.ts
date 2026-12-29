@@ -1,4 +1,5 @@
 import { localDelegationPrompt } from '../runtime/local-delegation-guidance'
+import { sanitizedAgentError } from '../../../shared/agent-error'
 import { terminalToolSummary, isTerminalRead } from './terminal-tool-summary'
 import {
   PromptSuggestionLine,
@@ -94,6 +95,7 @@ export async function codexPatchAllowed(
   cwd: string,
   machine?: MachineAccessGrant,
   fullLocalAccess = false,
+  targets?: string[],
 ): Promise<boolean> {
   if (!changes.length) return false
   try {
@@ -108,6 +110,7 @@ export async function codexPatchAllowed(
         if (typeof path !== 'string' || !path.trim()) return false
         const target = await resolveProjectedSymlinkTarget(resolve(cwd, path))
         await assertAgentTarget(target, true)
+        targets?.push(target)
         if (machine) {
           if (machineWriteProtected(machine, target)) return false
           continue
@@ -255,6 +258,7 @@ export class LocalCodexBackend implements IAgentBackend {
       terminalMounts: options.terminalMounts,
       permissionMode: options.permissionMode,
       workspaceAccess: options.workspaceAccess,
+      allowedTools: allowed,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
       trustedWorkspace: workspacePath
@@ -585,6 +589,8 @@ export class LocalCodexBackend implements IAgentBackend {
           'run-failed',
           'thread',
         )
+      if (this.sessionId && establishedSessionId !== this.sessionId)
+        throw Error('Codex 恢复的会话标识不匹配，已停止运行。')
       server.recordValidation('tools')
       const status = await threadTools.list(
         server,
@@ -722,7 +728,7 @@ export class LocalCodexBackend implements IAgentBackend {
           options.interactiveLocalMessage
         )
           exhausted = true
-        else throw error
+        else throw sanitizedAgentError(error)
       }
     } finally {
       this.supplements = undefined
@@ -773,6 +779,9 @@ export class LocalCodexBackend implements IAgentBackend {
         subtype: 'success',
         operation,
         result: '',
+        duration_ms: 0,
+        num_turns: 1,
+        total_cost_usd: 0,
         session_id: this.sessionId,
         is_error: false,
       })
@@ -988,7 +997,8 @@ export class LocalCodexBackend implements IAgentBackend {
               : new Error(text(record(turn.error).message) || 'Codex 运行失败'),
           )
         else if (turn.status === 'interrupted') this.finish?.(new Error('Codex 运行已中断'))
-        else this.finish?.()
+        else if (turn.status === 'completed') this.finish?.()
+        else this.finish?.(new Error('Codex 返回未知运行状态'))
         break
       }
     }
@@ -1067,7 +1077,9 @@ export class LocalCodexBackend implements IAgentBackend {
     const item = this.items.get(text(params.itemId)) ?? {}
     if (method === 'item/fileChange/requestApproval') {
       const changes = Array.isArray(item.changes) ? item.changes.map(record) : []
-      if (!(await this.patchAllowed(changes))) return { decision: 'decline' }
+      const before: string[] = [],
+        after: string[] = []
+      if (!(await this.patchAllowed(changes, before))) return { decision: 'decline' }
       const result = await this.toolHost.authorizeClassifiedTool({
         ...codexPatch(changes),
         context: this.context,
@@ -1075,7 +1087,11 @@ export class LocalCodexBackend implements IAgentBackend {
       await this.explainDenial(result)
       return {
         decision:
-          !this.cancelled && result.behavior === 'allow' && (await this.patchAllowed(changes))
+          result.behavior === 'allow' &&
+          (await this.patchAllowed(changes, after)) &&
+          !this.cancelled &&
+          before.length === after.length &&
+          before.every((path, i) => path === after[i])
             ? 'accept'
             : 'decline',
       }
@@ -1121,13 +1137,14 @@ export class LocalCodexBackend implements IAgentBackend {
       .catch(() => console.warn('[LocalCodexBackend] 未能把拒绝理由告知 Codex'))
   }
 
-  private patchAllowed(changes: Record<string, unknown>[]): Promise<boolean> {
+  private patchAllowed(changes: Record<string, unknown>[], targets: string[]): Promise<boolean> {
     const workspace = this.context.trustedWorkspace
     return codexPatchAllowed(
       changes,
       this.cwd,
       workspace?.kind === 'local' ? workspace.machineAccess : undefined,
       this.toolHost.hasFullLocalAccess?.(this.context) ?? false,
+      targets,
     )
   }
 

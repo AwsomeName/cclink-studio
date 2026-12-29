@@ -6,6 +6,7 @@ import type {
 import { DelegationRefusal } from '../session-delegation/delegation'
 import { TurnSources, type TurnSource } from './turn-source'
 import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
+import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../shared/agent-error'
 import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
 import { probeLocalAgy } from '../compute-slots/local-slot-adapter'
 import {
@@ -159,6 +160,25 @@ interface AgentRunPreparation {
   controller: AbortController
   done: Promise<void>
   finish: () => void
+}
+
+// Only detach reads or registrations with a matching late cleanup. Desk and memory must drain.
+function racePreparationAbort<T>(signal: AbortSignal, pending: Promise<T> | T): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    Promise.resolve(pending).then(
+      (value) => {
+        signal.removeEventListener('abort', abort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', abort)
+        reject(error)
+      },
+    )
+  })
 }
 
 export interface BotSessionTakeoverGuard {
@@ -355,6 +375,8 @@ export class AgentBridge {
   }
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly conversationFileScopes = new Map<string, 'machine' | 'workspace'>()
+  private readonly runsWithVisibleOutput = new Set<string>()
+  private readonly runCleanups = new Map<string, (failed: boolean, message?: string) => void>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
   /** Probe resources only; execution status remains owned by runtimeStateStore. */
   private readonly preparingRuns = new Map<string, AgentRunPreparation>()
@@ -676,32 +698,33 @@ export class AgentBridge {
     announce()
     // After a restart the runtime holds no session for this conversation; resume the one this
     // process last verified for it instead of silently starting a fresh one.
-    const live = this.runtime.getStatus(input.conversationId).sessionId
-    const stored =
-      input.context?.sessionId === undefined &&
-      !live &&
-      (!input.context?.workspaceRef || dispatch || input.origin === 'session-delegation')
-        ? this.runtimeStateStore.getSession(input.conversationId)
-        : null
-    const trusted =
-      stored &&
-      // Delegated local runs bind their runtime and configuration inside sendLocalMessage,
-      // which validates this exact stored id and fingerprint after binding, including cold starts.
-      (input.origin === 'session-delegation' ||
-        this.resolveRestorableSessionId(
-          input.conversationId,
-          stored.sessionId,
-          stored.compatibilityFingerprint,
-          input.context?.workspaceRef ? workspaceRefKey(input.context.workspaceRef) : null,
-        ))
-        ? stored
-        : null
     try {
+      const live = this.runtime.getStatus(input.conversationId).sessionId
+      const stored =
+        input.context?.sessionId === undefined &&
+        !live &&
+        (!input.context?.workspaceRef || dispatch || input.origin === 'session-delegation')
+          ? this.runtimeStateStore.getSession(input.conversationId)
+          : null
+      const trusted =
+        stored &&
+        // Delegated local runs bind their runtime and configuration inside sendLocalMessage,
+        // which validates this exact stored id and fingerprint after binding, including cold starts.
+        (input.origin === 'session-delegation' ||
+          this.resolveRestorableSessionId(
+            input.conversationId,
+            stored.sessionId,
+            stored.compatibilityFingerprint,
+            input.context?.workspaceRef ? workspaceRefKey(input.context.workspaceRef) : null,
+          ))
+          ? stored
+          : null
       const receipt = await this.sendLocalMessage(
         input.text,
         input.conversationId,
         {
           ...input.context,
+          callerHandlesFailure: true,
           ...(trusted
             ? {
                 sessionId: trusted.sessionId,
@@ -716,8 +739,9 @@ export class AgentBridge {
       )
       return { runId, receipt }
     } catch (error) {
-      announce(error instanceof Error ? error.message : String(error))
-      throw error
+      if (this.getRunStatus(id, runId)?.status !== 'cancelled')
+        announce(unwrapRemoteIpcErrorMessage(error).slice(0, 4000) || '运行启动失败')
+      throw sanitizedAgentError(error)
     }
   }
 
@@ -862,11 +886,6 @@ export class AgentBridge {
         : undefined
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
-    let workTaskRunId: string | null = null
-    const preparation =
-      dispatch || context?.automaticRuntime || this.worktrees?.isBound(conversationId)
-        ? this.createRunPreparation(conversationId, runId)
-        : null
     const receipt = (): AgentRunConfigurationReceipt => ({
       conversationId,
       runId,
@@ -884,6 +903,26 @@ export class AgentBridge {
       replay && workspaceKey && source.kind !== 'user' && source.kind !== 'automation'
         ? this.reserveReplay?.(conversationId, runId, workspaceKey, source)
         : undefined
+    const runKey = conversationId + '\0' + runId
+    const observer = this.runObserver
+    const hook = this.workTaskHook
+    let observed = false,
+      workPrepared = false
+    const preparation = this.createRunPreparation(conversationId, runId)
+    const { signal } = preparation.controller
+    const wait = <T>(pending: Promise<T> | T) => racePreparationAbort(signal, pending)
+    const finishWork = (failed: boolean, message?: string) =>
+      void hook
+        ?.finishRun({ runId, failed, message })
+        .catch((error) =>
+          console.warn('[AgentBridge] 短工作运行收尾失败:', this.extractErrorMessage(error)),
+        )
+    const finishObserver = () =>
+      void observer
+        ?.afterRun({ runId })
+        .catch((error) =>
+          console.warn('[AgentBridge] 运行后改动报告失败:', this.extractErrorMessage(error)),
+        )
     try {
       attempt?.check()
       if (dispatch) this.botRuns.set(conversationId, runId)
@@ -896,6 +935,12 @@ export class AgentBridge {
         },
         prediction,
       )
+      this.runCleanups.set(runKey, (failed, message) => {
+        if (workPrepared) finishWork(failed, message)
+        if (observed) finishObserver()
+      })
+      signal.throwIfAborted()
+      this.forwardRunStatus(startedRun)
       const project =
         context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined
       const tree = await this.executionTree(conversationId, project, runId, announced)
@@ -910,21 +955,30 @@ export class AgentBridge {
         this.turnSources.register(this.runtimeStateStore, startedRun, message, source, basis)
       reviews?.begin(conversationId, runId, basis)
       if (context?.workspaceRef?.kind === 'local')
-        await this.runObserver
-          ?.beforeRun({
+        await wait(
+          observer
+            ?.beforeRun({
+              conversationId,
+              runId,
+              workspacePath: worker?.worktreePath ?? tree?.path ?? context.workspaceRef.path,
+            })
+            .then(() => {
+              if (signal.aborted) finishObserver()
+              else observed = !prediction
+            })
+            .catch((error) =>
+              console.warn('[AgentBridge] 运行前改动快照失败:', this.extractErrorMessage(error)),
+            ),
+        )
+      signal.throwIfAborted()
+      if (context?.automaticRuntime && !prediction) {
+        await wait(
+          this.prepareTaskRuntime(
             conversationId,
-            runId,
-            workspacePath: worker?.worktreePath ?? tree?.path ?? context.workspaceRef.path,
-          })
-          .catch((error) => console.warn('[AgentBridge] 运行前改动快照失败:', error))
-      // Publish canonical ownership before probing or streaming.
-      this.forwardRunStatus(startedRun)
-      if (preparation && context?.automaticRuntime && !prediction) {
-        await this.prepareTaskRuntime(
-          conversationId,
-          preparation,
-          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
-          context?.sessionId === null,
+            preparation,
+            context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+            context?.sessionId === null,
+          ),
         )
       }
       if (this.runtime.isBusy(conversationId)) {
@@ -945,13 +999,21 @@ export class AgentBridge {
         this.runtime.restoreConversation(conversationId, null)
       }
       // Studio-issued task boundary; renderer IPC can never supply it.
-      const workTask = await this.workTaskHook?.prepareRun({
-        conversationId,
-        runId,
-        workspacePath:
-          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
-      })
-      if (workTask) workTaskRunId = runId
+      const workTask = await wait(
+        hook
+          ?.prepareRun({
+            conversationId,
+            runId,
+            workspacePath:
+              context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+          })
+          .then((task) => {
+            if (task && signal.aborted) finishWork(true, '已取消')
+            else workPrepared = !!task
+            return task
+          }),
+      )
+      signal.throwIfAborted()
       const sendPlan = this.resolveSendPlan(
         conversationId,
         context,
@@ -961,24 +1023,26 @@ export class AgentBridge {
       if (sendPlan.browserTabId && noTools)
         throw new Error('纯文本回合不能绑定浏览器操作目标，请先移除该目标。')
       if (sendPlan.browserTabId) {
-        await this.syncVisibleBrowserPage(sendPlan.browserTabId, sendPlan.workspaceKey)
+        await wait(this.syncVisibleBrowserPage(sendPlan.browserTabId, sendPlan.workspaceKey))
       }
       const settings = this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS
-      const resourceContext = await buildAgentResourceContext({
-        message,
-        scope: this.runtime.getScope(conversationId),
-        browserTabId: sendPlan.browserTabId,
-        context,
-        browserManager: noTools ? undefined : this.deps.browserManager,
-        playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
-        settings: {
-          ...settings,
-          permissionMode: startedRun.permissionMode ?? settings.permissionMode,
-        },
-      })
+      const resourceContext = await wait(
+        buildAgentResourceContext({
+          message,
+          scope: this.runtime.getScope(conversationId),
+          browserTabId: sendPlan.browserTabId,
+          context,
+          browserManager: noTools ? undefined : this.deps.browserManager,
+          playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
+          settings: {
+            ...settings,
+            permissionMode: startedRun.permissionMode ?? settings.permissionMode,
+          },
+        }),
+      )
       if (tree) resourceContext.workspace.rootPath = tree.path
       if (worker?.worktreePath) resourceContext.workspace.rootPath = worker.worktreePath
-      preparation?.controller.signal.throwIfAborted()
+      preparation.controller.signal.throwIfAborted()
       const browserTask = this.startBrowserTaskIfNeeded(
         conversationId,
         message,
@@ -994,7 +1058,7 @@ export class AgentBridge {
       })
       const syncAddress =
         syncPath !== undefined && asksForSyncAddress(message)
-          ? await this.deps.syncAddressContext?.(syncPath).catch(() => undefined)
+          ? await wait(this.deps.syncAddressContext?.(syncPath).catch(() => undefined))
           : undefined
       const studioContext = workTask?.contextText ?? syncAddress
       preparation?.controller.signal.throwIfAborted()
@@ -1021,8 +1085,7 @@ export class AgentBridge {
           browserTaskRunId: browserTask?.id ?? null,
         })
       if (!tree) {
-        await prepared()
-        this.finishRunPreparation(conversationId, preparation, true)
+        await wait(prepared())
       }
       const terminalMounts = planTerminalMounts(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
@@ -1057,9 +1120,32 @@ export class AgentBridge {
             })
           : undefined
       if (personal?.reset) {
-        this.resetSession(conversationId)
+        // Commit revocation even if Stop arrived while prepare was reading memory.
+        const retiredSessionId =
+          this.runtime.getStatus(conversationId).sessionId ??
+          this.runtimeStateStore.getSession(conversationId)?.sessionId
+        this.forgetNativeSession(conversationId)
+        try {
+          // Unlike ordinary resets, revocation cannot roll trust back on a failed write.
+          await this.runtimeStateStore.clearConversation(conversationId, runId)
+        } catch {
+          throw this.resetPersistenceFailure(conversationId, runId, signal.aborted)
+        } finally {
+          this.deliverRuntimeEvent({
+            type: 'system',
+            conversationId,
+            runId,
+            data: {
+              type: 'system',
+              subtype: 'runtime-selected',
+              ...(retiredSessionId ? { retiredSessionId } : {}),
+              sessionCompatibilityFingerprint: null,
+            },
+          })
+        }
         runtimeSessionMode = 'new'
       }
+      signal.throwIfAborted()
       const prefix = [
         studioContext,
         personal?.prompt,
@@ -1105,10 +1191,9 @@ export class AgentBridge {
         await this.executionTree(conversationId, project, undefined, tree)
         preparation?.controller.signal.throwIfAborted()
         if (context?.onRunPrepared) {
-          await prepared()
+          await wait(prepared())
           await this.executionTree(conversationId, project, undefined, tree)
         }
-        this.finishRunPreparation(conversationId, preparation, true)
       } else if (this.worktrees && ordinaryAgentChat(conversationId)) {
         await this.executionTree(conversationId, project, undefined, null)
       }
@@ -1172,7 +1257,7 @@ export class AgentBridge {
             const resolvedModelId = resolveEffectiveRuntimeModel(
               context?.modelId,
               settings.defaultRuntimeModels,
-              localModelRuntimeKeyOf(effectiveRuntime),
+              localModelRuntimeKeyOf(bound),
             )
             return resolvedModelId ? { modelId: resolvedModelId } : {}
           })(),
@@ -1182,7 +1267,13 @@ export class AgentBridge {
           resourceContext,
           // Bot history stays visible in Studio. Only the trusted native session may carry it
           // into a turn, otherwise the renderer snapshot can replay a revoked rule or role.
-          continuity: continuityFor(conversationId, context, !!personal?.reset),
+          // Once a fresh native session exists, handoff uses the renderer’s
+          // history after the latest reconciled boundary.
+          continuity: continuityFor(
+            conversationId,
+            context,
+            this.runtimeStateStore.hasContextReset(conversationId),
+          ),
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ...(hasOnlyImageAttachments(conversationId, context, resourceContext)
@@ -1205,6 +1296,8 @@ export class AgentBridge {
         attempt.dispatch(kind, receipt())
         this.resumeDispatches.set(conversationId, attempt)
       }
+      signal.throwIfAborted()
+      this.finishRunPreparation(conversationId, preparation, true)
       await this.runtime.sendMessage(...args)
       if (attempt) {
         // A cancelled backend may also resolve its send without submitting.
@@ -1215,29 +1308,46 @@ export class AgentBridge {
     } catch (error) {
       attempt?.failed(error)
       replaySlot?.release()
-      if (dispatch && this.botRuns.get(conversationId) === runId)
+      const current = this.runtimeStateStore.getRun(conversationId, runId)
+      if (dispatch && !this.runCleanups.has(runKey) && this.botRuns.get(conversationId) === runId)
         this.botRuns.delete(conversationId)
-      if (workTaskRunId)
-        void this.workTaskHook
-          ?.finishRun({
-            runId: workTaskRunId,
-            failed: true,
+      if (
+        preparation.controller.signal.aborted ||
+        current?.status === 'cancelling' ||
+        current?.status === 'cancelled'
+      ) {
+        await this.finishCancellation(conversationId, runId)
+        throw sanitizedAgentError(error)
+      }
+      if (
+        context?.callerHandlesFailure &&
+        current?.status === 'running' &&
+        this.runsWithVisibleOutput.has(runKey)
+      ) {
+        await this.handleRuntimeEvent({
+          type: 'error',
+          conversationId,
+          runId,
+          data: {
+            type: 'error',
+            code: this.extractErrorCode(error) ?? 'runtime_error',
+            message: this.extractErrorMessage(error),
+          },
+        })
+      } else {
+        if (current?.status === 'running') {
+          this.failActiveBrowserTask(conversationId, error)
+          const terminal = await this.finishRun(conversationId, runId, 'failed', {
+            startRejected: !this.runsWithVisibleOutput.has(runKey),
+            code: this.extractErrorCode(error) ?? 'run_start_failed',
             message: this.extractErrorMessage(error),
           })
-          .catch((hookError) => console.warn('[AgentBridge] 能力运行收尾失败:', hookError))
-      this.failActiveBrowserTask(conversationId, error)
-      const terminal = await this.finishLocalRun(
-        conversationId,
-        runId,
-        preparation?.controller.signal.aborted ? 'cancelled' : 'failed',
-        {
-          code: this.extractErrorCode(error) ?? 'run_start_failed',
-          message: this.extractErrorMessage(error),
-        },
-      )
-      if (terminal) this.forwardRunStatus(terminal)
-      throw error
+          if (terminal) this.forwardRunStatus(terminal)
+        }
+        throw sanitizedAgentError(error)
+      }
     } finally {
+      this.runsWithVisibleOutput.delete(runKey)
       if (attempt && this.resumeDispatches.get(conversationId) === attempt)
         this.resumeDispatches.delete(conversationId)
       this.finishRunPreparation(conversationId, preparation)
@@ -1300,17 +1410,8 @@ export class AgentBridge {
         },
       })
     } catch (error) {
-      const terminal = await this.finishLocalRun(
-        input.conversationId,
-        input.runId,
-        preparation.controller.signal.aborted ? 'cancelled' : 'failed',
-        {
-          code: 'run_start_failed',
-          message: this.extractErrorMessage(error),
-        },
-      )
-      if (terminal) this.forwardRunStatus(terminal)
-      throw error
+      await this.finishRejectedOperation(input.conversationId, input.runId, preparation, error)
+      throw sanitizedAgentError(error)
     } finally {
       this.finishRunPreparation(input.conversationId, preparation)
     }
@@ -1452,10 +1553,8 @@ export class AgentBridge {
     const workspaceKey = payload.workspaceRef ? workspaceRefKey(payload.workspaceRef) : null
     const runId = payload.runId?.trim() || `compact-${randomUUID()}`
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
-    const preparation =
-      isOwnerConversationId(conversationId) || this.worktrees?.isBound(conversationId)
-        ? this.createRunPreparation(conversationId, runId)
-        : null
+    const preparation = this.createRunPreparation(conversationId, runId)
+    const { signal } = preparation.controller
     try {
       const startedRun = await this.runtimeStateStore.beginRun({
         conversationId,
@@ -1463,6 +1562,7 @@ export class AgentBridge {
         workspaceKey,
         permissionMode: this.permissionManager.getMode(),
       })
+      signal.throwIfAborted()
       this.turnSources.register(
         this.runtimeStateStore,
         startedRun,
@@ -1496,17 +1596,8 @@ export class AgentBridge {
         studioInstructions: STUDIO_INSTRUCTIONS,
       })
     } catch (error) {
-      const terminal = await this.finishLocalRun(
-        conversationId,
-        runId,
-        preparation?.controller.signal.aborted ? 'cancelled' : 'failed',
-        {
-          code: 'run_start_failed',
-          message: this.extractErrorMessage(error),
-        },
-      )
-      if (terminal) this.forwardRunStatus(terminal)
-      throw error
+      await this.finishRejectedOperation(conversationId, runId, preparation, error)
+      throw sanitizedAgentError(error)
     } finally {
       this.finishRunPreparation(conversationId, preparation)
     }
@@ -1577,7 +1668,7 @@ export class AgentBridge {
     try {
       await this.deps.playwrightBridge?.switchToPage(visibleTabId)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = this.extractErrorMessage(error)
       console.warn(`[AgentBridge] 同步可视浏览器页失败 tabId=${visibleTabId}:`, message)
     }
   }
@@ -1606,12 +1697,11 @@ export class AgentBridge {
 
   canAbortRun(conversationId: string, runId: string): boolean {
     // The ledger stays cancelling after a rejected abort. Only offer another
-    // attempt once the previous request and its persistence reservation have left.
+    // attempt once the previous request has settled.
     if (this.cancellingRuns.has(`${conversationId}\0${runId}`)) return false
     const preparation = this.preparingRuns.get(conversationId)
     if (preparation?.runId === runId) return !preparation.controller.signal.aborted
     return (
-      !this.runtime.hasCancellationReservation(conversationId, runId) &&
       this.runtime.getConversationIds().includes(conversationId) &&
       !this.cancellationError(conversationId, runId)
     )
@@ -1624,7 +1714,39 @@ export class AgentBridge {
       return 'cclink-agent HTTP/SSE 服务缺少按 request_id 精确取消接口；Studio 未把断开流伪装成取消完成'
   }
 
-  /** 精确取消指定 run；命令只发起取消，终态由 Runtime 结束确认后写入。 */
+  private async finishRejectedOperation(
+    conversationId: string,
+    runId: string,
+    preparation: AgentRunPreparation,
+    error: unknown,
+  ) {
+    const current = this.runtimeStateStore.getRun(conversationId, runId)
+    if (
+      preparation.controller.signal.aborted ||
+      current?.status === 'cancelling' ||
+      current?.status === 'cancelled'
+    )
+      return this.finishCancellation(conversationId, runId)
+    const terminal = await this.finishRun(conversationId, runId, 'failed', {
+      code: 'run_start_failed',
+      message: this.extractErrorMessage(error),
+    })
+    if (terminal) this.forwardRunStatus(terminal)
+  }
+
+  private async finishCancellation(conversationId: string, runId: string) {
+    const current = this.runtimeStateStore.getRun(conversationId, runId)
+    if (!current || current.status === 'cancelled') return
+    // For an active backend the first abort request already cancelled both.
+    if (this.preparingRuns.get(conversationId)?.runId === runId) {
+      this.permissionManager.cancelForRun(conversationId, runId)
+      this.cancelActiveBrowserTask(conversationId)
+    }
+    this.runtime.releaseCancellationReservation(conversationId, runId)
+    const terminal = await this.finishRun(conversationId, runId, 'cancelled')
+    if (terminal) this.forwardRunStatus(terminal)
+  }
+
   async abort(
     conversationId: string,
     runId: string,
@@ -1648,17 +1770,16 @@ export class AgentBridge {
     if (preparation?.runId === runId) {
       // Stop before awaiting persistence so a completed probe cannot launch a model turn.
       preparation.controller.abort(new Error('Agent 启动准备已取消'))
-      const cancelling = await this.runtimeStateStore.markCancelling(conversationId, runId)
-      if (cancelling) this.forwardRunStatus(cancelling)
-      const cancellation = preparation.done
-        .then(async () => {
-          const terminal = await this.finishLocalRun(conversationId, runId, 'cancelled')
-          if (terminal) this.forwardRunStatus(terminal)
-        })
-        .finally(() => {
-          if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
-        })
+      const cancellation = preparation.done.finally(() => {
+        if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
+      })
       this.cancellingRuns.set(key, cancellation)
+      const cancelling = await this.runtimeStateStore.markCancelling(conversationId, runId)
+      if (
+        cancelling?.status === 'cancelling' &&
+        this.getRunStatus(conversationId, runId)?.status === 'cancelling'
+      )
+        this.forwardRunStatus(cancelling)
       if (waitForCompletion) await cancellation
       return { accepted: true, run: cancelling }
     }
@@ -1666,48 +1787,62 @@ export class AgentBridge {
     if (error) return { accepted: false, run: existing, error }
 
     this.runtime.reserveCancellation(conversationId, runId)
-    let cancelling: AgentRuntimeRunRecord | null
-    try {
-      cancelling = await this.runtimeStateStore.markCancelling(conversationId, runId)
-    } catch (error) {
-      this.runtime.releaseCancellationReservation(conversationId, runId)
-      throw error
+    const marking = this.runtimeStateStore.markCancelling(conversationId, runId)
+    const cancellation = marking
+      .then(async (record) => {
+        const current = this.getRunStatus(conversationId, runId) ?? record
+        if (current?.status !== 'cancelling') {
+          this.runtime.releaseCancellationReservation(conversationId, runId)
+          return
+        }
+        if (existing.status === 'running') this.forwardRunStatus(current)
+        try {
+          await this.runtime.abort(conversationId, runId)
+        } catch (error) {
+          if (this.runtime.getStatus(conversationId).runId === runId) {
+            const restored = await this.runtimeStateStore.resumeAfterFailedAbort(
+              conversationId,
+              runId,
+              '停止失败，任务仍在运行，请重试。' + this.extractErrorMessage(error),
+            )
+            if (restored) this.forwardRunStatus(restored)
+            throw sanitizedAgentError(error)
+          }
+        }
+        if (this.getRunStatus(conversationId, runId)?.status !== 'cancelling') return
+        const terminal = await this.finishRun(conversationId, runId, 'cancelled')
+        if (terminal) this.forwardRunStatus(terminal)
+      })
+      .finally(() => {
+        if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
+      })
+    this.cancellingRuns.set(key, cancellation)
+    void cancellation.catch((error) => {
+      console.warn(
+        '[AgentBridge] run 取消尚未确认',
+        conversationId,
+        runId,
+        this.extractErrorMessage(error),
+      )
+    })
+    if (
+      existing.status === 'running' &&
+      this.getRunStatus(conversationId, runId)?.status === 'cancelling'
+    ) {
+      this.permissionManager.cancelForRun(conversationId, runId)
+      this.cancelActiveBrowserTask(conversationId)
     }
-    if (!cancelling) {
-      this.runtime.releaseCancellationReservation(conversationId, runId)
-      return { accepted: false, run: null, error: '未找到目标 Agent run' }
-    }
+    const record = await marking
+    const cancelling = this.getRunStatus(conversationId, runId) ?? record
+    if (!cancelling) return { accepted: false, run: null, error: '未找到目标 Agent run' }
     if (cancelling.status !== 'cancelling') {
-      this.runtime.releaseCancellationReservation(conversationId, runId)
       return {
         accepted: cancelling.status === 'cancelled',
         run: cancelling,
         error: cancelling.status === 'cancelled' ? undefined : '目标任务已自然结束',
       }
     }
-    this.permissionManager.cancelForRun(conversationId, runId)
-    this.cancelActiveBrowserTask(conversationId)
-    this.forwardRunStatus(cancelling)
-
-    if (!this.cancellingRuns.has(key)) {
-      const cancellation = this.runtime
-        .abort(conversationId, runId)
-        .then(async () => {
-          const terminal = await this.finishLocalRun(conversationId, runId, 'cancelled')
-          if (terminal) this.forwardRunStatus(terminal)
-        })
-        .finally(() => {
-          if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
-        })
-      this.cancellingRuns.set(key, cancellation)
-      void cancellation.catch((error) => {
-        console.warn(
-          `[AgentBridge] run 取消尚未确认 conversation=${conversationId} run=${runId}:`,
-          this.extractErrorMessage(error),
-        )
-      })
-    }
-    if (waitForCompletion) await this.cancellingRuns.get(key)
+    if (waitForCompletion) await cancellation
     return { accepted: true, run: cancelling }
   }
 
@@ -1736,6 +1871,7 @@ export class AgentBridge {
 
   /** 获取后端状态 */
   getStatus(conversationId = DEFAULT_CONVERSATION_ID): {
+    contextBoundary?: AgentRuntimeRunRecord['contextBoundary']
     connected: boolean
     busy: boolean
     runId: string | null
@@ -1756,6 +1892,7 @@ export class AgentBridge {
     const conversationConfiguration = this.getConversationConfiguration(conversationId)
     return {
       ...status,
+      ...this.runtimeStateStore.contextProjection(conversationId),
       busy: this.isBusy(conversationId),
       runId: status.runId ?? this.preparingRuns.get(conversationId)?.runId ?? active?.runId ?? null,
       permissionMode: active?.permissionMode,
@@ -1965,18 +2102,21 @@ export class AgentBridge {
           continue
         }
         check()
+        const binding = this.resolveRuntimeBinding(id, handoffBinding(target))
+        const config = this.configForBinding(id, binding)
         const oldSession = this.runtimeStateStore.getSession(id)
         await this.runtimeStateStore.clearSession(id)
         try {
           check()
         } catch (error) {
           if (oldSession) await this.runtimeStateStore.rememberSession(oldSession)
-          throw error
+          throw sanitizedAgentError(error)
         }
         this.sessionDiagnosticRefs.delete(this.runtime.getStatus(id).sessionId)
         this.trustedClaudeSessions.delete(id)
         this.runtime.resetSession(id)
-        const binding = this.bindConversationRuntime(id, handoffBinding(target))
+        this.runtime.bindConversationBackend(id, config)
+        this.conversationRuntimeBindings.set(id, binding)
         this.conversationWorkspaceKeys.set(id, key)
         if (request.quotaRunId) this.turnSources.handoff(id, request.quotaRunId)
         return {
@@ -1993,10 +2133,19 @@ export class AgentBridge {
 
   /** 重置会话 */
   resetSession(conversationId = DEFAULT_CONVERSATION_ID): void {
+    if (
+      this.preparingRuns.has(conversationId) ||
+      this.runtimeStateStore.hasActiveRuns(conversationId)
+    )
+      throw Error('Agent 当前 Thread 已有活动任务')
+    this.forgetNativeSession(conversationId)
+    this.persistSessionChange(this.runtimeStateStore.clearSession(conversationId))
+  }
+
+  private forgetNativeSession(conversationId: string) {
     const sessionId = this.runtime.getStatus(conversationId).sessionId
     this.sessionDiagnosticRefs.delete(sessionId)
     this.trustedClaudeSessions.delete(conversationId)
-    void this.runtimeStateStore.clearSession(conversationId)
     this.runtime.resetSession(conversationId)
   }
 
@@ -2015,7 +2164,7 @@ export class AgentBridge {
         this.manualPrediction.controller.abort()
       if (this.switching.has(conversationId)) throw Error('正在切换算力位')
       if (this.preparingRuns.has(conversationId))
-        throw new Error('Agent 正在启动，不能恢复或切换会话')
+        throw new Error('Agent 正在启动，不能切换或恢复会话')
       const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
       this.bindConversationConfiguration(conversationId, configuration)
       this.bindConversationSkills(conversationId, skills)
@@ -2169,7 +2318,7 @@ export class AgentBridge {
           // 不阻断收窄——工具表/allowedTools 仍按 browser 收窄，Agent 用当前活跃页
           console.warn(
             `[AgentBridge] switchToPage(${scope.instanceId}) 失败，降级用当前活跃页:`,
-            err.message,
+            this.extractErrorMessage(err),
           )
         })
     }
@@ -2221,16 +2370,13 @@ export class AgentBridge {
 
   /** 切换后端（使用存储的依赖） */
   switchBackend(config: BackendConfig, preserveSessions = true): void {
+    const affected = this.runtime.switchBackend(config, preserveSessions)
     if (!preserveSessions) {
-      for (const conversationId of this.runtime.getConversationIds()) {
-        // Changing the default Claude configuration does not reconfigure Codex
-        // backends, so their independently authenticated sessions remain valid.
-        if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') continue
+      for (const conversationId of affected) {
         this.trustedClaudeSessions.delete(conversationId)
-        void this.runtimeStateStore.clearSession(conversationId)
+        this.persistSessionChange(this.runtimeStateStore.clearSession(conversationId))
       }
     }
-    this.runtime.switchBackend(config, preserveSessions)
   }
 
   /** 根据 API 设置重新配置后端（用于设置变更时的热重载） */
@@ -2288,7 +2434,10 @@ export class AgentBridge {
       // runtime_owner_lost；这里仍发出停止信号，但不能让 will-quit 无限等待。
       await this.runtimeStateStore.flush()
       void this.runtime.destroy().catch((error) => {
-        console.warn('[AgentBridge] App 退出时 Runtime 后台清理未完成:', error)
+        console.warn(
+          '[AgentBridge] App 退出时 Runtime 后台清理未完成:',
+          this.extractErrorMessage(error),
+        )
       })
       await this.cclinkAgentService?.stop()
     } else {
@@ -2311,6 +2460,8 @@ export class AgentBridge {
     this.conversationWorkspaceKeys.clear()
     this.conversationFileScopes.clear()
     this.cancellingRuns.clear()
+    this.runCleanups.clear()
+    this.runsWithVisibleOutput.clear()
     this.claudeReplies.clear()
     this.trustedClaudeSessions.clear()
     this.unbindRunMode?.()
@@ -2505,7 +2656,19 @@ export class AgentBridge {
     }
   }
 
-  private handleRuntimeEvent(event: AgentRuntimeEvent): void {
+  private handleRuntimeEvent(event: AgentRuntimeEvent): void | Promise<void> {
+    if (event.type === 'error' || (event.type === 'complete' && this.isErrorResult(event.data))) {
+      const data: Record<string, unknown> =
+        typeof event.data === 'object' && event.data !== null ? { ...event.data } : {}
+      for (const key of ['message', 'result', 'error']) {
+        if (data[key] != null) data[key] = this.extractErrorMessage(data[key])
+      }
+      if (Array.isArray(data.errors))
+        data.errors = data.errors.map((item) => this.extractErrorMessage(item))
+      if (event.type === 'error' && !data.message)
+        data.message = data.error ?? this.extractErrorMessage(event.data)
+      event = { ...event, data }
+    }
     this.resumeDispatches.get(event.conversationId)?.event(event)
     const data = event.data as { type?: string; uuid?: string; parent_tool_use_id?: string } | null
     if (
@@ -2528,40 +2691,32 @@ export class AgentBridge {
       event.data !== null &&
       (event.data as { subtype?: unknown }).subtype === 'init'
     ) {
-      void this.rememberTrustedClaudeSession(event.conversationId)
+      this.persistSessionChange(this.rememberTrustedClaudeSession(event.conversationId))
     }
     if (event.type === 'error' && !this.runtime.getStatus(event.conversationId).sessionId) {
       this.trustedClaudeSessions.delete(event.conversationId)
-      void this.runtimeStateStore.clearSession(event.conversationId)
+      this.persistSessionChange(this.runtimeStateStore.clearSession(event.conversationId))
     }
-    if ((event.type === 'complete' || event.type === 'error') && event.runId)
-      void this.workTaskHook
-        ?.finishRun({ runId: event.runId, failed: event.type === 'error' })
-        .catch((error) => console.warn('[AgentBridge] 能力运行收尾失败:', error))
-    if (
-      event.conversationId !== this.predictionConversationId &&
-      (event.type === 'complete' || event.type === 'error') &&
-      event.runId
-    )
-      void this.runObserver
-        ?.afterRun({ runId: event.runId })
-        .catch((error) => console.warn('[AgentBridge] 运行后改动报告失败:', error))
     if ((event.type === 'complete' || event.type === 'error') && event.runId) {
       const tracked = this.runtimeStateStore.getRun(event.conversationId, event.runId)
       if (tracked) {
-        void this.persistAndDeliverTerminalEvent(event, tracked)
-        return
+        if (tracked.status !== 'running') return
+        if (
+          tracked.errorCode === 'abort_failed' &&
+          event.type === 'error' &&
+          this.extractErrorCode(event.data) === 'query_aborted'
+        )
+          return this.finishCancellation(event.conversationId, event.runId)
+        // complete/error clears activeRunId before the renderer sees the terminal
+        // status. Refresh the still-active reset projection first on a reloaded page.
+        if (tracked.contextReset) this.sendRunToRenderer(tracked)
+        return this.persistAndDeliverTerminalEvent(event)
       }
     }
     this.deliverRuntimeEvent(this.normalizeBrowserTerminalEvent(event))
   }
 
-  private async persistAndDeliverTerminalEvent(
-    event: AgentRuntimeEvent,
-    tracked: AgentRuntimeRunRecord,
-  ): Promise<void> {
-    // 取消流程独占 cancelled 终态，等待后端退出和在途工具排空。
-    if (tracked.status === 'cancelling') return
+  private async persistAndDeliverTerminalEvent(event: AgentRuntimeEvent): Promise<void> {
     const terminalEvent = this.normalizeBrowserTerminalEvent(event)
     let terminal: AgentRuntimeRunRecord | null = null
     try {
@@ -2588,7 +2743,7 @@ export class AgentBridge {
         nativeId
           ? { sessionId: source.sessionId, nativeId }
           : undefined
-      terminal = await this.finishLocalRun(
+      terminal = await this.finishRun(
         terminalEvent.conversationId,
         terminalEvent.runId!,
         failed ? 'failed' : 'succeeded',
@@ -2612,6 +2767,30 @@ export class AgentBridge {
   }
 
   private deliverRuntimeEvent(event: AgentRuntimeEvent): void {
+    const { type, runId, data, conversationId } = event
+    if (type === 'stream' && runId) {
+      const stream = data as {
+        type?: string
+        event?: {
+          type?: string
+          text?: string
+          content_block?: { type?: string; text?: string }
+          delta?: { type?: string; text?: string; thinking?: string }
+        }
+        message?: { content?: { type?: string; tool_use_id?: string }[] }
+      } | null
+      const event = stream?.event
+      if (
+        event?.type === 'tool' ||
+        ((event?.type === 'text-delta' || event?.type === 'thought-delta') && event.text) ||
+        (event?.type === 'content_block_delta' && (event.delta?.text || event.delta?.thinking)) ||
+        (event?.type === 'content_block_start' &&
+          (event.content_block?.type === 'tool_use' || event.content_block?.text)) ||
+        (stream?.type === 'user' &&
+          stream.message?.content?.some((b) => b.type === 'tool_result' && b.tool_use_id))
+      )
+        this.runsWithVisibleOutput.add(conversationId + '\0' + runId)
+    }
     for (const listener of this.runtimeListeners) listener(event)
     const taskId = this.resolveBrowserTaskIdForEvent(event)
     if (taskId && event.type !== 'complete' && event.type !== 'error') {
@@ -2710,10 +2889,7 @@ export class AgentBridge {
         status: this.isErrorResult(event.data) ? 'failed' : 'succeeded',
       })
       .catch((error) => {
-        console.warn(
-          '[AgentBridge] 记录 Agent 用量失败:',
-          error instanceof Error ? error.message : String(error),
-        )
+        console.warn('[AgentBridge] 记录 Agent 用量失败:', this.extractErrorMessage(error))
       })
   }
 
@@ -2957,9 +3133,9 @@ export class AgentBridge {
   }
 
   private extractErrorMessage(error: unknown): string {
-    if (error instanceof Error) return error.message
+    if (error instanceof Error) return unwrapRemoteIpcErrorMessage(error)
     if (typeof error === 'object' && error !== null && 'message' in error) {
-      return String((error as { message?: unknown }).message)
+      return unwrapRemoteIpcErrorMessage((error as { message?: unknown }).message)
     }
     if (
       typeof error === 'object' &&
@@ -2967,8 +3143,8 @@ export class AgentBridge {
       'result' in error &&
       typeof error.result === 'string'
     )
-      return error.result
-    return String(error)
+      return unwrapRemoteIpcErrorMessage(error.result)
+    return unwrapRemoteIpcErrorMessage(error)
   }
 
   private extractErrorCode(error: unknown): string | null {
@@ -3006,6 +3182,19 @@ export class AgentBridge {
               this.getConversationCompatibilityFingerprint(conversationId),
             conversationConfiguration: this.getConversationConfiguration(conversationId),
           }
+    // A retired session has no compatibility fingerprint. Automatic selection
+    // carries its actual fingerprint (or omits it when none is known).
+    if (type === 'system' && 'subtype' in payload && payload.subtype === 'runtime-selected') {
+      if (
+        data &&
+        typeof data === 'object' &&
+        'sessionCompatibilityFingerprint' in data &&
+        data.sessionCompatibilityFingerprint === null
+      )
+        payload.sessionCompatibilityFingerprint = null
+      else if (!payload.sessionCompatibilityFingerprint)
+        Reflect.deleteProperty(payload, 'sessionCompatibilityFingerprint')
+    }
     if (type === 'complete') {
       Reflect.deleteProperty(payload, 'branchTurnId')
       if (
@@ -3019,6 +3208,53 @@ export class AgentBridge {
     } else {
       this.mainWindow.webContents.send(agentIpcEvents.stream, payload)
     }
+  }
+
+  private resetPersistenceFailure(conversationId: string, runId: string, cancelled: boolean) {
+    const message = '记忆撤销未能写入磁盘，已在本次运行中阻止旧会话恢复。请检查磁盘后再重启。'
+    console.error('[AgentBridge]', message)
+    if (cancelled)
+      this.deliverRuntimeEvent({
+        type: 'stream',
+        conversationId,
+        runId,
+        data: { protocol: 'studio-agent-event-v1', event: { type: 'notice', text: message } },
+      })
+    return Error(message)
+  }
+
+  private async finishRun(...args: Parameters<AgentRuntimeStateStore['finishRun']>) {
+    const [conversationId, runId, status] = args
+    let terminal: AgentRuntimeRunRecord | null = null
+    try {
+      terminal = await this.finishLocalRun(...args)
+    } catch (error) {
+      // The store owns the transition before its persistence await. A failed
+      // snapshot must not lose the original result or skip paired completion.
+      console.error(
+        '[AgentBridge] 写入 run 终态失败',
+        conversationId,
+        runId,
+        this.extractErrorMessage(error),
+      )
+      terminal = this.runtimeStateStore.getRun(conversationId, runId)
+      if (terminal?.status !== status) throw sanitizedAgentError(error)
+      if (status === 'cancelled' && terminal.contextReset) {
+        const failure = this.resetPersistenceFailure(conversationId, runId, true)
+        this.forwardRunStatus(terminal)
+        throw failure
+      }
+    } finally {
+      if (terminal?.status === status) {
+        const key = conversationId + '\0' + runId
+        this.runsWithVisibleOutput.delete(key)
+        if (this.botRuns.get(conversationId) === runId) this.botRuns.delete(conversationId)
+        const cleanup = this.runCleanups.get(key)
+        this.runCleanups.delete(key)
+        cleanup?.(status !== 'succeeded', status === 'cancelled' ? '已取消' : terminal.errorMessage)
+      }
+    }
+    return terminal
   }
 
   private forwardRunStatus(run: AgentRuntimeRunRecord): void {
@@ -3040,8 +3276,15 @@ export class AgentBridge {
     } catch {
       // An observer must never break run forwarding.
     }
+    this.sendRunToRenderer(run)
+  }
+
+  private sendRunToRenderer(run: AgentRuntimeRunRecord) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-    this.mainWindow.webContents.send(agentIpcEvents.runStatus, run)
+    this.mainWindow.webContents.send(agentIpcEvents.runStatus, {
+      ...run,
+      ...this.runtimeStateStore.contextProjection(run.conversationId),
+    })
   }
 
   private resolveRestorableSessionId(
@@ -3073,6 +3316,12 @@ export class AgentBridge {
       runtime.kind !== 'acp' ||
       (isInteractiveAcp(runtime) &&
         (ordinaryAgentChat(conversationId) || !!this.managedWorker(conversationId)))
+    )
+  }
+
+  private persistSessionChange(change: Promise<void>) {
+    void change.catch((error) =>
+      console.error('[AgentBridge] 会话变更写入失败', this.extractErrorMessage(error)),
     )
   }
 
@@ -3122,10 +3371,9 @@ export class AgentBridge {
     return this.localClaudeProbe
   }
 
-  private bindConversationRuntime(
+  private resolveRuntimeBinding(
     conversationId: string,
     requestedBinding?: AgentRuntimeBinding,
-    preparationRunId?: string,
   ): AgentRuntimeBinding {
     let binding = normalizeAgentRuntimeBinding(
       requestedBinding ?? this.conversationRuntimeBindings.get(conversationId),
@@ -3154,6 +3402,64 @@ export class AgentBridge {
         binding = { ...binding, selection }
       }
     }
+    return binding
+  }
+  private configForBinding(conversationId: string, binding: AgentRuntimeBinding): BackendConfig {
+    return binding.kind === 'codex'
+      ? {
+          type: 'local-codex',
+          codex: {
+            getWorkspacePath: this.getWorkspacePath,
+            createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+            codexHome: codexHomeDirectory(),
+          },
+        }
+      : isOpenCode(binding)
+        ? {
+            type: 'local-opencode',
+            createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+            manager: this.deps.openCode,
+            selection: binding.selection,
+          }
+        : isAgy(binding)
+          ? ordinaryAgentChat(conversationId) || this.managedWorker(conversationId)
+            ? {
+                type: 'local-agy',
+                agy: { workspaceRoot: this.acpWorkspaceRoot, probeQuota: probeLocalAgy },
+              }
+            : {
+                type: 'local-acp',
+                acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
+              }
+          : binding.kind === 'claude-local'
+            ? {
+                type: 'local-claude-code',
+                claudeCode: {
+                  credentialMode: 'own-login',
+                  onRateLimit: this.deps.onLocalClaudeRateLimit,
+                  claudeCodePath: this.localClaudeStatus?.path ?? undefined,
+                  runtimeError: this.localClaudeStatus?.error,
+                  getWorkspacePath: this.getWorkspacePath,
+                  createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+                  hostContext: {
+                    hostName: 'CCLink Studio',
+                    mcpServerName: 'cclink_studio',
+                    androidControllerName: 'CCLink Studio',
+                  },
+                },
+              }
+            : this.buildBackendConfigFromCurrentAgent(
+                binding.kind === 'claude-code' ? binding.selection : undefined,
+              )
+  }
+
+  private bindConversationRuntime(
+    conversationId: string,
+    requestedBinding?: AgentRuntimeBinding,
+    preparationRunId?: string,
+  ): AgentRuntimeBinding {
+    const binding = this.resolveRuntimeBinding(conversationId, requestedBinding)
+    const current = this.conversationRuntimeBindings.get(conversationId)
     if (isRetiredRuntimeBinding(binding)) {
       // Retired (ADR 0028): keep the label for history, never start codex-acp.
       if (current && !agentRuntimeBindingsEqual(current, binding))
@@ -3164,7 +3470,7 @@ export class AgentBridge {
     if (isRetiredRuntimeBinding(current) && !this.runtimeStateStore.hasActiveRuns(conversationId)) {
       // Leaving a retired ACP conversation starts a fresh native session; nothing migrates.
       this.trustedClaudeSessions.delete(conversationId)
-      void this.runtimeStateStore.clearSession(conversationId)
+      this.persistSessionChange(this.runtimeStateStore.clearSession(conversationId))
       this.runtime.resetSession(conversationId)
     } else if (current && !agentRuntimeBindingsEqual(current, binding)) {
       const status = this.runtime.getStatus(conversationId)
@@ -3188,52 +3494,7 @@ export class AgentBridge {
     }
     this.runtime.bindConversationBackend(
       conversationId,
-      binding.kind === 'codex'
-        ? {
-            type: 'local-codex',
-            codex: {
-              getWorkspacePath: this.getWorkspacePath,
-              createUsageObserver: this.deps.usageLedgerService?.startModelRun,
-              codexHome: codexHomeDirectory(),
-            },
-          }
-        : isOpenCode(binding)
-          ? {
-              type: 'local-opencode',
-              createUsageObserver: this.deps.usageLedgerService?.startModelRun,
-              manager: this.deps.openCode,
-              selection: binding.selection,
-            }
-          : isAgy(binding)
-            ? ordinaryAgentChat(conversationId) || this.managedWorker(conversationId)
-              ? {
-                  type: 'local-agy',
-                  agy: { workspaceRoot: this.acpWorkspaceRoot, probeQuota: probeLocalAgy },
-                }
-              : {
-                  type: 'local-acp',
-                  acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
-                }
-            : binding.kind === 'claude-local'
-              ? {
-                  type: 'local-claude-code',
-                  claudeCode: {
-                    credentialMode: 'own-login',
-                    onRateLimit: this.deps.onLocalClaudeRateLimit,
-                    claudeCodePath: this.localClaudeStatus?.path ?? undefined,
-                    runtimeError: this.localClaudeStatus?.error,
-                    getWorkspacePath: this.getWorkspacePath,
-                    createUsageObserver: this.deps.usageLedgerService?.startModelRun,
-                    hostContext: {
-                      hostName: 'CCLink Studio',
-                      mcpServerName: 'cclink_studio',
-                      androidControllerName: 'CCLink Studio',
-                    },
-                  },
-                }
-              : this.buildBackendConfigFromCurrentAgent(
-                  binding.kind === 'claude-code' ? binding.selection : undefined,
-                ),
+      this.configForBinding(conversationId, binding),
     )
     this.conversationRuntimeBindings.set(conversationId, binding)
     return binding

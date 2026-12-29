@@ -1,4 +1,5 @@
 // Real Studio + original CodexHost. Disposable profiles only, no login or model turn.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { once } from 'node:events'
 import WebSocket from 'ws'
 import assert from 'node:assert/strict'
@@ -113,11 +114,7 @@ supports_websockets=false
     }, ref)
   }
   await openProject(cwd)
-  const button = page
-    .locator('.activity-grid')
-    .first()
-    .getByRole('button', { name: '终端', exact: true })
-  await button.waitFor()
+  await page.locator('.cap-select-btn').waitFor()
   async function waitForState(check, arg) {
     const deadline = Date.now() + 16000
     do {
@@ -146,7 +143,7 @@ supports_websockets=false
       return { id: tab.terminal.sessionId, tabId: tab.id }
     })
   }
-  await button.click()
+  await selectCapability(page, '终端')
   const first = await ready()
   console.log('PASS sidebar opens CodexHost terminal')
   await page.locator('.xterm-screen').click()
@@ -261,7 +258,7 @@ supports_websockets=false
   console.log('PASS close, exit, retained tab and terminal draft cleanup')
   async function pendingTab() {
     await app.fixture('scenario:hold-environment')
-    await button.click()
+    await selectCapability(page, '终端')
     await app.fixture('scenario:environment-pending')
     assert.equal((await drafts()).length, 1)
     return page.evaluate(async () => {
@@ -289,7 +286,7 @@ supports_websockets=false
   await page.locator('.codexhost-terminal-access[data-access=error]').waitFor()
   assert.equal((await drafts()).length, 0)
   console.log('PASS background startup failure reaches the original tab and stays final')
-  await button.click()
+  await selectCapability(page, '终端')
   const third = await ready()
   const [{ sessionId }] = await drafts()
   const [{ id: terminalId }] = await rpc('terminal/list', { sessionId })

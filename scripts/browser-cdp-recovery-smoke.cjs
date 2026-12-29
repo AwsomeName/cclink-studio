@@ -136,7 +136,7 @@ async function main() {
   const back = renderer.getByRole('button', { name: '返回工作台', exact: true })
   await back.click({ timeout: 10_000 }).catch(() => undefined)
   // Without a project the conversation fills the workbench, so pages are created from the sidebar.
-  await renderer.getByRole('button', { name: '浏览器', exact: true }).click()
+  await (await import('./sidebar-entry-lib.mjs')).selectCapability(renderer, '浏览器')
   // The empty browser panel creates the first tab itself.
   await renderer.locator('.browser-new-tab').waitFor({ state: 'visible' })
   const activeTab = renderer.locator('.tab.active[data-workbench-tab-id]')

@@ -6,10 +6,14 @@
 >
 > 当前产品事实源：`docs/features/scheduled-tasks.md`
 >
-> 工程方案：`docs/features/scheduled-task-git-sharing-development-plan.md`
+> [共享定义编解码](../../src/main/scheduled-task/scheduled-task-storage-codec.ts)
 >
 > 架构约束：`docs/architecture.md`、`docs/features/workspace-system.md`、
 > `docs/features/git-source-control.md`
+
+## V2 可移植存储与冲突恢复规则
+
+[存储编解码](../../src/main/scheduled-task/scheduled-task-storage-codec.ts)管理可移植定义，本机另存启用状态与运行历史。新设备先核对资源映射和权限，禁止从远端仓库继承本机凭证和自动执行授权。发现同一任务 revision 或内容摘要不符、重复定义、合并冲突时停止覆盖，保留两侧，人工处理后重新读取。物理双机需分别验证启停、变更、删除与冲突恢复。
 
 ## 1. 结论
 

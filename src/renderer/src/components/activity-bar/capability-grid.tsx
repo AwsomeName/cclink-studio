@@ -1,6 +1,7 @@
-import React, { useRef, useEffect, useId, useLayoutEffect, useState } from 'react'
+import React, { useRef, useId, useState } from 'react'
 import { FloatingSurface } from '../common/FloatingSurface'
 import {
+  IconCheck,
   IconSearch,
   IconPlus,
   IconClose,
@@ -9,7 +10,7 @@ import {
   IconChevronDown,
   IconChevronRight,
 } from '../common/Icons'
-import { ActivityProjectsIcon } from './activity-bar-icons'
+import { ActivityHomeIcon, ActivityProjectsIcon } from './activity-bar-icons'
 import { ActivityButton } from './activity-entry'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -24,110 +25,6 @@ import {
 import { CreateCapability } from './create-capability'
 import './capability-grid.css'
 
-// A taller panel can clamp scrollTop, even to zero. Restore just that lost
-// distance on expansion, never a previous panel or a later user scroll.
-function useShortcutFold(grid: React.RefObject<HTMLDivElement | null>) {
-  const [folded, setFolded] = useState(false)
-  const saved = useRef<{ node: WeakRef<HTMLElement>; top: number; clamped: number }[]>([])
-  useLayoutEffect(() => {
-    if (folded) {
-      saved.current = saved.current.filter((entry) => {
-        entry.clamped = entry.node.deref()?.scrollTop ?? entry.top
-        return entry.clamped < entry.top
-      })
-    } else {
-      for (const { node, top, clamped } of saved.current) {
-        const el = node.deref()
-        if (el?.isConnected && el.scrollTop === clamped) el.scrollTop = top
-      }
-      saved.current = []
-    }
-  }, [folded])
-  function toggle() {
-    if (!folded) {
-      const shell = grid.current?.closest('.workspace-sidebar-shell')
-      const regions = shell?.querySelectorAll<HTMLElement>('.activity-panel, .activity-below')
-      regions?.forEach((region) => {
-        for (const el of [region, ...region.querySelectorAll<HTMLElement>('*')]) {
-          if (el.scrollTop > 0)
-            saved.current.push({ node: new WeakRef(el), top: el.scrollTop, clamped: 0 })
-        }
-      })
-    }
-    setFolded(!folded)
-  }
-  return { folded, toggle }
-}
-
-function ActivityGrid({
-  children,
-  className,
-  label,
-  id,
-  hidden,
-  gridRef: ref,
-}: {
-  children: React.ReactNode
-  className: string
-  label: string
-  id: string
-  hidden: boolean
-  gridRef: React.RefObject<HTMLDivElement | null>
-}) {
-  useEffect(() => {
-    const grid = ref.current
-    if (!grid?.classList.contains('project-grid')) return
-    // Custom homepages scroll the whole activity bar. Spaces with a calendar or
-    // company shortcuts scroll only their grid.
-    const viewport = grid.classList.contains('custom-project-grid')
-      ? grid.closest<HTMLElement>('.activity-bar')
-      : grid
-    if (!viewport) return
-    // The sticky navigation header covers the top of a viewport that scrolls as a whole.
-    const header = viewport === grid ? null : (grid.previousElementSibling as HTMLElement | null)
-    // Follow the selected tile on reflow without scrolling the whole sidebar or
-    // fighting manual scrolling. An open menu keeps its trigger in view.
-    const reveal = () => {
-      if (grid.hidden) return
-      if (viewport.scrollHeight <= viewport.clientHeight || !viewport.clientHeight) return
-      const tile = grid.querySelector('[aria-expanded="true"]') ?? grid.querySelector('.active')
-      if (!tile) return
-      const box = viewport.getBoundingClientRect()
-      const top = box.top + (header?.offsetHeight ?? 0)
-      const item = tile.getBoundingClientRect()
-      if (item.top < top) viewport.scrollTop += item.top - top
-      else if (item.bottom > box.bottom) viewport.scrollTop += item.bottom - box.bottom
-    }
-    const resize = new ResizeObserver(reveal)
-    resize.observe(grid)
-    if (viewport !== grid) resize.observe(viewport)
-    const changes = new MutationObserver((records) => {
-      // Updating a count or a waiting dot must not undo a user's scroll.
-      if (
-        records.some(
-          ({ target, type }) =>
-            target === grid || (type === 'attributes' && target.parentElement === grid),
-        )
-      )
-        reveal()
-    })
-    changes.observe(grid, {
-      childList: true,
-      subtree: true,
-      attributeFilter: ['class', 'aria-expanded'],
-    })
-    return () => {
-      resize.disconnect()
-      changes.disconnect()
-    }
-  }, [className, ref])
-  return (
-    <div ref={ref} id={id} className={className} role="group" aria-label={label} hidden={hidden}>
-      {children}
-    </div>
-  )
-}
-
 export interface Capability extends Placement {
   label: string
   short?: string
@@ -140,14 +37,14 @@ export interface Capability extends Placement {
   unfinished?: number
   waiting?: number
   pending?: { path: string; title: string; open: () => void }[]
-  open: (fromMenu: boolean) => void
+  actionOnly?: boolean
+  open: () => void
 }
 interface Props {
   entries: Capability[]
-  /** Panels opened outside the directory can still name the folded row. */
-  currentPanel?: Pick<Capability, 'label' | 'Icon'>
-  className: string
-  label?: string
+  openDefault: () => void
+  defaultHint: string
+  terminalActive?: boolean
   root?: string
   note?: string
   retry?: () => void
@@ -171,9 +68,9 @@ export function CapabilityGrid(props: Props) {
 }
 function Directory({
   entries,
-  currentPanel,
-  className,
-  label = '项目功能',
+  openDefault,
+  defaultHint,
+  terminalActive,
   root,
   generation,
   note,
@@ -181,11 +78,21 @@ function Directory({
 }: Props & { generation: number }) {
   const saved = useUIStore((s) => s.capabilities)
   const layout = hasDiarySchedule(entries) ? diaryScheduleLayout(saved) : saved
-  const { pinned, others, movable } = layoutEntries(entries, layout)
-  const [open, setOpen] = useState(false)
-  const gridId = useId()
-  const grid = useRef<HTMLDivElement>(null)
-  const { folded, toggle } = useShortcutFold(grid)
+  const home: Capability = {
+    id: 'default',
+    label: '默认能力',
+    hint: defaultHint,
+    Icon: ActivityHomeIcon,
+    locked: true,
+    open: openDefault,
+  }
+  const { pinned, others, movable } = layoutEntries([home, ...entries], layout)
+  const [layer, setLayer] = useState<'select' | 'all' | null>(null)
+  const open = layer === 'all'
+  const selecting = layer === 'select'
+  const listId = useId()
+  const selector = useRef<HTMLButtonElement>(null)
+  const initial = useRef<HTMLButtonElement>(null)
   const [query, search] = useState('')
   const [create, setCreate] = useState<string | null>(null)
   const [dragging, drag] = useState<string | null>(null)
@@ -194,18 +101,52 @@ function Directory({
   const input = useRef<HTMLInputElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const ids = movable.map((e) => e.id)
-  const current = others.find((e) => e.active)
-  // A panel fills the sidebar below, so it names the folded row before an active tab does.
+  // Opening a terminal replaces the active tab, but is not a capability change.
+  const [terminalOrigin, setTerminalOrigin] = useState<string>()
   const shown =
-    currentPanel ?? entries.find((e) => e.active && e.panel) ?? entries.find((e) => e.active)
-  const ShownIcon = shown?.Icon ?? ActivityProjectsIcon
-  // Folding also hides the badges of pinned entries; count them on the directory button.
-  const waiting = (folded ? entries : others).filter((e) => e.waiting)
-  const count = waiting.reduce((sum, e) => sum + (e.waiting ?? 0), 0)
+    entries.find((item) => item.active) ??
+    (terminalActive ? entries.find((item) => item.id === terminalOrigin) : undefined) ??
+    home
+  const current = others.includes(shown) ? shown : undefined
+  const waiting = entries.filter((item) => !item.reason && item.pending?.length)
+  const count = (items: Capability[]) =>
+    items.reduce((sum, item) => sum + (item.reason ? 0 : (item.waiting ?? 0)), 0)
   function close() {
-    setOpen(false)
+    setLayer(null)
     search('')
-    anchor.current?.focus()
+    drag(null)
+    over(null)
+    ;(selecting ? selector : anchor).current?.focus({ preventScroll: true })
+  }
+  function trigger(name: 'select' | 'all') {
+    const show = () => {
+      search('')
+      setLayer(name)
+    }
+    return {
+      'aria-expanded': layer === name,
+      onClick: () => (layer === name ? close() : show()),
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault()
+          show()
+        }
+      },
+    }
+  }
+  function navigate(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.nativeEvent.isComposing || e.altKey) return
+    const enter = e.target === input.current && e.key === 'Enter'
+    if (!enter && !['ArrowUp', 'ArrowDown'].includes(e.key)) return
+    const buttons = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-capability]:not(:disabled)'),
+    )
+    if (!buttons.length) return
+    e.preventDefault()
+    if (enter) return buttons[0].click()
+    const index = buttons.indexOf(e.target as HTMLButtonElement)
+    const next = e.key === 'ArrowDown' ? index + 1 : (index < 0 ? 0 : index) - 1
+    buttons[(next + buttons.length) % buttons.length].focus()
   }
   function move(from: string, to: string) {
     if (generation !== useWorkspaceStore.getState().generation) return
@@ -241,18 +182,24 @@ function Directory({
       'data-drop': target === item.id || undefined,
     }
   }
-  function tile(item: Capability, fromMenu = false, fixed = true) {
-    const { id, Icon, label, short, locked, active, waiting = 0 } = item
+  function tile(item: Capability, fixed: boolean) {
+    const { id, Icon, label, locked, waiting = 0 } = item
+    const active = shown === item
     return (
       <ActivityButton
         key={id}
         data-capability={id}
+        data-pinned={fixed}
         Icon={Icon}
-        label={fromMenu ? label : (short ?? label)}
+        label={label}
+        ref={selecting && item === (shown.reason ? home : shown) ? initial : undefined}
+        className={locked ? 'cap-locked' : ''}
+        role={selecting ? 'option' : undefined}
+        aria-selected={selecting ? active : undefined}
         aria-label={label}
         active={active}
-        aria-pressed={!!active}
-        aria-current={active && !item.panel ? 'page' : undefined}
+        aria-pressed={selecting ? undefined : active}
+        aria-current={!selecting && active && !item.panel ? 'page' : undefined}
         disabled={!!item.reason}
         title={item.reason || item.hint || label}
         contextTarget={
@@ -276,33 +223,43 @@ function Directory({
         }
         onClick={() => {
           if (generation !== useWorkspaceStore.getState().generation) return
-          if (fromMenu) close()
-          item.open(fromMenu)
+          close()
+          setTerminalOrigin(item.actionOnly ? shown.id : undefined)
+          item.open()
         }}
-        {...(!fromMenu ? sortable(item) : {})}
       >
         {item.badge}
-        {fromMenu && item.unfinished ? <small>{item.unfinished} 未完成</small> : null}
-        {waitBadge(waiting, label)}
+        {selecting && item === home && <small className="cap-description">{defaultHint}</small>}
+        {item.reason ? (
+          <small>{item.reason}</small>
+        ) : (
+          <>
+            {!selecting && locked && <small>常驻</small>}
+            {!selecting && item.unfinished ? <small>{item.unfinished} 未完成</small> : null}
+            {!item.badge && waitBadge(waiting, label)}
+            {selecting && item.actionOnly && <small>{item.hint}</small>}
+            {selecting && active && <IconCheck size={14} />}
+          </>
+        )}
       </ActivityButton>
     )
   }
   function group(list: Capability[], fixed: boolean) {
     const q = query.trim().toLowerCase()
     const found = list.filter(
-      (e) => !q || [e.label, e.short].some((n) => n?.toLowerCase().includes(q)),
+      (e) => !q || [e.label, e.short, e.hint].some((n) => n?.toLowerCase().includes(q)),
     )
     if (!found.length) return null
     return (
       <section>
         <div className="cap-section">
           <b>
-            {fixed ? '已固定常用' : '未固定'} ({found.length})
+            {fixed ? '常驻列表清单' : '未加入常驻'} ({found.length})
           </b>
           <span>{fixed ? '拖动或用方向键排序' : '点名称临时打开'}</span>
         </div>
         {found.map((item) => {
-          const { id, locked, Icon, label } = item
+          const { id, locked, label } = item
           const i = ids.indexOf(id)
           const sort = fixed && !locked && !q
           const step = (amount: number) => {
@@ -312,7 +269,7 @@ function Directory({
             <div
               key={id}
               className="cap-row"
-              data-active={item.active}
+              data-active={item === shown}
               {...(sort ? sortable(item) : {})}
               onKeyDown={(e) => {
                 if (
@@ -339,31 +296,7 @@ function Directory({
               ) : (
                 <span className="cap-gap" />
               )}
-              {locked ? (
-                <button
-                  className="cap-locked"
-                  disabled={!!item.reason}
-                  title={item.reason || item.hint || label}
-                  onClick={() => {
-                    if (generation !== useWorkspaceStore.getState().generation) return
-                    close()
-                    if (folded) return item.open(true)
-                    const direct = grid.current?.querySelector<HTMLButtonElement>(
-                      `[data-capability="${id}"]`,
-                    )
-                    if (!direct) return
-                    direct.focus()
-                    if (id !== 'handoffs') direct.click()
-                  }}
-                >
-                  <Icon size={16} />
-                  {label}
-                  <small>{item.reason || (id === 'handoffs' ? '顶部直达' : '常驻')}</small>
-                </button>
-              ) : (
-                tile(item, true, fixed)
-              )}
-              {!locked && item.reason && <small title={item.reason}>{item.reason}</small>}
+              {tile(item, fixed)}
               {sort && (
                 <>
                   <button
@@ -389,7 +322,7 @@ function Directory({
                   className="cap-pin"
                   aria-label={(fixed ? '移出常用：' : '固定到常用：') + label}
                   aria-pressed={fixed}
-                  title={fixed ? '移出常用区' : '固定到常用区'}
+                  title={fixed ? '移出常驻列表' : '加入常驻列表'}
                   disabled={!fixed && !!item.reason}
                   onClick={() => {
                     if (generation !== useWorkspaceStore.getState().generation) return
@@ -414,44 +347,35 @@ function Directory({
   }
   return (
     <>
-      <div className="activity-nav" data-collapsed={folded || undefined}>
+      <div className="activity-nav">
         <button
           type="button"
-          className="activity-nav-toggle"
-          aria-expanded={!folded}
-          aria-controls={gridId}
-          title={folded ? '展开导航 · ' + (shown?.label ?? label) : '收起导航'}
-          onClick={toggle}
+          className="cap-select-btn"
+          ref={selector}
+          aria-label={'当前能力：' + shown.label}
+          aria-haspopup="listbox"
+          aria-controls={selecting ? listId : undefined}
+          title={'当前能力：' + shown.label + '（点击切换能力）'}
+          {...trigger('select')}
         >
-          {folded ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
-          {folded && (
-            <>
-              <ShownIcon size={16} />
-              <span className="activity-nav-current">{shown?.label ?? label}</span>
-            </>
-          )}
-          <span className="activity-nav-action">{folded ? '展开导航' : '收起导航'}</span>
+          <shown.Icon size={16} />
+          <span className="activity-nav-current">{shown.label}</span>
+          {waitBadge(count(pinned.filter((item) => item !== shown)), '常驻能力')}
+          <IconChevronDown size={14} />
         </button>
         <button
           type="button"
           aria-label="全部"
           ref={anchor}
-          title={current ? '全部 · ' + current.label : '全部能力与管理'}
+          title="管理常驻列表清单与查看全部能力"
           aria-pressed={!!current}
-          aria-expanded={open}
           aria-haspopup="dialog"
           className={'activity-bar-icon activity-all' + (current ? ' active' : '')}
-          onClick={() => (open ? close() : setOpen(true))}
-          onKeyDown={(e) => {
-            if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
-              e.preventDefault()
-              setOpen(true)
-            }
-          }}
+          {...trigger('all')}
         >
           <ActivityProjectsIcon size={16} />
           <span className="activity-bar-label">全部</span>
-          {waitBadge(count, '隐藏的能力')}
+          {waitBadge(count(others), '未加入常驻的能力')}
           {retry && (
             <span
               className="cap-error"
@@ -462,9 +386,38 @@ function Directory({
           )}
         </button>
       </div>
-      <ActivityGrid className={className} label={label} id={gridId} hidden={folded} gridRef={grid}>
-        {pinned.map((e) => tile(e))}
-      </ActivityGrid>
+      <FloatingSurface
+        anchorRef={selector}
+        alignToParent
+        matchAnchorWidth
+        placement="bottom-start"
+        gap={2}
+        viewportPadding={6}
+        open={selecting}
+        onRequestClose={close}
+        initialFocusRef={initial}
+        className="activity-popup cap-select-menu"
+        style={{ zIndex: 9990, maxHeight: 'min(440px, calc(100vh - 110px))' }}
+      >
+        <div role="listbox" id={listId} aria-label="常驻能力列表" onKeyDown={navigate}>
+          {tile(home, true)}
+          <div className="cap-section">
+            <span>常驻能力列表 ({pinned.length - 1})</span>
+            <span>点击切换</span>
+          </div>
+          {pinned.slice(1).map((item) => tile(item, true))}
+          {current && (
+            <>
+              <div className="cap-section">当前临时打开</div>
+              {tile(current, false)}
+            </>
+          )}
+        </div>
+        <button className="cap-manage" onClick={() => setLayer('all')}>
+          从「全部」调整常驻列表清单…
+          <IconChevronRight size={14} />
+        </button>
+      </FloatingSurface>
       <FloatingSurface
         anchorRef={anchor}
         alignToParent
@@ -482,29 +435,7 @@ function Directory({
           ref={menu}
           role="group"
           aria-label="全部能力"
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return
-            const buttons = Array.from(
-              menu.current!.querySelectorAll<HTMLButtonElement>(
-                '.cap-row :is(.activity-bar-icon,.cap-locked):not(:disabled)',
-              ),
-            )
-            if (e.target === input.current && e.key === 'Enter') {
-              e.preventDefault()
-              buttons[0]?.click()
-              return
-            }
-            if (e.altKey || !['ArrowUp', 'ArrowDown'].includes(e.key) || !buttons.length) return
-            e.preventDefault()
-            const i = buttons.indexOf(e.target as HTMLButtonElement)
-            buttons[
-              i < 0
-                ? e.key === 'ArrowDown'
-                  ? 0
-                  : buttons.length - 1
-                : (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-            ].focus()
-          }}
+          onKeyDown={navigate}
         >
           <header>
             <label>
@@ -584,7 +515,7 @@ function Directory({
             )}
           </div>
           <footer>
-            <span>布局仅作用于当前工作空间</span>
+            <span>常驻清单仅作用于当前工作空间</span>
             <button
               onClick={() => {
                 useUIStore.getState().setCapabilityLayout(defaultCapabilities())
@@ -601,7 +532,7 @@ function Directory({
         <CreateCapability
           root={root}
           initial={create}
-          names={entries.flatMap((e) => [e.label, e.short ?? e.label])}
+          names={[home, ...entries].flatMap((e) => [e.label, e.short ?? e.label])}
           close={() => setCreate(null)}
         />
       )}

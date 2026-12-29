@@ -15,6 +15,8 @@ import type { AgentSkillRef } from '../../shared/agent-skill'
 import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 
 export interface AgentSendMessageContext {
+  /** Failure is shown by the initiating IPC or external-run receipt. */
+  callerHandlesFailure?: boolean
   /** Main-issued only for an interactive message from the local workbench. */
   interactiveLocalMessage?: true
   resendOf?: string

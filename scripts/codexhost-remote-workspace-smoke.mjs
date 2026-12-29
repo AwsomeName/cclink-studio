@@ -4,6 +4,7 @@
 // a folder symlink `dirlink` and a file symlink `filelink` that both point outside of it.
 // The token is read from CH_DATA/web/auth.json into the disposable profile and never printed.
 // Screenshots go to argv[2].
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
@@ -105,7 +106,7 @@ try {
   await search.fill(project)
   await page.getByRole('button', { name: '检查并打开' }).click()
   await page.getByText('CodexHost · Acceptance Mac · proj').first().waitFor()
-  await page.getByRole('button', { name: /^文件/ }).first().click()
+  await selectCapability(page, '文件')
   const tree = page.locator('.remote-file-tree')
   await tree.locator('.remote-tree-row', { hasText: 'README.md' }).waitFor()
   assert.equal(await page.locator('.activity-bar .activity-all').count(), 1)

@@ -5,6 +5,7 @@
 //
 //   pnpm exec electron-vite build --outDir .cache/diary-build
 //   node scripts/markdown-table-acceptance.mjs [evidenceDir]
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -152,7 +153,7 @@ async function openTable() {
       .isVisible()
       .catch(() => false))
   )
-    await page.getByRole('button', { name: '文件', exact: true }).first().click()
+    await selectCapability(page, '文件')
   await page.locator('.file-tree-name').getByText('table.md', { exact: true }).click()
   await page.locator('.tiptap[contenteditable="true"] table').waitFor()
   await sleep(500)

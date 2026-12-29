@@ -50,15 +50,15 @@
   - `src/main/agent-host/cclink-agent-host-service.ts:285-291`：注释明确指出：`"Online as" only confirms IM login. The remote list depends on the separate presence report`——即便远端 Agent 实际在跑且已登录 IM，只要云端 presence 心跳上报失败，`getPairedAgents` 也会报离线，而 Studio 给不出任何排查线索。
   - 对比同页 CodexHost：`src/renderer/src/components/settings/compute-slots/compute-slots-view.ts:19-31` 区分了 11 种节点状态（`not-probed`、`online`、`probing`、`offline`、`unreachable`、`timeout`、`not-ready`、`auth-failed`、`host-key-failed`、`incompatible`、`degraded`），并在 `CodexHostHostsPanel.tsx:321-340` 展示明确错误原因 `detail` 与逐步 `diagnostics`。
 
-### P0-3：同名设备（`appledeMacBook-Pro.local` 出现两次）肉眼完全无法区分，也无法改名或查看详情
+### P0-3：同名设备（`demo-host-001.local` 出现两次）肉眼完全无法区分，也无法改名或查看详情
 
-- **截图现象**：列表中出现两台名称完全相同的 `appledeMacBook-Pro.local`，副标题也完全相同（`appledeMacBook-Pro.local · 离线`），没有任何区分字段，也没有改名或详情入口。
+- **截图现象**：列表中出现两台名称完全相同的 `demo-host-001.local`，副标题也完全相同（`demo-host-001.local · 离线`），没有任何区分字段，也没有改名或详情入口。
 - **用户想做什么做不到**：
   - 分辨哪一条是当前在用的这台 Mac、哪一条是重装/重置后残留的旧记录；
   - 给常用主机起可读备注名（如“公司 MacBook Pro”“家里台式机”），而不是满屏 `.local` 主机名；
   - 查看 `agent_id`、操作系统、Agent 版本、最近在线时间、已打开的工作空间等基础元信息。
 - **代码证据**：
-  - `src/main/cclink-remote/cclink-remote-service.ts:426-427`：`name` 默认回退到 `hostname`，`hostname` 也回退到 `name`，导致两行文字经常完全重复（例如主标题 `appledeMacBook-Pro.local`，次标题又是 `appledeMacBook-Pro.local · 离线`）。
+  - `src/main/cclink-remote/cclink-remote-service.ts:426-427`：`name` 默认回退到 `hostname`，`hostname` 也回退到 `name`，导致两行文字经常完全重复（例如主标题 `demo-host-001.local`，次标题又是 `demo-host-001.local · 离线`）。
   - `src/renderer/src/features/cclink-remote/CclinkPanel.tsx:213-218`：未展示 `server.id` 尾码、`server.os`、`server.lastSeen`、`server.agentVersion`（对比 `CclinkPairingDialog.tsx:231-244` 反而展示了 `hostname`、`os`、`connecting` 和 `server.id.slice(-8)`——连同一功能域内部的两个组件展示标准都不一致）。
   - 全仓库**未找到** CCLink 主机改名或主机详情面板实现。
 
@@ -66,7 +66,7 @@
 
 - **截图现象**：同一个 `.rd-card` 里，上方通栏叫“已配对设备”，下方左右两栏分别是“我连接其他电脑”和“允许远程访问本机”。用户看一眼根本分不清：
   1. 上面 6 台是“我能控制的电脑”，还是“控制过我的手机/电脑”，还是两者混在一起？
-  2. 列表里的 `appledeMacBook-Pro.local` 是不是我此刻正在用的这台电脑？
+  2. 列表里的 `demo-host-001.local` 是不是我此刻正在用的这台电脑？
   3. 如果我开启右下角“允许远程访问本机”，谁能控制我？怎么查看和撤销？
 - **用户想做什么做不到**：
   - 清楚区分“出站（我控别人）”和“入站（别人控我）”两个权限方向；
@@ -159,7 +159,7 @@
   - 全仓库通过 `callCclinkCloud` 调用的云接口仅 5 个：`desktopSendSmsCode`、`desktopLoginByPhone`、`desktopRefresh`、`generateSetupCode`、`getPairedAgents`。
   - **未找到**任何删除主机、解除配对、吊销授权、重命名主机、查询主机离线原因或查询被控端已授权客户端的云接口或 TIM 协议。
 
-### 3. 重复设备（如两台 `appledeMacBook-Pro.local`）的成因分析
+### 3. 重复设备（如两台 `demo-host-001.local`）的成因分析
 
 - **Studio 侧已证事实**：
   - `cclink-remote-service.ts:421-438` 以 `agent_id` 为唯一键存入 `Map`，不对 `hostname` 做合并；`name` 缺失时回退为 `hostname`。因此只要云端返回两条不同 `agent_id`、相同 `hostname` 的记录，Studio 就会原样展示为两条肉眼一模一样的行。
@@ -213,7 +213,7 @@
 2. **核心区块一：我连接的远程主机（出站 / 控制端视角）**
    - 这是用户最常管理的对象：**所有我能打开项目、发起对话的远程电脑**。
    - **默认建议统一展示 CodexHost 与 CCLink 主机**（支持按 `全部 / CodexHost / CCLink` 和 `全部 / 在线 / 离线异常` 筛选）；CCLink 账号状态收为该区块内的一条轻量状态条（未登录时只占一行，不干扰免登录用户；已登录时显示 `CCLink · 尾号 XXXX`、实时连接状态、设备名额与带确认弹窗的退出入口）。
-   - 如果检测到多条同名主机（如两台 `appledeMacBook-Pro.local`），在列表上方给出非阻断提示条，引导用户按设备 ID 尾码与最近在线时间甄别并清理旧记录。
+   - 如果检测到多条同名主机（如两台 `demo-host-001.local`），在列表上方给出非阻断提示条，引导用户按设备 ID 尾码与最近在线时间甄别并清理旧记录。
    - *备选方案*：若用户更倾向协议物理分区（上 CodexHost、下 CCLink），也必须让两个区**共用完全同一套 `HostCard` 组件、状态徽章、详情展开与操作模型**，并彻底移除“跨两栏的已配对设备”错位布局。我们在交互原型中提供了**一键切换两种布局**供直观对比。
 3. **核心区块二：允许其他设备连接本机（入站 / 被控端视角）**
    - 明确收口“别人如何连到我这台电脑”：
@@ -295,13 +295,13 @@ CCLink 与 CodexHost 的本质区别在于：**CodexHost 是点对点本地保�
 
 ## 四、本地交互原型说明
 
-已产出可交互暗色原型：[mockup.html](file:///Users/apple/Desktop/cclink-dev/cclink-studio/docs/design/cclink-remote-hosts-review-2026-12-21/mockup.html)（单文件，数据全部模拟，未改任何应用源码）。
+已产出可交互暗色原型：[mockup.html](mockup.html)（单文件，数据全部模拟，未改任何应用源码）。
 
 原型已按用户决定收敛为**唯一分区布局**：
 - **按协议分区 + 共用 HostCard**：页面分为「CodexHost 远程主机」「CCLink 远程主机（我控制的电脑）」「允许其他设备连接本机」三个分区；两个远程主机分区共用同一套 `HostCard` 组件与同一组动作顺序（打开远程项目 / 检查连接 / 重命名 / 详情 / 移除），差异仅通过能力位表达。
 - **仅使用真实数据源字段**：CCLink 主机只呈现 `getPairedAgents` 当前实际返回的 `agent_id`、`name`、`hostname`、`os`、`status`（`online` / `connecting` / `offline`）、`last_seen`；离线主机仅显示“离线 · 最后在线 X 天前”，`connecting` 显示“连接中”；不包含无来源的离线原因、最后心跳推测或账号名额。
 - **场景预设切换**：
-  1. `复现截图现状（6台全离线+重名）`（含两台同名 `appledeMacBook-Pro.local`，其中本机记录标记为“这台电脑”并从可连接远程主机中区分）
+  1. `复现截图现状（6台全离线+重名）`（含两台同名 `demo-host-001.local`，其中本机记录标记为“这台电脑”并从可连接远程主机中区分）
   2. `混合在线态（在线 / 连接中 / 离线）`（验证在线、连接中、离线及本机区分展示）
   3. `云接口未就绪（禁用删除 · 手机 App 删除）`（验证业务云删除接口待核实时，CCLink「移除」按钮禁用并提示“请在 CCLink 手机 App 删除”，不做本地隐藏）
 - **交互验证点**：

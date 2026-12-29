@@ -9,7 +9,7 @@ agy 引用的代码证据我已逐条抽查，均属实。下面只写它漏掉�
 1. **删除能力不是“云端没有”，而是 Studio 没接。** agy 判断“未找到删除接口，需要业务云新增 `deletePairedAgent`”，这一点说重了。托管包 `chatcc-agent@0.8.50` 的 README 写明“To unpair, delete the server in the CCLink app”，Agent 会从云端同步解绑结果（`src/index.js:880` `reconcilePairedClients('app_unpair')`）。所以手机 App 已有删除主机的云函数。缺的是：Studio 没调用它，也没核实它是否接受桌面身份（`client_im_user_id` + `device_id`）。这件事先查业务云现有函数，再决定是否新增接口。
 2. **设置页的主机行全部不可点。** `CclinkPanel.tsx` 中 `disabled={configuration || ...}`，设置页传入 `configuration`，每行都被禁用，右箭头却照常显示。用户点任何主机都没有反应。
 3. **重复主机由 Agent 身份重置产生，旧身份不会自动消失。** 重装、清空 `~/.chatcc` 或重新配对后会生成新 `agent_id`，旧记录留在云端。Studio 自己的报错文案（`cclink-agent-host-service.ts:530`）让用户“去手机 App 删除旧电脑”；另一处文案（`cclink-agent-checks.ts:28`）让用户执行 `chatcc reset`。Studio 托管安装不提供全局 `chatcc` 命令，用户照着做也走不通。
-4. **列表混入了本机。** 截图里 `appledeMacBook-Pro.local` 出现两次，其中一台很可能是这台 Mac 自己的托管 Agent。Studio 丢弃了本机 `agent_id`（`localAuthorization()` 只返回枚举），因此无法标注“本机”，也无法从“我能连接的主机”中排除本机。
+4. **列表混入了本机。** 截图里 `demo-host-001.local` 出现两次，其中一台很可能是这台 Mac 自己的托管 Agent。Studio 丢弃了本机 `agent_id`（`localAuthorization()` 只返回枚举），因此无法标注“本机”，也无法从“我能连接的主机”中排除本机。
 5. **与 CodexHost 主机的实现彻底分叉。** 同一页的 CodexHost 主机支持改名、移除、单机检查和打开项目，由 `ComputeSlotService` 统一管理。`ComputeSlotSource` 已预留 `'cclink'`，但 CCLink 没有接入。按 AGENTS.md，这属于“同类产品逻辑维护两套代码”，应该收敛。
 
 ## 二、原型的问题
@@ -46,7 +46,7 @@ agy 引用的代码证据我已逐条抽查，均属实。下面只写它漏掉�
 
 ## 六、第二步：删除主机（2026-12-21）
 
-- 业务云（`sszz-cloud`，`deploy/handlers/agent.js`）已有 `unpairAgent`，就是手机 App 删除主机时调用的函数。它与 `getPairedAgents` 使用相同的鉴权（`user_id` 加 `auth_token`），桌面可以直接调用，不需要改业务云，也不需要登记跨仓变更。
+- 业务云（`demo-backend`，`deploy/handlers/agent.js`）已有 `unpairAgent`，就是手机 App 删除主机时调用的函数。它与 `getPairedAgents` 使用相同的鉴权（`user_id` 加 `auth_token`），桌面可以直接调用，不需要改业务云，也不需要登记跨仓变更。
 - 删除语义以现有云函数为准：撤销**本账号所有设备**到这台主机的配对；主机记录本身保留，其他账号不受影响。旧配对迁移遇到已撤销的配对会跳过，所以刷新列表后主机不会再出现。目前不支持“只让这台电脑不再连接”，这需要业务云新增接口。
 - Studio：`CclinkRemoteService.unpairServer` 经 IPC `cclink:unpairServer` 调用；主机卡的「移除」与 CodexHost 共用同一个确认弹窗，弹窗写明删除后的影响，确认后刷新列表。“这台电脑”的记录也可以删除，弹窗会单独提示。
 - 未验收：没有用真实账号删除过主机。仓库的 `HEAD` 不等于线上部署版本，线上返回的数据可能有细微差异。

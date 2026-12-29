@@ -13,7 +13,7 @@
 3. `docs/design/affair-board-redesign-2026-12-12/current.webp`：现状截图，用户嫌它乱：同一个“确认约定”按钮出现 4 处、原话贴 4 遍、术语墙、真正要批的东西藏在下面。
 4. `docs/design/affair-board-redesign-2026-12-12/agy/product-template-engine.md`、`agy/product.md`：你之前的稿子，里面四种状态的文字线框、模板示例可以复用，但以 ADR 0056 为准。
 5. `docs/decisions/0055-bot-full-access-unrestricted.md`：Bot 默认完全权限，看板上不要再出现逐项授权的复杂设置。
-6. 视觉风格参考：`src/renderer/src/assets/main.css`（Studio 的颜色变量、字体）和 `docs/design/affair-progress-clarity-2026-12-09/mockup.html`（上一轮效果图的写法）。Studio 是 VSCode 风格的深色工作台。
+6. 视觉风格参考：`src/renderer/src/assets/main.css`（Studio 的颜色变量、字体）。三栏状态参考[现行交办规格](../../../features/ai-employees.md#交办三栏联动与状态呈现)。Studio 是 VSCode 风格的深色工作台。
 
 ## 要画什么
 

@@ -1,4 +1,5 @@
 // Run against a built Studio. Only synthetic sessions in a disposable local workspace.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -348,8 +349,7 @@ try {
   await spinner.waitFor()
   assert.equal(await dock.locator('.dock-track:visible').count(), 3)
   await shot('busy-160')
-  const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
-  await files.click()
+  await selectCapability(page, '文件')
   if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
   await spinner.waitFor()
   await pin(run, '置顶会话')
@@ -360,7 +360,7 @@ try {
   await shot('compact-160')
   await pin(run, '取消置顶')
   await assertOrder('compact unpinned')
-  await files.click()
+  await page.locator('.activity-panel-close').click()
   await spinner.waitFor()
   console.log('PASS session dock: focus return, indicators and compact layout')
   for (const busy of [run, wait]) {

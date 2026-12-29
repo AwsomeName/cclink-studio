@@ -1,57 +1,32 @@
 import { useLayoutEffect, useRef } from 'react'
-import {
-  MIN_LEFT_SESSIONS_HEIGHT,
-  MIN_SHORTCUT_HEIGHT,
-  UI_DEFAULTS,
-  useUIStore,
-} from '../../stores/ui-store'
+import { MIN_LEFT_SESSIONS_HEIGHT, UI_DEFAULTS, useUIStore } from '../../stores/ui-store'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import './sidebar-height-sash.css'
 
-type Pane = 'shortcuts' | 'sessions'
-
 // The middle panel or the filling session list absorbs the delta.
-function measure(sash: HTMLElement, pane: Pane) {
+function measure(sash: HTMLElement) {
   const above = sash.previousElementSibling
   const below = sash.nextElementSibling
   if (!(above instanceof HTMLElement) || !(below instanceof HTMLElement)) return
-  const shortcuts = pane === 'shortcuts'
-  const target = shortcuts
-    ? (above.querySelector<HTMLElement>('.standard-project-grid') ?? above)
-    : below
+  const target = below
   const height = target.offsetHeight
-  // A tiny window may already hold the dock below its minimum; a click must not save that.
-  const min = shortcuts
-    ? target === above
-      ? 61
-      : MIN_SHORTCUT_HEIGHT
-    : Math.min(MIN_LEFT_SESSIONS_HEIGHT, height)
-  // Only the calendar or plans inside the activity bar may yield to the dock, not the shortcuts.
-  const adjacent = shortcuts
-    ? below
-    : (above.querySelector<HTMLElement>(':scope > .activity-below') ?? above)
+  const min = Math.min(MIN_LEFT_SESSIONS_HEIGHT, height)
+  const adjacent = above.querySelector<HTMLElement>(':scope > .activity-below') ?? above
   const free =
-    adjacent.id === 'project-sessions'
-      ? adjacent.classList.contains('fill')
-        ? adjacent.offsetHeight - MIN_LEFT_SESSIONS_HEIGHT
-        : Infinity // A folded list leaves the rest of the sidebar empty.
-      : adjacent.clientHeight -
-        (adjacent.classList.contains('activity-below')
-          ? parseFloat(getComputedStyle(adjacent).minHeight)
-          : 110)
-  const limit = shortcuts ? target.scrollHeight : (sash.parentElement?.clientHeight ?? 0) * 0.7
+    adjacent.clientHeight -
+    (adjacent === above ? 110 : parseFloat(getComputedStyle(adjacent).minHeight))
+  const limit = (sash.parentElement?.clientHeight ?? 0) * 0.7
   // offsetHeight rounds the 70% CSS cap. A stationary click must keep that rounded height.
   const max = Math.max(height, min, Math.floor(Math.min(limit, height + free)))
   return { target, height, min, max }
 }
 
-export function SidebarHeightSash({ pane }: { pane: Pane }) {
+export function SidebarHeightSash() {
   const ref = useRef<HTMLDivElement>(null)
-  const shortcuts = pane === 'shortcuts'
-  const label = shortcuts ? '调整快捷入口高度' : '调整会话分区高度'
+  const label = '调整会话分区高度'
   const drag = useRef<{
     id: number
     initial: number
@@ -72,7 +47,7 @@ export function SidebarHeightSash({ pane }: { pane: Pane }) {
   useLayoutEffect(() => {
     const sash = ref.current!
     const sync = () => {
-      const size = measure(sash, pane)
+      const size = measure(sash)
       if (!size) return
       sash.setAttribute('aria-valuenow', String(size.height))
       sash.setAttribute('aria-valuemin', String(size.min))
@@ -81,7 +56,6 @@ export function SidebarHeightSash({ pane }: { pane: Pane }) {
     const observer = new ResizeObserver(sync)
     if (sash.previousElementSibling) observer.observe(sash.previousElementSibling)
     if (sash.nextElementSibling) observer.observe(sash.nextElementSibling)
-    // The other sash resizes this area without changing the activity bar itself.
     const middle = sash.previousElementSibling?.querySelector(':scope > .activity-below')
     if (middle) observer.observe(middle)
     window.addEventListener('blur', cancel)
@@ -90,34 +64,32 @@ export function SidebarHeightSash({ pane }: { pane: Pane }) {
       observer.disconnect()
       window.removeEventListener('blur', cancel)
     }
-  }, [pane])
+  }, [])
 
   function commit(height: number | null) {
     const ui = useUIStore.getState()
-    if (shortcuts) ui.setShortcutHeight(height)
-    else ui.setLeftSessionsHeight(height ?? UI_DEFAULTS.leftSessionsHeight)
+    ui.setLeftSessionsHeight(height ?? UI_DEFAULTS.leftSessionsHeight)
   }
 
   function start(sash: HTMLElement, y: number) {
-    const size = measure(sash, pane)
+    const size = measure(sash)
     if (!size) return
     const { target, height, min, max } = size
     return {
       target,
       initial: height,
-      at: (next: number) =>
-        Math.max(min, Math.min(max, Math.round(height + (shortcuts ? next - y : y - next)))),
+      at: (next: number) => Math.max(min, Math.min(max, Math.round(height + (y - next)))),
     }
   }
 
   return (
     <div
       ref={ref}
-      className={shortcuts ? 'sidebar-height-sash shortcut-sash' : 'sidebar-height-sash dock-sash'}
+      className="sidebar-height-sash dock-sash"
       role="separator"
       aria-label={label}
       aria-orientation="horizontal"
-      aria-controls={shortcuts ? 'workspace-shortcuts' : 'project-sessions'}
+      aria-controls="project-sessions"
       tabIndex={0}
       title={`拖动${label}，双击恢复默认`}
       onPointerDown={(e) => {

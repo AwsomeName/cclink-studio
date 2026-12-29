@@ -1,7 +1,7 @@
 // Real Electron: My Space 饮食 page (docs/features/personal-diet.md).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-diet-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -56,15 +56,14 @@ try {
   })
   const space = await firstUse(s, { importFrom: project })
   await pinSidebarEntries(s.page, '健康', '饮食')
-  const bar = page.getByRole('group', { name: '项目功能' })
 
   // Sidebar order: 饮食 sits right after 健康 in My Space.
-  const navLabels = (await bar.locator('button').allInnerTexts()).map((t) => t.trim())
+  const navLabels = await pinnedNames(page)
   const healthIndex = navLabels.indexOf('健康')
   const dietIndex = navLabels.indexOf('饮食')
   assert(healthIndex >= 0 && dietIndex === healthIndex + 1, `unexpected sidebar: ${navLabels}`)
 
-  await bar.getByRole('button', { name: '饮食', exact: true }).click()
+  await selectCapability(page, '饮食')
   const diet = page.locator('.diary-ledger[aria-label="饮食"]')
 
   // Without AI, 今天可以买 shows the failure reason and 再试一次, without blocking records/charts.

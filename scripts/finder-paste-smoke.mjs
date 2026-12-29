@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -83,7 +84,7 @@ try {
   p.setDefaultTimeout(6500)
   const close = p.getByRole('button', { name: '关闭首次使用' })
   if (await close.isVisible()) await close.click()
-  await p.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(p, '文件')
   const folder = p.locator('.file-tree-item').filter({ hasText: '资料' }).first()
   await folder.click()
   const paste = () => p.keyboard.press('Meta+v')

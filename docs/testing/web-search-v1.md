@@ -4,7 +4,7 @@
 >
 > 日期：2026-11-24。
 > 状态：代码与工程门禁通过，真实 Electron 设置页自动化通过；尚未用真实 DeepSeek Key 实际搜索，真人验收待完成。
-> 设计：[DeepSeek 接入效果稿](../design/deepseek-integration-2026-11-24/README.md)。
+> 设计：[搜索调用边界](../features/web-search.md#调用边界)。
 
 ## 用户功能进度
 

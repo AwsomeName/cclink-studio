@@ -1,4 +1,5 @@
 // Run after electron-vite build. Two isolated Studio profiles read the same simulated Hub.
+import { selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -375,14 +376,8 @@ try {
           content:
             '#workspace-sidebar { width:160px!important; min-width:160px!important; transition:none!important }',
         })
-        const labels = await sidebar
-          .locator('.activity-grid button')
-          .evaluateAll((buttons) =>
-            buttons
-              .filter((b) => b.scrollWidth <= b.clientWidth && b.offsetHeight > 0)
-              .map((b) => b.querySelector('.activity-bar-label').innerText),
-          )
-        assert.deepEqual(labels, ['首页', '项目', '文件', '搜索', '同步', '数据来源'])
+        const labels = await pinnedNames(client.page)
+        assert.deepEqual(labels, ['默认能力', '项目', '文件', '搜索', '同步', '数据来源'])
         await sidebar.locator('.activity-all').waitFor()
         await narrow.evaluate((style) => style.remove())
       }
@@ -390,7 +385,7 @@ try {
       const time = await hub.locator('footer time').innerText()
       await button('刷新项目').click()
       await ready.waitFor()
-      await button('文件').click()
+      await selectCapability(client.page, '文件')
       await button('刷新文件树').click()
       await ready.waitFor()
       await ready.click()
@@ -398,11 +393,11 @@ try {
       assert.equal(await client.app.evaluate(() => globalThis.requests.length), before)
       assert.equal(await hub.locator('footer time').innerText(), time)
       assert.equal(await hub.locator('.hub-revision').getAttribute('title'), first.revision)
-      await button('同步').click()
+      await selectCapability(client.page, '同步')
       await ready.waitFor()
       assert.ok((await client.app.evaluate(() => globalThis.requests.length)) > before)
-      assert.equal(await button('文件').getAttribute('aria-pressed'), 'true')
-      await button('首页').click()
+      assert.equal(await client.page.locator('.activity-nav-current').innerText(), '文件')
+      await selectCapability(client.page, '默认能力')
       results.push(await inspect(client, current.revision, current === second))
     }
     assert.deepEqual(results[0], results[1])

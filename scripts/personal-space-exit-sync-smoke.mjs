@@ -7,6 +7,7 @@
 // round sends it, and MacBook Pro (B) gets both lines on first use.
 //
 // Run after: electron-vite build --outDir .cache/space-sync-build
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
@@ -136,10 +137,7 @@ try {
   await waitFor('底栏显示已同步', async () => /已同步/.test(await statusBar(page)))
 
   // 2. Saving only writes this Mac.
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '今天', exact: true })
-    .click()
+  await selectCapability(page, '今天')
   const before = await remoteCommits()
   await typeLine(page, '下午沿河散步')
   result.afterSave = await waitFor('底栏显示待上传', async () => {

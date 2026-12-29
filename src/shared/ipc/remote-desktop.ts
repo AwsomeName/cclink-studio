@@ -64,6 +64,9 @@ export type DesktopOpenResult =
 export type DesktopImagePasteResult =
   | 'sent'
   | 'sent-scaled'
+  | 'sent-text'
+  | 'too-large'
+  | 'invalid-text'
   | 'no-image'
   | 'unsupported'
   | 'cancelled'

@@ -5,6 +5,16 @@ import { pipeline } from 'node:stream/promises'
 import { providerDomains, type ModelSelection } from '../../../shared/model-connections'
 import type { ModelConnections } from '../../credentials/model-connections'
 
+const providerError: Record<number, string> = {
+  401: 'authentication_error',
+  402: 'billing_error',
+  403: 'permission_error',
+  404: 'not_found_error',
+  408: 'timeout_error',
+  504: 'timeout_error',
+  429: 'rate_limit_error',
+  529: 'overloaded_error',
+}
 export interface ClaudeConnection {
   registry: ModelConnections
   selection: ModelSelection
@@ -69,11 +79,13 @@ export async function openClaudeConnection(connection: ClaudeConnection, signal:
       })
       if (!upstream.ok || !upstream.body) {
         await upstream.body?.cancel()
-        res.writeHead(400, { 'content-type': 'application/json' }).end(
+        const status = upstream.ok ? 502 : upstream.status
+        res.writeHead(status, { 'content-type': 'application/json' }).end(
           JSON.stringify({
             type: 'error',
             error: {
-              type: 'invalid_request_error',
+              type:
+                providerError[status] ?? (status >= 500 ? 'api_error' : 'invalid_request_error'),
               message: '模型服务请求失败 HTTP ' + upstream.status,
             },
           }),

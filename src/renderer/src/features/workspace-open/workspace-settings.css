@@ -298,3 +298,33 @@
   margin: 6px 12px;
   max-width: calc(100% - 24px);
 }
+
+.workspace-settings-group.workspace-settings-status {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  background: var(--bg-sidebar);
+}
+.workspace-settings-fields > * {
+  min-width: 0;
+}
+.workspace-settings-wide {
+  grid-column: 1 / -1;
+}
+.workspace-diary-extras {
+  align-self: end;
+}
+.workspace-settings-card-foot .workspace-form-actions {
+  align-items: center;
+}
+.workspace-git-destination {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.workspace-git-destination > label {
+  flex: 1 1 140px;
+  min-width: 0;
+}

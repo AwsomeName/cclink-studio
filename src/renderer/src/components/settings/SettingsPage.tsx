@@ -1,8 +1,9 @@
-import { UpdateInstallationRow } from '../update/UpdateInstallationRow'
+import { UpdatesSettings } from './UpdatesSettings'
+import { AboutSettings } from './AboutSettings'
 import { revealSettingsItem } from './settings-navigation'
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
-import { BrowserAutomationSettings } from './BrowserAutomationSettings'
-import { DownloadLocationSettings } from './DownloadLocationSettings'
+import { BrowserSettings } from './BrowserSettings'
+import { CadSettings } from './CadSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { SettingsSyncDiagnosticsView } from './SettingsSyncDiagnosticsView'
@@ -11,23 +12,20 @@ import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AppSettings, CadBackend } from '@shared/ipc/settings'
+import type { AppSettings } from '@shared/ipc/settings'
 import type { SettingsSecretStatus } from '@shared/ipc/settings'
 import {
   APP_ZOOM_LEVEL_MAX,
   APP_ZOOM_LEVEL_MIN,
-  BROWSER_SEARCH_ENGINES,
   CLOCK_TIME_ZONES,
   MANAGED_CLAUDE_RUNTIME_VERSION,
   appZoomPercent,
 } from '@shared/settings-constants'
-import { BROWSER_SEARCH_ENGINE_LABELS } from '../../features/browser/browser-address'
 import type {
   ClaudeRuntimeSelection,
   ClaudeRuntimeSource,
   ClaudeRuntimeStatus,
 } from '@shared/claude-runtime'
-import type { CadBackendStatus, CadCacheStatus } from '@shared/ipc/cad'
 import type { CredentialMetadata, CredentialServiceStatus } from '@shared/ipc/credentials'
 import { useSettingsStore } from '../../stores'
 import { stepAppZoomLevel, updateAppZoomLevel } from '../../stores/settings-store'
@@ -52,7 +50,6 @@ import {
   IconSettings,
   IconTool,
 } from '../common/Icons'
-import { Toggle } from '../common/Toggle'
 import {
   PersonalizationSettings,
   type PersonalizationDraftHandle,
@@ -199,35 +196,6 @@ function lastLocation(): SettingsLocation | undefined {
   }
 }
 
-function cadBackendLabel(value: CadBackend): string {
-  switch (value) {
-    case 'none':
-      return '未启用'
-    case 'local-freecad':
-      return '本机 FreeCAD'
-    case 'managed-freecad':
-      return '托管 FreeCAD（未实现）'
-    case 'occt-experimental':
-      return 'OpenCascade 实验后端'
-  }
-}
-
-function cadStatusLabel(status: CadBackendStatus | null): string {
-  if (!status) return '尚未检测'
-  if (status.available) {
-    const version = status.version ? ` · ${status.version}` : ''
-    const path = status.path ? ` · ${status.path}` : ''
-    return `${cadBackendLabel(status.kind)} 可用${version}${path}`
-  }
-  return status.error?.message ?? `${cadBackendLabel(status.kind)} 不可用`
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / 1024 / 1024).toFixed(1)} MB`
-}
-
 export interface SettingsShellProps {
   sidebarVisible: boolean
   sidebarWidth: number
@@ -351,10 +319,6 @@ export function SettingsPage({
   const [claudeManagedVersion, setClaudeManagedVersion] = useState('')
   const [claudeRuntimeBusy, setClaudeRuntimeBusy] = useState(false)
   const [claudeRuntimeMessage, setClaudeRuntimeMessage] = useState<string | null>(null)
-  const [cadStatus, setCadStatus] = useState<CadBackendStatus | null>(null)
-  const [cadCacheStatus, setCadCacheStatus] = useState<CadCacheStatus | null>(null)
-  const [cadChecking, setCadChecking] = useState(false)
-  const [cadActionError, setCadActionError] = useState<string | null>(null)
   const [credentialStatus, setCredentialStatus] = useState<CredentialServiceStatus | null>(null)
   const [credentialMetadata, setCredentialMetadata] = useState<CredentialMetadata[]>([])
   const [credentialBusy, setCredentialBusy] = useState(false)
@@ -580,42 +544,6 @@ export function SettingsPage({
     } finally {
       setClaudeRuntimeBusy(false)
     }
-  }
-
-  const refreshCadStatus = (): void => {
-    const cadApi = window.cclinkStudio?.cad
-    if (!cadApi) {
-      setCadActionError('CAD 转换 API 未加载，请重启 CCLink Studio。')
-      return
-    }
-    setCadChecking(true)
-    setCadActionError(null)
-    Promise.all([cadApi.getBackendStatus(), cadApi.getCacheStatus()])
-      .then(([nextStatus, nextCacheStatus]) => {
-        setCadStatus(nextStatus)
-        setCadCacheStatus(nextCacheStatus)
-      })
-      .catch((nextError: unknown) => {
-        setCadActionError(nextError instanceof Error ? nextError.message : String(nextError))
-      })
-      .finally(() => setCadChecking(false))
-  }
-
-  const clearCadCache = (): void => {
-    const cadApi = window.cclinkStudio?.cad
-    if (!cadApi) {
-      setCadActionError('CAD 转换 API 未加载，请重启 CCLink Studio。')
-      return
-    }
-    setCadChecking(true)
-    setCadActionError(null)
-    cadApi
-      .clearCache()
-      .then((nextCacheStatus) => setCadCacheStatus(nextCacheStatus))
-      .catch((nextError: unknown) => {
-        setCadActionError(nextError instanceof Error ? nextError.message : String(nextError))
-      })
-      .finally(() => setCadChecking(false))
   }
 
   const clearCodexApiKey = async (): Promise<void> => {
@@ -926,6 +854,12 @@ export function SettingsPage({
         'studio-pairing',
         'web-accounts',
         'personal-wechat',
+        'agent-capabilities',
+        'browser',
+        'network',
+        'cad',
+        'updates',
+        'about',
       ].includes(activeSection) && (
         <div className="settings-header">
           <h2>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label}</h2>
@@ -1060,42 +994,7 @@ export function SettingsPage({
       )}
 
       {activeSection === 'updates' && (
-        <section className="settings-section">
-          <div className="settings-group">
-            <SettingsRow settingKey="updateTrack" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>更新通道</span>
-                <span className="settings-description">
-                  测试通道会接收公开的预发布版和正式版，草稿版本永远不会下发。
-                  切换后需重新检查更新。
-                </span>
-              </div>
-              <div className="settings-control">
-                <select
-                  className="settings-select"
-                  value={settings.updateTrack}
-                  onChange={(event) =>
-                    update({ updateTrack: event.target.value as AppSettings['updateTrack'] })
-                  }
-                >
-                  <option value="stable">稳定版</option>
-                  <option value="beta">测试版（包含预发布）</option>
-                </select>
-              </div>
-            </SettingsRow>
-            <UpdateInstallationRow />
-            {settings.updateTrack === 'beta' && (
-              <div className="settings-row">
-                <div className="settings-label">
-                  <span>测试风险</span>
-                  <span className="settings-description">
-                    测试版可能存在未完成能力或兼容问题；可随时切回稳定版。
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
+        <UpdatesSettings settings={settings} update={updateSettings} onReset={resetOne} />
       )}
 
       {activeSection === 'components' && (
@@ -1634,123 +1533,8 @@ export function SettingsPage({
         <AgentCapabilitiesSettings request={target} settings={settings} updateSettings={update} />
       )}
 
-      {activeSection === 'browser' && <DownloadLocationSettings />}
       {activeSection === 'browser' && (
-        <section className="settings-section">
-          <h3>网页</h3>
-          <div className="settings-group">
-            <SettingsRow settingKey="defaultZoomMode" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>默认缩放</span>
-                <span className="settings-description">新浏览器 Tab 的默认缩放模式。</span>
-              </div>
-              <div className="settings-control">
-                <select
-                  className="settings-select"
-                  value={settings.defaultZoomMode}
-                  onChange={(event) =>
-                    update({
-                      defaultZoomMode: event.target.value as AppSettings['defaultZoomMode'],
-                    })
-                  }
-                >
-                  <option value="fit">适应宽度</option>
-                  <option value="manual">手动缩放</option>
-                </select>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              settingKey="browserAddressBarAutoHide"
-              settings={settings}
-              onReset={resetOne}
-            >
-              <div className="settings-label">
-                <span>把本页栏并入切页栏</span>
-                <span className="settings-description">
-                  只对网页生效，适合小屏幕。开启后网址和网页按钮放进标签那一行；左右分栏时仍是两行。
-                </span>
-              </div>
-              <div className="settings-control">
-                <Toggle
-                  checked={settings.browserAddressBarAutoHide}
-                  onChange={(checked) => update({ browserAddressBarAutoHide: checked })}
-                />
-              </div>
-            </SettingsRow>
-
-            <SettingsRow settingKey="browserNightMode" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>网页夜览</span>
-                <span className="settings-description">
-                  将所有浏览器窗口中的浅色网页调暗，保留网站原有的深色主题。也可在本页栏切换。
-                </span>
-              </div>
-              <div className="settings-control">
-                <Toggle
-                  checked={settings.browserNightMode}
-                  onChange={(checked) => update({ browserNightMode: checked })}
-                />
-              </div>
-            </SettingsRow>
-
-            <SettingsRow settingKey="browserSearchEngine" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>地址栏搜索引擎</span>
-                <span className="settings-description">
-                  地址栏输入的不是网址时，用它搜索；开头加 ? 可强制搜索。
-                </span>
-              </div>
-              <div className="settings-control">
-                <select
-                  className="settings-select"
-                  value={settings.browserSearchEngine}
-                  onChange={(event) =>
-                    update({
-                      browserSearchEngine: event.target.value as AppSettings['browserSearchEngine'],
-                    })
-                  }
-                >
-                  {BROWSER_SEARCH_ENGINES.map((engine) => (
-                    <option key={engine} value={engine}>
-                      {BROWSER_SEARCH_ENGINE_LABELS[engine]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow settingKey="defaultDeviceMode" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>默认设备模式</span>
-                <span className="settings-description">桌面或移动视口。</span>
-              </div>
-              <div className="settings-control">
-                <select
-                  className="settings-select"
-                  value={settings.defaultDeviceMode}
-                  onChange={(event) =>
-                    update({
-                      defaultDeviceMode: event.target.value as AppSettings['defaultDeviceMode'],
-                    })
-                  }
-                >
-                  <option value="desktop">桌面</option>
-                  <option value="mobile">移动</option>
-                </select>
-              </div>
-            </SettingsRow>
-          </div>
-        </section>
-      )}
-
-      {activeSection === 'browser' && (
-        <section className="settings-section">
-          <h3>Agent 接管网页</h3>
-          <SettingsRow settingKey="browserAutomationMode" settings={settings} onReset={resetOne}>
-            <BrowserAutomationSettings />
-          </SettingsRow>
-        </section>
+        <BrowserSettings settings={settings} update={updateSettings} onReset={resetOne} />
       )}
 
       {activeSection === 'network' && <NetworkProxySettings settings={settings} />}
@@ -1787,118 +1571,7 @@ export function SettingsPage({
       )}
 
       {activeSection === 'cad' && (
-        <section className="settings-section">
-          <div className="settings-group">
-            <SettingsRow settingKey="cadBackend" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>STEP/STP 预览后端</span>
-                <span className="settings-description">
-                  开源壳只配置用户本机已有 FreeCAD，不下载 CAD 运行时。
-                </span>
-              </div>
-              <div className="settings-control">
-                <select
-                  className="settings-select"
-                  value={settings.cadBackend}
-                  onChange={(event) =>
-                    update({ cadBackend: event.target.value as AppSettings['cadBackend'] })
-                  }
-                >
-                  <option value="none">未启用</option>
-                  <option value="local-freecad">本机 FreeCAD</option>
-                  <option value="managed-freecad" disabled>
-                    托管 FreeCAD（未实现）
-                  </option>
-                  <option value="occt-experimental">OpenCascade 实验后端</option>
-                </select>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow settingKey="freecadPath" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>FreeCAD 路径</span>
-                <span className="settings-description">
-                  可填写 FreeCADCmd / FreeCAD 可执行文件路径；留空时自动查找常见安装位置和 PATH。
-                </span>
-              </div>
-              <div className="settings-control">
-                <input
-                  className="settings-input"
-                  value={settings.freecadPath}
-                  placeholder="/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd"
-                  onChange={(event) => update({ freecadPath: event.target.value })}
-                />
-              </div>
-            </SettingsRow>
-
-            <div className="settings-row">
-              <div className="settings-label">
-                <span>后端检测</span>
-                <span className="settings-description">{cadStatusLabel(cadStatus)}</span>
-                {cadStatus?.error?.detail && (
-                  <span className="settings-description">{cadStatus.error.detail}</span>
-                )}
-                {cadActionError && <span className="settings-description">{cadActionError}</span>}
-              </div>
-              <div className="settings-control settings-control-inline">
-                <button type="button" onClick={refreshCadStatus} disabled={cadChecking}>
-                  {cadChecking ? '检测中' : '检测'}
-                </button>
-              </div>
-            </div>
-
-            <SettingsRow settingKey="cadCacheEnabled" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>启用 CAD 转换缓存</span>
-                <span className="settings-description">
-                  缓存 STEP/STP 转换后的预览 mesh 和尺寸 metadata。
-                </span>
-              </div>
-              <div className="settings-control">
-                <Toggle
-                  checked={settings.cadCacheEnabled}
-                  onChange={(checked) => update({ cadCacheEnabled: checked })}
-                />
-              </div>
-            </SettingsRow>
-
-            <SettingsRow settingKey="cadCacheLimitMb" settings={settings} onReset={resetOne}>
-              <div className="settings-label">
-                <span>CAD 缓存上限</span>
-                <span className="settings-description">{settings.cadCacheLimitMb} MB</span>
-              </div>
-              <div className="settings-control">
-                <input
-                  className="settings-input"
-                  type="number"
-                  min={128}
-                  step={128}
-                  value={settings.cadCacheLimitMb}
-                  onChange={(event) => update({ cadCacheLimitMb: Number(event.target.value) })}
-                />
-              </div>
-            </SettingsRow>
-
-            <div className="settings-row">
-              <div className="settings-label">
-                <span>转换缓存</span>
-                <span className="settings-description">
-                  {cadCacheStatus
-                    ? `${cadCacheStatus.entryCount} 项 · ${formatBytes(cadCacheStatus.bytes)} · ${cadCacheStatus.cachePath}`
-                    : '尚未读取缓存状态'}
-                </span>
-              </div>
-              <div className="settings-control settings-control-inline">
-                <button type="button" onClick={refreshCadStatus} disabled={cadChecking}>
-                  刷新
-                </button>
-                <button type="button" onClick={clearCadCache} disabled={cadChecking}>
-                  清理缓存
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
+        <CadSettings settings={settings} update={updateSettings} onReset={resetOne} />
       )}
 
       {activeSection === 'reminders' && (
@@ -1922,29 +1595,7 @@ export function SettingsPage({
         </section>
       )}
 
-      {activeSection === 'about' && (
-        <section className="settings-section">
-          <div className="settings-group">
-            <div className="settings-row">
-              <div className="settings-label">
-                <span>CCLink Studio</span>
-                <span className="settings-description">
-                  开源桌面工作台壳，不内置官方生产 API、账号、订阅、云同步或网络工作区服务。
-                </span>
-              </div>
-            </div>
-            <div className="settings-row">
-              <div className="settings-label">
-                <span>当前阶段</span>
-                <span className="settings-description">
-                  官方账号、同步、发布和网络运行时由 cclink-dev 与 chat-cc 承接，本仓库保留本地
-                  Agent、浏览器、编辑器、文件和终端能力。
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
+      {activeSection === 'about' && <AboutSettings navigate={navigateSettings} />}
     </main>
   )
 

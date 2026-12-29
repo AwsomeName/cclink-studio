@@ -2,7 +2,7 @@
 
 > **历史任务**　保留当时的执行要求供追溯。交办看板与待决操作的分工见[定稿](../principles.md)。
 
-日期：2026-12-12 · 仓库：/Users/apple/Desktop/cclink-dev/cclink-studio
+日期：2026-12-12 · 仓库：cclink-studio
 
 ## 你要交付什么
 
@@ -30,7 +30,7 @@
    重复贴了 3~4 遍，用户看不出“Bot 到底替我补了什么判断、我在批准什么”。
 5. **用户要拍板的关键项没被突出**：真正需要人确认的其实是授权（读哪些来源、网页次数、写到哪里）
    和交付标准；这些在最下面，反而目标原文占了最多篇幅。
-6. 上一轮设计（`docs/design/affair-progress-clarity-2026-12-09/product.md`）已经引入了
+6. 上一轮设计已引入以下元素，现行分工另见[交办规格](../../../features/ai-employees.md#交办三栏联动与状态呈现)。
    “现在”卡片和统一派生 `deriveAffairPresentation`（`src/shared/owner/affair-presentation.ts`），
    但术语和重复问题没解决。先读它，说明这轮与它的关系，不要推翻已经对的部分。
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { openPanelCommand } from './sidebar-entry-lib.mjs'
+import { openPanelCommand, selectCapability, sidebarEntry } from './sidebar-entry-lib.mjs'
 import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
@@ -46,7 +46,10 @@ async function showProjectNavigation(page) {
 }
 
 async function clickByTitle(page, title) {
-  if (title === '文件') await showProjectNavigation(page)
+  if (title === '文件') {
+    await showProjectNavigation(page)
+    return selectCapability(page, title)
+  }
   await page.locator(`[title="${title}"]`).first().click()
 }
 
@@ -1625,7 +1628,7 @@ async function main() {
     )
 
     await showProjectNavigation(page)
-    const activity = page.locator('.activity-bar-icon[title="文件"]').first()
+    const activity = await sidebarEntry(page, '文件')
     await verifyMouseAndKeyboardMenu(activity, 'activity.open')
     await openRendererContextMenu(activity)
     assert(

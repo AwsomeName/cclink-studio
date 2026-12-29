@@ -1,5 +1,6 @@
 // Run after electron-vite build: DIARY_BUILD=out node scripts/tab-width-smoke.mjs
 // Real Studio with an isolated home, simulated documents and AI drafting disabled.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -100,7 +101,7 @@ try {
   await resize(1850)
   assert((await checkDocument(page, 'article[aria-label="今天的日记"]')) > 760)
   await checkPanelStyles(page)
-  await click('日记')
+  await selectCapability(page, '日记')
   await checkDocument(page, 'article[aria-label="当天日记"]')
   await writeDiary(space, '计划/长期', '宽度检查.md', source)
   await click('主页')
@@ -112,7 +113,7 @@ try {
   await resize(1210)
   assert((await checkDocument(page, '.techdaily-day')) < 760)
   await resize(1850)
-  await click('今天')
+  await selectCapability(page, '今天')
   await checkDocument(page, 'article[aria-label="今天的日记"]')
   assert.equal(await readFile(join(space, SPACE_DIARY, file), 'utf8'), source)
 

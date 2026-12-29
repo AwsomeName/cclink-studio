@@ -18,7 +18,7 @@
   background: color-mix(in srgb, var(--bg-workbench) 76%, #10101a);
 }
 /* Shrink the displayed height when the calendar reaches its minimum. */
-.activity-bar:has(> .shortcut-sash) ~ .project-sessions-dock {
+.activity-bar:has(> .activity-below) ~ .project-sessions-dock {
   flex-shrink: 1;
 }
 [data-theme='light'] .project-sessions-dock {

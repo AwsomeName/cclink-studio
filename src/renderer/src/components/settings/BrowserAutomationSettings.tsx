@@ -5,29 +5,35 @@ import './browser-automation-settings.css'
 
 const labels = { 'on-demand': '按需接管', 'legacy-cdp': '旧版 CDP' }
 
-export function BrowserAutomationSettings(): React.ReactElement {
+export function BrowserAutomationSettings({
+  update,
+}: {
+  update: (patch: { browserAutomationMode: BrowserAutomationMode }) => Promise<void>
+}): React.ReactElement {
   const selected = useSettingsStore((state) => state.settings.browserAutomationMode)
-  const update = useSettingsStore((state) => state.updateSettings)
   const loading = useSettingsStore((state) => state.loading)
   const [current, setCurrent] = useState<BrowserAutomationMode | null>(null)
-  const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    void window.cclinkStudio.settings
-      .getActiveBrowserAutomationMode()
-      .then(setCurrent, () => setFailed(true))
-  }, [])
-
-  const select = async (mode: BrowserAutomationMode) => {
-    if (saving || selected === mode) return
-    setSaving(true)
-    try {
-      await update({ browserAutomationMode: mode })
-    } finally {
-      setSaving(false)
+    let current = true
+    async function read() {
+      setFailed(false)
+      try {
+        const mode = await window.cclinkStudio.settings.getActiveBrowserAutomationMode()
+        if (current) setCurrent(mode)
+      } catch {
+        if (current) setFailed(true)
+      }
     }
+    void read()
+    return () => {
+      current = false
+    }
+  }, [attempt])
+  const select = (mode: BrowserAutomationMode) => {
+    if (mode !== selected) return update({ browserAutomationMode: mode })
   }
-
   return (
     <div className="browser-automation-settings">
       <div className="browser-automation-choice">
@@ -43,6 +49,11 @@ export function BrowserAutomationSettings(): React.ReactElement {
             按需接管只连接任务授权的网页。旧版会在启动时打开本机调试端口，建议仅在遇到兼容问题时使用。
           </span>
         </div>
+        {failed && (
+          <button className="st-button" onClick={() => setAttempt((n) => n + 1)}>
+            重试读取
+          </button>
+        )}
         <div role="group" aria-label="下次启动时使用">
           {BROWSER_AUTOMATION_MODES.map((mode) => (
             <button
@@ -51,7 +62,7 @@ export function BrowserAutomationSettings(): React.ReactElement {
               className="settings-secondary-btn"
               data-automation-mode={mode}
               aria-pressed={selected === mode}
-              disabled={loading || saving || !current}
+              disabled={loading || !current}
               onClick={() => void select(mode)}
             >
               {labels[mode]}
@@ -73,7 +84,7 @@ export function BrowserAutomationSettings(): React.ReactElement {
           <button
             type="button"
             className="settings-secondary-btn"
-            disabled={saving}
+            disabled={loading}
             onClick={() => void select(current)}
           >
             撤销

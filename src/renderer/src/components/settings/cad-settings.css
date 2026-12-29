@@ -1,0 +1,41 @@
+.cad-settings :is(.settings-label, .settings-control) {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.cad-settings .cad-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+.cad-settings .cad-status-row .settings-label {
+  flex: 1 1 240px;
+}
+.cad-settings .cad-status-row button {
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 5px 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.cad-settings .settings-control input.settings-input {
+  min-width: 0;
+  max-width: 100%;
+}
+.cad-settings [data-setting-key='freecadPath'] .settings-control {
+  flex: 1 0 46%;
+}
+.cad-settings [data-setting-key='freecadPath'] input.settings-input {
+  width: 100%;
+}
+@container settings-content (max-width:680px) {
+  .cad-settings .cad-status-row .settings-label {
+    flex-basis: 100%;
+  }
+  .cad-settings .settings-control {
+    width: 100%;
+  }
+}

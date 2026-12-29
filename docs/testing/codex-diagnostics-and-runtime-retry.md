@@ -58,7 +58,7 @@
 “未找到”及没有执行权限、协议错误、超时和清理分支使用自动化覆盖；未为验收卸载本机 Codex。
 181 项受影响与 runtime 测试通过，5 项可选 smoke 跳过；类型检查、构建、受影响 ESLint、
 格式及凭证边界检查通过。真实窗口证据目录：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-codex-diagnostics-gAqhv9`，包含
+`evidence-048`，包含
 `result.json`、未登录与退出失败截图、失败会话重选截图和三份通过实际复制入口取得的框架日志。
 
 复跑：
@@ -90,7 +90,7 @@ thread 返回明确的记录缺失分类；真实模型首轮保存标记后，�
 CCLINK_CODEX_RESUME_REAL_SMOKE=1 pnpm exec vitest run src/main/agent-core/backends/codex-resume-real.test.ts
 ```
 
-原故障验收仍待完成：在出错的 Mac 安装包含此改动的版本，打开原 air-app 会话，重新发送
+原故障验收仍待完成：在出错的 Mac 安装包含此改动的版本，打开原 demo-hardware 会话，重新发送
 原消息；成功需看到回复并保持原会话连续性，失败则复制完整诊断日志中的当前会话运行结果，
 按明确错误码继续处理。不要把全局 `CODEX_READY` 当作原会话恢复成功，也不要删除历史或
 自动换 thread 来掩盖恢复错误。本次未发布版本、未操作另一台电脑的会话数据。
@@ -136,6 +136,6 @@ fixture，首轮成功、同 Session 恢复返回 guardian/networkAccess=true �
 
 2026-11-16 发布前验证：隔离工作树构建/类型检查通过，57 项受影响与真实 Codex 测试通过；
 取消状态补测 21 项生命周期测试通过。真实 Electron 复制入口验证通过，证据位于
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-codex-policy-ui-Ls743y`，
+`evidence-049`，
 包含 copied-report.md 和 permission-failure.png。模拟权限拒绝没有发出第二轮模型请求，
 报告保留 guardian 与 networkAccess=true 两个不匹配项及单独的 CODEX_READY 探测。

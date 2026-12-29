@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -322,8 +323,7 @@ try {
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('[data-project-path="' + workspace + '"][aria-current="page"]').waitFor()
   const item = page.locator('.file-tree-item').filter({ hasText: 'original.md' }).first()
-  if (!(await page.locator('.file-tree').isVisible()))
-    await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+  if (!(await page.locator('.file-tree').isVisible())) await selectCapability(page, '文件')
   await item.click()
   console.log('Opened original.md')
   await checkMarkdownSelectAll()

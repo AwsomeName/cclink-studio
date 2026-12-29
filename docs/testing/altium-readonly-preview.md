@@ -26,7 +26,7 @@
 
 核验方式：脚本操作真实 Electron 文件树和 UI，读取真实主进程解析结果；逐张查看应用截图。五个原文件在验收前后 SHA-256 一致。没有上传图纸或写回原文件。
 
-本机证据：`/tmp/cclink-altium-acceptance-1794150646157/`，含 `acceptance.json`、五文件预览截图、PCB 单层、音频放大、隐藏文字和损坏文件提示截图。私有图纸及截图不提交 Git。
+本机证据：`evidence-033/`，含 `acceptance.json`、五文件预览截图、PCB 单层、音频放大、隐藏文字和损坏文件提示截图。私有图纸及截图不提交 Git。
 
 ## 工程准备度
 
@@ -64,8 +64,8 @@
 
 本机证据（私有图纸截图不提交 Git）：
 
-- 日常工作台逐图截图和 `review.json`：`/tmp/cclink-altium-selfcheck-1794152944433/final/`。
-- 完整自动验收、错误降级截图及 `acceptance.json`：`/tmp/cclink-altium-acceptance-1794153460169/`。
+- 日常工作台逐图截图和 `review.json`：`evidence-034/final/`。
+- 完整自动验收、错误降级截图及 `acceptance.json`：`evidence-035/`。
 
 ## 2026-11-29 · U9 原图导读
 

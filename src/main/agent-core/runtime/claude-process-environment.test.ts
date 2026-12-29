@@ -7,6 +7,7 @@ import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import {
   buildClaudeProcessEnvironment,
+  buildOwnLoginClaudeEnvironment,
   prepareClaudeConfigDirectory,
   withClaudeProbeEnvironment,
 } from './claude-process-environment'
@@ -23,6 +24,23 @@ afterEach(async () => {
 })
 
 describe('Claude subprocess credential isolation', () => {
+  it('preserves existing proxy exclusions and exempts both loopback families', () => {
+    const inheritedEnv = { NO_PROXY: 'one,localhost', no_proxy: 'two' }
+    for (const env of [
+      buildOwnLoginClaudeEnvironment(inheritedEnv),
+      buildOwnLoginClaudeEnvironment({ HTTPS_PROXY: 'http://proxy.invalid' }),
+      buildOwnLoginClaudeEnvironment(),
+      buildClaudeProcessEnvironment({ configDir: tmpdir(), inheritedEnv }),
+    ]) {
+      expect(env.NO_PROXY).toBe(env.no_proxy)
+      expect(env.NO_PROXY?.split(',')).toEqual(
+        expect.arrayContaining(['127.0.0.1', 'localhost', '::1']),
+      )
+    }
+    expect(buildOwnLoginClaudeEnvironment(inheritedEnv).NO_PROXY?.split(',')).toEqual(
+      expect.arrayContaining(['one', 'two']),
+    )
+  })
   it('removes all inherited auth and routing channels without modifying the parent', () => {
     const inheritedEnv = {
       PATH: '/usr/bin',

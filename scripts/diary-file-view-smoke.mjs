@@ -1,5 +1,6 @@
 // Real Electron: My Space 文件 folds the navigation away and takes the whole column, positions on today's diary, offers
 // quick entries, marks uncommitted files and asks before a rename that unrecognizes a diary.
+import { selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -62,11 +63,7 @@ try {
   await git(space, ['add', '.'])
   await git(space, ['commit', '-m', 'init'])
   await writeFile(join(space, D, `${p.year}/${p.month}/0101_周四.md`), '# 旧的一篇\n本地改动\n')
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '文件' })
-    .first()
-    .click()
+  await selectCapability(page, '文件')
   // The project strip names 我的空间, so the navigation has no second 我的空间 heading.
   // The navigation and tree share the column.
   await page.locator('.activity-panel').waitFor()
@@ -75,13 +72,13 @@ try {
   assert.equal(await page.getByText('项目导航').count(), 0)
   await inline.getByRole('button', { name: '关闭面板' }).click()
   const nav = page.locator('.workspace-sidebar-shell .activity-bar')
-  await nav.getByRole('button', { name: '今天', exact: true }).waitFor()
+  assert((await pinnedNames(page)).includes('今天'))
   assert.equal(await page.locator('.activity-panel').count(), 0)
   assert(
     (await nav.getByText('我的空间', { exact: true }).count()) === 0,
     'duplicate 我的空间 heading',
   )
-  await nav.getByRole('button', { name: '文件' }).first().click()
+  await selectCapability(page, '文件')
   await page.locator('.activity-panel').waitFor()
   await page.locator('.file-tree-item.selected').filter({ hasText: todayName }).waitFor()
   await page

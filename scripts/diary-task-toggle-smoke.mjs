@@ -1,5 +1,5 @@
 // Real workbench and scheduler. Keep the user's profile and task definitions out of the run.
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,7 +14,7 @@ try {
   const launch = () =>
     s.launch({ HOME: s.home, CFFIXED_USER_HOME: s.home, CODEX_HOME: join(root, 'codex') })
   const button = (parent, name) => parent.getByRole('button', { name, exact: true })
-  const visit = (name) => button(s.page.locator('.workspace-sidebar-shell'), name).first().click()
+  const visit = (name) => selectCapability(s.page, name)
   const panel = () => s.page.locator('.diary-tasks')
   const toggle = (name) => button(panel(), name)
   const page = await launch()
@@ -97,7 +97,7 @@ try {
   console.log('PASS details and plan controls update the same task')
   await s.close()
   await launch()
-  if (!(await button(s.page.locator('.workspace-sidebar-shell'), '定时整理').first().isVisible()))
+  if (!(await s.page.locator('.personal-diary-home').first().isVisible()))
     await button(s.page, '我的空间').first().click()
   await visit('定时整理')
   await toggle('关闭周度计划').press('Space')

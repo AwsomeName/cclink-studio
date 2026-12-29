@@ -1,5 +1,11 @@
 #!/usr/bin/env node
-import { openAffairHistory, openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
+import {
+  openAffairHistory,
+  openPanelCommand,
+  sidebarEntry,
+  openCapabilityList,
+  pinnedNames,
+} from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
 import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -363,6 +369,41 @@ async function createTabFromToolbar(page, label) {
   await createFromTabMenu(page, names[label] ?? label)
 }
 
+async function openRepository(page) {
+  const result = await page.evaluate(async (path) => {
+    const { useFsStore } = await import('/src/stores/fs-store.ts')
+    const opened = await useFsStore.getState().openRecentWorkspace(path)
+    const { workspacePath, error } = useFsStore.getState()
+    const { ref } = await window.cclinkStudio.workspaceState.getActivation()
+    return { opened, workspacePath, error, ref }
+  }, rootDir)
+  assert(
+    result.opened &&
+      result.workspacePath === rootDir &&
+      result.ref.kind === 'local' &&
+      result.ref.path === rootDir,
+    `could not activate repository ${rootDir}: ${JSON.stringify(result)}`,
+  )
+}
+
+// Keep a still-active fixture alive until shutdown, even if the check itself failed.
+async function withRepositoryRestore(page, check) {
+  let firstError
+  try {
+    return await check()
+  } catch (error) {
+    firstError = error
+    throw error
+  } finally {
+    try {
+      await openRepository(page)
+    } catch (error) {
+      if (!firstError) throw error
+      console.error('Additional repository restore failure:', error)
+    }
+  }
+}
+
 async function runGit(cwd, args) {
   return execFileAsync('git', args, { cwd, encoding: 'utf8' })
 }
@@ -476,6 +517,12 @@ async function main() {
   await runCheck('first screen has no login wall', async () => {
     await page.locator('.app-topbar').waitFor({ state: 'visible', timeout: uiReadyTimeoutMs })
     const primarySurface = page.locator('.workbench, .agent-panel-center-shell')
+    const firstUse = page.getByRole('dialog', { name: '设置我的空间' })
+    if (await firstUse.isVisible()) {
+      const setupText = await page.locator('body').innerText()
+      assert(!setupText.includes('登录 CCLink'), 'login copy should not block first use')
+      await firstUse.getByRole('button', { name: '关闭首次使用' }).click()
+    }
     await primarySurface.waitFor({ state: 'visible', timeout: uiReadyTimeoutMs })
     const text = await page.locator('body').innerText()
     assert(await page.locator('.main-window').isVisible(), 'main window is not visible')
@@ -563,22 +610,13 @@ async function main() {
       return openWorkspaceRef({ kind: 'local', path })
     }, separationWorkspace)
     assert(workspaceOpened, 'navigation separation fixture workspace did not open')
-    const firstUse = page.getByRole('dialog', { name: '设置我的空间' })
-    if (await firstUse.isVisible())
-      await firstUse.getByRole('button', { name: '关闭首次使用' }).click()
     await showProjectNavigation(page)
     const bar = page.locator('.activity-bar')
+    const labels = await pinnedNames(page)
     assert(
-      await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
-      'project home missing',
-    )
-    const labels = await bar
-      .locator('.activity-grid button')
-      .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
-    assert(
-      JSON.stringify(labels) ===
-        JSON.stringify(['项目首页', '文件', '交办', '终端', '浏览器', '写作']),
-      'navigation grid order: ' + labels,
+      JSON.stringify(labels) === JSON.stringify(['默认能力','文件','交办','终端','浏览器','写作']),
+      'pinned capability order: ' + labels,
+
     )
     await bar.locator('.activity-all').click()
     const directory = page.locator('.cap-directory')
@@ -610,8 +648,9 @@ async function main() {
       }
     })
     assert(width.actual === width.reserved, `panel width mismatch: ${JSON.stringify(width)}`)
+    const list = await openCapabilityList(page)
     assert(
-      await bar.locator('.activity-grid button .activity-bar-label').evaluateAll(
+      await list.locator('.activity-bar-label').evaluateAll(
         (labels) =>
           labels.length > 0 &&
           labels.every((label) => {
@@ -621,15 +660,16 @@ async function main() {
             return (
               text.width <= button.width &&
               text.bottom <= button.bottom &&
-              text.top >= icon.bottom &&
+              text.left >= icon.right &&
               text.right <= button.right &&
               label.scrollWidth <= label.clientWidth &&
-              Number.parseFloat(getComputedStyle(label).fontSize) === 11
+              Number.parseFloat(getComputedStyle(label).fontSize) >= 12
             )
           }),
       ),
       'labels overlap icons or are clipped',
     )
+    await page.keyboard.press('Escape')
     await bar.screenshot({ path: join(evidenceDir, 'navigation-dark.png') })
     await page.evaluate(async () => {
       const { useThemeStore } = await import('/src/stores/theme-store.ts')
@@ -836,7 +876,7 @@ async function main() {
     await writeFile(join(workspaceB, 'b-only-canary.txt'), 'workspace-b', 'utf8')
     await writeFile(outsideFile, 'outside', 'utf8')
     await symlink(outsideFile, join(workspaceA, 'outside-link.txt'))
-    try {
+    await withRepositoryRestore(page, async () => {
       const result = await page.evaluate(
         async ({ workspaceA, workspaceB, outsideFile }) => {
           const [{ useFsStore }, { useWorkspaceStore }] = await Promise.all([
@@ -949,19 +989,13 @@ async function main() {
           !result.currentNames.includes('a-only-canary.txt'),
         'workspace B search mixed workspace A results',
       )
-      return 'deep search, machine reads, active-only writes, link denial and generation-bound switch verified'
-    } finally {
-      const restored = await page.evaluate(async (path) => {
-        const { useFsStore } = await import('/src/stores/fs-store.ts')
-        return useFsStore.getState().openRecentWorkspace(path)
-      }, rootDir)
-      await Promise.all([
-        rm(workspaceA, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
-        rm(workspaceB, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
-        rm(outsideFile, { force: true }),
-      ])
-      assert(restored, 'workspace boundary fixture could not restore the repository workspace')
-    }
+    })
+    await Promise.all([
+      rm(workspaceA, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+      rm(workspaceB, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+      rm(outsideFile, { force: true }),
+    ])
+    return 'deep search, machine reads, active-only writes, link denial and generation-bound switch verified'
   })
 
   await runCheck(
@@ -2070,11 +2104,7 @@ async function main() {
   })
 
   await runCheck('status bar shows the current Git repository fact', async () => {
-    const projectOpened = await page.evaluate(async (workspacePath) => {
-      const { useFsStore } = await import('/src/stores/fs-store.ts')
-      return useFsStore.getState().openRecentWorkspace(workspacePath)
-    }, rootDir)
-    assert(projectOpened, 'Git smoke workspace could not be opened')
+    await openRepository(page)
 
     const snapshot = await page.evaluate(async (workspacePath) => {
       const { useGitStore } = await import('/src/stores/git-store.ts')
@@ -2147,7 +2177,7 @@ async function main() {
     const fixtureRoot = await mkdtemp(join(workspaceFixtureRoot, 'git-'))
     const workspacePath = join(fixtureRoot, 'workspace')
     const remotePath = join(fixtureRoot, 'remote.git')
-    try {
+    await withRepositoryRestore(page, async () => {
       await mkdir(workspacePath)
       await runGit(fixtureRoot, ['init', '--bare', remotePath])
       await runGit(workspacePath, ['init', '-b', 'main'])
@@ -2339,22 +2369,13 @@ async function main() {
       ).stdout.trim()
       assert(localHead === remoteHead, 'remote HEAD does not match the confirmed local commit')
       await dialog.getByRole('button', { name: '关闭 Git 窗口', exact: true }).click()
-      return 'compact layout, default include toggle, generated message, commit, push, and combined action verified'
-    } finally {
-      await page.evaluate(async (path) => {
-        const { useFsStore } = await import('/src/stores/fs-store.ts')
-        return useFsStore.getState().openRecentWorkspace(path)
-      }, rootDir)
-      await rm(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
+    })
+    await rm(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    return 'compact layout, default include toggle, generated message, commit, push, and combined action verified'
   })
 
   await runCheck(globalWebResourcesCheck, async () => {
-    const projectOpened = await page.evaluate(async (workspacePath) => {
-      const { useFsStore } = await import('/src/stores/fs-store.ts')
-      return useFsStore.getState().openRecentWorkspace(workspacePath)
-    }, rootDir)
-    assert(projectOpened, 'smoke project could not be opened')
+    await openRepository(page)
 
     await ensureActivityPanel(page, 'browser', '浏览器')
     await page.waitForTimeout(200)
@@ -3278,7 +3299,7 @@ async function main() {
     const secondProjectPath = join(workspaceFixtureRoot, 'project-b')
     await mkdir(secondProjectPath, { recursive: true })
     await writeFile(join(secondProjectPath, 'README.md'), '# UI Smoke Project B\n', 'utf8')
-    try {
+    await withRepositoryRestore(page, async () => {
       const openedSecond = await page.evaluate(async (workspacePath) => {
         const { useFsStore } = await import('/src/stores/fs-store.ts')
         const opened = await useFsStore.getState().openRecentWorkspace(workspacePath)
@@ -3312,13 +3333,8 @@ async function main() {
           secondProjection.workspacePath === secondProjectPath,
         'second project did not create its own Tab projection over the same global profile',
       )
-    } finally {
-      await page.evaluate(async (workspacePath) => {
-        const { useFsStore } = await import('/src/stores/fs-store.ts')
-        return useFsStore.getState().openRecentWorkspace(workspacePath)
-      }, rootDir)
-      await ensureActivityPanel(page, 'operations', '网站与账号')
-    }
+    })
+    await ensureActivityPanel(page, 'operations', '网站与账号')
 
     // The old workspace can still flush project metadata during shutdown.
     await browser.close()
@@ -3971,7 +3987,11 @@ async function main() {
     return 'clean UI boundary'
   })
 
-  await browser.close()
+  try {
+    await browser.close()
+  } catch (error) {
+    fail('Studio shutdown', error)
+  }
   await stopWebFixture()
 
   const failed = results.filter((result) => result.status === 'fail')

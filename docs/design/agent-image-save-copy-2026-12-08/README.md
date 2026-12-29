@@ -118,7 +118,7 @@
 | **Agent 消息图片卡片**（点击选中获焦，**未保存**） | 若用户已打开同 URL 浏览器页或已保存则复制位图；否则不静默失败，明确提示**“图片尚未保存，已复制图片地址（点击「保存图片」后可复制位图和路径）”**（或在确认拉取后复制位图，见开放问题） | **复制图片地址** | 明确告知实际写入剪贴板的内容 |
 
 > **为什么不在 `Cmd+C` 时同时写入 `image/png` + `text/plain`（路径）？**  
-> 这是一个经典桌面剪贴板陷阱：微信、飞书、Notion、Slack 和多数富文本编辑器在剪贴板同时包含 `text/plain` 与 `image/png` 时，会**优先按纯文本粘贴**，导致用户想贴图却贴出一串 `/Users/apple/Downloads/xxx.jpg`。因此**位图与路径必须分通道触发**：`Cmd+C` 固定复制图片位图（与现有 `FilePreview` 和 macOS Preview.app 对齐），`Option+Cmd+C`（与 macOS Finder 拷贝路径快捷键对齐）+ 卡片一键按钮固定复制路径，零惊喜、零误贴。
+> 这是一个经典桌面剪贴板陷阱：微信、飞书、Notion、Slack 和多数富文本编辑器在剪贴板同时包含 `text/plain` 与 `image/png` 时，会**优先按纯文本粘贴**，导致用户想贴图却贴出一串 `~/Downloads/xxx.jpg`。因此**位图与路径必须分通道触发**：`Cmd+C` 固定复制图片位图（与现有 `FilePreview` 和 macOS Preview.app 对齐），`Option+Cmd+C`（与 macOS Finder 拷贝路径快捷键对齐）+ 卡片一键按钮固定复制路径，零惊喜、零误贴。
 
 ---
 

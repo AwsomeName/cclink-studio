@@ -4,6 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 
+export function loopbackProxyExclusions(env: NodeJS.ProcessEnv) {
+  const exclusions = new Set(
+    [env.NO_PROXY ?? '', env.no_proxy ?? '', '127.0.0.1', 'localhost', '::1']
+      .flatMap((v) => v.split(','))
+      .map((v) => v.trim())
+      .filter(Boolean),
+  )
+  const value = [...exclusions].join(',')
+  return { NO_PROXY: value, no_proxy: value }
+}
+
 export const CLAUDE_AUTH_ISOLATION_VERSION = 'studio-api-key-v1'
 export const STUDIO_CLAUDE_AUTH_REQUIRED =
   '请在 Studio 设置中保存 API Key；Studio 不使用本机 Claude 的订阅登录。'
@@ -24,6 +35,7 @@ export function buildClaudeProcessEnvironment(input: {
   }
   return {
     ...env,
+    ...loopbackProxyExclusions(env),
     ...hostEnvironmentForAgent(),
     ...(process.platform === 'darwin'
       ? { PATH: `${join(input.configDir, 'bin')}:${env.PATH ?? '/usr/bin:/bin'}` }
@@ -80,11 +92,17 @@ export async function withClaudeProbeEnvironment<T>(
   }
 }
 
-export function buildOwnLoginClaudeEnvironment(inheritedEnv = process.env): NodeJS.ProcessEnv {
-  const env = { ...inheritedEnv }
+export function buildOwnLoginClaudeEnvironment(
+  inheritedEnv?: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const env = { ...(inheritedEnv ?? process.env) }
   for (const key of Object.keys(env)) {
     if (/^(CCLINK_|ELECTRON_)/.test(key) || key === 'CLAUDECODE') delete env[key]
   }
   env.CLAUDE_AGENT_SDK_CLIENT_APP = 'cclink-studio'
+  // Preserve explicitly isolated CLI environments that contain no proxy settings.
+  // Studio launches inherit the process environment and always exempt the MCP endpoint.
+  if (!inheritedEnv || Object.keys(env).some((key) => /^(?:https?|all|no)_proxy$/i.test(key)))
+    Object.assign(env, loopbackProxyExclusions(env))
   return { ...env, ...hostEnvironmentForAgent() }
 }

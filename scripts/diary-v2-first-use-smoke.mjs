@@ -1,4 +1,5 @@
 // Real Electron. Local first use is independent of GitHub credentials and AI.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import { lstat, readdir, mkdtemp, realpath, rm } from 'node:fs/promises'
@@ -106,11 +107,7 @@ try {
   await page.screenshot({ path: join(shots, 'v3-status-bar-narrow.png') })
   await page.locator('.status-bar .diary-sync').click()
   await page.getByText('当前仅保存在本机').waitFor()
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '今天', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '今天')
   await todayEditor.getByText('首页直接写的一行', { exact: false }).first().waitFor()
   assert.equal(await lstat(join(defaultDir, '.git')).catch(() => null), null)
   const month = join(defaultDir, '个人计划')

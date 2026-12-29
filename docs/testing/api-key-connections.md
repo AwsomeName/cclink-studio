@@ -21,7 +21,7 @@
 
 - 类型检查、受影响文件 ESLint/Prettier、凭证边界检查、构建通过；受影响测试共 49 项通过。
 - 真实 Electron smoke 通过：统一表单、仅保存不请求、连接测试、Claude 会话入口和首条 UI 消息、401、删除、重启、四个第三方服务的本地保存、即梦双字段校验、搜索直达、切换时丢弃明文草稿。
-- 最终成功证据目录：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-auth-ui-xkov85`（`result.json`、`connections-verified.png`、`claude-conversation.png`）。
+- 最终成功证据目录：`evidence-036`（`result.json`、`connections-verified.png`、`claude-conversation.png`）。
 - 一次复跑在启动阶段进入 Chromium 错误页，未进入设置功能；同一构建不改代码重跑通过。该启动异常原因尚未确认，没有作为设置链路的成功证据。
 
 ## 2026-11-11 自查与修复
@@ -32,7 +32,7 @@
 - 修复 GitHub 替换/删除 Token 后仍显示“已连接”，以及在途验证覆盖已移除 Token 状态的问题；保存新账号的普通设置失败时恢复旧 Token。修改用户名时表单要求同时填写对应 Token。
 - 工程门禁：`pnpm typecheck`、受影响文件 ESLint/Prettier、凭证边界检查、构建和 56 项相关测试通过。
 - 真实 Electron smoke 通过；除原有保存→验证→新建 Claude 会话→收到回复、401、删除和重启外，新增高级管理三条撤销路径、搜索/侧栏取消保留草稿及确认后清空的验收。
-- 本轮证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-auth-ui-xcToka/result.json`。使用隔离 userData 和本地测试接口，没有使用真实用户密钥、产生付费模型调用或发布安装包。
+- 本轮证据：`evidence-037/result.json`。使用隔离 userData 和本地测试接口，没有使用真实用户密钥、产生付费模型调用或发布安装包。
 
 ## 2026-11-18：Claude 安装后自动启用
 
@@ -52,7 +52,7 @@
   安装启用、已有安装记录逐字节不变、自动更新运行时表单、设置保存和重启恢复。
 - 配置测试 Key 后，验证连接与首条 UI 会话成功；401 不回退订阅登录，清除 Key 后立即及
   重启均拒绝请求。会话留在 Studio 私有目录，外部配置目录保持不变。
-- 证据：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-auth-ui-zy7EKg/result.json`，
+- 证据：`evidence-038/result.json`，
   同目录包含 `installed-component-row.png`、`reused-component-row.png` 和对话截图。
 - 工程门禁：56 项相关测试通过（2 项可选 smoke 未在该命令启用）；另行启用真实进程隔离
   smoke 后 5 项全部通过。类型检查、受影响 ESLint/Prettier、凭证边界、构建和 diff 检查通过。

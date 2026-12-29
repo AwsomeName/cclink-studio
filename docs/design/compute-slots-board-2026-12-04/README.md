@@ -238,7 +238,7 @@
 
 #### 3.3 CodexHost 跨机方式取舍（回应调研文档拍板项 4）
 
-核对 [codexhost-vs-chatcc-agent-2026-12-04.md](../../../docs/research/codexhost-vs-chatcc-agent-2026-12-04.md#L140-L155) 与已落地的 [codexhost-origin.ts](../../../src/main/codexhost/codexhost-origin.ts)：
+核对 [codexhost-vs-chatcc-agent-2026-12-04.md](../../../docs/research/codexhost-vs-chatcc-agent-2026-12-04.md) 与已落地的 [codexhost-origin.ts](../../../src/main/codexhost/codexhost-origin.ts)：
 
 | 方案                                                    | 能力覆盖                                                                                                                                                                                                                            | 安全面                                                                                                                                                           | 结论                                                                                 |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -334,7 +334,7 @@
 |                                        | `errorCode` / `detail` | `ComputeSlotErrorCode \| null` / `string \| null`                  | 运行时级错误码与说明                                                                                    |
 | **ComputeSlotAccount**（账号）         | `accountId`            | `string`                                                           | 节点+运行时内稳定键（用于挂载用户可选只读备注）                                                         |
 |                                        | `authState`            | `'authenticated' \| 'api-key' \| 'unauthenticated' \| 'unknown'`   | 认证状态                                                                                                |
-|                                        | `displayLabel`         | `string`                                                           | 脱敏邮箱（`x***@gmail.com`）、Provider 名（`API Key（DeepSeek）`）或「已登录（未提供账号名）」          |
+|                                        | `displayLabel`         | `string`                                                           | 脱敏邮箱（`x***@example.com`）、Provider 名（`API Key（DeepSeek）`）或「已登录（未提供账号名）」          |
 |                                        | `plan`                 | `string \| null`                                                   | 套餐（如 `Plus` / `Pro` / `Max`，未知为 `null`）                                                        |
 |                                        | `note`                 | `string \| null`                                                   | 用户可选纯文本只读备注（1–40 字符，纯本地展示）                                                         |
 |                                        | `windows`              | `ComputeSlotQuotaWindow[]`                                         | 额度窗口列表（无数据时为空数组，绝不塞假 0% 窗口）                                                      |

@@ -15,6 +15,75 @@ afterEach(async () => {
 })
 
 describe('AgentRuntimeStateStore', () => {
+  it('R3 keeps the latest reset pending until a fresh native session, even after pruning and handoff', async () => {
+    const store = new AgentRuntimeStateStore()
+    const conversationId = 'agent-1-chat',
+      workspaceKey = null
+    for (const runId of ['first', 'second']) {
+      await store.beginRun({ conversationId, runId, workspaceKey })
+      await store.clearConversation(conversationId, runId)
+      expect(store.hasContextReset(conversationId)).toBe(true)
+      await store.finishRun(conversationId, runId, 'cancelled')
+      if (runId === 'second') {
+        for (let i = 0; i < 501; i++) {
+          await store.beginRun({ conversationId: 'other', workspaceKey, runId: String(i) })
+          await store.finishRun('other', String(i), 'succeeded')
+        }
+        expect(store.getRun(conversationId, 'first')).toBeNull()
+        expect(store.hasContextReset(conversationId)).toBe(true)
+      }
+      await store.beginRun({ conversationId, runId: 'retry-' + runId, workspaceKey })
+      await store.rememberSession({
+        conversationId,
+        workspaceKey,
+        sessionId: 'fresh-' + runId,
+        compatibilityFingerprint: 'a'.repeat(64),
+        runtimeBindingKey: 'codex',
+        updatedAt: Date.now(),
+      })
+      await store.finishRun(conversationId, 'retry-' + runId, 'succeeded')
+      await store.clearSession(conversationId)
+      expect(store.hasContextReset(conversationId)).toBe(false)
+    }
+  })
+  it('R2 retains the last context boundary when pruning old terminal runs', async () => {
+    const store = new AgentRuntimeStateStore()
+    await store.beginRun({ conversationId: 'chat', runId: 'reset', workspaceKey: null })
+    await store.clearConversation('chat', 'reset')
+    await store.finishRun('chat', 'reset', 'cancelled')
+    for (let i = 0; i < 501; i++) {
+      await store.beginRun({ conversationId: 'other', runId: String(i), workspaceKey: null })
+      await store.finishRun('other', String(i), 'succeeded')
+    }
+    expect(store.hasContextReset('chat')).toBe(true)
+    expect(store.hasContextReset('other')).toBe(false)
+    expect(store.getRun('other', '0')).toBeNull()
+  })
+  it('R2 can admit new runs after 500 distinct resets and reload all boundaries', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
+    temporaryDirectories.push(directory)
+    const file = join(directory, 'state.json')
+    const runs = Array.from({ length: 500 }, (_, i) => ({
+      conversationId: String(i),
+      runId: 'reset',
+      workspaceKey: null,
+      contextReset: true,
+      status: 'cancelled',
+      startedAt: i,
+      updatedAt: i,
+      completedAt: i,
+    }))
+    await writeFile(file, JSON.stringify({ schemaVersion: 1, runs, sessions: [] }))
+    const state = new AgentRuntimeStateStore(file)
+    await state.load()
+    await state.beginRun({ conversationId: '0', runId: 'next', workspaceKey: null })
+    await state.finishRun('0', 'next', 'succeeded')
+    const loaded = new AgentRuntimeStateStore(file)
+    await loaded.load()
+    expect(loaded.hasContextReset('0')).toBe(true)
+    expect(loaded.getRun('0', 'next')?.status).toBe('succeeded')
+  })
+
   it('keeps transient predictions out of concurrent writes and restart reconciliation', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
     temporaryDirectories.push(directory)

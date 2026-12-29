@@ -1,4 +1,5 @@
 // Real app: a draft's first save opens in the folder last picked in the file tree; Save As keeps the original.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -46,7 +47,7 @@ try {
   }
   const proposed = () => s.app.evaluate(() => globalThis.saveDefaults.at(-1))
   const tree = page.locator('.file-tree')
-  if (!(await tree.isVisible())) await button('文件').click()
+  if (!(await tree.isVisible())) await selectCapability(page, '文件')
   await tree.waitFor()
 
   await draft('root draft')

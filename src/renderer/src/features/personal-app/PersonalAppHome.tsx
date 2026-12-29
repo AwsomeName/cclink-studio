@@ -251,10 +251,10 @@ export function PersonalAppHome({
             nav.page === '今天' ||
             (nav.page !== '个性化' && !layout.pages.some((item) => item.id === nav.page))
           )
-            nav.setPage(layout.home === '文件' || layout.home === '记忆' ? '今天' : layout.home)
+            nav.showHome(workspacePath)
         } else if (result.mode === 'default' || !result.enabled) {
           useDiaryNavigation.setState({ personal: undefined })
-          if (nav.page === '应用' || nav.page.startsWith('custom:')) nav.setPage('今天')
+          if (nav.page === '应用' || nav.page.startsWith('custom:')) nav.showHome(workspacePath)
         }
       } catch {
         if (epoch.current === pending)

@@ -434,7 +434,7 @@ export function ProjectSessionsDock({
   const key = JSON.stringify([workspaceRefKey(workspace), hubSource])
   return (
     <>
-      {expanded && hasPanel && <SidebarHeightSash pane="sessions" />}
+      {expanded && hasPanel && <SidebarHeightSash />}
       <section
         id="project-sessions"
         className={`project-sessions-dock ${expanded && !hasPanel ? 'fill' : ''}`}

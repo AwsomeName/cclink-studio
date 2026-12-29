@@ -1,3 +1,4 @@
+import {selectCapability} from './sidebar-entry-lib.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, realpath, unlink } from 'node:fs/promises'
@@ -126,7 +127,7 @@ async function file(name) {
     if (await back.isVisible()) await back.click()
     if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
       await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-    await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+    await selectCapability(page, '文件')
   }
   await target.click()
 }

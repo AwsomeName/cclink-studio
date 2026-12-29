@@ -58,7 +58,7 @@
 
 ## 5　C0 实测记录（2026-12-04）
 
-按 [机位稿第一版开发计划](../../../features/camera-layout-development-plan.md) 的 C0 执行。探针脚本和产物在 [camera-layout/c0](./camera-layout/c0/)，不是产品代码。
+按 [机位稿实验边界](../../../features/video-creation-project-design.md#机位稿前置实验与未交付边界) 的 C0 执行。探针脚本和产物在 [camera-layout/c0](./camera-layout/c0/)，不是产品代码。
 
 **第 1 问：Blender 能否后台出片、多快？通过。**
 

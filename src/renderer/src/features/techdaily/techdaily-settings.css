@@ -1,11 +1,28 @@
-.techdaily-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border-color);
+.techdaily-settings.workspace-settings-disclosure {
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
-.techdaily-settings h3,
+.techdaily-settings,
+.techdaily-settings
+  :is(
+    .workspace-settings-disclosure-body,
+    fieldset,
+    label,
+    .techdaily-row,
+    .techdaily-auth,
+    .techdaily-collect,
+    .techdaily-table-wrap
+  ) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.techdaily-settings > summary {
+  border-radius: inherit;
+}
+.techdaily-settings .techdaily-hint {
+  font-size: 12px;
+}
 .techdaily-settings p {
   margin: 0;
 }
@@ -14,10 +31,9 @@
   flex-direction: column;
   gap: 10px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 16px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
-  min-width: 0;
+  border-radius: 8px;
 }
 .techdaily-settings legend {
   padding: 0 6px;
@@ -41,8 +57,8 @@
   color: #fff;
 }
 .techdaily-merged {
-  border: 1px solid #9b7bd8;
-  color: #b9a1ea;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
 }
 .workspace-settings-form label.techdaily-radio {
   flex-direction: row;
@@ -60,10 +76,10 @@
   min-width: 0;
 }
 .techdaily-ok {
-  color: var(--success-color, #7fc98f) !important;
+  color: var(--settings-ok) !important;
 }
 .techdaily-bad {
-  color: var(--error-color, #ef8c83) !important;
+  color: var(--settings-error) !important;
 }
 .techdaily-ok button,
 .techdaily-bad button {
@@ -146,6 +162,7 @@
   overflow-x: auto;
 }
 .techdaily-collect table {
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -170,7 +187,7 @@
   overflow-wrap: anywhere;
 }
 .techdaily-samples a {
-  color: var(--text-link, #7ab7ff);
+  color: var(--text-link, var(--titlebar-accent));
 }
 /* The form-wide input rule sizes every non-checkbox input to 100%; radios must stay small. */
 .workspace-settings-form .techdaily-settings input[type='radio'] {

@@ -96,7 +96,7 @@ try {
         registerCclinkRemoteIpc(win,service,createTrustedRendererGuard(win,url))
         ipcMain.handle('compute-slots:get-board',()=>({success:true,value:{nodes:[]}}))
         ipcMain.handle('compute-slots:discover-local-codexhost',()=>({success:true,value:null}))
-        const status={supported:true,enabled:true,phase:'unpaired'}
+        const status={supported:true,enabled:true,phase:'unpaired',agentId:null}
         ipcMain.handle('cclink-agent-host:getStatus',()=>status)
         ipcMain.handle('cclink-agent-host:pair',(_,code)=>{
           if(code==='CC-RETRY@demo'){
@@ -108,7 +108,11 @@ try {
           if(success) status.phase='starting'
           return {success, status}
         })
-        globalThis.agentPhase=phase=>{status.phase=phase;status.detail=null}
+        globalThis.agentPhase=phase=>{
+          status.phase=phase
+          status.detail=null
+          if(phase==='online') status.agentId='fixture-local-agent'
+        }
         win.webContents.on('preload-error',(_event,_file,error)=>{globalThis.preloadError=error.message})
         win.loadURL(url)
       })

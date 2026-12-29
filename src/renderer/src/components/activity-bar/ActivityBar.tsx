@@ -1,4 +1,4 @@
-import { promotionPanel, promotionStages } from '../../features/promotion/promotion-stages'
+import { promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
@@ -21,9 +21,11 @@ import {
   useDiaryNavigation,
 } from '../../features/workspace-open/personal-diary-navigation'
 import { PlanSidebarSlot } from '../../features/space-host/plan-sidebar'
-import { SidebarHeightSash } from '../sidebar/SidebarHeightSash'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
-import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import {
+  showDefaultWorkspaceHome,
+  showWorkspaceHome,
+} from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import { hasDiarySchedule } from '../../stores/capability-layout'
 import { CapabilityGrid, type Capability } from './capability-grid'
@@ -60,7 +62,6 @@ import {
   ActivityBrowserIcon,
   ActivityDataSourcesIcon,
   ActivityFilesIcon,
-  ActivityHomeIcon,
   ActivityServicesIcon,
   ActivityStructureIcon,
   ActivityPersonalizationIcon,
@@ -104,7 +105,7 @@ const WORK_MODE_ICONS: Record<WorkModeEntry['mode'], React.ComponentType<{ size?
   'board-check': ActivityProductionIcon,
 }
 
-/** 日历是否占据快捷入口下方；App 与 ActivityBar 共用，避免重复分隔条。 */
+/** App 与 ActivityBar 共用日历显示条件，决定会话区是否填满剩余空间。 */
 export function useDiarySidebarLayout() {
   const diary = useWorkspaceStore(
     (s) =>
@@ -126,22 +127,22 @@ export function useDiarySidebarLayout() {
 
 export function ActivityBar({
   children,
-  hasPlanSidebar = false,
   ...props
-}: React.HTMLAttributes<HTMLDivElement> & { hasPlanSidebar?: boolean } = {}): React.ReactElement {
+}: React.HTMLAttributes<HTMLDivElement> = {}): React.ReactElement {
   return (
     <div
       {...props}
       className={props.className ? 'activity-bar ' + props.className : 'activity-bar'}
     >
-      {children ?? <ProjectActivities hasPlanSidebar={hasPlanSidebar} />}
+      {children ?? <ProjectActivities />}
     </div>
   )
 }
 
-function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): React.ReactElement {
+function ProjectActivities(): React.ReactElement {
   const { activeRef, workspaceType, fixed, projectRef } = useProjectNavigationScope()
   const terminalReason = useTerminalReason()
+  const diaryDefault = useDiaryNavigation((state) => state.defaultPage)
   const diaryPage = useDiaryNavigation((state) => state.page)
   const { personalPath, isPersonal, layout, showCalendar } = useDiarySidebarLayout()
   const customRoot = useWorkspaceStore((s) =>
@@ -179,7 +180,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   const activePanel = useUIStore((s) => s.activePanel)
   const sidebarVisible = useUIStore((s) => s.sidebarVisible)
   const agentPanelMode = useUIStore((s) => s.agentPanelMode)
-  const setActivePanel = useUIStore((s) => s.setActivePanel)
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
   const [work, setWork] = useState<{ root: string; items: WorkTaskListItemDto[]; error: boolean }>()
@@ -249,8 +249,8 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     }
   }, [activeRef])
 
-  const handleClick = (id: ActivityPanel, fromMenu = false): void => {
-    if (id === 'video-creation' && activeRef.kind === 'local') {
+  const handleClick = (id: ActivityPanel, destination?: 'existing-work'): void => {
+    if (id === 'video-creation' && activeRef.kind === 'local' && !destination) {
       if (agentPanelMode !== 'right') setAgentPanelMode('right', 'user')
       if (
         activeTab?.type === 'media-production' &&
@@ -261,7 +261,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       else openVideo(activeRef.path)
       return
     }
-    if (fromMenu && id === activePanel && sidebarVisible && id !== 'workspace-home') return
+    if (id === activePanel && sidebarVisible) return
     if (id === 'browser') {
       void toggleBrowserPanel()
       return
@@ -270,15 +270,9 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       void useCommandStore.getState().executeCommand('workspace.home', { source: 'toolbar' })
       return
     }
-    if (id === activePanel && sidebarVisible) {
-      useUIStore.getState().showProjectNav()
-      return
-    }
     if (agentPanelMode === 'center') setAgentPanelMode('right', 'user')
     if (id === 'files') return showProjectFiles()
-    if (agentPanelMode === 'center' || promotionPanel(id))
-      useUIStore.getState().showPanel(id, 'user')
-    else setActivePanel(id)
+    useUIStore.getState().showPanel(id)
     if (
       id === 'handoffs' &&
       activeRef.kind === 'local' &&
@@ -301,15 +295,8 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const hosting = activeRef.kind === 'local' && !fixed
   const projectTools = activeRef.kind === 'remote' || (hosting && workspaceType !== 'diary')
-  // Keep the original sidebar sizing for existing custom spaces.
   const standard = useWorkspaceStore(isStandardProject) && hosting
   const standardGeneral = standard && workspaceType === 'general'
-  let gridClass = 'activity-grid'
-  if (custom) gridClass += ' project-grid custom-project-grid'
-  else if (activeRef.kind !== 'global') {
-    gridClass += ' project-grid standard-project-grid'
-    if (!standard && activeRef.kind === 'local') gridClass += ' space-grid'
-  }
   const entries: Capability[] = []
   const root = activeRef.kind === 'local' ? activeRef.path : undefined
   const jobs = work && work.root === root ? work : undefined
@@ -330,7 +317,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     hint,
     panel: true,
     active: activePanel === id,
-    open: (fromMenu) => handleClick(id, fromMenu),
+    open: () => handleClick(id),
   })
   const hostingEntries: Capability[] = hosting
     ? [
@@ -402,6 +389,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         : isProjectNavPanel(activePanel) &&
           activeTab?.type === 'workspace-home' &&
           !activeTab.settingsSection &&
+          !diaryDefault &&
           diaryPage === page
     return {
       id: 'diary:' + page,
@@ -422,8 +410,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         if (page === '个性化') return showWorkspaceHome(activeRef, 'user', 'personalization')
         if (page === 'Git' && isPersonal) return openDiarySync(activeRef)
         useDiaryNavigation.getState().setPage(page)
-        if (page === '今天') handleClick('workspace-home')
-        else showWorkspaceHome(activeRef)
+        showWorkspaceHome(activeRef)
       },
     }
   }
@@ -431,14 +418,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   if (workspaceType === 'diary') {
     entries.push(...hostingEntries, ...pages.filter((p) => p.id !== '记忆').map(diaryEntry))
   } else {
-    entries.push({
-      id: 'workspace-home',
-      label: '项目首页',
-      short: '首页',
-      Icon: projectTools ? ActivityHomeIcon : ActivityProjectsIcon,
-      active: homeSelected,
-      open: () => handleClick('workspace-home'),
-    })
     if (hosting && activeRef.kind === 'local') {
       entries.push({
         id: 'app-development',
@@ -480,6 +459,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   entries.push({
     ...panel(HANDOFF_ENTRY),
     locked: true,
+    waiting: total,
     reason: activeRef.kind === 'remote' ? '远程项目暂不支持运行本地交办' : undefined,
     badge:
       activeRef.kind !== 'remote' && total > 0 ? (
@@ -492,6 +472,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       label: '终端',
       Icon: ActivityTerminalIcon,
       hint: '新建项目终端',
+      actionOnly: true,
       reason: terminalReason,
       open: () => void runProjectCommand('terminal.newTab'),
     })
@@ -607,23 +588,28 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
   return (
     <>
-      <div className="activity-bar-main">
-        <CapabilityGrid
-          key={workspaceRefKey(activeRef)}
-          entries={entries}
-          root={root}
-          note={
-            activeRef.kind === 'remote'
-              ? '本地交办、App 开发、应用、后台、云服务、自定义能力、定时任务需要本地项目。'
-              : undefined
+      <CapabilityGrid
+        key={workspaceRefKey(activeRef)}
+        entries={entries}
+        root={root}
+        note={
+          activeRef.kind === 'remote'
+            ? '本地交办、App 开发、应用、后台、云服务、自定义能力、定时任务需要本地项目。'
+            : undefined
+        }
+        terminalActive={activeTab?.type === 'terminal'}
+        defaultHint={
+          workspaceType === 'diary' ? '普通模式 · 空间首页' : '普通模式 · 首页与项目会话'
+        }
+        openDefault={() => {
+          if (activeRef.kind === 'global') {
+            void useCommandStore.getState().executeCommand('workspace.home', { source: 'toolbar' })
+            return
           }
-          className={gridClass}
-          retry={jobs?.error ? () => retry((n) => n + 1) : undefined}
-        />
-      </div>
-      {(showCalendar || hasPlanSidebar) && (
-        <SidebarHeightSash key={workspaceRefKey(activeRef)} pane="shortcuts" />
-      )}
+          showDefaultWorkspaceHome(activeRef)
+        }}
+        retry={jobs?.error ? () => retry((n) => n + 1) : undefined}
+      />
       {(showPlans || showCalendar) && (
         <div className="activity-below">
           {showPlans && activeRef.kind === 'local' && (

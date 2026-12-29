@@ -5,6 +5,7 @@
 //
 //   pnpm exec electron-vite build --outDir .cache/diary-build
 //   node scripts/markdown-image-acceptance.mjs [evidenceDir] [--flow-only | --drag-only]
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -200,8 +201,7 @@ async function launch() {
       .click()
     await sleep(1500)
   }
-  if (!(await tree.isVisible().catch(() => false)))
-    await page.getByRole('button', { name: '文件', exact: true }).first().click()
+  if (!(await tree.isVisible().catch(() => false))) await selectCapability(page, '文件')
   await tree.click()
   await editor().waitFor()
   await page.locator('.markdown-image-sizer img').first().waitFor()

@@ -1,4 +1,5 @@
 // Real Electron, disposable workspace and synthetic IPC results. Never run wx or install a component.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { createRequire } from 'node:module'
 import { seedWorkspaceProfile } from './smoke-workspace-profile.mjs'
 import assert from 'node:assert/strict'
@@ -204,11 +205,13 @@ try {
     0,
   )
   assert.ok(
-    await entry.evaluate(
-      (e) =>
-        e.nextElementSibling?.matches('.app-topbar-global-group') &&
-        e.nextElementSibling.querySelector('.app-topbar-settings') !== null,
-    ),
+    await entry.evaluate((button) => {
+      const group = button.nextElementSibling
+      return (
+        group?.matches('.app-topbar-global-group') && !!group.querySelector('.app-topbar-settings')
+      )
+    }),
+    'personal WeChat must immediately precede the global group containing Studio settings',
   )
   assert.match(await entry.getAttribute('title'), /未连接/)
   const nav = page.locator('[data-project-nav-button]')
@@ -437,8 +440,7 @@ try {
     { bundle, executable },
   )
   const file = page.locator('.file-tree-name').getByText('fixture.md', { exact: true })
-  if (!(await file.isVisible()))
-    await page.getByRole('button', { name: '文件', exact: true }).first().click()
+  if (!(await file.isVisible())) await selectCapability(page, '文件')
   await file.click({ button: 'right' })
   await page.getByRole('menuitem', { name: /预览微信格式/ }).click()
   await page.frameLocator('iframe.wechat-preview-body').getByText('Preview fixture').waitFor()

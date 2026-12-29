@@ -6,9 +6,10 @@ import {
 } from './codexhost-session-nodes'
 import type { SessionBadge } from '../agent-conversations/session-groups'
 import { ProjectSessionList } from '../agent-conversations/project-session-list'
-import { useClearArchivedPins } from '../agent-conversations/session-pins'
+import { pinnedSessionIds, useClearArchivedPins } from '../agent-conversations/session-pins'
 import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
-import { useMemo, useState } from 'react'
+import { useUIStore } from '../../stores/ui-store'
+import { useEffect, useMemo, useState } from 'react'
 import {
   CODEXHOST_ORIGIN_LABEL,
   type CodexHostSessionSummary,
@@ -69,6 +70,19 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
     [sessions],
   )
   useClearArchivedPins(workspaceRef, archived)
+  // Pins restored after the first read still have to reach the list.
+  const pins = useUIStore((state) => state.sessionPins)
+  const listedIds = new Set(sessions?.map((session) => session.id))
+  const missingPins = sessions
+    ? pinnedSessionIds(workspaceRef, pins)
+        .filter((id) => !listedIds.has(id))
+        .join('\n')
+    : ''
+  const workspaceKey = workspaceRefKey(workspaceRef)
+  useEffect(() => {
+    if (missingPins) void useCodexHostSessionStore.getState().loadWorkspace(workspaceRef, true)
+    // The key names the project; a new ref object for the same one is no reason to read again.
+  }, [missingPins, workspaceKey])
   return {
     rows,
     loaded: Boolean(entry?.data),

@@ -208,3 +208,40 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     await rm(home, { recursive: true, force: true })
   }
 })
+it('aborts the upstream fetch when closing a turn endpoint', async () => {
+  const { openResponsesEndpoint } =
+    await vi.importActual<typeof import('./opencode-openai')>('./opencode-openai')
+  const saved = globalThis.fetch
+  let active: AbortSignal | undefined
+  const endpoint = await openResponsesEndpoint(
+    { model: 'test', key: () => 'fixture' } as never,
+    new Set(['studio_test']),
+    new AbortController().signal,
+    () => {},
+  )
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, options) => {
+    active = options?.signal ?? undefined
+    return new Promise((_, reject) =>
+      active?.addEventListener('abort', () => reject(Error('stopped'))),
+    )
+  })
+  try {
+    const reply = saved(endpoint.url + '/responses', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + endpoint.token },
+      body: JSON.stringify({
+        model: 'test',
+        stream: true,
+        store: false,
+        tools: [{ name: 'studio_test', type: 'function' }],
+      }),
+    }).catch(() => null)
+    await vi.waitFor(() => expect(active).toBeDefined())
+    endpoint.close()
+    expect(active?.aborted).toBe(true)
+    await reply
+  } finally {
+    upstream.mockRestore()
+    endpoint.close()
+  }
+})

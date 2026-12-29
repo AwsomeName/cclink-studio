@@ -4,7 +4,12 @@ import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { tmpdir, homedir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import {
+  sidebarEntry,
+  selectCapability,
+  pinnedNames,
+  pinSidebarEntries,
+} from './sidebar-entry-lib.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 import assert from 'node:assert/strict'
 process.env.DIARY_BUILD ??= 'out'
@@ -378,26 +383,18 @@ try {
   await page.locator('.space-agent').waitFor()
   await until(body, '来自仓库')
   console.log('PASS real Git clone, history, import approval, branch change invalidates preview')
-  const grid = page.locator('.activity-bar .project-grid')
-  const entry = (name) => grid.getByRole('button', { name, exact: true })
+  const nav = page.locator('.activity-nav')
+  const all = nav.locator('.activity-all')
   const appPages = page.locator('.custom-app-pages')
   await appPages.getByText('发版测试').waitFor()
-  assert.equal(await entry('发版测试').count(), 0)
+  assert(!(await pinnedNames(page)).includes('发版测试'))
   assert.equal(await appPages.locator('button[aria-pressed]').count(), 25)
-  await entry('写作').waitFor()
-  await page.locator('.activity-bar .activity-all').click()
-  for (const name of ['宣发', '文章发布'])
-    assert.equal(await page.locator(`.activity-popup [aria-label="${name}"]`).count(), 0)
-  for (const name of ['投稿管理', '视频创作', '结构设计']) {
-    const pin = page.getByRole('button', { name: '固定到常用：' + name })
-    if (await pin.count()) await pin.click()
-    await entry(name).waitFor()
-  }
-  await page.keyboard.press('Escape')
+  assert((await pinnedNames(page)).includes('写作'))
+  await pinSidebarEntries(page, '文章发布', '视频创作', '结构设计')
   assert.equal(await page.locator('.activity-tools-row').count(), 0)
-  await entry('文件').click()
+  await selectCapability(page, '文件')
   await page.locator('.activity-panel[data-panel="files"]').waitFor()
-  await entry('结构设计').click()
+  await selectCapability(page, '结构设计')
   await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
   const sidebar = page.locator('#workspace-sidebar')
   const initial = (await sidebar.boundingBox()).width
@@ -412,44 +409,30 @@ try {
     await page.mouse.move(x + width - (await sidebar.boundingBox()).width, y, { steps: 8 })
     await page.mouse.up()
     assert.equal((await sidebar.boundingBox()).width, width)
-    assert.equal(
-      await grid.evaluate((g) => getComputedStyle(g).gridTemplateColumns.split(' ').length),
-      width === 160 ? 3 : 4,
-    )
-    await page.waitForFunction(() => {
-      const bar = document.querySelector('.activity-bar').getBoundingClientRect()
-      const tile = document.querySelector('.custom-project-grid .activity-bar-icon.active')
-      const rect = tile?.getBoundingClientRect()
-      return rect && rect.top >= bar.top && rect.bottom <= bar.bottom
-    })
-
-    assert(
-      await grid
-        .locator('.activity-bar-icon .activity-bar-label')
-        .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth)),
-    )
+    assert.equal(await nav.locator('.activity-nav-current').innerText(), '结构设计')
+    assert(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth && el.offsetHeight === 36))
     if (process.env.CUSTOM_GRID_SHOT && width === 268)
-      await grid.screenshot({ path: process.env.CUSTOM_GRID_SHOT, scale: 'css' })
+      await nav.screenshot({ path: process.env.CUSTOM_GRID_SHOT, scale: 'css' })
   }
-  await entry('写作').click()
+  await selectCapability(page, '写作')
   await page.locator('.work-task-sidebar[aria-label="写作"]').waitFor()
-  await page.locator('.activity-bar .activity-all').click()
+  await all.click()
   const popup = page.locator('.activity-popup')
   await popup.getByRole('button', { name: '移出常用：写作' }).click()
-  await entry('写作').waitFor({ state: 'detached' })
-  assert.equal(await page.locator('.activity-bar .activity-all').getAttribute('aria-pressed'), 'true')
+  await popup.getByRole('button', { name: '固定到常用：写作' }).waitFor()
+  assert.equal(await all.getAttribute('aria-pressed'), 'true')
   await popup.getByRole('button', { name: '写作', exact: true }).click()
-  assert.equal(await entry('写作').count(), 0)
-  await page.locator('.activity-bar .activity-all').click()
+  assert(!(await pinnedNames(page)).includes('写作'))
+  await all.click()
   await popup.getByRole('button', { name: '固定到常用：写作' }).click()
   await page.keyboard.press('Escape')
-  await entry('写作').click()
+  await selectCapability(page, '写作')
   await apps()
   await oldApp('打开')
   await appPages.getByText('发版测试').click()
   await until(body, '来自仓库')
   console.log('PASS Git workspace keeps custom navigation and configurable project modes')
-  const home = () => page.locator('.activity-grid [aria-label="项目首页"]').click()
+  const home = () => selectCapability(page, '默认能力')
   const hosting = page.locator('.hosting-page')
   const heading = page.locator('.ph-host').getByText('研究组项目主页', { exact: true }).first()
   await home()
@@ -471,7 +454,7 @@ try {
   await click('打开应用')
   await appPages.waitFor()
   assert.equal(await page.locator('.tab-title').filter({ hasText: '项目自定义应用' }).count(), 1)
-  await click('后台')
+  await selectCapability(page, '后台')
   await hosting.getByText('后台服务', { exact: true }).waitFor()
   assert.doesNotMatch(await hosting.innerText(), /添加前端|项目自定义应用|自定义前端/)
   await apps()

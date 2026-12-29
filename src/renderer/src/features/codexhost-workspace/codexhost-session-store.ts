@@ -23,6 +23,9 @@ import {
 import { useToastStore } from '../../components/common/Toast'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useUIStore } from '../../stores/ui-store'
+import { pinnedSessionIds } from '../agent-conversations/session-pins'
+import { MAX_PINNED_SESSIONS } from '@shared/codexhost-session'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
 import {
@@ -1153,10 +1156,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     workspaceRefs.set(key, ref)
     const current = listTicket(key)
     if (!codexHostWorkspaceEntry(get(), ref)?.data) firstLoads.set(key, listOnly)
-    const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref }).catch(() => ({
-      success: false as const,
-      error: { message: '远端会话列表刷新失败，请重新刷新' },
-    }))
+    const result = await window.cclinkStudio.codexHostWorkspace
+      .listSessions(listInput(ref))
+      .catch(() => ({
+        success: false as const,
+        error: { message: '远端会话列表刷新失败，请重新刷新' },
+      }))
     if (current()) firstLoads.delete(key)
     if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
       return
@@ -1204,7 +1209,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   async loadMore(ref) {
     const key = workspaceRefKey(ref)!
     const current = listTicket(key)
-    const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref, more: true })
+    const result = await window.cclinkStudio.codexHostWorkspace.listSessions({
+      ...listInput(ref),
+      more: true,
+    })
     if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
       return
     if (!result.success) throw new Error(result.error.message)
@@ -1539,6 +1547,11 @@ function finishHeld(id: string, held: HeldMessage, received: boolean) {
   useCodexHostSessionStore.setState((state) => ({ held: omit(state.held, id) }))
 }
 
+function listInput(ref: RemoteWorkspaceRef) {
+  const pinned = pinnedSessionIds(ref, useUIStore.getState().sessionPins)
+  return pinned.length ? { ref, pinned: pinned.slice(0, MAX_PINNED_SESSIONS) } : { ref }
+}
+
 function setWorkspaceData(ref: RemoteWorkspaceRef, data: CodexHostWorkspaceSessions): void {
   const key = workspaceRefKey(ref)!
   useCodexHostSessionStore.setState((state) => ({
@@ -1712,7 +1725,7 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
   const current = listTicket(key)
   workspaceListInFlight.set(key, current)
   void window.cclinkStudio.codexHostWorkspace
-    .listSessions({ ref })
+    .listSessions(listInput(ref))
     .then((result) => {
       const latest = useCodexHostSessionStore.getState()
       if (

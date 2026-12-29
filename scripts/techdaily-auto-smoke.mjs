@@ -11,7 +11,7 @@
 //
 //   pnpm exec electron-vite build --outDir .cache/techdaily-build
 //   DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-auto-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -58,7 +58,7 @@ const runPath = () => join(s.profile, 'techdaily', 'runs', today, 'run.json')
 const readRunFile = async () => JSON.parse(await readFile(runPath(), 'utf8').catch(() => 'null'))
 const reportPath = (space) => join(space, '科技日报', y, m, `${m}${d}.md`)
 const openToday = async (page) => {
-  await page.getByRole('button', { name: '科技日报', exact: true }).first().click()
+  await selectCapability(page, '科技日报')
   const view = page.getByLabel('当天科技日报')
   await view.waitFor()
   return view

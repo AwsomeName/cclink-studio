@@ -1,6 +1,10 @@
 # Terminal Tab 模型与权限审计
 
-> 当前事实源。最后更新：2026-08-17。
+## 会话读取终端输出
+
+用户在原会话挂载终端后才可请求其输出，多个候选先询问，选区只分享所选片段。移除挂载即撤销读取权，清屏使旧游标失效。读取不授予输入或执行权限。远端核对原主机、项目、进程和在线能力，不回退本机。真实在线配对仍待[专项验收](../design/terminal-output-2026-12-21/README.md)。
+
+> 本地和远端入口共用 Terminal 生命周期。交互终端的授权不转移给 Agent。
 
 ## 结论
 
@@ -19,7 +23,7 @@ Terminal 是当前工作空间里的高风险 Tab 类型，不是全局黑箱，
 用户心智：
 
 - 本地工作空间打开的是本机 Terminal。
-- 远程工作空间只在用户明确进入 CCLink 远程入口后打开对应 Agent 的远程 Terminal。
+- CCLink 远程工作空间打开对应 Agent 的远程 Terminal。CodexHost 仅在支持该能力的直连主机上提供[交互终端](../decisions/0091-codexhost-terminal.md)，Relay v2 和共享目录不可用。
 - Terminal 默认从当前工作空间路径启动。
 - Terminal 跟 Markdown、Browser、Android、Conversation 一样，是工作空间内的工作现场。
 - 活进程才叫可恢复；已退出或 App 重启后的 session 只能作为只读记录查看。
@@ -82,6 +86,8 @@ runtime
   `cclink` adapter。
 
 ## 权限策略
+
+下列命令策略只描述 Terminal 自己的命令检查。Agent 调用仍按[当轮三档授权](../architecture.md#授权与状态边界)核对目标、工具和操作。
 
 权限判定位于 `src/main/terminal/terminal-permission.ts`。
 

@@ -76,6 +76,6 @@ A 是控制端，B 是被控机。打开任一原型，默认有已配对的 B �
 
 ## 工程边界与未验项
 
-- 复用 [HostCard](../../../src/renderer/src/components/settings/HostCard.tsx)、同一套管理交互、确认弹窗、工作空间激活和恢复流程。连接和权限由各自现有服务持有。CCLink 使用 [主机列表](../../../src/renderer/src/features/cclink-remote/CclinkHostList.tsx)、[配对](../../../src/renderer/src/features/cclink-remote/CclinkPairingDialog.tsx) 和 [托管服务](../../../src/main/agent-host/cclink-agent-host-service.ts)。CodexHost 复用 [连接库、会话和文件恢复](../codexhost-recovery-2026-12-21/review.md)。复查旧 [聚合设置](../../../src/renderer/src/components/settings/RemoteDevicesSection.tsx) 的全部跳转和搜索词。临时请求按入口释放，按连接代次丢弃旧响应，关闭最后一个工作空间释放重试，诊断不带令牌、链接或消息正文。
+- 复用 [HostCard](../../../src/renderer/src/components/settings/HostCard.tsx)、同一套管理交互、确认弹窗、工作空间激活和恢复流程。连接和权限由各自现有服务持有。CCLink 使用 [主机列表](../../../src/renderer/src/features/cclink-remote/CclinkHostList.tsx)、[配对](../../../src/renderer/src/features/cclink-remote/CclinkPairingDialog.tsx) 和 [托管服务](../../../src/main/agent-host/cclink-agent-host-service.ts)。CodexHost 复用 [连接库、会话和文件恢复](../remote-devices-2026-12-21/README.md#已核验范围)。复查旧 [聚合设置](../../../src/renderer/src/components/settings/RemoteDevicesSection.tsx) 的全部跳转和搜索词。临时请求按入口释放，按连接代次丢弃旧响应，关闭最后一个工作空间释放重试，诊断不带令牌、链接或消息正文。
 - 两项登录自启均需**用户在被控机上单独确认**，详见 [前案核对](../host-autostart-2026-12-21/claude-review.md)。须分别确认，不随配对开启。主进程只做有限的读取、确认变更、回读。读不到结果显示待核实，不能盲目重复开关。临时 CLI、宿主不支持、开发态无法可靠注册、系统拒绝等情况说明原因。自启成功只表示登录项已核实，不证明设备可达。未登录系统、加密盘待解锁、休眠、无网络或进程崩溃均不承诺恢复。
 - 原型只演示设计路径，模拟配对码过期、检查和登录状态。配对码不是真实签发，示例身份和中断结果由场景提供。桌面工具、真实项目选择器、额度及目录共享仅保留位置或摘要。应用实现须单独通过受影响 smoke 和上述双机验收。

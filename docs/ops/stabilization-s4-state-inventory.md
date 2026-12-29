@@ -56,7 +56,7 @@ Terminal PTY 退出时，主进程 session 已进入 `exited` 或 `error`，但�
 
 当前工作树证据：`pnpm verify` 通过 141 个测试文件/849 项测试；`pnpm smoke:standalone` 通过 local 9/9、UI 6/6、workflow 5/5、restore 4/4；严格认证 smoke 验证 Profile 的 Cookie/localStorage 跨进程重启保留，干净认证进程到达 Google account validation，CDP 对照被判为不安全浏览器。
 
-S4.1 实现提交为 `7b9f81e`。全新 detached worktree `/tmp/cclink-studio-s4-terminal-verify.x05fBr` 从该提交执行 `pnpm install --frozen-lockfile`，并通过相同的 141 个测试文件/849 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29816406350` 绑定同一提交，`verify`、standalone 和确定性认证 Profile/window job 全部成功。S4.1 已关闭，下一工作包为 S4.2 workspace/tab 状态边界；S4 与稳定化阶段继续。
+S4.1 实现提交为 `7b9f81e`。全新 detached worktree `evidence-016` 从该提交执行 `pnpm install --frozen-lockfile`，并通过相同的 141 个测试文件/849 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29816406350` 绑定同一提交，`verify`、standalone 和确定性认证 Profile/window job 全部成功。S4.1 已关闭，下一工作包为 S4.2 workspace/tab 状态边界；S4 与稳定化阶段继续。
 
 ## S4.2 Workspace/Tab 提交边界
 
@@ -92,7 +92,7 @@ S4.1 实现提交为 `7b9f81e`。全新 detached worktree `/tmp/cclink-studio-s4
 
 当前工作树证据：`pnpm verify` 通过 143 个测试文件/858 项测试；`pnpm smoke:standalone` 通过 local 9/9、UI 6/6、workflow 5/5、restore 4/4；严格认证 smoke 验证 Profile 的 Cookie/localStorage 跨进程重启保留，干净认证进程与 automation-controlled 对照到达 Google account validation，CDP 和当前带调试控制路径被判为不安全浏览器。
 
-S4.2 实现提交为 `e08150d`。全新 detached worktree `/tmp/cclink-studio-s4-workspace-verify.BqRT9u` 从该提交执行 `pnpm install --frozen-lockfile`，并通过相同的 143 个测试文件/858 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29823522729` 绑定同一提交，`verify` 和 `smoke` job 全部成功。S4.2 已关闭，下一工作包为 S4.3 conversation/browser profile 投影与高变模块拆分；S4 与稳定化阶段继续。
+S4.2 实现提交为 `e08150d`。全新 detached worktree `evidence-017` 从该提交执行 `pnpm install --frozen-lockfile`，并通过相同的 143 个测试文件/858 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29823522729` 绑定同一提交，`verify` 和 `smoke` job 全部成功。S4.2 已关闭，下一工作包为 S4.3 conversation/browser profile 投影与高变模块拆分；S4 与稳定化阶段继续。
 
 ## S4.3a Browser Profile 绑定与 Session 诊断
 
@@ -123,7 +123,7 @@ Browser Profile 曾存在三套不一致规则：IPC 允许 128 字符和点号�
 
 当前工作树与实现提交 `f29e51d` 均通过 144 个测试文件/863 项测试、standalone 24/24 和严格认证 smoke。严格认证结果确认 Profile 的 Cookie/localStorage 跨 Electron 进程重启保留，干净认证进程到达 Google account validation，CDP 与当前调试控制路径继续被判为不安全浏览器；该既有差异没有被 Profile 收敛掩盖。
 
-全新 detached worktree `/tmp/cclink-studio-s4-profile-verify.ZTeLDu` 从 `f29e51d` 执行 `pnpm install --frozen-lockfile`，并通过相同的 144 个测试文件/863 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29825345007` 绑定同一提交，`verify` 和确定性 `smoke` job 全部成功。S4.3a 已关闭；S4.3b conversation 投影与 run 编排仍未完成，因此 S4.3、S4 和稳定化阶段都继续。
+全新 detached worktree `evidence-018` 从 `f29e51d` 执行 `pnpm install --frozen-lockfile`，并通过相同的 144 个测试文件/863 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29825345007` 绑定同一提交，`verify` 和确定性 `smoke` job 全部成功。S4.3a 已关闭；S4.3b conversation 投影与 run 编排仍未完成，因此 S4.3、S4 和稳定化阶段都继续。
 
 ## S4.3b Conversation 投影与 Run 编排
 
@@ -184,9 +184,9 @@ S4.3b 已关闭。真实长任务发送、人工取消和压缩交互仍需在 S
 
 当前工作树通过 `pnpm verify`：145 个测试文件/874 项测试、typecheck 和生产构建全部成功；standalone 通过 local 9/9、UI 6/6、workflow 5/5、restore 4/4。严格认证 smoke 确认 Profile 的 Cookie/localStorage 跨 Electron 进程重启保留，干净认证进程与 automation-controlled 对照到达 Google account validation，CDP 与当前调试控制路径被判为不安全浏览器。
 
-实现提交为 `5b94ca0`。全新 detached worktree `/tmp/cclink-studio-s4-diagnostics-verify.SzMwvQ` 从该提交执行 `pnpm install --frozen-lockfile`，并通过相同的 145 个测试文件/874 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29829964023` 绑定同一提交，`verify` 和确定性 `smoke` job 全部成功。S4.4 只剩真人验收与最终关闭提交。
+实现提交为 `5b94ca0`。全新 detached worktree `evidence-019` 从该提交执行 `pnpm install --frozen-lockfile`，并通过相同的 145 个测试文件/874 项测试、standalone 24/24 与严格认证 smoke；detached HEAD 与工作树均干净。GitHub Actions run `29829964023` 绑定同一提交，`verify` 和确定性 `smoke` job 全部成功。S4.4 只剩真人验收与最终关闭提交。
 
-H4 首次真人验收捕获两个阻断：Agent 流式快照形成磁盘写队列，项目切换超过 10 秒；切换期间 Browser MCP 同步目标 Tab 后又读取全局活跃 Page，导致原项目会话第二次读取到新项目 V2EX 页面。修复提交 `f07dbea` 把快照写入收敛为单飞和最新值合并，以 conversation 关联的 BrowserTask 精确选择 Page，并为 Browser/Terminal 对账设置 1.5 秒上限。定向 45 项测试、当前工作树 `pnpm verify` 145 个测试文件/878 项测试、全新 detached worktree `/tmp/cclink-studio-s4-h4-verify.t0YF07` 的相同门禁及 GitHub Actions run `29841461326` 均通过。真人在修复后的新 Studio 进程完成运行中项目切换与回切，确认切换不再长时间卡住、项目投影不串、原会话两次读取保持在项目 A 页面；H4 已通过。旧的 `5b94ca0` 证据只保留为首次失败前基线，不替代修复提交证据。
+H4 首次真人验收捕获两个阻断：Agent 流式快照形成磁盘写队列，项目切换超过 10 秒；切换期间 Browser MCP 同步目标 Tab 后又读取全局活跃 Page，导致原项目会话第二次读取到新项目 V2EX 页面。修复提交 `f07dbea` 把快照写入收敛为单飞和最新值合并，以 conversation 关联的 BrowserTask 精确选择 Page，并为 Browser/Terminal 对账设置 1.5 秒上限。定向 45 项测试、当前工作树 `pnpm verify` 145 个测试文件/878 项测试、全新 detached worktree `evidence-015` 的相同门禁及 GitHub Actions run `29841461326` 均通过。真人在修复后的新 Studio 进程完成运行中项目切换与回切，确认切换不再长时间卡住、项目投影不串、原会话两次读取保持在项目 A 页面；H4 已通过。旧的 `5b94ca0` 证据只保留为首次失败前基线，不替代修复提交证据。
 
 ## 后续阻断项
 

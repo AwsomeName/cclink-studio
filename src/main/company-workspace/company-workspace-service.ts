@@ -118,21 +118,35 @@ export class CompanyWorkspaceService {
     input: CompanyConfigureInput,
   ): Promise<CompanyWorkspaceSnapshot> {
     return this.enqueue(async () => {
-      const path = await this.databasePath(target, input.enabled)
-      if (!existsSync(path) && !input.enabled) return this.snapshot(target, input.month)
-      await this.mutate(
-        target,
-        (db) => {
-          db.prepare('UPDATE settings SET enabled=?, name=? WHERE id=1').run(
-            Number(input.enabled),
-            input.name,
-          )
-        },
-        false,
-      )
+      await this.writeConfiguration(target, input)
       return this.snapshot(target, input.month)
     })
   }
+
+  // Binding holds the central workspace write queue. A snapshot reads conversations
+  // through that same queue, so leave the read to normal activation after binding.
+  enableForBinding(target: CompanyWorkspaceTarget, name: string): Promise<void> {
+    return this.enqueue(() => this.writeConfiguration(target, { name, enabled: true }))
+  }
+
+  private async writeConfiguration(
+    target: CompanyWorkspaceTarget,
+    input: Pick<CompanyConfigureInput, 'name' | 'enabled'>,
+  ): Promise<void> {
+    const path = await this.databasePath(target, input.enabled)
+    if (!existsSync(path) && !input.enabled) return
+    await this.mutate(
+      target,
+      (db) => {
+        db.prepare('UPDATE settings SET enabled=?, name=? WHERE id=1').run(
+          Number(input.enabled),
+          input.name,
+        )
+      },
+      false,
+    )
+  }
+
   createBusiness(
     target: CompanyWorkspaceTarget,
     input: CompanyCreateBusinessInput,

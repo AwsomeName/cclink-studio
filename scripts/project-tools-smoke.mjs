@@ -1,3 +1,4 @@
+import { selectCapability, sidebarEntry, pinnedNames } from './sidebar-entry-lib.mjs'
 import { seedWorkspaceProfile, rememberOfflineProject } from './smoke-workspace-profile.mjs'
 // node scripts/project-tools-smoke.mjs --offline
 import assert from 'node:assert/strict'
@@ -35,20 +36,12 @@ try {
   const browser = await studio.launch()
   page = browser.page
   page.setDefaultTimeout(12000)
-  const grid = page.locator('.activity-grid').first()
-  const tile = (name) => grid.getByRole('button', { name, exact: true })
   const checkGrid = async (local) => {
-    const labels = await grid.evaluate((container) => {
-      const buttons = Array.from(container.querySelectorAll('button'))
-      return buttons.map((el) => {
-        const rect = el.getBoundingClientRect()
-        if (rect.width < 52 || rect.height < 46) throw Error('Undersized tile ' + el.textContent)
-        return el.innerText.trim()
-      })
-    })
+    const labels = await pinnedNames(page)
     await page.locator('.activity-bar .activity-all').waitFor()
     assert.deepEqual(labels, [
-      '首页',
+      '默认能力',
+      ...(local ? ['App 开发'] : []),
       '文件',
       ...(local ? [] : ['进度']),
       '交办',
@@ -67,7 +60,7 @@ try {
   const status = page.locator('.git-status-trigger')
   const startup = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
   if (await startup.isVisible()) await startup.click()
-  await tile('项目首页').click()
+  await selectCapability(page, '默认能力')
   await sync.waitFor()
   await checkGrid(true)
   await sync.click()
@@ -77,7 +70,7 @@ try {
   await sync.click()
   await dialog.getByText('同步设置与记录').click()
   await page.locator('#project-sync').waitFor()
-  await tile('项目首页').click()
+  await selectCapability(page, '默认能力')
   await sync.click()
   await dialog.getByRole('button', { name: '初始化本地 Git' }).click()
   await dialog.getByText('关联已有的 GitHub 空私有仓库', { exact: true }).waitFor()
@@ -88,7 +81,7 @@ try {
   git('config', '--local', 'user.email', 'smoke@example.invalid')
   git('config', '--local', 'user.name', 'Studio Smoke')
   git('branch', '-m', 'local-only')
-  await tile('项目首页').click()
+  await selectCapability(page, '默认能力')
   await refresh.click()
   await status.filter({ hasText: 'local-only' }).waitFor()
   console.log('PASS explicit init from project home without commit or remote')
@@ -146,20 +139,21 @@ try {
     [null, null],
   )
   await checkGrid(false)
-  assert(await tile('终端').isDisabled())
-  await tile('文件').click()
+  assert(await (await sidebarEntry(page, '终端')).isDisabled())
+  await page.keyboard.press('Escape')
+  await selectCapability(page, '文件')
   await page.getByText('remote-1.md', { exact: true }).first().waitFor()
   await browser.fixture('scenario:change')
   await refresh.click()
   await page.getByText('remote-2.md', { exact: true }).first().waitFor()
   await page.locator('.studio-home').getByText('远程项目 2', { exact: true }).waitFor()
-  await tile('进度').click()
+  await selectCapability(page, '进度')
   await page
     .locator('.studio-home')
     .getByText(/远端校准/)
     .first()
     .waitFor()
-  await tile('项目首页').click()
+  await selectCapability(page, '默认能力')
   const access = dialog.getByText(/当前连接未提供 Git 接口/)
   for (const trigger of [
     sync,
@@ -178,14 +172,14 @@ try {
   await info.click()
   const settings = page.getByRole('region', { name: '当前项目信息' })
   await settings.getByText(/当前连接未提供 Git 接口/).waitFor()
-  await tile('项目首页').click()
+  await selectCapability(page, '默认能力')
   const command = await page.evaluate(async () => {
     const { useCommandStore } = await import('/src/stores/command-store.ts')
     return useCommandStore.getState().executeCommand('workspace.settings', { source: 'palette' })
   })
   assert.equal(command.ok, true, command.message)
   await settings.getByText(/当前连接未提供 Git 接口/).waitFor()
-  await tile('项目首页').click()
+  await selectCapability(page, '默认能力')
   await page
     .locator('.project-strip-remote-item .project-strip-item.active')
     .click({ button: 'right' })
@@ -217,25 +211,29 @@ try {
   })
   await info.click()
   await settings.getByText('打开远程终端').waitFor()
-  assert(await tile('终端').isEnabled())
+  assert(await (await sidebarEntry(page, '终端')).isEnabled())
+  await page.keyboard.press('Escape')
   await page.locator('.status-remote-git').click()
   await dialog.getByText('打开远程终端').waitFor()
   await browser.fixture('scenario:files-only')
   await dialog.getByText('重新检查').click()
   await dialog.getByText(/会话不可用/).waitFor()
-  assert(await tile('终端').isDisabled())
+  assert(await (await sidebarEntry(page, '终端')).isDisabled())
+  await page.keyboard.press('Escape')
   assert.equal(await dialog.getByText('打开远程终端').count(), 0)
   assert.equal(await dialog.getByText('准备检查消息').count(), 0)
   await browser.fixture('scenario:connect')
   await dialog.getByText('重新检查').click()
   await dialog.getByText('打开远程终端').waitFor()
   await dialog.getByText('准备检查消息').waitFor()
-  assert(await tile('终端').isEnabled())
+  assert(await (await sidebarEntry(page, '终端')).isEnabled())
+  await page.keyboard.press('Escape')
   console.log('PASS device capability loss and recovery without switching project')
   await browser.fixture('scenario:upgrade')
   await dialog.getByText('重新检查').click()
   await dialog.getByText(/版本不兼容/).waitFor()
-  assert(await tile('终端').isDisabled())
+  assert(await (await sidebarEntry(page, '终端')).isDisabled())
+  await page.keyboard.press('Escape')
   assert.equal(await dialog.getByText('打开远程终端').count(), 0)
   await activate({ kind: 'local', path })
   await status.waitFor()

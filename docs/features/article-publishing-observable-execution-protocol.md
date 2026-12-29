@@ -3,6 +3,14 @@
 状态：业务细步骤已接入；无图文章的正文、恢复、摘要、标签、保存、公开提交和结果核验已验收；完整矩阵未验收
 日期：2026-09-08
 
+## 主进程状态所有权与分步核验闭环
+
+按配置分别核验字段。未配置的字段记作不适用，已配置但当前控件无法读取时须等待处理。工具返回成功、标题一致或某个其他字段已保存，都不能代替本字段回读。
+
+WebAffairService 独占事务、持久化、版本冲突、队列、事件和定时器。主进程沿用 current operation、transition、长 Agent Run 和 Runtime 握手，按事件记录执行者、前置条件、状态、核验依据、阻塞原因和可选动作。重启先恢复同一事务，再对账未决操作。界面不按时间推进。
+
+依次核对准备、账号与原稿、正文与图片、平台字段、保存回读、授权提交和线上作品。首次 inspect 只证明页面可检查。草稿回执不能证明提交。可观测性需单独验证等待、失败、中断与恢复。公开结果另查账号、作品和内容。
+
 ## 一句话结论
 
 文章发布不能再让 Studio 只显示一个粗状态、同时让 Agent 在内部完成一整段流程。Studio 必须把
@@ -28,8 +36,8 @@
 ## 问题背景：两个黑盒
 
 本节描述修复前的问题。当前实现和真实验收范围以
-[开发方案](article-publishing-observable-execution-development-plan.md) 和
-[验收记录](../testing/article-publishing-plan-acceptance-2026-09-08.md) 为准。
+[发布服务](../../src/main/article-publishing/article-publishing-service.ts) 和
+[验收记录](../testing/article-publishing-stability-2026-09-28.md#csdn-无图保存) 为准。
 
 ### Studio 黑盒
 

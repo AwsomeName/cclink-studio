@@ -1417,10 +1417,10 @@
 <script>
   // ====== 模拟数据（严格贴合用户截图与现有 Studio 通道） ======
   const projects = [
-    { id: 'air-app', name: 'air-app', remote: false, hostId: 'local' },
-    { id: 'cclink-studio', name: 'cclink-studio', remote: true, hostId: 'sub-mac', path: '/Users/apple/Desktop/cclink-dev/cclink-studio' },
-    { id: 'sszz-cloud', name: 'sszz-cloud', remote: true, hostId: 'sub-mac', path: '/Users/apple/work/sszz-cloud' },
-    { id: 'sszz-admin', name: 'sszz-admin', remote: false, hostId: 'local' },
+    { id: 'demo-hardware', name: 'demo-hardware', remote: false, hostId: 'local' },
+    { id: 'cclink-studio', name: 'cclink-studio', remote: true, hostId: 'sub-mac', path: '~/Projects/cclink-studio' },
+    { id: 'demo-backend', name: 'demo-backend', remote: true, hostId: 'sub-mac', path: '~/work/demo-backend' },
+    { id: 'demo-admin', name: 'demo-admin', remote: false, hostId: 'local' },
     { id: 'agent', name: 'agent', remote: false, hostId: 'local' },
   ];
 
@@ -1444,20 +1444,20 @@
         auth: 'system-key',
       },
       codexhost: {
-        activeRoute: '局域网直连 http://192.168.31.138:56947',
+        activeRoute: '局域网直连 http://192.0.2.101:56947',
         backupRoute: '公网中转 wss://relay.cclink.sim/sub-mac',
         version: 'v0.35.1',
         quota: 'Codex 5h 剩余 68%',
       },
       projects: [
-        { id: 'cclink-studio', name: 'cclink-studio', path: '/Users/apple/Desktop/cclink-dev/cclink-studio', branch: 'main' },
-        { id: 'sszz-cloud', name: 'sszz-cloud', path: '/Users/apple/work/sszz-cloud', branch: 'feat/sync' },
+        { id: 'cclink-studio', name: 'cclink-studio', path: '~/Projects/cclink-studio', branch: 'main' },
+        { id: 'demo-backend', name: 'demo-backend', path: '~/work/demo-backend', branch: 'feat/sync' },
       ],
     },
     {
       id: 'lab-gpu',
       name: 'lab-gpu-01',
-      subtitle: 'ubuntu@192.168.31.204:22',
+      subtitle: 'ubuntu@192.0.2.102:22',
       status: 'online',
       latency: '4 ms',
       group: 'managed',
@@ -1467,7 +1467,7 @@
       ssh: {
         source: '手工登记',
         alias: '',
-        host: '192.168.31.204',
+        host: '192.0.2.102',
         user: 'ubuntu',
         port: 22,
         auth: 'password',
@@ -1478,7 +1478,7 @@
     {
       id: 'prod-api',
       name: 'prod-hk-api',
-      subtitle: 'deploy@47.242.18.92:2222',
+      subtitle: 'deploy@198.51.100.103:2222',
       status: 'online',
       latency: '36 ms',
       group: 'managed',
@@ -1488,7 +1488,7 @@
       ssh: {
         source: '~/.ssh/config',
         alias: 'prod-hk-api',
-        host: '47.242.18.92',
+        host: '198.51.100.103',
         user: 'deploy',
         port: 2222,
         auth: 'system-key',
@@ -1536,17 +1536,17 @@
         cclinkHost: '未开启托管',
       },
       projects: [
-        { id: 'air-app', name: 'air-app', path: '~/work/air-app', branch: 'main' },
-        { id: 'sszz-admin', name: 'sszz-admin', path: '~/work/sszz-admin', branch: 'main' },
+        { id: 'demo-hardware', name: 'demo-hardware', path: '~/work/demo-hardware', branch: 'main' },
+        { id: 'demo-admin', name: 'demo-admin', path: '~/work/demo-admin', branch: 'main' },
       ],
     }
   ];
 
   const sshConfigCandidates = [
     { alias: 'sub-mac', host: '副Mac-Pro.local', user: 'apple', port: 22, imported: true },
-    { alias: 'prod-hk-api', host: '47.242.18.92', user: 'deploy', port: 2222, imported: true },
-    { alias: 'nas-home', host: '192.168.31.10', user: 'admin', port: 22, imported: false, checked: true },
-    { alias: 'sg-edge-02', host: '13.214.88.19', user: 'root', port: 22, imported: false, checked: true },
+    { alias: 'prod-hk-api', host: '198.51.100.103', user: 'deploy', port: 2222, imported: true },
+    { alias: 'nas-home', host: '192.0.2.104', user: 'admin', port: 22, imported: false, checked: true },
+    { alias: 'sg-edge-02', host: '198.51.100.105', user: 'root', port: 22, imported: false, checked: true },
   ];
 
   // ====== 应用状态 ======
@@ -1564,7 +1564,7 @@
       hostId: 'lab-gpu',
       title: 'lab-gpu-01 · SSH',
       lines: [
-        { cls: 'term-dim', text: 'Connecting via sshpass -e (SSHPASS=$CCLINK_HOST_LAB_GPU_01_PASSWORD) -> ubuntu@192.168.31.204:22 ...' },
+        { cls: 'term-dim', text: 'Connecting via sshpass -e (SSHPASS=$CCLINK_HOST_LAB_GPU_01_PASSWORD) -> ubuntu@192.0.2.102:22 ...' },
         { cls: 'term-green', text: 'Connected to lab-gpu-01 (Ubuntu 24.04.1 LTS, Linux 6.8.0-49-generic)' },
         { cls: '', text: 'ubuntu@lab-gpu-01:~$ nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader' },
         { cls: 'term-blue', text: 'NVIDIA GeForce RTX 4090, 8420 MiB, 24564 MiB' },
@@ -1771,7 +1771,7 @@
           ? { cls: 'term-amber', text: `ssh: connect to host ${h.ssh.host} port ${h.ssh.port}: Operation timed out` }
           : { cls: 'term-green', text: `Connected to ${h.name} (${h.ssh.user}@${h.ssh.host}:${h.ssh.port})` },
         ...(h.status === 'offline' ? [] : [
-          { cls: 'term-dim', text: `Last login: Fri Dec 25 15:20:11 2026 from 192.168.31.102` },
+          { cls: 'term-dim', text: `Last login: Fri Dec 25 15:20:11 2026 from 192.0.2.106` },
         ])
       ]
     };
@@ -2285,7 +2285,7 @@
   }
 
   function testNewHost() {
-    const addr = document.getElementById('fHost').value.trim() || '192.168.31.99';
+    const addr = document.getElementById('fHost').value.trim() || '192.0.2.107';
     const port = document.getElementById('fPort').value || '22';
     const res = document.getElementById('fTestResult');
     res.style.display = 'flex';

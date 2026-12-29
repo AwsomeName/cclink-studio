@@ -13,7 +13,7 @@ import { flushPendingWorkbenchTabWrites } from '../../utils/workbench-tab-model'
 import { DesktopChannel } from './desktop-channel'
 import { installMacCopyText } from './mac-copy-text'
 import { installMacImagePaste } from './mac-image-paste'
-import { applyMacServerModifiers } from './mac-keys'
+import { applyMacServerModifiers, releaseDesktopKeys } from './mac-keys'
 import { installMacWheel } from './mac-scroll'
 import { installNoVncProbe } from './novnc-probe'
 import { createDesktopDiagnostics, type DesktopDiagnostics } from './desktop-diagnostics'
@@ -106,6 +106,7 @@ export function RemoteDesktopTab({
   const windowWasFullscreen = useRef<Promise<boolean | null> | null>(null)
   const target = useRef<HTMLDivElement>(null)
   const client = useRef<RFB | null>(null)
+  const pendingClipboardSubscription = useRef<DesktopChannel | null>(null)
   const submitCredentials = useRef<
     ((credentials: { username?: string; password: string }) => void) | null
   >(null)
@@ -140,6 +141,7 @@ export function RemoteDesktopTab({
     releaseDiagnostics.current = undefined
     pendingRemember.current = null
     sessionRef.current = null
+    pendingClipboardSubscription.current = null
     displayState.current = null
     diagRef.current = null
     setDisplays(NO_DISPLAYS)
@@ -232,8 +234,17 @@ export function RemoteDesktopTab({
   useLayoutEffect(() => {
     const rfb = client.current
     if (rfb) {
-      if (!active) rfb.blur()
+      if (!active) {
+        releaseDesktopKeys(rfb)
+        rfb.blur()
+      }
       rfb.viewOnly = !active
+      if (active && pendingClipboardSubscription.current) {
+        // noVNC skips Apple command 21 during a view-only ServerInit and only
+        // grabs the keyboard on resume. Subscribe once, before the first copy.
+        pendingClipboardSubscription.current.send(new Uint8Array([21, 0, 0, 1, 0, 0, 0, 0]))
+        pendingClipboardSubscription.current = null
+      }
       // Keys only reach the remote when the canvas has focus; take it on connect/return.
       if (active && phase === 'connected') rfb.focus({ preventScroll: true })
       // Fullscreen always scales the remote screen to the display.
@@ -357,14 +368,11 @@ export function RemoteDesktopTab({
         rfb,
         target.current,
         () => activeRef.current && generation.current === attempt && !rfb.viewOnly,
-        async (supported) => {
-          const outcome = await api().pasteImage(sessionId, supported)
-          diag.stage(`clipboard gesture: ${outcome}`)
-          return outcome
-        },
+        (supported) => api().pasteImage(sessionId, supported),
         setPasteNotice,
+        diag.paste,
       )
-      const unwatch = diag.watchInput(target.current, () => activeRef.current)
+      const unwatch = diag.watchInput(target.current, () => activeRef.current, rfb, channel)
       const unwheel = installMacWheel(
         rfb,
         target.current,
@@ -382,9 +390,9 @@ export function RemoteDesktopTab({
         unwatch()
         unwheel?.()
         unprobe?.()
-        diag.summary('closed')
+        diag.summary()
       }
-      if (!applyMacServerModifiers(rfb, diag.keysymSent)) {
+      if (!applyMacServerModifiers(rfb)) {
         console.warn('[RemoteDesktop] 无法校正 Mac 修饰键映射')
       }
       rfb.scaleViewport = fit
@@ -491,6 +499,8 @@ export function RemoteDesktopTab({
         fail('该服务器要求额外的身份验证，本次连接已结束。')
       })
       on('connect', () => {
+        if (rfb.viewOnly && rfb.capabilities.appleImageClipboard !== undefined)
+          pendingClipboardSubscription.current = channel
         window.clearTimeout(handshakeTimer.current)
         disconnectMessage = '与远端桌面的连接已中断。'
         const canvas = target.current?.querySelector('canvas')

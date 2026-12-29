@@ -520,7 +520,7 @@ function makeLocalNode(screen) {
       },
       {
         id: 'codex', name: 'Codex', ver: 'v0.42.1', status: ['ok', '就绪'],
-        acc: 'ChatGPT Plus · l***@gmail.com',
+        acc: 'ChatGPT Plus · l***@example.com',
         accSub: '本机 codex app-server 只读握手',
         quotaHtml: `<div class="q-list">
           ${qBar('5 小时窗口', 22, '3 小时 05 分后重置')}
@@ -555,7 +555,7 @@ function makeLocalCodexHost(screen) {
     slots: [
       {
         id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['ok', '就绪'],
-        acc: 'l***@gmail.com · Pro',
+        acc: 'l***@example.com · Pro',
         accSub: '经 CodexHost accounts/list 只读采集',
         quotaHtml: `<div class="q-list">
           <div class="q-group"><div class="q-grp-t">Gemini</div>
@@ -569,7 +569,7 @@ function makeLocalCodexHost(screen) {
       },
       {
         id: 'claude', name: 'Claude Code', ver: 'v2.1.8', status: ['ok', '就绪'],
-        acc: 'l***@gmail.com · Max 订阅',
+        acc: 'l***@example.com · Max 订阅',
         accSub: '仅经本机 CodexHost 可用，Studio 本地对话不直连此订阅',
         quotaHtml: `<div class="q-list">
           ${qBar('5 小时窗口', 18, '3 小时 40 分后重置')}
@@ -596,7 +596,7 @@ function makeMacBCodexHost(screen) {
       slots: [
         {
           id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['off', '节点不可达 · 旧快照'],
-          acc: 'b***@gmail.com · Pro',
+          acc: 'b***@example.com · Pro',
           quotaHtml: `<div class="q-list">
             ${qBar('Gemini 5h', 86, '上次观测于 38 分钟前', { off: true })}
             ${qBar('Gemini 周', 59, '上次观测于 38 分钟前', { off: true })}
@@ -604,12 +604,12 @@ function makeMacBCodexHost(screen) {
         },
         {
           id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['off', '节点不可达 · 旧快照'],
-          acc: 'ChatGPT Pro · w***@company.com',
+          acc: 'ChatGPT Pro · w***@example.com',
           quotaHtml: `<div class="q-list">${qBar('5 小时窗口', 14, '上次观测于 38 分钟前', { off: true })}</div>`
         },
         {
           id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['off', '节点不可达 · 旧快照'],
-          acc: 'w***@company.com · Pro 订阅',
+          acc: 'w***@example.com · Pro 订阅',
           quotaHtml: `<div class="q-list">${qBar('5 小时窗口', 31, '上次观测于 38 分钟前', { off: true })}</div>`
         }
       ]
@@ -630,12 +630,12 @@ function makeMacBCodexHost(screen) {
       slots: [
         {
           id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['off', '认证失效 · 旧快照'],
-          acc: 'b***@gmail.com · Pro',
+          acc: 'b***@example.com · Pro',
           quotaHtml: `<div class="q-note">更新访问令牌后重新探测</div>`
         },
         {
           id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['off', '认证失效 · 旧快照'],
-          acc: 'ChatGPT Pro · w***@company.com',
+          acc: 'ChatGPT Pro · w***@example.com',
           quotaHtml: `<div class="q-note">更新访问令牌后重新探测</div>`
         }
       ]
@@ -649,7 +649,7 @@ function makeMacBCodexHost(screen) {
     slots: [
       {
         id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['warn', '就绪 · 紧张'],
-        acc: 'b***@gmail.com · Pro', memo: '备用号 B',
+        acc: 'b***@example.com · Pro', memo: '备用号 B',
         quotaHtml: `<div class="q-list">
           <div class="q-group"><div class="q-grp-t">Gemini</div>
             ${qBar('5 小时窗口', 92, '紧张 · 42 分钟后重置')}
@@ -662,7 +662,7 @@ function makeMacBCodexHost(screen) {
       },
       {
         id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['ok', '就绪'],
-        acc: 'ChatGPT Pro · w***@company.com',
+        acc: 'ChatGPT Pro · w***@example.com',
         quotaHtml: `<div class="q-list">
           ${qBar('5 小时窗口', 14, '4 小时 10 分后重置')}
           ${qBar('周窗口', 26, '5 天后重置')}
@@ -670,7 +670,7 @@ function makeMacBCodexHost(screen) {
       },
       {
         id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['ok', '就绪'],
-        acc: 'w***@company.com · Pro 订阅',
+        acc: 'w***@example.com · Pro 订阅',
         quotaHtml: `<div class="q-list">
           ${qBar('5 小时窗口', 31, '2 小时 50 分后重置')}
           ${qBar('周窗口', 44, '4 天后重置')}
@@ -703,7 +703,7 @@ function makeMacBSsh(screen) {
         },
         {
           id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['off', '隧道断开 · 旧快照'],
-          acc: 'ChatGPT Pro · w***@company.com',
+          acc: 'ChatGPT Pro · w***@example.com',
           quotaHtml: `<div class="q-list">${qBar('5 小时窗口', 14, '上次观测于 38 分钟前', { off: true })}</div>`
         },
         {
@@ -728,7 +728,7 @@ function makeMacBSsh(screen) {
         },
         {
           id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['ok', '就绪'],
-          acc: 'ChatGPT Pro · w***@company.com',
+          acc: 'ChatGPT Pro · w***@example.com',
           quotaHtml: `<div class="q-list">
             ${qBar('5 小时窗口', 14, '4 小时 10 分后重置')}
             ${qBar('周窗口', 26, '5 天后重置')}
@@ -762,7 +762,7 @@ function makeMacBSsh(screen) {
         },
         {
           id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['info', '额度未知'],
-          acc: 'ChatGPT Pro · w***@company.com',
+          acc: 'ChatGPT Pro · w***@example.com',
           accSub: '经 SSH stdio 已读取账号，额度接口尚未实测',
           quotaHtml: `<div class="q-note warn">未知（<code>account/rateLimits/read</code> 接口未实测，不补 0%）</div>`
         },
@@ -795,7 +795,7 @@ function makeMacBSsh(screen) {
       },
       {
         id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['ok', '就绪'],
-        acc: 'ChatGPT Pro · w***@company.com',
+        acc: 'ChatGPT Pro · w***@example.com',
         quotaHtml: `<div class="q-list">
           ${qBar('5 小时窗口', 14, '4 小时 10 分后重置')}
           ${qBar('周窗口', 26, '5 天后重置')}

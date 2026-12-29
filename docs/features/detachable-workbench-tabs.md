@@ -420,18 +420,12 @@ Terminal、Agent、WebAffair 或 Editor 领域运行事实。renderer `tab-store
 
 ### 9.4 共享契约
 
-新增 `src/shared/ipc/workbench-window.ts` 及运行时 schema，建议包含：
+[窗口契约](../../src/shared/ipc/workbench-window.ts)与[标签模型](../../src/shared/ipc/workbench-tab-model.ts)按职责分开。以下是相关的现行通道。
 
-- `window:getBootstrap`
-- `window:moveTabToNewWindow`
-- `window:returnTabToMain`
-- `window:moveTabToWindow`
-- `window:auxiliaryReady`
-- `window:updateAuxiliaryBounds`
-- `window:getPlacementSnapshot`
-- `window:placementChanged`
-- `tabModel:getWindowProjection`
-- `tabModel:projectionChanged`
+- 启动与就绪用 `workbenchWindow:getBootstrap`、`workbenchWindow:auxiliaryReady`。
+- 移到新窗口和返回主窗口用 `workbenchWindow:moveTabToNewWindow`、`workbenchWindow:returnTabToMain`。拖动由 `workbenchWindow:beginTabDetachDrag`、`workbenchWindow:finishTabDetachDrag`、`workbenchWindow:cancelTabDetachDrag` 管理。
+- 窗口范围与投影用 `workbenchWindow:updateBounds`、`workbenchWindow:getProjection`，监听 `workbenchWindow:placementChanged`、`workbenchWindow:projectionChanged`。
+- 标签模型用 `workbenchTabModel:getProjection`、`workbenchTabModel:applyDelta`。
 
 所有输入在主进程重新解析 tabId、workspaceKey、sourceWindowId 和 generation；renderer 不能自报
 Profile、Session、WebContents ID 或目标权限。关闭 Tab 继续执行统一

@@ -4,7 +4,7 @@
 
 [操作原型](index.html) · [设置首页](preview.png) · [开启访问](enable.png) · [核对主机](verify.png)
 
-agy 根据去除身份信息的原页面布局和功能说明完成整页设计，Codex 制作交互原型。已确认并接入 Studio 开发版。保留[上一版双机概念稿](../codexhost-remote-access-2026-12-20/README.md)。
+agy 根据去除身份信息的原页面布局和功能说明完成整页设计，Codex 制作交互原型。已确认并接入 Studio 开发版。下方列出双机验收步骤和未验项。
 
 ## 在开发版中验收两台 Mac
 

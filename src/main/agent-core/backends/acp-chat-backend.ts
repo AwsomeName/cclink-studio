@@ -1,6 +1,7 @@
 import { macOwnerCommandPolicy, runMacOwnerCommand } from './macos-owner-command'
 import { runOwnerShellCommand } from './owner-shell-command'
 import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
+import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
 import { workerId } from '../../../shared/bot-supervisor/bot-supervisor-types'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
 import { ordinaryAgentChat } from '../../../shared/agent-handoff'
@@ -64,6 +65,10 @@ export interface AcpTurnResult {
  * only launch their runtime and answer its protocol differences.
  */
 export abstract class AcpChatBackend implements IAgentBackend {
+  private usage: AgentContextUsageSnapshot | null = null
+  async getContextUsage() {
+    return this.usage
+  }
   protected sessionId: string | null = null
   protected scope: AgentScope = { kind: 'all' }
   protected conversationId?: string
@@ -97,10 +102,14 @@ export abstract class AcpChatBackend implements IAgentBackend {
     return this.sessionId
   }
   setSessionId(id: string | null) {
+    this.updateSession(id)
+  }
+  private updateSession(id: string | null) {
+    if (id !== this.sessionId) this.usage = null
     this.sessionId = id
   }
   resetSession() {
-    this.sessionId = null
+    this.setSessionId(null)
   }
   async destroy() {
     await this.abort()
@@ -159,9 +168,13 @@ export abstract class AcpChatBackend implements IAgentBackend {
       .catch((error) => {
         // abort() waits for cleanup. The runtime owns the cancelled terminal event.
         if (controller.signal.aborted) return
-        if (!(error instanceof AcpTurnFailure)) throw error
+        if (!(error instanceof AcpTurnFailure)) throw sanitizedAgentError(error)
         this.controller = undefined
-        this.listener?.('error', { type: 'error', code: error.code, message: error.message })
+        this.listener?.('error', {
+          type: 'error',
+          code: error.code,
+          message: unwrapRemoteIpcErrorMessage(error),
+        })
       })
       .finally(() => {
         if (this.controller === controller) this.controller = undefined
@@ -174,12 +187,13 @@ export abstract class AcpChatBackend implements IAgentBackend {
   }
 
   protected announceSession(sessionId: string, resumed: boolean) {
-    this.sessionId = sessionId
+    this.updateSession(sessionId)
     this.listener?.('system', { type: 'system', subtype: 'init', session_id: sessionId })
     this.stream({ type: 'session', sessionId, state: resumed ? 'resumed' : 'created' })
   }
 
   protected emitContextUsage(snapshot: AgentContextUsageSnapshot) {
+    this.usage = snapshot
     this.listener?.('system', {
       type: 'system',
       subtype: 'context_usage',
@@ -213,6 +227,7 @@ export abstract class AcpChatBackend implements IAgentBackend {
     const workspaceKey = o.resourceContext?.workspace.key ?? cwd
     return {
       agentBackend: this.backendId,
+      allowedTools: o.allowedTools,
       conversationId: o.conversationId,
       agentRunId: o.runId,
       pdfMounts: o.pdfMounts,

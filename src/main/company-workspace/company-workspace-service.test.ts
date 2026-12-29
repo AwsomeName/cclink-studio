@@ -59,6 +59,22 @@ async function enable(target = a): Promise<void> {
 }
 
 describe('company workspace first loop', () => {
+  it('binds without re-entering workspace state until the company is opened', async () => {
+    let reads = 0
+    await service.dispose()
+    service = new CompanyWorkspaceService({
+      ...sources(),
+      conversations: async () => {
+        reads++
+        return []
+      },
+    })
+    await service.enableForBinding(a, '新公司')
+    expect(reads).toBe(0)
+    expect(await service.getSnapshot(a, month)).toMatchObject({ enabled: true, name: '新公司' })
+    expect(reads).toBe(1)
+  })
+
   it('enables only the necessary tables and restores independently across workspaces', async () => {
     expect((await service.getSnapshot(a, month)).enabled).toBe(false)
     await enable()

@@ -1,3 +1,4 @@
+import { pinnedNames, selectCapability } from './sidebar-entry-lib.mjs'
 import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -211,7 +212,7 @@ try {
   await page.screenshot({ path: join(root, 'diary-navigation.png') })
   const rail = page.locator('#workspace-sidebar')
   const initialWidth = (await rail.boundingBox()).width
-  await rail.getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   assert.equal(await rail.locator('.activity-bar').count(), 1)
   assert.equal((await rail.boundingBox()).width, initialWidth)
   for (const dir of ['000-个人计划', String(now.getFullYear()), month]) {
@@ -233,7 +234,7 @@ try {
   await navigation()
   assert.match(await editor.innerText(), /验收草稿/)
   await page.screenshot({ path: join(root, 'diary-back.png') })
-  await rail.getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await rail.locator('.file-tree-item.selected').getByText(filename, { exact: true }).waitFor()
   assert.match(await editor.innerText(), /验收草稿/)
   await page.screenshot({ path: join(root, 'diary-return.png') })
@@ -246,7 +247,7 @@ try {
   await page.getByRole('heading', { name: '项目设置 · woniu-forward' }).waitFor()
   assert.equal(await page.locator('.settings-nav').count(), 0)
   await page.screenshot({ path: join(root, 'navigation-diary-settings.png') })
-  await page.getByRole('button', { name: '定时整理', exact: true }).click()
+  await selectCapability(page, '定时整理')
   for (const title of ['每日简报', '每周计划和总结'])
     await page.locator('.diary-task-row').filter({ hasText: title }).waitFor()
   await page.screenshot({ path: join(root, 'diary-tasks.png') })
@@ -270,10 +271,7 @@ try {
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
   await settings()
   assert.equal(await page.getByLabel('本机侧栏设置').count(), 0)
-  await page
-    .locator('.activity-grid')
-    .getByRole('button', { name: '浏览器', exact: true })
-    .waitFor()
+  assert((await pinnedNames(page)).includes('浏览器'))
   await page.locator('.activity-all').click()
   await page
     .locator('.activity-popup')
@@ -321,7 +319,7 @@ try {
   assert.equal(await page.getByRole('menuitem', { name: /解除固定|固定项目/ }).count(), 0)
   await page.keyboard.press('Escape')
   await navigation()
-  await page.getByRole('button', { name: '业务项目', exact: true }).first().click()
+  await selectCapability(page, '业务项目')
   await page.getByRole('button', { name: '创建业务项目', exact: true }).click()
   await page.getByLabel('业务项目名称', { exact: true }).fill('智能眼镜')
   await page.getByRole('button', { name: '创建并打开业务', exact: true }).click()
@@ -333,10 +331,7 @@ try {
   await page.screenshot({ path: join(root, 'company-linked-engineering.png') })
   await record.getByRole('button', { name: '打开原记录', exact: true }).click()
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
-  await page
-    .locator('.activity-grid')
-    .getByRole('button', { name: '浏览器', exact: true })
-    .waitFor()
+  assert((await pinnedNames(page)).includes('浏览器'))
   await page.locator('.activity-all').click()
   await page
     .locator('.activity-popup')
@@ -346,7 +341,7 @@ try {
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).click()
   await page.locator('.activity-panel[data-panel="production"]').waitFor()
   await page.screenshot({ path: join(root, 'engineering-home-audit.png') })
-  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await page.locator('.file-tree-name').getByText('外壳.stl', { exact: true }).click()
   await page.locator('.model-viewer canvas').waitFor()
   await page.waitForFunction(() => !document.querySelector('.model-viewer-overlay'))
@@ -410,7 +405,7 @@ try {
     .click()
   await page.locator('.tab-title').getByText(filename, { exact: true }).click()
   await navigation()
-  await rail.getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await rail
     .getByRole('treeitem', { selected: true })
     .getByText(filename, { exact: true })
@@ -423,7 +418,7 @@ try {
   )
   await navigation()
 
-  assert.equal(await page.getByRole('button', { name: '定时整理', exact: true }).count(), 0)
+  assert.equal((await pinnedNames(page)).filter((label) => label === '定时整理').length, 0)
   await settings()
   await page.getByRole('heading', { name: '项目设置 · 模拟公司' }).waitFor()
   await page.screenshot({ path: join(root, 'navigation-company-settings.png') })
@@ -439,7 +434,7 @@ try {
   await activate(diaryTab)
   await settings()
   await page.getByRole('heading', { name: '项目设置 · woniu-forward' }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '业务项目', exact: true }).count(), 0)
+  assert.equal((await pinnedNames(page)).filter((label) => label === '业务项目').length, 0)
   await page.locator('[data-home-tab]').first().click()
   // The diary home edits the same document, unsaved draft included.
   await page.getByText('原日记保持不变（验收草稿）', { exact: true }).waitFor()
@@ -448,15 +443,12 @@ try {
   await settings()
   await page.getByRole('heading', { name: '项目设置 · 模拟公司' }).waitFor()
   await writeFile(join(company, '公司模型.stl'), stl)
-  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+  await selectCapability(page, '文件')
   await page.locator('.file-tree-name').getByText('公司模型.stl', { exact: true }).click()
   await page.locator('.model-viewer canvas').waitFor()
   await page.waitForFunction(() => !document.querySelector('.model-viewer-overlay'))
   await navigation()
-  assert.equal(
-    (await page.getByRole('button', { name: '业务项目', exact: true }).count()) > 0,
-    true,
-  )
+  assert.equal((await pinnedNames(page)).filter((label) => label === '业务项目').length > 0, true)
   await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
   await page.locator('.settings-nav').getByText('网站与账号', { exact: true }).click()
   await page.getByRole('heading', { name: '网站与账号', exact: true }).waitFor()
@@ -476,7 +468,7 @@ try {
   )
   for (const [path, bytes] of originals) assert.equal(await readFile(path, 'utf8'), bytes)
   await navigation()
-  await page.getByRole('button', { name: '业务项目', exact: true }).first().click()
+  await selectCapability(page, '业务项目')
   await page.locator('.company-link').getByText('智能眼镜', { exact: true }).click()
   await page.getByRole('button', { name: '新建工程并关联', exact: true }).click()
   await pick(home)
@@ -494,7 +486,7 @@ try {
     document.querySelector('.status-bar-workspace')?.textContent.includes('模拟公司'),
   )
   await navigation()
-  await page.getByRole('button', { name: '业务项目', exact: true }).first().click()
+  await selectCapability(page, '业务项目')
   await page.locator('.company-link').getByText('智能眼镜', { exact: true }).click()
   await page
     .locator('.company-row')
@@ -509,7 +501,7 @@ try {
   await activate(companyTab)
   await page.locator('[data-home-tab]').first().click()
   await page.getByRole('heading', { name: '模拟公司', exact: true }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '业务项目', exact: true }).count(), 0)
+  assert.equal((await pinnedNames(page)).filter((label) => label === '业务项目').length, 0)
   await settings()
   await page.getByLabel('项目类型', { exact: true }).selectOption('company')
   await page.getByRole('button', { name: '保存项目设置', exact: true }).click()
@@ -518,13 +510,13 @@ try {
   await page.locator('[data-home-tab]').first().click()
   await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
   await navigation()
-  await page.getByRole('button', { name: '业务项目', exact: true }).first().click()
+  await selectCapability(page, '业务项目')
   await page.locator('.company-link').getByText('智能眼镜', { exact: true }).waitFor()
   const secondCompany = await createProject('company', '第二家公司')
   await page.getByLabel('公司显示名称', { exact: true }).fill('第二家公司')
   await page.getByRole('button', { name: '开始使用', exact: true }).click()
   await navigation()
-  await page.getByRole('button', { name: '业务项目', exact: true }).first().click()
+  await selectCapability(page, '业务项目')
   assert.equal(
     await page.locator('.company-link').getByText('智能眼镜', { exact: true }).count(),
     0,
@@ -538,10 +530,7 @@ try {
   assert(
     (await page.locator('.status-bar-workspace').getAttribute('title')).includes(secondCompany),
   )
-  assert.equal(
-    await page.locator('.activity-bar [aria-label="公司账目"][aria-pressed="true"]').count(),
-    1,
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '公司账目')
   await page.screenshot({ path: join(root, 'second-company-audit.png') })
   // New-machine simulation: fresh application profile, no prior local paths, tasks or bindings.
   await app.close()
@@ -574,7 +563,7 @@ try {
   await cp(workspace, earlier, { recursive: true })
   await openExisting(earlier)
   await openExisting(copy)
-  await page.getByRole('button', { name: '定时整理', exact: true }).click()
+  await selectCapability(page, '定时整理')
   await page.getByText('还没有定时整理任务。', { exact: true }).waitFor()
   const importTasks = page.getByRole('button', { name: '导入原项目的定时任务', exact: true })
   await importTasks.click()
@@ -607,7 +596,7 @@ try {
     .click()
   await page.getByText('原日记保持不变', { exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'new-mac-diary.png') })
-  await page.getByRole('button', { name: '定时整理', exact: true }).click()
+  await selectCapability(page, '定时整理')
   await page.locator('.diary-task-row').filter({ hasText: '每日简报' }).click()
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByRole('button', { name: '在此设备启用', exact: true }).click()

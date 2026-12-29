@@ -30,7 +30,7 @@
 
 **用户要回答的问题**　这个账号上的这篇稿，究竟保存了、提交了，还是已经公开？
 
-[同一侧栏](../../src/renderer/src/components/sidebar/Sidebar.tsx#L209)有两个加号。上方新建工作限 CSDN、知乎，创建时锁定只到草稿，[确认发布按钮禁用](../../src/renderer/src/features/work-task/Publishing.tsx#L441)。下方可直接发布，有[历史实测](../testing/article-day197-2026-09-28.md)。当前短工作用真实账号重开同一草稿仍待验收。执行条能展示阶段与当前动作，但未逐项展开全部细节，顶部还会把非等待人工的状态统称为「Agent 在操作」。
+[同一侧栏](../../src/renderer/src/components/sidebar/Sidebar.tsx#L209)有两个加号。上方新建工作限 CSDN、知乎，创建时锁定只到草稿，[确认发布按钮禁用](../../src/renderer/src/features/work-task/Publishing.tsx#L464-L465)。下方可直接发布，有[历史实测](../testing/article-publishing-stability-2026-09-28.md#air-第197天)。当前短工作用真实账号重开同一草稿仍待验收。执行条能展示阶段与当前动作，但未逐项展开全部细节，顶部还会把非等待人工的状态统称为「Agent 在操作」。
 
 **建议分两次验收**　先选一篇带图稿和账号，从准备、账号与原稿核对、正文逐图、平台字段走到保存。中断一次后重开同一草稿，逐项核对谁在做、进入条件、实际状态、完成证据、卡点和下一步。再对具体账号和稿件取得公开授权，提交一次，回读平台状态和同篇内容。回执未知只核验，审核中保留原任务。两条入口都应能回到同一条发布记录，由 WebAffair 持有进度，工作列表只展示结果。
 
@@ -46,7 +46,7 @@
 
 **用户要回答的问题**　改了第二句以后，哪些画面、声音、字幕需要重做，旧成片还能交付吗？
 
-[视频工程](../../src/renderer/src/features/media-production/MediaProductionTab.tsx#L61)明确提示旧分镜与新版口播独立。[视频短工作](../../src/renderer/src/features/work-task/AiVideo.tsx#L45)需要已有工程，能标出变更镜头，按工程版本跟踪渲染。[历史验收](../features/work-modes-development-plan.md#L437)走通了缺 FFmpeg 时只提交分镜，尚未证明这条路径能交出可播放成片。
+2026-12-20 走查时观察到旧分镜与新版口播独立的提示。现行[视频入口](../../src/renderer/src/features/media-production/MediaProductionTab.tsx#L17-L27)只负责重定向或加载工作台。[视频短工作](../../src/renderer/src/features/work-task/AiVideo.tsx)需要已有工程，能标出变更镜头，按工程版本跟踪渲染。[历史验收](../features/work-modes-development-plan.md)走通了缺 FFmpeg 时只提交分镜，尚未证明这条路径能交出可播放成片。
 
 **建议验收**　从一篇说明和三段本地实拍做一条 30 秒收纳演示。点一句口播能定位镜头、录音和字幕。第二镜从 6 秒剪到 4 秒，提示解说超时和后续字幕偏移，调整后导出 MP4，用系统播放器看完。次日重开改一句，旧片仍能播放，新片单独保存。先用[现有实拍流程](../design/ai-glasses-suite-2026-11-26/02-video/README.md)验证，不依赖付费生成。
 

@@ -202,6 +202,18 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     keywords: ['externalMcp', 'MCP Server 服务 配置 工具'],
   },
   {
+    sectionId: 'web-accounts',
+    label: '网站与账号',
+    description: '管理网站登录、业务主体与运营矩阵。',
+    keywords: ['账号', '矩阵', '网站'],
+  },
+  {
+    sectionId: 'data-connections',
+    label: '数据源连接',
+    description: '添加和测试只读连接，核对本机凭证。',
+    keywords: ['数据源', 'Elasticsearch', '连接'],
+  },
+  {
     sectionId: 'personal-wechat',
     label: '个人微信',
     description: '管理本机微信连接、组件状态和读取权限。',
@@ -484,8 +496,8 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   },
   {
     sectionId: 'about',
-    label: '开源壳边界',
-    description: '查看 CCLink Studio 开源壳说明。',
+    label: '关于 CCLink Studio',
+    description: '查看开源版本、许可证、本地优先与安全说明。',
     keywords: ['cclink', 'studio', 'oss', '开源'],
   },
 ]
@@ -510,6 +522,7 @@ export function settingRoute(hit: SettingHit): string {
 
 /** 已拆分的旧搜索条目，外部定向仍可能使用其路由。 */
 const LEGACY_ROUTES: Readonly<Record<string, string>> = {
+  'search:about/开源壳边界': 'search:about/关于 CCLink Studio',
   'search:appearance/主题、字号与时区': 'search:theme',
   'search:appearance/工作台个性化': 'search:workbenchName',
 }

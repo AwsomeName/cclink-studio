@@ -22,7 +22,6 @@
 >
 > 状态（2026-12-14）：已实现写作、板子检查、文章发布、零件修改、AI 视频生成五种短工作和长期任务（基础能力 v0.2.47，自 v0.2.48 齐备）；进度、验收与残余问题见[开发计划](./work-modes-development-plan.md)。本文是 2026-11-30 与用户讨论形成的方案，第十节“待确认”等内容为当时记录。架构决策见 [ADR 0035](../decisions/0035-work-modes-and-task-files.md)（accepted）。
 > 取代：[工作 Tab](./work-tab.md) 与 [ADR 0034](../decisions/0034-work-tab-binds-agent.md)（proposed）中的 Tab 级设定。
-> 讨论记录：[项目备忘 · 2026-11-30 三种工作模式](../project-memo.md)。
 > 效果图：[docs/design/work-modes-2026-11-30/](../design/work-modes-2026-11-30/README.md)，第 8–15 张对应本文（第 9、11 张的整页文档视图已改为第 12–15 张的上下分区）。
 
 > 命名（2026-12-05，[ADR 0042](../decisions/0042-bot-name-and-affair-home.md)）：界面上 Owner 已改叫 **Bot**。本文沿用 Owner 指同一个角色；代码、存储和磁盘文件夹名（“我的空间/Owner”“Owner 事务”）不变。

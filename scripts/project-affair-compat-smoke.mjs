@@ -1,4 +1,5 @@
 // Uses the built Electron application with a disposable profile. No model, upload or publication.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -153,7 +154,7 @@ try {
   await details.locator('textarea').fill('交办修改后的目标')
   await details.getByText('保存', { exact: true }).click()
   await details.getByText('交办修改后的目标').waitFor()
-  await page.locator('.activity-bar').getByRole('button', { name: '写作', exact: true }).click()
+  await selectCapability(page, '写作')
   await page.locator('.work-task-sidebar[aria-label="写作"]').getByText('专业writing').click()
   await detailTab.click()
   await details.getByText('交办修改后的目标').waitFor()

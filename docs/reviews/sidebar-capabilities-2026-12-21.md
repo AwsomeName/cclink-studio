@@ -53,4 +53,4 @@
 
 ## 依据
 
-[产品定位与核心动作](../project-memo.md#2026-12-16--核心功能与核心设计) · [现行左侧导航与尺寸](../features/unified-left-navigation.md) · [实际入口](../../src/renderer/src/components/activity-bar/ActivityBar.tsx) · [模式管理与提醒](../../src/renderer/src/components/activity-bar/project-mode-grid.tsx) · [交办三栏决定](../decisions/0079-handoff-workbench.md) · [现有自定义工作模式](../features/custom-work-modes.md) · [自由定制提案](../design/custom-work-modes-2026-12-20/workbench.md)
+[产品定位与核心动作](../architecture.md#结论) · [现行左侧导航与尺寸](../features/unified-left-navigation.md) · [实际入口](../../src/renderer/src/components/activity-bar/ActivityBar.tsx) · [模式管理与提醒](../../src/renderer/src/components/activity-bar/project-mode-grid.tsx) · [交办三栏决定](../decisions/0079-handoff-workbench.md) · [现有自定义工作模式](../features/custom-work-modes.md) · [自由定制提案](../design/custom-work-modes-2026-12-20/workbench.md)

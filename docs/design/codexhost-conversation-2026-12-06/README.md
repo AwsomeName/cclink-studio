@@ -14,9 +14,9 @@
 >
 > 依据：
 >
-> - [CodexHost 接入设计](../../features/codexhost-integration.md)；
+> - [早期访问方式复核](../../research/codexhost-access-model-2026-12-06.md)；
 > - [跨机执行通道调研 · 12-04 本机实测、12-05 双机实测](../../research/codexhost-vs-chatcc-agent-2026-12-04.md)；
-> - [CodexHost 访问方式复核](../../research/codexhost-access-model-2026-12-06.md)；
+> - [CodexHost 访问方式复核](../../features/codexhost-integration.md#连接方式与主机身份边界)；
 > - [运行时额度看板 · 模型修订](../compute-slots-board-2026-12-04/README.md)；
 > - [ADR 0043](../../decisions/0043-bot-compute-slot-order.md)。
 

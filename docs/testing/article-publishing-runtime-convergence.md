@@ -4,12 +4,11 @@
 日期：2026-09-07
 
 当晚当前编辑器适配、新建真实任务及中断/继续的实跑结果见
-[CSDN 编辑器验收记录](article-publishing-csdn-editor-acceptance-2026-09-07.md)。
+[9 月 7–8 日编辑器实测](article-publishing-stability-2026-09-28.md#csdn-编辑器与旧稿恢复)。
 当前仍未通过完整产品验收；下述早前现场与自动测试数字不替代该次记录。
 
-本文测试继续作为防倒退基线，但不能证明 Studio/Agent 两个黑盒已经拆开。新增的真实故障顺序和同类
-竞态测试见
-[../features/article-publishing-observable-execution-development-plan.md](../features/article-publishing-observable-execution-development-plan.md)。
+本文测试继续作为防倒退基线，但不能证明 Studio/Agent 两个黑盒已经拆开。状态归属和分步回读要求见
+[主进程状态所有权与分步核验闭环](../features/article-publishing-observable-execution-protocol.md#主进程状态所有权与分步核验闭环)。
 
 ## 自动测试
 
@@ -32,12 +31,12 @@
 已观察到：
 
 - 当前 `cclink-promotion` 项目的文章发布侧栏显示“还没有发布记录”，没有可点击继续的原事务；
-- 管理页账号头像链接为 `https://blog.csdn.net/weixin_36388257`；
+- 管理页头像链接与 CSDN 验收账号 A 的主页一致（人工核对）；
 - 草稿箱为同 URL 的 `草稿箱(1)` 标签，不是链接；
-- 从该标签找到并点击原 draftId `164148817` 的编辑链接；
+- 从该标签找到并点击原 draftId `稿件-003` 的编辑链接；
 - 草稿列表及编辑器标题均为“【无标题】”，不是已证明匹配的任务标题；
 - 编辑器含富文本 iframe 和 AI 助手 iframe。加载 AI 助手后 Studio 地址栏变成其
-  `app-blog.csdn.net/csdn/aiChatNew?...articleId=164148817`，主编辑器仍在；
+  `app-blog.csdn.net/csdn/aiChatNew?...articleId=稿件-003`，主编辑器仍在；
 - AX 读回可见“保存草稿”按钮，但没有明确的当前“已保存”状态。按钮不等于保存成功。
 
 因此，真实账号/原 ID 的人工取证已做到；adapter 的账号 DOM 区域、富文本 iframe 正文识别、保存
@@ -84,8 +83,8 @@ timeOrigin；新增的真实 iframe `history.replaceState` 不再污染主 Tab �
 | 图片上传后、读回前     | 停止并显示人工“存在/缺失”选择              |
 | CSDN 更换图片 URL      | 已确认图片保持完成；未决图片由用户目视确认 |
 | 保存草稿派发后         | 先读回同账号、同草稿和保存状态，不直接重放 |
-| 发布点击后、结果未读回 | 只查文章管理页，不再次点击发布             |
-| Studio 完全退出后重启  | 使用持久状态和草稿箱恢复，不依赖旧 Tab/URL |
+| 发布点击后、结果未读回 | 按原账号核对管理页或精确作品页，无另行授权不再点击发布             |
+| Studio 完全退出后重启  | 按持久状态分支，未提交核对原编辑现场与草稿，已派发只读核对原作品，不依赖旧编辑 Tab |
 
 ## 人工图片确认
 

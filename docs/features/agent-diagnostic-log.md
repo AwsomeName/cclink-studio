@@ -2,7 +2,7 @@
 
 > 状态：D0-D3.5 已落地；远程会话 Studio 侧第一版已实现、真人验收待做；D4 错误现场附件、远程 Agent 原始日志接口待做
 > 最后更新：2026-08-27
-> 关联文档：`docs/features/agent-system.md`、`docs/features/ai-work-browser-v0.1-tasks.md`、`docs/features/workspace-operations-assistant.md`、`docs/features/browser-automation.md`
+> 关联文档：`docs/features/agent-system.md`、`docs/features/ai-work-browser.md#v01-已落地基线与工具集映射`、`docs/features/workspace-operations-assistant.md`、`docs/features/browser-automation.md`
 
 ## 结论
 
@@ -189,7 +189,7 @@ Agent 读取 Markdown 后准备填公众号编辑器，但内容没有进入编�
 - 生成时间：2026-07-15 10:54:23
 - CCLink Studio 版本：0.1.0
 - 平台：macOS
-- 工作区：/Users/apple/Desktop/...
+- 工作区：~/Desktop/...
 - 会话 ID：...
 
 ## 用户目标
@@ -207,7 +207,7 @@ Agent 读取 Markdown 后准备填公众号编辑器，但内容没有进入编�
 ## Agent 状态
 
 - 后端：cclink-studio-agent
-- 权限模式：categorized
+- 权限模式：auto（示例）
 - 任务状态：running
 - failureReason：-
 
@@ -427,7 +427,7 @@ interface DiagnosticEvent {
 怎么做：
 
 - 扩展 `PlaywrightBridge` 现有 console/network buffer 的 IPC 读取能力。
-- 新增只读诊断 IPC：`browserDiagnostics:getPageSummary(tabId)`。
+- 使用已注册的只读诊断通道 `browser:getDiagnostics`，按 tabId 获取摘要。
 - 弱诊断只做启发式：标题、URL、页面文本关键词、常见 input 类型，不做绕过。
 
 验收标准：
@@ -544,7 +544,7 @@ interface DiagnosticEvent {
 怎么做：
 
 - D6 开始时新增测试记录文档
-  `docs/testing/workspace-ops-browser-diagnostics.md`；该文件当前尚未创建，不能作为
+  （工作空间与浏览器诊断专项）；该文件当前尚未创建，不能作为
   已有验收证据引用。
 - 每个场景记录：目标、平台、profile、步骤、结果、诊断日志摘要、修复项。
 - 至少保留 3 类失败样本：登录态失效、选择器失败、验证码/风控。
@@ -587,4 +587,4 @@ interface DiagnosticEvent {
 - 浏览器页面标题和 URL 本身也可能包含敏感 query，需要清理。
 - 诊断包过长会影响粘贴和阅读，第一版默认限制最近 5 分钟或最近 100 个事件。
 - 如果只在 renderer 汇总，主进程崩溃前的错误可能拿不到；D5 再补主进程持久化。
-- 如果用户处于 `auto` 权限模式，日志会显示高风险工具已自动执行，这对排查有帮助，但也会暴露产品安全边界，需要在后续权限模型里继续收紧。
+- 日志应区分当轮档位、审核决定和执行结果。自动档可能经独立审核后放行，不能从没有弹窗推断没有审核。

@@ -21,7 +21,7 @@ export function useWorkCapabilities(
   root: string | undefined,
   jobs: WorkTaskListItemDto[],
   icons: Record<WorkModeEntry['mode'], ComponentType<{ size?: number }>>,
-  openPanel: (id: ActivityPanel, fromMenu: boolean) => void,
+  openPanel: (id: ActivityPanel, destination?: 'existing-work') => void,
   workspaceType: string,
   standardGeneral: boolean,
 ): Capability[] {
@@ -46,7 +46,7 @@ export function useWorkCapabilities(
         (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
       unfinished: count.open,
       waiting: count.waiting,
-      open: (fromMenu) => openPanel(panel, fromMenu),
+      open: () => openPanel(panel),
     }
   })
   const byMode = new Map(result.map((e) => [e.id, e]))
@@ -76,7 +76,7 @@ export function useWorkCapabilities(
     if (!id) continue
     const show = () => {
       if (custom) revealReview()
-      else openPanel(id as ActivityPanel, true)
+      else openPanel(id as ActivityPanel, 'existing-work')
       openWorkTaskTab(job.path, job.title)
     }
     if (custom && !byMode.has(id)) {

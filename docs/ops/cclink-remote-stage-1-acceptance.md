@@ -51,7 +51,7 @@
 - 点击“CCLink 远程”后才出现手机号登录界面，本地顶栏和工作台仍存在。
 - 以 `CCLINK_API_URL=off` 启动真实 App，远程入口显示“远程服务未配置”，本地工作台继续可用。
 - 缺配置模式下，真实 App 已打开临时本地项目，完成 Markdown 读取/保存/重命名、Browser Tab 和 Terminal cwd 执行。
-- 用户提供的 0.1.29 真实 App 截图与诊断日志证明：已登录、选择在线设备 `supermicro` 及远程项目 `gl-bp`，工作区键为 `cclink://agent_4a639cb888a15d75/5c76b916a5b6c0de322e3239`。该记录同时暴露了工作区 Tab 没有切换和远程消息误走本地 `agent:sendMessage` 的问题。
+- 用户提供的 0.1.29 真实 App 截图与诊断日志证明：已登录、选择在线设备 `demo-host-003` 及远程项目 `demo-remote`，工作区键为 `cclink://agent_example/project-a`。该记录同时暴露了工作区 Tab 没有切换和远程消息误走本地 `agent:sendMessage` 的问题。
 - 本次修复后重启真实开发 App，再次确认未登录时本地项目、本地 Agent 和浏览器可用；点击远程入口后登录只出现在远程侧栏。
 - 以 `CCLINK_API_URL=off` 重启真实开发 App，确认显示“远程服务未配置”，本地项目、本地 Agent 和浏览器继续可用。
 
@@ -125,8 +125,8 @@
 
 ### 现象与用户验收
 
-用户在另一台 Mac 的 Studio v0.1.114 中打开远程工作空间 `/home/lc/argus`，连接的 Linux
-设备为 `lc-All-Series`，远端 Agent 版本为 `0.8.50`。设备在线、界面显示“Agent 就绪”，但
+用户在另一台 Mac 的 Studio v0.1.114 中打开远程工作空间 `/example/home/project-a`，连接的 Linux
+设备为 `demo-host-004`，远端 Agent 版本为 `0.8.50`。设备在线、界面显示“Agent 就绪”，但
 新建远程会话失败：
 
 ```text
@@ -140,28 +140,27 @@ Error: Claude CLI not found. Install it first: npm install -g @anthropic-ai/clau
 ### 已确认的证据
 
 - 检查对象是远端 Linux Agent；Mac 客户端的 npm、Claude 安装不参与这次远程会话启动。
-- 远端用户为 `lc`。直接 SSH 命令可找到 `/usr/bin/node`、`/usr/bin/npm` 和
+- 远端用户为 `示例运行用户`。直接 SSH 命令可找到 `/usr/bin/node`、`/usr/bin/npm` 和
   `/usr/local/bin/chatcc`，但 `claude --version` 返回 `command not found`。
 - `chatcc runtimes` 使用 `/bin/bash -lic` 加载环境后，`claude_code` 为 `status: ok`，
-  找到 `/home/lc/.npm-global/bin/claude`，版本为 `2.1.190 (Claude Code)`，adapter 为
+  找到 `$HOME/.npm-global/bin/claude`，版本为 `2.1.190 (Claude Code)`，adapter 为
   `sdk (primary)`。因此 Claude 已安装且能在该检测环境中运行；其他 15 项运行时缺失不影响
   当前选择的 Claude 运行时。
 - `systemctl show chatcc-agent` 返回 `MainPID=0`；实际 `index.js --daemon` 和
-  `utility-worker.js` 进程均属于 `lc`。本次不是由 root 运行或活动 systemd 服务导致。
+  `utility-worker.js` 进程均属于 `示例运行用户`。本次不是由 root 运行或活动 systemd 服务导致。
 - `chatcc runtimes` 会启动新的检测流程，其成功结果不代表正在服务的后台 Agent 已使用
   相同环境。能力探测的 `ready` 表示探测完成，不能替代 Claude 运行时的预检结果。
 
 ### 已验证的恢复操作
 
-等待远端任务结束后，在 **Linux 主机上以 `lc` 用户**执行：
+等待远端任务结束后，在 **Linux 主机上以 `示例运行用户` 用户**执行：
 
 ```bash
-CLAUDE_CODE_BIN=/home/lc/.npm-global/bin/claude /usr/local/bin/chatcc restart
+CLAUDE_CODE_BIN=$HOME/.npm-global/bin/claude /usr/local/bin/chatcc restart
 ```
 
 这条命令明确指定已验证的 Claude 可执行文件，并重新启动后台 Agent、检测子进程及运行时
-探测。随后回到 Mac，等待设备重新在线，再创建远程会话。该命令中的用户名、Claude 路径和
-`chatcc` 路径是本次实测值；其他主机必须替换为该运行用户实际可执行的路径。
+探测。随后回到 Mac，等待设备重新在线，再创建远程会话。命令以当前用户的主目录为例。执行前应核实该用户的 Claude 和 `chatcc` 实际可执行路径。
 
 ### 定位结论与残余边界
 
@@ -178,7 +177,7 @@ Agent 的预检还会将 CLI 执行失败统一报成 `Claude CLI not found`，�
 
 ### 用户功能进度
 
-Studio 源码已补齐过期问题的提交反馈，但尚未发布，也未在用户的 `lc-All-Series` 在线设备上
+Studio 源码已补齐过期问题的提交反馈，但尚未发布，也未在用户的 `demo-host-004` 在线设备上
 验收超时续接。截图同时显示“市场范围”仍为“请选择”，原界面因此禁用提交却不解释缺项。
 
 只读核对现有 Agent 源码发现：选择题默认等待 5 分钟（可由远端环境配置）；新协议会发送

@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const studio = createDevelopmentSmoke(import.meta.url)
@@ -119,7 +120,7 @@ async function openFile(page, name) {
   if ((await expand.count()) > 0) await expand.click()
   const fileItem = page.locator('.file-tree-item.file', { hasText: name }).first()
   if (!(await fileItem.isVisible().catch(() => false))) {
-    await page.locator('[title="文件"]').first().click()
+    await selectCapability(page, '文件')
   }
   await fileItem.waitFor({ timeout: 10_000 })
   await fileItem.evaluate((element) => element.click())

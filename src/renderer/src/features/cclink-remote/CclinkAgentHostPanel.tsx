@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type {
   CclinkAgentHostPhase,
   CclinkAgentHostResult,
@@ -8,6 +8,9 @@ import { Toggle } from '../../components/common/Toggle'
 import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useAgentHostStatus, useAgentHostStatusStore } from './cclink-agent-host-status'
 import { idSuffix } from './CclinkHostList'
+
+import { useInlineAction } from '../../components/settings/web-search-access'
+import './cclink-settings.css'
 
 const PHASE_LABEL: Record<CclinkAgentHostPhase, string> = {
   disabled: '未开启',
@@ -38,60 +41,134 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
   useEffect(() => {
     void refreshClaudeSdk()
   }, [refreshClaudeSdk])
-  const [busy, setBusy] = useState<Action | null>(null)
+  const reveal = useCallback((el: HTMLElement | null) => {
+    el?.scrollIntoView?.({ block: 'nearest' })
+  }, [])
+  const [operation, setOperation] = useState<Action | null>(null)
+  type Confirmation = 'enable' | 'disable' | 'restart' | 'reset'
+  const action = useInlineAction<{ kind: Confirmation; agentId: string | null; enabled: boolean }>()
+  const { prompt: target, feedback, discardSuccess, run: perform } = action
+  const prompt = target?.kind
+  const show = (kind: Confirmation | null, interrupt = false) =>
+    action.show(
+      kind && status ? { kind, agentId: status.agentId, enabled: status.enabled } : null,
+      interrupt,
+    )
+  const targetChanged = (latest: CclinkAgentHostStatus | null) =>
+    !!target &&
+    (!latest ||
+      target.enabled !== latest.enabled ||
+      (target.agentId !== latest.agentId &&
+        !(target.kind === 'disable' && target.agentId === null)) ||
+      (target.kind === 'reset' && latest.phase === 'conflict'))
+  const changed = targetChanged(status)
+  useEffect(() => {
+    if (changed)
+      void perform(
+        'host',
+        async () => {
+          throw Error('托管状态已变更，请重新确认')
+        },
+        true,
+      )
+  }, [changed, perform])
+  const fault = status && ['waiting', 'failed', 'conflict'].includes(status.phase)
+  useEffect(() => {
+    if (fault || status?.updateError) discardSuccess()
+  }, [fault, status?.updateError, discardSuccess, action.busy])
+  const busy = action.busy ? (operation ?? 'other') : null
+  const [paired, setPaired] = useState<string | null>()
+  // The first pairing receipt can precede identification. Bind it once the host is known.
+  useEffect(() => {
+    if (paired === undefined || !status) return
+    if (!status.enabled || (paired !== null && paired !== status.agentId)) setPaired(undefined)
+    else if (paired === null && status.agentId) setPaired(status.agentId)
+  }, [paired, status])
   const [pairing, setPairing] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  const [resetting, setResetting] = useState(false)
+  const confirming = prompt === 'enable'
+  const resetting = prompt === 'reset'
   const [resetUnderstood, setResetUnderstood] = useState(false)
   const [setupCode, setSetupCode] = useState('')
-  const [notice, setNotice] = useState<{ error: boolean; text: string; paired?: boolean } | null>(
-    null,
-  )
-
-  const run = async (
-    action: Action,
+  const run = (
+    kind: Action,
     operation: () => Promise<CclinkAgentHostResult>,
     done?: (status: CclinkAgentHostStatus) => string,
-  ): Promise<void> => {
-    setBusy(action)
-    setNotice(null)
-    try {
-      const result = await operation()
-      setStatus(result.status)
-      if (!result.success) {
-        // Phase details are live. Duplicating them here would outlive a successful retry.
-        if (!result.error || result.error !== result.status.detail)
-          setNotice({ error: true, text: result.error ?? '操作失败' })
-      } else {
-        if (action === 'pair') {
-          setSetupCode('')
-          setPairing(false)
-          setNotice({
-            error: false,
-            paired: true,
-            text: '已配对。请回到发码设备，刷新已配对设备列表。',
-          })
+  ) =>
+    action.run(
+      'host',
+      async (current) => {
+        setOperation(kind)
+        if (kind === 'pair') setPaired(undefined)
+        const before = useAgentHostStatusStore.getState().status
+        try {
+          if (targetChanged(before)) throw Error('托管状态已变更，请重新确认')
+          const result = await operation()
+          // A poll may already have observed a later phase while the request was in flight.
+          if (!current() && kind === 'enable') return useAgentHostStatusStore.getState().refresh()
+          if (useAgentHostStatusStore.getState().status === before) setStatus(result.status)
+          else await useAgentHostStatusStore.getState().refresh()
+          if (!current()) return
+          if (!result.success) {
+            if (!result.error || result.error !== result.status.detail)
+              throw Error(result.error ?? '操作失败')
+            return
+          }
+          if (kind === 'pair') {
+            setSetupCode('')
+            setPairing(false)
+            setPaired(result.status.agentId)
+          }
+          if (kind === 'enable') setPairing(true)
+          if (kind === 'disable' || kind === 'reset') {
+            setPaired(undefined)
+            setPairing(false)
+            setSetupCode('')
+          }
+          return done?.(result.status)
+        } catch (e) {
+          const text = e instanceof Error ? e.message : String(e)
+          throw Error(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+        } finally {
+          if (current()) setOperation(null)
         }
-        if (action === 'enable') setPairing(true)
-        if (done) setNotice({ error: false, text: done(result.status) })
-      }
-    } catch (error) {
-      const text = error instanceof Error ? error.message : String(error)
-      setNotice({
-        error: true,
-        text: text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''),
-      })
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  if (!status) return <p role="status">正在检查本机托管状态…</p>
+      },
+      kind === 'disable',
+    )
+  const confirmInterruption = (kind: 'disable' | 'restart') =>
+    prompt === kind && (
+      <div className="st-actions" role="alertdialog" ref={reveal}>
+        {kind === 'disable'
+          ? '停止托管会中断这台电脑上的远程任务和终端，保留配对关系。确认停止？'
+          : '重启 Agent 会中断正在运行的远程任务和终端。确认重启？'}
+        <button onClick={() => show(null, true)}>取消</button>
+        <button onClick={() => void run(kind, kind === 'disable' ? api.disable : api.restart)}>
+          {kind === 'disable' ? '确认停止' : '确认重启'}
+        </button>
+      </div>
+    )
+  if (!status)
+    return (
+      <div className="st-surface">
+        <p role="status">正在检查本机托管状态…</p>
+        <button
+          disabled={action.busy}
+          onClick={() =>
+            void action.run('host', async () => {
+              await useAgentHostStatusStore.getState().refresh()
+              if (!useAgentHostStatusStore.getState().status) throw Error('托管状态读取失败')
+            })
+          }
+        >
+          重试
+        </button>
+        {feedback('host')}
+      </div>
+    )
   if (!status.supported) return <p>当前系统暂不支持 Studio 托管。外部 Agent 请在原安装环境管理。</p>
   const canPair = status.enabled && !['installing', 'conflict', 'failed'].includes(status.phase)
 
   return (
-    <div className="rd-agent">
+    <div className="rd-agent st-surface cc-agent-settings">
       <div className="rd-row">
         <strong className="rd-grow">允许远程访问本机</strong>
         <span role="status" className={status.phase === 'waiting' ? 'rd-wait' : ''}>
@@ -100,23 +177,17 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
         <Toggle
           aria-label="允许电脑或手机远程使用这台电脑"
           checked={status.enabled}
-          disabled={busy !== null && busy !== 'enable'}
-          onChange={(next) => {
-            if (next) setConfirming(true)
-            else if (
-              window.confirm('停止托管会中断这台电脑上的远程任务和终端，保留配对关系。确认停止？')
-            ) {
-              setPairing(false)
-              setSetupCode('')
-              void run('disable', api.disable)
-            }
-          }}
+          disabled={status.enabled ? busy === 'disable' : busy !== null}
+          onChange={(next) => show(next ? 'enable' : 'disable', !next)}
         />
       </div>
+      {status.enabled && confirmInterruption('disable')}
       {status.phase === 'conflict' && (
         <p>外部 Agent 由原安装环境管理，Studio 不会接管它的启动或配对。</p>
       )}
-      {status.detail && <p>{status.detail}</p>}
+      {status.detail && !prompt && (fault ? !action.failure : !feedback('host')) && (
+        <p>{status.detail}</p>
+      )}
       <p>输入另一台 Studio 或手机生成的码。退出 Studio 停止托管。</p>
       {claudeSdk && claudeSdk.health !== 'healthy' && (
         <div className="rd-sdk-notice" role="status">
@@ -129,22 +200,16 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           <button
             type="button"
             className="settings-secondary-btn"
-            disabled={claudeBusy}
-            onClick={() => {
-              void installClaudeSdk(claudeSdk.health === 'damaged').then((result) => {
-                if (!result) return
-                if (result.success) {
-                  setNotice({
-                    error: false,
-                    text: status.enabled
-                      ? '已补充下载 Claude 连接组件。请在下方「管理 Agent」中重启 Agent 后生效。'
-                      : '已补充下载 Claude 连接组件，开启远程访问后将自动启用远程 Claude。',
-                  })
-                } else if (result.error) {
-                  setNotice({ error: true, text: result.error })
-                }
+            disabled={claudeBusy || action.busy}
+            onClick={() =>
+              void action.run('host', async () => {
+                const result = await installClaudeSdk(claudeSdk.health === 'damaged')
+                if (!result?.success) throw Error(result?.error ?? '补充下载失败，请重试')
+                return status.enabled
+                  ? '已补充下载 Claude 连接组件。请在下方「管理 Agent」中重启 Agent 后生效。'
+                  : '已补充下载 Claude 连接组件，开启远程访问后将自动启用远程 Claude。'
               })
-            }}
+            }
           >
             {claudeBusy
               ? claudeSdk.progress?.percent != null
@@ -160,7 +225,10 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             type="button"
             className="settings-secondary-btn"
             aria-expanded={pairing}
+            disabled={action.busy}
             onClick={() => {
+              show(null)
+              setPaired(undefined)
               setPairing(!pairing)
               setSetupCode('')
             }}
@@ -172,14 +240,15 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           <button
             className="settings-secondary-btn"
             disabled={busy !== null}
-            onClick={() => void run('restart', api.restart)}
+            onClick={() => show('restart')}
           >
             重试
           </button>
         )}
       </div>
+      {status.enabled && confirmInterruption('restart')}
       {confirming && !status.enabled && (
-        <div className="settings-row" role="alertdialog" aria-label="确认开启远程访问">
+        <div className="cc-host-row" role="alertdialog" ref={reveal} aria-label="确认开启远程访问">
           <div className="settings-label">
             <span>开启前请确认</span>
             <span className="settings-description">
@@ -188,13 +257,13 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             </span>
           </div>
           <div className="settings-input-group">
-            <button className="settings-secondary-btn" onClick={() => setConfirming(false)}>
+            <button className="settings-secondary-btn" onClick={() => show(null)}>
               取消
             </button>
             <button
               className="settings-secondary-btn"
               onClick={() => {
-                setConfirming(false)
+                show(null)
                 void run('enable', api.enable)
               }}
             >
@@ -206,7 +275,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
 
       {canPair && pairing && (
         <form
-          className="settings-row"
+          className="cc-host-row"
           onSubmit={(event) => {
             event.preventDefault()
             void run('pair', () => api.pair(setupCode.trim()))
@@ -232,7 +301,10 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               value={setupCode}
               maxLength={132}
               disabled={busy !== null}
-              onChange={(event) => setSetupCode(event.target.value)}
+              onChange={(event) => {
+                show(null)
+                setSetupCode(event.target.value)
+              }}
             />
             <button
               type="submit"
@@ -250,7 +322,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
         <details>
           <summary>管理 Agent</summary>
           {status.enabled && status.phase !== 'conflict' && (
-            <div className="settings-row">
+            <div className="cc-host-row">
               <div className="settings-label">
                 <span>CCLink Agent {status.version ?? ''}</span>
                 <span className="settings-description">
@@ -279,10 +351,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                   className="settings-secondary-btn"
                   disabled={busy !== null}
                   title="会中断正在运行的远程任务和终端"
-                  onClick={() => {
-                    if (window.confirm('重启 Agent 会中断正在运行的远程任务和终端。确认重启？'))
-                      void run('restart', api.restart)
-                  }}
+                  onClick={() => show('restart')}
                 >
                   {busy === 'restart'
                     ? '正在重启…'
@@ -295,7 +364,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               </div>
             </div>
           )}
-          <div className="settings-row">
+          <div className="cc-host-row">
             <div className="settings-label">
               <span>本机配对</span>
               <span className="settings-description">
@@ -310,7 +379,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                 disabled={busy !== null || resetting || status.phase === 'conflict'}
                 onClick={() => {
                   setResetUnderstood(false)
-                  setResetting(true)
+                  show('reset')
                 }}
               >
                 重置本机配对…
@@ -318,7 +387,12 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             </div>
           </div>
           {resetting && status.phase !== 'conflict' && (
-            <div className="settings-row" role="alertdialog" aria-label="确认重置本机配对">
+            <div
+              className="cc-host-row"
+              role="alertdialog"
+              ref={reveal}
+              aria-label="确认重置本机配对"
+            >
               <div className="settings-label">
                 <span>重置后无法恢复</span>
                 <span className="settings-description">
@@ -339,16 +413,15 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                 <button
                   className="settings-secondary-btn"
                   disabled={busy === 'reset'}
-                  onClick={() => setResetting(false)}
+                  onClick={() => show(null)}
                 >
                   取消
                 </button>
                 <button
-                  className="settings-secondary-btn"
+                  className="settings-secondary-btn st-danger-confirm"
                   disabled={!resetUnderstood || busy !== null}
                   onClick={() =>
                     void run('reset', api.resetPairing, () => {
-                      setResetting(false)
                       return '已重置本机配对。开启远程访问后可用新码重新配对。'
                     })
                   }
@@ -360,11 +433,17 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           )}
         </details>
       )}
-      {notice && (!notice.paired || status.phase === 'online') && (
-        <p className={notice.error ? 'settings-error' : 'settings-description'} role="status">
-          {notice.text}
-        </p>
-      )}
+      {(fault && !action.failure ? null : feedback('host')) ??
+        (!fault &&
+          !action.busy &&
+          !prompt &&
+          paired !== undefined &&
+          (paired === null || paired === status.agentId) &&
+          status.phase === 'online' && (
+            <p role="status" className="st-feedback" ref={reveal}>
+              已配对。请回到发码设备，刷新已配对设备列表。
+            </p>
+          ))}
     </div>
   )
 }

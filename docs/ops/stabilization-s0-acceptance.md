@@ -76,7 +76,7 @@
 
 - 结果：通过
 - 时间：2026-07-20 21:08 CST
-- 证据：候选基线 `b0061b8`。项目 A 使用 `woniu-forward` 的 V2EX Browser 与会话状态，项目 B 使用 `cclink-s0-acceptance` 的 Markdown 与 Terminal。真人在两个项目间来回切换，确认 Browser、会话和 Terminal 未串项目；重新打开项目 B 的 `h1-markdown-image.md` 后再次往返，Markdown Tab 仍保留。关闭项目 B 未影响项目 A 的现有页面和操作状态。
+- 证据：候选基线 `b0061b8`。项目 A 使用 `demo-journal` 的 V2EX Browser 与会话状态，项目 B 使用 `cclink-s0-acceptance` 的 Markdown 与 Terminal。真人在两个项目间来回切换，确认 Browser、会话和 Terminal 未串项目；重新打开项目 B 的 `h1-markdown-image.md` 后再次往返，Markdown Tab 仍保留。关闭项目 B 未影响项目 A 的现有页面和操作状态。
 
 ### H5：任务状态与项目切换
 
@@ -89,7 +89,7 @@
 
 - 结果：通过
 - 时间：2026-07-20 21:31 CST
-- 证据：候选基线 `b0061b8`。真人在 `cclink-s0-acceptance` Terminal 启动 60 秒本地倒计时，运行中切换到 `woniu-forward` 再返回，确认输出继续增长且没有被项目切换隐式终止。随后使用 `Control+C` 终止命令并执行 `exit`，Terminal 明确显示“进程已退出，退出码 130”，未停留在运行中或无状态空白；验收截图：`codex-clipboard-94cd0e86-2855-4ba2-9f67-a9d20432c9c5.png`。
+- 证据：候选基线 `b0061b8`。真人在 `cclink-s0-acceptance` Terminal 启动 60 秒本地倒计时，运行中切换到 `demo-journal` 再返回，确认输出继续增长且没有被项目切换隐式终止。随后使用 `Control+C` 终止命令并执行 `exit`，Terminal 明确显示“进程已退出，退出码 130”，未停留在运行中或无状态空白；验收截图：`codex-clipboard-94cd0e86-2855-4ba2-9f67-a9d20432c9c5.png`。
 
 ## 关闭证据
 

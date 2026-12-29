@@ -460,7 +460,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     },
   )
 
-  it('rejects a missing Studio key before creating any SDK or MCP session', async () => {
+  it('R1 rejects a missing Studio key before creating any SDK or MCP session', async () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'external-key')
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'external-subscription')
     const { backend, createToolSession } = createBackendFixture(undefined, '', undefined, {
@@ -468,6 +468,10 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
     const events = vi.fn()
     backend.onEvent(events)
+    await expect(
+      backend.sendMessage('hello', { interactiveLocalMessage: true }),
+    ).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+    expect(events).not.toHaveBeenCalled()
     await backend.sendMessage('hello')
     expect(queryMock).not.toHaveBeenCalled()
     expect(createToolSession).not.toHaveBeenCalled()
@@ -985,6 +989,53 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(getSystemPromptAppend()).toContain('scheduled_task_list')
   })
 
+  it('releases the attempt token on a thrown MCP preparation', async () => {
+    const { backend, composeMcpConfig, releaseToolSession } = createBackendFixture()
+    composeMcpConfig.mockImplementationOnce(() => {
+      throw Error('compose failed')
+    })
+    await expect(backend.sendMessage('first')).rejects.toThrow('compose failed')
+    expect(releaseToolSession).toHaveBeenCalledExactlyOnceWith('mcp-session-1')
+  })
+  it('does not release the next token when timed-out preparation resolves', async () => {
+    vi.useFakeTimers()
+    const {
+      backend,
+      prepareExternalTools,
+      releaseToolSession,
+      cancelToolSession,
+      createToolSession,
+    } = createBackendFixture(undefined, undefined, undefined, { credentialMode: 'own-login' })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const next = createDeferredQuery()
+    try {
+      createToolSession.mockReturnValueOnce('old').mockReturnValueOnce('new')
+      prepareExternalTools.mockReturnValueOnce(gate)
+      const first = backend.sendMessage('old', {
+        interactiveLocalMessage: true,
+        conversationId: 'agent-default',
+        runId: 'old',
+      })
+      await vi.waitFor(() => expect(prepareExternalTools).toHaveBeenCalledOnce())
+      const stopped = backend.abort()
+      await vi.advanceTimersByTimeAsync(ABORT_QUERY_EXIT_GRACE_MS + ABORT_FORCED_EXIT_GRACE_MS)
+      await stopped
+      queryMock.mockReturnValueOnce(next)
+      await backend.sendMessage('new')
+      release()
+      await first
+      expect(cancelToolSession).toHaveBeenCalledExactlyOnceWith('old')
+      expect(releaseToolSession).not.toHaveBeenCalledWith('new')
+      expect(backend['mcpSessionToken']).toBe('new')
+    } finally {
+      release()
+      vi.useRealTimers()
+      next.release({ type: 'result', is_error: false, result: 'ok' })
+    }
+  })
   it('does not let an aborted SDK query emit into or clean up the next query', async () => {
     const previousQuery = createDeferredQuery()
     const nextQuery = createDeferredQuery()
@@ -2564,6 +2615,19 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     await backend.abort()
     await expect(eof).resolves.toMatchObject({ done: true })
     expect(backend.getStatus().connected).toBe(false)
+  })
+
+  it('R1 rejects SDK startup for an interactive caller without a duplicate terminal event', async () => {
+    queryMock.mockImplementationOnce(() => {
+      throw new Error('spawn failed')
+    })
+    const backend = createBackend()
+    const onEvent = vi.fn()
+    backend.onEvent(onEvent)
+    await expect(backend.sendMessage('启动', { interactiveLocalMessage: true })).rejects.toThrow(
+      'spawn failed',
+    )
+    expect(onEvent).not.toHaveBeenCalledWith('error', expect.anything())
   })
 
   it('releases the waiting prompt when SDK startup throws', async () => {

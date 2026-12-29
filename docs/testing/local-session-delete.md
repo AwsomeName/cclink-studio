@@ -33,4 +33,4 @@ WorkspaceState renderer 写队列原来同时合并快照及 options。写盘未
   那次「确认后仍在列表」的已证实触发原因。
 
 隔离测试证据目录：
-`/private/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-local-delete-vgFVQo`。
+`evidence-081`。

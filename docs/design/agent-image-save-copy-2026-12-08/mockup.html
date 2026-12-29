@@ -1162,10 +1162,10 @@
           <span class="tl red"></span><span class="tl yellow"></span><span class="tl green"></span>
         </div>
         <div class="workspace-strip">
-          <span class="ws-pill">air-app</span>
+          <span class="ws-pill">demo-hardware</span>
           <span class="ws-pill active">研发日记</span>
           <span class="ws-pill">桌面机器人</span>
-          <span class="ws-pill">neu-risk</span>
+          <span class="ws-pill">demo-risk</span>
           <span class="ws-pill">临时项目</span>
           <span class="ws-pill">Downloads</span>
         </div>
@@ -1325,7 +1325,7 @@
                       <span class="status-pill unsaved" id="live-card-badge">● 未保存 · 在线链接</span>
                       <span class="img-domain" id="live-card-meta">img1.baidu.com</span>
                     </div>
-                    <div class="img-path hidden" id="live-card-path" title="/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg">
+                    <div class="img-path hidden" id="live-card-path" title="~/Downloads/银翼杀手-罗伊临终独白.jpg">
                       ~/Downloads/银翼杀手-罗伊临终独白.jpg
                     </div>
                   </div>
@@ -1477,7 +1477,7 @@
                 <span class="status-pill saved">✓ 已保存</span>
                 <span class="img-domain">184 KB · 800×1420</span>
               </div>
-              <div class="img-path" title="/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg">~/Downloads/银翼杀手-罗伊临终独白.jpg</div>
+              <div class="img-path" title="~/Downloads/银翼杀手-罗伊临终独白.jpg">~/Downloads/银翼杀手-罗伊临终独白.jpg</div>
             </div>
           </div>
           <div class="img-card-actions">
@@ -1711,7 +1711,7 @@
 
       <div class="callout-warn">
         <strong>为什么不在 <code>Cmd+C</code> 时同时把「图片位图 + 文件路径文本」一起塞进剪贴板？</strong><br />
-        在 macOS 与 Windows 上，微信、飞书、Notion、Slack 和许多富文本编辑器遇到剪贴板同时存在 <code>text/plain</code> 和 <code>image/png</code> 时，会<strong>优先粘贴成纯文本路径</strong>，导致用户想贴图却贴出一串 <code>/Users/apple/Downloads/xxx.jpg</code>。因此用 <kbd>⌘C</kbd> 专职复制位图、<kbd>⌥⌘C</kbd> + 卡片「复制路径」按钮专职复制路径，心智最干净且与现有 <code>FilePreview.tsx</code> 完全一致。
+        在 macOS 与 Windows 上，微信、飞书、Notion、Slack 和许多富文本编辑器遇到剪贴板同时存在 <code>text/plain</code> 和 <code>image/png</code> 时，会<strong>优先粘贴成纯文本路径</strong>，导致用户想贴图却贴出一串 <code>~/Downloads/xxx.jpg</code>。因此用 <kbd>⌘C</kbd> 专职复制位图、<kbd>⌥⌘C</kbd> + 卡片「复制路径」按钮专职复制路径，心智最干净且与现有 <code>FilePreview.tsx</code> 完全一致。
       </div>
     </div>
   </section>
@@ -1814,7 +1814,7 @@
   const state = {
     saved: false,
     savedPath: '~/Downloads/银翼杀手-罗伊临终独白.jpg',
-    absPath: '/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg',
+    absPath: '~/Downloads/银翼杀手-罗伊临终独白.jpg',
     fileSize: '184 KB · 800×1420',
     sourceUrl: 'https://img1.baidu.com/it/u=3404750680,3323511159&fm=253&fmt=auto',
   };
@@ -1950,13 +1950,13 @@
     state.saved = true;
     if (dirLabel === 'workspace') {
       state.savedPath = '研发日记/.cclink-studio/downloads/银翼杀手-罗伊临终独白.jpg';
-      state.absPath = '/Users/apple/研发日记/.cclink-studio/downloads/银翼杀手-罗伊临终独白.jpg';
+      state.absPath = '~/研发日记/.cclink-studio/downloads/银翼杀手-罗伊临终独白.jpg';
     } else if (dirLabel === 'save-as') {
       state.savedPath = '~/Desktop/blade-runner-tears.jpg';
-      state.absPath = '/Users/apple/Desktop/blade-runner-tears.jpg';
+      state.absPath = '~/Desktop/blade-runner-tears.jpg';
     } else {
       state.savedPath = '~/Downloads/银翼杀手-罗伊临终独白.jpg';
-      state.absPath = '/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg';
+      state.absPath = '~/Downloads/银翼杀手-罗伊临终独白.jpg';
     }
     dlUnseenDot.classList.remove('hidden');
     renderLiveState();

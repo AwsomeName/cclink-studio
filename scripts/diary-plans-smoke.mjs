@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { readFile, rename, unlink, symlink, utimes, rm, mkdtemp, realpath } from 'node:fs/promises'
 import { makeHome, writeDiary, firstUse } from './diary-acceptance-lib.mjs'
@@ -33,11 +34,7 @@ try {
   )
   project = await firstUse(session, { importFrom: history, disableAutomation: true })
   legacy = join(project, '个人计划', '2026/周计划/旧计划.md')
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '计划', exact: true })
-    .first()
-    .click()
+  await selectCapability(page, '计划')
   const plans = page.locator('.diary-plan-layout')
   const sidebar = page.locator('.workspace-sidebar-shell')
   const nav = sidebar.getByRole('region', { name: '计划导航' })
@@ -196,7 +193,7 @@ try {
   await sidebar.locator('.activity-calendar summary').click()
   await sidebar.locator('.diary-calendar-day.today').click()
   await nav.waitFor({ state: 'detached' })
-  await sidebar.getByRole('button', { name: '计划', exact: true }).click()
+  await selectCapability(page, '计划')
   await headerFile(page, /产品联调/)
   await editor
     .getByText(/已核对/)

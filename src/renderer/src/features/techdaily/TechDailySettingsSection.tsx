@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   SEARXNG_DEFAULT_ENGINES,
   TECHDAILY_PROVIDER_LABELS,
@@ -45,6 +45,35 @@ function describeNextAuto(next: NonNullable<TechDailyStatus['nextAuto']>): strin
   const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const when = sameDay ? `今天 ${time}` : `${at.getMonth() + 1}/${at.getDate()} ${time}`
   return next.trigger === 'catch-up' ? `${when} 补生成今天的` : `下一次：${when}`
+}
+
+type StatusResult = TechDailyStatus | 'loading' | 'failed'
+
+function describeSchedule(result: StatusResult, enabled: boolean): string {
+  if (result === 'failed') return '状态读取失败'
+  if (result === 'loading') return '正在读取状态…'
+  if (!enabled) return ''
+  if (result.nextAuto) return describeNextAuto(result.nextAuto)
+  return result.autoOff === 'not-ready' ? '自动生成尚未就绪' : ''
+}
+
+function summaryWarning(
+  snapshot: TechDailySettingsSnapshot,
+  status: TechDailyStatus | null,
+): string | null {
+  if (snapshot.status === 'invalid') return '设置无效'
+  if (!status) return null
+  if (status.autoOff === 'invalid-settings') return '设置无效，请重新读取'
+  const settings = snapshot.settings
+  if (!settings.enabled && (status.nextAuto || status.autoOff === 'not-ready'))
+    return '已读取的设置未启用，与当前调度不一致，请重新读取'
+  if (
+    status.provider !== settings.search_provider ||
+    status.dailyCallLimit !== settings.daily_call_limit ||
+    (settings.enabled && status.autoOff === 'disabled')
+  )
+    return '设置与当前状态不一致，请重新读取'
+  return null
 }
 
 function Merged({ children }: { children: string }): React.ReactElement {
@@ -171,7 +200,8 @@ export function TechDailySettingsSection({
   const api = window.cclinkStudio.techDaily
   const [snapshot, setSnapshot] = useState<TechDailySettingsSnapshot | null>(null)
   const [options, setOptions] = useState<TechDailyOptions | null>(null)
-  const [status, setStatus] = useState<TechDailyStatus | null>(null)
+  const [statusResult, setStatus] = useState<StatusResult>('loading')
+  const status = typeof statusResult === 'string' ? null : statusResult
   const [searxng, setSearxng] = useState<SearxngConfigSnapshot | null>(null)
   const [baseUrl, setBaseUrl] = useState('')
   const [engines, setEngines] = useState<string>(SEARXNG_DEFAULT_ENGINES.join(', '))
@@ -184,14 +214,29 @@ export function TechDailySettingsSection({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const readVersion = useRef(0)
+  const readStatus = useCallback(
+    async (version: number) => {
+      try {
+        return await unwrap(api.getStatus({ workspacePath }))
+      } catch (e) {
+        if (version === readVersion.current) setStatus('failed')
+        throw e
+      }
+    },
+    [api, workspacePath],
+  )
+
   const load = useCallback(async () => {
+    const version = ++readVersion.current
     setError('')
     try {
       const [next, nextStatus, nextSearxng] = await Promise.all([
         unwrap(api.getSettings({ workspacePath })),
-        unwrap(api.getStatus({ workspacePath })),
+        readStatus(version),
         unwrap(api.getSearxng()),
       ])
+      if (version !== readVersion.current) return
       setSnapshot(next)
       setOptions(optionsOf(next))
       setStatus(nextStatus)
@@ -204,20 +249,62 @@ export function TechDailySettingsSection({
       setPassword('')
       setTest(nextSearxng.lastTest ?? null)
     } catch (e) {
-      setError((e as Error).message)
+      if (version !== readVersion.current) return
+      setError(e instanceof Error ? e.message : String(e))
     }
-  }, [api, workspacePath])
+  }, [api, workspacePath, readStatus])
 
   useEffect(() => {
     void load()
   }, [load])
 
+  const details = useRef<HTMLDetailsElement>(null)
+  const searxngPanel = useRef<HTMLDivElement>(null)
+  const warning = snapshot && summaryWarning(snapshot, status)
+  const invalid = snapshot?.status === 'invalid' || status?.autoOff === 'invalid-settings'
+  useLayoutEffect(() => {
+    if (details.current && (invalid || error)) details.current.open = true
+  }, [invalid, error, snapshot])
+
+  const schedule = describeSchedule(statusResult, !!snapshot?.settings.enabled)
+
+  const disclosure = (body: React.ReactNode) => (
+    <details
+      ref={details}
+      className="techdaily-settings workspace-settings-disclosure"
+      aria-label="科技日报设置"
+    >
+      <summary>
+        <span className="workspace-settings-disclosure-left">
+          <strong className="workspace-settings-disclosure-title">
+            科技日报 {snapshot && <span className="techdaily-new">新</span>}
+          </strong>
+          {warning ? (
+            <span className="workspace-settings-badge warn">{warning}</span>
+          ) : (
+            snapshot && (
+              <>
+                <span
+                  className={`workspace-settings-badge ${snapshot.settings.enabled ? 'ok' : ''}`}
+                >
+                  {snapshot.settings.enabled ? '已启用' : '未启用'}
+                </span>
+                <span className="techdaily-hint">
+                  {TECHDAILY_PROVIDER_LABELS[snapshot.settings.search_provider]}
+                </span>
+                {schedule && <span className="techdaily-hint">{schedule}</span>}
+              </>
+            )
+          )}
+        </span>
+      </summary>
+      <div className="workspace-settings-disclosure-body">{body}</div>
+    </details>
+  )
+
   if (!snapshot || !options)
-    return (
-      <section className="techdaily-settings" aria-label="科技日报设置">
-        <h3>科技日报</h3>
-        {error ? <p role="alert">{error}</p> : <p role="status">正在读取科技日报设置…</p>}
-      </section>
+    return disclosure(
+      error ? <p role="alert">{error}</p> : <p role="status">正在读取科技日报设置…</p>,
     )
 
   const set = <K extends keyof TechDailyOptions>(key: K, value: TechDailyOptions[K]) =>
@@ -244,18 +331,30 @@ export function TechDailySettingsSection({
   const plannedCalls =
     options.daily_call_limit > 0 ? Math.min(queryCount, options.daily_call_limit) : queryCount
   const provider: TechDailyProvider = options.search_provider
+  const deepseek = status?.providers.deepseek
 
   const run = async (kind: typeof busy, work: () => Promise<void>) => {
+    // A full read started before this action can no longer replace its result.
+    readVersion.current++
     setBusy(kind)
     setError('')
     setNotice('')
     try {
       await work()
     } catch (e) {
-      setError((e as Error).message)
+      if (kind === 'test' && !searxngPanel.current) return
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy('')
     }
+  }
+
+  const refreshStatus = async () => {
+    // Never pair the new settings with the previous schedule if the refresh fails.
+    const version = readVersion.current
+    setStatus('loading')
+    const next = await readStatus(version)
+    if (version === readVersion.current) setStatus(next)
   }
 
   const save = () =>
@@ -265,7 +364,7 @@ export function TechDailySettingsSection({
       )
       setSnapshot(next)
       setOptions(optionsOf(next))
-      setStatus(await unwrap(api.getStatus({ workspacePath })))
+      await refreshStatus()
       setNotice(`已保存到 ${next.filePath}，随我的空间同步。`)
     })
 
@@ -277,13 +376,15 @@ export function TechDailySettingsSection({
       setBaseUrl(next.baseUrl ?? '')
       setAuthMode(next.hasPassword ? 'keep' : 'none')
       setPassword('')
-      setStatus(await unwrap(api.getStatus({ workspacePath })))
+      await refreshStatus()
       setNotice('SearXNG 地址已保存在这台电脑；凭证在 Studio 凭证文件中，不随同步。')
     })
 
   const testSearxng = () =>
     run('test', async () => {
-      setTest(await unwrap(api.testSearxng(searxngInput())))
+      const result = await unwrap(api.testSearxng(searxngInput()))
+      setTest(result)
+      if (!result.ok && searxngPanel.current && details.current) details.current.open = true
     })
 
   const startCollect = () => {
@@ -300,7 +401,8 @@ export function TechDailySettingsSection({
     void run('collect', async () => {
       const result = await unwrap(api.collect({ workspacePath }))
       setCollect(result)
-      setStatus(await unwrap(api.getStatus({ workspacePath })))
+      if (result.stoppedReason && details.current) details.current.open = true
+      await refreshStatus()
     })
   }
 
@@ -321,11 +423,8 @@ export function TechDailySettingsSection({
       settingsSection: 'connections:web-search',
     })
 
-  return (
-    <section className="techdaily-settings" aria-label="科技日报设置">
-      <h3>
-        科技日报 <span className="techdaily-new">新</span>
-      </h3>
+  return disclosure(
+    <>
       <p>
         每天按领域搜索科技新闻，过滤、去重后由本机 AI 精选成稿。设置写在{' '}
         <code>{snapshot.filePath}</code>，随我的空间同步。
@@ -374,10 +473,10 @@ export function TechDailySettingsSection({
         <small>
           开启科技日报后到点自动生成，当天已有日报就不再生成；补生成在打开 Studio 约 30
           秒后开始，只补当天。计时由“定时整理”统一负责，执行详情在科技日报当天页面查看。
-          {snapshot.status !== 'invalid' && snapshot.settings.enabled
-            ? status?.nextAuto
-              ? ` ${describeNextAuto(status.nextAuto)}。`
-              : ' 自动生成尚未就绪（本机 Agent 启动后开始计时）。'
+          {!warning && snapshot.settings.enabled && status && schedule
+            ? status.autoOff === 'not-ready'
+              ? ' 自动生成尚未就绪（本机 Agent 启动后开始计时）。'
+              : ` ${schedule}。`
             : ''}
         </small>
       </fieldset>
@@ -400,11 +499,9 @@ export function TechDailySettingsSection({
               沿用“Studio 设置 · API Key 与连接 · 联网搜索”的 Key 和每月上限，不另填。每次搜索约 $
               {WEB_SEARCH_PRICE_PER_CALL_USD}。
             </small>
-            {provider === 'deepseek' && status && (
-              <small className={status.providers.deepseek.ready ? 'techdaily-ok' : 'techdaily-bad'}>
-                {status.providers.deepseek.ready
-                  ? '✓ 可用'
-                  : `✗ ${status.providers.deepseek.reason}`}{' '}
+            {provider === 'deepseek' && (
+              <small className={deepseek && (deepseek.ready ? 'techdaily-ok' : 'techdaily-bad')}>
+                {deepseek && (deepseek.ready ? '✓ 可用' : `✗ ${deepseek.reason}`)}{' '}
                 <button type="button" onClick={openWebSearch}>
                   打开联网搜索设置
                 </button>
@@ -429,7 +526,7 @@ export function TechDailySettingsSection({
           </span>
         </label>
         {provider === 'searxng' && (
-          <div className="techdaily-searxng" aria-label="SearXNG 连接">
+          <div ref={searxngPanel} className="techdaily-searxng" aria-label="SearXNG 连接">
             <label>
               服务地址
               <input
@@ -638,6 +735,6 @@ export function TechDailySettingsSection({
         </p>
       )}
       {collect && <CollectResult result={collect} />}
-    </section>
+    </>,
   )
 }

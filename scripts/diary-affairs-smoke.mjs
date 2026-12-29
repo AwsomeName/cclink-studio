@@ -1,7 +1,7 @@
 // Real Electron: My Space 事务 page (docs/design/my-space-affairs-2026-11-27/mockup-v3.html).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-affairs-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -150,10 +150,9 @@ try {
     await page.getByRole('button', { name: '我的空间', exact: true }).first().click()
   const todayFile = join(space, SPACE_DIARY, rel(d0))
   const original = await readFile(todayFile, 'utf8')
-  const bar = page.getByRole('group', { name: '项目功能' })
 
   // One group at a time; each item takes two lines: name + age, then what last changed.
-  await bar.getByRole('button', { name: '事务', exact: true }).click()
+  await selectCapability(page, '事务')
   const view = page.locator('.diary-affairs')
   const tabs = view.getByRole('tablist', { name: '分组' })
   await tabs.getByRole('tab', { name: /眼镜项目/ }).waitFor()
@@ -250,7 +249,7 @@ try {
   await card.getByRole('textbox', { name: '计划' }).press('Meta+Enter')
   await detail.getByText(`已写入 ${d0.md}_${d0.wd}.md 第`).waitFor()
   assert((await readFile(todayFile, 'utf8')).includes('| 逐板试听，再换型号复核。 |'))
-  await bar.getByRole('button', { name: '今天', exact: true }).click()
+  await selectCapability(page, '今天')
   await page.getByText('逐板试听，再换型号复核。').first().waitFor()
   await page.screenshot({ path: join(shots, 'today-diary.png') })
   console.log('PASS affairs')

@@ -8,7 +8,12 @@ import {
   type ProjectSyncPreview,
 } from '@shared/git'
 import { useTabStore } from '../../stores/tab-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+  type WorkspaceTarget,
+} from '../../stores/workspace-store'
 import {
   DiarySyncChoice,
   diarySyncChoiceReady,
@@ -504,7 +509,32 @@ function StatusView({
   const state = useProjectSync(path)
   const snap = state.snapshot!
   const { prefs } = useGitRemoteState(path)
+  const [stopTarget, setStopTarget] = useState<(WorkspaceTarget & { remoteUrl: string }) | null>(
+    null,
+  )
   const [stopping, setStopping] = useState(false)
+  const [stopError, setStopError] = useState('')
+  // A replacement repository invalidates the prompt, not this project's unsaved rules.
+  if (stopTarget && stopTarget.remoteUrl !== snap.remoteUrl) setStopTarget(null)
+  const confirmStop = async () => {
+    if (!stopTarget || state.busy || stopping) return
+    if (!isWorkspaceTargetCurrent(stopTarget)) {
+      setStopTarget(null)
+      return
+    }
+    const operation = stopProjectSync(stopTarget, stopTarget.remoteUrl)
+    if (!operation) return
+    setStopping(true)
+    setStopError('')
+    try {
+      await operation
+    } catch (e) {
+      if (isWorkspaceTargetCurrent(stopTarget))
+        setStopError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setStopping(false)
+    }
+  }
   const [error, setError] = useState('')
   const publicRepo = state.errorCode === 'REPOSITORY_NOT_PRIVATE'
   const account = ['AUTHENTICATION_FAILED', 'ACCOUNT_NOT_CONFIGURED'].includes(
@@ -550,7 +580,14 @@ function StatusView({
   const repo = snap.repository ?? parseGitHubHttpsRepository(snap.remoteUrl)?.name
   return (
     <>
-      <h3>{publicRepo ? '仓库不是私有的，同步已暂停' : state.error ? '同步暂停' : '同步位置'}</h3>
+      <div className="workspace-settings-title-row">
+        <h3>{publicRepo ? '仓库不是私有的，同步已暂停' : state.error ? '同步暂停' : '同步位置'}</h3>
+        <span
+          className={`workspace-settings-badge ${state.error ? 'warn' : state.busy || state.pending ? '' : 'ok'}`}
+        >
+          {stopping ? '正在停止同步…' : projectSyncLabel(state)}
+        </span>
+      </div>
       {publicRepo && (
         <>
           <p className="project-sync-warn">
@@ -596,44 +633,68 @@ function StatusView({
         <dt>账号</dt>
         <dd>设置中已保存的 GitHub 账号</dd>
       </dl>
-      <ChangeRepository path={path} />
-      <h4>同步范围</h4>
-      {previewError ? (
-        <p role="alert">{previewError}</p>
-      ) : preview ? (
-        <ScopePreview preview={preview} />
-      ) : (
-        <p>正在列出文件…</p>
-      )}
-      <ProjectSyncOptionsPanel path={path} />
-      {error && <p role="alert">{error}</p>}
-      <footer>
+      <footer className="project-sync-actions">
         <button
           className="primary"
-          disabled={state.busy}
+          disabled={state.busy || !!stopTarget}
           onClick={() => void runProjectSync(path, true)}
         >
-          {state.busy ? '正在同步…' : publicRepo ? '已改回私有，重新检查' : '立即同步'}
+          {state.busy && !stopping ? '正在同步…' : publicRepo ? '已改回私有，重新检查' : '立即同步'}
         </button>
         <button
-          disabled={state.busy || stopping}
-          onClick={async () => {
-            if (!window.confirm('停止同步这个项目？文件和同步历史保留在这台电脑和 GitHub 上。'))
+          disabled={state.busy || !!stopTarget}
+          onClick={() => {
+            const target = captureActiveWorkspaceTarget()
+            if (
+              target.ref.kind !== 'local' ||
+              target.ref.path !== path ||
+              !isWorkspaceTargetCurrent(target)
+            )
               return
-            setStopping(true)
-            try {
-              await stopProjectSync(path)
-            } catch (e) {
-              setError(e instanceof Error ? e.message : String(e))
-            } finally {
-              setStopping(false)
-            }
+            setStopError('')
+            setStopTarget({ ...target, remoteUrl: snap.remoteUrl })
           }}
         >
           停止同步
         </button>
       </footer>
-      <p className="muted">{projectSyncLabel(state)}</p>
+      {stopTarget && (
+        <div className="project-sync-confirm">
+          <p>停止同步这个项目？文件和同步历史保留在这台电脑和 GitHub 上。</p>
+          {stopError && <p role="alert">{stopError}</p>}
+          <div className="workspace-form-actions">
+            <button disabled={state.busy || stopping} onClick={() => void confirmStop()}>
+              {stopping ? '正在停止同步…' : '确认停止'}
+            </button>
+            <button disabled={stopping} onClick={() => setStopTarget(null)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+      {previewError ? (
+        <p role="alert">{previewError}</p>
+      ) : preview ? (
+        <details className="workspace-settings-disclosure">
+          <summary>
+            <span className="workspace-settings-disclosure-left">
+              <strong className="workspace-settings-disclosure-title">同步范围</strong>
+            </span>
+            {Number.isFinite(preview.files) && (
+              <span className="muted">
+                {preview.files}
+                {preview.truncated ? '+' : ''} 个
+                {Number.isFinite(preview.bytes) && ' · ' + formatBytes(preview.bytes)}
+              </span>
+            )}
+          </summary>
+          <ScopePreview preview={preview} />
+        </details>
+      ) : (
+        <p>正在列出文件…</p>
+      )}
+      <ProjectSyncOptionsPanel path={path} collapsible />
+      <ChangeRepository path={path} confirmingStop={!!stopTarget} />
     </>
   )
 }
@@ -672,7 +733,12 @@ export function ProjectSyncSettings({ path }: { path: string | null }): React.Re
       ) : view === 'conflict' ? (
         <ConflictView path={path} />
       ) : (
-        <StatusView path={path} preview={preview} previewError={previewError} />
+        <StatusView
+          key={JSON.stringify([path, generation, view])}
+          path={path}
+          preview={preview}
+          previewError={previewError}
+        />
       )}
       {path && state.loaded && (
         <SyncHistory path={path} defaultOpen={Boolean(state.error || blocker)} />

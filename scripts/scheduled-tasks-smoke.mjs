@@ -23,7 +23,7 @@ async function openScheduledTaskPanel(page) {
   }))
   if (current.active !== 'scheduled-tasks' || !current.sidebarVisible) {
     await (await sidebarEntry(page, '定时任务')).click()
-    await page.waitForTimeout(500)
+    await page.locator('.activity-panel[data-panel="scheduled-tasks"] .sidebar').waitFor()
   }
 }
 
@@ -221,11 +221,18 @@ async function main() {
   await page.getByLabel('任务内容').fill('读取当前工作空间资料，并生成 create-only Markdown 周报。')
   await page.getByLabel('文件或目录，每行一个（可留空）').fill(join(workspacePath, 'README.md'))
   await page.getByLabel('结果保存到').selectOption('history')
-  await page.getByRole('button', { name: '保存并启用' }).click()
-  await page
-    .locator('.scheduled-task-save-status')
-    .filter({ hasText: /已保存并启用|已启用/ })
-    .waitFor({ timeout: 10_000 })
+  const editor = page.locator('.scheduled-task-tab')
+  const waitForStatus = async (tone, hasText) => {
+    const expected = editor
+      .locator(`.scheduled-task-save-status[data-tone="${tone}"]`)
+      .and(editor.getByRole('status'))
+      .filter({ hasText })
+    const failure = editor.locator('.scheduled-task-save-status[data-tone="error"]')
+    await expected.or(failure).waitFor({ timeout: 10_000 })
+    if (!(await expected.isVisible())) throw new Error(await failure.innerText())
+  }
+  await editor.getByRole('button', { name: '保存并启用', exact: true }).click()
+  await waitForStatus('enabled', /^(已保存并启用|已启用) · 下次 .+/)
   assert(
     (await page.locator('.tab.active .tab-dirty-dot').count()) === 0,
     'saved scheduled-task tab still shows a dirty dot',
@@ -255,6 +262,19 @@ async function main() {
   )
 
   const taskId = saved.tasks[0].definition.id
+  const checkActivation = async (tone, hasText) => {
+    await waitForStatus(tone, hasText)
+    const snapshot = await page.evaluate(
+      ({ path, id }) => window.cclinkStudio.scheduledTasks.get(path, id),
+      { path: workspacePath, id: taskId },
+    )
+    assert(snapshot.success, snapshot.error?.message || 'scheduled-task get failed')
+    assert(
+      snapshot.task.activation.enabled === (tone === 'enabled'),
+      `expected ${tone} activation: ${JSON.stringify(snapshot.task.activation)}`,
+    )
+    return snapshot.task
+  }
   await page.getByRole('button', { name: '立即运行', exact: true }).click()
   const run = await waitForTerminalRun(page, taskId)
   assert(
@@ -341,7 +361,7 @@ async function main() {
 
   await page.locator('.tab-title', { hasText: 'Smoke 每周工作总结' }).click()
   await page.getByRole('button', { name: '暂停' }).click()
-  await page.getByRole('status').getByText('已在此设备暂停').waitFor({ timeout: 10_000 })
+  await checkActivation('paused', /^已暂停$/)
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.main-window', { timeout: 30_000 })
@@ -380,10 +400,7 @@ async function main() {
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByText('随项目共享', { exact: true }).click()
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await page
-    .getByRole('status')
-    .getByText(/当前设备保持暂停/)
-    .waitFor({ timeout: 10_000 })
+  const sharedTask = await checkActivation('paused', /^已保存 · 已暂停$/)
   const sharedDefinitionPath = join(
     workspacePath,
     '.cclink-studio',
@@ -398,22 +415,10 @@ async function main() {
     join(workspacePath, '.cclink-studio', 'scheduled-tasks', `${taskId}.json`),
     'local definition remained after a completed local-to-shared conversion',
   )
-  const sharedSnapshot = await page.evaluate(
-    ({ path, id }) => window.cclinkStudio.scheduledTasks.get(path, id),
-    { path: workspacePath, id: taskId },
-  )
-  assert(
-    sharedSnapshot.success &&
-      sharedSnapshot.task.definition.source === 'shared' &&
-      !sharedSnapshot.task.activation.enabled,
-    'shared conversion did not remain paused on this device',
-  )
+  assert(sharedTask.definition.source === 'shared', 'task was not converted to shared')
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByRole('button', { name: '在此设备启用', exact: true }).click()
-  await page
-    .getByRole('status')
-    .getByText(/已在此设备启用/)
-    .waitFor({ timeout: 10_000 })
+  await checkActivation('enabled', /^已启用 · 下次 .+/)
 
   const outsideRejected = await page.evaluate((path) => {
     return window.cclinkStudio.scheduledTasks.save({
@@ -623,6 +628,16 @@ try {
   console.error(`FAIL scheduled task M8.2 - ${error.stack || error.message || String(error)}`)
   process.exitCode = 1
 } finally {
-  await studio.stop()
-  await rm(workspacePath, { recursive: true, force: true })
+  try {
+    await studio.stop()
+  } catch (error) {
+    console.error('FAIL scheduled task M8.2 - stop Studio:', error)
+    process.exitCode = 1
+  }
+  try {
+    await rm(workspacePath, { recursive: true, force: true })
+  } catch (error) {
+    console.error('FAIL scheduled task M8.2 - remove workspace:', error)
+    process.exitCode = 1
+  }
 }

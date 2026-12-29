@@ -1,5 +1,5 @@
 
- RUN  v3.2.6 /Users/apple/Desktop/cclink-dev/cclink-studio
+ RUN  v3.2.6 evidence-055
 
  ❯ src/renderer/src/features/local-tts/tts-controller.test.ts (3 tests | 1 failed) 35ms
    ✓ TTS audio transport races > retries an audio fetch interrupted by a preference command 23ms

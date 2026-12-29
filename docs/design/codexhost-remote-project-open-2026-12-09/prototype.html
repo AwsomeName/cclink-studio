@@ -1604,20 +1604,20 @@
         {
           id: 'm-study-mac',
           name: '书房 Mac',
-          rawHostname: 'appledeMacBook-Air.local',
+          rawHostname: 'demo-host-006.local',
           version: '0.41.0',
           originLabel: '另一台电脑 · 同一局域网',
-          host: '192.168.1.24:4400',
+          host: '192.0.2.24:4400',
           isLocal: false,
           status: 'online',
-          homeDir: '/Users/alice',
+          homeDir: '/example/home',
           filesAvailable: true,
           projects: [
-            { name: 'payment-service', path: '/Users/alice/work/payment-service', studioSessions: 0 },
-            { name: 'cclink-studio', path: '/Users/alice/Desktop/cclink-studio', studioSessions: 2 },
-            { name: 'ios-companion', path: '/Users/alice/work/ios-companion', studioSessions: 0 },
-            { name: 'marketing-site', path: '/Users/alice/work/marketing-site', studioSessions: 1 },
-            { name: 'design-tokens', path: '/Users/alice/work/design-tokens', studioSessions: 0 },
+            { name: 'payment-service', path: '/example/home/work/payment-service', studioSessions: 0 },
+            { name: 'cclink-studio', path: '/example/home/Desktop/cclink-studio', studioSessions: 2 },
+            { name: 'ios-companion', path: '/example/home/work/ios-companion', studioSessions: 0 },
+            { name: 'marketing-site', path: '/example/home/work/marketing-site', studioSessions: 1 },
+            { name: 'design-tokens', path: '/example/home/work/design-tokens', studioSessions: 0 },
           ],
         },
         {
@@ -1629,11 +1629,11 @@
           host: '100.84.12.9:4400',
           isLocal: false,
           status: 'online',
-          homeDir: '/Users/dev',
+          homeDir: '/example/home',
           filesAvailable: true,
           projects: [
-            { name: 'core-engine', path: '/Users/dev/repos/core-engine', studioSessions: 1 },
-            { name: 'data-pipeline', path: '/Users/dev/repos/data-pipeline', studioSessions: 0 },
+            { name: 'core-engine', path: '/example/home/repos/core-engine', studioSessions: 1 },
+            { name: 'data-pipeline', path: '/example/home/repos/data-pipeline', studioSessions: 0 },
           ],
         },
         {
@@ -1645,10 +1645,10 @@
           host: '127.0.0.1:4410',
           isLocal: true,
           status: 'online',
-          homeDir: '/Users/apple',
+          homeDir: '/example/home',
           filesAvailable: true,
           projects: [
-            { name: 'cclink-studio', path: '/Users/apple/Desktop/cclink-studio', studioSessions: 1 },
+            { name: 'cclink-studio', path: '/example/home/Desktop/cclink-studio', studioSessions: 1 },
           ],
         },
         {
@@ -1657,11 +1657,11 @@
           rawHostname: 'living-air.local',
           version: '0.41.0',
           originLabel: '另一台电脑 · 同一局域网',
-          host: '192.168.1.38:4400',
+          host: '192.0.2.38:4400',
           isLocal: false,
           status: 'offline',
           errorDetail: '错误类型：unreachable · 网络码：EHOSTUNREACH（6 秒超时）',
-          homeDir: '/Users/family',
+          homeDir: '/example/home',
           filesAvailable: true,
           projects: [],
         },
@@ -1675,7 +1675,7 @@
           isLocal: false,
           status: 'auth-failed',
           errorDetail: '错误类型：auth (HTTP 401)',
-          homeDir: '/Users/qa',
+          homeDir: '/example/home',
           filesAvailable: true,
           projects: [],
         },
@@ -1685,19 +1685,19 @@
           rawHostname: 'old-dev.local',
           version: '0.29.0',
           originLabel: '另一台电脑 · 同一局域网',
-          host: '192.168.1.55:4400',
+          host: '192.0.2.55:4400',
           isLocal: false,
           status: 'incompatible',
           errorDetail: '错误类型：incompatible (HTTP 404，对端不支持客户端通道 v1)',
-          homeDir: '/Users/old',
+          homeDir: '/example/home',
           filesAvailable: false,
           projects: [],
         },
       ]
 
-      // 模拟跨机主目录（/Users/alice）文件夹树（含快捷方式与受隐私保护目录）
+      // 模拟跨机主目录（/example/home）文件夹树（含快捷方式与受隐私保护目录）
       const REMOTE_DIRS = {
-        '/Users/alice': [
+        '/example/home': [
           { name: 'work', selectable: true },
           { name: 'Desktop', selectable: true, tccProtected: true },
           { name: 'Documents', selectable: true },
@@ -1705,7 +1705,7 @@
           { name: '.config', selectable: true, hidden: true },
           { name: '.ssh', selectable: true, hidden: true },
         ],
-        '/Users/alice/work': [
+        '/example/home/work': [
           { name: 'cclink-studio', selectable: true },
           { name: 'demo-unlisted', selectable: true },
           { name: 'payment-service', selectable: true },
@@ -1713,20 +1713,20 @@
           { name: 'company-nas-link', selectable: false, reason: 'shortcut' },
           { name: '.cache', selectable: true, hidden: true },
         ],
-        '/Users/alice/work/demo-unlisted': [
+        '/example/home/work/demo-unlisted': [
           { name: 'src', selectable: true },
           { name: 'docs', selectable: true },
         ],
-        '/Users/alice/work/demo-unlisted/src': [],
-        '/Users/alice/work/demo-unlisted/docs': [],
-        '/Users/alice/work/payment-service': [
+        '/example/home/work/demo-unlisted/src': [],
+        '/example/home/work/demo-unlisted/docs': [],
+        '/example/home/work/payment-service': [
           { name: 'src', selectable: true },
           { name: 'scripts', selectable: true },
         ],
-        '/Users/alice/work/cclink-studio': [{ name: 'src', selectable: true }],
-        '/Users/alice/work/ios-companion': [],
-        '/Users/alice/Documents': [{ name: 'scripts-toolbox', selectable: true }],
-        '/Users/alice/Documents/scripts-toolbox': [],
+        '/example/home/work/cclink-studio': [{ name: 'src', selectable: true }],
+        '/example/home/work/ios-companion': [],
+        '/example/home/Documents': [{ name: 'scripts-toolbox', selectable: true }],
+        '/example/home/Documents/scripts-toolbox': [],
       }
 
       // 模拟已打开远程工作空间内的只读文件与内容
@@ -1868,7 +1868,7 @@
         activeWorkspace: 'local', // 'local' | 'remote'
         remoteOpened: false,
         remoteLabel: 'payment-service',
-        remotePath: '/Users/alice/work/payment-service',
+        remotePath: '/example/home/work/payment-service',
         remoteMachineName: '书房 Mac',
         popoverOpen: true,
         popoverStep: 'projects', // 'sources' | 'machines' | 'projects' | 'opening'
@@ -1879,10 +1879,10 @@
         manualExpanded: false,
         manualPath: '',
         inlineError: null,
-        openingTarget: { name: 'payment-service', path: '/Users/alice/work/payment-service', slow: false },
+        openingTarget: { name: 'payment-service', path: '/example/home/work/payment-service', slow: false },
         // 目录浏览弹窗
         dirModalOpen: false,
-        dirPath: '/Users/alice/work',
+        dirPath: '/example/home/work',
         dirSelected: 'demo-unlisted',
         dirFilter: '',
         dirShowHidden: false,
@@ -1974,16 +1974,16 @@
           }
           if (sceneId === 'err-not-found') {
             state.manualExpanded = true
-            state.manualPath = '/Users/alice/work/typo-folder'
+            state.manualPath = '/example/home/work/typo-folder'
             state.inlineError = {
               title: '找不到这个文件夹',
-              body: '“书房 Mac”上不存在 /Users/alice/work/typo-folder，或当前无权访问。请检查路径拼写，或直接浏览文件夹选择。',
+              body: '“书房 Mac”上不存在 /example/home/work/typo-folder，或当前无权访问。请检查路径拼写，或直接浏览文件夹选择。',
               detail: '错误码：WORKSPACE_NOT_FOUND',
               canBrowse: true,
             }
           } else if (sceneId === 'err-shortcut') {
             state.manualExpanded = true
-            state.manualPath = '/Users/alice/work/company-nas-link'
+            state.manualPath = '/example/home/work/company-nas-link'
             state.inlineError = {
               title: '无法直接打开快捷方式文件夹',
               body: '这个位置是指向其他地方的快捷方式（替身）。为保护文件访问范围，请直接选择原始文件夹打开。',
@@ -1992,12 +1992,12 @@
             }
           } else if (sceneId === 'err-is-file') {
             state.manualExpanded = true
-            state.manualPath = '/Users/alice/work/payment-service/package.json'
+            state.manualPath = '/example/home/work/payment-service/package.json'
             state.inlineError = {
               title: '这是一个文件，不是文件夹',
               body: '请选择该文件所在的上一级文件夹作为工作空间打开。',
               detail: '错误码：NOT_A_DIRECTORY',
-              parentDir: '/Users/alice/work/payment-service',
+              parentDir: '/example/home/work/payment-service',
               parentName: 'payment-service',
             }
           }
@@ -2008,13 +2008,13 @@
           state.dirModalOpen = true
           state.dirFilter = ''
           if (sceneId === 'work-dir') {
-            state.dirPath = '/Users/alice/work'
+            state.dirPath = '/example/home/work'
             state.dirSelected = 'demo-unlisted'
           } else if (sceneId === 'empty-dir') {
-            state.dirPath = '/Users/alice/work/demo-unlisted/src'
+            state.dirPath = '/example/home/work/demo-unlisted/src'
             state.dirSelected = null
           } else if (sceneId === 'tcc-denied') {
-            state.dirPath = '/Users/alice/Desktop'
+            state.dirPath = '/example/home/Desktop'
             state.dirSelected = null
             state.dirError =
               '无法读取这个文件夹的内容，可能是“书房 Mac”的系统隐私设置限制了 CodexHost 访问桌面目录。'
@@ -2024,7 +2024,7 @@
           state.popoverStep = 'opening'
           state.openingTarget = {
             name: 'payment-service',
-            path: '/Users/alice/work/payment-service',
+            path: '/example/home/work/payment-service',
             slow: sceneId === 'slow',
           }
         } else if (stageId === 'workspace') {
@@ -2032,7 +2032,7 @@
           state.remoteOpened = true
           state.activeWorkspace = 'remote'
           state.remoteLabel = 'payment-service'
-          state.remotePath = '/Users/alice/work/payment-service'
+          state.remotePath = '/example/home/work/payment-service'
           state.remoteMachineName = '书房 Mac'
           state.turns = []
           state.chatEnabled = false
@@ -2322,7 +2322,7 @@
                       <span>📁</span>
                       <span class="row-main">
                         <strong>cclink-studio</strong>
-                        <small>/Users/apple/Desktop/cclink-studio</small>
+                        <small>/example/home/Desktop/cclink-studio</small>
                       </span>
                       ${state.activeWorkspace === 'local' ? '<span class="tag-open">当前</span>' : ''}
                     </button>
@@ -2479,7 +2479,7 @@
                 <div class="center-state" style="padding:36px 16px;">
                   <div class="spinner"></div>
                   <strong>正在打开“${escapeHtml(state.openingTarget.name)}”…</strong>
-                  <p>书房 Mac · ${escapeHtml(shortenHome(state.openingTarget.path, '/Users/alice'))}</p>
+                  <p>书房 Mac · ${escapeHtml(shortenHome(state.openingTarget.path, '/example/home'))}</p>
                   <p style="font-size:11.5px;">正在连接电脑并确认文件夹内容，请稍候</p>
                   ${
                     state.openingTarget.slow
@@ -2511,8 +2511,8 @@
           isEmptyProjects || machine.id !== 'm-study-mac'
             ? []
             : [
-                { name: 'demo-unlisted', path: '/Users/alice/work/demo-unlisted', opened: false },
-                { name: 'payment-service', path: '/Users/alice/work/payment-service', opened: state.remoteOpened },
+                { name: 'demo-unlisted', path: '/example/home/work/demo-unlisted', opened: false },
+                { name: 'payment-service', path: '/example/home/work/payment-service', opened: state.remoteOpened },
               ].filter((it) => !q || it.name.toLowerCase().includes(q) || it.path.toLowerCase().includes(q))
 
         const projectItems = (isEmptyProjects ? [] : machine.projects).filter(
@@ -2765,7 +2765,7 @@
       // ====== 渲染跨机文件夹浏览弹窗 ======
       function renderDirectoryModal() {
         if (!state.dirModalOpen) return ''
-        const home = '/Users/alice'
+        const home = '/example/home'
         const rel = state.dirPath === home ? '' : state.dirPath.slice(home.length + 1)
         const parts = rel ? rel.split('/') : []
         const rawEntries = REMOTE_DIRS[state.dirPath] || []
@@ -2925,7 +2925,7 @@
                       }
                     </span>
                   </div>
-                  <textarea rows="2" style="width:100%;padding:7px;border-radius:5px;border:1px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);font-family:var(--font-mono);font-size:12px;" readonly>http://192.168.1.24:4400/#token=••••••••••••••••8f3a</textarea>
+                  <textarea rows="2" style="width:100%;padding:7px;border-radius:5px;border:1px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);font-family:var(--font-mono);font-size:12px;" readonly>http://192.0.2.24:4400/#token=••••••••••••••••8f3a</textarea>
                 </div>
                 <div class="modal-foot" style="justify-content:flex-end;">
                   <button type="button" class="btn-secondary" id="btnCancelPairModal">取消</button>
@@ -2962,7 +2962,7 @@
                 <div class="welcome-box">
                   <div class="welcome-head">
                     <h2>📁 cclink-studio（本地工作空间）</h2>
-                    <p>/Users/apple/Desktop/cclink-studio · 本地文件编辑、本地 Agent 与本地 Terminal 均完全可用，不受任何远程离线故障影响。</p>
+                    <p>/example/home/Desktop/cclink-studio · 本地文件编辑、本地 Agent 与本地 Terminal 均完全可用，不受任何远程离线故障影响。</p>
                   </div>
                   <div>
                     <button type="button" class="btn-primary" id="btnHeroOpenRemote">＋ 打开另一台电脑上的 CodexHost 项目…</button>
@@ -3059,7 +3059,7 @@
                     ? `
                 <div class="center-state" style="margin:auto 0;">
                   <strong>找不到远端项目文件夹</strong>
-                  <p>“${escapeHtml(state.remoteMachineName)}”上的 ${escapeHtml(shortenHome(state.remotePath, '/Users/alice'))} 可能已被移动、改名或删除。</p>
+                  <p>“${escapeHtml(state.remoteMachineName)}”上的 ${escapeHtml(shortenHome(state.remotePath, '/example/home'))} 可能已被移动、改名或删除。</p>
                   <div style="display:flex;gap:6px;">
                     <button type="button" class="btn-secondary" id="btnRecheckDir">重新检查</button>
                     <button type="button" class="btn-secondary" id="btnCloseMissingWs">关闭此工作空间</button>
@@ -3134,7 +3134,7 @@
                 <div class="welcome-box">
                   <div class="welcome-head">
                     <h2>🖥 ${escapeHtml(state.remoteLabel)} <span class="badge-readonly">只读远程工作空间</span></h2>
-                    <p>CodexHost · ${escapeHtml(state.remoteMachineName)} · ${escapeHtml(shortenHome(state.remotePath, '/Users/alice'))}</p>
+                    <p>CodexHost · ${escapeHtml(state.remoteMachineName)} · ${escapeHtml(shortenHome(state.remotePath, '/example/home'))}</p>
                   </div>
                   <div class="welcome-cards">
                     <div class="welcome-card">
@@ -3444,7 +3444,7 @@
         })
         on('recentCodexHost', 'click', () => {
           state.selectedMachineId = 'm-study-mac'
-          triggerOpenWorkspace('/Users/alice/work/payment-service', 'payment-service')
+          triggerOpenWorkspace('/example/home/work/payment-service', 'payment-service')
         })
 
         on('btnBackToSources', 'click', () => {
@@ -3537,7 +3537,7 @@
         on('btnRefreshProjects', 'click', () => showToast('已刷新远端项目清单'))
         on('btnRecoverOnline', 'click', () => applyPreset('projects', 'normal'))
         on('btnOpenUpdateAuth', 'click', () => {
-          state.pairModal = { mode: 'update', machineName: '书房 Mac', host: '192.168.1.24:4400' }
+          state.pairModal = { mode: 'update', machineName: '书房 Mac', host: '192.0.2.24:4400' }
           render()
         })
 
@@ -3570,7 +3570,7 @@
 
         const openDirBrowser = () => {
           state.dirModalOpen = true
-          state.dirPath = '/Users/alice/work'
+          state.dirPath = '/example/home/work'
           state.dirSelected = null
           state.dirError = null
           render()
@@ -3658,8 +3658,8 @@
         })
 
         const goDirUp = () => {
-          if (state.dirPath === '/Users/alice') return
-          state.dirPath = state.dirPath.slice(0, state.dirPath.lastIndexOf('/')) || '/Users/alice'
+          if (state.dirPath === '/example/home') return
+          state.dirPath = state.dirPath.slice(0, state.dirPath.lastIndexOf('/')) || '/example/home'
           state.dirSelected = null
           state.dirError = null
           render()
@@ -3806,7 +3806,7 @@
           showToast('已重新连接到“书房 Mac”并同步最新会话状态')
         })
         on('btnBannerUpdateAuth', 'click', () => {
-          state.pairModal = { mode: 'update', machineName: state.remoteMachineName, host: '192.168.1.24:4400' }
+          state.pairModal = { mode: 'update', machineName: state.remoteMachineName, host: '192.0.2.24:4400' }
           render()
         })
 

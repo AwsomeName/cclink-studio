@@ -34,6 +34,7 @@ import type { MarkdownDiagnostic } from '../features/markdown/markdown-codec'
 import type { MarkdownTableColumnWidths } from '../features/markdown/markdown-table-widths'
 import { runEditorSaveGuard } from '../features/editor-save-guard'
 import {
+  getWorkspaceOwnerRevision,
   getWorkspaceStateKey,
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
@@ -257,17 +258,56 @@ function getPersistableEditorFiles(
   return result
 }
 
+// Editor snapshots contain only plain records, arrays and primitive fields.
+// Compare the complete projection so new persisted fields participate automatically.
+function sameDraftValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(b, key) &&
+        sameDraftValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+    )
+  )
+}
+
 // The subscription, both switch checks and shutdown share one acknowledgement for
 // the exact immutable editor revision. A failed or superseded revision is never reused.
 let latestDraft:
   | {
       key: string
+      ownerRevision: number
       files: EditorState['files']
       views: EditorState['markdownViewStates']
       completion: Promise<void>
       protectsContent: boolean
     }
   | undefined
+
+function matchingDraft(state: EditorState, key: string) {
+  const draft = latestDraft
+  if (
+    !draft ||
+    draft.key !== key ||
+    draft.ownerRevision !== getWorkspaceOwnerRevision() ||
+    useWorkspacePersistenceStore.getState().sections[key]?.error
+  )
+    return
+  if (
+    draft.files !== state.files &&
+    !sameDraftValue(getPersistableEditorFiles(draft.files), getPersistableEditorFiles(state.files))
+  )
+    return
+  if (!sameDraftValue(draft.views, state.markdownViewStates)) return
+  draft.files = state.files
+  draft.views = state.markdownViewStates
+  return draft
+}
 
 function submitDraft(state: EditorState, protectsContent: boolean): Promise<void> {
   const key = workspaceSectionPersistenceKey('editorDrafts')
@@ -277,6 +317,7 @@ function submitDraft(state: EditorState, protectsContent: boolean): Promise<void
   })
   const revision = {
     key,
+    ownerRevision: getWorkspaceOwnerRevision(),
     files: state.files,
     views: state.markdownViewStates,
     completion,
@@ -306,6 +347,7 @@ function saveStoredEditorFiles(state: EditorState, previous: EditorState): void 
   )
     return
   const key = workspaceSectionPersistenceKey('editorDrafts')
+  if (matchingDraft(state, key)) return
   // Clearing the last draft is also a content write. Do not resurrect it on a quick return.
   const protectsContent =
     hasDraftContent(state.files) ||
@@ -322,12 +364,7 @@ export async function persistEditorDrafts(options: { switching?: boolean } = {})
   const key = workspaceSectionPersistenceKey('editorDrafts')
   for (;;) {
     const state = useEditorStore.getState()
-    const currentWrite =
-      latestDraft?.key === key &&
-      latestDraft.files === state.files &&
-      latestDraft.views === state.markdownViewStates
-        ? latestDraft
-        : undefined
+    const currentWrite = matchingDraft(state, key)
     if (
       options.switching &&
       !currentWrite?.protectsContent &&
@@ -1104,6 +1141,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     latestDraft = isWorkspaceStateRestoring()
       ? {
           key: workspaceSectionPersistenceKey('editorDrafts'),
+          ownerRevision: getWorkspaceOwnerRevision(),
           files: snapshot.files,
           views: snapshot.markdownViewStates,
           completion: Promise.resolve(),

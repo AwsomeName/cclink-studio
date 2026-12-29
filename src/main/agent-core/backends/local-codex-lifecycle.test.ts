@@ -1,3 +1,4 @@
+import { mkdtemp, mkdir, realpath, rm, symlink, unlink } from 'node:fs/promises'
 import { registerHostAgentExposure } from '../../hosts/host-agent-exposure'
 import { buildAgentResourceContext } from '../../agent/resource-context'
 import { DEFAULT_SETTINGS } from '../../settings/types'
@@ -467,6 +468,44 @@ describe('Codex lifecycle and authorization', () => {
     },
   )
 
+  it('R2 binds a Codex file approval to the original physical target inside the project', async () => {
+    const root = await realpath(await mkdtemp(resolve(tmpdir(), 'studio-codex-target-')))
+    const { backend, host } = fixture()
+    const link = resolve(root, 'link'),
+      other = resolve(root, 'other')
+    try {
+      await mkdir(other)
+      await symlink(root, link)
+      host.authorizeClassifiedTool.mockImplementationOnce(async () => {
+        await unlink(link)
+        await symlink(other, link)
+        return { behavior: 'allow' }
+      })
+      const run = backend.sendMessage('go', { workspacePath: root, permissionMode: 'auto' })
+      await started()
+      fake.incoming?.({
+        method: 'item/started',
+        params: {
+          threadId: 'native-thread',
+          turnId: 'native-turn',
+          item: {
+            id: 'patch',
+            type: 'fileChange',
+            changes: [{ path: resolve(link, 'new'), kind: { type: 'add' } }],
+          },
+        },
+      })
+      request('item/fileChange/requestApproval', { itemId: 'patch' })
+      await vi.waitFor(() => expect(fake.replies.length).toBeGreaterThan(0))
+      complete()
+      await run
+      expect(host.authorizeClassifiedTool).toHaveBeenCalledOnce()
+      expect(fake.replies.at(-1)).toEqual({ decision: 'decline' })
+    } finally {
+      await backend.destroy()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it('keeps an explicit global thread outside the current workspace', async () => {
     const { backend, host } = fixture()
     const resourceContext = await buildAgentResourceContext({
@@ -1264,6 +1303,23 @@ describe('Codex lifecycle and authorization', () => {
 })
 
 describe('Codex manual context compaction', () => {
+  it('rejects a different resumed thread and an unknown completion', async () => {
+    const { backend, events } = fixture()
+    backend.setSessionId('different')
+    await expect(backend.compact()).rejects.toThrow('标识不匹配')
+    expect(backend.getSessionId()).toBe('different')
+    backend.setSessionId('native-thread')
+    const run = backend.compact()
+    await vi.waitFor(() =>
+      expect(fake.messages.some((m) => m.method === 'thread/compact/start')).toBe(true),
+    )
+    fake.incoming?.({
+      method: 'turn/completed',
+      params: { threadId: 'native-thread', turn: { id: 'native-turn', status: 'unknown' } },
+    })
+    await expect(run).rejects.toThrow('未知运行状态')
+    expect(events.mock.calls.some(([type]) => type === 'complete')).toBe(false)
+  })
   it('resumes the thread, compacts instead of starting a turn and reports a compact completion', async () => {
     const { backend, events } = fixture()
     backend.setSessionId('native-thread')
@@ -1294,7 +1350,13 @@ describe('Codex manual context compaction', () => {
     ])
     expect(calls.at(-1)).toEqual([
       'complete',
-      expect.objectContaining({ operation: 'compact', is_error: false }),
+      expect.objectContaining({
+        operation: 'compact',
+        is_error: false,
+        duration_ms: 0,
+        total_cost_usd: 0,
+        num_turns: 1,
+      }),
     ])
     expect(
       calls.some(([, data]) => (data as { event?: { type?: string } }).event?.type === 'session'),

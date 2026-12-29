@@ -1,5 +1,7 @@
 # 正式兼容 CodexHost 的对话与远程项目能力 · 工作量评估（2026-12-06）
 
+> 旧版估算与假设，工期和能力缺口只反映当时版本。见[当前实现](../features/codexhost-integration.md)。
+
 > 原则（用户确认，不变）：chatcc-agent 和 CodexHost **各自独立、各自兼容**，互不依赖。
 >
 > 做法：
@@ -274,7 +276,7 @@
 | **P0-4** | **`codexhostTurnOutcome` 完整枚举与异常语义**            | 核对源码确认全部终态值，及断线/重启/中断/超时分别对应何种 outcome                                               | Studio 仅把明确标为成功的枚举渲染为“已完成”，其余未识别或 `unknown` 一律显式渲染“结果未知”                       |
 | **P1-1** | **`CLIENT_CHANNEL_METHODS` 全量方法表**                  | 核对 `/api/ch/v1` 是否已包含项目列表、目录浏览、Thread 列表、读文件等方法                                       | 若含则全程单通道走 `/api/ch/v1`；若不含再评估 `/api/peer/v1` 辅助方案                                            |
 | **P1-2** | **`/api/peer/v1` 第三方可用性与稳定性**                  | 确认 CodexHost 维护方是否允许外部客户端调用 `manifest/dirs/workspace-files`，以及鉴权/变更预期                  | 若明确禁止或极不稳定，v1 砍掉远程文件树，远程项目降级为“手工输入或选择已知路径 + 纯对话”                         |
-| **P1-3** | **`projectlessWorkspace` 远程客户端可用性**              | 跨机调用 `/api/ch/v1` 的 `thread/start` 不传 `cwd` 时，远端是否自动分配 `~/Documents/Codex/<日期>/<名称>/`      | 若远程不可用，则由 Studio 在首次连接时引导用户选定或通过目录接口创建一个远程默认 scratch 目录充当 `cwd`          |
+| **P1-3** | **`projectlessWorkspace` 远程客户端可用性**              | 跨机调用 `/api/ch/v1` 的 `thread/start` 不传 `cwd` 时，远端是否自动分配 `示例文档目录/Codex/<日期>/<名称>/`      | 若远程不可用，则由 Studio 在首次连接时引导用户选定或通过目录接口创建一个远程默认 scratch 目录充当 `cwd`          |
 | **P1-4** | **大快照与长断线行为实测**                               | 超长会话拉 `snapshot`（`truncateToolOutput` 效果）、断网 30 分钟以上重连的 `cursor` 失效与 `reset` 全量恢复耗时 | 增加分页/工具输出折叠限制与单会话体积上限保护，超时则提示用户只看近期 Turn                                       |
 | **P2-1** | **本机 `4398` 委派与 `chc_` 令牌流转**                   | 实测本机 `4398` 跨机 `worktree` 委派、取消、异常中断及 `thread_file_read` 边界                                  | 推迟或收窄 v2，不影响 v1 交付                                                                                    |
 

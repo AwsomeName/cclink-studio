@@ -33,6 +33,8 @@ const MAX_CACHED_ROWS = 100
 const MAX_CACHED_WORKSPACES = 50
 /** Delegated Threads in worktrees read one by one per refresh; `thread/list` never has them. */
 const MAX_WORKTREE_READS = 30
+/** Pages searched for pinned sessions; only sessions that no longer exist take all of them. */
+const MAX_PINNED_PAGES = 20
 
 /** Threads a Studio on that computer runs for itself: Bots, scheduled tasks, probes, memory. */
 const STUDIO_INTERNAL_PREVIEW =
@@ -116,10 +118,17 @@ interface WorkspaceThreads {
   cwds: Set<string>
   hostFilters?: boolean
   /** Child → parent, and the Threads a handoff created. Unset until the Host has answered. */
-  tree?: { parents: ReadonlyMap<string, string>; handoffs: ReadonlySet<string> }
+  tree?: { parents: ReadonlyMap<string, string>; handoffs: ReadonlyMap<string, string | undefined> }
   treeStale: boolean
   /** Delegated Threads known to work elsewhere: a Thread never changes its folder. */
   outside: Set<string>
+  /** Keys of the sessions the user pinned: listed however old they are. */
+  pinned: ReadonlySet<string>
+  /** Pinned keys already looked for since the list was last started over. */
+  searched: Set<string>
+  /** Pinned rows kept from before that, until the search has confirmed them. */
+  unconfirmed: Set<string>
+  restarts: number
   /** Worktree Threads already looked at since the edges were last read. */
   tried: Set<string>
   verifiedListCwd?: string
@@ -185,13 +194,20 @@ export class CodexHostThreadDirectory {
   }
 
   /** Current list. Reads the Host only the first time; afterwards events and polling keep it. */
-  async list(machineId: string, path: string): Promise<CodexHostThreadList> {
+  async list(
+    machineId: string,
+    path: string,
+    pinned?: readonly string[],
+  ): Promise<CodexHostThreadList> {
     const entry = this.entry(machineId, path)
     entry.open = true
+    if (pinned) entry.pinned = new Set(pinned)
     if (entry.cursor === undefined && this.options.reachable(machineId)) {
       const reading = this.sync(entry, true).catch(() => {})
       // The last known list shows at once; `changed` follows when the Host has answered.
       if (!entry.rows.size) await reading
+    } else if (this.unsearchedPins(entry).length && this.options.reachable(machineId)) {
+      void this.enqueue(entry, () => this.findPinned(entry)).catch(() => {})
     }
     return this.snapshot(entry)
   }
@@ -542,6 +558,10 @@ export class CodexHostThreadDirectory {
         path,
         rows: new Map(),
         cwds: new Set(),
+        pinned: new Set(),
+        searched: new Set(),
+        unconfirmed: new Set(),
+        restarts: 0,
         treeStale: true,
         outside: new Set(),
         tried: new Set(),
@@ -582,6 +602,8 @@ export class CodexHostThreadDirectory {
         const gone = await this.readHead(entry, complete, handoff)
         // The cheap query misses Threads the state database has not indexed yet: confirm.
         if (gone && !complete) await this.readHead(entry, true)
+        // Never fails the list; the next refresh searches again.
+        if (!handoff) await this.findPinned(entry).catch(() => {})
         if (entry.error) this.options.changed(entry.machineId, 'all')
         entry.error = undefined
       } catch (error) {
@@ -646,10 +668,21 @@ export class CodexHostThreadDirectory {
       changed.push(id)
     }
     if (reset) {
-      for (const id of [...entry.rows.keys()]) if (!page.rows.has(id)) this.deleteRow(entry, id)
+      entry.restarts += 1
+      entry.searched.clear()
+      entry.unconfirmed.clear()
+      for (const [id, row] of [...entry.rows]) {
+        if (page.rows.has(id)) continue
+        // Older than this page is not gone: a pinned session stays while it is looked for.
+        if (entry.pinned.has(row.key) && !covered(row)) entry.unconfirmed.add(id)
+        else this.deleteRow(entry, id)
+      }
       entry.cursor = page.cursor
     } else if (page.cursor === null) entry.cursor = null
-    for (const [id, row] of page.rows) if (this.mergeListed(entry, id, row)) changed.push(id)
+    for (const [id, row] of page.rows) {
+      entry.unconfirmed.delete(id)
+      if (this.mergeListed(entry, id, row)) changed.push(id)
+    }
     for (const id of this.relate(entry)) if (!changed.includes(id)) changed.push(id)
     // A reconnect reads a full page. Cheap lag resyncs only need newly changed rows.
     if (!handoff && !lifetime.aborted)
@@ -668,6 +701,86 @@ export class CodexHostThreadDirectory {
       })
     }
     return false
+  }
+
+  private unsearchedPins(entry: WorkspaceThreads): string[] {
+    return [...entry.pinned].filter(
+      (key) =>
+        !entry.searched.has(key) &&
+        !this.options.isHidden?.(key) &&
+        (!this.byKey.has(key) || entry.unconfirmed.size > 0),
+    )
+  }
+
+  /**
+   * The Host lists by last activity, so a pinned session drops off the first page once enough
+   * others are newer. Studio only knows its opaque key: go through the older pages and take just
+   * the pinned ones, without moving the position「加载更早的会话」continues from.
+   */
+  private async findPinned(entry: WorkspaceThreads): Promise<void> {
+    const wanted = this.unsearchedPins(entry)
+    if (!wanted.length || entry.cursor === undefined) return
+    const open = new Set(
+      wanted.filter((key) => {
+        const row = this.byKey.get(key)
+        return !row || entry.unconfirmed.has(row.id)
+      }),
+    )
+    const pinned = (id: string): boolean => {
+      const seen = new Set<string>()
+      for (
+        let at: string | undefined = id;
+        at && !seen.has(at);
+        at = entry.tree?.handoffs.get(at)
+      ) {
+        seen.add(at)
+        const target = { machineId: entry.machineId, workspacePath: entry.path, id: at }
+        if (entry.pinned.has(sessionKey(target))) return true
+      }
+      return false
+    }
+    const changed: string[] = []
+    // From the top: a stored position may be refused after the Host restarted.
+    let cursor: string | null | undefined
+    for (let i = 0; i < MAX_PINNED_PAGES && cursor !== null && open.size; i += 1) {
+      const page = await this.page(entry, { limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) })
+      if (this.workspaces.get(keyOf(entry.machineId, entry.path)) !== entry) return
+      for (const [id, row] of page.rows) {
+        open.delete(row.key)
+        // The pinned part may be an earlier segment: the conversation goes on in this one.
+        if (!pinned(id)) continue
+        entry.unconfirmed.delete(id)
+        if (this.mergeListed(entry, id, row)) changed.push(id)
+      }
+      cursor = page.cursor
+    }
+    for (const id of entry.unconfirmed) {
+      this.deleteRow(entry, id)
+      changed.push(id)
+    }
+    entry.unconfirmed.clear()
+    for (const key of wanted) entry.searched.add(key)
+    if (!changed.length) return
+    // Tasks of a pinned session that work in a worktree hang below it again.
+    for (const [id, row] of await this.worktreeRows(entry, entry.rows, false))
+      this.setRow(entry, id, row)
+    this.relate(entry)
+    this.persist()
+    this.options.changed(entry.machineId, 'all')
+  }
+
+  /** Counts only, for the diagnostics log: no ids, titles or paths. */
+  diagnostics(machineId: string) {
+    const entries = this.openEntries(machineId)
+    const sum = (count: (entry: WorkspaceThreads) => number) =>
+      entries.reduce((total, entry) => total + count(entry), 0)
+    return {
+      rows: sum((entry) => entry.rows.size),
+      more: sum((entry) => Number(Boolean(entry.cursor))),
+      pinned: sum((entry) => entry.pinned.size),
+      pinnedMissing: sum((entry) => [...entry.pinned].filter((key) => !this.byKey.has(key)).length),
+      restarts: sum((entry) => entry.restarts),
+    }
   }
 
   private async recheckUnlisted(
@@ -903,7 +1016,12 @@ export class CodexHostThreadDirectory {
       )
       entry.tree = {
         parents: new Map(Object.entries(tree.parents)),
-        handoffs: new Set(Object.keys(tree.handoffs ?? {})),
+        handoffs: new Map(
+          Object.entries(tree.handoffs ?? {}).map(([id, edge]) => [
+            id,
+            text(record(edge).sourceThreadId),
+          ]),
+        ),
       }
     } catch (error) {
       // Without edges every session simply stays in the list on its own.

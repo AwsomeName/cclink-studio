@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** 真实窗口核对创作现场不丢：切页、刷新、重启、关提示、覆盖前确认、按工作空间隔离。不调用 Agent。 */
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { mkdtemp, mkdir, realpath, writeFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -52,9 +53,7 @@ const assert = (value, message) => {
 }
 const pass = (name) => console.log('PASS ' + name)
 async function nav(label) {
-  const bar = page.locator(`.activity-bar-icon[aria-label="${label}"]`)
-  if (await bar.count()) return bar.first().click()
-  return page.getByRole('button', { name: label, exact: true }).first().click()
+  return selectCapability(page, label === '项目首页' ? '默认能力' : label)
 }
 async function launch() {
   app = await _electron.launch({

@@ -1,5 +1,5 @@
-import { openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
-// Real Electron: 工作模式 expanded in the Activity Bar (docs/design/work-entry-2026-12-03/agy-plan.md).
+import { openPanelCommand, sidebarEntry, openCapabilityList } from './sidebar-entry-lib.mjs'
+// Real Electron: 工作模式 in the capability selector (docs/design/work-entry-2026-12-03/agy-plan.md).
 // Each 做法 is one entry; its sidebar lists that mode's work on top and the former tool's library
 // below; the four former tools are gone from 工具. Isolated home/profile; nothing touches real
 // projects.
@@ -89,13 +89,14 @@ try {
   assert.equal(await page.getByRole('region', { name: '进行中的工作' }).count(), 0)
   await page.screenshot({ path: join(shots, '5-home.png') })
 
-  // W1: local project modes are directly available in the grid.
-  const direct = (name) => bar.getByRole('button', { name, exact: true })
+  // W1: local project modes are available in the selector.
+  const direct = (name) =>
+    name === '全部' ? bar.locator('.activity-all') : page.getByRole('option', { name, exact: true })
   const manage = () => direct('全部').click()
   const checkPlacement = () =>
     page.waitForFunction(
       () => {
-        const grid = document.querySelector('.project-grid')?.getBoundingClientRect()
+        const grid = document.querySelector('.activity-nav')?.getBoundingClientRect()
         const popup = document.querySelector('.activity-popup')?.getBoundingClientRect()
         return (
           grid &&
@@ -111,6 +112,7 @@ try {
     )
   const pin = (name, show) =>
     modes.getByRole('button', { name: (show ? '固定到常用：' : '移出常用：') + name, exact: true })
+  await openCapabilityList(page)
   await direct('写作').waitFor()
   await manage()
   const removeVideo = pin('视频创作', false)
@@ -122,6 +124,7 @@ try {
   await page.keyboard.press('Escape')
   // W2: pending dots on visible modes, counts in the manager. Hiding doesn't close a panel.
   const dot = (name) => direct(name).locator('.project-mode-dot')
+  await openCapabilityList(page)
   await dot('视频创作').waitFor()
   assert.equal(await dot('写作').count(), 0)
   assert.equal(await dot('全部').count(), 0)
@@ -143,7 +146,7 @@ try {
   }
   await pin('写作', false).click()
   await pin('视频创作', false).click()
-  assert.equal(await direct('写作').count(), 0)
+  assert(await pin('写作', true).isVisible())
   assert.equal(await direct('全部').getAttribute('aria-pressed'), 'true')
   assert.match(await dot('全部').getAttribute('aria-label'), /1 件等你确认/)
   assert(await page.locator('.work-task-sidebar[aria-label="写作"]').isVisible())
@@ -152,7 +155,7 @@ try {
   await page.screenshot({ path: join(shots, 'modes.png'), scale: 'css' })
   await modes.getByRole('button', { name: '视频创作', exact: true }).click()
   await page.locator('.promotional-video-sidebar').waitFor()
-  assert.equal(await direct('视频创作').count(), 0)
+  assert.equal(await bar.locator('.activity-nav-current').innerText(), '视频创作')
   await manage()
   for (const name of ['投稿管理', '结构设计']) await pin(name, false).click()
   await checkPlacement()
@@ -160,7 +163,7 @@ try {
   for (const name of ['投稿管理', '视频创作', '结构设计', '写作']) await pin(name, true).click()
   assert.equal(await dot('全部').count(), 0)
   await page.keyboard.press('Escape')
-  await direct('写作').click()
+  await entry('写作')
 
   // W3: project tools and working modes share the directory.
   await sidebarEntry(page, '终端记录')
@@ -220,6 +223,7 @@ try {
   // W9: the shared context menu and the manager use the same project preference.
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
+  await openCapabilityList(page)
   await direct('结构设计').click({ button: 'right' })
   await page.getByRole('menuitem', { name: /移出常用/ }).click()
   await direct('结构设计').waitFor({ state: 'detached' })
@@ -227,7 +231,7 @@ try {
   await pin('结构设计', true).waitFor()
   await modes.getByRole('button', { name: '结构设计', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: /固定到常用/ }).click()
-  await direct('结构设计').waitFor()
+  await pin('结构设计', false).waitFor()
   await page.keyboard.press('Escape')
   await entry('结构设计')
   const design = page.locator('.work-task-sidebar[aria-label="结构设计"]')

@@ -1286,7 +1286,7 @@
     </div>
     <div class="scene-pills" id="scenePills">
       <button class="scene-pill active" data-scene="air-read">
-        <span class="scene-num">01</span>综合项目 · air-app
+        <span class="scene-num">01</span>综合项目 · demo-hardware
       </button>
       <button class="scene-pill" data-scene="elec-read">
         <span class="scene-num">02</span>电子开发 · 桌面机器人
@@ -1295,7 +1295,7 @@
         <span class="scene-num">03</span>原地编辑态
       </button>
       <button class="scene-pill" data-scene="empty">
-        <span class="scene-num">04</span>首次空白态 · neu-risk
+        <span class="scene-num">04</span>首次空白态 · demo-risk
       </button>
     </div>
     <div class="demo-right">
@@ -1330,10 +1330,10 @@
 
     // ====== 真实感项目数据源（与顶栏项目条一一对应） ======
     const PROJECTS = {
-      'air-app': {
-        name: 'air-app',
+      'demo-hardware': {
+        name: 'demo-hardware',
         type: 'general',
-        path: '~/Desktop/air-app',
+        path: '~/Desktop/demo-hardware',
         gitBranch: 'main ● 12 +340 -85 ↑1',
         gitTracked: false,
         tabs: [
@@ -1344,7 +1344,7 @@
         ],
         tree: [
           'admin',
-          'air-cloud-capability-gateway',
+          'demo-cloud-gateway',
           'app',
           'core',
           'device-archives',
@@ -1383,9 +1383,9 @@
             label: '固件与网关',
             tokens: [
               { kind: 'dir', text: 'ring_firmware/' },
-              { kind: 'dir', text: 'air-cloud-capability-gateway/' },
+              { kind: 'dir', text: 'demo-cloud-gateway/' },
             ],
-            raw: 'ring_firmware/ · air-cloud-capability-gateway/',
+            raw: 'ring_firmware/ · demo-cloud-gateway/',
           },
           {
             label: '本地联调',
@@ -1408,7 +1408,7 @@
       'robot': {
         name: '桌面机器人',
         type: 'electronics',
-        path: '~/Desktop/桌面机器人',
+        path: '/example/projects/demo-robot',
         gitBranch: 'main · 干净',
         gitTracked: true,
         tabs: [
@@ -1538,10 +1538,10 @@
         ],
       },
 
-      'neu-risk': {
-        name: 'neu-risk',
+      'demo-risk': {
+        name: 'demo-risk',
         type: 'general',
-        path: '~/Desktop/neu-risk',
+        path: '~/Desktop/demo-risk',
         gitBranch: 'main · 干净',
         gitTracked: false,
         tabs: [
@@ -1568,9 +1568,9 @@
       {
         id: 'air-read',
         captionTag: '场景 01 / 综合项目阅读态',
-        captionTitle: 'air-app（对照原截图同一项目：去重净空，只留 3 句话 + 5 条可点关键信息）',
+        captionTitle: 'demo-hardware（对照原截图同一项目：去重净空，只留 3 句话 + 5 条可点关键信息）',
         captionSub: '第 0 格 ⌂ 固定只承载项目首页；底部一行轻量开工跳转，不抢视觉重心',
-        projectKey: 'air-app',
+        projectKey: 'demo-hardware',
         editing: false,
         activeTopTab: 'home',
         extraTabs: [],
@@ -1588,9 +1588,9 @@
       {
         id: 'air-edit',
         captionTag: '场景 03 / 原地编辑态',
-        captionTitle: 'air-app（点击「编辑」原地展开，不跳新编辑器 Tab，Cmd+S 几秒改完）',
+        captionTitle: 'demo-hardware（点击「编辑」原地展开，不跳新编辑器 Tab，Cmd+S 几秒改完）',
         captionSub: '手动 Git 仓库默认不勾选「纳入 Git」（仅留本机防开源仓泄密），按需勾选跟踪',
-        projectKey: 'air-app',
+        projectKey: 'demo-hardware',
         editing: true,
         activeTopTab: 'home',
         extraTabs: [],
@@ -1598,9 +1598,9 @@
       {
         id: 'empty',
         captionTag: '场景 04 / 首次打开未写说明',
-        captionTitle: 'neu-risk（零脏文件、零同步问卷、零鸡汤说教，一行安静提示 + 快速开工照常可用）',
+        captionTitle: 'demo-risk（零脏文件、零同步问卷、零鸡汤说教，一行安静提示 + 快速开工照常可用）',
         captionSub: '未点保存前磁盘不建任何文件；支持直接手写或让本机 AI 只读提炼未保存草稿',
-        projectKey: 'neu-risk',
+        projectKey: 'demo-risk',
         editing: false,
         activeTopTab: 'home',
         extraTabs: [],
@@ -1692,10 +1692,10 @@
       const prefix = interactive ? 'live' : state.sceneId;
 
       const stripProjects = [
-        { key: 'air-app', label: 'air-app' },
+        { key: 'demo-hardware', label: 'demo-hardware' },
         { key: 'diary', label: '研发日记' },
         { key: 'robot', label: '桌面机器人' },
-        { key: 'neu-risk', label: 'neu-risk' },
+        { key: 'demo-risk', label: 'demo-risk' },
         { key: 'temp', label: '临时项目' },
         { key: 'studio', label: 'cclink-studio' },
       ];
@@ -2169,7 +2169,7 @@
         liveState.gitTracked = actEl.checked;
         renderAll();
       } else if (act === 'ai-draft' || act === 'ai-draft-from-empty') {
-        if (liveState.projectKey === 'neu-risk') {
+        if (liveState.projectKey === 'demo-risk') {
           liveState.draftSummary =
             '神经退行性疾病队列生存风险预测模型（Python / Cox & Transformer 基线），用于论文实验复现与特征消融对比；临床原始脱敏表只留本机 datasets/ 不上传远端。';
           liveState.draftFacts = [

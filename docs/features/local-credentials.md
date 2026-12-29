@@ -4,6 +4,14 @@
 > 最后更新：2026-11-11
 > 架构决策：`docs/decisions/0003-plaintext-local-credentials.md`
 
+## 单条密钥主进程直写剪贴板边界
+
+按钮按账户 ID 与版本请求，密钥不存在时不提供复制。切换账户不沿用前一条成功提示，成功后约两秒恢复按钮。原记录变更或删除时重新选择，不得改复制另一条。见[服务商设置](../../src/renderer/src/components/settings/provider-settings.tsx)。
+
+用户显式点击复制某一模型连接时，[连接服务](../../src/main/credentials/model-connections.ts)核对当前记录，再由 CredentialService 直写系统剪贴板。复制链路的 renderer 只收结果，不接收明文密钥。失败显示原因，不在日志或错误中回显密钥。通用凭证 IPC 不得绕过受保护条目的专用操作。
+
+第三方凭证与 CCLink 会话分开。认证服务通过 CclinkSessionStore 管理受限文件 userData/cclink-session.json，访问令牌、IM UserSig 与完整远程身份只驻内存。ADR 0098 允许用户显式交互触发网页认证，要求启动零弹窗、缺失或未签名时静默降级、操作系统托管私钥、禁止 Agent 静默触发。当前 webAuthnAllowances 为空，受控 WebAuthn 适配模块尚未接入。见[架构边界](../architecture.md#授权与状态边界)。
+
 ## 结论
 
 CCLink Studio OSS 是无 CCLink 账号、无 CCLink 云服务、无操作系统钥匙串依赖的本地工作台。

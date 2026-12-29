@@ -319,6 +319,88 @@ describe('CodexHost remote Threads', () => {
     expect((await service.listWorkspace(ref, { more: true })).sessions).toHaveLength(50)
   })
 
+  describe('pinned sessions beyond the first page', () => {
+    const scoped = (id: string) => sessionKey({ machineId: MACHINE, workspacePath: '/w/proj', id })
+    const pinned = [scoped('t5')]
+    const list = async (pins = pinned) =>
+      (await service.listWorkspace(ref, { pinned: pins })).sessions.map((session) => session.id)
+    const pages = () => host.call.mock.calls.filter(([, params]) => params['cursor']).length
+
+    beforeEach(() => {
+      host.threads = Array.from({ length: 120 }, (_, i) => thread(`t${i}`, i))
+    })
+
+    it('stay listed after a restart, without a moment in which they are gone', async () => {
+      await list()
+      expect(await list()).toContain('t5')
+      expect(await list()).toHaveLength(51)
+
+      service.dispose()
+      service = start()
+      const seen: boolean[] = [(await list()).includes('t5')]
+      await vi.waitFor(async () => {
+        const answer = await service.listWorkspace(ref, { pinned })
+        seen.push(answer.sessions.some((session) => session.id === 't5'))
+        expect(answer.cached).toBe(false)
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      seen.push((await list()).includes('t5'))
+      expect(seen).not.toContain(false)
+      // Older sessions still load from where the first page ended.
+      const more = await service.listWorkspace(ref, { more: true, pinned })
+      expect(more.sessions).toHaveLength(101)
+      expect(service.linkDiagnostics(MACHINE).sessions).toEqual({
+        rows: 101,
+        more: 1,
+        pinned: 1,
+        pinnedMissing: 0,
+        restarts: 1,
+      })
+    })
+
+    it('appear when the pins arrive after the first read, and tell the list', async () => {
+      expect(await list([])).not.toContain('t5')
+      events.length = 0
+      await list()
+      await vi.waitFor(async () => expect(await list()).toContain('t5'))
+      expect(events.length).toBeGreaterThan(0)
+    })
+
+    it('go away when the Host no longer has them, and are searched for only once', async () => {
+      await list()
+      host.threads = host.threads.filter((item) => item.id !== 't5')
+      service.dispose()
+      service = start()
+      await list()
+      await vi.waitFor(async () => expect(await list()).not.toContain('t5'))
+      const before = pages()
+      service.watch([MACHINE], [ref])
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await list()).not.toContain('t5')
+      expect(pages()).toBe(before)
+    })
+
+    it('are tried again after a failed search', async () => {
+      await list([])
+      const answer = host.call.getMockImplementation()!
+      host.call.mockImplementation(async (method, params) => {
+        if (params['cursor']) throw new CodexHostError('unreachable', 'offline')
+        return answer(method, params)
+      })
+      await list()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await list()).not.toContain('t5')
+      host.call.mockImplementation(answer)
+      await vi.waitFor(async () => expect(await list()).toContain('t5'))
+    })
+
+    it('bring along the segment a pinned conversation went on in', async () => {
+      host.tree = { parents: {}, handoffs: { t9: { sourceThreadId: 't5', createdAtMs: 1 } } }
+      await list()
+      expect(await list()).toEqual(expect.arrayContaining(['t5', 't9']))
+    })
+  })
+
   it('keeps machines and projects apart, aliases together, and refuses foreign Threads', async () => {
     host.threads = [
       thread('here', 1),

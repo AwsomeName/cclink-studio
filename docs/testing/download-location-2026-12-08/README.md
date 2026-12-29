@@ -2,7 +2,7 @@
 
 > 验收日期：2026-12-08  
 > 验收方式：独立隔离构建（`electron-vite build --outDir <tmp>/build`）+ 隔离 `userData` + 真实 `~/Downloads`（未动运行中的 Studio、未改 `src/`、未执行 `scripts/restart.sh`）。  
-> 设计基线：[`../../design/download-location-setting-2026-12-08/README.md`](../../design/download-location-setting-2026-12-08/README.md) & [`mockup.html`](../../design/download-location-setting-2026-12-08/mockup.html)  
+> 保存位置与失败回退见[浏览器下载规则](../../features/browser-automation.md#第一部分用户浏览器壳层下载目录与历史管理)。
 > 原始证据：[`acceptance-report.json`](./acceptance-report.json)、[`regression-image-save-copy/smoke-report.json`](./regression-image-save-copy/smoke-report.json) 及本目录 9 张实机截图。
 
 ---

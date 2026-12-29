@@ -109,7 +109,7 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 - **Markdown 双模式与多格式本地预览**：Tiptap 所见即所得 + CodeMirror 6 源码编辑，自动保存、外部修改冲突保护、本地图片与 AI 配图；内嵌只读预览 PDF / Word / Excel / PPTX；支持语音输入与 Kokoro 本地离线朗读。
 - **内嵌真实 Chromium 与全局隔离账号库**：多账号独立 Session 隔离，先正常登录网页再一键原地保存为正式账号（不掉线、不重登）；支持标签拆出独立窗口；Playwright 自动化按需介入且全程在可见页面执行。
 - **可观测文章发布与宣发视频工程**：
-  - _文章发布_：由 `WebAffair` 作为唯一状态源驱动真实细步骤（账号核验 → 原稿校验 → 正文写入 → 配图零破图核验 → 保存草稿 → 本人确认发布 → 公开页回访复核），支持断点恢复、自有 Android 真机已安装 App 投递与已发布作品只读运营读数采集（_注：逐步可观测执行协议与草稿核验已落地，多平台公开发布闭环正按平台分批真机验收中_）。
+  - _文章发布_　侧栏上方「新建工作」只支持 CSDN、知乎，最多保存草稿。下方「直接发布文章」可选[七个平台](docs/features/article-platform-publishing.md#用户入口)，需有效适配包、对应账号和本篇提交授权。`WebAffair` 记录正文与图片核验、保存、派发和公开结果，支持中断恢复。各站实测分别记录。
   - _宣发视频_：支持从稿件生成口播/分镜工程与素材绑定（_云端视频 Provider 按次确认与本机 FFmpeg 成片导出链路已接入代码，当前优先打磨首步口播闭环_）。
 - **本地终端、数据源、Cloudflare 与真机直连**：内置 `node-pty` 真实终端（支持从对话代码块一键运行并在交互等待输入时直接接管）、左下角 Git 状态/Diff/私有仓同步、本地数据源只读查询、已关联 Cloudflare Worker / Pages / D1 状态与日志查看（支持对已接入受保护 GitHub Actions 工作流的 Worker 执行审查部署与回滚），以及自有 USB/Wi-Fi Android 真机控制。
 
@@ -133,7 +133,7 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 
 ### 5. 一人公司（OPC）经营总台、Bot 长期交办与多后端算力位
 
-顶栏左侧常驻 **「我的空间」「我的公司」「项目管理」「主机」** 四大固定入口，与右侧任意本地/远程项目共用同一套底层切换与现场恢复机制，同时保持数据目录与权限严格隔离。
+顶栏左侧常驻 **「我的空间」「我的公司」「项目管理」「主机」** 四个常驻入口，另有固定空间「Studio 设置」，与右侧任意本地/远程项目共用同一套底层切换与现场恢复机制，同时保持数据目录与权限严格隔离。
 
 ![CCLink Studio 一人公司经营总台与多后端算力位切换界面：真实待处理卡点、月度流水逐笔确认、Bot 待决卡与隔离算力位菜单](docs/images/readme/feature-opc-slots.png)
 
@@ -174,7 +174,7 @@ CCLink Studio 并不是要替代 Codex 或 Claude——恰恰相反，它直接�
 
 ### 方式 B：从源码运行（4 行启动）
 
-**环境要求**：`macOS 13+` · `Node.js 20+` · `pnpm 11`（推荐启用 `corepack` 自动匹配仓库 `packageManager: pnpm@11.5.0`，或使用 `pnpm 9+`）
+**环境要求**：`macOS 13+` · `Node.js 22` · `pnpm 11`（推荐启用 `corepack` 自动匹配仓库 `packageManager: pnpm@11.5.0`）
 
 ```bash
 git clone https://github.com/AwsomeName/cclink-studio.git
@@ -198,7 +198,7 @@ pnpm studio:stop     # 停止后台进程
 
 ### 进程隔离与单一事实源
 
-CCLink Studio 强制开启 `contextIsolation: true`、禁用 `nodeIntegration: false`。渲染进程无法直连文件系统、子进程或凭证文件；一切调用必须通过类型化 `preload` 白名单与运行时 Zod Schema 校验，由主进程统一承担状态所有权与权限裁决。
+CCLink Studio 强制开启 `contextIsolation: true`、设置 `nodeIntegration: false`。渲染进程无法直连文件系统、子进程或凭证文件；一切调用必须通过类型化 `preload` 白名单与运行时 Zod Schema 校验，由主进程统一承担状态所有权与权限裁决。
 
 ```mermaid
 flowchart LR

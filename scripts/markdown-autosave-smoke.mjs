@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron, isolated files/profile, actual permission failures; no model or account required.
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -124,8 +124,7 @@ async function launch() {
   ) {
     if (!(await page.getByText('workspace-a', { exact: true }).count()))
       await requestSwitch(workspace)
-    if (!(await tree.isVisible()))
-      await page.getByRole('button', { name: '文件', exact: true }).first().click()
+    if (!(await tree.isVisible())) await selectCapability(page, '文件')
     await tree.waitFor()
   }
 }
@@ -134,8 +133,7 @@ async function openFile(name) {
   if (await tab.count()) await tab.first().click()
   else {
     const item = page.locator('.file-tree-name').getByText(name, { exact: true })
-    if (!(await item.isVisible()))
-      await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+    if (!(await item.isVisible())) await selectCapability(page, '文件')
     await item.click()
   }
   await page.waitForSelector('.markdown-editor-wrapper, .source-text-editor')
@@ -371,7 +369,7 @@ try {
       .getByText('other-workspace.md', { exact: true })
       .isVisible())
   )
-    await page.getByRole('button', { name: '文件', exact: true }).first().click()
+    await selectCapability(page, '文件')
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
   pass('A10 修复草稿存储后，工作空间切换可正常继续')
   await requestSwitch(workspace)
@@ -427,7 +425,7 @@ try {
   )
   pass('A11 粘贴新图后 Markdown 等待自动保存时切到同名文件，原图与编辑只保留在原项目')
   await openFile('other-workspace.md')
-  await (await sidebarEntry(page, '定时任务')).click()
+  await selectCapability(page,'定时任务')
   await page.locator('[aria-label="新建定时任务"]').click()
   await page.getByRole('textbox', { name: '任务内容', exact: true }).fill('UNSAVED-TASK-ASSESSMENT')
   const taskTabTitle = await page.locator('.tab.active .tab-title').innerText()

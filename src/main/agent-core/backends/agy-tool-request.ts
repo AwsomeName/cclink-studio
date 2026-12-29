@@ -20,6 +20,30 @@ const record = (value: unknown): Record<string, unknown> =>
     : {}
 const mcpName = (value: string) => value.replace(/[^A-Za-z0-9_.-]/g, '_')
 
+export function agyMcpName(server: string, tool: string, studio: string) {
+  const name = mcpName(server)
+  return (
+    'mcp__' +
+    (server === studio
+      ? 'cclink_studio'
+      : name === 'cclink_studio'
+        ? 'external_cclink_studio'
+        : name) +
+    '__' +
+    mcpName(tool)
+  )
+}
+
+export function agyTargetPaths(call: ToolCall) {
+  return [
+    ...new Set(
+      [...(call.locations ?? []).map((l) => l.path), text(record(call.rawInput).Path)].filter(
+        Boolean,
+      ),
+    ),
+  ]
+}
+
 export function agyMcpCall(call: { rawInput?: unknown }) {
   const raw = record(call.rawInput)
   const server = text(raw.ServerName)
@@ -36,7 +60,7 @@ export function agyToolRequest(call: ToolCall, studioServer: string): AgyToolReq
       ? { via: 'studio', tool: mcp.tool }
       : {
           via: 'sdk',
-          toolName: `mcp__${mcpName(mcp.server)}__${mcpName(mcp.tool)}`,
+          toolName: agyMcpName(mcp.server, mcp.tool, studioServer),
           params: mcp.params,
         }
   // The location is the resolved target; a symlink's rawInput still names the link.
@@ -68,7 +92,7 @@ export function agyToolRequest(call: ToolCall, studioServer: string): AgyToolReq
   return {
     via: 'classified',
     toolName: 'agy ' + (call.name ?? call.title ?? call.kind ?? '工具'),
-    params: { ...raw, ...(paths.length ? { paths } : {}) },
+    params: { ...raw, ...(paths.length ? { paths: agyTargetPaths(call) } : {}) },
     riskLevel:
       call.kind === 'read' || call.kind === 'search' || call.kind === 'think'
         ? 'read'

@@ -1,11 +1,11 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 
 export async function checkBusiness({ app, page, space, source, click, guest, waitGuest }) {
   const dir = join(space, '应用', 'space-views')
-  const nav = page.locator('.activity-grid[aria-label="项目功能"]').first()
-  const select = (name) => nav.getByRole('button', { name, exact: true }).click()
+  const select = (name) => selectCapability(page, name)
   const until = async (expr) => {
     for (let i = 0; i < 90; i++) {
       if (await guest(expr).catch(() => false)) return

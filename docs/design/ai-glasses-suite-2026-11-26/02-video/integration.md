@@ -1,10 +1,12 @@
 # 视频工程接入、版本恢复与真人验收
 
+> 本文的四页骨架是当时的实现基线。新建入口、版本和编辑器已演进，见[当前工作台](../../../features/promotional-video-workbench.md#实施进度与真人验收边界)。
+
 配合[视频制作方案](./README.md)实施。下表区分仓库现状与拟开发的新增行为。
 
 ## 仓库现状与新旧衔接
 
-2026-11-26 再核对至 `c0de4a1e`。自前次读取的 `dfaf4499ff08` 至此，上述视频 renderer/main/shared 目录无版本差异。9 月完整自包含工程文档写的是目标；9 月 29 日的首步验收与现行代码给出了更窄的范围；10 月的视频/硬件分拆已经把导航独立出来；11 月新增的是全局本地朗读。以以下实际入口排工期。[架构宪法](../../../architecture.md#架构宪法) · [首步实施与历史验收](../../../features/video-creation-step-one-plan.md) · [原版功能说明](../../../features/promotional-video-workbench.md) · [完整工程旧提案](../../../features/video-creation-project-design.md) · [导航拆分](../../../features/video-hardware-navigation-separation-plan.md)
+2026-11-26 再核对至 `c0de4a1e`。自前次读取的 `dfaf4499ff08` 至此，上述视频 renderer/main/shared 目录无版本差异。9 月完整自包含工程文档写的是目标；9 月 29 日的首步验收与现行代码给出了更窄的范围；10 月的视频/硬件分拆已经把导航独立出来；11 月新增的是全局本地朗读。以以下实际入口排工期。[架构宪法](../../../architecture.md#架构宪法) · [9 月首步实机](../../../design/video-creation-step-one/README.md) · [原版功能说明](../../../features/promotional-video-workbench.md) · [完整工程旧提案](../../../features/video-creation-project-design.md) · [导航拆分](../../../features/unified-left-navigation.md#历史演进与现行入口对照)
 
 | 用户当前操作 | 已经存在的业务 | 直接缺口与如何衔接 |
 |---|---|---|

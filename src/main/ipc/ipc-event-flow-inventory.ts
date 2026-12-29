@@ -1,4 +1,5 @@
 import { personalAppIpcEvents } from '../../shared/ipc/personal-app'
+import { localTtsIpcEvents } from '../../shared/local-tts'
 import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
 import { nativeEditIpcEvents } from '../../shared/ipc/native-edit'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
@@ -90,6 +91,19 @@ function expandEventGroup(group: EventInventoryGroup): IpcEventFlowInventory[] {
 
 /** 全部生产事件库存；shared 新增或删除事件时，完整性测试要求同步这里的真实 flow。 */
 export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: localTtsIpcEvents,
+    owner: 'LocalTts',
+    definitionFile: 'src/shared/local-tts.ts',
+    definitionName: 'localTtsIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/local-tts/local-tts-runtime.ts'],
+    bridgeFiles: ['src/preload/local-tts-api.ts'],
+    consumerFiles: ['src/renderer/src/features/local-tts/tts-controller.ts'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onChanged'],
+  }),
   ...expandEventGroup({
     keys: ['usageChanged'],
     definitions: hostsIpcEvents,

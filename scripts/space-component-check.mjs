@@ -1,3 +1,4 @@
+import { selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -23,25 +24,17 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
     await page.evaluate(() => document.fonts.ready.then(() => true))
     return bar.screenshot({ animations: 'disabled', caret: 'hide' })
   }
-  const grid = page.getByRole('group', { name: '项目功能' })
-  const entry = grid.getByRole('button', { name: '个性化', exact: true })
-  await entry.click()
+  const grid = page.locator('.activity-nav')
+  const entry = () => selectCapability(page, '个性化')
+  await entry()
   await page.getByText('请先启用 Git', { exact: true }).first().waitFor()
   assert(await page.getByRole('switch', { name: '使用我的 Git 代码' }).isDisabled())
   assert(await page.getByRole('button', { name: '打开定制 Agent' }).isDisabled())
-  await entry.click()
+  await entry()
   assert.equal(await page.getByRole('tab', { name: '个性化设置' }).count(), 1)
-  assert.equal(await entry.getAttribute('aria-current'), 'page')
-  const cells = await grid
-    .locator('button')
-    .evaluateAll((buttons) =>
-      buttons.map((button) => [button.innerText, button.offsetLeft, button.offsetTop]),
-    )
-  assert.deepEqual(
-    cells.slice(-2).map(([label]) => label),
-    ['个性化', '全部'],
-  )
-  assert(cells.some(([label]) => label === '浏览器'))
+  assert.equal(await grid.locator('.activity-nav-current').innerText(), '个性化')
+  const cells = await pinnedNames(page)
+  assert(cells.includes('个性化') && cells.includes('浏览器'))
   if (process.env.SPACE_ENTRY_SCREENSHOT) {
     await page.mouse.move(2, 2)
     await grid.screenshot({ path: process.env.SPACE_ENTRY_SCREENSHOT, animations: 'disabled' })
@@ -132,10 +125,7 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
   await apply()
   await page.locator('.diary-today-editor .tiptap').getByText('今天的原文').waitFor()
   // Visiting settings no longer resets the home tab to 今天.
-  assert.equal(
-    await grid.getByRole('button', { name: '日记', exact: true }).getAttribute('aria-current'),
-    'page',
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '日记')
   await waitGuest('阅读计数 0')
   const slot = page.locator('.diary-today > .personal-action-slot')
   await slot.waitFor()

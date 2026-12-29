@@ -3,7 +3,7 @@
 > 2026-12-04。CodexHost 已在本机**单机实测**，结果见第五节。多机 Peer、中转和 Claude Code 都**没有实测**：没有第二台电脑，本机也没装 `claude`。chatcc-agent 没有接真实远端。
 > 依据：
 > - CodexHost `main@962840717`（v0.34.0）；
-> - chatcc-agent npm 包 0.8.50。`/Users/apple/Desktop/chat-cc/Agent` 在本机不存在，所以读的是 npm 包源码；
+> - chatcc-agent npm 包 0.8.50。当时没有本地源码副本，所以读的是 npm 包源码；
 > - Studio 当前 `feat/ai-free-modeling` 分支。
 >
 > 开发量都是估算，单位为一个人的工作日。
@@ -94,7 +94,7 @@
 
 ### 需要拍板
 
-1. 是否授权本轮修改 chatcc-agent？AGENTS.md 目前写的是“本次不得修改”。另外，它的源码仓库 `/Users/apple/Desktop/chat-cc/Agent` 不在这台电脑上，请告诉我仓库位置。
+1. 是否授权本轮修改 chatcc-agent？AGENTS.md 目前写的是“本次不得修改”。远程 Agent 现由[独立仓库](https://github.com/AwsomeName/agent)维护。
 2. 移动端这次是只定协议、后面再做，还是和 Studio 同步出 UI？
 3. CodexHost Studio 直连是否正式搁置？推荐搁置，只保留本文作为参考。
 
@@ -302,8 +302,8 @@ Studio 只调用 `codexhost/harness/plugins/list` 和 `accounts/{sources,list,in
 
 | 角色 | 机器 | 说明 |
 | --- | --- | --- |
-| 发起方 | MacBook Air，`192.168.31.138` | 运行 Studio 的这台 |
-| 被连方 | MacBook Pro M1，`192.168.31.186:4400` | CodexHost 0.35.1，局域网配对 |
+| 发起方 | 主机 A（MacBook Air） | 运行 Studio 的这台 |
+| 被连方 | 主机 B（MacBook Pro M1） | CodexHost 0.35.1，局域网配对 |
 
 连接方式：在“终端”App 里运行脚本，脚本直接调用 Studio 的 `CodexHostSlotAdapter` 和 `ComputeSlotService`。Claude 自己没有拿到本地网络权限。令牌从剪贴板读入，不保存，跑完清空剪贴板。
 

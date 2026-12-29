@@ -80,6 +80,7 @@ export function useRemoteGitAccess(ref: WorkspaceRef, close?: () => void) {
     void runProjectCommand(command)
   }
   return {
+    isCurrent: current,
     status,
     online,
     terminalAvailable,

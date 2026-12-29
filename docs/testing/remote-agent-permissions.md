@@ -39,7 +39,7 @@
 | 真实在线 Agent 的连续操作和删除拒绝 | 待验收 |
 
 本机最新 smoke 证据目录：
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-tool-approval-3WZGNy`。
+`evidence-082`。
 其中 `result.json`、`strict-three-confirmations.png`、`automatic-regular-tools.png`、
 `delete-still-confirmed.png` 分别记录检查结果、严格模式、自动放行及保留删除确认。
 
@@ -49,4 +49,4 @@
 
 修复仅让远程角色按钮复用既有 `agent-profile-btn` 紧凑样式，不改变权限策略或布局断言容差。新增侧栏角色按钮宽度一致断言。隔离配置的真实 Electron `--agent-panel-only` smoke 4/4 通过；本地与远程角色按钮均为 28px、工具栏均为 42px、输入卡片均为 120px，侧栏与中央面板的既有断言保持通过。
 
-本机证据：`/tmp/cclink-composer-release-136/agent-panel-side-projections.json`。这项布局验证不替代真实在线设备权限验收。
+本机证据：`evidence-083/agent-panel-side-projections.json`。这项布局验证不替代真实在线设备权限验收。

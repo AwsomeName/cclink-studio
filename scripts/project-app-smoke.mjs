@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, realpath, rm, writeFile, readFile, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { sidebarEntry, selectCapability } from './sidebar-entry-lib.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'project-app-')))
@@ -69,7 +69,7 @@ try {
     await page.locator('.workspace-settings-form .project-app-choice').waitFor()
   }
   const resumeApp = async () => {
-    await page.locator('.activity-grid [aria-label="项目首页"]').click()
+    await selectCapability(page, '默认能力')
     await page.getByRole('group', { name: '项目首页工具栏' }).waitFor()
     await (await sidebarEntry(page, '应用')).click()
     await page
@@ -197,7 +197,7 @@ try {
   const doc = join(imported, 'STUDIO_HOME.md')
   const original = await readFile(doc, 'utf8')
   await writeFile(doc, original.replace('2026-12-21', 'invalid-date'))
-  await page.locator('.activity-grid [aria-label="项目首页"]').click()
+  await selectCapability(page, '默认能力')
   await page.locator('.ph-host [role=alert]').filter({ hasText: '首页读取失败' }).waitFor()
   await (await sidebarEntry(page, '应用')).click()
   await page.locator('.hosting-page article').filter({ hasText: '项目自定义应用' }).waitFor()
@@ -205,7 +205,7 @@ try {
   await writeFile(join(imported, 'studio.apps.json'), '{}')
   await (await sidebarEntry(page, '后台')).click()
   await page.locator('.hosting-page [role=alert]').first().waitFor()
-  await page.locator('.activity-grid [aria-label="项目首页"]').click()
+  await selectCapability(page, '默认能力')
   await page.locator('.ph-host').getByText('示例项目主页', { exact: true }).first().waitFor()
   console.log(
     'PASS broken home leaves apps available and invalid service declaration leaves home available',

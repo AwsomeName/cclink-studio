@@ -109,7 +109,7 @@ md:'M1 5H23V19H1ZM5 15V9L8 12L11 9V15M17 9V15M14 12L17 15L20 12'
 }
 const i=(k,c='currentColor')=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`
 const md=i('md','#75beff'),more=i('more'),plus=i('plus'),down=i('down')
-$('header').innerHTML=`<div class="lights"></div>${i('box')}<div class="line">${i('home')} 我的空间</div><div class="line project">${i(remote?'globe':'folder','#84c7fc')} cclink-studio ${down}</div><span>air-app</span><span>研发日记</span><span class="extra">woniu-forward</span>${plus}<div class="push line">${i('search')} 搜索</div>${i('box')}${more}`
+$('header').innerHTML=`<div class="lights"></div>${i('box')}<div class="line">${i('home')} 我的空间</div><div class="line project">${i(remote?'globe':'folder','#84c7fc')} cclink-studio ${down}</div><span>demo-hardware</span><span>研发日记</span><span class="extra">demo-journal</span>${plus}<div class="push line">${i('search')} 搜索</div>${i('box')}${more}`
 $('nav').innerHTML=`<div class="tab">${i('home')} 项目首页</div><div class="tab active">${md} architecture.md ${i('x')}</div><div class="tab">${md} README.md</div><div class="tab extra">${i('file','#e2bf74')} package.json</div>　${plus}<div class="push line">${i('box')} ${more}</div>`
 $('#files').innerHTML='<div class="grid">'+['文件','进度','浏览器','工作','值守','更多'].map((t,j)=>`<div class="${j?'':'selected'}">${i(['folder','list','globe','layers','clock','more'][j])}${t}</div>`).join('')+`</div><div class="tools"><b>文件</b><span class="push"></span>${i('search')}${plus}${more}</div><div class="line file">${down}<b>cclink-studio</b></div>`+
 ['.agents','.github','build','docs',' decisions',' design',' features',' testing',' architecture.md',' README.md',' stabilization.md','resources','scripts','src','AGENTS.md','LICENSE','package.json','README.md','tsconfig.json'].map(a=>{
@@ -135,18 +135,18 @@ $('.chat').innerHTML=`<div class="tools"><b>会话</b>${down}<span class="push">
 <div class="line blue">${md} architecture.md</div></div>
 <div class="input"><div class="line">${md} architecture.md ${i('x')}</div><p>输入消息，@ 引用文件</p><br><div class="line">${plus} Codex ${down}<span class="push"></span>${i('mic')}<span class="send">${i('up')}</span></div></div>`
 const panel=$('#panel')
-$('footer').innerHTML=`<button id="entry" aria-controls="panel"></button><div class="line">${remote?i('globe')+'远程 · appledeMacBook-Air · 已连接':i('git')+'main'}</div><span class="extra">${i('mic')}</span>
+$('footer').innerHTML=`<button id="entry" aria-controls="panel"></button><div class="line">${remote?i('globe')+'远程 · demo-host-006 · 已连接':i('git')+'main'}</div><span class="extra">${i('mic')}</span>
 <time>${narrow?'12/14':'2026/12/14 周一'} · 12:10</time><div class="push line">${i('meter')} Codex　5h 32%　7天 18%</div><div class="line">${i('list')}框架日志</div><div class="line">${i('download')}检查更新</div><span class="extra">CCLink Studio 开源版 v0.3.0</span>`
 const entry=$('#entry')
 let show=['open','quiet-open','unread'].includes(s),detail=s==='unread'
 const tasks=quiet?[]:[
-['确认戒指板打样清单','air-app · 小芯'],
+['确认戒指板打样清单','demo-hardware · 小芯'],
 ['审核下一期选题','研发日记 · 小研'],
-['请接手“戒子鼠标（ESP32-C3 戒指板）”的…','air-app','会话'],
+['请接手“戒子鼠标（ESP32-C3 戒指板）”的…','demo-hardware','会话'],
 ['AIR每日小红书软文','研发日记','定时任务'],
-['每周计划和总结','woniu-forward','定时任务'],
-['每日简报','woniu-forward','定时任务'],
-['罗斯福的核心精神动力：他最深的信念是什么？','woniu-forward']]
+['每周计划和总结','demo-journal','定时任务'],
+['每日简报','demo-journal','定时任务'],
+['罗斯福的核心精神动力：他最深的信念是什么？','demo-journal']]
 const ignored=new Set()
 function draw(){
 const count=4-ignored.size

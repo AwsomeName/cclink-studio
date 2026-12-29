@@ -5,9 +5,12 @@
 
 ## 正式入口
 
+独立发版会话二选一。默认递增补丁号。仅在已获准指定版本时设置 `VERSION`，使用高于候选提交中 `package.json` 版本的稳定三段版本号。用户明确要求 Codex 正式发版时，在所选命令末尾加 `--yes`。
+
 ```bash
 pnpm release -- --patch
-pnpm release -- --version 0.2.0
+# 或指定已获准的新版本
+pnpm release -- --version "${VERSION:?请先设置获准的稳定版本}"
 ```
 
 独立发版会话用该命令集中检查和推送已登记的本地提交，再核对同一份 `main` 源码的本机 Mac 完整检查和 Linux 普通 CI。缺少 Mac 结果时自动补跑，Linux 检查仍在进行时有界等待，
@@ -195,9 +198,9 @@ update-manifest.json
 
 ```bash
 pnpm verify:update-manifest -- \
-  --assets-dir /path/to/downloaded-release-assets \
-  --manifest /path/to/downloaded-release-assets/update-manifest.json \
-  --tag vX.Y.Z
+  --assets-dir "${ASSETS_DIR:?请设置资产目录}" \
+  --manifest "$ASSETS_DIR/update-manifest.json" \
+  --tag "v${VERSION:?请设置制品版本，不含 v}"
 ```
 
 ## 存储与保留策略
@@ -253,7 +256,7 @@ Pre-release。必须先发布一个包含该能力的正式基线版，或让测
 先检查远端 Tag：
 
 ```bash
-git ls-remote --tags origin refs/tags/vX.Y.Z refs/tags/vX.Y.Z^{}
+git ls-remote --tags origin "refs/tags/v${VERSION:?请设置待核对的版本}" "refs/tags/v$VERSION^{}"
 ```
 
 远端 Tag 不存在时，失败发生在推送前。检查现场，不使用 `git reset --hard`：
@@ -267,12 +270,12 @@ git tag --points-at HEAD
 远端 Tag 已存在但工作流未触发时，不重建或移动 Tag：
 
 ```bash
-pnpm release -- --dispatch-only vX.Y.Z
+pnpm release -- --dispatch-only "v${VERSION:?请设置已有标签对应的版本}"
 ```
 
 工作流失败时：
 
-- 若打包任务因未分配到运行机失败，确认没有活动运行、没有已公开版本且 Tag 未变后，用 `pnpm release -- --dispatch-only vX.Y.Z --macos-26 --yes` 换用另一款托管镜像。两种镜像都可能排队。
+- 若打包任务因未分配到运行机失败，确认没有活动运行、没有已公开版本且 Tag 未变后，用 `pnpm release -- --dispatch-only "v$VERSION" --macos-26 --yes` 换用另一款托管镜像。两种镜像都可能排队。
 - 脚本按调度返回的运行 ID 跟踪。修复工作流后重试，核对构建记录的 `sourceSha` 为原 Tag 的版本提交，`releaseWorkflowSha` 为调度时远端 main 的工具提交。
 - 凭证、Runner 或临时网络问题：修复外部状态后用 `--dispatch-only` 重试。
 - 源码、打包配置或产物问题：修复代码后发布更高版本。

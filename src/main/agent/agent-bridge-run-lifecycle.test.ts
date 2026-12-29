@@ -1,3 +1,5 @@
+import { createDefaultAgentConversationConfiguration } from '../../shared/agent-conversation'
+import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
 import { AiReviews } from '../agent-core/tools/ai-review'
 import * as selection from './automatic-agent-selection'
 import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
@@ -10,7 +12,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { LocalClaudeCodeBackend } from '../agent-core/backends/local-claude-code-backend'
 import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
 import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
-import { agentIpcEvents, parseAgentExternalRunEvent } from '../../shared/ipc/agent'
+import {
+  agentIpcEvents,
+  parseAgentExternalRunEvent,
+  parseAgentRunStatusEvent,
+} from '../../shared/ipc/agent'
 import { AgentBridge, type AgentBridgeOptions } from './agent-bridge'
 import { SessionOpenCoordinator } from './session-open-coordinator'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
@@ -132,9 +138,1094 @@ function createBridge(
   }
 }
 
+// Load the actual renderer through Vitest without adding renderer sources to the node TS project.
+async function rendererChat(local = false) {
+  const stores = '../../renderer/src/stores/agent-store'
+  const payload = '../../renderer/src/features/agent-conversations/payload'
+  const { useAgentStore } = await import(stores)
+  const { buildConversationContinuity } = await import(payload)
+  useAgentStore.setState(useAgentStore.getInitialState(), true)
+  const store = useAgentStore.getState
+  const id = local
+    ? store().createConversation({
+        id: 'agent-1-boundary',
+        runtime: {
+          location: 'local',
+          transport: 'local',
+          backend: 'cclink-studio-agent',
+          workspaceRef: { kind: 'local', path: claudeConfigDir },
+        },
+        runtimeBinding: { kind: 'claude-code' },
+      })
+    : store().activeConversationId
+  return { id, store, chat: () => store().conversations[id], buildConversationContinuity }
+}
+
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
 
+  it('R2 records streamed execution even when the renderer disconnects', async () => {
+    const state = new AgentRuntimeStateStore()
+    const { bridge } = createBridge({ cancelForRun: vi.fn() }, state)
+    const id = 'agent-1-stream',
+      runId = 'lost-renderer'
+    const send = vi
+      .spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage')
+      .mockImplementationOnce(async () => {
+        bridge['handleRuntimeEvent']({
+          conversationId: id,
+          runId,
+          type: 'stream',
+          data: {
+            protocol: 'studio-agent-event-v1',
+            event: { type: 'text-delta', text: 'partial' },
+          },
+        })
+        throw Error('failed after output')
+      })
+    try {
+      bridge['mainWindow'] = null
+      await expect(
+        bridge.sendMessage('test', id, { runId, callerHandlesFailure: true }),
+      ).resolves.toMatchObject({ runId })
+      expect(state.getRun(id, runId)).toMatchObject({ status: 'failed' })
+      expect(state.getRun(id, runId)).not.toHaveProperty('startRejected')
+    } finally {
+      send.mockRestore()
+      await bridge.destroy()
+    }
+  })
+
+  it.each(['early', 'stream', 'tool', 'metadata', 'direct'])(
+    'persists a single %s failure and pairs observers',
+    async (stage) => {
+      const state = new AgentRuntimeStateStore()
+      const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
+      const afterRun = vi.fn(async () => {})
+      bridge.setRunObserver({ beforeRun: async () => {}, afterRun })
+      const id = 'agent-1-audit',
+        runId = 'audit'
+      const fail = vi.spyOn(bridge as never, 'failActiveBrowserTask')
+      try {
+        vi.spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage').mockImplementationOnce(
+          async () => {
+            if (stage === 'tool' || stage === 'metadata')
+              bridge['handleRuntimeEvent']({
+                conversationId: id,
+                runId,
+                type: 'stream',
+                data: {
+                  type: 'stream_event',
+                  event: {
+                    type: 'content_block_start',
+                    content_block:
+                      stage === 'tool'
+                        ? { type: 'tool_use', id: 'tool-id', name: 'Read' }
+                        : { type: 'text', text: '' },
+                  },
+                },
+              })
+            if (stage === 'stream')
+              bridge['handleRuntimeEvent']({
+                conversationId: id,
+                runId,
+                type: 'stream',
+                data: {
+                  protocol: 'studio-agent-event-v1',
+                  event: { type: 'text-delta', text: 'partial' },
+                },
+              })
+            throw Error("Error invoking remote method 'send': Error: broken")
+          },
+        )
+        const pending = bridge.sendMessage('test', id, {
+          runId,
+          workspaceRef: { kind: 'local', path: claudeConfigDir },
+          callerHandlesFailure: stage !== 'direct',
+        })
+        const visible = stage === 'stream' || stage === 'tool'
+        if (visible) await expect(pending).resolves.toMatchObject({ runId })
+        else await expect(pending).rejects.toThrow('broken')
+        expect(state.getRun(id, runId)).toMatchObject({ status: 'failed', errorMessage: 'broken' })
+        const statuses = send.mock.calls.filter(
+          ([name, r]) => name === agentIpcEvents.runStatus && r.status === 'failed',
+        )
+        expect(statuses).toHaveLength(1)
+        expect(statuses[0][1].errorMessage).toBe('broken')
+        expect(send.mock.calls.filter(([name]) => name === agentIpcEvents.error)).toHaveLength(
+          visible ? 1 : 0,
+        )
+        expect(fail).toHaveBeenCalledOnce()
+        expect(afterRun).toHaveBeenCalledOnce()
+      } finally {
+        await bridge.destroy()
+        vi.restoreAllMocks()
+      }
+    },
+  )
+  it.each(['sendMessage', 'compact', 'scheduled'] as const)(
+    'prioritizes cancellation over %s rejection while markCancelling persists',
+    async (operation) => {
+      const state = new AgentRuntimeStateStore(),
+        cancelForRun = vi.fn()
+      const { bridge, send } = createBridge({ cancelForRun }, state)
+      const id = 'agent-1-race',
+        runId = 'race'
+      const original = state.markCancelling.bind(state)
+      let release!: () => void, reject!: (error: Error) => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      vi.spyOn(state, 'markCancelling').mockImplementationOnce(async (...args) => {
+        const record = await original(...args)
+        await gate
+        return record
+      })
+      if (operation === 'scheduled')
+        vi.spyOn(selection, 'selectAutomaticTaskAgent').mockResolvedValue({
+          binding: { kind: 'claude-code' },
+          reason: 'CLAUDE_READY',
+        })
+      const fail = vi
+        .spyOn(
+          LocalClaudeCodeBackend.prototype,
+          operation === 'scheduled' ? 'sendMessage' : operation,
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((_, fail) => {
+              reject = fail
+            }),
+        )
+      const cancel = vi.spyOn(bridge as never, 'cancelActiveBrowserTask')
+      try {
+        const status = bridge.getStatus(id)
+        const workspaceRef = { kind: 'local' as const, path: claudeConfigDir }
+        if (operation === 'compact')
+          await state.rememberSession({
+            conversationId: id,
+            sessionId: 'existing',
+            compatibilityFingerprint: status.sessionCompatibilityFingerprint!,
+            workspaceKey: workspaceRef.path,
+            runtimeBindingKey: 'claude-code',
+            updatedAt: Date.now(),
+          })
+        const pending =
+          operation === 'compact'
+            ? bridge.compactConversation(id, {
+                runId,
+                sessionId: 'existing',
+                workspaceRef,
+                configuration: status.conversationConfiguration,
+                sessionCompatibilityFingerprint: status.sessionCompatibilityFingerprint,
+              })
+            : operation === 'scheduled'
+              ? bridge.sendScheduledTaskMessage({
+                  conversationId: id,
+                  runId,
+                  workspacePath: claudeConfigDir,
+                  taskId: 'task',
+                  taskRevision: 1,
+                  readRoots: [],
+                  message: 'first',
+                })
+              : bridge.sendMessage('first', id, { runId, callerHandlesFailure: true })
+        await vi.waitFor(() => expect(fail).toHaveBeenCalledOnce())
+        const stop = bridge.abort(id, runId, true)
+        reject(Error('stopped'))
+        await expect(pending).rejects.toThrow('stopped')
+        expect(state.getRun(id, runId)?.status).toBe('cancelled')
+        release()
+        await stop
+        expect(
+          send.mock.calls.filter(
+            ([name, r]) => name === agentIpcEvents.runStatus && r.status === 'cancelled',
+          ),
+        ).toHaveLength(1)
+        expect(cancelForRun).toHaveBeenCalledOnce()
+        expect(cancel).toHaveBeenCalledOnce()
+        expect(bridge['runtime'].hasCancellationReservation(id, runId)).toBe(false)
+        vi.spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage').mockResolvedValueOnce(undefined)
+        await bridge.sendMessage('second', id, { runId: 'next' })
+        await bridge.abort(id, 'next', true)
+        expect(state.getRun(id, 'next')?.status).toBe('cancelled')
+      } finally {
+        release()
+        await bridge.destroy()
+        vi.restoreAllMocks()
+      }
+    },
+  )
+  it('R1 rejects the real credential-less Claude start and forwards its reason', async () => {
+    const { bridge, send } = createBridge({ cancelForRun: vi.fn() })
+    bridge.reconfigure({ apiKey: '', sessionCompatibilityFingerprint: 'no-key' })
+    try {
+      const id = 'agent-1-credentials',
+        runId = 'no-key'
+      await expect(
+        bridge.sendMessage('hello', id, {
+          runId,
+          callerHandlesFailure: true,
+          interactiveLocalMessage: true,
+          runtimeBinding: { kind: 'claude-code' },
+        }),
+      ).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+      expect(queryMock).not.toHaveBeenCalled()
+      expect(bridge.isBusy(id)).toBe(false)
+      expect(send).toHaveBeenCalledWith(
+        agentIpcEvents.runStatus,
+        expect.objectContaining({
+          runId,
+          status: 'failed',
+          errorCode: 'AUTH_REQUIRED',
+          errorMessage: expect.stringContaining('API Key'),
+        }),
+      )
+      expect(send.mock.calls.filter(([name]) => name === agentIpcEvents.error)).toHaveLength(0)
+    } finally {
+      await bridge.destroy()
+    }
+  })
+  it.each(['once', 'persistent', 'handoff'])(
+    'R1 revokes the trusted session before settling stop (%s)',
+    async (fault) => {
+      const path = join(claudeConfigDir, fault + '.json')
+      const state = new AgentRuntimeStateStore(path)
+      await state.load()
+      let release!: () => void
+      const prepare = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve({ reset: true, prompt: '' })
+          }),
+      )
+      const { bridge, send } = createBridge(
+        { cancelForRun: vi.fn() },
+        state,
+        undefined,
+        undefined,
+        { prepare } as never,
+      )
+      const id = 'agent-1-revoke',
+        runId = 'stop',
+        configuration = createDefaultAgentConversationConfiguration()
+      const workspaceRef = { kind: 'local' as const, path: claudeConfigDir }
+      bridge.restoreConversation(id, null, configuration, null, [], { kind: 'codex' })
+      const fingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
+      if (fault !== 'handoff')
+        await state.rememberSession({
+          conversationId: id,
+          sessionId: 'old',
+          runtimeBindingKey: 'codex',
+          workspaceKey: workspaceRef.path,
+          compatibilityFingerprint: fingerprint,
+          updatedAt: Date.now(),
+        })
+      const context = {
+        workspaceRef,
+        interactiveLocalMessage: true as const,
+        configuration,
+        sessionCompatibilityFingerprint: fingerprint,
+      }
+      try {
+        const pending = bridge.sendMessage('stop', id, {
+          ...context,
+          runId,
+          sessionId: fault === 'handoff' ? null : 'old',
+        })
+        await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce())
+        await Promise.all([bridge.abort(id, runId), bridge.abort(id, runId)])
+        const cancelling = send.mock.calls.filter(
+          ([name, r]) => name === agentIpcEvents.runStatus && r.status === 'cancelling',
+        )
+        const write = vi.spyOn(state as never, 'persist')
+        if (fault === 'once') write.mockRejectedValueOnce(Error('disk'))
+        if (fault === 'persistent') write.mockRejectedValue(Error('disk'))
+        release()
+        const error = await pending.catch((e) => e as Error)
+        expect(cancelling).toHaveLength(1)
+        expect(state.getSession(id)).toBeNull()
+        expect(send).toHaveBeenCalledWith(
+          agentIpcEvents.stream,
+          expect.objectContaining({
+            subtype: 'runtime-selected',
+            runId,
+            sessionCompatibilityFingerprint: null,
+          }),
+        )
+        expect(state.getRun(id, runId)?.status).toBe('cancelled')
+        if (fault === 'persistent') {
+          expect(error).toMatchObject({ message: expect.stringContaining('撤销') })
+          expect(write).toHaveBeenCalledTimes(2)
+        } else {
+          expect(write).toHaveBeenCalledTimes(fault === 'once' ? 2 : 1)
+          const cold = new AgentRuntimeStateStore(path)
+          await cold.load()
+          expect(cold.getSession(id)).toBeNull()
+          expect(cold.getRun(id, runId)).toMatchObject({ contextReset: true, status: 'cancelled' })
+        }
+        write.mockRestore()
+        await expect(
+          bridge.sendMessage('retry', id, { ...context, sessionId: 'old' }),
+        ).rejects.toThrow('无法在当前工作区')
+      } finally {
+        release?.()
+        vi.restoreAllMocks()
+        await bridge.destroy()
+      }
+    },
+  )
+  it.each(['failed', 'succeeded', 'cancelled'] as const)(
+    'R1 pairs hooks once when %s cannot persist',
+    async (status) => {
+      const state = new AgentRuntimeStateStore()
+      const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
+      const id = 'agent-1-disk',
+        runId = 'disk'
+      const finishRun = vi.fn(async () => {}),
+        afterRun = vi.fn(async () => {})
+      bridge.setRunObserver({ beforeRun: async () => {}, afterRun })
+      bridge.setWorkTaskHook({
+        prepareRun: async () => ({ policy: {} as never, contextText: '' }),
+        finishRun,
+      })
+      const persist = state['persist'].bind(state)
+      vi.spyOn(state as never, 'persist').mockImplementation(async () => {
+        if (state.getRun(id, runId)?.status === status) throw Error('disk')
+        return persist()
+      })
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage').mockImplementationOnce(async () => {
+        if (status === 'failed') throw Error('startup')
+        if (status === 'succeeded')
+          await bridge['handleRuntimeEvent']({
+            conversationId: id,
+            runId,
+            type: 'complete',
+            data: { result: 'ok' },
+          })
+      })
+      try {
+        await bridge
+          .sendMessage('test', id, {
+            runId,
+            workspaceRef: { kind: 'local', path: claudeConfigDir },
+          })
+          .catch(() => {})
+        if (status === 'cancelled') await bridge.abort(id, runId, true).catch(() => {})
+        expect(state.getRun(id, runId)?.status).toBe(status)
+        expect(finishRun).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ runId, failed: status !== 'succeeded' }),
+        )
+        expect(afterRun).toHaveBeenCalledExactlyOnceWith({ runId })
+        expect(bridge['runCleanups'].size).toBe(0)
+        expect(log).toHaveBeenCalled()
+        expect(
+          send.mock.calls.filter(
+            ([name, r]) => name === agentIpcEvents.runStatus && r.status === status,
+          ),
+        ).toHaveLength(1)
+      } finally {
+        vi.restoreAllMocks()
+        await bridge.destroy()
+      }
+    },
+  )
+  it.each([4000, 4001])('R1 bounds and cleans external failures of length %i', async (length) => {
+    const state = new AgentRuntimeStateStore()
+    const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
+    await state.beginRun({
+      conversationId: 'agent-1-parent',
+      runId: 'parent',
+      workspaceKey: claudeConfigDir,
+    })
+    const reason = 'x'.repeat(length)
+    const fail = vi
+      .spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage')
+      .mockRejectedValueOnce(Error("Error invoking remote method 'a': Error: " + reason))
+    try {
+      await expect(
+        bridge.startStudioRun({
+          origin: 'session-delegation',
+          source: { kind: 'delegation', from: 'agent-1-parent' },
+          conversationId: 'agent-1-child',
+          title: '委派',
+          text: '检查',
+          context: {
+            workspaceRef: { kind: 'local', path: claudeConfigDir },
+            interactiveLocalMessage: true,
+          },
+        }),
+      ).rejects.toThrow('xxx')
+      const events = send.mock.calls.filter(([name]) => name === agentIpcEvents.externalRun)
+      expect(parseAgentExternalRunEvent(events.at(-1)?.[1])?.failed).toBe(reason.slice(0, 4000))
+    } finally {
+      fail.mockRestore()
+      await bridge.destroy()
+    }
+  })
+  it('R1 keeps fixed Claude trust on default rotation and cold restore', async () => {
+    const path = join(claudeConfigDir, 'fixed.json')
+    const id = 'agent-1-pin',
+      configuration = createDefaultAgentConversationConfiguration()
+    const selection = {
+      id: 'agent:connection:anthropic',
+      generation: 'g1',
+      provider: 'anthropic',
+      model: 'fixed',
+      effort: 'default',
+    } as const
+    const binding = { kind: 'claude-code', selection } as const
+    for (const cold of [false, true]) {
+      const state = new AgentRuntimeStateStore(path)
+      await state.load()
+      const { bridge } = createBridge({ cancelForRun: vi.fn() }, state)
+      bridge['deps'].openCode = {
+        connections: {
+          preferred: () => selection,
+          resolve: () => ({ item: { label: 'fixture' } }),
+        },
+      } as never
+      try {
+        bridge.restoreConversation(id, null, configuration, null, [], binding)
+        const fingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
+        if (!cold)
+          await state.rememberSession({
+            conversationId: id,
+            sessionId: 'native',
+            runtimeBindingKey: 'claude-code',
+            workspaceKey: null,
+            compatibilityFingerprint: fingerprint,
+            selection,
+            updatedAt: Date.now(),
+          })
+        bridge.restoreConversation(id, 'native', configuration, fingerprint, [], binding)
+        bridge.reconfigure({ apiKey: 'updated', sessionCompatibilityFingerprint: 'changed' })
+        await state.flush()
+        expect(bridge.getStatus(id).sessionId).toBe('native')
+        expect(state.getSession(id)?.sessionId).toBe('native')
+        bridge.restoreConversation(id, 'native', configuration, fingerprint, [], binding)
+      } finally {
+        await bridge.destroy()
+      }
+    }
+  })
+  it.each(['takeover', 'abort', 'failure'])(
+    'R1 owns a Bot run during beginRun persistence %s',
+    async (action) => {
+      const state = new AgentRuntimeStateStore()
+      const { bridge } = createBridge({ cancelForRun: vi.fn() }, state)
+      const id = 'bot-worker-acad7b32-0450-491d-8832-641dfc6b6098',
+        runId = 'bot-start'
+      const supervisorRef = { scope: 'project', taskId: 'task-1', stepId: 'S1' } as const
+      const workspaceRef = { kind: 'local', path: claudeConfigDir } as const
+      let generation = 0
+      bridge.setBotSessionTakeoverGuard({
+        getManagedSession: () => ({
+          ...supervisorRef,
+          managedBy: 'bot',
+          rootPath: workspaceRef.path,
+          generation,
+          enabled: true,
+          mode: 'inplace-locked',
+        }),
+        assertDispatchable: vi.fn(),
+        pauseOnUserTakeover: () => {
+          generation++
+        },
+      })
+      const input = {
+        origin: 'bot-supervisor',
+        conversationId: id,
+        supervisorRef,
+        generation,
+        title: '任务',
+        text: 'bot',
+        context: { workspaceRef, runId, runtimeBinding: { kind: 'claude-code' } },
+      } as const
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      vi.spyOn(state as never, 'persist').mockImplementationOnce(async () => {
+        await gate
+        if (action === 'failure') throw Error('disk')
+      })
+      const start = vi
+        .spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage')
+        .mockResolvedValue(undefined)
+      const first = bridge.startStudioRun(input).catch((e) => e as Error)
+      try {
+        await vi.waitFor(() => expect(state.getActiveRun(id)?.runId).toBe(runId))
+        if (action === 'abort')
+          expect((await bridge.abortBotRun(id, runId, input)).accepted).toBe(true)
+        const second =
+          action === 'takeover'
+            ? bridge
+                .sendMessage('user', id, {
+                  workspaceRef,
+                  interactiveLocalMessage: true,
+                  runId: 'user',
+                })
+                .catch((e) => e as Error)
+            : null
+        release()
+        expect(await first).toBeInstanceOf(Error)
+        if (second) expect(await second).toMatchObject({ runId: 'user' })
+        expect(bridge['botRuns'].has(id)).toBe(false)
+        expect(start).toHaveBeenCalledTimes(second ? 1 : 0)
+      } finally {
+        release()
+        await first
+        vi.restoreAllMocks()
+        await bridge.destroy()
+      }
+    },
+  )
+  it.each([1, 2])(
+    'R2 drains memory and persists session reset across %i stopped preparations',
+    async (count) => {
+      const path = join(claudeConfigDir, 'runtime-' + count + '.json')
+      const state = new AgentRuntimeStateStore(path)
+      await state.load()
+      const id = 'agent-1-memory'
+      const prepare = vi.fn()
+      const { bridge, send } = createBridge(
+        { cancelForRun: vi.fn() },
+        state,
+        undefined,
+        undefined,
+        { prepare } as never,
+      )
+      const config = createDefaultAgentConversationConfiguration()
+      const workspaceRef = { kind: 'local' as const, path: claudeConfigDir }
+      bridge.restoreConversation(id, null, config, null, [], { kind: 'codex' })
+      const fingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
+      await state.rememberSession({
+        conversationId: id,
+        sessionId: 'original',
+        runtimeBindingKey: 'codex',
+        workspaceKey: workspaceRef.path,
+        compatibilityFingerprint: fingerprint,
+        updatedAt: Date.now(),
+      })
+      const start = vi
+        .spyOn(LocalCodexBackend.prototype, 'sendMessage')
+        .mockResolvedValue(undefined)
+      const context = {
+        workspaceRef,
+        interactiveLocalMessage: true as const,
+        configuration: config,
+        sessionCompatibilityFingerprint: fingerprint,
+      }
+      try {
+        for (let i = 0; i < count; i++) {
+          let release!: () => void
+          const gate = new Promise<void>((resolve) => {
+            release = resolve
+          })
+          prepare.mockImplementationOnce(async () => {
+            await gate
+            return { reset: true, prompt: '' }
+          })
+          const runId = 'stop-' + i
+          const pending = bridge
+            .sendMessage('stop', id, {
+              ...context,
+              runId,
+              sessionId: i === 0 ? 'original' : null,
+            })
+            .catch((error: unknown) => error)
+          try {
+            await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(i + 1))
+            await bridge.abort(id, runId)
+            expect(bridge.isBusy(id)).toBe(true)
+            expect(state.getRun(id, runId)?.status).toBe('cancelling')
+            await expect(bridge.sendMessage('overlap', id, context)).rejects.toThrow('活动任务')
+            await expect(bridge.handoff(id, { workspaceRef } as never, () => true)).rejects.toThrow(
+              '已停止',
+            )
+            expect(() => bridge.resetSession(id)).toThrow('活动任务')
+          } finally {
+            release()
+            await pending
+          }
+          expect(await pending).toMatchObject({ message: expect.stringContaining('取消') })
+          expect(state.getRun(id, runId)?.status).toBe('cancelled')
+          expect(bridge.isBusy(id)).toBe(false)
+          expect(state.getSession(id)).toBeNull()
+        }
+        expect(start).not.toHaveBeenCalled()
+        expect(send).toHaveBeenCalledWith(
+          agentIpcEvents.stream,
+          expect.objectContaining({
+            subtype: 'runtime-selected',
+            retiredSessionId: 'original',
+            runId: 'stop-0',
+          }),
+        )
+        const continuity = {
+          recentMessages: [{ role: 'user' as const, text: 'PRE-RESET' }],
+          tasks: [],
+        }
+        const reloaded = new AgentRuntimeStateStore(path)
+        await reloaded.load()
+        const restarted = createBridge({ cancelForRun: vi.fn() }, reloaded).bridge
+        try {
+          expect(reloaded.getSession(id)).toBeNull()
+          const retry = {
+            ...context,
+            continuity,
+            sessionId: null,
+            runtimeBinding: { kind: 'codex' as const },
+          }
+          start.mockRejectedValueOnce(Error('startup failed'))
+          await expect(
+            restarted.sendMessage('failed', id, { ...retry, runId: 'failed' }),
+          ).rejects.toThrow('startup failed')
+          await restarted.sendMessage('after reload', id, { ...retry, runId: 'after' })
+          expect(start.mock.calls.map(([, o]) => o?.continuity)).toEqual([undefined, undefined])
+          expect(reloaded.getRun(id, 'stop-0')).toMatchObject({
+            status: 'cancelled',
+            contextReset: true,
+          })
+          start.mockClear()
+          expect(() =>
+            restarted.restoreConversation(
+              id,
+              'original',
+              config,
+              fingerprint,
+              [],
+              { kind: 'codex' },
+              workspaceRef.path,
+            ),
+          ).toThrow('无法在当前工作区')
+        } finally {
+          await restarted.destroy()
+        }
+        await expect(
+          bridge.sendMessage('forged', id, { ...context, sessionId: 'forged' }),
+        ).rejects.toThrow('无法在当前工作区')
+        prepare.mockResolvedValueOnce({ reset: false, prompt: '' })
+        await expect(
+          bridge.sendMessage('next', id, {
+            ...context,
+            continuity,
+            sessionId: null,
+            runId: 'next',
+          }),
+        ).resolves.toMatchObject({ runtimeSessionMode: 'new' })
+        expect(start).toHaveBeenCalledOnce()
+        expect(bridge.getStatus(id).sessionId).toBeNull()
+        expect(start.mock.calls[0][1]?.continuity).toBeUndefined()
+      } finally {
+        start.mockRestore()
+        await bridge.destroy()
+      }
+    },
+  )
+
+  it.each(['cancelled', 'fresh', 'failed'])(
+    'R3 reconciles a missed reset with ledger trust on reload and restart: %s',
+    async (mode) => {
+      const initial = await rendererChat()
+      const { id } = initial
+      initial.store().addUserMessage('PRE-RESET', id)
+      initial.store().submitUserMessage('TRIGGER', id, [])
+      const runId = initial.store().beginRun(id)
+      const snapshot = initial.chat()
+      const path = join(claudeConfigDir, mode + '-r3.json')
+      const state = new AgentRuntimeStateStore(path)
+      await state.load()
+      await state.beginRun({ conversationId: id, runId, workspaceKey: null })
+      await state.clearConversation(id, runId)
+      const fresh = mode === 'fresh'
+      if (fresh)
+        await state.rememberSession({
+          conversationId: id,
+          sessionId: 'fresh',
+          compatibilityFingerprint: 'a'.repeat(64),
+          workspaceKey: null,
+          runtimeBindingKey: 'codex',
+          updatedAt: Date.now(),
+        })
+      await state.finishRun(id, runId, mode === 'failed' ? 'failed' : 'cancelled')
+      const cold = new AgentRuntimeStateStore(path)
+      await cold.load()
+      for (const ledger of [state, cold]) {
+        const { store, chat, buildConversationContinuity } = await rendererChat()
+        store().hydrateFromWorkspaceState({
+          conversations: { [id]: snapshot },
+          conversationOrder: [id],
+          activeConversationId: id,
+        })
+        store().setSessionId(fresh ? 'fresh' : 'old', id, 'a'.repeat(64))
+        store().applyRuntimeRunStatus(ledger.getRun(id, runId))
+        expect(chat().sessionId).toBe(fresh ? 'fresh' : null)
+        expect(chat().sessionCompatibilityFingerprint).toBe(fresh ? 'a'.repeat(64) : null)
+        store().addUserMessage('AFTER', id)
+        const history = JSON.stringify(buildConversationContinuity(chat(), 'next'))
+        expect(history).toContain('TRIGGER')
+        expect(history).toContain('AFTER')
+        expect(history).not.toContain('PRE-RESET')
+      }
+    },
+  )
+
+  it.each([false, true])(
+    'R3 delivers post-reset requirements, todos and recent messages on handoff (quota %s)',
+    async (quota) => {
+      const state = new AgentRuntimeStateStore()
+      const prepare = vi
+        .fn()
+        .mockResolvedValueOnce({ reset: true, prompt: '' })
+        .mockResolvedValue({ reset: false, prompt: '' })
+      const { bridge, send } = createBridge(
+        { cancelForRun: vi.fn() },
+        state,
+        undefined,
+        undefined,
+        {
+          prepare,
+        } as never,
+      )
+      const { store, chat, id, buildConversationContinuity } = await rendererChat(true)
+      if (quota) {
+        await state.beginRun({ conversationId: id, runId: 'prior', workspaceKey: claudeConfigDir })
+        await state.clearConversation(id, 'prior')
+        await state.finishRun(id, 'prior', 'cancelled')
+        store().reconcileRuntimeStatus(bridge.getStatus(id), id)
+      }
+      store().addUserMessage('PRE-RESET', id)
+      store().submitUserMessage('NEW-REQUIREMENT', id, [])
+      const resetId = store().beginRun(id)
+      const workspaceRef = { kind: 'local' as const, path: claudeConfigDir }
+      const continuity = buildConversationContinuity(chat(), 'reset')
+      const codex = vi
+        .spyOn(LocalCodexBackend.prototype, 'sendMessage')
+        .mockResolvedValue(undefined)
+      vi.spyOn(selection, 'selectAutomaticTaskAgent').mockResolvedValue({
+        binding: { kind: 'codex' },
+        reason: 'CODEX_READY',
+      })
+      queryMock.mockReturnValue({
+        close: vi.fn(),
+        getContextUsage: async () => null,
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'system', subtype: 'init', session_id: 'fresh' }
+          yield {
+            type: 'result',
+            subtype: 'success',
+            is_error: false,
+            session_id: 'fresh',
+            result: 'ok',
+          }
+        },
+      })
+      try {
+        await bridge.sendMessage('reset', id, {
+          workspaceRef,
+          continuity,
+          runId: resetId,
+          sessionId: null,
+          interactiveLocalMessage: true,
+        })
+        await vi.waitFor(() => expect(bridge.getRunStatus(id, resetId)?.status).toBe('succeeded'))
+        expect(state.getSession(id)?.sessionId).toBe('fresh')
+        if (!quota) store().setSessionId(null, id, null)
+        store().startStreamingMessage('reply', id)
+        store().appendContentBlock({ type: 'text', text: 'NEW-REPLY' }, id)
+        store().appendContentBlock(
+          {
+            type: 'tool_use',
+            id: 't',
+            name: 'TodoWrite',
+            input: { todos: [{ content: 'NEW-TASK', status: 'pending' }] },
+          },
+          id,
+        )
+        if (quota) {
+          for (let i = 0; i < 501; i++) {
+            await state.beginRun({ conversationId: 'other', workspaceKey: null, runId: String(i) })
+            await state.finishRun('other', String(i), 'succeeded')
+          }
+          expect(state.getRun(id, 'prior')).toBeNull()
+          // A reloading view may catch complete before its reconciliation response.
+          // The normal adapter ignores terminal runStatus after complete clears activeRunId.
+          const events = '../../renderer/src/bootstrap/use-agent-stream-events'
+          const { applyAgentCompleteToStore, applyAgentRunStatusToStore } = await import(events)
+          for (const [channel, data] of send.mock.calls) {
+            if (channel === agentIpcEvents.complete) applyAgentCompleteToStore(data)
+            if (channel === agentIpcEvents.runStatus)
+              applyAgentRunStatusToStore(parseAgentRunStatusEvent(data))
+          }
+        } else store().applyRuntimeRunStatus(bridge.getRunStatus(id, resetId))
+        store().finishStreamingMessage(id)
+        const receipt = await bridge.sendMessage('resume', id, {
+          workspaceRef,
+          continuity: buildConversationContinuity(chat(), 'resume'),
+          runId: 'resume',
+          sessionId: 'fresh',
+          sessionCompatibilityFingerprint: bridge.getStatus(id).sessionCompatibilityFingerprint,
+          interactiveLocalMessage: true,
+        })
+        expect(receipt.runtimeSessionMode).toBe('resumed')
+        await vi.waitFor(() => expect(bridge.getRunStatus(id, 'resume')?.status).toBe('succeeded'))
+        if (quota) {
+          const quotaRun = await state.beginRun({
+            conversationId: id,
+            runId: 'quota',
+            workspaceKey: workspaceRef.path,
+          })
+          bridge['turnSources'].register(
+            state,
+            quotaRun,
+            'after',
+            { kind: 'user' },
+            { messages: [], forward: [] },
+          )
+          await state.finishRun(id, 'quota', 'failed', { code: 'quota_exhausted' })
+        }
+        await bridge.handoff(
+          id,
+          {
+            workspaceRef,
+            from: 'claude-code',
+            targets: ['codex'],
+            quotaRunId: quota ? 'quota' : undefined,
+          },
+          () => true,
+        )
+        store().updateHandoff(id, { sessionId: null, runtimeBinding: { kind: 'codex' } })
+        store().addSystemMessage('handoff', id, { origin: 'handoff' })
+        const context = {
+          workspaceRef,
+          continuity: buildConversationContinuity(chat(), 'after'),
+          sessionId: null,
+          interactiveLocalMessage: true as const,
+          runtimeBinding: { kind: 'codex' as const },
+        }
+        await bridge.sendMessage('after', id, context)
+        await bridge.sendMessage('ordinary', 'agent-2-other', context)
+        expect(codex.mock.calls[1][1]?.continuity).toEqual(context.continuity)
+        const passed = JSON.stringify(codex.mock.calls[0][1]?.continuity ?? {})
+        expect(passed).not.toContain('PRE-RESET')
+        for (const text of ['NEW-REQUIREMENT', 'NEW-REPLY', 'NEW-TASK'])
+          expect(passed).toContain(text)
+      } finally {
+        vi.restoreAllMocks()
+        await bridge.destroy()
+      }
+    },
+  )
+  it('R2 finishes and drains a stopped turn despite a failed cancelling write', async () => {
+    const state = new AgentRuntimeStateStore(),
+      cancelForRun = vi.fn(),
+      drain = vi.fn(async () => {})
+    const { bridge, send } = createBridge({ cancelForRun }, state, drain)
+    const id = 'agent-1-disk-stop',
+      runId = 'stop'
+    const query = createBlockingQuery()
+    queryMock.mockReturnValueOnce(query)
+    const afterRun = vi.fn(async () => {})
+    bridge.setRunObserver({ beforeRun: async () => {}, afterRun })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await bridge.sendMessage('first', id, {
+        runId,
+        sessionId: null,
+        workspaceRef: { kind: 'local', path: claudeConfigDir },
+      })
+      vi.spyOn(state as never, 'persist').mockRejectedValueOnce(Error('disk'))
+      await expect(bridge.abort(id, runId)).resolves.toMatchObject({ accepted: true })
+      expect(state.getRun(id, runId)?.status).toBe('cancelling')
+      query.releaseDone()
+      await vi.waitFor(() => expect(state.getRun(id, runId)?.status).toBe('cancelled'))
+      expect(afterRun).toHaveBeenCalledOnce()
+      expect(cancelForRun).toHaveBeenCalledOnce()
+      expect(drain).toHaveBeenCalledOnce()
+      expect(log).toHaveBeenCalled()
+      expect(
+        send.mock.calls.filter(
+          ([name, r]) => name === agentIpcEvents.runStatus && r.status === 'cancelled',
+        ),
+      ).toHaveLength(1)
+      vi.spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage').mockResolvedValueOnce(undefined)
+      await expect(bridge.sendMessage('retry', id, { runId: 'next' })).resolves.toMatchObject({
+        runId: 'next',
+      })
+    } finally {
+      query.releaseDone()
+      vi.restoreAllMocks()
+      await bridge.destroy()
+    }
+  })
+  it.each(['throw', 'error', 'complete'])(
+    'R2 sanitizes %s before receipt, terminal broadcast and disk',
+    async (kind) => {
+      const path = join(claudeConfigDir, 'redact-' + kind + '.json')
+      const state = new AgentRuntimeStateStore(path)
+      await state.load()
+      const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
+      const id = 'agent-1-redact',
+        runId = 'redact'
+      const message =
+        'network http://127.0.0.1/mcp?session=MOCK_PARAMETER Authorization: Bearer MOCK_HEADER'
+      vi.spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage').mockImplementationOnce(async () => {
+        if (kind === 'throw')
+          throw Object.assign(Error(message), { code: 'MANAGED_RUNTIME_MISSING' })
+        await bridge['handleRuntimeEvent']({
+          conversationId: id,
+          runId,
+          type: kind === 'error' ? 'error' : 'complete',
+          data:
+            kind === 'error'
+              ? { type: 'error', message }
+              : { type: 'result', is_error: true, result: message, errors: [message] },
+        })
+      })
+      try {
+        const result = await bridge
+          .sendMessage('first', id, { runId, callerHandlesFailure: true })
+          .catch((e) => e)
+        const cold = new AgentRuntimeStateStore(path)
+        await cold.load()
+        const record = cold.getRun(id, runId)
+        expect(record?.status).toBe('failed')
+        expect(
+          [String(result), JSON.stringify(send.mock.calls), JSON.stringify(record)].join(' '),
+        ).not.toMatch(/MOCK_PARAMETER|MOCK_HEADER/)
+        if (kind === 'throw')
+          expect(record).toMatchObject({
+            startRejected: true,
+            errorCode: 'MANAGED_RUNTIME_MISSING',
+          })
+        else expect(record).not.toHaveProperty('startRejected')
+      } finally {
+        vi.restoreAllMocks()
+        await bridge.destroy()
+      }
+    },
+  )
+
+  it.each(['observer', 'work'])('pairs a late %s registration exactly once', async (stage) => {
+    const { bridge } = createBridge({ cancelForRun: vi.fn() })
+    const id = 'agent-1-work',
+      runId = 'late'
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const beforeRun = vi.fn(async () => {
+      if (stage === 'observer') await gate
+    })
+    const afterRun = vi.fn(async () => {})
+    let running = false
+    const prepareRun = vi.fn(async () => {
+      await gate
+      running = true
+      return { policy: {} as never, contextText: '' }
+    })
+    const finishRun = vi.fn(async () => {
+      running = false
+    })
+    bridge.setRunObserver({ beforeRun, afterRun })
+    bridge.setWorkTaskHook({ prepareRun, finishRun })
+    try {
+      const pending = bridge.sendMessage('stop', id, {
+        runId,
+        workspaceRef: { kind: 'local', path: claudeConfigDir },
+      })
+      await vi.waitFor(() =>
+        expect(stage === 'observer' ? beforeRun : prepareRun).toHaveBeenCalledOnce(),
+      )
+      const rejection = expect(pending).rejects.toThrow('取消')
+      await bridge.abort(id, runId, true)
+      await rejection
+      expect(bridge.getRunStatus(id, runId)?.status).toBe('cancelled')
+      release()
+      await vi.waitFor(() =>
+        expect(stage === 'observer' ? afterRun : finishRun).toHaveBeenCalledOnce(),
+      )
+      expect(afterRun).toHaveBeenCalledExactlyOnceWith({ runId })
+      if (stage === 'work')
+        expect(finishRun).toHaveBeenCalledExactlyOnceWith({
+          runId,
+          failed: true,
+          message: '已取消',
+        })
+      else expect(finishRun).not.toHaveBeenCalled()
+      expect(running).toBe(false)
+    } finally {
+      release()
+      await bridge.destroy()
+    }
+  })
+  it('keeps the original session when the handoff selection no longer resolves', async () => {
+    const state = new AgentRuntimeStateStore()
+    const { bridge } = createBridge({ cancelForRun: vi.fn() }, state)
+    const id = 'agent-default',
+      workspaceRef = { kind: 'local' as const, path: claudeConfigDir }
+    const selection = {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      effort: 'off',
+      id: 'agent:connection:deepseek',
+      generation: 'g1',
+    }
+    bridge['deps'].openCode = {
+      action: async () => ({
+        configured: true,
+        version: '2.6.4',
+        model: selection.model,
+        selection,
+      }),
+      connections: {
+        preferred: () => selection,
+        resolve: () => {
+          throw Error('connection changed')
+        },
+      },
+    } as never
+    try {
+      const configuration = createDefaultAgentConversationConfiguration()
+      bridge.restoreConversation(
+        id,
+        null,
+        configuration,
+        null,
+        [],
+        { kind: 'codex' },
+        workspaceRef.path,
+      )
+      const compatibilityFingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
+      await state.rememberSession({
+        conversationId: id,
+        sessionId: 'old',
+        workspaceKey: workspaceRef.path,
+        runtimeBindingKey: 'codex',
+        compatibilityFingerprint,
+        updatedAt: Date.now(),
+      })
+      bridge.restoreConversation(
+        id,
+        'old',
+        configuration,
+        compatibilityFingerprint,
+        [],
+        { kind: 'codex' },
+        workspaceRef.path,
+      )
+      await expect(
+        bridge.handoff(id, { from: 'codex', targets: ['opencode'], workspaceRef }, () => true),
+      ).rejects.toThrow('connection changed')
+      expect(state.getSession(id)?.sessionId).toBe('old')
+      expect(bridge.getStatus(id).sessionId).toBe('old')
+    } finally {
+      await bridge.destroy()
+    }
+  })
   it('binds a delegated user chat and refuses Bot and foreign sessions', async () => {
     queryMock.mockImplementation(async function* () {
       yield { type: 'result', subtype: 'success', is_error: false, result: 'done' }
@@ -522,12 +1613,77 @@ describe('AgentBridge run lifecycle', () => {
     await bridge.destroy()
   })
 
-  it('permits a reviewed retry only after a failed cancellation releases the exact run', async () => {
-    const query = createBlockingQuery()
+  it('R3 drains a result received while abort is still rejecting', async () => {
+    const query = createCancellationRaceQuery()
     queryMock.mockReturnValue(query)
     const { bridge } = createBridge({ cancelForRun: vi.fn() })
-    const id = 'agent-1-abc'
-    const runId = 'run-retry'
+    const id = 'agent-1-race',
+      runId = 'race'
+    let refuse!: () => void
+    const abort = vi.spyOn(LocalClaudeCodeBackend.prototype, 'abort').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject(Error('late refusal'))
+        }),
+    )
+    try {
+      await bridge.sendMessage('first', id, { runId, workspaceRef: { kind: 'global' } })
+      await bridge.abort(id, runId)
+      query.releaseResult()
+      await vi.waitFor(() => expect(query.getContextUsage).toHaveBeenCalled())
+      query.releaseDone()
+      await vi.waitFor(() => expect(bridge.getStatus(id).connected).toBe(false))
+      refuse()
+      await vi.waitFor(() => expect(bridge.getRunStatus(id, runId)?.status).toBe('cancelled'))
+      expect(bridge.hasActiveWork()).toBe(false)
+    } finally {
+      refuse?.()
+      abort.mockRestore()
+      query.releaseDone()
+      await bridge.destroy()
+    }
+  })
+  it('R3 closes a rejected stop on natural completion without a second abort', async () => {
+    const query = createCancellationRaceQuery()
+    queryMock.mockReturnValue(query)
+    const cancelForRun = vi.fn()
+    const { bridge } = createBridge({ cancelForRun })
+    const id = 'agent-1-stop',
+      runId = 'retry-stop'
+    const abort = vi
+      .spyOn(LocalClaudeCodeBackend.prototype, 'abort')
+      .mockRejectedValueOnce(Error('still running'))
+    try {
+      await bridge.sendMessage('first', id, {
+        runId,
+        sessionId: null,
+        workspaceRef: { kind: 'global' },
+      })
+      await expect(bridge.abort(id, runId, true)).rejects.toThrow('still running')
+      query.releaseResult()
+      await vi.waitFor(() => expect(query.getContextUsage).toHaveBeenCalled())
+      query.releaseDone()
+      await vi.waitFor(() => expect(bridge.getStatus(id).connected).toBe(false))
+      expect(bridge.getRunStatus(id, runId)?.status).toBe('succeeded')
+      expect(bridge.canAbortRun(id, runId)).toBe(false)
+      expect(abort).toHaveBeenCalledOnce()
+      expect(bridge.hasActiveWork()).toBe(false)
+      expect(cancelForRun).toHaveBeenCalledOnce()
+    } finally {
+      abort.mockRestore()
+      query.releaseDone()
+      await bridge.destroy()
+    }
+  })
+  it('R3 reports a refused stop and restores the same exclusive running turn for retry', async () => {
+    const query = createBlockingQuery()
+    queryMock.mockReturnValue(query)
+    const { bridge, send } = createBridge({ cancelForRun: vi.fn() })
+    const { store, chat, id } = await rendererChat()
+    send.mockImplementation((channel, record) => {
+      if (channel === agentIpcEvents.runStatus) store().applyRuntimeRunStatus(record)
+    })
+    const runId = store().beginRun(id)
     const abort = vi
       .spyOn(LocalClaudeCodeBackend.prototype, 'abort')
       .mockRejectedValueOnce(Error('backend refused'))
@@ -537,13 +1693,25 @@ describe('AgentBridge run lifecycle', () => {
         workspaceRef: { kind: 'global' },
         sessionId: null,
       })
-      await expect(bridge.abort(id, runId, true)).rejects.toThrow('backend refused')
-      expect(bridge.getRunStatus(id, runId)?.status).toBe('cancelling')
+      await bridge.abort(id, runId)
+      await vi.waitFor(() =>
+        expect(bridge.getRunStatus(id, runId)).toMatchObject({
+          status: 'running',
+          errorCode: 'abort_failed',
+          errorMessage: expect.stringContaining('backend refused'),
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(chat()).toMatchObject({ loading: true, activeRunId: runId, runStatus: 'running' }),
+      )
+      expect(chat().messages.at(-1)?.rawText).toContain('backend refused')
+      await expect(bridge.sendMessage('overlap', id, { runId: 'other' })).rejects.toThrow(runId)
       expect(bridge.canAbortRun(id, runId)).toBe(true)
       expect(bridge.canAbortRun(id, 'other')).toBe(false)
       await bridge.abort(id, runId)
       expect(bridge.canAbortRun(id, runId)).toBe(false)
       expect(abort).toHaveBeenCalledTimes(2)
+      expect(chat().runStatus).toBe('cancelling')
       query.releaseDone()
       await vi.waitFor(() => expect(bridge.getRunStatus(id, runId)?.status).toBe('cancelled'))
       expect(bridge.canAbortRun(id, runId)).toBe(false)

@@ -1,5 +1,5 @@
 {
-  "root": "/Users/apple/.cclink-typed-smoke-xcZD22",
+  "root": "evidence-074",
   "passed": [
     "per-project pinned tool order restores and does not leak into another project",
     "engineering homepage lists actual files from the existing scan service",

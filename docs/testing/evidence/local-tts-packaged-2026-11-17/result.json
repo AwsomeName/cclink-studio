@@ -1,5 +1,5 @@
 {
-  "app": "/tmp/cclink-tts-fixed-build/mac-arm64/CCLink Studio 开源版.app",
+  "app": "evidence-060/mac-arm64/CCLink Studio 开源版.app",
   "platform": "darwin",
   "arch": "arm64",
   "renderer": "file://",

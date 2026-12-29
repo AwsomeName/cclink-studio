@@ -1,5 +1,7 @@
 # 公司项目首页：必要功能评估与效果稿
 
+> 待确认的早期评估，仅保留覆盖度等未决问题。已确认的首页方向见[直接销售与售后](../company-home-aftersales-2026-11-22/README.md)。
+
 日期：2026-11-22。状态：设计评估与效果稿，待用户确认；未改代码，不是交付声明。界面中的公司、金额、事务与平台结果均为示意。
 
 依据：[公司工作空间产品设计](../../features/company-workspace-product-design.md)、[有类型的项目](../workbench-modes-2026-11-18/product-design.md)、[Owner 0.1](../owner-0.1/README.md)，以及当前 `CompanyWorkbench.tsx` 总览实现。优先级背景见[项目备忘录](../../project-memo.md)“超级项目下一步优先级”。

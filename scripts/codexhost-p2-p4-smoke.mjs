@@ -7,6 +7,7 @@
 // a folder symlink `dirlink` and a file symlink `filelink` that both point outside of it.
 // The token is read from CH_DATA/web/auth.json into the disposable profile and never printed.
 // Screenshots go to argv[2].
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { serializeAltiumSchDocToBinary } from 'altiumts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -159,7 +160,7 @@ try {
     .getByText(`CodexHost · Acceptance Mac · ${basename(homeProject)}`)
     .first()
     .waitFor()
-  await page.getByRole('button', { name: /^文件/ }).first().click()
+  await selectCapability(page, '文件')
   await page.locator('.remote-file-tree .remote-tree-row', { hasText: 'inner' }).first().waitFor()
   await shot('p2-1-opened.png')
   pass('浏览目录 lists only folders, steps into a $HOME folder and opens it with its file tree')
@@ -172,7 +173,7 @@ try {
     .getByText(`CodexHost · Acceptance Mac · ${basename(project)}`)
     .first()
     .waitFor()
-  await page.getByRole('button', { name: /^文件/ }).first().click()
+  await selectCapability(page, '文件')
   const tree = page.locator('.remote-file-tree')
   await tree.locator('.remote-tree-row', { hasText: 'README.md' }).waitFor()
   const viewer = page.locator('.remote-file-viewer')

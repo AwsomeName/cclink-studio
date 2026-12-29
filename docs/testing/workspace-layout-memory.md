@@ -1,6 +1,6 @@
 # 工作空间级布局记忆：验证与验收
 
-> **现状（2026-12-14）：** 文中指向 `/var/folders/…` 的原始结果和截图保存在当时机器的系统临时目录，未归档进仓库；路径保留以区分各次运行。
+> **现状（2026-12-14）：** 文中编号对应的原始结果和截图保存在当时机器的系统临时目录，未归档进仓库；相对编号只用于区分各次运行，不是仓内链接。
 
 > 2026-10-16：用户初步确认本地可用，按请求收尾；逐项验收、在线远程验收与事故页真人复验未全部签收。
 
@@ -30,10 +30,10 @@
 
 测试工作空间已清理，原始结果与诊断保留在本机：
 
-- [10 项结果](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-oD4oGm/results.json)
-- [visual scale 适宽证据](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-oD4oGm/visual-scale-restored.json)
-- [工作空间激活证据](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-oD4oGm/visual-activation-restored.json)
-- [重启证据](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-oD4oGm/restart-a.json)
+- 10 项结果（历史记录）
+- visual scale 适宽证据（历史记录）
+- 工作空间激活证据（历史记录）
+- 重启证据（历史记录）
 
 ## P2：同工作空间重开竞态补修
 
@@ -48,7 +48,7 @@ workspace；同 workspace 只跳过 layout hydrate，不改变其他分区的恢
   以及等待 main 提交时新增宽度调整。随后执行收起侧栏并 drain 写队列，均断言 UI 与持久宽度仍为 300px。
 - 本次受影响的 10 个测试文件、146 项测试通过；Web/Node 类型检查、受影响文件 lint 通过。
 - 补修后重新运行真实 Electron 回归：10/10 通过，两条 visual scale 均实测 `0.3000000119 → 1`。
-  [补修后原始结果](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-nRqWF0/results.json)
+  补修后原始结果（历史记录）
 
 这两条延迟竞态由自动化注入 IPC 延迟验证；真实 Electron 10 项回归继续覆盖主线布局及 Browser，
 没有宣称已执行真人的目录选择器验收。
@@ -72,8 +72,8 @@ B 成功后立即返回 A，可能恢复磁盘 200px，后续侧栏操作再把 
 - 真实 Electron 11/11 通过：原有 10 项布局/Browser 回归全部重跑；新增真实设置页可见断言，确认同一个
   Tab 跨无布局项目仍可见，切到 B 后 hidden/user 不被覆盖。两条 visual scale 均实测
   `0.3000000119 → 1`。
-  [本轮原始结果](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-Ouy8OV/results.json)
-  [设置页截图](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-Ouy8OV/settings-preserved.png)
+  本轮原始结果（历史记录）
+  设置页截图（历史记录）
 - 首次 smoke 在启动阶段未取得调试端口，未执行验收项；查明原启动器会复用仓库已有 Electron，不能确保
   进程隔离。测试脚本改为仅启动/清理自身进程组后，重跑通过；没有修改通用启动器或产品 Browser 代码。
   本次创建的临时工作空间已清理，证据目录保留。

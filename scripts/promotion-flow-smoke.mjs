@@ -1,4 +1,5 @@
 // Run after pnpm build. Only local test data. No platform login, publication or Android transfer.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { chmod, mkdtemp, mkdir, realpath, readFile, writeFile, rm, stat } from 'node:fs/promises'

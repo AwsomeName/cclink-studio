@@ -1,3 +1,6 @@
+import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
+import { loopbackProxyExclusions } from '../runtime/claude-process-environment'
+import { AGENT_MODEL_ID_PATTERN, type AgentRuntimeModelOption } from '../../../shared/agent-model'
 import { AGY_MIN_VERSION, versionAtLeast } from '../../../shared/agent-runtime'
 import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { guardAgentCommand } from '../tools/space-source-protection'
@@ -14,7 +17,8 @@ import {
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
@@ -88,7 +92,7 @@ export function buildAcpEnvironment(): NodeJS.ProcessEnv {
   for (const key of keep) if (process.env[key]) environment[key] = process.env[key]
   environment.PATH ??= '/usr/local/bin:/usr/bin:/bin'
   environment.HOME ??= homedir()
-  return environment
+  return { ...environment, ...loopbackProxyExclusions(environment) }
 }
 
 export async function resolveAcpExecutable(profile: AcpRuntimeProfile): Promise<string | null> {
@@ -131,18 +135,10 @@ export async function probeAcpRuntime(
       }
     if (!checkLogin)
       return { state: 'ready', executable, version, message: `${profile.label} ${version}` }
-    const models = await execFileAsync(executable, ['models'], {
-      env,
-      timeout: 10_000,
-      signal,
-    }).then(
-      (r) => r.stdout + r.stderr,
-      (e: { stdout?: string; stderr?: string; message?: string }) =>
-        (e.stdout ?? '') + (e.stderr ?? '') + (e.message ?? ''),
-    )
-    if (/sign in/i.test(models))
+    const { models, loginRequired } = await listAgyModels(executable, signal, 10_000)
+    if (loginRequired)
       return { state: 'not-logged-in', executable, version, message: profile.loginHint }
-    if (!/\S+\t\S/.test(models))
+    if (!models.length)
       return {
         state: 'failed',
         executable,
@@ -154,9 +150,207 @@ export async function probeAcpRuntime(
     return {
       state: 'failed',
       executable,
-      message: error instanceof Error ? error.message : String(error),
+      message: unwrapRemoteIpcErrorMessage(error),
     }
   }
+}
+
+// Only a successful command's stdout is a catalog. Diagnostics may contain
+// column-like text or credentials and must never be returned as model names.
+export async function listAgyModels(
+  executable: string,
+  signal: AbortSignal | undefined,
+  timeout: number,
+) {
+  const login = /sign in|not logged in|unauthenticated/i
+  try {
+    const { stdout, stderr } = await execFileAsync(executable, ['models'], {
+      env: buildAcpEnvironment(),
+      signal,
+      timeout,
+    })
+    const loginRequired = login.test(stdout + '\n' + stderr)
+    return { loginRequired, models: loginRequired ? [] : parseAgyModelsOutput(stdout) }
+  } catch (error) {
+    const result = error as { stdout?: string; stderr?: string }
+    return { loginRequired: login.test([result.stdout, result.stderr].join('\n')), models: [] }
+  }
+}
+
+export function agyModelPool(model: string) {
+  return /^gemini/i.test(model) ? 'gemini' : 'claude-gpt'
+}
+
+const ANSI_ESCAPE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g
+/** Parses `agy models` stdout into validated options grouped by quota pool. */
+export function parseAgyModelsOutput(stdout: string): AgentRuntimeModelOption[] {
+  const cleaned = stdout.replace(ANSI_ESCAPE, '')
+  const seen = new Set<string>()
+  const options: AgentRuntimeModelOption[] = []
+
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    // Spinner frames often overwrite the same line using '\r'; keep the final segment.
+    const line = (rawLine.split('\r').pop() ?? '').trim()
+    if (!line || /fetching available models/i.test(line) || /sign in/i.test(line)) continue
+    const match = line.match(/^(\S+)(?:\t+|[ \t]{2,})(.+)$/)
+    if (!match) continue
+    const id = match[1].trim()
+    const displayName = match[2].trim()
+    if (!AGENT_MODEL_ID_PATTERN.test(id) || seen.has(id)) continue
+    seen.add(id)
+    const pool = agyModelPool(id)
+    options.push({
+      id,
+      displayName: displayName || id,
+      group: pool === 'gemini' ? 'Gemini 系列' : 'Claude / GPT 系列',
+      pool,
+    })
+  }
+  return options
+}
+
+export function resolveAgySessionModel(payload: unknown) {
+  const data = payload as { configOptions?: unknown; models?: { currentModelId?: unknown } } | null
+  const options: unknown[] = Array.isArray(data?.configOptions) ? data.configOptions : []
+  function option(id: string) {
+    return options.find((o) => o && typeof o === 'object' && 'id' in o && o.id === id) as
+      | { type?: unknown; currentValue?: unknown }
+      | undefined
+  }
+  const clean = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  const value = (id: string) => {
+    const item = option(id)
+    return item?.type === 'select' ? clean(item.currentValue) : ''
+  }
+  const baseModel = value('model')
+  const thoughtLevel = value('thought_level')
+  const currentModelId = clean(data?.models?.currentModelId)
+  const compositeModel = baseModel && thoughtLevel ? baseModel + '-' + thoughtLevel : baseModel
+  const hasModelOption = !!option('model')
+  const effectiveModel = hasModelOption ? compositeModel : currentModelId
+  return {
+    baseModel,
+    thoughtLevel,
+    currentModelId,
+    compositeModel,
+    effectiveModel,
+    hasModelOption,
+    hasModeOption: !!option('mode'),
+    mode: value('mode'),
+    invalidLevel: !!option('thought_level') && !thoughtLevel,
+  }
+}
+
+/** A resumed session reports its last choice, not the tool default. Only new sessions establish it. */
+export class AgySessionConfig {
+  private toolDefaultModelId = ''
+  private hasModelOverride = false
+  reset() {
+    this.toolDefaultModelId = ''
+    this.hasModelOverride = false
+  }
+  async apply(
+    agent: ClientConnection['agent'],
+    sessionId: string,
+    opened: unknown,
+    created: boolean,
+    modelId?: string,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted()
+    let current = resolveAgySessionModel(opened)
+    if (created) this.toolDefaultModelId = current.effectiveModel
+    const set = async (configId: string, value: string) => {
+      const result = await agent.request('session/set_config_option', {
+        sessionId,
+        configId,
+        value,
+      })
+      signal?.throwIfAborted()
+      return resolveAgySessionModel(result)
+    }
+    if (current.hasModeOption && current.mode !== 'default') {
+      const updated = await set('mode', 'default')
+      if (updated.mode !== 'default') throw Error('agy 未接受默认权限模式，已停止本轮')
+      if (updated.hasModelOption || updated.currentModelId) current = updated
+    }
+    const requested = modelId?.trim()
+    const target = requested || (!created && this.hasModelOverride ? this.toolDefaultModelId : '')
+    if (target && (target !== current.effectiveModel || current.invalidLevel)) {
+      current = await set('model', target).catch(() => {
+        signal?.throwIfAborted()
+        throw Error('切换 agy 模型失败（' + target + '），可改选其他模型或恢复“跟随工具默认”。')
+      })
+      if (current.hasModeOption && current.mode !== 'default')
+        throw Error('agy 未接受默认权限模式，已停止本轮')
+      if (
+        current.invalidLevel ||
+        (current.effectiveModel !== target && current.baseModel !== target)
+      )
+        throw Error('agy 未接受所选模型（' + target + '），请改选其他模型或恢复“跟随工具默认”。')
+    }
+    this.hasModelOverride = !!requested
+    return current.effectiveModel
+  }
+}
+
+export function acpAccessError(error: unknown, label: string, loginHint: string) {
+  const reason = error instanceof Error ? error.message : String(error)
+  const code = (error as { code?: unknown } | null)?.code
+  if (code === -32800 || /cancelled|canceled|已取消/i.test(reason))
+    return Error(label + ' 已取消，请重新发送')
+  if (code === -32000 || /sign in|auth|login|未登录|\b401\b/i.test(reason))
+    return Error(label + ' 未登录' + (/\b401\b/.test(reason) ? '（401）' : '') + '。' + loginHint)
+  return undefined
+}
+
+export function classifyAcpSessionOpenError(
+  error: unknown,
+  mode: 'new' | 'resume',
+  label: string,
+  loginHint: string,
+) {
+  const reason = error instanceof Error ? error.message : String(error)
+  const code = (error as { code?: unknown } | null)?.code
+  const access = acpAccessError(error, label, loginHint)
+  if (access) return access
+  if (code === -32002 || /session.*not found|unknown session|invalid session|expired/i.test(reason))
+    return Error('原 ' + label + ' 会话不存在或已过期，已保留历史，可切换算力位或新建会话继续')
+  const retained = mode === 'resume' ? '，原会话已保留' : ''
+  if (/timeout|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|ECONNRESET|proxy|\b50[234]\b/i.test(reason))
+    return Error(label + ' 连接或网络异常' + retained + '，请检查网络后重试')
+  if (/已退出|process exited/i.test(reason)) {
+    const detail = reason.match(/\b(?:code=\d{1,4}|signal=SIG[A-Z]{2,8})\b/)?.[0]
+    return Error(
+      label + ' 进程异常退出' + (detail ? '（' + detail + '）' : '') + retained + '，请稍后重试',
+    )
+  }
+  return Error(
+    label +
+      (mode === 'resume'
+        ? ' 原生会话恢复失败，已保留历史，可切换算力位或新建会话继续'
+        : ' 原生会话创建失败，请检查登录和运行环境'),
+  )
+}
+
+function terminateAcp(child: ChildProcessWithoutNullStreams, detached = false) {
+  if (detached && child.pid) {
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+      return
+    } catch {
+      /* group already exited */
+    }
+  }
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+}
+
+async function waitForExit(child: ChildProcessWithoutNullStreams) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  await Promise.race([
+    new Promise<void>((resolve) => child.once('exit', () => resolve())),
+    delay(2000, undefined, { ref: false }),
+  ])
 }
 
 export interface AcpConnection {
@@ -176,10 +370,12 @@ export async function connectAcp(
   },
   options: {
     /** Own process group, so a cancelled turn also ends the commands it started. */
+    signal?: AbortSignal
     detached?: boolean
     environment?: NodeJS.ProcessEnv
   } = {},
 ): Promise<AcpConnection> {
+  options.signal?.throwIfAborted()
   const launch = guardAgentCommand(executable, profile.args)
   const child = spawn(launch.command, launch.args, {
     cwd,
@@ -188,11 +384,7 @@ export async function connectAcp(
     detached: options.detached ?? false,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
-  let stderr = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (chunk: string) => {
-    stderr = `${stderr}${chunk}`.slice(-8_192)
-  })
+  child.stderr.resume()
   // Writes can race the exit; the exit handler reports the failure.
   child.stdin.on('error', () => {})
   const app = client({ name: 'cclink-studio' })
@@ -210,14 +402,13 @@ export async function connectAcp(
   }
   child.once('error', exited)
   child.once('exit', (code, signal) =>
-    exited(
-      new Error(
-        `${profile.label} 已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${
-          stderr.trim() ? `: ${stderr.trim().slice(-400)}` : ''
-        }`,
-      ),
-    ),
+    exited(Error(profile.label + ' 已退出（code=' + code + ', signal=' + signal + '）')),
   )
+  const abort = () => {
+    connection.close(Error('ACP 已取消'))
+    terminateAcp(child, options.detached)
+  }
+  options.signal?.addEventListener('abort', abort, { once: true })
   try {
     const initialized = await connection.agent.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
@@ -240,8 +431,11 @@ export async function connectAcp(
     return { child, connection }
   } catch (error) {
     connection.close(error)
-    if (!child.killed) child.kill()
-    throw error
+    terminateAcp(child, options.detached)
+    await waitForExit(child)
+    throw sanitizedAgentError(error)
+  } finally {
+    options.signal?.removeEventListener('abort', abort)
   }
 }
 
@@ -273,12 +467,16 @@ export class LocalAcpBackend implements IAgentBackend {
   private child: ChildProcessWithoutNullStreams | null = null
   private connection: ClientConnection | null = null
   private sessionId: string | null = null
-  private sessionAttached = false
+  private configuration = new AgySessionConfig()
+  private activeModel = ''
   private currentPrompt: Promise<unknown> | null = null
   private currentText = ''
   private violation: string | null = null
   private turnRevision = 0
   private destroyed = false
+  private temporary?: string
+  private lifetime = new AbortController()
+  private sending = false
   private startPromise: Promise<void> | null = null
   private workspace: string | null = null
 
@@ -293,28 +491,39 @@ export class LocalAcpBackend implements IAgentBackend {
   }
 
   async start(): Promise<void> {
+    if (this.closing) await this.closing
+    if (this.destroyed) throw Error(this.label + ' 已销毁')
     if (this.connection) return
     if (this.startPromise) return this.startPromise
-    this.startPromise = this.startProcess().finally(() => {
-      this.startPromise = null
-    })
+    if (this.lifetime.signal.aborted) this.lifetime = new AbortController()
+    this.startPromise = this.startProcess(this.lifetime.signal)
+      .catch(async (error) => {
+        await this.closeProcess()
+        throw sanitizedAgentError(error)
+      })
+      .finally(() => {
+        this.startPromise = null
+      })
     return this.startPromise
   }
 
   async sendMessage(message: string, options?: AgentSendOptions): Promise<void> {
-    if (this.currentPrompt) throw new Error(`${this.label} 正在响应中`)
+    if (this.sending) throw new Error(`${this.label} 正在响应中`)
     if (
       !this.options.delegation &&
       !(options?.disableBuiltinTools && options.allowedTools?.length === 0)
     )
       throw new Error(`${this.label} 目前只用于 Bot 的纯文本步骤，不能执行带工具的任务`)
     if (options?.images?.length) throw new Error(`${this.label} 的纯文本步骤不接受图片`)
+    this.sending = true
     const turnRevision = ++this.turnRevision
     this.currentText = ''
     this.violation = null
     try {
       await this.start()
-      const sessionId = await this.ensureSession()
+      if (this.destroyed || turnRevision !== this.turnRevision) return
+      const sessionId = await this.ensureSession(this.lifetime.signal, options?.modelId)
+      if (this.destroyed || turnRevision !== this.turnRevision) return
       const promptText = options?.studioInstructions
         ? [
             'CCLink Studio 工作台提示：',
@@ -332,6 +541,7 @@ export class LocalAcpBackend implements IAgentBackend {
       const result = await prompt
       if (turnRevision !== this.turnRevision) return
       if (this.violation) throw new Error(this.violation)
+      if (result.stopReason === 'cancelled') throw Error(this.label + ' 已取消')
       this.emit('complete', {
         protocol: 'studio-agent-event-v1',
         event: {
@@ -347,15 +557,20 @@ export class LocalAcpBackend implements IAgentBackend {
       })
     } catch (error) {
       if (turnRevision !== this.turnRevision) return
+      const failure =
+        acpAccessError(error, this.label, this.options.profile.loginHint) ??
+        sanitizedAgentError(error)
       if (this.currentPrompt) {
         this.emit('error', {
           protocol: 'studio-agent-event-v1',
           code: 'acp_prompt_failed',
-          message: this.errorMessage(error),
+          message: failure.message,
         })
       }
-      throw error
+      throw failure
     } finally {
+      await this.closeProcess()
+      this.sending = false
       if (turnRevision === this.turnRevision) {
         this.currentPrompt = null
         this.currentText = ''
@@ -365,12 +580,39 @@ export class LocalAcpBackend implements IAgentBackend {
 
   async abort(): Promise<void> {
     this.turnRevision += 1
-    if (this.connection && this.sessionId && this.currentPrompt) {
-      await this.connection.agent
+    this.lifetime.abort()
+    if (this.sessionId && this.currentPrompt)
+      void this.connection?.agent
         .notify('session/cancel', { sessionId: this.sessionId })
-        .catch(() => undefined)
-    }
+        .catch(() => {})
+    this.connection?.close(Error('ACP 已取消'))
     this.currentPrompt = null
+    await this.startPromise?.catch(() => {})
+    await this.closeProcess()
+  }
+
+  private closing?: Promise<void>
+  private closeProcess() {
+    return (this.closing ??= this.drainProcess().finally(() => {
+      this.closing = undefined
+    }))
+  }
+  private async drainProcess() {
+    const { child, connection, temporary } = this
+    this.child = null
+    this.connection = null
+    this.temporary = undefined
+    if (connection && this.sessionId && !this.lifetime.signal.aborted)
+      await Promise.race([
+        connection.agent.request('session/close', { sessionId: this.sessionId }).catch(() => {}),
+        delay(500, undefined, { ref: false }),
+      ])
+    connection?.close()
+    if (child) {
+      terminateAcp(child, true)
+      await waitForExit(child)
+    }
+    if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
   }
 
   getStatus(): AgentBackendStatus {
@@ -378,9 +620,9 @@ export class LocalAcpBackend implements IAgentBackend {
   }
 
   resetSession(): void {
+    this.configuration.reset()
     const previousSessionId = this.sessionId
     this.sessionId = null
-    this.sessionAttached = false
     if (this.connection && previousSessionId) {
       void this.connection.agent
         .request('session/close', { sessionId: previousSessionId })
@@ -394,24 +636,13 @@ export class LocalAcpBackend implements IAgentBackend {
 
   setSessionId(sessionId: string | null): void {
     if (this.sessionId === sessionId) return
+    this.configuration.reset()
     this.sessionId = sessionId
-    this.sessionAttached = false
   }
 
   async destroy(): Promise<void> {
     this.destroyed = true
     await this.abort()
-    const connection = this.connection
-    const child = this.child
-    this.connection = null
-    this.child = null
-    if (connection && this.sessionId) {
-      await connection.agent
-        .request('session/close', { sessionId: this.sessionId })
-        .catch(() => undefined)
-    }
-    connection?.close()
-    if (child && !child.killed) child.kill()
     this.eventHandler = null
     if (!this.options.delegation && this.workspace) {
       await rm(this.workspace, { recursive: true, force: true }).catch(() => {})
@@ -427,63 +658,60 @@ export class LocalAcpBackend implements IAgentBackend {
     return this.workspace
   }
 
-  private async startProcess(): Promise<void> {
+  private async startProcess(signal: AbortSignal): Promise<void> {
     const profile = this.options.profile
     const executable = await (
       this.options.resolveExecutable ?? (() => resolveAcpExecutable(profile))
     )()
+    signal.throwIfAborted()
     if (!executable) throw new Error(`未找到 ${profile.executableName}；${profile.loginHint}`)
     const cwd = await this.workspaceDir()
-    const { child, connection } = await connectAcp(profile, executable, cwd, {
-      onPermission: (params) => this.handlePermission(params),
-      onUpdate: (params) => this.handleSessionUpdate(params),
-      onExit: () => this.handleProcessExit(),
-    })
+    signal.throwIfAborted()
+    this.temporary = await mkdtemp(join(tmpdir(), 'agy-acp-'))
+    const { child, connection } = await connectAcp(
+      profile,
+      executable,
+      cwd,
+      {
+        onPermission: (params) => this.handlePermission(params),
+        onUpdate: (params) => this.handleSessionUpdate(params),
+        onExit: () => {},
+      },
+      { signal, detached: true, environment: { TMPDIR: this.temporary } },
+    )
     this.child = child
     this.connection = connection
+    signal.throwIfAborted()
   }
 
-  private async ensureSession(): Promise<string> {
-    if (!this.connection) throw new Error(`${this.label} 连接未就绪`)
+  private async ensureSession(signal: AbortSignal, modelId?: string): Promise<string> {
+    if (!this.connection) throw new Error(this.label + ' 连接未就绪')
+    const { agent } = this.connection
     const cwd = await this.workspaceDir()
-    if (this.sessionId && !this.sessionAttached) {
-      try {
-        await this.connection.agent.request('session/resume', {
-          sessionId: this.sessionId,
-          cwd,
-          mcpServers: [],
-        })
-        this.sessionAttached = true
-        this.emitSession(this.sessionId, 'resumed')
-        return this.sessionId
-      } catch {
-        this.sessionId = null
-        this.sessionAttached = false
-        this.emit('stream', {
-          protocol: 'studio-agent-event-v1',
-          event: {
-            type: 'notice',
-            text: `原 ${this.label} 会话无法恢复，已保留历史并建立新会话。`,
-          },
-        })
-      }
+    const previous = this.sessionId
+    signal.throwIfAborted()
+    const opened = await (
+      previous
+        ? agent.request('session/resume', { sessionId: previous, cwd, mcpServers: [] })
+        : agent.request('session/new', { cwd, mcpServers: [] })
+    ).catch((error) => {
+      signal.throwIfAborted()
+      throw classifyAcpSessionOpenError(
+        error,
+        previous ? 'resume' : 'new',
+        this.label,
+        this.options.profile.loginHint,
+      )
+    })
+    const id = previous ?? (opened && 'sessionId' in opened ? String(opened.sessionId) : '')
+    if (!id) throw Error('agy 会话标识无效')
+    this.activeModel = await this.configuration.apply(agent, id, opened, !previous, modelId, signal)
+    signal.throwIfAborted()
+    if (opened) {
+      this.sessionId = id
+      this.emitSession(id, previous ? 'resumed' : 'created')
     }
-    if (!this.sessionId) {
-      const session = await this.connection.agent
-        .request('session/new', { cwd, mcpServers: [] })
-        .catch((error: unknown) => {
-          const text = this.errorMessage(error)
-          throw new Error(
-            /sign in|auth|login|unauthenticated/i.test(text)
-              ? `${this.label} 未登录：${this.options.profile.loginHint}`
-              : text,
-          )
-        })
-      this.sessionId = session.sessionId
-      this.sessionAttached = true
-      this.emitSession(session.sessionId, 'created')
-    }
-    return this.sessionId
+    return id
   }
 
   /** Text-only turns never grant a tool; project delegation decides per ADR 0047. */
@@ -544,7 +772,7 @@ export class LocalAcpBackend implements IAgentBackend {
     if (notification.sessionId !== this.sessionId) return
     const update = notification.update
     if (update.sessionUpdate === 'usage_update') {
-      const snapshot = acpContextUsageSnapshot(update, null)
+      const snapshot = acpContextUsageSnapshot(update, this.activeModel || null)
       if (snapshot) {
         this.emit('system', {
           type: 'system',
@@ -619,17 +847,6 @@ export class LocalAcpBackend implements IAgentBackend {
       protocol: 'studio-agent-event-v1',
       event: { type: 'session', sessionId, state },
     })
-  }
-
-  private handleProcessExit(): void {
-    if (this.destroyed || !this.connection) return
-    this.connection = null
-    this.child = null
-    this.sessionAttached = false
-  }
-
-  private errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error)
   }
 
   private emit(type: 'stream' | 'complete' | 'error' | 'system', data: unknown): void {

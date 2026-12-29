@@ -1,4 +1,5 @@
 // Exercise the Studio Git import UI against a disposable local origin. No network or accounts.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -69,7 +70,7 @@ try {
   await panel.waitFor({ state: 'hidden' })
   assert.equal(git(project, 'rev-parse', 'HEAD'), git(origin, 'rev-parse', 'HEAD'))
   assert.equal(git(project, 'remote', 'get-url', 'origin'), origin)
-  await click('后台')
+  await selectCapability(page, '后台')
   const tasks = page.locator('.hosting-tasks')
   const article = (name) => tasks.getByRole('article', { name, exact: true })
   const delivery = article('交付资料检查')
@@ -98,7 +99,7 @@ try {
       .locator('.project-strip-item[data-project-path="' + path + '"][aria-current="page"]')
       .first()
       .waitFor()
-    await click('后台')
+    await selectCapability(page, '后台')
     await tasks.getByText('添加托管').waitFor()
   }
   for (let n = 0; n < 180; n++) {

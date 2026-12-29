@@ -1,3 +1,4 @@
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -110,21 +111,21 @@ try {
     await page.locator('.project-strip-spaces button').nth(2).click()
     if (first && !shared) {
       await page.locator('.project-hub').getByText('选择汇总目录').waitFor()
-      await page.locator('[data-capability="hub:projects"]').click()
+      await selectCapability(page, '项目')
       await page.locator('.pj-doc .tiptap[contenteditable=true]').first().waitFor()
-      await page.locator('[data-capability="hub:home"]').click()
+      await selectCapability(page, '默认能力')
     }
     if (first) {
       await session.pickDirectory(source)
       await page.locator('.project-hub').getByText('选择汇总目录').click()
     }
-    const tile = (id) => page.locator('[data-capability="hub:' + id + '"]')
+    const current = () => page.locator('.hub-tools .activity-nav-current').innerText()
     if (first) {
       await page.locator('.hub-card').first().waitFor()
-      assert.equal(await tile('home').getAttribute('aria-pressed'), 'true')
+      assert.equal(await current(), '默认能力')
       assert.equal(await page.locator('.hub-nav .diary-calendar:visible').count(), 0)
     }
-    await tile('projects').click()
+    await selectCapability(page, '项目')
     if (unavailable) {
       await page.locator('.pj-message').filter({ hasText: '已绑定的汇总来源' }).waitFor()
       assert.equal(await page.locator('.pj-doc .tiptap').count(), 0)
@@ -137,8 +138,8 @@ try {
       await page.locator('.pj-page').innerText(),
       /转换预览|沿用这份内容|从空白开始/,
     )
-    assert.equal(await tile('projects').getAttribute('aria-pressed'), 'true')
-    assert.equal(await tile('home').getAttribute('aria-pressed'), 'false')
+    assert.equal(await current(), '项目')
+    assert.notEqual(await current(), '默认能力')
     // Verify the actual center tabs, not just the active icon in the sidebar.
     const strip = page.locator('[data-workbench-tab-id]:visible')
     const homeTab = strip.filter({ hasText: /^首页$/ })
@@ -162,13 +163,13 @@ try {
       0,
     )
     if (first) {
-      await tile('projects').click()
+      await selectCapability(page, '项目')
       assert.equal(await journalTab.count(), 1)
       await homeTab.click()
       await page.locator('.hub-card').first().waitFor()
       assert.equal(await page.locator('.hub-board-head h1').innerText(), '研发总览')
-      assert.equal(await tile('home').getAttribute('aria-pressed'), 'true')
-      assert.equal(await tile('projects').getAttribute('aria-pressed'), 'false')
+      assert.equal(await current(), '默认能力')
+      assert.notEqual(await current(), '项目')
       assert.equal(
         await page.locator('.pj-page:visible,.hub-nav .diary-calendar:visible').count(),
         0,
@@ -177,11 +178,11 @@ try {
         await page.screenshot({ path: process.env.HUB_HOME_SHOT, scale: 'css' })
       await journalTab.click()
       await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
-      assert.equal(await tile('projects').getAttribute('aria-pressed'), 'true')
-      await tile('home').click()
+      assert.equal(await current(), '项目')
+      await selectCapability(page, '默认能力')
       await page.locator('.hub-card').first().waitFor()
       assert.equal(await homeTab.getAttribute('aria-selected'), 'true')
-      await tile('projects').click()
+      await selectCapability(page, '项目')
       await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
       assert.equal(await homeTab.count(), 1)
       assert.equal(await journalTab.count(), 1)
@@ -189,7 +190,7 @@ try {
       await page.locator('.hub-card').first().waitFor()
       assert.equal(await homeTab.getAttribute('aria-selected'), 'true')
       assert.equal(await journalTab.count(), 0)
-      await tile('projects').click()
+      await selectCapability(page, '项目')
       await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
       assert.equal(await journalTab.getAttribute('aria-selected'), 'true')
     }
@@ -202,8 +203,8 @@ try {
       .filter({ has: page.locator('table') })
       .first()
 
-  const projects = () => page.locator('[data-capability="hub:projects"]')
-  const home = () => page.locator('[data-capability="hub:home"]')
+  const projects = () => selectCapability(page, '项目')
+  const home = () => selectCapability(page, '默认能力')
   const calls = () => session.app.evaluate(() => globalThis.panoramaCalls)
   const workspace = await page.evaluate(
     async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).hub.workspacePath,
@@ -262,10 +263,10 @@ try {
     await page.keyboard.insertText(text)
   }
   await enterCell(plan)
-  await home().click()
+  await home()
   await page.locator('.hub-card').first().waitFor()
   await page.locator('.hub-board-head h1').waitFor()
-  await projects().click()
+  await projects()
   await editor().getByText(plan, { exact: false }).first().waitFor()
   assert.equal(await page.locator('.hub-tree:visible').count(), 0)
   await editor()
@@ -306,9 +307,9 @@ try {
   await page.getByRole('menuitem', { name: '今日工作' }).click()
   await page.locator('.pj-queue').filter({ hasText: plan }).first().waitFor()
   if (shared) {
-    await home().click()
+    await home()
     await page.locator('.hub-card').first().waitFor()
-    await projects().click()
+    await projects()
     await editor().waitFor({ state: 'visible', timeout: 3000 })
   } else await click('‹ 返回正文')
   await page.locator('.pj-doc button[aria-label="更多"]').click()
@@ -405,10 +406,10 @@ try {
     await page.locator('.pj-doc button[aria-label="更多"]').click()
     await page.getByRole('menuitem', { name: '重新读取提交' }).click()
     for (let i = 0; i < 40 && (await calls()).length < 2; i++) await page.waitForTimeout(50)
-    await home().click()
+    await home()
     await page.locator('.hub-card').first().waitFor()
     await session.app.evaluate(() => globalThis.releaseJournalRead())
-    await projects().click()
+    await projects()
     await click('查看更新依据')
     await page.locator('.pj-commit').filter({ hasText: '实测记录 d' }).waitFor()
     assert.ok(!(await readFile(md, 'utf8')).includes('实测记录 d'))
@@ -450,10 +451,10 @@ try {
       tomorrow + '.md',
     )
     const lastSaved = await readFile(md, 'utf8')
-    await home().click()
+    await home()
     await page.locator('.hub-card').first().waitFor()
     await page.clock.install({ time: new Date(midnight - 10000) })
-    await projects().click()
+    await projects()
     await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
     await mkdir(join(nextFile, '..'), { recursive: true })
     await writeFile(nextFile, Buffer.from([255]), { flag: 'wx' })

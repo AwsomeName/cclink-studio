@@ -1,3 +1,4 @@
+import { selectCapability, pinnedNames } from './sidebar-entry-lib.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -30,18 +31,18 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   const reports = join(space, '科技日报', year, month)
   await mkdir(reports, { recursive: true })
   await writeFile(join(reports, month + day + '.md'), '# 空间日报测试\n', { flag: 'wx' })
-  const nav = page.locator('.activity-grid[aria-label="项目功能"]').first()
+  const nav = page.locator('.activity-nav').first()
   let homeEdited = false
   const toggle = page.getByRole('switch', { name: '使用我的 Git 代码' })
   const apply = async (target = '今天') => {
     await page.locator('.space-permission input').check()
     await page.locator('.space-confirm button.primary').click()
     await page.locator('.space-permission').waitFor({ state: 'hidden' })
-    if (target) await nav.getByRole('button', { name: target, exact: true }).click()
+    if (target) await selectCapability(page, target)
     else await page.getByRole('tab', { name: '项目首页' }).first().click()
   }
   const select = async (name) => {
-    await nav.getByRole('button', { name, exact: true }).click()
+    await selectCapability(page, name)
     if (surfaces[name])
       await page
         .locator('.personal-diary-home ' + surfaces[name])
@@ -363,7 +364,7 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   await click('预览修改')
   await page.locator('.space-permission').filter({ hasText: '定制页面 · 财务。' }).waitFor()
   await apply()
-  await nav.getByRole('button', { name: '财务', exact: true }).click()
+  await selectCapability(page, '财务')
   await waitGuest('个人账本')
   for (const other of ['健康', '饮食', '心理']) {
     await select(other)
@@ -414,15 +415,12 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   await waitGuest('学生名单')
   await guest("document.querySelector('main button').click()")
   await waitGuest('课程清单')
-  assert.equal(await nav.getByRole('button', { name: '课程', exact: true }).count(), 0)
+  assert(!(await pinnedNames(page)).includes('课程'))
   await apply('学生')
   await waitGuest('学生名单')
   await guest("document.querySelector('main button').click()")
   await waitGuest('课程清单')
-  assert.equal(
-    await nav.getByRole('button', { name: '课程', exact: true }).getAttribute('aria-current'),
-    'page',
-  )
+  assert.equal(await page.locator('.activity-nav-current').innerText(), '课程')
   assert.equal(
     await guest(
       "fetch('/navigate',{method:'POST',body:JSON.stringify('个性化')}).then(r=>r.status)",

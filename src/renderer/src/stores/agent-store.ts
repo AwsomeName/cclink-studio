@@ -1,3 +1,5 @@
+import { pendingConversationSends } from '../features/agent-conversations/conversation-run-controller'
+import { unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
 import {
   switchProductComposer,
   type ProductContext,
@@ -491,6 +493,59 @@ function appendUserMessage(conversation: AgentConversationState, message: AgentM
   }
 }
 
+function contextBoundary(note: string, timestamp = Date.now()): AgentMessage {
+  return {
+    id: 'workspace-binding-' + timestamp,
+    role: 'system',
+    rawText: note,
+    content: [{ type: 'text', text: note }],
+    timestamp,
+  }
+}
+
+function insertResetBoundary(chat: AgentConversationState, runId: string, startedAt?: number) {
+  const id = 'workspace-binding-reset-' + runId
+  if (chat.messages.some((m) => m.id === id)) return chat
+  // Both direct and queued submissions append the user message before beginRun.
+  // A late projection may already have the reply and tool blocks after it.
+  const messages = [...chat.messages]
+  const index =
+    chat.activeImageDraft?.runId === runId
+      ? messages.findIndex((m) => m.id === chat.activeImageDraft?.messageId)
+      : chat.lastRunId === runId && startedAt != null
+        ? messages.findLastIndex(
+            (m) => m.timestamp < startedAt || (m.timestamp === startedAt && m.role === 'user'),
+          )
+        : -1
+  const trigger = messages[index]
+  messages.splice(trigger?.role === 'user' && !trigger.supplement ? index : messages.length, 0, {
+    ...contextBoundary('本轮已重置原生会话，此前的上下文不再续用。', startedAt),
+    id,
+  })
+  return { ...chat, contextUsage: null, messages }
+}
+
+function projectReset(chat: AgentConversationState, status: AgentStatus | AgentRuntimeRunRecord) {
+  if (!ordinaryAgentChat(chat.id)) return
+  const boundary = status.contextBoundary
+  if (!boundary) {
+    if ('contextReset' in status && status.contextReset)
+      return insertResetBoundary(chat, status.runId, status.startedAt)
+    return
+  }
+  if (boundary.workspaceKey !== conversationWorkspaceKey(chat)) return
+  chat = insertResetBoundary(chat, boundary.runId, boundary.startedAt)
+  const binding = chat.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+  const key = binding.kind === 'acp' ? 'acp:' + binding.implementationId : binding.kind
+  const matches = key === boundary.runtimeBindingKey
+  const sessionId = matches ? boundary.sessionId : null
+  const sessionCompatibilityFingerprint = matches ? boundary.sessionCompatibilityFingerprint : null
+  return chat.sessionId === sessionId &&
+    (chat.sessionCompatibilityFingerprint ?? null) === sessionCompatibilityFingerprint
+    ? chat
+    : { ...chat, sessionId, sessionCompatibilityFingerprint }
+}
+
 function updateConversation(
   state: AgentState,
   conversationId: string | undefined,
@@ -527,15 +582,16 @@ function updateConversation(
     (next.lastRunTerminalReason ||
       (replacedRun && next.contextCompaction === current.contextCompaction))
   ) {
+    const cancelled = !replacedRun && next.runStatus === 'cancelled'
     const completed =
       !replacedRun && next.runStatus === 'completed' && next.contextCompaction.trigger === 'manual'
     next = {
       ...next,
       contextCompaction: {
         ...next.contextCompaction,
-        status: completed ? 'completed' : 'failed',
-        error: completed ? null : '压缩未收到完成结果，可重新压缩或继续发送消息',
-        errorCode: completed ? null : 'context_compaction_failed',
+        status: cancelled ? 'idle' : completed ? 'completed' : 'failed',
+        error: cancelled || completed ? null : '压缩未收到完成结果，可重新压缩或继续发送消息',
+        errorCode: cancelled || completed ? null : 'context_compaction_failed',
         updatedAt: next.updatedAt,
       },
     }
@@ -2139,28 +2195,42 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  addSystemMessage: (content, conversationId, options) =>
+  addSystemMessage: (content, conversationId, options) => {
+    if (options?.origin !== 'review') content = unwrapRemoteIpcErrorMessage(content)
     set((state) =>
-      updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
-        messages: [
-          ...conversation.messages,
-          {
-            id: `${options?.origin ?? 'system'}-${crypto.randomUUID()}`,
-            role: 'system' as const,
-            content: [{ type: 'text' as const, text: content }],
-            rawText: content,
-            timestamp: Date.now(),
-            ...(options?.remedy ? { remedy: options.remedy } : {}),
-            ...(options?.browserFailureRunId
-              ? { browserFailureRunId: options.browserFailureRunId }
-              : {}),
-          },
-        ],
-        updatedAt: Date.now(),
-      })),
-    ),
-
+      updateConversation(state, conversationId, (conversation) => {
+        // Only a pending send knows the receipt's runId. External announcements
+        // without that identity must not replace a previous run's failure.
+        const fallback =
+          content.startsWith('任务失败: ') && conversation.runStatus === 'failed'
+            ? conversation.lastRunId
+            : null
+        const receipt = content.startsWith('发送失败: ')
+          ? pendingConversationSends().find((p) => p.conversationId === conversation.id)?.runId
+          : undefined
+        const index = receipt
+          ? conversation.messages.findLastIndex((m) => m.id === 'system-run-failure-' + receipt)
+          : -1
+        const message: AgentMessage = {
+          id: fallback
+            ? 'system-run-failure-' + fallback
+            : (options?.origin ?? 'system') + '-' + crypto.randomUUID(),
+          role: 'system',
+          content: [{ type: 'text', text: content }],
+          rawText: content,
+          timestamp: Date.now(),
+          ...(options?.remedy ? { remedy: options.remedy } : {}),
+          ...(options?.browserFailureRunId
+            ? { browserFailureRunId: options.browserFailureRunId }
+            : {}),
+        }
+        const messages = [...conversation.messages]
+        if (index >= 0) messages[index] = message
+        else messages.push(message)
+        return { ...conversation, messages, updatedAt: message.timestamp }
+      }),
+    )
+  },
   beginRun: (
     conversationId,
     supplementContextKey,
@@ -2264,7 +2334,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         streamingMessageId: messageId,
         loading: true,
         backendState: 'streaming' as AgentBackendState,
-        runStatus: 'running',
+        runStatus:
+          conversation.runStatus === 'cancelling' && (!runId || runId === conversation.activeRunId)
+            ? 'cancelling'
+            : 'running',
         activeRunId: runId ?? conversation.activeRunId ?? null,
         lastRunEventAt: Date.now(),
         updatedAt: Date.now(),
@@ -2397,11 +2470,34 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             (previousStart != null && record.startedAt < previousStart)
           )
             return conversation
-        } else if (record.status === 'running' && conversation.runStatus === 'cancelling') {
+        } else if (
+          record.status === 'running' &&
+          conversation.runStatus === 'cancelling' &&
+          record.errorCode !== 'abort_failed'
+        ) {
           return conversation
         }
         const now = Date.now()
+        conversation = projectReset(conversation, record) ?? conversation
         if (record.status === 'running' || record.status === 'cancelling') {
+          if (
+            record.errorCode === 'abort_failed' &&
+            record.errorMessage &&
+            conversation.runStatus === 'cancelling'
+          )
+            conversation = {
+              ...conversation,
+              messages: [
+                ...conversation.messages,
+                {
+                  id: 'system-' + crypto.randomUUID(),
+                  role: 'system',
+                  content: [{ type: 'text', text: record.errorMessage }],
+                  rawText: record.errorMessage,
+                  timestamp: now,
+                },
+              ],
+            }
           return {
             ...conversation,
             loading: true,
@@ -2420,6 +2516,32 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         }
         const failed = record.status === 'failed'
         const interrupted = failed && record.errorCode === 'runtime_owner_lost'
+        // A reloaded page no longer has the controller that owns the invoke
+        // receipt. Recover only an unaccepted user turn, never a partial reply.
+        if (
+          failed &&
+          record.startRejected === true &&
+          !conversation.streamingMessageId &&
+          conversation.lastRunConfigurationReceipt?.runId !== record.runId &&
+          ordinaryAgentChat(conversation.id) &&
+          conversation.contextCompaction.status !== 'compacting' &&
+          !conversation.activeImageDraft &&
+          !conversation.input &&
+          !conversation.pendingImages?.length &&
+          !conversation.productContext &&
+          !conversation.queuedMessageDispatchId &&
+          !pendingConversationSends().some(
+            (p) => p.conversationId === conversation.id && p.runId === record.runId,
+          )
+        ) {
+          const last = conversation.messages.findLast((m) => m.role !== 'system')
+          if (
+            last?.role === 'user' &&
+            !last.delegationLinks &&
+            !conversation.queuedMessages?.some((m) => m.content === last.rawText)
+          )
+            conversation = { ...conversation, input: last.rawText }
+        }
         if (failed) conversation = recoverFailedImageDraft(conversation, record.runId)
         return {
           ...conversation,
@@ -2538,7 +2660,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   setSessionId: (sessionId, conversationId, sessionCompatibilityFingerprint) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
+        ...(sessionId === null &&
+        sessionCompatibilityFingerprint === null &&
+        conversation.activeRunId &&
+        ordinaryAgentChat(conversation.id)
+          ? insertResetBoundary(
+              conversation,
+              conversation.activeRunId,
+              conversation.lastRunStartedAt,
+            )
+          : conversation),
         sessionId,
         sessionCompatibilityFingerprint: sessionId
           ? (sessionCompatibilityFingerprint ??
@@ -2562,7 +2693,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        contextUsage,
+        contextUsage:
+          contextUsage &&
+          conversation.contextUsage &&
+          contextUsage.capturedAt < conversation.contextUsage.capturedAt
+            ? conversation.contextUsage
+            : contextUsage,
         updatedAt: Date.now(),
       })),
     ),
@@ -2598,6 +2734,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         contextCompaction: {
           ...conversation.contextCompaction,
           ...update,
+          ...(update.error ? { error: unwrapRemoteIpcErrorMessage(update.error) } : {}),
           ...(update.status && update.status !== 'failed' ? { errorCode: null } : {}),
           updatedAt: update.updatedAt ?? Date.now(),
         },
@@ -2614,6 +2751,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         const now = Date.now()
         return {
           ...conversation,
+          // The compaction controller supplies the exact rejected run before
+          // adding the operation-specific error. Never match by message text.
+          ...(!success && runId && error
+            ? {
+                messages: conversation.messages.filter(
+                  (m) => m.id !== 'system-run-failure-' + runId,
+                ),
+              }
+            : {}),
+          loading: false,
+          streamingMessageId: null,
+          backendState: success ? 'connected' : 'error',
           runStatus: success ? 'completed' : 'failed',
           activeRunId: null,
           lastRunEventAt: now,
@@ -2621,7 +2770,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           contextCompaction: {
             ...conversation.contextCompaction,
             status: success ? 'completed' : 'failed',
-            error: error ?? null,
+            error: error ? unwrapRemoteIpcErrorMessage(error) : null,
             ...(success ? { errorCode: null } : {}),
             updatedAt: now,
           },
@@ -2642,7 +2791,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   reconcileRuntimeStatus: (status, conversationId) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
-        const runtimeSession = resolveRuntimeSession(conversation, status)
+        const projected = projectReset(conversation, status)
+        const { sessionId, sessionCompatibilityFingerprint } =
+          projected ?? resolveRuntimeSession(conversation, status)
+        const runtimeSession = { sessionId, sessionCompatibilityFingerprint }
+        conversation = projected ?? conversation
         if (status.busy ?? status.connected) {
           return {
             ...conversation,

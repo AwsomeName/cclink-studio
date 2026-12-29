@@ -1,7 +1,6 @@
 import { macShortcut } from '@shared/keybindings'
 import { leaveBlocked, useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
-import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import type { Command } from '../../stores/command-store'
 import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
 import { useFsStore } from '../../stores/fs-store'
@@ -14,7 +13,10 @@ import {
   openPersonalSpace,
 } from '../../features/workspace-open/fixed-spaces-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import {
+  showDefaultWorkspaceHome,
+  showWorkspaceHome,
+} from '../../features/workspace-open/workspace-home-navigation'
 
 function hasWorkspace() {
   return useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global'
@@ -55,8 +57,7 @@ export function createWorkspaceCommands(): Command[] {
       action: () => {
         const ref = useWorkspaceStore.getState().activeWorkspaceRef
         if (ref.kind === 'global') return openPersonalSpace()
-        useDiaryNavigation.getState().setPage('今天')
-        showWorkspaceHome(ref)
+        showDefaultWorkspaceHome(ref)
       },
     },
     {

@@ -1,3 +1,4 @@
+import { unwrapRemoteIpcErrorMessage } from '../shared/agent-error'
 import { reviewSchema } from '../shared/ai-review'
 import { ipcRenderer } from 'electron'
 import {
@@ -23,6 +24,10 @@ import {
 } from '../shared/ipc/agent'
 import { invokeIpcContract } from './ipc-contract-client'
 
+function rejectCleanly(error: unknown): never {
+  throw new Error(unwrapRemoteIpcErrorMessage(error))
+}
+
 function sendMessage(message: AgentSendMessageInput): Promise<AgentCommandResult>
 function sendMessage(
   conversationId: string,
@@ -32,9 +37,11 @@ function sendMessage(
   conversationIdOrMessage: string | AgentSendMessageInput,
   maybeMessage?: AgentSendMessageInput,
 ): Promise<AgentCommandResult> {
-  return maybeMessage === undefined
-    ? invokeIpcContract(agentIpc.sendMessage, conversationIdOrMessage)
-    : invokeIpcContract(agentIpc.sendMessage, conversationIdOrMessage as string, maybeMessage)
+  return (
+    maybeMessage === undefined
+      ? invokeIpcContract(agentIpc.sendMessage, conversationIdOrMessage)
+      : invokeIpcContract(agentIpc.sendMessage, conversationIdOrMessage as string, maybeMessage)
+  ).catch(rejectCleanly)
 }
 
 function setScope(scope: AgentScope): Promise<boolean>
@@ -69,7 +76,7 @@ export const agentApi: AgentApiContract = {
   getContextUsage: (conversationId?: string) =>
     invokeIpcContract(agentIpc.getContextUsage, conversationId),
   compactConversation: (conversationId, payload) =>
-    invokeIpcContract(agentIpc.compactConversation, conversationId, payload),
+    invokeIpcContract(agentIpc.compactConversation, conversationId, payload).catch(rejectCleanly),
   setScope,
   getScope: (conversationId) => invokeIpcContract(agentIpc.getScope, conversationId),
   resetSession: (conversationId) => invokeIpcContract(agentIpc.resetSession, conversationId),

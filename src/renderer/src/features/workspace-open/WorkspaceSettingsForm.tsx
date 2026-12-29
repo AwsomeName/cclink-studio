@@ -17,7 +17,7 @@ import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/worksp
 import { useGitStore } from '../../stores/git-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useDiaryNavigation } from './personal-diary-navigation'
-import { showWorkspaceHome } from './workspace-home-navigation'
+import { showDefaultWorkspaceHome, showWorkspaceHome } from './workspace-home-navigation'
 import { cloneAndOpenWorkspace } from './local-workspace-open'
 import { findDailyDraft } from './diary-builtin-tasks'
 import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instruction-file'
@@ -68,16 +68,26 @@ function TypeSelector({
   )
 }
 
+function SettingsStatus({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="workspace-settings-form">
+      <div className="workspace-settings-group workspace-settings-status" role="status">
+        {children}
+      </div>
+    </div>
+  )
+}
+
 export function WorkspaceSettingsForm(): React.ReactElement {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const snapshot = useWorkspaceStore((s) => s.settingsSnapshot)
   const generation = useWorkspaceStore((s) => s.generation)
   const spaces = useFixedSpacesStore((s) => s.spaces)
-  if (ref.kind === 'global') return <p>请先打开项目。</p>
+  if (ref.kind === 'global') return <SettingsStatus>请先打开项目。</SettingsStatus>
   if (ref.kind === 'remote') return <RemoteProjectInfo workspaceRef={ref} />
   if (!spaces)
     return (
-      <p role="status">
+      <SettingsStatus>
         正在核对固定空间…{' '}
         <button
           type="button"
@@ -89,15 +99,16 @@ export function WorkspaceSettingsForm(): React.ReactElement {
         >
           重试
         </button>
-      </p>
+      </SettingsStatus>
     )
   if (
     [spaces.hosts, spaces.hub, spaces.settings, spaces.memory].some(
       (space) => space?.workspacePath === ref.path,
     )
   )
-    return <p>此固定空间不使用普通项目设置。</p>
-  if (snapshot?.workspacePath !== ref.path) return <p role="status">正在读取项目设置…</p>
+    return <SettingsStatus>此固定空间不使用普通项目设置。</SettingsStatus>
+  if (snapshot?.workspacePath !== ref.path)
+    return <SettingsStatus>正在读取项目设置…</SettingsStatus>
   return (
     <LocalSettings
       key={JSON.stringify([ref.path, generation])}
@@ -154,6 +165,10 @@ function LocalSettings({
       <ProjectSyncSettings path={syncPath} />
     </section>
   )
+  const clearDraft = () => {
+    setEdit(null)
+    setDisabledDiary(undefined)
+  }
   const reload = async () => {
     if (!current() || busy) return
     setBusy(true)
@@ -166,8 +181,7 @@ function LocalSettings({
         latest?.workspacePath === ref.path &&
         (latest.status === 'saved' || latest.status === 'missing')
       ) {
-        setEdit(null)
-        setDisabledDiary(undefined)
+        clearDraft()
       }
     } catch (e) {
       setError(String(e))
@@ -204,11 +218,10 @@ function LocalSettings({
         latest.revision !== saved.revision
       )
         throw Error('项目设置已写入，但重新读取的版本不一致，请重新加载。')
-      setEdit(null)
-      setDisabledDiary(undefined)
+      clearDraft()
       const git = useGitStore.getState()
       if (git.workspacePath === ref.path && !git.remoteRef && !git.operation) void git.refresh()
-      if (typeChanged && nextType === 'diary') useDiaryNavigation.getState().setPage('今天')
+      if (typeChanged && nextType === 'diary') useDiaryNavigation.getState().showHome(ref.path)
       useToastStore
         .getState()
         .show(
@@ -284,10 +297,10 @@ function LocalSettings({
             类型。原文件、会话和任务继续保留，不自动运行任务。
           </p>
         )}
-        {draft.type === 'diary' && (
-          <>
+        {(isPersonal || draft.type === 'diary') && (
+          <div className="workspace-settings-fields">
             {!isPersonal && (
-              <label>
+              <label className="workspace-settings-wide">
                 <input
                   type="checkbox"
                   disabled={busy}
@@ -326,7 +339,7 @@ function LocalSettings({
                 />
               </label>
             )}
-            {draft.diary && (
+            {draft.type === 'diary' && draft.diary && (
               <label>
                 日记时区
                 <input
@@ -339,41 +352,39 @@ function LocalSettings({
                 />
               </label>
             )}
-          </>
-        )}
-        {(isPersonal || draft.type === 'diary') && (
-          <div className="workspace-diary-extras">
-            {isPersonal && (
-              <button
-                type="button"
-                onClick={() => {
-                  useDiaryNavigation.getState().setPage('导入历史')
-                  showWorkspaceHome(ref)
-                }}
-              >
-                从历史导入…
-              </button>
-            )}
-            {draft.type === 'diary' && (
-              <button
-                type="button"
-                onClick={() => {
-                  void window.cclinkStudio.scheduledTasks
-                    .list(ref.path)
-                    .then((listed) => {
-                      if (!current()) return
-                      if (!listed.success) throw Error(listed.error?.message || '任务读取失败')
-                      const daily = findDailyDraft(listed.tasks)
-                      if (!daily?.definition.instructionFile)
-                        throw Error('还没有「每日起草」任务，请先在定时整理里创建')
-                      openTaskInstructionFile(daily.definition)
-                    })
-                    .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-                }}
-              >
-                编辑日记模板
-              </button>
-            )}
+            <div className="workspace-diary-extras workspace-form-actions">
+              {isPersonal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    useDiaryNavigation.getState().setPage('导入历史')
+                    showWorkspaceHome(ref)
+                  }}
+                >
+                  从历史导入…
+                </button>
+              )}
+              {draft.type === 'diary' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void window.cclinkStudio.scheduledTasks
+                      .list(ref.path)
+                      .then((listed) => {
+                        if (!current()) return
+                        if (!listed.success) throw Error(listed.error?.message || '任务读取失败')
+                        const daily = findDailyDraft(listed.tasks)
+                        if (!daily?.definition.instructionFile)
+                          throw Error('还没有「每日起草」任务，请先在定时整理里创建')
+                        openTaskInstructionFile(daily.definition)
+                      })
+                      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                  }}
+                >
+                  编辑日记模板
+                </button>
+              )}
+            </div>
           </div>
         )}
         {snapshot.error && <p role="alert">{snapshot.error}</p>}
@@ -396,6 +407,22 @@ function LocalSettings({
             <button type="button" disabled={busy} onClick={() => void reload()}>
               重新加载
             </button>
+            {edit !== null && (
+              <>
+                <span role="status" className="workspace-settings-badge warn">
+                  有未保存修改
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (current() && !busy) clearDraft()
+                  }}
+                >
+                  放弃修改
+                </button>
+              </>
+            )}
           </div>
           <div className="workspace-settings-foot-meta">
             <span>配置：{workspaceSettingsPath}</span>
@@ -450,8 +477,7 @@ export function WorkspaceGitAcquire({
         token: token || undefined,
         sshKeyPath: sshKeyPath || undefined,
       })
-      useDiaryNavigation.getState().setPage('今天')
-      showWorkspaceHome(ref)
+      showDefaultWorkspaceHome(ref)
       onOpened()
     } catch (e) {
       setError(String(e))
@@ -463,72 +489,89 @@ export function WorkspaceGitAcquire({
   }
   return (
     <section className="workspace-settings-form" aria-label="从 Git 获取项目">
-      <label>
-        仓库地址
-        <input
-          aria-label="获取项目仓库地址"
-          value={url}
-          onChange={(e) => {
-            const value = e.target.value.trim()
-            setUrl(value)
-            setFolder(
-              value
-                .split(/[/:]/)
-                .at(-1)
-                ?.replace(/\.git$/, '') ?? '',
-            )
-          }}
-        />
-      </label>
-      <label>
-        本地文件夹名
-        <input maxLength={120} value={folder} onChange={(e) => setFolder(e.target.value)} />
-      </label>
-      <label>
-        保存位置
-        <input aria-label="Git 保存位置" readOnly value={parent} />
-      </label>
-      <button
-        disabled={busy}
-        onClick={() => {
-          void window.cclinkStudio.dialog
-            .showOpenDialog({ selectDirectory: true, title: '选择 Git 副本的父目录' })
-            .then((r) => {
-              if (!r.canceled) setParent(r.filePaths[0] ?? '')
-            })
-            .catch((e) => setError(String(e)))
-        }}
-      >
-        选择 Git 保存位置
-      </button>
-      <p>
-        在所选位置创建独立新副本，不合并已有目录。GitHub HTTPS
-        地址优先使用本次令牌，留空时使用已配置的 GitHub
-        账号。下载后仅识别项目应用，不会自动运行或启用同步。
-      </p>
-      <details>
-        <summary>本次认证（可选）</summary>
-        <p>GitHub 临时令牌仅在内存保留最多 10 分钟，供本次下载和这个项目首次安装签名运行包使用。</p>
-        <label>
-          HTTPS 用户名
-          <input value={username} onChange={(e) => setUsername(e.target.value)} />
-        </label>
-        <label>
-          HTTPS Token
-          <input
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-        </label>
-        <label>
-          SSH 私钥路径
-          <input value={sshKeyPath} onChange={(e) => setSshKeyPath(e.target.value)} />
-        </label>
+      <div className="workspace-settings-group">
+        <div className="workspace-settings-fields">
+          <label className="workspace-settings-wide">
+            仓库地址
+            <input
+              aria-label="获取项目仓库地址"
+              value={url}
+              onChange={(e) => {
+                const value = e.target.value.trim()
+                setUrl(value)
+                setFolder(
+                  value
+                    .split(/[/:]/)
+                    .at(-1)
+                    ?.replace(/\.git$/, '') ?? '',
+                )
+              }}
+            />
+          </label>
+          <label>
+            本地文件夹名
+            <input maxLength={120} value={folder} onChange={(e) => setFolder(e.target.value)} />
+          </label>
+          <div className="workspace-git-destination">
+            <label>
+              保存位置
+              <input aria-label="Git 保存位置" readOnly value={parent} />
+            </label>
+            <button
+              disabled={busy}
+              onClick={() => {
+                void window.cclinkStudio.dialog
+                  .showOpenDialog({ selectDirectory: true, title: '选择 Git 副本的父目录' })
+                  .then((r) => {
+                    if (!r.canceled) setParent(r.filePaths[0] ?? '')
+                  })
+                  .catch((e) => setError(String(e)))
+              }}
+            >
+              选择 Git 保存位置
+            </button>
+          </div>
+        </div>
+        <p className="muted">
+          在所选位置创建独立新副本，不合并已有目录。GitHub HTTPS
+          地址优先使用本次令牌，留空时使用已配置的 GitHub
+          账号。下载后仅识别项目应用，不会自动运行或启用同步。
+        </p>
+      </div>
+      <details className="workspace-settings-disclosure">
+        <summary>
+          <span className="workspace-settings-disclosure-left workspace-settings-disclosure-title">
+            本次认证（可选）
+          </span>
+        </summary>
+        <div className="workspace-settings-disclosure-body">
+          <p>
+            GitHub 临时令牌仅在内存保留最多 10 分钟，供本次下载和这个项目首次安装签名运行包使用。
+          </p>
+          <div className="workspace-settings-fields">
+            <label>
+              HTTPS 用户名
+              <input value={username} onChange={(e) => setUsername(e.target.value)} />
+            </label>
+            <label>
+              HTTPS Token
+              <input
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+              />
+            </label>
+            <label className="workspace-settings-wide">
+              SSH 私钥路径
+              <input value={sshKeyPath} onChange={(e) => setSshKeyPath(e.target.value)} />
+            </label>
+          </div>
+        </div>
       </details>
       {error && <p role="alert">{error}</p>}
       <button
+        className="primary"
         disabled={busy || !url.trim() || !folder.trim() || !parent}
         onClick={() => void acquire()}
       >

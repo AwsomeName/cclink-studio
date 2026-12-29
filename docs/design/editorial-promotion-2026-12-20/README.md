@@ -1,6 +1,6 @@
 # 写稿、投稿与宣发
 
-2026-12-20 · 轻量提案，待确认　[新建写稿工作](index.html) · [从已收定稿开始投稿](index.html#submit) · [从发布结果开始宣发](index.html#promote) · [原一稿两投演示](index.html#legacy) · [逐句审稿原型](../ai-glasses-suite-2026-11-26/01-publishing/draft-writer-2026-11-28/prototype.html#verify) · [逐步执行与恢复](../media-work-modes-2026-12-20/index.html#post)
+2026-12-20 · 轻量提案，待确认　[新建写稿工作](index.html) · [从已收定稿开始投稿](index.html#submit) · [从发布结果开始宣发](index.html#promote) · [原一稿两投演示](index.html#legacy) · [知乎核稿（点标记句查看依据）](../ai-glasses-suite-2026-11-26/01-publishing/draft-writer-2026-11-28/prototype.html#zhihu) · [逐步执行与恢复](../media-work-modes-2026-12-20/index.html#post)
 
 ## 写稿 · 从新建工作到投稿收稿
 
@@ -54,7 +54,7 @@
 | 掘金只保存平台草稿，然后返回写稿改为 V2 并再次交稿             | 已有账号仍指向 V1。点掘金对照新旧定稿与当前稿，选择改用 V2 后重新适配，旧草稿记录保留。审核中、未知或已公开的账号不能覆盖 |
 | 同时选两个知乎账号，仅手改其中一个，返回写稿再回来             | 两个账号的正文、配图、审阅状态和投稿历史各自保留                                                                          |
 
-**正式执行边界。** 投稿台聚合各任务，不另存一份发布进度。每个平台账号的真实发布进度仍由 WebAffair 持有，按[文章发布执行方案](../../features/article-publishing-observable-execution-development-plan.md)使用真实事件和回读证据。原型按手选情景展示执行计划，不能充当执行进度或提交闭环的实测依据。真实的草稿定位、图片上传、页面接管和公开核验需要在具体账号逐项验收。
+**正式执行边界。** 投稿台聚合各任务，不另存一份发布进度。每个平台账号的真实发布进度仍由 WebAffair 持有，按[文章发布执行方案](../../features/article-publishing-observable-execution-protocol.md#主进程状态所有权与分步核验闭环)使用真实事件和回读证据。原型按手选情景展示执行计划，不能充当执行进度或提交闭环的实测依据。真实的草稿定位、图片上传、页面接管和公开核验需要在具体账号逐项验收。
 
 ## 宣发 · 从已核验的原文到效果回看
 

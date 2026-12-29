@@ -87,12 +87,24 @@ export class RuntimeResourceManager {
     }
   }
 
+  private readonly listeners = new Set<
+    (id: RuntimeResourceComponentId, progressOnly: boolean) => void
+  >()
+  onChanged(listener: (id: RuntimeResourceComponentId, progressOnly: boolean) => void) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+  private changed(id: RuntimeResourceComponentId, progressOnly = false) {
+    for (const listener of this.listeners) listener(id, progressOnly)
+  }
+
   async initialize(): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     await Promise.all(
       listRuntimeResourceCatalogEntries().map(async (entry) => {
         await this.recoverInterruptedReplacement(entry)
         await this.refreshStatus(entry, false)
+        this.changed(entry.componentId)
       }),
     )
   }
@@ -173,6 +185,7 @@ export class RuntimeResourceManager {
         state.phase = 'uninstalling'
         state.failure = null
         state.progress = null
+        this.changed(componentId)
         try {
           await rm(this.versionRoot(entry), { recursive: true, force: true })
           await rm(this.backupRoot(entry), { recursive: true, force: true })
@@ -220,6 +233,7 @@ export class RuntimeResourceManager {
       .finally(() => {
         this.operations.delete(componentId)
         if (mutatesFiles) this.mutatingComponents.delete(componentId)
+        this.changed(componentId)
       })
     this.operations.set(componentId, promise)
     return promise
@@ -243,6 +257,7 @@ export class RuntimeResourceManager {
       state.health = (await pathExists(this.versionRoot(entry))) ? 'damaged' : 'not-installed'
       state.phase = state.health === 'damaged' ? 'failed' : 'idle'
       state.failure = state.health === 'damaged' ? failureFrom(error) : null
+      this.changed(componentId)
       return null
     }
   }
@@ -299,6 +314,7 @@ export class RuntimeResourceManager {
       this.installControllers.set(entry.componentId, controller)
       try {
         state.phase = 'downloading'
+        this.changed(entry.componentId)
         if (entry.source.kind === 'npm') {
           const source = entry.source
           const packagePath = join(stagingRoot, 'package.tgz')
@@ -310,6 +326,7 @@ export class RuntimeResourceManager {
                 source.integrity,
                 (progress) => {
                   state.progress = progress
+                  this.changed(entry.componentId, true)
                 },
                 { signal: controller.signal },
               ),
@@ -319,6 +336,7 @@ export class RuntimeResourceManager {
             throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消')
           }
           state.phase = 'verifying'
+          this.changed(entry.componentId)
           await extractSelectedFiles(packagePath, stagingRoot, entry)
           await rm(packagePath, { force: true })
         } else {
@@ -334,9 +352,11 @@ export class RuntimeResourceManager {
           await retryDownload(() =>
             this.downloadDirect(source.url, target, source.size, source.sha256, (progress) => {
               state.progress = progress
+              this.changed(entry.componentId, true)
             }),
           )
           state.phase = 'verifying'
+          this.changed(entry.componentId)
           if (source.archiveFormat === 'tar.bz2') {
             await extractSelectedFiles(target, stagingRoot, entry)
             await rm(target, { force: true })
@@ -353,6 +373,7 @@ export class RuntimeResourceManager {
         }
 
         state.phase = 'installing'
+        this.changed(entry.componentId)
         await writeFile(
           join(stagingRoot, 'install-record.json'),
           `${JSON.stringify(createRecord(entry, this.now()), null, 2)}\n`,
@@ -419,6 +440,7 @@ export class RuntimeResourceManager {
     if (exposeCheckingPhase) state.phase = 'checking'
     state.progress = null
     state.failure = null
+    if (exposeCheckingPhase) this.changed(entry.componentId)
     try {
       await this.verifyInstalledEntry(entry)
       state.installedVersion = entry.version

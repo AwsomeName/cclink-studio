@@ -1,6 +1,6 @@
 # Agent 对话系统
 
-> 当前事实源。最后更新：2026-12-18。
+> 当前事实源。最后更新：2026-12-28。
 
 ## 概述
 
@@ -48,7 +48,7 @@ Claude 分两套通道并行（ADR 0050），互不回退：
 
 - 主进程统一执行「自动（AI 自评）」「完全访问」「严格」三档权限。新安装默认自动，旧版「分类」和「除删除/终止外自动」迁到严格并提示。严格档保留逐次确认。
 - 运行中可在输入框或设置页改档。已开始的轮次、补充消息和待审批操作保留原权限，下一轮按启动时最后保存的选择执行，包括排队和其他会话的新任务。选择与本轮不同时，输入框显示两档权限。如需立即中止本轮，请点击停止（[ADR 0080](../decisions/0080-permission-next-turn.md)）。
-- 本人在普通本地项目使用本机 Codex、内置 Claude 或本机 Claude 时，可在自动档首次提示或输入框权限菜单开启「全机访问」。该选择适用于所有普通本机项目，下一轮生效。默认保留原范围，不扩大 Bot、委派、定时、专用工作和远端的权限。可从同一菜单恢复原范围（[ADR 0078](../decisions/0078-automatic-local-machine-access.md)）。
+- 本人在普通本地项目使用本机 Codex、内置 Claude、本机 Claude 或本机 agy 时，可在自动档首次提示或输入框权限菜单开启「全机访问」。该选择适用于所有普通本机项目，下一轮生效。默认保留原范围，不扩大 Bot、委派、定时、专用工作和远端的权限。可从同一菜单恢复原范围（[ADR 0078](../decisions/0078-automatic-local-machine-access.md)）。
 - 开启后，普通跨仓读取、拉取引用、安装依赖、构建和测试直接执行。跨仓写入、覆盖、普通删除、推送和未知脚本交独立 AI 审核。强推、提权、批量删除等需本人单次确认。审核未通过不能自动执行，符合条件的操作可转本人。凭证外发和无法安全展示的危险操作直接拒绝。命令检查无法识别脚本或安装钩子内的全部行为。
 - 用户显式选择「完全访问」后，本机 Codex、两套 Claude、OpenCode 和 Bot 在普通本地项目也可以当前系统用户身份跨项目读写、删除、联网和执行命令。授权范围内无需审批卡或 AI 审核。切回其他档后，下一轮恢复对应策略（[ADR 0062](../decisions/0062-agent-full-access.md)）。
 - 「我的空间」另有默认开启的全机访问开关。即使没选「完全访问」，主进程也可为该空间中用户亲自发起的普通对话逐条授权，风险操作仍按所选档位处理。此授权不允许文件工具写入 Studio 数据目录，也不授予 Bot 或专用任务（[ADR 0060](../decisions/0060-personal-space-full-machine-access.md)）。
@@ -116,7 +116,7 @@ macOS 下 Studio 内置 Claude 的进程（含版本探测与连接测试）受�
 
 每轮启动独立 ACP 进程，原生工具默认拒绝，只暴露本轮 Studio MCP 工具。工具走现有三档权限，交接不转移原生会话。验证范围和剩余限制见 [设置页与实际验证](../design/studio-connections-2026-12-19/implementation.md)。
 
-### 当前开发阶段
+## 受控 ACP 与本机 agy 边界
 
 > **当前阶段**：本仓库已经具备 Agent 内核、Codex 与 Claude 后端、Runtime
 > 选择与探测、设置页、会话持久化、流式事件、工具桥接、权限确认、诊断和图片输入。
@@ -163,9 +163,9 @@ CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent
 
 ## 设计原则
 
-1. **Human-in-the-loop** — 所有修改性操作必须经过用户确认
-2. **透明可观测** — 用户能看到 Agent 的每一步推理和操作
-3. **可中断** — 用户随时可以暂停或取消 Agent 操作
+1. **按本轮授权执行**。主进程按[三档规则](#确认机制)核对目标、身份和范围。显式禁用与本人专属限制始终有效。完全访问可直接执行已授权动作，自动档可经独立审核放行，严格档对需要确认的操作逐次询问。
+2. **透明可观测** — 显示后端提供的执行摘要、工具状态与结果
+3. **可中断** — 按后端能力请求停止，等待终态后确认结果
 4. **上下文感知** — Agent 知道用户当前打开的文件、浏览的页面
 
 费用不是权限。Agent 模型和第三方图片生成的用量由主进程统一记录，但费用、credits
@@ -183,12 +183,11 @@ CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent
 
 - 用户只理解 Thread / 会话，不理解 `assistant-panel`、`workbench-tab` 这类工程 surface。
 - 有激活工作空间时，新 Thread 自动归属当前工作空间。
-- 无激活工作空间时，新 Thread 归属未归档。
-- 右侧 Agent Panel 是当前工作流控制台，结构为 Quick Switcher / Messages / Composer。
-- Quick Switcher 负责当前 + 运行中 + 最近 Thread 的快速切换和新建，单列表混排，默认最多 5 条，可展开。
+- 无项目绑定与是否归档分开判断。新项目交办可绑定普通本地会话，旧 Owner 专属会话按身份过滤。
+- 顶栏「项目会话列表」在 Agent 所在位置原位切换列表与当前对话。点顶栏「＋」新建项目会话。左栏下方另有「项目会话」区。
 - Messages 使用高密度 turn 视图，工具调用默认折叠，raw MCP 名称和 JSON 参数只在展开详情中显示。
 - Composer 区域展示已挂载资源，并承载输入框、`@资源`、`/技能` 和发送。
-- 左侧 Activity Bar 的“会话”视图是 Thread Center，负责完整历史、搜索、过滤、归档和工作空间级管理。
+- 在[会话列表](agent-panel-product-model.md#结论)查找本项目历史、切换与归档。列表按本地、CodexHost 或 CCLink 选择数据源，具体操作以该通道支持的能力为准。
 - Workbench 只打开同一个 Thread 的深度工作视图，关闭 Tab 不删除 Thread。
 - Skill 的安装与长期管理，以及模型、Provider、API Key、默认模式等长期配置只放设置页；
   Composer 负责会话级挂载。
@@ -201,303 +200,27 @@ CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent
 
 ## 系统架构
 
-### 整体流程
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Agent 对话面板                         │
-│                                                         │
-│  用户: "帮我搜一下字节跳动的前端岗位并投递简历"           │
-│                                                         │
-│  🤖 Agent:                                              │
-│  ┌─────────────────────────────────────────────┐        │
-│  │ 我来帮你完成以下步骤:                          │        │
-│  │ 1. 搜索字节跳动前端岗位                       │        │
-│  │ 2. 分析匹配的 JD                             │        │
-│  │ 3. 优化你的简历                              │        │
-│  │ 4. 在招聘网站投递                             │        │
-│  │                                              │        │
-│  │ 现在开始第 1 步...                            │        │
-│  └─────────────────────────────────────────────┘        │
-│                                                         │
-│  🔧 工具调用: browser_navigate("https://www.zhipin.com")│
-│  ┌──────────────────────────────────┐                   │
-│  │ 📸 [截图预览]                     │  [✅ 确认] [❌ 拒绝]│
-│  └──────────────────────────────────┘                   │
-│                                                         │
-│  ⏸️ 暂停  ⏹️ 停止                                        │
-└─────────────────────────────────────────────────────────┘
-```
-
-### 组件结构
-
-```typescript
-// Agent 系统由以下模块组成
-
-// 1. 对话管理器 — 管理对话历史和上下文
-class ConversationManager {
-  conversations: Map<string, Conversation>
-  createConversation(): Conversation
-  addMessage(convId: string, message: Message): void
-  getHistory(convId: string): Message[]
-}
-
-// 2. 工具注册器 — 注册 Agent 可调用的工具
-class ToolRegistry {
-  private tools: Map<string, ToolDefinition>
-
-  register(tool: ToolDefinition): void
-  execute(toolName: string, params: any): Promise<ToolResult>
-  listTools(): ToolDefinition[]
-}
-
-// 3. 确认管理器 — 管理需要用户确认的操作
-class ConfirmationManager {
-  private pending: Map<string, PendingAction>
-
-  requestConfirmation(action: Action): Promise<boolean>
-  approve(actionId: string): void
-  reject(actionId: string): void
-}
-
-// 4. Agent 编排器 — 协调以上模块
-class AgentOrchestrator {
-  constructor(
-    private conversation: ConversationManager,
-    private tools: ToolRegistry,
-    private confirmation: ConfirmationManager,
-  ) {}
-
-  async processMessage(userMessage: string): AsyncGenerator<AgentEvent>
-}
-```
+[AgentBridge](../../src/main/agent/agent-bridge.ts)核对会话、工作空间、后端与当轮运行，再把已签发的上下文交给执行端。renderer 展示事件、提交审批并可请求停止，不能自行标记成功。恢复时核对原绑定与运行身份。内置 Claude 使用 Studio 凭证和[受管 SDK Worker](../decisions/0093-isolated-managed-claude-sdk-worker.md)，本机 Claude 使用本人的 CLI 登录，二者不能互相回退。
 
 ## 工具定义
 
-### 浏览器工具组
-
-```typescript
-const browserTools = {
-  browser_navigate: {
-    description: '导航到指定 URL',
-    parameters: { url: { type: 'string', description: '目标 URL' } },
-    requiresConfirmation: false, // 只读不修改
-    mode: 'async',
-  },
-  browser_click: {
-    description: '点击页面元素',
-    parameters: { selector: { type: 'string', description: 'CSS 选择器' } },
-    requiresConfirmation: true, // 可能触发表单提交
-  },
-  browser_fill: {
-    description: '填写表单字段',
-    parameters: {
-      selector: { type: 'string' },
-      value: { type: 'string' },
-    },
-    requiresConfirmation: true, // 写入操作
-  },
-  browser_screenshot: {
-    description: '截取当前页面截图',
-    parameters: {},
-    requiresConfirmation: false, // 只读
-  },
-  browser_extract: {
-    description: '提取页面文本内容',
-    parameters: {
-      selector: { type: 'string', description: '可选，提取特定元素' },
-    },
-    requiresConfirmation: false,
-  },
-  browser_select: {
-    description: '选择下拉框选项',
-    parameters: {
-      selector: { type: 'string' },
-      value: { type: 'string' },
-    },
-    requiresConfirmation: true,
-  },
-  browser_wait: {
-    description: '等待元素出现',
-    parameters: {
-      selector: { type: 'string' },
-      timeout: { type: 'number', default: 5000 },
-    },
-    requiresConfirmation: false,
-  },
-  browser_scroll: {
-    description: '滚动页面',
-    parameters: {
-      direction: { type: 'enum', values: ['up', 'down'] },
-      amount: { type: 'number' },
-    },
-    requiresConfirmation: false,
-  },
-}
-```
-
-### 编辑器工具组
-
-```typescript
-const editorTools = {
-  editor_write: {
-    description: '将 Markdown 写入编辑器（替换全部内容），无 Tab 时自动创建',
-    parameters: {
-      content: { type: 'string' },
-      filePath: { type: 'string' },
-      title: { type: 'string' },
-    },
-    requiresConfirmation: false,
-  },
-  editor_append: {
-    description: '在文档末尾追加 Markdown',
-    parameters: { content: { type: 'string' }, filePath: { type: 'string' } },
-    requiresConfirmation: false,
-  },
-  editor_insert: {
-    description: '在指定位置（start/end）插入 Markdown',
-    parameters: { content: { type: 'string' }, position: { type: 'string' } },
-    requiresConfirmation: false,
-  },
-  editor_read: {
-    description: '读取当前编辑器的 Markdown 内容',
-    parameters: { filePath: { type: 'string' } },
-    requiresConfirmation: false,
-  },
-  editor_save: {
-    description: '保存当前编辑器内容到磁盘（需已关联文件路径）',
-    parameters: { filePath: { type: 'string' } },
-    requiresConfirmation: false,
-  },
-}
-```
-
-### 搜索工具组
-
-```typescript
-const searchTools = {
-  search_web: {
-    description: '搜索互联网',
-    parameters: {
-      query: { type: 'string' },
-      maxResults: { type: 'number', default: 5 },
-    },
-    requiresConfirmation: false,
-  },
-  search_read_page: {
-    description: '读取网页内容',
-    parameters: {
-      url: { type: 'string' },
-    },
-    requiresConfirmation: false,
-  },
-}
-```
-
-### 文件工具组
-
-```typescript
-const fileTools = {
-  file_read: {
-    description: '读取文件内容',
-    parameters: { path: { type: 'string' } },
-    requiresConfirmation: false,
-  },
-  file_write: {
-    description: '写入文件',
-    parameters: {
-      path: { type: 'string' },
-      content: { type: 'string' },
-    },
-    requiresConfirmation: true,
-  },
-  file_list: {
-    description: '列出目录内容',
-    parameters: { path: { type: 'string' } },
-    requiresConfirmation: false,
-  },
-}
-```
+工具按[主进程模块](../../src/main/mcp/modules)登记。[浏览器](browser-automation.md)、[文档](document-editor.md)、[数据源查询与本机保存](data-sources.md)与[联网搜索](web-search.md)分别定义业务前提。列举、直接调用与续接执行都要核对同一轮授权、可用能力、禁用项及真实目标。
 
 ## 确认机制
 
-### 操作分类
+| 档位 | 当轮处理 |
+| --- | --- |
+| 自动 auto | 对需要审核的操作使用独立无工具 AI 审核，按结果放行、拒绝或请用户决定。 |
+| 完全访问 full | 在已授权目标上直接执行允许的操作，保留显式禁用、身份与本人专属卡点。 |
+| 严格 strict | 需要确认的动作逐次交给用户，拒绝或取消不产生该副作用。 |
 
-| 类别       | 示例                 | 需要确认               |
-| ---------- | -------------------- | ---------------------- |
-| 只读       | 截图、读取内容、搜索 | ❌ 自动执行            |
-| 轻微修改   | 滚动、导航           | ❌ 自动执行            |
-| 内容修改   | 填写表单、编辑文档   | ✅ 需要确认            |
-| 不可逆操作 | 提交表单、删除文件   | ✅ 需要确认 + 二次确认 |
+Bot 代批属于审批机制。切档从下一轮生效，运行和待批动作沿用本轮快照。自动档全机访问还须显式打开开关、属于普通本地交互会话、后端受支持且工具范围为 all，排除专用任务、受限浏览器、后台与远端运行。完整条件见[授权与状态边界](../architecture.md#授权与状态边界)。
 
-### 确认 UI
-
-操作请求以卡片形式展示在对话中：
-
-```
-┌──────────────────────────────────────┐
-│ 🔧 Agent 请求执行操作                 │
-│                                      │
-│ 操作: 填写表单                        │
-│ 目标: #resume-upload input[type=file] │
-│ 内容: /Users/xxx/简历.docx            │
-│                                      │
-│ 📸 [操作预览截图]                      │
-│                                      │
-│       [✅ 允许]  [❌ 拒绝]  [✏️ 修改]  │
-└──────────────────────────────────────┘
-```
-
-### 批量确认
-
-当 Agent 连续执行多个相关操作时，可以打包请求确认：
-
-```
-┌──────────────────────────────────────┐
-│ 🔧 Agent 请求执行 3 个操作            │
-│                                      │
-│ 1. 导航到 boss.zhipin.com            │
-│ 2. 填写登录邮箱 xxx@gmail.com        │
-│ 3. 填写密码 *******                   │
-│                                      │
-│  [✅ 全部允许]  [逐个确认]  [❌ 全部拒绝]│
-└──────────────────────────────────────┘
-```
+[工作空间命令的自动审核](../../src/main/agent-core/tools/agent-tool-authorization-broker.ts#L237-L265)返回后还要核对中止信号与有效档位。取消、审计失败或敏感内容导致的审核失败会阻止执行。超时或未获批准时，只有能安全展示的命令才可进入人工确认。运行取消会取消关联审核，不把审核失败记为用户主动拒绝。
 
 ## 上下文管理
 
-### Agent 感知的环境信息
-
-Agent 在每次对话时自动获得以下上下文：
-
-```typescript
-interface AgentContext {
-  // 当前打开的文件
-  activeFile: {
-    path: string
-    name: string
-    type: 'markdown' | 'docx' | 'xlsx' | 'pptx' | 'text'
-    content: string // 当前编辑器内容
-    selection: string | null // 当前选中的文本
-  } | null
-
-  // 当前浏览器状态
-  browser: {
-    url: string | null
-    title: string | null
-    screenshot: string | null // base64 截图
-  }
-
-  // 当前工作区
-  workspace: {
-    rootPath: string
-    recentFiles: string[]
-  }
-
-  // 对话历史摘要
-  conversationSummary: string
-}
-```
+[资源上下文](../../src/main/agent/resource-context.ts)按工作空间、当前轮作用域及绑定目标构建。打开网页、文件或终端不表示已将内容授予任意会话。切换项目后，继续按原会话核对真实目标，无法核实时停止。
 
 ## AI 模型调用
 
@@ -519,92 +242,17 @@ CCLink Studio 设置页负责：
 - 配置权限模式。
 - 查看模型费用统计；费用数据不参与调用限制。
 
-### 后续方案：自有 Agent Loop 与 Model Service Adapter
-
-后续模型服务接入必须复用同一套 CCLink Thread、MCP 工具、权限、取消、诊断和恢复语义。
-Model Service Adapter 只归一化模型请求、流式内容、结构化工具请求、工具结果、用量、取消
-和错误，不拥有第二份 Agent Session 或直接调用业务工具。
-
-- `HTTP Chat`：如单独提供，只是纯对话、写作或总结能力，不能冒充完整工具 Agent。
-- `Model Service Adapter`：必须经过真实 tool calling、多轮工具结果、图片、取消、上下文、
-  用量和失败降级能力矩阵；不能因为端点自称 OpenAI-compatible 就推断全部支持。
-- `ACP / BYO Agent`：非目标。Studio 不安装或运行用户自带 Agent 框架。
-
-### AgentBridge — 统一接口
-
-```typescript
-export interface IAgentBackend {
-  start(): Promise<void>
-  sendMessage(message: string): Promise<void>
-  stop(): Promise<void>
-  onEvent(callback: (event: AgentEvent) => void): void
-}
-
-export class LocalClaudeCodeBackend implements IAgentBackend { ... }
-```
-
-### System Prompt
-
-```
-你是 CCLink Studio 的 AI 助手，运行在用户的 Mac 桌面上。
-
-你可以通过以下工具帮助用户：
-- 浏览器操作：导航网页、填写表单、提取内容
-- 文档编辑：修改当前打开的文档
-- 文件操作：读写工作区文件
-- 网络搜索：搜索信息
-
-重要原则：
-1. 所有修改操作都需要用户确认
-2. 描述你要做的操作，让用户理解
-3. 如果不确定，先询问用户
-4. 操作过程中提供实时反馈
-
-当前环境信息：
-{context}
-```
-
-### 模型选择
-
-- **Claude Code 模式**：用户通过 CCLink Studio 设置页配置模型、API 地址和 API Key
-- **直连 API 模式**：未来独立后端，不得把普通 HTTP Chat 伪装成当前完整工具 Agent
-- 流式输出：当前 Claude Code 后端支持
-
 ## 对话管理
+
+按 [IAgentBackend](../../src/main/agent-core/backends/types.ts) 检查后端允许的原轮补充、上下文压缩和取消能力。[AgentRuntime](../../src/main/agent-core/runtime/agent-runtime.ts)管理运行。若后端不支持精确取消，不能把断流作为停止成功。工具审批与完成事件均需关联原轮。
 
 ### 对话持久化
 
-```typescript
-interface Conversation {
-  id: string
-  title: string // 自动生成
-  messages: Message[]
-  createdAt: number
-  updatedAt: number
-  context: {
-    workspacePath: string
-    activeFiles: string[]
-  }
-}
-
-interface Message {
-  id: string
-  role: 'user' | 'assistant' | 'system'
-  content: string
-  toolCalls?: ToolCall[]
-  toolResults?: ToolResult[]
-  timestamp: number
-}
-```
-
-### 对话历史
-
-- 自动保存所有对话
-- 支持搜索历史对话
-- 支持从历史对话恢复上下文
-- 对话摘要（长对话自动压缩）
+按 [ADR 0057](../decisions/0057-conversations-stored-one-file-each.md) 分会话保存。界面可见历史、原生运行时会话和恢复授权分别核验。跨后端交接开启新段，不能复制登录凭证。检查会话搜索、重启和原生续接失败时，分别记录可见消息与可续接状态。
 
 ## 当前能力矩阵
+
+交互后端还包括[本机 OpenCode](../decisions/0067-local-opencode.md)和[本机 agy](../decisions/0092-local-agy-session-slot.md)。会话委派见 [ADR 0099 提案](../decisions/0099-local-session-delegation.md)，有本地实现不代表全部远端范围已验收。
 
 | 能力                                  | 状态     | 边界                                                                                                   |
 | ------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |

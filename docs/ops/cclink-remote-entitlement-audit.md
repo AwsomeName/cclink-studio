@@ -1,10 +1,10 @@
 # CCLink 远程服务授权审计
 
-> 审计日期：2026-08-13。审计范围只读：`/Users/apple/Desktop/chat-cc/deploy`。
+> 审计日期：2026-08-13。只读检查当时的业务云实现，以下结论仅对应当次快照。
 
 ## 结论
 
-当前云服务已对远程设备列表强制执行身份 token 验证，并对设备注册、配对和数量进行账号级限制；但它没有强制“付费后才能使用 CCLink 托管远程服务”。免费计划仍然有非零的 server、session 和 device 额度，`getPairedAgents` 也不检查付费 entitlement。
+审计时云服务已对远程设备列表强制执行身份 token 验证，并对设备注册、配对和数量进行账号级限制；但它没有强制“付费后才能使用 CCLink 托管远程服务”。免费计划仍然有非零的 server、session 和 device 额度，`getPairedAgents` 也不检查付费 entitlement。
 
 因此，客户端只能把 entitlement 用于提示，不能宣称已形成收费安全边界。本次不修改云服务。
 

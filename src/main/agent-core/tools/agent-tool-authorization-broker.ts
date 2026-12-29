@@ -56,6 +56,8 @@ export interface ToolPermissionController {
 export interface ToolAuthorizationResult {
   behavior: 'allow' | 'deny'
   reason?: string
+  byUser?: boolean
+  nonRetryable?: boolean
   editorAccess?: { root: string; protectedPaths: string[] }
   confirmationGranted?: boolean
 }
@@ -89,6 +91,8 @@ export interface RemoteTurnRequest {
 }
 
 interface InternalToolAuthorizationRequest {
+  /** Physical targets verified by the host, never supplied in model parameters. */
+  fileTargets?: readonly string[]
   toolName: string
   params: Record<string, unknown>
   annotations: ToolAnnotations | undefined
@@ -107,6 +111,8 @@ interface SdkToolAuthorizationRequest {
 }
 
 interface ClassifiedToolAuthorizationRequest {
+  /** Physical targets verified by the host, never supplied in model parameters. */
+  fileTargets?: readonly string[]
   toolName: string
   params: Record<string, unknown>
   riskLevel: 'read' | 'write' | 'destructive'
@@ -174,6 +180,12 @@ const SDK_DESTRUCTIVE_TOOLS = new Set(['KillShell', 'TaskStop', 'ExitWorktree'])
 /** Bash 不再全量登记为 destructive（ADR 0020 根因修复）：按命令内容判定删除/终止类。 */
 const SDK_COMMAND_TOOLS = new Set(['Bash'])
 
+const stop = (reason: string, byUser = false): ToolAuthorizationResult => ({
+  behavior: 'deny',
+  reason,
+  ...(byUser ? { byUser: true } : { nonRetryable: true }),
+})
+
 /**
  * Agent 工具授权的唯一策略 owner。
  * PermissionManager 只负责用户交互和会话内 Always 记忆，不能决定安全下限。
@@ -197,7 +209,10 @@ export class AgentToolAuthorizationBroker {
     const check = this.checkFileTarget
     if (!check || workspace?.kind !== 'local' || request.toolName.startsWith('mcp__'))
       return decide()
-    const paths = targetPaths(request.toolName, request.params)
+    const paths =
+      'fileTargets' in request && Array.isArray(request.fileTargets)
+        ? request.fileTargets
+        : targetPaths(request.toolName, request.params)
     if (!paths.length) return decide()
     const allowed = async () => {
       try {
@@ -215,6 +230,23 @@ export class AgentToolAuthorizationBroker {
     const decision = await decide()
     return decision.behavior === 'allow' && !(await allowed()) ? denied : decision
   }
+  // Non-command one-shot approvals expire on wall time even if the process
+  // slept and the timer callback has not run yet.
+  private async oneShot(input: ToolConfirmationInput, signal?: AbortSignal) {
+    const expiresAt = Date.now() + 60_000
+    const timeout = AbortSignal.timeout(60_000)
+    const parent = signal ?? input.abortSignal
+    const pending = parent ? AbortSignal.any([parent, timeout]) : timeout
+    const controller = this.permissionController
+    const decision = controller.requestCommandDecision
+      ? await controller.requestCommandDecision(input, pending)
+      : (await controller.requestConfirmation({ ...input, abortSignal: pending }))
+        ? 'approved'
+        : 'unconfirmed'
+    if (pending.aborted || Date.now() >= expiresAt) return 'timeout'
+    return decision
+  }
+
   private async confirm(
     input: ToolConfirmationInput,
     automatic = this.currentMode(input) === 'auto',
@@ -234,15 +266,25 @@ export class AgentToolAuthorizationBroker {
     if (workspaceCommand) return this.confirmWorkspaceCommand(input, signal)
     if (automatic && !humanOnly) {
       const result = await this.permissionController.reviews?.review(input, signal, messages)
+      if (signal?.aborted || input.abortSignal?.aborted)
+        return stop('RUN_CANCELLED 运行已取消，操作未执行')
       return result?.decision === 'allow'
         ? messages
           ? { ...allow, reason: result.reason }
           : allow
         : { behavior: 'deny', reason: 'AI 审核拒绝：' + (result?.reason ?? '审核服务不可用') }
     }
+    // A boolean false alone also covers timeout, cancellation and a closed window.
+    if (input.allowAlways === false) {
+      const outcome = await this.oneShot(input, signal)
+      if (outcome === 'approved') return allow
+      if (outcome === 'denied')
+        return { behavior: 'deny', reason: '用户拒绝了操作：' + input.toolName, byUser: true }
+      return { behavior: 'deny', reason: '本次操作未获确认：' + input.toolName, nonRetryable: true }
+    }
     return (await this.permissionController.requestConfirmation(input))
       ? allow
-      : { behavior: 'deny', reason: '用户拒绝了操作：' + input.toolName }
+      : { behavior: 'deny', reason: '本次操作未获确认：' + input.toolName, nonRetryable: true }
   }
 
   private async confirmWorkspaceCommand(
@@ -250,7 +292,6 @@ export class AgentToolAuthorizationBroker {
     signal?: AbortSignal,
     manual = false,
   ): Promise<ToolAuthorizationResult> {
-    const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
     const allow = (reason: string): ToolAuthorizationResult => ({
       behavior: 'allow',
       confirmationGranted: true,
@@ -272,11 +313,11 @@ export class AgentToolAuthorizationBroker {
         signal,
       )
       if (signal?.aborted || mode !== this.currentMode(input))
-        return deny('REQUEST_EXPIRED 审核已取消或权限发生变化，请重新申请')
+        return stop('REQUEST_EXPIRED 审核已取消或权限发生变化，请重新申请')
       if (row?.decision === 'allow') return allow('AI_ALLOWED 独立审核已批准')
       const reason = sanitizeDiagnosticText(row?.reason ?? '审核服务不可用', 240)
       if (row?.failure === 'cancelled' || row?.failure === 'audit' || row?.failure === 'sensitive')
-        return deny('REVIEW_BLOCKED ' + reason + '，请检查后重新申请')
+        return stop('REVIEW_BLOCKED ' + reason + '，请检查后重新申请')
       review = (row?.failure === 'timeout' ? 'AI_TIMEOUT' : 'AI_NOT_APPROVED') + ' ' + reason
     }
     const summary = commandCard(
@@ -286,10 +327,13 @@ export class AgentToolAuthorizationBroker {
       input.machineAccess && input.toolName !== 'Bash' && input.toolName !== 'workspace_command',
     )
     if (!summary)
-      return deny(review + ' CARD_UNSAFE 操作过长或含敏感信息，请移除敏感参数或拆分后重新申请')
+      return {
+        behavior: 'deny',
+        reason: review + ' CARD_UNSAFE 操作过长或含敏感信息，请移除敏感参数或拆分后重新申请',
+      }
     if (review) summary.push({ label: '审核', value: review })
     if (signal?.aborted || mode !== this.currentMode(input))
-      return deny('REQUEST_EXPIRED 运行已停止或权限已变更')
+      return stop('REQUEST_EXPIRED 运行已停止或权限已变更')
     const decision = await this.permissionController.requestCommandDecision?.(
       {
         ...input,
@@ -306,21 +350,22 @@ export class AgentToolAuthorizationBroker {
       input.toolName !== 'workspace_command' &&
       !control
     if (signal?.aborted || decision === 'cancelled')
-      return deny(prefix + 'RUN_CANCELLED 运行已取消')
+      return stop(prefix + 'RUN_CANCELLED 运行已取消')
     if (mode !== this.currentMode(input) || decision === 'mode-changed')
-      return deny(prefix + 'MODE_CHANGED 权限模式已切换，本次操作未执行')
+      return stop(prefix + 'MODE_CHANGED 权限模式已切换，本次操作未执行')
     if (decision === 'approved') return allow(prefix + 'USER_ALLOWED_ONCE 本人允许一次')
     if (decision === 'denied')
-      return deny(
+      return stop(
         prefix +
           (file
             ? 'USER_DECLINED 本人拒绝了本次操作，不要重试'
             : control
               ? 'USER_DECLINED 本人拒绝了本次进程操作，不要重试'
               : 'USER_DECLINED 本人拒绝了这条命令，不要重试'),
+        true,
       )
     if (decision === 'timeout')
-      return deny(
+      return stop(
         prefix +
           (file
             ? 'USER_TIMEOUT 审批已失效，本次操作未执行'
@@ -328,7 +373,7 @@ export class AgentToolAuthorizationBroker {
               ? 'USER_TIMEOUT 审批已失效，本次进程操作未执行'
               : 'USER_TIMEOUT 审批已失效，命令未执行'),
       )
-    return deny(prefix + 'WINDOW_CLOSED 确认窗口不可用，本次操作未执行')
+    return stop(prefix + 'WINDOW_CLOSED 确认窗口不可用，本次操作未执行')
   }
 
   /** 当前权限模式；控制器未提供时按旧三模式语义处理。 */
@@ -463,6 +508,14 @@ export class AgentToolAuthorizationBroker {
     if (boundary) return { behavior: 'deny', reason: boundary }
     const denied = await sourceDenial(request)
     if (denied) return { behavior: 'deny', reason: denied }
+    const writes = request.annotations?.readOnlyHint ? undefined : request.fileTargets
+    for (const file_path of writes ?? []) {
+      const params = { file_path }
+      const reason =
+        (await sourceDenial({ context: request.context, toolName: 'Write', params })) ??
+        workTaskDenialFor(request.context, 'Write', params)
+      if (reason) return { behavior: 'deny', reason }
+    }
     if (
       !canUseTool(
         { ...request.context, permissionMode: this.currentMode(request.context) },
@@ -583,9 +636,8 @@ export class AgentToolAuthorizationBroker {
     params,
     executionPolicy,
   }: InternalToolAuthorizationRequest): Promise<ToolAuthorizationResult> {
-    const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
     if (context.conversationId?.startsWith('internal-ai-review-'))
-      return deny('审核会话不可请求确认')
+      return stop('审核会话不可请求确认')
     const mode = this.currentMode(context)
     const input: ToolConfirmationInput = {
       permissionMode: context.permissionMode,
@@ -603,20 +655,16 @@ export class AgentToolAuthorizationBroker {
       allowAlways: false,
       abortSignal: context.abortSignal,
     }
-    const controller = this.permissionController
-    const decision = controller.requestCommandDecision
-      ? await controller.requestCommandDecision(input, context.abortSignal)
-      : (await controller.requestConfirmation(input))
-        ? 'approved'
-        : 'denied'
-    if (context.abortSignal?.aborted) return deny('RUN_CANCELLED 运行已取消，操作未执行')
+    const decision = await this.oneShot(input)
+    if (context.abortSignal?.aborted) return stop('RUN_CANCELLED 运行已取消，操作未执行')
     if (mode !== this.currentMode(context))
-      return deny('MODE_CHANGED 权限模式已切换，本次操作未执行')
+      return stop('MODE_CHANGED 权限模式已切换，本次操作未执行')
     if (decision === 'approved') return { behavior: 'allow', confirmationGranted: true }
-    return deny(
+    return stop(
       decision === 'denied'
         ? 'USER_DECLINED 用户已拒绝本次操作，本轮不要再次申请'
         : '本次操作没有得到本人确认，未执行',
+      decision === 'denied',
     )
   }
 
@@ -624,12 +672,14 @@ export class AgentToolAuthorizationBroker {
     { context, toolName, params }: InternalToolAuthorizationRequest,
     production: ProductionCommand,
   ): Promise<ToolAuthorizationResult> {
-    const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
     const command = String(params.command)
     if (context.conversationId?.startsWith('internal-ai-review-'))
-      return deny('审核会话不可请求确认')
+      return stop('审核会话不可请求确认')
     if (command.length > 12_288 || containsCredentials(command))
-      return deny('生产主机命令过长或含明文凭证，无法完整展示给用户确认，请拆分或移除后重试')
+      return {
+        behavior: 'deny',
+        reason: '生产主机命令过长或含明文凭证，无法完整展示给用户确认，请拆分或移除后重试',
+      }
     const mode = this.currentMode(context)
     const input: ToolConfirmationInput = {
       permissionMode: context.permissionMode,
@@ -659,15 +709,16 @@ export class AgentToolAuthorizationBroker {
       ? await controller.requestCommandDecision(input, context.abortSignal)
       : (await controller.requestConfirmation(input))
         ? 'approved'
-        : 'denied'
-    if (context.abortSignal?.aborted) return deny('RUN_CANCELLED 运行已取消，命令未执行')
+        : 'unconfirmed'
+    if (context.abortSignal?.aborted) return stop('RUN_CANCELLED 运行已取消，命令未执行')
     if (mode !== this.currentMode(context))
-      return deny('MODE_CHANGED 权限模式已切换，本次操作未执行')
+      return stop('MODE_CHANGED 权限模式已切换，本次操作未执行')
     if (decision === 'approved') return { behavior: 'allow', confirmationGranted: true }
-    return deny(
+    return stop(
       decision === 'denied'
         ? 'USER_DECLINED 本人拒绝了对生产主机的这条命令，不要重试'
         : '生产主机命令没有得到本人确认，未执行',
+      decision === 'denied',
     )
   }
 
@@ -696,13 +747,14 @@ export class AgentToolAuthorizationBroker {
       this.currentMode(context) === 'auto'
     ) {
       const risk = await automaticAccessRisk(
-        toolName,
+        request.fileTargets ? (annotations.readOnlyHint ? 'Read' : 'Write') : toolName,
         params,
         workspace.rootPath,
         workspace.machineAccess,
+        request.fileTargets,
       )
       if (context.abortSignal?.aborted || this.currentMode(context) !== 'auto')
-        return { behavior: 'deny', reason: '本轮已取消或权限已变更' }
+        return { behavior: 'deny', reason: '本轮已取消或权限已变更', nonRetryable: true }
       if (risk?.decision === 'deny') return { behavior: 'deny', reason: risk.reason }
       if (!request.approvedByUser && (risk || (!plan.allowed && toolName === 'Bash'))) {
         const reason = risk?.reason ?? plan.reason
@@ -803,6 +855,7 @@ export class AgentToolAuthorizationBroker {
         toolName,
         params,
         context,
+        fileTargets: request.fileTargets,
         annotations: annotationsForRiskLevel(riskLevel),
         executionPolicy: this.classifiedPolicy(
           riskLevel,
@@ -830,12 +883,18 @@ export class AgentToolAuthorizationBroker {
       request.toolName,
       request.authorizationId,
       request.context.nativeMcp ? 'native-mcp' : '',
-      ...(isOwnerConversationId(request.context.conversationId) ||
-      (request.context.trustedWorkspace?.kind === 'local' &&
-        request.context.trustedWorkspace.machineAccess?.automaticProject) ||
-      request.toolName.startsWith('mcp__')
-        ? [createHash('sha256').update(JSON.stringify(request.params)).digest('hex')]
-        : []),
+      createHash('sha256')
+        .update(
+          JSON.stringify(request.params, (_key, value: unknown) => {
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+            return Object.fromEntries(
+              Object.keys(value)
+                .sort()
+                .map((key) => [key, (value as Record<string, unknown>)[key]]),
+            )
+          }),
+        )
+        .digest('hex'),
     ].join('\u0000')
     const cached = this.sdkAuthorizations.get(cacheKey)
     if (cached && cached.expiresAt > now) return cached.decision

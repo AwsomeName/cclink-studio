@@ -22,6 +22,7 @@ interface AgentConversation {
   config: BackendConfig
   scope: AgentScope
   activeRunId: string | null
+  generation?: symbol
   cancellingRunId: string | null
 }
 
@@ -104,11 +105,15 @@ export class AgentRuntime {
     options?: AgentSendOptions,
   ): Promise<void> {
     const conversation = this.ensureConversation(conversationId)
-    if (conversation.activeRunId || conversation.backend.getStatus().connected) {
+    if (
+      conversation.activeRunId ||
+      conversation.cancellingRunId ||
+      conversation.backend.getStatus().connected
+    ) {
       throw new Error('Agent 当前 Thread 已有活动任务，请等待完成或取消后重试')
     }
     const runId = options?.runId ?? `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    conversation.activeRunId = runId
+    this.startRun(conversationId, conversation, runId)
     try {
       await conversation.backend.sendMessage(message, {
         ...options,
@@ -130,19 +135,24 @@ export class AgentRuntime {
     if (!conversation.backend.compact) {
       throw new Error('当前 Agent 后端不支持手动压缩上下文')
     }
-    if (conversation.activeRunId || conversation.backend.getStatus().connected) {
+    if (
+      conversation.activeRunId ||
+      conversation.cancellingRunId ||
+      conversation.backend.getStatus().connected
+    ) {
       throw new Error('Agent 当前 Thread 已有活动任务，请等待完成或取消后重试')
     }
-    conversation.activeRunId =
+    const runId =
       options?.runId ?? `compact-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    this.startRun(conversationId, conversation, runId)
     try {
       await conversation.backend.compact(instructions, {
         ...options,
         conversationId,
-        runId: conversation.activeRunId,
+        runId,
       })
     } catch (error) {
-      conversation.activeRunId = null
+      if (conversation.activeRunId === runId) conversation.activeRunId = null
       throw error
     }
   }
@@ -184,15 +194,15 @@ export class AgentRuntime {
   async abort(conversationId = DEFAULT_CONVERSATION_ID, runId?: string): Promise<void> {
     const conversation = this.ensureConversation(conversationId)
     if (!runId) throw new Error('取消任务必须提供 runId')
-    if (conversation.activeRunId !== runId) {
-      throw new Error(`目标 run 当前不在执行: ${runId}`)
-    }
-    this.reserveCancellation(conversationId, runId)
+    if (conversation.cancellingRunId !== runId) this.reserveCancellation(conversationId, runId)
     try {
       await conversation.backend.abort()
     } catch (error) {
-      if (conversation.cancellingRunId === runId) conversation.cancellingRunId = null
-      throw error
+      this.releaseCancellationReservation(conversationId, runId)
+      if (conversation.activeRunId === runId && conversation.backend.getStatus().connected)
+        throw error
+      // A terminal result may have arrived while the stop was pending.
+      await conversation.backend.waitForTerminalCleanup?.()
     }
     if (conversation.activeRunId === runId) conversation.activeRunId = null
     if (conversation.cancellingRunId === runId) conversation.cancellingRunId = null
@@ -208,7 +218,7 @@ export class AgentRuntime {
     const conversation = this.ensureConversation(conversationId)
     return {
       ...conversation.backend.getStatus(),
-      runId: conversation.activeRunId,
+      runId: conversation.activeRunId ?? conversation.cancellingRunId,
     }
   }
 
@@ -244,17 +254,18 @@ export class AgentRuntime {
     return this.ensureConversation(conversationId).scope
   }
 
-  switchBackend(config: BackendConfig, preserveSessions = true): void {
+  switchBackend(config: BackendConfig, preserveSessions = true): string[] {
     const previousDefaultType = this.defaultConfig.type
     this.defaultConfig = config
-    this.reconfigureBackendType(previousDefaultType, config, preserveSessions)
+    return this.reconfigureBackendType(previousDefaultType, config, preserveSessions)
   }
 
   reconfigureBackendType(
     backendType: BackendConfig['type'],
     config: BackendConfig,
     preserveSessions = true,
-  ): void {
+  ): string[] {
+    const affected: string[] = []
     const existing = Array.from(this.conversations.entries()).map(
       ([conversationId, conversation]) => ({
         conversationId,
@@ -270,7 +281,8 @@ export class AgentRuntime {
       if (previous.config.type !== backendType) continue
       if (
         previous.config.type === 'local-claude-code' &&
-        previous.config.claudeCode?.credentialMode === 'own-login'
+        (previous.config.claudeCode?.credentialMode === 'own-login' ||
+          previous.config.claudeCode?.connection)
       )
         continue
       if (previous.activeRunId) {
@@ -291,7 +303,9 @@ export class AgentRuntime {
       conversation.activeRunId = null
       const { conversationId } = previous
       this.conversations.set(conversationId, conversation)
+      affected.push(conversationId)
     }
+    return affected
   }
 
   async destroy(): Promise<void> {
@@ -327,21 +341,28 @@ export class AgentRuntime {
       activeRunId: null,
       cancellingRunId: null,
     }
-    backend.onEvent((type, data) => {
-      const runId = conversation.activeRunId
+    backend.setScope?.(scope)
+    return conversation
+  }
+
+  private startRun(conversationId: string, conversation: AgentConversation, runId: string) {
+    const generation = Symbol()
+    conversation.generation = generation
+    conversation.activeRunId = runId
+    conversation.backend.onEvent((type, data) => {
+      if (
+        this.conversations.get(conversationId) !== conversation ||
+        conversation.generation !== generation ||
+        conversation.activeRunId !== runId
+      )
+        return
       // 后端取消/终止后可能仍收到传输层尾部事件。没有活动 run 的事件没有状态所有权，
       // 不能以 runId=null 转给 renderer；否则兼容旧协议的 UI 会把已终止会话重新置为运行中。
       if (!runId) return
       this.onEvent?.({ conversationId, runId, type, data })
-      if (
-        (type === 'complete' || type === 'error') &&
-        conversation.activeRunId === runId &&
-        conversation.cancellingRunId !== runId
-      ) {
+      if ((type === 'complete' || type === 'error') && conversation.activeRunId === runId) {
         conversation.activeRunId = null
       }
     })
-    backend.setScope?.(scope)
-    return conversation
   }
 }

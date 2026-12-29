@@ -62,6 +62,24 @@ describe('AgentRuntime session continuity', () => {
     backends.length = 0
   })
 
+  it('ignores callbacks retained by an older turn, including after compaction', async () => {
+    const onEvent = vi.fn()
+    const runtime = new AgentRuntime({
+      config: { type: 'local-claude-code' },
+      deps: {} as never,
+      onEvent,
+    })
+    await runtime.sendMessage('first', 'chat', { runId: 'one' })
+    const first = backends.at(-1)!.eventHandler!
+    first('complete', {})
+    await runtime.compactConversation('chat', undefined, { runId: 'two' })
+    first('stream', {})
+    first('error', {})
+    expect(onEvent).toHaveBeenCalledOnce()
+    expect(runtime.getStatus('chat').runId).toBe('two')
+    backends.at(-1)!.eventHandler!('complete', {})
+    expect(onEvent).toHaveBeenCalledTimes(2)
+  })
   it('preserves session id and scope when backend settings are reconfigured', () => {
     const runtime = new AgentRuntime({
       config: { type: 'local-claude-code' },

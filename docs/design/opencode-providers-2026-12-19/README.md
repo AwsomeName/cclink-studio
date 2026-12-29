@@ -1,5 +1,7 @@
 # 一个 OpenCode，三种模型来源
 
+> 历史方案。凭证和账户以[现行连接设计](../studio-connections-2026-12-19/README.md)为准。保留来源差异、协议验证与费用风险。
+
 **设置与凭证部分已更新**。请先看[服务商密钥复用设计](../studio-connections-2026-12-19/README.md)与[新版原型](../studio-connections-2026-12-19/index.html)。本页保留上一版交互和 OpenCode 协议评估，单独保存每个 Agent 的 Key 不再作为推荐方案。
 
 2026-12-19 · 产品提案，待确认 · [离线交互原型](./index.html) · [后台与验收方案](./backend.md) · [当前开发版基线](../opencode-2026-12-18/implementation.md)

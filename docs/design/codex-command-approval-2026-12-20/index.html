@@ -288,7 +288,7 @@
       <section>
         <div class="bar"><span class="logo">›_</span> 检查项目状态 <small>本机 Codex</small></div>
         <div id="chat" class="body" aria-live="polite"></div>
-        <div class="scope">air-app　 /　当前工作空间　 ·　 自动（AI 自评）　 ·　 禁止联网</div>
+        <div class="scope">demo-hardware　 /　当前工作空间　 ·　 自动（AI 自评）　 ·　 禁止联网</div>
       </section>
       <aside>
         <div class="bar">本次命令诊断<small>脱敏预览</small></div>
@@ -374,7 +374,7 @@
       if (waiting) {
         title = '等待你审批 · 命令尚未执行'
         detail = why + (search ? '' : ' 脚本可在工作空间内写入文件，仍禁止联网和修改受保护目录。')
-        extra = '<small>工作目录　air-app/　 ·　仅放行本次命令</small>'
+        extra = '<small>工作目录　demo-hardware/　 ·　仅放行本次命令</small>'
         buttons = action('allow', '放行', true) + action('deny', '拒绝')
       } else if (status === 'cancelled') {
         tone = 'stop'
@@ -431,7 +431,7 @@
             ? './硬件/电路板学习资料\n./文档/电路板设计.md'
             : review
               ? 'Report saved to report.txt'
-              : '~/Desktop/air-app\n{}\n## main...origin/main\n.\n..\n.git\nsszz.json') +
+              : '~/Desktop/demo-hardware\n{}\n## main...origin/main\n.\n..\n.git\nsszz.json') +
           '</pre></details>'
       }
       $('chat').innerHTML =

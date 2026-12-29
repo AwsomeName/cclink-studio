@@ -6,7 +6,7 @@
 //
 //   pnpm exec electron-vite build --outDir .cache/techdaily-build
 //   DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-report-smoke.mjs
-import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
+import { pinSidebarEntries, selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -88,7 +88,7 @@ try {
     `# 科技日报 | ${Number(pm)}月${Number(pd)}日\n\n## 示例头条\n\n示例解读。\n\n[原文](https://example.com/a)\n`,
   )
 
-  await page.getByRole('button', { name: '科技日报', exact: true }).first().click()
+  await selectCapability(page, '科技日报')
   const calendar = page.getByLabel('科技日报日历')
   await calendar.waitFor()
   const view = page.getByLabel('当天科技日报')

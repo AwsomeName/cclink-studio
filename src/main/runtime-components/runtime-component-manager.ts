@@ -175,6 +175,10 @@ export class RuntimeComponentManager {
     }
   }
 
+  onRuntimeResourceChanged(listener: Parameters<RuntimeResourceManager['onChanged']>[0]) {
+    return this.resourceManager.onChanged(listener)
+  }
+
   listRuntimeResources(): RuntimeResourceStatus[] {
     return this.resourceManager.listStatuses()
   }

@@ -1,3 +1,5 @@
+import { useUIStore } from '../../stores/ui-store'
+import { sessionPinKey } from '../agent-conversations/session-pins'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { codexHostSteerReason, steerCodexHost } from './codexhost-steer'
 import { EDIT_PAUSE, WAIT_FOR_STOP } from '../agent-conversations/conversation-queue'
@@ -99,6 +101,34 @@ describe('CodexHost session store', () => {
       expect(readSession).not.toHaveBeenCalled()
     },
   )
+
+  it('names this project’s pinned sessions in every list request, and nothing without pins', async () => {
+    activeSession()
+    const get = useCodexHostSessionStore.getState
+    const data = get().workspaces[workspaceRefKey(ref)!]!.data
+    const listSessions = vi.fn().mockResolvedValue({ success: true, value: data })
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { listSessions })
+    try {
+      useUIStore.setState({
+        sessionPins: {
+          [sessionPinKey(ref, 'old')]: 1,
+          [sessionPinKey({ ...ref, path: '/elsewhere' }, 'other')]: 2,
+          '[broken': 3,
+        },
+      })
+      await get().loadWorkspace(ref, true)
+      await get().loadMore(ref)
+      useUIStore.setState({ sessionPins: {} })
+      await get().loadWorkspace(ref, true)
+    } finally {
+      useUIStore.setState({ sessionPins: {} })
+    }
+    expect(listSessions.mock.calls).toStrictEqual([
+      [{ ref, pinned: ['old'] }],
+      [{ ref, pinned: ['old'], more: true }],
+      [{ ref }],
+    ])
+  })
 
   it('retries only the selected read after an online timeout, without re-sending anything', async () => {
     vi.useFakeTimers()

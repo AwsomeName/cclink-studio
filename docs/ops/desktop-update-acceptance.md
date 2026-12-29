@@ -2,7 +2,7 @@
 
 > 目的：记录当前 arm64 M0-M6 的自动化、真人验收和脱敏证据。
 > 产品事实源：`docs/features/desktop-release-and-updates.md`。
-> 执行计划：`docs/features/desktop-update-development-plan.md`。
+> 执行计划：`docs/features/desktop-release-and-updates.md#u0-u5-更新门禁与失败恢复矩阵`。
 
 ## 规则
 

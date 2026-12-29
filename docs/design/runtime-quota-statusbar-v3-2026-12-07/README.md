@@ -6,7 +6,7 @@
 >
 > **交互原型与对比图**：[mockup.html](./mockup.html)（单文件静态 HTML，深色 VSCode 风格；支持切换两套图标候选与周期短标策略，含全状态矩阵、迫切度选窗对照、窄窗三级折叠及可操作的方案 A / 方案 B1 交互沙盒）
 >
-> **参照事实源**：[v2 设计稿](../runtime-quota-statusbar-agy-2026-12-06/README.md)、[QuotaStatusItem.tsx](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx)、[quota-view.ts](../../../src/renderer/src/features/runtime-quota/quota-view.ts)、[runtime-quota-store.ts](../../../src/renderer/src/features/runtime-quota/runtime-quota-store.ts)、[runtime-quota.css](../../../src/renderer/src/features/runtime-quota/runtime-quota.css)、[compute-slot-service.ts](../../../src/main/compute-slots/compute-slot-service.ts)、[local-slot-adapter.ts](../../../src/main/compute-slots/local-slot-adapter.ts)
+> **参照事实源**：[QuotaStatusItem.tsx](../../../src/renderer/src/features/runtime-quota/QuotaStatusItem.tsx)、[quota-view.ts](../../../src/renderer/src/features/runtime-quota/quota-view.ts)、[runtime-quota-store.ts](../../../src/renderer/src/features/runtime-quota/runtime-quota-store.ts)、[runtime-quota.css](../../../src/renderer/src/features/runtime-quota/runtime-quota.css)、[compute-slot-service.ts](../../../src/main/compute-slots/compute-slot-service.ts)、[local-slot-adapter.ts](../../../src/main/compute-slots/local-slot-adapter.ts)
 
 > **进度事实声明（遵守产品交付纪律）**：
 > - **用户功能进度**：真实 Studio 当前仍运行 v2 实现（`◌ Codex 周23% · agy 5h32% · Claude 按量`，单击切换弹层），v3 尚未进入代码实现，用户目前无法在真实应用中体验本方案。

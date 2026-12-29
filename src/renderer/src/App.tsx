@@ -22,7 +22,6 @@ import {
 } from './features/app-development/product-workspace'
 import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar, useDiarySidebarLayout } from './components/activity-bar/ActivityBar'
-import { SidebarHeightSash } from './components/sidebar/SidebarHeightSash'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { PublishingHistoryProvider } from './features/article-publishing/publishing-history'
 import { useProjectNavigationScope } from './features/workspace-open/use-project-navigation-scope'
@@ -164,13 +163,10 @@ function WorkspaceSidebar({
     productTab?.workspaceRef?.kind === 'local' &&
     productTab.workspaceRef.path === workspace.path
   const hasPanel = inHub || subPanel || productTree
-  const shortcutHeight = useUIStore((s) => s.shortcutHeight)
   // Plan navigation shares the sidebar height from inside the activity bar.
   const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
   const { showCalendar } = useDiarySidebarLayout()
-  // When true, ActivityBar owns the shortcut sash, above the calendar or plans.
-  const hasBelowShortcuts = showCalendar || hasPlanSidebar
-  const shortcutsAboveSessions = workspace.kind !== 'global' && !hasBelowShortcuts
+  const hasDiaryContent = showCalendar || hasPlanSidebar
   const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
   // A tool panel opened by a command still replaces the host list until it is closed.
   if (inHosts && !subPanel)
@@ -192,24 +188,12 @@ function WorkspaceSidebar({
       {visible && (
         <ActivityBar
           id="workspace-shortcuts"
-          hasPlanSidebar={hasPlanSidebar}
-          style={
-            shortcutHeight === null
-              ? undefined
-              : ({ '--shortcut-height': `${shortcutHeight}px` } as React.CSSProperties)
-          }
           className={inHub ? 'hub-tools' : undefined}
           role={inHub ? 'navigation' : undefined}
           aria-label={inHub ? '项目管理工具' : undefined}
         >
           {inHub ? <HubTools /> : null}
         </ActivityBar>
-      )}
-      {visible && (hasPanel || shortcutsAboveSessions) && (
-        <SidebarHeightSash
-          key={JSON.stringify([workspaceRefKey(workspace), hasPanel])}
-          pane="shortcuts"
-        />
       )}
       {hasPanel && (
         <section
@@ -236,7 +220,7 @@ function WorkspaceSidebar({
           key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
           workspace={workspace}
           hubSource={hubSource}
-          hasPanel={hasPanel || hasBelowShortcuts}
+          hasPanel={hasPanel || hasDiaryContent}
           // The calendar home is resizable but keeps the persisted open state in short windows.
           autoCollapse={hasPanel || hasPlanSidebar}
           defaultExpanded={!promotionPanel(panel) && (!diary || hasPanel)}

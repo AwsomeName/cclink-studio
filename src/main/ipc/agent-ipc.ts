@@ -1,3 +1,4 @@
+import { unwrapRemoteIpcErrorMessage } from '../../shared/agent-error'
 /**
  * Agent IPC 处理器
  *
@@ -369,7 +370,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     } catch (error) {
       return {
         success: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: unwrapRemoteIpcErrorMessage(error),
       }
     }
     if (payload.images?.length) {
@@ -394,6 +395,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
             : {}),
           ...(resumeAttempt ? { resumeAttempt } : {}),
           resendOf: payload.resendOf,
+          callerHandlesFailure: true,
           runId: payload.runId,
           runtimeBinding: payload.runtimeBinding,
           ...(payload.modelId !== undefined ? { modelId: payload.modelId } : {}),
@@ -421,10 +423,11 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       }
       configurationReceipt = await submit(payload.message)
     } catch (error) {
-      if (error instanceof ClaudeRuntimeUnavailableError) {
-        return { success: false, error: error.message, runtimeErrorCode: error.code }
+      return {
+        success: false,
+        error: unwrapRemoteIpcErrorMessage(error),
+        ...(error instanceof ClaudeRuntimeUnavailableError ? { runtimeErrorCode: error.code } : {}),
       }
-      throw error
     }
     return { success: true, configurationReceipt }
   })
@@ -450,6 +453,9 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     const agentBridge = requireAgentBridge()
     if (!agentBridge) {
       return {
+        ...(conversationId
+          ? deps.getAgentRuntimeStateStore?.()?.contextProjection(conversationId)
+          : {}),
         connected: false,
         busy: false,
         sessionId: null,
@@ -539,10 +545,12 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       })
       return { success: true }
     } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      }
+      if (
+        input.runId &&
+        agentBridge.getRunStatus(conversationId, input.runId)?.status === 'cancelled'
+      )
+        return { success: true }
+      return { success: false, error: unwrapRemoteIpcErrorMessage(error) }
     }
   })
 
@@ -695,7 +703,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     } catch (error) {
       return {
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: unwrapRemoteIpcErrorMessage(error),
         elapsedMs: Date.now() - started,
       }
     }
@@ -756,7 +764,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       await mcpClientMgr.addServer(server)
       return { success: true }
     } catch (err) {
-      return { success: false, error: (err as Error).message }
+      return { success: false, error: unwrapRemoteIpcErrorMessage(err) }
     }
   })
 

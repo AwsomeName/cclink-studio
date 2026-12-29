@@ -1,5 +1,7 @@
 # 内置 Claude Code 运行时实施记录
 
+> 历史打包实验。这里的 system 默认值和内置分发设想已过时，按[现行运行组件](../features/runtime-components-and-capability-plugins.md)核对。
+
 - 日期：2026-07-22
 - ADR：`docs/decisions/0002-bundled-claude-code-runtime.md`
 - 当前默认：`system`

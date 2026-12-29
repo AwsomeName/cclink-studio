@@ -1,5 +1,7 @@
 # Agent 侧栏会话 UI 重设计方案（输入区上方 & 会话顶部）
 
+> 保留输入区备选方案与待决项，当前界面见[面板规格](../../features/agent-panel-product-model.md)。
+
 > 目录：`docs/design/agent-chat-chrome-2026-12-07/`
 > 效果图：[mockup.html](./mockup.html)（独立 HTML，深色主题，含 420px / 320px 实景与全状态可交互演示）
 > 范围：**纯 UI 呈现层重排**，不新增状态所有者、不改数据来源与 IPC，全部现有交互能力保持可达。

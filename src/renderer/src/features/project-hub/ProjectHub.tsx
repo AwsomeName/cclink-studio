@@ -132,7 +132,8 @@ function Tree({
   )
 }
 export function HubTools() {
-  const { mode, setMode, go, route, research, setShow, busy, syncing, load } = useHub()
+  const { mode, setMode, go, route, research, setShow, busy, syncing, load, sourcesPath, path } =
+    useHub()
   const syncHint = research?.data.repository
     ? '从 GitHub 同步汇总仓库 · 只读'
     : research
@@ -140,20 +141,10 @@ export function HubTools() {
       : '请先连接 GitHub 汇总仓库'
   const entries: Capability[] = [
     {
-      id: 'hub:home',
-      label: '首页',
-      Icon: IconHome,
-      active: mode === 'workspace-home' && route !== 'journal',
-      open: () => {
-        go('home')
-        setMode('workspace-home')
-      },
-    },
-    {
       id: 'hub:projects',
       label: '项目',
       Icon: IconProjects,
-      active: mode === 'workspace-home' && route === 'journal',
+      active: mode === 'workspace-home' && sourcesPath !== path && route === 'journal',
       open: () => {
         go('journal')
         setMode('workspace-home')
@@ -170,7 +161,7 @@ export function HubTools() {
       Icon,
       active: mode === id,
       reason: !research ? '请先连接数据来源' : undefined,
-      open: (fromMenu) => setMode(!fromMenu && mode === id ? 'workspace-home' : id),
+      open: () => setMode(id),
     })
   }
   entries.push(
@@ -189,28 +180,39 @@ export function HubTools() {
       label: '数据来源',
       Icon: IconSettings,
       legacy: false,
-      open: () => setShow(true),
+      active: mode === 'workspace-home' && sourcesPath === path,
+      open: () => {
+        setMode('workspace-home')
+        setShow(true)
+      },
     },
   )
   if (research) {
-    for (const [route, label, Icon] of [
+    for (const [dest, label, Icon] of [
       ['history', 'Git 历史', IconHistory],
       ['repos', '仓库列表', IconBranch],
       ['file:projects/registry.json', '项目登记表', IconFile],
     ] as const)
       entries.push({
-        id: 'hub:' + (route.startsWith('file:') ? 'registry' : route),
+        id: 'hub:' + (dest.startsWith('file:') ? 'registry' : dest),
         label,
         Icon,
         legacy: false,
         recommended: false,
-        open: () => go(route),
+        active: mode === 'workspace-home' && sourcesPath !== path && route === dest,
+        open: () => {
+          setMode('workspace-home')
+          go(dest)
+        },
       })
   }
   return (
     <CapabilityGrid
-      label="项目管理工具"
-      className="activity-grid project-grid standard-project-grid"
+      defaultHint="普通模式 · 研发总览与项目会话"
+      openDefault={() => {
+        go('home')
+        setMode('workspace-home')
+      }}
       entries={entries}
     />
   )

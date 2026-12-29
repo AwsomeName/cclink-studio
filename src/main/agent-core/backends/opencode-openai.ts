@@ -76,9 +76,11 @@ export function usageStream(
 export async function openResponsesEndpoint(
   lease: OpenCodeLease,
   allowed: Set<string>,
-  signal: AbortSignal,
+  parent: AbortSignal,
   observe: (event: unknown) => void,
 ) {
+  const lifetime = new AbortController()
+  const signal = AbortSignal.any([parent, lifetime.signal])
   const token = randomUUID()
   const go = lease.provider === 'opencode-go'
   const chat = go || lease.provider === 'deepseek'
@@ -217,6 +219,7 @@ export async function openResponsesEndpoint(
     url: 'http://127.0.0.1:' + address.port + '/v1',
     failure: () => failure,
     close: () => {
+      lifetime.abort()
       server.close()
       server.closeAllConnections()
     },

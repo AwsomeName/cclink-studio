@@ -13,7 +13,11 @@ import {
 } from '@shared/git'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+  type WorkspaceTarget,
+} from '../../stores/workspace-store'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { loadGitSyncPrefs, useGitRemoteState } from './git-remote-updates'
 
@@ -286,16 +290,33 @@ export async function runProjectSync(
   }
 }
 
-export async function stopProjectSync(path: string): Promise<void> {
-  const result = await window.cclinkStudio.git.transfer({
-    action: 'project-sync',
-    workspacePath: path,
-    stop: true,
-  })
-  if (!result.success) throw Error(result.error.message)
-  patch(path, { snapshot: null, error: undefined, errorCode: undefined, pending: false })
-  // Stopping is a decision not to sync: the one-time choice is not asked again.
-  await deferProjectSync(path).catch(() => {})
+export function stopProjectSync(target: WorkspaceTarget, remoteUrl: string): Promise<void> | null {
+  if (target.ref.kind !== 'local' || !isWorkspaceTargetCurrent(target)) return null
+  const path = target.ref.path
+  const state = useStore.getState()[path]
+  if (!state || state.busy || state.snapshot?.remoteUrl !== remoteUrl || projectSyncBlocker(state))
+    return null
+
+  return executeStop(path, remoteUrl)
+}
+
+async function executeStop(path: string, remoteUrl: string): Promise<void> {
+  patch(path, { busy: true })
+  try {
+    const result = await window.cclinkStudio.git.transfer({
+      action: 'project-sync',
+      workspacePath: path,
+      stop: true,
+    })
+    if (!result.success) throw Error(result.error.message)
+    // Finish the original path after navigation, but never clear a replacement repository.
+    const current = useStore.getState()[path]?.snapshot?.remoteUrl
+    if (current && current !== remoteUrl) return
+    patch(path, { snapshot: null, error: undefined, errorCode: undefined, pending: false })
+    await deferProjectSync(path).catch(() => {})
+  } finally {
+    patch(path, { busy: false })
+  }
 }
 
 /** A newly saved GitHub account lifts account-related pauses. */

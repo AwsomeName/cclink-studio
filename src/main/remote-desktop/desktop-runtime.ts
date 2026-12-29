@@ -1,4 +1,5 @@
-import { app, clipboard, type Input } from 'electron'
+import { app, clipboard, nativeImage, type Input } from 'electron'
+import { createHash } from 'node:crypto'
 import { createConnection, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { desktopHostKeys } from '../../shared/hosts'
@@ -11,7 +12,7 @@ import {
 } from '../ipc/trusted-renderer-guard'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import type { RuntimeService } from '../runtime/service-registry'
-import { packClipboardImage } from './apple-image-clipboard'
+import { packClipboardImage, packClipboardText } from './apple-image-clipboard'
 import { RemoteDesktopDeviceStore, type StoredDesktopDevice } from './device-store'
 
 import { pasteboardRevision } from '../fs/file-clipboard'
@@ -25,18 +26,58 @@ function optionalSource<T>(read: () => T): T | undefined {
   }
 }
 
+function fingerprint(type: string, data: string | Buffer): string {
+  const hash = createHash('sha256')
+  if (typeof data === 'string') hash.update(data, 'utf16le')
+  else hash.update(data)
+  return type + ':' + hash.digest('hex')
+}
+
+function clipboardSnapshot() {
+  const formats = clipboard.availableFormats()
+  if (formats.some((f) => f.startsWith('image/') || f === 'public.png' || f === 'public.tiff')) {
+    const png = clipboard.readBuffer('public.png')
+    if (png.length) return { fingerprint: fingerprint('png', png), data: png }
+    const tiff = clipboard.readBuffer('public.tiff')
+    // Electron cannot decode TIFF via createFromBuffer. Only a changed TIFF
+    // needs a native pasteboard image, captured synchronously before awaiting.
+    if (tiff.length) return { fingerprint: fingerprint('tiff', tiff), tiff: true as const }
+    const image = clipboard.readImage()
+    return { fingerprint: fingerprint('png', image.toPNG()), data: image }
+  }
+  const files = ['public.file-url', 'text/uri-list', 'NSFilenamesPboardType']
+  const text = [
+    'text/plain',
+    'text/plain;charset=utf-8',
+    'public.utf8-plain-text',
+    'public.utf16-plain-text',
+    'public.plain-text',
+    'NSStringPboardType',
+  ]
+  const data =
+    !formats.some((f) => files.includes(f)) && formats.some((f) => text.includes(f))
+      ? clipboard.readText()
+      : ''
+  return { fingerprint: fingerprint('text', data), data }
+}
+
 interface Session {
   hostKey?: string
   active?: boolean
-  remoteCopy?: { sequence: number; expires: number; baseline: Promise<number | null> }
+  remoteCopy?: {
+    sequence: number
+    expires: number
+    baseline: Promise<number | null>
+    fingerprint: string
+  }
 
   socket: Socket
   chunks: AsyncIterator<Buffer>
   workspaceKey: string | null
   ownerKey: string | null
   appleViewer: boolean
-  sendingImage: boolean
-  pendingImageBytes: number
+  sendingClipboard: boolean
+  pendingClipboardBytes: number
   tabId: string
   deviceId: string
   verified: boolean
@@ -51,9 +92,22 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
   const sessions = new Map<string, Session>()
   let store: RemoteDesktopDeviceStore | undefined
   let dispose: (() => void) | undefined
-  const close = (id: string): void => {
-    sessions.get(id)?.socket.destroy()
+  const close = (id: string, drain = false): void => {
+    const session = sessions.get(id)
+    if (!session) return
+    session.remoteCopy = undefined
     sessions.delete(id)
+    const { socket } = session
+    if (socket.destroyed) return
+    if (!drain) {
+      socket.destroy()
+      return
+    }
+    // Active disconnect queues key releases just before close. Bound the drain if the peer stalls.
+    const deadline = setTimeout(() => socket.destroy(), 1000)
+    deadline.unref()
+    socket.once('close', () => clearTimeout(deadline))
+    socket.end(() => socket.destroy())
   }
   const clear = (): void => {
     for (const id of sessions.keys()) close(id)
@@ -272,8 +326,8 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
           workspaceKey: input.workspaceKey,
           ownerKey: input.ownerKey,
           appleViewer: false,
-          sendingImage: false,
-          pendingImageBytes: 0,
+          sendingClipboard: false,
+          pendingClipboardBytes: 0,
           tabId: input.tabId,
           deviceId: device.id,
           verified: false,
@@ -282,7 +336,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
           savedCredentialUsed: false,
         }
         socket.once('close', () => {
-          if (sessions.get(input.sessionId) === session) sessions.delete(input.sessionId)
+          if (sessions.get(input.sessionId) === session) close(input.sessionId)
         })
         sessions.set(input.sessionId, session)
         return { ok: true, host: device.host, port: device.port } as const
@@ -357,7 +411,12 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
           if (Date.now() > copyGestureUntil || !wc.isFocused()) return false
           copyGestureUntil = 0
           if (!(await isSessionActive(s)) || sessions.get(id) !== s || !wc.isFocused()) return false
-          s.remoteCopy = { sequence, expires: Date.now() + 8000, baseline: pasteboardRevision() }
+          s.remoteCopy = {
+            sequence,
+            expires: Date.now() + 8000,
+            baseline: pasteboardRevision(),
+            fingerprint: clipboardSnapshot().fingerprint,
+          }
           return true
         }
         const copy = s.remoteCopy
@@ -370,8 +429,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         if (s.remoteCopy !== copy || sessions.get(id) !== s || !current || original !== revision)
           return false
         clipboard.writeText(text)
-        // Writing text replaces the old image. Any subsequent local image is new.
-        s.remoteCopy = undefined
+        s.remoteCopy = { ...copy, fingerprint: clipboardSnapshot().fingerprint }
         return true
       })
       registerTrustedIpcContract(desktopIpc.pasteImage, guard, async (event, id, supported) => {
@@ -379,7 +437,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         if (
           !s?.appleViewer ||
           s.senderId !== event.sender.id ||
-          s.sendingImage ||
+          s.sendingClipboard ||
           Date.now() > pasteGestureUntil
         )
           return 'cancelled'
@@ -395,48 +453,42 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
             active
           )
         }
-        s.sendingImage = true
+        s.sendingClipboard = true
         try {
-          if (!(await isCurrent())) return 'cancelled'
-          const formats = clipboard.availableFormats()
-          if (
-            !formats.some(
-              (format) =>
-                format.startsWith('image/') || format === 'public.png' || format === 'public.tiff',
-            )
-          )
-            return 'no-image'
+          if (s.socket.destroyed || !wc.isFocused()) return 'cancelled'
+          const snapshot = clipboardSnapshot()
           const copy = s.remoteCopy
-          if (copy) {
-            const [atCopy, now] = await Promise.all([copy.baseline, pasteboardRevision()])
-            // The reply may have replaced the local image with remote text during the read.
-            if (!s.remoteCopy) return 'no-image'
-            if (s.remoteCopy !== copy) return 'cancelled'
-            if (atCopy === null || now === null || atCopy === now) return 'no-image'
-          }
+          const remoteOnly = snapshot.fingerprint === copy?.fingerprint
+          const data =
+            snapshot.tiff && !remoteOnly && supported ? clipboard.readImage() : snapshot.data
+          if (!(await isCurrent())) return 'cancelled'
+          if (remoteOnly || data === '') return 'no-image'
           if (!supported) return 'unsupported'
-          const image = clipboard.readImage()
-          if (image.isEmpty()) return 'failed'
-          const content = await packClipboardImage(image)
+          if (!data) return 'failed'
+          const source = Buffer.isBuffer(data) ? nativeImage.createFromBuffer(data) : data
+          const image = typeof source !== 'string'
+          if (image && source.isEmpty()) return 'failed'
+          const content = image ? await packClipboardImage(source) : await packClipboardText(source)
           if (!content) return 'failed'
+          if (typeof content === 'string') return content
           if (!(await isCurrent()) || s.remoteCopy !== copy) return 'cancelled'
           // One socket write keeps input packets out of the compressed body.
-          s.pendingImageBytes = content.packet.length
+          s.pendingClipboardBytes = content.packet.length
           await new Promise<void>((resolve, reject) =>
             s.socket.write(content.packet, (error) => (error ? reject(error) : resolve())),
           )
-          return content.scaled ? 'sent-scaled' : 'sent'
+          return image ? (content.scaled ? 'sent-scaled' : 'sent') : 'sent-text'
         } catch {
           return 'failed'
         } finally {
-          s.pendingImageBytes = 0
-          s.sendingImage = false
+          s.pendingClipboardBytes = 0
+          s.sendingClipboard = false
         }
       })
       registerTrustedIpcContract(desktopIpc.write, guard, (event, id, bytes) => {
         const s = sessions.get(id)
         if (!s?.verified || s.senderId !== event.sender.id || s.socket.destroyed) return false
-        if (s.socket.writableLength > s.pendingImageBytes + 1024 * 1024) {
+        if (s.socket.writableLength > s.pendingClipboardBytes + 1024 * 1024) {
           close(id)
           return false
         }
@@ -444,7 +496,7 @@ export function createDesktopRuntime(runtime: CclinkStudioRuntimeState): Runtime
         return true
       })
       registerTrustedIpcContract(desktopIpc.close, guard, (event, id) => {
-        if (sessions.get(id)?.senderId === event.sender.id) close(id)
+        if (sessions.get(id)?.senderId === event.sender.id) close(id, true)
       })
     },
     stop() {

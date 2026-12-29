@@ -75,6 +75,6 @@ CCLink Studio 现有工作台采用清晰的**两层顶栏结构**：
 本方案与原型基于以下真实界面与样式令牌：
 
 - 顶栏与工作台布局：`docs/design/handoff-work-mode-2026-12-21/workbench/studio.png`
-- 主机路由与状态卡片：`docs/design/codexhost-auto-route-2026-12-23/settings.png`
+- 主机路由与状态卡片：`docs/design/hosts-hub-2026-12-25/preview-overview.png`
 - 主题色板与布局尺寸：`src/renderer/src/assets/main.css`
 - 确认版原型与预览图：本目录下 `index.html`、`preview-overview.png`、`preview-terminal.png`

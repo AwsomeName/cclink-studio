@@ -1,4 +1,5 @@
 // Run from the repository root. Never attach to an existing Studio or its renderer.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import {
   mkdtemp,
   rmdir,
@@ -169,7 +170,7 @@ try {
     await target.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' })
   }
   await click('关闭首次使用')
-  await page.locator('.activity-bar [aria-label="浏览器"]').first().click()
+  await selectCapability(page, '浏览器')
   const input = page.locator('.url-input')
   await input.waitFor()
   await input.fill(url)

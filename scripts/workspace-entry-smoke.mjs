@@ -1,3 +1,4 @@
+import { pinnedNames } from './sidebar-entry-lib.mjs'
 import { seedWorkspaceProfile, rememberOfflineProject } from './smoke-workspace-profile.mjs'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 import { writeFile, mkdir, realpath, mkdtemp, rm } from 'node:fs/promises'
@@ -310,11 +311,7 @@ try {
   verify(
     'personal workspace owns the sidebar and composer after setup',
     (await ui()).workspace === '我的空间' &&
-      (await page
-        .locator('.workspace-sidebar-shell')
-        .getByRole('button', { name: '今天', exact: true })
-        .first()
-        .isVisible()) &&
+      (await pinnedNames(page)).includes('今天') &&
       !['KEEP_LOCAL_DRAFT', 'MODEL_DRAFT'].includes(await composer.inputValue()),
   )
   const day = async () =>

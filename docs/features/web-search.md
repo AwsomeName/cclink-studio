@@ -1,5 +1,7 @@
 # Studio 联网搜索
 
+[全局搜索](global-search.md)的网页查询与 Agent 复用[搜索服务](../../src/main/web-search/web-search-service.ts)。配置时区分仅用一家、按序尝试、并发搜索和 Agent 自选。并发会把查询词发给多个服务商，按实际发出的请求核对用量。
+
 Codex、Claude Code、OpenCode、本机 agy 和 Bot 共用 Studio 搜索服务。启用服务后，OpenCode 和 agy 默认可用，可在「允许调用」中关闭。显式关闭后，已有会话也不能继续通过该服务搜索。用量按实际后端分别统计。
 
 在 **Studio 设置 → AI 与服务 → 联网搜索** 选择服务。第一次试用可以选择 You.com 的「免密钥」，点「验证启用」。验证会向所选服务搜索一次公开文档并读取一页正文，两步成功后才启用。需要付费的服务可能产生费用。请只在设置里填写凭证。

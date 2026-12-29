@@ -1,4 +1,5 @@
 // Run against an electron-vite build using DIARY_BUILD. All HTTPS traffic stays on loopback.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -362,7 +363,7 @@ try {
   await reopened.locator('.project-sync-status').waitFor()
   assert.equal(await reopened.locator('.git-sync-split').count(), 0)
   // The previous session ended on settings. Navigate to the project's home first.
-  await reopened.getByRole('button', { name: '项目首页', exact: true }).first().click()
+  await selectCapability(reopened, '默认能力')
   await reopened.locator('.home-sync-button').click()
   await reopened
     .getByRole('dialog', { name: 'Git 同步' })

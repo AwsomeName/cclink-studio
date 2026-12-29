@@ -29,7 +29,7 @@
 - **拷问 1：状态栏常驻“额度”会不会打破“启动不探测”原则，或反而把状态栏塞满？**
   - 会构成风险，必须约束死：启动后状态栏只显示静默灰态 `额度 · 未检查`，**零进程、零网络**；只有在用户首次点开 Popover、首次打开看板，或（在已主动查过一次后）本机跑完一轮 Agent Run 时才刷新。状态栏只占 1 个紧凑槽位（约 90–130px，如 `额度 · Codex 86%`），窄窗口下自动折叠为圆点+短数字（如 `● 86%`）。
 - **拷问 2：如果用户本机根本没装/没开 CodexHost，或者只装了 Claude Desktop 没装全局 `claude` CLI，Claude 订阅还是看不到怎么办？**
-  - **已实测确认这是真实高频场景**：本机实测中，当前机器只有 Claude Desktop 私有目录下的 `claude 2.1.330`（`/Users/apple/Library/Application Support/Claude/claude-code/2.1.330/.../claude.app/Contents/MacOS/claude`），不在 `PATH` 中，连本机运行的 CodexHost 0.35.1 都返回 `claude-code: notInstalled`！我们必须诚实告诉用户“当前拿不到”以及具体是哪一层缺口（未接入 CodexHost / CodexHost 未找到独立 CLI / 非 OAuth 订阅模式），**绝不能装作拿得到，也不能为此悄悄绕过 `NO_SYSTEM_KEYCHAIN`**。
+  - **已实测确认这是真实高频场景**：本机实测中，当前机器只有 Claude Desktop 私有目录下的 `claude 2.1.330`（`~/Library/Application Support/Claude/claude-code/2.1.330/.../claude.app/Contents/MacOS/claude`），不在 `PATH` 中，连本机运行的 CodexHost 0.35.1 都返回 `claude-code: notInstalled`！我们必须诚实告诉用户“当前拿不到”以及具体是哪一层缺口（未接入 CodexHost / CodexHost 未找到独立 CLI / 非 OAuth 订阅模式），**绝不能装作拿得到，也不能为此悄悄绕过 `NO_SYSTEM_KEYCHAIN`**。
 - **拷问 3：本机同时出现 `local` 卡片和本机 `codexhost` 卡片，Codex 和 agy 各显示一遍，用户会不会觉得重复甚至把紧张计数翻倍？**
   - 会！因此本设计规定两层规则：① **详情层保持分卡不合并**（严守原设计“同机多来源不合并”，因为 `local` 是 Studio 直用、`codexhost` 是宿主通道，在线态和故障隔离必须清晰）；② **状态栏聚合层按 `(runtimeId, 最紧窗口)` 做视觉去重摘要**（只报最高水位，不报“2 个 Codex 紧张”），并在 `local` 卡片的 Claude Code 行附锚点指向同机 CodexHost 卡片的订阅额度。
 - **拷问 4：CodexHost Web 令牌轮换后怎么办？**
@@ -118,7 +118,7 @@
 在本机（macOS arm64，未登录独立 Claude OAuth、Shell 存在 `ANTHROPIC_AUTH_TOKEN` 等 9 个环境变量、已装 Claude Desktop 附带 `claude 2.1.330`、已运行 `codexhost 0.35.1`）执行只读核查，结果如下：
 
 1. **本机 CLI 与本地文件（已实测）**：
-   - 默认 `PATH` 中 `which claude` 不存在；本机仅在 Claude Desktop 私有目录存在 `/Users/apple/Library/Application Support/Claude/claude-code/2.1.330/4262a1273231/claude.app/Contents/MacOS/claude`（版本 `2.1.330 (Claude Code)`）。
+   - 默认 `PATH` 中 `which claude` 不存在；本机仅在 Claude Desktop 私有目录存在 `~/Library/Application Support/Claude/claude-code/2.1.330/4262a1273231/claude.app/Contents/MacOS/claude`（版本 `2.1.330 (Claude Code)`）。
    - `~/.claude/` 下没有 `.credentials.json`，也没有 `settings.json`；`~/.claude/.claude.json` 仅含 `firstStartTime`、`machineID`、`userID`、`pluginUsage` 等元信息，**无任何 OAuth 凭证或额度缓存**。
 2. **`claude auth status --json`（已实测）**：
    - 继承 Shell 环境变量时返回 `{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty",...}`（因为 Shell 设置了 `ANTHROPIC_AUTH_TOKEN`）；
@@ -248,7 +248,7 @@ flowchart LR
    - 节点卡片保留「查看诊断」折叠面板（逐步骤展示 `step`、`errorCode`、`detail`、`durationMs`），增加「复制脱敏诊断」按钮；
    - 同步写入现有框架诊断摘要（仅记触发源、节点来源类型、耗时、错误码，**零令牌、零明文邮箱、零原始 URL query**）。
 4. **隐私红线**：
-   - 所有邮箱在主进程适配器出口即执行 `maskComputeSlotEmail()`（如 `li****@gmail.com`），前端与诊断永不见明文邮箱；
+   - 所有邮箱在主进程适配器出口即执行 `maskComputeSlotEmail()`（如 `l***@example.com`），前端与诊断永不见明文邮箱；
    - `agy` 无账号名时诚实写「已登录（未提供账号名）」；
    - 令牌只存主进程 `0600` 文件，永不出主进程、不入渲染状态、不写日志、不碰系统钥匙串。
 

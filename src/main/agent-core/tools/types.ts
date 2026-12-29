@@ -106,6 +106,8 @@ export interface ToolExecutionContext {
   agentGoal?: string
   /** Backend transport capacity only. Never identifies a Bot. */
   backendToolNames?: readonly string[]
+  /** Host-issued task inventory. An empty list disables Studio tools. */
+  allowedTools?: readonly string[]
   /** Compatibility fields for restricted tool contexts. No current runtime issues these. */
   ownerDeskFiles?: import('../../fs/file-access-roots').FileAccessRoots
   ownerSession?: { ownerId: string; affairId: string | null }

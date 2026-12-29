@@ -1,3 +1,4 @@
+import { unwrapRemoteIpcErrorMessage } from '../../shared/agent-error'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -75,7 +76,7 @@ export class AgentRuntimeStateStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(
           '[AgentRuntimeStateStore] 状态加载失败，使用空状态:',
-          error instanceof Error ? error.message : String(error),
+          unwrapRemoteIpcErrorMessage(error),
         )
       }
     }
@@ -84,8 +85,10 @@ export class AgentRuntimeStateStore {
     for (const id of snapshot.worktreeConversations ?? []) this.worktreeConversations.add(id)
     const now = Date.now()
     let repaired = false
-    for (const stored of snapshot.runs.slice(-MAX_RUNS)) {
+    for (const stored of snapshot.runs) {
       const record = structuredClone(stored)
+      if (record.errorMessage)
+        record.errorMessage = unwrapRemoteIpcErrorMessage(record.errorMessage)
       if (!isTerminal(record.status)) {
         record.status = 'failed'
         record.updatedAt = now
@@ -96,6 +99,7 @@ export class AgentRuntimeStateStore {
       }
       this.runs.set(runKey(record.conversationId, record.runId), record)
     }
+    this.trimRuns()
     for (const session of snapshot.sessions) {
       this.sessions.set(session.conversationId, structuredClone(session))
     }
@@ -132,8 +136,7 @@ export class AgentRuntimeStateStore {
       this.transient.add(key)
       return structuredClone(record)
     }
-    this.trimRuns()
-    if (this.runs.size - this.transient.size > MAX_RUNS) {
+    if (!this.trimRuns()) {
       this.runs.delete(key)
       throw new Error('Agent run 账本已满，请先结束现有任务')
     }
@@ -154,18 +157,47 @@ export class AgentRuntimeStateStore {
     const current = this.runs.get(runKey(conversationId, runId))
     if (!current || isTerminal(current.status)) return current ? structuredClone(current) : null
     if (current.status !== 'cancelling') {
+      delete current.errorCode
+      delete current.errorMessage
       current.status = 'cancelling'
       current.updatedAt = Date.now()
-      if (!this.transient.has(runKey(conversationId, runId))) await this.persist()
+      if (!this.transient.has(runKey(conversationId, runId))) {
+        // Cancellation already owns the run. Do not abandon the exit/drain path
+        // on a failed intermediate snapshot. finishRun writes the terminal state.
+        await this.persist().catch((error) =>
+          console.error(
+            '[AgentRuntimeStateStore] 写入 cancelling 失败',
+            unwrapRemoteIpcErrorMessage(error),
+          ),
+        )
+      }
     }
     return structuredClone(current)
+  }
+
+  async resumeAfterFailedAbort(conversationId: string, runId: string, message: string) {
+    const key = runKey(conversationId, runId)
+    const run = this.runs.get(key)
+    if (run?.status !== 'cancelling') return null
+    run.status = 'running'
+    run.updatedAt = Date.now()
+    run.errorCode = 'abort_failed'
+    run.errorMessage = message.slice(0, 2000)
+    if (!this.transient.has(key))
+      await this.persist().catch((error) =>
+        console.error(
+          '[AgentRuntimeStateStore] 停止失败后写入运行状态失败',
+          unwrapRemoteIpcErrorMessage(error),
+        ),
+      )
+    return run.status === 'running' ? structuredClone(run) : null
   }
 
   async finishRun(
     conversationId: string,
     runId: string,
     status: Extract<AgentRuntimeRunStatus, 'succeeded' | 'failed' | 'cancelled'>,
-    failure?: { code?: string; message?: string },
+    failure?: { code?: string; message?: string; startRejected?: boolean },
     branch?: { sessionId: string; nativeId: string },
   ): Promise<AgentRuntimeRunRecord | null> {
     this.assertLoaded()
@@ -193,9 +225,14 @@ export class AgentRuntimeStateStore {
     ) {
       session.branchPoints = [...(session.branchPoints ?? []), { runId, nativeId: branch.nativeId }]
     }
+    delete current.errorCode
+    delete current.errorMessage
     if (failure?.code) current.errorCode = failure.code.slice(0, 128)
-    if (failure?.message) current.errorMessage = failure.message.slice(0, 2_000)
-    await this.persist()
+    if (failure?.message)
+      current.errorMessage = unwrapRemoteIpcErrorMessage(failure.message).slice(0, 2_000)
+    if (failure?.startRejected) current.startRejected = true
+    if (current.contextReset && status === 'cancelled') await this.persistReset()
+    else await this.persist()
     return structuredClone(current)
   }
 
@@ -217,7 +254,7 @@ export class AgentRuntimeStateStore {
   getRun(conversationId: string, runId: string): AgentRuntimeRunRecord | null {
     this.assertLoaded()
     const record = this.runs.get(runKey(conversationId, runId))
-    return record ? structuredClone(record) : null
+    return record ? { ...structuredClone(record), ...this.contextProjection(conversationId) } : null
   }
 
   hasActiveRuns(conversationId?: string): boolean {
@@ -243,6 +280,14 @@ export class AgentRuntimeStateStore {
 
   rememberSession(record: TrustedAgentSessionRecord): Promise<void> {
     this.assertLoaded()
+    const reset = this.latestReset(record.conversationId)
+    if (
+      reset &&
+      !reset.contextEstablished &&
+      record.workspaceKey === reset.workspaceKey &&
+      this.getActiveRun(record.conversationId)?.workspaceKey === record.workspaceKey
+    )
+      reset.contextEstablished = true
     this.sessions.set(record.conversationId, structuredClone(record))
     return this.persist()
   }
@@ -281,10 +326,49 @@ export class AgentRuntimeStateStore {
     })
   }
 
-  async clearConversation(conversationId: string): Promise<void> {
+  private latestReset(conversationId: string) {
+    return [...this.runs.values()]
+      .reverse()
+      .find((run) => run.conversationId === conversationId && run.contextReset === true)
+  }
+
+  hasContextReset(conversationId: string): boolean {
+    const reset = this.latestReset(conversationId)
+    return !!reset && !reset.contextEstablished
+  }
+
+  // Derived on read, never save an ID on a historical run. Handoff can
+  // legitimately remove the trusted session without undoing its establishment.
+  contextProjection(conversationId: string): Pick<AgentRuntimeRunRecord, 'contextBoundary'> {
+    const reset = this.latestReset(conversationId)
+    if (!reset) return {}
+    const trusted = this.sessions.get(conversationId)
+    const session = trusted?.workspaceKey === reset.workspaceKey ? trusted : null
+    return {
+      contextBoundary: {
+        runId: reset.runId,
+        startedAt: reset.startedAt,
+        workspaceKey: reset.workspaceKey,
+        runtimeBindingKey: session?.runtimeBindingKey,
+        sessionId: session?.sessionId ?? null,
+        sessionCompatibilityFingerprint: session?.compatibilityFingerprint ?? null,
+      },
+    }
+  }
+
+  async clearConversation(conversationId: string, runId?: string): Promise<void> {
     this.assertLoaded()
+    const run = runId ? this.runs.get(runKey(conversationId, runId)) : undefined
     this.sessions.delete(conversationId)
-    await this.persist()
+    if (!run) return this.persist()
+    run.contextReset = true
+    // A stopped preparation has no backend to start. Its immediate finishRun
+    // commits the boundary, trust deletion and cancelled status together.
+    if (run.status !== 'cancelling') await this.persistReset()
+  }
+
+  private persistReset() {
+    return this.persist().catch(() => this.persist())
   }
 
   async flush(): Promise<void> {
@@ -295,15 +379,24 @@ export class AgentRuntimeStateStore {
     if (!this.loaded) throw new Error('Agent Runtime 状态仓库尚未加载')
   }
 
-  private trimRuns(): void {
-    if (this.runs.size - this.transient.size <= MAX_RUNS) return
+  private trimRuns(): boolean {
+    let excess = this.runs.size - this.transient.size - MAX_RUNS
+    if (excess <= 0) return true
+    // Keep one completed boundary per reset chat outside the ordinary history
+    // budget. Neither truncation on restart nor a full ledger may undo a reset.
+    const boundaries = new Map<string, AgentRuntimeRunRecord>()
+    for (const run of this.runs.values())
+      if (run.contextReset && isTerminal(run.status)) boundaries.set(run.conversationId, run)
+    excess -= boundaries.size
+    if (excess <= 0) return true
     const terminal = [...this.runs.entries()]
-      .filter(([, record]) => isTerminal(record.status))
+      .filter(
+        ([, record]) =>
+          isTerminal(record.status) && boundaries.get(record.conversationId) !== record,
+      )
       .sort((left, right) => left[1].updatedAt - right[1].updatedAt)
-    for (const [key] of terminal) {
-      if (this.runs.size - this.transient.size <= MAX_RUNS) break
-      this.runs.delete(key)
-    }
+    for (const [key] of terminal.slice(0, excess)) this.runs.delete(key)
+    return terminal.length >= excess
   }
 
   private persist(marker?: { id: string; bound: boolean }): Promise<void> {

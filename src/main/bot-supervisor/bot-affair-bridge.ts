@@ -9,7 +9,7 @@ import type { Evidence } from './bot-decision-runner'
 export class BotAffairBridge {
   private listeners = new Set<(root: string) => void>()
   constructor(
-    private workTaskService: WorkTaskService,
+    private readonly workTaskService: WorkTaskService,
     private harness: ProjectAffairHarness,
     private binding: Pick<WorkTaskAgentBinding, 'withRoot'>,
   ) {}

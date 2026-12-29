@@ -129,7 +129,7 @@
 
 <script>
 const FS = {
-  '/Users/apple/Downloads': [
+  '~/Downloads': [
     { n: '合同扫描件', d: 1, t: '今天 10:12' },
     { n: 'PCB_v3_gerber', d: 1, t: '12月18日' },
     { n: '截图', d: 1, t: '12月15日' },
@@ -141,25 +141,25 @@ const FS = {
     { n: 'sms-template.xlsx', s: '41 KB', t: '12月12日', k: 'Excel 表格', ic: '📗' },
     { n: 'install.dmg', s: '188 MB', t: '12月10日', k: '磁盘映像', ic: '💿' },
   ],
-  '/Users/apple/Downloads/合同扫描件': [
+  '~/Downloads/合同扫描件': [
     { n: '第1页.jpg', s: '1.2 MB', t: '今天 10:12', k: 'JPEG 图像', ic: '🖼' },
     { n: '第2页.jpg', s: '1.1 MB', t: '今天 10:12', k: 'JPEG 图像', ic: '🖼' },
   ],
-  '/Users/apple/Downloads/PCB_v3_gerber': [
+  '~/Downloads/PCB_v3_gerber': [
     { n: 'top.gtl', s: '420 KB', t: '12月18日', k: 'Gerber', ic: '🟧' },
     { n: 'bottom.gbl', s: '388 KB', t: '12月18日', k: 'Gerber', ic: '🟧' },
   ],
-  '/Users/apple/Downloads/截图': [],
+  '~/Downloads/截图': [],
 };
-const HOME = '/Users/apple';
+const HOME = '~';
 Object.assign(FS, {
   '/': [{ n: 'Applications', d: 1, t: '12月20日' }, { n: 'Library', d: 1, t: '12月01日' }, { n: 'System', d: 1, t: '11月30日' }, { n: 'Users', d: 1, t: '10月02日' }, { n: 'Volumes', d: 1, t: '今天' }],
   '/Users': [{ n: 'apple', d: 1, t: '今天' }, { n: 'Shared', d: 1, t: '10月02日' }],
-  '/Users/apple': [{ n: '.ssh', d: 1, t: '9月12日', hidden: 1 }, { n: 'Desktop', d: 1, t: '今天' }, { n: 'Documents', d: 1, t: '昨天' }, { n: 'Downloads', d: 1, t: '今天 11:40' }, { n: 'Library', d: 1, t: '今天' }, { n: 'Movies', d: 1, t: '12月03日' }],
-  '/Users/apple/Library': [{ n: 'Application Support', d: 1, t: '今天' }, { n: 'Caches', d: 1, t: '今天' }, { n: 'Mail', d: 1, t: '昨天' }],
-  '/Users/apple/Library/Application Support': [{ n: 'CCLink Studio', d: 1, t: '今天', studio: 1 }, { n: 'Code', d: 1, t: '今天' }, { n: 'Google', d: 1, t: '12月19日' }],
+  '~': [{ n: '.ssh', d: 1, t: '9月12日', hidden: 1 }, { n: 'Desktop', d: 1, t: '今天' }, { n: 'Documents', d: 1, t: '昨天' }, { n: 'Downloads', d: 1, t: '今天 11:40' }, { n: 'Library', d: 1, t: '今天' }, { n: 'Movies', d: 1, t: '12月03日' }],
+  '~/Library': [{ n: 'Application Support', d: 1, t: '今天' }, { n: 'Caches', d: 1, t: '今天' }, { n: 'Mail', d: 1, t: '昨天' }],
+  '~/Library/Application Support': [{ n: 'CCLink Studio', d: 1, t: '今天', studio: 1 }, { n: 'Code', d: 1, t: '今天' }, { n: 'Google', d: 1, t: '12月19日' }],
 });
-let root = '/Users/apple/Downloads', cwd = root, sel = null, filter = '', showHidden = false;
+let root = '~/Downloads', cwd = root, sel = null, filter = '', showHidden = false;
 const $ = (id) => document.getElementById(id);
 const body = $('body');
 
@@ -205,7 +205,7 @@ function wireBrowse() {
   $('hid').onchange = (ev) => { showHidden = ev.target.checked; renderBrowse(); };
   const f = $('filter');
   f.oninput = () => { filter = f.value; renderBrowse(); const g = $('filter'); g.focus(); g.setSelectionRange(filter.length, filter.length); };
-  $('finder').onclick = () => toast('在 Finder 中显示：' + cwd.replace('/Users/apple', '~'));
+  $('finder').onclick = () => toast('在 Finder 中显示：' + cwd.replace('~', '~'));
   $('asProject').onclick = () => toast('走项目来源页同一套激活：' + cwd.split('/').pop() + ' 加入项目条并切换');
   body.querySelectorAll('[data-go]').forEach((c) => c.onclick = () => { cwd = c.dataset.go; sel = null; filter = ''; renderBrowse(); });
   body.querySelectorAll('tr.row').forEach((r) => {
@@ -299,7 +299,7 @@ function setScene(s) {
   scene = s;
   document.querySelectorAll('#scenes button').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
   $('menu').classList.remove('show'); $('plus').classList.remove('on'); $('fileTab').style.display = 'none';
-  root = '/Users/apple/Downloads'; cwd = root; sel = null; filter = ''; showHidden = false;
+  root = '~/Downloads'; cwd = root; sel = null; filter = ''; showHidden = false;
   $('folderTabTitle').textContent = 'Downloads';
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on'));
   if (s === 'menu') {

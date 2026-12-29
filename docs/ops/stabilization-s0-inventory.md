@@ -73,7 +73,7 @@
 - `docs/features/document-editor.md`
 - `docs/features/file-type-support.md`
 - `docs/features/markdown-wysiwyg.md`
-- `docs/features/wysiwyg-editor.md`
+- `docs/features/document-editor.md#支持格式与双模式架构`
 
 验收：文件服务、Markdown codec/document、编辑器 store 和 MCP editor 测试通过；人工验证图片和重启恢复。
 

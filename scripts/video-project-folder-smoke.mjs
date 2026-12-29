@@ -2,7 +2,7 @@
 // Real Electron acceptance for W5a 视频工程放进项目目录 (ADR 0035): isolated Studio and real main
 // process. Seed a project through the media service, then open it from the file
 // tree, move an old hidden project into the project, and check what Git sees.
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import { realpath, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -229,7 +229,13 @@ try {
   await page.getByText('样机评测.md', { exact: true }).first().click()
   const click = async (name) =>
     page.locator('.video-studio').getByRole('button', { name }).first().click({ timeout: 10000 })
-  await (await sidebarEntry(page, '视频创作')).click({ timeout: 10000 })
+  await selectCapability(page, '视频创作')
+  await page.locator('.video-choices').waitFor({ timeout: 10000 })
+  await shot('4-start')
+  await click(/从零开始/)
+  await page.getByLabel('工程名称').fill('大纲演示')
+  await page.getByLabel('父目录').fill('宣发/新品')
+  await page.getByLabel('大纲', { exact: true }).fill('介绍蓝牙戒指\n展示电路板')
   const outline = join(workspace, '宣发/新品/大纲演示/video-project.json')
   const outlineId = await createAndOpen({
     workspacePath: workspace,

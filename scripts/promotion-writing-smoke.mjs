@@ -1,4 +1,5 @@
 // Run with node scripts/promotion-writing-smoke.mjs after pnpm build.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { cp, mkdtemp, mkdir, realpath, readFile, writeFile, rm } from 'node:fs/promises'

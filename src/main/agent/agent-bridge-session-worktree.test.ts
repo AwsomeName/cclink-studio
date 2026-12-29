@@ -75,10 +75,12 @@ async function setup(f: Fixture) {
     bridge.setRunObserver({ beforeRun, afterRun: vi.fn(async () => {}) })
     const runtime = bridge['runtime']
     const finish = async (runId: string) => {
-      await bridge['persistAndDeliverTerminalEvent'](
-        { conversationId: id, runId, type: 'complete', data: {} },
-        state.getRun(id, runId)!,
-      )
+      await bridge['persistAndDeliverTerminalEvent']({
+        conversationId: id,
+        runId,
+        type: 'complete',
+        data: {},
+      })
     }
     const sent = vi
       .spyOn(runtime, 'sendMessage')

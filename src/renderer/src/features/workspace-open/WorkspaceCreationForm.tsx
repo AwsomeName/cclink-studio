@@ -21,8 +21,7 @@ import { addProjectTemplate } from '../personal-app/ProjectAppControls'
 import { defaultRepositoryName } from '../project-sync/ProjectSyncSettings'
 import { deferProjectSync, setupProjectSync } from '../project-sync/project-sync-view-state'
 import { beginLocalWorkspaceOpen } from './local-workspace-open'
-import { showWorkspaceHome } from './workspace-home-navigation'
-import { useDiaryNavigation } from './personal-diary-navigation'
+import { showDefaultWorkspaceHome } from './workspace-home-navigation'
 import './workspace-picker.css'
 
 const descriptions = {
@@ -224,8 +223,7 @@ export function WorkspaceCreationForm({
             )
         }
         assertCurrent()
-        useDiaryNavigation.getState().setPage('今天')
-        if (!withApp) showWorkspaceHome(ref)
+        if (!withApp) showDefaultWorkspaceHome(ref)
       }
       onOpened()
     } catch (e) {

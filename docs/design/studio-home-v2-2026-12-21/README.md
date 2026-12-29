@@ -29,7 +29,7 @@ UTF-8，项目根目录，沿用 128 KiB 上限。附件、长篇报告和完整
 
 ```yaml
 ---
-schema: studio-home/v2
+schema: "studio-home/v2"
 project: cclink-studio
 repo: AwsomeName/cclink-studio
 updated: 2026-12-21

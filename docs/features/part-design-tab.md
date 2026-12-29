@@ -7,6 +7,10 @@
 > 状态：产品设计已确认（2026-11-30 讨论定稿）。S1「认出版本」已实现，待真人验收；S2、S3 未实现。
 > 关联：[AI 自由建模](./ai-free-modeling.md)、[眼镜 STEP AI 简单修改](./eyewear-step-ai-editing.md)、[外壳设计工作台](../design/ai-glasses-suite-2026-11-26/03-enclosure/README.md)、[电路板设计](../design/ai-glasses-suite-2026-11-26/04-pcb/README.md)、[有类型的项目与工作版面](../design/workbench-modes-2026-11-18/product-design.md)、[统一上下文操作](./context-action-system.md)。
 
+## S1 已实现范围与后续边界
+
+[PartService](../../src/main/cad/part/service.ts)、CAD IPC 与零件视图承接单件预览和编辑。当前从「结构设计」短工作进入，磁盘沿用 part-edit。分别核对新建、选择基线、预览候选、保存后重开和放弃修改。后续整机联动与复杂修改按[结构设计](step-product-design.md)实际支持的操作验收，不沿用早期临时导航入口。
+
 ## 结论
 
 用户做 AI 眼镜，没有专职硬件工程师，希望 Agent 从一个想法带到可加工的零件。今天做到一半，明天要能接着做；简单操作点按钮，复杂操作交给 Agent；结构件和电路板最后要装得上。

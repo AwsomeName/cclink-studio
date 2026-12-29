@@ -1,0 +1,14 @@
+.browser-settings .settings-label {
+  min-width: 0;
+}
+.browser-settings .settings-description {
+  color: var(--st-muted);
+}
+.browser-settings .st-card-rows .settings-row {
+  align-items: center;
+}
+@container settings-content (max-width:680px) {
+  .browser-settings .browser-automation-choice .settings-label {
+    flex-basis: 100%;
+  }
+}

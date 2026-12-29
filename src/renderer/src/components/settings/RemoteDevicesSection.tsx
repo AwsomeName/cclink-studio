@@ -73,18 +73,7 @@ export function RemoteDevicesSection({
         </>
       ) : (
         <>
-          <div className="rd-row rd-access">
-            <div className="rd-grow">
-              <strong>已配对主机</strong>
-              <p>本机生成完整配对码，由另一台电脑输入并授权。</p>
-            </div>
-            <button className="settings-secondary-btn rd-primary" onClick={() => setPair(true)}>
-              ＋ 配对新主机
-            </button>
-          </div>
-          <div className="rd-card">
-            <CclinkPanel configuration />
-          </div>
+          <CclinkPanel configuration onPair={() => setPair(true)} />
           {pair && (
             <CclinkPairingDialog
               onClose={() => setPair(false)}

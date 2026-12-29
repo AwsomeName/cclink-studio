@@ -32,7 +32,7 @@ node scripts/scheduled-task-codex-smoke.mjs --internal-tasks
 ```
 
 使用隔离 userData、临时工作空间和已有 Codex 文件登录，不读取用户正式任务材料。证据位于
-`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-scheduled-codex-ztjeKm`：
+`evidence-039`：
 `result.json`、手动执行/产物/自动执行截图。测试工作空间已清理。
 
 - 手动运行：`b86a5633-a89a-4c57-8e2e-6f269806e4a1`，生成 `reports/manual.md`。

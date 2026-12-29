@@ -273,7 +273,7 @@ const sizeDemo = () => document.documentElement.style.setProperty('--demo-h', cl
 
 const S = {
   view: params.get('view') === 'unlocked' ? 'cloned' : params.get('view') || 'home',
-  mode: 'create', repo: 'woniu-company', progress: 63,
+  mode: 'create', repo: 'demo-company', progress: 63,
   textChoice: '', binary: 'both', rec: '', synced: false,
 }
 
@@ -321,7 +321,7 @@ function syncCard() {
       <header><h2>同步</h2>${S.view === 'public' ? '<span class="tag t-warn">已暂停</span>' : '<span class="tag t-ok">已同步</span>'}<div class="right"><button class="btn" data-act="sync">立即同步</button></div></header>
       <div class="in">
         <dl class="kv">
-          <dt>位置</dt><dd>github.com/zhangsan/woniu-company（私有）</dd>
+          <dt>位置</dt><dd>github.com/zhangsan/demo-company（私有）</dd>
           <dt>上次</dt><dd>${S.view === 'cloned' ? '刚刚 · 下载 412 个文件，读入 19 条公司记录、312 条流水' : '今天 14:00 · 从 MacBook Air 收到 3 个文件、2 条客户记录、5 条流水；上传 1 个文件'}</dd>
           <dt>下次</dt><dd>15:00，或下次进入项目时</dd>
           ${S.view === 'cloned' ? '' : '<dt>未同步</dt><dd>2 个大文件 · <button class="btn link" data-go="settings">查看</button></dd>'}
@@ -398,7 +398,7 @@ function runningPage() {
   return `<div class="page sync"><h1>正在第一次同步</h1>
     <div class="muted">可以继续工作；正在编辑的文件请先保存。</div>
     <section><div class="card"><ul class="steps">
-      <li><span class="s-ok">✓</span><span>在 GitHub 新建私有仓库 zhangsan/woniu-company，确认为私有</span><span class="faint">完成</span></li>
+      <li><span class="s-ok">✓</span><span>在 GitHub 新建私有仓库 zhangsan/demo-company，确认为私有</span><span class="faint">完成</span></li>
       <li><span class="s-ok">✓</span><span>检查文件：412 个可同步，排除 2 个大文件、1 个可能含密钥的文件</span><span class="faint">完成</span></li>
       <li><span class="s-ok">✓</span><span>整理公司记录：19 条记录、312 条流水、140 份原件</span><span class="faint">完成</span></li>
       <li><span class="s-run">●</span><span>上传 412 个文件和公司记录（124 MB）</span><span class="bar"><i style="width:${S.progress}%"></i></span></li>
@@ -412,7 +412,7 @@ function settingsPage() {
   return `<div class="page sync"><h1>同步位置</h1>
     <div class="muted">蜗牛眼镜</div>
     <section><div class="card"><div class="in"><dl class="kv">
-      <dt>仓库</dt><dd>github.com/zhangsan/woniu-company（私有） <button class="btn link">更换地址</button></dd>
+      <dt>仓库</dt><dd>github.com/zhangsan/demo-company（私有） <button class="btn link">更换地址</button></dd>
       <dt>上次</dt><dd>今天 14:00 · 已同步</dd>
       <dt>自动</dt><dd>进入项目时、留在前台每个整点</dd>
       <dt>账号</dt><dd>已保存的 GitHub 账号 zhangsan</dd>
@@ -495,7 +495,7 @@ function deletedPage() {
 
 function publicPage() {
   return `<div class="page sync"><h1>仓库变成了公开，同步已暂停</h1>
-    <div class="muted">github.com/zhangsan/woniu-company 现在任何人都能看到。为保护客户和账目记录，Studio 不会再上传，也不会从中接收。</div>
+    <div class="muted">github.com/zhangsan/demo-company 现在任何人都能看到。为保护客户和账目记录，Studio 不会再上传，也不会从中接收。</div>
     <section><div class="note warn">这台电脑上的项目、公司记录和账目都没有变化，可以照常使用。之前已上传的内容在仓库改回私有前仍可被看到。</div></section>
     <section><h2>怎么处理</h2><div class="card"><ul class="steps">
       <li><span class="faint">1</span><span>在 GitHub 打开仓库 Settings → Danger Zone，改回 Private</span><span><button class="btn link">在浏览器打开</button></span></li>
@@ -512,18 +512,18 @@ function cloneModal() {
       <div class="opt"><input type="radio" name="o"><span><b>打开已有项目</b><span class="faint">这台电脑上的文件夹</span></span></div>
       <div class="opt on"><input type="radio" name="o" checked><span><b>从 GitHub 下载项目</b><span class="faint">使用已保存的 GitHub 账号 zhangsan</span></span></div>
       <div class="repos">
-        <label class="on"><input type="radio" name="r" checked><span><b>woniu-company</b> <span class="faint">私有 · 2 分钟前更新 · 公司项目</span></span><span class="tag t-acc">项目同步</span></label>
+        <label class="on"><input type="radio" name="r" checked><span><b>demo-company</b> <span class="faint">私有 · 2 分钟前更新 · 公司项目</span></span><span class="tag t-acc">项目同步</span></label>
         <label><input type="radio" name="r"><span><b>my-space</b> <span class="faint">私有 · 今天 09:00 更新</span></span><span class="tag t-plain">我的空间</span></label>
         <label><input type="radio" name="r"><span><b>glasses-rnd</b> <span class="faint">私有 · 昨天更新</span></span><span class="tag t-acc">项目同步</span></label>
       </div>
-      <dl class="kv"><dt>保存到</dt><dd>~/CCLink Studio/woniu-company <button class="btn link">更改</button></dd></dl>
+      <dl class="kv"><dt>保存到</dt><dd>~/CCLink Studio/demo-company <button class="btn link">更改</button></dd></dl>
       <div class="actions"><button class="btn primary" data-go="cloned">下载并打开</button><span class="faint">下载后自动开启同步，地址不用再填。</span></div>
     </div></div></div>`
 }
 
 function codePage() {
   return `<div class="page">
-    <div class="head"><div><h1>cclink-studio <span class="type">通用</span></h1><div class="sub">~/Desktop/cclink-dev/cclink-studio</div></div>
+    <div class="head"><div><h1>cclink-studio <span class="type">通用</span></h1><div class="sub">/example/projects/cclink-studio</div></div>
       <div class="right"><span class="chip">⑂ 由 Git 管理 ›</span></div></div>
     <div class="grid"><div class="card"><header><h2>最近文件</h2></header>
       <div class="row"><span class="d"></span><div><div class="t">src/renderer/src/App.tsx</div><div class="m">10 分钟前</div></div><span></span></div>

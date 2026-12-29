@@ -1,5 +1,6 @@
 // Run after electron-vite build. Two independent profiles and real LAN/TLS sockets.
 // Replace only the native directory panel with a disposable fixture. Never print invitation data.
+import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -83,7 +84,7 @@ try {
   await button(peer, '浏览目录').click()
   await button(peer, '进入 demo-cloud').click()
   await button(peer, '打开“demo-cloud”').click()
-  await peer.getByRole('button', { name: /^文件/ }).first().click()
+  await selectCapability(peer, '文件')
   const tree = peer.locator('.remote-file-tree')
   await tree.locator('.remote-tree-row', { hasText: 'README.md' }).click()
   await peer.getByText('Studio local pairing verified', { exact: false }).first().waitFor()

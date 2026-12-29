@@ -1,5 +1,9 @@
 # 文件类型支持分档与开发计划
 
+## 统一预览与来源隔离
+
+本地、CCLink 和 CodexHost 从各自来源读取文件，共用格式展示。按来源保留只读标志、重读与失效状态。CodexHost 文件只读。CCLink 在线且有读写能力、内容完整、有哈希并无冲突时可[编辑 Markdown 正文并写回](document-editor.md#正文源码与保存)。Markdown 预览失败时保留源码，单文件 HTML 的预览不授予项目写权。Studio 端已接入，跨机仍待[逐步验收](../design/unified-file-preview-2026-12-19/README.md)。
+
 > 状态：一级、二级路由和安全降级已实现；S 级编辑按各格式专项推进。
 > 最后更新：2026-08-30
 
