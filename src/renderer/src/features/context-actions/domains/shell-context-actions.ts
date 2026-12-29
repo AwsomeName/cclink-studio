@@ -75,6 +75,20 @@ function layoutTarget(context?: CommandContext): LayoutTarget | null {
   return context?.target?.kind === 'layout' ? context.target : null
 }
 
+async function capabilityAction(
+  context: CommandContext | undefined,
+  action: 'rename' | 'remove' | 'snapshots',
+) {
+  const target = activityTarget(context)
+  const { showDialog } = await import('../../custom-capability/custom-capability-store')
+  if (
+    !target?.activityId.startsWith('custom-html:') ||
+    target.capability?.generation !== useWorkspaceStore.getState().generation
+  )
+    throw Error('工作空间已切换')
+  showDialog(target.activityId.slice('custom-html:'.length), action)
+}
+
 function pinActivity(context: CommandContext | undefined, pinned: boolean) {
   const target = activityTarget(context)
   if (
@@ -221,6 +235,30 @@ export function createShellContextCommands(): Command[] {
       },
     },
     {
+      id: 'activity.renameCapability',
+      label: '重命名能力',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      action: (context) => capabilityAction(context, 'rename'),
+    },
+    {
+      id: 'activity.restoreCapability',
+      label: '查看快照与恢复',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      action: (context) => capabilityAction(context, 'snapshots'),
+    },
+    {
+      id: 'activity.removeCapability',
+      label: '删除能力',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      action: (context) => capabilityAction(context, 'remove'),
+    },
+    {
       id: 'activity.hideWorkMode',
       label: '移出常用',
       contextOnly: true,
@@ -339,6 +377,27 @@ export const shellMenuContributions: MenuContribution[] = [
     order: 10,
     commandId: 'activity.open',
     icon: '↗',
+  },
+  {
+    id: 'activity.renameCapability',
+    targetKinds: ['activity'],
+    group: '50-custom',
+    order: 10,
+    commandId: 'activity.renameCapability',
+  },
+  {
+    id: 'activity.restoreCapability',
+    targetKinds: ['activity'],
+    group: '50-custom',
+    order: 20,
+    commandId: 'activity.restoreCapability',
+  },
+  {
+    id: 'activity.removeCapability',
+    targetKinds: ['activity'],
+    group: '50-custom',
+    order: 30,
+    commandId: 'activity.removeCapability',
   },
   {
     id: 'activity.hideWorkMode',

@@ -1,3 +1,4 @@
+import { capabilityViewIpcEvents } from '../../shared/custom-capability/capability-bridge'
 import { personalAppIpcEvents } from '../../shared/ipc/personal-app'
 import { localTtsIpcEvents } from '../../shared/local-tts'
 import { botSupervisorIpcEvents } from '../../shared/ipc/bot-supervisor'
@@ -11,6 +12,7 @@ import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-t
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
+import { customCapabilityIpcEvents } from '../../shared/ipc/custom-capability'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { edaIpcEvents } from '../../shared/ipc/eda'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
@@ -92,6 +94,19 @@ function expandEventGroup(group: EventInventoryGroup): IpcEventFlowInventory[] {
 
 /** 全部生产事件库存；shared 新增或删除事件时，完整性测试要求同步这里的真实 flow。 */
 export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
+  ...expandEventGroup({
+    keys: ['event'],
+    definitions: capabilityViewIpcEvents,
+    owner: 'CustomCapabilityView',
+    definitionFile: 'src/shared/custom-capability/capability-bridge.ts',
+    definitionName: 'capabilityViewIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/custom-capability/capability-view-manager.ts'],
+    bridgeFiles: ['src/preload/capability-view.ts'],
+    consumerFiles: ['src/preload/capability-view.ts'],
+    payloadBoundary: 'bounded-main-parser',
+    evidenceTerms: ['onFilesChange', 'onStateChange'],
+  }),
   ...expandEventGroup({
     keys: ['changed'],
     definitions: localTtsIpcEvents,
@@ -583,6 +598,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/bootstrap/use-main-process-events.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed', 'viewChanged', 'agentRequest', 'designFinished'],
+    definitions: customCapabilityIpcEvents,
+    owner: 'CustomCapability',
+    definitionFile: 'src/shared/ipc/custom-capability.ts',
+    definitionName: 'customCapabilityIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/custom-capability/custom-capability-ipc.ts'],
+    bridgeFiles: ['src/preload/custom-capability-api.ts'],
+    consumerFiles: ['src/renderer/src/features/custom-capability/custom-capability-store.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged', 'onViewChanged', 'onAgentRequest', 'onDesignFinished'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

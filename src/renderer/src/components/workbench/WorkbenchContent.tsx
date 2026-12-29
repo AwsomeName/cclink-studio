@@ -13,6 +13,7 @@ import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSe
 import { StudioHome } from '../../features/workspace-open/StudioHome'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
 import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-controls'
+import { CapabilityMain } from '../../features/custom-capability/CapabilityMain'
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
@@ -458,6 +459,9 @@ export function WorkbenchContent({
                 />
               )}
             {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
+            {activeTab.type === 'custom-capability' && (
+              <CapabilityMain key={activeTab.id} tab={activeTab} />
+            )}
             {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}
             {activeTab.type === 'part' && (
               <PartView

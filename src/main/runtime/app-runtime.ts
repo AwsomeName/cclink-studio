@@ -1,3 +1,5 @@
+import type { CustomCapabilityService } from '../custom-capability/custom-capability-service'
+import type { CapabilityViewManager } from '../custom-capability/capability-view-manager'
 import type { CloudService } from '../cloud-services/service'
 import type { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import type { KicadDocumentService } from '../eda/kicad-document-service'
@@ -135,6 +137,12 @@ export interface CclinkStudioRuntimeState {
         partial: Partial<import('../settings/types').AppSettings>,
       ) => Promise<ExternalSettingsApplyOutcome>)
     | null
+  customCapabilities: {
+    binding?: import('../custom-capability/capability-agent-binding').CapabilityAgentBinding
+    service: CustomCapabilityService
+    views: CapabilityViewManager
+    off: () => void
+  } | null
   personalApp: PersonalAppRuntime | null
   personalizationService: PersonalizationService | null
   cclinkAgentHostService: CclinkAgentHostService | null
@@ -260,6 +268,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     settingsWorkspaceSync: null,
     settingsDomainSyncCleanup: null,
     settingsExternalApplier: null,
+    customCapabilities: null,
     personalApp: null,
     personalizationService: null,
     cclinkAgentHostService: null,

@@ -2,10 +2,11 @@ import type { ToolExecutionContext } from './types'
 
 type LocalWorkspace = Extract<ToolExecutionContext['trustedWorkspace'], { kind: 'local' }>
 
-/** Only a Studio session checkout changes project routing. Keep the original
- * root (and any mismatch checks) for Bot worktrees and other local callers. */
+/** Only Studio session checkouts and capability definitions separate execution
+ * from project identity. Other callers retain their root mismatch checks. */
 export function projectIdentity(workspace: LocalWorkspace) {
-  return workspace.execution === 'session-worktree'
+  return workspace.execution === 'session-worktree' ||
+    workspace.execution === 'capability-definition'
     ? workspace.workspaceKey
     : executionRoot(workspace)
 }

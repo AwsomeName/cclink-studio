@@ -1,3 +1,8 @@
+import type {
+  ConversationRunBinding,
+  PreparedRun,
+  BindingInput,
+} from '../agent/conversation-run-binding'
 import {
   isProjectAffairPath,
   type ProjectAffairSnapshot,
@@ -16,13 +21,11 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { WORK_TASK_MODE_LABEL, type WorkTaskDocument } from '../../shared/work-task/work-task-file'
-import type { ToolExecutionContext } from '../agent-core/tools/types'
 import { closeWorkTaskWrites, workTaskKey } from '../agent-core/tools/work-task-write-policy'
 import type { FileService } from '../fs/file-service'
 import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
 
 type SessionTarget = WorkTaskSnapshot | ProjectAffairSnapshot
-type Policy = NonNullable<ToolExecutionContext['workTaskPolicy']>
 
 interface SessionEntry {
   directoryIdentity?: string
@@ -59,11 +62,7 @@ interface ActiveRun {
   before: Map<string, string | null>
 }
 
-export interface WorkTaskRunPreparation {
-  policy: Policy
-  /** Structured task context prepended to the user's message. */
-  contextText: string
-}
+export type WorkTaskRunPreparation = Extract<PreparedRun, { kind: 'work-task' }>
 
 const MAX_RECENT_RECORDS = 5
 
@@ -193,7 +192,7 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
  * (ADR 0035). The mapping is device-local (userData); the task file stays the only owner of the
  * task's status.
  */
-export class WorkTaskAgentBinding {
+export class WorkTaskAgentBinding implements ConversationRunBinding {
   private data: SessionFile | null = null
   private writing: Promise<void> = Promise.resolve()
   private readonly runs = new Map<string, ActiveRun>()
@@ -203,6 +202,7 @@ export class WorkTaskAgentBinding {
   constructor(
     private readonly options: {
       storePath: string
+      capabilityBound?: (id: string) => Promise<boolean>
       service: WorkTaskService
       files: FileService
     },
@@ -435,6 +435,8 @@ export class WorkTaskAgentBinding {
     if ('document' in snapshot && snapshot.document?.properties.custom)
       throw Error('自定义能力仅使用专用任务对话')
     await this.transaction(async (data) => {
+      if (await this.options.capabilityBound?.(conversationId))
+        throw Error('这个会话已属于自定义能力')
       const entry = (await this.binding(data, snapshot, root, true))!
       if (
         Object.values(data.tasks).some(
@@ -541,16 +543,16 @@ export class WorkTaskAgentBinding {
     })
   }
 
+  async hasConversation(conversationId: string) {
+    return !!(await this.entryFor(conversationId))
+  }
+
   /**
    * Called by AgentBridge before a run starts. Returns null for ordinary conversations. For a
    * bound conversation it moves the task to 进行中, snapshots the writable resources and returns
    * the write policy plus the task context.
    */
-  async prepareRun(input: {
-    conversationId: string
-    runId: string
-    workspacePath: string | undefined
-  }): Promise<WorkTaskRunPreparation | null> {
+  async prepareRun(input: BindingInput): Promise<WorkTaskRunPreparation | null> {
     const found = await this.entryFor(input.conversationId)
     if (!found) return null
     const { taskId, entry } = found
@@ -565,6 +567,7 @@ export class WorkTaskAgentBinding {
     if ('id' in snapshot) {
       if (snapshot.id !== taskId) throw Error('交办已被替换，请重新打开')
       return {
+        kind: 'work-task',
         policy: {
           origin: 'work-task',
           taskId,
@@ -633,6 +636,7 @@ export class WorkTaskAgentBinding {
     }
     if (status !== 'running') this.emit(entry.root)
     return {
+      kind: 'work-task',
       policy: {
         origin: 'work-task',
         taskId,

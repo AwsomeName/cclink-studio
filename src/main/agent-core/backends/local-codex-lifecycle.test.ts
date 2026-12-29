@@ -604,38 +604,53 @@ describe('Codex lifecycle and authorization', () => {
       fake.messages.some((m) => m.method === 'turn/start' || m.method === 'thread/start'),
     ).toBe(false)
   })
-  it('starts and resumes Codex with checkout process cwd, verified server roots and original tool identity', async () => {
-    const { backend, host } = fixture()
-    const resourceContext = await buildAgentResourceContext({
-      message: '',
-      scope: { kind: 'all' },
-      browserTabId: null,
-      settings: DEFAULT_SETTINGS,
-      context: { workspaceRef: { kind: 'local', path: '/project' } },
-    })
-    resourceContext.workspace.rootPath = '/tree'
-    fake.policyExtras = { cwd: '/tree', runtimeWorkspaceRoots: ['/tree'] }
-    for (const method of ['thread/start', 'thread/resume']) {
-      fake.messages = []
-      const run = backend.sendMessage('go', { resourceContext, execution: 'session-worktree' })
-      await started()
-      expect(fake.processCwd).toBe('/tree')
-      expect(fake.messages.find((m) => m.method === method)?.params).toMatchObject(
-        fake.policyExtras,
-      )
-      expect(host.createToolSession).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          trustedWorkspace: expect.objectContaining({
-            rootPath: '/tree',
-            workspaceKey: '/project',
-            execution: 'session-worktree',
-          }),
-        }),
-      )
-      complete()
-      await run
-    }
+  it('rejects a design thread resumed in the project root', async () => {
+    const { backend } = fixture()
+    backend.setSessionId('native-thread')
+    fake.policyExtras = { cwd: '/project' }
+    await expect(
+      backend.sendMessage('continue', {
+        workspacePath: '/definition',
+        execution: 'capability-definition',
+      }),
+    ).rejects.toMatchObject({ code: 'CODEX_PERMISSION_BOUNDARY_MISMATCH' })
+    expect(fake.messages.some((m) => m.method === 'turn/start')).toBe(false)
   })
+  it.each(['session-worktree', 'capability-definition'] as const)(
+    '%s starts and resumes Codex with checkout process cwd, verified server roots and original tool identity',
+    async (execution) => {
+      const { backend, host } = fixture()
+      const resourceContext = await buildAgentResourceContext({
+        message: '',
+        scope: { kind: 'all' },
+        browserTabId: null,
+        settings: DEFAULT_SETTINGS,
+        context: { workspaceRef: { kind: 'local', path: '/project' } },
+      })
+      resourceContext.workspace.rootPath = '/tree'
+      fake.policyExtras = { cwd: '/tree', runtimeWorkspaceRoots: ['/tree'] }
+      for (const method of ['thread/start', 'thread/resume']) {
+        fake.messages = []
+        const run = backend.sendMessage('go', { resourceContext, execution })
+        await started()
+        expect(fake.processCwd).toBe('/tree')
+        expect(fake.messages.find((m) => m.method === method)?.params).toMatchObject(
+          fake.policyExtras,
+        )
+        expect(host.createToolSession).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            trustedWorkspace: expect.objectContaining({
+              rootPath: '/tree',
+              workspaceKey: '/project',
+              execution,
+            }),
+          }),
+        )
+        complete()
+        await run
+      }
+    },
+  )
   it('pins runtime roots to the current workspace on both create and resume', async () => {
     const { backend } = fixture()
     for (const method of ['thread/start', 'thread/resume']) {

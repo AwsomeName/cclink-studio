@@ -10,6 +10,7 @@ import {
   discardTaskEdits,
   readTaskEdits,
 } from '../features/scheduled-tasks/scheduled-task-draft-registry'
+import { capabilityId as capabilityIdSchema } from '@shared/custom-capability/capability-schema'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { manuscriptPath, type WritingTabRef } from '@shared/promotion-writing'
@@ -374,6 +375,14 @@ function normalizeTabsSnapshot(
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
     // 旧快照未绑定的页面在首次创建 View 前申请可保存环境；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
+    .filter(
+      (tab, index, all) =>
+        tab.type !== 'custom-capability' ||
+        ((workspaceRef ?? tab.workspaceRef)?.kind === 'local' &&
+          capabilityIdSchema.safeParse(tab.capabilityId).success &&
+          all.findIndex((t) => t.type === tab.type && t.capabilityId === tab.capabilityId) ===
+            index),
+    )
     .filter((tab) => !obsoleteTaskForm(tab))
     .filter((tab) => tab.tabScope === undefined && tab.type !== 'project-hub' && !tab.hubPath)
     // 已移除的工作台页面不再恢复为空白标签。
@@ -540,6 +549,7 @@ interface OpenTabOptions {
   hostingEntryId?: string
   frontendId?: string
   hostingTarget?: Tab['hostingTarget']
+  capabilityId?: string
   /** 设置页目标分组 */
   settingsSection?: string
   /** Gerber 生产包层预览 */
@@ -833,6 +843,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       hostingEntryId,
       frontendId,
       hostingTarget,
+      capabilityId,
       settingsSection,
       hardwareGerber,
       terminal,
@@ -943,6 +954,11 @@ export const useTabStore = create<TabState>((set, get) => ({
             tab.promotionStage === promotionStage &&
             writingKey(tab.writing) === writingKey(writing),
         )
+        if (existing) return { activeTabId: existing.id }
+      }
+      if (type === 'custom-capability') {
+        if (!capabilityIdSchema.safeParse(capabilityId).success) return state
+        const existing = scoped.find((t) => t.type === type && t.capabilityId === capabilityId)
         if (existing) return { activeTabId: existing.id }
       }
       if (type === 'workspace-frontend') {
@@ -1207,6 +1223,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         hostingEntryId,
         frontendId,
         hostingTarget,
+        capabilityId,
         settingsSection,
         hardwareGerber,
         terminal,

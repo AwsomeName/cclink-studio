@@ -1,0 +1,2084 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — 自定义能力（HTML 三栏工作台）交互原型</title>
+<style>
+  :root {
+    --bg-titlebar: #191c22;
+    --titlebar-top: #1f232a;
+    --titlebar-well: #07090d85;
+    --titlebar-label: #adb7c6;
+    --titlebar-icon: #8996a9;
+    --titlebar-accent: #76bbff;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-agent: #252526;
+    --bg-statusbar: #007acc;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-secondary: #2d2d2d;
+    --bg-input: #2c2d30;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e737b;
+    --text-active: #ffffff;
+    --text-accent: #007acc;
+    --nav-accent: #7cc4ff;
+    --design-accent: #c5a0ff;
+    --work-accent: #7cc4ff;
+    --warn-accent: #efb449;
+    --err-accent: #f47067;
+    --ok-accent: #54d5aa;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 9px;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #0f1115;
+    color: var(--text-primary);
+    font: 12.5px/1.5 var(--font-ui);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 顶部评审切换条（窗口外） */
+  .proto-bar {
+    height: 40px;
+    background: #12151b;
+    border-bottom: 1px solid #262b35;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .proto-badge {
+    font-weight: 600;
+    color: #dfe6f2;
+    letter-spacing: 0.2px;
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+  .proto-badge span {
+    color: #7cc4ff;
+    font-weight: 500;
+    margin-left: 6px;
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(124, 196, 255, 0.12);
+  }
+  .proto-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    flex: 1;
+  }
+  .proto-tab {
+    background: transparent;
+    color: #9ba5b4;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 120ms ease;
+  }
+  .proto-tab:hover { background: #1e232d; color: #e2e8f0; }
+  .proto-tab.active {
+    background: rgba(124, 196, 255, 0.15);
+    border-color: rgba(124, 196, 255, 0.45);
+    color: #8fd0ff;
+    font-weight: 500;
+  }
+  .proto-hint {
+    color: #7c8594;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  /* Studio 窗口壳 */
+  .studio-shell {
+    height: calc(100vh - 40px);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-workbench);
+    position: relative;
+  }
+
+  /* 1. Titlebar (50px, 沿用 Studio 真实顶栏) */
+  .titlebar {
+    height: 46px;
+    flex: none;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #282d36;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 10px;
+    user-select: none;
+  }
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .traffic-lights {
+    display: flex;
+    gap: 7px;
+    margin-right: 4px;
+  }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.r { background: #ff5f56; }
+  .tl.y { background: #ffbd2e; }
+  .tl.g { background: #27c93f; }
+
+  .ws-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .ws-icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--titlebar-icon);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .ws-icon-btn:hover { background: rgba(255,255,255,0.06); color: #dce3ee; }
+  .ws-pill {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--titlebar-label);
+    font: inherit;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .ws-pill:hover { background: rgba(255,255,255,0.05); }
+  .ws-pill.active {
+    background: #262c36;
+    border-color: #3a4252;
+    color: #eef3fa;
+    font-weight: 500;
+  }
+  .ws-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #54d5aa;
+  }
+
+  .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tb-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid #303642;
+    background: #232832;
+    color: #c7d0de;
+    font: inherit;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .tb-btn:hover { background: #2c3340; color: #fff; }
+  .tb-btn.active {
+    background: rgba(0, 122, 204, 0.28);
+    border-color: rgba(118, 187, 255, 0.55);
+    color: #bfe0ff;
+  }
+
+  /* 主体三栏 */
+  .main-grid {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* 2. 左栏 (256px) */
+  .sidebar {
+    width: 262px;
+    flex: none;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* 最新 d64718b4 能力选择器顶栏 */
+  .activity-nav {
+    height: 36px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .cap-select-btn {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    color: var(--nav-accent);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .cap-select-btn:hover { background: var(--bg-hover); }
+  .cap-select-btn[aria-expanded='true'] {
+    background: rgba(124, 196, 255, 0.14);
+    border-color: rgba(124, 196, 255, 0.45);
+  }
+  .activity-nav-current {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-active);
+    font-weight: 500;
+  }
+  .cap-caret { margin-left: auto; color: var(--text-secondary); font-size: 10px; }
+  .activity-all {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .activity-all:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .activity-all.active {
+    color: var(--nav-accent);
+    background: rgba(124, 196, 255, 0.14);
+  }
+
+  /* 左栏能力专属内容区（可选 HTML 槽位） */
+  .sidebar-slot-bar {
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: #222325;
+  }
+  .slot-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10.5px;
+  }
+  .slot-pill.html {
+    background: rgba(197, 160, 255, 0.14);
+    color: #d6beff;
+    border: 1px solid rgba(197, 160, 255, 0.35);
+  }
+  .slot-pill.default {
+    background: rgba(255, 255, 255, 0.06);
+    color: #a9b1bc;
+    border: 1px solid #3a3d42;
+  }
+  .mini-link {
+    background: none;
+    border: 0;
+    color: var(--nav-accent);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+  .mini-link:hover { background: rgba(124, 196, 255, 0.12); }
+
+  .sidebar-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px;
+  }
+
+  /* 模拟隔离 HTML 左栏 */
+  .html-sandbox-frame {
+    border: 1px dashed rgba(197, 160, 255, 0.32);
+    border-radius: 7px;
+    background: #1f2023;
+    padding: 8px;
+  }
+  .sb-filter-row {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .sb-chip {
+    flex: 1;
+    border: 1px solid #353840;
+    background: #26282e;
+    color: #aeb6c2;
+    font-size: 11px;
+    padding: 3px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .sb-chip.active {
+    background: rgba(124, 196, 255, 0.16);
+    border-color: rgba(124, 196, 255, 0.5);
+    color: #9dd4ff;
+    font-weight: 500;
+  }
+  .sb-stat-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    margin-bottom: 9px;
+  }
+  .sb-stat {
+    background: #26282d;
+    border: 1px solid #32353c;
+    border-radius: 5px;
+    padding: 5px 6px;
+    text-align: center;
+  }
+  .sb-stat b { display: block; font-size: 13px; color: #eef2f8; }
+  .sb-stat small { font-size: 10px; color: #8c95a3; }
+
+  .bom-item {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    border-radius: 6px;
+    padding: 7px 8px;
+    margin-bottom: 4px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font: inherit;
+  }
+  .bom-item:hover { background: #2b2d31; }
+  .bom-item.active {
+    background: rgba(0, 122, 204, 0.18);
+    border-color: rgba(124, 196, 255, 0.45);
+  }
+  .bom-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .bom-code { font-family: var(--font-mono); font-weight: 600; font-size: 11.5px; color: #eef3fa; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bom-tag {
+    flex: none;
+    white-space: nowrap;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-weight: 500;
+  }
+  .bom-tag.warn { background: rgba(239, 180, 73, 0.16); color: #f4c66b; }
+  .bom-tag.ok { background: rgba(84, 213, 170, 0.16); color: #6ae0b8; }
+  .bom-tag.err { background: rgba(244, 112, 103, 0.18); color: #ff8c85; }
+  .bom-sub { font-size: 11px; color: #8f98a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 默认列表态左栏 */
+  .default-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 4px 8px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+  .default-work-row {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--text-primary);
+    border-radius: 5px;
+    padding: 6px 8px;
+    margin-bottom: 3px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font: inherit;
+    font-size: 12px;
+  }
+  .default-work-row > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .default-work-row:hover { background: var(--bg-hover); }
+  .default-work-row.active { background: var(--bg-active); color: #fff; }
+
+  /* 左栏底部常驻：项目会话 Dock */
+  .sidebar-dock {
+    flex: none;
+    border-top: 1px solid var(--border-color);
+    padding: 7px 10px;
+    background: #222325;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  /* 左侧弹层：能力目录「全部」与下拉选择菜单 */
+  .popup-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.42);
+    z-index: 40;
+    display: none;
+  }
+  .popup-backdrop.show { display: block; }
+
+  .cap-directory-popup {
+    position: absolute;
+    top: 40px;
+    left: 8px;
+    width: 332px;
+    background: var(--bg-sidebar);
+    border: 1px solid #454850;
+    border-radius: 9px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    z-index: 50;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .cap-directory-popup.show { display: flex; }
+  .cap-dir-head {
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cap-dir-search {
+    flex: 1;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 5px 8px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+  .cap-dir-search:focus { border-color: var(--text-accent); }
+  .cap-new-btn {
+    background: rgba(0, 122, 204, 0.18);
+    border: 1px solid rgba(124, 196, 255, 0.48);
+    color: #8fd0ff;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .cap-new-btn:hover { background: rgba(0, 122, 204, 0.3); }
+  .cap-dir-list { padding: 6px; max-height: 360px; overflow-y: auto; }
+  .cap-dir-sec {
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 6px 6px 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .cap-dir-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .cap-dir-row:hover { background: var(--bg-hover); }
+  .cap-dir-row.active { background: rgba(124, 196, 255, 0.12); color: #fff; }
+  .cap-dir-foot {
+    padding: 7px 11px;
+    border-top: 1px solid var(--border-color);
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* 无模板「新建能力」弹窗 */
+  .modal-card {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 440px;
+    max-width: calc(100vw - 32px);
+    background: var(--bg-sidebar);
+    border: 1px solid #484c56;
+    border-radius: 10px;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.68);
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-card.show { display: flex; }
+  .modal-head {
+    padding: 12px 15px;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-head strong { font-size: 13.5px; color: #f0f4fa; }
+  .modal-body {
+    padding: 14px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .field-label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12px;
+    color: #c9d1dd;
+  }
+  .field-label small { color: var(--text-secondary); font-size: 11px; }
+  .studio-input, .studio-textarea {
+    width: 100%;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: var(--text-active);
+    font: inherit;
+    outline: none;
+  }
+  .studio-input:focus, .studio-textarea:focus { border-color: var(--text-accent); }
+  .studio-textarea { min-height: 82px; resize: vertical; line-height: 1.5; }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .info-strip {
+    background: rgba(124, 196, 255, 0.08);
+    border: 1px solid rgba(124, 196, 255, 0.24);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    color: #b7d7f5;
+    line-height: 1.5;
+  }
+  .modal-foot {
+    padding: 10px 15px;
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #212224;
+  }
+  .btn-ghost {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .btn-ghost:hover { background: var(--bg-hover); }
+  .btn-primary {
+    background: #007acc;
+    border: 1px solid #168be0;
+    color: #fff;
+    border-radius: 6px;
+    padding: 6px 14px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-primary:hover { background: #1488d8; }
+
+  /* 3. 中栏 (Workbench) */
+  .workbench {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-workbench);
+  }
+  .tabbar {
+    height: 36px;
+    flex: none;
+    background: #252526;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-right: 10px;
+  }
+  .tabs-left { display: flex; align-items: stretch; height: 100%; }
+  .wb-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 13px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border-subtle);
+    cursor: pointer;
+    background: #2b2b2c;
+  }
+  .wb-tab.active {
+    background: var(--bg-workbench);
+    color: var(--text-active);
+    border-top: 2px solid var(--nav-accent);
+  }
+  .tabbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wb-chip-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid #3a3d44;
+    background: #27292e;
+    color: #c5cdd9;
+    font: inherit;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .wb-chip-btn:hover { background: #31343c; color: #fff; }
+  .wb-chip-btn.warn {
+    background: rgba(239, 180, 73, 0.14);
+    border-color: rgba(239, 180, 73, 0.45);
+    color: #f4c66b;
+  }
+  .wb-chip-btn.design-tag {
+    background: rgba(197, 160, 255, 0.12);
+    border-color: rgba(197, 160, 255, 0.4);
+    color: #d6beff;
+  }
+
+  /* 宿主级安全/报错横幅（位于隔离视图上方，归 Studio 宿主所有） */
+  .host-banner {
+    flex: none;
+    padding: 9px 14px;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .host-banner.show { display: flex; }
+  .host-banner.error {
+    background: rgba(244, 112, 103, 0.13);
+    border-bottom-color: rgba(244, 112, 103, 0.4);
+    color: #ffc2bd;
+  }
+  .host-banner.info {
+    background: rgba(239, 180, 73, 0.11);
+    border-bottom-color: rgba(239, 180, 73, 0.35);
+    color: #f6d48e;
+  }
+  .banner-actions { display: flex; gap: 6px; flex: none; }
+
+  .workbench-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 20px 24px;
+  }
+
+  /* 中栏模拟隔离 HTML 工作区 */
+  .main-html-canvas {
+    max-width: 820px;
+    margin: 0 auto;
+    border: 1px solid #30343d;
+    border-radius: 9px;
+    background: #1b1d21;
+    overflow: hidden;
+  }
+  .canvas-meta {
+    padding: 7px 12px;
+    background: #22252b;
+    border-bottom: 1px solid #2f333c;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #8f98a6;
+  }
+  .canvas-meta code {
+    font-family: var(--font-mono);
+    color: #c8d3e3;
+    background: rgba(255,255,255,0.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .canvas-inner {
+    padding: 16px 18px 20px;
+  }
+  .item-hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #2c3039;
+    margin-bottom: 14px;
+  }
+  .item-hero h2 { margin: 0 0 4px; font-size: 16px; color: #f1f5fb; }
+  .item-hero p { margin: 0; font-size: 12px; color: #9aa3b2; }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .kv-box {
+    background: #23262d;
+    border: 1px solid #313540;
+    border-radius: 7px;
+    padding: 9px 11px;
+  }
+  .kv-box small { display: block; font-size: 11px; color: #8c95a3; margin-bottom: 3px; }
+  .kv-box strong { font-size: 13px; color: #e8eef7; font-family: var(--font-mono); }
+
+  .check-card {
+    background: #22252c;
+    border: 1px solid #323642;
+    border-radius: 7px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+  }
+  .check-card h3 { margin: 0 0 10px; font-size: 12.5px; color: #dce4f0; display: flex; justify-content: space-between; }
+  .checklist-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-bottom: 1px solid #2c303a;
+    font-size: 12px;
+  }
+  .checklist-item:last-child { border-bottom: 0; }
+  .checklist-item label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .checklist-item input[type='checkbox'] { accent-color: #007acc; }
+
+  .action-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+  }
+  .note-box {
+    width: 100%;
+    background: #1a1c20;
+    border: 1px solid #353944;
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: #e4eaf3;
+    font: inherit;
+    font-size: 12px;
+    margin-bottom: 10px;
+    outline: none;
+  }
+  .note-box:focus { border-color: #7cc4ff; }
+
+  .alt-col {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: rgba(84, 213, 170, 0.07);
+    border: 1px solid rgba(84, 213, 170, 0.28);
+    display: none;
+  }
+  .alt-col.show { display: block; }
+  .alt-col strong { color: #7ce4bf; font-size: 12px; }
+  .alt-col p { margin: 4px 0 0; font-size: 12px; color: #c7d9d3; }
+
+  /* 特殊场景卡片：信任拦截 / 报错白屏 / 旧模板只读 / 数据原文 */
+  .gate-card {
+    max-width: 600px;
+    margin: 26px auto;
+    background: #23252a;
+    border: 1px solid #3c404b;
+    border-radius: 10px;
+    padding: 20px 22px;
+  }
+  .gate-card h2 { margin: 0 0 8px; font-size: 16px; color: #f3f6fb; display: flex; align-items: center; gap: 8px; }
+  .gate-card p { margin: 0 0 12px; color: #a7b0be; line-height: 1.6; }
+  .hash-list {
+    background: #1a1c20;
+    border: 1px solid #30343e;
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #b7c3d4;
+    margin-bottom: 14px;
+    line-height: 1.7;
+  }
+  .code-pre {
+    background: #181a1e;
+    border: 1px solid #30343e;
+    border-radius: 7px;
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #cdd7e5;
+    white-space: pre-wrap;
+    line-height: 1.6;
+    margin: 12px 0;
+  }
+
+  /* 4. 右栏 (Agent Panel 372px) */
+  .agent-panel {
+    width: 376px;
+    flex: none;
+    background: var(--bg-agent);
+    border-left: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .agent-header {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    background: #232426;
+  }
+  .agent-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .agent-title {
+    font-weight: 600;
+    font-size: 12.5px;
+    color: #eef2f8;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: #1b1c1f;
+    padding: 3px;
+    border-radius: 7px;
+    border: 1px solid #34373e;
+  }
+  .mode-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: #9ba3b0;
+    border-radius: 5px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .mode-btn:hover { color: #e2e8f0; }
+  .mode-btn.active-work {
+    background: rgba(0, 122, 204, 0.25);
+    border-color: rgba(124, 196, 255, 0.5);
+    color: #9bd3ff;
+  }
+  .mode-btn.active-design {
+    background: rgba(197, 160, 255, 0.2);
+    border-color: rgba(197, 160, 255, 0.52);
+    color: #dfc9ff;
+  }
+  .scope-bar {
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .scope-bar.work {
+    background: rgba(124, 196, 255, 0.08);
+    border: 1px solid rgba(124, 196, 255, 0.22);
+    color: #a9d5fa;
+  }
+  .scope-bar.design {
+    background: rgba(197, 160, 255, 0.09);
+    border: 1px solid rgba(197, 160, 255, 0.26);
+    color: #d9c4ff;
+  }
+
+  .chat-stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .msg {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .msg.user { align-items: flex-end; }
+  .msg-bubble {
+    max-width: 92%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+  }
+  .msg.user .msg-bubble {
+    background: #2f3b4c;
+    border: 1px solid #3f526b;
+    color: #edf4fc;
+  }
+  .msg.user.design-msg .msg-bubble {
+    background: #372f4b;
+    border-color: #544577;
+  }
+  .msg.ai .msg-bubble {
+    background: #1f2125;
+    border: 1px solid #32353d;
+    color: #d6dde8;
+  }
+  .msg-meta {
+    font-size: 10.5px;
+    color: #7d8694;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tool-receipt {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: #262930;
+    border: 1px solid #373b45;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #9ec5ea;
+  }
+  .tool-receipt.design-rcpt { color: #d3baff; }
+
+  .quick-prompts {
+    padding: 6px 10px 4px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .qp-btn {
+    border: 1px solid #3a3e47;
+    background: #2b2d32;
+    color: #c6cedb;
+    border-radius: 99px;
+    padding: 3px 9px;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .qp-btn:hover { border-color: var(--nav-accent); color: #fff; }
+
+  .composer {
+    flex: none;
+    padding: 8px 10px 10px;
+    background: #222326;
+    border-top: 1px solid var(--border-color);
+  }
+  .composer-box {
+    background: #1c1d20;
+    border: 1px solid #3b3f49;
+    border-radius: 8px;
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .composer-box:focus-within { border-color: var(--nav-accent); }
+  .composer-box.design-box:focus-within { border-color: var(--design-accent); }
+  .ctx-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .ctx-tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(124, 196, 255, 0.14);
+    color: #97d0ff;
+    font-family: var(--font-mono);
+  }
+  .ctx-tag.design {
+    background: rgba(197, 160, 255, 0.15);
+    color: #d9c4ff;
+  }
+  .composer-input {
+    width: 100%;
+    min-height: 40px;
+    max-height: 90px;
+    border: 0;
+    background: transparent;
+    color: #eef3fa;
+    font: inherit;
+    font-size: 12px;
+    resize: none;
+    outline: none;
+  }
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #8f98a6;
+  }
+  .send-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 0;
+    background: #007acc;
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .send-btn.design { background: #7f5bc4; }
+  .send-btn:hover { filter: brightness(1.12); }
+
+  /* 5. 底栏 (24px) */
+  .statusbar {
+    height: 24px;
+    flex: none;
+    background: var(--bg-statusbar);
+    color: #ffffff;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    user-select: none;
+  }
+  .toast {
+    position: fixed;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #232833;
+    border: 1px solid #4a5568;
+    color: #edf2fa;
+    padding: 7px 14px;
+    border-radius: 7px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    z-index: 90;
+    display: none;
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+
+<!-- 原型评审场景快捷栏（Studio 窗口外） -->
+<div class="proto-bar">
+  <div class="proto-badge">原型评审 <span>ADR 0103 · HTML 自定义能力</span></div>
+  <div class="proto-tabs" id="protoTabs">
+    <button class="proto-tab" data-scene="create">1. 零模板新建</button>
+    <button class="proto-tab" data-scene="design">2. 定制模式（改 HTML / 左栏可选）</button>
+    <button class="proto-tab active" data-scene="work">3. 工作模式（三栏联动）</button>
+    <button class="proto-tab" data-scene="error">4. 改坏报错 &amp; 一键自救</button>
+    <button class="proto-tab" data-scene="trust">5. 陌生仓库信任门禁</button>
+    <button class="proto-tab" data-scene="legacy">6. 旧模板 .work.md 兼容</button>
+  </div>
+  <div class="proto-hint">窗口内按钮均可直接点击交互</div>
+</div>
+
+<!-- CCLink Studio 真实外壳复刻 -->
+<div class="studio-shell">
+  <!-- 顶栏 -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="traffic-lights"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+      <div class="ws-strip">
+        <button class="ws-icon-btn" title="我的空间">⌂</button>
+        <button class="ws-icon-btn" title="我的公司">⊞</button>
+        <button class="ws-pill active"><span class="ws-dot"></span>wearable-frame-demo</button>
+        <button class="ws-pill">sensor-board-demo</button>
+        <button class="ws-icon-btn" title="打开项目">+</button>
+      </div>
+    </div>
+    <div class="titlebar-right">
+      <button class="tb-btn">◎ Bot</button>
+      <button class="tb-btn active">💬 对话</button>
+      <button class="tb-btn">⚙ 设置</button>
+      <button class="tb-btn">CCLink 登录 / 注册</button>
+    </div>
+  </header>
+
+  <!-- 三栏主体 -->
+  <div class="main-grid">
+    <!-- 左栏 -->
+    <aside class="sidebar">
+      <!-- 最新 d64718b4 能力选择器 -->
+      <div class="activity-nav">
+        <button class="cap-select-btn" id="capSelectBtn" aria-expanded="false" title="切换当前能力">
+          <span>◈</span>
+          <span class="activity-nav-current" id="currentCapLabel">BOM 器件核对</span>
+          <span class="cap-caret">▾</span>
+        </button>
+        <button class="activity-all" id="allCapBtn" title="查看全部能力或新建">
+          <span>⊞</span><span>全部</span>
+        </button>
+      </div>
+
+      <!-- 左栏槽位状态指示（体现左栏 HTML 可选） -->
+      <div class="sidebar-slot-bar" id="sidebarSlotBar">
+        <span class="slot-pill html" id="sidebarSlotPill">自定义左栏 · sidebar.html</span>
+        <button class="mini-link" id="toggleLeftHtmlBtn" title="对比自定义 HTML 左栏与默认工作列表">切到默认列表</button>
+      </div>
+
+      <!-- 左栏动态内容区 -->
+      <div class="sidebar-body" id="sidebarBody"></div>
+
+      <!-- 左栏底部常驻：项目会话 -->
+      <div class="sidebar-dock">
+        <span>项目会话 · 2 个活跃</span>
+        <span style="color:#7cc4ff;cursor:pointer;" onclick="showToast('展开项目普通会话列表（与自定义能力会话独立）')">展开 ▴</span>
+      </div>
+
+      <!-- 「全部」能力目录弹层 -->
+      <div class="cap-directory-popup" id="capDirectoryPopup">
+        <div class="cap-dir-head">
+          <input class="cap-dir-search" placeholder="搜索项目能力..." />
+          <button class="cap-new-btn" id="openCreateModalBtn">+ 新建能力</button>
+        </div>
+        <div class="cap-dir-list">
+          <div class="cap-dir-sec"><span>本项目自定义能力（HTML）</span><span>.cclink-studio/capabilities</span></div>
+          <div class="cap-dir-row active" onclick="pickCapability('bom-check', 'work')">
+            <span>◈ BOM 器件核对</span><span style="font-size:11px;color:#7cc4ff;">常驻 · v2</span>
+          </div>
+          <div class="cap-dir-row" onclick="pickCapability('release-gate', 'trust')">
+            <span>◈ 发版上线清单</span><span style="font-size:11px;color:#efb449;">待信任</span>
+          </div>
+          <div class="cap-dir-sec"><span>内置能力</span><span>已下线旧模板</span></div>
+          <div class="cap-dir-row" onclick="showToast('切换到默认文件树')"><span>▤ 文件</span><span style="font-size:11px;color:#8c95a3;">常驻</span></div>
+          <div class="cap-dir-row" onclick="showToast('切换到项目交办')"><span>◎ 交办</span><span style="font-size:11px;color:#8c95a3;">常驻</span></div>
+          <div class="cap-dir-row" onclick="showToast('切换到写作模式')"><span>✎ 写作</span><span style="font-size:11px;color:#8c95a3;">常驻</span></div>
+          <div class="cap-dir-row" onclick="showToast('切换到结构设计')"><span>❖ 结构设计</span><span style="font-size:11px;color:#8c95a3;">常驻</span></div>
+          <div class="cap-dir-row" onclick="switchScene('legacy')"><span>📄 历史旧工作：镜架选厂.work.md</span><span style="font-size:11px;color:#969696;">只读兼容</span></div>
+        </div>
+        <div class="cap-dir-foot">
+          <span>固定/隐藏仅影响本机侧栏布局</span>
+          <span style="cursor:pointer;color:#7cc4ff;" onclick="closePopups()">关闭</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中栏 -->
+    <main class="workbench">
+      <div class="tabbar">
+        <div class="tabs-left">
+          <div class="wb-tab active" id="wbTabTitle">◈ BOM 器件核对 · main.html</div>
+        </div>
+        <div class="tabbar-actions" id="wbActions">
+          <button class="wb-chip-btn design-tag" id="versionPill" onclick="rollbackVersion()">快照 v2 · 回滚上一版</button>
+          <button class="wb-chip-btn" id="inspectDataBtn" onclick="toggleRawData()">查看数据文件</button>
+          <button class="wb-chip-btn warn" onclick="switchScene('error')">模拟改坏报错</button>
+        </div>
+      </div>
+
+      <!-- 宿主级状态/报错横幅 -->
+      <div class="host-banner error" id="errorBanner">
+        <div>
+          <strong>HTML 运行时报错（隔离视图已拦截）</strong>：<code>main.html:48 TypeError: Cannot read properties of undefined (reading 'status')</code>
+        </div>
+        <div class="banner-actions">
+          <button class="btn-ghost" id="errRollbackBtn" onclick="recoverByRollback()">一键恢复上一版 (v2)</button>
+          <button class="btn-primary" onclick="recoverByAgent()">发给定制 Agent 修复</button>
+          <button class="btn-ghost" onclick="toggleRawData(true)">查看原始数据</button>
+        </div>
+      </div>
+
+      <div class="host-banner info" id="legacyBanner">
+        <div>
+          <strong>旧模板视图已下线</strong>：该文件由历史「供应商比选」模板生成，已降级为只读 Markdown 预览，原始报价与结论完整保留。
+        </div>
+        <div class="banner-actions">
+          <button class="btn-ghost" onclick="showToast('已以原生 Markdown 编辑器打开 2026-12-18-镜架选厂.work.md')">以 Markdown 打开</button>
+          <button class="btn-ghost" onclick="showToast('已导出 镜架选厂-归档报告.md')">导出 Markdown</button>
+        </div>
+      </div>
+
+      <div class="workbench-body" id="workbenchBody"></div>
+    </main>
+
+    <!-- 右栏：默认绑定真实双模式 Agent -->
+    <aside class="agent-panel">
+      <div class="agent-header">
+        <div class="agent-header-top">
+          <div class="agent-title" id="agentTitle">◈ BOM 器件核对</div>
+          <span style="font-size:11px;color:#8c95a3;" id="sessionBadge">独立会话 · 已持久化</span>
+        </div>
+        <div class="mode-switch">
+          <button class="mode-btn active-work" id="btnWorkMode" onclick="setAgentMode('work')">⚡ 工作模式</button>
+          <button class="mode-btn" id="btnDesignMode" onclick="setAgentMode('design')">✦ 定制模式</button>
+        </div>
+        <div class="scope-bar work" id="scopeBar">
+          <span id="scopeText">当前：读取项目文件与选区上下文，不修改能力 HTML</span>
+        </div>
+      </div>
+
+      <div class="chat-stream" id="chatStream"></div>
+
+      <div class="quick-prompts" id="quickPrompts"></div>
+
+      <div class="composer">
+        <div class="composer-box" id="composerBox">
+          <div class="ctx-tags" id="ctxTags"></div>
+          <textarea class="composer-input" id="composerInput" placeholder="在工作模式下直接提问，或点击中栏按钮带入选区..."></textarea>
+          <div class="composer-foot">
+            <span id="runtimeInfo">Codex · 权限：自动（AI 自评）</span>
+            <button class="send-btn" id="sendBtn" onclick="sendMessage()" title="发送">↑</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底栏 -->
+  <footer class="statusbar">
+    <div id="statusLeft">wearable-frame-demo · 自定义能力（隔离沙箱）· 数据文件已同步</div>
+    <div>朗读 · 录屏 · 检查更新 &nbsp;|&nbsp; CCLink Studio 开源版</div>
+  </footer>
+
+  <!-- 遮罩与「零模板新建能力」弹窗 -->
+  <div class="popup-backdrop" id="popupBackdrop" onclick="closePopups()"></div>
+  <div class="modal-card" id="createModal">
+    <div class="modal-head">
+      <strong>新建项目能力</strong>
+      <button class="mini-link" style="color:#969696;" onclick="closePopups()">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label">
+        能力名称
+        <input class="studio-input" id="newCapName" value="BOM 器件核对" placeholder="例如：BOM 器件核对、周报汇总、专利交底审校" />
+      </label>
+      <label class="field-label">
+        想让这个能力怎么帮你工作？（可选）
+        <small>直接描述左栏看什么、中栏怎么操作、AI 负责做什么；创建后可随时在「定制模式」继续改。</small>
+        <textarea class="studio-textarea" id="newCapDesc">左栏按风险状态筛选 BOM 器件清单，中栏核对封装、库存与替代料，右侧 AI 读取项目里的 BOM CSV 和规格书给出替换建议并写回核对结论。</textarea>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" checked />
+        <span>创建后固定到左上角常用能力</span>
+      </label>
+      <div class="info-strip">
+        将保存在当前项目 <code>.cclink-studio/capabilities/&lt;id&gt;/</code>（可随 Git 同步），不套固定模板，创建后直接进入右侧「定制模式」生成首版 HTML。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost" onclick="closePopups()">取消</button>
+      <button class="btn-primary" onclick="submitCreateCapability()">创建并开始定制</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const state = {
+    scene: 'work',        // create | design | work | error | trust | legacy
+    agentMode: 'work',    // work | design
+    useCustomLeft: true,  // 左栏 HTML 可选开关
+    showRawData: false,
+    showAltColumn: false, // 演示定制模式热更新中栏 HTML
+    version: 2,
+    filter: 'all',
+    selectedId: 'U12',
+    trustedReleaseGate: false,
+    items: [
+      {
+        id: 'U12',
+        part: 'TPS63020DSJR',
+        desc: 'Buck-Boost 电源管理 IC · 3.3V 主供电',
+        pkg: 'VSON-14 (3x3mm)',
+        stock: '缺货（交期 6 周）',
+        status: 'warn',
+        statusLabel: '待核对',
+        checks: [
+          { text: '封装焊盘与 KiCad 原理图一致', done: true },
+          { text: '最大输出电流满足峰值 1.8A 需求', done: true },
+          { text: '已确认低交期国产替代料并核对引脚', done: false }
+        ],
+        note: '当前嘉立创无现货，需确认 Pin-to-Pin 替代料。',
+        aiAlt: '建议替代：矽力杰 SY7069A（Pin-to-Pin 兼容，嘉立创现货 4,200 片，单价降 38%，峰值 2A）。'
+      },
+      {
+        id: 'R04',
+        part: 'RC0402FR-0710KL',
+        desc: '10kΩ 1% 精密采样电阻',
+        pkg: '0402',
+        stock: '现货 50k+',
+        status: 'ok',
+        statusLabel: '已通过',
+        checks: [
+          { text: '封装焊盘与 KiCad 原理图一致', done: true },
+          { text: '耐压与精度满足 ADC 分压要求', done: true },
+          { text: '供货状态稳定', done: true }
+        ],
+        note: '常规基础库器件，直接锁单。',
+        aiAlt: '基础库免换料费，无需替换。'
+      },
+      {
+        id: 'C83',
+        part: 'GRM155R61A106ME44D',
+        desc: '10uF 10V X5R 去耦电容（靠近蓝牙天线）',
+        pkg: '0402',
+        stock: '偏紧（需核耐压降额）',
+        status: 'err',
+        statusLabel: '有风险',
+        checks: [
+          { text: '封装焊盘与 KiCad 原理图一致', done: true },
+          { text: '直流偏置降额后容值 > 4.7uF', done: false },
+          { text: '已复核贴片极性与位号丝印', done: false }
+        ],
+        note: '0402 封装 10uF 在 3.3V 偏置下有效容值衰减明显，待确认是否改 0603。',
+        aiAlt: '建议改为 0603 10uF 16V X5R（CL10A106MO8NNNC），直流偏置后余量提升 62%。'
+      }
+    ],
+    workMessages: [
+      {
+        role: 'ai',
+        meta: '工作模式 · Codex · 自动注入 instructions.md 与选区上下文',
+        text: '已载入本项目 `hardware/bom-rev-b.csv` 与 `data/bom-review.json`（3 项关键器件，2 项待确认）。\n在左侧点选任意器件，或点击中栏按钮即可发起核查。',
+        receipt: 'Read hardware/bom-rev-b.csv · Read data/bom-review.json'
+      }
+    ],
+    designMessages: [
+      {
+        role: 'user',
+        meta: '定制模式 · 仅写 .cclink-studio/capabilities/bom-check/',
+        text: '帮我把左栏做成带风险计数和状态筛选的自定义 HTML，中栏显示器件核对项和备注。'
+      },
+      {
+        role: 'ai',
+        meta: '定制模式 · 已自动保存快照 v2 · 热更新生效',
+        text: '已生成 `sidebar.html` 与 `main.html` 并通过 `window.studioCapability` 同步选区：\n- 左栏支持「全部 / 待核对 / 风险」筛选并统计数量\n- 中栏勾选与备注实时写入项目文件 `data/bom-review.json`\n- 如想简化左栏，随时可切回 Studio 默认列表。',
+        receipt: 'Write sidebar.html (+74) · Write main.html (+112) · Snapshot v2 saved'
+      }
+    ]
+  };
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function closePopups() {
+    document.getElementById('popupBackdrop').classList.remove('show');
+    document.getElementById('capDirectoryPopup').classList.remove('show');
+    document.getElementById('createModal').classList.remove('show');
+    document.getElementById('allCapBtn').classList.remove('active');
+  }
+
+  document.getElementById('allCapBtn').addEventListener('click', () => {
+    const popup = document.getElementById('capDirectoryPopup');
+    const willShow = !popup.classList.contains('show');
+    closePopups();
+    if (willShow) {
+      popup.classList.add('show');
+      document.getElementById('popupBackdrop').classList.add('show');
+      document.getElementById('allCapBtn').classList.add('active');
+    }
+  });
+
+  document.getElementById('capSelectBtn').addEventListener('click', () => {
+    document.getElementById('allCapBtn').click();
+  });
+
+  document.getElementById('openCreateModalBtn').addEventListener('click', () => {
+    closePopups();
+    document.getElementById('popupBackdrop').classList.add('show');
+    document.getElementById('createModal').classList.add('show');
+  });
+
+  document.getElementById('toggleLeftHtmlBtn').addEventListener('click', () => {
+    state.useCustomLeft = !state.useCustomLeft;
+    render();
+    showToast(state.useCustomLeft ? '已启用自定义左栏 sidebar.html' : '已切回 Studio 默认简洁列表（仅自定义中栏）');
+  });
+
+  document.querySelectorAll('#protoTabs .proto-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchScene(btn.dataset.scene));
+  });
+
+  function switchScene(scene) {
+    closePopups();
+    state.scene = scene;
+    state.showRawData = false;
+    if (scene === 'create') {
+      state.agentMode = 'design';
+      render();
+      document.getElementById('popupBackdrop').classList.add('show');
+      document.getElementById('createModal').classList.add('show');
+      return;
+    }
+    if (scene === 'design') {
+      state.agentMode = 'design';
+    } else if (scene === 'work') {
+      state.agentMode = 'work';
+    } else if (scene === 'error') {
+      state.agentMode = 'design';
+    } else if (scene === 'trust') {
+      state.trustedReleaseGate = false;
+      state.agentMode = 'work';
+    } else if (scene === 'legacy') {
+      state.agentMode = 'work';
+    }
+    render();
+  }
+
+  function pickCapability(id, scene) {
+    closePopups();
+    switchScene(scene);
+  }
+
+  function submitCreateCapability() {
+    const name = document.getElementById('newCapName').value.trim() || '新建能力';
+    const desc = document.getElementById('newCapDesc').value.trim();
+    closePopups();
+    state.scene = 'design';
+    state.agentMode = 'design';
+    document.getElementById('currentCapLabel').textContent = name;
+    document.getElementById('agentTitle').textContent = '◈ ' + name;
+    if (desc) {
+      state.designMessages.push(
+        { role: 'user', meta: '定制模式 · 创建后首轮需求', text: desc },
+        {
+          role: 'ai',
+          meta: '定制模式 · 已生成首版 HTML · 快照 v' + (++state.version),
+          text: `已在 .cclink-studio/capabilities/${name === 'BOM 器件核对' ? 'bom-check' : 'custom-cap'}/ 生成首版 main.html、sidebar.html 与 instructions.md，左侧和中栏已实时渲染。你可以继续口头调整样式，或切到「工作模式」开始使用。`,
+          receipt: 'Write capability.json · Write instructions.md · Write main.html · Write sidebar.html'
+        }
+      );
+    }
+    render();
+    showToast(`已创建「${name}」并进入定制模式（无固定模板）`);
+  }
+
+  function setAgentMode(mode) {
+    state.agentMode = mode;
+    if (state.scene === 'work' || state.scene === 'design') {
+      state.scene = mode;
+    }
+    render();
+  }
+
+  function selectItem(id) {
+    state.selectedId = id;
+    render();
+  }
+
+  function setFilter(f) {
+    state.filter = f;
+    renderSidebar();
+  }
+
+  function toggleCheck(idx) {
+    const item = state.items.find(i => i.id === state.selectedId);
+    if (!item) return;
+    item.checks[idx].done = !item.checks[idx].done;
+    const allDone = item.checks.every(c => c.done);
+    item.status = allDone ? 'ok' : (item.id === 'C83' ? 'err' : 'warn');
+    item.statusLabel = allDone ? '已通过' : (item.id === 'C83' ? '有风险' : '待核对');
+    render();
+    showToast('已通过 window.studioCapability 写入 data/bom-review.json');
+  }
+
+  function updateNote(val) {
+    const item = state.items.find(i => i.id === state.selectedId);
+    if (item) item.note = val;
+  }
+
+  function sendSelectionToWorkAgent() {
+    const item = state.items.find(i => i.id === state.selectedId);
+    if (!item) return;
+    state.agentMode = 'work';
+    state.scene = 'work';
+    state.workMessages.push(
+      {
+        role: 'user',
+        meta: `来自中栏按钮 · 选区 ${item.id} (${item.part})`,
+        text: `请结合项目里的 BOM 表和器件规格书，给 ${item.id}（${item.part}）核查替代料并写回核对记录。`
+      },
+      {
+        role: 'ai',
+        meta: '工作模式 · Codex · 已同步更新左栏与中栏',
+        text: `已核对 ${item.id}（${item.part}）：\n${item.aiAlt}\n\n已把替代方案与检查结论写回 \`data/bom-review.json\`，中栏和左栏状态已自动刷新。`,
+        receipt: `Read datasheets/${item.id}.pdf · Write data/bom-review.json · Bridge emit("data-changed")`
+      }
+    );
+    item.checks.forEach(c => c.done = true);
+    item.status = 'ok';
+    item.statusLabel = '已通过';
+    item.note = item.aiAlt;
+    state.showAltColumn = true;
+    render();
+    showToast(`工作模式 Agent 已更新 ${item.id} 并刷新中栏与左栏`);
+  }
+
+  function applyDesignQuick(kind) {
+    state.agentMode = 'design';
+    state.scene = 'design';
+    if (kind === 'alt') {
+      state.showAltColumn = true;
+      state.version++;
+      state.designMessages.push(
+        { role: 'user', meta: '定制模式 · 改中栏 HTML', text: '在中栏增加「AI 替代料建议」高亮卡片，方便核对时一眼看到。' },
+        {
+          role: 'ai',
+          meta: `定制模式 · 快照 v${state.version} · 热更新生效`,
+          text: '已更新 `main.html`，在器件核对清单下方新增「AI 替代料建议」区块，原业务数据文件未受影响。',
+          receipt: `Write main.html (+19) · Snapshot v${state.version} saved`
+        }
+      );
+      showToast(`已热更新 main.html（快照 v${state.version}）`);
+    } else if (kind === 'left') {
+      state.useCustomLeft = !state.useCustomLeft;
+      state.version++;
+      state.designMessages.push(
+        { role: 'user', meta: '定制模式 · 调整左栏', text: state.useCustomLeft ? '启用自定义 sidebar.html，在左栏顶部加上状态计数条。' : '去掉自定义左栏，只保留 Studio 默认列表。' },
+        {
+          role: 'ai',
+          meta: `定制模式 · 快照 v${state.version}`,
+          text: state.useCustomLeft ? '已启用 `sidebar.html`，左栏已切换为带筛选与状态统计的自定义 HTML。' : '已将 `capability.json` 中 `hasSidebar` 设为 false，左栏已回退为 Studio 默认列表。',
+          receipt: `Write capability.json · Snapshot v${state.version}`
+        }
+      );
+    }
+    render();
+  }
+
+  function rollbackVersion() {
+    if (state.version <= 1) {
+      showToast('当前已是首个快照 v1');
+      return;
+    }
+    state.version--;
+    state.showAltColumn = false;
+    if (state.scene === 'error') state.scene = 'design';
+    render();
+    showToast(`已恢复到快照 v${state.version}，左/中栏视图已重载`);
+  }
+
+  function recoverByRollback() {
+    state.scene = 'work';
+    state.agentMode = 'work';
+    render();
+    showToast('已一键回滚至正常快照 v2，视图恢复正常');
+  }
+
+  function recoverByAgent() {
+    state.scene = 'design';
+    state.agentMode = 'design';
+    state.version++;
+    state.designMessages.push(
+      {
+        role: 'user',
+        meta: '一键发回报错堆栈',
+        text: "修复 main.html 运行时报错：main.html:48 TypeError: Cannot read properties of undefined (reading 'status')"
+      },
+      {
+        role: 'ai',
+        meta: `定制模式 · 已自动修复并重载 · 快照 v${state.version}`,
+        text: '已定位到 `main.html` 第 48 行在空数据初始化前直接读取 `currentItem.status`。已补上空值保护并保存，中栏已恢复渲染。',
+        receipt: `Patch main.html (L45-L52) · Reload WebContentsView · Snapshot v${state.version}`
+      }
+    );
+    render();
+    showToast('定制 Agent 已修复脚本报错并自动重载页面');
+  }
+
+  function toggleRawData(forceOn) {
+    state.showRawData = typeof forceOn === 'boolean' ? forceOn : !state.showRawData;
+    renderWorkbench();
+  }
+
+  function sendMessage() {
+    const input = document.getElementById('composerInput');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    if (state.agentMode === 'design') {
+      state.version++;
+      state.showAltColumn = true;
+      state.designMessages.push(
+        { role: 'user', meta: '定制模式 · 仅写能力源码', text },
+        {
+          role: 'ai',
+          meta: `定制模式 · 已热更新 · 快照 v${state.version}`,
+          text: `已按你的要求更新 \`.cclink-studio/capabilities/bom-check/main.html\` 并重新加载中栏视图，未修改任何业务数据。如需回退点上方「回滚上一版」。`,
+          receipt: `Write main.html · Update trusted hash · Snapshot v${state.version}`
+        }
+      );
+      if (state.scene === 'error') state.scene = 'design';
+    } else {
+      const item = state.items.find(i => i.id === state.selectedId);
+      state.workMessages.push(
+        { role: 'user', meta: `工作模式 · 附带选区 ${item ? item.id : '全部'}`, text },
+        {
+          role: 'ai',
+          meta: '工作模式 · Codex · 已同步业务文件',
+          text: `已结合项目文件与当前选中的 ${item ? item.id + '（' + item.part + '）' : '列表'} 完成核对，并将最新结果写入 \`data/bom-review.json\`（能力 HTML 源码保持只读未改动）。`,
+          receipt: 'Read hardware/bom-rev-b.csv · Write data/bom-review.json'
+        }
+      );
+    }
+    render();
+  }
+
+  document.getElementById('composerInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  function renderSidebar() {
+    const body = document.getElementById('sidebarBody');
+    const pill = document.getElementById('sidebarSlotPill');
+    const toggleBtn = document.getElementById('toggleLeftHtmlBtn');
+    const slotBar = document.getElementById('sidebarSlotBar');
+
+    if (state.scene === 'trust') {
+      document.getElementById('currentCapLabel').textContent = '发版上线清单';
+      slotBar.style.display = 'flex';
+      pill.className = 'slot-pill default';
+      pill.textContent = state.trustedReleaseGate ? '自定义左栏 · 已信任' : '左栏待信任 · 未执行脚本';
+      toggleBtn.style.display = 'none';
+      body.innerHTML = state.trustedReleaseGate
+        ? `<div class="html-sandbox-frame">
+             <div style="font-size:11.5px;color:#dfe6f2;font-weight:600;margin-bottom:8px;">v0.3.41 发布检查</div>
+             <button class="bom-item active"><div class="bom-item-top"><span class="bom-code">1. CI 与 Mac 门禁</span><span class="bom-tag ok">已过</span></div><div class="bom-sub">SHA 688536b3 全部绿色</div></button>
+             <button class="bom-item"><div class="bom-item-top"><span class="bom-code">2. 签名与公证核验</span><span class="bom-tag warn">待检</span></div><div class="bom-sub">等待 release-oss.yml 回执</div></button>
+           </div>`
+        : `<div style="padding:14px 8px;color:#9aa3b2;font-size:11.5px;line-height:1.6;">
+             检测到外部同步的能力目录 <code>release-gate</code>，信任确认前不加载 <code>sidebar.html</code>。<br/><br/>
+             你可以在中间区域核对文件哈希后决定是否运行。
+           </div>`;
+      return;
+    }
+
+    if (state.scene === 'legacy') {
+      document.getElementById('currentCapLabel').textContent = '历史工作（只读）';
+      slotBar.style.display = 'flex';
+      pill.className = 'slot-pill default';
+      pill.textContent = '旧模板已下线 · 兼容模式';
+      toggleBtn.style.display = 'none';
+      body.innerHTML = `
+        <div class="default-list-header"><span>历史 .work.md 文件</span><span>只读</span></div>
+        <button class="default-work-row active"><span>📄 2026-12-18-镜架选厂.work.md</span><span style="font-size:10.5px;color:#969696;">已归档</span></button>
+        <button class="default-work-row" onclick="showToast('同样以只读 Markdown 兼容打开')"><span>📄 2026-12-15-试戴复盘.work.md</span><span style="font-size:10.5px;color:#969696;">已归档</span></button>
+      `;
+      return;
+    }
+
+    document.getElementById('currentCapLabel').textContent = 'BOM 器件核对';
+    slotBar.style.display = 'flex';
+    toggleBtn.style.display = 'inline-block';
+
+    if (state.useCustomLeft) {
+      pill.className = 'slot-pill html';
+      pill.textContent = '自定义左栏 · sidebar.html';
+      toggleBtn.textContent = '切到默认列表';
+
+      const okCount = state.items.filter(i => i.status === 'ok').length;
+      const warnCount = state.items.filter(i => i.status === 'warn').length;
+      const errCount = state.items.filter(i => i.status === 'err').length;
+      const list = state.items.filter(i => state.filter === 'all' ? true : i.status === state.filter);
+
+      body.innerHTML = `
+        <div class="html-sandbox-frame">
+          <div class="sb-stat-strip">
+            <div class="sb-stat"><b>${state.items.length}</b><small>总器件</small></div>
+            <div class="sb-stat"><b style="color:#f4c66b">${warnCount + errCount}</b><small>待处理</small></div>
+            <div class="sb-stat"><b style="color:#6ae0b8">${okCount}</b><small>已通过</small></div>
+          </div>
+          <div class="sb-filter-row">
+            <button class="sb-chip ${state.filter==='all'?'active':''}" onclick="setFilter('all')">全部</button>
+            <button class="sb-chip ${state.filter==='warn'?'active':''}" onclick="setFilter('warn')">待核对</button>
+            <button class="sb-chip ${state.filter==='err'?'active':''}" onclick="setFilter('err')">有风险</button>
+          </div>
+          ${list.map(it => `
+            <button class="bom-item ${it.id===state.selectedId?'active':''}" onclick="selectItem('${it.id}')">
+              <div class="bom-item-top">
+                <span class="bom-code">${it.id} · ${it.part}</span>
+                <span class="bom-tag ${it.status}">${it.statusLabel}</span>
+              </div>
+              <div class="bom-sub">${it.desc}</div>
+            </button>
+          `).join('')}
+        </div>
+      `;
+    } else {
+      pill.className = 'slot-pill default';
+      pill.textContent = 'Studio 默认左栏（无 sidebar.html）';
+      toggleBtn.textContent = '启用自定义 HTML';
+      body.innerHTML = `
+        <div class="default-list-header">
+          <span>条目列表（默认视图）</span>
+          <button class="mini-link" onclick="showToast('新建一条 BOM 核对记录')">+ 新建</button>
+        </div>
+        ${state.items.map(it => `
+          <button class="default-work-row ${it.id===state.selectedId?'active':''}" onclick="selectItem('${it.id}')">
+            <span>◈ ${it.id} · ${it.part}</span>
+            <span class="bom-tag ${it.status}">${it.statusLabel}</span>
+          </button>
+        `).join('')}
+        <div style="margin-top:12px;padding:8px;border-radius:6px;background:#1f2023;border:1px solid #30333a;font-size:11px;color:#8e97a5;line-height:1.5;">
+          当前能力未启用自定义左栏，直接复用 Studio 默认列表；需要筛选器/进度卡片时，在右侧「定制模式」让 AI 生成 <code>sidebar.html</code> 即可。
+        </div>
+      `;
+    }
+  }
+
+  function renderWorkbench() {
+    const body = document.getElementById('workbenchBody');
+    const errBanner = document.getElementById('errorBanner');
+    const legBanner = document.getElementById('legacyBanner');
+    const tabTitle = document.getElementById('wbTabTitle');
+    const actions = document.getElementById('wbActions');
+
+    errBanner.classList.remove('show');
+    legBanner.classList.remove('show');
+    actions.style.display = 'flex';
+    document.getElementById('versionPill').textContent = `快照 v${state.version} · 回滚上一版`;
+    document.getElementById('errRollbackBtn').textContent = `一键恢复上一版 (v${state.version})`;
+    document.getElementById('inspectDataBtn').textContent = state.showRawData ? '返回 HTML 视图' : '查看数据文件';
+
+    if (state.showRawData) {
+      tabTitle.textContent = '📄 data/bom-review.json（原始业务数据）';
+      body.innerHTML = `
+        <div class="main-html-canvas">
+          <div class="canvas-meta">
+            <span>原生文件视图 · 业务数据独立于 HTML 界面，绝不锁死在 localStorage</span>
+            <code>data/bom-review.json</code>
+          </div>
+          <div class="canvas-inner">
+            <div class="code-pre">${JSON.stringify(state.items.map(({id, part, statusLabel, note, checks}) => ({id, part, status: statusLabel, note, passed: checks.filter(c=>c.done).length + '/' + checks.length})), null, 2)}</div>
+            <button class="btn-primary" onclick="toggleRawData(false)">返回自定义 HTML 视图</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.scene === 'trust') {
+      tabTitle.textContent = '◈ 发版上线清单 · 待信任确认';
+      actions.style.display = 'none';
+      if (!state.trustedReleaseGate) {
+        body.innerHTML = `
+          <div class="gate-card">
+            <h2>🛡 首次运行外部来源的自定义能力 HTML</h2>
+            <p>检测到项目目录 <code>.cclink-studio/capabilities/release-gate/</code> 来自 Git 同步或外部变更，尚未在本机信任登记。确认前 Studio 不会执行其中的 HTML 脚本。</p>
+            <div class="hash-list">
+              <div>capability.json &nbsp; sha256: 4f9c2a...81e0</div>
+              <div>main.html &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; sha256: 91b7d3...c04a</div>
+              <div>sidebar.html &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; sha256: 2e8a10...55fd</div>
+              <div>沙箱边界：sandbox=true · 禁外网 · 禁 Node/IPC · 仅读写声明数据目录</div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn-primary" onclick="state.trustedReleaseGate=true;render();showToast('已登记本机可信哈希并加载能力视图')">信任并运行此能力</button>
+              <button class="btn-ghost" onclick="toggleRawData(true)">仅查看源码与数据</button>
+            </div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="main-html-canvas">
+            <div class="canvas-meta">
+              <span>隔离视图已加载 · 哈希已登记至本机 userData</span>
+              <code>.cclink-studio/capabilities/release-gate/main.html</code>
+            </div>
+            <div class="canvas-inner">
+              <div class="item-hero">
+                <div><h2>v0.3.41 发版上线清单</h2><p>已通过本机哈希校验并启动沙箱视图。</p></div>
+                <span class="bom-tag ok">已信任</span>
+              </div>
+              <p style="color:#a7b0be;">后续若通过 Git 拉取到该能力的新改动，哈希变化时会再次提示核验，防止静默执行未审代码。</p>
+            </div>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    if (state.scene === 'legacy') {
+      tabTitle.textContent = '📄 2026-12-18-镜架选厂.work.md（只读兼容）';
+      legBanner.classList.add('show');
+      actions.style.display = 'none';
+      body.innerHTML = `
+        <div class="main-html-canvas">
+          <div class="canvas-meta">
+            <span>历史短工作兼容只读视图 · 零数据丢失</span>
+            <code>工作/2026-12-18-镜架选厂.work.md</code>
+          </div>
+          <div class="canvas-inner">
+            <div class="item-hero">
+              <div><h2>镜架选厂 · 第一轮比选报告</h2><p>创建于 2026-12-18 · 历史模板类型：quote（已下线）</p></div>
+              <span class="bom-tag ok">已锁定归档</span>
+            </div>
+            <div class="code-pre">## 筛选规则（历史快照）
+- 优先顺序：交期优先（上限 10 天，单价上限 100 元）
+
+## 入围结论
+1. 川屿精工 — 单价 ¥89，交期 7 天（入围理由：首批打样周期满足 10 天红线）
+2. 北辰零件 — 单价 ¥83，交期 9 天（备选）</div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.scene === 'error') {
+      tabTitle.textContent = '◈ BOM 器件核对 · main.html（运行异常）';
+      errBanner.classList.add('show');
+      body.innerHTML = `
+        <div class="gate-card" style="border-color:rgba(244,112,103,0.45);">
+          <h2 style="color:#ff9e98;">⚠ 中栏 HTML 脚本渲染中断</h2>
+          <p>隔离视图捕获到未处理异常，Studio 主窗口与业务数据未受影响。你可以直接一键回滚到上一正常快照 <code>v${state.version}</code>，或将报错栈发给右侧「定制模式」Agent 自动修复。</p>
+          <div class="hash-list" style="color:#ffbcb7;">
+            Uncaught TypeError: Cannot read properties of undefined (reading 'status')<br/>
+            &nbsp;&nbsp;at renderDetail (studio-capability://bom-check/main.html:48:27)<br/>
+            &nbsp;&nbsp;at studio-capability://bom-check/main.html:92:5
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-primary" onclick="recoverByRollback()">一键恢复上一版 (v${state.version})</button>
+            <button class="btn-ghost" onclick="recoverByAgent()">发给定制 Agent 修复</button>
+            <button class="btn-ghost" onclick="toggleRawData(true)">查看原始数据文件</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // 正常 work / design 态
+    const item = state.items.find(i => i.id === state.selectedId) || state.items[0];
+    tabTitle.textContent = '◈ BOM 器件核对 · main.html';
+    body.innerHTML = `
+      <div class="main-html-canvas">
+        <div class="canvas-meta">
+          <span>隔离视图 · <code>window.studioCapability</code> 选区已同步右栏</span>
+          <code>capabilities/bom-check/main.html</code>
+        </div>
+        <div class="canvas-inner">
+          <div class="item-hero">
+            <div>
+              <h2>${item.id} · ${item.part}</h2>
+              <p>${item.desc}</p>
+            </div>
+            <span class="bom-tag ${item.status}" style="font-size:11.5px;padding:3px 10px;">${item.statusLabel}</span>
+          </div>
+
+          <div class="kv-grid">
+            <div class="kv-box"><small>器件封装</small><strong>${item.pkg}</strong></div>
+            <div class="kv-box"><small>供应链状态</small><strong style="font-family:var(--font-ui);font-size:12.5px;">${item.stock}</strong></div>
+            <div class="kv-box"><small>绑定数据文件</small><strong>data/bom-review.json</strong></div>
+          </div>
+
+          <div class="check-card">
+            <h3><span>人工核对清单（勾选实时写盘）</span><span style="color:#8f98a6;font-weight:400;">${item.checks.filter(c=>c.done).length} / ${item.checks.length} 完成</span></h3>
+            ${item.checks.map((c, idx) => `
+              <div class="checklist-item">
+                <label>
+                  <input type="checkbox" ${c.done?'checked':''} onchange="toggleCheck(${idx})" />
+                  <span style="${c.done?'text-decoration:line-through;color:#8c95a3;':''}">${c.text}</span>
+                </label>
+                <span style="font-size:11px;color:${c.done?'#6ae0b8':'#8f98a6'};">${c.done?'已核':'待核'}</span>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="alt-col ${state.showAltColumn?'show':''}">
+            <strong>✦ AI 替代料建议（定制模式新增区块 · 来自工作 Agent 写回）</strong>
+            <p>${item.aiAlt}</p>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-size:11.5px;color:#9aa3b2;margin-bottom:5px;">核对备注（写入项目数据文件）</div>
+            <input class="note-box" value="${item.note.replace(/"/g, '&quot;')}" oninput="updateNote(this.value)" />
+          </div>
+
+          <div class="action-row">
+            <div style="font-size:11px;color:#8c95a3;">点击右侧按钮将选区 <code>${item.id}</code> 传给右侧「工作模式」真实 Agent</div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn-ghost" onclick="showToast('已保存 ${item.id} 批注到 data/bom-review.json')">保存批注</button>
+              <button class="btn-primary" onclick="sendSelectionToWorkAgent()">⚡ 让右侧工作 Agent 核查替代料</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAgent() {
+    const isDesign = state.agentMode === 'design';
+    const btnWork = document.getElementById('btnWorkMode');
+    const btnDesign = document.getElementById('btnDesignMode');
+    const scopeBar = document.getElementById('scopeBar');
+    const scopeText = document.getElementById('scopeText');
+    const stream = document.getElementById('chatStream');
+    const qps = document.getElementById('quickPrompts');
+    const box = document.getElementById('composerBox');
+    const ctxTags = document.getElementById('ctxTags');
+    const input = document.getElementById('composerInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const runtimeInfo = document.getElementById('runtimeInfo');
+
+    btnWork.className = 'mode-btn ' + (!isDesign ? 'active-work' : '');
+    btnDesign.className = 'mode-btn ' + (isDesign ? 'active-design' : '');
+    scopeBar.className = 'scope-bar ' + (isDesign ? 'design' : 'work');
+    box.className = 'composer-box ' + (isDesign ? 'design-box' : '');
+    sendBtn.className = 'send-btn ' + (isDesign ? 'design' : '');
+
+    if (isDesign) {
+      scopeText.textContent = '定制模式：只改本能力 HTML/规则，自动快照，不改业务数据';
+      runtimeInfo.textContent = 'Codex · 写范围收窄至 capabilities/bom-check/';
+      input.placeholder = '描述你想怎么改左栏或中栏 HTML、样式、联动逻辑...';
+      ctxTags.innerHTML = `<span class="ctx-tag design">@main.html</span><span class="ctx-tag design">@sidebar.html</span><span class="ctx-tag design">快照 v${state.version}</span>`;
+      qps.innerHTML = `
+        <button class="qp-btn" onclick="applyDesignQuick('alt')">+ 中栏加「替代料建议」卡片</button>
+        <button class="qp-btn" onclick="applyDesignQuick('left')">${state.useCustomLeft?'切回 Studio 默认左栏':'启用自定义左栏 HTML'}</button>
+      `;
+    } else {
+      const item = state.items.find(i => i.id === state.selectedId) || state.items[0];
+      scopeText.textContent = '工作模式：带入当前选区，走统一权限操作项目真实文件';
+      runtimeInfo.textContent = 'Codex · 权限：自动（AI 自评）· 统一权限';
+      input.placeholder = '让工作 Agent 读取项目资料、分析当前器件或写回数据...';
+      ctxTags.innerHTML = `<span class="ctx-tag">@选区 ${item.id} (${item.part})</span><span class="ctx-tag">@instructions.md</span>`;
+      qps.innerHTML = `
+        <button class="qp-btn" onclick="sendSelectionToWorkAgent()">核查 ${item.id} 替代料并写回</button>
+        <button class="qp-btn" onclick="setAgentMode('design')">想改页面？切到定制模式 →</button>
+      `;
+    }
+
+    const list = isDesign ? state.designMessages : state.workMessages;
+    stream.innerHTML = list.map(m => `
+      <div class="msg ${m.role} ${isDesign && m.role==='user' ? 'design-msg' : ''}">
+        <div class="msg-meta">${m.meta}</div>
+        <div class="msg-bubble">${m.text}${m.receipt ? `<div class="tool-receipt ${isDesign?'design-rcpt':''}">${m.receipt}</div>` : ''}</div>
+      </div>
+    `).join('');
+    stream.scrollTop = stream.scrollHeight;
+  }
+
+  function render() {
+    document.querySelectorAll('#protoTabs .proto-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.scene === state.scene);
+    });
+    renderSidebar();
+    renderWorkbench();
+    renderAgent();
+  }
+
+  render();
+</script>
+</body>
+</html>

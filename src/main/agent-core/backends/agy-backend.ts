@@ -201,7 +201,13 @@ export class AgyBackend extends AcpChatBackend {
       const first = [
         o.studioInstructions,
         project
-          ? `当前 Studio 项目根目录为 ${cwd}。`
+          ? o.execution === 'capability-definition'
+            ? '当前 Studio 项目根目录为 ' +
+              o.resourceContext?.workspace.key +
+              '，本轮工作目录为 ' +
+              cwd +
+              '。'
+            : `当前 Studio 项目根目录为 ${cwd}。`
           : `当前会话没有绑定项目，工作目录为 ${cwd}。访问其他位置请使用绝对路径。`,
         `Studio 的浏览器、编辑器、提醒等能力由 MCP 服务器 ${server} 提供，需要时直接调用。`,
         localDelegationPrompt(tools),

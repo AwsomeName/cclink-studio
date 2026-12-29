@@ -794,34 +794,36 @@ describe('AgentToolAuthorizationBroker approval floors', () => {
   })
 })
 
-it.each(['auto', 'strict', 'full'] as const)(
-  'keeps worktree editor policy and confirmation root identical to a local run in %s',
-  async (mode) => {
-    const { broker, requestConfirmation } = createBroker({
-      mode,
-      needsConfirmation: mode === 'strict',
-    })
-    const decision = await broker.authorizeInternalTool({
-      toolName: 'editor_write',
-      params: { filePath: 'a.md', content: 'text' },
-      annotations: { readOnlyHint: false, destructiveHint: false },
-      executionPolicy: null,
-      context: {
-        ...context,
-        permissionMode: mode,
-        agentBackend: 'codex',
-        trustedWorkspace: {
-          ...context.trustedWorkspace,
-          rootPath: '/checkout',
-          execution: 'session-worktree',
+describe.each(['session-worktree', 'capability-definition'] as const)('%s', (execution) => {
+  it.each(['auto', 'strict', 'full'] as const)(
+    'keeps worktree editor policy and confirmation root identical to a local run in %s',
+    async (mode) => {
+      const { broker, requestConfirmation } = createBroker({
+        mode,
+        needsConfirmation: mode === 'strict',
+      })
+      const decision = await broker.authorizeInternalTool({
+        toolName: 'editor_write',
+        params: { filePath: 'a.md', content: 'text' },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        executionPolicy: null,
+        context: {
+          ...context,
+          permissionMode: mode,
+          agentBackend: 'codex',
+          trustedWorkspace: {
+            ...context.trustedWorkspace,
+            rootPath: '/checkout',
+            execution,
+          },
         },
-      },
-    })
-    expect(decision.behavior).toBe('allow')
-    expect(requestConfirmation).toHaveBeenCalledTimes(mode === 'strict' ? 1 : 0)
-    if (mode === 'strict')
-      expect(requestConfirmation).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceRoot: '/checkout' }),
-      )
-  },
-)
+      })
+      expect(decision.behavior).toBe('allow')
+      expect(requestConfirmation).toHaveBeenCalledTimes(mode === 'strict' ? 1 : 0)
+      if (mode === 'strict')
+        expect(requestConfirmation).toHaveBeenCalledWith(
+          expect.objectContaining({ workspaceRoot: '/checkout' }),
+        )
+    },
+  )
+})

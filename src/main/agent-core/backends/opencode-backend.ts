@@ -81,7 +81,15 @@ export class OpenCodeBackend extends AcpChatBackend {
       this.announceSession(sessionId, resumed)
       const prompt = [
         o.studioInstructions,
-        '当前 Studio 项目根目录为 ' + cwd + '。使用本轮列出的 studio_ 工具，路径按项目根目录解析。',
+        o.execution === 'capability-definition'
+          ? '当前 Studio 项目根目录为 ' +
+            workspaceKey +
+            '，本轮工作目录为 ' +
+            cwd +
+            '。使用本轮列出的 studio_ 工具，路径按工作目录解析。'
+          : '当前 Studio 项目根目录为 ' +
+            cwd +
+            '。使用本轮列出的 studio_ 工具，路径按项目根目录解析。',
         context.runOwnerCommand && context.backendToolNames.includes('owner_command')
           ? '命令用 studio_owner_command。' +
             (this.host.hasFullLocalAccess(context)

@@ -56,6 +56,7 @@ import {
   getBrowserUrlLabel,
 } from './browser-sidebar-view-model'
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
+import { CapabilitySidebar } from '../../features/custom-capability/CapabilitySidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { BotSupervisorSidebar } from '../../features/bot-supervisor/BotSupervisorSidebar'
 import { ProjectAffairSidebar } from '../../features/work-task/ProjectAffairSidebar'
@@ -124,6 +125,7 @@ function getSidebarTitle(
       return '写作'
     case 'product-shape':
       return '结构设计'
+    case 'custom-capability':
     case 'custom-work':
       return '自定义能力'
     case 'files':
@@ -209,6 +211,12 @@ export function Sidebar(): React.ReactElement {
             </div>
           </section>
         )}
+      </div>
+    )
+  if (activePanel === 'custom-capability')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <CapabilitySidebar />
       </div>
     )
   if (activePanel === 'custom-work' && activeWorkspaceRef.kind === 'local')

@@ -475,6 +475,67 @@ describe('AgentBridge run lifecycle', () => {
       }
     },
   )
+  it.each(['design', 'work'] as const)(
+    'retains ordinary per-turn access for capability %s',
+    async (mode) => {
+      let permission: 'full' | 'auto' | 'strict' = 'full'
+      const { bridge } = createBridge(
+        { getMode: () => permission, cancelForRun: vi.fn() },
+        undefined,
+        undefined,
+        async () => 'SYNC_ADDRESS',
+      )
+      const id = 'agent-1-cap'
+      const executionRoot =
+        mode === 'design' ? join(claudeConfigDir, '.cclink-studio/capabilities/demo') : undefined
+      const finishRun = vi.fn(async () => {})
+      bridge.setRunBindings([
+        {
+          prepareRun: async () => ({
+            kind: 'capability',
+            capability: { id: 'demo', mode },
+            executionRoot,
+            contextText: 'CAPABILITY_CONTEXT',
+          }),
+          finishRun,
+        },
+      ])
+      const send = vi
+        .spyOn(LocalClaudeCodeBackend.prototype, 'sendMessage')
+        .mockImplementation(async function (this: LocalClaudeCodeBackend) {
+          this['emit']('complete', { result: 'ok' })
+        })
+      try {
+        for (const next of ['full', 'auto', 'strict'] as const) {
+          permission = next
+          const runId = 'run-' + next
+          await bridge.sendMessage('请给我项目同步地址', id, {
+            runId,
+            interactiveLocalMessage: true,
+            workspaceRef: { kind: 'local', path: claudeConfigDir },
+          })
+          const [text, options] = send.mock.calls.at(-1)!
+          expect(text).toContain('CAPABILITY_CONTEXT')
+          expect(text).toContain('SYNC_ADDRESS')
+          expect(options).toMatchObject({
+            permissionMode: next,
+            workspacePath: executionRoot ?? claudeConfigDir,
+          })
+          expect(options?.execution).toBe(executionRoot ? 'capability-definition' : undefined)
+          expect(options).not.toHaveProperty('workTaskPolicy')
+          await vi.waitFor(() =>
+            expect(finishRun).toHaveBeenCalledWith(
+              expect.objectContaining({ runId, failed: false }),
+            ),
+          )
+        }
+        expect(finishRun).toHaveBeenCalledTimes(3)
+      } finally {
+        send.mockRestore()
+        await bridge.destroy()
+      }
+    },
+  )
   it.each(['failed', 'succeeded', 'cancelled'] as const)(
     'R1 pairs hooks once when %s cannot persist',
     async (status) => {
@@ -485,10 +546,16 @@ describe('AgentBridge run lifecycle', () => {
       const finishRun = vi.fn(async () => {}),
         afterRun = vi.fn(async () => {})
       bridge.setRunObserver({ beforeRun: async () => {}, afterRun })
-      bridge.setWorkTaskHook({
-        prepareRun: async () => ({ policy: {} as never, contextText: '' }),
-        finishRun,
-      })
+      bridge.setRunBindings([
+        {
+          prepareRun: async () => ({
+            kind: 'work-task' as const,
+            policy: {} as never,
+            contextText: '',
+          }),
+          finishRun,
+        },
+      ])
       const persist = state['persist'].bind(state)
       vi.spyOn(state as never, 'persist').mockImplementation(async () => {
         if (state.getRun(id, runId)?.status === status) throw Error('disk')
@@ -1125,13 +1192,13 @@ describe('AgentBridge run lifecycle', () => {
     const prepareRun = vi.fn(async () => {
       await gate
       running = true
-      return { policy: {} as never, contextText: '' }
+      return { kind: 'work-task' as const, policy: {} as never, contextText: '' }
     })
     const finishRun = vi.fn(async () => {
       running = false
     })
     bridge.setRunObserver({ beforeRun, afterRun })
-    bridge.setWorkTaskHook({ prepareRun, finishRun })
+    bridge.setRunBindings([{ prepareRun, finishRun }])
     try {
       const pending = bridge.sendMessage('stop', id, {
         runId,

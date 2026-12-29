@@ -222,6 +222,7 @@ export default defineConfig({
           index: resolve(__dirname, 'src/preload/index.ts'),
           auxiliary: resolve(__dirname, 'src/preload/auxiliary.ts'),
           browserHttpAuth: resolve(__dirname, 'src/preload/browser-http-auth.ts'),
+          capabilityView: resolve(__dirname, 'src/preload/capability-view.ts'),
         },
       },
     },

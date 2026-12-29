@@ -38,6 +38,7 @@ export type ActivityPanel =
   | 'writing'
   | 'product-shape'
   | 'custom-work'
+  | 'custom-capability'
   | 'cclink'
 
 /** Workbench Tab 类型 */
@@ -46,6 +47,7 @@ export type TabType =
   | 'frontend-hosting'
   | 'backend-hosting'
   | 'workspace-frontend'
+  | 'custom-capability'
   | 'app-development'
   | 'workspace-progress'
   | 'promotion'
@@ -300,6 +302,7 @@ export interface Tab {
   hostingNarrow?: boolean
   frontendId?: string
   hostingTarget?: import('@shared/backend-hosting').HostingTarget
+  capabilityId?: string
   /** 设置页目标分组 */
   settingsSection?: string
   /** Gerber 生产包层预览 */

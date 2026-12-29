@@ -927,7 +927,7 @@ describe('ActivityBar', () => {
       expect(note).toBe('本地交办、App 开发、前端、后端、自定义能力、定时任务需要本地项目。')
       const createBtn = document.querySelector<HTMLButtonElement>('.activity-popup .cap-new')!
       expect(createBtn.disabled).toBe(true)
-      expect(createBtn.title).toBe('此工作空间不支持创建能力')
+      expect(createBtn.title).toBe('自定义能力仅限本地项目')
 
       const lockedButtons = Array.from(
         document.querySelectorAll<HTMLButtonElement>('.activity-popup .cap-locked'),

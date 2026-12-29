@@ -83,6 +83,10 @@ function startCleanBrowserChild(): void {
 function startMainApplication(): void {
   protocol.registerSchemesAsPrivileged([
     {
+      scheme: 'studio-capability',
+      privileges: { standard: true, secure: true, supportFetchAPI: true },
+    },
+    {
       scheme: 'studio-personal',
       privileges: { standard: true, secure: true, supportFetchAPI: true },
     },

@@ -245,7 +245,10 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         }
       runtime.botSupervisor?.attach(runtime.agentBridge)
       if (runtime.workTaskAgentBinding) {
-        runtime.agentBridge.setWorkTaskHook(runtime.workTaskAgentBinding)
+        runtime.agentBridge.setRunBindings([
+          runtime.workTaskAgentBinding,
+          ...(runtime.customCapabilities?.binding ? [runtime.customCapabilities.binding] : []),
+        ])
         runtime.workTaskAgentBinding.setRunCanceller(
           async (conversationId, runId) =>
             runtime.agentBridge?.abort(conversationId, runId) ?? null,

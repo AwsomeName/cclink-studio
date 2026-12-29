@@ -23,6 +23,7 @@ const allTypes = {
   'frontend-hosting': 1,
   'backend-hosting': 1,
   'workspace-frontend': 1,
+  'custom-capability': 1,
   'workspace-progress': 1,
   promotion: 1,
   'app-development': 1,
@@ -68,6 +69,35 @@ afterEach(() => {
 })
 
 describe('workspace isolation', () => {
+  it('deduplicates HTML capabilities and round-trips the reference on restore and undo', async () => {
+    const store = useTabStore.getState()
+    const item = {
+      type: 'custom-capability' as const,
+      title: 'demo',
+      icon: '◇',
+      capabilityId: 'demo',
+    }
+    store.openTab(item)
+    store.openTab({ ...item, forceNew: true })
+    const tabs = useTabStore.getState().tabs.filter((t) => t.type === item.type)
+    expect(tabs).toHaveLength(1)
+    const { captureClosedTabEntry } = await import('../features/tab-recovery/recently-closed-model')
+    expect(captureClosedTabEntry(tabs[0], 0, undefined)).toMatchObject({
+      snapshot: { capabilityId: 'demo' },
+    })
+    store.hydrateFromWorkspaceState(
+      {
+        tabs: [
+          ...tabs,
+          { ...tabs[0], id: 'duplicate' },
+          { ...tabs[0], id: 'bad', capabilityId: '..' },
+        ],
+        activeTabId: tabs[0].id,
+      },
+      { workspaceRef: space },
+    )
+    expect(useTabStore.getState().tabs.filter((t) => t.type === item.type)).toHaveLength(1)
+  })
   it.each(['wechat-inbox', 'agent-role', 'agent-profile'])(
     'drops retired %s without losing the remaining project tabs',
     (type) => {

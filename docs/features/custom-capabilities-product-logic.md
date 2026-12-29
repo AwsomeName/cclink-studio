@@ -1,7 +1,7 @@
 # 自定义能力（HTML 三栏工作台）产品逻辑
 
-> 状态：草案（2026-12-29，待确认后交付 agy 绘制交互原型；未确认原型前不改应用实现）
-> 关联架构提案：[ADR 0103](../decisions/0103-html-custom-capabilities.md) · 相关现行能力：[项目能力与自定义侧栏](workspace-capabilities.md) · [项目应用与后台（ADR 0081）](../decisions/0081-project-home-and-app-tabs.md)
+> 状态：accepted（2026-12-29 用户确认交互原型并进入分阶段实施）
+> 关联架构决策：[ADR 0103](../decisions/0103-html-custom-capabilities.md) · 相关现行能力：[项目能力与自定义侧栏](workspace-capabilities.md) · [项目应用与后台（ADR 0081）](../decisions/0081-project-home-and-app-tabs.md)
 
 ---
 

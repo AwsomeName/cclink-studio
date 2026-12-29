@@ -1,6 +1,9 @@
 import { useHostingAgent } from './features/hosting/hosting-agent'
 import { isWorkspaceStateRestoring } from './utils/workspace-state'
 import { promotionPanel, promotionPage, panelForStage } from './features/promotion/promotion-stages'
+import { useCapabilityWorkspace } from './features/custom-capability/custom-capability-store'
+import { CapabilityAgentHeader } from './features/custom-capability/CapabilityAgentHeader'
+import { CapabilityDialog } from './features/custom-capability/CapabilityMain'
 import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
@@ -410,6 +413,7 @@ function MainLayout(): React.ReactElement {
     syncCollapsedTabLayout()
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  useCapabilityWorkspace(activeTab, tabs)
   const productActive =
     !inHub &&
     !inSettings &&
@@ -884,6 +888,7 @@ function MainLayout(): React.ReactElement {
       <WechatConnectionContext.Provider value={wechat}>
         <WechatInbox visible={inWechat} entryRef={wechatEntry} connection={wechat} />
         <CompanySpaceDialog suspended={inWechat} />
+        <CapabilityDialog />
         <PersonalFirstUseOverlay visible={fixedSetup === 'personal'} />
         <HubProvider active={hubWorkspace}>
           <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
@@ -1041,7 +1046,11 @@ function MainLayout(): React.ReactElement {
                       {(header) => (
                         <AgentWorkspace
                           chatHeader={
-                            inSettings ? (
+                            activeTab?.type === 'custom-capability' &&
+                            activeTab.capabilityId &&
+                            activeWorkspaceRef.kind === 'local' ? (
+                              <CapabilityAgentHeader id={activeTab.capabilityId} />
+                            ) : inSettings ? (
                               <SettingsAgentBanner />
                             ) : inMemory ? (
                               <div className="settings-agent-banner" role="note">

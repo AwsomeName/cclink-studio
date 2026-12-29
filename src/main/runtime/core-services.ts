@@ -1,3 +1,5 @@
+import { CustomCapabilityService } from '../custom-capability/custom-capability-service'
+import { CapabilityViewManager } from '../custom-capability/capability-view-manager'
 import { registerRemotePromotion } from '../promotion/remote-ipc'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { ProjectFrontendsService } from '../project-frontends/project-frontends-service'
@@ -22,7 +24,7 @@ import {
 } from '../network/network-routing'
 import { createProxyCoreService } from '../network/proxy-core-factory'
 import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
-import { app, dialog, nativeTheme, net, powerMonitor, shell, type Event } from 'electron'
+import { app, dialog, ipcMain, nativeTheme, net, powerMonitor, shell, type Event } from 'electron'
 import { join, resolve } from 'node:path'
 import {
   companySyncHooks,
@@ -198,6 +200,8 @@ import { ProjectAffairHarness } from '../work-task/project-affair-harness'
 import { notifyWorkTask, registerWorkTaskIpc } from '../work-task/work-task-ipc'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
 import { WorkTaskService } from '../work-task/work-task-service'
+import { registerCustomCapabilityIpc } from '../custom-capability/custom-capability-ipc'
+import type { ViewHooks } from '../custom-capability/capability-view-manager'
 import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
 import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
 import { defaultDiaryTimezone } from '../../shared/personal-diary-source'
@@ -495,6 +499,25 @@ export async function bootstrapMainProcessServices(
     },
   })
 
+  const capabilityService = new CustomCapabilityService(
+    app.getPath('userData'),
+    runtime.fileService,
+    (root) =>
+      runtime.gitWorkspaceService ? runtime.gitWorkspaceService.operationVersion(root) : null,
+  )
+  const hooks: ViewHooks = {}
+  const capabilityViews = new CapabilityViewManager(
+    runtime.mainWindow,
+    capabilityService,
+    ipcMain,
+    () => runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
+    hooks,
+  )
+  runtime.customCapabilities = {
+    service: capabilityService,
+    views: capabilityViews,
+    off: runtime.workspaceStateService!.onActiveWorkspaceChanged(capabilityViews.reset),
+  }
   runtime.personalApp = new PersonalAppRuntime(
     runtime.mainWindow,
     runtime.workspaceStateService!,
@@ -1316,9 +1339,35 @@ export async function bootstrapMainProcessServices(
   const workTaskService = new WorkTaskService(runtime.fileService)
   runtime.workTaskAgentBinding = new WorkTaskAgentBinding({
     storePath: join(app.getPath('userData'), 'work-task-sessions.json'),
+    capabilityBound: async (id) => !!(await capabilityService.conversationOwner(id)),
     service: workTaskService,
     files: runtime.fileService,
   })
+  const workBinding = runtime.workTaskAgentBinding
+  const capabilities = registerCustomCapabilityIpc(
+    runtime.mainWindow,
+    runtime.trustedRendererGuard,
+    capabilityService,
+    capabilityViews,
+    hooks,
+    async (id, root) => {
+      await sessionOpenCoordinator.worktrees?.load()
+      return (
+        !runtime.botSupervisor?.isBotManagedSession(id) &&
+        !sessionOpenCoordinator.worktrees?.isBound(id) &&
+        !(await workBinding.hasConversation(id)) &&
+        !!(await sessionOpenCoordinator.inspect(id, root))
+      )
+    },
+  )
+  const offWorkspace = runtime.customCapabilities.off
+  runtime.customCapabilities.binding = capabilities.binding
+  const offRequests = runtime.workspaceStateService!.onActiveWorkspaceChanged(capabilities.reset)
+  runtime.customCapabilities.off = () => {
+    offWorkspace()
+    offRequests()
+    capabilities.off()
+  }
   runtime.publishingTaskFollower = new PublishingTaskFollower({
     service: workTaskService,
     binding: runtime.workTaskAgentBinding,
@@ -1975,6 +2024,11 @@ export async function shutdownMainProcessServices(
   runtime.settingsDomainSyncCleanup = null
   runtime.cloudCleanup?.()
   runtime.cloudCleanup = undefined
+  await runShutdownStep('CustomCapabilities', async () => {
+    runtime.customCapabilities?.off()
+    await runtime.customCapabilities?.views.dispose()
+    runtime.customCapabilities = null
+  })
   await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
   runtime.workTaskCleanup = null
   runtime.botSupervisor = null

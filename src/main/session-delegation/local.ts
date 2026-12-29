@@ -1,3 +1,5 @@
+import { basename, join } from 'node:path'
+import { capabilityId } from '../../shared/custom-capability/capability-schema'
 import { executionRoot, projectIdentity } from '../agent-core/tools/workspace-identity'
 import type { SessionWorktreeRegistry } from './session-worktrees'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
@@ -39,7 +41,11 @@ export function localCaller(context?: ToolExecutionContext, registry?: SessionWo
     (registry?.isBound(context.conversationId)
       ? ws.execution !== 'session-worktree' ||
         !registry.matches(context.conversationId, ws.workspaceKey, ws.rootPath)
-      : ws.rootPath !== ws.workspaceKey || !!ws.execution)
+      : ws.execution === 'capability-definition'
+        ? !capabilityId.safeParse(basename(ws.rootPath)).success ||
+          ws.rootPath !==
+            join(ws.workspaceKey, '.cclink-studio', 'capabilities', basename(ws.rootPath))
+        : ws.rootPath !== ws.workspaceKey || !!ws.execution)
   )
     return
   return {

@@ -134,31 +134,34 @@ const command = (line: string) => ({
 const call = (toolCall: object) => 'CALL ' + JSON.stringify(toolCall)
 
 describe('agy in an ordinary chat', () => {
-  it('runs the agy process and resumed ACP session in the checkout with original project identity', async () => {
-    const t = await setup()
-    const tree = join(t.root, 'tree')
-    await mkdir(tree)
-    const resourceContext = await buildAgentResourceContext({
-      message: '',
-      scope: { kind: 'all' },
-      browserTabId: null,
-      settings: DEFAULT_SETTINGS,
-      context: { workspaceRef: { kind: 'local', path: t.project } },
-    })
-    resourceContext.workspace.rootPath = tree
-    const create = vi.spyOn(t.host, 'createToolSession')
-    for (const method of ['new', 'resume']) {
-      await t.send('SPLIT', 'auto', { resourceContext, execution: 'session-worktree' })
-      expect(t.result()).toBe(tree + ' ' + tree)
-      expect(await readFile(join(tree, 'probe'), 'utf8')).toBe(method)
-      expect(create.mock.calls.at(-1)![0].trustedWorkspace).toMatchObject({
-        workspaceKey: t.project,
-        rootPath: tree,
-        execution: 'session-worktree',
+  it.each(['session-worktree', 'capability-definition'] as const)(
+    '%s runs the agy process and resumed ACP session in the checkout with original project identity',
+    async (execution) => {
+      const t = await setup()
+      const tree = join(t.root, 'tree')
+      await mkdir(tree)
+      const resourceContext = await buildAgentResourceContext({
+        message: '',
+        scope: { kind: 'all' },
+        browserTabId: null,
+        settings: DEFAULT_SETTINGS,
+        context: { workspaceRef: { kind: 'local', path: t.project } },
       })
-    }
-    await expect(access(join(t.project, 'probe'))).rejects.toThrow()
-  })
+      resourceContext.workspace.rootPath = tree
+      const create = vi.spyOn(t.host, 'createToolSession')
+      for (const method of ['new', 'resume']) {
+        await t.send('SPLIT', 'auto', { resourceContext, execution })
+        expect(t.result()).toBe(tree + ' ' + tree)
+        expect(await readFile(join(tree, 'probe'), 'utf8')).toBe(method)
+        expect(create.mock.calls.at(-1)![0].trustedWorkspace).toMatchObject({
+          workspaceKey: t.project,
+          rootPath: tree,
+          execution,
+        })
+      }
+      await expect(access(join(t.project, 'probe'))).rejects.toThrow()
+    },
+  )
   it('guides new and resumed turns for the resolved workspace and drops guidance when disabled', async () => {
     const t = await setup()
     const local = await fixture()

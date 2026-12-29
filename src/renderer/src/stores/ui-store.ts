@@ -210,6 +210,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'writing',
   'product-shape',
   'custom-work',
+  'custom-capability',
   'affairs',
   'cclink',
 ])

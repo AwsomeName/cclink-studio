@@ -81,7 +81,7 @@ export interface ToolExecutionContext {
     | {
         kind: 'local'
         rootPath: string
-        execution?: 'session-worktree'
+        execution?: 'session-worktree' | 'capability-definition'
         /** Set only by ToolHost for an authorized local call, never by IPC or tool arguments. */
         fullLocalAccess?: true
         /** Canonical constraints on a single broker-authorized editor mutation. */

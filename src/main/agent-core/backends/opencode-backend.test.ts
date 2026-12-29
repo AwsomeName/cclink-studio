@@ -124,50 +124,58 @@ it('emits context_usage snapshot when OpenCode sends ACP usage_update', async ()
   })
 })
 
-it('keeps OpenCode commands and tools in the checkout on new and resumed sessions', async () => {
-  const host = new McpToolHost({
-    getMode: () => 'full',
-    needsConfirmation: () => false,
-    requestConfirmation: async () => false,
-  })
-  host.registerModule(ownerCodexCommand)
-  vi.spyOn(host, 'getPort').mockReturnValue(12345)
-  const create = vi.spyOn(host, 'createToolSession')
-  const acquire = vi.fn(async () => ({ release: vi.fn() }))
-  const backend = new OpenCodeBackend({ manager: { acquire } } as never, host)
-  const resourceContext = await buildAgentResourceContext({
-    message: '',
-    scope: { kind: 'all' },
-    browserTabId: null,
-    settings: DEFAULT_SETTINGS,
-    context: { workspaceRef: { kind: 'local', path: '/project' } },
-  })
-  const cwd = await realpath(tmpdir())
-  resourceContext.workspace.rootPath = cwd
-  for (const session of [null, 'session']) {
-    prompt.mockImplementationOnce(async () => {
-      const context = create.mock.calls.at(-1)![0]
-      expect(context.trustedWorkspace).toMatchObject({
-        workspaceKey: '/project',
-        rootPath: cwd,
-        execution: 'session-worktree',
+it.each(['session-worktree', 'capability-definition'] as const)(
+  '%s keeps OpenCode commands and tools in the checkout on new and resumed sessions',
+  async (execution) => {
+    const host = new McpToolHost({
+      getMode: () => 'full',
+      needsConfirmation: () => false,
+      requestConfirmation: async () => false,
+    })
+    host.registerModule(ownerCodexCommand)
+    vi.spyOn(host, 'getPort').mockReturnValue(12345)
+    const create = vi.spyOn(host, 'createToolSession')
+    const acquire = vi.fn(async () => ({ release: vi.fn() }))
+    const backend = new OpenCodeBackend({ manager: { acquire } } as never, host)
+    const resourceContext = await buildAgentResourceContext({
+      message: '',
+      scope: { kind: 'all' },
+      browserTabId: null,
+      settings: DEFAULT_SETTINGS,
+      context: { workspaceRef: { kind: 'local', path: '/project' } },
+    })
+    const cwd = await realpath(tmpdir())
+    resourceContext.workspace.rootPath = cwd
+    for (const session of [null, 'session']) {
+      prompt.mockImplementationOnce(async () => {
+        const context = create.mock.calls.at(-1)![0]
+        expect(context.trustedWorkspace).toMatchObject({
+          workspaceKey: '/project',
+          rootPath: cwd,
+          execution,
+        })
+        await context.runOwnerCommand!('pwd', true)
+        expect(runOwnerShellCommand).toHaveBeenLastCalledWith('pwd', cwd, undefined)
+        return { stopReason: 'end_turn' }
       })
-      await context.runOwnerCommand!('pwd', true)
-      expect(runOwnerShellCommand).toHaveBeenLastCalledWith('pwd', cwd, undefined)
-      return { stopReason: 'end_turn' }
-    })
-    await backend.sendMessage('test', {
-      conversationId: 'agent-default',
-      runId: 'r' + session,
-      interactiveLocalMessage: true,
-      resourceContext,
-      permissionMode: 'full',
-      execution: 'session-worktree',
-    })
-    expect(previous.mock.calls.at(-1)![0].previous).toBe(session)
-    expect(acquire).toHaveBeenCalledWith('agent-default', '/project', undefined, expect.anything())
-  }
-})
+      await backend.sendMessage('test', {
+        conversationId: 'agent-default',
+        runId: 'r' + session,
+        interactiveLocalMessage: true,
+        resourceContext,
+        permissionMode: 'full',
+        execution,
+      })
+      expect(previous.mock.calls.at(-1)![0].previous).toBe(session)
+      expect(acquire).toHaveBeenCalledWith(
+        'agent-default',
+        '/project',
+        undefined,
+        expect.anything(),
+      )
+    }
+  },
+)
 
 it('spawns OpenCode ACP in its own empty directory', async () => {
   const { openCodeSession } =

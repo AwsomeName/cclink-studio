@@ -153,6 +153,18 @@ export class GitWorkspaceService {
   >
   private readonly transferRunner = new GitExecutor({ isolatedConfig: true })
   private readonly activeOperations = new Set<string>()
+  private readonly operationVersions = new Map<string, number>()
+
+  /** A background status read does not take the mutation lock. */
+  operationVersion(root: string): number | null {
+    return this.activeOperations.has(root) ? null : (this.operationVersions.get(root) ?? 0)
+  }
+
+  private startOperation(key: string) {
+    this.activeOperations.add(key)
+    this.operationVersions.set(key, (this.operationVersions.get(key) ?? 0) + 1)
+  }
+
   private readonly syncPhases = new Map<string, GitSyncPhase>()
   private readonly remoteChecks = new Map<string, { upstream: string; url: string; at: string }>()
   private readonly journalExcludesChecked = new Set<string>()
@@ -263,7 +275,7 @@ export class GitWorkspaceService {
       return operationFailure(snapshot, snapshot.error ?? '仓库不可用')
     if (this.activeOperations.has(root))
       return operationFailure(snapshot, '当前仓库正在执行 Git 操作，请稍候')
-    this.activeOperations.add(root)
+    this.startOperation(root)
     try {
       return await run(root, snapshot)
     } finally {
@@ -571,7 +583,7 @@ export class GitWorkspaceService {
     const root = snapshot.repositoryRoot
     if (this.activeOperations.has(root))
       return operationFailure(snapshot, '仓库已有操作，请稍后重试')
-    this.activeOperations.add(root)
+    this.startOperation(root)
     try {
       const config = await readWorkspaceSettings(root)
       if (config.status !== 'saved') throw Error(config.error || '项目配置尚未保存')
@@ -695,7 +707,7 @@ export class GitWorkspaceService {
     if (input.action === 'project-sync') return this.syncProject(input, raw.url, key)
     if (input.action === 'clone' && input.projectSync) return this.downloadProject(input)
     if (this.activeOperations.has(key)) throw Error('此仓库已有 Git 操作正在执行')
-    this.activeOperations.add(key)
+    this.startOperation(key)
     try {
       const diarySection = 'personal-diary-sync'
       let diary
@@ -1406,7 +1418,7 @@ export class GitWorkspaceService {
     key: string,
   ): Promise<GitTransferSnapshot> {
     if (this.activeOperations.has(key)) throw Error('这个项目正在同步，请稍候')
-    this.activeOperations.add(key)
+    this.startOperation(key)
     try {
       const personal = this.workspaceStateService.getFixedSpaces().personal
       if (personal?.workspacePath === key) throw Error('我的空间使用自己的同步')
@@ -1915,7 +1927,7 @@ export class GitWorkspaceService {
     }
     if (this.activeOperations.has(repositoryRoot))
       return { success: false, message: '当前仓库正在执行 Git 操作，请稍候', commit: null }
-    this.activeOperations.add(repositoryRoot)
+    this.startOperation(repositoryRoot)
     try {
       // A task title like draft[1] must never select a second file named draft1.
       const pathspecs = relativePaths.map((path) => ':(literal)' + path)

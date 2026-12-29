@@ -6,15 +6,15 @@ import {
   countWorkByMode,
 } from '../../features/work-task/work-modes'
 import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
-import {
-  resume,
-  useLibrary,
-  useReviewPanels,
-  revealReview,
-} from '../../features/work-task/custom/mode-library'
+import { useReviewPanels, revealReview } from '../../features/work-task/custom/mode-library'
+import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
 import type { ActivityPanel } from '../../types'
 import { IconList } from '../common/Icons'
+import {
+  openCapability,
+  useCapabilities,
+} from '../../features/custom-capability/custom-capability-store'
 import type { Capability } from './capability-grid'
 
 export function useWorkCapabilities(
@@ -27,7 +27,11 @@ export function useWorkCapabilities(
 ): Capability[] {
   const active = useUIStore((s) => s.activePanel)
   const current = useReviewPanels((s) => s.recipeId)
-  const recipes = useLibrary(root ?? null)
+  const catalogRoot = useCapabilities((s) => s.root)
+  const items = useCapabilities((s) => s.items)
+  const sessions = useCapabilities((s) => s.sessions)
+  const selected = useCapabilities((s) => s.selected)
+  const confirmations = useAgentStore((s) => s.pendingConfirmations)
   if (!root) return []
   const counts = countWorkByMode(jobs)
   const result: Capability[] = WORK_MODE_ENTRIES.map(({ panel, mode, label, hint }) => {
@@ -50,23 +54,32 @@ export function useWorkCapabilities(
     }
   })
   const byMode = new Map(result.map((e) => [e.id, e]))
-  for (const recipe of recipes) {
-    const name = (recipe.versions[recipe.active - 1] ?? recipe.versions.at(-1)!).name
-    const id = `custom:${recipe.id}` as const
-    const entry: Capability = {
-      id,
-      label: name,
-      recommended: false,
-      hint: name + (recipe.active ? '' : ' · 已停用'),
-      Icon: IconList,
-      active: active === 'custom-work' && recipe.id === current,
-      unfinished: counts[id]?.open,
-      waiting: counts[id]?.waiting,
-      open: () => void resume(root, recipe),
+  if (catalogRoot === root)
+    for (const item of items) {
+      const pending = (['work', 'design'] as const).flatMap((mode) => {
+        const conversation = sessions[item.id]?.[mode]
+        return conversation && confirmations.some((c) => c.conversationId === conversation)
+          ? [
+              {
+                path: conversation,
+                title: mode === 'work' ? '工作模式' : '定制模式',
+                open: () => openCapability(root, item, false, mode),
+              },
+            ]
+          : []
+      })
+      result.push({
+        pending,
+        waiting: pending.length,
+        id: item.identity,
+        label: item.name,
+        recommended: false,
+        hint: item.reason || item.description || item.name,
+        Icon: IconList,
+        active: active === 'custom-capability' && selected === item.id,
+        open: () => openCapability(root, item),
+      })
     }
-    result.push(entry)
-    byMode.set(id, entry)
-  }
   // A .work.md file can arrive without the local recipe. Keep it reachable without inventing a template.
   for (const job of jobs) {
     const custom = job.customMode

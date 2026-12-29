@@ -81,6 +81,7 @@ import { dietApi } from './diet-api'
 import { personalAppApi } from './personal-app-api'
 import { personalizationApi } from './personalization-api'
 import { cclinkAgentHostApi } from './cclink-agent-host-api'
+import { customCapabilityApi } from './custom-capability-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
@@ -629,6 +630,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   diet: dietApi,
   botSupervisor: botSupervisorApi,
   workTask: workTaskApi,
+  customCapability: customCapabilityApi,
   companyWorkspace: companyWorkspaceApi,
 
   // Terminal 命令确认、执行事件与受限提交

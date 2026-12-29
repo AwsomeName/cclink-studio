@@ -561,7 +561,8 @@ export class LocalCodexBackend implements IAgentBackend {
         response.runtimeWorkspaceRoots[0] !== this.cwd ||
         response.cwd !== this.cwd
       if (
-        options.execution === 'session-worktree' &&
+        (options.execution === 'session-worktree' ||
+          options.execution === 'capability-definition') &&
         (wrongRoot ||
           (record(response.thread).cwd !== undefined && record(response.thread).cwd !== this.cwd))
       ) {

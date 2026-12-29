@@ -1,4 +1,4 @@
-import { session, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
+import type { BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,7 +8,11 @@ import { editedComponents, type ComponentChanges } from './space-source'
 import type { SpaceFolders } from './space-documents'
 import type { SpaceApi } from './space-api'
 import { maxData, ProjectProblem } from './personal-project'
-import { installIsolatedImageMenu } from '../browser/browser-context-menu'
+import {
+  disableGuestAPIs,
+  IsolatedViewHost,
+  IsolatedViewSession,
+} from '../isolated-view/isolated-view-host'
 
 export const resources = join(__dirname, 'personal-app')
 const scheme = 'studio-personal'
@@ -129,7 +133,9 @@ function html(styles: string[], dark: boolean) {
     links +
     '<script nonce="' +
     nonce +
-    '">for(const key of ["RTCPeerConnection","webkitRTCPeerConnection","WebTransport","open","alert","prompt","confirm"]) Object.defineProperty(window,key,{value:undefined,writable:false,configurable:false})</script>' +
+    '">' +
+    disableGuestAPIs +
+    '</script>' +
     '<script nonce="' +
     nonce +
     '" type="importmap">' +
@@ -140,164 +146,46 @@ function html(styles: string[], dark: boolean) {
 
 // One private partition. An unguessable, single-use origin binds every request to one view.
 // Only built resources and the fixed data API are served. No file URLs or workspace paths.
-export class PersonalViews {
-  private readonly ses: Electron.Session
-  private readonly permissions: NodeJS.Immediate
-  private readonly clients = new Map<string, PersonalView>()
+export class PersonalViews extends IsolatedViewSession {
   constructor(isolated = false) {
-    this.ses = session.fromPartition(
-      isolated ? 'project-view-' + randomUUID() : 'personal-app-v1',
-      { cache: false },
+    super(scheme, isolated ? 'project-view-' + randomUUID() : 'personal-app-v1', (error) =>
+      Response.json(
+        { error: error instanceof ProjectProblem ? error.message : '应用请求失败' },
+        { status: 400 },
+      ),
     )
-    const denyPermissions = () => {
-      this.ses.setPermissionRequestHandler((_wc, _p, done) => done(false))
-      this.ses.setPermissionCheckHandler(() => false)
-    }
-    // Studio installs its default media policy on session creation and again next tick.
-    denyPermissions()
-    this.permissions = setImmediate(denyPermissions)
-    this.ses.on('will-download', this.prevent)
-    this.ses.webRequest.onBeforeRequest((details, done) => {
-      const url = new URL(details.url)
-      const client = this.clients.get(url.host)
-      done({
-        cancel:
-          url.protocol !== scheme + ':' ||
-          !client ||
-          details.webContentsId !== client.view.webContents.id,
-      })
-    })
-    this.ses.protocol.handle(scheme, async (req) => {
-      try {
-        const client = this.clients.get(new URL(req.url).host)
-        if (client) return await client.serve(req)
-      } catch (error) {
-        return Response.json(
-          { error: error instanceof ProjectProblem ? error.message : '应用请求失败' },
-          { status: 400 },
-        )
-      }
-      return new Response(null, { status: 403 })
-    })
   }
-  private prevent = (event: Electron.Event) => event.preventDefault()
   async create(win: BrowserWindow, files: Files, options: ViewOptions) {
-    const key = randomUUID()
     const assets = new Map(Object.entries(files))
     for (const name of ['vendor.js', 'boot.js', 'markdown.js', 'space.css', 'base.css'])
       assets.set(name, await readFile(join(resources, name), 'utf8'))
-    const client = new PersonalView(win, this.ses, assets, options, () => this.clients.delete(key))
-    this.clients.set(key, client)
+    const client = new PersonalView(win, this, assets, options)
     try {
-      await client.start(scheme + '://' + key + '/index.html')
+      await client.start(
+        'index.html',
+        new ProjectProblem('应用加载失败。请检查 App.tsx 的默认导出、依赖和渲染代码。'),
+      )
       return client
     } catch (error) {
       client.close()
       throw error
     }
   }
-  dispose() {
-    for (const client of this.clients.values()) client.close()
-    this.ses.protocol.unhandle(scheme)
-    this.ses.webRequest.onBeforeRequest(null)
-    this.ses.removeListener('will-download', this.prevent)
-    clearImmediate(this.permissions)
-    this.ses.setPermissionRequestHandler(null)
-    this.ses.setPermissionCheckHandler(null)
-  }
 }
 
-export class PersonalView {
-  readonly view: WebContentsView
+export class PersonalView extends IsolatedViewHost {
   route: { page: string; date?: string; actionOnly?: boolean } = { page: '' }
-  get visible() {
-    return this.mounted && !this.closed
-  }
   dirty = false
   saving = false
-  failed = false
-  private closed = false
-  private mounted = false
-  private ready?: (ok: boolean) => void
   private attempts = 0
   private since = Date.now()
   constructor(
-    private win: BrowserWindow,
-    ses: Electron.Session,
+    win: BrowserWindow,
+    session: IsolatedViewSession,
     private assets: Map<string, string>,
     readonly options: ViewOptions,
-    private unregister: () => void,
   ) {
-    this.view = new WebContentsView({
-      webPreferences: {
-        session: ses,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-        disableDialogs: true,
-        webSecurity: true,
-        webgl: false,
-        devTools: false,
-        backgroundThrottling: false,
-      },
-    })
-    const wc = this.view.webContents
-    installIsolatedImageMenu(
-      this.win,
-      wc,
-      () => this.mounted && !this.closed && this.options.valid(),
-    )
-    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
-    wc.on('will-navigate', (e) => e.preventDefault())
-    wc.on('will-frame-navigate', (e) => e.preventDefault())
-    wc.on('will-attach-webview', (e) => e.preventDefault())
-    wc.on('render-process-gone', () => this.fail())
-    wc.on('unresponsive', () => this.fail())
-  }
-  private fail() {
-    if (this.closed) return
-    this.failed = true
-    this.ready?.(false)
-    this.close()
-  }
-  async start(url: string) {
-    const ok = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), 6000)
-      this.ready = (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      }
-      void this.view.webContents.loadURL(url).catch(() => this.ready?.(false))
-    })
-    if (!ok || this.closed)
-      throw new ProjectProblem('应用加载失败。请检查 App.tsx 的默认导出、依赖和渲染代码。')
-  }
-  show(rect: Rectangle | null): void {
-    if (this.closed || this.win.isDestroyed()) return
-    if (!rect || !this.options.valid()) {
-      if (this.mounted) this.win.contentView.removeChildView(this.view)
-      this.mounted = false
-      return
-    }
-    const scale = this.win.webContents.getZoomFactor()
-    const { width, height } = this.win.getContentBounds()
-    const x = Math.round(rect.x * scale),
-      y = Math.round(rect.y * scale)
-    const w = Math.min(width - x, Math.round(rect.width * scale)),
-      h = Math.min(height - y, Math.round(rect.height * scale))
-    if (y < 40 || w < 1 || h < 1) return this.show(null)
-    this.view.setBounds({ x, y, width: w, height: h })
-    if (!this.mounted) this.win.contentView.addChildView(this.view)
-    this.mounted = true
-  }
-  close() {
-    if (this.closed) return
-    this.show(null)
-    this.closed = true
-    this.ready?.(false)
-    this.unregister()
-    if (!this.view.webContents.isDestroyed())
-      this.view.webContents.close({ waitForBeforeUnload: false })
+    super(win, session, () => options.valid())
   }
   async serve(req: Request) {
     const name = decodeURIComponent(new URL(req.url).pathname.slice(1))

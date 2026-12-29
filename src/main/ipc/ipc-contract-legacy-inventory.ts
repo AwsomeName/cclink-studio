@@ -13,6 +13,7 @@ import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { dietIpc } from '../../shared/ipc/diet'
 import { personalAppIpc } from '../../shared/ipc/personal-app'
 import { personalizationIpc } from '../../shared/ipc/personalization'
+import { customCapabilityIpc } from '../../shared/ipc/custom-capability'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
 import { voiceInputIpc } from '../../shared/voice-input'
@@ -468,6 +469,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: botSupervisorIpc,
     handlerFiles: ['src/main/bot-supervisor/bot-supervisor-ipc.ts'],
     preloadFiles: ['src/preload/bot-supervisor-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'CustomCapability',
+    definitionFile: 'src/shared/ipc/custom-capability.ts',
+    definitionName: 'customCapabilityIpc',
+    definitions: customCapabilityIpc,
+    handlerFiles: ['src/main/custom-capability/custom-capability-ipc.ts'],
+    preloadFiles: ['src/preload/custom-capability-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'WorkTask',

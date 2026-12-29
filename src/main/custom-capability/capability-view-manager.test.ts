@@ -1,0 +1,109 @@
+import { expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow, IpcMain } from 'electron'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fixture } from './test-fixture'
+import { CustomCapabilityService } from './custom-capability-service'
+import { FileService } from '../fs/file-service'
+import { CapabilityViewManager, serveCapability } from './capability-view-manager'
+const ipc = vi.hoisted(() => ({
+  handle: vi.fn(),
+  removeHandler: vi.fn(),
+  send: vi.fn(),
+  close: vi.fn(),
+  urls: [] as string[],
+}))
+vi.mock('../browser/browser-context-menu', () => ({ installIsolatedImageMenu: vi.fn() }))
+vi.mock('electron', () => ({
+  app: { getPath: () => '' },
+  shell: {},
+  session: {
+    fromPartition: () =>
+      Object.assign(new EventEmitter(), {
+        setPermissionRequestHandler: vi.fn(),
+        setPermissionCheckHandler: vi.fn(),
+        webRequest: { onBeforeRequest: vi.fn() },
+        protocol: { handle: vi.fn(), unhandle: vi.fn() },
+      }),
+  },
+  WebContentsView: class {
+    webContents = Object.assign(new EventEmitter(), {
+      id: ipc.urls.length + 1,
+      mainFrame: {},
+      setWindowOpenHandler: vi.fn(),
+      send: ipc.send,
+      isDestroyed: () => false,
+      close: ipc.close,
+      loadURL: async (url: string) => {
+        ipc.urls.push(url)
+        await ipc.handle.mock.calls[0][1](
+          { sender: this.webContents, senderFrame: this.webContents.mainFrame },
+          { type: 'ready' },
+        )
+      },
+    })
+  },
+}))
+it('serves only memory assets with fixed MIME and CSP before guest code', async () => {
+  const files = new Map([
+    ['main.html', Buffer.from('<script>run()</script>')],
+    ['a.js', Buffer.from('42')],
+  ])
+  const get = (name: string) =>
+    serveCapability(files, new Request('studio-capability://instance/' + name))
+  const html = get('main.html')
+  expect(html.headers.get('content-security-policy')).toContain("connect-src 'self'")
+  expect(html.headers.get('content-security-policy')).not.toContain('unsafe-eval')
+  expect(html.headers.get('cache-control')).toBe('no-store')
+  expect(html.headers.get('x-content-type-options')).toBe('nosniff')
+  const text = await html.text()
+  expect(text.indexOf('RTCPeerConnection')).toBeLessThan(text.indexOf('run()'))
+  expect(get('a.js').headers.get('content-type')).toContain('text/javascript')
+  expect(get('sidebar.html').status).toBe(404)
+})
+
+it('mounts one or both slots only from trusted bytes, broadcasts selection and closes on reload', async () => {
+  const { root, user } = await fixture()
+  const win = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    webContents: Object.assign(new EventEmitter(), { isDestroyed: () => false }),
+  }) as unknown as BrowserWindow
+  const service = new CustomCapabilityService(
+    user,
+    new FileService({ getActiveWorkspace: () => root }),
+  )
+  const views = new CapabilityViewManager(win, service, ipc as unknown as IpcMain, () => root)
+  try {
+    const item = await service.create(root, { name: 'Demo' })
+    expect(await views.mount(root, item.id, 'one')).toMatchObject({
+      main: 'ready',
+      sidebar: 'default',
+    })
+    expect(ipc.urls).toHaveLength(1)
+    views.unmount('one')
+    await writeFile(join(root, item.definitionPath, 'sidebar.html'), 'hello')
+    await expect(views.mount(root, item.id, 'blocked')).rejects.toMatchObject({ code: 'denied' })
+    expect(ipc.urls).toHaveLength(1)
+    const detail = await service.open(root, item.id)
+    await service.trust(root, item.id, { expectedHash: detail.hash })
+    await service.setSidebar(root, item.id, { expectedHash: detail.hash, enabled: true })
+    expect(await views.mount(root, item.id, 'both')).toMatchObject({
+      main: 'ready',
+      sidebar: 'ready',
+    })
+    expect(ipc.urls).toHaveLength(3)
+    expect(new Set(ipc.urls.map((url) => new URL(url).host)).size).toBe(3)
+    await views.setState('both', { selection: { id: '1', title: 'row' }, transient: true })
+    expect(ipc.send).toHaveBeenCalledTimes(2)
+    win.webContents.emit('did-start-loading')
+    expect(views.inspect('both')).toBeUndefined()
+    expect(ipc.close).toHaveBeenCalledTimes(3)
+    expect((await views.mount(root, item.id, 'back'))?.state).toEqual({
+      selection: { id: '1', title: 'row' },
+    })
+  } finally {
+    await views.dispose()
+  }
+  expect(ipc.removeHandler).toHaveBeenCalledWith('capabilityView:invoke')
+})

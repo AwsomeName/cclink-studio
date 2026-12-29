@@ -87,6 +87,7 @@ export interface CCLinkStudioAPI {
   diet: DietApiContract
   botSupervisor: import('../shared/ipc/bot-supervisor').BotSupervisorApiContract
   workTask: WorkTaskApiContract
+  customCapability: import('../shared/ipc/custom-capability').CustomCapabilityApiContract
   companyWorkspace: CompanyWorkspaceApiContract
 
   diagnostics: DiagnosticsApiContract

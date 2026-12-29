@@ -1,4 +1,5 @@
 import { migrateHostingTab, mergeHostingTabs } from '../hosting/hosting-tab-migration'
+import { capabilityId } from '@shared/custom-capability/capability-schema'
 import type { Tab, TabType } from '../../types'
 import { validPromotion } from '../promotion/promotion-stages'
 
@@ -79,6 +80,7 @@ const TAB_TYPES = new Set<TabType>([
   'frontend-hosting',
   'backend-hosting',
   'workspace-frontend',
+  'custom-capability',
   'browser',
   'editor',
   'settings',
@@ -117,6 +119,7 @@ function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boole
     return (
       snapshot.settingsSection === 'workspace' || snapshot.settingsSection === 'personalization'
     )
+  if (type === 'custom-capability') return capabilityId.safeParse(snapshot.capabilityId).success
   if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
   if (type === 'article-publishing')
     return Boolean(snapshot.articlePublishing?.affairId || snapshot.articlePublishing?.submission)

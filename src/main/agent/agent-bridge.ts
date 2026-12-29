@@ -1,3 +1,4 @@
+import { prepareConversationRun, type ConversationRunBinding } from './conversation-run-binding'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   SessionWorktreeRegistry,
@@ -380,7 +381,10 @@ export class AgentBridge {
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly conversationFileScopes = new Map<string, 'machine' | 'workspace'>()
   private readonly runsWithVisibleOutput = new Set<string>()
-  private readonly runCleanups = new Map<string, (failed: boolean, message?: string) => void>()
+  private readonly runCleanups = new Map<
+    string,
+    (failed: boolean, message?: string) => Promise<void> | undefined
+  >()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
   /** Probe resources only; execution status remains owned by runtimeStateStore. */
   private readonly preparingRuns = new Map<string, AgentRunPreparation>()
@@ -523,23 +527,9 @@ export class AgentBridge {
     this.runObserver = observer
   }
 
-  /** Short work (ADR 0035): binds runs of task conversations to the task's write boundary. */
-  private workTaskHook: {
-    prepareRun(input: {
-      conversationId: string
-      runId: string
-      workspacePath: string | undefined
-    }): Promise<{
-      policy: NonNullable<
-        import('../agent-core/tools/types.js').ToolExecutionContext['workTaskPolicy']
-      >
-      contextText: string
-    } | null>
-    finishRun(input: { runId: string; failed: boolean; message?: string }): Promise<void>
-  } | null = null
-
-  setWorkTaskHook(hook: AgentBridge['workTaskHook']): void {
-    this.workTaskHook = hook
+  private runBindings: readonly ConversationRunBinding[] = []
+  setRunBindings(providers: readonly ConversationRunBinding[]) {
+    this.runBindings = providers
   }
 
   private botGuard?: BotSessionTakeoverGuard
@@ -909,18 +899,11 @@ export class AgentBridge {
         : undefined
     const runKey = conversationId + '\0' + runId
     const observer = this.runObserver
-    const hook = this.workTaskHook
-    let observed = false,
-      workPrepared = false
+    let observed = false
+    let binding: Awaited<ReturnType<typeof prepareConversationRun>> = null
     const preparation = this.createRunPreparation(conversationId, runId)
     const { signal } = preparation.controller
     const wait = <T>(pending: Promise<T> | T) => racePreparationAbort(signal, pending)
-    const finishWork = (failed: boolean, message?: string) =>
-      void hook
-        ?.finishRun({ runId, failed, message })
-        .catch((error) =>
-          console.warn('[AgentBridge] 短工作运行收尾失败:', this.extractErrorMessage(error)),
-        )
     const finishObserver = () =>
       void observer
         ?.afterRun({ runId })
@@ -940,8 +923,8 @@ export class AgentBridge {
         prediction,
       )
       this.runCleanups.set(runKey, (failed, message) => {
-        if (workPrepared) finishWork(failed, message)
         if (observed) finishObserver()
+        return binding?.finish(failed, message)
       })
       signal.throwIfAborted()
       this.forwardRunStatus(startedRun)
@@ -1003,20 +986,18 @@ export class AgentBridge {
         this.runtime.restoreConversation(conversationId, null)
       }
       // Studio-issued task boundary; renderer IPC can never supply it.
-      const workTask = await wait(
-        hook
-          ?.prepareRun({
-            conversationId,
-            runId,
-            workspacePath:
-              context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
-          })
-          .then((task) => {
-            if (task && signal.aborted) finishWork(true, '已取消')
-            else workPrepared = !!task
-            return task
-          }),
+      const boundRun = await wait(
+        prepareConversationRun(this.runBindings, {
+          conversationId,
+          runId,
+          workspacePath: project,
+        }).then((result) => {
+          if (signal.aborted || !this.runCleanups.has(runKey)) void result?.finish(true, '已取消')
+          else binding = result
+          return result?.run
+        }),
       )
+      const workTask = boundRun?.kind === 'work-task' ? boundRun : undefined
       signal.throwIfAborted()
       const sendPlan = this.resolveSendPlan(
         conversationId,
@@ -1044,6 +1025,12 @@ export class AgentBridge {
           },
         }),
       )
+      const capability = boundRun?.kind === 'capability' ? boundRun : undefined
+      if (capability) {
+        if (tree || worker || dispatch || resourceContext.workspace.key !== project)
+          throw Error('能力会话的项目或执行目录不匹配')
+        if (capability.executionRoot) resourceContext.workspace.rootPath = capability.executionRoot
+      }
       if (tree) resourceContext.workspace.rootPath = tree.path
       if (worker?.worktreePath) resourceContext.workspace.rootPath = worker.worktreePath
       preparation.controller.signal.throwIfAborted()
@@ -1064,7 +1051,9 @@ export class AgentBridge {
         syncPath !== undefined && asksForSyncAddress(message)
           ? await wait(this.deps.syncAddressContext?.(syncPath).catch(() => undefined))
           : undefined
-      const studioContext = workTask?.contextText ?? syncAddress
+      const studioContext =
+        workTask?.contextText ??
+        ([syncAddress, capability?.contextText].filter(Boolean).join('\n\n') || undefined)
       preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
@@ -1088,7 +1077,7 @@ export class AgentBridge {
           runId,
           browserTaskRunId: browserTask?.id ?? null,
         })
-      if (!tree) {
+      if (!tree && !capability?.executionRoot) {
         await wait(prepared())
       }
       const terminalMounts = planTerminalMounts(conversationId, context, {
@@ -1207,6 +1196,11 @@ export class AgentBridge {
         await this.executionTree(conversationId, project, undefined, null)
       }
       if (dispatch) this.requireBotWorker(conversationId, dispatch)
+      if (capability?.executionRoot) {
+        capability.assertCurrent?.()
+        await wait(prepared())
+      }
+      capability?.assertCurrent?.()
       const args: Parameters<AgentRuntime['sendMessage']> = [
         buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
@@ -1272,7 +1266,11 @@ export class AgentBridge {
             return resolvedModelId ? { modelId: resolvedModelId } : {}
           })(),
           images: context?.images,
-          ...(tree ? { execution: 'session-worktree' as const } : {}),
+          ...(tree
+            ? { execution: 'session-worktree' as const }
+            : capability?.executionRoot
+              ? { execution: 'capability-definition' as const }
+              : {}),
           workspacePath: resourceContext.workspace.rootPath ?? undefined,
           resourceContext,
           // Bot history stays visible in Studio. Only the trusted native session may carry it
@@ -2470,7 +2468,9 @@ export class AgentBridge {
     this.conversationWorkspaceKeys.clear()
     this.conversationFileScopes.clear()
     this.cancellingRuns.clear()
+    const unfinished = [...this.runCleanups.values()]
     this.runCleanups.clear()
+    await Promise.all(unfinished.map((cleanup) => cleanup(true, 'Studio 正在退出')))
     this.runsWithVisibleOutput.clear()
     this.claudeReplies.clear()
     this.trustedClaudeSessions.clear()
@@ -3261,7 +3261,10 @@ export class AgentBridge {
         if (this.botRuns.get(conversationId) === runId) this.botRuns.delete(conversationId)
         const cleanup = this.runCleanups.get(key)
         this.runCleanups.delete(key)
-        cleanup?.(status !== 'succeeded', status === 'cancelled' ? '已取消' : terminal.errorMessage)
+        await cleanup?.(
+          status !== 'succeeded',
+          status === 'cancelled' ? '已取消' : terminal.errorMessage,
+        )
       }
     }
     return terminal

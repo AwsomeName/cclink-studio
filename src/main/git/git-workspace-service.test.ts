@@ -54,7 +54,9 @@ describe('GitWorkspaceService', () => {
     )
     await writeFile(join(workspacePath, '.cclink-studio/project.json'), 'private identity')
     const service = createService(workspacePath)
+    expect(service.operationVersion(workspacePath)).toBe(0)
     expect((await service.shareWorkspaceSettings(workspacePath)).success).toBe(true)
+    expect(service.operationVersion(workspacePath)).toBe(1)
     expect((await gitOutput(workspacePath, ['diff', '--cached', '--name-only'])).trim()).toBe(
       config,
     )
@@ -64,6 +66,7 @@ describe('GitWorkspaceService', () => {
     )
     await git(workspacePath, ['add', '-f', config])
     const snapshot = await service.getSnapshot(workspacePath)
+    expect(service.operationVersion(workspacePath)).toBe(1)
     const result = await service.commit({
       workspacePath,
       expectedRevision: snapshot.revision,
@@ -71,6 +74,7 @@ describe('GitWorkspaceService', () => {
       pathsToStage: [],
     })
     expect(result.success).toBe(false)
+    expect(service.operationVersion(workspacePath)).toBe(2)
     expect(await gitOutput(workspacePath, ['rev-list', '--count', 'HEAD'])).toBe('1\n')
   })
 

@@ -1,6 +1,6 @@
 # ADR 0103：项目内 HTML 自定义能力（左栏可选、中栏 HTML 与双模式真实 Agent）
 
-- 状态：proposed
+- 状态：accepted（2026-12-29 用户确认交互原型并进入分阶段实施）
 - 日期：2026-12-29
 - 关联：[ADR 0035](0035-work-modes-and-task-files.md)、[ADR 0072](0072-project-app.md)、[ADR 0081](0081-project-home-and-app-tabs.md)、[ADR 0083](0083-workspace-capabilities.md)
 - 产品逻辑：[自定义能力（HTML 三栏工作台）产品逻辑](../features/custom-capabilities-product-logic.md)
@@ -64,7 +64,7 @@
 
 ## 迁移计划
 
-1. 本 ADR 仍为 `proposed`；先由 agy 基于当前 Studio 真实界面绘制交互原型并经用户确认。
+1. [交互原型](../design/custom-capabilities-html-2026-12-29/) 已确认，按[开发计划](../features/custom-capabilities-development-plan.md)实施。
 2. 原型与本 ADR 经用户确认后分阶段实施：
    - **阶段 1（底座与隔离）**：主进程 `CustomCapabilityService`、文件落盘结构、哈希信任表、快照回滚与隔离 `WebContentsView` + `window.studioCapability` 桥接。
    - **阶段 2（双模式 Agent 与三栏装配）**：接入定制模式/工作模式真实 Agent 会话、左栏可选回退默认列表、新建能力无模板流程与能力目录集成。

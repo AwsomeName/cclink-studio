@@ -22,6 +22,7 @@ import {
   moveCapability,
   type Placement,
 } from '../../stores/capability-layout'
+import { useCapabilities } from '../../features/custom-capability/custom-capability-store'
 import { CreateCapability } from './create-capability'
 import './capability-grid.css'
 
@@ -341,6 +342,7 @@ function Directory({
   }
   const common = open && group(pinned, true),
     more = open && group(others, false)
+  const warning = useCapabilities((s) => s.warning)
   const launch = (name: string) => {
     close()
     setCreate(name)
@@ -465,7 +467,7 @@ function Directory({
             <button
               className="cap-new"
               disabled={!root}
-              title={root ? '从模板创建能力' : '此工作空间不支持创建能力'}
+              title={root ? '新建自定义能力' : '自定义能力仅限本地项目'}
               onClick={() => launch('')}
             >
               <IconPlus size={14} />
@@ -501,14 +503,15 @@ function Directory({
           )}
           <div className="cap-list">
             {note && <p className="remote-tools-note">{note}</p>}
+            {root && warning && <p role="alert">{warning}</p>}
             {common}
             {more}
             {!common && !more && (
               <div className="cap-empty">
                 没有匹配的能力
                 {root && (
-                  <button className="cap-new" onClick={() => launch(query.trim().slice(0, 20))}>
-                    新建「{query.trim().slice(0, 20)}」
+                  <button className="cap-new" onClick={() => launch(query.trim().slice(0, 40))}>
+                    新建「{query.trim().slice(0, 40)}」
                   </button>
                 )}
               </div>

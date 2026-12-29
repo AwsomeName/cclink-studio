@@ -499,7 +499,7 @@ try {
   await choose('文件')
   await checkPanelControls()
   await allButton.click()
-  for (const name of ['新建能力','前端','后端', '结构设计', '定时任务'])
+  for (const name of ['新建能力', '前端', '后端', '结构设计', '定时任务'])
     assert(await popup.getByRole('button', { name, exact: true }).isDisabled())
   await page.keyboard.press('Escape')
   await toggle.click()
