@@ -1,3 +1,9 @@
+import {
+  localWorkspaceRef,
+  sameWorkspaceIdentity,
+  type ProjectRef,
+} from '../../shared/workspace-ref'
+import { CapabilityError } from '../../shared/custom-capability/capability-bridge'
 import type { BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import {
@@ -14,7 +20,11 @@ import { CapabilityAgentBinding } from './capability-agent-binding'
 import type { CustomCapabilityService } from './custom-capability-service'
 import type { CapabilityViewManager, ViewHooks } from './capability-view-manager'
 
-type Scope = { workspacePath: string; id: string; instance: string }
+function local(ref: ProjectRef) {
+  if (ref.kind !== 'local') throw new CapabilityError('read-only')
+  return ref.path
+}
+type Scope = { workspaceRef: ProjectRef; id: string; instance: string }
 export function registerCustomCapabilityIpc(
   win: BrowserWindow,
   guard: TrustedRendererGuard,
@@ -28,12 +38,12 @@ export function registerCustomCapabilityIpc(
     string,
     { scope: Scope; generation: number; finish: (status: AgentRequestStatus) => void }
   >()
-  const active = (root: string) =>
+  const active = (root: ProjectRef) =>
     !win.isDestroyed() &&
     !win.webContents.isDestroyed() &&
-    guard.workspaceActivation?.().workspacePath === root
+    sameWorkspaceIdentity(guard.workspaceActivation?.().ref ?? { kind: 'global' }, root)
   function current(scope: Scope) {
-    if (!views.owns(scope.instance, scope.workspacePath, scope.id)) throw Error('能力视图已关闭')
+    if (!views.owns(scope.instance, scope.workspaceRef, scope.id)) throw Error('能力视图已关闭')
   }
   function project(instance: string) {
     const view = views.inspect(instance)
@@ -45,31 +55,31 @@ export function registerCustomCapabilityIpc(
       selection: state?.selection,
     })
   }
-  function change(workspacePath: string, id: string, reason: string) {
-    if (active(workspacePath))
-      win.webContents.send(customCapabilityIpcEvents.changed, { workspacePath, id, reason })
+  function change(workspaceRef: ProjectRef, id: string | null, reason: string) {
+    if (active(workspaceRef))
+      win.webContents.send(customCapabilityIpcEvents.changed, { workspaceRef, id, reason })
   }
   hooks.changed = (instance) => {
     const scope = scopes.get(instance)
-    if (!scope || !active(scope.workspacePath)) return
-    const { workspacePath, id } = scope
+    if (!scope || !active(scope.workspaceRef)) return
+    const { workspaceRef, id } = scope
     if (!views.inspect(instance)) {
       scopes.delete(instance)
-      return change(workspacePath, id, 'unmounted')
+      return change(workspaceRef, id, 'unmounted')
     }
     win.webContents.send(customCapabilityIpcEvents.viewChanged, {
-      workspacePath,
+      workspaceRef,
       id,
       view: project(instance),
     })
   }
   hooks.files = (instance) => {
     const scope = scopes.get(instance)
-    if (scope) change(scope.workspacePath, scope.id, 'files')
+    if (scope) change(scope.workspaceRef, scope.id, 'files')
   }
   hooks.agent = async (instance, request) => {
     const scope = scopes.get(instance)
-    if (!scope || !active(scope.workspacePath) || pending.size >= 16) return { status: 'busy' }
+    if (!scope || !active(scope.workspaceRef) || pending.size >= 16) return { status: 'busy' }
     current(scope)
     const generation = project(instance).generation
     const requestId = randomUUID()
@@ -96,39 +106,51 @@ export function registerCustomCapabilityIpc(
     eligible,
     error: (root, id) => views.recentError(root, id),
     finished: (event) => {
-      if (active(event.workspacePath))
-        win.webContents.send(customCapabilityIpcEvents.designFinished, event)
+      const { workspacePath, ...rest } = event
+      const workspaceRef = localWorkspaceRef(workspacePath)
+      if (active(workspaceRef))
+        win.webContents.send(customCapabilityIpcEvents.designFinished, { ...rest, workspaceRef })
     },
     refresh: (root, id) => {
-      if (active(root)) {
+      if (active(localWorkspaceRef(root))) {
         views.refresh()
-        change(root, id, 'files')
+        change(localWorkspaceRef(root), id, 'files')
       }
     },
   })
-  const unsubscribe = service.onChange((root, id) => change(root, id, 'definition'))
+  const unsubscribe = service.onChange(change)
   function reset() {
     scopes.clear()
     for (const request of pending.values()) request.finish('busy')
   }
   win.webContents.on('did-start-loading', reset)
+  registerTrustedIpcContract(customCapabilityIpcContracts.plan, guard, async (_, i) =>
+    service.plan(i.workspaceRef, i.action),
+  )
+  registerTrustedIpcContract(customCapabilityIpcContracts.verify, guard, async (_, i) =>
+    service.verifyPlan(i.workspaceRef, i.marker),
+  )
+  registerTrustedIpcContract(customCapabilityIpcContracts.preview, guard, async (_, i) => {
+    current(i)
+    await views.preview(i.instance, i.snapshotId)
+  })
   registerTrustedIpcContract(customCapabilityIpcContracts.list, guard, async (_event, i) =>
-    service.list(i.workspacePath),
+    service.list(i.workspaceRef),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.open, guard, async (_event, i) =>
-    service.open(i.workspacePath, i.id),
+    service.open(i.workspaceRef, i.id),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.create, guard, async (_event, i) =>
-    service.create(i.workspacePath, i),
+    service.create(i.workspaceRef, i),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.snapshots, guard, async (_event, i) =>
-    service.snapshots(i.workspacePath, i.id),
+    service.snapshots(i.workspaceRef, i.id),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.mount, guard, async (_event, i) => {
     if (scopes.has(i.instance)) throw Error('视图已挂载')
     scopes.set(i.instance, i)
     try {
-      await views.mount(i.workspacePath, i.id, i.instance)
+      await views.mount(i.workspaceRef, i.id, i.instance, i.preview)
       current(i)
       return project(i.instance)
     } catch (error) {
@@ -141,7 +163,10 @@ export function registerCustomCapabilityIpc(
     views.bounds(i.instance, i.slot, i.rect, i.sequence)
   })
   registerTrustedIpcContract(customCapabilityIpcContracts.unmount, guard, async (_event, i) => {
-    if (!scopes.has(i.instance)) return
+    if (!scopes.has(i.instance)) {
+      if (![...scopes.values()].some((s) => s.id === i.id)) service.cancel(i.id)
+      return
+    }
     current(i)
     views.unmount(i.instance)
     scopes.delete(i.instance)
@@ -151,21 +176,29 @@ export function registerCustomCapabilityIpc(
     return views.setState(i.instance, i.patch)
   })
   registerTrustedIpcContract(customCapabilityIpcContracts.dataFiles, guard, async (_event, i) => {
-    const def = await service.loadTrusted(i.workspacePath, i.id)
+    const mounted = i.workspaceRef.kind === 'remote' && views.mountedData(i.workspaceRef, i.id)
+    if (mounted) return (await mounted.list()).files
+    const def = await service.loadTrusted(i.workspaceRef, i.id)
     return (await service.data(def, def.project.assertCurrent).list()).files
   })
   registerTrustedIpcContract(customCapabilityIpcContracts.session, guard, async (_event, i) =>
-    binding.session(i),
+    i.workspaceRef.kind === 'remote'
+      ? { conversationId: (await service.remoteSession(i.workspaceRef, i.id, i.mode)) ?? null }
+      : binding.session({ ...i, workspacePath: local(i.workspaceRef) }),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.bindSession, guard, async (_event, i) =>
-    binding.bindSession(i),
+    binding.bindSession({ ...i, workspacePath: local(i.workspaceRef) }),
   )
   registerTrustedIpcContract(
     customCapabilityIpcContracts.ackAgentRequest,
     guard,
     async (_event, i) => {
       const request = pending.get(i.requestId)
-      if (!request || request.scope.workspacePath !== i.workspacePath || request.scope.id !== i.id)
+      if (
+        !request ||
+        !sameWorkspaceIdentity(request.scope.workspaceRef, i.workspaceRef) ||
+        request.scope.id !== i.id
+      )
         throw Error('请求已过期')
       current(request.scope)
       if (request.generation !== project(request.scope.instance).generation)
@@ -174,19 +207,19 @@ export function registerCustomCapabilityIpc(
     },
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.rename, guard, async (_event, i) =>
-    service.rename(i.workspacePath, i.id, i),
+    service.rename(i.workspaceRef, i.id, i),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.remove, guard, async (_event, i) =>
-    service.remove(i.workspacePath, i.id, i),
+    service.remove(i.workspaceRef, i.id, i),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.trust, guard, async (_event, i) =>
-    service.trust(i.workspacePath, i.id, i),
+    service.trust(i.workspaceRef, i.id, i),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.restore, guard, async (_event, i) =>
-    service.restore(i.workspacePath, i.id, i),
+    service.restore(i.workspaceRef, i.id, i),
   )
   registerTrustedIpcContract(customCapabilityIpcContracts.setSidebar, guard, async (_event, i) =>
-    service.setSidebar(i.workspacePath, i.id, i),
+    service.setSidebar(i.workspaceRef, i.id, i),
   )
   return {
     binding,

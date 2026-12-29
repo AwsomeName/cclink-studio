@@ -1,32 +1,39 @@
-import { randomBytes } from 'node:crypto'
-import { readdir } from 'node:fs/promises'
+import { command, editManifest, skeleton } from './capability-remote-command'
+import {
+  capabilityPrompt,
+  type CapabilityBinding,
+  type CapabilityContext,
+} from '../../shared/custom-capability/capability-prompt'
+import type { CapabilityInputs } from '../../shared/ipc/custom-capability-contract'
+import type { CapabilityRecord } from './capability-local-store'
+import {
+  sameWorkspaceIdentity,
+  type ProjectRef as Workspace,
+  type RemoteWorkspaceRef,
+} from '../../shared/workspace-ref'
+import type {
+  CapabilityProject,
+  CapabilityWorkspaceSource,
+  RemoteCapabilityOptions,
+} from './capability-source'
+import { LocalCapabilitySource } from './capability-local-source'
+import { RemoteCapabilitySource } from './capability-remote-source'
 import {
   CAPABILITY_LIMITS,
-  capabilityId,
   capabilityIdentity,
-  capabilityManifest,
   type CapabilityManifest,
 } from '../../shared/custom-capability/capability-schema'
-import {
-  capabilitySkeleton,
-  manifestText,
-} from '../../shared/custom-capability/capability-skeleton'
 import {
   CapabilityError,
   type CapabilitySelection,
 } from '../../shared/custom-capability/capability-bridge'
 import type { FileService } from '../fs/file-service'
-import { CapabilityDataAccess, changedPaths } from './capability-data-access'
+import { type CapabilityDataAccess, changedPaths } from './capability-data-access'
 import {
-  definitionParent,
   definitionPath,
-  fence,
-  missing,
   parseDefinition,
-  readDefinition,
-  readDefinitionBytes,
-  recoverDefinition,
-  replaceDefinition,
+  parseManifest,
+  utf8,
   type Definition,
   type DefinitionBytes,
 } from './capability-definition'
@@ -35,7 +42,9 @@ import { CapabilitySnapshots } from './capability-snapshots'
 
 type Expected = { expectedHash: string }
 export type TrustedDefinition = Definition & {
-  project: ProjectRef
+  project: CapabilityProject
+  source: CapabilityWorkspaceSource
+  signal: AbortSignal
   selection?: CapabilitySelection
 }
 interface DesignRunInput {
@@ -51,7 +60,11 @@ interface DesignRunLease extends DesignRunInput {
   data: CapabilityDataAccess
   gitVersion: number | null
 }
-const suffix = () => randomBytes(4).toString('hex')
+function clearRecord(entry: CapabilityRecord) {
+  delete entry.trust
+  delete entry.selection
+  delete entry.health
+}
 function verify(current: DefinitionBytes, input: Expected) {
   if (current.hash !== input.expectedHash) throw new CapabilityError('conflict')
 }
@@ -74,22 +87,80 @@ export class CustomCapabilityService {
   private queues = new Map<string, Promise<void>>()
   private runs = new Map<string, DesignRunLease>()
   private closed = false
-  private listeners = new Set<(root: string, id: string) => void>()
+  private listeners = new Set<(root: Workspace, id: string | null, reason: string) => void>()
+  private remote?: RemoteCapabilitySource
+  private controllers = new Map<string, AbortController>()
+  private controller(id: string) {
+    let controller = this.controllers.get(id)
+    if (!controller) {
+      controller = new AbortController()
+      this.controllers.set(id, controller)
+    }
+    return controller
+  }
+  cancel(id: string) {
+    this.controllers.get(id)?.abort()
+    this.controllers.delete(id)
+  }
+  reset() {
+    for (const id of this.controllers.keys()) this.cancel(id)
+    this.plans.clear()
+    this.remote = undefined
+  }
+  remoteChanged(matches: (ref: RemoteWorkspaceRef) => boolean, disconnect = false) {
+    const source = this.remote
+    if (!source || !matches(source.project.ref)) return
+    if (disconnect) for (const id of this.controllers.keys()) this.cancel(id)
+    source.refresh(disconnect)
+    for (const listener of this.listeners)
+      listener(source.project.ref, null, disconnect ? 'offline' : 'refresh')
+  }
+  private local(root: string) {
+    const project = projectRef(root)
+    return new LocalCapabilitySource(project, this.files, this.store.journal(project.key))
+  }
+  source(ref: Workspace): CapabilityWorkspaceSource {
+    if (ref.kind === 'local') return this.local(ref.path)
+    const provider = this.options?.provider(ref)
+    if (!provider) throw new CapabilityError('unavailable')
+    const account = () => {
+      if (ref.transport !== 'cclink') return undefined
+      const id = this.options?.accountId(ref)
+      if (!id) throw new CapabilityError('denied', '请先登录当前远程账号')
+      return id
+    }
+    if (this.remote && sameWorkspaceIdentity(this.remote.project.ref, ref)) {
+      try {
+        this.remote.project.assertCurrent()
+        return this.remote
+      } catch {
+        // Withdraw the previous account's native views before creating a new source.
+        this.remote.refresh(true)
+      }
+    }
+    this.reset()
+    return (this.remote = new RemoteCapabilitySource(ref, provider, account))
+  }
+  private signal(p: CapabilityProject, id: string) {
+    return p.ref.kind === 'local' ? new AbortController().signal : this.controller(id).signal
+  }
+
   constructor(
     userData: string,
     private files: FileService,
     private gitVersion: (root: string) => number | null = () => 0,
+    private options?: RemoteCapabilityOptions,
   ) {
     this.store = new CapabilityLocalStore(userData)
   }
 
   // Serialize the directory scan and id allocation with all writes in this project.
-  private serial<T>(project: ProjectRef, operation: () => Promise<T>) {
+  private serial<T>(project: CapabilityProject, operation: () => Promise<T>) {
     if (this.closed) throw new CapabilityError('unavailable')
     const previous = this.queues.get(project.key) ?? Promise.resolve()
     const task = previous.then(async () => {
       project.assertCurrent()
-      await recoverDefinition(project.root, this.store.journal(project.key))
+      if (project.ref.kind === 'local') await this.local(project.ref.path).recover()
       project.assertCurrent()
       return operation()
     })
@@ -103,58 +174,66 @@ export class CustomCapabilityService {
     })
     return task
   }
-  onChange(listener: (root: string, id: string) => void) {
+  onChange(listener: (root: Workspace, id: string | null, reason: string) => void) {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
-  private changed(project: ProjectRef, id: string) {
-    for (const listener of this.listeners) listener(project.root, id)
+  private changed(project: CapabilityProject, id: string) {
+    for (const listener of this.listeners) listener(project.ref, id, 'definition')
   }
-  private async scan(project: ProjectRef) {
-    const parent = definitionParent(project.root)
-    await fence(parent)
-    const entries = await readdir(parent, { withFileTypes: true }).catch((error) => {
-      if (!missing(error)) throw error
-      return []
-    })
-    return entries
-      .filter((item) => capabilityId.safeParse(item.name).success)
-      .map((item) => item.name)
-      .sort()
-  }
-  async list(root: string) {
-    const p = projectRef(root)
-    const ids = await this.serial(p, () => this.scan(p))
-    const items = []
-    for (const id of ids.slice(0, CAPABILITY_LIMITS.capabilities)) {
-      try {
-        const detail = await this.open(root, id)
-        const { identity, name, description, status } = detail
-        items.push({
-          id,
-          identity,
-          name,
-          description,
-          status,
-          reason: 'reason' in detail ? detail.reason : undefined,
-        })
-      } catch (error) {
-        const reason = error instanceof CapabilityError ? error.message : '无法读取能力'
-        items.push({
-          id,
-          identity: capabilityIdentity(id),
-          name: id,
-          description: '',
-          reason,
-          status:
-            reason === '需要更新 Studio' ? ('unsupported-version' as const) : ('invalid' as const),
-        })
-      }
-    }
+  async list(root: Workspace) {
+    const source = this.source(root)
+    const p = source.project
+    const signal = this.signal(p, '')
+    const ids = await this.serial(p, () => source.listIds(signal))
+    const items = await Promise.all(
+      ids.slice(0, CAPABILITY_LIMITS.capabilities).map(async (id) => {
+        try {
+          if (source.readManifest) {
+            const manifest = parseManifest(utf8(await source.readManifest(id, signal)), id)
+            return {
+              id,
+              identity: capabilityIdentity(id),
+              name: manifest.name,
+              description: manifest.description,
+              status: 'unchecked' as const,
+            }
+          }
+          const detail = await this.open(root, id)
+          const { identity, name, description, status } = detail
+          return {
+            id,
+            identity,
+            name,
+            description,
+            status,
+            reason: 'reason' in detail ? detail.reason : undefined,
+          }
+        } catch (error) {
+          const reason = error instanceof CapabilityError ? error.message : '无法读取能力'
+          return {
+            id,
+            identity: capabilityIdentity(id),
+            name: id,
+            description: '',
+            reason,
+            status:
+              reason === '需要更新 Studio'
+                ? ('unsupported-version' as const)
+                : ('invalid' as const),
+          }
+        }
+      }),
+    )
+    signal.throwIfAborted()
     p.assertCurrent()
-    return { items, truncated: ids.length > CAPABILITY_LIMITS.capabilities }
+    return {
+      items,
+      ...(root.kind === 'remote' ? { canUseAgent: (await source.access(signal)).canUseAgent } : {}),
+      truncated: ids.length > CAPABILITY_LIMITS.capabilities,
+    }
   }
-  private async detail(p: ProjectRef, id: string, bytes: DefinitionBytes) {
+  private async detail(p: CapabilityProject, id: string, bytes: DefinitionBytes) {
     const { trust } = await this.store.transaction(p.key, id)
     const snapshots = await new CapabilitySnapshots(this.store, p, id).list()
     const common = {
@@ -199,156 +278,159 @@ export class CustomCapabilityService {
       }
     }
   }
-  async open(root: string, id: string) {
-    const p = projectRef(root)
-    return this.serial(p, async () =>
-      this.detail(p, id, await readDefinitionBytes(definitionPath(p.root, id))),
+  async open(root: Workspace, id: string) {
+    const source = this.source(root)
+    const p = source.project
+    const signal = this.signal(p, id)
+    const result = await this.serial(p, async () =>
+      this.detail(p, id, await source.readDefinition(id, signal)),
     )
+    signal.throwIfAborted()
+    return result
   }
-  async snapshots(root: string, id: string) {
-    const p = projectRef(root)
+  async snapshots(root: Workspace, id: string) {
+    const p = this.source(root).project
     return this.serial(p, () => new CapabilitySnapshots(this.store, p, id).list())
   }
-  private async remember(p: ProjectRef, id: string, definition: Definition) {
+  private async remember(
+    p: CapabilityProject,
+    id: string,
+    definition: Definition,
+    signal?: AbortSignal,
+  ) {
     const { hash, digests } = definition
     p.assertCurrent()
     await this.store.transaction(p.key, id, (entry) => {
+      signal?.throwIfAborted()
+      p.assertCurrent()
       entry.trust = { hash, digests }
     })
     this.changed(p, id)
     return this.detail(p, id, definition)
   }
-  async create(root: string, input: { name: string; description?: string }) {
-    const p = projectRef(root)
+  async create(root: Workspace, input: { name: string; description?: string }) {
+    const source = this.writable(root)
+    const p = source.project
     return this.serial(p, async () => {
-      const ids = await this.scan(p)
-      if (ids.length >= CAPABILITY_LIMITS.capabilities) throw new CapabilityError('too-large')
-      const slug = input.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .slice(0, 48)
-        .replace(/^-|-$/g, '')
-      let id = slug || 'cap-' + suffix()
-      while (ids.includes(id)) id = id.slice(0, 39).replace(/-$/, '') + '-' + suffix()
-      const files = new Map(
-        Object.entries(capabilitySkeleton(id, input.name, input.description)).map(
-          ([path, text]) => [path, Buffer.from(text)],
-        ),
-      )
-      const definition = await replaceDefinition(
-        p.root,
-        id,
-        files,
-        null,
-        p.assertCurrent,
-        this.store.journal(p.key),
-      )
+      const ids = await source.listIds(this.signal(p, ''))
+      const { id, files } = skeleton(ids, input)
+      const definition = await source.replaceDefinition(id, files, null)
       return this.remember(p, id, definition)
     })
   }
   private mutate<T>(
-    root: string,
+    source: CapabilityWorkspaceSource,
     id: string,
     input: Expected,
-    action: (p: ProjectRef, current: DefinitionBytes, snapshots: CapabilitySnapshots) => Promise<T>,
+    action: (
+      p: CapabilityProject,
+      current: DefinitionBytes,
+      snapshots: CapabilitySnapshots,
+      signal: AbortSignal,
+    ) => Promise<T>,
   ) {
-    const p = projectRef(root)
+    const p = source.project
+    const signal = this.signal(p, id)
     return this.serial(p, async () => {
       if (this.runs.has(p.key + ':' + id)) throw new CapabilityError('conflict', '请先停止定制运行')
-      const current = await readDefinitionBytes(definitionPath(p.root, id))
+      const current = await source.readDefinition(id, signal)
       verify(current, input)
-      return action(p, current, new CapabilitySnapshots(this.store, p, id))
+      signal.throwIfAborted()
+      return action(p, current, new CapabilitySnapshots(this.store, p, id), signal)
     })
   }
-  async trust(root: string, id: string, input: Expected) {
-    return this.mutate(root, id, input, (p, current) =>
-      this.remember(p, id, parseDefinition(current, id)),
-    )
+  async trust(root: Workspace, id: string, input: Expected) {
+    return this.mutate(this.source(root), id, input, async (p, current, snapshots, signal) => {
+      const definition = parseDefinition(current, id)
+      await snapshots.save(definition, 'trust')
+      signal.throwIfAborted()
+      return this.remember(p, id, definition, signal)
+    })
+  }
+  private writable(ref: Workspace) {
+    if (ref.kind !== 'local') throw new CapabilityError('read-only')
+    return this.local(ref.path)
   }
   private edit(
-    root: string,
+    root: Workspace,
     id: string,
     input: Expected,
     reason: 'rename' | 'sidebar',
     patch: Partial<CapabilityManifest>,
   ) {
-    return this.mutate(root, id, input, async (p, current, snapshots) => {
-      const { manifest } = parseDefinition(current, id)
+    const source = this.writable(root)
+    return this.mutate(source, id, input, async (p, current, snapshots) => {
       if ((await this.store.transaction(p.key, id)).trust?.hash !== current.hash)
         throw new CapabilityError('denied', '请先信任当前版本')
-      const updated = capabilityManifest.parse({ ...manifest, ...patch })
-      const files = new Map(current.files)
-      files.set('capability.json', Buffer.from(manifestText(updated)))
+      const files = editManifest(current, id, patch)
       await snapshots.save(current, reason)
-      return this.remember(
-        p,
-        id,
-        await replaceDefinition(
-          p.root,
-          id,
-          files,
-          current.hash,
-          p.assertCurrent,
-          this.store.journal(p.key),
-        ),
-      )
+      return this.remember(p, id, await source.replaceDefinition(id, files, current.hash))
     })
   }
-  async rename(root: string, id: string, input: Expected & { name: string }) {
+  async rename(root: Workspace, id: string, input: Expected & { name: string }) {
     return this.edit(root, id, input, 'rename', { name: input.name })
   }
-  async setSidebar(root: string, id: string, input: Expected & { enabled: boolean }) {
+  async setSidebar(root: Workspace, id: string, input: Expected & { enabled: boolean }) {
     return this.edit(root, id, input, 'sidebar', { hasSidebar: input.enabled })
   }
-  async remove(root: string, id: string, input: Expected) {
-    return this.mutate(root, id, input, async (p, current, snapshots) => {
+  async remove(root: Workspace, id: string, input: Expected) {
+    const source = this.writable(root)
+    return this.mutate(source, id, input, async (p, current, snapshots) => {
       await snapshots.save(current, 'remove')
-      const targetPath = definitionPath(p.root, id)
-      verify(await readDefinitionBytes(targetPath), input)
-      await this.files.withAccess(
-        { trustedWorkspace: { kind: 'local', rootPath: p.root }, assertCurrent: p.assertCurrent },
-        () => this.files.trashPath({ workspacePath: p.root, targetPath }),
-      )
+      await source.removeDefinition(id, current.hash)
       await this.store.transaction(p.key, id, (entry) => {
-        delete entry.trust
-        delete entry.selection
-        delete entry.health
+        clearRecord(entry)
       })
       this.changed(p, id)
     })
   }
-  async restore(root: string, id: string, input: Expected & { snapshotId?: string }) {
-    return this.mutate(root, id, input, async (p, current, snapshots) =>
-      this.remember(p, id, await snapshots.restore(current, input.snapshotId)),
+  async restore(root: Workspace, id: string, input: Expected & { snapshotId?: string }) {
+    const source = this.writable(root)
+    return this.mutate(source, id, input, async (p, current, snapshots) =>
+      this.remember(
+        p,
+        id,
+        await source.replaceDefinition(
+          id,
+          await snapshots.restore(current, input.snapshotId),
+          current.hash,
+        ),
+      ),
     )
   }
-  async loadTrusted(root: string, id: string): Promise<TrustedDefinition> {
+  async loadTrusted(root: Workspace, id: string): Promise<TrustedDefinition> {
     return this.load(root, id, false)
   }
-  async loadView(root: string, id: string): Promise<TrustedDefinition> {
+  async loadView(root: Workspace, id: string): Promise<TrustedDefinition> {
     return this.load(root, id, true)
   }
-  private async load(root: string, id: string, preview: boolean): Promise<TrustedDefinition> {
-    const project = projectRef(root)
+  private async load(root: Workspace, id: string, preview: boolean): Promise<TrustedDefinition> {
+    const source = this.source(root)
+    const project = source.project
+    const signal = this.signal(project, id)
     return this.serial(project, async () => {
-      const definition = await readDefinition(definitionPath(project.root, id), id)
+      const definition = parseDefinition(await source.readDefinition(id, signal), id)
+      signal.throwIfAborted()
       const entry = await this.store.transaction(project.key, id)
       project.assertCurrent()
       const lease = this.runs.get(project.key + ':' + id)
       const livePreview =
+        project.ref.kind === 'local' &&
         preview &&
         lease?.trusted &&
         lease.gitVersion !== null &&
-        lease.gitVersion === this.gitVersion(project.root)
+        lease.gitVersion === this.gitVersion(project.ref.path)
       if (!livePreview && entry.trust?.hash !== definition.hash) throw new CapabilityError('denied')
-      return { ...definition, project, selection: entry.selection }
+      signal.throwIfAborted()
+      return { ...definition, source, signal, project, selection: entry.selection }
     })
   }
-  data(def: TrustedDefinition, current: () => void) {
-    return new CapabilityDataAccess(def.project, def.manifest.data, this.files, current)
+  data(def: TrustedDefinition, current: () => void, signal = def.signal) {
+    return def.source.data(def.manifest.data, current, signal)
   }
   select(def: TrustedDefinition, selection?: CapabilitySelection) {
     return this.store.transaction(def.project.key, def.manifest.id, (entry) => {
+      def.project.assertCurrent()
       entry.selection = selection
     })
   }
@@ -369,18 +451,198 @@ export class CustomCapabilityService {
   ) {
     return this.store.session(project, id, mode, change)
   }
+  private plans = new Map<string, ReturnType<typeof command>>()
+  private attached(ref: RemoteWorkspaceRef) {
+    const source = this.remote
+    if (!source || !sameWorkspaceIdentity(source.project.ref, ref))
+      throw new CapabilityError('stale', '请先打开对应远程项目')
+    source.project.assertCurrent()
+    return source
+  }
+  async remoteSession(ref: RemoteWorkspaceRef, id: string, mode: CapabilityBinding['mode']) {
+    return this.store.session(this.source(ref).project, id, mode)
+  }
+  async captureBinding(ref: RemoteWorkspaceRef, binding: CapabilityBinding) {
+    const source = this.attached(ref)
+    const { capabilityId: id, mode } = binding
+    const signal = this.signal(source.project, id)
+    const check = () => {
+      signal.throwIfAborted()
+      if (this.attached(ref) !== source) throw new CapabilityError('stale')
+    }
+    if (!(await source.access(signal)).canUseAgent) throw Error('当前连接不支持远端 Agent')
+    const previous = await this.store.session(source.project, id, mode)
+    check()
+    return {
+      binding,
+      check,
+      commit: async (next: string) => {
+        check()
+        await this.store.session({ key: source.project.key, assertCurrent: check }, id, mode, {
+          previous,
+          next,
+        })
+      },
+    }
+  }
+  async remotePrompt(
+    ref: RemoteWorkspaceRef,
+    sessionId: string,
+    text: string,
+    first?: CapabilityBinding,
+  ) {
+    const owner = first ? null : await this.conversationOwner(sessionId)
+    if (!owner && !first) return text
+    const source = this.attached(ref)
+    if (owner && owner.key !== source.project.key)
+      throw new CapabilityError('denied', '会话与能力项目不匹配')
+    const { capabilityId: id, mode } = first ?? { capabilityId: owner!.id, mode: owner!.mode }
+    const signal = this.signal(source.project, id)
+    const plan = [...this.plans.values()].find(
+      (p) => p.id === id && p.text === text && mode === 'design',
+    )
+    let info: CapabilityContext
+    if (plan?.original === null) {
+      if (await source.exists(id, signal)) throw Error('能力目录已存在，请重新新建')
+      info = plan.context
+    } else {
+      const current = await source.readDefinition(id, signal)
+      if (plan && current.hash !== plan.original) throw new CapabilityError('conflict')
+      const entry = await this.store.transaction(source.project.key, id)
+      if (owner && entry.sessions?.[mode] !== sessionId) throw new CapabilityError('stale')
+      let name = id
+      try {
+        name = parseManifest(utf8(current.files.get('capability.json')!), id).name
+      } catch {
+        /* Allow repairs of an invalid manifest. */
+      }
+      info = {
+        capabilityId: id,
+        mode,
+        name,
+        instructionsHash: current.digests['instructions.md'] ?? null,
+        ...(mode === 'work' && entry.selection
+          ? { selection: JSON.stringify(entry.selection) }
+          : {}),
+      }
+    }
+    signal.throwIfAborted()
+    if (this.attached(ref) !== source) throw new CapabilityError('stale')
+    return capabilityPrompt(text, info, ref.transport === 'cclink' ? 8192 : Infinity)
+  }
+  async plan(ref: Workspace, action: CapabilityInputs['plan']['action']) {
+    if (ref.kind !== 'remote') throw new CapabilityError('denied')
+    const source = this.attached(ref)
+    const p = source.project
+    const signal = this.signal(p, action.type === 'create' ? '' : action.id)
+    return this.serial(p, async () => {
+      if (!(await source.access(signal)).canUseAgent) throw Error('当前连接不支持远端 Agent')
+      let result: ReturnType<typeof command>
+      if (action.type === 'create') {
+        const ids = await source.listIds(signal)
+        const { id, files } = skeleton(ids, action)
+        if (await source.exists(id, signal)) throw Error('能力目录已存在')
+        result = command(id, action.name, null, files, ref.transport === 'cclink')
+      } else {
+        const { id } = action
+        const current = await source.readDefinition(id, signal)
+        verify(current, action)
+        const snapshots = new CapabilitySnapshots(this.store, p, id)
+        const entry = await this.store.transaction(p.key, id)
+        if (
+          (action.type === 'rename' || action.type === 'sidebar') &&
+          entry.trust?.hash !== current.hash
+        )
+          throw Error('请先信任当前版本')
+        const files =
+          action.type === 'remove'
+            ? null
+            : action.type === 'restore'
+              ? (await snapshots.ready(action.snapshotId)).files
+              : editManifest(
+                  current,
+                  id,
+                  action.type === 'rename' ? { name: action.name } : { hasSidebar: action.enabled },
+                )
+        const detail = await this.detail(p, id, current)
+        result = command(
+          id,
+          detail.name,
+          current,
+          files,
+          ref.transport === 'cclink',
+          action.type === 'restore',
+        )
+        await snapshots.save(current, action.type)
+      }
+      signal.throwIfAborted()
+      if (this.attached(ref) !== source) throw new CapabilityError('stale')
+      // Only the foreground operation is eligible for automatic trust. Never replay a previous receipt.
+      this.plans.clear()
+      this.plans.set(result.marker, result)
+      const { id, name, marker, text } = result
+      return { id, name, marker, text }
+    })
+  }
+  async verifyPlan(ref: Workspace, marker: string) {
+    const plan = this.plans.get(marker)
+    if (ref.kind !== 'remote' || !plan) throw new CapabilityError('stale')
+    const source = this.attached(ref)
+    const p = source.project
+    const { id, expected } = plan
+    const signal = this.signal(p, id)
+    return this.serial(p, async () => {
+      if (this.plans.get(marker) !== plan) throw new CapabilityError('stale')
+      const mismatch = () => Error('内容不一致，未核对成功。请查看远端文件和会话。')
+      const exists = await source.exists(id, signal)
+      if (expected === null) {
+        if (exists) throw mismatch()
+        await this.store.transaction(p.key, id, (entry) => {
+          signal.throwIfAborted()
+          p.assertCurrent()
+          clearRecord(entry)
+          delete entry.sessions
+        })
+        this.plans.delete(marker)
+        this.changed(p, id)
+        return null
+      }
+      if (!exists) throw mismatch()
+      const bytes = await source.readDefinition(id, signal)
+      if (bytes.hash !== expected) throw mismatch()
+      const def = parseDefinition(bytes, id)
+      await new CapabilitySnapshots(this.store, p, id).save(def, 'trust')
+      const detail = await this.remember(p, id, def, signal)
+      this.plans.delete(marker)
+      return detail
+    })
+  }
+  async preview(ref: Workspace, id: string, snapshotId: string): Promise<TrustedDefinition> {
+    if (ref.kind !== 'remote') throw new CapabilityError('denied')
+    const source = this.attached(ref)
+    const project = source.project
+    const signal = this.signal(project, id)
+    return this.serial(project, async () => {
+      const def = await new CapabilitySnapshots(this.store, project, id).ready(snapshotId)
+      signal.throwIfAborted()
+      project.assertCurrent()
+      return { ...def, project, source, signal }
+    })
+  }
   async beginDesignRun(input: DesignRunInput): Promise<DesignRunLease> {
-    const project = projectRef(input.root)
+    const source = this.local(input.root)
+    const project = source.project
     const { id } = input
     return this.serial(project, async () => {
       const key = project.key + ':' + id
       if (this.runs.has(key)) throw new CapabilityError('conflict')
       const executionRoot = definitionPath(project.root, id)
       const gitVersion = this.gitVersion(project.root)
-      const def = await readDefinition(executionRoot, id)
+      const signal = this.signal(project, id)
+      const def = parseDefinition(await source.readDefinition(id, signal), id)
       const trusted = (await this.store.transaction(project.key, id)).trust?.hash === def.hash
       await new CapabilitySnapshots(this.store, project, id).save(def, 'design')
-      const data = new CapabilityDataAccess(project, def.manifest.data, this.files)
+      const data = source.data(def.manifest.data, project.assertCurrent, signal)
       const lease = {
         ...input,
         project,
@@ -391,7 +653,7 @@ export class CustomCapabilityService {
         before: await data.hashes(),
       }
       project.assertCurrent()
-      verify(await readDefinitionBytes(executionRoot), { expectedHash: def.hash })
+      verify(await source.readDefinition(id, signal), { expectedHash: def.hash })
       this.runs.set(key, lease)
       this.changed(project, id)
       return lease
@@ -404,7 +666,10 @@ export class CustomCapabilityService {
       return await this.serial(project, async () => {
         if (this.runs.get(key) !== lease) throw new CapabilityError('stale')
         const changedData = changedPaths(lease.before, await lease.data.hashes())
-        const def = await readDefinition(lease.executionRoot, id)
+        const def = parseDefinition(
+          await this.local(lease.root).readDefinition(id, this.signal(project, id)),
+          id,
+        )
         const trusted =
           !result.failed &&
           lease.trusted &&
@@ -422,6 +687,7 @@ export class CustomCapabilityService {
   }
   async dispose() {
     this.closed = true
+    this.reset()
     this.listeners.clear()
     await Promise.all(this.queues.values())
     this.runs.clear()

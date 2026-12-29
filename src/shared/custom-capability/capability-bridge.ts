@@ -14,6 +14,12 @@ export interface CapabilitySelection {
 export interface StudioCapability {
   readonly version: 1
   readonly slot: 'sidebar' | 'main'
+  getInfo(): Promise<{
+    workspaceKind: 'local' | 'remote'
+    online: boolean
+    canWriteFiles: boolean
+    readOnlyReason?: string
+  }>
   getState(): Promise<{ revision: number; state: CapabilityState }>
   setState(patch: CapabilityState): Promise<{ revision: number; state: CapabilityState }>
   onStateChange(
@@ -59,6 +65,7 @@ export const selectionSchema = z.strictObject({
 })
 
 export const errorMessages = {
+  'read-only': '远程项目暂不支持写入',
   invalid: '参数无效',
   denied: '访问被拒绝',
   'not-found': '文件不存在',
@@ -87,6 +94,7 @@ export const statePatch = z.custom<CapabilityState>(
 )
 export const bridgeRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready') }),
+  z.strictObject({ type: z.literal('getInfo') }),
   z.strictObject({ type: z.literal('getState') }),
   z.strictObject({
     type: z.literal('setState'),

@@ -1,3 +1,4 @@
+import type { CapabilityBinding } from '../custom-capability/capability-prompt'
 import type { CclinkServer, CclinkWorkspace } from '../cclink'
 import type { CclinkRemoteMessage, CclinkRemoteSession } from '../cclink-runtime'
 import type { RemoteWorkspaceRef } from '../workspace-ref'
@@ -45,7 +46,11 @@ export interface CclinkApiContract {
   }): Promise<CclinkWorkspace>
   cancelOpenWorkspace(input: { requestId: string }): Promise<{ success: boolean }>
   listSessions(ref: RemoteWorkspaceRef): Promise<CclinkRemoteSession[]>
-  createSession(input: { ref: RemoteWorkspaceRef; name?: string }): Promise<CclinkRemoteSession>
+  createSession(input: {
+    ref: RemoteWorkspaceRef
+    name?: string
+    capability?: CapabilityBinding
+  }): Promise<CclinkRemoteSession>
   setSessionArchived(input: { sessionId: string; archived: boolean }): Promise<CclinkRemoteSession>
   listMessages(sessionId: string, ref: RemoteWorkspaceRef): Promise<CclinkRemoteMessage[]>
   sendAgentMessage(input: {
@@ -383,7 +388,7 @@ export const cclinkIpc = {
     'cclink:listSessions',
   ),
   createSession: defineIpcCall<
-    [input: { ref: RemoteWorkspaceRef; name?: string }],
+    [input: { ref: RemoteWorkspaceRef; name?: string; capability?: CapabilityBinding }],
     CclinkRemoteSession
   >('cclink:createSession'),
   setSessionArchived: defineIpcCall<

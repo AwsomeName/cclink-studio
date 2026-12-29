@@ -64,6 +64,8 @@ import {
 } from '../../stores/workspace-store'
 import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useCapabilities, rememberSession } from '../custom-capability/custom-capability-store'
+import { capabilityDraftKey } from '../custom-capability/capability-session-port'
 import { currentTabWorkspace, isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
@@ -352,7 +354,17 @@ function CodexHostController({
     if (link === 'online' && handoffUnsettled) setProbeRequest({ refresh: false })
   }, [link, handoffUnsettled])
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const draftKey = codexHostDraftKey(workspaceRef, sessionId)
+  const activeCapability = useTabStore((s) =>
+    !tabId ? s.tabs.find((t) => t.id === s.activeTabId)?.capabilityId : undefined,
+  )
+  const page = useCapabilities((s) => (activeCapability ? s.pages[activeCapability] : undefined))
+  const capability =
+    page && page.conversationId === '' && !sessionId
+      ? { capabilityId: page.id, mode: page.mode }
+      : undefined
+  const draftKey = capability
+    ? capabilityDraftKey(workspaceRef, capability)
+    : codexHostDraftKey(workspaceRef, sessionId)
   const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
   const { text: draft, images } = sourceDraft
   const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)
@@ -513,7 +525,7 @@ function CodexHostController({
 
   const mounted = useCodexHostSessionStore((state) => state.terminalMounts[draftKey]) ?? NO_MOUNTS
   const terminals = useRemoteTerminalMounts({
-    ...hostTerminalTarget(workspaceRef, sessionId, isCurrent),
+    ...hostTerminalTarget(workspaceRef, sessionId, isCurrent, draftKey),
     mounted,
     draft,
     getDraft: () => useCodexHostSessionStore.getState().drafts[draftKey]?.text ?? '',
@@ -549,6 +561,11 @@ function CodexHostController({
     const attached = images
     if ((!message && attached.length === 0) || !canSend) return
     if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
+    if (activeCapability && !entry?.data?.chatEnabled) {
+      setError('请在右栏开启远程对话后再发送')
+      return
+    }
+    if (page?.pending) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
       setConsent({
         draft: sourceDraft,
@@ -708,11 +725,19 @@ function CodexHostController({
         const result = await api.createSession({
           ref: workspaceRef,
           harness: targetCreateHarness,
+          ...(capability ? { capability } : {}),
           ...(draftModel ? { model: draftModel } : {}),
           text: message,
           ...withImages,
           ...terminalInput(terminalMounts),
         })
+        if (
+          capability &&
+          result.success &&
+          isWorkspaceTargetCurrent(selection) &&
+          useCapabilities.getState().pages[capability.capabilityId]?.instance === page?.instance
+        )
+          rememberSession(capability.capabilityId, capability.mode, result.value.id)
         // Bind the workspace draft independently of the side selection. A late receipt
         // cannot switch a newer selection or take over subsequent unsent input.
         const createdId = result.success ? result.value.id : result.error.createdSessionId
@@ -731,6 +756,8 @@ function CodexHostController({
           !imageImportBlockReason(imageScope)
         const bind = consumed && isWorkspaceTargetCurrent(selection) && stillBound()
         const selectCreated =
+          (!capability ||
+            useCapabilities.getState().pages[capability.capabilityId]?.mode === capability.mode) &&
           bind &&
           isCurrent() &&
           initialSelection === sessionId &&
@@ -1301,9 +1328,11 @@ function CodexHostController({
     notices.push({
       id: 'gate',
       tone: 'info',
-      title: fullAccess
-        ? '完全访问已开启。发送消息将开启这台电脑的对话，命令和修改自动执行。'
-        : '当前只能查看文件。发送第一句话时会请你确认开启这台电脑的对话。',
+      title: activeCapability
+        ? '远程对话已关闭，请在主机设置中开启。'
+        : fullAccess
+          ? '完全访问已开启。发送消息将开启这台电脑的对话，命令和修改自动执行。'
+          : '当前只能查看文件。发送第一句话时会请你确认开启这台电脑的对话。',
     })
   if (view?.removed)
     notices.push({

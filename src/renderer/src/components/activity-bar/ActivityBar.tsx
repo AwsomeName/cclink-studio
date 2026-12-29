@@ -301,7 +301,7 @@ function ProjectActivities(): React.ReactElement {
   const root = activeRef.kind === 'local' ? activeRef.path : undefined
   const jobs = work && work.root === root ? work : undefined
   const modes = useWorkCapabilities(
-    root,
+    activeRef,
     jobs?.items ?? [],
     WORK_MODE_ICONS,
     handleClick,
@@ -583,7 +583,7 @@ function ProjectActivities(): React.ReactElement {
         root={root}
         note={
           activeRef.kind === 'remote'
-            ? '本地交办、App 开发、前端、后端、自定义能力、定时任务需要本地项目。'
+            ? '能力页面只读，新建与定制由远端 Agent 执行。交办、App 开发、前端、后端、定时任务需要本地项目。'
             : undefined
         }
         terminalActive={activeTab?.type === 'terminal'}

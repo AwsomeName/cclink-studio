@@ -20,7 +20,7 @@ export function projectRef(path: string) {
     if (projectKey(root) !== key || projectKey(path) !== key) throw new CapabilityError('stale')
   }
   assertCurrent()
-  return { root, key, assertCurrent }
+  return { ref: { kind: 'local' as const, path }, root, key, assertCurrent }
 }
 export type ProjectRef = ReturnType<typeof projectRef>
 export const hashSchema = z.string().regex(/^[0-9a-f]{64}$/)
@@ -89,7 +89,7 @@ export class CapabilityLocalStore {
     })
   }
   session(
-    project: ProjectRef,
+    project: Pick<ProjectRef, 'key' | 'assertCurrent'>,
     id: string,
     mode: 'work' | 'design',
     change?: { previous?: string; next?: string },

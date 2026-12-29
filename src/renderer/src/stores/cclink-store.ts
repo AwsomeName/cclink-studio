@@ -1,3 +1,4 @@
+import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
 import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import {
   cancelImageImport,
@@ -67,7 +68,7 @@ export interface CclinkState
   createSession(
     ref: RemoteWorkspaceRef,
     name?: string,
-    options?: { select?: boolean },
+    options?: { select?: boolean; capability?: CapabilityBinding },
   ): Promise<CclinkRemoteSession>
   setSessionArchived(sessionId: string, archived: boolean): Promise<boolean>
   selectSession(sessionId: string | null): void
@@ -413,7 +414,11 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
 
     set({ loading: true, error: null })
     try {
-      const session = await window.cclinkStudio.cclink.createSession({ ref, name })
+      const session = await window.cclinkStudio.cclink.createSession({
+        ref,
+        name,
+        ...(options?.capability ? { capability: options.capability } : {}),
+      })
       if (!sessionMatchesRemoteWorkspace(session, ref)) throw Error('远程会话来源不匹配')
       const activeRef = get().activeSessionsRef
       if (

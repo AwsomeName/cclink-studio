@@ -239,7 +239,9 @@ export function createShellContextCommands(): Command[] {
       label: '重命名能力',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      visible: (context) =>
+        useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global' &&
+        !!activityTarget(context)?.activityId.startsWith('custom-html:'),
       action: (context) => capabilityAction(context, 'rename'),
     },
     {
@@ -247,7 +249,9 @@ export function createShellContextCommands(): Command[] {
       label: '查看快照与恢复',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      visible: (context) =>
+        useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global' &&
+        !!activityTarget(context)?.activityId.startsWith('custom-html:'),
       action: (context) => capabilityAction(context, 'snapshots'),
     },
     {
@@ -255,7 +259,9 @@ export function createShellContextCommands(): Command[] {
       label: '删除能力',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => !!activityTarget(context)?.activityId.startsWith('custom-html:'),
+      visible: (context) =>
+        useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global' &&
+        !!activityTarget(context)?.activityId.startsWith('custom-html:'),
       action: (context) => capabilityAction(context, 'remove'),
     },
     {

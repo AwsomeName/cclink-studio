@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import * as projectSignals from '../../features/work-task/project-blockers'
 import { defaultCapabilities } from '../../stores/capability-layout'
+import { useCapabilities } from '../../features/custom-capability/custom-capability-store'
 import { ActivityBar } from './ActivityBar'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import {
@@ -812,6 +813,19 @@ describe('ActivityBar', () => {
       'codexhost',
     )
     const previousWorkspace = useWorkspaceStore.getState()
+    const previousCapabilities = useCapabilities.getState()
+    useCapabilities.setState({
+      root: remote,
+      items: [
+        {
+          id: 'demo',
+          identity: 'custom-html:demo',
+          name: '远程清单',
+          description: '',
+          status: 'unchecked',
+        },
+      ],
+    })
     vi.spyOn(projectSignals, 'useProjectBlockers').mockReturnValue({ total: 2, blocked: [] })
     useWorkspaceStore.setState({
       activeWorkspaceRef: remote,
@@ -873,10 +887,11 @@ describe('ActivityBar', () => {
       click(button('全部'))
       for (const name of promotionNames) expect(popupButton(name).disabled).toBe(false)
       const note = document.querySelector('.activity-popup .remote-tools-note')?.textContent
-      expect(note).toBe('本地交办、App 开发、前端、后端、自定义能力、定时任务需要本地项目。')
+      expect(note).toContain('能力页面只读')
+      expect(popupButton('远程清单').disabled).toBe(false)
       const createBtn = document.querySelector<HTMLButtonElement>('.activity-popup .cap-new')!
       expect(createBtn.disabled).toBe(true)
-      expect(createBtn.title).toBe('自定义能力仅限本地项目')
+      expect(createBtn.title).toBe('当前连接没有可用的远端 Agent，无法新建能力')
 
       const lockedButtons = Array.from(
         document.querySelectorAll<HTMLButtonElement>('.activity-popup .cap-locked'),
@@ -953,6 +968,7 @@ describe('ActivityBar', () => {
       })
       expect(button('终端').disabled).toBe(false)
     } finally {
+      act(() => useCapabilities.setState(previousCapabilities))
       useContextMenuStore.getState().hide('outside')
       act(() => root.unmount())
       act(() => useWorkspaceStore.setState(previousWorkspace))

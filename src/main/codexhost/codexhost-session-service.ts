@@ -1,3 +1,7 @@
+import type {
+  CapabilityBinding,
+  RemoteCapabilityContextPort,
+} from '../../shared/custom-capability/capability-prompt'
 import { branchTitle } from '../../shared/conversation-branch'
 import {
   branchHistory,
@@ -147,6 +151,7 @@ export interface CodexHostSessionServiceOptions {
     ref: RemoteWorkspaceRef,
   ) => readonly { output: string }[]
   routes?: CodexHostRoutes
+  capabilities?: RemoteCapabilityContextPort
   promptSuggestion?: RemoteSuggestionSource
   onNewSessionAction?: (event: {
     workspaceKey: string
@@ -167,7 +172,7 @@ export interface CodexHostSessionServiceOptions {
   ) => CodexHostClient
   invalidateFileAccess?: (machineId: string) => void
   onChatDisabled?: (machineId: string) => void
-  onTurnSettled?: (machineId: string) => void
+  onTurnSettled?: (machineId: string, workspacePaths: string[]) => void
   networkOnline?: () => boolean
   onResume?: (wake: () => void) => () => void
   random?: () => number
@@ -1228,6 +1233,7 @@ export class CodexHostSessionService {
   }
 
   async createSession(input: {
+    capability?: CapabilityBinding
     delegatedMode?: PermissionMode
     onAccepted?: () => void
     check?: (sessionId?: string) => void
@@ -1244,6 +1250,11 @@ export class CodexHostSessionService {
     const { attempt, resets } = this.links.get(connection.id) ?? {}
     this.assertSendConnection(connection, attempt)
     const home = input.purpose === 'create-home'
+    if (input.capability && (home || input.check || !this.options.capabilities))
+      throw new CodexHostSessionError('FAILED', '当前会话无法绑定能力')
+    const binding = input.capability
+      ? await this.options.capabilities!.captureBinding(input.ref, input.capability)
+      : undefined
     const selectedModel = input.model ? parseCodexHostModelRef(input.model) : null
     if (input.model !== undefined && !selectedModel) {
       throw new CodexHostSessionError('FAILED', '无效的模型标识')
@@ -1287,6 +1298,7 @@ export class CodexHostSessionService {
     if (this.links.get(connection.id)?.resets !== resets)
       throw new CodexHostSessionError('STALE', '主机状态已重置，请重新选择')
     input.check?.()
+    binding?.check()
     const started = await client.chat('thread/start', params).catch((error: unknown) => {
       if (
         selectedModel &&
@@ -1362,9 +1374,12 @@ export class CodexHostSessionService {
         delegatedMode: input.delegatedMode,
         check: input.check,
         home: command,
+        capability: binding?.binding,
+        capabilityRef: input.ref,
         terminalMounts: input.terminalMounts,
         terminalSelections: input.terminalSelections,
       })
+      await binding?.commit(sessionKey(session))
       return { ...this.options.store.withNotes(session), turnId }
     } catch (error) {
       if (!command) {
@@ -3122,6 +3137,8 @@ export class CodexHostSessionService {
     images: CodexHostImageInput[],
     {
       home,
+      capability,
+      capabilityRef,
       delegatedMode,
       check,
       terminalMounts,
@@ -3129,6 +3146,8 @@ export class CodexHostSessionService {
     }: {
       check?: (sessionId?: string) => void
       home?: string
+      capability?: CapabilityBinding
+      capabilityRef?: RemoteWorkspaceRef
       delegatedMode?: PermissionMode
       terminalMounts?: string[]
       terminalSelections?: string[]
@@ -3155,6 +3174,23 @@ export class CodexHostSessionService {
       promptText = withTerminalContext(message, context, terminalSelections)
       if (promptText.length > MAX_MESSAGE_CHARS)
         throw new CodexHostSessionError('FAILED', '附加终端输出后消息过长，请缩短输入或移除挂载')
+    }
+    if (!home && !check && this.options.capabilities) {
+      const before = this.links.get(connection.id)
+      const attempt = before?.attempt,
+        resets = before?.resets
+      promptText = await this.options.capabilities.remotePrompt(
+        capabilityRef ?? ref,
+        sessionKey(session),
+        promptText,
+        capability,
+      )
+      if (promptText.length > MAX_MESSAGE_CHARS)
+        throw new CodexHostSessionError('FAILED', '附加能力上下文后消息过长，未发送')
+      this.requireChat(connection.id)
+      this.assertSendConnection(connection, attempt)
+      if (this.links.get(connection.id)?.resets !== resets)
+        throw new CodexHostSessionError('STALE', '主机状态已变化，消息未发送')
     }
     check?.(sessionKey(session))
     const threadId = session.id
@@ -4393,7 +4429,11 @@ export class CodexHostSessionService {
           const runtime = this.runtimes.get(sessionKey(row))
           if (runtime?.submitting) runtime.turnRevision = (runtime.turnRevision ?? 0) + 1
         }
-      if (method === 'turn/completed') this.options.onTurnSettled?.(machineId)
+      if (method === 'turn/completed')
+        this.options.onTurnSettled?.(
+          machineId,
+          owners.map((row) => row.workspacePath),
+        )
       if (isFollowUpEvent)
         for (const row of owners) {
           const covered = this.coversFollowUps(row)

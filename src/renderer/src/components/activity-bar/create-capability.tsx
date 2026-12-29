@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 import { IconClose } from '../common/Icons'
-import { openCapability } from '../../features/custom-capability/custom-capability-store'
+import type { ProjectRef } from '@shared/workspace-ref'
+import {
+  runCapabilityAction,
+  openCapability,
+} from '../../features/custom-capability/custom-capability-store'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { useUIStore } from '../../stores/ui-store'
 export function CreateCapability({
@@ -11,7 +15,7 @@ export function CreateCapability({
   names,
   close,
 }: {
-  root: string
+  root: ProjectRef
   initial: string
   names: string[]
   close: () => void
@@ -40,14 +44,15 @@ export function CreateCapability({
     creating.current = true
     setBusy(true)
     try {
-      const detail = await window.cclinkStudio.customCapability.create({
-        workspacePath: root,
-        name: clean,
-        description: description.trim(),
-      })
+      const input = { name: clean, description: description.trim() }
+      const detail =
+        root.kind === 'remote'
+          ? await runCapabilityAction(root, { type: 'create', ...input }, close)
+          : await window.cclinkStudio.customCapability.create({ workspaceRef: root, ...input })
+      if (!detail) return
       if (!intent.workspaceCurrent()) return
       useUIStore.getState().pinCapability(detail.identity, pin)
-      close()
+      if (root.kind === 'local') close()
       if (intent.current()) openCapability(root, detail, true)
     } catch (e) {
       setError(e instanceof Error ? e.message : '创建失败，请重试')

@@ -45,8 +45,15 @@ export interface ClosedTabEntry {
   index: number
 }
 
-export function isLocalFileBatch(batch: ClosedTabBatch) {
-  return batch.entries.every((entry) => entry.localExternal || entry.tabType === 'folder-browser')
+export function isNonLocalBatchAllowed(batch: ClosedTabBatch, remote = false) {
+  return batch.entries.every(
+    (entry) =>
+      entry.localExternal ||
+      entry.tabType === 'folder-browser' ||
+      (remote &&
+        entry.tabType === 'custom-capability' &&
+        capabilityId.safeParse(entry.snapshot?.capabilityId).success),
+  )
 }
 
 export interface ClosedTabBatch {
@@ -154,7 +161,7 @@ function isBlankUrl(url: string | undefined): boolean {
 }
 
 /**
- * 把将要关闭的 Tab 转成可恢复记录。本地项目记录所有可恢复 Tab，其他工作台只记录本机外部 Tab：网页按网址、文件按路径，
+ * 把将要关闭的 Tab 转成可恢复记录。本地项目记录所有可恢复 Tab，远程项目另可恢复自定义能力，其余工作台只记录本机外部 Tab：网页按网址、文件按路径，
  * 其余类型（Agent 会话、Terminal、事务、远程桌面等）保存引用字段；项目首页和全局设置不记录。
  */
 export function captureClosedTabEntry(
@@ -163,7 +170,12 @@ export function captureClosedTabEntry(
   currentUrl: string | undefined,
   pageTitle?: string | null,
 ): ClosedTabEntry | null {
-  if (tab.workspaceRef?.kind !== 'local' && !tab.localExternal && tab.type !== 'folder-browser')
+  if (
+    !(tab.workspaceRef?.kind === 'remote' && tab.type === 'custom-capability') &&
+    tab.workspaceRef?.kind !== 'local' &&
+    !tab.localExternal &&
+    tab.type !== 'folder-browser'
+  )
     return null
   // An unavailable HTML file is rendered by a placeholder, but history owns the original view.
   const tabType =

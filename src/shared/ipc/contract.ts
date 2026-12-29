@@ -1,6 +1,6 @@
 // Input to an already-bound live session must stay synchronous and ordered.
 // Launch and durable operations also revalidate the directory on disk.
-type ForegroundScope = 'workspace' | 'local-root' | 'session'
+type ForegroundScope = 'workspace-ref' | 'workspace' | 'local-root' | 'session'
 
 export interface IpcInvokeDefinition<Args extends unknown[], Result> {
   readonly channel: string

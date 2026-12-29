@@ -70,12 +70,20 @@ function createService(
     messages: Record<string, CclinkRemoteMessage[]>
   } = { version: 1, sessions: [storedSession], messages: {} },
   source?: RemoteSuggestionSource,
+  capabilities?: ConstructorParameters<typeof CclinkRemoteService>[5],
 ) {
   const store = {
     load: vi.fn(async () => loadedState),
     save: vi.fn(async () => undefined),
   }
-  const service = new CclinkRemoteService({} as never, null, store as never, undefined, source)
+  const service = new CclinkRemoteService(
+    {} as never,
+    null,
+    store as never,
+    undefined,
+    source,
+    capabilities,
+  )
   const handle = (message: CclinkProtocolMessage) =>
     (
       service as unknown as {
@@ -505,6 +513,65 @@ describe('CclinkRemoteService runtime protocol', () => {
     }
   })
 
+  it.each(['strict', 'auto', 'full'] as const)(
+    'adds context without changing %s permissions, user history or image delivery',
+    async (mode) => {
+      const { capabilityPrompt } = await import('../../shared/custom-capability/capability-prompt')
+      const { service } = createService(undefined, undefined, {
+        captureBinding: vi.fn(),
+        remotePrompt: async (_ref, _id, text) =>
+          capabilityPrompt(
+            text,
+            { mode: 'work', capabilityId: 'demo', name: 'demo', instructionsHash: null },
+            8192,
+          ),
+      })
+      await service.initialize()
+      installOnlineServer(service)
+      const transport = new ReceivingTransport()
+      service.getRequestRouter().attach(transport)
+      service.setToolAuthorizationHost({
+        getPermissionMode: () => mode,
+        planRemoteToolAuthorization: vi.fn(),
+      })
+      vi.spyOn(service, 'getStatus').mockResolvedValue({
+        ...onlineStatus,
+        capabilities: {
+          ...onlineStatus.capabilities,
+          agent: { session: true, stream: true, imageInput: true },
+        },
+      })
+      expect(
+        await service.sendAgentMessage(remoteRef, 'session-1', 'x'.repeat(8192)),
+      ).toMatchObject({ success: false, error: expect.stringContaining('8 KiB') })
+      expect(transport.sent).toHaveLength(0)
+      const image = {
+        id: 'image-1',
+        name: 'screen.png',
+        mediaType: 'image/png' as const,
+        data: 'AQID',
+        size: 3,
+      }
+      expect(
+        await service.sendAgentMessage(
+          remoteRef,
+          'session-1',
+          '检查',
+          [image],
+          '6e168c6e-82d8-4c8c-8092-1a3666704368',
+        ),
+      ).toEqual({ success: true })
+      expect(transport.sent[0].message).toMatchObject({
+        content: expect.stringContaining('工作模式'),
+        images: ['https://cos.example/image-1.png'],
+      })
+      expect(service.listMessages('session-1').at(-1)).toMatchObject({
+        type: 'user',
+        content: '检查',
+      })
+      expect(service['activeAgentRequests'].get('session-1')?.permissionMode).toBe(mode)
+    },
+  )
   it('uploads remote images before sending their URLs in user_text', async () => {
     const { service } = createService()
     await service.initialize()

@@ -1,9 +1,14 @@
 import { z } from 'zod'
+import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
 import { selectionSchema, type CapabilitySelection } from '../custom-capability/capability-bridge'
 import { capabilityId } from '../custom-capability/capability-schema'
 import type { CapabilityInputs } from './custom-capability-contract'
 import { defineIpcCall } from './contract'
 
+export const capabilityWorkspaceSchema = z.union([
+  z.strictObject({ kind: z.literal('local'), path: z.string().min(1).max(32768) }),
+  anyRemoteWorkspaceRefSchema,
+])
 export type CapabilityMode = 'design' | 'work'
 
 export interface CapabilitySummaryDto {
@@ -11,11 +16,12 @@ export interface CapabilitySummaryDto {
   identity: `custom-html:${string}`
   name: string
   description: string
-  status: 'ready' | 'untrusted' | 'changed' | 'invalid' | 'unsupported-version'
+  status: 'unchecked' | 'ready' | 'untrusted' | 'changed' | 'invalid' | 'unsupported-version'
   reason?: string
 }
 export interface CapabilityListDto {
   items: CapabilitySummaryDto[]
+  canUseAgent?: boolean
   truncated: boolean
 }
 
@@ -34,6 +40,8 @@ export interface CapabilityDetailDto extends CapabilitySummaryDto {
 
 export interface CapabilityViewDto {
   instance: string
+  preview?: string
+  offlineAsOf?: string
   generation: number
   sidebar: 'default' | 'loading' | 'ready' | 'error'
   main: 'blocked' | 'loading' | 'ready' | 'error'
@@ -56,9 +64,11 @@ export interface CapabilityDataFileDto {
   modifiedAt: string
 }
 export type AgentRequestStatus = 'drafted' | 'submitted' | 'draft-exists' | 'busy'
-const target = { workspacePath: z.string().min(1).max(32768), id: capabilityId }
+const target = { workspaceRef: capabilityWorkspaceSchema, id: capabilityId }
 export const capabilityViewSchema = z.strictObject({
   instance: z.uuid(),
+  preview: z.uuid().optional(),
+  offlineAsOf: z.string().optional(),
   generation: z.number().int(),
   sidebar: z.enum(['default', 'loading', 'ready', 'error']),
   main: z.enum(['blocked', 'loading', 'ready', 'error']),
@@ -98,73 +108,85 @@ export const customCapabilityIpcEvents = {
   designFinished: 'customCapability:designFinished',
 } as const
 export const customCapabilityIpc = {
+  plan: defineIpcCall<
+    [CapabilityInputs['plan']],
+    { id: string; marker: string; text: string; name: string }
+  >('customCapability:plan', 'workspace-ref'),
+  verify: defineIpcCall<[CapabilityInputs['verify']], CapabilityDetailDto | null>(
+    'customCapability:verify',
+    'workspace-ref',
+  ),
+  preview: defineIpcCall<[CapabilityInputs['preview']], void>(
+    'customCapability:preview',
+    'workspace-ref',
+  ),
   list: defineIpcCall<[CapabilityInputs['list']], CapabilityListDto>(
     'customCapability:list',
-    'local-root',
+    'workspace-ref',
   ),
   open: defineIpcCall<[CapabilityInputs['open']], CapabilityDetailDto>(
     'customCapability:open',
-    'local-root',
+    'workspace-ref',
   ),
   create: defineIpcCall<[CapabilityInputs['create']], CapabilityDetailDto>(
     'customCapability:create',
-    'local-root',
+    'workspace-ref',
   ),
   rename: defineIpcCall<[CapabilityInputs['rename']], CapabilityDetailDto>(
     'customCapability:rename',
-    'local-root',
+    'workspace-ref',
   ),
   setSidebar: defineIpcCall<[CapabilityInputs['setSidebar']], CapabilityDetailDto>(
     'customCapability:setSidebar',
-    'local-root',
+    'workspace-ref',
   ),
   remove: defineIpcCall<[CapabilityInputs['remove']], void>(
     'customCapability:remove',
-    'local-root',
+    'workspace-ref',
   ),
   trust: defineIpcCall<[CapabilityInputs['trust']], CapabilityDetailDto>(
     'customCapability:trust',
-    'local-root',
+    'workspace-ref',
   ),
   snapshots: defineIpcCall<[CapabilityInputs['snapshots']], CapabilitySnapshotDto[]>(
     'customCapability:snapshots',
-    'local-root',
+    'workspace-ref',
   ),
   restore: defineIpcCall<[CapabilityInputs['restore']], CapabilityDetailDto>(
     'customCapability:restore',
-    'local-root',
+    'workspace-ref',
   ),
   mount: defineIpcCall<[CapabilityInputs['mount']], CapabilityViewDto>(
     'customCapability:mount',
-    'local-root',
+    'workspace-ref',
   ),
   bounds: defineIpcCall<[CapabilityInputs['bounds']], void>(
     'customCapability:bounds',
-    'local-root',
+    'workspace-ref',
   ),
   unmount: defineIpcCall<[CapabilityInputs['unmount']], void>(
     'customCapability:unmount',
-    'local-root',
+    'workspace-ref',
   ),
   setState: defineIpcCall<
     [CapabilityInputs['setState']],
     { revision: number; state: import('../custom-capability/capability-bridge').CapabilityState }
-  >('customCapability:setState', 'local-root'),
+  >('customCapability:setState', 'workspace-ref'),
   dataFiles: defineIpcCall<[CapabilityInputs['dataFiles']], CapabilityDataFileDto[]>(
     'customCapability:dataFiles',
-    'local-root',
+    'workspace-ref',
   ),
   session: defineIpcCall<[CapabilityInputs['session']], { conversationId: string | null }>(
     'customCapability:session',
-    'local-root',
+    'workspace-ref',
   ),
   bindSession: defineIpcCall<[CapabilityInputs['bindSession']], { conversationId: string }>(
     'customCapability:bindSession',
-    'local-root',
+    'workspace-ref',
   ),
   ackAgentRequest: defineIpcCall<[CapabilityInputs['ackAgentRequest']], void>(
     'customCapability:ackAgentRequest',
-    'local-root',
+    'workspace-ref',
   ),
 }
 export type CustomCapabilityApiContract = {

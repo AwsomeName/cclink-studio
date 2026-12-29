@@ -24,7 +24,7 @@ import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab
 import { draftHasOpenTab, referencedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   captureClosedTabEntry,
-  isLocalFileBatch,
+  isNonLocalBatchAllowed,
   closedEntryKind,
   describeClosedEntries,
   findClosedTabBatch,
@@ -340,7 +340,7 @@ export function canRestoreBatch(
     !!batch &&
     scope === undefined &&
     workspaceRefKey(workspaceRef) === historyKey &&
-    (workspaceRef.kind === 'local' || isLocalFileBatch(batch))
+    (workspaceRef.kind === 'local' || isNonLocalBatchAllowed(batch, workspaceRef.kind === 'remote'))
   )
 }
 

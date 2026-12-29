@@ -1,12 +1,17 @@
 import { z } from 'zod'
-import { customCapabilityIpc } from './custom-capability'
 import { absolutePathSchema } from './input-schema'
+import { customCapabilityIpc, capabilityWorkspaceSchema } from './custom-capability'
 import { bindIpcParser } from './contract'
 import { capabilityId, capabilityManifest } from '../custom-capability/capability-schema'
 import { statePatch } from '../custom-capability/capability-bridge'
-const base = z.strictObject({ workspacePath: absolutePathSchema })
+const base = z.strictObject({
+  workspaceRef: capabilityWorkspaceSchema.refine(
+    (ref) => ref.kind !== 'local' || absolutePathSchema.safeParse(ref.path).success,
+  ),
+})
 const item = base.extend({ id: capabilityId })
 const edit = item.extend({ expectedHash: z.string().regex(/^[a-f0-9]{64}$/) })
+const remoteEdit = edit.omit({ workspaceRef: true })
 const mounted = item.extend({ instance: z.uuid() })
 const session = item.extend({ mode: z.enum(['design', 'work']) })
 const rect = z.strictObject({
@@ -17,6 +22,17 @@ const rect = z.strictObject({
 })
 const { name, description } = capabilityManifest.shape
 const inputs = {
+  plan: base.extend({
+    action: z.discriminatedUnion('type', [
+      z.strictObject({ type: z.literal('create'), name, description: description.optional() }),
+      remoteEdit.extend({ type: z.literal('rename'), name }),
+      remoteEdit.extend({ type: z.literal('sidebar'), enabled: z.boolean() }),
+      remoteEdit.extend({ type: z.literal('remove') }),
+      remoteEdit.extend({ type: z.literal('restore'), snapshotId: z.uuid() }),
+    ]),
+  }),
+  verify: base.extend({ marker: z.uuid() }),
+  preview: mounted.extend({ snapshotId: z.uuid().optional() }),
   list: base,
   open: item,
   create: base.extend({ name, description: description.optional() }),
@@ -26,7 +42,7 @@ const inputs = {
   trust: edit,
   snapshots: item,
   restore: edit.extend({ snapshotId: z.uuid().optional() }),
-  mount: mounted,
+  mount: mounted.extend({ preview: z.uuid().optional() }),
   bounds: mounted.extend({
     sequence: z.number().int().positive(),
     slot: z.enum(['sidebar', 'main']),
@@ -44,6 +60,11 @@ const inputs = {
 }
 export type CapabilityInputs = { [K in keyof typeof inputs]: z.output<(typeof inputs)[K]> }
 export const customCapabilityIpcContracts = {
+  plan: bindIpcParser(customCapabilityIpc.plan, (args) => z.tuple([inputs.plan]).parse(args)),
+  verify: bindIpcParser(customCapabilityIpc.verify, (args) => z.tuple([inputs.verify]).parse(args)),
+  preview: bindIpcParser(customCapabilityIpc.preview, (args) =>
+    z.tuple([inputs.preview]).parse(args),
+  ),
   list: bindIpcParser(customCapabilityIpc.list, (args) => z.tuple([inputs.list]).parse(args)),
   open: bindIpcParser(customCapabilityIpc.open, (args) => z.tuple([inputs.open]).parse(args)),
   create: bindIpcParser(customCapabilityIpc.create, (args) => z.tuple([inputs.create]).parse(args)),

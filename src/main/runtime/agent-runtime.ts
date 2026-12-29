@@ -243,7 +243,12 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
       if (process.env.CCLINK_STUDIO_SMOKE_HOOKS === '1' && !app.isPackaged)
         (globalThis as { __cclinkSmoke?: unknown }).__cclinkSmoke = {
           agentBridge: runtime.agentBridge,
+          get cclinkRemote() {
+            return runtime.cclinkRemoteService
+          },
           capabilityViews: runtime.customCapabilities?.views,
+          workspaceState: runtime.workspaceStateService,
+          capabilityService: runtime.customCapabilities?.service,
         }
       runtime.botSupervisor?.attach(runtime.agentBridge)
       if (runtime.workTaskAgentBinding) {

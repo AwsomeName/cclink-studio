@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { watch, type FSWatcher } from 'node:fs'
+import {
+  sameWorkspaceIdentity,
+  type ProjectRef,
+  type WorkspaceRef,
+} from '../../shared/workspace-ref'
 import { join } from 'node:path'
 import type { BrowserWindow, IpcMain, Rectangle } from 'electron'
 import {
@@ -18,7 +22,7 @@ import {
   IsolatedViewSession,
 } from '../isolated-view/isolated-view-host'
 import { CapabilityBridgeIpc, CapabilityStateBus } from './capability-bridge-ipc'
-import { definitionPath } from './capability-definition'
+
 import { projectKey } from './capability-local-store'
 import type { CustomCapabilityService, TrustedDefinition } from './custom-capability-service'
 
@@ -97,9 +101,12 @@ export interface ViewHooks {
 }
 type Watcher = { refresh: () => Promise<void>; stop: () => void }
 interface Instance {
-  root: string
+  loadedPreview?: string
+  preview?: string
+  root: ProjectRef
   id: string
   key: string
+  project: TrustedDefinition['project']
   generation: number
   loading?: Promise<void>
   slots: Map<Slot, CapabilityView>
@@ -110,7 +117,12 @@ interface Instance {
   error?: ViewError
   bus?: CapabilityStateBus
   dataWatch?: Watcher
-  sourceWatch?: FSWatcher
+  reads?: AbortController
+  data?: ReturnType<CustomCapabilityService['data']>
+  sourceWatch?: () => void
+  lastRead?: string
+  offlineAsOf?: string
+  again?: boolean
   healthTimer?: NodeJS.Timeout
   reloadTimer?: NodeJS.Timeout
   hash?: string
@@ -127,7 +139,7 @@ export class CapabilityViewManager {
     private win: BrowserWindow,
     private readonly capabilityService: CustomCapabilityService,
     ipc: IpcMain,
-    private active: () => string | null,
+    private active: () => WorkspaceRef | null,
     private hooks: ViewHooks = {},
   ) {
     this.bridge = new CapabilityBridgeIpc(ipc)
@@ -136,7 +148,7 @@ export class CapabilityViewManager {
     win.on('focus', this.refresh)
     this.offChange = capabilityService.onChange((root, id) => {
       for (const [instance, item] of this.instances)
-        if (root === item.root && id === item.id) {
+        if (sameWorkspaceIdentity(root, item.root) && id === item.id) {
           void item.dataWatch?.refresh()
           this.schedule(instance, item, 0)
         }
@@ -152,19 +164,23 @@ export class CapabilityViewManager {
       return false
     const root = this.active()
     try {
-      return !!root && projectKey(root) === item.key && projectKey(item.root) === item.key
+      item.project.assertCurrent()
+      return !!root && sameWorkspaceIdentity(root, item.root)
     } catch {
       return false
     }
   }
-  async mount(root: string, id: string, instance: string) {
+  async mount(root: ProjectRef, id: string, instance: string, preview?: string) {
     const active = this.active()
-    const key = projectKey(root)
-    if (this.closed || !active || projectKey(active) !== key || this.win.isDestroyed())
+    const project = this.capabilityService.source(root).project
+    const key = project.key
+    if (this.closed || !active || !sameWorkspaceIdentity(active, root) || this.win.isDestroyed())
       throw new CapabilityError('denied')
     this.unmount(instance)
     const item: Instance = {
       root,
+      preview,
+      project,
       id,
       key,
       generation: ++this.counter,
@@ -190,6 +206,14 @@ export class CapabilityViewManager {
       if (this.instances.get(instance) !== item) return
       void this.load(instance, item).catch(() => {
         if (this.instances.get(instance) === item) {
+          if (
+            item.root.kind === 'remote' &&
+            item.hash &&
+            this.current(instance, item, item.generation)
+          ) {
+            this.hooks.changed?.(instance)
+            return
+          }
           this.unmount(instance)
           this.hooks.changed?.(instance)
         }
@@ -197,19 +221,50 @@ export class CapabilityViewManager {
     }, delay)
   }
   private load(instance: string, item: Instance) {
-    // Focus, file changes and Studio commands can all arrive during the same handshake.
-    const next = (item.loading ?? Promise.resolve()).then(() => this.loadGeneration(instance, item))
-    item.loading = next.catch(() => {})
-    return next
+    if (item.loading) {
+      item.again = true
+      return item.loading
+    }
+    const load = async () => {
+      do {
+        item.again = false
+        await this.loadGeneration(instance, item)
+      } while (item.again)
+    }
+    return (item.loading = load().finally(() => {
+      item.loading = undefined
+    }))
+  }
+  async preview(instance: string, snapshotId?: string) {
+    const item = this.instances.get(instance)
+    if (!item || item.root.kind !== 'remote' || !this.current(instance, item, item.generation))
+      throw new CapabilityError('stale')
+    if (item.loading) await item.loading
+    const before = item.preview
+    item.preview = snapshotId
+    try {
+      await this.load(instance, item)
+    } catch (e) {
+      item.preview = before
+      throw e
+    }
   }
   private async loadGeneration(instance: string, item: Instance) {
     const initial = item.generation
     if (!this.current(instance, item, initial)) throw new CapabilityError('stale')
-    const def = await this.capabilityService.loadView(item.root, item.id)
+    const preview = item.preview
+    const def = preview
+      ? await this.capabilityService.preview(item.root, item.id, preview)
+      : await this.capabilityService.loadView(item.root, item.id)
     if (!this.current(instance, item, initial) || item.key !== def.project.key)
       throw new CapabilityError('stale')
-    item.root = def.project.root
-    if (item.hash === def.hash && item.sourceWatch) return
+    item.lastRead = new Date().toISOString()
+    item.offlineAsOf = undefined
+    if (item.hash === def.hash && item.sourceWatch && item.loadedPreview === preview) {
+      this.hooks.changed?.(instance)
+      return
+    }
+    item.loadedPreview = preview
     item.hash = def.hash
     const generation = (item.generation = ++this.counter)
     const live = () => this.current(instance, item, generation)
@@ -217,7 +272,7 @@ export class CapabilityViewManager {
       if (!live()) throw new CapabilityError('stale')
     }
     clearTimeout(item.healthTimer)
-    item.sourceWatch?.close()
+    item.sourceWatch?.()
     item.sourceWatch = undefined
     item.dataWatch?.stop()
     for (const view of item.previous?.values() ?? []) view.close()
@@ -234,28 +289,29 @@ export class CapabilityViewManager {
       if (event.type === 'files-changed') this.hooks.files?.(instance)
       else this.hooks.changed?.(instance)
     }
-    const data = this.capabilityService.data(def, assertCurrent)
+    item.reads?.abort()
+    const reads = (item.reads = new AbortController())
+    const data = (item.data = this.capabilityService.data(def, assertCurrent, reads.signal))
     const bus = (item.bus = new CapabilityStateBus(
       (path) => data.allows(path),
       emit,
-      (selection) => this.capabilityService.select(def, selection),
+      (selection) => (preview ? Promise.resolve() : this.capabilityService.select(def, selection)),
       def.selection,
     ))
     item.dataWatch = data.watch((paths) => emit({ type: 'files-changed', payload: { paths } }))
-    const reload = () => {
-      if (live()) this.schedule(instance, item)
-    }
     try {
-      item.sourceWatch = watch(
-        definitionPath(item.root, item.id),
-        { recursive: true, persistent: false },
-        reload,
-      )
-      item.sourceWatch.on('error', () => {
-        if (!live()) return
-        item.sourceWatch?.close()
-        item.sourceWatch = undefined
-        reload()
+      item.sourceWatch = def.source.subscribe(item.id, (offline) => {
+        if (!live()) {
+          if (this.instances.get(instance) === item && item.generation === generation) {
+            this.unmount(instance)
+            this.hooks.changed?.(instance)
+          }
+          return
+        }
+        if (item.root.kind === 'local') return this.schedule(instance, item)
+        item.offlineAsOf = offline ? item.lastRead : undefined
+        this.hooks.changed?.(instance)
+        if (!offline) void item.dataWatch?.refresh()
       })
     } catch {
       /* Window focus also rechecks the definition. */
@@ -282,6 +338,15 @@ export class CapabilityViewManager {
           switch (req.type) {
             case 'ready':
               return view.handshake()
+            case 'getInfo': {
+              const access = await def.source.access(reads.signal)
+              return {
+                workspaceKind: item.root.kind,
+                online: access.online,
+                canWriteFiles: !preview && access.canWriteData,
+                ...(access.reason ? { readOnlyReason: access.reason } : {}),
+              }
+            }
             case 'getState':
               return bus.get()
             case 'setState':
@@ -289,17 +354,23 @@ export class CapabilityViewManager {
             case 'readFile':
               return data.read(req.path)
             case 'writeFile':
+              if (preview) throw new CapabilityError('read-only')
               return data.write(req.path, req.content, req.expectedHash)
             case 'listFiles':
               return data.list(req.pattern)
             case 'reportError':
               return report({ slot, message: req.message, stack: req.stack })
             case 'sendToWorkAgent': {
+              if (item.preview) throw new CapabilityError('read-only')
               if (req.selection?.path && !data.allows(req.selection.path))
                 throw new CapabilityError('denied')
               if (!this.hooks.agent) throw new CapabilityError('unavailable')
               const submit = req.submit && view.visible && Date.now() - view.lastInput <= 1000
               if (submit) view.lastInput = 0
+              if (item.root.kind === 'remote' && req.selection) {
+                await bus.set({ selection: req.selection }, slot)
+                assertCurrent()
+              }
               return this.hooks.agent(instance, { ...req, submit })
             }
           }
@@ -322,12 +393,12 @@ export class CapabilityViewManager {
       }, 5000)
     this.hooks.changed?.(instance)
   }
-  owns(instance: string, root: string, id: string) {
+  owns(instance: string, root: ProjectRef, id: string) {
     const item = this.instances.get(instance)
     return (
       !!item &&
       item.id === id &&
-      item.key === projectKey(root) &&
+      sameWorkspaceIdentity(root, item.root) &&
       this.current(instance, item, item.generation)
     )
   }
@@ -341,9 +412,21 @@ export class CapabilityViewManager {
     return {
       instance,
       generation: item.generation,
+      preview: item.loadedPreview,
+      offlineAsOf: item.offlineAsOf,
       ...item.status,
       error: item.error,
       ...item.bus?.get(),
+    }
+  }
+  mountedData(ref: ProjectRef, id: string) {
+    for (const [instance, item] of this.instances) {
+      if (
+        item.id === id &&
+        sameWorkspaceIdentity(item.root, ref) &&
+        this.current(instance, item, item.generation)
+      )
+        return item.data
     }
   }
   async setState(instance: string, patch: CapabilityState) {
@@ -363,6 +446,7 @@ export class CapabilityViewManager {
   }
   refresh = () => {
     for (const [instance, item] of this.instances) {
+      if (item.root.kind === 'remote') continue
       void item.dataWatch?.refresh()
       this.schedule(instance, item, 0)
     }
@@ -371,14 +455,17 @@ export class CapabilityViewManager {
     const item = this.instances.get(instance)
     if (!item) return
     this.instances.delete(instance)
+    this.capabilityService.cancel(item.id)
     clearTimeout(item.healthTimer)
     clearTimeout(item.reloadTimer)
+    item.reads?.abort()
     item.session.dispose()
-    item.sourceWatch?.close()
+    item.sourceWatch?.()
     item.dataWatch?.stop()
   }
   reset = () => {
     for (const key of this.instances.keys()) this.unmount(key)
+    this.capabilityService.reset()
   }
   async dispose() {
     this.closed = true
@@ -390,12 +477,15 @@ export class CapabilityViewManager {
       this.win.webContents.off('did-start-loading', this.reset)
     const items = [...this.instances.values()]
     this.instances.clear()
-    for (const item of items) item.session.dispose()
+    for (const item of items) {
+      item.reads?.abort()
+      item.session.dispose()
+    }
     await this.capabilityService.dispose()
     for (const item of items) {
       clearTimeout(item.healthTimer)
       clearTimeout(item.reloadTimer)
-      item.sourceWatch?.close()
+      item.sourceWatch?.()
       item.dataWatch?.stop()
     }
   }

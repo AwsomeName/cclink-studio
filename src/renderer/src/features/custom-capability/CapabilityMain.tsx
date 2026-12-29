@@ -1,3 +1,5 @@
+import { sameWorkspaceIdentity, type ProjectRef } from '@shared/workspace-ref'
+import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CapabilityDetailDto, CapabilitySnapshotDto } from '@shared/ipc/custom-capability'
@@ -7,6 +9,8 @@ import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
 import { useCapabilitySlot } from './use-capability-slot'
 import {
+  runCapabilityAction,
+  previewSnapshot,
   closeDialog,
   dismiss,
   refresh,
@@ -22,12 +26,15 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
   const root = useCapabilities((s) => s.root)
   const page = useCapabilities((s) => s.pages[id])
   const { detail, view, notice } = page ?? {}
-  const enabled = view?.main === 'ready' && (detail?.status === 'ready' || !!detail?.designRunning)
+  const canUseAgent = useCapabilities((s) => s.canUseAgent)
+  const remote = root?.kind === 'remote'
+  const enabled =
+    view?.main === 'ready' && (remote || detail?.status === 'ready' || !!detail?.designRunning)
   const ref = useCapabilitySlot(id, 'main', enabled)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  if (!root || tab.workspaceRef?.kind !== 'local' || tab.workspaceRef.path !== root)
-    return <p>自定义能力仅限本地项目</p>
+  if (!root || !tab.workspaceRef || !sameWorkspaceIdentity(tab.workspaceRef, root))
+    return <p>请先打开对应项目</p>
   if (!detail)
     return (
       <div className="cc-panel">
@@ -35,13 +42,14 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
         {notice && <button onClick={() => void refresh(id)}>重新加载</button>}
       </div>
     )
-  const input = { workspacePath: root, id, expectedHash: detail.hash }
+  const input = { workspaceRef: root, id, expectedHash: detail.hash }
   const handle = async (action: 'trust' | 'restore') => {
     const current = captureWorkbenchIntent()
     setBusy(true)
     setError('')
     try {
       await window.cclinkStudio.customCapability[action](input)
+      if (current.workspaceCurrent() && view?.preview) await previewSnapshot(id)
       if (current.workspaceCurrent()) await refresh(id)
     } catch (e) {
       setError(String(e))
@@ -50,9 +58,24 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
     }
   }
   const fault = view?.error
-  const blocked = detail.status !== 'ready' && !enabled
+  const blocked = detail.status !== 'ready' && (remote || !enabled)
   const trustable = ['changed', 'untrusted'].includes(detail.status)
-  const restore = (
+  const recover = async (snapshotId: string) => {
+    if (root.kind !== 'remote') return
+    try {
+      await runCapabilityAction(root, {
+        type: 'restore',
+        id,
+        snapshotId,
+        expectedHash: detail.hash,
+      })
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+  const restore = remote ? (
+    <button onClick={() => showDialog(id, 'snapshots')}>查看快照</button>
+  ) : (
     <button
       disabled={detail.designRunning || busy}
       onClick={() => (detail.canRestore ? void handle('restore') : showDialog(id, 'snapshots'))}
@@ -65,14 +88,56 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
       <header className="cc-row">
         <strong>{detail.name}</strong>
         <small>
-          {detail.designRunning ? '定制中…' : detail.status === 'ready' ? '已信任' : '未运行'}
+          {detail.designRunning
+            ? '定制中…'
+            : detail.status === 'ready'
+              ? '已信任'
+              : enabled
+                ? '旧版运行中'
+                : '未运行'}
         </small>
-        <button onClick={() => showDialog(id, 'snapshots')}>快照 v{detail.version} · 回滚</button>
+        {remote ? (
+          <>
+            <small>页面只读</small>
+            <button onClick={() => showDialog(id, 'snapshots')}>快照与恢复</button>
+            <button
+              disabled={!canUseAgent || !!view?.preview}
+              onClick={() => showDialog(id, 'rename')}
+            >
+              改名
+            </button>
+            <button
+              disabled={!canUseAgent || !!view?.preview}
+              onClick={() => showDialog(id, 'remove')}
+            >
+              删除能力
+            </button>
+            <button onClick={() => void refresh(id)}>刷新</button>
+          </>
+        ) : (
+          <button onClick={() => showDialog(id, 'snapshots')}>快照 v{detail.version} · 回滚</button>
+        )}
         <button onClick={() => showDialog(id, 'source')}>查看源码</button>
         {!fault && detail.status === 'ready' && (
           <button onClick={() => showDialog(id, 'data')}>查看原始数据</button>
         )}
       </header>
+      {view?.preview && (
+        <div className="cc-notice">
+          仅本机预览，远端未改变
+          <button onClick={() => void previewSnapshot(id).catch((e) => setError(String(e)))}>
+            返回当前版
+          </button>
+          <button disabled={!canUseAgent} onClick={() => void recover(view.preview!)}>
+            恢复远端
+          </button>
+        </div>
+      )}
+      {view?.offlineAsOf && (
+        <div className="cc-notice">
+          离线，内容截至 {new Date(view.offlineAsOf).toLocaleString()}
+        </div>
+      )}
       {(notice || error) && (
         <div role="alert" className="cc-notice">
           {error || notice}
@@ -106,7 +171,10 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
         </div>
       )}
       {blocked ? (
-        <div className="cc-trust">
+        <div
+          className="cc-trust"
+          style={enabled ? { maxHeight: '45%', margin: '0 auto' } : undefined}
+        >
           <h3>
             {detail.status === 'changed'
               ? '能力文件已变化'
@@ -114,11 +182,14 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
                 ? '信任此项目中的能力？'
                 : detail.reason || '定义不可用'}
           </h3>
-          <p>项目 · {root}</p>
+          <p>项目 · {root.path}</p>
           <p>
             {detail.name} · {detail.hasSidebar ? '自定义左栏' : '默认左栏'}
           </p>
-          <p>确认前不会执行页面脚本。请检查来源、数据范围和变更内容。</p>
+          <p>
+            {enabled ? '当前继续显示已信任的旧版，确认后才运行新版。' : '确认前不会执行页面脚本。'}
+            请检查来源、数据范围和变更内容。
+          </p>
           <details>
             <summary>全部文件（{detail.files.length}）</summary>
             {detail.files.map((path) => (
@@ -128,7 +199,7 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
           <h4>数据范围</h4>
           {detail.data.map((rule) => (
             <div key={rule.path}>
-              {rule.access === 'read' ? '只读' : '读写'} · {rule.path}
+              {remote || rule.access === 'read' ? '只读' : '读写'} · {rule.path}
             </div>
           ))}
           {!detail.data.length && '未声明数据文件'}
@@ -148,14 +219,15 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
                 disabled={busy || detail.designRunning}
                 onClick={() => void handle('trust')}
               >
-                信任并运行此版本
+                {enabled ? '信任并更新' : '信任并运行此版本'}
               </button>
             )}
           </div>
         </div>
-      ) : enabled ? (
+      ) : null}
+      {enabled ? (
         <div ref={ref} className="cc-slot" />
-      ) : (
+      ) : blocked ? null : (
         <p>{fault ? '页面已停止' : '正在加载隔离页面…'}</p>
       )}
     </section>
@@ -163,11 +235,20 @@ export function CapabilityMain({ tab }: { tab: Tab }) {
 }
 
 export function CapabilityDialog() {
-  const { root, dialog } = useCapabilities()
-  if (!root || !dialog) return null
+  const { root, dialog, operation, sending } = useCapabilities()
+  if (!root) return null
+  if (!dialog)
+    return operation ? (
+      <div className="cc-operation cc-panel" role="status">
+        {operation}
+        {!sending && (
+          <button onClick={() => useCapabilities.setState({ operation: undefined })}>关闭</button>
+        )}
+      </div>
+    ) : null
   return <Dialog key={dialog.id + dialog.action} root={root} {...dialog} />
 }
-function Dialog({ root, id, action }: { root: string; id: string; action: DialogAction }) {
+function Dialog({ root, id, action }: { root: ProjectRef; id: string; action: DialogAction }) {
   const api = window.cclinkStudio.customCapability
   const ref = useRef<HTMLDialogElement>(null)
   const [detail, setDetail] = useState<CapabilityDetailDto>()
@@ -181,7 +262,7 @@ function Dialog({ root, id, action }: { root: string; id: string; action: Dialog
     let live = true
     const dlg = ref.current!
     dlg.showModal()
-    const input = { workspacePath: root, id }
+    const input = { workspaceRef: root, id }
     void api
       .open(input)
       .then(async (item) => {
@@ -202,25 +283,36 @@ function Dialog({ root, id, action }: { root: string; id: string; action: Dialog
   async function submit(snapshotId?: string) {
     if (busy || !detail) return
     const intent = captureWorkbenchIntent()
-    const input = { workspacePath: root, id, expectedHash: detail.hash }
+    const input = { workspaceRef: root, id, expectedHash: detail.hash }
     setBusy(true)
     try {
-      if (action === 'rename') await api.rename({ ...input, name })
-      if (action === 'remove') await api.remove(input)
-      if (action === 'snapshots') await api.restore({ ...input, snapshotId })
+      if (root.kind === 'remote') {
+        const base = { id, expectedHash: detail.hash }
+        await runCapabilityAction(
+          root,
+          action === 'rename'
+            ? { type: 'rename', ...base, name }
+            : action === 'remove'
+              ? { type: 'remove', ...base }
+              : { type: 'restore', ...base, snapshotId: snapshotId! },
+          closeDialog,
+        )
+      } else if (action === 'rename') await api.rename({ ...input, name })
+      else if (action === 'remove') await api.remove(input)
+      else if (action === 'snapshots') await api.restore({ ...input, snapshotId })
       if (!intent.workspaceCurrent()) return
       if (action === 'remove') {
         const tabs = useTabStore.getState()
         const tab = tabs.tabs.find(
           (t) =>
             t.capabilityId === id &&
-            t.workspaceRef?.kind === 'local' &&
-            t.workspaceRef.path === root,
+            !!t.workspaceRef &&
+            sameWorkspaceIdentity(t.workspaceRef, root),
         )
         if (tab) tabs.closeTab(tab.id)
         useUIStore.getState().pinCapability(detail.identity, false)
       }
-      closeDialog()
+      if (root.kind === 'local') closeDialog()
     } catch (e) {
       setBusy(false)
       setError(String(e))
@@ -264,20 +356,44 @@ function Dialog({ root, id, action }: { root: string; id: string; action: Dialog
           </label>
         )}
         {action === 'remove' && (
-          <p>将「{detail?.name}」的定义目录移到废纸篓。业务数据和会话保留。</p>
+          <p>
+            {root.kind === 'remote' ? (
+              '由远端定制会话删除能力定义目录，保留业务数据。'
+            ) : (
+              <>将「{detail?.name}」的定义目录移到废纸篓。业务数据和会话保留。</>
+            )}
+          </p>
         )}
         {action === 'snapshots' && (
           <>
             <small>恢复前会备份当前定义。只恢复界面和说明，不改业务文件。</small>
             {snapshots.map((s) => (
-              <button
-                key={s.snapshotId}
-                disabled={busy || detail?.designRunning || detail?.hash === s.hash}
-                onClick={() => void submit(s.snapshotId)}
-              >
-                恢复 v{s.version} · {new Date(s.time).toLocaleString()} ·{' '}
-                {{ ready: '可运行', unknown: '未验证', error: '出错' }[s.health]}
-              </button>
+              <div key={s.snapshotId}>
+                {root.kind === 'remote' && s.health === 'ready' && detail?.hash !== s.hash && (
+                  <button
+                    onClick={() =>
+                      void previewSnapshot(id, s.snapshotId)
+                        .then(closeDialog)
+                        .catch((e) => setError(String(e)))
+                    }
+                  >
+                    在本机查看上一版 · v{s.version}
+                  </button>
+                )}
+                <button
+                  disabled={
+                    busy ||
+                    detail?.designRunning ||
+                    detail?.hash === s.hash ||
+                    (root.kind === 'remote' && s.health !== 'ready')
+                  }
+                  onClick={() => void submit(s.snapshotId)}
+                >
+                  {root.kind === 'remote' ? '恢复远端' : '恢复'} v{s.version} ·{' '}
+                  {new Date(s.time).toLocaleString()} ·{' '}
+                  {{ ready: '可运行', unknown: '未验证', error: '出错' }[s.health]}
+                </button>
+              </div>
             ))}
             {!snapshots.length && '暂无快照'}
           </>
@@ -286,11 +402,16 @@ function Dialog({ root, id, action }: { root: string; id: string; action: Dialog
           <button
             key={path}
             onClick={() => {
+              if (root.kind === 'remote') {
+                if (openRemoteFile(root, path)) closeDialog()
+                else setError('远程文件不可用')
+                return
+              }
               closeDialog()
               useTabStore.getState().openTab({
                 type: 'editor',
                 title: path.split('/').pop()!,
-                filePath: root + '/' + path,
+                filePath: root.path + '/' + path,
                 icon: '◇',
               })
             }}

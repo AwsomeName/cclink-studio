@@ -459,7 +459,7 @@ export function WorkbenchContent({
                 />
               )}
             {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
-            {activeTab.type === 'custom-capability' && (
+            {activeTab.type === 'custom-capability' && activeWorkspaceRef.kind !== 'global' && (
               <CapabilityMain key={activeTab.id} tab={activeTab} />
             )}
             {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}

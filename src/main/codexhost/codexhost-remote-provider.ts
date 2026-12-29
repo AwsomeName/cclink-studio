@@ -141,6 +141,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     status: (ref, signal) => this.readGit({ ref, action: 'status' }, signal),
   })
   readonly media = new CodexHostMedia()
+  readonly treeLimit = MAX_TREE_ENTRIES
   readonly transport = 'codexhost' as const
   private readonly browsers = new Map<number, CodexHostFolderBrowser>()
   private readonly scopes = new Map<string, Promise<WorkspaceScope>>()
@@ -1036,6 +1037,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       return {
         success: true,
         workspaceId: request.ref.workspaceId,
+        ...(entries.length >= MAX_TREE_ENTRIES && { truncated: true }),
         tree: {
           id: base,
           name:

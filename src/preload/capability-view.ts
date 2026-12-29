@@ -36,6 +36,7 @@ const reportError: StudioCapability['reportError'] = ({ message, stack }) => {
 const api: StudioCapability = {
   version: 1,
   slot: location.pathname === '/sidebar.html' ? 'sidebar' : 'main',
+  getInfo: () => invoke({ type: 'getInfo' }),
   getState: () => invoke({ type: 'getState' }),
   setState: (patch) => invoke({ type: 'setState', patch }),
   onStateChange: (cb) =>

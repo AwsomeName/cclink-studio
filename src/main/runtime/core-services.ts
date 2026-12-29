@@ -505,13 +505,17 @@ export async function bootstrapMainProcessServices(
     runtime.fileService,
     (root) =>
       runtime.gitWorkspaceService ? runtime.gitWorkspaceService.operationVersion(root) : null,
+    {
+      provider: (ref) => resolveProvider(ref.transport),
+      accountId: () => runtime.cclinkAuthService?.currentSession().user?.id,
+    },
   )
   const hooks: ViewHooks = {}
   const capabilityViews = new CapabilityViewManager(
     runtime.mainWindow,
     capabilityService,
     ipcMain,
-    () => runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
+    () => runtime.workspaceStateService?.getActivation().ref ?? null,
     hooks,
   )
   runtime.customCapabilities = {
@@ -884,6 +888,7 @@ export async function bootstrapMainProcessServices(
         return mounts.snapshots(store, keys, conversationId, ref)
       },
       routes: codexHostConnections.routes,
+      capabilities: capabilityService,
       promptSuggestion: (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
       onNewSessionAction: ({ workspaceKey, sourceConversationId, action, permissionMode }) => {
         // Strict mode never auto-submits a remote first turn; downgrade to prefilled draft.
@@ -916,15 +921,33 @@ export async function bootstrapMainProcessServices(
         runtime.terminalExecutionAdapter?.invalidateCodexHost(id)
       },
       onChatDisabled: (id) => runtime.codexHostDelegation?.invalidateMachine(id),
-      onTurnSettled: (id) => runtime.computeSlotService?.noteAgentRunSettled(`codexhost:${id}`),
+      onTurnSettled: (id, workspacePaths) => {
+        runtime.computeSlotService?.noteAgentRunSettled(`codexhost:${id}`)
+        capabilityService.remoteChanged(
+          (ref) =>
+            ref.transport === 'codexhost' &&
+            ref.endpointId === id &&
+            workspacePaths.includes(ref.path),
+        )
+      },
       ...workspaceConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
       userDataPath: app.getPath('userData'),
-      emit: (event) =>
-        sendCodexHostSessionChanged(
-          () => runtime.mainWindow,
-          codexHostSessions.projectEvent(event),
-        ),
+      emit: (event) => {
+        const offline = [
+          'offline',
+          'reconnecting',
+          'auth-failed',
+          'identity-mismatch',
+          'incompatible',
+        ].includes(event.link)
+        if (event.refreshFiles || offline)
+          capabilityService.remoteChanged(
+            (ref) => ref.transport === 'codexhost' && ref.endpointId === event.machineId,
+            offline,
+          )
+        sendCodexHostSessionChanged(() => runtime.mainWindow, codexHostSessions.projectEvent(event))
+      },
     })
     runtime.codexHostSessionService = codexHostSessions
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
@@ -1258,6 +1281,7 @@ export async function bootstrapMainProcessServices(
           }),
         ),
       (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
+      capabilityService,
     )
     await runtime.cclinkRemoteService.initialize()
     runtime.cclinkIpcUnsubscribe = registerCclinkRemoteIpc(
@@ -1383,12 +1407,35 @@ export async function bootstrapMainProcessServices(
       )
     },
   )
+  const remote = runtime.cclinkRemoteService
+  const offPresence = remote?.onServerPresence((id, online) =>
+    capabilityService.remoteChanged(
+      (ref) => ref.transport === 'cclink' && ref.endpointId === id,
+      !online,
+    ),
+  )
+  const offStatus = remote?.onStatus((status) =>
+    capabilityService.remoteChanged((ref) => ref.transport === 'cclink', status.state !== 'online'),
+  )
+  const offTurn = remote?.onRealtimeEvent((event) => {
+    if (event.phase === 'completed' || event.phase === 'error')
+      capabilityService.remoteChanged(
+        (ref) =>
+          ref.transport === 'cclink' &&
+          ref.endpointId === event.serverId &&
+          (!event.ref ||
+            (event.ref.workspaceId === ref.workspaceId && event.ref.path === ref.path)),
+      )
+  })
   const offWorkspace = runtime.customCapabilities.off
   runtime.customCapabilities.binding = capabilities.binding
   const offRequests = runtime.workspaceStateService!.onActiveWorkspaceChanged(capabilities.reset)
   runtime.customCapabilities.off = () => {
     offWorkspace()
     offRequests()
+    offPresence?.()
+    offStatus?.()
+    offTurn?.()
     capabilities.off()
   }
   runtime.publishingTaskFollower = new PublishingTaskFollower({

@@ -1,3 +1,4 @@
+import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import type { ComponentType } from 'react'
 import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
 import {
@@ -17,7 +18,7 @@ import {
 import type { Capability } from './capability-grid'
 
 export function useWorkCapabilities(
-  root: string | undefined,
+  root: WorkspaceRef,
   jobs: WorkTaskListItemDto[],
   icons: Record<WorkModeEntry['mode'], ComponentType<{ size?: number }>>,
   openPanel: (id: ActivityPanel, destination?: 'existing-work') => void,
@@ -30,29 +31,32 @@ export function useWorkCapabilities(
   const sessions = useCapabilities((s) => s.sessions)
   const selected = useCapabilities((s) => s.selected)
   const confirmations = useAgentStore((s) => s.pendingConfirmations)
-  if (!root) return []
+  if (root.kind === 'global') return []
   const counts = countWorkByMode(jobs)
-  const result: Capability[] = WORK_MODE_ENTRIES.map(({ panel, mode, label, hint }) => {
-    const count = counts[mode]
-    return {
-      id: panel,
-      label,
-      hint: hint + (count.open ? ' · ' + count.open + ' 件未完成' : ''),
-      Icon: icons[mode],
-      panel: true,
-      active: active === panel,
-      legacy: mode !== 'board-check',
-      recommended:
-        (mode === 'ai-video' && !standardGeneral) ||
-        mode === 'writing' ||
-        (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
-      unfinished: count.open,
-      waiting: count.waiting,
-      open: () => openPanel(panel),
-    }
-  })
+  const result: Capability[] =
+    root.kind === 'remote'
+      ? []
+      : WORK_MODE_ENTRIES.map(({ panel, mode, label, hint }) => {
+          const count = counts[mode]
+          return {
+            id: panel,
+            label,
+            hint: hint + (count.open ? ' · ' + count.open + ' 件未完成' : ''),
+            Icon: icons[mode],
+            panel: true,
+            active: active === panel,
+            legacy: mode !== 'board-check',
+            recommended:
+              (mode === 'ai-video' && !standardGeneral) ||
+              mode === 'writing' ||
+              (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')),
+            unfinished: count.open,
+            waiting: count.waiting,
+            open: () => openPanel(panel),
+          }
+        })
   const byMode = new Map(result.map((e) => [e.id, e]))
-  if (catalogRoot === root)
+  if (catalogRoot && sameWorkspaceIdentity(catalogRoot, root))
     for (const item of items) {
       const pending = (['work', 'design'] as const).flatMap((mode) => {
         const conversation = sessions[item.id]?.[mode]
@@ -78,6 +82,7 @@ export function useWorkCapabilities(
         open: () => openCapability(root, item),
       })
     }
+  if (root.kind === 'remote') return result
   for (const job of jobs) {
     const id = WORK_MODE_ENTRIES.find((m) => m.mode === (job.mode ?? 'writing'))?.panel
     if (!id) continue

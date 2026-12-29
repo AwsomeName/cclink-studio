@@ -9,7 +9,6 @@ import {
   missing,
   readDefinition,
   readDefinitionBytes,
-  replaceDefinition,
   writeFiles,
   type DefinitionBytes,
 } from './capability-definition'
@@ -18,14 +17,16 @@ import {
   hashSchema,
   healthSchema,
   type CapabilityLocalStore,
-  type ProjectRef,
 } from './capability-local-store'
 
+import type { CapabilityProject } from './capability-source'
+
+// Older readers skip unknown reasons without deleting their snapshot directories.
 const metadata = z.strictObject({
   snapshotId: z.uuid(),
   version: z.number().int().positive(),
   time: z.iso.datetime(),
-  reason: z.enum(['design', 'rename', 'sidebar', 'remove', 'restore']),
+  reason: z.enum(['design', 'rename', 'sidebar', 'remove', 'restore', 'trust']),
   hash: hashSchema,
   health: healthSchema,
 })
@@ -35,7 +36,7 @@ export class CapabilitySnapshots {
   private readonly directory: string
   constructor(
     private store: CapabilityLocalStore,
-    private project: ProjectRef,
+    private project: CapabilityProject,
     private id: string,
   ) {
     this.directory = join(
@@ -107,6 +108,15 @@ export class CapabilitySnapshots {
     }
     return item
   }
+  async ready(snapshotId: string) {
+    const item = (await this.list()).find(
+      (x) => x.snapshotId === snapshotId && x.health === 'ready',
+    )
+    if (!item) throw new CapabilityError('denied', '只能预览或恢复已健康运行的快照')
+    const version = await readDefinition(join(this.directory, item.snapshotId, 'files'), this.id)
+    if (version.hash !== item.hash) throw new CapabilityError('conflict')
+    return version
+  }
   async restore(current: DefinitionBytes, snapshotId?: string) {
     const item = (await this.list()).find((x) =>
       snapshotId !== undefined
@@ -117,13 +127,6 @@ export class CapabilitySnapshots {
     const version = await readDefinition(join(this.directory, item.snapshotId, 'files'), this.id)
     if (version.hash !== item.hash) throw new CapabilityError('conflict')
     await this.save(current, 'restore')
-    return replaceDefinition(
-      this.project.root,
-      this.id,
-      version.files,
-      current.hash,
-      this.project.assertCurrent,
-      this.store.journal(this.project.key),
-    )
+    return version.files
   }
 }

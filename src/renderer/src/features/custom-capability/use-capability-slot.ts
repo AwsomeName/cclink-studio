@@ -26,7 +26,7 @@ export function useCapabilitySlot(id: string, slot: 'main' | 'sidebar', enabled:
         stop ??= observeNativeSlot(el, (rect) =>
           window.cclinkStudio.customCapability.bounds({
             sequence: ++boundsSequence,
-            workspacePath: root,
+            workspaceRef: root,
             id,
             instance,
             slot,

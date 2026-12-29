@@ -206,7 +206,7 @@ export function Sidebar(): React.ReactElement {
         )}
       </div>
     )
-  if (activePanel === 'custom-capability')
+  if (activePanel === 'custom-capability' && activeWorkspaceRef.kind !== 'global')
     return (
       <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
         <CapabilitySidebar />

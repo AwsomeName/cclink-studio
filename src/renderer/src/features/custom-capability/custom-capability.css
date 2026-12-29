@@ -153,3 +153,18 @@
   cursor: text;
   resize: vertical;
 }
+
+.cc-operation {
+  position: fixed;
+  right: 16px;
+  top: 62px;
+  z-index: 110;
+  padding: 6px 10px;
+  max-width: min(360px, 36vw);
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color, #8884);
+  border-radius: 6px;
+}

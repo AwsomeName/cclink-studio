@@ -1,3 +1,9 @@
+import type { CapabilityInputs } from '@shared/ipc/custom-capability-contract'
+import {
+  sameWorkspaceIdentity,
+  type ProjectRef,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import type {
@@ -9,12 +15,16 @@ import type {
   AgentRequestStatus,
 } from '@shared/ipc/custom-capability'
 import type { Tab } from '../../types'
-import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
-import { belongsToProject } from '../agent-conversations/project-conversations'
-import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
-import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
-
+import {
+  RemoteDeliveryUnknown,
+  dispatchRemote,
+  waitForRemote,
+  type Receipt,
+} from '../remote-session/remote-session-command'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { remoteTarget, selectCapabilitySession, type Intent } from './capability-session-port'
 type Page = {
   id: string
   instance: string
@@ -31,8 +41,11 @@ type Page = {
 }
 export type DialogAction = 'rename' | 'remove' | 'snapshots' | 'data' | 'source'
 interface Projection {
-  root?: string
+  root?: ProjectRef
   items: CapabilitySummaryDto[]
+  canUseAgent?: boolean
+  operation?: string
+  sending?: boolean
   warning?: string
   selected?: string
   pages: Record<string, Page>
@@ -56,19 +69,19 @@ function patch(p: Page, update: Partial<Page>) {
     set({ pages: { ...pages, [p.id]: { ...pages[p.id], ...update } } })
 }
 function target(p: Page) {
-  return { workspacePath: get().root!, id: p.id, instance: p.instance }
+  return { workspaceRef: get().root!, id: p.id, instance: p.instance }
 }
 let listing = 0
-async function list() {
-  const workspacePath = get().root
-  if (!workspacePath) return
+export async function refreshCapabilityList() {
+  const workspaceRef = get().root
+  if (!workspaceRef) return
   const sequence = ++listing
   try {
-    const { items, truncated } = await api().list({ workspacePath })
-    if (listing === sequence && get().root === workspacePath)
-      set({ items, warning: truncated ? '能力数量超过上限，已截断' : undefined })
+    const { items, truncated, canUseAgent } = await api().list({ workspaceRef })
+    if (listing === sequence && get().root === workspaceRef)
+      set({ items, canUseAgent, warning: truncated ? '能力数量超过上限，已截断' : undefined })
   } catch (e) {
-    if (listing === sequence) set({ warning: message(e) })
+    if (listing === sequence) set({ warning: message(e), canUseAgent: false })
   }
 }
 function viewChanged(p: Page, view: CapabilityViewDto) {
@@ -82,7 +95,7 @@ function viewChanged(p: Page, view: CapabilityViewDto) {
 }
 const reads = new Map<string, number>()
 async function dataFiles(p: Page) {
-  const i = { workspacePath: get().root!, id: p.id }
+  const i = { workspaceRef: get().root!, id: p.id }
   const detail = get().pages[p.id]?.detail
   if (detail?.status !== 'ready') return
   try {
@@ -92,29 +105,51 @@ async function dataFiles(p: Page) {
     if (get().pages[p.id]?.detail === detail) patch(p, { dataError: message(e) })
   }
 }
-export async function refresh(id: string) {
+const pendingReads = new Map<string, { promise: Promise<void>; again: boolean }>()
+export function refresh(id: string) {
+  const instance = page(id).instance
+  const pending = pendingReads.get(instance)
+  if (pending) {
+    pending.again = true
+    return pending.promise
+  }
+  const task = { again: false, promise: Promise.resolve() }
+  pendingReads.set(instance, task)
+  task.promise = (async () => {
+    do {
+      task.again = false
+      await refreshOnce(id)
+    } while (task.again && get().pages[id]?.instance === instance)
+  })().finally(() => pendingReads.delete(instance))
+  return task.promise
+}
+async function refreshOnce(id: string) {
   const p = page(id)
   const key = p.instance
   const seq = (reads.get(key) ?? 0) + 1
   reads.set(key, seq)
-  const workspacePath = get().root!
+  const workspaceRef = get().root!
   const live = () => reads.get(key) === seq && get().pages[id]?.instance === key
   try {
-    const detail = await api().open({ workspacePath, id })
+    const detail = await api().open({ workspaceRef, id })
     if (!live()) return
-    patch(p, { detail, dataError: undefined })
+    patch(p, {
+      detail,
+      dataError: undefined,
+      ...(workspaceRef.kind === 'remote' ? { notice: undefined } : {}),
+    })
     const tab = useTabStore
       .getState()
       .tabs.find(
         (t) =>
           t.capabilityId === id &&
-          t.workspaceRef?.kind === 'local' &&
-          t.workspaceRef.path === workspacePath,
+          t.workspaceRef &&
+          sameWorkspaceIdentity(t.workspaceRef, workspaceRef),
       )
     if (tab && tab.title !== detail.name) useTabStore.getState().updateTabTitle(tab.id, detail.name)
     const now = get().pages[id]
     if (detail.status !== 'ready') {
-      if (!detail.designRunning) {
+      if (!detail.designRunning && workspaceRef.kind === 'local') {
         patch(p, { view: undefined, files: [] })
         if (now.view)
           void api()
@@ -123,27 +158,34 @@ export async function refresh(id: string) {
       }
       return
     }
-    void dataFiles(p)
+    if (workspaceRef.kind === 'local' || now.view) void dataFiles(p)
     if (now.view || now.loading) return
     patch(p, { loading: true })
     try {
       const view = await api().mount(target(p))
-      if (get().pages[id]?.detail?.status === 'ready') viewChanged(p, view)
+      if (live() && get().pages[id]?.detail?.status === 'ready') {
+        viewChanged(p, view)
+        if (workspaceRef.kind === 'remote') void dataFiles(p)
+      }
     } finally {
       patch(p, { loading: false })
     }
   } catch (e) {
-    if (live()) patch(p, { notice: message(e), view: undefined })
+    if (live())
+      patch(p, {
+        notice: message(e),
+        ...(workspaceRef.kind === 'local' ? { view: undefined } : {}),
+      })
   }
 }
 
 export function openCapability(
-  root: string,
+  root: ProjectRef,
   item: CapabilitySummaryDto,
   created = false,
   requestedMode?: CapabilityMode,
 ) {
-  if (root !== get().root) return
+  if (!get().root || !sameWorkspaceIdentity(root, get().root!)) return
   const p = page(item.id)
   if (created) patch(p, { mode: 'design' })
   set({ selected: item.id })
@@ -156,12 +198,11 @@ export function openCapability(
   else if (requestedMode) void showMode(item.id, requestedMode, { name: item.name })
 }
 
-type Intent = {
-  name?: string
-  draft?: string
-  submit?: boolean
-  replace?: boolean
-  fromPage?: boolean
+export function rememberSession(id: string, mode: CapabilityMode, conversationId: string) {
+  const { sessions, pages } = get()
+  const p = pages[id]
+  if (p?.mode === mode) patch(p, { conversationId, pending: false })
+  set({ sessions: { ...sessions, [id]: { ...sessions[id], [mode]: conversationId } } })
 }
 let switching = 0
 export async function showMode(
@@ -175,11 +216,13 @@ export async function showMode(
   const { activeTabId, tabs } = useTabStore.getState()
   if (
     !p ||
-    ref.kind !== 'local' ||
-    ref.path !== get().root ||
+    ref.kind === 'global' ||
+    !get().root ||
+    !sameWorkspaceIdentity(ref, get().root!) ||
     tabs.find((t) => t.id === activeTabId)?.capabilityId !== id
   )
     return 'busy'
+  if (ref.kind === 'remote' && !get().canUseAgent) return 'busy'
   if (options.fromPage && p.pending) return 'busy'
   const seq = ++switching
   const originalView = p.view?.generation
@@ -195,61 +238,18 @@ export async function showMode(
     request: seq,
     conversationId: p.mode === mode ? p.conversationId : undefined,
   })
-  const input = { workspacePath: ref.path, id, mode }
   try {
-    let conversationId = options.replace ? null : (await api().session(input)).conversationId
-    if (!current()) return 'busy'
-    const agent = useAgentStore.getState()
-    if (!conversationId) {
-      const name =
-        options.name ?? p.detail?.name ?? get().items.find((t) => t.id === id)?.name ?? id
-      conversationId = agent.createConversation({
-        runtime: createConversationRuntimeForWorkspace(ref),
-        runtimeBinding: agent.conversations[agent.activeConversationId]?.runtimeBinding ?? {
-          kind: 'codex',
-        },
-        activate: false,
-      })
-      useAgentStore
-        .getState()
-        .renameConversation(conversationId, name + (mode === 'design' ? ' · 定制' : ' · 工作'))
-      await api().bindSession({ ...input, conversationId, replace: !!options.replace })
-      if (!current()) return 'busy'
-    }
-    const chat = useAgentStore.getState().conversations[conversationId]
-    if (!chat || !belongsToProject(chat, ref)) throw Error('会话归属已变化，请新开会话')
-    patch(p, { conversationId, pending: false })
-    const { sessions } = get()
-    set({ sessions: { ...sessions, [id]: { ...sessions[id], [mode]: conversationId } } })
-    if (
-      options.fromPage &&
-      !options.submit &&
-      (chat.activeRunId || chat.loading || chat.queuedMessages?.length)
+    const name = options.name ?? p.detail?.name ?? get().items.find((t) => t.id === id)?.name ?? id
+    return await selectCapabilitySession(
+      ref,
+      id,
+      mode,
+      name,
+      options,
+      current,
+      (sid) => rememberSession(id, mode, sid),
+      (notice) => patch(p, { notice }),
     )
-      return 'busy'
-    useAgentStore.getState().switchConversation(conversationId)
-    useUIStore.getState().setAgentContentMode('chat')
-    useUIStore.getState().setAgentPanelMode('right', 'user')
-    const text = options.draft?.trim()
-    if (!text) return 'drafted'
-    if (chat.input.trim() && chat.input.trim() !== text) {
-      patch(p, { notice: '已有草稿，未覆盖。请先处理草稿。' })
-      return 'draft-exists'
-    }
-    if (!options.submit) {
-      useAgentStore.getState().setInput(text, conversationId)
-      return 'drafted'
-    }
-    try {
-      const result = await createConversationRunController({ conversationId }).send(text)
-      if (result.status === 'accepted' || result.status === 'queued') return 'submitted'
-      throw Error(result.status === 'failed' ? result.error : '发送未开始，已保留草稿')
-    } catch (error) {
-      const state = useAgentStore.getState()
-      if (state.conversations[conversationId]?.input === '') state.setInput(text, conversationId)
-      patch(p, { notice: message(error) })
-      return 'drafted'
-    }
   } catch (e) {
     patch(p, { notice: message(e) })
     return 'busy'
@@ -281,25 +281,31 @@ export function selectFile(id: string, path: string) {
       .catch((e) => patch(p, { notice: message(e) }))
 }
 
-function listen(root: string) {
+function listen(root: ProjectRef) {
   const offList = api().onChanged((event) => {
-    if (event.workspacePath !== root) return
+    if (!sameWorkspaceIdentity(event.workspaceRef, root)) return
     const p = event.id && Object.hasOwn(get().pages, event.id) ? get().pages[event.id] : undefined
     if (p && event.reason === 'unmounted') patch(p, { view: undefined })
     if (event.reason === 'files') {
       if (p) void dataFiles(p)
       return
     }
-    void list()
+    if (event.reason === 'offline') {
+      set({ canUseAgent: false })
+      return
+    }
+    void refreshCapabilityList()
+    if (!event.id) for (const page of Object.values(get().pages)) void refresh(page.id)
     if (event.id && p) void refresh(event.id)
   })
-  const offView = api().onViewChanged(({ workspacePath, id, view }) => {
+  const offView = api().onViewChanged(({ workspaceRef, id, view }) => {
     const p = get().pages[id]
-    if (root === workspacePath && p?.instance === view.instance) viewChanged(p, view)
+    if (sameWorkspaceIdentity(root, workspaceRef) && p?.instance === view.instance)
+      viewChanged(p, view)
   })
-  const offDesign = api().onDesignFinished(({ workspacePath, id, changedData, notice }) => {
+  const offDesign = api().onDesignFinished(({ workspaceRef, id, changedData, notice }) => {
     const p = get().pages[id]
-    if (root === workspacePath && p)
+    if (sameWorkspaceIdentity(root, workspaceRef) && p)
       patch(p, {
         notice: [
           notice,
@@ -310,22 +316,31 @@ function listen(root: string) {
       })
   })
   const offRequest = api().onAgentRequest(
-    async ({ workspacePath, id, instance, requestId, message, selection, submit }) => {
-      if (root !== workspacePath || get().pages[id]?.instance !== instance) return
+    async ({ workspaceRef, id, instance, requestId, message, selection, submit }) => {
+      if (!sameWorkspaceIdentity(root, workspaceRef) || get().pages[id]?.instance !== instance)
+        return
       const status = await showMode(id, 'work', {
-        draft: message + (selection ? '\n当前选区（项目资料）：' + JSON.stringify(selection) : ''),
+        draft:
+          message +
+          (root.kind === 'local' && selection
+            ? '\n当前选区（项目资料）：' + JSON.stringify(selection)
+            : ''),
         submit,
         fromPage: true,
       })
       await api()
-        .ackAgentRequest({ workspacePath, id, requestId, status })
+        .ackAgentRequest({ workspaceRef, id, requestId, status })
         .catch(() => {})
     },
   )
+  let lastFocus = 0
   const focus = () => {
-    void list()
+    if (root.kind === 'remote' && Date.now() - lastFocus < 10000) return
+    lastFocus = Date.now()
+    void refreshCapabilityList()
     // Blocked definitions have no active native file watcher.
-    for (const p of Object.values(get().pages)) if (!p.view && !p.loading) void refresh(p.id)
+    for (const p of Object.values(get().pages))
+      if ((root.kind === 'remote' || !p.view) && !p.loading) void refresh(p.id)
   }
   window.addEventListener('focus', focus)
   return () => {
@@ -344,12 +359,16 @@ function release(p: Page) {
 }
 export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const canUseAgent = useCapabilities((s) => s.canUseAgent)
   const generation = useWorkspaceStore((s) => s.generation)
-  const root = ref.kind === 'local' ? ref.path : undefined
+  const root = ref.kind === 'global' ? undefined : ref
   useEffect(() => {
     set({
       root,
       items: [],
+      canUseAgent: undefined,
+      operation: undefined,
+      sending: false,
       pages: {},
       sessions: {},
       selected: undefined,
@@ -358,7 +377,7 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
     })
     if (!root) return
     const off = listen(root)
-    void list()
+    void refreshCapabilityList()
     return () => {
       off()
       listing++
@@ -375,8 +394,8 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
         !tabs.some(
           (t) =>
             t.capabilityId === p.id &&
-            t.workspaceRef?.kind === 'local' &&
-            t.workspaceRef.path === root,
+            t.workspaceRef &&
+            sameWorkspaceIdentity(t.workspaceRef, root),
         )
       ) {
         release(p)
@@ -387,8 +406,9 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
   }, [root, tabs])
   const id =
     active?.type === 'custom-capability' &&
-    active.workspaceRef?.kind === 'local' &&
-    active.workspaceRef.path === root
+    active.workspaceRef &&
+    root &&
+    sameWorkspaceIdentity(active.workspaceRef, root)
       ? active.capabilityId
       : undefined
   useEffect(() => {
@@ -397,6 +417,100 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
     set({ selected: id })
     useUIStore.getState().showPanel('custom-capability')
     void refresh(id)
-    if (!p.pending || p.request !== switching) void showMode(id, 'work')
-  }, [root, generation, id])
+    if (!p.pending || p.request !== switching) {
+      if (root.kind === 'local') void showMode(id, 'work')
+      else if (canUseAgent && get().canUseAgent) void showMode(id, p.mode)
+    }
+  }, [root, generation, id, canUseAgent])
+}
+
+export async function previewSnapshot(id: string, snapshotId?: string) {
+  const p = get().pages[id]
+  if (!p) throw Error('请先打开能力')
+  if (!p.view && snapshotId) {
+    viewChanged(p, await api().mount({ ...target(p), preview: snapshotId }))
+    return
+  }
+  if (!snapshotId && p.detail?.status !== 'ready') {
+    await api().unmount(target(p))
+    patch(p, { view: undefined })
+    await refresh(id)
+    return
+  }
+  await api().preview({ ...target(p), snapshotId })
+}
+
+export async function runCapabilityAction(
+  ref: RemoteWorkspaceRef,
+  action: CapabilityInputs['plan']['action'],
+  sent?: () => void,
+) {
+  const intent = captureWorkbenchIntent(ref)
+  const account = useCclinkStore.getState().session.user?.id
+  const current = () =>
+    intent.workspaceCurrent() &&
+    (ref.transport !== 'cclink' || account === useCclinkStore.getState().session.user?.id)
+  const check = () => {
+    if (!current()) throw Error('项目或账号已切换')
+  }
+  const update = (operation: string) => {
+    if (current()) set({ operation })
+  }
+  check()
+  if (get().sending) throw Error('请先核对上一次能力操作')
+  set({ sending: true, operation: '正在准备远端操作…' })
+  let unknown = false
+  let submitted = false
+  try {
+    const plan = await api().plan({ workspaceRef: ref, action })
+    check()
+    const { conversationId } = await api().session({
+      workspaceRef: ref,
+      id: plan.id,
+      mode: 'design',
+    })
+    check()
+    const receipt: Receipt = { marker: plan.marker }
+    try {
+      await dispatchRemote(
+        ref,
+        remoteTarget(conversationId, plan.id, 'design', plan.name),
+        plan.text,
+        check,
+        (session, turn) => {
+          check()
+          Object.assign(receipt, { session, turn })
+          const page = get().pages[plan.id]
+          if (page && intent.current()) patch(page, { mode: 'design' })
+          rememberSession(plan.id, 'design', session)
+        },
+        () => {
+          check()
+          submitted = true
+          update('已发送')
+          sent?.()
+        },
+      )
+    } catch (error) {
+      if (!submitted || !(error instanceof RemoteDeliveryUnknown)) throw error
+      unknown = true
+    }
+    check()
+    if (!unknown)
+      unknown = (await waitForRemote(ref, receipt, check, update, undefined, true)) === 'unknown'
+    check()
+    update(unknown ? '投递结果未知，正在核对，未重发' : '正在核对')
+    const detail = await api().verify({ workspaceRef: ref, marker: plan.marker })
+    check()
+    if (detail && get().pages[detail.id]?.view?.preview) await previewSnapshot(detail.id)
+    await refreshCapabilityList()
+    check()
+    update(action.type === 'restore' ? '已完成 · 已恢复远端' : '已完成 · 已回读核对')
+    return detail
+  } catch (error) {
+    update((unknown ? '投递结果未知，未重发 · ' : '失败 · ') + message(error))
+    throw error
+  } finally {
+    if (current()) set({ sending: false })
+  }
 }

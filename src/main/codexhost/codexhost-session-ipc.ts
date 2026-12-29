@@ -1,3 +1,4 @@
+import { capabilityBinding } from '../../shared/custom-capability/capability-prompt'
 import { codexHostRequestIdSchema } from './codexhost-client'
 import { projectSession, scopedSessionId } from './codexhost-session-key'
 import { supplementFields } from '../../shared/ipc/agent-schema'
@@ -241,6 +242,7 @@ export function registerCodexHostSessionIpc(
         z
           .object({
             ref: codexHostWorkspaceRefSchema,
+            capability: capabilityBinding.optional(),
             purpose: z.literal('create-home').optional(),
             harness: z.string().regex(HARNESS_ID_PATTERN),
             model: modelRefSchema.optional(),

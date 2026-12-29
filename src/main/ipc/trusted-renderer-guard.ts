@@ -268,6 +268,7 @@ export function captureForegroundWorkspace(guard: TrustedRendererGuard, event: I
       !!current &&
       initial.generation === current.generation &&
       initial.workspacePath === current.workspacePath &&
+      (!initial.ref || (!!current.ref && sameWorkspaceIdentity(initial.ref, current.ref))) &&
       (!resource || (!!current.ref && sameWorkspaceIdentity(current.ref, resource)))
     )
   }
@@ -293,6 +294,16 @@ export function registerTrustedIpcContract<Args extends unknown[], Result>(
       if (contract.foreground) {
         const active = guard.workspaceActivation?.()
         if (!active || receipt !== active.generation) throw Error('工作空间已变化，请重新确认操作')
+        if (contract.foreground === 'workspace-ref') {
+          const target = parsedArgs[0] as { workspaceRef: WorkspaceRef }
+          if (
+            !active.ref ||
+            active.ref.kind === 'global' ||
+            !sameWorkspaceIdentity(active.ref, target.workspaceRef) ||
+            (active.ref.kind === 'local' && active.workspacePath !== active.ref.path)
+          )
+            throw Error('操作目标与当前项目不一致')
+        }
         if (contract.foreground === 'local-root') {
           const target = parsedArgs[0]
           const path =

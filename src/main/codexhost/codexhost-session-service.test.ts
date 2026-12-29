@@ -1,3 +1,5 @@
+import { capabilityPrompt } from '../../shared/custom-capability/capability-prompt'
+import { userRequest } from './codexhost-session-projection'
 import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
 import { sessionKey, projectSession } from './codexhost-session-key'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -1520,6 +1522,66 @@ describe('CodexHostSessionService', () => {
     })
   })
 
+  it.each(['full', 'auto', 'strict'] as const)(
+    'keeps normal %s transport, attachments, and binds exactly once on the accepted first capability turn',
+    async (mode) => {
+      service.setChatEnabled(MACHINE, true)
+      permissionModeOverride = mode
+      const binding = { capabilityId: 'cards', mode: 'design' as const }
+      const commit = vi.fn(async () => {})
+      const remotePrompt = vi.fn(async (_ref: RemoteWorkspaceRef, _id: string, text: string) =>
+        capabilityPrompt(text, { ...binding, name: 'Cards', instructionsHash: null }),
+      )
+      service['options'].capabilities = {
+        captureBinding: async () => ({ binding, check: () => {}, commit }),
+        remotePrompt,
+      }
+      const session = await service.createSession({
+        ref,
+        harness: 'codex',
+        capability: binding,
+        text: '看看',
+        terminalSelections: ['terminal'],
+        images: [{ id: 'img1', name: 'a.png', mediaType: 'image/png', data: 'iVBORw0K', size: 6 }],
+      })
+      expect(commit).toHaveBeenCalledExactlyOnceWith(sessionKey(session))
+      expect(client.chat).toHaveBeenNthCalledWith(1, 'thread/start', { cwd: ref.path })
+      const wire = client.chat.mock.calls.at(-1)![1]
+      expect(wire.input[0].text).toContain('terminal')
+      expect(wire.input[0].text).toContain('定制模式')
+      expect(userRequest(wire.input[0].text)).toBe('看看')
+      expect(wire.input[1].type).toBe('image')
+      expect(wire).not.toHaveProperty('permissions')
+      expect(wire).not.toHaveProperty('approvalPolicy')
+      permissionModeOverride = mode === 'strict' ? 'full' : 'strict'
+      client.snapshot.mockResolvedValue({
+        cursor: { epoch: 'e1', sequence: 4 },
+        turnsPage: { data: [] },
+      })
+      await service.sendMessage({ sessionId: sessionKey(session), text: '再来' })
+      expect(userRequest(client.chat.mock.calls.at(-1)![1].input[0].text)).toBe('再来')
+      expect(remotePrompt).toHaveBeenCalledTimes(2)
+      expect(commit).toHaveBeenCalledTimes(1)
+    },
+  )
+  it('keeps the Host chat gate and never binds rejected first messages', async () => {
+    const binding = { capabilityId: 'cards', mode: 'work' as const }
+    const commit = vi.fn(async () => {})
+    service['options'].capabilities = {
+      captureBinding: async () => ({ binding, check: () => {}, commit }),
+      remotePrompt: async (_ref, _id, text) => text,
+    }
+    const create = () =>
+      service.createSession({ ref, harness: 'codex', text: 'hi', capability: binding })
+    await expect(create()).rejects.toThrow()
+    expect(client.chat).not.toHaveBeenCalled()
+    service.setChatEnabled(MACHINE, true)
+    client.chat
+      .mockResolvedValueOnce({ thread: { id: 'th1' } })
+      .mockRejectedValueOnce(Error('rejected'))
+    await expect(create()).rejects.toThrow()
+    expect(commit).not.toHaveBeenCalled()
+  })
   it('creates a session on the workspace path, indexes it and starts the first turn', async () => {
     service.setChatEnabled(MACHINE, true)
     const session = await service.createSession({ ref, harness: 'codex', text: '写一个文件' })
@@ -4782,7 +4844,7 @@ describe('CodexHostSessionService', () => {
       ).toBe(true),
     )
     expect(JSON.stringify(events)).not.toContain('other')
-    expect(onTurnSettled).toHaveBeenCalledExactlyOnceWith(MACHINE)
+    expect(onTurnSettled).toHaveBeenCalledExactlyOnceWith(MACHINE, [ref.path])
     expect(JSON.stringify(events)).not.toContain(connection.token)
     service.watch([])
   })

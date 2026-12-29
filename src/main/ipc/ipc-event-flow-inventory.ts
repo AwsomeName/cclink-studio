@@ -602,6 +602,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
   ...expandEventGroup({
     keys: ['changed', 'viewChanged', 'agentRequest', 'designFinished'],
     definitions: customCapabilityIpcEvents,
+    // ADR 0105 — local and remote ProjectRef, including the active workspace receipt for calls.
     owner: 'CustomCapability',
     definitionFile: 'src/shared/ipc/custom-capability.ts',
     definitionName: 'customCapabilityIpcEvents',

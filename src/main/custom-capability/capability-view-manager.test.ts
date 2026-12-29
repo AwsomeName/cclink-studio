@@ -1,3 +1,4 @@
+import { localWorkspaceRef } from '../../shared/workspace-ref'
 import { expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow, IpcMain } from 'electron'
@@ -81,22 +82,29 @@ it('mounts one or both slots only from trusted bytes, broadcasts selection and c
     user,
     new FileService({ getActiveWorkspace: () => root }),
   )
-  const views = new CapabilityViewManager(win, service, ipc as unknown as IpcMain, () => root)
+  const views = new CapabilityViewManager(win, service, ipc as unknown as IpcMain, () =>
+    localWorkspaceRef(root),
+  )
   try {
-    const item = await service.create(root, { name: 'Demo' })
-    expect(await views.mount(root, item.id, 'one')).toMatchObject({
+    const item = await service.create(localWorkspaceRef(root), { name: 'Demo' })
+    expect(await views.mount(localWorkspaceRef(root), item.id, 'one')).toMatchObject({
       main: 'ready',
       sidebar: 'default',
     })
     expect(ipc.urls).toHaveLength(1)
     views.unmount('one')
     await writeFile(join(root, item.definitionPath, 'sidebar.html'), 'hello')
-    await expect(views.mount(root, item.id, 'blocked')).rejects.toMatchObject({ code: 'denied' })
+    await expect(views.mount(localWorkspaceRef(root), item.id, 'blocked')).rejects.toMatchObject({
+      code: 'denied',
+    })
     expect(ipc.urls).toHaveLength(1)
-    const detail = await service.open(root, item.id)
-    await service.trust(root, item.id, { expectedHash: detail.hash })
-    await service.setSidebar(root, item.id, { expectedHash: detail.hash, enabled: true })
-    expect(await views.mount(root, item.id, 'both')).toMatchObject({
+    const detail = await service.open(localWorkspaceRef(root), item.id)
+    await service.trust(localWorkspaceRef(root), item.id, { expectedHash: detail.hash })
+    await service.setSidebar(localWorkspaceRef(root), item.id, {
+      expectedHash: detail.hash,
+      enabled: true,
+    })
+    expect(await views.mount(localWorkspaceRef(root), item.id, 'both')).toMatchObject({
       main: 'ready',
       sidebar: 'ready',
     })
@@ -117,7 +125,7 @@ it('mounts one or both slots only from trusted bytes, broadcasts selection and c
     win.webContents.emit('did-start-loading')
     expect(views.inspect('both')).toBeUndefined()
     expect(ipc.close).toHaveBeenCalledTimes(3)
-    expect((await views.mount(root, item.id, 'back'))?.state).toEqual({
+    expect((await views.mount(localWorkspaceRef(root), item.id, 'back'))?.state).toEqual({
       selection: { id: '1', title: 'row' },
     })
   } finally {

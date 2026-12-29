@@ -383,7 +383,8 @@ function normalizeTabsSnapshot(
     .filter(
       (tab, index, all) =>
         tab.type !== 'custom-capability' ||
-        ((workspaceRef ?? tab.workspaceRef)?.kind === 'local' &&
+        ((workspaceRef ?? tab.workspaceRef) &&
+          (workspaceRef ?? tab.workspaceRef)?.kind !== 'global' &&
           capabilityIdSchema.safeParse(tab.capabilityId).success &&
           all.findIndex((t) => t.type === tab.type && t.capabilityId === tab.capabilityId) ===
             index),
@@ -962,7 +963,11 @@ export const useTabStore = create<TabState>((set, get) => ({
         if (existing) return { activeTabId: existing.id }
       }
       if (type === 'custom-capability') {
-        if (!capabilityIdSchema.safeParse(capabilityId).success) return state
+        if (
+          resolvedWorkspaceRef.kind === 'global' ||
+          !capabilityIdSchema.safeParse(capabilityId).success
+        )
+          return state
         const existing = scoped.find((t) => t.type === type && t.capabilityId === capabilityId)
         if (existing) return { activeTabId: existing.id }
       }

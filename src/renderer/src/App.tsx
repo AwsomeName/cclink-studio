@@ -1040,7 +1040,7 @@ function MainLayout(): React.ReactElement {
                           chatHeader={
                             activeTab?.type === 'custom-capability' &&
                             activeTab.capabilityId &&
-                            activeWorkspaceRef.kind === 'local' ? (
+                            activeWorkspaceRef.kind !== 'global' ? (
                               <CapabilityAgentHeader id={activeTab.capabilityId} />
                             ) : inSettings ? (
                               <SettingsAgentBanner />

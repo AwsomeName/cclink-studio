@@ -4,7 +4,7 @@ import { persistWorkspaceSection } from '../../utils/workspace-state'
 import { droppedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   appendClosedBatch,
-  isLocalFileBatch,
+  isNonLocalBatchAllowed,
   normalizeRecentlyClosedSection,
   removeClosedEntries,
   serializeRecentlyClosed,
@@ -89,6 +89,10 @@ export function hydrateRecentlyClosedTabs(value: unknown, workspaceRef: Workspac
   const filtered =
     workspaceRef.kind === 'local'
       ? value
-      : serializeRecentlyClosed(normalizeRecentlyClosedSection(value).filter(isLocalFileBatch))
+      : serializeRecentlyClosed(
+          normalizeRecentlyClosedSection(value).filter((batch) =>
+            isNonLocalBatchAllowed(batch, workspaceRef.kind === 'remote'),
+          ),
+        )
   useRecentlyClosedStore.getState().hydrate(filtered, workspaceRefKey(workspaceRef))
 }

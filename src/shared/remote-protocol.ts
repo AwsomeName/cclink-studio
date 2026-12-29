@@ -145,6 +145,7 @@ export interface RemoteFileDeleteRequest extends RemoteMutationContext {
 export interface RemoteFileTreeResult {
   success: boolean
   tree?: CclinkTreeNode
+  truncated?: boolean
   /** Agent-owned opaque workspace identity returned by file_tree_response. */
   workspaceId?: string
   error?: string
@@ -173,6 +174,7 @@ export interface RemoteFileMutationResult {
 }
 
 export interface RemoteProvider {
+  readonly treeLimit?: number
   readGit?(
     request: import('./git').RemoteGitRequest,
     signal: AbortSignal,

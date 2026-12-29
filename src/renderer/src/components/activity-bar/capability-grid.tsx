@@ -22,7 +22,10 @@ import {
   moveCapability,
   type Placement,
 } from '../../stores/capability-layout'
-import { useCapabilities } from '../../features/custom-capability/custom-capability-store'
+import {
+  refreshCapabilityList,
+  useCapabilities,
+} from '../../features/custom-capability/custom-capability-store'
 import { CreateCapability } from './create-capability'
 import './capability-grid.css'
 
@@ -343,6 +346,17 @@ function Directory({
   const common = open && group(pinned, true),
     more = open && group(others, false)
   const warning = useCapabilities((s) => s.warning)
+  const remote = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'remote')
+  const canUseAgent = useCapabilities((s) => s.canUseAgent)
+  const activeRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const project =
+    activeRef.kind === 'remote'
+      ? canUseAgent
+        ? activeRef
+        : undefined
+      : root
+        ? { kind: 'local' as const, path: root }
+        : undefined
   const launch = (name: string) => {
     close()
     setCreate(name)
@@ -466,8 +480,8 @@ function Directory({
             </label>
             <button
               className="cap-new"
-              disabled={!root}
-              title={root ? '新建自定义能力' : '自定义能力仅限本地项目'}
+              disabled={!project}
+              title={project ? '新建自定义能力' : '当前连接没有可用的远端 Agent，无法新建能力'}
               onClick={() => launch('')}
             >
               <IconPlus size={14} />
@@ -502,14 +516,21 @@ function Directory({
             <div className="cap-current">当前未固定 · {current.label}</div>
           )}
           <div className="cap-list">
-            {note && <p className="remote-tools-note">{note}</p>}
-            {root && warning && <p role="alert">{warning}</p>}
+            {note && (
+              <p className="remote-tools-note">
+                {note}
+                {remote && (
+                  <button onClick={() => void refreshCapabilityList()}>刷新能力列表</button>
+                )}
+              </p>
+            )}
+            {warning && <p role="alert">{warning}</p>}
             {common}
             {more}
             {!common && !more && (
               <div className="cap-empty">
                 没有匹配的能力
-                {root && (
+                {project && (
                   <button className="cap-new" onClick={() => launch(query.trim().slice(0, 40))}>
                     新建「{query.trim().slice(0, 40)}」
                   </button>
@@ -531,9 +552,9 @@ function Directory({
           </footer>
         </div>
       </FloatingSurface>
-      {create !== null && root && (
+      {create !== null && project && (
         <CreateCapability
-          root={root}
+          root={project}
           initial={create}
           names={[home, ...entries].flatMap((e) => [e.label, e.short ?? e.label])}
           close={() => setCreate(null)}

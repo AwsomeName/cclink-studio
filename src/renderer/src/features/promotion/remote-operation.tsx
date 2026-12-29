@@ -8,9 +8,8 @@ import { topicPlanSchema, type TopicPlan } from '@shared/promotion-topics'
 import { writingIndexSchema } from '@shared/promotion-writing'
 import { assetMetadataSchema } from '@shared/promotion-assets'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
-import { useCclinkStore } from '../../stores/cclink-store'
-import { dispatch, observe, revealRemote, storageKey, type Receipt } from './remote-session'
+import { waitForRemote } from '../remote-session/remote-session-command'
+import { dispatch, revealRemote, storageKey, type Receipt } from './remote-session'
 import { remoteSource, digest } from './remote-data'
 import { notifyPromotionFiles } from './promotion-store'
 
@@ -93,37 +92,19 @@ async function monitor(ref: RemoteWorkspaceRef, key: string, item: Pending, chec
   const update = (message: string) => useStatus.setState({ [key]: message })
   if (item.failure) throw Error(item.failure)
   if (!item.session) throw Error('发送回执未知，请核对原会话，未重发')
-  const id = item.session
-  const reload = async () => {
-    if (ref.transport === 'codexhost')
-      await useCodexHostSessionStore.getState().loadSession(id, true)
-    else {
-      const s = useCclinkStore.getState()
-      if (!s.sessions.some((row) => row.id === id)) await s.loadSessions(ref)
+  await waitForRemote(
+    ref,
+    item,
+    () => {
       check()
-      await s.loadMessages(id, ref)
-    }
-  }
-  await reload()
-  let lastRead = Date.now()
-  while (true) {
-    check()
-    if (pending(key)?.marker !== item.marker) throw Error('核验已停止')
-    const state = observe(ref, item)
-    update(state.message)
-    if (state.failed) {
-      item.failure = state.message
+      if (pending(key)?.marker !== item.marker) throw Error('核验已停止')
+    },
+    update,
+    (message) => {
+      item.failure = message
       localStorage.setItem(key, JSON.stringify(item))
-      throw Error(state.message)
-    }
-    if (state.done) break
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    check()
-    if (Date.now() - lastRead > 8000) {
-      await reload()
-      lastRead = Date.now()
-    }
-  }
+    },
+  )
   await verifyRemote(ref, item.proofs)
   check()
   if (pending(key)?.marker !== item.marker) throw Error('核验已停止')

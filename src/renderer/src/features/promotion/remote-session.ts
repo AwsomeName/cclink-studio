@@ -1,21 +1,10 @@
-import { hostDraftSelection } from '../codexhost-workspace/draft-harness'
-import { useWorkspaceStore } from '../../stores/workspace-store'
-import { needsApproval } from '../cclink-remote/remote-control-state'
-import { findReplyableRemoteQuestion } from '../cclink-remote/remote-question-state'
 import { useWritingContext } from './writing-context'
-import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { useCclinkStore } from '../../stores/cclink-store'
-import { useUIStore } from '../../stores/ui-store'
-import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspacePersistenceStore } from '../../utils/workspace-state'
-import {
-  codexHostTabSession,
-  codexHostWorkspaceEntry,
-  enqueueCodexHostMessage,
-  useCodexHostSessionStore as host,
-} from '../codexhost-workspace/codexhost-session-store'
-
+import { useSettingsStore } from '../../stores/settings-store'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { selectRemote, dispatchRemote } from '../remote-session/remote-session-command'
+export { revealRemote, observe, type Receipt } from '../remote-session/remote-session-command'
 export function storageKey(ref: RemoteWorkspaceRef, scope: string) {
   return (
     'promotion:' +
@@ -28,55 +17,33 @@ export function storageKey(ref: RemoteWorkspaceRef, scope: string) {
     ])
   )
 }
-export function revealRemote(ref: RemoteWorkspaceRef, id: string | null) {
-  if (ref.transport === 'codexhost') host.getState().select(ref, id)
-  else useCclinkStore.getState().selectSession(id)
-  const ui = useUIStore.getState()
-  ui.setAgentPanelMode('right')
-  ui.showAgentChat()
-}
 
-export async function bindRemote(ref: RemoteWorkspaceRef, folder: string, current: () => boolean) {
+function target(ref: RemoteWorkspaceRef, folder: string) {
   const key = storageKey(ref, folder)
-  let id = localStorage.getItem(key)
-  if (ref.transport === 'codexhost') {
-    if (id) {
-      await host.getState().loadSession(id)
-      if (!codexHostTabSession(host.getState(), ref, id))
-        throw Error('稿件会话不可用，请核对连接或恢复会话')
-    }
-  } else {
-    const state = useCclinkStore.getState()
-    if (id && !state.sessions.some((s) => s.id === id)) await state.loadSessions(ref)
-    if (!current()) return
-    if (
-      id &&
-      !useCclinkStore
-        .getState()
-        .sessions.some(
-          (s) => s.id === id && s.status !== 'archived' && sessionMatchesRemoteWorkspace(s, ref),
-        )
-    )
-      throw Error('请恢复原稿件会话')
-    if (!id) {
-      const session = await state.createSession(ref, '宣发 · ' + folder.split('/').pop(), {
-        select: false,
-      })
-      if (!sessionMatchesRemoteWorkspace(session, ref)) throw Error('稿件会话不属于此项目')
-      id = session.id
-      localStorage.setItem(key, id)
-    }
-  }
-  if (current()) {
-    revealRemote(ref, id)
-    return id ?? ''
+  return {
+    id: localStorage.getItem(key),
+    name: '宣发 · ' + folder.split('/').pop(),
+    created: (id: string) => localStorage.setItem(key, id),
+    selected(id: string) {
+      const context = useWritingContext.getState()
+      if (context?.binding === key && !context.conversationId)
+        useWritingContext.setState({ conversationId: id })
+    },
+    async enableChat() {
+      const api = window.cclinkStudio.codexHostWorkspace
+      if (
+        useSettingsStore.getState().settings.permissionMode !== 'full' &&
+        !window.confirm('开启此主机的远程对话授权并发送本次宣发指令？')
+      )
+        throw Error('未开启远程对话')
+      const enabled = await api.setChatEnabled({ machineId: ref.endpointId, enabled: true })
+
+      if (!enabled.success) throw Error(enabled.error.message)
+    },
   }
 }
-
-export interface Receipt {
-  marker: string
-  session?: string
-  turn?: string
+export function bindRemote(ref: RemoteWorkspaceRef, folder: string, current: () => boolean) {
+  return selectRemote(ref, target(ref, folder), current)
 }
 export async function dispatch(
   ref: RemoteWorkspaceRef,
@@ -86,149 +53,5 @@ export async function dispatch(
   record: (id: string, turn?: string) => void,
   markSubmitted: () => void,
 ) {
-  const key = storageKey(ref, folder)
-  let id = localStorage.getItem(key)
-  check()
-  if (ref.transport === 'cclink') {
-    const session = await bindRemote(ref, folder, () => {
-      check()
-      return true
-    })
-    check()
-    if (!session) throw Error('未找到远程会话')
-    record(session)
-    const state = useCclinkStore.getState()
-    if (!state.submitRemoteAgentDraft(ref, session, false, text))
-      throw Error(useCclinkStore.getState().error || '远程会话未接受指令')
-    markSubmitted()
-    return
-  }
-  const store = host.getState()
-  if (!codexHostWorkspaceEntry(store, ref)?.data) await store.loadWorkspace(ref, true)
-  check()
-  const api = window.cclinkStudio.codexHostWorkspace
-  if (!codexHostWorkspaceEntry(host.getState(), ref)?.data?.chatEnabled) {
-    if (
-      useSettingsStore.getState().settings.permissionMode !== 'full' &&
-      !window.confirm('开启此主机的远程对话授权并发送本次宣发指令？')
-    )
-      throw Error('未开启远程对话')
-    const enabled = await api.setChatEnabled({ machineId: ref.endpointId, enabled: true })
-    check()
-    if (!enabled.success) throw Error(enabled.error.message)
-    await store.loadWorkspace(ref, true)
-    check()
-  }
-  if (!id) {
-    const workspaceKey = workspaceRefKey(ref)!
-    const choice = host.getState().draftHarness[workspaceKey]
-    const probe = await api.listSessions({ ref, probeHarnesses: true })
-    check()
-    if (choice !== host.getState().draftHarness[workspaceKey])
-      throw Error('远程算力位已切换，请重新确认')
-    const { harness, draftChoice, ready } = hostDraftSelection(
-      ref,
-      choice,
-      useWorkspaceStore.getState().generation,
-      probe.success
-        ? probe.value.harnesses
-        : codexHostWorkspaceEntry(host.getState(), ref)?.data?.harnesses,
-      {
-        orders: useSettingsStore.getState().settings.runtimeOrders,
-        connected: true,
-        probe: probe.success ? 'done' : 'failed',
-      },
-    )
-    if (!ready) throw Error('请先在项目会话面板选择并确认可用的远程算力位')
-    markSubmitted()
-    const result = await api.createSession({
-      ref,
-      harness,
-      ...(draftChoice?.model && { model: draftChoice.model }),
-      text,
-    })
-    if (
-      result.success &&
-      (result.value.workspacePath !== ref.path || result.value.machineId !== ref.endpointId)
-    )
-      throw Error('远程会话不属于当前项目，请核对发送结果')
-    id = result.success ? result.value.id : (result.error.createdSessionId ?? null)
-    if (id) {
-      record(id, result.success ? result.value.turnId : undefined)
-      check()
-      const context = useWritingContext.getState()
-      if (context?.binding === key && !context.conversationId)
-        useWritingContext.setState({ conversationId: id })
-      revealRemote(ref, id)
-      void store.loadWorkspace(ref, true)
-    }
-    if (!result.success) throw Error(result.error.message)
-    return
-  }
-  await store.loadSession(id)
-  check()
-  const latest = host.getState()
-  if (
-    !codexHostTabSession(latest, ref, id) ||
-    !latest.views[id] ||
-    latest.viewErrors[id] ||
-    latest.held[id] ||
-    latest.views[id].delivery?.state === 'unknown'
-  )
-    throw Error('远程会话不可用或有待核对的发送，请检查原会话')
-  record(id)
-  revealRemote(ref, id)
-  enqueueCodexHostMessage(id, text, [], latest.views[id], undefined, [])
-  markSubmitted()
-  await store.advance(id)
-}
-
-type Observation = { message: string; done?: boolean; failed?: boolean }
-export function observe(
-  ref: RemoteWorkspaceRef,
-  { marker, session: id, turn }: Receipt,
-): Observation {
-  if (!id) return { message: '等待远程会话回执' }
-  if (ref.transport === 'codexhost') {
-    const s = host.getState()
-    if (s.links[ref.endpointId] !== 'online' || s.viewErrors[id])
-      return { message: s.viewErrors[id] || '远程连接中断，等待重连核验' }
-    const view = s.views[id]
-    if (!view || !codexHostTabSession(s, ref, id)) return { message: '正在核对远程会话' }
-    const t = view.turns.find((row) =>
-      turn ? row.id === turn : row.items.some((i) => i.kind === 'user' && i.text.includes(marker)),
-    )
-    if (t?.state === 'completed') return { message: '正在回读核验', done: true }
-    if (t?.state === 'interrupted' || t?.state === 'failed')
-      return { message: t.error || '远程执行失败或中断', failed: true }
-    if (
-      view.interactions.length ||
-      t?.state === 'waiting-approval' ||
-      t?.state === 'waiting-question'
-    )
-      return { message: '等待审批或回答，请查看远程会话' }
-    if (s.held[id] || view.delivery?.state === 'unknown')
-      return { message: '指令是否已送达待核对，未重发' }
-    return { message: s.outboxes[id]?.pauseReason || (t ? '远程执行中' : '等待远程队列或回执') }
-  }
-  const s = useCclinkStore.getState()
-  const key = remoteAgentComposerKey(ref, id)
-  const q = s.remoteMessageQueues[key]
-  const session = s.sessions.find((row) => row.id === id && sessionMatchesRemoteWorkspace(row, ref))
-  if (s.realtime.state !== 'online' || q?.needsReconcile)
-    return { message: '远程连接中断，等待重连核验' }
-  const messages = s.messages[key] ?? []
-  const index = messages.findIndex((m) => m.type === 'user' && m.content.includes(marker))
-  if (index < 0) return { message: q?.pauseReason || s.error || '等待远程队列或回执' }
-  const after = messages.slice(index + 1)
-  if (after.some(needsApproval) || findReplyableRemoteQuestion(after))
-    return { message: '等待审批或回答，请查看远程会话' }
-  if (!session || session.status === 'archived')
-    return { message: '原会话暂不可用，请检查远端连接或恢复会话' }
-  if (q?.awaitingCompletion || q?.dispatchId || session.status !== 'idle')
-    return { message: '远程执行中' }
-  if (q?.lastTerminal === 'error' || after.some((m) => m.type === 'system' && m.remoteError))
-    return { failed: true, message: '远程执行失败，请查看会话' }
-  if (q?.lastTerminal === 'untracked') return { message: '远端执行结果未知，未重发' }
-  return { message: '正在回读核验', done: true }
+  return dispatchRemote(ref, target(ref, folder), text, check, record, markSubmitted)
 }

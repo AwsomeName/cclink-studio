@@ -6,7 +6,11 @@ import {
   capabilityEvents,
   type CustomCapabilityApiContract,
 } from '../shared/ipc/custom-capability'
+// Keep the entire workspaceRef on calls and validate it on every returned event.
 export const customCapabilityApi: CustomCapabilityApiContract = {
+  plan: (input) => invokeIpcContract(customCapabilityIpc.plan, input),
+  verify: (input) => invokeIpcContract(customCapabilityIpc.verify, input),
+  preview: (input) => invokeIpcContract(customCapabilityIpc.preview, input),
   list: (input) => invokeIpcContract(customCapabilityIpc.list, input),
   open: (input) => invokeIpcContract(customCapabilityIpc.open, input),
   create: (input) => invokeIpcContract(customCapabilityIpc.create, input),

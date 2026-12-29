@@ -1,3 +1,4 @@
+import { originalCapabilityPrompt } from '../../shared/custom-capability/capability-prompt'
 import {
   originalRemotePrompt,
   projectSuggestionText,
@@ -383,7 +384,7 @@ export function withTerminalContext(
 }
 
 function originalSessionPrompt(value: string) {
-  const base = originalRemotePrompt(value)
+  const base = originalCapabilityPrompt(originalRemotePrompt(value))
   if (!base.endsWith(terminalEnd)) return base
   const start = base.lastIndexOf(terminalHeader)
   if (start < 0) return base

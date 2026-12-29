@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { localWorkspaceRef } from '@shared/workspace-ref'
+import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { parseOpenFileRequest } from '@shared/ipc/eda'
 import type { TabType } from '../types'
 import { useAppPageStore } from './app-page-store'
@@ -98,6 +98,36 @@ describe('workspace isolation', () => {
     )
     expect(useTabStore.getState().tabs.filter((t) => t.type === item.type)).toHaveLength(1)
   })
+  it.each(['codexhost', 'cclink'] as const)(
+    'restores only the matching %s capability reference',
+    async (transport) => {
+      const ref = remoteWorkspaceRef(
+        { endpointId: 'host', workspaceId: 'opaque', path: '/demo' },
+        transport,
+      )
+      useWorkspaceStore.getState().commitActiveWorkspace(ref)
+      const store = useTabStore.getState()
+      const tab = {
+        id: 'cc',
+        type: 'custom-capability' as const,
+        workspaceRef: ref,
+        title: 'Demo',
+        icon: '◇',
+        capabilityId: 'demo',
+      }
+      store.hydrateFromWorkspaceState({ tabs: [tab], activeTabId: tab.id }, { workspaceRef: ref })
+      expect(useTabStore.getState().tabs).toContainEqual(expect.objectContaining(tab))
+      const { captureClosedTabEntry } =
+        await import('../features/tab-recovery/recently-closed-model')
+      expect(captureClosedTabEntry(tab, 0, undefined)?.snapshot?.capabilityId).toBe('demo')
+      expect(captureClosedTabEntry({ ...tab, type: 'frontend-hosting' }, 0, undefined)).toBeNull()
+      store.hydrateFromWorkspaceState(
+        { tabs: [tab], activeTabId: tab.id },
+        { workspaceRef: { ...ref, path: '/other' } },
+      )
+      expect(useTabStore.getState().tabs.some((t) => t.id === tab.id)).toBe(false)
+    },
+  )
   it.each(['wechat-inbox', 'agent-role', 'agent-profile'])(
     'drops retired %s without losing the remaining project tabs',
     (type) => {

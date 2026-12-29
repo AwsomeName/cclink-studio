@@ -1,3 +1,4 @@
+import { capabilityBinding } from '../../shared/custom-capability/capability-prompt'
 import { app, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -256,6 +257,7 @@ export function registerCclinkRemoteIpc(
           z
             .object({
               ref: cclinkRemoteRefSchema,
+              capability: capabilityBinding.optional(),
               name: z.string().trim().min(1).max(200).optional(),
             })
             .strict(),
@@ -263,7 +265,7 @@ export function registerCclinkRemoteIpc(
         .parse(args),
     ),
     guard,
-    (_event, input) => service.createSession(input.ref, input.name),
+    (_event, input) => service.createSession(input.ref, input.name, input.capability),
   )
   registerTrustedIpcContract(
     bindIpcParser(cclinkIpc.listMessages, (args) =>

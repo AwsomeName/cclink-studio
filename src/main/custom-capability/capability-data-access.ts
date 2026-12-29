@@ -19,20 +19,33 @@ export function changedPaths(before: Map<string, string>, after: Map<string, str
   )
 }
 
-export class CapabilityDataAccess {
-  constructor(
-    private project: ProjectRef,
-    private rules: DataRule[],
-    private files: FileService,
-    private current = project.assertCurrent,
-  ) {}
-
+export class DataScope {
+  constructor(protected rules: DataRule[]) {}
   allows(path: string, write = false) {
     return (
       this.rules.some(
         (rule) => (!write || rule.access === 'readwrite') && matchesDataRule(rule.path, path),
       ) && !findSensitiveFiles([path]).length
     )
+  }
+
+  requested(pattern?: string) {
+    const rules =
+      pattern && this.allows(pattern)
+        ? [{ path: pattern }]
+        : this.rules.filter((rule) => pattern === undefined || rule.path === pattern)
+    if (pattern && !rules.length) throw new CapabilityError('denied')
+    return rules
+  }
+}
+export class CapabilityDataAccess extends DataScope {
+  constructor(
+    private project: ProjectRef,
+    rules: DataRule[],
+    private files: FileService,
+    private current = project.assertCurrent,
+  ) {
+    super(rules)
   }
 
   private async target(path: string, write = false) {
@@ -96,11 +109,7 @@ export class CapabilityDataAccess {
 
   async list(pattern?: string) {
     this.current()
-    const rules =
-      pattern && this.allows(pattern)
-        ? [{ path: pattern }]
-        : this.rules.filter((rule) => pattern === undefined || rule.path === pattern)
-    if (pattern && !rules.length) throw new CapabilityError('denied')
+    const rules = this.requested(pattern)
     const files: { path: string; size: number; modifiedAt: string }[] = []
     const seen = new Set<string>()
     const add = async (path: string) => {

@@ -1,3 +1,8 @@
+import {
+  originalCapabilityPrompt,
+  type CapabilityBinding,
+  type RemoteCapabilityContextPort,
+} from '../../shared/custom-capability/capability-prompt'
 import { isDeepStrictEqual } from 'node:util'
 import {
   prepareRemotePrompt,
@@ -183,6 +188,7 @@ export class CclinkRemoteService implements RemoteProvider {
     )
   }
   terminalMounts?: import('../terminal/terminal-mounts').TerminalMounts
+  readonly treeLimit = 500
   readonly transport = 'cclink' as const
   private readonly requestRouter = new CclinkRequestRouter()
   private timTransport: TimTransport | null = null
@@ -242,6 +248,7 @@ export class CclinkRemoteService implements RemoteProvider {
         }),
       ),
     private readonly promptSuggestion?: RemoteSuggestionSource,
+    private readonly customCapabilities?: RemoteCapabilityContextPort,
   ) {
     this.requestRouter.onProtocolEvent((event) => {
       void this.handleProtocolMessage(event.serverId, event.message)
@@ -689,12 +696,20 @@ export class CclinkRemoteService implements RemoteProvider {
     return next
   }
 
-  async createSession(ref: RemoteWorkspaceRef, name?: string): Promise<CclinkRemoteSession> {
+  async createSession(
+    ref: RemoteWorkspaceRef,
+    name?: string,
+    capability?: CapabilityBinding,
+  ): Promise<CclinkRemoteSession> {
     this.assertHistoryRecovered(ref.endpointId)
     await this.requireOnline()
     await this.requireCapability(ref, 'agent.session')
     const validation = this.validateWorkspace(ref, ref.path)
     if (validation) throw new Error(validation.error || '远程工作空间不可用')
+    if (capability && !this.customCapabilities) throw Error('当前会话无法绑定能力')
+    const binding = capability
+      ? await this.customCapabilities!.captureBinding(ref, capability)
+      : undefined
     const sessionId = `sess-${randomUUID()}`
     const requestId = randomUUID()
     let response: CclinkSessionResponseMessage
@@ -719,6 +734,7 @@ export class CclinkRemoteService implements RemoteProvider {
       throw error
     }
     assertSessionBinding(response, ref, sessionId)
+    await binding?.commit(sessionId)
     const now = nowSeconds()
     const session: CclinkRemoteSession = {
       id: sessionId,
@@ -826,6 +842,9 @@ export class CclinkRemoteService implements RemoteProvider {
       if (Buffer.byteLength(normalized, 'utf8') > 8 * 1024) {
         return { success: false, error: '单条远程消息不能超过 8 KiB，请拆分后发送' }
       }
+      const withCapability = this.customCapabilities
+        ? await this.customCapabilities.remotePrompt(ref, sessionId, normalized)
+        : normalized
       const imageUrls: string[] = []
       if (images.length > 0) {
         if (!imageUploadId) return { success: false, error: '远程图片消息缺少上传任务 ID' }
@@ -888,7 +907,7 @@ export class CclinkRemoteService implements RemoteProvider {
       })
       const userId = `remote-user-${requestId}`
       const prompt = prepareRemotePrompt(
-        normalized,
+        withCapability,
         this.promptSuggestion,
         sessionId,
         workspaceRefKey(ref)!,
@@ -2587,7 +2606,7 @@ export class CclinkRemoteService implements RemoteProvider {
           type: 'user',
           id: `remote-user-${event.request_id || randomUUID()}`,
           content:
-            originalRemotePrompt(event.content || '') ||
+            originalCapabilityPrompt(originalRemotePrompt(event.content || '')) ||
             (images.length > 0 ? `图片消息（${images.length} 张）` : ''),
           timestamp: nowSeconds(),
           ...(images.length > 0 ? { images } : {}),
@@ -3782,7 +3801,7 @@ export class CclinkRemoteService implements RemoteProvider {
           depth: Math.min(Math.max(depth, 0), 3),
           file_scope: 'server',
           cursor: 0,
-          limit: 500,
+          limit: this.treeLimit,
         } as import('../../shared/cclink').CclinkProtocolMessage,
         ['file_tree_response'],
       )) as CclinkFileTreeResponseMessage

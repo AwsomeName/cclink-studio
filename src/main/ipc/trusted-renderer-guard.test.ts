@@ -285,3 +285,37 @@ describe('isAllowedMainRendererUrl', () => {
 function assertNever(): never {
   throw new Error('blocked')
 }
+
+it('binds capability calls to the foreground generation and the full project ref', async () => {
+  const { customCapabilityIpcContracts: contracts } =
+    await import('../../shared/ipc/custom-capability-contract')
+  const ref = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'host',
+    workspaceId: 'id',
+    path: '/root',
+  } as const
+  const guard = {
+    assert: vi.fn(),
+    isTrusted: () => true,
+    workspaceActivation: () => ({ ref, workspacePath: null, generation: 4 }),
+  }
+  const run = vi.fn()
+  registerTrustedIpcContract(contracts.list, guard, run)
+  const invoke = mockIpcMain.handle.mock.calls.at(-1)![1]
+  for (const patch of [
+    { kind: 'global' },
+    { path: '/other' },
+    { workspaceId: 'other' },
+    { endpointId: 'other' },
+    { transport: 'cclink' },
+  ])
+    expect(() => invoke({}, 4, { workspaceRef: { ...ref, ...patch } })).toThrow()
+  expect(() => invoke({}, 4, { workspaceRef: { kind: 'global' } })).toThrow()
+  expect(() => invoke({}, 4, { workspacePath: ref.path })).toThrow()
+  expect(() => invoke({}, 3, { workspaceRef: ref })).toThrow()
+  expect(run).not.toHaveBeenCalled()
+  await invoke({}, 4, { workspaceRef: ref })
+  expect(run).toHaveBeenCalledOnce()
+})

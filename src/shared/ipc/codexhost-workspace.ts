@@ -1,3 +1,4 @@
+import type { CapabilityBinding } from '../custom-capability/capability-prompt'
 import type { AgentModelCatalog } from '../agent-model'
 import type { AgentSupplementInput } from '../agent-protocol'
 import type { RemoteCloneInput, RemoteCloneOptions } from '../git/remote-clone'
@@ -126,6 +127,7 @@ export interface CodexHostWorkspaceApiContract {
     sessionId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary[]>>
   createSession(input: {
+    capability?: CapabilityBinding
     purpose?: 'create-home'
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness

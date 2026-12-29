@@ -471,6 +471,7 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     preloadFiles: ['src/preload/bot-supervisor-api.ts'],
   }),
   ...expandInvokeGroup({
+    // ADR 0105 — local and remote ProjectRef, including the active workspace receipt for calls.
     owner: 'CustomCapability',
     definitionFile: 'src/shared/ipc/custom-capability.ts',
     definitionName: 'customCapabilityIpc',

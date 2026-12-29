@@ -34,8 +34,8 @@ export function hostTerminalTarget(
   workspaceRef: RemoteWorkspaceRef,
   conversationId: string | null,
   isCurrent: () => boolean,
+  scopeKey = codexHostDraftKey(workspaceRef, conversationId),
 ) {
-  const scopeKey = codexHostDraftKey(workspaceRef, conversationId)
   const entry = codexHostWorkspaceEntry(get(), workspaceRef)
   const reason = () => {
     const state = get()
@@ -94,7 +94,8 @@ export function hostTabMounts(
   return Object.entries(state.terminalMounts).flatMap(([conversationId, items]) => {
     if (!items.some((item) => item.id === resourceId && item.ref.terminalMount)) return []
     const session = codexHostTabSession(state, ref, conversationId)
-    if (conversationId !== draft && !session) return []
+    if (conversationId !== draft && !conversationId.startsWith(draft + ':capability:') && !session)
+      return []
     return [{ conversationId, title: session?.title || '新会话', resourceIds: [resourceId] }]
   })
 }

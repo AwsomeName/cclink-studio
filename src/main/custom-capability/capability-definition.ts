@@ -143,6 +143,20 @@ export async function readDefinitionBytes(dir: string) {
   throw new CapabilityError('conflict', 'changing')
 }
 
+export function parseManifest(content: string, id: string) {
+  let json
+  try {
+    json = JSON.parse(content)
+  } catch {
+    throw new CapabilityError('invalid', '清单无法读取')
+  }
+  if (json?.schemaVersion !== undefined && json.schemaVersion !== 1)
+    throw new CapabilityError('invalid', '需要更新 Studio')
+  const result = capabilityManifest.safeParse(json)
+  if (!result.success || result.data.id !== id)
+    throw new CapabilityError('invalid', '清单无效或 ID 与目录不符')
+  return result.data
+}
 export function parseDefinition(bytes: DefinitionBytes, id: string) {
   return { ...bytes, ...parseDefinitionContents(bytes.files, id) }
 }
@@ -153,18 +167,7 @@ export function parseDefinitionContents(files: DefinitionFiles, id: string) {
     if (!value?.trim()) throw new CapabilityError('invalid', name + ' 缺失或为空')
     return value
   }
-  let json
-  try {
-    json = JSON.parse(text('capability.json'))
-  } catch {
-    throw new CapabilityError('invalid', '清单无法读取')
-  }
-  if (json?.schemaVersion !== undefined && json.schemaVersion !== 1)
-    throw new CapabilityError('invalid', '需要更新 Studio')
-  const result = capabilityManifest.safeParse(json)
-  if (!result.success || result.data.id !== id)
-    throw new CapabilityError('invalid', '清单无效或 ID 与目录不符')
-  const manifest = result.data
+  const manifest = parseManifest(text('capability.json'), id)
   const instructions = text('instructions.md')
   text('main.html')
   if (files.has('sidebar.html')) text('sidebar.html')
