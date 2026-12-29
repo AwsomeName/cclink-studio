@@ -608,7 +608,9 @@ export function codexHostActivityBadge(
   link: CodexHostLinkState,
 ): '待确认' | '运行中' | '新完成' | null {
   if (!activity || activity.removed) return null
-  if (link === 'online') {
+  // A read-only recheck keeps the event stream, so what is running is still known. Dropping the
+  // badges for that moment would fold and reopen every group in the list.
+  if (hasCodexHostStream(link)) {
     if (
       activity.waiting ||
       activity.state === 'waiting-approval' ||

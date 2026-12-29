@@ -24,6 +24,8 @@ export const useSessionGroupExpansion = create<{
   expanded: Record<string, boolean>
   moved?: string
   markMoved: (key: string) => void
+  /** Opened because a task needed attention. Stays open when it ends, so rows do not jump. */
+  autoOpened: Record<string, true>
   lastSide?: string
   lastTab?: string
   setExpanded: (key: string, value: boolean) => void
@@ -37,6 +39,7 @@ export const useSessionGroupExpansion = create<{
       1200,
     )
   },
+  autoOpened: {},
   setExpanded: (key, value) => set((state) => ({ expanded: { ...state.expanded, [key]: value } })),
 }))
 
@@ -202,12 +205,20 @@ export function SessionGroupView<T extends SessionNode>({
   const chosen = useSessionGroupExpansion((state) =>
     Object.hasOwn(state.expanded, root.key) ? state.expanded[root.key] : undefined,
   )
+  const autoOpened = useSessionGroupExpansion((state) => Object.hasOwn(state.autoOpened, root.key))
+  const opens = chosen === undefined && opensByDefault(group)
+  useLayoutEffect(() => {
+    if (opens && !autoOpened)
+      useSessionGroupExpansion.setState((state) => ({
+        autoOpened: { ...state.autoOpened, [root.key]: true },
+      }))
+  }, [opens, autoOpened, root.key])
   const own = relationSlots(root)
   if (!children.length) {
     const row = render(root, own)
     return isRoot ? <>{row}</> : <div className="session-node-leaf">{row}</div>
   }
-  const shown = open || (chosen ?? opensByDefault(group))
+  const shown = open || (chosen ?? (opens || autoOpened))
   const toggle = () => useSessionGroupExpansion.getState().setExpanded(root.key, !shown)
   const { badge, text, detail } = delegationSummary(children)
   const Icon = shown ? IconChevronDown : IconChevronRight

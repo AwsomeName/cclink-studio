@@ -789,6 +789,37 @@ it('forces only matching descendants open and restores the original folds on cle
   expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ one: false, task: false })
 })
 
+it('keeps auto-opened tasks in place when a run ends or the connection is rechecked', async () => {
+  const store = mountNestedDock()
+  const machine = hostWorkspace.endpointId
+  const run = (state: 'running' | 'completed') =>
+    act(() =>
+      store.setState({
+        activities: { task: { state, turnId: 't', waiting: false, preview: '' } },
+      }),
+    )
+  const link = (state: 'online' | 'checking' | 'reconnecting') =>
+    act(() => store.setState({ links: { [machine]: state } }))
+  const task = () => bySelector('.depth-1 [data-conversation-id="task"]')
+  const running = () => host.querySelectorAll('.depth-1 .dock-track.running').length
+  link('online')
+  expect(host.querySelector('.depth-1')).toBeNull()
+  run('running')
+  expect(task()).toBeTruthy()
+  link('checking')
+  expect(running()).toBe(1)
+  link('reconnecting')
+  expect(running()).toBe(0)
+  expect(task()).toBeTruthy()
+  link('online')
+  run('completed')
+  expect(task()).toBeTruthy()
+  // Folding by hand still wins, also over a later run.
+  await click('.session-group-caret')
+  run('running')
+  expect(host.querySelector('.depth-1')).toBeNull()
+})
+
 it('walks visible nested rows by keyboard and skips collapsed descendants', async () => {
   mountNestedDock()
   await click('.session-group-caret')
