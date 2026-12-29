@@ -1,5 +1,6 @@
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
 import { createHostsRuntime } from '../hosts/hosts-runtime'
+import { createLocalCaptureRuntime } from '../local-capture/local-capture-runtime'
 import { createDesktopRuntime } from '../remote-desktop/desktop-runtime'
 import { createLocalTtsRuntime } from '../local-tts/local-tts-runtime'
 import { createVoiceInputRuntime } from '../voice-input/voice-input-runtime'
@@ -60,6 +61,7 @@ export function createRuntimeServiceRegistry(
   registry.register(createLocalTtsRuntime(runtime))
   registry.register(createVoiceInputRuntime(runtime))
   registry.register(createDesktopRuntime(runtime))
+  registry.register(createLocalCaptureRuntime(runtime))
   registry.register({
     name: 'automation-runtime',
     start: () => bootstrapAutomationRuntime(runtime),

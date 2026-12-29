@@ -137,6 +137,7 @@ function startMainApplication(): void {
   }
 
   installMediaPermissionPolicy(app, {
+    allowDisplayCapture: (id) => runtime.captureTicket.allowed(id),
     mainWebContentsId: () => {
       const window = runtime.mainWindow
       return window && !window.isDestroyed() ? window.webContents.id : null

@@ -1510,3 +1510,47 @@ it.each([true, false])(
     }
   },
 )
+
+it('round trips desktop preferences, stripping handles and malformed references', () => {
+  const store = useTabStore.getState()
+  store.openTab({ type: 'remote-desktop', title: '桌面', icon: '🖥', desktopMode: 'local-capture' })
+  const tab = store.getActiveTab()!
+  expect(tab.desktopMode).toBe('local-capture')
+  store.setDesktopCapture(tab.id, 'Example', {
+    kind: 'window',
+    appName: ' Edit ',
+    title: ' Example ',
+  })
+  store.setDesktopMode(tab.id, 'vnc')
+  const saved = store.getActiveTab()!
+  const hint = {
+    ...saved.desktopCapture,
+    appName: ' ' + 'a'.repeat(220),
+    id: 'window:9:0',
+    pid: 42,
+  }
+  store.hydrateFromWorkspaceState({
+    tabs: [
+      { ...saved, desktopCapture: hint },
+      { ...saved, id: 'bad', desktopMode: 'other', desktopCapture: { ...hint, title: ' ' } },
+      { ...saved, id: 'editor', type: 'editor' },
+      { ...saved, id: 'invalid', desktopCapture: { ...hint, kind: 'app' } },
+    ],
+    activeTabId: tab.id,
+  })
+  expect(store.getActiveTab()).toMatchObject({
+    desktopMode: 'vnc',
+    desktopCapture: { kind: 'window', title: 'Example' },
+  })
+  expect(store.getActiveTab()?.desktopCapture).toEqual({
+    kind: 'window',
+    title: 'Example',
+    appName: 'a'.repeat(200),
+  })
+  for (const id of ['bad', 'editor', 'invalid']) {
+    const other = useTabStore.getState().tabs.find((t) => t.id === id)
+    expect(other).toBeDefined()
+    expect(other?.desktopCapture).toBeUndefined()
+    if (id !== 'invalid') expect(other?.desktopMode).toBeUndefined()
+  }
+})

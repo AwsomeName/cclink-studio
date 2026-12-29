@@ -46,3 +46,14 @@ describe('media permission policy', () => {
     expect(check?.({ id: 12 }, 'media', '', { mediaType: 'audio' })).toBe(false)
   })
 })
+
+it('only allows explicit empty media types for a ticketed workbench', () => {
+  const allow = vi.fn(() => true)
+  expect(decideMediaRequest(7, 7, { mediaTypes: [] })).toBe(false)
+  expect(decideMediaRequest(8, 7, { mediaTypes: [] }, allow)).toBe(false)
+  expect(decideMediaRequest(7, 7, {}, allow)).toBe(false)
+  expect(decideMediaRequest(7, 7, { mediaTypes: ['video'] }, allow)).toBe(false)
+  expect(decideMediaRequest(7, 7, { mediaTypes: ['audio', 'video'] }, allow)).toBe(false)
+  expect(decideMediaRequest(7, 7, { mediaTypes: [] }, allow)).toBe(true)
+  expect(allow).toHaveBeenCalledExactlyOnceWith(7)
+})

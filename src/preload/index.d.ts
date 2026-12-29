@@ -53,6 +53,7 @@ import type {
 } from '../shared/ipc/workbench-window'
 
 export interface CCLinkStudioAPI {
+  localCapture: import('../shared/ipc/local-capture').LocalCaptureApi
   remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
   hosts: import('../shared/ipc/hosts').HostsApi
   localTts: import('../shared/local-tts').LocalTtsApi

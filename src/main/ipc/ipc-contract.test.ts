@@ -1,3 +1,4 @@
+import { localCaptureIpc } from '../../shared/ipc/local-capture'
 import { workbenchWindowIpc } from '../../shared/ipc/workbench-window'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
@@ -1523,3 +1524,26 @@ function captureError(action: () => unknown): unknown {
   }
   throw new Error('Expected action to throw')
 }
+
+it('bounds local capture requests and isolates the auxiliary preload', () => {
+  for (const contract of [
+    localCaptureIpc.prepare,
+    localCaptureIpc.sourceVisible,
+    localCaptureIpc.focusWindow,
+  ]) {
+    expect(contract.parseArgs(['window:123:0'])).toEqual(['window:123:0'])
+    for (const args of [
+      [],
+      ['window:1:0', 1],
+      ['window:1:0;exit'],
+      ['window:-1:0'],
+      ['window:111111111111111111111:0'],
+    ])
+      expect(() => contract.parseArgs(args)).toThrow()
+  }
+  expect(() => localCaptureIpc.focusWindow.parseArgs(['screen:1:0'])).toThrow()
+  expect(() => localCaptureIpc.cancel.parseArgs(['x'])).toThrow()
+  expect(localCaptureIpc.prepare.parseArgs(['screen:1:0'])).toEqual(['screen:1:0'])
+  expect(readFileSync('src/preload/auxiliary.ts', 'utf8')).not.toMatch(/localCapture|local-capture/)
+  expect(ipcInvokeContractInventory.filter((item) => item.owner === 'LocalCapture')).toHaveLength(7)
+})

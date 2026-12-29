@@ -1,3 +1,5 @@
+import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
+import { LocalDesktopLaunchButton } from '../../features/remote-desktop/DesktopLaunchButton'
 import { hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
 import { create } from 'zustand'
 import { useUIStore } from '../../stores/ui-store'
@@ -91,8 +93,8 @@ interface TabBarProps {
   browserControlsSlotRef?: (element: HTMLDivElement | null) => void
   /** 正在标签行内编辑网址：挂载点加宽，标签区让出空间。 */
   browserControlsEditing?: boolean
-  /** 仅远程项目最右侧的标签栏显示桌面入口。 */
-  showRemoteDesktop?: boolean
+  /** 分栏时仅最右侧显示常驻桌面入口，两侧的「＋」菜单都按工作空间选择模式。 */
+  desktopEntry?: 'local' | 'remote' | null
   /** 是否在切页栏显示「＋」新建按钮（分栏时每组都显示）。 */
   showCreateActions?: boolean
   /** 点击该组「＋」前先聚焦该组，确保新标签落在本组。 */
@@ -130,7 +132,7 @@ export function TabBar({
   folded,
   browserControlsSlotRef,
   browserControlsEditing = false,
-  showRemoteDesktop,
+  desktopEntry,
   showCreateActions = true,
   onFocusGroup,
   groupActions,
@@ -140,7 +142,8 @@ export function TabBar({
   onDropOutsideTabs,
 }: TabBarProps): React.ReactElement {
   const setAgentMode = useUIStore((state) => state.setAgentPanelMode)
-  const hostId = useTabStore((state) => hostIdFromScope(state.tabScope))
+  const tabScope = useTabStore((state) => state.tabScope)
+  const hostId = hostIdFromScope(tabScope)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const layout = inactive ? undefined : activeTab?.workbenchLayout
   useEffect(() => {
@@ -274,7 +277,7 @@ export function TabBar({
     Math.floor(
       (shellWidth -
         (hostId && showCreateActions ? (compactDesktop ? 76 : 420) : 0) -
-        (showRemoteDesktop ? (compactDesktop ? 32 : 92) : 0) -
+        (desktopEntry ? (compactDesktop ? 32 : desktopEntry === 'local' ? 64 : 92) : 0) -
         (detachedTabs.length ? detachedButtonWidth : 0) -
         (ordinary.length ? 170 : 36)) /
         40,
@@ -774,7 +777,14 @@ export function TabBar({
             onActivate={onActivate}
             onClose={onClose}
           />
-          {showRemoteDesktop && workspaceRef.kind === 'remote' && (
+          {desktopEntry === 'local' && (
+            <LocalDesktopLaunchButton
+              workspaceRef={workspaceRef}
+              compact={compactDesktop}
+              onFocusGroup={onFocusGroup}
+            />
+          )}
+          {desktopEntry === 'remote' && workspaceRef.kind === 'remote' && (
             <RemoteDesktopLaunchButton
               key={workspaceRefKey(workspaceRef)}
               target={projectDesktopTarget(workspaceRef)}
@@ -793,6 +803,7 @@ export function TabBar({
           {showCreateActions && hostId === undefined && (
             <div className="tab-strip-plus">
               <TabCreateMenu
+                localDesktop={supportsLocalCapture({ workspaceRef, tabScope })}
                 onNewBrowser={onNewBrowser}
                 onNewDocument={onNewDocument}
                 onOpenLocalFile={onOpenLocalFile}

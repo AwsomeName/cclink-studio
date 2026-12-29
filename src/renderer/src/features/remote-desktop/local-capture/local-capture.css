@@ -1,0 +1,237 @@
+.local-capture,
+.capture-picker {
+  font-size: 13px;
+}
+.capture-picker {
+  padding: 16px 20px;
+  overflow: auto;
+}
+.capture-tools,
+.capture-last,
+.capture-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.capture-tools {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.capture-tools input {
+  min-width: 0;
+  margin-left: auto;
+}
+.capture-last {
+  justify-content: space-between;
+  background: var(--bg-secondary);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.capture-last button {
+  flex: none;
+}
+.capture-picker h3 {
+  font-size: 13px;
+  margin: 18px 0 10px;
+}
+.capture-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.capture-grid button.capture-source {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  border-radius: 8px;
+  overflow: hidden;
+  color: inherit;
+  cursor: pointer;
+}
+.capture-grid button.capture-source:hover,
+.capture-grid button.capture-source[aria-pressed='true'] {
+  border-color: var(--accent-color, #3589d5);
+}
+.capture-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  background: #191b20;
+  color: #a2abba;
+}
+.capture-thumb img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.capture-thumb small {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: #111c;
+  color: #fff;
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+.capture-info {
+  padding: 9px;
+}
+.capture-info > div {
+  min-width: 0;
+  flex: 1;
+}
+.capture-info img {
+  width: 24px;
+  height: 24px;
+}
+.capture-info strong,
+.capture-info small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.capture-info strong {
+  font-weight: 500;
+  font-size: 13px;
+}
+.capture-info small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.capture-state {
+  max-width: 510px;
+  margin: auto;
+  padding: 24px;
+  line-height: 1.7;
+}
+.capture-state h2 {
+  font-size: 17px;
+}
+.capture-state button {
+  margin: 4px;
+}
+.capture-state p,
+.capture-state ol,
+.capture-picker p {
+  color: var(--text-secondary);
+}
+.local-capture [role='alert'] {
+  color: var(--color-error, #e5534b);
+  margin: 12px 20px 0;
+}
+.capture-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #111;
+  outline: none;
+}
+.capture-stage video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  flex: none;
+}
+.capture-warning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--status-warning, #d29922) 12%, var(--bg-workbench));
+}
+.capture-warning button {
+  padding: 3px 6px;
+}
+.capture-stage video:not([hidden]) {
+  display: block;
+  margin: auto;
+  max-width: none;
+  max-height: none;
+}
+.capture-stage:not([hidden]) {
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+}
+.remote-desktop-menu:has(.capture-popover) {
+  overflow: auto;
+}
+.remote-desktop-menu .capture-popover {
+  max-height: 42vh;
+}
+.capture-popover {
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 94vw);
+  max-height: min(560px, 75vh);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  box-shadow: 0 8px 24px #0003;
+  overflow: auto;
+}
+.capture-popover .capture-picker {
+  padding: 10px;
+  min-height: 100px;
+}
+.capture-popover .capture-tools {
+  margin: 0;
+}
+.capture-popover input,
+.capture-popover button {
+  font: inherit;
+  background: var(--bg-workbench);
+  color: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+.capture-popover input {
+  flex: 1;
+}
+.capture-popover .capture-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.capture-popover .capture-source {
+  display: flex;
+  align-items: center;
+}
+.capture-popover .capture-thumb {
+  width: 70px;
+  flex: none;
+  font-size: 11px;
+}
+.capture-popover .capture-info {
+  min-width: 0;
+  flex: 1;
+}
+.capture-popover .capture-info img {
+  display: none;
+}
+.capture-popover button {
+  cursor: pointer;
+}
+.capture-popover button:hover {
+  background: var(--bg-hover);
+}
+.capture-popover footer {
+  display: flex;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--border-color);
+}
+.capture-popover footer button {
+  flex: 1;
+}

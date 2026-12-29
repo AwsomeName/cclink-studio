@@ -80,6 +80,7 @@ it('projects live and interrupted states and refreshes after connection', async 
   ] as const) {
     await act(async () =>
       useDesktopSessionStore.getState().publish('t', {
+        mode: 'vnc',
         phase,
         interrupted: phase === 'ended',
         endpoint: 'mini.local:5900',

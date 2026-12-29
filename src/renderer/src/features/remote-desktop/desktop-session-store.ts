@@ -1,3 +1,4 @@
+import type { CaptureSource } from '@shared/ipc/local-capture'
 import type { RemoteDesktopDevice } from '@shared/ipc/remote-desktop'
 import { create } from 'zustand'
 import type { DisplayPreference, RemoteDisplay } from './desktop-displays'
@@ -5,13 +6,15 @@ import type { DisplayPreference, RemoteDisplay } from './desktop-displays'
 export type DesktopPhase = 'idle' | 'connecting' | 'credentials' | 'connected' | 'ended'
 
 /**
- * Read-only projection of a remote desktop Tab's live connection. The Tab component is the
+ * Read-only projection of the mounted VNC or local capture session. The Tab component is the
  * single writer; the status bar and tab bar only read it and send commands through the Tab's
  * registered controller. Nothing here is persisted.
  */
 export type PointerSize = 'remote' | 'large' | 'extra-large'
 
 export interface DesktopSessionView {
+  mode: 'vnc' | 'local-capture'
+  capture?: { kind: 'display' | 'window'; canFocus: boolean; focusing: boolean }
   phase: DesktopPhase
   deviceName: string
   endpoint: string
@@ -28,8 +31,13 @@ export interface DesktopSessionView {
 export interface DesktopSessionController {
   setView(view: 'fit' | 'original'): void
   setFullscreen(fullscreen: boolean): void
-  setPointerSize(size: PointerSize): void
-  setDisplay(display: DisplayPreference): void
+  currentSourceId?(): string | undefined
+  focusSource?(): void
+  openPicker?(): void
+  startCapture?(source: CaptureSource): void
+  switchToVnc?(): void
+  setPointerSize?(size: PointerSize): void
+  setDisplay?(display: DisplayPreference): void
   hostLookupFailed?(): void
   reconnect(): void
   disconnect(): void
@@ -70,6 +78,10 @@ export const useDesktopSessionStore = create<DesktopSessionState>((set, get) => 
       const current = state.sessions[tabId]
       if (
         current &&
+        current.mode === view.mode &&
+        current.capture?.kind === view.capture?.kind &&
+        current.capture?.canFocus === view.capture?.canFocus &&
+        current.capture?.focusing === view.capture?.focusing &&
         current.phase === view.phase &&
         current.deviceName === view.deviceName &&
         current.endpoint === view.endpoint &&
@@ -106,6 +118,14 @@ export function isDesktopSessionLive(view: DesktopSessionView | undefined): bool
 }
 
 export function desktopStatusLabel(view: DesktopSessionView): string {
+  if (view.mode === 'local-capture')
+    return view.phase === 'connected'
+      ? '预览中'
+      : view.phase === 'connecting'
+        ? '正在打开'
+        : view.interrupted
+          ? '已中断'
+          : '已停止'
   switch (view.phase) {
     case 'connected':
       return '已连接'

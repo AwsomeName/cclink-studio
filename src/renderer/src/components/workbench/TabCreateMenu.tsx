@@ -25,6 +25,7 @@ import { RecentlyClosedMenu } from './RecentlyClosedMenu'
 export interface TabCreateHandlers {
   onNewDocument: () => void
   onNewBrowser: () => void
+  localDesktop?: boolean
   onNewDesktop: () => void
   onOpenLocalFile: () => void
   onBrowseLocalFolder: () => void
@@ -61,6 +62,7 @@ function resolveCommandAvailability(
 export function TabCreateMenu({
   onNewDocument,
   onNewBrowser,
+  localDesktop,
   onNewDesktop,
   onOpenLocalFile,
   onBrowseLocalFolder,
@@ -156,7 +158,8 @@ export function TabCreateMenu({
     },
     {
       id: 'desktop',
-      label: '远程桌面',
+      label: localDesktop ? '桌面 / 屏幕预览' : '远程桌面',
+      subtitle: localDesktop ? '本机 / VNC' : undefined,
       icon: <IconMonitor size={15} />,
       shortcut: newDesktopShortcut,
       enabled: desktopAvailability.enabled,

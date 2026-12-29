@@ -41,6 +41,7 @@ function createView(patch: Partial<DesktopSessionView> = {}): DesktopSessionView
     fullscreen: false,
     pointerSize: 'remote',
     displays: [],
+    mode: 'vnc',
     shownDisplay: null,
     ...patch,
   }
@@ -142,4 +143,20 @@ describe('RemoteDesktopPageBar', () => {
     expect(html).toContain('重新连接')
     expectEveryButtonLabelled(html)
   })
+})
+
+it('shows capture actions and hides remote input and display selection', () => {
+  vi.stubGlobal('React', React)
+  const tab = createDesktopTab()
+  useDesktopSessionStore.getState().publish(
+    tab.id,
+    createView({
+      mode: 'local-capture',
+      capture: { kind: 'window', canFocus: true, focusing: false },
+    }),
+  )
+  const html = renderHtml(<RemoteDesktopPageBar tab={tab} />)
+  for (const text of ['预览中', '切到原窗口', '切换来源', '适应窗口', '停止'])
+    expect(html).toContain(text)
+  for (const text of ['鼠标大小', '断开远程桌面', '全部显示器']) expect(html).not.toContain(text)
 })

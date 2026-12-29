@@ -94,8 +94,10 @@ import type { BrowserBookmarkModel } from '../workbench/browser-bookmark-model'
 import type { BrowserRecoveryHostRegistry } from '../workbench/browser-recovery-host-registry'
 import type { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import type { DetachableBrowserWindowController } from '../workbench/detachable-browser-window-controller'
+import { CaptureTicket } from '../local-capture/capture-ticket'
 
 export interface CclinkStudioRuntimeState {
+  captureTicket: CaptureTicket
   isDev: boolean
   capabilities: RuntimeCapabilityRegistry
   serviceRegistry: ServiceRegistry | null
@@ -225,6 +227,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     isDev,
     capabilities: new RuntimeCapabilityRegistry(),
     serviceRegistry: null,
+    captureTicket: new CaptureTicket(),
     mainWindow: null,
     enterFullscreenAfterUpdate: null,
     browserManager: null,

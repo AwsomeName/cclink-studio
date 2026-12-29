@@ -1,3 +1,4 @@
+import { forgetSource } from '../features/remote-desktop/local-capture/last-source'
 import {
   matchesPublishingTab,
   restorablePublishingTab,
@@ -83,6 +84,27 @@ export function normalizeDesktopIdentity(value: unknown): Tab['desktopIdentity']
   return { ...(shortName ? { shortName } : {}), ...(color ? { color } : {}) }
 }
 
+export function normalizeDesktopCaptureTab(tab: Tab): Tab {
+  if (tab.desktopMode === undefined && tab.desktopCapture === undefined) return tab
+  const { desktopMode, desktopCapture: hint, ...rest } = tab
+  if (tab.type !== 'remote-desktop') return rest
+  const next: Tab = rest
+  if (desktopMode === 'vnc' || desktopMode === 'local-capture') next.desktopMode = desktopMode
+  if (
+    hint &&
+    (hint.kind === 'window' || hint.kind === 'display') &&
+    typeof hint.appName === 'string' &&
+    typeof hint.title === 'string' &&
+    hint.title.trim()
+  ) {
+    next.desktopCapture = {
+      kind: hint.kind,
+      title: hint.title.trim().slice(0, 200),
+      appName: hint.appName.trim().slice(0, 200),
+    }
+  }
+  return next
+}
 function normalizeDesktopIdentityTab(tab: Tab): Tab {
   if (tab.desktopIdentity === undefined) return tab
   const desktopIdentity =
@@ -380,6 +402,7 @@ function normalizeTabsSnapshot(
     )
     .map(normalizeFileTab)
     .map(normalizeDesktopIdentityTab)
+    .map(normalizeDesktopCaptureTab)
 
   const homeKey = (tab: Tab) =>
     workspaceRefKey(tab.workspaceRef ?? workspaceRef ?? workspaceRefFromKey(null))
@@ -468,6 +491,7 @@ function saveStoredTabs(state: TabState): void {
 interface OpenTabOptions {
   /** 复用正常去重和插入逻辑，仅返回命中的 Tab，不切换选中项。 */
   background?: (id: string, created: boolean) => void
+  desktopMode?: Tab['desktopMode']
   desktopTarget?: Tab['desktopTarget']
   hubPath?: string[]
   type: TabType
@@ -586,6 +610,12 @@ interface TabState {
   /** 更新 Tab 标题 */
   setEditorPresentation: (id: string, mode: 'markdown' | 'source') => void
   setDesktopTarget: (id: string, title: string, target: NonNullable<Tab['desktopTarget']>) => void
+  setDesktopMode: (id: string, mode: NonNullable<Tab['desktopMode']>) => void
+  setDesktopCapture: (
+    id: string,
+    title: string,
+    capture: NonNullable<Tab['desktopCapture']>,
+  ) => void
   setDesktopView: (id: string, view: NonNullable<Tab['desktopView']>) => void
   /** ADR 0082: 文件夹标签进入另一个本机目录或切换隐藏文件；标题跟随目录名。 */
   setFolderBrowser: (
@@ -639,6 +669,8 @@ interface TabState {
     id: string,
     fields: Pick<
       Tab,
+      | 'desktopMode'
+      | 'desktopCapture'
       | 'desktopTarget'
       | 'desktopIdentity'
       | 'desktopView'
@@ -1134,6 +1166,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         title,
         icon,
         workspaceRef: resolvedWorkspaceRef,
+        ...(type === 'remote-desktop' && input.desktopMode
+          ? { desktopMode: input.desktopMode }
+          : {}),
         ...(type === 'remote-desktop' && input.desktopTarget
           ? { desktopTarget: input.desktopTarget }
           : {}),
@@ -1305,6 +1340,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         state.addressFocusRequestTabId === id ? null : state.addressFocusRequestTabId
       return { tabs, activeTabId, addressFocusRequestTabId }
     })
+    if (closed.type === 'remote-desktop') forgetSource(id)
     if (closed.type === 'scheduled-task') discardTaskEdits(closed)
     if (closed.type === 'browser') {
       const key = closed.workspaceRef ? workspaceRefKey(closed.workspaceRef) : null
@@ -1430,6 +1466,31 @@ export const useTabStore = create<TabState>((set, get) => ({
       }),
     })),
 
+  setDesktopMode: (id, mode) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'remote-desktop'
+          ? {
+              ...tab,
+              desktopMode: mode,
+              title: mode === 'vnc' ? '远程桌面' : tab.desktopCapture?.title || '桌面',
+            }
+          : tab,
+      ),
+    })),
+  setDesktopCapture: (id, title, capture) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'remote-desktop'
+          ? normalizeDesktopCaptureTab({
+              ...tab,
+              title,
+              desktopMode: 'local-capture',
+              desktopCapture: capture,
+            })
+          : tab,
+      ),
+    })),
   setDesktopView: (id, view) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
@@ -1591,6 +1652,8 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((tab) => {
         if (tab.id !== id) return tab
         const next: Tab = { ...tab }
+        if (fields.desktopMode) next.desktopMode = fields.desktopMode
+        if (fields.desktopCapture) next.desktopCapture = fields.desktopCapture
         if (fields.desktopTarget) next.desktopTarget = fields.desktopTarget
         if (fields.desktopView) next.desktopView = fields.desktopView
         if (fields.desktopDisplay) next.desktopDisplay = fields.desktopDisplay
@@ -1600,8 +1663,10 @@ export const useTabStore = create<TabState>((set, get) => ({
           !isMarkdownDocumentPath(tab.remoteFile?.path ?? tab.filePath ?? '')
         )
           next.editorPresentation = fields.editorPresentation
-        return normalizeDesktopIdentityTab(
-          fields.desktopIdentity ? { ...next, desktopIdentity: fields.desktopIdentity } : next,
+        return normalizeDesktopCaptureTab(
+          normalizeDesktopIdentityTab(
+            fields.desktopIdentity ? { ...next, desktopIdentity: fields.desktopIdentity } : next,
+          ),
         )
       }),
     })),

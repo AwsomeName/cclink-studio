@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RemoteDesktopDevice } from '@shared/ipc/remote-desktop'
-import { IconMonitor } from '../../components/common/Icons'
+import { DesktopLaunchButton } from './DesktopLaunchButton'
 import { useTabStore } from '../../stores/tab-store'
-import { dotState } from './desktop-controls'
 import {
   desktopStatusLabel,
   isDesktopSessionLive,
@@ -52,24 +51,15 @@ export function RemoteDesktopLaunchButton({
         : device
           ? '打开' + name + ' · ' + device.host + ':' + device.port
           : '连接' + name + ' · 首次需确认地址'
-  const dot = view ? dotState(view) : 'idle'
   return (
-    <button
-      type="button"
-      className={
-        (target.tabScope ? 'hosts-btn ' : '') +
-        'remote-desktop-launch' +
-        (compact ? ' compact' : '')
-      }
-      title={hint}
-      aria-label={hint}
-      onMouseEnter={() => void refresh()}
-      onFocus={() => void refresh()}
+    <DesktopLaunchButton
+      view={view}
+      label="远程桌面"
+      hint={hint}
+      compact={compact}
+      scoped={!!target.tabScope}
+      refresh={refresh}
       onClick={() => void openHostDesktop(target, onFocusGroup, device?.id)}
-    >
-      <IconMonitor size={15} />
-      {!compact && '远程桌面'}
-      {dot !== 'idle' && <span className={'remote-desktop-dot ' + dot} aria-hidden="true" />}
-    </button>
+    />
   )
 }

@@ -37,11 +37,14 @@ function release(ids: string[]): void {
   useDesktopKeepAliveStore.setState({ parked: next })
 }
 
-/** Park the live remote desktop Tabs among `leaving`; idle or ended ones are simply dropped. */
+/** Only park VNC. Local capture must unmount immediately on workspace changes. */
 export function parkLiveDesktopTabs(leaving: readonly Tab[], ttlMs = DESKTOP_KEEP_ALIVE_MS): void {
   const sessions = useDesktopSessionStore.getState().sessions
   const live = leaving.filter(
-    (tab) => tab.type === 'remote-desktop' && isDesktopSessionLive(sessions[tab.id]),
+    (tab) =>
+      tab.type === 'remote-desktop' &&
+      sessions[tab.id]?.mode !== 'local-capture' &&
+      isDesktopSessionLive(sessions[tab.id]),
   )
   if (live.length === 0) return
   const next = { ...useDesktopKeepAliveStore.getState().parked }

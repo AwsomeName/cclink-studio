@@ -3,13 +3,14 @@ import type { App, Session, WebContents } from 'electron'
 /**
  * 麦克风/摄像头权限策略（语音输入 D4）。
  *
- * - 只有 Studio 主工作台、且只请求音频时放行（语音输入）；
+ * - 只有 Studio 主工作台、仅音频（语音输入）或持有一次性桌面授权的空类型请求可放行；
  * - 内嵌浏览器、辅助窗口、其他任何 webContents 的 `media` 请求一律拒绝；
  * - 其他权限（通知、剪贴板等）保持 Electron 原有的默认放行，不在这里改变行为。
  *
  * 必须按 webContents 判断而不是按 session：内嵌网页可能与主窗口共用 defaultSession。
  */
 export interface MediaPermissionPolicyOptions {
+  allowDisplayCapture?(contentsId: number): boolean
   mainWebContentsId(): number | null
 }
 
@@ -21,10 +22,13 @@ export function decideMediaRequest(
   contentsId: number | null,
   mainId: number | null,
   details: MediaRequestDetails,
+  allowDisplayCapture?: MediaPermissionPolicyOptions['allowDisplayCapture'],
 ): boolean {
   if (contentsId === null || mainId === null || contentsId !== mainId) return false
-  const types = details.mediaTypes ?? []
-  return types.length > 0 && types.every((type) => type === 'audio')
+  const types = details.mediaTypes
+  if (!Array.isArray(types)) return false
+  if (types.length === 0) return allowDisplayCapture?.(contentsId) === true
+  return types.every((type) => type === 'audio')
 }
 
 export function decideMediaCheck(
@@ -50,6 +54,7 @@ export function applyMediaPermissionPolicy(
         contents?.id ?? null,
         options.mainWebContentsId(),
         details as MediaRequestDetails,
+        options.allowDisplayCapture,
       )
       if (!allowed)
         console.log('[MediaPermission]', {

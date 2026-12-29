@@ -1,3 +1,4 @@
+import { useDesktopFullscreen } from './use-desktop-fullscreen'
 import { hostIdFromScope } from '@shared/hosts'
 import { useId, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type RFB from '@novnc/novnc'
@@ -55,7 +56,9 @@ const api = (): typeof window.cclinkStudio.remoteDesktop => window.cclinkStudio.
 export function RemoteDesktopTab({
   tab,
   active,
+  modeSwitch,
 }: {
+  modeSwitch?: React.ReactNode
   tab: Tab
   active: boolean
 }): React.ReactElement {
@@ -75,7 +78,7 @@ export function RemoteDesktopTab({
   const [name, setName] = useState(
     hostKey && !tab.desktopTarget?.deviceId
       ? hostName.slice(0, 80)
-      : tab.title === '远程桌面'
+      : tab.desktopCapture || tab.title === '桌面' || tab.title === '远程桌面'
         ? ''
         : tab.title,
   )
@@ -86,7 +89,6 @@ export function RemoteDesktopTab({
   const [pasteNotice, setPasteNotice] = useState('')
   const [usernameRequired, setUsernameRequired] = useState(false)
   const fit = (tab.desktopView ?? 'fit') === 'fit'
-  const [fullscreen, setFullscreen] = useState(false)
   const [pointerSize, setPointerSize] = useState<PointerSize>('large')
   const [interrupted, setInterrupted] = useState(false)
   const [displays, setDisplays] = useState<RemoteDisplay[]>(NO_DISPLAYS)
@@ -102,9 +104,12 @@ export function RemoteDesktopTab({
     pending?: number | null
   } | null>(null)
   const diagRef = useRef<DesktopDiagnostics | null>(null)
-  /** Resolves to the native window fullscreen state before we entered; null when not entered. */
-  const windowWasFullscreen = useRef<Promise<boolean | null> | null>(null)
   const target = useRef<HTMLDivElement>(null)
+  const { fullscreen, change, exitFullscreen } = useDesktopFullscreen({
+    enabled: phase === 'connected',
+    active,
+    targetRef: target,
+  })
   const client = useRef<RFB | null>(null)
   const pendingClipboardSubscription = useRef<DesktopChannel | null>(null)
   const submitCredentials = useRef<
@@ -172,7 +177,10 @@ export function RemoteDesktopTab({
           try {
             const migrated = await api().saveDevice({
               id: null,
-              name: tab.title.trim() || legacy.host,
+              name:
+                tab.desktopCapture || tab.title === '桌面'
+                  ? legacy.host
+                  : tab.title.trim() || legacy.host,
               host: legacy.host,
               port: legacy.port ?? 5900,
             })
@@ -583,39 +591,11 @@ export function RemoteDesktopTab({
     setPhase('ended')
   }
 
-  function enterFullscreen(): void {
-    if (phase !== 'connected' || fullscreen) return
-    setFullscreen(true)
-    windowWasFullscreen.current = window.cclinkStudio.window
-      .setFullscreen(true)
-      .then((result) => result.previous ?? null)
-      .catch(() => null)
-  }
-
-  function exitFullscreen(): void {
-    setFullscreen(false)
-    restoreWindow()
-  }
-
-  /** Undo our native fullscreen, unless the user already had the window fullscreen before. */
-  function restoreWindow(): void {
-    const pending = windowWasFullscreen.current
-    windowWasFullscreen.current = null
-    // Awaiting the enter request also covers an exit that races ahead of it.
-    void pending?.then((previous) => {
-      if (previous === false) void window.cclinkStudio.window.setFullscreen(false)
-    })
-  }
-  const restoreWindowRef = useRef(restoreWindow)
-  restoreWindowRef.current = restoreWindow
-  // Closing the Tab or switching workspace while fullscreen must not strand the window.
-  useEffect(() => () => restoreWindowRef.current(), [])
-
   // Controller for the status bar and tab bar; refreshed every render so it sees current state.
   const controllerImpl = useRef<DesktopSessionController | null>(null)
   controllerImpl.current = {
     setView: (view) => useTabStore.getState().setDesktopView(tab.id, view),
-    setFullscreen: (on) => (on ? enterFullscreen() : exitFullscreen()),
+    setFullscreen: change,
     setPointerSize: (size) => {
       setPointerSize(size)
       if (active && phase === 'connected') client.current?.focus({ preventScroll: true })
@@ -633,8 +613,8 @@ export function RemoteDesktopTab({
       registerDesktopController(tab.id, {
         setView: (view) => controllerImpl.current?.setView(view),
         setFullscreen: (on) => controllerImpl.current?.setFullscreen(on),
-        setPointerSize: (size) => controllerImpl.current?.setPointerSize(size),
-        setDisplay: (display) => controllerImpl.current?.setDisplay(display),
+        setPointerSize: (size) => controllerImpl.current?.setPointerSize?.(size),
+        setDisplay: (display) => controllerImpl.current?.setDisplay?.(display),
         hostLookupFailed: () => setHostHint(lookupFailure),
         reconnect: () => controllerImpl.current?.reconnect(),
         disconnect: () => controllerImpl.current?.disconnect(),
@@ -645,6 +625,7 @@ export function RemoteDesktopTab({
   const publish = useDesktopSessionStore((state) => state.publish)
   useEffect(() => {
     publish(tab.id, {
+      mode: 'vnc',
       phase,
       deviceName: name.trim() || host.trim() || '远程桌面',
       endpoint: `${host.trim()}:${port}`,
@@ -689,60 +670,6 @@ export function RemoteDesktopTab({
     [publish, tab.id],
   )
 
-  // Leave fullscreen whenever the session is no longer usable or the Tab is hidden.
-  useEffect(() => {
-    if (fullscreen && (phase !== 'connected' || !active)) exitFullscreen()
-    // exitFullscreen only touches refs and state setters.
-  }, [fullscreen, phase, active])
-
-  const fullscreenRef = useRef(fullscreen)
-  fullscreenRef.current = fullscreen
-  // Keep the local fullscreen shortcuts out of noVNC, including repeats after the mode changes.
-  useEffect(() => {
-    const screen = target.current
-    if (!screen) return
-    let consumedCode: string | undefined
-    const onKey = (event: KeyboardEvent): void => {
-      if (!activeRef.current) return
-      if (event.code === consumedCode && (event.type === 'keyup' || event.repeat)) {
-        event.preventDefault()
-        event.stopPropagation()
-        if (event.type === 'keyup') consumedCode = undefined
-        return
-      }
-      if (event.type !== 'keydown' || event.repeat) return
-      if (event.code === consumedCode) consumedCode = undefined
-      if (
-        !fullscreenRef.current &&
-        !(event.target instanceof Node && screen.contains(event.target))
-      ) {
-        return
-      }
-      const exit =
-        fullscreenRef.current &&
-        event.code === 'Escape' &&
-        event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey
-      const toggle = event.ctrlKey && event.altKey && event.metaKey && event.code === 'KeyF'
-      if (!exit && !toggle) return
-      consumedCode = event.code
-      event.preventDefault()
-      event.stopPropagation()
-      controllerImpl.current?.setFullscreen(!fullscreenRef.current)
-    }
-    const unsubscribe = window.cclinkStudio.window.onFullscreenExit(() => {
-      if (activeRef.current && fullscreenRef.current) controllerImpl.current?.setFullscreen(false)
-    })
-    window.addEventListener('keydown', onKey, true)
-    window.addEventListener('keyup', onKey, true)
-    return () => {
-      unsubscribe()
-      window.removeEventListener('keydown', onKey, true)
-      window.removeEventListener('keyup', onKey, true)
-    }
-  }, [])
   const busy = phase !== 'idle' && phase !== 'ended'
   return (
     <section
@@ -793,6 +720,7 @@ export function RemoteDesktopTab({
         ref={target}
         hidden={phase !== 'connected'}
       />
+      {!busy && modeSwitch}
       {!busy && (
         <form
           className="remote-desktop-form"

@@ -332,6 +332,8 @@ describe('批量关闭后的撤销与恢复', () => {
       icon: '🖥',
       workspaceRef: WORKSPACE,
       desktopTarget: { deviceId: 'device-1' },
+      desktopMode: 'vnc',
+      desktopCapture: { kind: 'window', title: 'Sample', appName: 'App' },
       desktopView: 'original',
       desktopDisplay: { main: false, rank: 0 },
       dirty: true,
@@ -360,6 +362,8 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(tabs.map((tab) => tab.title)).toEqual(['项目首页', '修复登录', '工控机', 'zsh'])
     expect(tabs[1].conversation?.sessionId).toBe('session-1')
     expect(tabs[2].desktopTarget).toEqual({ deviceId: 'device-1' })
+    expect(tabs[2].desktopCapture).toEqual(desktop.desktopCapture)
+    expect(tabs[2].desktopMode).toBe('vnc')
     expect(tabs[2].desktopView).toBe('original')
     expect(tabs[2].desktopDisplay).toEqual({ main: false, rank: 0 })
     expect(tabs[2].dirty).toBeFalsy()

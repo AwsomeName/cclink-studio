@@ -1,6 +1,7 @@
 import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
 import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
 import { hostsIpc } from '../../shared/ipc/hosts'
+import { localCaptureIpc } from '../../shared/ipc/local-capture'
 import { desktopIpc } from '../../shared/ipc/remote-desktop'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
@@ -132,6 +133,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: hostsIpc,
     handlerFiles: ['src/main/hosts/hosts-runtime.ts'],
     preloadFiles: ['src/preload/hosts-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'LocalCapture',
+    definitionFile: 'src/shared/ipc/local-capture.ts',
+    definitionName: 'localCaptureIpc',
+    definitions: localCaptureIpc,
+    handlerFiles: ['src/main/local-capture/local-capture-runtime.ts'],
+    preloadFiles: ['src/preload/local-capture-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'RemoteDesktop',

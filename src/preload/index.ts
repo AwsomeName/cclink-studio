@@ -8,6 +8,7 @@ import {
 import { cloudServicesIpc, type CloudServicesApi } from '../shared/ipc/cloud-services'
 import { contextBridge, ipcRenderer } from 'electron'
 import { hostsApi } from './hosts-api'
+import { localCaptureApi } from './local-capture-api'
 import { desktopApi } from './remote-desktop-api'
 import { localTtsApi } from './local-tts-api'
 import { voiceInputApi } from './voice-input-api'
@@ -537,6 +538,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   articlePublishing: articlePublishingApi,
 
   gitBackup: gitBackupApi,
+  localCapture: localCaptureApi,
   remoteDesktop: desktopApi,
   hosts: hostsApi,
   localTts: localTtsApi,

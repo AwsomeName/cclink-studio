@@ -1,5 +1,6 @@
+import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
 import { createPortal } from 'react-dom'
-import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
+import { DesktopTab } from '../../features/remote-desktop/DesktopTab'
 import {
   mountedDesktopTabs,
   useDesktopKeepAliveStore,
@@ -172,7 +173,7 @@ function DesktopMount({
       }}
     >
       <ErrorBoundary>
-        <RemoteDesktopTab tab={tab} active={active} />
+        <DesktopTab tab={tab} active={active} />
       </ErrorBoundary>
     </div>,
     container,
@@ -649,10 +650,14 @@ export function Workbench({
       >
         <TabBar
           tabBarRef={focused ? tabBarRef : otherTabBarRef}
-          showRemoteDesktop={
-            activeWorkspaceRef.kind === 'remote' &&
-            tabScope === undefined &&
-            (!groups.split || group.side === 'right')
+          desktopEntry={
+            tabScope !== undefined || (groups.split && group.side !== 'right')
+              ? null
+              : activeWorkspaceRef.kind === 'remote'
+                ? 'remote'
+                : supportsLocalCapture({ workspaceRef: activeWorkspaceRef, tabScope })
+                  ? 'local'
+                  : null
           }
           tabs={group.tabs}
           detachedTabs={group.side === 'left' ? detachedTabs : []}

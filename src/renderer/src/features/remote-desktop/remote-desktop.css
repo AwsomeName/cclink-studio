@@ -302,7 +302,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 92px;
+  flex: 0 0 var(--desktop-launch-width, 92px);
   height: 24px;
   gap: 5px;
   padding: 0;
@@ -313,6 +313,9 @@
   background: transparent;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+.remote-desktop-launch.local {
+  --desktop-launch-width: 64px;
 }
 .remote-desktop-launch.compact {
   flex-basis: 32px;
@@ -326,4 +329,27 @@
   position: absolute;
   top: 2px;
   right: 3px;
+}
+.desktop-mode-switch {
+  align-self: flex-start;
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+.remote-desktop > .desktop-mode-switch {
+  margin: 14px 18px;
+}
+.remote-desktop .desktop-mode-switch button {
+  background: transparent;
+  border: none;
+  padding: 5px 12px;
+  color: var(--text-secondary);
+}
+.remote-desktop .desktop-mode-switch button[aria-pressed='true'] {
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px #0002;
 }

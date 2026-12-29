@@ -29,6 +29,7 @@ function setPhase(id: string, phase: DesktopPhase): void {
     fullscreen: false,
     pointerSize: 'large',
     displays: [],
+    mode: 'vnc',
     shownDisplay: null,
   })
 }
@@ -44,6 +45,18 @@ describe('desktop keep-alive', () => {
     vi.useRealTimers()
   })
 
+  it('never parks local previews even while opening, and preserves VNC', () => {
+    const store = useDesktopSessionStore.getState()
+    for (const id of ['preview', 'opening', 'vnc']) setPhase(id, 'connected')
+    for (const id of ['preview', 'opening'])
+      store.publish(id, {
+        ...useDesktopSessionStore.getState().sessions[id],
+        mode: 'local-capture',
+        phase: id === 'preview' ? 'connected' : 'connecting',
+      })
+    parkLiveDesktopTabs(['preview', 'opening', 'vnc'].map((id) => desktop(id)))
+    expect(Object.keys(useDesktopKeepAliveStore.getState().parked)).toEqual(['vnc'])
+  })
   it('parks only the host left, preserves the deadline through project hydration and releases on close', () => {
     const a = { ...desktop('a', '/hosts'), tabScope: 'host:a' }
     const b = { ...desktop('b', '/hosts'), tabScope: 'host:b' }

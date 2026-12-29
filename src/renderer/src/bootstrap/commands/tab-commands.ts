@@ -1,3 +1,5 @@
+import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
+import { openLocalDesktop } from '../../features/remote-desktop/open-local-desktop'
 import {
   pickAndOpenLocalFiles,
   pickAndBrowseLocalFolder,
@@ -94,7 +96,7 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
     },
     {
       id: 'desktop.newTab',
-      label: '新建远程桌面',
+      label: '新建桌面标签',
       category: 'Tab',
       action: () => {
         const ref = useWorkspaceStore.getState().activeWorkspaceRef
@@ -105,6 +107,8 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
             throw Error('当前主机或设备不支持远程桌面，请选择 SSH、CodexHost 或 CCLink 主机。')
           return openHostDesktop(target)
         }
+        if (supportsLocalCapture({ workspaceRef: ref, tabScope: useTabStore.getState().tabScope }))
+          return openLocalDesktop()
         return useTabStore
           .getState()
           .openTab({ type: 'remote-desktop', title: '远程桌面', icon: '🖥', forceNew: true })

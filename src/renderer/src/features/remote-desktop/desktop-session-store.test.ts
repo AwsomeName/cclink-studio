@@ -17,6 +17,7 @@ const view = (patch: Partial<DesktopSessionView> = {}): DesktopSessionView => ({
   fullscreen: false,
   pointerSize: 'remote',
   displays: noDisplays,
+  mode: 'vnc',
   shownDisplay: null,
   ...patch,
 })

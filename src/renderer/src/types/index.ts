@@ -181,6 +181,8 @@ export interface Tab {
   }
   /** 远程桌面标签上手动设的简称和颜色；缺省时按设备名和设备 ID 自动算。 */
   desktopIdentity?: { shortName?: string; color?: TabIdentityColor }
+  desktopMode?: 'local-capture' | 'vnc'
+  desktopCapture?: { kind: 'display' | 'window'; appName: string; title: string }
   /** Remote desktop scaling, persisted per Tab. Fullscreen is session-only and never persisted. */
   desktopView?: 'fit' | 'original'
   /** Which display of a multi-display Mac to show; by role, as display ids are not stable. */

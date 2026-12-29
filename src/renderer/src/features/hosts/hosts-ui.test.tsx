@@ -593,6 +593,7 @@ describe('host connection shortcuts', () => {
     const other = {
       type: 'remote-desktop' as const,
       id: 'o',
+      desktopMode: 'vnc' as const,
       tabScope: 'host:other',
       title: 'desk',
       icon: '',

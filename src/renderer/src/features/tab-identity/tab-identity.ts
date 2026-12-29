@@ -146,7 +146,7 @@ export function desktopIdentity(input: DesktopTabIdentityInput): TabMonogram | n
   const color = input.override?.color ?? identityColorFor(colorKey)
   const override = input.override?.shortName ? normalizeTabShortName(input.override.shortName) : ''
   if (override) return { text: override, color }
-  const name = input.title.trim() === DEFAULT_DESKTOP_TAB_TITLE ? '' : input.title
+  const name = [DEFAULT_DESKTOP_TAB_TITLE, '桌面'].includes(input.title.trim()) ? '' : input.title
   const fromName = shortNameFromLabel(name)
   if (fromName) return { text: fromName, color }
   const host = input.target?.host?.trim()

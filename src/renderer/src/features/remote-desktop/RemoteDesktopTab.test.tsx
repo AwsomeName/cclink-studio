@@ -105,6 +105,7 @@ async function emit(name: string, detail = {}) {
 const input = () => host.querySelector<HTMLInputElement>('input[placeholder="mac-mini.local"]')!
 it('restores to a form and consumes a single explicit connection request under StrictMode', async () => {
   await render()
+  expect(useDesktopSessionStore.getState().sessions[tab.id].mode).toBe('vnc')
   expect(input().value).toBe('mini.local')
   expect(api.open).not.toHaveBeenCalled()
   await act(async () => useDesktopSessionStore.getState().requestConnect(tab.id, device))

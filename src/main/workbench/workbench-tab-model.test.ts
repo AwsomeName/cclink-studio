@@ -1,3 +1,4 @@
+import { workbenchTabDeltaSchema } from '../../shared/ipc/workbench-tab-model'
 import { describe, expect, it, vi } from 'vitest'
 import { WorkbenchTabModel, WorkbenchTabModelError } from './workbench-tab-model'
 import { BrowserBookmarkModel } from './browser-bookmark-model'
@@ -293,4 +294,34 @@ it('filters misfiled descriptors on load and refuses to commit them', async () =
     }),
   ).rejects.toMatchObject({ code: 'invalid-delta' })
   expect(workspaceState.setSection).not.toHaveBeenCalled()
+})
+
+it('round trips local desktop preferences through the normal workbench projection', async () => {
+  const tab = {
+    id: 'desk',
+    type: 'remote-desktop',
+    title: 'Preview',
+    icon: '🖥',
+    desktopMode: 'local-capture',
+    desktopCapture: { kind: 'window', appName: 'Example', title: 'Preview' },
+  }
+  const state = createWorkspaceState({ tabs: [], activeTabId: null })
+  const model = new WorkbenchTabModel(state as never)
+  await model.applyDelta(
+    workbenchTabDeltaSchema.parse({
+      workspaceKey: '/workspace-a',
+      ownerKey: null,
+      expectedRevision: 0,
+      upserts: [tab],
+      removedTabIds: [],
+      orderedTabIds: ['desk'],
+      activeTabId: 'desk',
+    }),
+  )
+  const saved: readonly unknown[] = state.setSection.mock.calls[0]
+  const restored = new WorkbenchTabModel(createWorkspaceState(saved[2]) as never)
+  expect(await restored.getProjection('/workspace-a')).toMatchObject({
+    tabs: [tab],
+    activeTabId: 'desk',
+  })
 })

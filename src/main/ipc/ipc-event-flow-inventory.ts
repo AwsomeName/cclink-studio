@@ -430,7 +430,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     direction: 'main-to-renderer',
     producerFiles: ['src/main/ipc/window-ipc.ts'],
     bridgeFiles: ['src/preload/renderer-support-api.ts'],
-    consumerFiles: ['src/renderer/src/features/remote-desktop/RemoteDesktopTab.tsx'],
+    consumerFiles: ['src/renderer/src/features/remote-desktop/use-desktop-fullscreen.ts'],
     payloadBoundary: 'no-payload',
     evidenceTerms: ['onFullscreenExit'],
   }),
