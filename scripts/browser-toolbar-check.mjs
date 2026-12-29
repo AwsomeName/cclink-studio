@@ -84,7 +84,7 @@ export async function checkBrowserToolbar({
         '网页',
         'Markdown',
         '终端',
-        '远程桌面',
+        '桌面 / 屏幕预览',
         '打开文件…',
         '打开文件夹…',
         '重新打开关闭的标签',

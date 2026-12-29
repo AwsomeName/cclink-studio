@@ -124,7 +124,7 @@ export class CapabilityViewManager {
   private offChange: () => void
   constructor(
     private win: BrowserWindow,
-    private service: CustomCapabilityService,
+    private readonly capabilityService: CustomCapabilityService,
     ipc: IpcMain,
     private active: () => string | null,
     private hooks: ViewHooks = {},
@@ -133,7 +133,7 @@ export class CapabilityViewManager {
     win.webContents.on('did-start-loading', this.reset)
     win.on('closed', this.reset)
     win.on('focus', this.refresh)
-    this.offChange = service.onChange((root, id) => {
+    this.offChange = capabilityService.onChange((root, id) => {
       for (const [instance, item] of this.instances)
         if (root === item.root && id === item.id) {
           void item.dataWatch?.refresh()
@@ -203,7 +203,7 @@ export class CapabilityViewManager {
   private async loadGeneration(instance: string, item: Instance) {
     const initial = item.generation
     if (!this.current(instance, item, initial)) throw new CapabilityError('stale')
-    const def = await this.service.loadView(item.root, item.id)
+    const def = await this.capabilityService.loadView(item.root, item.id)
     if (!this.current(instance, item, initial) || item.key !== def.project.key)
       throw new CapabilityError('stale')
     item.root = def.project.root
@@ -232,11 +232,11 @@ export class CapabilityViewManager {
       if (event.type === 'files-changed') this.hooks.files?.(instance)
       else this.hooks.changed?.(instance)
     }
-    const data = this.service.data(def, assertCurrent)
+    const data = this.capabilityService.data(def, assertCurrent)
     const bus = (item.bus = new CapabilityStateBus(
       (path) => data.allows(path),
       emit,
-      (selection) => this.service.select(def, selection),
+      (selection) => this.capabilityService.select(def, selection),
       def.selection,
     ))
     item.dataWatch = data.watch((paths) => emit({ type: 'files-changed', payload: { paths } }))
@@ -262,7 +262,7 @@ export class CapabilityViewManager {
       if (!live()) return
       item.error = error
       clearTimeout(item.healthTimer)
-      void this.service.health(def, 'error').catch(() => {})
+      void this.capabilityService.health(def, 'error').catch(() => {})
       this.hooks.changed?.(instance)
     }
     const start = async (slot: Slot) => {
@@ -316,7 +316,7 @@ export class CapabilityViewManager {
     item.previous = undefined
     if (!item.error)
       item.healthTimer = setTimeout(() => {
-        if (live() && !item.error) void this.service.health(def, 'ready').catch(() => {})
+        if (live() && !item.error) void this.capabilityService.health(def, 'ready').catch(() => {})
       }, 5000)
     this.hooks.changed?.(instance)
   }
@@ -387,7 +387,7 @@ export class CapabilityViewManager {
     const items = [...this.instances.values()]
     this.instances.clear()
     for (const item of items) item.session.dispose()
-    await this.service.dispose()
+    await this.capabilityService.dispose()
     for (const item of items) {
       clearTimeout(item.healthTimer)
       clearTimeout(item.reloadTimer)

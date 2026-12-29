@@ -33,7 +33,7 @@ sendToWorkAgent({message,selection?,submit?})，reportError({message,stack?})。
 export class CapabilityAgentBinding implements ConversationRunBinding {
   private runs = new Map<string, { root: string; id: string; lease?: DesignLease }>()
   constructor(
-    private service: CustomCapabilityService,
+    private readonly capabilityService: CustomCapabilityService,
     private hooks: {
       eligible: (conversationId: string, root: string) => Promise<boolean>
       error: (root: string, id: string) => unknown
@@ -46,7 +46,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
   }
   async session({ workspacePath: root, id, mode }: Target) {
     const project = projectRef(root)
-    const current = await this.service.session(project, id, mode)
+    const current = await this.capabilityService.session(project, id, mode)
     if (!current || !(await this.eligible(current, root))) return { conversationId: null }
     project.assertCurrent()
     return { conversationId: current }
@@ -59,8 +59,8 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
     replace,
   }: Target & { conversationId: string; replace: boolean }) {
     const project = projectRef(root)
-    await this.service.open(root, id)
-    const previous = await this.service.session(project, id, mode)
+    await this.capabilityService.open(root, id)
+    const previous = await this.capabilityService.session(project, id, mode)
     if (!(await this.eligible(conversationId, root)))
       throw Error('请选择本项目未归档、未绑定的普通会话')
     if (
@@ -70,7 +70,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
       (await this.eligible(previous, root))
     )
       throw Error('该模式已经有会话')
-    await this.service.session(project, id, mode, { previous, next: conversationId })
+    await this.capabilityService.session(project, id, mode, { previous, next: conversationId })
     return { conversationId }
   }
   async prepareRun({
@@ -78,7 +78,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
     runId,
     workspacePath: root,
   }: BindingInput): Promise<PreparedRun | null> {
-    const owner = await this.service.conversationOwner(conversationId)
+    const owner = await this.capabilityService.conversationOwner(conversationId)
     if (!owner) return null
     if (this.runs.has(runId)) throw Error('能力运行编号冲突')
     const { id, mode } = owner
@@ -87,7 +87,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
     const project = projectRef(root)
     if (
       project.key !== owner.key ||
-      (await this.service.session(project, id, mode)) !== conversationId
+      (await this.capabilityService.session(project, id, mode)) !== conversationId
     )
       throw Error('能力会话已变化')
     // Native runtimes differ in ancestor lookup, especially outside Git checkouts.
@@ -98,8 +98,9 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
     const guideText = projectGuide ? '项目根目录 AGENTS.md：\n' + projectGuide : undefined
     const capability = { id, mode }
     if (mode === 'work') {
-      const detail = await this.service.open(root, id)
-      const def = detail.status === 'ready' ? await this.service.loadTrusted(root, id) : undefined
+      const detail = await this.capabilityService.open(root, id)
+      const def =
+        detail.status === 'ready' ? await this.capabilityService.loadTrusted(root, id) : undefined
       const contextText = [
         '工作模式 · 在项目根处理业务数据。如需长期改变界面或规则，请建议切到定制模式。',
         boundary,
@@ -110,7 +111,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
       this.runs.set(runId, { root, id })
       return { kind: 'capability', capability, contextText, assertCurrent: project.assertCurrent }
     }
-    const lease = await this.service.beginDesignRun({ id, root, runId })
+    const lease = await this.capabilityService.beginDesignRun({ id, root, runId })
     this.runs.set(runId, { root, id, lease })
     try {
       const { executionRoot } = lease
@@ -126,7 +127,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
         )
           throw Error('能力目录已变化')
       }
-      const detail = await this.service.open(root, id)
+      const detail = await this.capabilityService.open(root, id)
       const samples = []
       if (lease.trusted) {
         for (const file of (await lease.data.list()).files.slice(0, 2)) {
@@ -165,7 +166,7 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
     this.runs.delete(runId)
     const { root, id, lease } = run
     if (!lease) return this.hooks.refresh(root, id)
-    const result = await this.service.finishDesignRun(lease, { failed }).catch(() => ({
+    const result = await this.capabilityService.finishDesignRun(lease, { failed }).catch(() => ({
       runId,
       trusted: false,
       changedData: [],
