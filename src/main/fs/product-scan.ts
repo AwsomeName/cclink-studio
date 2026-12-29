@@ -75,11 +75,11 @@ const RESERVED = new Set([
   'stations',
 ])
 
-const MAX_DEPTH = 16
-const MAX_SCREEN_DEPTH = 8
+export const MAX_DEPTH = 16
+export const MAX_SCREEN_DEPTH = 8
 const MAX_ENTRIES = 10_000
 const MAX_YAML_FILES = 3_000
-const MAX_YAML_BYTES = 256 * 1024
+export const MAX_YAML_BYTES = 256 * 1024
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
 const MAX_AUX_FILE_BYTES = 2 * 1024 * 1024
 const MAX_AUX_TOTAL_BYTES = 64 * 1024 * 1024

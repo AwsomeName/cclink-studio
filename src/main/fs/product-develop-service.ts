@@ -9,7 +9,7 @@ import {
   readJsonFileStrict,
   readRegularTextStrict,
   resolveVerifiedFeatureDir,
-  withFeatureLock,
+  withProductFeatureLock,
   writeAtomicJsonSafe,
   type JsonRecord,
 } from './product-fs-guard'
@@ -256,9 +256,12 @@ export async function executeProductDevelopAction(
 ): Promise<ProductDevelopResult> {
   const { assertCurrent } = options
   assertCurrent?.()
-  const { featureReal } = await resolveVerifiedFeatureDir(input.workspacePath, input.featurePath)
+  const { productReal, featureReal } = await resolveVerifiedFeatureDir(
+    input.workspacePath,
+    input.featurePath,
+  )
 
-  return withFeatureLock(featureReal, async () => {
+  return withProductFeatureLock(productReal, featureReal, async () => {
     assertCurrent?.()
     const ctx = await readFeatureContext(featureReal)
     const devSegments = ['runs', '2-develop']

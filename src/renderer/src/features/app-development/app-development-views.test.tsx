@@ -182,3 +182,85 @@ it('选择子页后状态只在样稿内切换，四站共享所属子功能，�
   expect(host.querySelector('.appdev-scene')?.textContent).toContain('已同步')
   expect(host.querySelector('.appdev-mockup-card')).toBeNull()
 })
+
+async function submitTreeForm() {
+  await act(async () => {
+    host
+      .querySelector('dialog form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+}
+it('总览和侧栏共用空态入口，扫描仅在确认后提交勾选项', async () => {
+  const action = vi.fn(async () => ({
+    message: '只读',
+    suggestions: [
+      { source: 'pages/a.tsx', name: 'A' },
+      { source: 'pages/b.tsx', name: 'B' },
+    ],
+  }))
+  const view = { ...props(null), snapshot: { ...snapshot, nodes: [] }, onTreeAction: action }
+  await act(async () =>
+    root.render(
+      <>
+        <AppDevelopmentTree {...view} />
+        <AppDevelopmentDetail {...view} />
+      </>,
+    ),
+  )
+  expect(host.querySelector('[aria-label="新建节点"]')).toBeTruthy()
+  expect(host.textContent?.match(/新建首个功能/g)).toHaveLength(2)
+  await click('.appdev-tree-empty .appdev-tree-actions button:last-child')
+  expect(action).toHaveBeenCalledWith({ action: 'previewSource' })
+  expect(host.querySelector<HTMLButtonElement>('dialog [type=submit]')?.disabled).toBe(true)
+  await click('dialog input[type=checkbox]')
+  expect(action).toHaveBeenCalledOnce()
+  await submitTreeForm()
+  expect(action).toHaveBeenLastCalledWith({ action: 'importSource', sources: ['pages/a.tsx'] })
+})
+it('挂载子界面使用当前画面稳定标识，引用只读', async () => {
+  const action = vi.fn(async () => ({ message: '完成' }))
+  const view = { ...props(child), onTreeAction: action }
+  await act(async () => root.render(<AppDevelopmentDetail {...view} />))
+  expect(host.textContent).toContain('挂载子界面')
+  await click('.appdev-tree-actions button')
+  const input = host.querySelector('dialog input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '确认')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await submitTreeForm()
+  expect(action).toHaveBeenCalledWith({
+    action: 'create',
+    kind: 'screen',
+    name: '确认',
+    parent: { path: child.path, id: child.id },
+  })
+  await act(async () => root.render(<AppDevelopmentDetail {...view} via={feature} />))
+  expect(host.querySelector('.appdev-tree-actions')).toBeNull()
+})
+it('冲突详情显示副本路径及预览映射，确认时沿用预览', async () => {
+  const copy = node('feature', '副本', null, {
+    id: '子功能',
+    bindable: false,
+    issues: ['标识 子功能 重复：原件、副本'],
+  })
+  const mapping = [{ path: copy.path, id: copy.id!, newId: crypto.randomUUID() }]
+  const action = vi.fn(async () => ({ message: '重置', mapping }))
+  const view = {
+    ...props(copy),
+    snapshot: { ...snapshot, nodes: [feature, copy] },
+    onTreeAction: action,
+  }
+  await act(async () => root.render(<AppDevelopmentDetail {...view} />))
+  expect(host.textContent).toContain(copy.path)
+  await click('.appdev-tree-actions button')
+  expect(host.textContent).toContain(mapping[0].newId)
+  expect(action).toHaveBeenCalledOnce()
+  await submitTreeForm()
+  expect(action).toHaveBeenLastCalledWith({
+    action: 'resolveCopy',
+    path: copy.path,
+    id: copy.id,
+    mapping,
+  })
+})

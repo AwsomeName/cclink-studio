@@ -1,3 +1,4 @@
+import { executeProductTreeAction } from './product-tree-service'
 import { runPromotionWriting } from './promotion-writing'
 import { writingResultSchema } from '../../shared/promotion-writing'
 import { runPromotionAssets } from './promotion-assets'
@@ -11,6 +12,7 @@ import { productMockupProtocol } from './product-mockup-protocol'
 import {
   productCasesResultSchema,
   productCasesSnapshotSchema,
+  productTreeResultSchema,
   productDefineResultSchema,
   productDevelopResultSchema,
   productIterateResultSchema,
@@ -248,6 +250,16 @@ export function registerFsIpc(
     assertCurrent()
     return assertCurrent
   }
+  handle(fsIpc.productTreeAction, async (_event, input) => {
+    const assertCurrent = assertCurrentProductWorkspace(
+      input.workspacePath,
+      '请在当前本地工作空间执行 App 开发操作',
+    )
+    const result = await executeProductTreeAction(input, { assertCurrent, fs })
+    assertCurrent()
+    return productTreeResultSchema.parse(result)
+  })
+
   handle(fsIpc.productDefineAction, async (_event, input) => {
     const assertCurrent = assertCurrentProductWorkspace(
       input.workspacePath,

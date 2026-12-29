@@ -53,6 +53,7 @@ const empty: ProductView = {
   onRefresh: () => {},
   onSelect: () => {},
   onSelectState: () => {},
+  onTreeAction: undefined,
   onDefineAction: undefined,
   onDevelopAction: undefined,
   onReadCases: undefined,
@@ -186,6 +187,7 @@ function startSession(root: string, tabId: string, generation: number) {
     }
     onSelect(node, via, stateName)
   }
+  let focusAfterWrite: string | undefined
   const observer = observeProduct(
     window.cclinkStudio.fs,
     root,
@@ -207,6 +209,15 @@ function startSession(root: string, tabId: string, generation: number) {
         confirming = false
         useProduct.setState({ snapshot, notice, selected, via: null, checking: false })
         return
+      }
+      if (focusAfterWrite && snapshot?.complete) {
+        const next = snapshot.nodes.find((n) => n.path === focusAfterWrite && n.bindable)
+        if (next) {
+          wanted = objectKey(snapshot, next)
+          wantedVia = undefined
+          deferred = { key: wanted, reveal: false }
+        }
+        focusAfterWrite = undefined
       }
       const verified = snapshot?.nodes.find((n) => n.bindable && objectKey(snapshot, n) === wanted)
       const preview =
@@ -502,6 +513,29 @@ function startSession(root: string, tabId: string, generation: number) {
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
     onSelectState,
+    onTreeAction: async (input) => {
+      const state = useProduct.getState()
+      if (!current() || state.actionBusy || state.checking) throw Error('请等待目录核对完成')
+      useProduct.setState({ actionBusy: true, actionFeedback: null })
+      const write = input.action !== 'previewSource' && input.action !== 'previewCopy'
+      try {
+        const result = await window.cclinkStudio.fs.productTreeAction({
+          ...input,
+          workspacePath: root,
+        })
+        if (!current()) throw Error('工作空间已切换')
+        if (write) {
+          if (input.action === 'delete') state.onOverview()
+          else focusAfterWrite = result.path
+        }
+        return result
+      } finally {
+        if (current()) {
+          useProduct.setState({ actionBusy: false })
+          if (write) observer.refresh()
+        }
+      }
+    },
     onDefineAction,
     onDevelopAction,
     onReadCases,
@@ -637,6 +671,7 @@ export function ProductSidebar() {
   const layout = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.productTree)
   return (
     <AppDevelopmentTree
+      key={useWorkspaceStore((s) => s.generation)}
       {...useProduct()}
       projectName={projectName}
       layout={layout}
@@ -652,7 +687,7 @@ function saveTreeLayout(productTree: ProductTreeLayout) {
   }))
 }
 export function ProductDetail() {
-  return <AppDevelopmentDetail {...useProduct()} />
+  return <AppDevelopmentDetail key={useWorkspaceStore((s) => s.generation)} {...useProduct()} />
 }
 function targetName({ selected, via, snapshot }: ProductView): string {
   if (!selected) return ''

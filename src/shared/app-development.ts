@@ -181,6 +181,63 @@ export const productScanSchema = productSnapshotSchema.extend({
   mockupOrigin: z.string().optional(),
 })
 
+const treePath = productPathSchema.refine(
+  (value) => !/[\\\p{Cc}]/u.test(value) && value.length <= 4096,
+)
+const treeName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[^\p{Cc}]+$/u)
+const workspace = { workspacePath: z.string().min(1) }
+const treeTarget = { path: treePath, id: z.string().min(1).max(200) }
+const treeParent = z.object(treeTarget).strict().nullable()
+const suggestion = z.object({ source: z.string().min(1).max(4096), name: treeName })
+const remapping = z.object({ ...treeTarget, newId: z.string().uuid() }).strict()
+
+export const productTreeActionSchema = z.discriminatedUnion('action', [
+  z.object({ ...workspace, action: z.literal('previewSource') }).strict(),
+  z
+    .object({
+      ...workspace,
+      action: z.literal('importSource'),
+      sources: z.array(suggestion.shape.source).min(1).max(100),
+    })
+    .strict(),
+  z
+    .object({
+      ...workspace,
+      action: z.literal('create'),
+      parent: treeParent,
+      kind: productNodeSchema.shape.kind,
+      name: treeName,
+    })
+    .strict(),
+  z.object({ ...workspace, action: z.literal('rename'), ...treeTarget, name: treeName }).strict(),
+  z.object({ ...workspace, action: z.literal('move'), ...treeTarget, parent: treeParent }).strict(),
+  z.object({ ...workspace, action: z.literal('delete'), ...treeTarget }).strict(),
+  z.object({ ...workspace, action: z.literal('previewCopy'), ...treeTarget }).strict(),
+  z
+    .object({
+      ...workspace,
+      action: z.literal('resolveCopy'),
+      ...treeTarget,
+      mapping: z.array(remapping).min(1).max(3000),
+    })
+    .strict(),
+  z.object({ ...workspace, action: z.literal('recover') }).strict(),
+])
+export const productTreeResultSchema = z.object({
+  message: z.string(),
+  path: treePath.optional(),
+  suggestions: z.array(suggestion).optional(),
+  mapping: z.array(remapping).optional(),
+})
+export type ProductTreeAction = z.infer<typeof productTreeActionSchema>
+export type ProductTreeActionInput = OmitWorkspacePath<ProductTreeAction>
+export type ProductTreeResult = z.infer<typeof productTreeResultSchema>
+
 export const productDefineActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('confirm'),

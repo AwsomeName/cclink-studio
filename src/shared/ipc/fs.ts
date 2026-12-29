@@ -380,6 +380,9 @@ export interface FsApiContract {
   getHomePath: () => Promise<string>
   scanProduct: (root: string, scanId: string) => Promise<import('../app-development').ProductScan>
   cancelProductScan: (scanId: string) => Promise<boolean>
+  productTreeAction: (
+    input: import('../app-development').ProductTreeAction,
+  ) => Promise<import('../app-development').ProductTreeResult>
   productDefineAction: (
     input: import('../app-development').ProductDefineAction,
   ) => Promise<import('../app-development').ProductDefineResult>
@@ -457,6 +460,10 @@ export const fsIpc = {
     'fs:scanProduct',
   ),
   cancelProductScan: defineIpcCall<[string], boolean>('fs:cancelProductScan'),
+  productTreeAction: defineIpcCall<
+    [import('../app-development').ProductTreeAction],
+    import('../app-development').ProductTreeResult
+  >('fs:productTreeAction', 'workspace'),
   productDefineAction: defineIpcCall<
     [import('../app-development').ProductDefineAction],
     import('../app-development').ProductDefineResult

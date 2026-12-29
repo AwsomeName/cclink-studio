@@ -275,6 +275,51 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     }
   })
 
+  it('binds tree writes to the active local workspace, generation and validated target', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-tree-ipc-')))
+    try {
+      let local = true
+      const guard = {
+        ...trustedRendererGuard,
+        workspaceActivation: () => ({
+          generation: 4,
+          workspacePath: root,
+          ref: { kind: local ? 'local' : 'remote' },
+        }),
+      }
+      registerFsIpc(
+        new FileService({ getActiveWorkspace: () => root }),
+        {} as SettingsService,
+        guard as never,
+      )
+      const treeHandler = getHandler('fs:productTreeAction')
+      const invoke = async (...args: unknown[]) => treeHandler(...args)
+      const event = { sender: createSender() }
+      const input = {
+        action: 'create',
+        kind: 'feature',
+        parent: null,
+        name: '首页',
+        workspacePath: root,
+      }
+      await expect(invoke(event, 3, input)).rejects.toThrow()
+      await expect(invoke(event, 4, { ...input, workspacePath: '/other' })).rejects.toThrow()
+      await expect(
+        invoke(event, 4, { ...input, parent: { path: 'product/../outside', id: 'a' } }),
+      ).rejects.toThrow()
+      local = false
+      await expect(invoke(event, 4, input)).rejects.toThrow()
+      local = true
+      await expect(readFile(join(root, 'product/product.yaml'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      const result = await invoke(event, 4, input)
+      expect(await readFile(join(root, result.path, 'node.yaml'), 'utf8')).toContain('首页')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('only scans the active local product, dropping results after a workspace switch', async () => {
     const sender = createSender()
     let root = '/project'

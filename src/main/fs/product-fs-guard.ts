@@ -273,3 +273,31 @@ export async function withFeatureLock<T>(key: string, task: () => Promise<T>): P
     if (featureLocks.get(key) === run) featureLocks.delete(key)
   }
 }
+
+// 所有产品写入按同一顺序取锁。树事务只取根锁，绝不在持有功能锁时反向等待。
+export function withProductRootLock<T>(productReal: string, task: () => Promise<T>): Promise<T> {
+  return withFeatureLock('product-root:' + productReal, task)
+}
+
+export function withProductFeatureLock<T>(
+  productReal: string,
+  featureReal: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  return withProductRootLock(productReal, async () => {
+    if (await fileExistsSafe(productReal, [], 'pending-change.yaml'))
+      throw Error('请先在产品总览恢复未完成的目录变更')
+    // 等锁期间目录可能已被移动。禁止旧请求重建原目录或跟随替换进来的链接。
+    if (
+      (await realpath(productReal)) !== productReal ||
+      !(await resolveSafeSubdir(
+        productReal,
+        featureReal.slice(productReal.length + 1).split(sep),
+        false,
+      ))
+    ) {
+      throw Error('功能目录已变更，请刷新')
+    }
+    return withFeatureLock(featureReal, task)
+  })
+}

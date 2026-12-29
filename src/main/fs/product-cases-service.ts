@@ -28,7 +28,7 @@ import {
   resolveSafeSubdir,
   resolveVerifiedFeatureDir,
   unlinkSafe,
-  withFeatureLock,
+  withProductFeatureLock,
   writeAtomicJsonSafe,
   writeAtomicSafe,
   type JsonRecord,
@@ -947,9 +947,12 @@ export async function executeProductCasesAction(
 ): Promise<ProductCasesResult> {
   const { assertCurrent } = options
   assertCurrent?.()
-  const { featureReal } = await resolveVerifiedFeatureDir(input.workspacePath, input.featurePath)
+  const { productReal, featureReal } = await resolveVerifiedFeatureDir(
+    input.workspacePath,
+    input.featurePath,
+  )
 
-  return withFeatureLock(featureReal, async () => {
+  return withProductFeatureLock(productReal, featureReal, async () => {
     assertCurrent?.()
     const state = await loadFeatureCasesState(input.workspacePath, input.featurePath, true)
     const blockById = new Map(state.blocks.map((b) => [b.screenId, b]))

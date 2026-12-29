@@ -22,7 +22,7 @@ import {
   readRegularTextStrict,
   resolveSafeSubdir,
   resolveVerifiedFeatureDir,
-  withFeatureLock,
+  withProductFeatureLock,
   writeAtomicJsonSafe,
   writeAtomicSafe,
   type JsonRecord,
@@ -929,9 +929,12 @@ export async function executeProductIterateAction(
 ): Promise<ProductIterateResult> {
   const { assertCurrent } = options
   assertCurrent?.()
-  const { featureReal } = await resolveVerifiedFeatureDir(input.workspacePath, input.featurePath)
+  const { productReal, featureReal } = await resolveVerifiedFeatureDir(
+    input.workspacePath,
+    input.featurePath,
+  )
 
-  return withFeatureLock(featureReal, async () => {
+  return withProductFeatureLock(productReal, featureReal, async () => {
     assertCurrent?.()
     const loaded = await loadFeatureIterateState(input.workspacePath, input.featurePath, true)
     const { snapshot, iterateState, devRevision } = loaded

@@ -13,7 +13,7 @@ import {
   resolveSafeSubdir,
   resolveVerifiedFeatureDir,
   unlinkSafe,
-  withFeatureLock,
+  withProductFeatureLock,
   writeAtomicJsonSafe,
   writeAtomicSafe,
   type JsonRecord,
@@ -175,7 +175,7 @@ export async function executeProductDefineAction(
     input.featurePath,
   )
 
-  return withFeatureLock(featureReal, async () => {
+  return withProductFeatureLock(productReal, featureReal, async () => {
     assertCurrent?.()
     const defineSegments = ['runs', '1-define']
     const nowIso = new Date().toISOString()

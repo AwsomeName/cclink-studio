@@ -19,6 +19,7 @@ import { CasesStationView } from './CasesStationView'
 import { DevelopStationView } from './DevelopStationView'
 import { IterateStationView } from './IterateStationView'
 import { MockupViewer } from './MockupViewer'
+import { ProductTreeActions, type TreeAction } from './ProductTreeActions'
 import './app-development.css'
 
 export type ProductActionFeedback = {
@@ -45,6 +46,7 @@ export type AppDevelopmentViewProps = {
   via: ProductNode | null
   onSelect: (node: ProductNode, via?: ProductNode, stateName?: string | null) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
+  onTreeAction?: TreeAction
   onDefineAction?: (input: ProductDefineActionInput) => Promise<ProductDefineResult | null>
   onDevelopAction?: (input: ProductDevelopActionInput) => Promise<ProductDevelopResult | null>
   onReadCases?: (featurePath: string) => Promise<ProductCasesSnapshot | null>
@@ -317,6 +319,9 @@ function displayNodeLabel(node: ProductNode): string {
 }
 
 export function AppDevelopmentTree({
+  onTreeAction,
+  checking,
+  actionBusy,
   snapshot,
   selected,
   via,
@@ -534,6 +539,14 @@ export function AppDevelopmentTree({
           {isBookFormat && featureCount > 0 ? ` (${featureCount})` : ''}
         </span>
         <div className="appdev-tree-tools">
+          {snapshot && onTreeAction && (
+            <ProductTreeActions
+              placement="sidebar"
+              snapshot={snapshot}
+              run={onTreeAction}
+              busy={checking || actionBusy}
+            />
+          )}
           {!panelCollapsed && (
             <button
               type="button"
@@ -646,6 +659,14 @@ export function AppDevelopmentTree({
           {emptyText ? (
             <div className="appdev-tree-empty" role="status">
               {emptyText}
+              {snapshot && nodes.length === 0 && onTreeAction && (
+                <ProductTreeActions
+                  placement="empty"
+                  snapshot={snapshot}
+                  run={onTreeAction}
+                  busy={checking || actionBusy}
+                />
+              )}
             </div>
           ) : (
             <div role="tree" aria-label="产品功能树">
@@ -947,7 +968,7 @@ function Overview({
   let summary = '从左侧功能目录选择一项，查看产品规格、效果图与各站状态。'
   if (isError) summary = '未能完整读取产品资料。请查看下方诊断，处理后重新扫描。'
   else if (isEmpty)
-    summary = '当前工作空间的 product/ 目录中没有找到有效的功能资料。添加资料后，可在这里重新扫描。'
+    summary = '从空白功能开始，或勾选源码扫描建议。只在 product/ 建档，项目源码保持原样。'
 
   const topGroups = index.children.get(null) ?? []
 
@@ -1049,6 +1070,7 @@ function Overview({
 }
 
 function ScreenWorkbench({
+  treeActions,
   node,
   via,
   feature,
@@ -1069,6 +1091,7 @@ function ScreenWorkbench({
   onRefresh,
   isLive,
 }: {
+  treeActions?: ReactNode
   node: ProductNode
   via: ProductNode | null
   feature: ProductNode | undefined
@@ -1529,6 +1552,7 @@ function ScreenWorkbench({
         </div>
       )}
 
+      {treeActions}
       {!via && (parentScreen || childScreens.length > 0) && (
         <nav className="appdev-page-links" aria-label="上下级画面">
           {parentScreen && (
@@ -1664,6 +1688,7 @@ function ScreenWorkbench({
 }
 
 function NodeDetail({
+  treeActions,
   node,
   via,
   isLive,
@@ -1689,6 +1714,7 @@ function NodeDetail({
   station,
   setStation,
 }: {
+  treeActions?: ReactNode
   node: ProductNode
   via: ProductNode | null
   isLive: boolean
@@ -1836,6 +1862,7 @@ function NodeDetail({
         />
       ) : node.kind === 'screen' ? (
         <ScreenWorkbench
+          treeActions={treeActions}
           key={node.key}
           node={node}
           via={via}
@@ -2180,6 +2207,7 @@ function NodeDetail({
 }
 
 export function AppDevelopmentDetail({
+  onTreeAction,
   snapshot,
   mockupOrigin,
   selected,
@@ -2215,6 +2243,16 @@ export function AppDevelopmentDetail({
       : live?.kind === 'feature'
         ? live
         : [...crumbs].reverse().find((parent) => parent.kind === 'feature')
+  const treeActions = snapshot && onTreeAction && !via && (!shown || live) && (
+    <ProductTreeActions
+      key={JSON.stringify([snapshot.productId, live?.path, live?.id])}
+      placement="detail"
+      snapshot={snapshot}
+      node={live}
+      run={onTreeAction}
+      busy={checking || actionBusy}
+    />
+  )
   const running = useMemo(() => nodes.filter(isRunning).length, [nodes])
 
   useEffect(() => {
@@ -2265,6 +2303,7 @@ export function AppDevelopmentDetail({
             {notice}
           </div>
         )}
+        {(!live || live.kind !== 'screen' || station !== 'define') && treeActions}
         {!snapshot ? (
           <div className="appdev-loading" role="status">
             {!notice && <span className="appdev-spinner" aria-hidden="true" />}
@@ -2280,6 +2319,7 @@ export function AppDevelopmentDetail({
               </div>
             )}
             <NodeDetail
+              treeActions={station === 'define' ? treeActions : undefined}
               node={shown}
               via={via}
               isLive={live !== null}

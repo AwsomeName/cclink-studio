@@ -6,6 +6,7 @@ import { fsIpc } from './fs'
 import {
   productCasesActionSchema,
   productCasesReadInputSchema,
+  productTreeActionSchema,
   productDefineActionSchema,
   productDevelopActionSchema,
   productIterateActionSchema,
@@ -69,6 +70,10 @@ export const fsIpcContracts = {
   cancelProductScan: bindIpcParser(fsIpc.cancelProductScan, (args) => {
     requireArgs(args, 1, fsIpc.cancelProductScan.channel)
     return ipcArgs(fsWatchIdSchema.parse(args[0]))
+  }),
+  productTreeAction: bindIpcParser(fsIpc.productTreeAction, (args) => {
+    requireArgs(args, 1, fsIpc.productTreeAction.channel)
+    return ipcArgs(productTreeActionSchema.parse(args[0]))
   }),
   productDefineAction: bindIpcParser(fsIpc.productDefineAction, (args) => {
     requireArgs(args, 1, fsIpc.productDefineAction.channel)

@@ -11,6 +11,7 @@ export const fsApi: FsApiContract = {
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
   scanProduct: (root, scanId) => invokeIpcContract(fsIpc.scanProduct, root, scanId),
   cancelProductScan: (scanId) => invokeIpcContract(fsIpc.cancelProductScan, scanId),
+  productTreeAction: (input) => invokeIpcContract(fsIpc.productTreeAction, input),
   productDefineAction: (input) => invokeIpcContract(fsIpc.productDefineAction, input),
   productDevelopAction: (input) => invokeIpcContract(fsIpc.productDevelopAction, input),
   readProductCases: (input) => invokeIpcContract(fsIpc.readProductCases, input),
