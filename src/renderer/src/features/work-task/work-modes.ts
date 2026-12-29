@@ -18,7 +18,9 @@ export interface WorkModeEntry {
   library: string | null
 }
 
-export const creatableWorkModes = workTaskModes.filter((mode) => mode !== 'publishing')
+export const creatableWorkModes = workTaskModes.filter(
+  (mode) => mode !== 'publishing' && mode !== 'custom',
+)
 
 export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
   {
@@ -67,8 +69,7 @@ export interface WorkModeCount {
   waiting: number
 }
 
-export type WorkModeCounts = Record<WorkTaskMode, WorkModeCount> &
-  Partial<Record<`custom:${string}`, WorkModeCount>>
+export type WorkModeCounts = Record<WorkTaskMode, WorkModeCount>
 
 /** Unfinished and waiting work per mode; files whose mode cannot be read count under 写作. */
 export function countWorkByMode(items: readonly WorkTaskListItemDto[]): WorkModeCounts {
@@ -76,16 +77,11 @@ export function countWorkByMode(items: readonly WorkTaskListItemDto[]): WorkMode
     workTaskModes.map((mode) => [mode, { open: 0, waiting: 0 }]),
   ) as WorkModeCounts
   for (const item of items) {
-    if (item.status === 'done' || item.status === 'dropped') continue
+    if (item.mode === 'custom' || item.status === 'done' || item.status === 'dropped') continue
     const count = counts[item.mode ?? 'writing']
     if (!count) continue
     count.open += 1
     if (item.status === 'waiting') count.waiting += 1
-    if (item.mode === 'custom' && item.customMode) {
-      const recipe = (counts[`custom:${item.customMode.id}`] ??= { open: 0, waiting: 0 })
-      recipe.open++
-      if (item.status === 'waiting') recipe.waiting++
-    }
   }
   return counts
 }

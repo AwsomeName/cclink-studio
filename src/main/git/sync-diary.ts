@@ -14,6 +14,10 @@ import {
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import {
   findForbiddenCclinkStudioPaths,
+  inspectIncomingStudioPaths,
+  inspectCclinkStudioIndex,
+  capabilityDirectory,
+  isCapabilityFile,
   inspectSharedTaskIndexDefinitions,
   inspectSharedTaskIndexSecrets,
   inspectSharedTaskOutgoingContent,
@@ -73,10 +77,12 @@ export function diaryScope(diary: { directory: string; planDirectory?: string })
       TASK_INSTRUCTION_DIRECTORY,
       workspaceSettingsPath,
       '.cclink-studio/shared/scheduled-tasks',
+      capabilityDirectory,
     ],
     shareable: (p) =>
       roots.some((r) => p.startsWith(r + '/')) ||
       (p.startsWith(TASK_INSTRUCTION_DIRECTORY + '/') && !isLocalTaskInstructionPath(p)) ||
+      isCapabilityFile(p) ||
       p === workspaceSettingsPath ||
       /^\.cclink-studio\/shared\/scheduled-tasks\/[\da-f-]+\.json$/i.test(p),
     textConflict: /\.md$/i,
@@ -249,6 +255,7 @@ export async function syncScoped(
   if (required.length) await git(['add', '-f', '--', ...required])
   const verifyIndex = async (cwd: string) => {
     const invalid = [
+      ...(await inspectCclinkStudioIndex(ctx.runner, cwd)),
       ...(await inspectSharedTaskIndexSecrets(ctx.runner, cwd)),
       ...(await inspectSharedTaskIndexDefinitions(ctx.runner, cwd)),
     ]
@@ -324,7 +331,7 @@ export async function syncScoped(
   }
   if (target) {
     const incoming = listed(await git(['ls-tree', '-r', '--name-only', '-z', target]))
-    if (findForbiddenCclinkStudioPaths(incoming).length)
+    if ((await inspectIncomingStudioPaths(ctx.runner, root, target, incoming)).length)
       throw Error('远端包含本机私有状态，已暂停同步')
   }
   if (!head && target) {

@@ -129,7 +129,12 @@ function legacyTaskTab<T extends OpenTabOptions | Tab>(tab: T): T {
   }
 }
 function obsoleteTaskForm(tab: OpenTabOptions | Tab) {
-  return tab.type === 'work-task' && !tab.filePath && String(tab.workTaskDraft?.kind) === 'longterm'
+  return (
+    tab.type === 'work-task' &&
+    !tab.filePath &&
+    (['longterm', 'custom'].includes(String(tab.workTaskDraft?.kind)) ||
+      tab.workTaskDraft?.mode === 'custom')
+  )
 }
 function normalizeFileTab(tab: Tab): Tab {
   // 远程文件只能由远程查看器读取；按扩展名改成本地 file-preview 会走本地 fs:renderFile。

@@ -81,12 +81,27 @@ export class GitExecutor {
     return result.stdout
   }
 
+  async readPolicyBytes(cwd: string, spec: string, timeoutMs = this.timeoutMs): Promise<Buffer> {
+    let bytes: Buffer | undefined
+    await this.execute(
+      ['--no-replace-objects', 'cat-file', 'blob', spec],
+      cwd,
+      undefined,
+      timeoutMs,
+      (data) => {
+        bytes = data
+      },
+    )
+    if (!bytes) throw Error('Git 文件读取失败')
+    return bytes
+  }
+
   private async execute(
     args: string[],
     cwd: string,
     authentication?: GitAuthentication,
     timeoutMs = this.timeoutMs,
-    policyBlob = false,
+    policyBlob: boolean | ((bytes: Buffer) => void) = false,
   ): Promise<GitCommandResult> {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -153,6 +168,11 @@ export class GitExecutor {
           const sanitizedStderr = sanitizeOutput(String(stderr ?? ''), authentication)
           if (!error) {
             try {
+              if (typeof policyBlob === 'function') {
+                policyBlob(stdout)
+                resolve({ stdout: '', stderr: sanitizedStderr })
+                return
+              }
               const contents = policyBlob
                 ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout)
                 : sanitizedStdout

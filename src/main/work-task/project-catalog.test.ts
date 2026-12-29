@@ -41,29 +41,12 @@ it('projects six work documents and ignores historical Markdown', () =>
   access(async () => {
     const archive = join(root, '巡检.longterm.md')
     await writeFile(archive, '旧档')
-    const input = {
-      source: '粘贴',
-      request: '',
-      rows: [{ name: '样机', category: '问题', price: 1, days: 1 }],
-      mode: {
-        id: randomUUID(),
-        version: 1,
-        rules: {
-          name: '复盘',
-          kind: 'review' as const,
-          priority: 'price' as const,
-          price: 100,
-          days: 12,
-          group: true,
-          instructions: '',
-          output: '结论',
-          fields: [{ name: '建议', required: true }],
-        },
-      },
-    }
     for (const mode of workTaskModes) {
       if (mode === 'custom')
-        await service.review(root, { kind: 'create', root, title: mode, input })
+        await copyFile(
+          'src/shared/work-task/fixtures/review-draft.work.md',
+          join(root, 'custom.work.md'),
+        )
       else if (mode === 'publishing') {
         // Old publishing files still belong in the catalog after creation is retired.
         const path = join(root, 'publishing.work.md')

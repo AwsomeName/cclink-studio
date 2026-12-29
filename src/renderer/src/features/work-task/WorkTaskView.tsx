@@ -1,6 +1,6 @@
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { ProjectAffairView, NewProjectAffairForm } from './ProjectAffairView'
-import { CustomWorkbench } from './custom/CustomWorkbench'
+import { LegacyCustomWorkView } from './LegacyCustomWorkView'
 import { benchTag } from '@shared/cad/cable-bench'
 import { gitStep } from './git-step'
 import { lastFit, savedSteps } from '@shared/cad/speaker-fit'
@@ -69,7 +69,6 @@ export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
     return <ProjectAffairView key={tab.id} tab={tab} path={tab.filePath} />
   if (!tab.filePath && tab.workTaskDraft?.kind === 'affair')
     return <NewProjectAffairForm tab={tab} />
-  if (!tab.filePath && tab.workTaskDraft?.kind === 'custom') return <CustomWorkbench tab={tab} />
   if (!tab.filePath) return <NewWorkTaskForm tab={tab} />
   return <WorkTaskDetail key={tab.filePath} tab={tab} path={tab.filePath} />
 }
@@ -364,14 +363,29 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     window.addEventListener('pointerup', up)
   }
 
-  const openAsText = (): void =>
-    useTabStore.getState().openTab({
-      type: 'editor',
-      title: path.split('/').pop() ?? path,
-      icon: '📄',
-      filePath: path,
-      forceNew: true,
-    })
+  const openAsText = useCallback(
+    (): void =>
+      useTabStore.getState().openTab({
+        type: 'editor',
+        title: path.split('/').pop() ?? path,
+        icon: '📄',
+        filePath: path,
+        forceNew: true,
+      }),
+    [path],
+  )
+  const openedBroken = useRef<string | null>(null)
+  useEffect(() => {
+    if (
+      !snapshot?.error ||
+      !isActive ||
+      !/^mode:\s*['"]?custom['"]?\s*$/m.test(raw) ||
+      openedBroken.current === path
+    )
+      return
+    openedBroken.current = path
+    openAsText()
+  }, [snapshot?.error, isActive, raw, path, openAsText])
 
   if (loadError)
     return (
@@ -415,7 +429,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     )
 
   if (properties.custom)
-    return <CustomWorkbench key={properties.id} tab={tab} snapshot={snapshot} />
+    return <LegacyCustomWorkView properties={properties} path={path} openAsText={openAsText} />
   const activeResource = resources.find((item) => item.path === resource) ?? null
   const resourcePath =
     activeResource && root ? `${root.replace(/\/+$/, '')}/${activeResource.path}` : null

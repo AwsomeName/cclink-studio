@@ -35,7 +35,7 @@ Studio 是本地优先的桌面工作台。本地能力免费、免登录。CCLi
 <details>
 <summary>按具体问题直达规则和验收条件</summary>
 
-- 工作空间与经营 · [布局恢复](features/workspace-system.md#工作空间级三栏布局记忆与切换守卫) · [导航变更](features/unified-left-navigation.md#历史演进与现行入口对照) · [Git 失败处理](features/git-source-control.md#失败矩阵与退出门禁) · [只读查询](features/data-sources.md#只读查询执行面与凭证隔离实现) · [账目去重](features/company-accounts-product-design.md#对账去重与私有仓同步取舍) · [真实月份验收](features/company-accounts-product-design.md#实施边界与真实账目退出条件)
+- 工作空间与经营 · [HTML 自定义能力与历史工作](features/custom-work-modes.md) · [ADR 0103](decisions/0103-html-custom-capabilities.md) · [布局恢复](features/workspace-system.md#工作空间级三栏布局记忆与切换守卫) · [导航变更](features/unified-left-navigation.md#历史演进与现行入口对照) · [Git 失败处理](features/git-source-control.md#失败矩阵与退出门禁) · [只读查询](features/data-sources.md#只读查询执行面与凭证隔离实现) · [账目去重](features/company-accounts-product-design.md#对账去重与私有仓同步取舍) · [真实月份验收](features/company-accounts-product-design.md#实施边界与真实账目退出条件)
 - Agent 与任务 · [ACP 与 agy](features/agent-system.md#受控-acp-与本机-agy-边界) · [暂停的插件扩展](features/runtime-components-and-capability-plugins.md#第二部分已暂停的通用能力插件扩展) · [任务共享隐私](features/scheduled-task-git-sharing.md#8-安全与隐私不变量)
 - 网页操作 · [账号迁移](features/ai-web-affairs-agent.md#v2-至-v3-全局账号迁移与隔离不变式) · [浏览器工具映射](features/ai-work-browser.md#v01-已落地基线与工具集映射) · [图片调研](features/image-research.md#v0-工程落点与待真人验收边界)
 - 文章发布 · [第 188 天分站证据](testing/article-publishing-stability-2026-09-28.md#air-第188天) · [分稿索引](testing/article-publishing-stability-2026-09-28.md#分稿验收索引) · [适配分工](features/article-platform-publishing.md#实施演进与当前架构边界) · [平台验收](features/article-platform-publishing.md#多平台适配层与真人验收边界) · [执行约束](features/article-publishing-observable-execution-protocol.md#不可违反的边界) · [CSDN 恢复矩阵](testing/article-publishing-runtime-convergence.md#真实-csdn-验收矩阵)

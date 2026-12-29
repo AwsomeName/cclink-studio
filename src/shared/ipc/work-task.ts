@@ -5,7 +5,6 @@ import type {
   CreateProjectAffair,
   SaveProjectPlan,
 } from '../work-task/project-affair'
-import type { ReviewPrompt, ReviewAnswer, ReviewSource, Review } from '../work-task/custom-review'
 import type { DesignAction, DesignResult } from '../cad/speaker-fit'
 import { defineIpcCall } from './contract'
 import type {
@@ -49,7 +48,7 @@ export interface CreateWorkTaskRequest {
   folder?: string
   title: string
   goal: string
-  mode: WorkTaskMode
+  mode: Exclude<WorkTaskMode, 'custom'>
   resources: WorkTaskProperties['resources']
   requirements?: WorkTaskProperties['requirements']
   onFinish?: WorkTaskProperties['on_finish']
@@ -65,17 +64,12 @@ export interface WorkTaskCompleteResult {
 /** Status moves the renderer may ask for; running/waiting/done come from real events in main. */
 export type WorkTaskUserTransition = 'dropped'
 
-export type ReviewAction =
-  | { kind: 'create'; root: string; title: string; input: ReviewSource }
-  | { kind: 'save'; root: string; path: string; expectedHash: string; progress: Review['progress'] }
 export interface WorkTaskApiContract {
   listProjectAffairs(nativeRoot?: string): Promise<WorkListResult<ProjectAffairItem>>
   readProjectAffair(input: { path: string }): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   createProjectAffair(input: CreateProjectAffair): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   advanceProjectAffair(input: ProjectAdvance): Promise<WorkTaskResult<null>>
   saveProjectPlan(input: SaveProjectPlan): Promise<WorkTaskResult<ProjectAffairSnapshot>>
-  review(input: ReviewAction): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
-  reviewChat(input: ReviewPrompt): Promise<WorkTaskResult<ReviewAnswer>>
   list(): Promise<WorkListResult<WorkTaskListItemDto>>
   read(input: { path: string }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   create(input: CreateWorkTaskRequest): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
@@ -97,11 +91,7 @@ export interface WorkTaskApiContract {
     reason: string
   }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   /** `note` goes into the completion record (e.g. 只保存草稿，未公开发布). */
-  complete(input: {
-    path: string
-    note?: string
-    reviewHash?: string
-  }): Promise<WorkTaskResult<WorkTaskCompleteResult>>
+  complete(input: { path: string; note?: string }): Promise<WorkTaskResult<WorkTaskCompleteResult>>
   /** 文章发布短工作：这台电脑上关联的网页事务 ID，或 null。 */
   getAffair(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindAffair(input: { path: string; affairId: string }): Promise<WorkTaskResult<null>>
@@ -143,8 +133,6 @@ export const workTaskIpc = {
   saveProjectPlan: defineIpcCall<[SaveProjectPlan], WorkTaskResult<ProjectAffairSnapshot>>(
     'work-task:save-project-plan',
   ),
-  review: defineIpcCall<[ReviewAction], WorkTaskResult<WorkTaskSnapshotDto>>('work-task:review'),
-  reviewChat: defineIpcCall<[ReviewPrompt], WorkTaskResult<ReviewAnswer>>('work-task:review-chat'),
   list: defineIpcCall<[], WorkListResult<WorkTaskListItemDto>>('work-task:list'),
   read: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskSnapshotDto>>('work-task:read'),
   create: defineIpcCall<[CreateWorkTaskRequest], WorkTaskResult<WorkTaskSnapshotDto>>(
@@ -163,7 +151,7 @@ export const workTaskIpc = {
     WorkTaskResult<WorkTaskSnapshotDto>
   >('work-task:transition'),
   complete: defineIpcCall<
-    [{ path: string; note?: string; reviewHash?: string }],
+    [{ path: string; note?: string }],
     WorkTaskResult<WorkTaskCompleteResult>
   >('work-task:complete'),
   getAffair: defineIpcCall<[{ path: string }], WorkTaskResult<string | null>>(

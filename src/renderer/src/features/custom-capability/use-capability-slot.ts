@@ -3,6 +3,10 @@ import { observeNativeSlot } from '../../components/workbench/native-slot'
 import { useAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
 import { useCapabilities } from './custom-capability-store'
 
+// The old observer's detach and the next observer's measure can straddle a
+// remount. Keep ordering across React component lifetimes in this renderer.
+let boundsSequence = 0
+
 export function useCapabilitySlot(id: string, slot: 'main' | 'sidebar', enabled: boolean) {
   const root = useCapabilities((s) => s.root)
   const view = useCapabilities((s) => s.pages[id]?.view)
@@ -21,6 +25,7 @@ export function useCapabilitySlot(id: string, slot: 'main' | 'sidebar', enabled:
       } else
         stop ??= observeNativeSlot(el, (rect) =>
           window.cclinkStudio.customCapability.bounds({
+            sequence: ++boundsSequence,
             workspacePath: root,
             id,
             instance,

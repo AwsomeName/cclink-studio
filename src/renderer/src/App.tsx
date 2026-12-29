@@ -4,7 +4,6 @@ import { promotionPanel, promotionPage, panelForStage } from './features/promoti
 import { useCapabilityWorkspace } from './features/custom-capability/custom-capability-store'
 import { CapabilityAgentHeader } from './features/custom-capability/CapabilityAgentHeader'
 import { CapabilityDialog } from './features/custom-capability/CapabilityMain'
-import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import {
@@ -472,7 +471,6 @@ function MainLayout(): React.ReactElement {
       }),
     [promotionProject],
   )
-  const reviewOwner = useReviewPanels((s) => s.owner)
   const spacePanel = useSpacePanel((s) => s.panel)
   const projectSettingsActive =
     !agentInCenter &&
@@ -1030,16 +1028,10 @@ function MainLayout(): React.ReactElement {
                   {!inSettings &&
                   !inMemory &&
                   !inHub &&
-                  reviewOwner &&
-                  activeTab?.id === reviewOwner ? (
-                    <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
-                  ) : !inSettings &&
-                    !inMemory &&
-                    !inHub &&
-                    spacePanel &&
-                    (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
-                    activeWorkspaceRef.kind === 'local' &&
-                    activeWorkspaceRef.path === spacePanel.workspacePath ? (
+                  spacePanel &&
+                  (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
+                  activeWorkspaceRef.kind === 'local' &&
+                  activeWorkspaceRef.path === spacePanel.workspacePath ? (
                     <SpaceAgentPanel panel={spacePanel} />
                   ) : (
                     <HubAgent active={inHub}>

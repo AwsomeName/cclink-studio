@@ -49,6 +49,7 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const [error, setError] = useState<string | null>(null)
 
+  if (mode === 'custom') return <p>旧版自定义工作仅供查看</p>
   if (mode === 'publishing')
     return <p className="work-task-empty">已停止新建文章发布短工作。已有工作可从原文件打开。</p>
 
@@ -119,22 +120,20 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
         <fieldset className="work-task-field">
           <legend>选择能力</legend>
           <div className="work-task-modes">
-            {creatableWorkModes
-              .filter((value) => value !== 'custom')
-              .map((value) => (
-                <label key={value} className={READY_MODES.has(value) ? '' : 'disabled'}>
-                  <input
-                    type="radio"
-                    name="mode"
-                    value={value}
-                    checked={mode === value}
-                    disabled={!READY_MODES.has(value)}
-                    onChange={() => setMode(value)}
-                  />
-                  {WORK_TASK_MODE_LABEL[value]}
-                  {!READY_MODES.has(value) && <small>即将推出</small>}
-                </label>
-              ))}
+            {creatableWorkModes.map((value) => (
+              <label key={value} className={READY_MODES.has(value) ? '' : 'disabled'}>
+                <input
+                  type="radio"
+                  name="mode"
+                  value={value}
+                  checked={mode === value}
+                  disabled={!READY_MODES.has(value)}
+                  onChange={() => setMode(value)}
+                />
+                {WORK_TASK_MODE_LABEL[value]}
+                {!READY_MODES.has(value) && <small>即将推出</small>}
+              </label>
+            ))}
           </div>
         </fieldset>
       )}

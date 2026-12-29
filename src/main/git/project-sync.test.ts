@@ -1,3 +1,4 @@
+import { capabilitySkeleton } from '../../shared/custom-capability/capability-skeleton'
 import { writeBrief } from '../workspace/workspace-brief-files'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -131,7 +132,7 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     const run = context.runner.run.bind(context.runner)
     let switched = false
     const spy = vi.spyOn(context.runner, 'run').mockImplementation(async (cwd, args, ...rest) => {
-      if (args[0] === 'rev-list' && args.includes('--reverse')) {
+      if (args.includes('log') && args.includes('--reverse')) {
         await git(first, ['checkout', '--detach', base])
         switched = true
       }
@@ -338,6 +339,11 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
       revision: null,
       brief: { version: 1, summary: '项目说明', facts: [] },
     })
+    const definition = '.cclink-studio/capabilities/cards/'
+    for (const [name, body] of Object.entries(capabilitySkeleton('cards', 'Cards')))
+      await write(first, definition + name, body)
+    await write(first, definition + 'build/script.js', 'document.title = "Cards"')
+    await write(first, '.cclink-studio/capabilities/.restore-test/main.html', 'temporary')
     await write(first, '.cclink-studio/shared/company/manifest.json', '{}')
     await write(first, '.cclink-studio/shared/journal/2026-12-06.md', '日志')
     await write(first, '.cclink-studio/project.json', '{"id":"x"}')
@@ -350,11 +356,16 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
       expect.arrayContaining([
         '.cclink-studio/workspace-brief.json',
         '.cclink-studio/workspace-settings.json',
+        definition + 'capability.json',
+        definition + 'instructions.md',
+        definition + 'main.html',
+        definition + 'build/script.js',
         '.cclink-studio/shared/company/manifest.json',
         '.cclink-studio/shared/journal/2026-12-06.md',
         '图片.png',
       ]),
     )
+    expect(uploaded).not.toContain('.cclink-studio/capabilities/.restore-test/main.html')
     for (const left of ['.cclink-studio/project.json', '报价/价格.json', '说明.md'])
       expect(uploaded).not.toContain(left)
   })

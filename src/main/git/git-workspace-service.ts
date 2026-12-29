@@ -86,7 +86,7 @@ import { GitExecutor, type GitAuthentication } from '../git-backup/git-executor'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import { parseGitNumstat, parseGitStatusPorcelainV2 } from './git-status-parser'
 import {
-  findForbiddenCclinkStudioPaths,
+  inspectIncomingStudioPaths,
   assertGithubPushUrl,
   inspectCclinkStudioIndex,
   inspectCclinkStudioOutgoingHistory,
@@ -392,7 +392,10 @@ export class GitWorkspaceService {
         '--',
         '.cclink-studio',
       ])
-      if (findForbiddenCclinkStudioPaths(incoming.stdout.split('\0')).length)
+      if (
+        (await inspectIncomingStudioPaths(this.runner, root, target, incoming.stdout.split('\0')))
+          .length
+      )
         throw Error('上游跟踪了禁止共享的 Studio 本机数据，已停止拉取')
       try {
         const args =
@@ -906,6 +909,8 @@ export class GitWorkspaceService {
     return {
       run: async (cwd, args, authentication, timeoutMs) =>
         executor.run(cwd, args, authentication, remaining(timeoutMs)),
+      readPolicyBytes: async (cwd: string, spec: string) =>
+        executor.readPolicyBytes(cwd, spec, remaining()),
       readPolicyBlob: async (cwd: string, spec: string) =>
         executor.readPolicyBlob(cwd, spec, remaining()),
     } as TransferContext['runner']

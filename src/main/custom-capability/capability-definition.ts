@@ -18,6 +18,7 @@ import {
   capabilityId,
   capabilityManifest,
   capabilityMime,
+  definitionFileLimit,
   isCapabilityDataPath,
 } from '../../shared/custom-capability/capability-schema'
 import { CapabilityError } from '../../shared/custom-capability/capability-bridge'
@@ -115,12 +116,7 @@ async function scan(dir: string): Promise<DefinitionBytes> {
         continue
       }
       if (!capabilityMime(path)) throw new CapabilityError('invalid', '不支持的定义文件类型')
-      const max =
-        path === 'capability.json'
-          ? limits.manifestBytes
-          : path === 'instructions.md'
-            ? limits.instructionsBytes
-            : limits.fileBytes
+      const max = definitionFileLimit(path)
       total += Number(stat.size)
       if (files.size >= limits.files || total > limits.totalBytes)
         throw new CapabilityError('too-large')
@@ -148,8 +144,11 @@ export async function readDefinitionBytes(dir: string) {
 }
 
 export function parseDefinition(bytes: DefinitionBytes, id: string) {
+  return { ...bytes, ...parseDefinitionContents(bytes.files, id) }
+}
+export function parseDefinitionContents(files: DefinitionFiles, id: string) {
   function text(name: string) {
-    const file = bytes.files.get(name)
+    const file = files.get(name)
     const value = file && utf8(file)
     if (!value?.trim()) throw new CapabilityError('invalid', name + ' 缺失或为空')
     return value
@@ -168,10 +167,9 @@ export function parseDefinition(bytes: DefinitionBytes, id: string) {
   const manifest = result.data
   const instructions = text('instructions.md')
   text('main.html')
-  if (bytes.files.has('sidebar.html')) text('sidebar.html')
-  const hasSidebar = manifest.hasSidebar && bytes.files.has('sidebar.html')
+  if (files.has('sidebar.html')) text('sidebar.html')
+  const hasSidebar = manifest.hasSidebar && files.has('sidebar.html')
   return {
-    ...bytes,
     manifest,
     instructions,
     hasSidebar,

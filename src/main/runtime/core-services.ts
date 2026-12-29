@@ -1467,15 +1467,6 @@ export async function bootstrapMainProcessServices(
   const stopWorkTask = registerWorkTaskIpc({
     affairs,
     notify: notifyAffair,
-    generateReview: (prompt, signal) => {
-      if (!runtime.agentBridge) throw Error('AI 尚未就绪，请稍后再试或使用本地操作')
-      return runtime.agentBridge.requestInternalText({
-        purpose: 'custom-review',
-        prompt,
-        signal,
-        timeoutMs: 90000,
-      })
-    },
     publishing: runtime.publishingTaskFollower,
     service: workTaskService,
     fileService: runtime.fileService,

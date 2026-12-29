@@ -153,7 +153,7 @@ try {
   const imported = join(parent, 'sszz-admin')
   await settings(imported)
   await click('预览应用')
-  await page.locator('.custom-review').waitFor()
+  await page.locator('.custom-app-review').waitFor()
   git(imported, 'switch', '-c', 'next')
   await click('确认启用此版本')
   await click('重新预览')
@@ -185,7 +185,7 @@ try {
   assert.equal(await page.locator('.custom-status').count(), 0)
   await click('预览修改')
   await page
-    .locator('.custom-review')
+    .locator('.custom-app-review')
     .getByText(/other\.git/)
     .waitFor()
   await click('确认启用此版本')

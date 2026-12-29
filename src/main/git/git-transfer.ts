@@ -148,7 +148,7 @@ export async function transferRepository(
       const forbidden = await inspectCclinkStudioIndex(context.runner, destination)
       if (forbidden.length)
         throw Error(
-          `仓库跟踪了不应跨设备接入的本机数据：${forbidden.join('、')}；请清理远程仓库后重新拉取`,
+          `仓库包含本机数据或不安全的能力定义：${forbidden.join('、')}；请清理远程仓库后重新拉取`,
         )
       const excludes = join(destination, '.git/info/exclude')
       const existing = await readFile(excludes, 'utf8').catch(() => '')
@@ -192,7 +192,7 @@ export async function transferRepository(
       const forbidden = await inspectCclinkStudioIndex(context.runner, target)
       if (forbidden.length)
         throw Error(
-          `仓库跟踪了不应跨设备接入的本机数据：${forbidden.join('、')}；请清理远程仓库后重新拉取`,
+          `仓库包含本机数据或不安全的能力定义：${forbidden.join('、')}；请清理远程仓库后重新拉取`,
         )
       const excludes = join(target, '.git/info/exclude')
       const existing = await readFile(excludes, 'utf8').catch(() => '')

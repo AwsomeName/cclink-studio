@@ -29,7 +29,7 @@ dialog.custom-new::backdrop {
   margin-top: 12px;
 }
 .custom-new input,
-.custom-review select {
+.custom-app-review select {
   padding: 8px 9px;
   color: inherit;
   background: var(--bg-primary);
@@ -70,7 +70,7 @@ dialog.custom-new::backdrop {
   justify-content: flex-end;
 }
 .custom-hint,
-.custom-review {
+.custom-app-review {
   background: color-mix(in srgb, #448adc 10%, var(--bg-primary));
   border-left: 2px solid #448adc;
   padding: 12px 14px;
@@ -104,8 +104,8 @@ dialog.custom-new::backdrop {
   background: none;
   color: var(--text-link, #609ee3);
 }
-.custom-review .space-buttons,
-.custom-review .custom-origin {
+.custom-app-review .space-buttons,
+.custom-app-review .custom-origin {
   margin-top: 8px;
 }
 .custom-empty {

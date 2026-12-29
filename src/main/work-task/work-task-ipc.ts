@@ -1,6 +1,5 @@
 import { listShortWork, projectCatalog } from './project-catalog'
 import type { ProjectAffairHarness } from './project-affair-harness'
-import { reviewChat } from './review-chat'
 import { savedSteps } from '../../shared/cad/speaker-fit'
 import { designStep } from './step-design'
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
@@ -59,7 +58,6 @@ export function notifyWorkTask(window: Electron.BrowserWindow | null, root: stri
 export function registerWorkTaskIpc(options: {
   affairs?: ProjectAffairHarness
   notify?: (root: string) => void
-  generateReview?: (prompt: string, signal: AbortSignal) => Promise<string>
   service: WorkTaskService
   fileService: FileService
   git: () => GitWorkspaceService | null
@@ -153,32 +151,6 @@ export function registerWorkTaskIpc(options: {
   )
   registerTrustedIpcContract(workTaskIpcContracts.saveProjectPlan, guard, (event, input) =>
     inWorkspace(event, (root) => service.affairs.save(root, input)),
-  )
-  const pendingReviews = new Set<AbortController>()
-  registerTrustedIpcContract(workTaskIpcContracts.review, guard, (event, input) =>
-    inWorkspace(event, (root) => service.review(root, input)),
-  )
-  registerTrustedIpcContract(workTaskIpcContracts.reviewChat, guard, (event, input) =>
-    inWorkspace(
-      event,
-      async (root) => {
-        if (input.root !== root) throw Error('工作空间已切换')
-        const generate = options.generateReview
-        if (!generate) throw Error('AI 未就绪')
-        if (pendingReviews.size >= 3) throw Error('请等待当前对话完成')
-        const controller = new AbortController()
-        const stop = () => controller.abort()
-        pendingReviews.add(controller)
-        event.sender.once('destroyed', stop)
-        try {
-          return await reviewChat(input, (prompt) => generate(prompt, controller.signal))
-        } finally {
-          event.sender.removeListener('destroyed', stop)
-          pendingReviews.delete(controller)
-        }
-      },
-      false,
-    ),
   )
   registerTrustedIpcContract(workTaskIpcContracts.designStep, guard, (event, input) =>
     inWorkspace(
@@ -310,9 +282,8 @@ export function registerWorkTaskIpc(options: {
       const properties = current.document?.properties
       if (!properties) throw new Error(current.error?.message ?? '任务文件格式有误')
       // While the Agent still runs, confirming would commit a half-finished change.
-      if (properties.custom ? !input.reviewHash : !!input.reviewHash)
-        throw Error('请在对应任务中重新核对成果')
-      if (!properties.custom && properties.status !== 'waiting')
+      if (properties.custom) throw Error('旧版自定义工作仅供查看')
+      if (properties.status !== 'waiting')
         throw new Error('只有「等你确认」的任务才能完成。请等待 Agent 结束修改')
       // 零件修改: only a shape that passed the kernel's check may be committed.
       if (properties.mode === 'part-edit') await assertPartVerified(root, properties.resources)
@@ -338,15 +309,12 @@ export function registerWorkTaskIpc(options: {
         }
       }
       // Record completion first so the commit carries the finished task file.
-      const done =
-        properties.custom && input.reviewHash
-          ? await service.confirmReview(input.path, root, input.reviewHash)
-          : await service.transition(
-              input.path,
-              root,
-              'done',
-              input.note ? `你确认完成 · ${input.note}` : '你确认完成',
-            )
+      const done = await service.transition(
+        input.path,
+        root,
+        'done',
+        input.note ? `你确认完成 · ${input.note}` : '你确认完成',
+      )
       const commitMessage =
         `${properties.title}\n\n能力「${WORK_TASK_MODE_LABEL[properties.mode]}」的任务已完成。\n\n` +
         `Studio-Work: ${properties.id}`
@@ -377,7 +345,6 @@ export function registerWorkTaskIpc(options: {
   return () => {
     if (stopping) return stopping
     stopped = true
-    for (const controller of pendingReviews) controller.abort()
     offBinding()
     stopping = Promise.all([affairs?.stop(), options.publishing.stop()]).then(() => {})
     return stopping

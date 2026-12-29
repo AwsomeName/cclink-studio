@@ -1,3 +1,4 @@
+import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -27,60 +28,24 @@ describe('WorkTaskService', () => {
       }),
     )
 
-  it('persists a frozen custom mode, checks selection and protects completed reports', async () => {
-    const input = {
-      source: '粘贴',
-      request: '',
-      rows: [{ name: '样机', category: '问题', price: 1, days: 1 }],
-      mode: {
-        id: crypto.randomUUID(),
-        version: 1,
-        rules: {
-          name: '复盘',
-          kind: 'review' as const,
-          priority: 'price' as const,
-          price: 100,
-          days: 12,
-          group: true,
-          instructions: '',
-          output: '结论',
-          fields: [{ name: '建议', required: true }],
-        },
-      },
-    }
+  it('lists historical custom work but blocks creation and mutation', async () => {
+    expect(() =>
+      workTaskIpcContracts.create.parseArgs([
+        { title: '旧任务', goal: '旧任务', mode: 'custom', resources: [] },
+      ]),
+    ).toThrow()
+    const path = join(root, 'history.work.md')
+    const data = await readFile('src/shared/work-task/fixtures/review-draft.work.md')
+    await writeFile(path, data)
     await access(async () => {
-      const action = { kind: 'create' as const, root, title: '周会', input }
-      await expect(tasks.review(root, { ...action, root: '/other' })).rejects.toThrow('项目已切换')
-      const { path, hash, document } = await tasks.review(root, action)
-      const progress = document!.properties.custom!.progress
-      progress.items[0].picked = true
-      const draft = await tasks.review(root, {
-        kind: 'save',
-        root,
-        path,
-        expectedHash: hash,
-        progress,
-      })
-      await expect(tasks.confirmReview(path, root, hash)).rejects.toThrow(WorkTaskConflictError)
-      await expect(tasks.confirmReview(path, root, draft.hash)).rejects.toThrow('建议')
-      progress.items[0].notes[0] = '复测'
-      const ready = await tasks.review(root, {
-        kind: 'save',
-        root,
-        path,
-        expectedHash: draft.hash,
-        progress,
-      })
-      const done = await tasks.confirmReview(path, root, ready.hash)
-      expect(done.document?.properties.status).toBe('done')
-      expect(done.document?.body).toContain('建议：复测')
-      expect((await tasks.list(root))[0].customMode).toMatchObject({ version: 1, picked: 1 })
+      expect((await tasks.list(root))[0].customMode).toMatchObject({ version: 1 })
+      await expect(tasks.transition(path, root, 'dropped', '取消')).rejects.toThrow('仅供查看')
       await expect(
-        tasks.review(root, { kind: 'save', root, path, expectedHash: done.hash, progress }),
-      ).rejects.toThrow('不可编辑')
+        tasks.create({ root, title: '旧任务', goal: '旧任务', mode: 'custom', resources: [] }),
+      ).rejects.toThrow('停止新建')
+      expect(await readFile(path)).toEqual(data)
     })
   })
-
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'studio-work-task-'))
     profile.path = root

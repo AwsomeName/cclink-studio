@@ -6,7 +6,6 @@ import {
   countWorkByMode,
 } from '../../features/work-task/work-modes'
 import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
-import { useReviewPanels, revealReview } from '../../features/work-task/custom/mode-library'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
 import type { ActivityPanel } from '../../types'
@@ -26,7 +25,6 @@ export function useWorkCapabilities(
   standardGeneral: boolean,
 ): Capability[] {
   const active = useUIStore((s) => s.activePanel)
-  const current = useReviewPanels((s) => s.recipeId)
   const catalogRoot = useCapabilities((s) => s.root)
   const items = useCapabilities((s) => s.items)
   const sessions = useCapabilities((s) => s.sessions)
@@ -80,32 +78,12 @@ export function useWorkCapabilities(
         open: () => openCapability(root, item),
       })
     }
-  // A .work.md file can arrive without the local recipe. Keep it reachable without inventing a template.
   for (const job of jobs) {
-    const custom = job.customMode
-    const id = custom
-      ? 'custom:' + custom.id
-      : WORK_MODE_ENTRIES.find((m) => m.mode === (job.mode ?? 'writing'))?.panel
+    const id = WORK_MODE_ENTRIES.find((m) => m.mode === (job.mode ?? 'writing'))?.panel
     if (!id) continue
     const show = () => {
-      if (custom) revealReview()
-      else openPanel(id as ActivityPanel, 'existing-work')
+      openPanel(id, 'existing-work')
       openWorkTaskTab(job.path, job.title)
-    }
-    if (custom && !byMode.has(id)) {
-      const entry: Capability = {
-        id,
-        label: custom.name,
-        Icon: IconList,
-        hint: '本机缺少模板，打开已有任务',
-        recommended: false,
-        legacy: false,
-        active: active === 'custom-work' && current === custom.id,
-        waiting: counts[`custom:${custom.id}`]?.waiting,
-        open: show,
-      }
-      byMode.set(id, entry)
-      result.push(entry)
     }
     const entry = byMode.get(id)
     if (entry && job.status === 'waiting') {

@@ -1,5 +1,14 @@
+import { mkdtemp, writeFile, mkdir, rm, symlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { GitExecutor } from '../git-backup/git-executor'
+import { capabilitySkeleton } from '../../shared/custom-capability/capability-skeleton'
 import { describe, expect, it } from 'vitest'
 import {
+  capabilityDirectory,
+  inspectCclinkStudioIndex,
+  inspectIncomingStudioPaths,
+  inspectSharedTaskOutgoingContent,
   containsBriefSecretText,
   containsObviousSecretText,
   findForbiddenCclinkStudioPaths,
@@ -110,4 +119,91 @@ it.each([
   ['password=changeme', true],
 ] as const)('preserves the legacy task and settings decision for %s', (text, blocked) => {
   expect(containsObviousSecretText(text)).toBe(blocked)
+})
+
+it('checks staged bytes, historical trees and a fresh clone with binary resources', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-policy-'))
+  const repo = join(root, 'source'),
+    clone = join(root, 'copy')
+  const runner = new GitExecutor({ askPassDirectory: root, isolatedConfig: true })
+  const git = async (...args: string[]) =>
+    (
+      await runner.run(repo, [
+        '-c',
+        'user.name=test',
+        '-c',
+        'user.email=test@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ])
+    ).stdout
+  const dir = capabilityDirectory + '/cards'
+  const file = (name: string) => join(repo, dir, name)
+  try {
+    await mkdir(file(''), { recursive: true })
+    await git('init', '-q')
+    await writeFile(join(repo, '.git/info/exclude'), updateCclinkStudioExcludeBlock(''))
+    for (const [name, text] of Object.entries(capabilitySkeleton('cards', 'Cards')))
+      await writeFile(file(name), text)
+    for (const temp of ['.create-x', '.restore-x']) {
+      await mkdir(join(repo, capabilityDirectory, temp))
+      await writeFile(join(repo, capabilityDirectory, temp, 'main.html'), 'temporary')
+    }
+    await writeFile(file('image.png'), Buffer.from([137, 80, 78, 71, 0, 255]))
+    await git('add', '.')
+    expect((await git('ls-files')).trim().split('\n')).toHaveLength(4)
+    expect(await inspectCclinkStudioIndex(runner, repo)).toEqual([])
+    await git('commit', '-qm', 'clean')
+    expect(await inspectSharedTaskOutgoingContent(runner, repo, null)).toEqual({
+      invalid: [],
+      sensitive: [],
+    })
+    await git('clone', '--no-local', '.', clone)
+    expect(await inspectCclinkStudioIndex(runner, clone)).toEqual([])
+    const path = dir + '/main.html'
+    await writeFile(file('main.html'), 'const password="synthetic-test-value"')
+    await git('add', '.')
+    await writeFile(file('main.html'), 'clean')
+    expect(await inspectCclinkStudioIndex(runner, repo)).toContain(path)
+    await git('commit', '-qm', 'secret')
+    await git('commit', '-qam', 'fixed')
+    expect((await inspectSharedTaskOutgoingContent(runner, repo, null)).sensitive).toContain(path)
+    await symlink('main.html', file('link.js'))
+    await git('add', '.')
+    expect(await inspectCclinkStudioIndex(runner, repo)).toContain(dir + '/link.js')
+    await git('rm', '-f', dir + '/link.js')
+    await writeFile(file('main.html'), 'x'.repeat(2 * 1024 * 1024 + 1))
+    await git('add', '.')
+    expect(await inspectCclinkStudioIndex(runner, repo)).toContain(path)
+    await git('restore', '--staged', '--worktree', path)
+    await writeFile(file('capability.json'), '{}')
+    await git('add', '.')
+    expect(await inspectCclinkStudioIndex(runner, repo)).toContain(dir + '/capability.json')
+    await git('commit', '-qm', 'invalid')
+    expect((await inspectSharedTaskOutgoingContent(runner, repo, null)).invalid).toContain(
+      dir + '/capability.json',
+    )
+    expect(await inspectIncomingStudioPaths(runner, repo, 'HEAD', [path])).toContain(
+      dir + '/capability.json',
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30000)
+it('rejects private data, invalid capability paths and temporary staging trees', () => {
+  const bad = [
+    '.create-x/main.html',
+    '.restore-x/main.html',
+    'bad_id/main.html',
+    'cards/.hidden/app.js',
+    'cards/../main.html',
+    'cards/a.exe',
+    'cards/credentials.json',
+    'registry.json',
+  ].map((path) => capabilityDirectory + '/' + path)
+  bad.push('.cclink-studio/state/sessions.json', '.cclink-studio/custom-capabilities/registry.json')
+  expect(
+    findForbiddenCclinkStudioPaths([...bad, capabilityDirectory + '/cards/src/assets/app.js']),
+  ).toEqual(bad)
 })

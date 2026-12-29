@@ -52,7 +52,11 @@ export async function projectCatalog(
       kind: 'work' as const,
       mode: mode ?? undefined,
       activity: [
-        customMode?.name ?? (mode ? WORK_TASK_MODE_LABEL[mode] : '能力'),
+        customMode
+          ? '旧版自定义工作 · ' + customMode.name
+          : mode
+            ? WORK_TASK_MODE_LABEL[mode]
+            : '能力',
         status && WORK_TASK_STATUS_LABEL[status],
       ]
         .filter(Boolean)

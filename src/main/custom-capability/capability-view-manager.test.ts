@@ -28,6 +28,7 @@ vi.mock('electron', () => ({
       }),
   },
   WebContentsView: class {
+    setBounds = vi.fn()
     webContents = Object.assign(new EventEmitter(), {
       id: ipc.urls.length + 1,
       mainFrame: {},
@@ -65,9 +66,16 @@ it('serves only memory assets with fixed MIME and CSP before guest code', async 
 
 it('mounts one or both slots only from trusted bytes, broadcasts selection and closes on reload', async () => {
   const { root, user } = await fixture()
+  const addChildView = vi.fn(),
+    removeChildView = vi.fn()
   const win = Object.assign(new EventEmitter(), {
+    contentView: { addChildView, removeChildView },
+    getContentBounds: () => ({ width: 1200, height: 800 }),
     isDestroyed: () => false,
-    webContents: Object.assign(new EventEmitter(), { isDestroyed: () => false }),
+    webContents: Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      getZoomFactor: () => 1,
+    }),
   }) as unknown as BrowserWindow
   const service = new CustomCapabilityService(
     user,
@@ -94,6 +102,16 @@ it('mounts one or both slots only from trusted bytes, broadcasts selection and c
     })
     expect(ipc.urls).toHaveLength(3)
     expect(new Set(ipc.urls.map((url) => new URL(url).host)).size).toBe(3)
+    const rect = { x: 20, y: 50, width: 300, height: 200 }
+    views.bounds('both', 'main', rect, 2)
+    views.bounds('both', 'main', null, 1)
+    views.bounds('both', 'sidebar', rect, 1)
+    expect(addChildView).toHaveBeenCalledTimes(2)
+    expect(removeChildView).not.toHaveBeenCalled()
+    views.bounds('both', 'main', null, 4)
+    views.bounds('both', 'main', rect, 3)
+    expect(removeChildView).toHaveBeenCalledTimes(1)
+    expect(addChildView).toHaveBeenCalledTimes(2)
     await views.setState('both', { selection: { id: '1', title: 'row' }, transient: true })
     expect(ipc.send).toHaveBeenCalledTimes(2)
     win.webContents.emit('did-start-loading')

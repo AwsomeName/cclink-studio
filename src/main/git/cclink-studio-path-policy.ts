@@ -1,3 +1,11 @@
+import {
+  CAPABILITY_LIMITS as limits,
+  capabilityId,
+  capabilityMime,
+  definitionFileLimit,
+} from '../../shared/custom-capability/capability-schema'
+import { parseDefinitionContents } from '../custom-capability/capability-definition'
+import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import type { GitAuthentication } from '../git-backup/git-executor'
 import {
   isWorkspaceBriefPath as isBriefPath,
@@ -17,6 +25,10 @@ export const CCLINK_STUDIO_EXCLUDE_END = '# END CCLink Studio managed excludes v
 
 export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '/.cclink-studio/*',
+  '!/.cclink-studio/capabilities/',
+  '/.cclink-studio/capabilities/.create-*',
+  '/.cclink-studio/capabilities/.restore-*',
+  '/.cclink-studio/capabilities/.*',
   '/.cclink-studio/scheduled-tasks/',
   '/.cclink-studio/scheduled-task-results/',
   '/.cclink-studio/scheduled-task-migrations/',
@@ -48,6 +60,7 @@ const isBriefCopy = (path: string) =>
 const isSettingsSyncTemp = (path: string) => /(?:^|\/)\.settings-sync-[^/]+\.tmp$/.test(path)
 
 interface GitPathPolicyRunner {
+  readPolicyBytes?(cwd: string, spec: string): Promise<Buffer>
   readPolicyBlob?(cwd: string, spec: string): Promise<string>
   run(
     cwd: string,
@@ -83,6 +96,99 @@ const COMPANY_COPY_PATH_PATTERN =
   /^\.cclink-studio\/shared\/company\/(?:manifest\.json|records\/(?:company|accounts)\/[a-z_]+\/[A-Za-z0-9_-]{1,80}\.json|originals\/[0-9a-f]{64})$/
 export const isCompanyCopyPath = (path: string): boolean => COMPANY_COPY_PATH_PATTERN.test(path)
 
+export const capabilityDirectory = '.cclink-studio/capabilities'
+const prefix = capabilityDirectory + '/'
+export function isCapabilityFile(path: string) {
+  if (!path.startsWith(prefix)) return false
+  const [id, ...parts] = path.slice(prefix.length).split('/')
+  return (
+    capabilityId.safeParse(id).success &&
+    !!capabilityMime(parts.join('/')) &&
+    !findSensitiveFiles([path]).length
+  )
+}
+
+// Scan the complete tree, including unchanged companions and deletions. Use object IDs,
+// never working files, so staged and historical versions are checked independently.
+async function inspectCapabilityTree(runner: GitPathPolicyRunner, root: string, revision?: string) {
+  const invalid: string[] = [],
+    sensitive: string[] = []
+  const args = revision
+    ? ['ls-tree', '-rl', '-z', revision]
+    : ['ls-files', '--format=%(objectmode) %(objectname) %(stage) %(objectsize)%x09%(path)', '-z']
+  const result = await runner.run(root, [
+    '--no-replace-objects',
+    ...args,
+    '--',
+    capabilityDirectory,
+  ])
+  const groups = new Map<string, { files: Map<string, Buffer>; total: number }>()
+  for (const entry of splitNullPaths(result.stdout)) {
+    const match = (
+      revision
+        ? /^(100644|100755) blob ([0-9a-f]+) +(\d+)\t(.+)$/u
+        : /^(100644|100755) ([0-9a-f]+) 0 (\d+)\t(.+)$/u
+    ).exec(entry)
+    const path = entry.slice(entry.indexOf('\t') + 1)
+    if (!match || !isCapabilityFile(path)) {
+      invalid.push(path)
+      break
+    }
+    const oid = match[2]
+    const [id, ...parts] = path.slice(prefix.length).split('/')
+    const name = parts.join('/')
+    const group = groups.get(id) ?? { files: new Map<string, Buffer>(), total: 0 }
+    groups.set(id, group)
+    const size = Number(match[3])
+    group.total += size
+    if (
+      groups.size > limits.capabilities ||
+      group.files.size >= limits.files ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      size > definitionFileLimit(name) ||
+      group.total > limits.totalBytes
+    ) {
+      invalid.push(path)
+      break
+    }
+    const bytes = runner.readPolicyBytes
+      ? await runner.readPolicyBytes(root, oid)
+      : Buffer.from(await readPolicyBlob(runner, root, oid))
+    if (bytes.length !== size) {
+      invalid.push(path)
+      break
+    }
+    if (containsBriefSecretText(bytes.toString('utf8'))) sensitive.push(path)
+    group.files.set(
+      name,
+      ['capability.json', 'main.html', 'sidebar.html', 'instructions.md'].includes(name)
+        ? bytes
+        : Buffer.alloc(0),
+    )
+  }
+  for (const [id, { files }] of groups) {
+    try {
+      parseDefinitionContents(files, id)
+    } catch {
+      invalid.push(prefix + id + '/capability.json')
+    }
+  }
+  return { invalid, sensitive }
+}
+
+export async function inspectIncomingStudioPaths(
+  runner: GitPathPolicyRunner,
+  root: string,
+  target: string,
+  paths: string[],
+) {
+  const forbidden = findForbiddenCclinkStudioPaths(paths)
+  if (forbidden.length || !paths.some((p) => p.startsWith(prefix))) return forbidden
+  const { invalid, sensitive } = await inspectCapabilityTree(runner, root, target)
+  return [...invalid, ...sensitive].slice(0, 20)
+}
+
 export function findForbiddenCclinkStudioPaths(paths: string[]): string[] {
   return Array.from(
     new Set(
@@ -98,6 +204,7 @@ export function findForbiddenCclinkStudioPaths(paths: string[]): string[] {
         )
         .filter(
           (path) =>
+            !isCapabilityFile(path) &&
             !SHARED_TASK_PATH_PATTERN.test(path) &&
             path !== workspaceBriefPath &&
             path !== workspaceSettingsPath &&
@@ -122,7 +229,11 @@ export async function inspectCclinkStudioIndex(
     briefCopyPathspec,
     settingsSyncTempPathspec,
   ])
-  return findForbiddenCclinkStudioPaths(splitNullPaths(result.stdout))
+  const paths = splitNullPaths(result.stdout)
+  const forbidden = findForbiddenCclinkStudioPaths(paths)
+  if (forbidden.length || !paths.some((p) => p.startsWith(prefix))) return forbidden
+  const { invalid, sensitive } = await inspectCapabilityTree(runner, repositoryRoot)
+  return [...invalid, ...sensitive].slice(0, 20)
 }
 
 export async function inspectSharedTaskIndexSecrets(
@@ -220,52 +331,66 @@ export async function inspectSharedTaskOutgoingContent(
 ): Promise<{ invalid: string[]; sensitive: string[] }> {
   const revisionRange = baseRef ? `${baseRef}..${head}` : head
   const inspectedPaths = [
+    capabilityDirectory,
     '.cclink-studio/shared/scheduled-tasks',
     workspaceSettingsPath,
     briefPathspec,
   ]
-  // Full history retains side branches even when a merge took the other parent's tree.
-  const commitsResult = await runner.run(repositoryRoot, [
-    'rev-list',
+  // Read the changed paths in one pass. -m includes each merge parent and -z
+  // keeps spaces and newlines in paths. A deletion can break a capability even
+  // when the remaining files are unchanged. Check the limit before reading blobs.
+  const result = await runner.run(repositoryRoot, [
+    '--no-replace-objects',
+    'log',
     '--reverse',
     '--full-history',
-    '--parents',
+    '-m',
+    '--root',
+    '--format=%H',
+    '--no-renames',
+    '--name-status',
+    '-z',
     revisionRange,
     '--',
     ...inspectedPaths,
   ])
-  const commits = commitsResult.stdout
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => line.split(' ', 1)[0])
-  let inspectedCommits = 0
+  const commits = new Map<string, Set<string>>()
+  let commitId = ''
+  const fields = splitNullPaths(result.stdout)
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i].trim()
+    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(field)) {
+      commitId = field
+      continue
+    }
+    const path = fields[++i]
+    if (!commitId || !path || !/^[A-Z]$/.test(field)) throw Error('无法核对待上传的共享文件历史')
+    if (
+      !path.startsWith(prefix) &&
+      (field === 'D' ||
+        !(
+          SHARED_TASK_PATH_PATTERN.test(path) ||
+          isBriefPath(path) ||
+          path === workspaceSettingsPath
+        ))
+    )
+      continue
+    const paths = commits.get(commitId) ?? new Set<string>()
+    paths.add(path)
+    commits.set(commitId, paths)
+    if (commits.size > 500)
+      throw Error('待上传历史中需检查共享文件内容的提交超过 500 个，已停止上传')
+  }
   const invalid = new Set<string>()
   const sensitive = new Set<string>()
-  for (const commit of commits) {
-    const pathsResult = await runner.run(repositoryRoot, [
-      'diff-tree',
-      '--no-renames',
-      '--diff-filter=d',
-      '-m',
-      '--root',
-      '--no-commit-id',
-      '--name-only',
-      '-r',
-      '-z',
-      commit,
-      '--',
-      ...inspectedPaths,
-    ])
-    const paths = splitNullPaths(pathsResult.stdout).filter(
-      (candidate) =>
-        SHARED_TASK_PATH_PATTERN.test(candidate) ||
-        isBriefPath(candidate) ||
-        candidate === workspaceSettingsPath,
-    )
-    if (!paths.length) continue
-    if (++inspectedCommits > 500)
-      throw Error('待上传历史中需检查共享文件内容的提交超过 500 个，已停止上传')
+  for (const [commit, paths] of commits) {
+    if ([...paths].some((path) => path.startsWith(prefix))) {
+      const checked = await inspectCapabilityTree(runner, repositoryRoot, commit)
+      for (const path of checked.invalid) invalid.add(path)
+      for (const path of checked.sensitive) sensitive.add(path)
+    }
     for (const path of paths) {
+      if (path.startsWith(prefix)) continue
       const blob = await readPolicyBlob(runner, repositoryRoot, `${commit}:${path}`).catch(
         () => null,
       )

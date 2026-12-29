@@ -433,7 +433,7 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
 
   async bindSession(snapshot: SessionTarget, root: string, conversationId: string): Promise<void> {
     if ('document' in snapshot && snapshot.document?.properties.custom)
-      throw Error('自定义能力仅使用专用任务对话')
+      throw Error('旧版自定义工作仅供查看')
     await this.transaction(async (data) => {
       if (await this.options.capabilityBound?.(conversationId))
         throw Error('这个会话已属于自定义能力')

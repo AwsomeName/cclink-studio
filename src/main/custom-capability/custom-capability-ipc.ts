@@ -138,7 +138,7 @@ export function registerCustomCapabilityIpc(
   })
   registerTrustedIpcContract(customCapabilityIpcContracts.bounds, guard, async (_event, i) => {
     current(i)
-    views.bounds(i.instance, i.slot, i.rect)
+    views.bounds(i.instance, i.slot, i.rect, i.sequence)
   })
   registerTrustedIpcContract(customCapabilityIpcContracts.unmount, guard, async (_event, i) => {
     if (!scopes.has(i.instance)) return

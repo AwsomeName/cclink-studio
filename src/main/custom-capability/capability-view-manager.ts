@@ -105,6 +105,7 @@ interface Instance {
   slots: Map<Slot, CapabilityView>
   status: Record<Slot, Status>
   rects: Map<Slot, Rectangle | null>
+  boundsSequence: Record<Slot, number>
   session: IsolatedViewSession
   error?: ViewError
   bus?: CapabilityStateBus
@@ -169,6 +170,7 @@ export class CapabilityViewManager {
       generation: ++this.counter,
       slots: new Map(),
       rects: new Map(),
+      boundsSequence: { main: 0, sidebar: 0 },
       status: { main: 'loading', sidebar: 'default' },
       session: new IsolatedViewSession('studio-capability', 'capability-' + randomUUID()),
     }
@@ -350,9 +352,11 @@ export class CapabilityViewManager {
       throw new CapabilityError('stale')
     return item.bus.set(patch, 'host')
   }
-  bounds(instance: string, slot: Slot, rect: Rectangle | null) {
+  bounds(instance: string, slot: Slot, rect: Rectangle | null, sequence: number) {
     const item = this.instances.get(instance)
-    if (!item) return
+    // The foreground origin guard is async. An older hide or show may finish last.
+    if (!item || sequence <= item.boundsSequence[slot]) return
+    item.boundsSequence[slot] = sequence
     item.rects.set(slot, rect)
     if (!rect) item.previous?.get(slot)?.show(null)
     if (item.status[slot] === 'ready') item.slots.get(slot)?.show(rect)

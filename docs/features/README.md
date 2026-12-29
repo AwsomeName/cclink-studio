@@ -80,7 +80,7 @@
 | --- | --- | --- |
 | [Bot 与项目交办](ai-employees.md) | 项目交办已实现，督导分阶段实施 | [0048](../decisions/0048-bot-instance-bound-to-project.md) · [0079](../decisions/0079-handoff-workbench.md) · [0097](../decisions/0097-project-affairs.md) |
 | [Bot 面板问题清单（2026-12-08）](bot-panel-gaps-2026-12-08.md) | 历史对照 | [0048](../decisions/0048-bot-instance-bound-to-project.md) · [0079](../decisions/0079-handoff-workbench.md) · [0097](../decisions/0097-project-affairs.md) |
-| [自定义工作模式](custom-work-modes.md) | 已实现 | [0035](../decisions/0035-work-modes-and-task-files.md) |
+| [HTML 自定义能力与旧工作只读兼容](custom-work-modes.md) | 本地项目，真实模型待验收 | [0103](../decisions/0103-html-custom-capabilities.md) |
 | [Owner 第一刀「负责人上岗」开发计划](owner-slice-1-development-plan.md) | 历史对照 | [0038](../decisions/0038-owner-as-long-lived-responsible.md) · [0039](../decisions/0039-owner-runtime-in-main-process.md) · [0040](../decisions/0040-owner-memory.md) · [0041](../decisions/0041-owner-permissions-orca-aligned.md) |
 | [Studio 通知与提醒](reminders.md) | 已实现 | — |
 | [定时任务通过 Git 随工作空间共享](scheduled-task-git-sharing.md) | 已接入，专项待验 | [0026](../decisions/0026-project-sync.md) |

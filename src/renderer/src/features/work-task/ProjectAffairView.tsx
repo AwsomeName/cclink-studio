@@ -1,7 +1,6 @@
 import { openLocalFile } from '../local-browse/open-local-path'
 import { creatableWorkModes } from './work-modes'
 import { WORK_TASK_MODE_LABEL } from '@shared/work-task/work-task-file'
-import { openSetup } from './custom/mode-library'
 import { ProjectDiff } from './ProjectDiff'
 import { ProjectExecutionCard, executionLabel } from './ProjectExecutionCard'
 import { useEffect, useRef, useState } from 'react'
@@ -66,12 +65,10 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
               type="button"
               disabled={busy || ref.kind !== 'local'}
               onClick={() =>
-                mode === 'custom'
-                  ? openSetup()
-                  : openNewWorkTaskForm([], mode, {
-                      lockMode: true,
-                      label: WORK_TASK_MODE_LABEL[mode],
-                    })
+                openNewWorkTaskForm([], mode, {
+                  lockMode: true,
+                  label: WORK_TASK_MODE_LABEL[mode],
+                })
               }
             >
               {WORK_TASK_MODE_LABEL[mode]}

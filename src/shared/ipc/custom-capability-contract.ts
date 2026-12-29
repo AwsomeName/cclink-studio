@@ -27,7 +27,11 @@ const inputs = {
   snapshots: item,
   restore: edit.extend({ snapshotId: z.uuid().optional() }),
   mount: mounted,
-  bounds: mounted.extend({ slot: z.enum(['sidebar', 'main']), rect: rect.nullable() }),
+  bounds: mounted.extend({
+    sequence: z.number().int().positive(),
+    slot: z.enum(['sidebar', 'main']),
+    rect: rect.nullable(),
+  }),
   unmount: mounted,
   setState: mounted.extend({ patch: statePatch }),
   dataFiles: item,

@@ -6,7 +6,7 @@ import { openPanelCommand, sidebarEntry, openCapabilityList } from './sidebar-en
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/work-entry-smoke.mjs
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
@@ -112,6 +112,12 @@ try {
     )
   const pin = (name, show) =>
     modes.getByRole('button', { name: (show ? '固定到常用：' : '移出常用：') + name, exact: true })
+  await entry('新建能力')
+  const create = page.locator('.cap-create')
+  await create.waitFor()
+  assert.equal(await create.locator('select, input[type=radio]').count(), 0)
+  assert.equal(await create.locator('input[type=checkbox]').isChecked(), true)
+  await create.getByRole('button', { name: '取消' }).click()
   await openCapabilityList(page)
   await direct('写作').waitFor()
   await manage()
@@ -257,5 +263,9 @@ try {
 
   console.log('work-entry smoke: OK')
 } finally {
-  await s.close?.()
+  try {
+    await s.close?.()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 }

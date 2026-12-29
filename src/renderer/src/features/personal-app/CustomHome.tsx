@@ -461,7 +461,7 @@ export function CustomHome({
       ) : (
         <>
           {preview ? (
-            <div className="custom-review">
+            <div className="custom-app-review">
               <strong>隔离预览 · 示例资料</strong>
               {state.project && (
                 <p>

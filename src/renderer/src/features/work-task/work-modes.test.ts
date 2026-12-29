@@ -25,7 +25,7 @@ const item = (
 })
 
 describe('工作模式 entries', () => {
-  it('counts waiting work separately for each recipe, regardless of its displayed name', () => {
+  it('omits legacy custom tasks from creation and pending counts', () => {
     const a = { id: 'a', version: 1, name: '样机评审', picked: 0 }
     const counts = countWorkByMode([
       { ...item('custom', 'waiting'), customMode: a },
@@ -33,9 +33,9 @@ describe('工作模式 entries', () => {
       { ...item('custom', 'draft'), customMode: { ...a, name: '测试复盘' } },
       { ...item('custom', 'running'), customMode: { ...a, id: 'b' } },
     ])
-    expect(counts['custom:a']).toEqual({ open: 2, waiting: 1 })
-    expect(counts['custom:b']).toEqual({ open: 1, waiting: 0 })
-    expect(counts.custom).toEqual({ open: 3, waiting: 1 })
+    expect(creatableWorkModes).not.toContain('custom')
+    expect(counts).not.toHaveProperty('custom:a')
+    expect(counts.custom).toEqual({ open: 0, waiting: 0 })
   })
 
   it('lists every 做法 once, named by what it does rather than how long it takes', () => {

@@ -103,3 +103,11 @@ export function capabilityMime(path: string) {
     ? resourceTypes.get(path.slice(dot + 1).toLowerCase())
     : undefined
 }
+
+export function definitionFileLimit(path: string) {
+  return path === 'capability.json'
+    ? CAPABILITY_LIMITS.manifestBytes
+    : path === 'instructions.md'
+      ? CAPABILITY_LIMITS.instructionsBytes
+      : CAPABILITY_LIMITS.fileBytes
+}

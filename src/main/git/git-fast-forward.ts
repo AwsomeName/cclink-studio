@@ -1,3 +1,4 @@
+import { inspectIncomingStudioPaths } from './cclink-studio-path-policy'
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GitExecutor, GitAuthentication } from '../git-backup/git-executor'
@@ -86,6 +87,11 @@ export async function fastForwardIfClean(
   } catch {
     return { outcome: 'blocked', head, target, reason: '本地有未上传提交或与远端分叉' }
   }
+  const paths = (
+    await run(['ls-tree', '-r', '--name-only', '-z', target, '--', '.cclink-studio'])
+  ).split('\0')
+  if ((await inspectIncomingStudioPaths(runner, root, target, paths)).length)
+    return { outcome: 'blocked', head, target, reason: '远端包含本机私有状态或不安全的能力定义' }
   await run(fastForwardArgs(target))
   return { outcome: 'updated', head: target, target }
 }

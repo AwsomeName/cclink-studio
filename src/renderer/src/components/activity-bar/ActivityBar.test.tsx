@@ -11,7 +11,6 @@ import {
   useDiaryNavigation,
 } from '../../features/workspace-open/personal-diary-navigation'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
-import { resume } from '../../features/work-task/custom/mode-library'
 import { useToastStore } from '../common/Toast'
 import { useUIStore, useWorkspaceStore, useTabStore, useCommandStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -491,56 +490,6 @@ describe('ActivityBar', () => {
         useCustomNavigation.setState({ current })
       })
     }
-  })
-
-  it('ignores a late custom mode result after the user has selected writing', async () => {
-    await act(async () => root.render(<ActivityBar />))
-    vi.spyOn(window.cclinkStudio.workTask, 'list').mockResolvedValueOnce({
-      success: true,
-      data: [],
-    })
-    const previous = useUIStore.getState()
-    const openTab = vi.spyOn(useTabStore.getState(), 'openTab').mockImplementation(() => undefined)
-    try {
-      const pending = resume('/project', { id: 'review', active: 1, versions: [] })
-      choose('写作')
-      await act(async () => {
-        await pending
-      })
-      expect(useUIStore.getState().activePanel).toBe('writing')
-      expect(openTab).not.toHaveBeenCalled()
-    } finally {
-      act(() => useUIStore.setState(previous))
-    }
-  })
-
-  it('only reports the current request when opening two custom modes in succession', async () => {
-    const show = vi.spyOn(useToastStore.getState(), 'show').mockImplementation(() => {})
-    vi.spyOn(window.cclinkStudio.workTask, 'list')
-      .mockResolvedValueOnce({ success: false, error: '旧请求失败' })
-      .mockRejectedValueOnce(new Error('读取中断'))
-    await Promise.all(['a', 'b'].map((id) => resume('/project', { id, active: 1, versions: [] })))
-    expect(show).toHaveBeenCalledTimes(1)
-    expect(show).toHaveBeenCalledWith('读取中断', 'error')
-  })
-
-  it('discards old results even if the user returns to the same project or tab', async () => {
-    const show = vi.spyOn(useToastStore.getState(), 'show').mockImplementation(() => {})
-    vi.spyOn(window.cclinkStudio.workTask, 'list').mockResolvedValue({
-      success: false,
-      error: '已过期',
-    })
-    const start = () => resume('/project', { id: 'review', active: 1, versions: [] })
-    const oldProject = start()
-    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/another') })
-    useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
-    await oldProject
-    const oldTab = start()
-    const { activeTabId } = useTabStore.getState()
-    useTabStore.setState({ activeTabId: 'next' })
-    useTabStore.setState({ activeTabId })
-    await oldTab
-    expect(show).not.toHaveBeenCalled()
   })
 
   it('keeps entries visible, selects a work mode, and closes only the selected panel', async () => {

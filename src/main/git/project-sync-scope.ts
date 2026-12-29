@@ -78,7 +78,6 @@ export function updateProjectSyncExcludeBlock(
     // records, shared tasks or journal from travelling, nor bring private state in.
     ...extras,
     ...(extras.length ? ['!/.cclink-studio/', ...CCLINK_STUDIO_EXCLUDE_RULES] : []),
-    // Studio's block hides all of .cclink-studio; the project type travels with the project.
     '!/.cclink-studio/workspace-settings.json',
     '!/.cclink-studio/workspace-brief.json',
     '!/.cclink-studio/shared/company/',
@@ -88,6 +87,9 @@ export function updateProjectSyncExcludeBlock(
     '/.cclink-studio/project.json',
     '/.cclink-studio/state/',
     ...PROJECT_SYNC_GENERATED_RULES,
+    // A capability may include build/ assets. Keep its definition together.
+    '!/.cclink-studio/capabilities/**',
+    '/.cclink-studio/capabilities/.*',
     ...skipped.map(literalIgnoreRule),
     BLOCK_END,
   ].join('\n')

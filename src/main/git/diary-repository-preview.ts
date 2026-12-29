@@ -8,7 +8,7 @@ import { defaultDiaryDirectory } from '../../shared/personal-diary-source'
 import { prepareTransfer, type TransferContext } from './git-transfer'
 import { diaryRemoteTip, diaryScope } from './sync-diary'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
-import { findForbiddenCclinkStudioPaths } from './cclink-studio-path-policy'
+import { inspectIncomingStudioPaths } from './cclink-studio-path-policy'
 
 /** Read only the remote tree in a disposable bare repository. No checkout or workspace binding. */
 export async function previewDiaryTree(
@@ -46,7 +46,7 @@ export async function previewDiaryTree(
     if (
       paths.some((p) => !scope.shareable(p)) ||
       findSensitiveFiles(paths).length ||
-      findForbiddenCclinkStudioPaths(paths).length
+      (await inspectIncomingStudioPaths(context.runner, root, tip.target, paths)).length
     )
       throw Error('仓库中含有同步范围外的内容，请选择「我的空间」仓库。')
     const prefix = diary.directory + '/'

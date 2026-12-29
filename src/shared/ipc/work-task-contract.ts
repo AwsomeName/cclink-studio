@@ -1,5 +1,4 @@
 import { isProjectAffairPath } from '../work-task/project-affair'
-import { reviewSource, reviewProgress, reviewPrompt } from '../work-task/custom-review'
 import { designAction } from '../cad/speaker-fit'
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
@@ -94,27 +93,6 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
-  review: bind(workTaskIpc.review, (args) =>
-    one(
-      args,
-      z.discriminatedUnion('kind', [
-        z.strictObject({
-          kind: z.literal('create'),
-          root: absolutePathSchema,
-          title: z.string().trim().min(1).max(120),
-          input: reviewSource,
-        }),
-        z.strictObject({
-          kind: z.literal('save'),
-          root: absolutePathSchema,
-          path: taskPath,
-          expectedHash: hash,
-          progress: reviewProgress,
-        }),
-      ]),
-    ),
-  ),
-  reviewChat: bind(workTaskIpc.reviewChat, (args) => one(args, reviewPrompt)),
   list: bind(workTaskIpc.list, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')
     return [] as []
@@ -127,7 +105,7 @@ export const workTaskIpcContracts = {
         folder: z.string().max(1024).optional(),
         title: z.string().trim().min(1).max(120),
         goal: z.string().max(20_000),
-        mode: z.enum(workTaskModes),
+        mode: z.enum(workTaskModes).exclude(['custom']),
         resources,
         requirements: requirements.optional(),
         onFinish: onFinish.optional(),
@@ -145,7 +123,7 @@ export const workTaskIpcContracts = {
         expectedHash: hash,
         patch: z.strictObject({
           title: z.string().trim().min(1).max(120).optional(),
-          mode: z.enum(workTaskModes).optional(),
+          mode: z.enum(workTaskModes).exclude(['custom']).optional(),
           resources: resources.optional(),
           requirements: requirements.optional(),
           on_finish: onFinish.optional(),
@@ -168,7 +146,6 @@ export const workTaskIpcContracts = {
       args,
       z.strictObject({
         path: taskPath,
-        reviewHash: hash.optional(),
         note: z.string().trim().min(1).max(300).optional(),
       }),
     ),

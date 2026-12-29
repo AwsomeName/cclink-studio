@@ -37,7 +37,6 @@ export type ActivityPanel =
   | 'short-work'
   | 'writing'
   | 'product-shape'
-  | 'custom-work'
   | 'custom-capability'
   | 'cclink'
 
@@ -217,7 +216,7 @@ export interface Tab {
     /** Opened from a 工作模式 entry: the 做法 is fixed and the form does not offer others. */
     lockMode?: boolean
     /** Task form or Markdown project affair. */
-    kind?: 'custom' | 'affair'
+    kind?: 'affair'
     affair?: {
       title?: string
       goal?: string
@@ -225,8 +224,6 @@ export interface Tab {
       codePaths?: string
       plan?: { id: string; hash: string; text: string }
     }
-    recipeId?: string
-    newReview?: boolean
   }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
