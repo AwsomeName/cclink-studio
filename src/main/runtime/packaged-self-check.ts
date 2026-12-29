@@ -133,8 +133,10 @@ async function checkSpeech(page: Page, { workspace, root }: CheckProfile) {
   if (await closeFirstUse.isVisible().catch(() => false)) await closeFirstUse.click()
   // Select only the registered temporary fixture; never the machine's real default space.
   await page.locator(`.project-strip-item[data-project-path=${JSON.stringify(workspace)}]`).click()
-  const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
-  if ((await files.getAttribute('aria-pressed')) !== 'true') await files.click()
+  await page.getByRole('button', { name: /^当前能力：/ }).click()
+  const capabilities = page.getByRole('listbox', { name: '常驻能力列表' })
+  await capabilities.getByRole('option', { name: '文件', exact: true }).click()
+  await capabilities.waitFor({ state: 'detached' })
   await page.locator('.file-tree-item.file').filter({ hasText: '朗读安装包验收.md' }).click()
   await page.locator('.tiptap[contenteditable=true]').waitFor()
   // The previous release exposed the document button; current UX uses the bottom player.
