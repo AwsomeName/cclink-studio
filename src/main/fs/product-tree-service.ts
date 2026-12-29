@@ -15,6 +15,7 @@ import {
   isRecord,
   readJsonFileStrict,
   resolveSafeSubdir,
+  withFeatureLock,
   withProductRootLock,
 } from './product-fs-guard'
 import { MAX_DEPTH, MAX_SCREEN_DEPTH, scanProduct } from './product-scan'
@@ -246,7 +247,11 @@ export async function executeProductTreeAction(
   const { assertCurrent, fs } = options
   assertCurrent()
   if (fs.getCurrentAccessRoot() !== input.workspacePath) throw Error('请在当前本地工作空间操作')
-  const ws = await realpath(input.workspacePath)
+  // 同一工作区按请求顺序解析路径，避免并发 realpath 乱序进入产品根锁。
+  // 解析结束即释放，实际写入仍按真实路径与其他产品操作共用根锁。
+  const ws = await withFeatureLock('product-tree-resolve:' + input.workspacePath, () =>
+    realpath(input.workspacePath),
+  )
   if (input.action === 'previewSource') {
     const suggestions = await previewSource(options, input.workspacePath)
     return { message: '按页面与模块名称建议建档，最多展示 100 项，仅写入 product/。', suggestions }
