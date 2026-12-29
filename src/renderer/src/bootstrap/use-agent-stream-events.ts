@@ -3,7 +3,10 @@ import {
   syncPromptSuggestionRuntime,
 } from '../features/agent-composer/use-prompt-suggestion'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
-import { isConversationSendPending } from '../features/agent-conversations/conversation-run-controller'
+import {
+  isConversationSendPending,
+  selectedDispatchForRun,
+} from '../features/agent-conversations/conversation-run-controller'
 import type {
   SessionListResponse,
   SessionViewRequest,
@@ -120,6 +123,16 @@ function acceptsRunEvent(
   return activeRunId === runId
 }
 
+// Only provider output can acknowledge a selected row before sendMessage returns.
+// Runtime registration, session setup and supplement receipts are separate events.
+function acknowledgeOutput(event: AgentStreamEventPayload, store: AgentStoreSnapshot) {
+  const { conversationId, runId } = event
+  if (!conversationId || !runId || event.operation === 'compact') return
+  const dispatchId = store.conversations[conversationId]?.queuedMessageDispatchId
+  if (dispatchId && dispatchId === selectedDispatchForRun(conversationId, runId))
+    store.removeQueuedMessage(dispatchId, conversationId, runId)
+}
+
 export function applyAgentStreamEventToStore(
   event: AgentStreamEventPayload,
   store: AgentStoreSnapshot = useAgentStore.getState(),
@@ -222,11 +235,14 @@ export function applyAgentStreamEventToStore(
       if (!innerEvent) break
 
       if (innerEvent.type === 'message_start' && innerEvent.message?.id) {
+        acknowledgeOutput(event, store)
         store.startStreamingMessage(innerEvent.message.id, conversationId, event.runId)
       }
 
       if (innerEvent.type === 'content_block_start' && innerEvent.content_block) {
         const block = innerEvent.content_block
+        if (block.type === 'tool_use' || (block.type === 'text' && block.text))
+          acknowledgeOutput(event, store)
         if (block.type === 'text') {
           store.appendContentBlock(
             { type: 'text', text: block.text ?? '' } as ContentBlock,
@@ -255,10 +271,13 @@ export function applyAgentStreamEventToStore(
         if (!delta) break
 
         if (delta.type === 'text_delta') {
+          if (delta.text) acknowledgeOutput(event, store)
           store.appendStreamDelta(delta.text ?? '', conversationId)
         } else if (delta.type === 'thinking_delta') {
+          if (delta.thinking) acknowledgeOutput(event, store)
           store.appendStreamDelta(delta.thinking ?? '', conversationId)
         } else if (delta.type === 'input_json_delta') {
+          if (delta.partial_json) acknowledgeOutput(event, store)
           store.appendStreamDelta(delta.partial_json ?? '', conversationId)
         }
       }
@@ -277,6 +296,7 @@ export function applyAgentStreamEventToStore(
       if (event.operation === 'compact') break
       for (const block of event.message?.content ?? []) {
         if (block.type !== 'tool_result' || !block.tool_use_id) continue
+        acknowledgeOutput(event, store)
         store.appendContentBlock(
           {
             type: 'tool_result',
@@ -323,6 +343,7 @@ function applyStudioAgentEvent(event: AgentStreamEventPayload, store: AgentStore
       )
   }
   if (innerEvent.type === 'text-delta' || innerEvent.type === 'thought-delta') {
+    if (innerEvent.text) acknowledgeOutput(event, store)
     ensureReply(innerEvent.messageId)
     const latest =
       after?.id === conversation?.streamingMessageId ? after?.content.at(-1) : undefined
@@ -339,6 +360,7 @@ function applyStudioAgentEvent(event: AgentStreamEventPayload, store: AgentStore
     return
   }
   if (innerEvent.type !== 'tool' || !innerEvent.toolCallId) return
+  acknowledgeOutput(event, store)
   const hasTool = store.conversations[id]?.messages.some((message) =>
     message.content.some(
       (block) => block.type === 'tool_use' && block.id === innerEvent.toolCallId,

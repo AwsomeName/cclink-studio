@@ -19,6 +19,7 @@ import { cancelImageImport } from '../features/agent-conversations/image-import-
 import {
   queueFull,
   insertWaiting,
+  pauseAfterEnqueue,
   WAIT_FOR_STOP,
   STOP_PAUSE,
   waitingForStop,
@@ -273,7 +274,7 @@ interface AgentState {
     conversationId: string,
     reference?: QueuedAgentMessage['reference'],
   ) => string | null
-  removeQueuedMessage: (id: string, conversationId: string) => void
+  removeQueuedMessage: (id: string, conversationId: string, acceptedRunId?: string) => void
   restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   editQueuedMessage: (id: string, conversationId: string) => boolean
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
@@ -1999,6 +2000,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...consumeComposer(conversation, cleared),
+        messageQueuePauseReason: pauseAfterEnqueue(conversation.messageQueuePauseReason, true),
         queuedMessages: insertWaiting(conversation.queuedMessages, {
           ...message,
           reference,
@@ -2050,9 +2052,24 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return message.id
   },
 
-  removeQueuedMessage: (id, conversationId) =>
+  removeQueuedMessage: (id, conversationId, acceptedRunId) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
+        if (acceptedRunId) {
+          if (
+            conversation.lastRunId !== acceptedRunId ||
+            conversation.queuedMessageDispatchId !== id
+          )
+            return conversation
+          // A later failure of this turn must not restore an accepted attachment.
+          const draft = conversation.activeImageDraft
+          conversation = {
+            ...conversation,
+            queuedMessageDispatchId: null,
+            activeImageDraft:
+              draft?.runId === acceptedRunId && draft.queueOrigin?.id === id ? undefined : draft,
+          }
+        }
         const change = changeLocalWaiting(conversation, id, 'remove')
         if (!change) return conversation
         return {

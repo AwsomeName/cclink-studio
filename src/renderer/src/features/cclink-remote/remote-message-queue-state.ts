@@ -11,6 +11,7 @@ import {
   editingLastQueuedMessage,
   shouldEnqueue,
   insertWaiting,
+  pauseAfterEnqueue,
   changeWaiting,
   queueFull,
   QUEUE_FULL,
@@ -248,7 +249,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
             awaitingCompletion: session?.status === 'active',
           }),
           items: mustQueue ? insertWaiting(current?.items, item) : [],
-          ...(!mustQueue ? { directSubmission: item, pauseReason: null } : {}),
+          ...(mustQueue
+            ? current && {
+                pauseReason: pauseAfterEnqueue(current.pauseReason, !instruction) ?? null,
+              }
+            : { directSubmission: item, pauseReason: null }),
         },
       },
     })

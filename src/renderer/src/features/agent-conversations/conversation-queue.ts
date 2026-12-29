@@ -28,6 +28,12 @@ export const WAIT_FOR_STOP = '等待当前任务停止确认；原队列保持�
 export const EDIT_PAUSE = '正在编辑待发送消息；重新发送后点击继续队列'
 export const STOP_PAUSE = '已手动停止，请确认后继续队列'
 
+// Only consuming the composer ends an edit. A separate instruction or a BUSY
+// retry can enter the same queue while the draft is still being edited.
+export function pauseAfterEnqueue(reason: string | null | undefined, consumedDraft: boolean) {
+  return consumedDraft && reason === EDIT_PAUSE ? '已重新加入队列，点击继续队列后发送' : reason
+}
+
 // The last waiting message is temporarily in the composer. Preserve its manual
 // resume requirement even if a transport refresh sees an empty outbox.
 export function editingLastQueuedMessage(queue: {

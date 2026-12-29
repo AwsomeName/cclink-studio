@@ -163,7 +163,15 @@ describe('remote conversation message queue', () => {
     submit('edited A')
     await settle()
     expect(queue().items.map((entry) => entry.content)).toEqual(['edited A'])
+    expect(queue().pauseReason).toBe('已重新加入队列，点击继续队列后发送')
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+  it('keeps the edit prompt if an independent instruction enters the queue', () => {
+    enqueue('draft')
+    expect(store().editRemoteQueuedMessage(key, queue().items[0].id)).toBe(true)
+    expect(store().submitRemoteAgentDraft(ref, 'session-1', true, 'other')).toBe(true)
+    expect(queue().pauseReason).toBe(EDIT_PAUSE)
+    expect(store().remoteAgentDrafts[key]).toBe('draft')
   })
   it('sends only the selected row while idle and never interrupts an active session', async () => {
     enqueue('A')

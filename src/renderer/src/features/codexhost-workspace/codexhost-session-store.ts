@@ -35,6 +35,7 @@ import {
   dispatchableHead,
   queueFull,
   insertWaiting,
+  pauseAfterEnqueue,
   QUEUE_FULL,
   WAIT_FOR_STOP,
   STOP_PAUSE,
@@ -443,6 +444,7 @@ export function enqueueCodexHostMessage(
     outboxes: withOutbox(state.outboxes, sessionId, {
       ...box,
       ...(sourceDraft ? { editingDraft: false } : {}),
+      pauseReason: pauseAfterEnqueue(box.pauseReason, !!sourceDraft) ?? undefined,
       ...(!box.items.length
         ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
         : {}),

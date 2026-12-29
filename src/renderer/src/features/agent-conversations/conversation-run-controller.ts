@@ -94,7 +94,7 @@ interface ConversationRunStore {
     conversationId: string,
     reference?: QueuedAgentMessage['reference'],
   ) => string | null
-  removeQueuedMessage: (id: string, conversationId: string) => void
+  removeQueuedMessage: ReturnType<typeof useAgentStore.getState>['removeQueuedMessage']
   restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: ReturnType<typeof useAgentStore.getState>['restoreFailedMessage']
@@ -163,7 +163,14 @@ export interface ConversationRunController {
 // Before sendMessage the renderer owns cancellation. All views of a conversation
 // must stop the same preparation, even if the originating view has closed.
 type PreparingSend = { runId: string; stop: () => void }
-const pendingSends = new Map<string, string | PreparingSend | null>()
+type DispatchedSend = { runId: string; selectedId?: string }
+const pendingSends = new Map<string, DispatchedSend | PreparingSend | null>()
+
+export function selectedDispatchForRun(conversationId: string, runId: string) {
+  const pending = pendingSends.get(conversationId)
+  if (pending?.runId === runId && 'selectedId' in pending) return pending.selectedId
+}
+
 const pendingAcceptance = new Map<string, Promise<void>>()
 export function waitForSendAcceptance(id: string) {
   return pendingAcceptance.get(id)
@@ -173,7 +180,7 @@ export function waitForSendAcceptance(id: string) {
 export function pendingConversationSends() {
   return Array.from(pendingSends, ([conversationId, pending]) => ({
     conversationId,
-    runId: typeof pending === 'string' ? pending : null,
+    runId: pending && !('stop' in pending) ? pending.runId : null,
   }))
 }
 
@@ -449,10 +456,25 @@ export function createConversationRunController({
     // A late transport error must never restore an already completed request.
     const settledResult = (
       phase: 'preparing' | 'accepted' | 'rejected',
+      error?: string,
     ): ConversationCommandResult | undefined => {
       const latest = getStore().conversations[conversationId]
       if (!latest || latest.lastRunId !== runId || latest.runStatus === 'idle')
         return { status: 'ignored', reason: 'no-active-run' }
+      // A selected row stays locked in place until acknowledged. An error
+      // after that is a turn failure, even if IPC beats the terminal event.
+      if (
+        phase === 'rejected' &&
+        selected &&
+        queued &&
+        !latest.queuedMessages?.some((item) => item.id === queued.id)
+      ) {
+        if (latest.activeRunId && latest.runStatus !== 'cancelling') {
+          store.cancelStreaming(conversationId, 'error', runId)
+          store.addSystemMessage(`任务失败: ${error ?? '运行中断'}`, conversationId)
+        }
+        return { status: 'accepted', runId }
+      }
       if (phase === 'accepted') return
       if (latest.runStatus === 'completed') return { status: 'accepted', runId }
       if (latest.runStatus === 'cancelled') return { status: 'ignored', reason: 'aborting' }
@@ -471,12 +493,13 @@ export function createConversationRunController({
       )
     }
     const pauseQueue = (reason: string): void => {
-      store.setMessageQueuePauseReason(reason, conversationId)
-      if (queued && !attachmentRecoveryHandled())
+      if (!selected || getStore().conversations[conversationId]?.queuedMessages?.length)
+        store.setMessageQueuePauseReason(reason, conversationId)
+      if (queued && !selected && !attachmentRecoveryHandled())
         store.restoreQueuedMessage({ ...queued, ...liveDraft() }, conversationId)
     }
     const restoreDraft = (invalidAffairIds?: string[], stopped = false): void => {
-      if (resume || delegationResume || textOnly || attachmentRecoveryHandled()) return
+      if (selected || resume || delegationResume || textOnly || attachmentRecoveryHandled()) return
       const draft = liveDraft()
       const restored = invalidAffairIds?.length
         ? {
@@ -589,9 +612,9 @@ export function createConversationRunController({
         store.updateHandoff(conversationId, { handoff: { ...handoff, replay } })
       }
       // Codex may keep the IPC call open until the entire turn finishes.
-      pendingSends.set(conversationId, runId)
+      pendingSends.set(conversationId, { runId, selectedId: selected ? queued?.id : undefined })
       const result = await agentApi.sendMessage(conversationId, payload)
-      const stale = settledResult(result.success ? 'accepted' : 'rejected')
+      const stale = settledResult(result.success ? 'accepted' : 'rejected', result.error)
       if (delegationResume) {
         const receipt = result.configurationReceipt
         const duplicate =
@@ -662,7 +685,16 @@ export function createConversationRunController({
           ...(delegationResume ? { reason: 'unknown' as const } : {}),
         }
       }
-      if (hasAttachments && getStore().conversations[conversationId]?.runStatus === 'failed') {
+      const latest = getStore().conversations[conversationId]
+      if (selected && queued) {
+        // Some backends resolve sendMessage even after emitting a failure or cancellation.
+        if (latest?.queuedMessageDispatchId === queued.id) {
+          if (latest.runStatus === 'cancelled' || latest.runStatus === 'cancelling')
+            return { status: 'ignored', reason: 'aborting' }
+          if (latest.runStatus === 'failed' || latest.runStatus === 'interrupted')
+            return { status: 'failed', error: '消息接收未确认，请核对后继续', runId }
+        }
+      } else if (hasAttachments && latest?.runStatus === 'failed') {
         const reason = images.length
           ? '图片消息发送失败'
           : productNodes.length
@@ -673,13 +705,14 @@ export function createConversationRunController({
       }
       return { status: 'accepted', runId }
     } catch (cause) {
-      const stale = settledResult('rejected')
+      const stale = settledResult('rejected', errorMessage(cause))
       if (stale && delegationResume)
         return { status: 'failed', reason: 'unknown', error: errorMessage(cause), runId }
       if (stale) return stale
       const error = errorMessage(cause)
       restoreDraft()
-      if (unsent && pendingSends.get(conversationId) !== runId)
+      const pending = pendingSends.get(conversationId)
+      if (unsent && (!pending || 'stop' in pending || pending.runId !== runId))
         store.cancelStreaming(conversationId, 'error', runId, unsent)
       else store.cancelStreaming(conversationId, 'error', runId)
       store.addSystemMessage(`发送失败: ${error}`, conversationId)
@@ -727,8 +760,7 @@ export function createConversationRunController({
       ) {
         const store = getStore()
         if (result.status === 'accepted') {
-          store.setQueuedMessageDispatchId(null, conversationId)
-          store.removeQueuedMessage(item.id, conversationId)
+          store.removeQueuedMessage(item.id, conversationId, result.runId)
         } else {
           store.setMessageQueuePauseReason(
             result.status === 'failed' ? result.error : '消息未发送，请核对后继续',
@@ -886,7 +918,7 @@ export function createConversationRunController({
       if (!conversation.activeRunId) return { status: 'ignored', reason: 'no-active-run' }
       const runId = conversation.activeRunId
       const pending = pendingSends.get(conversationId)
-      if (pending && typeof pending !== 'string' && pending.runId === runId) {
+      if (pending && 'stop' in pending && pending.runId === runId) {
         pending.stop()
         return { status: 'accepted', runId }
       }

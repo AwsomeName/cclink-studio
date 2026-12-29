@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  applyAgentErrorToStore,
+  applyAgentRunStatusToStore,
+  applyAgentStreamEventToStore,
+} from '../../bootstrap/use-agent-stream-events'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -119,6 +124,7 @@ it('editing a queued row makes a new draft with the visible scope on resubmissio
   const next = { ...reading, materials: 'updated' }
   await controller.send('新问题', next)
   expect(conversation().queuedMessages).toMatchObject([{ content: '新问题', reference: next }])
+  expect(conversation().messageQueuePauseReason).toBe('已重新加入队列，点击继续队列后发送')
 })
 
 it('consumes the composer and projects the local message in the same update before attachment IO', async () => {
@@ -182,6 +188,180 @@ describe('send a selected queue row now', () => {
     return { ...test, store, runId, selected: conversation().queuedMessages![1].id }
   }
   const texts = () => conversation().queuedMessages?.map((item) => item.content)
+  async function idleSelection(options: { others?: boolean; image?: boolean } = {}) {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    store.setMessageQueuePauseReason('paused', id)
+    if (options.others) store.enqueueMessage('A', id)
+    if (options.image)
+      store.addPendingImages(
+        [{ id: 'photo', name: 'photo.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+        id,
+      )
+    const selected = store.enqueueMessage('B', id)!
+    if (options.others) store.enqueueMessage('C', id)
+    store.setInput('draft', id)
+    const rows = conversation().queuedMessages!
+    const receipt = Promise.withResolvers<AgentCommandResult>()
+    api.sendMessage.mockReturnValueOnce(receipt.promise)
+    const sent = controller.sendQueuedNow(selected, null)
+    await settle()
+    expect(api.sendMessage).toHaveBeenCalledOnce()
+    const runId = conversation().activeRunId!
+    const run = { conversationId: id, runId, workspaceKey: null, startedAt: 1, updatedAt: 2 }
+    applyAgentRunStatusToStore({ ...run, status: 'running', completedAt: null })
+    const output = (eventRun = runId) =>
+      applyAgentStreamEventToStore({
+        conversationId: id,
+        runId: eventRun,
+        protocol: 'studio-agent-event-v1',
+        event: { type: 'thought-delta', text: '开始检查' },
+      })
+    const finish = async (success = false) => {
+      receipt.resolve(
+        success
+          ? await api.sendMessage.getMockImplementation()!(...api.sendMessage.mock.calls[0])
+          : { success: false, error: 'rejected' },
+      )
+      return sent
+    }
+    return { api, controller, store, rows, selected, run, output, finish }
+  }
+
+  it('waits through running, setup and stale output, then removes the last row on the first thought', async () => {
+    const { run, selected, output, finish } = await idleSelection()
+    const event = {
+      conversationId: id,
+      runId: run.runId,
+      protocol: 'studio-agent-event-v1' as const,
+    }
+    applyAgentStreamEventToStore({ ...event, event: { type: 'session', sessionId: 'session' } })
+    applyAgentStreamEventToStore({ ...event, event: { type: 'notice', text: '准备中' } })
+    output('previous-run')
+    const before = conversation()
+    output()
+    const after = conversation()
+    await finish(true)
+    expect(conversation().lastRunConfigurationReceipt?.runId).toBe(run.runId)
+    expect(before.queuedMessageDispatchId).toBe(selected)
+    expect(before.queuedMessages).toHaveLength(1)
+    expect(after).toMatchObject({
+      loading: true,
+      queuedMessages: [],
+      queuedMessageDispatchId: null,
+      messageQueuePauseReason: null,
+      input: 'draft',
+    })
+  })
+
+  it('keeps the remaining rows paused and never reports an accepted send as unsent after stop', async () => {
+    const { api, controller, run, output, finish } = await idleSelection({ others: true })
+    output()
+    const accepted = conversation()
+    await controller.abort()
+    applyAgentRunStatusToStore({ ...run, status: 'cancelled', completedAt: 2 })
+    const result = await finish()
+    await settle()
+    expect(accepted.queuedMessages?.map((row) => row.content)).toEqual(['A', 'C'])
+    expect(accepted.messageQueuePauseReason).toBe('paused')
+    expect(accepted.queuedMessageDispatchId).toBeNull()
+    expect(result.status).toBe('accepted')
+    expect(texts()).toEqual(['A', 'C'])
+    expect(conversation().input).toBe('draft')
+    expect(conversation().messageQueuePauseReason).toBe(STOP_PAUSE)
+    expect(api.sendMessage).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])(
+    'does not recover a selected row after a tool event and failure (image: %s)',
+    async (image) => {
+      const { api, run, finish } = await idleSelection({ others: true, image })
+      applyAgentStreamEventToStore({
+        ...run,
+        protocol: 'studio-agent-event-v1',
+        event: { type: 'tool', toolCallId: 'call' },
+      })
+      applyAgentErrorToStore({ ...run, message: 'backend failed' })
+      await finish()
+      await settle()
+      expect(texts()).toEqual(['A', 'C'])
+      expect(conversation().input).toBe('draft')
+      expect(conversation().messageQueuePauseReason).toContain('上一轮已失败')
+      expect(api.sendMessage).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['rejected', 'cancelled', 'failed'] as const)(
+    'keeps the original row if %s before output',
+    async (status) => {
+      const { rows, run, finish } = await idleSelection({ others: true, image: true })
+      if (status !== 'rejected') applyAgentRunStatusToStore({ ...run, status, completedAt: 2 })
+      await finish()
+      expect(conversation().queuedMessages).toEqual(rows)
+      expect(conversation().messageQueuePauseReason).toBeTruthy()
+      expect(conversation().queuedMessageDispatchId).toBeNull()
+    },
+  )
+
+  it('does not release a later supplement on more output or the original receipt', async () => {
+    const { api, controller, store, rows, run, output, finish } = await idleSelection({
+      others: true,
+    })
+    output()
+    store.setSupplementSupported(true, id)
+    const supplement = Promise.withResolvers<{ status: 'received' }>()
+    api.supplement.mockReturnValueOnce(supplement.promise)
+    const pending = controller.sendQueuedNow(rows[0].id, run.runId)
+    output()
+    await finish(true)
+    const beforeReceipt = conversation()
+    supplement.resolve({ status: 'received' })
+    await pending
+    expect(beforeReceipt.queuedMessageDispatchId).toBe(rows[0].id)
+    expect(beforeReceipt.queuedMessages?.map((item) => item.content)).toEqual(['A', 'C'])
+    expect(texts()).toEqual(['C'])
+    expect(conversation().messageQueuePauseReason).toBe('paused')
+  })
+
+  it.each(['cancelled', 'failed'] as const)(
+    'keeps a silent %s turn even if IPC resolves successfully',
+    async (status) => {
+      const { rows, run, finish } = await idleSelection()
+      applyAgentRunStatusToStore({ ...run, status, completedAt: 2 })
+      await finish(true)
+      expect(conversation().queuedMessages).toEqual(rows)
+      expect(conversation().messageQueuePauseReason).toBeTruthy()
+    },
+  )
+
+  it('does not restore an accepted image when IPC fails first', async () => {
+    const { output, finish, run } = await idleSelection({ image: true })
+    output()
+    expect((await finish()).status).toBe('accepted')
+    expect(conversation().runStatus).toBe('failed')
+    applyAgentRunStatusToStore({ ...run, status: 'failed', completedAt: 2 })
+    expect(texts()).toEqual([])
+    expect(conversation().messageQueuePauseReason).toBeNull()
+    expect(conversation().input).toBe('draft')
+  })
+
+  it('preserves a different edit when Claude starts a reply for the last waiting row', async () => {
+    const { store, rows, run, finish } = await idleSelection({ others: true })
+    store.setInput('', id)
+    store.editQueuedMessage(rows[0].id, id)
+    store.removeQueuedMessage(rows[2].id, id)
+    applyAgentStreamEventToStore({
+      ...run,
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'reply' } },
+    })
+    const accepted = conversation()
+    await finish(true)
+    expect(accepted.queuedMessages).toEqual([])
+    expect(accepted.input).toBe('A')
+    expect(accepted.messageQueuePauseReason).toBe(EDIT_PAUSE)
+  })
+
   it('keeps the edited draft paused after supplementing with the last remaining row', async () => {
     const { api, controller, store, runId, selected } = await running()
     store.setInput('', id)

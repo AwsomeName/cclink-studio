@@ -621,9 +621,19 @@ describe('CodexHost session store', () => {
       expect(get().outboxes.th1).toMatchObject({ items: [], pauseReason: EDIT_PAUSE })
       expect(get().drafts.th1.text).toBe('B')
       enqueueCodexHostMessage('th1', 'edited B', [], stopped, get().drafts.th1)
-      expect(get().outboxes.th1.pauseReason).toBe(EDIT_PAUSE)
+      expect(get().outboxes.th1.pauseReason).toBe('已重新加入队列，点击继续队列后发送')
     },
   )
+
+  it('keeps the edit prompt if a previous BUSY submission enters the queue', () => {
+    const { current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    useCodexHostSessionStore.setState({ drafts: {} })
+    expect(get().changeQueuedMessage('th1', get().outboxes.th1.items[0].id, 'edit')).toBe(true)
+    enqueueCodexHostMessage('th1', 'other', [], current)
+    expect(get().outboxes.th1.pauseReason).toBe(EDIT_PAUSE)
+    expect(get().drafts.th1.text).toBe('B')
+  })
 
   it('sends a queued message with the terminals it was submitted with, minus revoked ones', async () => {
     const { sendMessage, readSession, current } = activeSession()
