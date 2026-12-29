@@ -35,6 +35,8 @@ interface Draft {
   rawAskCount?: number
   /** 屏幕 YAML 原始内容（用于 specDigest）。 */
   rawYaml?: string
+  parentScreenId?: string
+  sceneDigest?: string
   /** 屏幕文件名（不含扩展名），产品书模式下可用于回退为 id。 */
   fileStem?: string
   /** 是否在扫描阶段因缺少 id 被暂记阻塞（若确认为产品书模式可由文件名补齐）。 */
@@ -74,6 +76,7 @@ const RESERVED = new Set([
 ])
 
 const MAX_DEPTH = 16
+const MAX_SCREEN_DEPTH = 8
 const MAX_ENTRIES = 10_000
 const MAX_YAML_FILES = 3_000
 const MAX_YAML_BYTES = 256 * 1024
@@ -347,7 +350,26 @@ class ProductScanner {
     }
     if (owner?.node.kind !== 'feature') blockIdentity(draft, '不直接属于任何功能')
 
+    if (kind === 'scene' && data) {
+      const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+      draft.node.sceneSpec = {
+        trigger: text(data.trigger),
+        response: text(data.response) || text(data.action),
+        result: text(data.result) || text(data.outcome) || text(data.expect),
+      }
+      try {
+        draft.sceneDigest = fingerprint(data)
+      } catch {
+        blockIdentity(draft, '场景内容无法规范化')
+      }
+    }
     if (kind === 'screen' && data) {
+      if (data.parent !== undefined) {
+        const parent = readId(data.parent)
+        if (parent.state === 'valid' && !/[\\/]/.test(parent.value))
+          draft.parentScreenId = parent.value
+        else draft.node.issues.push('parent 无效，仅允许同功能的父画面标识，已挂回所属功能')
+      }
       const spec = readScreenSpec(data)
       if (spec) draft.node.screenSpec = spec
       if (altBEntry) {
@@ -618,9 +640,6 @@ class ProductScanner {
       }
     }
 
-    // 解析各功能的 mockups HTML 与四站只读状态（仅当存在 mockups/runs/cases 目录时触发）
-    await this.enrichFeatures(drafts, isBookMode)
-
     const byId = new Map<string, Draft[]>()
     const byScopedId = new Map<string, Draft[]>()
     for (const draft of drafts) {
@@ -708,23 +727,26 @@ class ProductScanner {
     collectBlocked(this.roots, false, blocked)
     blockDependents(drafts, blocked, resolveReference)
 
+    await this.enrichFeatures(drafts)
     const nodes: ProductNode[] = []
     this.emit(this.roots, this.rootOrder, blocked, nodes, '', isBookMode)
+    projectScreenTree(nodes, drafts, byId)
     if (nodes.length === 0 && this.complete) return this.snapshot('empty', nodes, isBookMode)
     const ready = this.complete && this.productId !== null && blocked.size === 0
     return this.snapshot(ready ? 'ready' : 'partial', nodes, isBookMode)
   }
 
-  /** 为具备 mockups/runs/cases 的功能补充效果图路径和四站进度信息。 */
-  private async enrichFeatures(drafts: Draft[], isBookMode: boolean): Promise<void> {
+  /** 首次打开时尚无 runs 或 cases，也要计算四站进度。 */
+  private async enrichFeatures(drafts: Draft[]): Promise<void> {
     for (const draft of drafts) {
       if (this.stopped) return
       if (draft.node.kind !== 'feature') continue
       const dirEntries = draft.dirEntries ?? []
-      const hasMockups = dirEntries.some((e) => e.name === 'mockups' && e.type === 'directory')
+      const hasMockups = dirEntries.some(
+        (e) => e.name === 'mockups' && e.type === 'directory' && !e.symbolicLink,
+      )
       const hasRuns = dirEntries.some((e) => e.name === 'runs' && e.type === 'directory')
       const hasCases = dirEntries.some((e) => e.name === 'cases' && e.type === 'directory')
-      if (!hasMockups && !hasRuns && !hasCases && !isBookMode) continue
 
       const screens = draft.children.filter((c) => c.node.kind === 'screen')
       const mockupHtmlById = new Map<string, string>()
@@ -754,10 +776,8 @@ class ProductScanner {
             if (aHtmlNames.has(sid)) {
               const rel = `${draft.node.path}/mockups/${sid}.html`
               screen.node.mockupPath = rel
-              if (hasRuns || isBookMode) {
-                const html = await this.readAuxText(rel)
-                if (html !== null) mockupHtmlById.set(sid, html)
-              }
+              const html = await this.readAuxText(rel)
+              if (html !== null) mockupHtmlById.set(sid, html)
             }
             if (bHtmlNames.has(sid)) {
               screen.node.alternativeMockupPath = `${draft.node.path}/mockups/b/${sid}.html`
@@ -766,8 +786,6 @@ class ProductScanner {
           }
         }
       }
-
-      if (!isBookMode && !hasRuns && !hasCases) continue
 
       const reviewJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/1-define/review.json`)
@@ -1072,11 +1090,19 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     if (s.node.id) screenById.set(s.node.id, s)
   }
 
-  // 分母只计自有画面：优先按 node.yaml 的 screens 数组，未声明时取实际扫描到的自有画面。
+  // 显式 screens 只限定画面；无界面场景使用同一进度和确认记录，不依赖 HTML。
   const screenIds =
     draft.declaredScreens && draft.declaredScreens.length > 0
       ? [...new Set(draft.declaredScreens)]
       : screens.map((s) => s.node.id).filter((id): id is string => Boolean(id))
+
+  for (const scene of draft.children) {
+    const { kind, id } = scene.node
+    if (kind !== 'scene' || !id || scene.identityBlocked || scene.selfBlocked || !scene.sceneDigest)
+      continue
+    screenById.set(id, scene)
+    if (!screenIds.includes(id)) screenIds.push(id)
+  }
 
   const rawAskCount = draft.rawAskCount ?? draft.node.asks?.length ?? 0
   const reviewAsks = isRecord(reviewJson?.asks) ? reviewJson.asks : {}
@@ -1124,7 +1150,8 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
   for (const sid of screenIds) {
     const screenDraft = screenById.get(sid)
     const html = mockupHtmlById.get(sid)
-    const digest = screenDraft?.rawYaml && html ? mockupDigest(html) : ''
+    const digest =
+      screenDraft?.sceneDigest ?? (screenDraft?.rawYaml && html ? mockupDigest(html) : '')
     const mark = isRecord(reviewScreens[sid]) ? reviewScreens[sid] : {}
     const markDigest = typeof mark.digest === 'string' ? mark.digest : ''
     const markConfirmation = typeof mark.confirmation === 'string' ? mark.confirmation : null
@@ -1377,6 +1404,77 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     badgeTone,
     ...(devJobs.length > 0 ? { devJobs } : {}),
   }
+}
+
+/** 只投影展示关系。目录、轮次、引用和工作流始终按原始功能归属解析。 */
+function projectScreenTree(
+  nodes: ProductNode[],
+  drafts: Draft[],
+  byId: Map<string, Draft[]>,
+): void {
+  const parents = new Map<Draft, Draft>()
+  for (const screen of drafts) {
+    const id = screen.parentScreenId
+    if (!id || !screen.feature || screen.identityBlocked) continue
+    const candidates = byId.get(id)?.filter((d) => d.node.kind === 'screen') ?? []
+    const local = candidates.filter((d) => d.feature === screen.feature)
+    if (local.length === 1 && !local[0].identityBlocked) {
+      parents.set(screen, local[0])
+    } else {
+      const reason = local.length
+        ? '父画面标识冲突'
+        : candidates.length
+          ? '跨功能引用父画面'
+          : '父画面缺失'
+      screen.node.issues.push(`parent ${id} ${reason}，已挂回所属功能`)
+    }
+  }
+  if (!parents.size) return
+
+  // 沿父链迭代，按声明深度校验，避免深链溢栈或因扫描顺序截断后误放行第十层。
+  const depths = new Map<Draft, number>()
+  for (const screen of parents.keys()) {
+    const path = new Set<Draft>()
+    let cursor: Draft | undefined = screen
+    while (cursor && !depths.has(cursor) && !path.has(cursor)) {
+      path.add(cursor)
+      cursor = parents.get(cursor)
+    }
+    let depth = cursor ? depths.get(cursor) : 0
+    for (const item of [...path].reverse()) {
+      if (depth === undefined) {
+        item.node.issues.push('parent 循环引用，已挂回所属功能')
+        depths.set(item, 1)
+        if (item === cursor) depth = 1
+        continue
+      }
+      depths.set(item, ++depth)
+      const parent = parents.get(item)
+      if (!parent) continue
+      if (depth > MAX_SCREEN_DEPTH) {
+        item.node.issues.push(`parent 画面深度超过 ${MAX_SCREEN_DEPTH} 层，已挂回所属功能`)
+        continue
+      }
+      item.node.parentKey = parent.node.key
+      item.node.parentScreenId = parent.node.id!
+    }
+  }
+
+  // 保留同级排序及原有编号，快照仍保证父节点先于子节点。
+  const children = new Map<string | null, ProductNode[]>()
+  for (const node of nodes) {
+    const siblings = children.get(node.parentKey) ?? []
+    siblings.push(node)
+    children.set(node.parentKey, siblings)
+  }
+  nodes.length = 0
+  function append(key: string | null): void {
+    for (const node of children.get(key) ?? []) {
+      nodes.push(node)
+      append(node.key)
+    }
+  }
+  append(null)
 }
 
 function readScreenSpec(data: YamlRecord): ProductScreenSpec | undefined {

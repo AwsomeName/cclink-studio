@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProductNode, ProductSnapshot } from '../../shared/app-development'
+import { productSnapshotSchema } from '../../shared/app-development'
 import { scanProduct } from './product-scan'
 
 type ProductFiles = Parameters<typeof scanProduct>[0]
@@ -100,6 +101,122 @@ function nodeAt(snapshot: ProductSnapshot, path: string): ProductNode {
 }
 
 describe('scanProduct', () => {
+  it.each(['studio', 'book'])(
+    '%s 平铺子页面无 runs 即可定稿，扫描只读且保持功能归属',
+    async (format) => {
+      const tree: Record<string, string> = {
+        ...(format === 'studio'
+          ? { 'product/product.yaml': 'id: p1' }
+          : { 'product/_shared/index.md': '# 产品' }),
+        [`${FEATURE}/node.yaml`]: 'id: f1\nkind: feature\nscreens: [child, top]',
+        [`${FEATURE}/screens/child.yaml`]: 'name: 抽屉\nparent: top',
+        [`${FEATURE}/screens/top.yaml`]: 'name: 首页',
+        [`${FEATURE}/mockups/child.html`]: '<main>child</main>',
+      }
+      const before = { ...tree }
+      const accesses: PropertyKey[] = []
+      const files = new Proxy(memoryFiles(tree), {
+        get(target, key) {
+          accesses.push(key)
+          return Reflect.get(target, key)
+        },
+      })
+      const snapshot = productSnapshotSchema.parse(await scanProduct(files, WORKSPACE))
+      expect(snapshot.nodes.map((n) => n.id)).toEqual(['f1', 'top', 'child'])
+      expect(snapshot.nodes[2]).toMatchObject({
+        parentKey: snapshot.nodes[1].key,
+        parentScreenId: 'top',
+        featureId: 'f1',
+        bindable: true,
+        mockupPath: `${FEATURE}/mockups/child.html`,
+        screenWorkflow: { digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      })
+      expect(snapshot.nodes[2].screenWorkflow?.confirmReason).toBeUndefined()
+      expect(snapshot.nodes[0].featureWorkflow?.total).toBe(2)
+      expect(new Set(accesses)).toEqual(new Set(['stat', 'readFile', 'readDir']))
+      expect(tree).toEqual(before)
+    },
+  )
+
+  it('循环、缺失、跨功能和非法 parent 仅诊断受影响画面', async () => {
+    const tree = baseTree()
+    tree['product/other/node.yaml'] = identity('other', 'feature')
+    tree['product/other/screens/out.yaml'] = identity('out', 'screen')
+    for (const [id, parent] of Object.entries({
+      a: 'b',
+      b: 'a',
+      self: 'self',
+      lost: 'missing',
+      cross: 'out',
+      bad: 'other/out',
+      ok: 's1',
+    })) {
+      tree[`${FEATURE}/screens/${id}.yaml`] = identity(id, 'screen', `parent: ${parent}`)
+    }
+    const snapshot = await scan(tree)
+    expect(snapshot.status).toBe('ready')
+    for (const [id, reason] of Object.entries({
+      a: '循环',
+      b: '循环',
+      self: '循环',
+      lost: '缺失',
+      cross: '跨功能',
+      bad: '无效',
+    })) {
+      const n = nodeAt(snapshot, `${FEATURE}/screens/${id}.yaml`)
+      expect(n.parentKey).toBe(FEATURE)
+      expect(n.issues.join()).toContain(reason)
+    }
+    expect(nodeAt(snapshot, `${FEATURE}/screens/ok.yaml`).parentKey).toBe(SCREEN)
+  })
+
+  it('画面深度独立计数，保留第八层，超限节点各自回退', async () => {
+    const tree = baseTree()
+    for (let i = 2; i <= 10; i++)
+      tree[`${FEATURE}/screens/s${i}.yaml`] = identity(`s${i}`, 'screen', `parent: s${i - 1}`)
+    const snapshot = await scan(tree)
+    expect(nodeAt(snapshot, `${FEATURE}/screens/s8.yaml`).parentScreenId).toBe('s7')
+    for (const i of [9, 10])
+      expect(nodeAt(snapshot, `${FEATURE}/screens/s${i}.yaml`)).toMatchObject({
+        parentKey: FEATURE,
+        issues: [expect.stringContaining('超过 8 层')],
+      })
+  })
+
+  it('无界面场景按 YAML 规范内容计入进度，复用确认记录，变更后失效', async () => {
+    const path = `${FEATURE}/scenes/sync.yaml`
+    const tree: Record<string, string> = {
+      'product/product.yaml': 'id: p1',
+      [`${FEATURE}/node.yaml`]: identity('f1', 'feature'),
+      [path]: 'id: sync\ntrigger: 联网\nresponse: 同步\nresult: 已更新',
+    }
+    const first = await scan(tree)
+    const scene = nodeAt(first, path)
+    expect(scene.sceneSpec).toEqual({ trigger: '联网', response: '同步', result: '已更新' })
+    expect(scene.screenWorkflow?.digest).toBeTruthy()
+    expect(nodeAt(first, FEATURE).featureWorkflow).toMatchObject({ total: 1, designDone: false })
+    tree[`${FEATURE}/runs/1-define/review.json`] = JSON.stringify({
+      screens: { sync: { digest: scene.screenWorkflow?.digest } },
+    })
+    tree[path] = 'result: 已更新\nresponse: 同步\nid: sync\ntrigger: 联网 # 注释'
+    expect(nodeAt(await scan(tree), FEATURE).featureWorkflow).toMatchObject({
+      total: 1,
+      designDone: true,
+    })
+    tree[path] += '\nretry: true'
+    expect(nodeAt(await scan(tree), FEATURE).featureWorkflow?.designDone).toBe(false)
+    expect(
+      nodeAt(
+        await scan({
+          ...tree,
+          ...baseTree(),
+          [`${FEATURE}/node.yaml`]: identity('f1', 'feature', 'screens: [s1]'),
+        }),
+        FEATURE,
+      ).featureWorkflow?.total,
+    ).toBe(2)
+  })
+
   it('does not bind a partially rewritten subtree without its original machine', async () => {
     const snapshot = await scan({
       'product/product.yaml': 'id: reader',
@@ -141,6 +258,7 @@ describe('scanProduct', () => {
       issues: [],
       bindable: true,
       description: '第一行 第二行',
+      screenWorkflow: expect.objectContaining({ design: '未定', confirmed: false }),
       references: [],
     })
   })

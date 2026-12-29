@@ -95,13 +95,79 @@
   color: var(--text-primary);
 }
 
-.appdev-tree-group {
-  padding: 6px 6px 3px;
-  overflow: hidden;
+.appdev-tree .appdev-overview {
+  flex: none;
+  margin: 0 8px 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: left;
+}
+.appdev-tree .appdev-overview[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--text-accent) 16%, transparent);
+}
+.appdev-ancestors,
+.appdev-page-links {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  white-space: nowrap;
   color: var(--text-secondary);
   font-size: 11px;
+}
+.appdev-ancestors {
+  border-block: 1px solid var(--border-color);
+  padding: 4px 10px;
+  flex-wrap: wrap;
+  max-height: 25%;
+}
+.appdev-ancestors button {
+  padding: 0;
+  max-width: 100%;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: hidden;
+}
+.appdev-ancestors button + button::before {
+  content: '/ ';
+  opacity: 0.5;
+}
+.appdev-ancestors button:hover,
+.appdev-crumbs button:hover {
+  color: var(--text-accent);
+  text-decoration: underline;
+}
+.appdev-page-links button,
+.appdev-scene section {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+.appdev-scene {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.appdev-scene section {
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.appdev-scene h2 {
+  margin: 0;
+  font-size: 13px;
+}
+.appdev-scene p {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+.appdev-tree .appdev-overview:hover,
+.appdev-page-links button:hover,
+.appdev-row button.appdev-chevron:hover {
+  background: var(--bg-hover);
 }
 
 .appdev-tag {
@@ -168,7 +234,7 @@
   flex: 1;
   min-height: 0;
   padding: 0 6px 8px;
-  overflow: hidden auto;
+  overflow: auto;
 }
 
 .appdev-tree-empty {
@@ -180,6 +246,7 @@
 
 .appdev-row {
   display: flex;
+  font-size: 12px;
   align-items: center;
   gap: 5px;
   height: 26px;
@@ -189,7 +256,41 @@
   user-select: none;
 }
 
+.appdev-guides {
+  display: flex;
+  height: 100%;
+  flex: none;
+  margin-right: -5px;
+}
+.appdev-guides i {
+  width: 11px;
+  border-right: 1px solid var(--border-color);
+}
+.appdev-guides i.is-active {
+  border-color: color-mix(in srgb, var(--text-accent) 55%, transparent);
+}
+.appdev-row.is-ancestor {
+  color: var(--text-accent);
+}
+.appdev-rollup {
+  max-width: 58%;
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px dashed var(--border-color);
+  border-radius: 4px;
+  padding-inline: 3px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.appdev-row .appdev-chevron {
+  padding: 0;
+  font-size: 11px;
+}
 .appdev-row > .appdev-icon {
+  width: 13px;
+  height: 13px;
   color: var(--text-secondary);
 }
 
@@ -226,7 +327,7 @@
 
 .appdev-row-name {
   flex: 1;
-  min-width: 0;
+  min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -240,75 +341,76 @@
 
 /* 中央详情 */
 .appdev-detail {
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  overflow: auto;
+  overflow: hidden;
   background: var(--bg-workbench);
   container-type: inline-size;
 }
 
 .appdev-detail-inner {
-  min-height: 100%;
-  padding: 20px 28px 32px;
+  min-height: 0;
+  flex: 1;
+  padding: 10px 14px 14px;
+  overflow: auto;
 }
 
 .appdev-objectbar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 114px;
+  flex: none;
+  height: 46px;
+  padding: 0 14px;
+  gap: 12px;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-  padding-bottom: 12px;
+  background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
+  overflow-x: auto;
 }
-
 .appdev-breadcrumb {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--text-accent) 40%, transparent);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text-accent) 12%, transparent);
-  color: var(--text-primary);
-  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
 }
-
-.appdev-round {
-  display: inline-flex;
-  gap: 5px;
-  min-width: 0;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: var(--bg-secondary);
+.appdev-crumbs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: 11.5px;
   color: var(--text-secondary);
-  font-size: 12px;
 }
-
-.appdev-round strong {
-  min-width: 0;
-  color: var(--text-primary);
-  font-weight: 500;
-  overflow-wrap: anywhere;
+.appdev-detail .appdev-crumbs button {
+  padding: 3px 2px;
 }
-
-.appdev-breadcrumb > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.appdev-breadcrumb strong {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }
-
-.appdev-detail .appdev-breadcrumb button {
-  padding: 0;
-  text-align: left;
+.appdev-round,
+.appdev-run-status {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--bg-workbench);
+  color: var(--text-secondary);
+  font-size: 11px;
+  flex: none;
+  max-width: 28%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-
-.appdev-detail .appdev-breadcrumb button:hover {
-  color: var(--text-accent);
-}
-
-.appdev-breadcrumb i {
-  margin: 0 6px;
-  font-style: normal;
-  opacity: 0.6;
+.appdev-run-status {
+  max-width: none;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  line-height: 22px;
+  text-align: center;
 }
 
 .appdev-detail-head {
@@ -607,47 +709,47 @@
 }
 
 .appdev-context {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
   flex: none;
-  gap: 4px 12px;
-  padding: 8px 12px;
+  width: 100%;
+  height: 36px;
+  gap: 8px;
+  padding: 0 10px;
   border: 0;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 12px;
   text-align: left;
+  white-space: nowrap;
 }
 .appdev-context:enabled {
   cursor: pointer;
 }
 .appdev-context strong,
-.appdev-context b {
+.appdev-context i,
+.appdev-context span {
   overflow: hidden;
-  color: var(--text-primary);
-  font-weight: 500;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  font-style: normal;
 }
 .appdev-context strong {
+  flex: 1;
+  color: var(--text-primary);
   font-weight: 600;
-}
-.appdev-context b {
-  grid-column: 2 / -1;
 }
 .appdev-context em {
   color: var(--text-accent);
   font-style: normal;
 }
+.appdev-context.is-warn {
+  background: color-mix(in srgb, var(--warning-color, #fbbf24) 8%, var(--bg-secondary));
+}
 .appdev-context i {
-  font-style: normal;
-}
-.appdev-context i.is-ok {
-  color: var(--success-color, #4ade80);
-}
-.appdev-context i.is-warn {
   color: var(--warning-color, #fbbf24);
+  max-width: 45%;
 }
 .appdev-context:enabled:hover {
   background: var(--bg-hover);
@@ -692,41 +794,9 @@
   white-space: nowrap;
 }
 
-/* 左树扩展：分组加粗、进度徽章、画面状态圆点、引用箭头 */
+/* 左树扩展：分组加粗、进度徽章 */
 .appdev-row.is-group-row > .appdev-row-name {
   font-weight: 600;
-}
-
-.appdev-row.is-state-row {
-  height: 24px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.appdev-row.is-state-row.is-active {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.appdev-state-dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  margin: 0 4px 0 6px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--text-secondary) 70%, transparent);
-}
-
-.appdev-row.is-state-row.is-active .appdev-state-dot {
-  background: var(--text-accent);
-}
-
-.appdev-ref-arrow {
-  flex: none;
-  width: 14px;
-  text-align: center;
-  color: var(--text-secondary);
-  font-size: 11px;
 }
 
 .appdev-progress-badge {
@@ -776,30 +846,58 @@
 
 /* 顶栏四站进度条（对齐图 2） */
 .appdev-stations {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
+  display: grid;
+  grid-template-columns: repeat(4, 104px);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-workbench);
 }
-
-.appdev-station-sep {
-  color: var(--text-secondary);
-  opacity: 0.45;
-  font-size: 12px;
-}
-
 .appdev-detail .appdev-station-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 5px;
   color: var(--text-secondary);
   font-size: 12px;
   white-space: nowrap;
+}
+@container (max-width: 760px) {
+  .appdev-stations {
+    grid-template-columns: repeat(4, 86px);
+  }
+  .appdev-objectbar {
+    padding-inline: 6px;
+    gap: 5px;
+  }
+  .appdev-detail .appdev-station-pill {
+    font-size: 11px;
+  }
+}
+@container (max-width: 590px) {
+  .appdev-objectbar {
+    height: auto;
+    padding-block: 4px;
+  }
+  .appdev-breadcrumb {
+    grid-column: 1/-1;
+    min-height: 20px;
+  }
+  .appdev-stations {
+    grid-column: 2;
+    grid-template-columns: repeat(4, clamp(51px, calc((100cqw - 148px) / 4), 86px));
+  }
+  .appdev-detail .appdev-station-pill {
+    font-size: 10px;
+    gap: 1px;
+    white-space: normal;
+    line-height: 1.1;
+  }
 }
 
 .appdev-detail .appdev-station-pill:hover {
@@ -820,17 +918,6 @@
 
 .appdev-detail .appdev-station-pill.is-locked {
   opacity: 0.65;
-}
-
-.appdev-station-meta {
-  font-style: normal;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
-
-.appdev-station-lock {
-  font-size: 10px;
 }
 
 /* 画面工作台：标题行 + 左右双栏（左效果图、右状态说明） */
@@ -903,12 +990,15 @@
 
 .appdev-split {
   display: grid;
-  grid-template-columns: minmax(380px, 1.35fr) minmax(280px, 1fr);
-  gap: 18px;
+  grid-template-columns: minmax(0, 68fr) minmax(0, 32fr);
+  gap: 12px;
   align-items: start;
 }
 
-@container (max-width: 780px) {
+.appdev-split.is-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (max-width: 540px) {
   .appdev-split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -920,6 +1010,7 @@
 
 .appdev-split-right {
   display: flex;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
@@ -946,6 +1037,17 @@
   background: color-mix(in srgb, var(--bg-secondary) 80%, var(--bg-workbench));
 }
 
+.appdev-state-tabs {
+  display: flex;
+  flex: 1 1 55%;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.appdev-state-tabs button {
+  flex: none;
+}
 .appdev-state-picker {
   display: inline-flex;
   align-items: center;

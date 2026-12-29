@@ -57,6 +57,18 @@ try {
   await writeFile(join(a, 'node.yaml'), 'id: fav\nkind: feature')
   await writeFile(join(a, 'screens/阅读页.yaml'), 'id: read\ndescription: 断网时收藏文章')
   await writeFile(join(a, 'screens/列表.yaml'), 'id: list')
+  const deep = join(root, '阅读体验', '偏好', '显示')
+  await mkdir(join(deep, 'screens'), { recursive: true })
+  await mkdir(join(deep, 'mockups'))
+  await writeFile(join(deep, '../node.yaml'), 'id: preferences\nkind: group')
+  await writeFile(join(deep, 'node.yaml'), 'id: display\nkind: feature')
+  await writeFile(join(deep, 'screens/main.yaml'), 'id: main\nname: 主页面')
+  await writeFile(join(deep, 'screens/drawer.yaml'), 'id: drawer\nname: 设置抽屉\nparent: main')
+  await writeFile(
+    join(deep, 'screens/dialog.yaml'),
+    'id: dialog\nname: 确认弹窗\nparent: drawer\nstates: [{name: 默认}, {name: 加载中}]',
+  )
+  await writeFile(join(deep, 'mockups/dialog.html'), '<main>确认弹窗</main>')
   const initial = await hash()
   const expectedAt = (folder) =>
     initial.map(([path, digest]) => [path.replace(/^离线收藏\//, folder + '/'), digest]).sort()
@@ -116,6 +128,35 @@ try {
     await page.locator('.appdev-context:enabled strong').filter({ hasText: name }).waitFor()
   }
   const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').first()
+  await select('阅读体验')
+  const stations = page.locator('.appdev-station-pill')
+  const positions = () =>
+    stations.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().x))
+  const anchor = await positions()
+  assert.equal(anchor.length, 4)
+  await select('确认弹窗')
+  assert.equal(await page.locator('.appdev-row.is-active').getAttribute('aria-level'), '6')
+  assert.deepEqual(await positions(), anchor)
+  assert.equal(
+    await page.locator('.appdev-context').evaluate((el) => el.getBoundingClientRect().height),
+    36,
+  )
+  assert.equal(await page.locator('.appdev-tree').getByText('加载中', { exact: true }).count(), 0)
+  await page.locator('.appdev-state-tabs').getByText('加载中').click()
+  await page.getByRole('button', { name: '收起说明' }).click()
+  assert.equal(await page.locator('.appdev-split-right').count(), 0)
+  await page.getByRole('button', { name: '显示说明' }).click()
+  await page.locator('.appdev-page-links').getByText(/设置抽屉/).click()
+  await page.locator('.appdev-page-links').getByText(/确认弹窗/).click()
+  for (const idx of [1, 2, 3, 0]) {
+    await stations.nth(idx).click()
+    assert.deepEqual(await positions(), anchor)
+    assert.equal(await page.locator('.appdev-row.is-active .appdev-row-name').innerText(), '确认弹窗')
+  }
+  await page.locator('.appdev-overview').click()
+  assert.deepEqual(await positions(), anchor)
+  assert.deepEqual(await hash(), initial)
+  console.log('PASS: six levels, fixed four stations (0px drift)', anchor, 'and read-only navigation')
   await select('阅读页')
   await input.fill('核对离线体验')
   await select('列表')
@@ -141,7 +182,7 @@ try {
   assert.equal(await search.inputValue(), '')
   assert.equal(await input.inputValue(), '核对离线体验')
   await shot('screen')
-  await page.getByRole('button', { name: '总览', exact: true }).click()
+  await page.getByRole('button', { name: '项目总览', exact: true }).click()
   await page.getByRole('heading', { name: '产品总览' }).waitFor()
   assert.equal(await page.locator('.appdev-row.is-active').count(), 0)
   assert.equal(await input.inputValue(), '')

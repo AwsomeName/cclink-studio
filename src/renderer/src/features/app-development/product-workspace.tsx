@@ -693,44 +693,32 @@ export function ProductHeader() {
   const { selected, via, onSelect, checking, notice } = view
   const project = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
   const context = useAgentStore((s) => s.conversations[s.activeConversationId]?.productContext)
-  const [status, tone] = checking
-    ? ['正在核对目录', '']
+  const bound =
+    context && selected && view.snapshot && context.target === objectKey(view.snapshot, selected)
+  const warning = checking
+    ? '正在核对目录'
     : !selected
-      ? ['未选择', '']
+      ? notice || '未选择对象'
       : !selected.bindable
-        ? ['待核对，仅供查看', 'is-warn']
-        : !context
-          ? ['未关联当前会话', 'is-warn']
-          : via
-            ? ['只读引用', '']
-            : ['可以讨论', 'is-ok']
-  const label = selected
-    ? targetName(view)
-    : checking
-      ? '正在核对目录'
-      : notice || '在左侧选择功能或画面'
-  const action =
-    !selected || checking ? null : !selected.bindable ? '定位' : context ? '定位 ↖' : '关联当前会话'
+        ? '待核对，仅供查看'
+        : via
+          ? '只读引用'
+          : !bound
+            ? '未关联当前会话'
+            : ''
+  const label = selected ? targetName(view) : '项目总览'
   return (
     <button
       type="button"
-      className="appdev-context"
+      className={`appdev-context${warning ? ' is-warn' : ''}`}
       disabled={!selected || checking}
-      title={selected ? selected.path : label}
-      onClick={() => selected && onSelect(selected, via ?? undefined)}
+      title={[project, selected?.path, warning].filter(Boolean).join(' · ')}
+      onClick={() => selected && onSelect(selected, via ?? undefined, view.selectedState)}
     >
-      <span>当前对象</span>
       <strong>{label}</strong>
-      <em>{action}</em>
-      <span>工作空间</span>
-      <b>
-        {project}
-        {selected && ` · ${selected.roundId ?? '未分轮'}`}
-      </b>
-      <span>当前状态</span>
-      <b>
-        <i className={tone}>{status}</i>
-      </b>
+      {selected && <span>{selected.roundId ?? '未分轮'}</span>}
+      {warning && <i>{warning}</i>}
+      {selected && !checking && <em>{selected.bindable && !bound ? '关联当前会话' : '定位 ↖'}</em>}
     </button>
   )
 }

@@ -7,6 +7,8 @@ export interface MockupViewerProps {
   mockupPath?: string
   alternativeMockupPath?: string
   hasAlternativeB?: boolean
+  showSpec: boolean
+  onToggleSpec: () => void
   states: ProductScreenState[]
   activeState: string
   onStateChange: (name: string) => void
@@ -24,6 +26,8 @@ export function MockupViewer({
   alternativeMockupPath,
   hasAlternativeB,
   states,
+  showSpec,
+  onToggleSpec,
   activeState,
   onStateChange,
   onReportedStates,
@@ -86,6 +90,7 @@ export function MockupViewer({
   // 切换文件或方案时重置尺寸和上报状态
   useEffect(() => {
     setReportedStates([])
+    onReportedStatesRef.current?.([])
     setNaturalSize({ width: 390, height: 760 })
     setPan({ x: 0, y: 0 })
     setFitMode(true)
@@ -230,44 +235,31 @@ export function MockupViewer({
 
   const toolbar = (
     <div className="appdev-mockup-toolbar">
-      <div className="appdev-state-picker">
-        <button
-          type="button"
-          className="appdev-tool-btn"
-          disabled={stateNames.length <= 1}
-          title="上一个状态"
-          aria-label="上一个状态"
-          onClick={() => stepState(-1)}
-        >
-          ◀
-        </button>
-        {stateNames.length > 0 ? (
-          <select
-            className="appdev-state-select"
-            aria-label="切换画面状态"
-            value={currentState}
-            onChange={(e) => onStateChange(e.target.value)}
-          >
-            {stateNames.map((name, idx) => (
-              <option key={`${idx}:${name}`} value={name}>
-                {name} ({idx + 1}/{stateNames.length})
-              </option>
-            ))}
-          </select>
+      <div className="appdev-state-tabs" role="group" aria-label="切换画面状态">
+        {stateNames.length ? (
+          stateNames.map((name, idx) => (
+            <button
+              key={`${idx}:${name}`}
+              type="button"
+              aria-pressed={name === currentState}
+              className={`appdev-tool-pill${name === currentState ? ' is-active' : ''}`}
+              onClick={() => onStateChange(name)}
+            >
+              {name}
+            </button>
+          ))
         ) : (
           <span className="appdev-state-single">默认状态</span>
         )}
-        <button
-          type="button"
-          className="appdev-tool-btn"
-          disabled={stateNames.length <= 1}
-          title="下一个状态"
-          aria-label="下一个状态"
-          onClick={() => stepState(1)}
-        >
-          ▶
-        </button>
       </div>
+      <button
+        type="button"
+        className="appdev-tool-pill"
+        aria-expanded={showSpec}
+        onClick={onToggleSpec}
+      >
+        {showSpec ? '收起说明' : '显示说明'}
+      </button>
 
       {hasB && onVariantChange && (
         <div className="appdev-ab-switch" role="group" aria-label="切换方案">

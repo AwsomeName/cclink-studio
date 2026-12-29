@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
   ProductCasesActionInput,
@@ -64,7 +64,7 @@ export type AppDevelopmentViewProps = {
 export type ProductTreeLayout = { closed: boolean; collapsed: string[] }
 const OPEN_LAYOUT: ProductTreeLayout = { closed: false, collapsed: [] }
 
-type TreeFilter = 'all' | 'pending' | 'undecided' | 'confirmed' | 'issues'
+type TreeFilter = 'running' | 'all' | 'pending' | 'undecided' | 'confirmed' | 'issues'
 type StationKey = 'define' | 'develop' | 'cases' | 'iterate'
 
 /** Survives a rename or move, unlike the path. */
@@ -88,9 +88,7 @@ type TreeRow = {
   level: number
   hasChildren: boolean
   expanded: boolean
-  heading?: string
-  isOverviewRow?: boolean
-  stateName?: string
+  ancestors: ProductNode[]
   reference?: { name: string; tag: string; broken: boolean; title: string }
   via?: ProductNode
 }
@@ -167,15 +165,18 @@ function nodeMatchesQuery(node: ProductNode, query: string): boolean {
 
 function nodeMatchesFilter(node: ProductNode, filter: TreeFilter): boolean {
   if (filter === 'all') return true
+  if (filter === 'running') return isRunning(node)
   if (filter === 'issues') return node.issues.length > 0
   if (filter === 'pending') return (node.featureWorkflow?.pendingAsks ?? 0) > 0
   if (filter === 'confirmed') {
-    if (node.kind === 'screen') return node.screenWorkflow?.confirmed === true
+    if (node.kind === 'screen' || node.kind === 'scene')
+      return node.screenWorkflow?.confirmed === true
     if (node.kind === 'feature') return node.featureWorkflow?.designDone === true
     return false
   }
   if (filter === 'undecided') {
-    if (node.kind === 'screen') return node.screenWorkflow?.confirmed === false
+    if (node.kind === 'screen' || node.kind === 'scene')
+      return node.screenWorkflow?.confirmed === false
     if (node.kind === 'feature') {
       const wf = node.featureWorkflow
       return wf ? !wf.designDone && wf.total > 0 : false
@@ -185,13 +186,18 @@ function nodeMatchesFilter(node: ProductNode, filter: TreeFilter): boolean {
   return true
 }
 
-function visibleReferences(node: ProductNode, index: ProductIndex, query: string): string[] {
-  return [...new Set(node.references)].filter(
-    (id) =>
-      !query ||
-      id.toLowerCase().includes(query) ||
-      resolveReferenceTargets(id, index).some((target) => nodeMatchesQuery(target, query)),
-  )
+function visibleReferences(
+  node: ProductNode,
+  index: ProductIndex,
+  query: string,
+  filter: TreeFilter,
+): string[] {
+  return [...new Set(node.references)].filter((id) => {
+    const targets = resolveReferenceTargets(id, index)
+    const matchId = !query || id.toLowerCase().includes(query)
+    if (targets.length !== 1) return matchId && (filter === 'all' || filter === 'issues')
+    return (matchId || nodeMatchesQuery(targets[0], query)) && nodeMatchesFilter(targets[0], filter)
+  })
 }
 
 function matchingKeys(
@@ -203,27 +209,72 @@ function matchingKeys(
   if (!query && filter === 'all') return null
   const keys = new Set<string>()
   for (const node of nodes) {
-    const queryOk =
-      !query || nodeMatchesQuery(node, query) || visibleReferences(node, index, query).length > 0
-    const filterOk = nodeMatchesFilter(node, filter)
-    if (!queryOk || !filterOk) continue
+    const match = (!query || nodeMatchesQuery(node, query)) && nodeMatchesFilter(node, filter)
+    if (!match && visibleReferences(node, index, query, filter).length === 0) continue
     keys.add(node.key)
     for (const parent of ancestorsOf(node, index)) keys.add(parent.key)
   }
   return keys
 }
 
-function targetsAreScreens(owner: ProductNode, index: ProductIndex): boolean {
-  return owner.references.every((id) =>
-    resolveReferenceTargets(id, index).every((target) => target.kind === 'screen'),
+function isRunning(node: ProductNode): boolean {
+  const wf = node.screenWorkflow
+  return (
+    wf?.development === '开发中' ||
+    wf?.lastRedraw?.state === 'running' ||
+    [node.featureWorkflow?.casesStatus, node.featureWorkflow?.iterateStatus].some(
+      (status) => status === '执行中' || status === '进行中' || status === 'running',
+    )
   )
 }
 
-function KindIcon({ kind }: { kind: ProductNode['kind'] }): ReactElement {
+type Summary = { running: number; pending: number; conflicts: number }
+
+function summarizeTree(index: ProductIndex): Map<string, Summary> {
+  const summaries = new Map<string, Summary>()
+  function visit(node: ProductNode): Summary {
+    const wf = node.screenWorkflow
+    const running = isRunning(node)
+    const pending =
+      wf &&
+      (!wf.confirmed ||
+        ['需重开发', '待审查', '需你定', '执行失败', '排队中'].includes(wf.development) ||
+        wf.lastRedraw?.state === 'queued')
+    const summary = {
+      running: Number(running),
+      pending: (node.featureWorkflow?.pendingAsks ?? 0) + Number(Boolean(pending && !running)),
+      conflicts: Number(node.issues.length > 0),
+    }
+    for (const child of index.children.get(node.key) ?? []) {
+      const sub = visit(child)
+      summary.running += sub.running
+      summary.pending += sub.pending
+      summary.conflicts += sub.conflicts
+    }
+    summaries.set(node.key, summary)
+    return summary
+  }
+  for (const root of index.children.get(null) ?? []) visit(root)
+  return summaries
+}
+
+function summaryLabel(summary: Summary): string {
+  return [
+    summary.running && `运行中 ${summary.running}`,
+    summary.pending && `待处理 ${summary.pending}`,
+    summary.conflicts && `冲突 ${summary.conflicts}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function KindIcon({ kind, nested }: { kind: ProductNode['kind']; nested?: boolean }): ReactElement {
   const paths: Record<ProductNode['kind'], ReactNode> = {
     group: <path d="M2 4.5v8h12v-7H8L6.5 3.5H2z" />,
     feature: <path d="m8 2 5.5 3v6L8 14l-5.5-3V5zM2.5 5 8 8l5.5-3M8 8v6" />,
-    screen: (
+    screen: nested ? (
+      <path d="M3 10H2V2h8v1M6 5h8v9H6zM8 8h4" />
+    ) : (
       <>
         <rect x="4" y="1.5" width="8" height="13" rx="1.5" />
         <path d="M7 12.5h2" />
@@ -268,11 +319,10 @@ function displayNodeLabel(node: ProductNode): string {
 export function AppDevelopmentTree({
   snapshot,
   selected,
-  selectedState,
   via,
   notice,
   onSelect,
-  onSelectState,
+  onOverview,
   onRefresh,
   revealVersion,
   projectName,
@@ -286,7 +336,8 @@ export function AppDevelopmentTree({
   const panelCollapsed = layout.closed
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<TreeFilter>('all')
-  const [manualExpanded, setManualExpanded] = useState<Set<string>>(() => new Set())
+  const [filteredFolds, setFilteredFolds] = useState<Set<string>>(() => new Set())
+  const summaries = useMemo(() => summarizeTree(index), [index])
   const collapsed = useMemo(() => new Set(layout.collapsed), [layout.collapsed])
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<{ key: string } | null>(null)
@@ -299,176 +350,68 @@ export function AppDevelopmentTree({
     [nodes, index, query, filter],
   )
   const live = findLive(selected, index)
-  const activeKey = live && via ? `ref:${via.key}:${live.id}` : live?.key
-  const candidateStateKey =
-    live && !via && live.kind === 'screen' && selectedState
-      ? `state:${live.key}:${selectedState}`
-      : null
+  const activeKey = live && via ? `ref:${via.key}:${live.key}` : live?.key
+  const activeParents = live
+    ? via
+      ? [...ancestorsOf(via, index), via]
+      : ancestorsOf(live, index)
+    : []
+  const activeBranch = new Set(activeParents.map((parent) => parent.key))
 
   const rows = useMemo(() => {
     const result: TreeRow[] = []
-
-    const addNodes = (
-      items: ProductNode[],
-      parentKey: string | null,
-      level: number,
-      heading?: string,
-    ): void => {
-      const visible = items.filter((node) => !matches || matches.has(node.key))
-      visible.forEach((node, position) => {
-        const states = node.kind === 'screen' ? (node.screenSpec?.states ?? []) : []
-        const hasStates = states.length > 1
-        const hasChildNodes =
-          (index.children.get(node.key) ?? []).some(
-            (child) => !matches || matches.has(child.key),
-          ) || visibleReferences(node, index, query).length > 0
-        const hasChildren = hasChildNodes || hasStates
-
-        // 在大项目中，功能与多状态画面默认收起（当前选中所属功能/画面除外），点击箭头可随时手动展开。
-        const nodeFoldKey = foldKey(node)
-        const isActiveBranch =
-          live?.key === node.key ||
-          (node.kind === 'feature' && live?.featureId === node.id) ||
-          via?.key === node.key
-        const defaultCollapsed =
-          isBookFormat &&
-          !isActiveBranch &&
-          (node.kind === 'feature' || (node.kind === 'screen' && hasStates))
-        const expanded =
-          hasChildren &&
-          (matches !== null ||
-            (defaultCollapsed ? manualExpanded.has(nodeFoldKey) : !collapsed.has(nodeFoldKey)))
-
-        result.push({
-          key: node.key,
-          node,
-          parentKey,
-          level,
-          hasChildren,
-          expanded,
-          heading: position === 0 ? heading : undefined,
-        })
-        if (expanded) {
-          if (node.kind === 'screen' && hasStates) {
-            for (const st of states) {
-              if (query && !st.name.toLowerCase().includes(query) && !nodeMatchesQuery(node, query))
-                continue
-              result.push({
-                key: `state:${node.key}:${st.name}`,
-                node,
-                parentKey: node.key,
-                level: level + 1,
-                hasChildren: false,
-                expanded: false,
-                stateName: st.name,
-              })
-            }
-          } else {
-            addChildren(node, level + 1)
-          }
+    function walk(parentKey: string | null, ancestors: ProductNode[]): void {
+      const level = ancestors.length + 1
+      for (const node of index.children.get(parentKey) ?? []) {
+        if (matches && !matches.has(node.key)) continue
+        const refs = visibleReferences(node, index, query, filter)
+        const hasChildren =
+          refs.length > 0 ||
+          (index.children.get(node.key) ?? []).some((child) => !matches || matches.has(child.key))
+        const expanded = hasChildren && !(matches ? filteredFolds : collapsed).has(foldKey(node))
+        result.push({ key: node.key, node, parentKey, level, ancestors, hasChildren, expanded })
+        if (!expanded) continue
+        const chain = [...ancestors, node]
+        walk(node.key, chain)
+        const seen = new Set<string>()
+        for (const id of refs) {
+          const targets = resolveReferenceTargets(id, index)
+          const source = targets.length === 1 ? targets[0] : undefined
+          const key = `ref:${node.key}:${source?.key ?? id}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          const problem = targets.length > 1 ? '引用冲突' : complete ? '引用缺失' : '引用待核对'
+          result.push({
+            key,
+            node: source ?? node,
+            via: source && node,
+            parentKey: node.key,
+            level: level + 1,
+            ancestors: chain,
+            hasChildren: false,
+            expanded: false,
+            reference: {
+              name: source?.name ?? id,
+              tag: source ? (source.bindable ? '引用' : '引用待核对') : problem,
+              broken: !source?.bindable,
+              title: source
+                ? `只读引用 · 来源 ${source.path}`
+                : `${problem} · ${id} · 点击查看使用方的诊断`,
+            },
+          })
         }
-      })
-    }
-
-    const addReferences = (owner: ProductNode, level: number): void => {
-      visibleReferences(owner, index, query).forEach((id, position) => {
-        const targets = resolveReferenceTargets(id, index)
-        const source = targets.length === 1 ? targets[0] : undefined
-        const problem = targets.length > 1 ? '引用冲突' : complete ? '引用缺失' : '引用待核对'
-        const refCount = owner.references.length
-        result.push({
-          key: `ref:${owner.key}:${source?.id ?? id}`,
-          node: source ?? owner,
-          via: source && owner,
-          parentKey: owner.key,
-          level,
-          hasChildren: false,
-          expanded: false,
-          heading:
-            position === 0
-              ? targetsAreScreens(owner, index)
-                ? isBookFormat
-                  ? `引用画面 ${refCount}`
-                  : '引用画面（只读）'
-                : '引用内容（只读）'
-              : undefined,
-          reference: {
-            name: source?.name ?? id,
-            tag: source ? (source.bindable ? '引用' : '引用待核对') : problem,
-            broken: !source?.bindable,
-            title: source
-              ? `只读引用 · 来源 ${source.path}`
-              : `${problem} · ${id} · 点击查看使用方的诊断`,
-          },
-        })
-      })
-    }
-
-    const addChildren = (parent: ProductNode, level: number): void => {
-      const items = index.children.get(parent.key) ?? []
-      if (parent.kind !== 'feature') {
-        addNodes(items, parent.key, level)
-        addReferences(parent, level)
-        return
       }
-      if (isBookFormat) {
-        result.push({
-          key: `overview:${parent.key}`,
-          node: parent,
-          parentKey: parent.key,
-          level,
-          hasChildren: false,
-          expanded: false,
-          isOverviewRow: true,
-        })
-      }
-      const screens = items.filter((item) => item.kind === 'screen')
-      const scenes = items.filter((item) => item.kind === 'scene')
-      const nested = items.filter((item) => item.kind === 'feature' || item.kind === 'group')
-      addNodes(
-        screens,
-        parent.key,
-        level,
-        isBookFormat ? `自有画面 ${screens.length}` : `自有画面（${screens.length}）`,
-      )
-      addNodes(
-        scenes,
-        parent.key,
-        level,
-        isBookFormat ? `自有场景 ${scenes.length}` : `自有场景（${scenes.length}）`,
-      )
-      addReferences(parent, level)
-      addNodes(nested, parent.key, level, '下级功能')
     }
-
-    addNodes(index.children.get(null) ?? [], null, 1)
+    walk(null, [])
     return result
-  }, [
-    index,
-    matches,
-    collapsed,
-    manualExpanded,
-    query,
-    complete,
-    isBookFormat,
-    live?.key,
-    live?.featureId,
-    via?.key,
-  ])
-
-  // 只有当状态子行确实展开显示在树中时，高亮与滚动才落到状态行；否则落在画面行本身。
-  const activeStateKey = useMemo(
-    () =>
-      candidateStateKey && rows.some((r) => r.key === candidateStateKey) ? candidateStateKey : null,
-    [candidateStateKey, rows],
-  )
+  }, [index, matches, collapsed, filteredFolds, query, filter, complete])
 
   useEffect(() => {
     if (!selected) {
       handledReveal.current = ''
       return
     }
-    const revealKey = activeStateKey ?? activeKey
+    const revealKey = activeKey
     const token = `${revealVersion}:${revealKey}`
     if (!live || !revealKey || handledReveal.current === token) return
     handledReveal.current = token
@@ -476,11 +419,12 @@ export function AppDevelopmentTree({
     setScrollTarget({ key: revealKey })
     if (revealVersion === 0) return
     const open = new Set(
-      (via ? [...ancestorsOf(via, index), via] : [...ancestorsOf(live, index), live]).map(foldKey),
+      (via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)).map(foldKey),
     )
+    if (matches && [...open].some((key) => filteredFolds.has(key))) setFilteredFolds(new Set())
     if (layout.closed || layout.collapsed.some((key) => open.has(key)))
       onLayout?.({ closed: false, collapsed: layout.collapsed.filter((key) => !open.has(key)) })
-    if (matches && !matches.has(via?.key ?? live.key)) {
+    if (matches && !rows.some((row) => row.key === revealKey)) {
       setSearch('')
       setFilter('all')
     }
@@ -489,9 +433,10 @@ export function AppDevelopmentTree({
     live,
     via,
     activeKey,
-    activeStateKey,
     index,
     matches,
+    filteredFolds,
+    rows,
     revealVersion,
     layout,
     onLayout,
@@ -506,12 +451,13 @@ export function AppDevelopmentTree({
 
   const setExpanded = (node: ProductNode, expanded: boolean): void => {
     const key = foldKey(node)
-    setManualExpanded((prev) => {
-      const next = new Set(prev)
-      if (expanded) next.add(key)
-      else next.delete(key)
-      return next
-    })
+    if (matches) {
+      const next = new Set(filteredFolds)
+      if (expanded) next.delete(key)
+      else next.add(key)
+      setFilteredFolds(next)
+      return
+    }
     const rest = layout.collapsed.filter((item) => item !== key)
     onLayout?.({ ...layout, collapsed: expanded ? rest : [...rest, key] })
   }
@@ -521,10 +467,6 @@ export function AppDevelopmentTree({
   }
 
   const handleRowActivate = (row: TreeRow): void => {
-    if (row.stateName && onSelectState) {
-      onSelectState(row.node, row.stateName, row.via)
-      return
-    }
     onSelect(row.node, row.via)
   }
 
@@ -533,6 +475,7 @@ export function AppDevelopmentTree({
     row: TreeRow,
     position: number,
   ): void => {
+    if (event.target !== event.currentTarget && (event.key === 'Enter' || event.key === ' ')) return
     switch (event.key) {
       case 'ArrowDown':
         focusRow(rows[position + 1]?.key)
@@ -551,7 +494,7 @@ export function AppDevelopmentTree({
         else if (row.hasChildren) setExpanded(row.node, true)
         break
       case 'ArrowLeft':
-        if (row.expanded && !matches) setExpanded(row.node, false)
+        if (row.expanded) setExpanded(row.node, false)
         else focusRow(row.parentKey)
         break
       case 'Enter':
@@ -565,12 +508,13 @@ export function AppDevelopmentTree({
   }
 
   const collapseAll = (): void => {
-    setManualExpanded(new Set())
     const allExpandable = nodes
-      .filter(
-        (n) => n.kind === 'group' || n.kind === 'feature' || (n.screenSpec?.states.length ?? 0) > 1,
-      )
+      .filter((n) => index.children.has(n.key) || n.references.length)
       .map(foldKey)
+    if (matches) {
+      setFilteredFolds(new Set(allExpandable))
+      return
+    }
     onLayout?.({ closed: false, collapsed: [...new Set(allExpandable)] })
   }
 
@@ -590,7 +534,7 @@ export function AppDevelopmentTree({
           {isBookFormat && featureCount > 0 ? ` (${featureCount})` : ''}
         </span>
         <div className="appdev-tree-tools">
-          {isBookFormat && !panelCollapsed && (
+          {!panelCollapsed && (
             <button
               type="button"
               className="appdev-icon-button"
@@ -638,7 +582,10 @@ export function AppDevelopmentTree({
             value={search}
             placeholder="搜索功能、画面、路径"
             aria-label="搜索功能目录"
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value)
+              setFilteredFolds(new Set())
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Escape' && search) {
                 event.stopPropagation()
@@ -646,21 +593,45 @@ export function AppDevelopmentTree({
               }
             }}
           />
-          {isBookFormat && (
-            <select
-              className="appdev-filter-select"
-              aria-label="按状态筛选"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value as TreeFilter)}
-            >
-              <option value="all">全部</option>
-              <option value="undecided">未定</option>
-              <option value="confirmed">已定</option>
-              <option value="pending">待你定</option>
-              <option value="issues">待核对</option>
-            </select>
-          )}
+          <select
+            className="appdev-filter-select"
+            aria-label="按状态筛选"
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value as TreeFilter)
+              setFilteredFolds(new Set())
+            }}
+          >
+            <option value="all">全部</option>
+            <option value="running">运行中</option>
+            <option value="undecided">未定</option>
+            <option value="confirmed">已定</option>
+            <option value="pending">待你定</option>
+            <option value="issues">待核对</option>
+          </select>
         </div>
+      )}
+      {!panelCollapsed && (
+        <>
+          <button
+            className="appdev-overview"
+            type="button"
+            aria-pressed={!selected}
+            onClick={onOverview}
+          >
+            项目总览
+          </button>
+          {activeParents.length >= 2 && (
+            <nav className="appdev-ancestors" aria-label="父级路径">
+              第 {activeParents.length + 1} 层
+              {activeParents.map((parent) => (
+                <button type="button" key={parent.key} onClick={() => onSelect(parent)}>
+                  {parent.name}
+                </button>
+              ))}
+            </nav>
+          )}
+        </>
       )}
       {notice && (
         <div className="appdev-tree-notice" role="status">
@@ -679,123 +650,100 @@ export function AppDevelopmentTree({
           ) : (
             <div role="tree" aria-label="产品功能树">
               {rows.map((row, position) => {
-                const { node, reference, stateName, isOverviewRow } = row
-                const active = stateName
-                  ? row.key === activeStateKey
-                  : isOverviewRow
-                    ? live?.key === node.key && !via
-                    : row.key === activeKey && !activeStateKey
-                const indent = 6 + (row.level - 1) * 14
-                const wf =
-                  !reference && !stateName && !isOverviewRow ? node.featureWorkflow : undefined
-                const swf =
-                  !reference && !stateName && !isOverviewRow && node.kind === 'screen'
-                    ? node.screenWorkflow
-                    : undefined
-
+                const { node, reference } = row
+                const active = row.key === activeKey
+                const wf = !reference && node.featureWorkflow
+                const swf = !reference && node.screenWorkflow
+                const summary =
+                  row.hasChildren && !row.expanded ? summaryLabel(summaries.get(node.key)!) : ''
                 return (
-                  <Fragment key={row.key}>
-                    {row.heading && (
-                      <div
-                        className="appdev-tree-group"
-                        aria-hidden="true"
-                        style={{ paddingLeft: indent + 4 }}
+                  <div
+                    key={row.key}
+                    ref={(element) => {
+                      if (element) rowElements.current.set(row.key, element)
+                      else rowElements.current.delete(row.key)
+                    }}
+                    role="treeitem"
+                    aria-level={row.level}
+                    aria-selected={active}
+                    aria-expanded={row.hasChildren ? row.expanded : undefined}
+                    tabIndex={row.key === tabKey ? 0 : -1}
+                    className={`appdev-row${active ? ' is-active' : ''}${!reference && activeBranch.has(node.key) ? ' is-ancestor' : ''}${node.kind === 'group' ? ' is-group-row' : ''}`}
+                    title={
+                      reference?.title ??
+                      `${node.parentScreenId ? '子页面' : KIND_LABEL[node.kind]} · ${node.path}`
+                    }
+                    onFocus={() => setFocusKey(row.key)}
+                    onClick={() => handleRowActivate(row)}
+                    onKeyDown={(event) => handleKeyDown(event, row, position)}
+                  >
+                    <span className="appdev-guides" aria-hidden="true">
+                      {row.ancestors.map((parent) => (
+                        <i
+                          key={parent.key}
+                          className={activeBranch.has(parent.key) ? 'is-active' : ''}
+                        />
+                      ))}
+                    </span>
+                    {row.hasChildren ? (
+                      <button
+                        type="button"
+                        className="appdev-chevron"
+                        tabIndex={-1}
+                        aria-label={`${row.expanded ? '收起' : '展开'}${node.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setExpanded(node, !row.expanded)
+                        }}
                       >
-                        {row.heading}
-                      </div>
+                        {row.expanded ? '▾' : '▸'}
+                      </button>
+                    ) : (
+                      <span className="appdev-chevron" aria-hidden="true" />
                     )}
-                    <div
-                      ref={(element) => {
-                        if (element) rowElements.current.set(row.key, element)
-                        else rowElements.current.delete(row.key)
-                      }}
-                      role="treeitem"
-                      aria-level={row.level}
-                      aria-selected={active}
-                      aria-expanded={row.hasChildren ? row.expanded : undefined}
-                      tabIndex={row.key === tabKey ? 0 : -1}
-                      className={`appdev-row${active ? ' is-active' : ''}${stateName ? ' is-state-row' : ''}${node.kind === 'group' ? ' is-group-row' : ''}`}
-                      style={{ paddingLeft: indent }}
-                      title={
-                        stateName
-                          ? `${node.name} · 状态：${stateName}`
-                          : (reference?.title ?? `${KIND_LABEL[node.kind]} · ${node.path}`)
-                      }
-                      onFocus={() => setFocusKey(row.key)}
-                      onClick={() => handleRowActivate(row)}
-                      onKeyDown={(event) => handleKeyDown(event, row, position)}
-                    >
-                      {!stateName && !isOverviewRow && (
-                        <span
-                          className={`appdev-chevron${row.expanded ? ' is-open' : ''}`}
-                          aria-hidden="true"
-                          onClick={(event) => {
-                            if (!row.hasChildren || matches) return
-                            event.stopPropagation()
-                            setExpanded(row.node, !row.expanded)
-                          }}
-                        >
-                          {row.hasChildren && (
-                            <svg viewBox="0 0 16 16">
-                              <path d="m6 4 4 4-4 4" />
-                            </svg>
-                          )}
-                        </span>
-                      )}
-                      {stateName ? (
-                        <span className="appdev-state-dot" aria-hidden="true" />
-                      ) : isOverviewRow ? (
-                        <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
-                          <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
-                          <path d="M5 6h6M5 9.5h4" />
-                        </svg>
-                      ) : reference ? (
-                        <span className="appdev-ref-arrow" aria-hidden="true">
-                          ↗
-                        </span>
-                      ) : (
-                        <KindIcon kind={node.kind} />
-                      )}
-                      <span className="appdev-row-name">
-                        {stateName
-                          ? stateName
-                          : isOverviewRow
-                            ? '总览'
-                            : reference
-                              ? reference.name
-                              : displayNodeLabel(node)}
+                    {reference ? (
+                      <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M3 13 13 3M5 3h8v8" />
+                      </svg>
+                    ) : (
+                      <KindIcon kind={node.kind} nested={!!node.parentScreenId} />
+                    )}
+                    <span className="appdev-row-name">{reference?.name ?? node.name}</span>
+                    {summary && (
+                      <span className="appdev-rollup" title={summary}>
+                        {summary}
                       </span>
-                      {reference && (
-                        <span className={`appdev-tag${reference.broken ? ' is-error' : ''}`}>
-                          {reference.tag}
-                        </span>
-                      )}
-                      {wf && (
-                        <span
-                          className={`appdev-progress-badge is-${wf.badgeTone}`}
-                          title={
-                            wf.designDone
-                              ? `设计已定 ${wf.confirmed}/${wf.total}，开发完成 ${wf.completed}/${wf.total}`
-                              : `设计已定 ${wf.confirmed}/${wf.total}`
-                          }
-                        >
-                          {wf.badgeText}
-                        </span>
-                      )}
-                      {swf && (
-                        <span
-                          className={`appdev-screen-badge${swf.confirmed ? ' is-done' : swf.hasAlternativeB ? ' is-warn' : ''}`}
-                        >
-                          {swf.badge}
-                        </span>
-                      )}
-                      {!reference && !stateName && !isOverviewRow && node.issues.length > 0 && (
-                        <span className="appdev-row-issue" title={node.issues.join('\n')}>
-                          待核对
-                        </span>
-                      )}
-                    </div>
-                  </Fragment>
+                    )}
+                    {reference && (
+                      <span className={`appdev-tag${reference.broken ? ' is-error' : ''}`}>
+                        {reference.tag}
+                      </span>
+                    )}
+                    {!summary && wf && (
+                      <span
+                        className={`appdev-progress-badge is-${wf.badgeTone}`}
+                        title={
+                          wf.designDone
+                            ? `设计已定 ${wf.confirmed}/${wf.total}，开发完成 ${wf.completed}/${wf.total}`
+                            : `设计已定 ${wf.confirmed}/${wf.total}`
+                        }
+                      >
+                        {wf.badgeText}
+                      </span>
+                    )}
+                    {!summary && swf && (
+                      <span
+                        className={`appdev-screen-badge${swf.confirmed ? ' is-done' : swf.hasAlternativeB ? ' is-warn' : ''}`}
+                      >
+                        {swf.badge}
+                      </span>
+                    )}
+                    {!reference && node.issues.length > 0 && (
+                      <span className="appdev-row-issue" title={node.issues.join('\n')}>
+                        待核对
+                      </span>
+                    )}
+                  </div>
                 )
               })}
             </div>
@@ -905,7 +853,7 @@ function StationStepper({
   }> = [
     {
       key: 'define',
-      num: '①',
+      num: '1',
       label: '定产品',
       meta: defineCount,
       done: Boolean(workflow?.designDone),
@@ -914,7 +862,7 @@ function StationStepper({
     },
     {
       key: 'develop',
-      num: '②',
+      num: '2',
       label: '开发',
       meta: devCount,
       done: Boolean(workflow?.developmentDone),
@@ -923,8 +871,8 @@ function StationStepper({
     },
     {
       key: 'cases',
-      num: '③',
-      label: '写用例',
+      num: '3',
+      label: '验收清单',
       meta: casesCount,
       done: Boolean(workflow?.casesConfirmed),
       locked: Boolean(
@@ -936,8 +884,8 @@ function StationStepper({
     },
     {
       key: 'iterate',
-      num: '④',
-      label: '迭代与验收',
+      num: '4',
+      label: '实机与迭代',
       meta: workflow?.finalSigned ? '已签收' : '',
       done: Boolean(workflow?.finalSigned),
       locked: Boolean(workflow && !workflow.casesConfirmed && !workflow.iterateStatus),
@@ -951,29 +899,18 @@ function StationStepper({
 
   return (
     <nav className="appdev-stations" aria-label="研发阶段">
-      {items.map((item, idx) => (
-        <Fragment key={item.key}>
-          {idx > 0 && (
-            <span className="appdev-station-sep" aria-hidden="true">
-              ›
-            </span>
-          )}
-          <button
-            type="button"
-            title={item.title}
-            className={`appdev-station-pill${activeStation === item.key ? ' is-active' : ''}${item.done ? ' is-done' : ''}${item.locked ? ' is-locked' : ''}`}
-            onClick={() => onChange(item.key)}
-          >
-            <span className="appdev-station-num">{item.done ? '✓' : item.num}</span>
-            <span>{item.label}</span>
-            {item.meta && <em className="appdev-station-meta">{item.meta}</em>}
-            {item.locked && (
-              <span className="appdev-station-lock" aria-hidden="true">
-                🔒
-              </span>
-            )}
-          </button>
-        </Fragment>
+      {items.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          aria-pressed={activeStation === item.key}
+          title={[item.title, item.meta].filter(Boolean).join(' · ')}
+          className={`appdev-station-pill${activeStation === item.key ? ' is-active' : ''}${item.done ? ' is-done' : ''}${item.locked ? ' is-locked' : ''}`}
+          onClick={() => onChange(item.key)}
+        >
+          <span className="appdev-station-num">{item.num}</span>
+          <span>{item.label}</span>
+        </button>
       ))}
     </nav>
   )
@@ -1116,6 +1053,8 @@ function ScreenWorkbench({
   via,
   feature,
   siblingScreens,
+  parentScreen,
+  childScreens,
   mockupOrigin,
   selectedState,
   actionBusy,
@@ -1134,6 +1073,8 @@ function ScreenWorkbench({
   via: ProductNode | null
   feature: ProductNode | undefined
   siblingScreens: ProductNode[]
+  parentScreen?: ProductNode
+  childScreens: ProductNode[]
   mockupOrigin?: string
   selectedState: string | null
   actionBusy?: boolean
@@ -1148,6 +1089,7 @@ function ScreenWorkbench({
   onRefresh: () => void
   isLive: boolean
 }): ReactElement {
+  const [showSpec, setShowSpec] = useState(true)
   const [variant, setVariant] = useState<'a' | 'b'>('a')
   const [reportedStates, setReportedStates] = useState<string[]>([])
   const [localState, setLocalState] = useState<string>(
@@ -1158,16 +1100,6 @@ function ScreenWorkbench({
   const [pendingPick, setPendingPick] = useState<'a' | 'b' | null>(null)
   const [dispatchPreviewOpen, setDispatchPreviewOpen] = useState(false)
   const [dispatchRequestId, setDispatchRequestId] = useState<string>('')
-
-  useEffect(() => {
-    setVariant('a')
-    setReportedStates([])
-    setRedrawOpen(false)
-    setRedrawNote('')
-    setPendingPick(null)
-    setDispatchPreviewOpen(false)
-    setDispatchRequestId('')
-  }, [node.key])
 
   useEffect(() => {
     const spec = variant === 'b' && node.alternativeSpec ? node.alternativeSpec : node.screenSpec
@@ -1597,14 +1529,31 @@ function ScreenWorkbench({
         </div>
       )}
 
+      {!via && (parentScreen || childScreens.length > 0) && (
+        <nav className="appdev-page-links" aria-label="上下级画面">
+          {parentScreen && (
+            <button type="button" onClick={() => onSelect(parentScreen)}>
+              ← 上级 · {parentScreen.name}
+            </button>
+          )}
+          {childScreens.length > 0 && <span>下级子页面 ({childScreens.length})</span>}
+          {childScreens.map((child) => (
+            <button key={child.key} type="button" onClick={() => onSelect(child)}>
+              {child.name} →
+            </button>
+          ))}
+        </nav>
+      )}
       {hasRichSpec ? (
-        <div className="appdev-split">
+        <div className={`appdev-split${showSpec ? '' : ' is-wide'}`}>
           <div className="appdev-split-left">
             <MockupViewer
               mockupOrigin={mockupOrigin}
               mockupPath={node.mockupPath}
               alternativeMockupPath={node.alternativeMockupPath}
               hasAlternativeB={hasB}
+              showSpec={showSpec}
+              onToggleSpec={() => setShowSpec((value) => !value)}
               states={states}
               activeState={effectiveStateName}
               onStateChange={handleStateChange}
@@ -1617,77 +1566,81 @@ function ScreenWorkbench({
             />
           </div>
 
-          <div className="appdev-split-right">
-            {currentStateObj && (
-              <div className="appdev-current-state-card">
-                <div className="appdev-current-state-title">当前状态 · {currentStateObj.name}</div>
-                {currentStateObj.desc ? (
-                  <p>{currentStateObj.desc}</p>
-                ) : (
-                  <p className="is-muted">此状态暂无文字说明。</p>
-                )}
-              </div>
-            )}
-
-            {spec && spec.happen.length > 0 && (
-              <section className="appdev-spec-block">
-                <h2>会发生什么</h2>
-                <ul className="appdev-spec-list">
-                  {spec.happen.map((item, idx) => (
-                    <li key={item.id ?? idx}>
-                      <span>{item.text}</span>
-                      {item.isNew && <em className="appdev-new-pill">新</em>}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            {spec && spec.look.length > 0 && (
-              <section className="appdev-spec-block">
-                <h2>看起来怎样</h2>
-                <ul className="appdev-spec-list">
-                  {spec.look.map((item, idx) => (
-                    <li key={item.id ?? idx}>
-                      <span>{item.text}</span>
-                      {item.isNew && <em className="appdev-new-pill">新</em>}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            {spec?.steps && spec.steps.length > 0 && (
-              <details className="appdev-routes-details">
-                <summary>交互路线（{spec.steps.length} 条）</summary>
-                <div className="appdev-routes-list">
-                  {spec.steps.map((route) => (
-                    <div key={route.id} className="appdev-route-card">
-                      <div className="appdev-route-title">
-                        <strong>{route.title}</strong>
-                        {route.kind && <span className="appdev-tag">{route.kind}</span>}
-                      </div>
-                      <ol className="appdev-route-steps">
-                        {route.items.map((step) => (
-                          <li key={step.id}>
-                            <button
-                              type="button"
-                              className="appdev-route-step-btn"
-                              onClick={() => step.state && handleStateChange(step.state)}
-                            >
-                              {step.state && <em>[{step.state}]</em>}
-                              <span>{step.caption || step.action || step.id}</span>
-                            </button>
-                            {step.expect && <p>{step.expect}</p>}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  ))}
+          {showSpec && (
+            <div className="appdev-split-right">
+              {currentStateObj && (
+                <div className="appdev-current-state-card">
+                  <div className="appdev-current-state-title">
+                    当前状态 · {currentStateObj.name}
+                  </div>
+                  {currentStateObj.desc ? (
+                    <p>{currentStateObj.desc}</p>
+                  ) : (
+                    <p className="is-muted">此状态暂无文字说明。</p>
+                  )}
                 </div>
-              </details>
-            )}
-          </div>
+              )}
+
+              {spec && spec.happen.length > 0 && (
+                <section className="appdev-spec-block">
+                  <h2>会发生什么</h2>
+                  <ul className="appdev-spec-list">
+                    {spec.happen.map((item, idx) => (
+                      <li key={item.id ?? idx}>
+                        <span>{item.text}</span>
+                        {item.isNew && <em className="appdev-new-pill">新</em>}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {spec && spec.look.length > 0 && (
+                <section className="appdev-spec-block">
+                  <h2>看起来怎样</h2>
+                  <ul className="appdev-spec-list">
+                    {spec.look.map((item, idx) => (
+                      <li key={item.id ?? idx}>
+                        <span>{item.text}</span>
+                        {item.isNew && <em className="appdev-new-pill">新</em>}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {spec?.steps && spec.steps.length > 0 && (
+                <details className="appdev-routes-details">
+                  <summary>交互路线（{spec.steps.length} 条）</summary>
+                  <div className="appdev-routes-list">
+                    {spec.steps.map((route) => (
+                      <div key={route.id} className="appdev-route-card">
+                        <div className="appdev-route-title">
+                          <strong>{route.title}</strong>
+                          {route.kind && <span className="appdev-tag">{route.kind}</span>}
+                        </div>
+                        <ol className="appdev-route-steps">
+                          {route.items.map((step) => (
+                            <li key={step.id}>
+                              <button
+                                type="button"
+                                className="appdev-route-step-btn"
+                                onClick={() => step.state && handleStateChange(step.state)}
+                              >
+                                {step.state && <em>[{step.state}]</em>}
+                                <span>{step.caption || step.action || step.id}</span>
+                              </button>
+                              {step.expect && <p>{step.expect}</p>}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <Section title="资料摘要">
@@ -1732,7 +1685,9 @@ function NodeDetail({
   onClearFeedback,
   onRefresh,
   onReveal,
-  onOverview,
+  ownerFeature,
+  station,
+  setStation,
 }: {
   node: ProductNode
   via: ProductNode | null
@@ -1755,27 +1710,23 @@ function NodeDetail({
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
-  onOverview: () => void
+  ownerFeature?: ProductNode
+  station: StationKey
+  setStation: (station: StationKey) => void
 }): ReactElement {
-  const [station, setStation] = useState<StationKey>('define')
-
   const parents = isLive ? ancestorsOf(node, index) : []
-  const crumbs = isLive && via ? [...ancestorsOf(via, index), via] : parents
   const children = isLive ? (index.children.get(node.key) ?? []) : []
-  const ownerFeature =
-    node.kind === 'feature'
-      ? node
-      : ((via?.kind === 'feature' ? via : undefined) ??
-        [...parents].reverse().find((parent) => parent.kind === 'feature'))
-  const ownerFeatureKey = ownerFeature?.key ?? node.key
-
-  useEffect(() => {
-    setStation('define')
-  }, [ownerFeatureKey])
   const sourceFeature = [...parents].reverse().find((parent) => parent.kind === 'feature')
-  const featureScreens = ownerFeature
-    ? (index.children.get(ownerFeature.key) ?? []).filter((c) => c.kind === 'screen')
-    : []
+  const parent = parents.at(-1)
+  // 只递归画面，子功能独立拥有自己的工作流。
+  const featureScreens = useMemo(() => {
+    function screensOf(key: string): ProductNode[] {
+      return (index.children.get(key) ?? []).flatMap((child) =>
+        child.kind === 'screen' ? [child, ...screensOf(child.key)] : [],
+      )
+    }
+    return ownerFeature ? screensOf(ownerFeature.key) : []
+  }, [index, ownerFeature])
 
   const sameId = node.id ? (index.byId.get(node.id) ?? []) : []
   const otherPlaces =
@@ -1808,39 +1759,6 @@ function NodeDetail({
 
   return (
     <>
-      <div className="appdev-objectbar">
-        <button type="button" className="appdev-button" onClick={onOverview}>
-          总览
-        </button>
-        <nav className="appdev-breadcrumb" aria-label="对象位置">
-          {crumbs.map((parent) => (
-            <span key={parent.key}>
-              <button type="button" onClick={() => onSelect(parent)}>
-                {displayNodeLabel(parent)}
-              </button>
-              <i aria-hidden="true">/</i>
-            </span>
-          ))}
-          <span aria-current="page">{displayNodeLabel(node)}</span>
-        </nav>
-        {showStations && ownerFeature && (
-          <StationStepper
-            workflow={ownerFeature.featureWorkflow}
-            activeStation={station}
-            onChange={(next) => {
-              setStation(next)
-              onClearFeedback?.()
-            }}
-          />
-        )}
-        {!showStations && node.kind !== 'group' && (
-          <span className="appdev-round">
-            <span>轮次</span>
-            <strong>{node.roundId ?? '未分轮'}</strong>
-          </span>
-        )}
-      </div>
-
       {staleText && (
         <div className="appdev-banner is-error" role="status">
           {staleText}
@@ -1870,7 +1788,7 @@ function NodeDetail({
           screens={featureScreens}
           actionBusy={actionBusy}
           actionFeedback={actionFeedback}
-          onDevelopAction={isLive && ownerFeature.bindable ? onDevelopAction : undefined}
+          onDevelopAction={isLive && !via && ownerFeature.bindable ? onDevelopAction : undefined}
           onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
@@ -1887,7 +1805,7 @@ function NodeDetail({
           actionBusy={actionBusy}
           actionFeedback={actionFeedback}
           onReadCases={isLive ? onReadCases : undefined}
-          onCasesAction={isLive && ownerFeature.bindable ? onCasesAction : undefined}
+          onCasesAction={isLive && !via && ownerFeature.bindable ? onCasesAction : undefined}
           onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
@@ -1904,7 +1822,7 @@ function NodeDetail({
           actionBusy={actionBusy}
           actionFeedback={actionFeedback}
           onReadIterate={isLive ? onReadIterate : undefined}
-          onIterateAction={isLive && ownerFeature.bindable ? onIterateAction : undefined}
+          onIterateAction={isLive && !via && ownerFeature.bindable ? onIterateAction : undefined}
           onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
@@ -1918,10 +1836,13 @@ function NodeDetail({
         />
       ) : node.kind === 'screen' ? (
         <ScreenWorkbench
+          key={node.key}
           node={node}
           via={via}
           feature={sourceFeature}
           siblingScreens={featureScreens}
+          parentScreen={parent?.kind === 'screen' ? parent : undefined}
+          childScreens={children.filter((child) => child.kind === 'screen')}
           mockupOrigin={mockupOrigin}
           selectedState={selectedState}
           actionBusy={actionBusy}
@@ -2003,7 +1924,20 @@ function NodeDetail({
             </div>
           )}
 
-          {node.role ? (
+          {node.kind === 'scene' ? (
+            <div className="appdev-scene" aria-label="无界面场景">
+              {[
+                ['触发条件', node.sceneSpec?.trigger],
+                ['系统响应', node.sceneSpec?.response || node.description],
+                ['可观察结果', node.sceneSpec?.result],
+              ].map(([label, text]) => (
+                <section key={label}>
+                  <h2>{label}</h2>
+                  <p>{text || '暂未填写'}</p>
+                </section>
+              ))}
+            </div>
+          ) : node.role ? (
             <Section title="功能定位">
               <p className="appdev-description">{node.role}</p>
             </Section>
@@ -2267,21 +2201,65 @@ export function AppDevelopmentDetail({
   onClearFeedback,
   onRefresh,
   onReveal,
-  onOverview,
 }: AppDevelopmentViewProps): ReactElement {
   const nodes = snapshot?.nodes ?? NO_NODES
   const index = useMemo(() => buildIndex(nodes), [nodes])
   const live = findLive(selected, index)
   const shown = live ?? selected
-  const scroller = useRef<HTMLElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [station, setStation] = useState<StationKey>('define')
+  const crumbs = !live ? [] : via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)
+  const ownerFeature =
+    live?.kind === 'group'
+      ? undefined
+      : live?.kind === 'feature'
+        ? live
+        : [...crumbs].reverse().find((parent) => parent.kind === 'feature')
+  const running = useMemo(() => nodes.filter(isRunning).length, [nodes])
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
-  }, [selected?.key])
+  }, [selected?.key, station])
 
   return (
-    <main ref={scroller} className="appdev-detail" aria-label="App 开发详情">
-      <div className="appdev-detail-inner">
+    <main className="appdev-detail" aria-label="App 开发详情">
+      <header className="appdev-objectbar">
+        <nav className="appdev-breadcrumb" aria-label="对象位置">
+          {crumbs.length > 0 && (
+            <span className="appdev-crumbs">
+              {crumbs.map((parent) => (
+                <button type="button" key={parent.key} onClick={() => onSelect(parent)}>
+                  {parent.name} ›
+                </button>
+              ))}
+            </span>
+          )}
+          <strong aria-current="page" title={shown?.name}>
+            {shown?.name ?? '项目总览'}
+          </strong>
+          {shown && shown.kind !== 'group' && (
+            <span className="appdev-round">{shown.roundId ?? '未分轮'}</span>
+          )}
+        </nav>
+        <StationStepper
+          workflow={ownerFeature?.featureWorkflow}
+          activeStation={station}
+          onChange={(next) => {
+            setStation(next)
+            onClearFeedback?.()
+          }}
+        />
+        <span className="appdev-run-status" role="status">
+          {checking
+            ? '核对中'
+            : running
+              ? `${running} 项运行中`
+              : !snapshot?.complete
+                ? '待核对'
+                : '暂无运行'}
+        </span>
+      </header>
+      <div className="appdev-detail-inner" ref={scroller}>
         {notice && (
           <div className="appdev-banner" role="status">
             {notice}
@@ -2323,7 +2301,9 @@ export function AppDevelopmentDetail({
               onClearFeedback={onClearFeedback}
               onRefresh={onRefresh}
               onReveal={onReveal}
-              onOverview={onOverview}
+              ownerFeature={ownerFeature}
+              station={station}
+              setStation={setStation}
             />
           </>
         ) : (

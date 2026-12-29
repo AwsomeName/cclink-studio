@@ -137,6 +137,15 @@ const productNodeSchema = z.object({
   // 以下为可选扩展字段，仅在产品书/效果图资料存在对应信息时附带，兼容既有严格契约。
   number: z.string().optional(),
   screenIndex: z.number().int().positive().optional(),
+  /** 仅合法嵌套画面携带。parentKey 指向父画面，featureId 仍为业务归属。 */
+  parentScreenId: z.string().optional(),
+  sceneSpec: z
+    .object({
+      trigger: z.string(),
+      response: z.string(),
+      result: z.string(),
+    })
+    .optional(),
   form: z.string().optional(),
   role: z.string().optional(),
   oneline: z.string().optional(),
