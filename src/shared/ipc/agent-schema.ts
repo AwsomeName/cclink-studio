@@ -1,3 +1,4 @@
+import { productNodeRefSchema } from '../app-development'
 import {
   MAX_SUPPLEMENT_LENGTH,
   MAX_AGENT_MESSAGE_LENGTH as MAX_MESSAGE_LENGTH,
@@ -111,7 +112,9 @@ const resourceRefSchema = z
       'data-query',
       'data-record',
       'owner-affair',
+      'product-node',
     ]),
+    productNode: productNodeRefSchema.optional(),
     affairId: z.string().uuid().optional(),
     path: boundedTextSchema(32_768).optional(),
     tabId: boundedIdentifierSchema().optional(),
@@ -171,6 +174,19 @@ const resourcesSchema = z
         )
       }),
     '交办引用只接受事务编号',
+  )
+  .refine(
+    (resources) =>
+      resources.every(({ kind, ref }) => {
+        if (kind !== 'product-node' && ref.type !== 'product-node') return !ref.productNode
+        return (
+          kind === ref.type &&
+          !!ref.productNode &&
+          !!ref.workspaceKey &&
+          Object.keys(ref).every((key) => ['type', 'productNode', 'workspaceKey'].includes(key))
+        )
+      }),
+    '产品引用只接受项目和稳定对象标识',
   )
 
 const skillsSchema = agentSkillRefsSchema

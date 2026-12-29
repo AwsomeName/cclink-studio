@@ -1,3 +1,4 @@
+import { productMenuEvents } from '../context-actions/app-development-context-surface'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
@@ -1175,6 +1176,10 @@ export function CasesStationView({
                     type="button"
                     key={item.id}
                     role="option"
+                    {...productMenuEvents(feature, {
+                      item: { type: 'case', caseId: item.id },
+                      title: item.name,
+                    })}
                     aria-selected={isSelected}
                     className={`appdev-case-row${isSelected ? ' is-selected' : ''}`}
                     onClick={() => {

@@ -89,6 +89,8 @@ export type AgentMountedResourceKind = import('@shared/ipc/agent').AgentSendReso
 
 /** 会话已挂载资源：M3 先作为前端会话状态，M5 再进入发送协议。 */
 export interface AgentMountedResource {
+  /** Explicit reference shared across product drafts until consumed by one message. */
+  lifetime?: 'next-message'
   messageOnly?: true
   id: string
   kind: AgentMountedResourceKind
@@ -98,6 +100,7 @@ export interface AgentMountedResource {
   previewDataUrl?: string
   ref: {
     type: AgentMountedResourceKind
+    productNode?: import('@shared/app-development').ProductNodeRef
     affairId?: string
     path?: string
     tabId?: string

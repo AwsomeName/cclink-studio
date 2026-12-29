@@ -1,4 +1,8 @@
 import {
+  appDevelopmentCommands,
+  appDevelopmentContributions,
+} from './domains/app-development-context-actions'
+import {
   messageImageCommands,
   messageImageContributions,
 } from './domains/message-image-context-actions'
@@ -98,6 +102,7 @@ export const contextActionCommands = [
   ...messageImageCommands,
   ...createImagePreviewContextCommands(),
   ...createAltiumContextCommands(),
+  ...appDevelopmentCommands,
 ]
 
 export const contextActionContributions = [
@@ -123,6 +128,7 @@ export const contextActionContributions = [
   ...messageImageContributions,
   ...imagePreviewMenuContributions,
   ...altiumMenuContributions,
+  ...appDevelopmentContributions,
 ]
 
 export const contextActionExternalCommandIds = new Set([

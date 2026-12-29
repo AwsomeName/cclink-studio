@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -114,4 +115,51 @@ describe('ProductMockupProtocol', () => {
     const origin = protocol.grant(9, ws)
     expect((await protocol.respond(new Request(`${origin}/product/leak.html`))).status).toBe(403)
   })
+})
+
+it('captures trusted inner context menus with bounded visible text only, never relaying arbitrary menu messages', async () => {
+  const ws = await makeWorkspace()
+  const protocol = new ProductMockupProtocol()
+  const origin = protocol.grant(1, ws)
+  const body = await (
+    await protocol.respond(new Request(origin + '/__studio_frame__.html?src=/product/a.html'))
+  ).text()
+  const messages: unknown[] = []
+  type Listener = (event: object) => void
+  const handlers: Record<string, Listener> = {}
+  const listen = (type: string, fn: Listener) => {
+    handlers[type] = fn
+  }
+  const inner = {
+    contentWindow: {},
+    addEventListener: listen,
+    contentDocument: { addEventListener: listen },
+  }
+  runInNewContext(body.match(/<script>([\s\S]*?)<\/script>/)![1], {
+    document: { getElementById: () => inner },
+    location: { origin },
+    window: { addEventListener: listen, parent: { postMessage: (m: unknown) => messages.push(m) } },
+  })
+  handlers.load({})
+  const button = {
+    localName: 'button',
+    innerText: '开\n关' + 'X'.repeat(80),
+    value: 'secret',
+    innerHTML: 'secret',
+  }
+  const event = {
+    isTrusted: true,
+    preventDefault: () => {},
+    clientX: 10,
+    clientY: 12,
+    target: { closest: (s: string) => (s.includes('button') ? button : null) },
+  }
+  handlers.contextmenu({ ...event, isTrusted: false })
+  expect(messages).toEqual([])
+  handlers.contextmenu(event)
+  handlers.contextmenu({ ...event, target: { closest: () => button } })
+  const point = { __studioMockup: true, type: 'contextmenu', x: 10, y: 12 }
+  expect(messages).toEqual([{ ...point, text: '开 关' + 'X'.repeat(57), tag: 'button' }, point])
+  handlers.message({ origin, source: inner.contentWindow, data: { ...point, action: 'send' } })
+  expect(messages.at(-1)).toEqual({ __studioMockup: true })
 })

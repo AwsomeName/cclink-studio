@@ -37,6 +37,7 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/features/agent-conversations/pasted-text-cards.tsx',
   'src/renderer/src/features/agent-conversations/project-sessions-dock.tsx',
   'src/renderer/src/features/agent-conversations/session-sidebar-primitives.tsx',
+  'src/renderer/src/features/context-actions/app-development-context-surface.ts',
   'src/renderer/src/features/context-actions/use-conversation-selection-menu.ts',
   'src/renderer/src/features/context-actions/use-register-context-actions.ts',
   'src/renderer/src/features/local-browse/FolderBrowserTab.tsx',

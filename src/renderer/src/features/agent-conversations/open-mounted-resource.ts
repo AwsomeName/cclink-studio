@@ -1,6 +1,9 @@
+import { productObjectKey } from '@shared/app-development'
+import { locateProductTarget } from '../app-development/product-locate'
 import type { ActivityPanel, AgentMountedResource } from '../../types'
 import { useFsStore } from '../../stores/fs-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useToastStore } from '../../components/common/Toast'
 import { openFileRangeResource } from '../markdown/markdown-navigation'
@@ -12,6 +15,20 @@ import { revealInFileTree } from '../workspace-open/diary-files'
  */
 export function openMountedResource(resource: AgentMountedResource): void {
   switch (resource.kind) {
+    case 'product-node': {
+      const workspace = useWorkspaceStore.getState().activeWorkspaceRef
+      if (workspace.kind !== 'local' || workspace.path !== resource.ref.workspaceKey) {
+        useToastStore.getState().show('请先切回产品引用所属的本地项目', 'info')
+        return
+      }
+      const node = resource.ref.productNode
+      if (
+        !node ||
+        !locateProductTarget(productObjectKey(node.productId, { ...node, id: node.nodeId }))
+      )
+        useToastStore.getState().show('产品对象已失联，请重新挂载', 'info')
+      return
+    }
     case 'owner-affair':
       return
     case 'file-range':

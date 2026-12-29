@@ -159,6 +159,7 @@ function resourceMenuIcon(kind: AgentMountedResourceKind): React.ReactElement {
   switch (kind) {
     case 'browser':
       return <IconGlobe size={13} />
+    case 'product-node':
     case 'android':
       return <IconMobile size={13} />
     case 'terminal':

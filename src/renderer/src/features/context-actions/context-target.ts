@@ -3,6 +3,18 @@ import type { MarkdownTableTarget } from '../markdown/markdown-table-ops'
 
 export type ContextTarget =
   | {
+      kind: 'app-development'
+      workspaceKey: string | null
+      nodeKey: string
+      nodeId: string | null
+      featureId: string | null
+      productId: string | null
+      reference?: 'source' | 'broken'
+      item?: import('@shared/app-development').ProductNodeRef['item']
+      control?: string
+      title?: string
+    }
+  | {
       kind: 'file'
       workspaceKey: string | null
       path: string
@@ -223,6 +235,7 @@ export const CONTEXT_TARGET_KINDS = [
   'rendered-image',
   'message-image',
   'altium-drawing',
+  'app-development',
   'data-source',
   'data-collection',
   'saved-query',

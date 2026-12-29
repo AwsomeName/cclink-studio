@@ -353,6 +353,7 @@ function resourceIcon(kind: AgentMountedResourceKind): ReactElement {
       return <IconFolder size={12} />
     case 'browser':
       return <IconGlobe size={12} />
+    case 'product-node':
     case 'android':
       return <IconMobile size={12} />
     case 'terminal':

@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  contextActionCommands as commands,
+  contextActionContributions as contributions,
+} from './context-action-catalog'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useContextMenuStore } from './context-menu-store'
@@ -205,4 +209,23 @@ describe('menu positioning', () => {
     expect(findBoundaryEnabledIndex(enabled, 'start')).toBe(1)
     expect(findBoundaryEnabledIndex(enabled, 'end')).toBe(3)
   })
+})
+
+it('registers the App development target with the shared host and rejects stale workspaces', async () => {
+  expect(contributions.some((c) => c.targetKinds.includes('app-development'))).toBe(true)
+  const store = useCommandStore.getState()
+  store.registerCommands(commands)
+  expect(
+    await store.executeCommand('appDevelopment.sendCurrent', {
+      source: 'context-menu',
+      target: {
+        kind: 'app-development',
+        workspaceKey: '/old',
+        productId: 'P',
+        nodeKey: 'f',
+        nodeId: 'f',
+        featureId: 'f',
+      },
+    }),
+  ).toMatchObject({ ok: false, reason: 'stale-target' })
 })

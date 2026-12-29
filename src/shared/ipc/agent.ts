@@ -60,6 +60,7 @@ export type AgentSendResourceKind =
   | 'data-query'
   | 'data-record'
   | 'owner-affair'
+  | 'product-node'
 
 export interface AgentSendResource {
   id: string
@@ -68,6 +69,7 @@ export interface AgentSendResource {
   detail?: string
   ref: {
     type: AgentSendResourceKind
+    productNode?: import('../app-development').ProductNodeRef
     affairId?: string
     /** Resolved from the affair directory when sending, never accepted from the renderer. */
     affair?: {

@@ -1,3 +1,4 @@
+import { productMenuEvents } from '../context-actions/app-development-context-surface'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
@@ -476,7 +477,7 @@ export function AppDevelopmentTree({
   }
 
   const handleKeyDown = (
-    event: KeyboardEvent<HTMLDivElement>,
+    event: KeyboardEvent<HTMLElement>,
     row: TreeRow,
     position: number,
   ): void => {
@@ -696,7 +697,13 @@ export function AppDevelopmentTree({
                     }
                     onFocus={() => setFocusKey(row.key)}
                     onClick={() => handleRowActivate(row)}
-                    onKeyDown={(event) => handleKeyDown(event, row, position)}
+                    {...productMenuEvents(
+                      node,
+                      {
+                        reference: reference ? (reference.broken ? 'broken' : 'source') : undefined,
+                      },
+                      (event) => handleKeyDown(event, row, position),
+                    )}
                   >
                     <span className="appdev-guides" aria-hidden="true">
                       {row.ancestors.map((parent) => (
@@ -1572,6 +1579,7 @@ function ScreenWorkbench({
         <div className={`appdev-split${showSpec ? '' : ' is-wide'}`}>
           <div className="appdev-split-left">
             <MockupViewer
+              node={node}
               mockupOrigin={mockupOrigin}
               mockupPath={node.mockupPath}
               alternativeMockupPath={node.alternativeMockupPath}

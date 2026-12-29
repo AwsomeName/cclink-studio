@@ -5,7 +5,11 @@ import { useCommandStore } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useBrowserStore } from '../../../stores/browser-store'
 import { inTabScope, useTabStore } from '../../../stores/tab-store'
-import { useWorkspaceStore } from '../../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Tab } from '../../../types'
 import { getBrowserDisplayTitle } from '../../../components/sidebar/browser-sidebar-view-model'
@@ -32,7 +36,7 @@ import { StaleContextTargetError, type CommandContext } from '../context-target'
 import type { MenuChoice, MenuContribution } from '../menu-contribution-registry'
 
 const NEW_CONVERSATION = 'new'
-const REMOTE_REASON = '远程会话暂不支持挂载本地标签'
+export const REMOTE_REASON = '远程会话暂不支持挂载本地标签'
 
 function targetTab(context?: CommandContext): Tab | null {
   const target = context?.target
@@ -60,13 +64,25 @@ function projectThreads() {
   })
 }
 
-function currentConversationReason(tab: Tab | null = null): string | undefined {
+function localTabReason(tab: Tab | null) {
+  if (isRemote()) return REMOTE_REASON
+  if (
+    tab?.type === 'app-development' &&
+    (tab.workspaceRef?.kind !== 'local' ||
+      tab.workspaceRef.path !== workspaceRefKey(activeWorkspace()))
+  )
+    return '这个标签属于其他项目'
+}
+
+export function currentConversationReason(tab: Tab | null = null): string | undefined {
   const ref = hostTerminalWorkspace(tab, activeWorkspace())
   if (ref) return sideTerminalTarget(ref).unavailable
-  if (isRemote()) return REMOTE_REASON
+  const reason = localTabReason(tab)
+  if (reason) return reason
   const { conversations, activeConversationId } = useAgentStore.getState()
   const conversation = conversations[activeConversationId]
   if (!conversation || conversation.archivedAt) return '请先打开会话'
+  if (conversation.runtime.location !== 'local') return REMOTE_REASON
   const workspace = conversation.runtime.workspaceRef
   return (workspace ? workspaceRefKey(workspace) : null) === workspaceRefKey(activeWorkspace())
     ? undefined
@@ -271,12 +287,9 @@ export function createTabConversationCommands(): Command[] {
       category: 'Tab',
       visible: canMount,
       enabled: (context) => {
-        const ref = hostTerminalWorkspace(targetTab(context), activeWorkspace())
-        const reason = ref
-          ? sideTerminalTarget(ref).unavailable
-          : isRemote()
-            ? REMOTE_REASON
-            : undefined
+        const tab = targetTab(context)
+        const ref = hostTerminalWorkspace(tab, activeWorkspace())
+        const reason = ref ? sideTerminalTarget(ref).unavailable : localTabReason(tab)
         return { enabled: !reason, reason }
       },
       action: async (context) => {
@@ -293,24 +306,10 @@ export function createTabConversationCommands(): Command[] {
           await sendTab(tab, codexHostDraftKey(ref, id))
           return
         }
-        if (isRemote()) throw new StaleContextTargetError(REMOTE_REASON)
-        if (choice === NEW_CONVERSATION) {
-          const before = useAgentStore.getState().activeConversationId
-          const result = await useCommandStore
-            .getState()
-            .executeCommand('agent.newConversation', { source: 'context-menu' })
-          if (!result.ok) throw new Error(result.message ?? '新建会话失败')
-          const created = useAgentStore.getState().activeConversationId
-          if (created === before || currentConversationReason())
-            throw new StaleContextTargetError('项目或会话已切换，标签没有发送')
-          await sendTab(tab, created)
-          return
-        }
-        if (!choice || !projectThreads().some((thread) => thread.id === choice))
-          throw new StaleContextTargetError('会话已不存在')
-        useAgentStore.getState().switchConversation(choice)
-        revealAgentChatAndFocus()
-        await sendTab(tab, choice)
+        const reason = localTabReason(tab)
+        if (reason) throw new StaleContextTargetError(reason)
+        const id = await selectOtherLocalConversation(choice)
+        await sendTab(tab, id)
       },
     },
     {
@@ -351,7 +350,33 @@ export function createTabConversationCommands(): Command[] {
   ]
 }
 
-function otherConversationChoices(context: CommandContext): MenuChoice[] {
+export async function selectOtherLocalConversation(choice?: string): Promise<string> {
+  if (isRemote()) throw new StaleContextTargetError(REMOTE_REASON)
+  const workspace = captureActiveWorkspaceTarget()
+  const before = useAgentStore.getState().conversations
+  if (choice === NEW_CONVERSATION) {
+    const result = await useCommandStore.getState().executeCommand('agent.newConversation', {
+      source: 'context-menu',
+      workspaceTarget: workspace,
+    })
+    if (!result.ok) throw new Error(result.message ?? '新建会话失败')
+  } else {
+    if (!choice || !projectThreads().some((thread) => thread.id === choice))
+      throw new StaleContextTargetError('会话已不存在')
+    useAgentStore.getState().switchConversation(choice)
+  }
+  const id = useAgentStore.getState().activeConversationId
+  if (
+    !isWorkspaceTargetCurrent(workspace) ||
+    currentConversationReason() ||
+    (choice === NEW_CONVERSATION ? !!before[id] : id !== choice)
+  )
+    throw new StaleContextTargetError('项目或会话已切换，标签没有发送')
+  revealAgentChatAndFocus()
+  return id
+}
+
+export function otherConversationChoices(context: CommandContext): MenuChoice[] {
   const ref = hostTerminalWorkspace(targetTab(context), activeWorkspace())
   if (ref) {
     const state = useCodexHostSessionStore.getState()

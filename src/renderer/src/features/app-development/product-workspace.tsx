@@ -1,5 +1,7 @@
 import { useLayoutEffect } from 'react'
-import { create } from 'zustand'
+import { productObjectKey } from '@shared/app-development'
+import { useProduct, empty, type ProductView } from './product-view-state'
+import { ProductTreeActions } from './ProductTreeActions'
 import type {
   ProductCasesAction,
   ProductCasesActionInput,
@@ -30,42 +32,11 @@ import { revealInFileTree } from '../workspace-open/diary-files'
 import {
   AppDevelopmentTree,
   AppDevelopmentDetail,
-  type AppDevelopmentViewProps,
   type ProductTreeLayout,
 } from './AppDevelopmentViews'
 import { setProductLocator } from './product-locate'
 import { observeProduct } from './product-observer'
 import { recallProduct, rememberProduct, rememberProductView } from './product-snapshot-cache'
-
-type ProductView = AppDevelopmentViewProps & { conversationId: string | null; checking: boolean }
-const empty: ProductView = {
-  snapshot: null,
-  mockupOrigin: undefined,
-  selected: null,
-  selectedState: null,
-  via: null,
-  notice: '',
-  actionBusy: false,
-  actionFeedback: null,
-  revealVersion: 0,
-  conversationId: null,
-  checking: true,
-  onRefresh: () => {},
-  onSelect: () => {},
-  onSelectState: () => {},
-  onTreeAction: undefined,
-  onDefineAction: undefined,
-  onDevelopAction: undefined,
-  onReadCases: undefined,
-  onCasesAction: undefined,
-  onReadIterate: undefined,
-  onIterateAction: undefined,
-  casesReloadToken: 0,
-  onClearFeedback: () => {},
-  onReveal: () => {},
-  onOverview: () => {},
-}
-const useProduct = create<ProductView>(() => empty)
 
 function showProductPanel() {
   const ui = useUIStore.getState()
@@ -77,7 +48,7 @@ function showProductPanel() {
 // Only identity belongs in the tab snapshot. Keep the last unambiguous target
 // through a temporary disappearance so a returning object can reclaim its draft.
 function objectKey(snapshot: ProductSnapshot, node: ProductNode) {
-  return JSON.stringify([snapshot.productId, node.kind, node.featureId, node.id])
+  return productObjectKey(snapshot.productId, node)
 }
 
 function isEligibleLocalConversation(chatId: string | undefined, root: string): boolean {
@@ -513,7 +484,7 @@ function startSession(root: string, tabId: string, generation: number) {
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
     onSelectState,
-    onTreeAction: async (input) => {
+    onTreeAction: async (input, preserveSelection) => {
       const state = useProduct.getState()
       if (!current() || state.actionBusy || state.checking) throw Error('请等待目录核对完成')
       useProduct.setState({ actionBusy: true, actionFeedback: null })
@@ -524,7 +495,7 @@ function startSession(root: string, tabId: string, generation: number) {
           workspacePath: root,
         })
         if (!current()) throw Error('工作空间已切换')
-        if (write) {
+        if (write && !preserveSelection) {
           if (input.action === 'delete') state.onOverview()
           else focusAfterWrite = result.path
         }
@@ -567,7 +538,7 @@ function startSession(root: string, tabId: string, generation: number) {
         return (
           current() &&
           !state.checking &&
-          state.selected === node &&
+          !!state.snapshot?.nodes.includes(node) &&
           useUIStore.getState().activePanel === 'files'
         )
       }
@@ -669,14 +640,29 @@ export function useProductSession(tabId: string | null) {
 export function ProductSidebar() {
   const projectName = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
   const layout = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.productTree)
+  const view = useProduct()
+  const { treeEdit, snapshot, onTreeAction } = view
   return (
-    <AppDevelopmentTree
-      key={useWorkspaceStore((s) => s.generation)}
-      {...useProduct()}
-      projectName={projectName}
-      layout={layout}
-      onLayout={saveTreeLayout}
-    />
+    <>
+      {treeEdit && snapshot && onTreeAction && (
+        <ProductTreeActions
+          placement="context"
+          initialEdit={treeEdit.action}
+          node={treeEdit.node}
+          snapshot={snapshot}
+          busy={view.checking || view.actionBusy}
+          run={(input) => onTreeAction(input, true)}
+          onDismiss={() => useProduct.setState({ treeEdit: undefined })}
+        />
+      )}
+      <AppDevelopmentTree
+        key={useWorkspaceStore((s) => s.generation)}
+        {...view}
+        projectName={projectName}
+        layout={layout}
+        onLayout={saveTreeLayout}
+      />
+    </>
   )
 }
 function saveTreeLayout(productTree: ProductTreeLayout) {

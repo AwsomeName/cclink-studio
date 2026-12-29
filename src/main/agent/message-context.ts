@@ -1,3 +1,4 @@
+import type { ProductResources } from './product-message-resources'
 import { hostFocusContextForAgent } from '../hosts/host-agent-exposure'
 import { boardDesignHint } from '../eda/board-design'
 import type {
@@ -13,6 +14,8 @@ import type { WorkspaceRef } from '../../shared/workspace-ref'
 import type { AgentConversationConfiguration } from '../../shared/agent-conversation'
 import type { AgentSkillRef } from '../../shared/agent-skill'
 import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
+
+export { resolveProductMessageResources } from './product-message-resources'
 
 export interface AgentSendMessageContext {
   /** Failure is shown by the initiating IPC or external-run receipt. */
@@ -66,6 +69,7 @@ export interface AgentSendMessageContext {
 }
 
 type AgentCompiledMessageContext = Omit<AgentSendMessageContext, 'skills'> & {
+  productResources?: ProductResources
   boardDesign?: boolean
   pdfMounts?: import('../agent-core/tools/types').ToolExecutionContext['pdfMounts']
   skills?: AgentResolvedSkillContext[]
@@ -101,7 +105,7 @@ export function buildAgentMessageWithContext(
       message,
     ].join('\n')
   }
-  const resources = normalizeResources(context?.resources)
+  const resources = normalizeResources(context?.resources, context?.productResources)
   const skills = normalizeSkills(context?.skills)
   // Task runs with a fixed tool list, automatic runs, Bot sessions/affairs, and remote workspaces
   // do not receive Hosts-page focus hints. SSH/CodexHost lists are queried on demand via MCP tools.
@@ -154,9 +158,26 @@ export function buildAgentMessageWithContext(
   ].join('\n')
 }
 
-function normalizeResources(resources?: AgentSendResource[]): AgentSendResource[] {
+function normalizeResources(
+  resources?: AgentSendResource[],
+  products?: ProductResources,
+): AgentSendResource[] {
   let rangeBytes = 0
-  return (resources ?? []).slice(0, MAX_CONTEXT_RESOURCES).flatMap((resource) => {
+  const items = (resources ?? []).slice(0, MAX_CONTEXT_RESOURCES)
+  return items.flatMap<AgentSendResource>((resource, index) => {
+    if (resource.kind === 'product-node' || resource.ref.type === 'product-node') {
+      const resolved = products?.get(resource)
+      return [
+        {
+          ...(resolved ?? {
+            kind: 'product-node' as const,
+            label: '产品对象失联、冲突或越界，请重新挂载，不要猜测路径',
+            ref: { type: 'product-node' as const },
+          }),
+          id: 'product-node:' + index,
+        },
+      ]
+    }
     const snapshot = resource.ref.sourceSnapshot ?? ''
     if (resource.kind === 'file-range') {
       const bytes = Buffer.byteLength(snapshot, 'utf-8')

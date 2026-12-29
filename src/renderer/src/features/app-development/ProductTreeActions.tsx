@@ -6,11 +6,16 @@ import type {
   ProductTreeResult,
 } from '@shared/app-development'
 
-export type TreeAction = (input: ProductTreeActionInput) => Promise<ProductTreeResult>
+export type TreeAction = (
+  input: ProductTreeActionInput,
+  preserveSelection?: boolean,
+) => Promise<ProductTreeResult>
 type Props = {
   snapshot: ProductSnapshot
   node?: ProductNode | null
-  placement: 'sidebar' | 'empty' | 'detail'
+  placement: 'sidebar' | 'empty' | 'detail' | 'context'
+  initialEdit?: TreeEdit
+  onDismiss?: () => void
   busy?: boolean
   run: TreeAction
 }
@@ -24,10 +29,19 @@ const titles = {
   recover: '回退未完成的变更',
 }
 type Mode = keyof typeof titles
+export type TreeEdit = Extract<Mode, 'create' | 'rename' | 'move' | 'delete'>
 const kinds = { group: '分组', feature: '功能', screen: '画面', scene: '无界面场景' }
 const refOf = (n: ProductNode) => ({ id: n.id!, path: n.path })
 
-export function ProductTreeActions({ snapshot, node, placement, busy, run }: Props) {
+export function ProductTreeActions({
+  snapshot,
+  node,
+  placement,
+  busy,
+  run,
+  initialEdit,
+  onDismiss,
+}: Props) {
   const [mode, setMode] = useState<Mode>()
   const [preview, setPreview] = useState<ProductTreeResult>()
   const [checked, setChecked] = useState<string[]>([])
@@ -42,6 +56,10 @@ export function ProductTreeActions({ snapshot, node, placement, busy, run }: Pro
     else dialog.current?.close?.()
   }, [mode])
 
+  const dismiss = () => {
+    setMode(undefined)
+    onDismiss?.()
+  }
   const blocked = busy || waiting
   const perform = async (action: ProductTreeActionInput) => {
     setWaiting(true)
@@ -49,7 +67,7 @@ export function ProductTreeActions({ snapshot, node, placement, busy, run }: Pro
     try {
       const result = await run(action)
       if (action.action === 'previewCopy' || action.action === 'previewSource') setPreview(result)
-      else setMode(undefined)
+      else dismiss()
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请刷新后重试')
     } finally {
@@ -79,6 +97,9 @@ export function ProductTreeActions({ snapshot, node, placement, busy, run }: Pro
     if (action === 'previewSource') void perform({ action })
     if (action === 'previewCopy') void perform({ action, ...refOf(node!) })
   }
+  useEffect(() => {
+    if (initialEdit) open(initialEdit)
+  }, [initialEdit])
   const directory = kind === 'feature' || kind === 'group'
   const parents = !mode
     ? []
@@ -136,7 +157,7 @@ export function ProductTreeActions({ snapshot, node, placement, busy, run }: Pro
   if (placement === 'detail' && !recovery && node && !node.bindable && !conflict) return null
   return (
     <>
-      {placement === 'sidebar' ? (
+      {placement === 'context' ? null : placement === 'sidebar' ? (
         <button
           type="button"
           className="appdev-icon-button"
@@ -186,7 +207,7 @@ export function ProductTreeActions({ snapshot, node, placement, busy, run }: Pro
         aria-label={mode && titles[mode]}
         onCancel={(event) => {
           if (waiting) event.preventDefault()
-          else setMode(undefined)
+          else dismiss()
         }}
       >
         {mode && (
@@ -296,12 +317,7 @@ export function ProductTreeActions({ snapshot, node, placement, busy, run }: Pro
             )}
             {error && <div role="alert">{error}</div>}
             <footer>
-              <button
-                className="appdev-button"
-                type="button"
-                disabled={waiting}
-                onClick={() => setMode(undefined)}
-              >
+              <button className="appdev-button" type="button" disabled={waiting} onClick={dismiss}>
                 取消
               </button>
               <button

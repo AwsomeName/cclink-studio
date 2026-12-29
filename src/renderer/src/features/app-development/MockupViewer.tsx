@@ -1,8 +1,53 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
-import type { ProductScreenState } from '@shared/app-development'
+import { z } from 'zod'
+import { AGENT_FOCUS_COMPOSER_EVENT } from '../markdown/markdown-navigation'
+import {
+  productMenuEvents,
+  showProductMenu,
+} from '../context-actions/app-development-context-surface'
+import type { ProductNode, ProductScreenState } from '@shared/app-development'
+
+const menuMessage = z
+  .object({
+    __studioMockup: z.literal(true),
+    type: z.literal('contextmenu'),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    text: z
+      .string()
+      .min(1)
+      .max(60)
+      .regex(/^[^\p{Cc}\p{Cf}\u2028\u2029]+$/u)
+      .optional(),
+    tag: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{0,23}$/)
+      .optional(),
+  })
+  .strict()
+const validState = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 120 &&
+  !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)
+
+function mockupMenuPoint(data: unknown, frame: HTMLIFrameElement) {
+  const parsed = menuMessage.safeParse(data)
+  if (!parsed.success) return
+  const rect = frame.getBoundingClientRect()
+  if (!rect.width || !rect.height || !frame.offsetWidth || !frame.offsetHeight) return
+  const { x, y, text, tag } = parsed.data
+  // The rendered bounds include stage pan, CSS scale and fullscreen layout.
+  return {
+    x: rect.left + Math.min(rect.width - 1, Math.max(0, (x * rect.width) / frame.offsetWidth)),
+    y: rect.top + Math.min(rect.height - 1, Math.max(0, (y * rect.height) / frame.offsetHeight)),
+    control: text?.trim() || tag,
+  }
+}
 
 export interface MockupViewerProps {
+  node: ProductNode
   mockupOrigin?: string
   mockupPath?: string
   alternativeMockupPath?: string
@@ -21,6 +66,7 @@ export interface MockupViewerProps {
 const ZOOM_STEPS = [0.5, 0.65, 0.8, 0.9, 1, 1.15, 1.3, 1.5]
 
 export function MockupViewer({
+  node,
   mockupOrigin,
   mockupPath,
   alternativeMockupPath,
@@ -117,38 +163,56 @@ export function MockupViewer({
     }
   }, [])
 
+  const item = useMemo(
+    () => ({
+      type: 'mockup' as const,
+      state: validState(currentState) ? currentState : '',
+      variant: variant === 'b' && alternativeMockupPath ? ('b' as const) : ('a' as const),
+    }),
+    [currentState, variant, alternativeMockupPath],
+  )
+
   // 监听隔离壳页回传的状态列表和效果图真实尺寸
   useEffect(() => {
     const handleMessage = (event: MessageEvent): void => {
       const srcWindow = iframeRef.current?.contentWindow
       const fullWindow = fullscreenIframeRef.current?.contentWindow
       if (event.source !== srcWindow && event.source !== fullWindow) return
-      if (mockupOrigin && event.origin !== mockupOrigin) return
+      if (!mockupOrigin || event.origin !== mockupOrigin || !event.source) return
       const data = event.data as Record<string, unknown> | null
       if (!data || data.__studioMockup !== true) return
 
-      if (Array.isArray(data.states)) {
-        const nextStates = data.states.filter((s): s is string => typeof s === 'string' && s !== '')
+      if ('type' in data) {
+        const frame = fullscreen ? fullscreenIframeRef.current : iframeRef.current
+        if (!frame || event.source !== frame.contentWindow) return
+        const hit = mockupMenuPoint(data, frame)
+        if (hit) showProductMenu(node, { item, control: hit.control }, frame, hit.x, hit.y)
+        return
+      }
+      if (Array.isArray(data.states) && data.states.length <= 100) {
+        const nextStates = data.states.filter(validState)
         if (nextStates.length > 0) {
           setReportedStates(nextStates)
           onReportedStatesRef.current?.(nextStates)
         }
       }
-      if (typeof data.state === 'string' && data.state) {
+      if (validState(data.state)) {
         onStateChangeRef.current(data.state)
       }
       if (
         typeof data.width === 'number' &&
         typeof data.height === 'number' &&
         data.width >= 120 &&
-        data.height >= 120
+        data.height >= 120 &&
+        data.height <= 16384 &&
+        data.width <= 16384
       ) {
         setNaturalSize({ width: Math.round(data.width), height: Math.round(data.height) })
       }
     }
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [mockupOrigin])
+  }, [mockupOrigin, fullscreen, item, node])
 
   // 当选中状态、方案或全屏浮层变化时通过 postMessage 通知 iframe 切换，不重新加载页面
   useEffect(() => {
@@ -166,8 +230,14 @@ export function MockupViewer({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setFullscreen(false)
     }
+    // A confirmed menu action focuses the composer. Keep the draft visible while typing.
+    const showComposer = () => setFullscreen(false)
+    window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, showComposer)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, showComposer)
+    }
   }, [fullscreen])
 
   const iframeSrc = useMemo(() => {
@@ -359,6 +429,7 @@ export function MockupViewer({
         {toolbar}
         <div
           ref={stageRef}
+          {...productMenuEvents(node, { item })}
           className={`appdev-mockup-stage${dragMode ? ' is-drag' : ''}`}
           onMouseDown={handleStageMouseDown}
           onMouseMove={handleStageMouseMove}
@@ -442,7 +513,7 @@ export function MockupViewer({
                 关闭
               </button>
             </div>
-            <div className="appdev-fullscreen-body">
+            <div className="appdev-fullscreen-body" {...productMenuEvents(node, { item })}>
               <iframe
                 ref={fullscreenIframeRef}
                 key={`full:${effectivePath}`}

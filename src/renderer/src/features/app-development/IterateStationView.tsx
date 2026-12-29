@@ -1,3 +1,4 @@
+import { productMenuEvents } from '../context-actions/app-development-context-surface'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import type {
@@ -617,6 +618,10 @@ export function IterateStationView({
                       key={c.id}
                       type="button"
                       role="option"
+                      {...productMenuEvents(feature, {
+                        item: { type: 'case', caseId: c.id },
+                        title: c.name,
+                      })}
                       aria-selected={isSelected}
                       className={`appdev-case-row${isSelected ? ' is-selected' : ''}`}
                       onClick={() => setSelectedCaseId(c.id)}
@@ -792,7 +797,15 @@ export function IterateStationView({
           ) : (
             <div className="appdev-job-list">
               {filteredIssues.map((issue) => (
-                <div key={issue.id} className="appdev-job-card">
+                <div
+                  key={issue.id}
+                  className="appdev-job-card"
+                  tabIndex={0}
+                  {...productMenuEvents(feature, {
+                    item: { type: 'issue', caseId: issue.caseId, issueId: issue.id },
+                    title: issue.caseName,
+                  })}
+                >
                   <div className="appdev-job-head">
                     <div className="appdev-job-title">
                       <code className="appdev-mono">{issue.id}</code>

@@ -29,7 +29,7 @@ import {
 } from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { activeProjectSource } from '../features/workspace-open/fixed-spaces-state'
-import { isMessageFile, isTransientMount } from '../features/agent-conversations/payload'
+import { isRetryableAttachment, isTransientMount } from '../features/agent-conversations/payload'
 import {
   upsertMountedResource,
   pruneBrowserSnapshot,
@@ -2288,7 +2288,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           conversation.messages.at(-1)?.role === 'user' &&
           conversation.messages
             .at(-1)
-            ?.resources?.some((resource) => resource.kind === 'image' || isMessageFile(resource))
+            ?.resources?.some(
+              (resource) => resource.kind === 'image' || isRetryableAttachment(resource),
+            )
             ? {
                 runId,
                 messageId: conversation.messages.at(-1)!.id,
@@ -2893,7 +2895,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
         if (
-          resource.ref?.type === 'browser' &&
+          (resource.ref?.type === 'browser' || resource.ref?.type === 'product-node') &&
           (resource.ref.workspaceKey ?? null) !== conversationWorkspaceKey(conversation)
         )
           return conversation

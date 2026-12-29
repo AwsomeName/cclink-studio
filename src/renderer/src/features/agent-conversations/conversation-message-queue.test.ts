@@ -1789,3 +1789,70 @@ describe('bound queue', () => {
     },
   )
 })
+
+it.each(['success', 'rejected', 'queued', 'runtime'])(
+  'keeps a cross-page reference with its exact message on %s',
+  async (mode) => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    const workspaceRef = { kind: 'local' as const, path: '/ws' }
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspaceRef })
+    useAgentStore.setState({
+      conversations: {
+        [id]: { ...conversation(), runtime: { ...conversation().runtime, workspaceRef } },
+      },
+    })
+    const productNode = { productId: 'P', kind: 'screen' as const, featureId: 'F', nodeId: 'S' }
+    const pin = {
+      kind: 'file' as const,
+      id: 'pin',
+      label: 'pin',
+      ref: { type: 'file' as const, path: '/ws/pin' },
+    }
+    const resource = {
+      kind: 'product-node' as const,
+      id: 'node',
+      label: '页面',
+      lifetime: 'next-message' as const,
+      ref: { type: 'product-node' as const, workspaceKey: '/ws', productNode },
+    }
+    if (mode === 'queued') await controller.send('之前')
+    const a = { key: 'a', target: 'a', name: '甲', path: 'product/a', round: null }
+    const b = { ...a, key: 'b', target: 'b', name: '乙', path: 'product/b' }
+    store.setProductContext(id, a)
+    store.addMountedResource(pin, id)
+    store.addMountedResource(resource, id)
+    store.setProductContext(id, b)
+    expect(conversation().mountedResources).toEqual([pin, resource])
+    if (mode === 'rejected')
+      api.sendMessage.mockImplementationOnce(async () => {
+        store.setProductContext(id, a)
+        return { success: false, error: '拒绝' }
+      })
+    const result = await controller.send('只参考这次')
+    if (mode === 'queued') {
+      expect(result.status).toBe('queued')
+      expect(conversation().queuedMessages?.[0].mountedResources).toEqual([pin, resource])
+      store.setProductContext(id, a)
+      store.finishStreamingMessage(id, conversation().activeRunId!)
+      await settle()
+    }
+    expect(api.sendMessage).toHaveBeenLastCalledWith(
+      id,
+      expect.objectContaining({ resources: [pin, expect.objectContaining({ ref: resource.ref })] }),
+    )
+    if (mode === 'runtime') store.cancelStreaming(id, 'error', conversation().activeRunId!)
+    if (mode === 'rejected' || mode === 'runtime') {
+      expect(conversation().mountedResources).toEqual([pin, resource])
+      return
+    }
+    expect(conversation().mountedResources).toEqual([pin])
+    store.finishStreamingMessage(id, conversation().activeRunId!)
+    store.setProductContext(id, a)
+    await controller.send('下一次')
+    expect(api.sendMessage).toHaveBeenLastCalledWith(
+      id,
+      expect.objectContaining({ resources: [pin] }),
+    )
+  },
+)

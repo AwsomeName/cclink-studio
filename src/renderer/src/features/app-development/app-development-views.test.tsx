@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import * as React from 'react'
 import { act, useState } from 'react'
+import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { useAgentStore } from '../../stores/agent-store'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ProductNode, ProductSnapshot } from '@shared/app-development'
@@ -263,4 +265,100 @@ it('冲突详情显示副本路径及预览映射，确认时沿用预览', asyn
     id: copy.id,
     mapping,
   })
+})
+
+it('右键和 Shift+F10 命中其他节点及引用，不触发点击选择', async () => {
+  const view = props(child)
+  await act(async () => root.render(<AppDevelopmentTree {...view} />))
+  const row = host.querySelector('[role=treeitem]')!
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  expect(useContextMenuStore.getState().target).toMatchObject({
+    kind: 'app-development',
+    nodeKey: group.key,
+  })
+  host
+    .querySelector('[title^="只读引用"]')!
+    .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'F10', shiftKey: true }))
+  expect(useContextMenuStore.getState().target).toMatchObject({
+    nodeKey: child.key,
+    reference: 'source',
+  })
+  expect(view.onSelect).not.toHaveBeenCalled()
+  expect(host.querySelector('[aria-selected=true]')?.textContent).toContain('抽屉')
+  useContextMenuStore.getState().hide()
+})
+
+it('normal and fullscreen frames only open menus for their own origin and bounded context data', async () => {
+  document.body.appendChild(host)
+  const origin = 'https://mockup.test'
+  const page = { ...child, mockupPath: 'product/f/mockups/test.html' }
+  const view = {
+    ...props(page),
+    mockupOrigin: origin,
+    snapshot: { ...snapshot, nodes: snapshot.nodes.map((n) => (n === child ? page : n)) },
+  }
+  const chat = useAgentStore.getState()
+  const input = chat.conversations[chat.activeConversationId]?.input
+  const message = {
+    __studioMockup: true,
+    type: 'contextmenu',
+    text: '开关',
+    tag: 'button',
+    x: 100,
+    y: 200,
+  }
+  const menu = () => useContextMenuStore.getState()
+  try {
+    await act(async () => root.render(<AppDevelopmentDetail {...view} />))
+    const send = (frame: HTMLIFrameElement, extra: object = {}, from = origin) =>
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: from,
+          source: frame.contentWindow,
+          data: { ...message, ...extra },
+        }),
+      )
+    const normal = host.querySelector('iframe')!
+    for (const fullscreen of [false, true]) {
+      if (fullscreen) await click('.appdev-zoom-tools button:last-child')
+      const frame = host.querySelectorAll('iframe')[fullscreen ? 1 : 0]
+      const scale = fullscreen ? 1 : 0.5
+      Object.defineProperties(frame, { offsetWidth: { value: 400 }, offsetHeight: { value: 600 } })
+      frame.getBoundingClientRect = () =>
+        ({ left: 20, top: 30, width: 400 * scale, height: 600 * scale }) as DOMRect
+      menu().hide()
+      send(frame, {}, 'https://other.test')
+      if (fullscreen) send(normal)
+      for (const data of [
+        { action: 'send' },
+        { text: 'x'.repeat(61) },
+        { tag: 'button onclick=' },
+        { x: Infinity },
+        { y: NaN },
+        { state: '其他' },
+        { text: 'a\nb' },
+      ])
+        send(frame, data)
+      expect(menu().open).toBe(false)
+      send(frame)
+      expect(menu()).toMatchObject({
+        open: true,
+        x: 20 + 100 * scale,
+        y: 30 + 200 * scale,
+        target: {
+          kind: 'app-development',
+          nodeKey: child.key,
+          control: '开关',
+          item: { type: 'mockup', state: '加载中' },
+        },
+      })
+      send(frame, { x: -100, y: 1e9 })
+      expect(menu()).toMatchObject({ x: 20, y: 30 + 600 * scale - 1 })
+      expect(useAgentStore.getState().conversations[chat.activeConversationId]?.input).toBe(input)
+      expect(useAgentStore.getState().conversations).toBe(chat.conversations)
+    }
+  } finally {
+    menu().hide()
+    host.remove()
+  }
 })

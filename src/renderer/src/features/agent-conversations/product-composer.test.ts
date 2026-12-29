@@ -130,3 +130,33 @@ it('returns a waiting message only to the object and round it was written for', 
   expect(queuedEditBlock('普通消息', a)).toContain('普通会话')
   expect(queuedEditBlock('普通消息')).toBeNull()
 })
+
+it('keeps explicit next-message resources across page, round and ordinary draft switches', () => {
+  const chat = createAgentConversationState('chat', {
+    workspaceRef: { kind: 'local', path: '/ws' },
+  })
+  const page = { key: 'a', target: 'a', path: 'product/a', name: 'a', round: null }
+  const a = switchProductComposer(chat, page)
+  const shared = {
+    kind: 'product-node' as const,
+    id: 'ref',
+    label: '引用',
+    lifetime: 'next-message' as const,
+    ref: { type: 'product-node' as const },
+  }
+  const once = {
+    kind: 'file' as const,
+    id: 'one',
+    label: '单页',
+    messageOnly: true as const,
+    ref: { type: 'file' as const },
+  }
+  a.mountedResources = [once, shared]
+  const b = switchProductComposer(a, { ...page, key: 'b', round: 'R2' })
+  expect(b.mountedResources).toEqual([shared])
+  expect(switchProductComposer(b).mountedResources).toEqual([shared])
+  expect(switchProductComposer(b, page).mountedResources).toEqual([shared, once])
+  expect(switchProductComposer({ ...b, mountedResources: [] }, page).mountedResources).toEqual([
+    once,
+  ])
+})

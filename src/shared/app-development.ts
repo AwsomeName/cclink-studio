@@ -874,3 +874,71 @@ export type ProductIterateSnapshot = z.infer<typeof productIterateSnapshotSchema
 export type ProductIterateAction = z.infer<typeof productIterateActionSchema>
 export type ProductIterateActionInput = OmitWorkspacePath<ProductIterateAction>
 export type ProductIterateResult = z.infer<typeof productIterateResultSchema>
+
+// The persisted Tab key and composer target share this tuple. No renderer path is authority.
+const productIdentity = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\p{Cc}]+$/u)
+const caseIdentity = productIdentity.max(120).regex(/^(?!\.{1,2}$)[^/\\]+$/)
+export const productNodeRefSchema = z
+  .object({
+    productId: z
+      .string()
+      .min(1)
+      .max(512)
+      .regex(/^[^\p{Cc}]+$/u),
+    featureId: productIdentity.nullable(),
+    nodeId: productIdentity,
+    kind: productNodeSchema.shape.kind,
+    item: z
+      .discriminatedUnion('type', [
+        z
+          .object({
+            type: z.literal('mockup'),
+            variant: z.enum(['a', 'b']),
+            state: z
+              .string()
+              .max(120)
+              .regex(/^[^\p{Cc}]*$/u),
+          })
+          .strict(),
+        z.object({ type: z.literal('case'), caseId: caseIdentity }).strict(),
+        z
+          .object({
+            type: z.literal('issue'),
+            caseId: caseIdentity,
+            issueId: z
+              .string()
+              .max(120)
+              .regex(/^ISSUE-\d{4,}$/),
+          })
+          .strict(),
+      ])
+      .optional(),
+  })
+  .strict()
+  .refine(
+    ({ kind, item }) => !item || (item.type === 'mockup' ? kind === 'screen' : kind === 'feature'),
+  )
+export type ProductNodeRef = z.infer<typeof productNodeRefSchema>
+
+export function productObjectKey(
+  productId: string | null,
+  node: Pick<ProductNode, 'kind' | 'featureId' | 'id'>,
+) {
+  return JSON.stringify([productId, node.kind, node.featureId, node.id])
+}
+
+export function productRefFromKey(key?: string): ProductNodeRef | undefined {
+  if (!key) return
+  try {
+    const tuple: unknown = JSON.parse(key)
+    if (!Array.isArray(tuple) || tuple.length !== 4) return
+    const [productId, kind, featureId, nodeId] = tuple
+    return productNodeRefSchema.safeParse({ productId, kind, featureId, nodeId }).data
+  } catch {
+    return
+  }
+}

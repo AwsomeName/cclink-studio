@@ -2,7 +2,7 @@ import { editableBoundText } from './bound-tab-context'
 import { switchProductComposer, type ProductContext } from './product-composer'
 import { recoverConversationDraft } from './conversation-submission'
 import { pauseReplacements } from './conversation-queue'
-import { isMessageFile, isTransientMount } from './payload'
+import { isRetryableAttachment, isTransientMount } from './payload'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
 import type { AgentMountedResource } from '../../types'
@@ -67,7 +67,7 @@ export function restoreFailedDraft(
       contextChanged:
         // The composer would resolve the currently open version on Enter. A failed
         // attachment with a captured prompt belongs in the paused queue instead.
-        ((images.length > 0 || mountedResources.some(isMessageFile)) &&
+        ((images.length > 0 || mountedResources.some(isRetryableAttachment)) &&
           editableBoundText(content, conversation.id) !== content) ||
         conversationQueueContextKey(conversation) !== contextKey ||
         JSON.stringify(conversation.mountedResources) !==
@@ -96,7 +96,11 @@ export function recoverFailedImageDraft(
   const cleared = { ...conversation, activeImageDraft: undefined }
   const message = conversation.messages.find((item) => item.id === retry.messageId)
   const images = previewImages(message?.resources ?? [])
-  if (!message || !images || (!images.length && !retry.mountedResources.some(isMessageFile)))
+  if (
+    !message ||
+    !images ||
+    (!images.length && !retry.mountedResources.some(isRetryableAttachment))
+  )
     return cleared
   const origin = retry.queueOrigin
   if (origin) {

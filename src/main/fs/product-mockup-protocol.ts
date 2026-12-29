@@ -86,6 +86,27 @@ html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0
   var pending = [];
   var ready = false;
   inner.addEventListener('load', function () {
+    // Listen in the loaded document. Never forward a command, HTML, form value or URL.
+    var doc = inner.contentDocument;
+    if (doc) doc.addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+      if (!event.isTrusted) return;
+      var hit = event.target;
+      var menu = { __studioMockup: true, type: 'contextmenu', x: event.clientX, y: event.clientY };
+      if (hit && hit.closest && !hit.closest('input, textarea, select, [contenteditable]')) {
+        var control = hit.closest('button, a, label, [role="button"], [role="switch"], [role="checkbox"], [role="tab"]');
+        var element = control || hit;
+        var tag = element.localName;
+        if (/^[a-z][a-z0-9-]{0,23}$/.test(tag) && tag !== 'body' && tag !== 'html') {
+          var text = (element.innerText || '').replace(/[\\s\\u0000-\\u001f\\u007f-\\u009f]+/g, ' ').trim();
+          if (control || (!element.childElementCount && text && text.length <= 60)) {
+            menu.tag = tag;
+            if (text) menu.text = text.slice(0, 60);
+          }
+        }
+      }
+      window.parent.postMessage(menu, '*');
+    }, true);
     ready = true;
     while (pending.length) {
       var msg = pending.shift();

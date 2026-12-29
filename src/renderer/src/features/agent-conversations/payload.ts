@@ -32,6 +32,7 @@ const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/i
 
 export function toMountedResource(resource: AgentResourceCandidate): AgentMountedResource {
   return {
+    ...(resource.lifetime ? { lifetime: resource.lifetime } : {}),
     id: resource.id,
     kind: resource.kind,
     label: resource.label,
@@ -113,8 +114,13 @@ export function resolveAgentMessageText(
 export const isMessageFile = (resource: AgentMountedResource) =>
   resource.kind === 'file' && resource.messageOnly === true
 
+export const isRetryableAttachment = (resource: AgentMountedResource) =>
+  isMessageFile(resource) || resource.lifetime === 'next-message'
+
 export const isTransientMount = (resource: AgentMountedResource) =>
-  isMessageFile(resource) || resource.kind === 'file-range' || resource.kind === 'owner-affair'
+  isRetryableAttachment(resource) ||
+  resource.kind === 'file-range' ||
+  resource.kind === 'owner-affair'
 
 export function transientMessageResources(
   resources: AgentMountedResource[],

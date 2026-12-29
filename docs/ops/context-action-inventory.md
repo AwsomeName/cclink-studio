@@ -41,6 +41,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | Markdown 编辑器 | `editor` / `markdown-selection` | `MarkdownEditor.tsx`、`WorkbenchContent.tsx` | 复用编辑器 surface，不创建独立菜单         |
 | Markdown 原图查看器 | `rendered-image` | `MarkdownImage.tsx`、`MarkdownEditor.tsx` | 查看器将右键事件交给编辑器，按当前 Tab 和图片来源复用「复制图片」「复制图片来源」命令 |
 | 通用图片 | `rendered-image` | `use-register-context-actions.ts` | 文档级监听只处理已加载且未由专用菜单接管的图片，复用编辑器的两条图片命令 |
+| App 开发 | `app-development` | `app-development-context-surface.ts` | 目录节点、样稿与控件、用例和问题单挂载，目录定位与写操作复用既有入口 |
 | Altium 图纸预览 | `altium-drawing` | `AltiumPreview.tsx` | 复制图片、元件信息，或将元件、图纸挂载到会话 |
 | 网页截图 | `image-preview` | `use-page-screenshot.tsx` | 右键和复制按钮均取原始截图，预览缩放不改变复制尺寸 |
 | 隔离预览 | native image | `src/main/browser/browser-context-menu.ts` | 沙箱文档子帧与独立个人视图复用网页的图片复制命令，不向页面提供剪贴板接口 |

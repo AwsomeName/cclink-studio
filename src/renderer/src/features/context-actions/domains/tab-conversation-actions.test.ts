@@ -276,3 +276,52 @@ describe('sending a Tab to a conversation', () => {
     })
   })
 })
+
+it('shows the App development tab mount and removes the captured object after selection changes', async () => {
+  const id = conversation()
+  const productSelection = JSON.stringify(['p', 'screen', 'f', 'drawer'])
+  const tab = {
+    id: 'dev',
+    type: 'app-development',
+    title: 'App 开发 · 抽屉',
+    icon: '',
+    workspaceRef: workspace,
+    productSelection,
+  } as Tab
+  useTabStore.setState({ tabs: [tab] })
+  expect(menu(tab.id)).toHaveLength(2)
+  await run('workbench.sendTabToConversation', tab.id)
+  expect(useAgentStore.getState().conversations[id].mountedResources).toMatchObject([
+    {
+      lifetime: 'next-message',
+      ref: { type: 'product-node', productNode: { nodeId: 'drawer', productId: 'p' } },
+    },
+  ])
+  useTabStore.setState({ tabs: [{ ...tab, productSelection: undefined }] })
+  expect(menu(tab.id).at(-1)?.commandId).toBe('workbench.removeTabFromConversation')
+  await run('workbench.removeTabFromConversation', tab.id)
+  expect(mounted(id)).toEqual([])
+})
+
+it('rejects a stale App development tab before switching local conversations', async () => {
+  const other = conversation()
+  const active = conversation()
+  const tab = {
+    id: 'stale-dev',
+    type: 'app-development',
+    title: 'App 开发',
+    icon: '',
+    workspaceRef: { kind: 'local', path: '/other' },
+    productSelection: JSON.stringify(['p', 'feature', 'f', 'f']),
+  } as Tab
+  useTabStore.setState({ tabs: [tab] })
+  expect(menu(tab.id).map((i) => i.disabledReason)).toEqual([
+    '这个标签属于其他项目',
+    '这个标签属于其他项目',
+  ])
+  await expect(run('workbench.sendTabToOtherConversation', tab.id, other)).rejects.toThrow(
+    '其他项目',
+  )
+  expect(useAgentStore.getState().activeConversationId).toBe(active)
+  expect(mounted(other)).toEqual([])
+})

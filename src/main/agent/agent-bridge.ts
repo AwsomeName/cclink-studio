@@ -68,7 +68,11 @@ import { DEFAULT_SETTINGS, type AppSettings } from '../settings/types'
 import type { AgentScope } from './scope'
 import { browserTaskGoal } from '../browser/browser-task-goal'
 import { browserEvidenceSatisfied, browserRequirement } from '../browser/browser-task-completion'
-import { buildAgentMessageWithContext, type AgentSendMessageContext } from './message-context'
+import {
+  buildAgentMessageWithContext,
+  resolveProductMessageResources,
+  type AgentSendMessageContext,
+} from './message-context'
 import { buildAgentResourceContext } from './resource-context'
 import {
   continuityFor,
@@ -1185,6 +1189,11 @@ export class AgentBridge {
           reason: skipReason,
         })
       }
+      const productResources = context?.resources?.some((r) => r.kind === 'product-node')
+        ? await wait(
+            resolveProductMessageResources(context.resources, context.workspaceRef, signal),
+          )
+        : undefined
       // Snapshotting, memory and task preparation can outlive the registration.
       // Verify the exact directory again before acknowledging or starting a turn.
       if (tree) {
@@ -1201,6 +1210,7 @@ export class AgentBridge {
       const args: Parameters<AgentRuntime['sendMessage']> = [
         buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
+          productResources,
           pdfMounts,
           resources: context?.resources,
           terminalMounts,

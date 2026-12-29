@@ -1,3 +1,4 @@
+import { productRefFromKey } from '@shared/app-development'
 import { messageSummary } from './pasted-text'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
@@ -956,6 +957,24 @@ export function tabResourceCandidate(tab: Tab, scope?: string): AgentResourceCan
   )
     return null
   switch (tab.type) {
+    case 'app-development': {
+      const productNode = productRefFromKey(tab.productSelection)
+      const workspaceKey = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : null
+      const object = productNode && workspaceKey
+      return {
+        ...createResourceCandidate({
+          id: 'tab:' + tab.id,
+          kind: object ? 'product-node' : 'tab',
+          label: tab.title.slice(0, 512),
+          detail: object ? 'App 开发 · 本条消息发送后移除' : 'App 开发',
+          source: 'open-tab',
+          ref: object
+            ? { type: 'product-node', workspaceKey, productNode }
+            : { type: 'tab', tabId: tab.id },
+        }),
+        ...(object ? { lifetime: 'next-message' as const } : {}),
+      }
+    }
     case 'editor':
       return createResourceCandidate({
         id: tab.filePath ? `file:${tab.filePath}` : `tab:${tab.id}`,

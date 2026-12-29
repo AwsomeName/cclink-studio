@@ -267,7 +267,20 @@ export function createConversationRunController({
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
     const files = conversation.mountedResources.filter(isMessageFile)
-    if (files.length && conversation.mountedResources.length > MAX_CONTEXT_RESOURCES)
+    const productNodes = conversation.mountedResources.filter((r) => r.kind === 'product-node')
+    const project = conversation.runtime.workspaceRef
+    if (
+      productNodes.length &&
+      (conversation.runtime.location !== 'local' ||
+        project?.kind !== 'local' ||
+        productNodes.some((r) => r.ref.workspaceKey !== project.path))
+    )
+      return { status: 'failed', error: '产品引用只可发送到同项目本地会话，请移除后重新挂载' }
+    const hasAttachments = images.length || files.length || productNodes.length
+    if (
+      (files.length || productNodes.length) &&
+      conversation.mountedResources.length > MAX_CONTEXT_RESOURCES
+    )
       return {
         status: 'failed',
         error: `本条消息包含超过 ${MAX_CONTEXT_RESOURCES} 项资源，请移除部分附件或挂载后发送`,
@@ -365,7 +378,7 @@ export function createConversationRunController({
           ]),
           conversation.mountedResources,
         )
-      : images.length || files.length
+      : hasAttachments
         ? store.beginRun(
             conversationId,
             undefined,
@@ -541,6 +554,7 @@ export function createConversationRunController({
       const draft = liveDraft()
       if (draft.browserTargetLost)
         throw new Error('目标网页已关闭，消息未发送，请核对网页后重新发送')
+      if (productNodes.length && !workspaceActive()) throw Error('工作空间已切换，未发送产品引用')
       if (files.length && workspaceKey && !workspaceActive())
         throw Error('工作空间已切换，未发送文件')
       if (hasPage && !workspaceActive())
@@ -648,11 +662,12 @@ export function createConversationRunController({
           ...(delegationResume ? { reason: 'unknown' as const } : {}),
         }
       }
-      if (
-        (images.length || files.length) &&
-        getStore().conversations[conversationId]?.runStatus === 'failed'
-      ) {
-        const reason = images.length ? '图片消息发送失败' : '文件消息发送失败'
+      if (hasAttachments && getStore().conversations[conversationId]?.runStatus === 'failed') {
+        const reason = images.length
+          ? '图片消息发送失败'
+          : productNodes.length
+            ? '产品引用发送失败'
+            : '文件消息发送失败'
         if (!attachmentRecoveryHandled()) pauseQueue(reason + '，请检查后重试')
         return { status: 'failed', error: reason + '，草稿已保留', runId }
       }

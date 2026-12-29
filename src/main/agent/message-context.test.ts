@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import type { AgentSendResource } from '../../shared/ipc/agent'
+import { agentSendMessageInputSchema } from '../../shared/ipc/agent-schema'
+import { describe, expect, it, vi } from 'vitest'
 import { registerHostAgentExposure } from '../hosts/host-agent-exposure'
-import { buildAgentMessageWithContext } from './message-context'
+import { buildAgentMessageWithContext, resolveProductMessageResources } from './message-context'
 
 describe('buildAgentMessageWithContext', () => {
   it('only supplies the PCB tool workflow to a scoped design run', () => {
@@ -274,4 +279,88 @@ describe('buildAgentMessageWithContext', () => {
 
     expect(message).toBe('登录我的知乎')
   })
+})
+
+vi.mock('electron', () => ({ app: { getPath: () => tmpdir() }, shell: {} }))
+
+it('resolves product references from the trusted project after moves, and fails closed on loss or escape', async () => {
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'studio-product-context-')))
+  try {
+    const workspaceRef = { kind: 'local' as const, path }
+    const old = join(path, 'product/old')
+    const dir = join(path, 'product/new')
+    await mkdir(join(old, 'screens'), { recursive: true })
+    await mkdir(join(old, 'mockups/b'), { recursive: true })
+    await mkdir(join(old, 'cases/C1/issues'), { recursive: true })
+    await writeFile(join(path, 'product/product.yaml'), 'id: P\n')
+    await writeFile(join(old, 'node.yaml'), 'kind: feature\nid: F\nname: 首页\n')
+    await writeFile(join(old, 'screens/S.yaml'), 'id: S\nname: 抽屉\n')
+    await writeFile(join(old, 'mockups/b/S.html'), '<p>方案 B</p>')
+    await writeFile(join(old, 'cases/C1/case.yaml'), 'id: C1\n')
+    const issue = 'cases/C1/issues/ISSUE-0001.md'
+    await writeFile(join(old, issue), '# 问题')
+    const node = { productId: 'P', kind: 'screen', nodeId: 'S', featureId: 'F' } as const
+    const feature = { ...node, kind: 'feature', nodeId: 'F' } as const
+    const resources: AgentSendResource[] = [
+      node,
+      { ...node, item: { type: 'mockup', variant: 'b', state: '打开' } as const },
+      { ...feature, item: { type: 'case', caseId: 'C1' } as const },
+      { ...feature, item: { type: 'issue', caseId: 'C1', issueId: 'ISSUE-0001' } as const },
+    ].map((productNode) => ({
+      kind: 'product-node',
+      id: 'fake-path',
+      label: 'fake-path',
+      detail: 'fake-path',
+      ref: { type: 'product-node', workspaceKey: path, productNode },
+    }))
+    const valid = (list: AgentSendResource[]) =>
+      agentSendMessageInputSchema.safeParse({ message: '看', resources: list }).success
+    expect(valid(resources)).toBe(true)
+    const forged = { ...resources[0], ref: { ...resources[0].ref, path: '/fake-path' } }
+    expect(valid([forged])).toBe(false)
+    expect(valid([{ ...resources[0], kind: 'file' }])).toBe(false)
+    expect(
+      valid([
+        {
+          ...resources[0],
+          ref: {
+            ...resources[0].ref,
+            productNode: { ...feature, item: { type: 'case', caseId: '..' } },
+          },
+        },
+      ]),
+    ).toBe(false)
+    const prompt = async (resources: AgentSendResource[]) =>
+      buildAgentMessageWithContext('核对', {
+        workspaceRef,
+        resources,
+        productResources: await resolveProductMessageResources(resources, workspaceRef),
+      })
+    expect(await prompt([forged])).toContain('product/old/screens/S.yaml')
+    await rename(old, dir)
+    const text = await prompt(resources)
+    expect(text).not.toMatch(/fake-path|product\/old|失联/)
+    for (const suffix of ['screens/S.yaml', 'mockups/b/S.html', 'cases/C1/case.yaml', issue])
+      expect(text).toContain('product/new/' + suffix)
+    expect(text).toContain('打开')
+    await rename(join(dir, issue), join(path, 'outside.md'))
+    await symlink(join(path, 'outside.md'), join(dir, issue))
+    await rm(join(dir, 'screens/S.yaml'))
+    for (const lost of [
+      resources[0],
+      resources[3],
+      { ...resources[2], ref: { ...resources[2].ref, workspaceKey: '/other' } },
+      {
+        ...resources[2],
+        ref: { ...resources[2].ref, productNode: { ...feature, productId: 'other' } },
+      },
+    ]) {
+      const warning = await prompt([lost])
+      expect(warning).toContain('请重新挂载')
+      expect(warning).not.toMatch(/fake-path|outside.md|product\//)
+    }
+    expect((await resolveProductMessageResources(resources, { kind: 'global' })).size).toBe(0)
+  } finally {
+    await rm(path, { recursive: true, force: true })
+  }
 })
