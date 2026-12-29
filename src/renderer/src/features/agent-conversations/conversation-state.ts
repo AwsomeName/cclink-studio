@@ -1,11 +1,12 @@
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import { newLocalRuntime } from './runtime-default'
 import type { QueueMessage } from './conversation-queue'
-import { isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import {
+  isRetiredRuntimeBinding,
+  RETIRED_ACP_MESSAGE,
   DEFAULT_AGENT_RUNTIME_BINDING,
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   type AgentRuntimeBinding,
@@ -181,6 +182,15 @@ export function unseenCompletionAt(conversation: AgentConversationState): number
   return conversation.runStatus === 'completed' && at && at !== conversation.viewedCompletionAt
     ? at
     : undefined
+}
+
+export function acpFollowUpBlock(conversation: AgentConversationState): string | null {
+  if (isRetiredRuntimeBinding(conversation.runtimeBinding)) return RETIRED_ACP_MESSAGE
+  if (conversation.runtimeBinding?.kind !== 'acp') return null
+  return conversation.sessionId &&
+    (conversation.supplementViaRestart || conversation.supplementSupported)
+    ? null
+    : '当前任务尚未就绪，暂不能改变方向'
 }
 
 export function conversationBusyStatus(

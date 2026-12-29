@@ -112,6 +112,7 @@ import {
   type AgentRunTerminalReason,
   type QueuedAgentMessage,
   type PendingMessageResources,
+  acpFollowUpBlock,
   conversationQueueContextKey,
 } from '../features/agent-conversations/conversation-state'
 import {
@@ -2021,7 +2022,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       current.runStatus === 'cancelling' ||
       current.contextCompaction.status === 'compacting' ||
       current.runtime.location !== 'local' ||
-      current.runtimeBinding?.kind === 'acp' ||
+      acpFollowUpBlock(current) ||
       current.queuedMessages?.some((item) => item.afterCancellation) ||
       queueFull(current.queuedMessages)
     )

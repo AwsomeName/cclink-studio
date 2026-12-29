@@ -121,7 +121,7 @@ export async function openCodeSession(
   const close = async () => {
     signal.removeEventListener('abort', stop)
     stop()
-    await Promise.race([closed, delay(2000, undefined, { ref: false })])
+    await closed
   }
   signal.addEventListener('abort', stop, { once: true })
   const deadline = setTimeout(stop, endpoint ? 60000 : 120000)

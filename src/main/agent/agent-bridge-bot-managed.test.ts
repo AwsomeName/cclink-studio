@@ -321,14 +321,24 @@ updated: 2026-12-27T11:30:00+08:00
     class TestBackend extends AcpChatBackend {
       protected async turn() {
         this.announceSession('acp', false)
+        this.createUpdateMapper()({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'ok' },
+        })
         return { sessionId: 'acp', text: 'ok', stopReason: 'end_turn' }
       }
     }
     const backend = new TestBackend('ACP', 'agy', {} as never)
+    const events = vi.fn()
+    backend.onEvent(events)
     const turn = { conversationId: id, runId: 'runtime', interactiveLocalMessage: true } as const
     await expect(backend.sendMessage('invalid', turn)).rejects.toThrow()
     await backend.sendMessage('valid', { ...turn, verifiedBotWorker: true })
     expect(backend.getSessionId()).toBe('acp')
+    expect(events).not.toHaveBeenCalledWith(
+      'system',
+      expect.objectContaining({ supplementViaRestart: true }),
+    )
   })
   it('keeps an asynchronous Claude decision alive until the terminal event', async () => {
     const close = vi.spyOn(bridge, 'closeConversation')

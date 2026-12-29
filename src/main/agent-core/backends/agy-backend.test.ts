@@ -530,13 +530,23 @@ describe('agy in an ordinary chat', () => {
     expect(available.events.some((e) => e.type === 'error')).toBe(false)
   })
 
-  it('stops a running turn without completing it', async () => {
+  it('offers restart only after prompt activity and resumes the cancelled session', async () => {
     const t = await setup()
     const pending = t.send('WAIT', 'full')
-    await vi.waitFor(() => expect(t.backend.getSessionId()).toBe('fake-session'), 10_000)
+    const ready = () => t.events.filter((e) => e.data.subtype === 'supplement_ready')
+    await vi.waitFor(() => expect(ready()).toHaveLength(1), 10_000)
+    const init = t.events.find((e) => e.data.subtype === 'init')
+    expect(init?.data.session_id).toBe('fake-session')
+    expect(init?.data.supplementViaRestart).toBeUndefined()
+    expect(ready()[0].data.supplementViaRestart).toBe(true)
+    expect(t.events.some((e) => e.data.supplementSupported)).toBe(false)
     await t.backend.abort()
     await pending
-    expect(t.events.some((e) => e.type === 'complete')).toBe(false)
+    expect(t.events.some((e) => e.type === 'complete' || e.type === 'error')).toBe(false)
+    await t.send('STATE', 'full')
+    expect(t.result()).toContain('resume ')
+    expect(ready()).toHaveLength(2)
+    expect(t.events.filter((e) => e.type === 'complete')).toHaveLength(1)
   })
 
   it('removes isolated temporary directories after completion, failure and abort', async () => {
@@ -589,7 +599,7 @@ describe('agy in an ordinary chat', () => {
     }, 10_000)
     await t.backend.abort()
     await pending
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 5_000)
+    expect(() => process.kill(pid, 0)).toThrow()
   })
 
   it('refuses runs that are not ordinary chats', async () => {
@@ -745,6 +755,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       const reason=text==='AUTH'?'401 login':text==='CANCEL_ERROR'?'cancelled':'network'
       return send({id,error:{code:text==='AUTH'?-32000:-32603,message:reason+' http://127.0.0.1/mcp?session=MOCK_PARAMETER'}})
     }
+    if (text === 'WAIT') { say('first'); say('second'); return }
     if (text.includes('WAIT')) return
     const file = /SPAWN (.*)/.exec(text)
     if (file) {

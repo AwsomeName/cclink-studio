@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { AgentRuntimeBinding } from '@shared/agent-runtime'
+import { installConversationMessageQueue } from '../../features/agent-conversations/conversation-message-queue'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCommandStore } from '../../stores/command-store'
@@ -12,10 +14,10 @@ import { createAgentCommands } from './agent-commands'
 
 const command = AGENT_FOLLOW_UP.supplement.id
 const composer = document.createElement('textarea')
-const press = () =>
+const press = (id: string = command) =>
   useCommandStore
     .getState()
-    .executeCommand(command, { source: 'shortcut', target: composerCommandTarget(composer) })
+    .executeCommand(id, { source: 'shortcut', target: composerCommandTarget(composer) })
 beforeEach(() => {
   useCommandStore.getState().registerCommands(createAgentCommands())
   for (const k of Object.keys(composer.dataset)) delete composer.dataset[k]
@@ -28,7 +30,10 @@ afterEach(() => {
   host.setState(host.getInitialState(), true)
   vi.unstubAllGlobals()
 })
-function local(kind: 'codex' | 'claude-code' | 'claude-local', viaRestart = false) {
+function local(
+  kind: 'codex' | 'claude-code' | 'claude-local' | Extract<AgentRuntimeBinding, { kind: 'acp' }>,
+  viaRestart = false,
+) {
   const api = {
     supplement: vi.fn().mockResolvedValue({ status: 'received' }),
     abort: vi.fn().mockResolvedValue({ accepted: true }),
@@ -36,7 +41,10 @@ function local(kind: 'codex' | 'claude-code' | 'claude-local', viaRestart = fals
   }
   vi.stubGlobal('cclinkStudio', { agent: api })
   const state = useAgentStore.getState()
-  const id = state.createConversation({ id: 'chat', runtimeBinding: { kind } })
+  const id = state.createConversation({
+    id: 'chat',
+    runtimeBinding: typeof kind === 'string' ? { kind } : kind,
+  })
   const runId = state.beginRun(id)
   state.applyRuntimeRunStatus({
     conversationId: id,
@@ -51,15 +59,16 @@ function local(kind: 'codex' | 'claude-code' | 'claude-local', viaRestart = fals
   state.enqueueMessage('B', id)
   state.setInput('change', id)
   Object.assign(composer.dataset, { agentCommandConversation: id, agentCommandRun: runId })
-  applyAgentStreamEventToStore({
-    type: 'system',
-    conversationId: id,
-    runId,
-    session_id: 's',
-    subtype: 'init',
-    supplementSupported: !viaRestart,
-    supplementViaRestart: viaRestart,
-  })
+  if (typeof kind === 'string')
+    applyAgentStreamEventToStore({
+      type: 'system',
+      conversationId: id,
+      runId,
+      session_id: 's',
+      subtype: 'init',
+      supplementSupported: !viaRestart,
+      supplementViaRestart: viaRestart,
+    })
   return { api, runId, current: () => useAgentStore.getState().conversations[id] }
 }
 it.each(['codex', 'claude-code', 'claude-local'] as const)(
@@ -103,6 +112,93 @@ it('only uses stop-then-send when explicitly offered, waiting for cancellation',
   expect(current().queuedMessages?.[0].afterCancellation?.phase).toBe('waiting')
   expect(api.sendMessage).not.toHaveBeenCalled()
 })
+it.each(['agy', 'opencode'] as const)(
+  'waits for %s prompt activity and exact cancellation before restarting once',
+  async (implementationId) => {
+    const { api, runId, current } = local({ kind: 'acp', implementationId })
+    const event = { type: 'system', conversationId: 'chat', runId }
+    const init = { ...event, subtype: 'init', session_id: 's' }
+    const ready = { ...event, subtype: 'supplement_ready', supplementViaRestart: true }
+    for (const update of [init, { ...ready, runId: 'stale' }]) {
+      expect((await press()).ok).toBe(false)
+      applyAgentStreamEventToStore(update)
+      expect((await press(AGENT_FOLLOW_UP.replace.id)).ok).toBe(false)
+      expect(current().input).toBe('change')
+      expect(api.abort).not.toHaveBeenCalled()
+    }
+    applyAgentStreamEventToStore(ready)
+    const dispose = installConversationMessageQueue()
+    try {
+      const store = useAgentStore.getState()
+      api.sendMessage.mockImplementation(async (_id, { runId }) => ({
+        success: true,
+        configurationReceipt: {
+          conversationId: 'chat',
+          runId,
+          configurationRevision: current().configuration.revision,
+          configurationFingerprint: 'a'.repeat(64),
+          runtimeSessionMode: 'resumed',
+          skills: [],
+        },
+      }))
+      expect((await press()).ok).toBe(true)
+      store.setInput('later', 'chat')
+      expect((await press()).ok).toBe(false)
+      expect(api.abort).toHaveBeenCalledExactlyOnceWith('chat', runId)
+      expect(api.supplement).not.toHaveBeenCalled()
+      const terminal = {
+        conversationId: 'chat',
+        runId,
+        status: 'cancelled' as const,
+        workspaceKey: null,
+        startedAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+      }
+      store.applyRuntimeRunStatus({ ...terminal, runId: 'stale' })
+      expect(api.sendMessage).not.toHaveBeenCalled()
+      store.applyRuntimeRunStatus(terminal)
+      await vi.waitFor(() => expect(current().queuedMessages?.map((m) => m.content)).toEqual(['B']))
+      store.applyRuntimeRunStatus(terminal)
+      applyAgentStreamEventToStore({ ...init, session_id: 'old' })
+      applyAgentStreamEventToStore(ready)
+      expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith(
+        'chat',
+        expect.objectContaining({ message: 'change' }),
+      )
+      expect(current().activeRunId).not.toBe(runId)
+      expect(current().sessionId).toBe('s')
+      expect(current().supplementViaRestart).toBe(false)
+      expect(current().messageQueuePauseReason).toBeTruthy()
+      expect(current().input).toBe('later')
+    } finally {
+      dispose()
+    }
+  },
+)
+it.each(['agy', 'opencode', 'codex-acp'] as const)(
+  'checks the %s binding for both actions even with a restart capability',
+  async (implementationId) => {
+    const { api, runId, current } = local({ kind: 'acp', implementationId })
+    applyAgentStreamEventToStore({
+      type: 'system',
+      subtype: 'init',
+      session_id: 's',
+      conversationId: 'chat',
+      runId,
+      supplementViaRestart: true,
+    })
+    if (implementationId === 'codex-acp') {
+      expect((await press()).ok).toBe(false)
+      expect((await press(AGENT_FOLLOW_UP.replace.id)).ok).toBe(false)
+      expect(api.abort).not.toHaveBeenCalled()
+      expect(current().input).toBe('change')
+    } else {
+      expect((await press(AGENT_FOLLOW_UP.replace.id)).ok).toBe(true)
+      expect(api.abort).toHaveBeenCalledWith('chat', runId)
+    }
+  },
+)
 it.each(['received', 'replacement', 'unknown', 'rejected'] as const)(
   'routes a host turn to its own store with %s receipt',
   async (status) => {

@@ -12,6 +12,7 @@ import { OpenCodeBackend } from './opencode-backend'
 import { runOwnerShellCommand } from './owner-shell-command'
 import { runMacOwnerCommand } from './macos-owner-command'
 
+const closeSession = vi.hoisted(() => vi.fn())
 const previous = vi.hoisted(() => vi.fn())
 const prompt = vi.hoisted(() => vi.fn())
 const sessionUpdate = vi.hoisted(() => ({ current: null as ((event: unknown) => void) | null }))
@@ -33,7 +34,7 @@ vi.mock('./opencode-acp', () => ({
     sessionUpdate.current = endpoint?.update ?? null
     return {
       sessionId: 'session',
-      close: vi.fn(),
+      close: closeSession,
       connection: { agent: { request: prompt } },
     }
   },
@@ -78,6 +79,98 @@ it('uses the turn grant for My Space commands, including a resumed chat with a m
     expect(runMacOwnerCommand).toHaveBeenCalledTimes(permissionMode === 'strict' ? 2 : 1)
   }
 })
+
+it.each(['process', 'tools', 'failure'] as const)(
+  'waits for OpenCode cleanup before resume (%s)',
+  async (last) => {
+    const host = new McpToolHost({
+      needsConfirmation: () => false,
+      requestConfirmation: async () => true,
+    })
+    host.registerModule(ownerCodexCommand)
+    vi.spyOn(host, 'getPort').mockReturnValue(12345)
+    const backend = new OpenCodeBackend(
+      { manager: { acquire: async () => ({ release: vi.fn() }) } } as never,
+      host,
+    )
+    const events = vi.fn()
+    backend.onEvent(events)
+    const send = (runId: string) =>
+      backend.sendMessage(runId, {
+        workspacePath: process.cwd(),
+        conversationId: 'agent-default',
+        runId,
+        interactiveLocalMessage: true,
+      })
+    let finishPrompt!: () => void, finishTools!: () => void, finishProcess!: () => void
+    prompt.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishPrompt = () => resolve({ stopReason: 'end_turn' })
+        }),
+    )
+    closeSession.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finishProcess = resolve
+      })
+      if (last === 'failure') throw Error('close failed')
+    })
+    const cancelTools = host.cancelToolSession.bind(host)
+    const cancel = vi.spyOn(host, 'cancelToolSession')
+    cancel.mockImplementationOnce(async (token) => {
+      await cancelTools(token)
+      await new Promise<void>((resolve) => {
+        finishTools = resolve
+      })
+    })
+    const first = send('original')
+    await vi.waitFor(() => expect(finishPrompt).toBeDefined())
+    const oldUpdate = sessionUpdate.current!
+    const update = (text: string) => ({
+      sessionId: 'session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+    })
+    expect(events).not.toHaveBeenCalledWith(
+      'system',
+      expect.objectContaining({ supplementViaRestart: true }),
+    )
+    oldUpdate(update('original'))
+    expect(events).toHaveBeenCalledWith(
+      'system',
+      expect.objectContaining({ subtype: 'supplement_ready', supplementViaRestart: true }),
+    )
+    const stopped = vi.fn()
+    const abort = backend.abort().then(stopped)
+    finishPrompt()
+    await vi.waitFor(() => expect(finishTools).toBeDefined())
+    const [release, finish] =
+      last === 'tools' ? [finishProcess, finishTools] : [finishTools, finishProcess]
+    release()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(stopped).not.toHaveBeenCalled()
+    await expect(send('early')).rejects.toThrow('正在运行')
+    finish()
+    if (last === 'failure') {
+      await expect(abort).rejects.toThrow('未能确认')
+      await expect(backend.waitForTerminalCleanup()).rejects.toThrow('未能确认')
+      await first
+      return
+    }
+    await Promise.all([first, abort])
+    expect(events).not.toHaveBeenCalledWith('complete', expect.anything())
+    prompt.mockImplementationOnce(async () => {
+      oldUpdate(update('late'))
+      sessionUpdate.current!(update('replacement'))
+      return { stopReason: 'end_turn' }
+    })
+    await send('replacement')
+    expect(previous.mock.calls.at(-1)![0].previous).toBe('session')
+    expect(events.mock.calls.filter(([type]) => type === 'complete')).toEqual([
+      ['complete', expect.objectContaining({ result: 'replacement' })],
+    ])
+    expect(events.mock.calls.filter(([, data]) => data.supplementViaRestart)).toHaveLength(2)
+  },
+)
 
 it('emits context_usage snapshot when OpenCode sends ACP usage_update', async () => {
   const host = new McpToolHost({

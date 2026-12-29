@@ -75,6 +75,7 @@ export abstract class AcpChatBackend implements IAgentBackend {
   private listener?: AgentEventHandler
   private controller?: AbortController
   private pending?: Promise<void>
+  private cleanupError?: Error
 
   constructor(
     protected readonly label: string,
@@ -117,10 +118,23 @@ export abstract class AcpChatBackend implements IAgentBackend {
   }
   async abort() {
     this.controller?.abort()
-    await this.pending?.catch(() => {})
+    await this.waitForTerminalCleanup()
   }
   async waitForTerminalCleanup() {
     await this.pending?.catch(() => {})
+    if (this.cleanupError) throw this.cleanupError
+  }
+
+  /** Drain both even if one fails. Never turn an unconfirmed stop into cancelled. */
+  protected async closeTurn(token: string | undefined, stopped?: Promise<void>) {
+    const results = await Promise.allSettled([
+      stopped,
+      token ? this.host.cancelToolSession(token) : undefined,
+    ])
+    if (results.some((result) => result.status === 'rejected')) {
+      this.cleanupError = Error(this.label + ' 未能确认进程或工具已停止')
+      throw this.cleanupError
+    }
   }
 
   /** Only ordinary local turns and main-verified workers can use these chat runtimes. */
@@ -147,6 +161,7 @@ export abstract class AcpChatBackend implements IAgentBackend {
     this.conversationId = id
     const controller = new AbortController()
     this.controller = controller
+    this.cleanupError = undefined
     this.pending = this.turn(message, o, id, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return
@@ -254,7 +269,26 @@ export abstract class AcpChatBackend implements IAgentBackend {
   /** Maps ACP updates to Studio stream events; returns the visible text it added. */
   protected createUpdateMapper(getModel?: () => string | null) {
     const terminalCalls = new Set<string>()
+    const turn = this.controller
+    let canOfferRestart = !!this.conversationId && ordinaryAgentChat(this.conversationId)
     return (u: SessionNotification['update'], toolName?: string): string => {
+      if (!turn || turn !== this.controller || turn.signal.aborted) return ''
+      // session/new and resume precede session/prompt. Stopping on init alone can
+      // kill the process before it has even seen the user's first message.
+      if (
+        canOfferRestart &&
+        (u.sessionUpdate === 'agent_message_chunk' ||
+          u.sessionUpdate === 'agent_thought_chunk' ||
+          u.sessionUpdate === 'tool_call' ||
+          u.sessionUpdate === 'tool_call_update')
+      ) {
+        canOfferRestart = false
+        this.listener?.('system', {
+          type: 'system',
+          subtype: 'supplement_ready',
+          supplementViaRestart: true,
+        })
+      }
       if (u.sessionUpdate === 'usage_update') {
         const snapshot = acpContextUsageSnapshot(u, getModel?.() ?? null)
         if (snapshot) this.emitContextUsage(snapshot)

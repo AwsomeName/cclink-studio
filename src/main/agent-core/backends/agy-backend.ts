@@ -98,7 +98,7 @@ export class AgyBackend extends AcpChatBackend {
     let text = ''
     let usedTool = needsQuotaReview(o)
     let settled = false
-    let commands: Promise<number[]> | undefined
+    let commands: Promise<number[] | null> | undefined
     const cancel = () => {
       // Record them while agy is still their parent; afterwards they can no longer be traced.
       commands ??= acp?.child.pid ? commandGroups(acp.child.pid) : undefined
@@ -269,15 +269,15 @@ export class AgyBackend extends AcpChatBackend {
       return { sessionId, text, stopReason: result.stopReason, usage: result.usage }
     } finally {
       signal.removeEventListener('abort', cancel)
-      if (acp) {
-        if ((!settled || signal.aborted) && acp.child.pid) commands ??= commandGroups(acp.child.pid)
-        await stopProcess(acp, signal.aborted, await commands).catch(() => {})
+      if ((!settled || signal.aborted) && acp?.child.pid) commands ??= commandGroups(acp.child.pid)
+      try {
+        await this.closeTurn(token, acp && stopProcess(acp, signal.aborted, await commands))
+      } finally {
+        if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
+        await rm(cache, { recursive: true, force: true }).catch(() => {})
+        // Only removes it when empty.
+        if (scratch) await rmdir(scratch).catch(() => {})
       }
-      if (token) await this.host.cancelToolSession(token).catch(() => {})
-      if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
-      await rm(cache, { recursive: true, force: true }).catch(() => {})
-      // Only removes it when empty.
-      if (scratch) await rmdir(scratch).catch(() => {})
     }
   }
 
@@ -402,14 +402,14 @@ export class AgyBackend extends AcpChatBackend {
 async function stopProcess(
   { child, connection }: AcpConnection,
   cancelled: boolean,
-  commands: number[] = [],
+  commands: number[] | null = [],
 ) {
   const running = () => child.exitCode === null && child.signalCode === null
   const closed = running()
     ? new Promise<void>((resolve) => child.once('close', () => resolve()))
     : Promise.resolve()
   const kill = (signal: NodeJS.Signals) => {
-    for (const group of [child.pid, ...commands]) {
+    for (const group of [child.pid, ...(commands ?? [])]) {
       try {
         if (group) process.kill(-group, signal)
       } catch {
@@ -422,14 +422,30 @@ async function stopProcess(
   kill('SIGTERM')
   await Promise.race([closed, delay(2_000)])
   kill('SIGKILL')
-  await Promise.race([closed, delay(2_000)])
+  await closed
+  if (!commands) throw Error('未能核对 agy 命令进程')
+  // A detached command can outlive the ACP process. SIGKILL alone is not exit proof.
+  const deadline = Date.now() + 2_000
+  for (const group of commands) {
+    while (true) {
+      try {
+        process.kill(-group, 0)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') break
+        throw error
+      }
+      if (Date.now() >= deadline) throw Error('agy 命令仍在退出')
+      await delay(50)
+    }
+  }
 }
 
 /** agy runs every command in a process group of its own, so ending agy's group misses them. */
-async function commandGroups(agy: number): Promise<number[]> {
+async function commandGroups(agy: number): Promise<number[] | null> {
   const output = await promisify(execFile)('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], {
     timeout: 1_000,
-  }).catch(() => ({ stdout: '' }))
+  }).catch(() => null)
+  if (!output?.stdout.trim()) return null
   const rows = output.stdout
     .trim()
     .split('\n')

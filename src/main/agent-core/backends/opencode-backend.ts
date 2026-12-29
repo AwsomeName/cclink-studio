@@ -63,6 +63,7 @@ export class OpenCodeBackend extends AcpChatBackend {
         previous: this.sessionId,
         update,
       })
+      signal.throwIfAborted()
       const resumed = !!this.sessionId
       const sessionId = session.sessionId
       try {
@@ -126,10 +127,7 @@ export class OpenCodeBackend extends AcpChatBackend {
       }
       endpoint?.close()
       try {
-        await Promise.all([
-          session?.close(),
-          token ? this.host.cancelToolSession(token) : undefined,
-        ])
+        await this.closeTurn(token, session?.close())
       } finally {
         lease.release()
       }

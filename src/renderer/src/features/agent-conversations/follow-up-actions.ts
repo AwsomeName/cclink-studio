@@ -4,6 +4,7 @@ import type { ContextTarget } from '../context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
 import { isTransientMount, resolveAgentMessageText } from './payload'
 import {
+  acpFollowUpBlock,
   conversationQueueContextKey,
   type AgentConversationState,
   type QueuedAgentMessage,
@@ -83,8 +84,8 @@ export function followUpUnavailableReason(
   const imageBlock = imageImportBlockReason(`local:${conversation.id}`)
   if (imageBlock) return imageBlock
   if (conversation.runtime.location !== 'local') return '此远程会话暂不支持此操作'
-  if (conversation.runtimeBinding?.kind === 'acp')
-    return '此 ACP 会话尚未提供已验证的补充和停止确认能力'
+  const acpBlock = acpFollowUpBlock(conversation)
+  if (acpBlock) return acpBlock
   if (!conversation.activeRunId || !conversation.loading) return '原任务已结束'
   if (conversation.runStatus === 'starting') return '正在启动任务，请稍候'
   if (conversation.contextCompaction.status === 'compacting') return '上下文压缩期间暂不可用'

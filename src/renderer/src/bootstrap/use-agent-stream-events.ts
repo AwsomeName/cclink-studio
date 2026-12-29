@@ -163,7 +163,11 @@ export function applyAgentStreamEventToStore(
           store.finishSupplement(message.id, { status: 'received' }, conversationId)
       }
       if (event.subtype === 'supplement_ready' && conversationId && event.runId)
-        store.setSupplementSupported(event.supplementSupported === true, conversationId)
+        store.setSupplementSupported(
+          event.supplementSupported === true,
+          conversationId,
+          event.supplementViaRestart === true,
+        )
       if (event.subtype === 'init' && event.session_id) {
         store.setSupplementSupported(
           event.supplementSupported === true,
