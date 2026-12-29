@@ -85,7 +85,20 @@ function Shell() {
 }
 
 const find = (selector: string) => container.querySelector<HTMLElement>(selector)!
-const click = async (selector: string) => act(async () => find(selector).click())
+const openList = async () => {
+  await act(async () => find('.cap-select-btn').click())
+  return document.querySelector<HTMLElement>('.cap-select-menu')!
+}
+const click = async (selector: string) => {
+  const parent = selector.startsWith('[data-capability=') ? await openList() : container
+  await act(async () => parent.querySelector<HTMLElement>(selector)!.click())
+}
+const publishingCount = async () => {
+  const menu = await openList()
+  const count = menu.querySelector(badge)?.textContent ?? null
+  await click('.cap-select-btn')
+  return count
+}
 const stage = (n: number) => click(`[data-capability="${promotionStages[n - 1].panelId}"]`)
 const active = () => useTabStore.getState().getActiveTab()
 const badge = '[data-capability="promotion-publish"] [role=status]'
@@ -470,6 +483,8 @@ it('switches the four stages, project navigation and the shared file tree withou
     expect(active()).toBe(editor)
   }
   await stage(4)
+  expect(useUIStore.getState().activePanel).toBe('promotion-publish')
+  act(() => useUIStore.getState().showProjectNav())
   expect(useUIStore.getState().activePanel).toBe('workspace-home')
   await stage(4)
   expect(useUIStore.getState().activePanel).toBe('promotion-publish')
@@ -490,7 +505,7 @@ it('keeps the actionable badge on the unpinned publishing tile and highlights �
   useUIStore.setState({ capabilities: useUIStore.getInitialState().capabilities })
   getSnapshot.mockResolvedValueOnce(snapshot('failed', 'draft'))
   await act(async () => root.render(<Shell />))
-  expect(find(badge)).toBeNull()
+  expect(await publishingCount()).toBeNull()
   await click('.activity-all')
   expect(
     document.querySelector('.activity-popup [data-capability="promotion-publish"] [role=status]')
@@ -522,7 +537,7 @@ it('counts only actionable article executions, updates from WebAffair and opens 
   result.data.affairs.push({ ...record('failed'), kind: 'generic' })
   getSnapshot.mockResolvedValueOnce(result)
   await act(async () => root.render(<Shell />))
-  expect(find(badge).textContent).toBe('4')
+  expect(await publishingCount()).toBe('4')
   await click(entry)
   await stage(4)
   expect(find('.promotion-sidebar .sidebar-header').textContent).toContain('待我处理 4')
@@ -537,16 +552,16 @@ it('counts only actionable article executions, updates from WebAffair and opens 
   expect(find('[aria-label="选择 Markdown"]')).toBeTruthy()
   getSnapshot.mockResolvedValueOnce(snapshot('published'))
   await act(async () => changed())
-  expect(find(badge)).toBeNull()
+  expect(await publishingCount()).toBeNull()
   expect(find('.article-publishing-history-row').textContent).toContain('已发布')
   getSnapshot.mockRejectedValueOnce(new Error('记录不可读'))
   await act(async () => changed())
-  expect(find(badge)).toBeNull()
+  expect(await publishingCount()).toBeNull()
   expect(find('.promotion-sidebar').textContent).not.toContain('无待处理')
   expect(find('.article-publishing-error').textContent).toContain('记录不可读')
   getSnapshot.mockResolvedValueOnce(snapshot('interrupted'))
   await click('.article-publishing-error button')
-  expect(find(badge).textContent).toBe('1')
+  expect(await publishingCount()).toBe('1')
   expect(find('.article-publishing-error')).toBeNull()
 })
 
@@ -568,7 +583,7 @@ it('drops out-of-order changes and late results from the previous workspace', as
   await act(async () => root.render(<Shell />))
   await act(async () => changed())
   await act(async () => late(snapshot('published')))
-  expect(find(badge).textContent).toBe('1')
+  expect(await publishingCount()).toBe('1')
   const request = changed()
   const next = localWorkspaceRef('/other')
   await act(async () => {
@@ -580,7 +595,7 @@ it('drops out-of-order changes and late results from the previous workspace', as
     old(snapshot('failed', 'interrupted'))
     await request
   })
-  expect(find(badge)).toBeNull()
+  expect(await publishingCount()).toBeNull()
 })
 
 async function enterTopics() {

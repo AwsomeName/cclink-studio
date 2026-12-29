@@ -2,6 +2,7 @@
 import { rmSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 
 const { runDir, home, launch, stop } = createViewSmokeRuntime(import.meta.url)
@@ -51,18 +52,6 @@ async function runCheck(name, fn) {
     pass(name, detail)
   } catch (error) {
     fail(name, error)
-  }
-}
-
-async function clickByTitle(page, title) {
-  await page.locator(`[title="${title}"]`).first().click()
-}
-
-async function ensureSidebarVisible(page) {
-  const expandButton = page.locator('[title="展开项目导览"]').first()
-  if ((await expandButton.count()) > 0) {
-    await expandButton.click()
-    await page.waitForTimeout(350)
   }
 }
 
@@ -207,8 +196,8 @@ async function main() {
   })
 
   await runCheck('restored file tree is usable without manual project open', async () => {
-    await ensureSidebarVisible(pageRef)
-    await clickByTitle(pageRef, '文件')
+    const files = await sidebarEntry(pageRef, '文件')
+    await files.click()
     const fileItem = pageRef.locator('.file-tree-item.file', { hasText: 'restored.md' }).first()
     await fileItem.waitFor({ timeout: 10_000 })
     await fileItem.evaluate((element) => element.click())

@@ -55,7 +55,7 @@ describe.each([
   ['agy', 'agy', 'local-agy'],
 ] as const)('%s managed authorization', (label, agentBackend, type) => {
   let root: string, bridge: AgentBridge, host: McpToolHost, port: number, manager: PermissionManager
-  const prompt = vi.fn(async () => false)
+  const prompt = vi.fn<PermissionManager['requestConfirmation']>(async () => false)
   const ref = { scope: 'project', taskId: 'task', stepId: 's1' } as const
   const id = 'bot-worker-' + randomUUID()
   let mode: 'readonly' | 'inplace-locked'
@@ -67,6 +67,9 @@ describe.each([
     const window = { isDestroyed: () => false, webContents: { send: vi.fn() } } as never
     manager = new PermissionManager(window)
     vi.spyOn(manager, 'requestConfirmation').mockImplementation(prompt)
+    vi.spyOn(manager, 'requestCommandDecision').mockImplementation(async (input) =>
+      (await prompt(input)) ? 'approved' : 'denied',
+    )
     host = new McpToolHost(manager)
     host.registerModule({
       name: 'fixture',

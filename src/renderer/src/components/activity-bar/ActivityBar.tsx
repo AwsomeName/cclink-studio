@@ -257,7 +257,7 @@ function ProjectActivities(): React.ReactElement {
         activeTab.workspaceRef?.kind === 'local' &&
         activeTab.workspaceRef.path === activeRef.path
       )
-        useUIStore.getState().showPanel(id)
+        useUIStore.getState().showPanel(id, 'user')
       else openVideo(activeRef.path)
       return
     }
@@ -272,7 +272,7 @@ function ProjectActivities(): React.ReactElement {
     }
     if (agentPanelMode === 'center') setAgentPanelMode('right', 'user')
     if (id === 'files') return showProjectFiles()
-    useUIStore.getState().showPanel(id)
+    useUIStore.getState().showPanel(id, 'user')
     if (
       id === 'handoffs' &&
       activeRef.kind === 'local' &&

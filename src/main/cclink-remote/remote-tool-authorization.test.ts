@@ -676,11 +676,17 @@ describe('remote tools use the Studio authorization broker', () => {
   })
 })
 
-it.each(['full', 'strict'] as const)(
-  'applies %s policy to a remote terminal read',
-  async (mode) => {
+it.each([
+  ['full', 'denied', true],
+  ['strict', 'denied', false],
+  ['strict', 'approved', true],
+  ['strict', 'timeout', false],
+  ['strict', 'cancelled', false],
+] as const)(
+  'applies %s policy to a remote terminal read with %s decision',
+  async (mode, decision, approved) => {
     const { handle, runId, send, permissions } = await setup(mode, true)
-    const prompt = vi.spyOn(permissions, 'requestConfirmation').mockResolvedValue(false)
+    const prompt = vi.spyOn(permissions, 'requestCommandDecision').mockResolvedValue(decision)
     const check = {
       ...createCclinkEnvelope('terminal_read_check', { request_id: runId }),
       session_id: 'session',
@@ -690,13 +696,14 @@ it.each(['full', 'strict'] as const)(
       call_id: 'c'.repeat(36),
     }
     await handle(check)
-    expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ approved: mode === 'full' })
+    expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ approved })
     if (mode === 'strict')
       expect(prompt).toHaveBeenCalledWith(
         expect.objectContaining({
           conversationId: expect.stringContaining('session'),
           allowAlways: false,
         }),
+        expect.any(AbortSignal),
       )
     else expect(prompt).not.toHaveBeenCalled()
   },
@@ -750,7 +757,7 @@ if (process.env.CCLINK_AGENT_TEST_ROOT) {
               workspaceId,
             },
           )
-          const prompt = vi.spyOn(permissions, 'requestConfirmation').mockResolvedValue(false)
+          const prompt = vi.spyOn(permissions, 'requestCommandDecision').mockResolvedValue('denied')
           return {
             message: send.mock.calls[0][1],
             async check(payload: Record<string, unknown>) {
