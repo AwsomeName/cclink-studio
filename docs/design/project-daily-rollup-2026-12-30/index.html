@@ -1482,7 +1482,7 @@
         <textarea class="rules-editor" id="rulesTextarea"># 生成规则.md
 
 ## 1. 分组与排序
-- 第一组：核心产品研发（CCLink Studio、CCLink 业务云）
+- 第一组：核心产品研发（CCLink Studio、示例业务服务）
 - 第二组：硬件与穿戴（CCLink AIR 轻量眼镜）
 - 无法归属到现有项目的汇报，统一放入末尾「待归类进展」，不得丢弃。
 
@@ -1701,9 +1701,9 @@
       targetSection: '核心产品研发 · CCLink Studio',
     },
     {
-      id: 'cclink-cloud',
-      branch: 'report/cclink-cloud',
-      name: 'CCLink 业务云',
+      id: 'example-business-service',
+      branch: 'report/example-business-service',
+      name: '示例业务服务',
       status: '已归档',
       statusKind: 'green',
       reporter: 'mac-mini-build',
@@ -1715,7 +1715,7 @@
       commits: [
         { sha: 'e73b009', title: 'test(auth): 补充 refresh token 网络抖动重试用例' },
       ],
-      targetSection: '核心产品研发 · CCLink 业务云',
+      targetSection: '核心产品研发 · 示例业务服务',
     },
     {
       id: 'cclink-air',
@@ -1841,7 +1841,7 @@
         { cls: 'del', text: '- ## 其他项目' },
         { cls: 'add', text: '+ ## 核心产品研发（按规则置顶）' },
         { cls: 'add', text: '+ | CCLink Studio | 2026-12-30：主进程裸仓直拼… | 推进 ADR 0106 评审与阶段 1 开发 |' },
-        { cls: 'add', text: '+ | CCLink 业务云 | 2026-12-30：补充续期重试单测（尚未切换生产包） | 维持现网稳定 |' },
+        { cls: 'add', text: '+ | 示例业务服务 | 2026-12-30：补充续期重试单测（尚未切换生产包） | 维持现网稳定 |' },
         { cls: 'add', text: '+ ## 硬件与穿戴' },
         { cls: 'add', text: '+ | CCLink AIR | 2026-12-29：Rev.B 镜腿首轮装配 | 周五前锁定公差并小批开模 |' },
       ],
@@ -2057,7 +2057,7 @@
       <div class="entry-block new-today">
         <div class="entry-meta">
           <span>2026-12-30 · 插入式新增</span>
-          <span class="entry-src">report/cclink-cloud</span>
+          <span class="entry-src">report/example-business-service</span>
         </div>
         <div>补充 refresh token 网络抖动重试单测；生产部署未切换统一账号包。</div>
       </div>` : '';
@@ -2069,13 +2069,13 @@
           ${studioNew}
           <div class="entry-block">
             <div style="color:var(--text-secondary);font-size:11.5px">2026-12-29</div>
-            <div>确认项目内 HTML 自定义能力交互原型与 ADR 0102。</div>
+            <div>确认项目内 HTML 自定义能力交互原型与 ADR 0103。</div>
           </div>
         </td>
         <td><div class="editable-cell" ${ce}>1. 确认项目每日汇总线 ADR 0106 与原型；<br/>2. 阶段 1 先落主进程裸仓归档与候选落盘。</div></td>
       </tr>
       <tr>
-        <td><span class="item-name">CCLink 业务云</span><span class="item-sub">cclink-cloud</span></td>
+        <td><span class="item-name">示例业务服务</span><span class="item-sub">example-business-service</span></td>
         <td>
           ${cloudNew}
           <div class="entry-block">
