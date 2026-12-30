@@ -1140,3 +1140,45 @@ it('blocks direct sends, enqueue, supplement and replacement during video revali
     useBoundTab.setState(null, true)
   }
 })
+
+it('keeps the original asset when a queued message is dispatched after switching files', async () => {
+  const { useBoundTab } = await import('./bound-tab-context')
+  const chat = createConversation({ loading: true })
+  chat.runtime.workspaceRef = { kind: 'local', path: '/project' }
+  const { controller, store, agentApi } = createHarness(chat)
+  let file = '宣发素材库/原图.png'
+  useBoundTab.setState(
+    {
+      tabId: 'library',
+      workspacePath: '/project',
+      conversationId: chat.id,
+      current: () => true,
+      phase: 'ready',
+      retry: vi.fn(),
+      assets: () => ({ 相对路径: file, 类型: '图片', 大小: '9 KB' }),
+    },
+    true,
+  )
+  try {
+    await controller.send('整理')
+    const [content] = store.enqueueMessage.mock.calls[0]
+    const item = {
+      id: 'queued-1',
+      createdAt: 1,
+      content,
+      contextKey: conversationQueueContextKey(chat),
+      mountedResources: [],
+      pendingImages: [],
+    }
+    chat.queuedMessages = [item]
+    chat.loading = false
+    file = '宣发素材库/新图.png'
+    await controller.sendQueued(item)
+    const message = agentApi.sendMessage.mock.calls[0][1].message
+    expect(message.match(/素材库上下文/g)).toHaveLength(1)
+    expect(message).toContain('原图.png')
+    expect(message).not.toContain('新图.png')
+  } finally {
+    useBoundTab.setState(null, true)
+  }
+})

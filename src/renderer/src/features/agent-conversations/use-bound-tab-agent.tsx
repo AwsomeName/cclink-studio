@@ -3,7 +3,8 @@ import {
   getWorkspaceStateOwnerKey,
   useWorkspacePersistenceStore,
 } from '../../utils/workspace-state'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { boundConversationId } from '../../utils/conversation-workspace'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
 import { reloadSavedConversations, useAgentStore } from '../../stores/agent-store'
@@ -30,6 +31,12 @@ import {
 } from './project-conversations'
 
 function kindOf(tab?: Tab) {
+  if (
+    tab?.type === 'promotion' &&
+    tab.promotionStage === 'assets' &&
+    tab.workspaceRef?.kind === 'local'
+  )
+    return '素材库'
   if (tab?.type === 'promotion' && tab.writing) return '稿件'
   if (
     tab?.type === 'media-production' &&
@@ -111,6 +118,37 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
   }, [workspace, generation, committing, tabId, type, kind, ownsSession, hosting])
 }
 
+export function useBoundProjectId(
+  ref: WorkspaceRef,
+  kind: 'frontend' | 'backend' | 'assets' | undefined,
+) {
+  const [state, set] = useState<{ key: string; id?: string; error?: string }>()
+  const [attempt, retry] = useState(0)
+  const reload = useCallback(() => retry((n) => n + 1), [])
+  const key = JSON.stringify([kind, workspaceRefKey(ref), attempt])
+  useLayoutEffect(() => {
+    if (!kind) return
+    let live = true
+    void boundConversationId(ref, kind, kind).then(
+      (id) => {
+        if (live) set({ key, id })
+      },
+      () => {
+        if (live) set({ key, error: '专属会话标识生成失败' })
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [key, kind, ref])
+  const match = state?.key === key ? state : undefined
+  return {
+    id: match?.id,
+    error: match?.error,
+    pending: !match,
+    reload: match?.error ? reload : undefined,
+  }
+}
 const restoring = new Map<string, Promise<void>>()
 interface Options {
   ref?: WorkspaceRef
@@ -121,6 +159,7 @@ interface Options {
   reload?: () => void
   pending?: boolean
   contextHeader?: Binding['contextHeader']
+  assets?: Binding['assets']
   hosting?: Binding['hosting']
   video?: () => VideoContext | undefined
 }
@@ -132,6 +171,7 @@ export function useBoundTabAgent({
   error,
   reload,
   video,
+  assets,
   hosting,
   contextHeader,
   pending,
@@ -172,6 +212,7 @@ export function useBoundTabAgent({
         error: undefined,
         video: undefined,
         hosting: undefined,
+        assets: undefined,
       })
     }
     const base = {
@@ -181,6 +222,7 @@ export function useBoundTabAgent({
       workspacePath: ref.path,
       current,
       hosting,
+      assets,
       contextHeader,
       retry: () => {
         if (current()) {
@@ -242,7 +284,7 @@ export function useBoundTabAgent({
         await pending
       }
       if (!current() || interrupted.current) return
-      if ((!chat || video) && useAgentStore.getState().conversations[id]?.title !== title)
+      if ((!chat || video || assets) && useAgentStore.getState().conversations[id]?.title !== title)
         agent.renameConversation(id, title)
       if (!current() || interrupted.current) return
       if (!selectProjectConversation(ref, undefined, id)) throw Error('未能恢复专属会话')
@@ -267,6 +309,7 @@ export function useBoundTabAgent({
     error,
     reload,
     video,
+    assets,
     hosting,
     contextHeader,
     pending,

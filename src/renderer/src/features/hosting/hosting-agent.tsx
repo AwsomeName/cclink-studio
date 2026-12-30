@@ -1,5 +1,4 @@
 import { readCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
-import { useCallback, useLayoutEffect, useState } from 'react'
 import { isWorkspaceFile } from '@shared/tab-workspace'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { isRegisteredSite } from '@shared/registered-application'
@@ -9,9 +8,12 @@ import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { isHtmlFilePath } from '../../utils/html-files'
-import { boundConversationId } from '../../utils/conversation-workspace'
 import { selectBrowserTabConversationTask } from '../agent-conversations/browser-task-binding'
-import { useBoundTabAgent, useBoundTabNavigation } from '../agent-conversations/use-bound-tab-agent'
+import {
+  useBoundProjectId,
+  useBoundTabAgent,
+  useBoundTabNavigation,
+} from '../agent-conversations/use-bound-tab-agent'
 import type { HostingContext } from '../agent-conversations/bound-tab-context'
 
 export function frontendTab(tab: Tab, root: string) {
@@ -104,36 +106,14 @@ export function useHostingAgent(
           : undefined
       : undefined
   useBoundTabNavigation(tab, kind)
-  const [state, set] = useState<{ key: string; id?: string; error?: string }>()
-  const [attempt, retry] = useState(0)
-  const reload = useCallback(() => retry((n) => n + 1), [])
-  const key = JSON.stringify([kind, workspaceRefKey(ref), attempt])
-  useLayoutEffect(() => {
-    if (!kind) return
-    let live = true
-    void boundConversationId(ref, kind, kind).then(
-      (id) => {
-        if (live) set({ key, id })
-      },
-      () => {
-        if (live) set({ key, error: '专属会话标识生成失败' })
-      },
-    )
-    return () => {
-      live = false
-    }
-  }, [key, kind, ref])
-  const match = state?.key === key ? state : undefined
+  const identity = useBoundProjectId(ref, kind)
   useBoundTabAgent({
     ref: kind ? ref : undefined,
     tabId: kind ? tab!.id : '',
     title: kind === 'backend' ? '后端托管助手' : '前端托管助手',
-    id: match?.id,
-    error: match?.error,
-    pending: !match,
+    ...identity,
     hosting: readHosting,
     contextHeader: HostingHeader,
-    reload: match?.error ? reload : undefined,
   })
 }
 
