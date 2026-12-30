@@ -1,7 +1,6 @@
 import { phases } from '../cloud-services/deployment-phases'
 import { readLocalServices, useLocalServices } from './local-services'
 import { readCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
-import { useCallback, useLayoutEffect, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { isRegisteredSite } from '@shared/registered-application'
 import type { Tab, ActivityPanel } from '../../types'
