@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from '@shared/windows-platform'
 import { localOrder, type LocalSlot } from '@shared/runtime-order'
 import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useSettingsStore } from '../../stores/settings-store'
@@ -277,6 +278,7 @@ export function HandoffMenu({
       </>
     )
   }
+  const openCodeRow = canHandoff(c) && <div className="handoff-row">{slot('opencode', null)}</div>
   return (
     <div className="handoff" ref={root}>
       <header>
@@ -330,6 +332,7 @@ export function HandoffMenu({
         )}
         {view === 'main' && (
           <section>
+            {isWindowsPlatform() && openCodeRow}
             <RuntimeOrderList<LocalSlot>
               caption="可切换算力位"
               order={order}
@@ -377,7 +380,7 @@ export function HandoffMenu({
         {view === 'main' && (
           <>
             <section>
-              {canHandoff(c) && <div className="handoff-row">{slot('opencode', null)}</div>}
+              {!isWindowsPlatform() && openCodeRow}
               {c.handoff?.pending ? (
                 <button onClick={() => changeHandoff(id, { pending: undefined })}>
                   取消预定交接

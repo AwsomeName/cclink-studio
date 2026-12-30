@@ -18,6 +18,7 @@ import { createRuntimeState } from './runtime/app-runtime'
 import { bootstrapRuntime, rebuildRuntime } from './runtime/bootstrap-runtime'
 import { shutdownRuntime } from './runtime/shutdown-runtime'
 import { configureFixedUserDataPath, resolveMainUserDataOverride } from './runtime/user-data-path'
+import { ensureWindowsKnownFolders } from './runtime/windows-known-folders'
 import { parseBrowserAuthChildOptions } from './browser/browser-auth-contract'
 import { configureBrowserAuthChildApp, runBrowserAuthChild } from './browser/browser-auth-child'
 import { parseCleanBrowserChildOptions } from './browser/clean-browser-contract'
@@ -97,8 +98,8 @@ function startMainApplication(): void {
   let check: ReturnType<typeof preparePackagedCheck>
   try {
     check = preparePackagedCheck(app.isPackaged)
-  } catch {
-    console.error('Invalid packaged check environment')
+  } catch (error) {
+    console.error('Invalid packaged check environment', error)
     app.exit(1)
     return
   }
@@ -108,6 +109,7 @@ function startMainApplication(): void {
     app.setAppLogsPath(check.home)
     app.setPath('downloads', check.home)
   }
+  ensureWindowsKnownFolders(app)
   configureFixedUserDataPath(app, resolveMainUserDataOverride(app.isPackaged))
   if (!ensureSingleInstance(app)) return
   initWorkspaceSwitchTrace({ userDataPath: app.getPath('userData'), appVersion: app.getVersion() })

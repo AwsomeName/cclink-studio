@@ -123,6 +123,10 @@ mac:
       to: agent-host/chatcc-file-atomic
 win:
   icon: resources/icon.png
+  # OpenCode 官方程序随包提供，由 scripts/package-windows.mjs 下载并核对。
+  extraResources:
+    - from: dist/windows-opencode/${arch}
+      to: opencode
   executableName: cclink-studio
   target:
     - target: nsis

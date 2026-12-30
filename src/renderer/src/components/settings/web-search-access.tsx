@@ -11,7 +11,7 @@ import {
 import { Toggle } from '../common/Toggle'
 
 const ROWS: Array<{ key: keyof WebSearchBackendAccess; label: string; note: string }> = [
-  { key: 'codex', label: 'Codex', note: '默认 Agent。Codex 自带搜索保持关闭，改用这两个工具。' },
+  { key: 'codex', label: 'Codex', note: 'Codex 自带搜索保持关闭，改用这两个工具。' },
   {
     key: 'claudeCode',
     label: 'Claude Code',

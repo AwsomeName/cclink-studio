@@ -1,3 +1,4 @@
+import { firstWindowsBinding } from '../runtime-components/windows-opencode'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   consumers,
@@ -486,7 +487,12 @@ export class ModelConnections {
     let resetSearch =
       !!target.bindings.search && (input.action === 'replace' || input.action === 'remove')
     if (input.action === 'rename') target.label = input.label
-    if (input.action === 'add') items.push(target)
+    if (input.action === 'add') {
+      const first = firstWindowsBinding(items, verifiedModels, randomUUID())
+      if (first && providerConsumers[target.provider].includes('opencode'))
+        target.bindings.opencode = first
+      items.push(target)
+    }
     if (input.action === 'remove') items.splice(items.indexOf(target), 1)
     if (input.action === 'bind' || input.action === 'unlink') {
       if (input.action === 'unlink' && !target.bindings[input.consumer])

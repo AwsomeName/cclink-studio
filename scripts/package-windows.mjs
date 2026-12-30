@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { hashFile, prepareWindowsOpenCode } from './windows-opencode.mjs'
 import { createBuildProvenance, verifyBuildProvenance } from './source-fingerprint.mjs'
 
 if (process.argv.slice(2).some((arg) => !['--', '--help', '-h'].includes(arg))) {
@@ -35,6 +36,7 @@ const metadata = JSON.parse(readFileSync('package.json', 'utf8'))
 const output = join(root, 'dist', 'windows')
 rmSync(join(root, 'out'), { recursive: true, force: true })
 rmSync(output, { recursive: true, force: true })
+const openCode = await prepareWindowsOpenCode(root)
 runPnpm(['build'])
 verifyBuildProvenance(provenance)
 writeFileSync('out/build-provenance.json', `${JSON.stringify(provenance, null, 2)}\n`)
@@ -55,6 +57,8 @@ const resources = join(appDir, 'resources')
 for (const forbidden of ['agent-runtime', 'update-helper']) {
   if (existsSync(join(resources, forbidden))) throw new Error(`Windows 包不应携带 ${forbidden}`)
 }
+if (hashFile(join(resources, 'opencode', 'opencode.exe')) !== openCode.binary)
+  throw new Error('安装包内的 OpenCode 缺失或校验不符')
 // 用目标 Electron 读取 ASAR 并加载原生模块，防止只生成一个无法启动的 EXE。
 const inspected = JSON.parse(
   execFileSync(

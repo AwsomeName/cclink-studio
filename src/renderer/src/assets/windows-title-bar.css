@@ -1,0 +1,16 @@
+/*
+ * 给 Windows 右上角的最小化、最大化、关闭按钮让出位置。
+ * 没有系统按钮覆盖页面时（如 macOS），env() 取回退值，计算结果与原样式相同。
+ */
+:root {
+  --window-buttons-width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+
+.app-topbar-right {
+  padding-right: calc(12px + var(--window-buttons-width));
+}
+
+.auxiliary-browser-titlebar {
+  padding-left: max(10px, calc(78px - var(--window-buttons-width)));
+  padding-right: calc(10px + var(--window-buttons-width));
+}

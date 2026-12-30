@@ -1,6 +1,17 @@
+import { bundledOpenCode, windowsReleases } from './windows-opencode'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  statfs,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -23,7 +34,12 @@ export const macReleases = [
     binary: '99a61f3dac81fe531319c2f9212927d53d52d69cf7d70993a1aed650a9587bae',
   },
 ]
-export const releases = process.platform === 'darwin' && process.arch === 'arm64' ? macReleases : []
+const windows = process.platform === 'win32'
+export const releases = windows
+  ? windowsReleases
+  : process.platform === 'darwin' && process.arch === 'arm64'
+    ? macReleases
+    : []
 type Release = (typeof releases)[number]
 type Progress = (phase: string, percent?: number) => void
 
@@ -32,14 +48,21 @@ export async function verifyBinary(path: string, entry: Release) {
   for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 }))
     hash.update(chunk)
   if (hash.digest('hex') !== entry.binary) throw Error('OpenCode 程序校验失败，请重新安装')
+  if (windows) return
   await execute('/usr/bin/codesign', ['--verify', '--strict', path], { timeout: 15000 })
 }
 
 export async function activeRelease(root: string) {
+  if (windows)
+    return access(bundledOpenCode()).then(
+      () => releases[0],
+      () => undefined,
+    )
   const version = await readFile(join(root, 'active'), 'utf8').catch(() => '')
   return releases.find((entry) => entry.version === version)
 }
-export const program = (root: string, entry: Release) => join(root, entry.version, 'opencode')
+export const program = (root: string, entry: Release) =>
+  windows ? bundledOpenCode() : join(root, entry.version, 'opencode')
 
 async function download(entry: Release, path: string, signal: AbortSignal, progress: Progress) {
   const url =
@@ -93,6 +116,7 @@ export async function installOpenCode(
   signal: AbortSignal,
   progress: Progress,
 ) {
+  if (windows) throw Error('内置 OpenCode 缺失或损坏，请重新安装 Studio')
   await mkdir(root, { recursive: true, mode: 0o700 })
   const space = await statfs(root)
   if (space.bavail * space.bsize < entry.size + 600 * 1024 ** 2)

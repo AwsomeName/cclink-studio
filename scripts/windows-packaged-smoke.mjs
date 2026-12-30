@@ -51,6 +51,49 @@ try {
   }
   const result = await checkPackage(executable, evidence)
   for (const name of result.checks) pass(name)
+  if (testInstallation) {
+    // Real official CLIs in a temporary npm prefix. No login and no model call.
+    const prefix = join(temporary, 'npm')
+    await mkdir(prefix)
+    const vitest = resolve(import.meta.dirname, '../node_modules/vitest/vitest.mjs')
+    const runTests = async (file, env) => {
+      const { stdout } = await execFileAsync(process.execPath, [vitest, 'run', file], {
+        cwd: resolve(import.meta.dirname, '..'),
+        timeout: 180_000,
+        env: { ...process.env, ...env },
+      }).catch((error) => {
+        throw new Error(`${file} failed:\n` + error.stdout + error.stderr)
+      })
+      console.log(stdout)
+      assert.doesNotMatch(stdout, /skipped/)
+    }
+    // The installed OpenCode, a local fixture for the DeepSeek answers, no key and no model call.
+    await runTests('src/main/runtime-components/windows-opencode', {
+      CCLINK_WINDOWS_RESOURCES: join(appDir, 'resources'),
+    })
+    pass('bundled OpenCode answers and runs a command after one DeepSeek key is saved')
+    await execFileAsync(
+      'cmd.exe',
+      [
+        '/d',
+        '/c',
+        'npm',
+        'install',
+        '-g',
+        '--prefix',
+        prefix,
+        '@openai/codex',
+        '@anthropic-ai/claude-code',
+      ],
+      { timeout: 240_000 },
+    )
+    await runTests('src/main/agent-core/runtime/windows-agent-cli', {
+      PATH: prefix + ';' + process.env.PATH,
+      CCLINK_WINDOWS_CLI_PREFIX: prefix,
+      CODEX_HOME: await mkdtemp(join(temporary, 'codex-home-')),
+    })
+    pass('real Codex and Claude Code are found, start and stop with a personal space')
+  }
   report.status = 'pass'
 } catch (error) {
   report.status = 'fail'

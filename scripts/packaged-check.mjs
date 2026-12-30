@@ -65,7 +65,7 @@ export async function checkPackage(executable, evidence, model) {
       assert.equal(wav.toString('ascii', 0, 4), 'RIFF')
       assert(result.firstClipDuration > 0 && wav.subarray(44).some((byte) => byte !== 0))
     } else {
-      assert.equal(result.checks.length, 4)
+      assert.equal(result.checks.length, 5)
       assert.equal(
         (await readFile(join(home, 'workspace', 'pty-result.txt'), 'utf8')).trim(),
         'cclink-windows-pty',
@@ -80,6 +80,8 @@ export async function checkPackage(executable, evidence, model) {
       : ['workbench.png', 'browser.png']) {
       await copyFile(join(root, name), join(evidence, name))
     }
+    if (process.platform === 'win32')
+      await copyFile(join(root, 'window.png'), join(evidence, 'window.png')).catch(() => {})
     return result
   } finally {
     clearTimeout(timer)

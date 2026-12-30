@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { windowsClaudeCandidates } from '../agent-core/runtime/windows-agent-cli'
 
 const execFileAsync = promisify(execFile)
 
@@ -14,12 +15,15 @@ export interface ClaudeCodeStatus {
   error?: string
 }
 
-const KNOWN_CLAUDE_PATHS = [
-  '/opt/homebrew/bin/claude',
-  '/usr/local/bin/claude',
-  `${homedir()}/.local/bin/claude`,
-  `${homedir()}/.npm-global/bin/claude`,
-]
+const KNOWN_CLAUDE_PATHS =
+  process.platform === 'win32'
+    ? windowsClaudeCandidates(homedir())
+    : [
+        '/opt/homebrew/bin/claude',
+        '/usr/local/bin/claude',
+        `${homedir()}/.local/bin/claude`,
+        `${homedir()}/.npm-global/bin/claude`,
+      ]
 
 function expandHome(path: string): string {
   if (path === '~') return homedir()
@@ -37,6 +41,8 @@ async function canExecute(path: string): Promise<boolean> {
 }
 
 async function findWithShell(): Promise<string | null> {
+  // Windows 的 PATH 已包含在候选路径里，也没有 zsh。
+  if (process.platform === 'win32') return null
   try {
     const { stdout } = await execFileAsync('/bin/zsh', ['-lc', 'command -v claude'], {
       timeout: 5000,

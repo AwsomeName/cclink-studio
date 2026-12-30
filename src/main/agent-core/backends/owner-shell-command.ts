@@ -1,5 +1,6 @@
 import { guardAgentCommand } from '../tools/space-source-protection'
 import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
+import { killWindowsProcessTree } from '../runtime/windows-agent-cli'
 import { spawn } from 'node:child_process'
 
 /** ADR 0055: a full-access Bot command runs like one typed into the user's own terminal. */
@@ -9,7 +10,14 @@ export const OWNER_SHELL_OUTPUT_BYTES = 262_144
 /** Same shell and flags as the Studio terminal: zsh opens as login + interactive. */
 export function ownerShellArgv(command: string, env: NodeJS.ProcessEnv = process.env): string[] {
   if (process.platform === 'win32')
-    return ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
+    return [
+      'powershell.exe',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      // 中文 Windows 默认输出 GBK，统一成 UTF-8，否则中文结果会乱码。
+      '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);' + command,
+    ]
   const shell = env.SHELL || '/bin/zsh'
   return [shell, ...(/(^|\/)zsh$/.test(shell) ? ['-l', '-i'] : ['-l']), '-c', command]
 }
@@ -44,6 +52,7 @@ export function runOwnerArgv(
       cwd,
       env,
       detached: process.platform !== 'win32',
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const stdout: Buffer[] = []
@@ -66,7 +75,7 @@ export function runOwnerArgv(
     const killGroup = () => {
       if (!child.pid) return
       try {
-        if (process.platform === 'win32') child.kill('SIGKILL')
+        if (process.platform === 'win32') killWindowsProcessTree(child)
         else process.kill(-child.pid, 'SIGKILL')
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure ??= error as Error

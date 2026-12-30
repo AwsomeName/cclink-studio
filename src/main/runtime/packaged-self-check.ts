@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { app, webContents, type WebContents } from 'electron'
+import { app, desktopCapturer, webContents, type WebContents } from 'electron'
 import type { Page } from 'playwright-core'
 import { PlaywrightViewConnection } from '../playwright/playwright-view-connection'
 import type { CclinkStudioRuntimeState } from './app-runtime'
@@ -206,6 +206,34 @@ async function checkWindows(
   const checks = ['installed application starts without login using isolated userData']
   await page.screenshot({ path: join(evidence, 'workbench.png') })
   await page.locator('.project-strip-item.active').first().waitFor()
+  const controls = await page.evaluate(() => {
+    const overlay = (
+      navigator as Navigator & {
+        windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect }
+      }
+    ).windowControlsOverlay
+    const buttons = [...document.querySelectorAll('.app-topbar-right button')]
+    return {
+      visible: overlay?.visible,
+      left: overlay?.getTitlebarAreaRect().right ?? 0,
+      width: window.innerWidth,
+      right: Math.max(...buttons.map((button) => button.getBoundingClientRect().right)),
+    }
+  })
+  assert(controls.visible, 'Native window buttons must be visible')
+  assert(controls.width - controls.left > 60, JSON.stringify(controls))
+  assert(
+    controls.right <= controls.left,
+    'Top bar overlaps window buttons: ' + JSON.stringify(controls),
+  )
+  checks.push('native window buttons are visible and do not cover the top bar')
+  // Page screenshots omit native buttons; keep a real window capture as evidence.
+  const sources = await desktopCapturer.getSources({
+    types: ['window'],
+    thumbnailSize: { width: 1600, height: 1000 },
+  })
+  const own = sources.find((source) => source.id === runtime.mainWindow?.getMediaSourceId())
+  if (own) await writeFile(join(evidence, 'window.png'), own.thumbnail.toPNG())
   const file = join(workspace, 'windows-smoke.md')
   const fileResult = await page.evaluate(
     async ({ workspace, file }) => {
