@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { focusedWorkbenchViewport } from '@shared/workbench-viewport'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkbenchWindowStore } from '../../stores/workbench-window-store'
@@ -30,6 +31,7 @@ vi.mock('./WorkbenchAgentConversation', () => ({
 let session: ProjectSession
 let host: HTMLElement
 let root: ReturnType<typeof createRoot>
+const savedUI = useUIStore.getState()
 const savedWorkspace = useWorkspaceStore.getState()
 const savedTabs = useTabStore.getState()
 const savedWindows = useWorkbenchWindowStore.getState()
@@ -112,6 +114,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   cancelImageImport('local:chat')
+  useUIStore.setState(savedUI, true)
   useWorkspaceStore.setState(savedWorkspace, true)
   useTabStore.setState(savedTabs, true)
   useWorkbenchWindowStore.setState(savedWindows, true)
@@ -297,3 +300,29 @@ it.each([remote, { kind: 'local' as const, path: '/repo' }])(
     expect(launch.nextElementSibling?.className).toBe('tab-strip-plus')
   },
 )
+
+it('reveals a focused asset tab and leaves the session list on a tab strip click', async () => {
+  const workspaceRef = { kind: 'local' as const, path: '/repo' }
+  const editor = { ...file, workspaceRef, tabScope: undefined }
+  const assets: Tab = {
+    ...editor,
+    id: 'assets',
+    title: '素材库',
+    type: 'promotion',
+    promotionStage: 'assets',
+    workbenchLayout: 'focus',
+  }
+  useWorkspaceStore.setState({ activeWorkspaceRef: workspaceRef })
+  useTabStore.setState({ tabs: [editor, assets], activeTabId: editor.id, tabScope: undefined })
+  useUIStore.setState({ agentPanelMode: 'hidden', agentContentMode: 'list' })
+  await act(async () => root.render(<Workbench />))
+  expect(useUIStore.getState().agentPanelMode).toBe('hidden')
+  await act(async () =>
+    host.querySelector<HTMLElement>('[data-workbench-tab-id="assets"]')!.click(),
+  )
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    id: assets.id,
+    workbenchLayout: 'standard',
+  })
+  expect(useUIStore.getState()).toMatchObject({ agentPanelMode: 'right', agentContentMode: 'chat' })
+})
