@@ -736,6 +736,36 @@ it('queues save behind a scan without blocking typing or re-rendering the sideba
   await press('取消')
 })
 
+it('rebases continued typing on the saved hash and still detects a subsequent external write', async () => {
+  await beginDraft()
+  const release = pauseScan()
+  const store = assetProjection.getStore(workspace)
+  await act(async () => {
+    void store.getState().run({ action: 'scan' }, true)
+  })
+  await press('保存文档')
+  await fill('.pa-doc textarea', '保存后继续输入')
+  const savedHash = 'b'.repeat(64)
+  promotionAssets.mockResolvedValueOnce({ success: true, warnings: [], savedHash })
+  readTextDocument.mockResolvedValue({ content: '不能丢', hash: savedHash })
+  await release()
+  expect(promotionAssets.mock.calls[2][0].command).toMatchObject({
+    action: 'save',
+    content: '不能丢',
+    expectedHash: 'a'.repeat(64),
+  })
+  expect(draft().value).toBe('保存后继续输入')
+  expect(find('.pa-doc [role=alert]')).toBeNull()
+  expect(find('.pa-doc .pa-primary').hasAttribute('disabled')).toBe(false)
+  expect(store.getState().drafts.get(store.getState().file!.path)?.expectedHash).toBe(savedHash)
+  readTextDocument.mockResolvedValue({ content: '外部修改', hash: 'c'.repeat(64) })
+  await click('.pa-side [aria-label="刷新素材库"]')
+  expect(find('.pa-doc [role=alert]').textContent).toContain('已变化')
+  expect(find('.pa-doc .pa-primary').hasAttribute('disabled')).toBe(true)
+  expect(draft().value).toBe('保存后继续输入')
+  await press('取消')
+})
+
 it('queues picker results and selects the actual copy instead of a concurrent addition', async () => {
   await mount()
   await choose('流程.gif')

@@ -218,16 +218,17 @@ function createLibrary(
             const result = await request(command)
             if (!current()) return false
             imported = result.importedPaths?.[0]
-            if (
-              path &&
-              draft &&
-              get().drafts.get(path) === draft &&
-              (result.trashed ||
-                (command.action === 'save' &&
-                  draft.content === command.content &&
-                  draft.expectedHash === command.expectedHash))
-            )
-              get().edit(path)
+            if (path && draft && get().drafts.get(path) === draft) {
+              if (result.trashed) get().edit(path)
+              else if (command.action === 'save' && draft.expectedHash === command.expectedHash) {
+                if (draft.content === command.content) get().edit(path)
+                else if (result.savedHash) {
+                  // Keystrokes while waiting for a scan belong on top of the saved snapshot.
+                  get().edit(path, { ...draft, expectedHash: result.savedHash })
+                  if (get().file?.path === path) set((s) => ({ refreshId: s.refreshId + 1 }))
+                }
+              }
+            }
             set({ error: result.warnings.join('\n') })
           } catch (error) {
             if (current()) set({ error: message(error) })

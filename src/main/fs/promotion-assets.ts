@@ -173,8 +173,9 @@ export async function runPromotionAssets(
       const path = await file(folder, name)
       // Preserve the exact Markdown. This document does not own a sibling .assets manifest.
       const result = await fs.saveTaskMarkdown(path, content, hash)
-      if (result.status === 'conflict')
+      if (result.status === 'conflict' || result.snapshot.content !== content)
         throw Error('文档已在其他位置修改，请保留草稿并刷新后核对。')
+      return { savedHash: result.snapshot.hash }
     }
     async function mutate(cmd: Exclude<Command, { action: 'scan' }>) {
       current()

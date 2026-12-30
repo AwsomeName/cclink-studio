@@ -302,7 +302,11 @@ it('requires a native grant before initializing the root and guards every root m
     expectedHash: (await files.readTextDocument(file.path)).hash,
     content: 'after',
   } as const
-  expect((await run(save)).success).toBe(true)
+  const saved = await run(save)
+  expect(saved).toMatchObject({
+    success: true,
+    savedHash: (await files.readTextDocument(file.path)).hash,
+  })
   expect((await run(save)).success).toBe(false)
   expect((await browse())[0].outdated).toBe(false)
   expect((await run({ action: 'trash', ...target })).success).toBe(false)
