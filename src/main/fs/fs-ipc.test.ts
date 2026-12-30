@@ -196,6 +196,24 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     expect(close).toHaveBeenCalledOnce()
     for (const key of events) expect(sender.listenerCount(key)).toBe(0)
   })
+  it('passes optional text limits through the authorized reader and rejects invalid limits', async () => {
+    const sender = createSender()
+    const readTextDocument = vi.fn()
+    registerFsIpc(
+      withAccess({ readTextDocument }) as unknown as FileService,
+      {} as SettingsService,
+      trustedRendererGuard as never,
+    )
+    const read = getHandler('fs:readTextDocument')
+    await read({ sender }, '/project/a.md')
+    expect(readTextDocument).toHaveBeenLastCalledWith('/project/a.md', undefined)
+    await read({ sender }, '/project/a.md', 1024)
+    expect(readTextDocument).toHaveBeenLastCalledWith('/project/a.md', 1024)
+    for (const limit of [-1, 1.2, Infinity, '1024'])
+      expect(() => read({ sender }, '/project/a.md', limit)).toThrow()
+    expect(readTextDocument).toHaveBeenCalledTimes(2)
+  })
+
   it('binds promotion assets to the foreground local workspace receipt before touching files', () => {
     const sender = createSender()
     const fs = withAccess({ getCurrentAccessRoot: vi.fn() }) as unknown as FileService

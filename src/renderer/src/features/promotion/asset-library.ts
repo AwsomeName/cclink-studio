@@ -258,6 +258,12 @@ function createLibrary(
               )?.path
             if (imported) preferred = imported
           }
+          // Remote marks can keep their original revision. Without an mtime, re-read
+          // text on refresh even if its byte count did not change.
+          const unversionedText =
+            ref.kind === 'remote' &&
+            file?.lastModified === undefined &&
+            (file?.kind === 'text' || file?.kind === 'markdown')
           set({
             library,
             missing,
@@ -267,7 +273,10 @@ function createLibrary(
               files[0] ??
               missing[0],
             scanError: result.warnings.join('\n'),
-            refreshId: !automatic && command.action === 'scan' ? refreshId + 1 : refreshId,
+            refreshId:
+              unversionedText || (!automatic && command.action === 'scan')
+                ? refreshId + 1
+                : refreshId,
           })
           return true
         } catch (error) {

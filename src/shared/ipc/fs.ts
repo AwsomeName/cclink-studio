@@ -421,7 +421,7 @@ export interface FsApiContract {
   completeFileRelocation: (operationId: string) => Promise<void>
   listPendingFileRelocations: (workspacePath: string) => Promise<FsFileRelocationJournalEntry[]>
   readFile: (filePath: string) => Promise<FsReadResult>
-  readTextDocument: (filePath: string) => Promise<FsTextDocumentSnapshot>
+  readTextDocument: (filePath: string, maxBytes?: number) => Promise<FsTextDocumentSnapshot>
   renderFile: (filePath: string, options?: FsRenderOptions) => Promise<FsRenderResult>
   /** Gerber/drill zip, BOM, positions and DRC for a `.kicad_pcb`, into a new folder beside it. */
   exportKicadManufacturing: (pcbPath: string) => Promise<KicadExportResult>
@@ -530,7 +530,7 @@ export const fsIpc = {
     'fs:listPendingFileRelocations',
   ),
   readFile: defineIpcCall<[string], FsReadResult>('fs:readFile'),
-  readTextDocument: defineIpcCall<[string], FsTextDocumentSnapshot>('fs:readTextDocument'),
+  readTextDocument: defineIpcCall<[string, number?], FsTextDocumentSnapshot>('fs:readTextDocument'),
   renderFile: defineIpcCall<[string, FsRenderOptions?], FsRenderResult>('fs:renderFile'),
   exportKicadManufacturing: defineIpcCall<[string], KicadExportResult>(
     'fs:exportKicadManufacturing',

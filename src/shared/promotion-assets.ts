@@ -3,6 +3,8 @@ import { fsPathSchema } from './ipc/fs-schema'
 import { fileExtension, fileFormat, isAudioFileExtension } from './file-types'
 import { MAX_PASTE_FILES } from './local-open'
 
+// Keep auto-preview within the existing Markdown save limit, counting bytes on read.
+export const ASSET_TEXT_LIMIT = 1024 * 1024
 export const ASSET_LIBRARY = '宣发素材库'
 export const FEATURE_DOCUMENT = '功能说明.md'
 export const ASSET_METADATA = '.assets-meta.json'
@@ -62,7 +64,7 @@ export const promotionAssetsInputSchema = z.strictObject({
       action: z.literal('save'),
       folder: location,
       name: assetNameSchema.refine((name) => fileExtension(name) === '.md').optional(),
-      content: z.string().max(1024 * 1024),
+      content: z.string().max(ASSET_TEXT_LIMIT),
       expectedHash: z
         .string()
         .regex(/^[a-f0-9]{64}$/)

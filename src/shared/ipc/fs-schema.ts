@@ -9,6 +9,7 @@ export const fsPathSchema = z
   .max(32_768)
   .refine((value) => !value.includes('\0'), 'Path must not contain NUL bytes')
 export const fsWatchIdSchema = z.string().uuid()
+export const fsTextByteLimitSchema = z.number().int().positive().max(MAX_TEXT_BYTES)
 export const fsTextContentSchema = z.string().max(MAX_TEXT_BYTES)
 
 export const PPTX_MAX_FILE_BYTES = 32 * 1024 * 1024

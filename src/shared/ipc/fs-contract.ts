@@ -32,6 +32,7 @@ import {
   fsSearchWorkspaceSchema,
   fsScopedPathSchema,
   fsTextContentSchema,
+  fsTextByteLimitSchema,
   fsWatchIdSchema,
 } from './fs-schema'
 
@@ -142,7 +143,11 @@ export const fsIpcContracts = {
   }),
   listPendingFileRelocations: bindPath(fsIpc.listPendingFileRelocations),
   readFile: bindPath(fsIpc.readFile),
-  readTextDocument: bindPath(fsIpc.readTextDocument),
+  readTextDocument: bindIpcParser(fsIpc.readTextDocument, (args) => {
+    if (args.length !== 1 && args.length !== 2)
+      throw new Error('IPC fs:readTextDocument 需要文件路径和可选读取上限')
+    return ipcArgs(fsPathSchema.parse(args[0]), fsTextByteLimitSchema.optional().parse(args[1]))
+  }),
   renderFile: bindIpcParser(fsIpc.renderFile, (args) => {
     if (args.length !== 1 && args.length !== 2) {
       throw new Error('IPC fs:renderFile 需要文件路径和可选预览参数')

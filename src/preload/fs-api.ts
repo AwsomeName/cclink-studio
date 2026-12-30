@@ -47,7 +47,7 @@ export const fsApi: FsApiContract = {
   listPendingFileRelocations: (workspacePath) =>
     invokeIpcContract(fsIpc.listPendingFileRelocations, workspacePath),
   readFile: (filePath) => invokeIpcContract(fsIpc.readFile, filePath),
-  readTextDocument: (filePath) => invokeIpcContract(fsIpc.readTextDocument, filePath),
+  readTextDocument: (...args) => invokeIpcContract(fsIpc.readTextDocument, ...args),
   renderFile: (filePath, options) => invokeIpcContract(fsIpc.renderFile, filePath, options),
   exportKicadManufacturing: (pcbPath) => invokeIpcContract(fsIpc.exportKicadManufacturing, pcbPath),
   writeFile: (filePath, content) => invokeIpcContract(fsIpc.writeFile, filePath, content),

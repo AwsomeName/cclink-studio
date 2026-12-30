@@ -416,8 +416,8 @@ export function registerFsIpc(
     return fs.readFile(filePath)
   })
 
-  handle(fsIpc.readTextDocument, async (_event, filePath) => {
-    return fs.readTextDocument(filePath)
+  handle(fsIpc.readTextDocument, async (_event, filePath, maxBytes?: number) => {
+    return fs.readTextDocument(filePath, maxBytes)
   })
 
   // 渲染只读文件预览

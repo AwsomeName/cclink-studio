@@ -18,7 +18,11 @@ import { buildAgentConversationWorkspaceSnapshot } from '../agent-conversations/
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { PromotionAssetsInput, PromotionLibrary } from '@shared/promotion-assets'
+import {
+  ASSET_TEXT_LIMIT,
+  type PromotionAssetsInput,
+  type PromotionLibrary,
+} from '@shared/promotion-assets'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
@@ -459,25 +463,39 @@ it('browses remote root files without local binding, mutations or leaked media s
     workspaceId: 'project',
   } as const
   useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+  let modified = 1
   const closeMedia = vi.fn(async () => {})
   const preview = vi.fn(async ({ path }) => ({
     success: true,
     value: path.endsWith('.md')
-      ? { kind: 'text', text: '远程文档', complete: true }
+      ? { kind: 'text', text: '远程文档' + modified, complete: modified === 1 }
       : { kind: 'stream', mediaKind: 'audio', url: 'stream', id: '1' },
   }))
   Object.assign(window.cclinkStudio, {
     remote: {
       closeMedia,
       preview,
+      readFile: async ({ path }: { path: string }) => ({
+        success: true,
+        file: {
+          path,
+          complete: true,
+          content: JSON.stringify({ version: 1, outdated: [{ name: '笔记.md', revision: 'old' }] }),
+        },
+      }),
       getStatus: async () => ({ state: 'online', capabilities: { file: { read: true } } }),
       listFileTree: async ({ path }: { path: string }) => ({
         success: true,
         tree: {
           path,
           type: 'directory',
-          children: (path === ref.path ? ['宣发素材库'] : ['录音.mp3', '笔记.md']).map((name) => ({
+          children: (path === ref.path
+            ? ['宣发素材库']
+            : ['录音.mp3', '笔记.md', '.assets-meta.json']
+          ).map((name) => ({
             name,
+            lastModified: modified,
+            size: 123,
             path: path + '/' + name,
             type: path === ref.path ? 'directory' : 'file',
           })),
@@ -490,7 +508,16 @@ it('browses remote root files without local binding, mutations or leaked media s
   expect(find('.pa-stage audio').getAttribute('src')).toBe('stream')
   await choose('笔记.md')
   expect(closeMedia).toHaveBeenCalledOnce()
-  expect(find('.pa-main').textContent).toContain('远程文档')
+  expect(find('.pa-main').textContent).toContain('远程文档1')
+  const store = assetProjection.getStore(ref)
+  expect(store.getState().file).toMatchObject({ revision: 'old', outdated: true })
+  modified++
+  await act(async () => {
+    await store.getState().run({ action: 'scan' }, true)
+  })
+  expect(store.getState().file).toMatchObject({ revision: 'old', outdated: true })
+  expect(find('.pa-main').textContent).toContain('远程文档2')
+  expect(find('.pa-main').textContent).toContain('仅显示远程文件的部分内容')
   expect(find('.pa-doc .tiptap').getAttribute('contenteditable')).toBe('false')
   await click('.pa-path')
   expect(copy).toHaveBeenCalledWith('宣发素材库/笔记.md')
@@ -743,4 +770,37 @@ it('rescans when all observers disappear and remount before the prior scan compl
   expect(promotionAssets).toHaveBeenCalledTimes(2)
   expect(find('.pa-side').textContent).toContain('流程.gif')
   expect(find('.pa-side').textContent).not.toContain('文档.md')
+})
+
+it('retries a failed preview on manual refresh and leaves unchanged media mounted on automatic scans', async () => {
+  await mount()
+  readTextDocument.mockRejectedValueOnce(Error('无法读取'))
+  await choose('文档.md')
+  expect(find('.pa-stage').textContent).toContain('无法读取')
+  await click('.pa-side [aria-label="刷新素材库"]')
+  expect(find('.pa-stage').textContent).toContain('说明')
+  expect(readTextDocument).toHaveBeenLastCalledWith('/project/宣发素材库/文档.md', ASSET_TEXT_LIMIT)
+  await choose('声音.mp3')
+  const audio = find('audio')
+  expect(audio).toBeTruthy()
+  renderFile.mockClear()
+  await rescan()
+  expect(find('audio')).toBe(audio)
+  expect(renderFile).not.toHaveBeenCalled()
+})
+
+it('uses an information card and native open for oversized text, with no reads or editing', async () => {
+  const data = library()
+  for (const file of data.files!)
+    if (file.kind === 'text' || file.kind === 'markdown') file.size = ASSET_TEXT_LIMIT + 1
+  promotionAssets.mockResolvedValueOnce(response(data))
+  await mount()
+  for (const name of ['文档.md', '说明.txt']) {
+    await choose(name)
+    expect(find('.pa-stage').textContent).toContain('超过自动预览上限')
+    expect(find('.pa-stage').textContent).not.toContain('编辑')
+    await press('用系统应用打开')
+    expect(window.cclinkStudio.fs.openPath).toHaveBeenCalledWith('/project/宣发素材库/' + name)
+  }
+  expect(readTextDocument).not.toHaveBeenCalled()
 })

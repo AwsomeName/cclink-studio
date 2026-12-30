@@ -3,6 +3,7 @@ import { fileExtension } from '@shared/file-types'
 import { normalizeDirectoryPath, resolvePosixPath } from '@shared/markdown-paths'
 import {
   ASSET_LIBRARY,
+  ASSET_TEXT_LIMIT,
   assetKind,
   FEATURE_DOCUMENT,
   libraryPath,
@@ -188,11 +189,13 @@ function Preview(props: ViewerProps) {
   const [result, setResult] = useState<FilePresentation>()
   const [error, setError] = useState('')
   const text = file.kind === 'text' || file.kind === 'markdown'
+  const oversized = text && file.size > ASSET_TEXT_LIMIT
+  const [overLimit, setOverLimit] = useState(oversized)
   const path = file.path
   const isRemote = workspace.kind === 'remote'
   const [remote, setRemote] = useState<ReturnType<typeof remoteFileSource>>()
   useEffect(() => {
-    if (file.kind === 'other') return
+    if (file.kind === 'other' || oversized) return
     let live = true
     let release: (() => void) | undefined
     async function load() {
@@ -215,10 +218,11 @@ function Preview(props: ViewerProps) {
           if (data.complete && data.rendered && !text) {
             setRemote(source)
             setResult(data.rendered)
-          } else setDoc({ text: data.text, partial: !data.complete })
+          } else if (new Blob([data.text]).size > ASSET_TEXT_LIMIT) setOverLimit(true)
+          else setDoc({ text: data.text, partial: !data.complete })
         }
       } else if (text) {
-        const data = await window.cclinkStudio.fs.readTextDocument(path)
+        const data = await window.cclinkStudio.fs.readTextDocument(path, ASSET_TEXT_LIMIT)
         if (live) setDoc({ text: data.content, hash: data.hash })
       }
     }
@@ -229,16 +233,19 @@ function Preview(props: ViewerProps) {
       live = false
       release?.()
     }
-  }, [file.kind, path, workspace, text])
+  }, [file.kind, path, workspace, text, oversized])
   const common = { filePath: path, tabId, workspaceKey: workspaceRefKey(workspace) }
-  if (file.kind === 'other')
+  const limitMessage = '文本超过自动预览上限（' + assetSize(ASSET_TEXT_LIMIT) + '）'
+  if (overLimit && props.state.drafts.has(path))
+    return <DetachedDraft {...props} reason={limitMessage} />
+  if (file.kind === 'other' || overLimit)
     return (
       <div className="pa-empty">
         <strong>{file.name}</strong>
         <p>
           {libraryPath(file)} · {assetSize(file.size)}
         </p>
-        <p>此格式暂不支持预览</p>
+        <p>{overLimit ? limitMessage : '此格式暂不支持预览'}</p>
         {!isRemote && (
           <button
             onClick={() =>
@@ -420,7 +427,13 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
               <DetachedDraft file={file} state={state} reason="原文件已不存在或无法读取" />
             ) : (
               <Preview
-                key={JSON.stringify([file.path, file.revision])}
+                key={JSON.stringify([
+                  file.path,
+                  file.revision,
+                  file.size,
+                  file.lastModified,
+                  state.refreshId,
+                ])}
                 {...{ workspace, file, state, tabId }}
               />
             )}
