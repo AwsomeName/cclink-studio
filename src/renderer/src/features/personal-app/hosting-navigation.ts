@@ -1,3 +1,5 @@
+import { frontendTab } from '../hosting/frontend-tab'
+import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -6,6 +8,7 @@ import type { HostingTarget } from '@shared/backend-hosting'
 export function openHosting(
   root: string,
   target: 'apps' | 'services' | 'cloud' | WorkspaceFrontend | HostingTarget,
+  { autoOpen = true }: { autoOpen?: boolean } = {},
 ) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (ref.kind !== 'local' || ref.path !== root) return
@@ -15,10 +18,26 @@ export function openHosting(
   const backend = target !== 'apps' && !app
   const panel = backend ? 'backend-hosting' : 'frontend-hosting'
   ui.showPanel(panel, 'user')
-  useTabStore.getState().openTab({
+  const store = useTabStore.getState()
+  if (target === 'apps' && autoOpen) {
+    const active = store.getActiveTab()
+    if (active && frontendTab(active, root)) return
+    const existing = store.tabs.find(
+      (t) => t.workspaceRef && t.type !== 'frontend-hosting' && frontendTab(t, root),
+    )
+    if (existing) return void activateOrFocusTab(existing.id)
+  }
+  store.openTab({
+    frontendAutoOpen: target === 'apps' ? autoOpen : undefined,
     workspaceRef: ref,
     type: app ? 'workspace-frontend' : panel,
-    title: app?.name ?? (backend ? '后端' : '前端'),
+    title:
+      app?.name ??
+      (typeof target === 'object' && 'platform' in target && target.platform === 'google-cloud-run'
+        ? '后端 · Google Cloud Run'
+        : backend
+          ? '后端'
+          : '前端'),
     frontendId: app?.id,
     icon: backend ? '☁' : '◫',
     hostingTarget:

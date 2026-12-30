@@ -18,7 +18,8 @@ import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { LocalServicePage } from '../../features/hosting/LocalServicePage'
-import { HostingPage, FrontendTab } from '../../features/personal-app/HostingPage'
+import { FrontendLanding } from '../../features/hosting/FrontendLanding'
+import { FrontendTab } from '../../features/personal-app/HostingPage'
 import { isRegisteredSite } from '@shared/registered-application'
 import { legacyApp } from '../../features/personal-app/hosting-navigation'
 import { CustomHome } from '../../features/personal-app/CustomHome'
@@ -206,7 +207,13 @@ export function WorkbenchContent({
         {!spacePath &&
           activeTab?.type === 'settings' &&
           activeTab.settingsSection === 'personalization' &&
-          activeWorkspaceRef.kind === 'local' && <HostingPage root={activeWorkspaceRef.path} />}
+          activeWorkspaceRef.kind === 'local' && (
+            <FrontendLanding
+              key={workspaceGeneration}
+              tabId={activeTab.id}
+              root={activeWorkspaceRef.path}
+            />
+          )}
         {personalSettings && spacePath && (
           <div
             className="project-home-shell"
@@ -269,11 +276,18 @@ export function WorkbenchContent({
           activeTab.workspaceRef.path === activeWorkspaceRef.path &&
           (activeTab.type === 'backend-hosting' ? (
             <LocalServicePage
+              service={
+                activeTab.hostingTarget?.platform === 'local-service'
+                  ? activeTab.hostingTarget.service
+                  : undefined
+              }
               key={activeTab.id + ':' + workspaceGeneration}
               root={activeWorkspaceRef.path}
             />
           ) : (
-            <HostingPage
+            <FrontendLanding
+              tabId={activeTab.id}
+              autoOpen={activeTab.frontendAutoOpen}
               key={activeTab.id + ':' + workspaceGeneration}
               root={activeWorkspaceRef.path}
             />

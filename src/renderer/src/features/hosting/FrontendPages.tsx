@@ -1,126 +1,30 @@
-import { useEffect, useState, useRef } from 'react'
-import type { FrontendInput, FrontendEntry, FrontendList } from '@shared/ipc/project-frontends'
-import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
-import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/workspace-store'
+import { IconRefresh } from '../../components/common/Icons'
 import { openLocalFile } from '../local-browse/open-local-path'
-import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
-import { useFsStore } from '../../stores/fs-store'
+import { openHosting } from '../personal-app/hosting-navigation'
+import {
+  bindFrontendActions,
+  type FrontendActions,
+} from '../context-actions/domains/frontend-context-actions'
+import { useContextMenuStore } from '../context-actions/context-menu-store'
+import {
+  buildKeyboardContextMenuInput,
+  isContextMenuKeyboardEvent,
+} from '../context-actions/context-menu-trigger'
+import { CustomAppForm } from './CustomAppForm'
+import { PageForm, blankDraft, type PageDraft } from './PageForm'
+import { useFrontendRows } from './frontend-rows'
 
 export function FrontendPages({ root }: { root: string }) {
-  const [data, set] = useState<FrontendList>()
-  const [error, notify] = useState('')
-  const [scan, discover] = useState<{ paths: string[]; truncated: boolean }>()
-  const [filter, search] = useState('')
-  const [form, edit] = useState<{
-    mode: 'create' | 'html' | 'url'
-    name: string
-    value: string
-    id?: string
-    template: boolean
-  }>()
+  const model = useFrontendRows(root)
+  const { pages, catalog, rows, describe, launch } = model
+  const { data, current, generation, scan, busy, error, scanError } = pages
+  const { state, managed, working, notice, send } = catalog
   const tabs = useTabStore((s) => s.tabs)
-  const activeId = useTabStore((s) => s.activeTabId)
-  const tab = tabs.find((t) => t.id === activeId)
-  const generation = useWorkspaceStore((s) => s.generation)
-  const ref = { kind: 'local' as const, path: root }
-  const current = () => isWorkspaceTargetCurrent({ ref, generation })
-  const sequence = useRef(0)
-  const scanEpoch = useRef(0)
-  const [busy, wait] = useState(false)
-  const opening = useRef(false)
-  async function launch(entry: FrontendEntry) {
-    if (!current() || opening.current) return
-    opening.current = true
-    try {
-      if (entry.kind === 'html')
-        await openLocalFile(root + '/' + entry.path, {
-          workspaceOnly: true,
-          restoreHtmlView: 'browser',
-        })
-      else {
-        const store = useTabStore.getState()
-        const pages = store.tabs.filter(
-          (t) =>
-            t.workspaceRef?.kind === 'local' &&
-            t.workspaceRef.path === root &&
-            t.type === 'browser',
-        )
-        const existing =
-          pages.find(
-            (t) =>
-              t.hostingEntryId === entry.id &&
-              (!t.hostingEntryUrl || t.hostingEntryUrl === entry.url),
-          ) ?? pages.find((t) => !t.hostingEntryId && t.initialUrl === entry.url)
-        if (existing) {
-          store.setHostingBrowser(existing.id, {
-            hostingEntryId: entry.id,
-            hostingEntryUrl: entry.url,
-          })
-          await activateOrFocusTab(existing.id)
-        } else
-          await openDefaultBrowserTab(ref, {
-            title: entry.name,
-            initialUrl: entry.url,
-            hostingEntryId: entry.id,
-            current,
-          })
-      }
-    } finally {
-      opening.current = false
-    }
-  }
-  async function request(input: FrontendInput) {
-    const epoch = ++sequence.current
-    const valid = () => current() && epoch === sequence.current
-    wait(true)
-    notify('')
-    try {
-      const res = await window.cclinkStudio.projectFrontends.request(root, input)
-      if (!valid()) return
-      if ('error' in res) {
-        notify(res.error)
-        if (input.action === 'list') set(undefined)
-        return
-      }
-      if (!('entries' in res)) return
-      set(res)
-      if (input.action !== 'list') edit(undefined)
-      if (input.action === 'create') {
-        void useFsStore.getState().refreshWorkspace()
-        await launch(res.entries[res.entries.length - 1])
-      }
-    } catch {
-      if (valid()) notify('清单读写失败，请刷新重试')
-    } finally {
-      if (valid()) wait(false)
-    }
-  }
-  function refresh() {
-    void request({ action: 'list' })
-    const epoch = ++scanEpoch.current
-    const valid = () => current() && epoch === scanEpoch.current
-    discover(undefined)
-    void window.cclinkStudio.projectFrontends
-      .request(root, { action: 'scan' })
-      .then((res) => {
-        if (!valid()) return
-        if (!('paths' in res)) throw Error()
-        discover(res)
-      })
-      .catch(() => {
-        if (!valid()) return
-        discover({ paths: [], truncated: false })
-        notify('扫描失败，请重试')
-      })
-  }
-  useEffect(() => {
-    refresh()
-    return () => {
-      scanEpoch.current++
-      sequence.current++
-    }
-  }, [root, generation])
+  const [expanded, expand] = useState(false)
+  const [form, edit] = useState<PageDraft | 'custom' | 'add'>()
+  const close = () => edit(undefined)
   // A recently closed page can return while the sidebar is already mounted.
   useEffect(() => {
     if (!data || !current()) return
@@ -140,164 +44,165 @@ export function FrontendPages({ root }: { root: string }) {
       else if (!t.hostingEntryUrl) setHostingBrowser(t.id, { hostingEntryUrl: url })
     }
   }, [data, tabs, root, generation])
-  const entries = data?.entries ?? []
-  const registered = new Set(entries.flatMap((e) => (e.kind === 'html' ? [e.path] : [])))
-  const paths =
-    scan?.paths.filter(
-      (path) => !registered.has(path) && path.toLowerCase().includes(filter.toLowerCase()),
-    ) ?? []
-  const start = (value = '', mode: 'create' | 'html' | 'url' = 'create') =>
-    edit({ mode, name: '', value, template: true })
+
+  useLayoutEffect(() =>
+    bindFrontendActions((key): FrontendActions | undefined => {
+      const entry = rows.find((e) => describe(e).key === key)
+      if (!entry || !current()) return
+      const { id } = entry
+      if (entry.kind === 'app') {
+        const pin = () => send({ action: 'pin', target: id === state?.pinned ? null : id })
+        const actions: FrontendActions = id === state?.pinned ? { unpin: pin } : { pin }
+        if (id === 'managed' || id === 'registered') {
+          actions.backend = () => openHosting(root, { platform: 'local-service', service: id })
+          if (id === 'managed' && managed)
+            actions.details = () =>
+              window.alert(
+                [
+                  managed.name + ' · v' + managed.version,
+                  managed.publisher,
+                  '数据目录　' + managed.dataPath,
+                ].join('\n'),
+              )
+        } else actions.open = () => launch(entry)
+        return actions
+      }
+      const actions: FrontendActions = {}
+      if (entry.kind === 'html') {
+        const path = root + '/' + entry.path
+        actions.source = () =>
+          openLocalFile(path, { workspaceOnly: true, restoreHtmlView: 'editor', current })
+        actions.reveal = () =>
+          window.cclinkStudio.fs.revealPath({ workspacePath: root, targetPath: path })
+      }
+      if (id && data) {
+        actions[entry.kind === 'url' ? 'edit' : 'rename'] = () =>
+          edit({
+            mode: entry.kind,
+            value: entry.kind === 'url' ? entry.url : entry.path,
+            name: entry.name ?? '',
+            id,
+            template: false,
+          })
+        actions.remove = async () => {
+          if (await pages.request({ action: 'remove', id, revision: data.revision })) close()
+        }
+      }
+      return actions
+    }),
+  )
   return (
     <>
-      <div className="hosting-actions">
-        <button disabled={!data || busy} onClick={() => start()}>
-          ＋ 添加页面
-        </button>
-        <button disabled={busy} onClick={refresh}>
-          刷新列表
-        </button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {form && data && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            const revision = data.revision
-            if (form.mode === 'create')
-              return void request({
-                action: 'create',
-                revision,
-                path: form.value,
-                template: form.template,
-              })
-            const entry =
-              form.mode === 'url'
-                ? { kind: 'url' as const, url: form.value, name: form.name }
-                : { kind: 'html' as const, path: form.value, name: form.name || undefined }
-            void request(
-              form.id
-                ? { action: 'update', id: form.id, revision, entry }
-                : { action: 'register', revision, entry },
-            )
+      <header className="hosting-heading">
+        <strong>前端页面</strong>
+        <span>{rows.length}</span>
+        <button
+          title="刷新列表"
+          aria-label="刷新列表"
+          disabled={busy || working}
+          onClick={() => {
+            void pages.refresh()
+            void send({ action: 'list' })
           }}
         >
-          <select
-            aria-label="页面类型"
-            value={form.mode}
-            disabled={!!form.id}
-            onChange={(e) => start('', e.target.value as typeof form.mode)}
-          >
-            <option value="create">新建 HTML</option>
-            <option value="html">登记已有文件</option>
-            <option value="url">登记 URL</option>
-          </select>
-          <input
-            required
-            aria-label="页面地址"
-            placeholder={
-              form.mode === 'url' ? 'http://localhost:5173' : '项目相对路径，如 web/demo.html'
-            }
-            value={form.value}
-            onChange={(e) => edit({ ...form, value: e.target.value })}
-          />
-          {form.mode === 'create' ? (
-            <select
-              aria-label="初始内容"
-              value={form.template ? 'template' : 'blank'}
-              onChange={(e) => edit({ ...form, template: e.target.value === 'template' })}
-            >
-              <option value="template">基础模板</option>
-              <option value="blank">空白页面</option>
-            </select>
-          ) : (
-            <input
-              required={form.mode === 'url'}
-              aria-label="页面名称"
-              placeholder="页面名称"
-              value={form.name}
-              onChange={(e) => edit({ ...form, name: e.target.value })}
-            />
-          )}
-          {form.mode === 'url' && (
-            <p>
-              完整地址将写入项目清单，请勿包含令牌。
-              <br />
-              {form.value}
-            </p>
-          )}
-          <div className="hosting-actions">
-            <button disabled={busy} type="submit">
-              {form.mode === 'create' ? '创建并预览' : '保存登记'}
-            </button>
-            <button type="button" onClick={() => edit(undefined)}>
-              取消
-            </button>
-          </div>
-          {form.id && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void request({ action: 'remove', id: form.id!, revision: data.revision })
-              }
-            >
-              移除登记（保留文件）
-            </button>
-          )}
-        </form>
+          <IconRefresh size={14} />
+        </button>
+        <button aria-expanded={!!form} onClick={() => edit(form ? undefined : 'add')}>
+          ＋ 添加
+        </button>
+      </header>
+      {form === 'add' && (
+        <div className="hosting-add">
+          <button disabled={!data} onClick={() => edit(blankDraft('create'))}>
+            新建 HTML
+          </button>
+          <button disabled={!data} onClick={() => edit(blankDraft('url'))}>
+            添加网址
+          </button>
+          <button onClick={() => edit('custom')}>新建自定义应用</button>
+          <button disabled={!data} onClick={() => edit(blankDraft('html'))}>
+            选择已有 HTML
+          </button>
+        </div>
       )}
-      {entries.map((e) => {
-        const value = e.kind === 'html' ? e.path : e.url
-        const missing = data?.missing.includes(e.id)
+      {form === 'custom' && <CustomAppForm catalog={catalog} close={close} />}
+      {typeof form === 'object' && data && (
+        <PageForm
+          key={form.id ?? form.mode}
+          initial={form}
+          data={data}
+          model={model}
+          close={close}
+        />
+      )}
+      {working && <p role="status">正在处理管理端，请稍候。</p>}
+      {[error, scanError, state?.siteError, state?.error, notice].map(
+        (msg, i) =>
+          msg && (
+            <p role="alert" key={i}>
+              {msg}
+            </p>
+          ),
+      )}
+      {!!state?.invalid && (
+        <p role="alert">已跳过 {state.invalid} 个异常前端，请检查前端清单和目录。</p>
+      )}
+      {rows.slice(0, expanded ? undefined : 20).map((entry) => {
+        const { key, name, badge, selected, detail, missing } = describe(entry)
+        const target = { kind: 'frontend-page' as const, workspaceKey: root, generation, row: key }
+        const show = (element: HTMLElement) =>
+          useContextMenuStore.getState().show(buildKeyboardContextMenuInput(target, element))
         return (
-          <div className="hosting-actions" key={e.id}>
-            <button
-              disabled={missing}
-              title={value}
-              aria-pressed={
-                e.kind === 'html'
-                  ? tab?.filePath === root + '/' + value
-                  : tab?.hostingEntryId === e.id
+          <div
+            className="hosting-row"
+            key={key}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              useContextMenuStore.getState().show({
+                target,
+                x: e.clientX,
+                y: e.clientY,
+                focusReturn: e.currentTarget.querySelector('button'),
+              })
+            }}
+            onKeyDown={(e) => {
+              if (isContextMenuKeyboardEvent(e.nativeEvent)) {
+                e.preventDefault()
+                e.stopPropagation()
+                show(e.target as HTMLElement)
               }
-              onClick={() => void launch(e)}
+            }}
+          >
+            <button
+              className="hosting-item"
+              data-frontend-id={entry.kind === 'app' ? entry.id : undefined}
+              aria-label={name}
+              aria-pressed={selected}
+              disabled={missing || working}
+              title={detail}
+              onClick={() => void launch(entry)}
             >
-              {e.name || value}
-              {missing && <small>文件不存在或不可用</small>}
+              <span>
+                <strong>{name}</strong>
+                <em>{badge}</em>
+              </span>
+              <small>{missing ? '文件不存在或不可用' : detail}</small>
             </button>
             <button
-              aria-label={'编辑登记 ' + (e.name || value)}
-              onClick={() =>
-                edit({ mode: e.kind, value, name: e.name ?? '', id: e.id, template: false })
-              }
+              className="hosting-more"
+              aria-label={'更多操作 ' + name}
+              onClick={(e) => show(e.currentTarget)}
             >
-              编辑
+              ···
             </button>
           </div>
         )
       })}
-      <details open={entries.length === 0}>
-        <summary>自动发现 · {scan ? paths.length : '扫描中'}</summary>
-        <input placeholder="筛选 HTML" value={filter} onChange={(e) => search(e.target.value)} />
-        {paths.map((path) => (
-          <div className="hosting-actions" key={path}>
-            <button
-              aria-pressed={tab?.filePath === root + '/' + path}
-              onClick={() => void launch({ kind: 'html', path, id: '' })}
-            >
-              {path}
-            </button>
-            <button disabled={!data} onClick={() => start(path, 'html')}>
-              登记
-            </button>
-          </div>
-        ))}
-        {scan?.truncated && <p>已达到扫描上限，其他页面可手动登记。</p>}
-      </details>
-      <small>
-        本地预览若受跨域限制，可登记开发服务器地址。受保护的应用目录请用专用 Agent 修改。
-      </small>
-      <h3>项目应用</h3>
+      {!expanded && rows.length > 20 && (
+        <button onClick={() => expand(true)}>显示其余 {rows.length - 20} 个</button>
+      )}
+      {scan?.truncated && <p>已达到扫描上限，其他页面可手动添加。</p>}
     </>
   )
 }

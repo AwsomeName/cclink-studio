@@ -317,6 +317,21 @@ describe('ActivityBar', () => {
     }
   })
 
+  it('requests direct frontend navigation from the capability directory', async () => {
+    const previous = useTabStore.getState()
+    try {
+      useTabStore.setState({ tabs: [], activeTabId: null })
+      await act(async () => root.render(<ActivityBar />))
+      choose('前端')
+      expect(useTabStore.getState().getActiveTab()).toMatchObject({
+        type: 'frontend-hosting',
+        workspaceRef: workspace,
+        frontendAutoOpen: true,
+      })
+    } finally {
+      act(() => useTabStore.setState(previous))
+    }
+  })
   it('opens one local cloud services tab from the capability directory', async () => {
     const previous = useTabStore.getState()
     try {

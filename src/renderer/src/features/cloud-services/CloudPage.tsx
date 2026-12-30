@@ -1,3 +1,5 @@
+import { phases } from './deployment-phases'
+import { useBackendTitle } from '../hosting/backend-title'
 import { publishCloud, useCloudChanges, useCloudSnapshot } from './cloud-store'
 import type { HostingTarget } from '@shared/backend-hosting'
 import { openHosting } from '../personal-app/hosting-navigation'
@@ -10,24 +12,12 @@ import {
   type CloudWorkspaceInput,
   type Review,
   type CloudItem,
-  type Deployment,
 } from '@shared/ipc/cloud-services'
 import { waitForSettingsNavigationIdle, useAppPageStore } from '../../stores/app-page-store'
 import { IconCloud } from '../../components/common/Icons'
 import { AddService, TargetDetails, environment } from './AddService'
 import './cloud-services.css'
 
-const phases: Record<Deployment['phase'], string> = {
-  unknown: '受理未知，重查原任务',
-  queued: '已受理 / 排队中',
-  running: '执行中',
-  waiting: '等待审批',
-  failed: '流水线失败或已取消',
-  checking: '待核验版本、流量与健康',
-  verified: '已验证',
-  abnormal: '线上版本或健康检查异常',
-  superseded: '已被覆盖',
-}
 function History({ item }: { item: CloudItem }) {
   return (
     <section>
@@ -107,6 +97,7 @@ export function CloudPage({ root, target }: { root: string; target?: HostingTarg
     resumeAt(verifiedAccount.account)
   }, [verifiedAccount, loaded, busy, page])
   const item = selected ? data.items.find((i) => i.id === selected) : data.items[0]
+  useBackendTitle(root, cloud?.add ? '添加云服务' : item?.alias)
   const account = data.accounts.find((a) => a.account === item?.account)
   const connected = !!account?.verified
   const operation = item?.history[0]
@@ -361,23 +352,6 @@ export function CloudPage({ root, target }: { root: string; target?: HostingTarg
     )
   return (
     <div className="studio-cloud">
-      <header>
-        <IconCloud />
-        <h2>Cloudflare</h2>
-        <span className="spacer" />
-        <button disabled={busy} onClick={() => settings()}>
-          {account?.alias ?? '连接设置'}
-        </button>
-        <button
-          disabled={busy || !loaded}
-          onClick={() => {
-            notify('')
-            show('add')
-          }}
-        >
-          ＋ 添加云服务
-        </button>
-      </header>
       <main>
         {feedback}
         {!loaded && !busy && (
@@ -386,9 +360,13 @@ export function CloudPage({ root, target }: { root: string; target?: HostingTarg
         {loaded && !item && (
           <div className="cloud-empty">
             <IconCloud size={34} />
-            <h2>{data.items.length ? '当前环境暂无服务' : '添加这个项目使用的云服务'}</h2>
-            <p>关联已有的 Cloudflare Worker、Pages 或 D1。仅在当前项目展示。</p>
-            <button disabled={busy} className="primary" onClick={() => show('add')}>
+            <h2>{selected ? '该服务已移除，请从左侧选择' : '添加这个项目使用的云服务'}</h2>
+            {!selected && <p>关联已有的 Cloudflare Worker、Pages 或 D1。仅在当前项目展示。</p>}
+            <button
+              disabled={busy}
+              className="primary"
+              onClick={() => openHosting(root, { platform: 'cloudflare', add: true })}
+            >
               添加云服务
             </button>
           </div>
@@ -398,7 +376,7 @@ export function CloudPage({ root, target }: { root: string; target?: HostingTarg
             <header>
               <h2>{item.alias}</h2>
               <small>
-                {environment[item.environment]} · {item.kind}
+                {environment[item.environment]} · Cloudflare {item.kind}
               </small>
               <span className="spacer" />
               <button
@@ -423,9 +401,28 @@ export function CloudPage({ root, target }: { root: string; target?: HostingTarg
                   回滚
                 </button>
               )}
-              <button disabled={busy || !!waiting} onClick={() => show('remove')}>
-                移除关联
-              </button>
+              <details
+                className="cloud-more"
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
+                }}
+              >
+                <summary aria-label="更多服务操作">···</summary>
+                <div>
+                  <button disabled={busy} onClick={() => settings()}>
+                    连接设置
+                  </button>
+                  <button
+                    disabled={busy || !!waiting}
+                    onClick={(e) => {
+                      e.currentTarget.closest('details')!.open = false
+                      show('remove')
+                    }}
+                  >
+                    移除关联
+                  </button>
+                </div>
+              </details>
             </header>
             {!connected && <div role="alert">连接未验证或已断开，请在连接设置中恢复。</div>}
             {view === 'remove' && (
@@ -582,7 +579,7 @@ export function CloudPage({ root, target }: { root: string; target?: HostingTarg
                 </section>
                 <section>
                   <h3>项目关联 · {item.pipeline ? '可部署' : '仅查看'}</h3>
-                  <TargetDetails target={item} root={root} />
+                  <TargetDetails target={item} alias={account?.alias || '未连接'} />
                 </section>
               </div>
             )}

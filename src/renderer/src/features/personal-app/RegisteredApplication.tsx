@@ -15,7 +15,7 @@ type Site = {
   application: RegisteredApplication
   tabId?: string
 }
-const useSite = create<{ site?: Site }>(() => ({}))
+export const useSite = create<{ site?: Site }>(() => ({}))
 
 export function useRegisteredSite() {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
@@ -86,6 +86,7 @@ export function openRegisteredSite(site: Site) {
     if (tab) {
       if (useUIStore.getState().agentPanelMode === 'center')
         useUIStore.getState().setAgentPanelMode('right', 'user')
+      useUIStore.getState().showPanel('frontend-hosting', 'user')
       store.activateTab(tab.id)
       return
     }
@@ -200,7 +201,7 @@ export function ApplicationConfirmation({ site, tabId }: { site: Site; tabId: st
             <button
               disabled={busy}
               onClick={() => {
-                openHosting(site.root, 'apps')
+                openHosting(site.root, 'apps', { autoOpen: false })
                 useTabStore.getState().closeTab(tabId)
               }}
             >

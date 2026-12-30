@@ -300,6 +300,7 @@ export interface Tab {
   hostingEntryUrl?: string
   hostingNarrow?: boolean
   frontendId?: string
+  frontendAutoOpen?: boolean
   hostingTarget?: import('@shared/backend-hosting').HostingTarget
   capabilityId?: string
   /** 设置页目标分组 */

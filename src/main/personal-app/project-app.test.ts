@@ -306,6 +306,10 @@ it('starts a verified service without issuing a browser location and reuses it o
     expect((await runtime.handle({ ...input, generation: 1 })).error).toBeTruthy()
     expect((await runtime.handle({ ...input, revision: 'b'.repeat(64) })).error).toBeTruthy()
     expect(start).not.toHaveBeenCalled()
+    expect(
+      (await runtime.handle({ ...request, action: 'startSite', onlyRunning: true })).error,
+    ).toContain('已停止')
+    expect(start).not.toHaveBeenCalled()
     expect(await runtime.handle(input)).toEqual({})
     expect(check).toHaveBeenCalledTimes(1)
     expect(connect).not.toHaveBeenCalled()

@@ -210,3 +210,33 @@
 .studio-cloud nav button {
   white-space: nowrap;
 }
+.studio-cloud main > header h2 {
+  font-size: 17px;
+}
+.cloud-more {
+  position: relative;
+}
+.cloud-more summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 2px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+.cloud-more > div {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  display: grid;
+  background: var(--bg-sidebar);
+  padding: 4px;
+  z-index: 1;
+  min-width: 110px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px #0003;
+}
+.cloud-more button {
+  border: 0;
+  text-align: left;
+}

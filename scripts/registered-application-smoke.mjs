@@ -191,17 +191,17 @@ async function run() {
   const openRegistered = async () => {
     await selectHosting(page, 'frontend')
     await page
-      .locator('.hosting-page article')
-      .filter({ hasText: '本机管理后台' })
-      .getByRole('button', { name: /^(打开|返回应用)$/ })
+      .locator('.hosting-sidebar')
+      .getByRole('button', { name: '本机管理后台', exact: true })
       .click()
   }
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '本机管理后台')
   await page.locator('.hosting-page article').filter({ hasText: '系统管理 · 仅连接' }).waitFor()
   assert.equal(await page.locator('.hosting-page').getByText('停止', { exact: true }).count(), 0)
   await openRegistered()
   console.log('Registered application visible')
   await click('返回应用')
+  await page.locator('.hosting-landing').getByText('从左侧选择页面').waitFor()
   await openRegistered()
   await click('确认并检查')
   await page.waitForSelector('.registered-ready,.registered-application [role=alert]')
@@ -238,7 +238,7 @@ async function run() {
         .filter((p) => p.url().startsWith('https://studio-local-')).length,
       1,
     )
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '本机管理后台')
     await page
       .locator('.hosting-page')
       .getByText(/系统管理 · 仅连接/)
@@ -287,8 +287,10 @@ async function run() {
   console.log('PASS original login, add item, batch, note and independent readback')
   await selectCapability(page, '默认能力')
   await selectHosting(page, 'frontend')
-  const hosting = page.locator('.hosting-page')
-  await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
+  const hosting = page.locator('.hosting-sidebar')
+  const backend = page.locator('.hosting-page')
+  await hosting.getByRole('button', { name: '＋ 添加', exact: true }).click()
+  await hosting.getByText('新建自定义应用', { exact: true }).click()
   await hosting.getByLabel('前端名称').fill('运营看板')
   await hosting.getByLabel('设为默认应用').check()
   await hosting.getByText('创建并预览').click()
@@ -322,11 +324,12 @@ async function run() {
       .filter((p) => p.url().startsWith('studio-personal://')).length,
     1,
   )
-  await selectHosting(page, 'local')
-  await hosting.getByText('后台服务', { exact: true }).waitFor()
-  assert.equal(await hosting.getByText('＋ 添加前端').count(), 0)
+  await selectHosting(page, 'local', '本机管理后台')
+  await backend.getByRole('heading', { name: '本机管理后台', exact: true }).waitFor()
+  assert.equal(await backend.getByText('新建自定义应用').count(), 0)
   await selectHosting(page, 'frontend')
-  await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
+  await hosting.getByRole('button', { name: '＋ 添加', exact: true }).click()
+  await hosting.getByText('新建自定义应用', { exact: true }).click()
   await hosting.getByLabel('前端名称').fill('版本看板')
   await hosting.getByText('创建并预览').click()
   await page.locator('.hosting-preview').getByText('版本看板', { exact: true }).waitFor()
@@ -386,10 +389,10 @@ async function run() {
   await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).first().click()
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
   await selectHosting(page, 'local')
-  await hosting.getByText('暂无可用的托管服务。').waitFor()
+  await backend.getByRole('heading', { name: '后台任务', exact: true }).waitFor()
   assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
   await selectHosting(page, 'frontend')
-  await hosting.getByText(/还没有自定义前端/).waitFor()
+  await page.locator('.hosting-landing').getByText('新建 HTML', { exact: true }).waitFor()
   assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
   await waitFor(
     () =>

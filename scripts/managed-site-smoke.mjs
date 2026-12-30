@@ -162,15 +162,20 @@ try {
     console.log('Candidate branch', git('rev-parse', 'HEAD'))
   }
   const qualityEnabled = (await readdir(project)).includes('studio.apps.v3.json')
+  const front = page.locator('.hosting-sidebar')
+  const managed = front.locator('[data-frontend-id="managed"]')
   const start = async (label, setup = label.startsWith('安装')) => {
-    await selectHosting(page, 'frontend')
-    await page.getByText(label, { exact: true }).waitFor()
     const previous = new Set(s.app.context().pages())
-    if (label.startsWith('安装')) await shot(page, 'studio-install')
-    await click(label)
+    await selectHosting(page, 'frontend')
+    await managed.waitFor()
+    if (label.startsWith('安装')) {
+      await shot(page, 'studio-install')
+      page.once('dialog', (d) => d.accept())
+    }
+    await managed.click()
     web = await until(async () => {
       const issue = await page
-        .locator('.hosting-page [role=alert]')
+        .locator('.hosting-sidebar [role=alert]')
         .first()
         .textContent({ timeout: 120 })
         .catch(() => null)
@@ -201,8 +206,9 @@ try {
   await web.getByText('新批次', { exact: true }).click()
   await modal.locator('#name').fill('Studio 本机联调批次')
   if (qualityEnabled) {
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '后台任务')
     await qualityTask.getByText('未运行').waitFor()
+    await selectHosting(page, 'local', '管理后台 API')
     page.once('dialog', (d) => d.accept())
     await click('停止管理端')
     await hosting
@@ -210,7 +216,7 @@ try {
       .first()
       .waitFor()
     await selectHosting(page, 'frontend')
-    await click('打开原版管理端')
+    await managed.click()
     assert.equal(await modal.locator('#name').inputValue(), 'Studio 本机联调批次')
     console.log('PASS pending form blocks stop and preserves input')
   }
@@ -223,14 +229,15 @@ try {
       .first()
   await passed().waitFor()
   await shot(web, 'admin-original')
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '管理后台 API')
   await hosting.getByText('运行中', { exact: true }).first().waitFor()
-  assert.equal(await hosting.getByText('＋ 添加前端').count(), 0)
+  assert.equal(await hosting.getByText('新建自定义应用').count(), 0)
   await selectHosting(page, 'frontend')
-  await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
-  await hosting.getByLabel('前端名称').fill('运营看板')
-  await hosting.getByLabel('设为默认应用').check()
-  await hosting.getByText('创建并预览').click()
+  await front.getByRole('button', { name: '＋ 添加', exact: true }).click()
+  await front.getByText('新建自定义应用', { exact: true }).click()
+  await front.getByLabel('前端名称').fill('运营看板')
+  await front.getByLabel('设为默认应用').check()
+  await front.getByText('创建并预览').click()
   guest = await until(() => findView('studio-personal://'))
   await guest.getByText(/示例数据/).waitFor()
   await click('申请读取统计')
@@ -243,7 +250,7 @@ try {
   console.log('PASS Studio permission alone cannot read')
   const admin = async () => {
     await selectHosting(page, 'frontend')
-    await click('打开原版管理端')
+    await managed.click()
   }
   await admin()
   await web.getByText('前端授权', { exact: true }).first().click()
@@ -265,9 +272,10 @@ try {
     const [firstId] = await readdir(dir)
     const original = await readFile(join(dir, firstId, 'App.tsx'), 'utf8')
     await selectHosting(page, 'frontend')
-    await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
-    await hosting.getByLabel('前端名称').fill('质量看板')
-    await hosting.getByText('创建并预览').click()
+    await front.getByRole('button', { name: '＋ 添加', exact: true }).click()
+    await front.getByText('新建自定义应用', { exact: true }).click()
+    await front.getByLabel('前端名称').fill('质量看板')
+    await front.getByText('创建并预览').click()
     const secondView = () =>
       s.app
         .context()
@@ -339,12 +347,12 @@ try {
     )
     await otherGuest.getByText(/实时数据/).waitFor()
     console.log('PASS live update survives revocation of sibling view')
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '后台任务')
     await startQuality()
     await admin()
     await web.getByText('刷新申请').click()
     await web.getByText('批准本次报告').click()
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '后台任务')
     await latestQuality.getByText('已完成').waitFor()
     assert.match(await latestQuality.innerText(), new RegExp('通过 1 / ' + initial))
     assert.match(
@@ -369,7 +377,7 @@ try {
     console.log('PASS revocation destroys guest and clears data')
   }
   const stop = async () => {
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '管理后台 API')
     page.once('dialog', (d) => d.accept())
     await click('停止管理端')
     await hosting.getByText('已安装', { exact: true }).waitFor()
@@ -405,7 +413,7 @@ try {
     const item = page.locator('.project-strip-item[data-project-path="' + path + '"]').first()
     await item.click()
     await until(async () => (await item.getAttribute('aria-current')) === 'page')
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '管理后台 API')
     await keep.waitFor()
   }
   const catalog = (root) =>
@@ -424,7 +432,7 @@ try {
         window.cclinkStudio.personalApp.frontend({ ...data, instance: crypto.randomUUID() }),
       input,
     )
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '管理后台 API')
   await keep.waitFor()
   assert(!(await keep.isChecked()))
   await keep.click()
@@ -432,11 +440,8 @@ try {
   assert((await catalog(project)).managed.keepAlive)
   const original = (await catalog(project)).managed
   await shot(page, 'keep-alive')
-  await hosting
-    .locator('article')
-    .filter({ hasText: '运营看板' })
-    .getByRole('button', { name: '打开', exact: true })
-    .click()
+  await selectHosting(page, 'frontend')
+  await front.getByRole('button', { name: '运营看板', exact: true }).click()
   await page.getByRole('button', { name: '申请读取统计' }).waitFor()
   await click('申请读取统计')
   await page.getByText('等待双重确认', { exact: true }).waitFor()
@@ -447,7 +452,7 @@ try {
   await s.pickDirectory(other)
   await pick('打开文件夹')
   await panel.waitFor({ state: 'hidden' })
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '管理后台 API')
   await keep.waitFor()
   await hosting.getByText('已安装', { exact: true }).waitFor()
   assert(!(await keep.isChecked()))
@@ -490,7 +495,7 @@ try {
   console.log(
     'PASS two same-revision projects: isolated lists, separate databases, denied cross-project control, unchanged lock, fresh login and revoked application',
   )
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '后台任务')
   const tasks = hosting.locator('.hosting-tasks')
   const report = tasks.getByRole('article', { name: '报表生成任务' })
   const index = tasks.getByRole('article', { name: '索引更新任务' })
@@ -529,11 +534,13 @@ try {
   await run(report)
   await latest(report).getByText('运行中').waitFor()
   await visit(other)
+  await selectHosting(page, 'local', '后台任务')
   await tasks.getByText('添加托管').waitFor()
   if (qualityEnabled) await qualityTask.getByText('未运行').waitFor()
   assert.equal(await tasks.locator('article').count(), qualityEnabled ? 1 : 0)
   assert(!(await attempt({ action: 'listTasks', workspacePath: project })).tasks)
   await visit(project)
+  await selectHosting(page, 'local', '后台任务')
   await latest(report).getByText('已取消').waitFor()
   await latest(report)
     .getByText(/切换项目，已自动取消/)
@@ -560,6 +567,7 @@ try {
     .getByText(/新增 0 · 变更 0 · 移除 1/)
     .waitFor()
   console.log('PASS manual cancellation preserves prior index; rerun uses last successful baseline')
+  await selectHosting(page, 'local', '管理后台 API')
   await keep.click()
   await until(async () => !(await keep.isChecked()))
   assert(!(await catalog(project)).managed.keepAlive)
@@ -593,7 +601,7 @@ try {
   await s.pickDirectory(project)
   await pick('打开文件夹')
   await panel.waitFor({ state: 'hidden' })
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '管理后台 API')
   await keep.waitFor()
   assert(await keep.isChecked())
   assert(!(await running()))

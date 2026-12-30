@@ -47,7 +47,7 @@ export function CustomHome({
     openHosting(root, legacyApp)
   }, [root])
   const leave = useCallback(() => {
-    if (useTabStore.getState().activeTabId === tabId) openHosting(root, 'apps')
+    if (useTabStore.getState().activeTabId === tabId) openHosting(root, 'apps', { autoOpen: false })
     useTabStore.getState().closeTab(tabId)
   }, [root, tabId])
   const run = useCallback(
@@ -401,7 +401,7 @@ export function CustomHome({
             </button>
           ))}
           <button onClick={openSettings}>个性化设置</button>
-          <button onClick={() => openHosting(root, 'apps')}>返回应用</button>
+          <button onClick={() => openHosting(root, 'apps', { autoOpen: false })}>返回应用</button>
         </div>
       )}
       {settings ? (
@@ -520,7 +520,9 @@ export function CustomHome({
                     : !state.project && !state.error && action('添加空白页面模板', 'seed', true))}
                 {state.project && state.enabled && action('停用项目应用', 'default')}
                 <button onClick={openSettings}>个性化设置</button>
-                <button onClick={() => openHosting(root, 'apps')}>返回应用</button>
+                <button onClick={() => openHosting(root, 'apps', { autoOpen: false })}>
+                  返回应用
+                </button>
               </div>
             </div>
           )}

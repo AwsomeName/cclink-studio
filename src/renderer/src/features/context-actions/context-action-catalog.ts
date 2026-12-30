@@ -1,3 +1,4 @@
+import { frontendCommands, frontendContributions } from './domains/frontend-context-actions'
 import {
   appDevelopmentCommands,
   appDevelopmentContributions,
@@ -102,6 +103,7 @@ export const contextActionCommands = [
   ...messageImageCommands,
   ...createImagePreviewContextCommands(),
   ...createAltiumContextCommands(),
+  ...frontendCommands,
   ...appDevelopmentCommands,
 ]
 
@@ -128,6 +130,7 @@ export const contextActionContributions = [
   ...messageImageContributions,
   ...imagePreviewMenuContributions,
   ...altiumMenuContributions,
+  ...frontendContributions,
   ...appDevelopmentContributions,
 ]
 

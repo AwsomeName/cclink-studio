@@ -86,7 +86,7 @@ export function ProjectAppControls() {
           <span className="workspace-settings-badge ok">已启用</span>
         </div>
         <div className="space-buttons">
-          <button type="button" onClick={() => openHosting(ref.path, 'apps')}>
+          <button type="button" onClick={() => openHosting(ref.path, 'apps', { autoOpen: false })}>
             管理应用
           </button>
         </div>
@@ -149,7 +149,9 @@ function Controls({ root, generation }: { root: string; generation: number }) {
         {state.enabled ? (
           <button
             disabled={busy}
-            onClick={() => current(root, generation) && openHosting(root, 'apps')}
+            onClick={() =>
+              current(root, generation) && openHosting(root, 'apps', { autoOpen: false })
+            }
           >
             管理应用
           </button>

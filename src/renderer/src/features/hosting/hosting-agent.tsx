@@ -1,5 +1,7 @@
+import { phases } from '../cloud-services/deployment-phases'
+import { readLocalServices, useLocalServices } from './local-services'
 import { readCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
-import { isWorkspaceFile } from '@shared/tab-workspace'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { isRegisteredSite } from '@shared/registered-application'
 import type { Tab, ActivityPanel } from '../../types'
@@ -7,7 +9,6 @@ import { useTabStore } from '../../stores/tab-store'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { isHtmlFilePath } from '../../utils/html-files'
 import { selectBrowserTabConversationTask } from '../agent-conversations/browser-task-binding'
 import {
   useBoundProjectId,
@@ -16,18 +17,8 @@ import {
 } from '../agent-conversations/use-bound-tab-agent'
 import type { HostingContext } from '../agent-conversations/bound-tab-context'
 
-export function frontendTab(tab: Tab, root: string) {
-  return (
-    tab.type === 'frontend-hosting' ||
-    tab.type === 'workspace-frontend' ||
-    (tab.type === 'browser' && (!!tab.hostingEntryId || isRegisteredSite(tab.initialUrl))) ||
-    ((tab.type === 'browser' || tab.type === 'editor') &&
-      !tab.localExternal &&
-      !!tab.filePath &&
-      isWorkspaceFile(tab.filePath, root) &&
-      isHtmlFilePath(tab.filePath))
-  )
-}
+import { frontendTab } from './frontend-tab'
+import { readPages, usePageList } from './frontend-store'
 export function readHosting(): HostingContext | undefined {
   const tab = useTabStore.getState().getActiveTab()
   if (!tab || tab.workspaceRef?.kind !== 'local') return
@@ -35,8 +26,11 @@ export function readHosting(): HostingContext | undefined {
   if (tab.type === 'backend-hosting') {
     const target = tab.hostingTarget
     const base = { 能力: '后端托管助手' }
-    if (target?.platform === 'local-service')
-      return { ...base, 名称: '本机后台服务与任务', 平台: '本机' }
+    if (target?.platform === 'local-service') {
+      const rows = readLocalServices(root)
+      const row = target.service ? rows.find((r) => r.id === target.service) : rows[0]
+      return { ...base, 名称: row?.name ?? '本机服务', 平台: '本机', 状态: row?.status ?? '待核验' }
+    }
     if (target?.platform === 'google-cloud-run')
       return { ...base, 名称: 'Google Cloud Run', 说明: '二期规划，尚未接入，操作暂不支持' }
     const data = readCloud(root)
@@ -51,17 +45,23 @@ export function readHosting(): HostingContext | undefined {
       关联ID: item.id,
       环境: item.environment === 'production' ? '生产' : '测试',
       上次版本: item.last?.version,
-      上次发布: item.history[0]?.phase,
+      上次发布: item.history[0] ? phases[item.history[0].phase] : undefined,
       上次查询时间: item.last ? new Date(item.last.checked).toISOString() : undefined,
       说明: '上次记录，操作前重新核对',
     }
   }
   if (!frontendTab(tab, root)) return
   const path = tab.filePath?.slice(root.length + 1)
+  const internal = tab.type === 'browser' && isRegisteredSite(tab.initialUrl)
+  const entry = readPages(root)?.entries.find((e) =>
+    e.kind === 'html' ? e.path === path : e.id === tab.hostingEntryId,
+  )
   let address = ''
-  if (!path && tab.type === 'browser') {
+  if (!path && !internal && tab.type === 'browser') {
     try {
-      const url = new URL(useBrowserStore.getState().tabs[tab.id]?.url || tab.initialUrl || '')
+      const url = new URL(
+        useBrowserStore.getState().tabs[tab.id]?.url || tab.hostingEntryUrl || tab.initialUrl || '',
+      )
       if (/^https?:$/.test(url.protocol)) address = url.origin + url.pathname
     } catch {
       /* no public address */
@@ -71,8 +71,17 @@ export function readHosting(): HostingContext | undefined {
   const narrow = tab.hostingNarrow || related.some((t) => t.hostingNarrow)
   return {
     能力: '前端托管助手',
-    名称: path || address || (tab.type === 'browser' ? '关联页面' : tab.title),
-    视图: tab.type === 'editor' ? '源码' : tab.type === 'browser' ? '预览' : '项目应用',
+    名称:
+      tab.type === 'frontend-hosting'
+        ? '尚未选择页面'
+        : internal
+          ? tab.title
+          : entry?.name ||
+            path?.split('/').at(-1) ||
+            (tab.type === 'browser' ? '关联页面' : tab.title),
+    路径: path,
+    地址: address || undefined,
+    视图: tab.type === 'editor' ? '源码' : tab.type === 'browser' ? '预览' : undefined,
     视口: path || address ? (narrow ? '窄屏 390px' : '桌面') : undefined,
     未保存: related.some((t) => t.dirty),
     应用目录: '受保护的应用目录仅通过专用 Agent 修改',
@@ -117,21 +126,40 @@ export function useHostingAgent(
   })
 }
 
-function HostingHeader() {
+export function useHostingInfo() {
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  useLocalServices(
+    tab?.hostingTarget?.platform === 'local-service' && tab.workspaceRef?.kind === 'local'
+      ? tab.workspaceRef.path
+      : '',
+  )
   useCloudSnapshot(
     tab?.type === 'backend-hosting' && tab.workspaceRef?.kind === 'local'
       ? tab.workspaceRef.path
       : '',
   )
   useBrowserStore((s) => (tab?.type === 'browser' ? s.tabs[tab.id]?.url : undefined))
-  const info = readHosting()
+  usePageList(tab?.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : '')
+  return readHosting()
+}
+function HostingHeader() {
+  const info = useHostingInfo()
   if (!info) return null
   return (
     <div className="bound-video-title">
-      {info.能力} · {info.名称}
+      {info.名称}
       <span>
-        {[info.视图, info.视口, info.环境, info.上次版本, info.上次发布]
+        {[
+          info.路径,
+          info.地址,
+          info.视图,
+          info.视口,
+          info.平台,
+          info.类型,
+          info.环境,
+          info.状态,
+          info.上次发布,
+        ]
           .filter(Boolean)
           .join(' · ')}
       </span>

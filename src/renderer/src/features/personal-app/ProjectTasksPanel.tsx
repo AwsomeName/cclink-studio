@@ -217,7 +217,10 @@ export function ProjectTasksPanel({
         </p>
       )}
       {list && (
-        <p>项目任务来自 studio.tasks.json。切换项目会自动取消，最近 5 次记录只保存在本机。</p>
+        <details>
+          <summary>说明</summary>
+          <p>项目任务来自 studio.tasks.json。切换项目会自动取消，最近 5 次记录只保存在本机。</p>
+        </details>
       )}
       {list &&
         adding &&

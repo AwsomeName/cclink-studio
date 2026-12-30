@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CustomStatus } from '@shared/ipc/personal-app'
+import { openHosting } from './hosting-navigation'
 import { ProjectAppControls } from './ProjectAppControls'
 
 const state = vi.hoisted(() => ({
@@ -51,6 +52,14 @@ it.each([
   expect(node.textContent).toContain(label)
   const badgeText = node.querySelector('.workspace-settings-badge')?.textContent ?? null
   expect(badgeText).toBe(badge)
+  if (label === '管理应用') {
+    await act(async () =>
+      Array.from(node.querySelectorAll('button'))
+        .find((b) => b.textContent === label)!
+        .click(),
+    )
+    expect(openHosting).toHaveBeenCalledWith('/demo', 'apps', { autoOpen: false })
+  }
 })
 it('reveals seed errors and switches from the empty disclosure to the existing template after success', async () => {
   await act(async () => root.render(<ProjectAppControls />))

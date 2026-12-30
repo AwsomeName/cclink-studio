@@ -12,7 +12,10 @@ console.log('Isolated workspace', root)
 let studio, page
 try {
   if (process.env.DIARY_BUILD) process.env.DIARY_BUILD = resolve(process.env.DIARY_BUILD)
-  studio = await makeHome(root, 'home', { launchTimeout: 100000, browserAutomationMode: 'legacy-cdp' })
+  studio = await makeHome(root, 'home', {
+    launchTimeout: 100000,
+    browserAutomationMode: 'legacy-cdp',
+  })
   const origin = join(studio.home, 'origin', 'delivery')
   const project = join(studio.home, 'delivery')
   const second = join(studio.home, 'notes')
@@ -70,7 +73,7 @@ try {
   await panel.waitFor({ state: 'hidden' })
   assert.equal(git(project, 'rev-parse', 'HEAD'), git(origin, 'rev-parse', 'HEAD'))
   assert.equal(git(project, 'remote', 'get-url', 'origin'), origin)
-  await selectHosting(page, 'local')
+  await selectHosting(page, 'local', '后台任务')
   const tasks = page.locator('.hosting-tasks')
   const article = (name) => tasks.getByRole('article', { name, exact: true })
   const delivery = article('交付资料检查')
@@ -99,7 +102,7 @@ try {
       .locator('.project-strip-item[data-project-path="' + path + '"][aria-current="page"]')
       .first()
       .waitFor()
-    await selectHosting(page, 'local')
+    await selectHosting(page, 'local', '后台任务')
     await tasks.getByText('添加托管').waitFor()
   }
   for (let n = 0; n < 180; n++) {

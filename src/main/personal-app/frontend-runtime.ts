@@ -409,6 +409,8 @@ export class FrontendRuntime {
           (server.site.id !== id || server.site.revision !== input.revision || !server.ready)
         )
           throw new ProjectProblem('请先停止旧实例或等待本次启动完成')
+        // A stale running snapshot must never turn navigation into an installation or restart.
+        if (!server && input.onlyRunning) throw new ProjectProblem('管理端已停止，请手动启动')
         const starting = !server
         if (!server) {
           const created: ManagedSite = new ManagedSite(

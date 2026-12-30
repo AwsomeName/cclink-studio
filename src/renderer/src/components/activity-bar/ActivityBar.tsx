@@ -8,7 +8,7 @@ import {
   showProjectFiles,
   useTerminalReason,
 } from '../../features/workspace-open/project-tools'
-import { isRegisteredSite } from '@shared/registered-application'
+import { frontendTab } from '../../features/hosting/frontend-tab'
 import { useProjectBlockers } from '../../features/work-task/project-blockers'
 import { usePublishingHistory } from '../../features/article-publishing/publishing-history'
 import { useProjectNavigationScope } from '../../features/workspace-open/use-project-navigation-scope'
@@ -330,10 +330,7 @@ function ProjectActivities(): React.ReactElement {
           hint: 'HTML 页面与项目应用',
           active:
             activePanel === 'frontend-hosting' ||
-            (nav &&
-              (activeTab?.type === 'frontend-hosting' ||
-                activeTab?.type === 'workspace-frontend' ||
-                (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl)))),
+            (nav && !!activeTab && frontendTab(activeTab, activeRef.path)),
           open: () => openHosting(activeRef.path, 'apps'),
         },
         {

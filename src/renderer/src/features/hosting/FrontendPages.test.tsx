@@ -24,7 +24,9 @@ const url = 'https://example.org/'
 let target: string
 let host: HTMLDivElement, app: Root
 async function click(label: string) {
-  const button = [...host.querySelectorAll('button')].find((b) => b.textContent === label)!
+  const button = [...host.querySelectorAll('button')].find(
+    (b) => b.getAttribute('aria-label') === label || b.textContent === label,
+  )!
   await act(async () => button.click())
 }
 beforeEach(async () => {
@@ -33,6 +35,7 @@ beforeEach(async () => {
   target = url
   focusTabWindow.mockClear()
   vi.stubGlobal('cclinkStudio', {
+    personalApp: { frontend: async () => ({}) },
     projectFrontends: {
       request: async (_root: string, input: FrontendInput) =>
         input.action === 'scan'

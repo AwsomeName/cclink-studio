@@ -2,36 +2,18 @@ import { backendPlatforms } from '@shared/backend-hosting'
 import { useEffect, useState } from 'react'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
-import { useCatalog, useLauncher } from '../personal-app/HostingPage'
+import { useCatalog } from '../personal-app/HostingPage'
 import { openHosting } from '../personal-app/hosting-navigation'
 import { publishCloud, useCloudChanges, useCloudSnapshot } from '../cloud-services/cloud-store'
 import { environment } from '../cloud-services/AddService'
 import './hosting-sidebar.css'
+import { useLocalServices } from './local-services'
 import { FrontendPages } from './FrontendPages'
 export function FrontendSidebar({ root }: { root: string }) {
-  const { state } = useCatalog(root)
-  const { entries, launch } = useLauncher(root, state)
-  const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  const generation = useWorkspaceStore((s) => s.generation)
   return (
     <div className="hosting-sidebar">
-      <h3>前端页面</h3>
-      <FrontendPages root={root} />
-      <button
-        aria-pressed={tab?.type === 'frontend-hosting'}
-        onClick={() => openHosting(root, 'apps')}
-      >
-        项目应用管理
-      </button>
-      {entries.map((item) => (
-        <button
-          key={item.id}
-          aria-pressed={tab?.frontendId === item.id}
-          onClick={() => launch(item)}
-        >
-          {item.name}
-        </button>
-      ))}
-      {state?.error && <p role="alert">{state.error}</p>}
+      <FrontendPages key={root + ':' + generation} root={root} />
     </div>
   )
 }
@@ -39,7 +21,7 @@ export function BackendSidebar({ root }: { root: string }) {
   useCloudChanges(root)
   const { items } = useCloudSnapshot(root)
   const { state } = useCatalog(root)
-  const { site } = useLauncher(root, state)
+  const local = useLocalServices(root)
   const generation = useWorkspaceStore((s) => s.generation)
   const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   const target = tab?.hostingTarget
@@ -56,59 +38,87 @@ export function BackendSidebar({ root }: { root: string }) {
       live = false
     }
   }, [root, generation])
+
+  const filtered = items.filter((i) => filter === 'all' || i.environment === filter)
+  const selectedLocal =
+    target?.platform === 'local-service' ? (target.service ?? local[0]?.id) : undefined
   return (
     <div className="hosting-sidebar">
-      <h3>{backendPlatforms.cloudflare.label}</h3>
-      <select aria-label="筛选环境" value={filter} onChange={(e) => setFilter(e.target.value)}>
-        <option value="all">全部环境</option>
-        <option value="production">生产</option>
-        <option value="staging">测试</option>
-      </select>
-      {items
-        .filter((i) => filter === 'all' || filter === i.environment)
-        .map((i) => (
-          <button
-            key={i.id}
-            aria-pressed={
-              tab?.type === 'backend-hosting' &&
-              (!target || (target.platform === 'cloudflare' && !target.add)) &&
-              (target?.id ?? items[0]?.id) === i.id
-            }
-            onClick={() => openHosting(root, { platform: 'cloudflare', id: i.id })}
-          >
-            <strong>{i.alias}</strong> · {environment[i.environment]}
-            <small>
-              {i.kind} · {i.last?.summary ?? '尚未查询'}{' '}
-              {i.last && new Date(i.last.checked).toLocaleString()}
-            </small>
+      <header className="hosting-heading">
+        <strong>后端服务</strong>
+        <span>{items.length + local.length}</span>
+        <button onClick={() => openHosting(root, { platform: 'cloudflare', add: true })}>
+          ＋ 添加
+        </button>
+      </header>
+      <div className="hosting-filter" role="group" aria-label="筛选环境">
+        {(['all', 'staging', 'production'] as const).map((key) => (
+          <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            {key === 'all' ? '全部' : environment[key]}
           </button>
         ))}
-      <button onClick={() => openHosting(root, { platform: 'cloudflare', add: true })}>
-        ＋ 添加云服务
-      </button>
-      <h3>其他平台</h3>
+      </div>
+      <h3>
+        {backendPlatforms.cloudflare.label} · {filtered.length}
+      </h3>
+      {filtered.map((i) => (
+        <button
+          className="hosting-item"
+          key={i.id}
+          aria-label={i.alias}
+          aria-pressed={
+            tab?.type === 'backend-hosting' &&
+            (!target || (target.platform === 'cloudflare' && !target.add)) &&
+            (target?.id ?? items[0]?.id) === i.id
+          }
+          onClick={() => openHosting(root, { platform: 'cloudflare', id: i.id })}
+        >
+          <span>
+            <i className="hosting-dot" data-state={i.last ? 'queried' : 'unknown'} />
+            <strong>{i.alias}</strong>
+            <em data-env={i.environment}>{environment[i.environment]}</em>
+          </span>
+          <small title={i.last?.summary}>
+            {i.kind} · {i.last?.summary ?? '尚未查询'}
+          </small>
+          {i.last && <small>上次查询 · {new Date(i.last.checked).toLocaleString()}</small>}
+        </button>
+      ))}
+      {filtered.length === 0 && !!items.length && <small>此环境没有关联服务</small>}
+      <h3>Google</h3>
       <button
+        className="hosting-item"
+        aria-label="Google Cloud Run"
         aria-pressed={target?.platform === 'google-cloud-run'}
         onClick={() => openHosting(root, { platform: 'google-cloud-run' })}
       >
-        {backendPlatforms['google-cloud-run'].label}
-        <small>二期规划</small>
+        <span>
+          <i className="hosting-dot" />
+          <strong>{backendPlatforms['google-cloud-run'].label}</strong>
+          <em>二期规划</em>
+        </span>
       </button>
-      <h3>{backendPlatforms['local-service'].label}</h3>
-      {state?.managed && (
-        <small>
-          {state.managed.name} ·{' '}
-          {state.managed.running ? '运行中' : state.managed.cached ? '已安装' : '待安装'}
-        </small>
-      )}
-      {site && <small>{site.application.name} · 仅连接</small>}
-      {state?.checklistDeclared && <small>发版测试清单 · 打开应用核对</small>}
-      <button
-        aria-pressed={target?.platform === 'local-service'}
-        onClick={() => openHosting(root, 'services')}
-      >
-        本机后台服务与任务
-      </button>
+      <h3>本机 · {local.length}</h3>
+      {local.map((row) => (
+        <button
+          className="hosting-item"
+          key={row.id}
+          aria-label={row.name}
+          aria-pressed={selectedLocal === row.id}
+          onClick={() => openHosting(root, { platform: 'local-service', service: row.id })}
+        >
+          <span>
+            <i
+              className="hosting-dot"
+              data-state={row.status === '运行中' ? 'running' : 'unknown'}
+            />
+            <strong>{row.name}</strong>
+          </span>
+          <small>{row.status}</small>
+        </button>
+      ))}
+      {state?.siteError && <p role="alert">{state.siteError}</p>}
+      {state?.error && <p role="alert">{state.error}</p>}
     </div>
   )
 }

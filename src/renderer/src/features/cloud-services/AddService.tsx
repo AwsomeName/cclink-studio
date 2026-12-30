@@ -7,13 +7,26 @@ import type {
 } from '@shared/ipc/cloud-services'
 
 export const environment = { staging: '测试', production: '生产' }
-export function TargetDetails({ root, target: t }: { root: string; target: CloudDraft }) {
+export function TargetDetails({
+  root,
+  alias,
+  target: t,
+}: { target: CloudDraft } & ({ root: string; alias?: never } | { alias: string; root?: never })) {
   return (
     <dl>
-      <dt>项目</dt>
-      <dd>{root}</dd>
-      <dt>账户 ID</dt>
-      <dd>{t.account}</dd>
+      {root !== undefined ? (
+        <>
+          <dt>项目</dt>
+          <dd>{root}</dd>
+          <dt>账户 ID</dt>
+          <dd>{t.account}</dd>
+        </>
+      ) : (
+        <>
+          <dt>托管账号</dt>
+          <dd>{alias}</dd>
+        </>
+      )}
       <dt>资源</dt>
       <dd>
         {t.kind} · {t.name}

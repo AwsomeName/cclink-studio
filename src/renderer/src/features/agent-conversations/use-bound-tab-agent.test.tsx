@@ -410,6 +410,18 @@ it('shares one frontend session, strips URL secrets and keeps the queued page wh
   expect(selected()).toBe(id)
   expect(boundMessage('test', id, ref)).toContain('demo.html')
   expect(queued).not.toContain('demo.html')
+  await show({
+    ...tab,
+    hostingEntryId: undefined,
+    initialUrl: 'https://studio-local-' + 'a'.repeat(32) + '.invalid/',
+    title: '管理端',
+  })
+  expect(boundMessage('test', id, ref)).toContain('管理端')
+  expect(boundMessage('test', id, ref)).not.toContain('studio-local')
+  await show({ ...tab, type: 'frontend-hosting', title: '前端' })
+  expect(boundMessage('test', id, ref)).toContain('尚未选择页面')
+  expect(boundMessage('test', id, ref)).toContain('受保护的应用目录')
+  expect(boundMessage('test', id, ref)).not.toContain('项目应用')
   await show(next, true)
   expect(selected()).toBe(ordinary)
 })

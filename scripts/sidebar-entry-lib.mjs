@@ -67,8 +67,11 @@ export async function openAffairHistory(page) {
   await page.locator('.activity-panel[data-panel="affairs"]').waitFor()
 }
 
-export async function selectHosting(page, target) {
+export async function selectHosting(page, target, service = '后台任务') {
   await selectCapability(page, target === 'frontend' ? '前端' : '后端')
   if (target === 'local')
-    await page.getByRole('button', { name: '本机后台服务与任务', exact: true }).click()
+    await page
+      .locator('.hosting-sidebar')
+      .getByRole('button', { name: service, exact: true })
+      .click()
 }

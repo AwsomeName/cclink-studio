@@ -1,6 +1,7 @@
+export type LocalService = 'managed' | 'registered' | 'checklist' | 'tasks'
 export type HostingTarget =
   | { platform: 'cloudflare'; id?: string; add?: boolean }
-  | { platform: 'local-service' }
+  | { platform: 'local-service'; service?: LocalService }
   | { platform: 'google-cloud-run' }
 
 export type BackendPlatform = HostingTarget['platform']

@@ -1,4 +1,6 @@
 import { useWindowsSetupNotice } from '../../features/agent-composer/windows-setup-notice'
+import { useHostingInfo } from '../../features/hosting/hosting-agent'
+import { useBoundTab, boundTabFor } from '../../features/agent-conversations/bound-tab-context'
 import { publishingTabConversation } from '../../features/article-publishing/article-publishing-tab'
 import { publishingConversationId as affairConversationId } from '@shared/article-publishing/submission'
 import { observeConversationBrowserTasks } from '../../features/agent-conversations/browser-task-subscription'
@@ -460,6 +462,10 @@ export function LocalAgentPanelController({
     void loadSettings()
   }, [loadSettings])
 
+  const hostingInfo = useHostingInfo()
+  const hostingBound = useBoundTab(
+    (s) => s?.conversationId === activeConversationId && !!s?.hosting && s.phase !== 'left',
+  )
   const subjectHints = useProductComposerHints(activeConversationId)
   const handleSend = useCallback(async () => {
     setPicker(null)
@@ -1426,7 +1432,12 @@ export function LocalAgentPanelController({
             showToast(error, 'error'),
           ),
           textareaRef: inputRef,
-          subject: activeConversation.productContext?.name,
+          subject:
+            hostingBound &&
+            boundTabFor(activeConversationId) &&
+            hostingInfo?.名称 !== '尚未选择页面'
+              ? hostingInfo?.名称
+              : activeConversation.productContext?.name,
           subjectHints,
           value: input,
           maxLength: MAX_AGENT_MESSAGE_LENGTH,

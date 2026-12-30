@@ -71,11 +71,10 @@ try {
   const resumeApp = async () => {
     await selectCapability(page, '默认能力')
     await page.getByRole('group', { name: '项目首页工具栏' }).waitFor()
-    await selectHosting(page,'frontend')
+    await selectHosting(page, 'frontend')
     await page
-      .locator('.hosting-page article')
-      .filter({ hasText: '项目自定义应用' })
-      .getByRole('button', { name: '打开', exact: true })
+      .locator('.hosting-sidebar')
+      .getByRole('button', { name: '项目自定义应用', exact: true })
       .click()
   }
   const stop = async () => {
@@ -177,7 +176,10 @@ try {
   await page.locator('.project-strip-item.active[data-project-path="' + imported + '"]').waitFor()
   // The new origin invalidates approval. The sidebar still opens the existing review surface.
   await selectHosting(page, 'frontend')
-  await page.locator('.hosting-sidebar').getByRole('button', {name:'项目自定义应用',exact:true}).click()
+  await page
+    .locator('.hosting-sidebar')
+    .getByRole('button', { name: '项目自定义应用', exact: true })
+    .click()
   await page
     .locator('.custom-empty')
     .getByText(/other\.git/)
@@ -203,11 +205,14 @@ try {
   await writeFile(doc, original.replace('2026-12-21', 'invalid-date'))
   await selectCapability(page, '默认能力')
   await page.locator('.ph-host [role=alert]').filter({ hasText: '首页读取失败' }).waitFor()
-  await selectHosting(page,'frontend')
-  await page.locator('.hosting-page article').filter({ hasText: '项目自定义应用' }).waitFor()
+  await selectHosting(page, 'frontend')
+  await page
+    .locator('.hosting-sidebar')
+    .getByRole('button', { name: '项目自定义应用', exact: true })
+    .waitFor()
   await writeFile(doc, original)
   await writeFile(join(imported, 'studio.apps.json'), '{}')
-  await selectHosting(page,'local')
+  await selectHosting(page, 'local')
   await page.locator('.hosting-page [role=alert]').first().waitFor()
   await selectCapability(page, '默认能力')
   await page.locator('.ph-host').getByText('示例项目主页', { exact: true }).first().waitFor()

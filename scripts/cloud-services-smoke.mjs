@@ -154,7 +154,10 @@ try {
     await page.locator('.hosting-sidebar button').filter({ hasText: 'Google Cloud Run' }).click()
     await page.getByText('二期规划 · 尚未接入').waitFor()
     assert.equal(await page.locator('.studio-cloud button,.studio-cloud input').count(), 0)
-    await page.locator('.hosting-sidebar').getByRole('button', { name: '＋ 添加云服务' }).click()
+    await page
+      .locator('.hosting-sidebar')
+      .getByRole('button', { name: '＋ 添加', exact: true })
+      .click()
     await button('前往 Studio 设置配置').click()
     const form = page.locator('.connections-form')
     await form.getByLabel('连接别名').fill('Demo')
@@ -187,7 +190,10 @@ try {
     const strip = (path) => page.locator('.project-strip-item[data-project-path="' + path + '"]')
     await strip(second).and(page.locator('[aria-current="page"]')).waitFor()
     await selectHosting(page, 'cloud')
-    await button('添加云服务').waitFor()
+    await page
+      .locator('.studio-cloud .cloud-empty')
+      .getByRole('button', { name: '添加云服务', exact: true })
+      .waitFor()
     assert.equal(
       await page
         .locator('.hosting-sidebar')

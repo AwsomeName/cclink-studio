@@ -80,9 +80,10 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
   })
   function Harness() {
     const page = useAppPageStore((s) => s.page)
+    const target = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.hostingTarget)
     return (
       <>
-        <CloudPage root="/app" />
+        <CloudPage key={JSON.stringify(target)} root="/app" target={target} />
         {page === 'settings' && (
           <CloudflareSettings
             writable
@@ -106,6 +107,10 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
   try {
     await act(async () => app.render(<Harness />))
     await click('添加云服务')
+    expect(useTabStore.getState().getActiveTab()?.hostingTarget).toEqual({
+      platform: 'cloudflare',
+      add: true,
+    })
     await click('前往 Studio 设置配置')
     expect(useAppPageStore.getState().settingsSection).toBe('connections:cloudflare')
     const fields = div.querySelectorAll('.connections-form input')
@@ -125,10 +130,18 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
     await click('下一步')
     await act(async () => div.querySelectorAll<HTMLInputElement>('.cloud-choice input')[1].click())
     await click('下一步')
+    expect(div.textContent).toContain(account)
+    expect(div.textContent).toContain('/app')
     await click('保存关联（不发布）')
+    expect(div.querySelectorAll('header')).toHaveLength(1)
+    expect(div.textContent).not.toContain(account)
+    expect(div.textContent).not.toContain('/app')
+    expect(div.textContent).toContain('Demo')
     expect(div.textContent).toContain('当前流量版本')
     await click('部署更新')
     expect(div.textContent).toContain('commit')
+    expect(div.textContent).toContain(account)
+    expect(div.textContent).toContain('/app')
     await click('取消')
     expect(deployments()).toHaveLength(0)
     await click('部署更新')

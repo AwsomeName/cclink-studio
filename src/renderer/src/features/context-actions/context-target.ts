@@ -182,6 +182,12 @@ export type ContextTarget =
       recordId: string
     }
   | {
+      kind: 'frontend-page'
+      workspaceKey: string
+      generation: number
+      row: string
+    }
+  | {
       kind: 'production'
       workspaceKey: string
       workspacePath: string
@@ -241,6 +247,7 @@ export const CONTEXT_TARGET_KINDS = [
   'data-collection',
   'saved-query',
   'data-record',
+  'frontend-page',
   'production',
   'android',
   'setting',

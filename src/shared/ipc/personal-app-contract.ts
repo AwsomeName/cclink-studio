@@ -196,6 +196,7 @@ export const frontendSchema = z.union([
   base
     .extend({
       action: z.enum(['startSite', 'startServiceOnly', 'stopSite']),
+      onlyRunning: z.boolean().optional(),
       generation: z.number().int().nonnegative(),
       revision: z.string().regex(/^[a-f0-9]{64}$/),
     })

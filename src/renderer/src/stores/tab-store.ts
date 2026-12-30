@@ -554,6 +554,7 @@ interface OpenTabOptions {
   /** 本项目内的独立前端标识 */
   hostingEntryId?: string
   frontendId?: string
+  frontendAutoOpen?: boolean
   hostingTarget?: Tab['hostingTarget']
   capabilityId?: string
   /** 设置页目标分组 */
@@ -851,6 +852,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       remoteConversation,
       hostingEntryId,
       frontendId,
+      frontendAutoOpen,
       hostingTarget,
       capabilityId,
       settingsSection,
@@ -1004,7 +1006,8 @@ export const useTabStore = create<TabState>((set, get) => ({
                   ? {
                       ...tab,
                       ...(type === 'workspace-home' ? { title, settingsSection } : {}),
-                      ...(hostingTarget ? { hostingTarget } : {}),
+                      ...(type === 'frontend-hosting' ? { frontendAutoOpen } : {}),
+                      ...(hostingTarget ? { hostingTarget, title } : {}),
                       companyWorkspace: companyWorkspace ?? tab.companyWorkspace,
                       companyAccounts: companyAccounts ?? tab.companyAccounts,
                     }
@@ -1236,6 +1239,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         hostingEntryId,
         hostingEntryUrl: hostingEntryId ? initialUrl : undefined,
         frontendId,
+        frontendAutoOpen,
         hostingTarget,
         capabilityId,
         settingsSection,

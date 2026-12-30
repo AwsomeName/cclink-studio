@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { makeHome } from './diary-acceptance-lib.mjs'
 import { selectHosting } from './sidebar-entry-lib.mjs'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -30,12 +30,18 @@ try {
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('.project-strip-item.active[data-project-path="' + root + '"]').waitFor()
   await selectHosting(page, 'frontend')
-  await button('＋ 添加页面').click()
+  await page.locator('.hosting-landing').getByRole('button', { name: '新建 HTML' }).waitFor()
+  assert.equal(await page.locator('.hosting-landing button').count(), 2)
+  await page
+    .locator('.hosting-sidebar')
+    .getByRole('button', { name: '＋ 添加', exact: true })
+    .click()
+  await page.locator('.hosting-sidebar').getByText('新建 HTML', { exact: true }).click()
   await page.getByLabel('页面地址', { exact: true }).fill('web/demo.html')
   await button('创建并预览').click()
   await button('源码').waitFor()
   const agent = () =>
-    page.locator('.bound-video-title').filter({ hasText: /前端托管助手.*web\/demo.html/ })
+    page.locator('.bound-video-title').filter({ hasText: /demo.html.*web\/demo.html/ })
   await agent().waitFor()
   const tabId = () =>
     page.locator('.tab.active[data-workbench-tab-id]').first().getAttribute('data-workbench-tab-id')
@@ -103,8 +109,11 @@ try {
   await measure()
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = 'http://127.0.0.1:' + server.address().port
-  await button('＋ 添加页面').click()
-  await page.getByLabel('页面类型', { exact: true }).selectOption('url')
+  await page
+    .locator('.hosting-sidebar')
+    .getByRole('button', { name: '＋ 添加', exact: true })
+    .click()
+  await page.locator('.hosting-sidebar').getByText('添加网址', { exact: true }).click()
   const address = page.getByLabel('页面地址', { exact: true })
   await address.fill(origin + '/one?test=private#fragment')
   await page.getByLabel('页面名称', { exact: true }).fill('登记测试')
@@ -119,18 +128,36 @@ try {
   const first = await tabId()
   await registered.click()
   assert.equal(await tabId(), first)
-  await button('编辑登记 登记测试').click()
+  await button('更多操作 登记测试').click()
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
   await address.fill(origin + '/two')
   await button('保存登记').click()
   await address.waitFor({ state: 'detached' })
   await registered.click()
   await header.filter({ hasText: origin + '/two' }).waitFor()
   assert.notEqual(await tabId(), first)
-  await button('编辑登记 登记测试').click()
-  await button('移除登记（保留文件）').click()
+  await registered.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '移除登记', exact: true }).click()
   await registered.waitFor({ state: 'detached' })
-  await header.filter({ hasText: '前端托管助手' }).waitFor({ state: 'detached' })
+  await header.waitFor({ state: 'detached' })
   assert.match(await readFile(join(root, 'web/demo.html'), 'utf8'), /saved/)
+  const discovered = join(s.home, 'discovered')
+  await mkdir(discovered)
+  await writeFile(join(discovered, 'index.html'), '<title>Local page</title><h1>Local page</h1>')
+  await s.pickDirectory(discovered)
+  await button('新建或打开项目').click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page.locator('.project-strip-item.active[data-project-path="' + discovered + '"]').waitFor()
+  await selectHosting(page, 'frontend')
+  await button('源码').waitFor()
+  const localId = await tabId()
+  await button('index.html').click()
+  assert.equal(await tabId(), localId)
+  assert.equal(await page.locator('.hosting-landing').count(), 0)
+  await assert.rejects(readFile(join(discovered, '.cclink-studio/frontends.json')), {
+    code: 'ENOENT',
+  })
+  console.log('PASS empty actions, automatic HTML discovery and tab reuse without registration')
   console.log('PASS URL register, reuse, redaction, update, remove without deleting HTML')
   console.log(
     'PASS frontend creation, bound context, dual tabs, saved preview, narrow 390, navigation, desktop, manual 30% to fit, restart',
