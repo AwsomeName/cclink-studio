@@ -4,7 +4,7 @@ import {
   ASSET_LIBRARY,
   ASSET_METADATA,
   FEATURE_DOCUMENT,
-  assetKind,
+  libraryPath as relativeAssetPath,
   assetMetadataSchema,
   assetNameSchema,
   featureTemplate,
@@ -35,15 +35,16 @@ function assetReader(
   warnings: string[],
 ) {
   const libraryPath = join(workspacePath, ASSET_LIBRARY)
+  const segments = (folder: string) => (folder ? [ASSET_LIBRARY, folder] : [ASSET_LIBRARY])
   async function directory(folder: string) {
     current()
-    if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY, folder], false)))
+    if (!(await resolveSafeSubdir(root, segments(folder), false)))
       throw Error('功能文件夹已移动或删除，请刷新素材库')
     return join(libraryPath, folder)
   }
   async function file(folder: string, name: string) {
     current()
-    if (!(await resolveSafeFile(root, [ASSET_LIBRARY, folder], name, false)))
+    if (!(await resolveSafeFile(root, segments(folder), name, false)))
       throw Error('功能文件夹已移动或删除，请刷新素材库')
     return join(libraryPath, folder, name)
   }
@@ -73,12 +74,12 @@ function assetReader(
     const { size, modifiedAt, createdAt } = await fs.stat(path)
     return { path, name, size, revision: [size, modifiedAt, createdAt].join('-') }
   }
-  const scan = (selection?: { folder?: string }) =>
+  const scan = (selection?: { folder?: string; includeFiles?: boolean }) =>
     scanPromotionAssets(
       {
         async folders() {
           if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false))) return null
-          return fs.readDir(libraryPath)
+          return fs.readDir(libraryPath, { showHiddenFiles: selection?.includeFiles })
         },
         async items(folder) {
           return fs.readDir(await directory(folder), { showHiddenFiles: true })
@@ -163,32 +164,40 @@ export async function runPromotionAssets(
       current,
       warnings,
     )
-    async function save(folder: string, content: string, hash: string | null) {
-      const path = await file(folder, FEATURE_DOCUMENT)
+    async function save(
+      folder: string,
+      content: string,
+      hash: string | null,
+      name = FEATURE_DOCUMENT,
+    ) {
+      const path = await file(folder, name)
       // Preserve the exact Markdown. This document does not own a sibling .assets manifest.
       const result = await fs.saveTaskMarkdown(path, content, hash)
       if (result.status === 'conflict')
-        throw Error('功能说明已在其他位置修改，请保留草稿并刷新后核对。')
+        throw Error('文档已在其他位置修改，请保留草稿并刷新后核对。')
     }
     async function mutate(cmd: Exclude<Command, { action: 'scan' }>) {
       current()
       const { folder } = cmd
-      if (cmd.action === 'create') {
+      if (cmd.action === 'import') {
+        fs.assertPickedFiles(workspacePath, cmd.paths)
+        for (const path of cmd.paths)
+          if (!assetNameSchema.safeParse(basename(path)).success) throw Error('素材名称无效')
+      }
+      if (cmd.action === 'create' || (cmd.action === 'import' && !folder)) {
         if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false))) await fs.mkdir(libraryPath)
         if (!(await resolveSafeSubdir(root, [ASSET_LIBRARY], false)))
           throw Error('素材库目录已变化')
+      }
+      if (cmd.action === 'create') {
         await fs.mkdir(join(libraryPath, folder), false)
         await save(folder, featureTemplate(folder), null)
         return
       }
       const target = await directory(folder)
-      if (cmd.action === 'save') return save(folder, cmd.content, cmd.expectedHash)
+      if (cmd.action === 'save') return save(folder, cmd.content, cmd.expectedHash, cmd.name)
       if (cmd.action === 'import') {
         const paths = [...new Set(cmd.paths)]
-        for (const path of paths) {
-          if (!assetNameSchema.safeParse(basename(path)).success || !assetKind(basename(path)))
-            throw Error('请选择受支持的效果图、动图或视频')
-        }
         const copies = await fs.importPickedFiles(workspacePath, target, paths)
         warnings.push(...copies.errors)
         return
@@ -200,7 +209,7 @@ export async function runPromotionAssets(
       }
       await verify()
       if (cmd.action === 'trash') {
-        if (!(await confirmTrash([ASSET_LIBRARY, folder, cmd.name].join('/')))) return
+        if (!(await confirmTrash(relativeAssetPath(cmd)))) return
         const targetPath = await verify()
         current()
         await fs.trashPath({ workspacePath, targetPath })

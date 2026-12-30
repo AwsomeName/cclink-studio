@@ -2372,8 +2372,7 @@ export class FileService {
     await rename(safeOld, safeNew)
   }
 
-  /** Redeem only this renderer's native file selections through the existing copy pipeline. */
-  async importPickedFiles(workspacePath: string, directory: string, paths: string[]) {
+  assertPickedFiles(workspacePath: string, paths: string[]) {
     const rendererId = this.accessContexts.getStore()?.rendererId
     const grants = rendererId === undefined ? [] : this.getLivePickerCapabilities(rendererId)
     if (
@@ -2389,6 +2388,11 @@ export class FileService {
       )
     )
       throw Error('请通过系统文件选择器重新选择素材')
+  }
+
+  /** Redeem only this renderer's native file selections through the existing copy pipeline. */
+  async importPickedFiles(workspacePath: string, directory: string, paths: string[]) {
+    this.assertPickedFiles(workspacePath, paths)
     return this.pasteFiles(
       { targetWorkspacePath: workspacePath, targetDirectory: directory },
       { paths },

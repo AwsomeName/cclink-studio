@@ -1,5 +1,6 @@
 import {
   assetMetadataSchema,
+  libraryPath,
   ASSET_LIBRARY,
   ASSET_METADATA,
   scanPromotionAssets,
@@ -53,17 +54,19 @@ export function remoteSource(ref: RemoteWorkspaceRef) {
       throw Error('素材已变化，请刷新')
     return info.hash
   }
-  async function assets(selection?: { folder?: string }) {
+  async function assets(selection?: { folder?: string; includeFiles?: boolean }) {
     const warnings: string[] = []
     const entries = new Map<string, Awaited<ReturnType<typeof files.list>>>()
-    const path = (folder: string, name: string) => [ASSET_LIBRARY, folder, name].join('/')
+    const path = (folder: string, name: string) => libraryPath({ folder, name })
     const scan = await scanPromotionAssets(
       {
         warnings,
         async folders() {
-          return (await files.list()).some((e) => e.name === ASSET_LIBRARY)
-            ? files.list(ASSET_LIBRARY)
-            : null
+          if (!(await files.list()).some((e) => e.name === ASSET_LIBRARY && e.type === 'directory'))
+            return null
+          const root = await files.list(ASSET_LIBRARY)
+          entries.set('', root)
+          return root
         },
         async items(folder) {
           const items = await files.list(ASSET_LIBRARY + '/' + folder)

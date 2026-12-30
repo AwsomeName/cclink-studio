@@ -263,3 +263,94 @@ it('requires confirmation, rechecks the displayed file and uses system trash', a
   expect(trashItem).toHaveBeenCalledWith(path)
   expect((await scan()).selected!.assets).toHaveLength(0)
 })
+
+async function browse() {
+  const result = await run({ action: 'scan', includeFiles: true })
+  if (!result.success || !result.library?.files) throw Error(JSON.stringify(result))
+  return result.library.files
+}
+
+it('requires a native grant before initializing the root and guards every root mutation', async () => {
+  const library = join(root, ASSET_LIBRARY)
+  expect(await browse()).toEqual([])
+  const source = join(temp, '笔记.md')
+  await writeFile(source, 'before')
+  const command = { action: 'import', folder: '', paths: [source] } as const
+  expect((await run(command)).success).toBe(false)
+  await expect(stat(library)).rejects.toMatchObject({ code: 'ENOENT' })
+  files.registerPickerSelection(7, [source], 'file-read')
+  expect((await run(command)).success).toBe(true)
+  const [file] = await browse()
+  expect(file).toMatchObject({ name: '笔记.md', folder: '', kind: 'markdown', size: 6 })
+  const target = { name: file.name, folder: '', revision: file.revision }
+  await run({ action: 'mark', ...target, outdated: true })
+  expect((await browse())[0].outdated).toBe(true)
+  const save = {
+    action: 'save',
+    folder: '',
+    name: file.name,
+    expectedHash: (await files.readTextDocument(file.path)).hash,
+    content: 'after',
+  } as const
+  expect((await run(save)).success).toBe(true)
+  expect((await run(save)).success).toBe(false)
+  expect((await browse())[0].outdated).toBe(false)
+  expect((await run({ action: 'trash', ...target })).success).toBe(false)
+  await run({ action: 'trash', ...target, revision: (await browse())[0].revision })
+  expect(confirmTrash).toHaveBeenCalledWith(ASSET_LIBRARY + '/笔记.md')
+  expect(trashItem).not.toHaveBeenCalled()
+  for (const name of ['../escape.md', '.hidden.md', 'a/b.md', 'x.txt'])
+    expect((await run({ ...save, name })).success).toBe(false)
+  await symlink(source, join(library, 'link.md'))
+  expect((await run({ ...save, name: 'link.md' })).success).toBe(false)
+  expect((await run({ action: 'mark', ...target, name: 'link.md', outdated: true })).success).toBe(
+    false,
+  )
+  expect(await browse()).toHaveLength(1)
+})
+
+it('keeps v1 marks and media-only summaries separate from the flat file list', async () => {
+  await create()
+  const names = [
+    'image.png',
+    'movie.mov',
+    'demo.gif',
+    'voice.mp3',
+    'doc.pdf',
+    'text.txt',
+    'LICENSE',
+    '.private',
+  ]
+  for (const name of names) await writeFile(join(dir, name), 'file')
+  await mkdir(join(dir, 'deep'))
+  await writeFile(join(dir, 'deep', 'hidden.png'), 'x')
+  const media = (await scan()).selected!.assets
+  const { name, revision } = media[0]
+  await writeFile(
+    join(dir, ASSET_METADATA),
+    JSON.stringify({ version: 1, outdated: [{ name, revision }] }),
+  )
+  const all = await browse()
+  expect(all.map((f) => f.kind).sort()).toEqual([
+    'audio',
+    'gif',
+    'image',
+    'markdown',
+    'other',
+    'pdf',
+    'text',
+    'video',
+  ])
+  expect(all.find((f) => f.name === name)?.outdated).toBe(true)
+  const audio = all.find((f) => f.kind === 'audio')!
+  await run({ action: 'mark', folder, name: audio.name, revision: audio.revision, outdated: true })
+  const result = await run({ action: 'scan', includeFiles: true })
+  expect(result).toMatchObject({
+    library: {
+      nestedFolders: [folder],
+      folders: [{ counts: { image: 1, video: 1, gif: 1 }, outdatedCount: 1 }],
+    },
+  })
+  expect((await scan()).selected!.assets).toHaveLength(3)
+  expect((await browse()).filter((f) => f.outdated)).toHaveLength(2)
+})

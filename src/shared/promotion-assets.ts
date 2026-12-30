@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { fsPathSchema } from './ipc/fs-schema'
+import { fileExtension, fileFormat, isAudioFileExtension } from './file-types'
 import { MAX_PASTE_FILES } from './local-open'
 
 export const ASSET_LIBRARY = '宣发素材库'
@@ -42,19 +43,25 @@ export const assetNameSchema = z
   )
 const mediaName = assetNameSchema.refine((name) => !!assetKind(name), '不支持此素材格式')
 const folder = assetNameSchema
+const location = z.union([folder, z.literal('')])
 const revision = z.string().min(1).max(128)
 export const assetMetadataSchema = z.strictObject({
   version: z.literal(1),
-  outdated: z.array(z.strictObject({ name: mediaName, revision })),
+  outdated: z.array(z.strictObject({ name: assetNameSchema, revision })),
 })
 export const promotionAssetsInputSchema = z.strictObject({
   workspacePath: fsPathSchema,
   command: z.discriminatedUnion('action', [
-    z.strictObject({ action: z.literal('scan'), folder: folder.optional() }),
+    z.strictObject({
+      action: z.literal('scan'),
+      folder: folder.optional(),
+      includeFiles: z.boolean().optional(),
+    }),
     z.strictObject({ action: z.literal('create'), folder }),
     z.strictObject({
       action: z.literal('save'),
-      folder,
+      folder: location,
+      name: assetNameSchema.refine((name) => fileExtension(name) === '.md').optional(),
       content: z.string().max(1024 * 1024),
       expectedHash: z
         .string()
@@ -63,17 +70,22 @@ export const promotionAssetsInputSchema = z.strictObject({
     }),
     z.strictObject({
       action: z.literal('import'),
-      folder,
+      folder: location,
       paths: z.array(fsPathSchema).min(1).max(MAX_PASTE_FILES),
     }),
     z.strictObject({
       action: z.literal('mark'),
-      folder,
-      name: mediaName,
+      folder: location,
+      name: assetNameSchema,
       revision,
       outdated: z.boolean(),
     }),
-    z.strictObject({ action: z.literal('trash'), folder, name: mediaName, revision }),
+    z.strictObject({
+      action: z.literal('trash'),
+      folder: location,
+      name: assetNameSchema,
+      revision,
+    }),
   ]),
 })
 
@@ -91,7 +103,31 @@ const asset = z.object({
   revision,
   outdated: z.boolean(),
 })
+const libraryFile = asset.extend({
+  metadataError: z.string().optional(),
+  folder: location,
+  name: assetNameSchema,
+  kind: z.enum(['image', 'gif', 'video', 'audio', 'markdown', 'text', 'pdf', 'other']),
+})
+export type LibraryFile = z.infer<typeof libraryFile>
+function libraryKind(name: string): LibraryFile['kind'] {
+  const ext = fileExtension(name)
+  if (ext === '.gif') return 'gif'
+  const format = fileFormat(name)
+  if (format === 'media') return isAudioFileExtension(ext) ? 'audio' : 'video'
+  if (format === 'markdown' || format === 'image' || format === 'pdf') return format
+  if (
+    /^[.](txt|text|log|csv|tsv|json|jsonl|xml|ya?ml|toml|ini|srt|vtt|css|js|ts|py|html?)$/.test(ext)
+  )
+    return 'text'
+  return 'other'
+}
+export function libraryPath(file: Pick<LibraryFile, 'folder' | 'name'>) {
+  return [ASSET_LIBRARY, file.folder, file.name].filter(Boolean).join('/')
+}
 const library = z.object({
+  files: z.array(libraryFile).optional(),
+  nestedFolders: z.array(folder).optional(),
   folders: z.array(folderSummary),
   unreadableFolders: z.array(folder).optional(),
   selected: z
@@ -151,9 +187,10 @@ export async function scanPromotionAssets(
     text(folder: string, name: string): Promise<{ content: string; hash: string } | null>
     warnings: string[]
   },
-  selection?: { folder?: string },
+  selection?: { folder?: string; includeFiles?: boolean },
 ) {
   const result: PromotionLibrary = { folders: [], selected: null }
+  if (selection?.includeFiles) result.files = []
   const summaries: PromotionAssetSummary[] = []
   const list = await folders()
   if (!list) return { library: result, summaries, exists: false }
@@ -168,6 +205,8 @@ export async function scanPromotionAssets(
     : (entries.find(
         (entry) => entry.name.normalize('NFC') === selection.folder?.normalize('NFC'),
       ) ?? entries[0])
+  // The root participates only in the browser projection, never in feature selection.
+  if (result.files) entries.push({ type: 'directory', name: '' })
   for (const entry of entries) {
     const folder = entry.name
     const counts = { image: 0, gif: 0, video: 0 }
@@ -176,31 +215,49 @@ export async function scanPromotionAssets(
     let outdatedCount = 0
     let metadataError: string | undefined
     try {
-      const items = await readItems(folder)
+      const items = folder ? await readItems(folder) : list
       const marked = new Map<string, string>()
       try {
         for (const { name, revision } of (await metadata(folder, items)).outdated)
           marked.set(name, revision)
       } catch {
         metadataError = metadataProblem
+        if (result.files) warnings.push((folder || ASSET_LIBRARY) + ' · ' + metadataProblem)
+      }
+      if (
+        result.files &&
+        folder &&
+        items.some(
+          (i) =>
+            i.type === 'directory' && !i.symbolicLink && assetNameSchema.safeParse(i.name).success,
+        )
+      ) {
+        result.nestedFolders ??= []
+        result.nestedFolders.push(folder)
       }
       for (const item of items) {
-        const kind = assetKind(item.name)
         if (
-          !kind ||
-          !item.extension ||
+          item.type !== 'file' ||
           item.symbolicLink ||
           !assetNameSchema.safeParse(item.name).success
         )
           continue
+        const kind = folder && item.extension ? assetKind(item.name) : undefined
+        if (!result.files && !kind) continue
         let outdated = false
-        // Only stat marked items outside the open folder. Replaced files lose their flag.
-        if (selected === entry || marked.has(item.name)) {
+        if (result.files || selected === entry || marked.has(item.name)) {
           try {
             const asset = await inspect(folder, item.name, marked.get(item.name))
             outdated = marked.get(item.name) === asset.revision
-            if (outdated) outdatedCount++
-            if (selected === entry) assets.push({ ...asset, kind, outdated })
+            result.files?.push({
+              ...asset,
+              folder,
+              kind: libraryKind(item.name),
+              outdated,
+              metadataError,
+            })
+            if (kind && outdated) outdatedCount++
+            if (kind && selected === entry) assets.push({ ...asset, kind, outdated })
           } catch (error) {
             warnings.push(
               `${item.name} · ${error instanceof Error ? error.message : String(error)}`,
@@ -208,15 +265,18 @@ export async function scanPromotionAssets(
             continue
           }
         }
+        if (!kind) continue
         counts[kind]++
         if (!outdated && !metadataError) available[kind]++
       }
     } catch (error) {
+      if (!folder) throw error
       result.unreadableFolders ??= []
       result.unreadableFolders.push(folder)
       warnings.push(`${folder} · ${error instanceof Error ? error.message : String(error)}`)
       continue
     }
+    if (!folder) continue
     summaries.push({ name: folder, available, outdatedCount, metadataError })
     result.folders.push({ name: folder, counts, ...(outdatedCount && { outdatedCount }) })
     if (selected !== entry) continue
