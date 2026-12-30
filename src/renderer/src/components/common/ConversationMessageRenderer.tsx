@@ -1,3 +1,4 @@
+import { shallow } from 'zustand/shallow'
 import { useContext as useSearchContext } from 'react'
 import { SEARCH_NAMES, SEARCH_STRATEGIES, SEARCH_IDS } from '@shared/web-search/web-search-types'
 import { searchPolicySchema } from '@shared/ipc/web-search-contract'
@@ -16,6 +17,8 @@ import { SyncRepositoryReply } from '../../features/project-sync/SyncRepositoryR
 import { ReminderFromReply } from '../../features/reminders/ReminderForm'
 import './message-actions.css'
 import {
+  BranchButton,
+  BranchFeedback,
   BranchLinks,
   BranchOrigin,
   useBranchRow,
@@ -68,7 +71,7 @@ const MessageTime = memo(function MessageTime({ timestamp }: { timestamp: number
   return <time>{studioClockParts(instant, clockTimeZone).time}</time>
 })
 
-export const ConversationMessageRenderer = memo(function ConversationMessageRenderer({
+function ConversationMessage({
   message,
   surface = 'center',
   conversationId,
@@ -113,21 +116,22 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     const conversation = state.conversations[conversationId]
     return supportsConversationCommands(conversation) && workspaceKey === activeWorkspaceKey
   })
-  const { row, branchable: point } = useBranchRow(
+  const { row, branch } = useBranchRow(
     !!panelId && workspaceKey === activeWorkspaceKey,
     detached,
     conversationId,
     message.id,
     surface,
   )
-  const branchable = point && message.role === 'assistant' && !message.isStreaming
+  const hasAuthor = message.role === 'assistant'
+  const control = hasAuthor && message.id !== 'welcome' && !message.isStreaming ? branch : undefined
   const target = {
     kind: 'message' as const,
     workspaceKey,
     conversationId,
     messageId: message.id,
     panelId,
-    branchSurface: branchable ? surface : undefined,
+    branchSurface: control ? surface : undefined,
   }
   const copyText = getMessageCopyText(message)
   const imageResources = (message.resources ?? []).filter((resource) => resource.kind === 'image')
@@ -177,37 +181,25 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
               ],
         )
         .join('\n\n')
-  const hasAuthor = message.role === 'assistant'
+  const copy = copyText && <CopyMessageButton text={copyText} />
+  const speech = speechText.trim() && (
+    <TtsButton
+      target={{
+        kind: 'message',
+        workspaceKey: workspaceKey ?? activeWorkspaceKey,
+        conversationId,
+        messageId: message.id,
+      }}
+      text={speechText}
+    />
+  )
   const actions =
-    copyText || speechText.trim() ? (
+    copy || speech || control ? (
       <div className="message-actions" role="group" aria-label="消息操作">
-        {speechText.trim() && (
-          <TtsButton
-            target={{
-              kind: 'message',
-              workspaceKey: workspaceKey ?? activeWorkspaceKey,
-              conversationId,
-              messageId: message.id,
-            }}
-            text={speechText}
-          />
-        )}
-        {copyText && <CopyMessageButton text={copyText} />}
-        {branchable && (
-          <button
-            type="button"
-            title="更多操作（从这里新建分支）"
-            aria-label="更多消息操作"
-            aria-haspopup="menu"
-            onClick={(event) =>
-              useContextMenuStore
-                .getState()
-                .show(buildKeyboardContextMenuInput(target, event.currentTarget))
-            }
-          >
-            •••
-          </button>
-        )}
+        {hasAuthor && copy}
+        {speech}
+        {!hasAuthor && copy}
+        {control && <BranchButton branch={control} />}
       </div>
     ) : null
 
@@ -248,7 +240,6 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           <div className="agent-chat-author">
             {author ? (author.avatar ?? <IconRobot size={14} />) : <IconRobot size={14} />}
             {author?.name ?? '助手'} <MessageTime timestamp={message.timestamp} />
-            {actions}
           </div>
         )}
         {!hasAuthor && actions}
@@ -386,11 +377,37 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
               </button>
             </div>
           )}
-          {message.isStreaming && <span className="streaming-cursor" />}
+          {hasAuthor ? (
+            <div className="message-footer-row">
+              {message.isStreaming ? <span className="streaming-cursor" /> : actions}
+              {control?.feedback && <BranchFeedback key={conversationId} branch={control} />}
+            </div>
+          ) : (
+            message.isStreaming && <span className="streaming-cursor" />
+          )}
           {row && message.role === 'assistant' && <BranchLinks row={row} />}
         </div>
       </div>
     </>
+  )
+}
+
+export const ConversationMessageRenderer = memo(ConversationMessage, (prev, next) => {
+  if (prev.message === next.message || !next.detached) return shallow(prev, next)
+  // Remote snapshots recreate even completed messages. Compare projected blocks
+  // without serializing the timeline or ignoring changed handlers and resources.
+  const a = prev.message,
+    b = next.message
+  return (
+    shallow({ ...prev, message: b }, next) &&
+    a.content.length === b.content.length &&
+    shallow({ ...a, content: b.content }, b) &&
+    a.content.every((block, i) => {
+      const other = b.content[i]
+      if (block.type === 'tool_use' && other.type === 'tool_use')
+        return shallow({ ...block, input: other.input }, other) && shallow(block.input, other.input)
+      return shallow(block, other)
+    })
   )
 })
 

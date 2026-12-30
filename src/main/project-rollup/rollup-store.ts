@@ -24,16 +24,16 @@ async function read<T>(file: string, schema: z.ZodType<T>, fallback: T): Promise
   try {
     return schema.parse(JSON.parse(await readRegular(file)))
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
-      const damaged = (await readdir(dirname(file))).find((name) =>
-        name.startsWith(basename(file) + '.damaged-'),
-      )
-      if (damaged) throw Error('汇总记录损坏，原件已隔离，请检查 ' + damaged)
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fallback
+    if (
+      e instanceof SyntaxError ||
+      e instanceof z.ZodError ||
+      (e as NodeJS.ErrnoException).code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
+    ) {
+      await rename(file, file + '.corrupt-' + Date.now()).catch((err) => {
+        if (err.code !== 'ENOENT') throw err
+      })
       return fallback
-    }
-    if (e instanceof SyntaxError || e instanceof z.ZodError) {
-      await rename(file, file + '.damaged-' + Date.now())
-      throw Error('汇总记录损坏，原件已隔离，请检查 ' + file.split('/').at(-1))
     }
     throw e
   }
@@ -53,6 +53,21 @@ export class RollupStore {
     )
     return join(dir, (date ? z.iso.date().parse(date) : name) + '.json')
   }
+  async recoveryWarning(date: string) {
+    const damaged: string[] = []
+    for (const file of [await this.file('state'), await this.file('', date)]) {
+      const targets =
+        basename(file) === 'state.json' ? ['state.json', 'settings.json'] : [basename(file)]
+      for (const name of await readdir(dirname(file))) {
+        if (
+          targets.some((target) => name.startsWith(target + '.')) &&
+          /\.(corrupt|damaged)-\d+$/.test(name)
+        )
+          damaged.push(name)
+      }
+    }
+    if (damaged.length) return '汇总记录损坏，原件已隔离，请核对 ' + damaged.join('、')
+  }
   async settings() {
     return read<RollupSettings>(await this.file('settings'), rollupSettings, {
       version: 1,
@@ -69,7 +84,11 @@ export class RollupStore {
     })
   }
   async pending(date: string) {
-    return read<RollupCandidate | undefined>(await this.file('', date), rollupCandidate, undefined)
+    return read<RollupCandidate | undefined>(
+      await this.file('', date),
+      rollupCandidate.refine((v) => v.date === date),
+      undefined,
+    )
   }
   async saveState(state: RollupState) {
     await writeAtomic(

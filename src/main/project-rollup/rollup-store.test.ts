@@ -10,9 +10,12 @@ it('defaults off and quarantines invalid state', async () => {
     expect((await store.settings()).autoEnabled).toBe(false)
     const dir = join(root, 'project-panorama', 'source', 'rollup')
     await writeFile(join(dir, 'state.json'), '{')
-    await expect(store.state()).rejects.toThrow('隔离')
-    await expect(store.state()).rejects.toThrow('隔离')
-    expect(await readdir(dir)).toEqual([expect.stringContaining('damaged')])
+    const state = await store.state()
+    expect(state.consumed).toEqual([])
+    await store.saveState(state)
+    expect(await store.state()).toEqual(state)
+    expect(await readdir(dir)).toContainEqual(expect.stringMatching(/^state\.json\.corrupt-\d+$/))
+    expect(await store.recoveryWarning('2026-12-30')).toContain('隔离')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

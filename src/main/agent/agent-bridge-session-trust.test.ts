@@ -137,6 +137,7 @@ describe('AgentBridge main-process Claude session trust', () => {
       await store.beginRun({ conversationId: id, runId: 'r2', workspaceKey: workspaceRef.path })
       await expect(bridge.branchConversation(id, request, () => true)).resolves.toMatchObject({
         success: false,
+        retryable: true,
       })
       await store.finishRun(id, 'r2', 'failed', undefined, {
         sessionId: 'parent',
@@ -150,7 +151,7 @@ describe('AgentBridge main-process Claude session trust', () => {
       ]) {
         await expect(
           bridge.branchConversation(id, { ...request, ...override }, () => true),
-        ).resolves.toMatchObject({ success: false })
+        ).resolves.toMatchObject({ success: false, retryable: false })
       }
       await expect(
         bridge.branchConversation('owner-desk-1', request, () => true),

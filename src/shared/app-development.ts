@@ -124,6 +124,7 @@ export const productScreenWorkflowSchema = z.object({
   badge: z.string(),
   confirmed: z.boolean(),
   hasAlternativeB: z.boolean(),
+  pendingAsk: z.boolean().optional(),
   digest: z.string().optional(),
   busy: z.boolean().optional(),
   confirmReason: z.string().optional(),

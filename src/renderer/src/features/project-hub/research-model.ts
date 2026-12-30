@@ -534,6 +534,7 @@ const labels: Record<string, string> = {
   projects: '研发项目',
   products: '产品矩阵',
   daily: '研发日报',
+  reporting: '每日汇报',
   plans: '研发计划',
   changes: '跨项目变更',
   contracts: '接口契约',

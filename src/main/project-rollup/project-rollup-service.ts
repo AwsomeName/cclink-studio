@@ -48,12 +48,20 @@ interface Host {
 }
 type Context = Awaited<ReturnType<ProjectRollupService['context']>>
 type Job = { id: string; controller: AbortController; done: Promise<void> }
+function removeProcessed(state: RollupState, reports: { projectId: string }[]) {
+  for (const { projectId } of reports) {
+    const i = state.late.indexOf(projectId)
+    if (i >= 0) state.late.splice(i, 1)
+  }
+}
 export class ProjectRollupService {
   private jobs = new Map<string, Job>()
   private revision = 0
   private stopped = false
   private waiting?: { at: number; resolve: () => void }
-  private checking = false
+  private retryAt?: number
+  private probes = new Map<string, { controller: AbortController; done: Promise<void> }>()
+  private probeWrites = new Map<string, Promise<void>>()
   private busy = new Set<string>()
   private storageErrors = new Set<string>()
   constructor(private host: Host) {}
@@ -107,12 +115,15 @@ export class ProjectRollupService {
       const c = await this.context()
       const settings = await c.store.settings()
       const state = await this.recover(c)
+      const retry = state.fetchRetry?.date === c.today ? state.fetchRetry : undefined
+      this.retryAt = settings.autoEnabled && state.completed !== c.today ? retry?.at : undefined
       if (!settings.autoEnabled || c.source === standaloneJournal) return null
       return {
         time: settings.time,
         timezone: c.timezone,
         catchUp:
           state.completed !== c.today &&
+          (!retry || !!retry.at) &&
           !(state.run?.date === c.today && state.run.reason?.code === 'interrupted'),
       }
     },
@@ -122,49 +133,88 @@ export class ProjectRollupService {
       if (
         (await c.store.settings()).autoEnabled &&
         state.completed !== c.today &&
+        (trigger === 'scheduled' || state.fetchRetry?.date !== c.today || !!state.fetchRetry.at) &&
         !(await c.store.pending(c.today))
       )
         this.start(c, trigger)
     },
-    nextWakeAt: () => this.waiting?.at,
+    nextWakeAt: () => this.waiting?.at ?? this.retryAt,
     onWake: (now) => {
       if (this.waiting && now >= this.waiting.at) this.waiting.resolve()
-      if (!this.stopped && !this.checking && this.host.spaces().hub) {
-        this.checking = true
-        void this.checkLate(now)
-          .catch(() => {})
-          .finally(() => {
-            this.checking = false
-          })
-      }
+      if (this.stopped || !this.host.spaces().hub) return
+      if (this.retryAt && now >= this.retryAt) this.retryAt = undefined
+      void this.onWake(now).catch(() => {})
     },
   }
-  private async checkLate(now: number) {
+  private async onWake(now: number) {
     const c = await this.context()
     if (!(await c.store.settings()).autoEnabled || this.jobs.has(c.key) || this.busy.has(c.key))
       return
     const state = await c.store.state()
-    if (state.completed !== c.today || now - (state.checkedAt ?? 0) < 1800000) return
-    const snapshot = await this.snapshot(c, this.stopSignal.signal, false)
+    if (state.completed !== c.today) {
+      const retry = state.fetchRetry
+      if (
+        retry?.date === c.today &&
+        retry.at &&
+        now >= retry.at &&
+        !(await c.store.pending(c.today))
+      ) {
+        this.start(c, 'wake-retry')
+      }
+      return
+    }
+    if (now - (state.checkedAt ?? 0) >= 1800000) this.checkReports(c, now)
+  }
+  // Opening a page must never wait for Git, generate text or publish a branch.
+  private checkReports(c: Context, now = Date.now()) {
+    if (
+      this.stopped ||
+      c.source === standaloneJournal ||
+      this.probes.has(c.key) ||
+      this.jobs.has(c.key) ||
+      this.busy.has(c.key)
+    )
+      return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([this.stopSignal.signal, controller.signal])
+    const done = this.checkLate(c, now, signal)
+      .catch(() => {})
+      .finally(() => this.probes.delete(c.key))
+    this.probes.set(c.key, { controller, done })
+  }
+  private async checkLate(c: Context, now: number, signal: AbortSignal) {
+    const state = await c.store.state()
+    signal.throwIfAborted()
+    const snapshot = await this.snapshot(c, signal, false)
+    signal.throwIfAborted()
     if (this.jobs.has(c.key) || this.busy.has(c.key) || this.stopped) return
     const latest = await c.store.state()
     const pending = await c.store.pending(c.today)
     if (
+      signal.aborted ||
       latest.run?.id !== state.run?.id ||
       latest.written?.hash !== state.written?.hash ||
       this.jobs.has(c.key) ||
       this.busy.has(c.key)
     )
       return
-    latest.late = unconsumed(snapshot, c.today, latest.consumed)
-      .filter(
-        (x) =>
-          !pending?.blocks?.some(
-            (b) => b.projectId === x.projectId && b.reportBlob === x.file.blob,
-          ),
-      )
-      .map((x) => x.projectId)
-    if (latest.run) {
+    latest.checkWarning = snapshot.fetchWarning
+    if (latest.lateDate !== c.today) latest.late = []
+    latest.lateDate = c.today
+    if (!snapshot.fetchWarning || snapshot.snapshotAt) {
+      latest.late = unconsumed(snapshot, c.today, latest.consumed)
+        .filter(
+          (x) =>
+            !pending?.blocks?.some(
+              (b) =>
+                b.projectId === x.projectId &&
+                b.reportDate === x.reportDate &&
+                b.reportBlob === x.file.blob,
+            ),
+        )
+        .map((x) => x.projectId)
+    }
+    if (latest.run?.date === c.today) {
       for (const b of snapshot.branches) {
         if (
           latest.late.includes(b.projectId) &&
@@ -174,11 +224,13 @@ export class ProjectRollupService {
       }
     }
     latest.checkedAt = now
-    this.busy.add(c.key)
+    // A manual action waits only for the atomic state write, never for the network probe.
+    const writing = c.store.saveState(latest)
+    this.probeWrites.set(c.key, writing)
     try {
-      await c.store.saveState(latest)
+      await writing
     } finally {
-      this.busy.delete(c.key)
+      this.probeWrites.delete(c.key)
     }
     this.notify(c.source)
   }
@@ -187,7 +239,10 @@ export class ProjectRollupService {
     this.stopped = true
     this.stopSignal.abort()
     for (const job of this.jobs.values()) job.controller.abort()
-    await Promise.allSettled([...this.jobs.values()].map((j) => j.done))
+    await Promise.allSettled([
+      ...[...this.probes.values()].map((probe) => probe.done),
+      ...[...this.jobs.values()].map((j) => j.done),
+    ])
   }
   async saveSettings(input: RollupInput<'saveSettings'>) {
     const c = await this.context(input.source)
@@ -213,18 +268,36 @@ export class ProjectRollupService {
     const pending = await c.store.pending(c.today)
     let candidate: RollupView['candidate']
     if (pending) {
-      const base = (await c.docs.read(c.today)) ?? ''
-      const { diffHash, text, conflict } = this.preview(base, pending, state)
       const { baseText: _baseText, markdown: _markdown, ...data } = pending
-      candidate = {
-        ...data,
-        diffHash,
-        diff: diffLines(base, text, true).diff,
-        changed: hash(base) !== pending.baseHash,
-        conflict,
+      try {
+        const base = (await c.docs.read(c.today)) ?? ''
+        const { diffHash, text, conflict } = this.preview(base, pending, state)
+        candidate = {
+          ...data,
+          diffHash,
+          diff: diffLines(base, text, true).diff,
+          changed: hash(base) !== pending.baseHash,
+          conflict,
+        }
+      } catch {
+        candidate = {
+          ...data,
+          diffHash: '',
+          diff: [],
+          changed: true,
+          conflict: true,
+          previewError:
+            '候选预览异常，请检查正文是否可读、代码块是否闭合，保存后重新读取或放弃候选。',
+        }
       }
     }
     const { consumed: _consumed, ...status } = state
+    if (status.run?.date !== c.today) status.run = undefined
+    if (status.lateDate !== c.today) {
+      status.late = []
+      status.checkWarning = undefined
+    }
+    if (input.checkReports) this.checkReports(c)
     if (this.storageErrors.has(c.key) && status.run) {
       status.run.state = 'failed'
       status.run.reason = {
@@ -236,11 +309,14 @@ export class ProjectRollupService {
     return {
       date: c.today,
       settings: await c.store.settings(),
+      recoveryWarning: await c.store.recoveryWarning(c.today),
       order: this.host.order(),
       documentState: pending
         ? 'pending-apply'
         : state.written?.date === c.today
-          ? 'synthesized'
+          ? state.written.rewrite && status.late.length
+            ? 'unprocessed'
+            : 'synthesized'
           : 'carried-over',
       state: status,
       candidate,
@@ -262,24 +338,25 @@ export class ProjectRollupService {
     const job = this.jobs.get(c.key)
     if (job?.id === input.runId) job.controller.abort()
   }
-  private start(c: Context, trigger: RollupRun['trigger'], ids?: string[]) {
+  private start(c: Context, origin: RollupRun['trigger'] | 'wake-retry', ids?: string[]) {
     c.check()
     const current = this.jobs.get(c.key)
     if (current) return current.id
     if (this.busy.has(c.key)) throw Error('正在处理候选')
+    if (!c.local && origin !== 'rewrite') this.probes.get(c.key)?.controller.abort()
     this.storageErrors.delete(c.key)
     const id = randomUUID(),
       controller = new AbortController()
     const run: RollupRun = {
       id,
-      trigger,
+      trigger: origin === 'wake-retry' ? 'scheduled' : origin,
       date: c.today,
       startedAt: Date.now(),
       state: 'collecting',
       branches: [],
       attempts: [],
     }
-    const done = this.execute(c, run, controller.signal, ids)
+    const done = this.execute(c, run, controller.signal, origin === 'scheduled', ids)
       .catch(() => {
         // A failing disk cannot reliably persist its own failure. Show it until a retry succeeds.
         if (!this.stopped) this.storageErrors.add(c.key)
@@ -344,9 +421,9 @@ export class ProjectRollupService {
     state.consumed.push(...consumed)
     state.written = { date: c.today, hash: hash(text) }
     state.completed = c.today
-    state.late = state.late.filter((id) => !consumed.some((b) => b.projectId === id))
   }
   async apply(input: RollupInput<'apply'>) {
+    if (!input.diffHash) throw Error('请先重新读取并核对候选差异')
     return this.resolveCandidate(input, input.diffHash)
   }
   async discard(input: RollupInput<'discard'>) {
@@ -356,7 +433,9 @@ export class ProjectRollupService {
     const c = await this.context(input.source)
     if (this.jobs.has(c.key) || this.busy.has(c.key)) throw Error('正在处理汇总')
     this.busy.add(c.key)
+    let recheck = false
     try {
+      await this.probeWrites.get(c.key)
       const candidate = await c.store.pending(c.today)
       if (!candidate || candidate.date !== c.today || candidate.id !== input.candidateId)
         throw Error('候选已更新')
@@ -367,20 +446,38 @@ export class ProjectRollupService {
         if (result.diffHash !== diffHash) throw Error('正文已变化，请重新核对差异')
         if ((await this.write(c, latest, result.text, c.check)) !== 'saved')
           throw Error('正文有草稿或冲突，请保存后重新核对差异')
-        if (candidate.mode === 'incremental') this.record(state, c, result.text, result.consumed)
-        else state.written = { date: c.today, hash: hash(result.text) }
+        if (candidate.mode === 'incremental') {
+          // These blocks were excluded from the pending count when the candidate was saved.
+          this.record(state, c, result.text, result.consumed)
+        } else {
+          state.written = { date: c.today, hash: hash(result.text), rewrite: true }
+        }
       }
       if (state.run) state.run.step = diffHash ? '已应用候选' : '已放弃候选'
       await c.store.saveState(state)
       await c.store.discard(c.today)
+      recheck = !!diffHash && candidate.mode === 'rewrite'
     } finally {
       this.busy.delete(c.key)
+      if (recheck) {
+        const probing = this.probes.get(c.key)
+        if (probing) void probing.done.then(() => this.checkReports(c))
+        else this.checkReports(c)
+      }
       this.notify(c.source)
     }
   }
-  private async execute(c: Context, run: RollupRun, signal: AbortSignal, ids?: string[]) {
+  private async execute(
+    c: Context,
+    run: RollupRun,
+    signal: AbortSignal,
+    resetRetry: boolean,
+    ids?: string[],
+  ) {
+    await this.probeWrites.get(c.key)
     const state = await c.store.state()
-    const prior = state.run
+    const prior = state.run?.date === c.today ? state.run : undefined
+    if (state.lateDate !== c.today) state.late = []
     state.run = run
     const { store, today, docs } = c
     const check = () => {
@@ -394,6 +491,15 @@ export class ProjectRollupService {
       this.notify(c.source)
     }
     const issues: string[] = []
+    let fetchFailed = false
+    const incremental = run.trigger !== 'rewrite' && run.trigger !== 'archive'
+    // Only the daily occurrence starts a fresh budget. Wake retries and startup
+    // catch-ups share the count persisted by the preceding attempt.
+    const retry = !resetRetry && state.fetchRetry?.date === today ? state.fetchRetry : undefined
+    if (incremental) {
+      this.retryAt = undefined
+      state.fetchRetry = undefined
+    }
     try {
       await progress('collecting')
       const settings = await store.settings()
@@ -418,6 +524,8 @@ export class ProjectRollupService {
           progress: () => progress('synthesizing'),
         })
         check()
+        const replaced = await store.pending(today)
+        check()
         await store.savePending({
           id: randomUUID(),
           date: today,
@@ -430,6 +538,11 @@ export class ProjectRollupService {
           createdAt: Date.now(),
           ...result,
         })
+        // A replaced candidate has never been consumed. Keep its count even while offline.
+        if (replaced?.blocks) {
+          state.lateDate = today
+          state.late.push(...replaced.blocks.map((b) => b.projectId))
+        }
         run.step = '重写候选已保存，请核对差异'
         run.state = result.warnings.length ? 'partial' : 'succeeded'
         return
@@ -441,7 +554,10 @@ export class ProjectRollupService {
           check()
           const active = recent(probe, today)
           const fresh = unconsumed(probe, today, state.consumed)
-          if (probe.warning || active.every((x) => fresh.some((y) => x.projectId === y.projectId)))
+          if (
+            probe.fetchWarning ||
+            active.every((x) => fresh.some((y) => x.projectId === y.projectId))
+          )
             break
           run.step = '等待本机汇报，最多 15 分钟'
           await progress('collecting')
@@ -463,7 +579,12 @@ export class ProjectRollupService {
       state.archive = snapshot.archive
       state.snapshotAt = snapshot.snapshotAt
       state.checkedAt = Date.now()
-      if (snapshot.warning) issues.push(snapshot.warning)
+      state.checkWarning = undefined
+      if (snapshot.fetchWarning) {
+        fetchFailed = true
+        issues.push(snapshot.fetchWarning)
+      }
+      if (snapshot.archiveWarning) issues.push(snapshot.archiveWarning)
       if (snapshot.branches.some((b) => b.result === 'rejected')) issues.push('部分分支已拒收')
       if (run.trigger === 'archive') {
         for (const b of run.branches) {
@@ -471,6 +592,16 @@ export class ProjectRollupService {
           if (prev) Object.assign(b, { ...prev, ...b })
         }
         run.state = issues.length ? 'partial' : 'succeeded'
+        return
+      }
+      const requestedLate = new Set(state.late)
+      const fresh = unconsumed(snapshot, today, state.consumed)
+      if (!fetchFailed || snapshot.snapshotAt) {
+        state.late = fresh.map((x) => x.projectId)
+        state.lateDate = today
+      }
+      if (fetchFailed && !fresh.length) {
+        run.state = 'failed'
         return
       }
       const previous = (await docs.dates()).filter((d) => d < today).at(-1)
@@ -498,33 +629,11 @@ export class ProjectRollupService {
         ? journalDay.parse(JSON.parse(await readRegular(join(dir, last)))).nodes
         : []
       const items = catalog(base, nodes)
-      const selected = unconsumed(snapshot, today, state.consumed).filter(
+      const selected = fresh.filter(
         (x) =>
           (!ids || ids.includes(x.projectId)) &&
-          (run.trigger !== 'late' || state.late.includes(x.projectId)),
+          (run.trigger !== 'late' || requestedLate.has(x.projectId)),
       )
-      // Baseline older, already present reports once. A subsequent new blob is still eligible.
-      for (const old of recent(snapshot, today)) {
-        if (
-          selected.some((x) => x.projectId === old.projectId && x.reportDate > old.reportDate) &&
-          !state.consumed.some((b) => b.projectId === old.projectId && b.inserted)
-        )
-          if (
-            !state.consumed.some(
-              (b) =>
-                b.projectId === old.projectId &&
-                b.blob === old.file.blob &&
-                b.reportDate === old.reportDate,
-            )
-          )
-            state.consumed.push({
-              projectId: old.projectId,
-              reportDate: old.reportDate,
-              blob: old.file.blob,
-              inserted: '',
-              documentDate: today,
-            })
-      }
       for (const b of run.branches) {
         const last = prior?.branches.find((x) => x.projectId === b.projectId)
         if (last && b.result === 'accepted' && !selected.some((x) => x.projectId === b.projectId))
@@ -538,38 +647,81 @@ export class ProjectRollupService {
       }
       const data = await readReports(snapshot, selected, docs, check, c.local)
       issues.push(...data.issues)
-      if (!data.reports.length) {
+      if (!selected.length) {
         run.state = issues.length ? 'partial' : 'skipped'
         if (!issues.length) run.step = '没有新汇报'
-        state.completed = today
+        if (!fetchFailed) state.completed = today
+        else run.state = 'failed'
         return
       }
       await progress('synthesizing')
       const blocks: InsertBlock[] = []
-      let available = order
       for (const report of data.reports.reverse()) {
         check()
-        const request = synthesis(rules, items, report)
-        const result = await this.host.generate({
-          purpose: 'project-rollup',
-          order: available,
-          signal,
-          prompt: request.prompt,
-          validate: request.validate,
-        })
+        const branch = run.branches.find((b) => b.projectId === report.projectId)!
+        let request: ReturnType<typeof synthesis>
+        try {
+          request = synthesis(rules, items, report)
+        } catch {
+          branch.synthesisFailed = true
+          branch.reason = '生成规则或相关事项含敏感信息，未发送'
+          issues.push(report.projectId + ' ' + branch.reason)
+          continue
+        }
+        let result: TextResult
+        try {
+          result = await this.host.generate({
+            purpose: 'project-rollup',
+            order,
+            signal,
+            prompt: request.prompt,
+            validate: request.validate,
+          })
+        } catch (e) {
+          check()
+          if (!(e instanceof TextRuntimeFailure)) throw e
+          run.attempts.push(...e.attempts)
+          branch.synthesisFailed = true
+          branch.reason = [branch.reason, report.reportDate + ' ' + e.message]
+            .filter(Boolean)
+            .join('，')
+          issues.push(report.projectId + ' ' + branch.reason)
+          continue
+        }
         check()
         run.engine = result.engine
         run.attempts.push(...result.attempts)
-        available = result.attempts.some((a) => a.outcome === 'failed')
-          ? [result.engine.slot]
-          : available.slice(available.indexOf(result.engine.slot))
         const block = request.parse(result.text)
         blocks.push(block)
-        const branch = run.branches.find((b) => b.projectId === block.projectId)!
         branch.summary = block.text
         const target = block.target
         branch.target =
           target.kind === 'item' ? items.find((i) => i.key === target.key)?.title : '待归类进展'
+      }
+      check()
+      if (blocks.length < selected.length || issues.length)
+        issues.unshift(
+          '成功 ' + blocks.length + ' 份，失败 ' + (selected.length - blocks.length) + ' 份',
+        )
+      if (!blocks.length) {
+        run.state = 'failed'
+        return
+      }
+      // Baseline only the history omitted on first use. Never mask a failed older report.
+      const firstProjects = new Set(blocks.map((b) => b.projectId))
+      for (const entry of state.consumed) firstProjects.delete(entry.projectId)
+      for (const old of recent(snapshot, today)) {
+        if (
+          firstProjects.has(old.projectId) &&
+          blocks.some((b) => b.projectId === old.projectId && b.reportDate > old.reportDate)
+        )
+          state.consumed.push({
+            projectId: old.projectId,
+            reportDate: old.reportDate,
+            blob: old.file.blob,
+            inserted: '',
+            documentDate: today,
+          })
       }
       const candidate: RollupCandidate = {
         id: randomUUID(),
@@ -585,7 +737,13 @@ export class ProjectRollupService {
         warnings: [],
       }
       for (let n = 0; n < 2; n++) {
-        const merged = mergeBlocks(before ?? base, blocks, state.consumed, today)
+        let merged
+        try {
+          merged = mergeBlocks(before ?? base, blocks, state.consumed, today)
+        } catch {
+          // Keep the candidate available for review or discard after a document repair.
+          break
+        }
         const unchanged =
           before !== undefined &&
           (before === carry ||
@@ -595,6 +753,7 @@ export class ProjectRollupService {
         const status = await this.write(c, before, merged.text, check)
         if (status === 'saved') {
           this.record(state, c, merged.text, merged.consumed)
+          removeProcessed(state, merged.consumed)
           run.state = issues.length ? 'partial' : 'succeeded'
           return
         }
@@ -604,23 +763,55 @@ export class ProjectRollupService {
       check()
       await store.savePending(candidate)
       state.completed = today
-      state.late = state.late.filter((id) => !blocks.some((b) => b.projectId === id))
+      removeProcessed(state, blocks)
       run.step = '正文有手改、草稿或冲突，等待确认应用'
       run.state = issues.length ? 'partial' : 'succeeded'
     } catch (e) {
       run.state = 'failed'
       if (e instanceof TextRuntimeFailure) run.attempts.push(...e.attempts)
-      const message = signal.aborted
+      const cancelled = signal.aborted || (e instanceof Error && e.name === 'AbortError')
+      const message = cancelled
         ? '已取消'
         : e instanceof Error && /[\u4e00-\u9fff]/.test(e.message)
           ? e.message
           : '汇总资料读取或保存失败，请核对目录和连接'
-      run.reason = { code: signal.aborted ? 'cancelled' : 'failed', message, next: 'retry' }
+      run.reason = {
+        code: cancelled ? 'cancelled' : 'failed',
+        message,
+        next:
+          c.source === standaloneJournal || /GitHub|gh 登录/.test(message)
+            ? 'open-settings'
+            : 'retry',
+      }
     } finally {
       if (issues.length && !run.reason)
-        run.reason = { code: 'partial', message: issues.join('，'), next: 'retry' }
+        run.reason = {
+          code: fetchFailed ? 'fetch' : run.state,
+          message: issues.join('，'),
+          next: fetchFailed ? 'open-settings' : run.trigger === 'archive' ? undefined : 'retry',
+        }
       run.endedAt = Date.now()
-      if (!this.stopped) await store.saveState(state)
+      if (!this.stopped) {
+        if (
+          incremental &&
+          fetchFailed &&
+          state.completed !== today &&
+          run.reason?.code !== 'cancelled' &&
+          (await store.settings()).autoEnabled
+        ) {
+          const failures = (retry?.failures ?? 0) + 1
+          const at = failures <= 3 ? run.endedAt + failures * 300_000 : undefined
+          state.fetchRetry = { date: today, failures, at }
+          run.step = at
+            ? '将在 ' + failures * 5 + ' 分钟后重试'
+            : '今日自动重试已达上限，请手动整理'
+        }
+        await store.saveState(state)
+        if (incremental && state.fetchRetry) {
+          this.retryAt = state.fetchRetry.at
+          this.host.refresh()
+        }
+      }
     }
   }
 }

@@ -69,6 +69,7 @@ interface AppPageState {
   settingsIntent: PageIntent
   /** Current source for commands while the Hub page is mounted. */
   hubSource?: string
+  hubReportTarget?: string
   hubSettingsRequested?: boolean
   /** 打开 Studio 设置时要定位的分区；undefined 表示保持当前分区。 */
   settingsSection?: string

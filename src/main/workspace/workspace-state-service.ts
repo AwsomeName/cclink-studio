@@ -1801,18 +1801,21 @@ export class WorkspaceStateService {
 
   /** A disconnected host can restore an existing tab group. This projection
    * grants no access to files, sessions or transport capabilities. */
-  hasOfflineProjection(ref: RemoteWorkspaceRef): boolean {
+  listOpenRemoteWorkspaces(): RemoteWorkspaceRef[] {
     const strip = this.getCentralSnapshot(null, null).sections.projectStrip as
       | { openRemoteWorkspaceRefs?: unknown }
       | undefined
     const refs = strip?.openRemoteWorkspaceRefs
-    return (
-      Array.isArray(refs) &&
-      refs.some((value) => {
-        const parsed = anyRemoteWorkspaceRefSchema.safeParse(value)
-        return parsed.success && sameWorkspaceIdentity(parsed.data, ref)
-      })
-    )
+    return Array.isArray(refs)
+      ? refs.flatMap((value) => {
+          const parsed = anyRemoteWorkspaceRefSchema.safeParse(value)
+          return parsed.success ? [parsed.data] : []
+        })
+      : []
+  }
+
+  hasOfflineProjection(ref: RemoteWorkspaceRef): boolean {
+    return this.listOpenRemoteWorkspaces().some((value) => sameWorkspaceIdentity(value, ref))
   }
 
   isLocalProjectOpen(path: string): boolean {

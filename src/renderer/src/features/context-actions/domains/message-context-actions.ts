@@ -61,12 +61,10 @@ export function createMessageContextCommands(): Command[] {
       category: '会话消息',
       enabled: (context) => {
         const item = resolveMessage(context)
-        return (
-          !!item &&
-          context?.target?.kind === 'message' &&
-          !!context.target.branchSurface &&
-          !!item.branches?.canCreate(item.conversationId, item.message.id)
-        )
+        if (!item?.branches || context?.target?.kind !== 'message' || !context.target.branchSurface)
+          return false
+        const result = item.branches.availability(item.conversationId, item.message.id)
+        return result.ok || { enabled: false, reason: result.reason }
       },
       action: async (context) => {
         const item = resolveMessage(context)

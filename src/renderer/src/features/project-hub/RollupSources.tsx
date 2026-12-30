@@ -4,7 +4,16 @@ import { localSlots } from '@shared/runtime-order'
 import type { RollupSettings } from '@shared/project-rollup'
 import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
 import { loadMarkdownImageBlob } from '../markdown/markdown-image-clipboard'
+import { RollupStatusStrip } from './RollupStatusStrip'
 import type { Rollup } from './use-project-rollup'
+function receiptText(value?: string) {
+  if (!value) return '回执缺失'
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2)
+  } catch {
+    return '回执损坏'
+  }
+}
 function Asset({ path, refPath }: { path: string; refPath: string }) {
   const [url, show] = useState('')
   const [large, expand] = useState(false)
@@ -38,14 +47,30 @@ export function RollupSources({
   rollup: r,
   focus,
   jump,
+  returnToDocument,
+  openSettings,
 }: {
+  returnToDocument: () => void
+  openSettings: () => void
   rollup: Rollup
   focus: string
   jump: (title: string) => void
 }) {
   const [id, select] = useState(focus)
   const v = r.view
-  if (!v) return <p>{r.error || '正在读取汇总状态…'}</p>
+  const strip = (
+    <RollupStatusStrip
+      rollup={r}
+      compact
+      openSettings={openSettings}
+      returnToDocument={returnToDocument}
+    />
+  )
+  if (!v) return r.error ? strip : <p>正在读取汇总状态…</p>
+  async function start(projectId?: string) {
+    const started = projectId ? await r.start('late', [projectId]) : await r.start('incremental')
+    if (started) returnToDocument()
+  }
   const { settings, state } = v
   const branches = state.run?.branches ?? []
   const current = branches.find((b) => b.projectId === id) ?? branches[0]
@@ -54,19 +79,19 @@ export function RollupSources({
   ]
   return (
     <div className="ru-sources">
+      {strip}
       <div className="ru-tabs">
         输入范围 · 底稿、生成规则与项目汇报
         <button
           className="ru-primary"
           disabled={r.busy || !!v.candidate}
           onClick={() => {
-            void r.start('incremental')
+            void start()
           }}
         >
           立即增量整理
         </button>
       </div>
-      {r.error && <p role="alert">{r.error}</p>}
       <div className="ru-settings">
         <section>
           <b>本机每日自动汇总</b>
@@ -119,7 +144,6 @@ export function RollupSources({
           )}
         </section>
       </div>
-      {state.run?.reason && <p className="ru-note">{state.run.reason.message}</p>}
       <div className="ru-evidence">
         <aside>
           {branches.map((b) => (
@@ -132,9 +156,11 @@ export function RollupSources({
               <small>
                 {b.result === 'rejected'
                   ? '已拒收'
-                  : state.late.includes(b.projectId)
-                    ? '晚到待补录'
-                    : '已接收'}{' '}
+                  : b.synthesisFailed
+                    ? '整理失败'
+                    : state.late.includes(b.projectId)
+                      ? '晚到待补录'
+                      : '已接收'}{' '}
                 · report/{b.projectId}
               </small>
             </button>
@@ -148,9 +174,7 @@ export function RollupSources({
             {current.reason && <p>{current.reason}</p>}
             {current.summary && <p>{current.summary}</p>}
             <code>reports/{current.projectId}/latest.json</code>
-            <pre>
-              {current.receipt ? JSON.stringify(JSON.parse(current.receipt), null, 2) : '回执缺失'}
-            </pre>
+            <pre>{receiptText(current.receipt)}</pre>
             {current.images?.map((p) => r.path && <Asset key={p} path={r.path} refPath={p} />)}
             {current.target && (
               <div>
@@ -159,10 +183,7 @@ export function RollupSources({
               </div>
             )}
             {state.late.includes(current.projectId) && (
-              <button
-                disabled={r.busy || !!v.candidate}
-                onClick={() => r.start('late', [current.projectId])}
-              >
+              <button disabled={r.busy || !!v.candidate} onClick={() => start(current.projectId)}>
                 手动补录进今日文档
               </button>
             )}

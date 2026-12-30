@@ -1,7 +1,24 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { handoffLabels } from '@shared/agent-handoff'
 import type { RollupView } from '@shared/project-rollup'
 import type { Rollup } from './use-project-rollup'
+function diffHunks(lines: string[]) {
+  let added = 0,
+    removed = 0,
+    end = 0
+  const hunks: string[] = []
+  for (const [i, line] of lines.entries()) {
+    if (line[0] === ' ') continue
+    if (line[0] === '+') added++
+    else removed++
+    const start = Math.max(end, i - 3)
+    if (start > end) hunks.push('… 已折叠 ' + (start - end) + ' 行 …')
+    end = Math.min(lines.length, i + 4)
+    hunks.push(...lines.slice(start, end))
+  }
+  if (end < lines.length) hunks.push('… 已折叠 ' + (lines.length - end) + ' 行 …')
+  return { added, removed, hunks }
+}
 export function RollupPendingCard({
   rollup: r,
   candidate: c,
@@ -10,11 +27,18 @@ export function RollupPendingCard({
   candidate: NonNullable<RollupView['candidate']>
 }) {
   const [blocks, toggle] = useState(false)
-  const [count, show] = useState(250)
+  const [expanded, expand] = useState(false)
+  const { added, removed, hunks } = useMemo(() => diffHunks(c.diff), [c.diff])
+  const lines = expanded ? c.diff : hunks
   return (
     <section className="ru-pending" aria-label="待应用候选结果">
       <header>
         <b>待应用候选结果 · {c.mode === 'rewrite' ? '按规则重写' : '增量整理'}</b>
+        {!c.previewError && (
+          <span>
+            +{added} 新增 / -{removed} 删除
+          </span>
+        )}
         {c.engine && (
           <span>
             {handoffLabels[c.engine.slot]} / {c.engine.model ?? '模型未报告'}
@@ -33,6 +57,9 @@ export function RollupPendingCard({
         <button aria-pressed={!blocks} onClick={() => toggle(false)}>
           逐行对比 (Diff)
         </button>
+        {!blocks && hunks.some((line) => line.startsWith('…')) && (
+          <button onClick={() => expand(!expanded)}>{expanded ? '仅看改动' : '展开全部'}</button>
+        )}
         {c.blocks && (
           <button aria-pressed={blocks} onClick={() => toggle(true)}>
             按插入块查看
@@ -40,7 +67,12 @@ export function RollupPendingCard({
         )}
       </div>
       <div className="ru-diff">
-        {c.conflict && (
+        {c.previewError && (
+          <div role="alert">
+            {c.previewError} <button onClick={r.reload}>重新读取</button>
+          </div>
+        )}
+        {c.conflict && !c.previewError && (
           <div className="ru-note">原条目或定位已变化，请检查新增条目及待归类进展。</div>
         )}
         {c.warnings.map((w, i) => (
@@ -48,37 +80,28 @@ export function RollupPendingCard({
             {w.heading} · {w.message}
           </div>
         ))}
-        {blocks ? (
-          c.blocks?.map((b) => (
-            <article key={b.id}>
-              <b>
-                {b.reportDate} · report/{b.projectId} →{' '}
-                {c.branches.find((x) => x.projectId === b.projectId)?.target}
-              </b>
-              <p>{b.text}</p>
-              {b.images.join(' ')}
-            </article>
-          ))
-        ) : (
-          <>
-            {c.diff.slice(0, count).map((line, i) => (
+        {blocks
+          ? c.blocks?.map((b) => (
+              <article key={b.id}>
+                <b>
+                  {b.reportDate} · report/{b.projectId} →{' '}
+                  {c.branches.find((x) => x.projectId === b.projectId)?.target}
+                </b>
+                <p>{b.text}</p>
+                {b.images.join(' ')}
+              </article>
+            ))
+          : lines.map((line, i) => (
               <div data-op={line[0]} key={i}>
                 {line}
               </div>
             ))}
-            {count < c.diff.length && (
-              <button onClick={() => show(count + 250)}>
-                继续查看（余 {c.diff.length - count} 行）
-              </button>
-            )}
-          </>
-        )}
       </div>
       <footer>
         <button disabled={r.busy} onClick={r.discard}>
           放弃候选
         </button>
-        <button className="ru-primary" disabled={r.busy} onClick={r.apply}>
+        <button className="ru-primary" disabled={r.busy || !!c.previewError} onClick={r.apply}>
           基于最新正文安全应用
         </button>
       </footer>

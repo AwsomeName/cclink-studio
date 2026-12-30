@@ -185,6 +185,7 @@ import { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
 import { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
+import { registerDailyReport } from '../daily-report/ipc'
 import { ProjectRollupService } from '../project-rollup/project-rollup-service'
 import { HubMirror } from '../project-rollup/hub-mirror'
 import { registerProjectRollupIpc } from '../project-rollup/project-rollup-ipc'
@@ -1049,7 +1050,8 @@ export async function bootstrapMainProcessServices(
       void runtime.scheduledTaskService?.refreshBuiltInFlows()
     },
   }))
-  runtime.scheduledTaskService?.registerBuiltInFlow(rollup.flow)
+  const daily = (runtime.dailyReportService = registerDailyReport(runtime, root))
+  runtime.scheduledTaskService?.registerBuiltInFlow(daily.beforeRollup(rollup.flow))
   registerProjectRollupIpc(rollup, runtime.trustedRendererGuard)
   try {
     const credentials = (): NonNullable<typeof runtime.credentialService> => {
@@ -2116,6 +2118,8 @@ export async function bootstrapMainProcessServices(
 export async function shutdownMainProcessServices(
   runtime: CclinkStudioRuntimeState,
 ): Promise<void> {
+  await runShutdownStep('DailyReport', () => runtime.dailyReportService?.close())
+  runtime.dailyReportService = null
   await runShutdownStep('ProjectRollup', () => runtime.projectRollupService?.close())
   runtime.projectRollupService = null
   runtime.settingsDomainSyncCleanup?.()

@@ -6,6 +6,8 @@ export function remoteAgentComposerKey(ref: RemoteWorkspaceRef, sessionId: strin
 }
 
 export interface CclinkRemoteSession {
+  dailyReport?: true
+  reportEngine?: { harness?: string; model?: string }
   /** Local projection only, never trusted from the remote Agent. */
   permissionMode?: import('./settings-constants').PermissionMode
   id: string

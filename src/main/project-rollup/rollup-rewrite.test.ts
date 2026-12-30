@@ -42,19 +42,21 @@ function setup(base: string) {
       rules: '按进展排序',
       order: ['agy', 'codex', 'claude-local'],
       progress: async () => {},
-      generate: (req) =>
-        runText(
+      generate: (req) => {
+        expect(req.timeoutMs).toBe(300_000)
+        return runText(
           req,
           async () => {},
           async (slot) => ({
             text: await invoke(slot, JSON.parse(req.prompt.split('\n').at(-1)!)),
           }),
-        ),
+        )
+      },
     })
   return { start, invoke, controller }
 }
 it('uses one whole-document call up to the threshold and never sends sensitive sources', async () => {
-  const { start, invoke } = setup(before.padEnd(48000, '实'))
+  const { start, invoke } = setup(before.padEnd(10_000, '实'))
   expect((await start()).markdown).toContain('验证完成')
   expect(invoke.mock.calls.map(([s]) => s)).toEqual(['agy', 'codex'])
   const secret = setup(before + '\npassword=ThisIsFake12345')
@@ -84,7 +86,7 @@ it('splits a long table on rows, preserves original failed blocks and only switc
   expect(
     invoke.mock.calls
       .slice(1)
-      .every(([slot, data]) => slot === 'codex' && (data.markdown?.length ?? 0) <= 48000),
+      .every(([slot, data]) => slot === 'codex' && (data.markdown?.length ?? 0) <= 10_000),
   ).toBe(true)
 })
 it('refuses all-failed candidates and propagates cancellation', async () => {

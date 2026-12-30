@@ -665,7 +665,10 @@ export class CclinkRemoteService implements RemoteProvider {
     return true
   }
 
-  async listSessions(ref: RemoteWorkspaceRef): Promise<CclinkRemoteSession[]> {
+  async listSessions(
+    ref: RemoteWorkspaceRef,
+    includeReporting = false,
+  ): Promise<CclinkRemoteSession[]> {
     this.assertHistoryRecovered(ref.endpointId)
     const status = await this.connect()
     const evidence: SessionSyncEvidence = new Map()
@@ -675,7 +678,10 @@ export class CclinkRemoteService implements RemoteProvider {
       })
     }
     return [...this.sessions.values()]
-      .filter((session) => sessionMatchesRemoteWorkspace(session, ref))
+      .filter(
+        (session) =>
+          (includeReporting || !session.dailyReport) && sessionMatchesRemoteWorkspace(session, ref),
+      )
       .map((session) => this.projectSession(session, evidence))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
@@ -704,6 +710,7 @@ export class CclinkRemoteService implements RemoteProvider {
     ref: RemoteWorkspaceRef,
     name?: string,
     capability?: CapabilityBinding,
+    dailyReport = false,
   ): Promise<CclinkRemoteSession> {
     this.assertHistoryRecovered(ref.endpointId)
     await this.requireOnline()
@@ -747,6 +754,7 @@ export class CclinkRemoteService implements RemoteProvider {
       workspacePath: ref.path,
       serverId: ref.endpointId,
       status: 'idle',
+      ...(dailyReport ? { dailyReport: true as const, reportEngine: reportEngine(response) } : {}),
       createdAt: now,
       updatedAt: now,
       messageCount: 0,
@@ -804,6 +812,7 @@ export class CclinkRemoteService implements RemoteProvider {
     imageUploadId?: string,
     terminalKeys?: string[],
     submissionId?: string,
+    dailyReport = false,
   ): Promise<{ success: boolean; error?: string }> {
     let uploadController: AbortController | null = null
     let ownsSubmissionLock = false
@@ -823,7 +832,7 @@ export class CclinkRemoteService implements RemoteProvider {
           error: '当前远程会话仍有任务在运行，请等待结束或先停止等待',
         }
       }
-      const permissionMode = this.authorizationHost?.getPermissionMode()
+      const permissionMode = dailyReport ? 'full' : this.authorizationHost?.getPermissionMode()
       const generation = this.connectionGeneration
       this.submittingAgentSessions.set(sessionId, null)
       ownsSubmissionLock = true
@@ -912,10 +921,11 @@ export class CclinkRemoteService implements RemoteProvider {
       const userId = `remote-user-${requestId}`
       const prompt = prepareRemotePrompt(
         withCapability,
-        this.promptSuggestion,
+        dailyReport ? undefined : this.promptSuggestion,
         sessionId,
         workspaceRefKey(ref)!,
         (text) => Buffer.byteLength(text, 'utf8') <= 8 * 1024,
+        !dailyReport,
       )
       const message = {
         ...(terminal_mounts?.length ? { terminal_mounts } : {}),
@@ -926,6 +936,7 @@ export class CclinkRemoteService implements RemoteProvider {
         workspace_path: ref.path,
         project_mode: 'remote_workspace' as const,
         content: prompt.text,
+        ...(dailyReport ? { permissions: { default_mode: 'auto_all' } } : {}),
         ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
       }
       // The Agent can answer before the transport promise settles. Publish the user
@@ -1720,6 +1731,13 @@ export class CclinkRemoteService implements RemoteProvider {
         ])) as CclinkFileReadResponseMessage
 
         if (response.error) {
+          if (/ENOENT|no such file|file not found|文件不存在|找不到文件/i.test(response.error))
+            return this.fileReadFailure(
+              request.ref.endpointId,
+              REMOTE_ERROR_CODE.FILE_NOT_FOUND,
+              '文件不存在',
+              false,
+            )
           return this.fileReadFailure(
             request.ref.endpointId,
             REMOTE_ERROR_CODE.FILE_FAILED,
@@ -3295,6 +3313,12 @@ export class CclinkRemoteService implements RemoteProvider {
         updatedAt,
         messageCount: item.message_count ?? this.messages.get(item.session_id)?.length ?? 0,
         contextUsage: item.context_usage ?? 0,
+        ...(current?.dailyReport
+          ? {
+              dailyReport: true as const,
+              reportEngine: { ...current.reportEngine, ...reportEngine(item) },
+            }
+          : {}),
       }
       this.sessions.set(session.id, session)
       if (activeTurn === null || activeTurn?.request_id) evidence.set(session, 'confirmed')
@@ -4301,4 +4325,13 @@ function transferFailure(response: CclinkFileTransferResponseMessage): RemoteFil
       retryable: response.retryable === true,
     },
   }
+}
+
+function reportEngine(source: unknown) {
+  const row = source as Record<string, unknown>
+  const safe = (v: unknown) =>
+    typeof v === 'string' && /^[a-z0-9_.:/-]{1,128}$/i.test(v) ? v : undefined
+  const harness = safe(row.runtime),
+    model = safe(row.model ?? row.claude_model)
+  return { ...(harness ? { harness } : {}), ...(model ? { model } : {}) }
 }

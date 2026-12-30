@@ -84,6 +84,7 @@ export interface CCLinkStudioAPI {
     input: import('../shared/ipc/studio-pairing').PairAction,
   ) => Promise<import('../shared/ipc/studio-pairing').PairResult>
   codexHostWorkspace: CodexHostWorkspaceApiContract
+  dailyReport: import('../shared/ipc/daily-report').DailyReportApi
   projectRollup: ProjectRollupApiContract
   techDaily: TechDailyApiContract
   diet: DietApiContract

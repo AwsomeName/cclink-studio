@@ -184,3 +184,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0104 前端页面与后端服务入口](0104-frontend-backend-hosting.md) proposed（2026-12-29）。收编应用、云服务与后台，保留运行和授权边界。
 - [0105 远程项目 HTML 自定义能力](0105-remote-html-custom-capabilities.md) accepted（2026-12-29 用户选定路线 1）。
 - [0106 项目每日汇总线](0106-project-daily-rollup-pipeline.md) proposed（2026-12-30）。主进程归档汇报、插入式更新和持久化待应用。
+- [0107 项目每日汇报线](0107-project-daily-reporting-pipeline.md) accepted（2026-12-30）。各主机就地采编并推送至私有仓库。

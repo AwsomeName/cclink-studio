@@ -2,6 +2,9 @@
 import * as React from 'react'
 import { act, useState } from 'react'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { useFsStore } from '../../stores/fs-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import * as localFiles from '../local-browse/open-local-path'
 import { useAgentStore } from '../../stores/agent-store'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -134,16 +137,25 @@ it('多级树保留祖先和引用，展开独立于选择，折叠汇总不重�
   await act(async () => root.render(<Tree />))
   expect(host.querySelector('.is-active[role=treeitem]')?.getAttribute('aria-level')).toBe('6')
   expect(host.querySelectorAll('.appdev-row.is-active .appdev-guides .is-active')).toHaveLength(5)
-  expect(host.querySelector('[role=tree]')?.textContent).not.toMatch(
-    /加载中|自有画面|引用画面|总览/,
-  )
+  expect(host.querySelector('[role=tree]')?.textContent).not.toMatch(/加载中|自有画面|引用画面/)
   await click('[aria-label="收起子功能"]')
   expect(view.onSelect).not.toHaveBeenCalled()
-  expect(host.querySelector('.appdev-rollup')?.textContent).toBe('运行中 1 · 待处理 1 · 冲突 1')
+  expect(host.querySelector('.appdev-rollup')?.textContent).toBe('冲突 1 · 待处理 1 · 运行中 1')
   await click('[aria-label="展开子功能"]')
   await click('[title^="只读引用"]')
   expect(view.onSelect).toHaveBeenCalledWith(child, snapshot.nodes.at(-1))
+  expect(host.querySelector('[title^="只读引用"]')?.textContent).toBe('抽屉')
+  const scroller = host.querySelector('.appdev-tree-scroll')!
+  const scroll = async (top: number) =>
+    act(async () => {
+      scroller.scrollTop = top
+      scroller.dispatchEvent(new Event('scroll'))
+    })
+  expect(host.querySelector('.appdev-ancestors')).toBeNull()
+  await scroll(29)
   await click('.appdev-ancestors button')
+  await scroll(0)
+  expect(host.querySelector('.appdev-ancestors')).toBeNull()
   expect(view.onSelect).toHaveBeenCalledWith(group)
   await click('.appdev-overview')
   expect(view.onOverview).toHaveBeenCalledOnce()
@@ -154,6 +166,229 @@ it('多级树保留祖先和引用，展开独立于选择，折叠汇总不重�
   })
   expect(host.querySelector('[role=tree]')?.textContent).not.toContain('同步')
   expect(host.querySelector('[aria-level="6"]')?.textContent).toContain('抽屉')
+})
+
+it('两行抬头可以展开、折叠、从筛选中定位当前项，不切换选择', async () => {
+  const view = props(child)
+  function Tree() {
+    const [layout, setLayout] = useState<ProductTreeLayout>({ closed: false, collapsed: [] })
+    return (
+      <AppDevelopmentTree
+        {...view}
+        onTreeAction={vi.fn()}
+        projectName="项目名"
+        layout={layout}
+        onLayout={setLayout}
+      />
+    )
+  }
+  await act(async () => root.render(<Tree />))
+  expect(host.querySelector('.appdev-tree-title')?.textContent).toBe('功能目录 (3)')
+  expect(
+    [...host.querySelectorAll<HTMLButtonElement>('.appdev-tree-head button')].map((b) => b.title),
+  ).toEqual(['项目总览', '定位当前选中项', '新建节点', '全部折叠', '重新扫描', '收起功能目录'])
+  expect(host.querySelector('.appdev-tree > .appdev-overview')).toBeNull()
+  await click('[title="全部折叠"]')
+  expect(host.querySelectorAll('[role=treeitem]')).toHaveLength(2)
+  await click('[title="全部展开"]')
+  expect(host.querySelector('.is-active .appdev-row-name')?.textContent).toBe('抽屉')
+  await click('[aria-label="收起子功能"]')
+  expect(host.querySelector('.appdev-row.is-active')).toBeNull()
+  const filter = host.querySelector('select')!
+  await act(async () => {
+    filter.value = 'issues'
+    filter.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await click('[title="定位当前选中项"]')
+  expect(filter.value).toBe('all')
+  expect(host.querySelector('.is-active .appdev-row-name')?.textContent).toBe('抽屉')
+  expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: 'center' })
+  expect(view.onSelect).not.toHaveBeenCalled()
+})
+
+it('功能和首个总览子行共用选择，待确认与编号、非首轮显示独立', async () => {
+  const item = {
+    ...feature,
+    number: '8.3',
+    roundId: 'R2',
+    featureWorkflow: { ...feature.featureWorkflow!, pendingAsks: 1 },
+  }
+  const view = props(item)
+  view.snapshot = {
+    ...snapshot,
+    nodes: [
+      { ...group, number: '8' },
+      { ...item, parentKey: group.key },
+      { ...screen, screenIndex: 7 },
+    ],
+  }
+  function Tree() {
+    const [layout, setLayout] = useState<ProductTreeLayout>({ closed: false, collapsed: [] })
+    return <AppDevelopmentTree {...view} layout={layout} onLayout={setLayout} />
+  }
+  await act(async () => root.render(<Tree />))
+  expect([...host.querySelectorAll('.appdev-row-number')].map((n) => n.textContent)).toEqual([
+    '8',
+    '8.3',
+    '7.',
+  ])
+  expect([...host.querySelectorAll('.appdev-tree-round')].map((n) => n.textContent)).toEqual(['R2'])
+  const row = host.querySelector('[title^="功能 ·"]')!
+  expect(row.nextElementSibling?.querySelector('.appdev-row-name')?.textContent).toBe('总览')
+  expect(row.nextElementSibling?.querySelector('.is-warn')?.textContent).toBe('待确认')
+  expect(host.querySelectorAll('[aria-selected="true"]')).toHaveLength(1)
+  await click('[title^="功能 ·"] .appdev-row-name')
+  await click('.is-overview.is-active')
+  expect(view.onSelect).toHaveBeenCalledTimes(2)
+  expect(view.onSelect).toHaveBeenCalledWith(view.snapshot.nodes[1], undefined, undefined, true)
+  await click('[aria-label="收起子功能"]')
+  expect(host.querySelector('.is-overview')).toBeNull()
+  expect(row.getAttribute('aria-selected')).toBe('true')
+  expect(view.onSelect).toHaveBeenCalledTimes(2)
+  const input = host.querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '7.')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(host.querySelector('[title^="画面 ·"] .appdev-row-number')?.textContent).toBe('7.')
+})
+
+it('未决、进行中、复核均优先于旧的已开发徽章，完成只显示带说明的绿勾', async () => {
+  const done = { ...child.screenWorkflow!, development: '已完成', badge: '✓ 已开发' }
+  const pages = [
+    { pendingAsk: true },
+    { design: '需重定' as const },
+    { confirmed: false },
+    { hasAlternativeB: true },
+    { development: '排队中' },
+    { development: '开发中' },
+    { development: '待审查' },
+    {},
+    { development: '已完成（原有实现）' },
+    { finalSigned: true },
+  ].map((change, i) =>
+    node('screen', '页' + i, feature.key, { screenWorkflow: { ...done, ...change } }),
+  )
+  const render = async (developmentDone: boolean) =>
+    act(async () =>
+      root.render(
+        <AppDevelopmentTree
+          {...props(null)}
+          snapshot={{
+            ...snapshot,
+            nodes: [
+              {
+                ...feature,
+                parentKey: null,
+                featureWorkflow: { ...feature.featureWorkflow!, completed: 2, developmentDone },
+              },
+              ...pages,
+              { ...scene, screenWorkflow: done },
+            ],
+          }}
+        />,
+      ),
+    )
+  await render(false)
+  expect([...host.querySelectorAll('.appdev-row .is-warn')].map((n) => n.textContent)).toEqual([
+    '待确认',
+    '需重定',
+    '待定',
+    '挑 A/B',
+    '冲突',
+  ])
+  expect([...host.querySelectorAll('.is-run')].map((n) => n.textContent)).toEqual([
+    '排队中',
+    '开发中',
+  ])
+  expect(host.querySelectorAll('.is-wait')).toHaveLength(3)
+  const filter = host.querySelector('select')!
+  const setFilter = (value: string) =>
+    act(async () => {
+      filter.value = value
+      filter.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  await setFilter('wait')
+  expect(host.querySelectorAll('[title^="画面 ·"]')).toHaveLength(3)
+  await render(true)
+  await setFilter('done')
+  expect(host.querySelectorAll('[title^="画面 ·"]')).toHaveLength(3)
+  expect(host.querySelector('.appdev-row-issue')).toBeNull()
+  const checks = [...host.querySelectorAll<HTMLElement>('.appdev-done-check')]
+  expect(checks.map((n) => n.title)).toEqual(['已开发', '原有实现', '已签收'])
+  expect(checks.every((n) => n.textContent === '✓')).toBe(true)
+})
+
+it('抽屉只列所属功能的真实文件，复用文件树打开、右键与键盘菜单', async () => {
+  const oldFs = useFsStore.getState()
+  const oldRef = useWorkspaceStore.getState().activeWorkspaceRef
+  const open = vi.spyOn(localFiles, 'openLocalFile').mockResolvedValue(undefined)
+  const base = '/demo/product/子功能'
+  const folders: Record<string, string[]> = {
+    '/demo': ['product/'],
+    '/demo/product': ['子功能/'],
+    [base]: ['node.yaml', 'screens/', 'mockups/', '子目录/', 'runs/'],
+    [base + '/runs']: ['1-define/'],
+    [base + '/runs/1-define']: ['review.json', 'tmp.json'],
+    [base + '/screens']: ['真实.yaml', '链接.yaml'],
+    [base + '/mockups']: ['真实.html'],
+  }
+  vi.stubGlobal('cclinkStudio', {
+    fs: {
+      readDir: async (path: string) =>
+        folders[path].map((item) => {
+          const name = item.replace(/\/$/, '')
+          return {
+            name,
+            path: path + '/' + name,
+            type: item.endsWith('/') ? 'directory' : 'file',
+            extension: name.slice(name.lastIndexOf('.')),
+            ...(name === '链接.yaml' ? { symbolicLink: { target: '/other' } } : {}),
+          }
+        }),
+    },
+  })
+  try {
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/demo' } })
+    useFsStore.setState({ workspacePath: '/demo', tree: [] })
+    await act(async () => root.render(<AppDevelopmentTree {...props(child)} />))
+    expect(host.querySelector('.appdev-node-files')?.textContent).toContain('本节点文件 (4)')
+    expect(host.querySelector('.appdev-file-list')).toBeNull()
+    await click('.appdev-node-files > button')
+    const files = [...host.querySelectorAll<HTMLButtonElement>('.appdev-file-list button')]
+    expect(files.map((f) => f.title)).toEqual([
+      base + '/node.yaml',
+      base + '/screens/真实.yaml',
+      base + '/mockups/真实.html',
+      base + '/runs/1-define/review.json',
+    ])
+    files[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    expect(useContextMenuStore.getState().target).toMatchObject({
+      kind: 'file',
+      workspaceKey: '/demo',
+      path: files[1].title,
+      extension: '.yaml',
+    })
+    files[2].dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }),
+    )
+    expect(useContextMenuStore.getState().target).toMatchObject({
+      kind: 'file',
+      path: files[2].title,
+    })
+    expect(open).not.toHaveBeenCalled()
+    await click('.appdev-file-list button')
+    expect(open).toHaveBeenCalledWith(files[0].title, { workspaceOnly: false })
+    await act(async () => root.render(<AppDevelopmentTree {...props(null)} />))
+    expect(host.querySelector('.appdev-file-list button')).toBeNull()
+  } finally {
+    open.mockRestore()
+    useContextMenuStore.getState().hide()
+    await act(async () => {
+      useWorkspaceStore.setState({ activeWorkspaceRef: oldRef })
+      useFsStore.setState(oldFs)
+    })
+  }
 })
 
 it('选择子页后状态只在样稿内切换，四站共享所属子功能，切站不重新选中', async () => {

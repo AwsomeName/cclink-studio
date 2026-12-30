@@ -185,6 +185,7 @@ export interface CclinkStudioRuntimeState {
   companyAccountsService: CompanyAccountsService | null
   webSearchService: WebSearchService | null
   computeSlotService: ComputeSlotService | null
+  dailyReportService: import('../daily-report/service').ProjectDailyReportService | null
   projectRollupService: ProjectRollupService | null
   techDailyService: TechDailyService | null
   dietService: DietService | null
@@ -307,6 +308,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     companyAccountsService: null,
     webSearchService: null,
     computeSlotService: null,
+    dailyReportService: null,
     projectRollupService: null,
     techDailyService: null,
     dietService: null,

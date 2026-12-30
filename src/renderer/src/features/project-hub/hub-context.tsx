@@ -95,7 +95,7 @@ function useHubState(active: boolean) {
     // changes then, so take the document along instead of falling back to the overview.
     const unread = 'hub:' + JSON.stringify([workspace, undefined])
     if (!active || !source || before.tabScope !== unread) return
-    if (opened?.hubPath?.at(-1) !== 'journal') return
+    if (!opened?.hubPath || !['journal', 'reporting'].includes(opened.hubPath.at(-1) ?? '')) return
     before.openTab({
       type: 'project-hub',
       title: opened.title,
@@ -146,7 +146,14 @@ function useHubState(active: boolean) {
     if (active) useTabStore.getState().selectScope(currentScope.current)
     useTabStore.getState().openTab({
       type: route === 'home' ? 'workspace-home' : 'project-hub',
-      title: research ? pageName(research, route) : route === 'journal' ? '项目' : '研发总览',
+      title:
+        route === 'reporting'
+          ? '每日汇报'
+          : research
+            ? pageName(research, route)
+            : route === 'journal'
+              ? '项目'
+              : '研发总览',
       icon: '⌂',
       hubPath: next,
     })
@@ -157,6 +164,14 @@ function useHubState(active: boolean) {
     if (visible && !activePath) navigate(path)
     setSourcesPath(visible ? useTabStore.getState().getActiveTab()?.hubPath : undefined)
   }
+  const reportRequested = useAppPageStore((s) => s.hubReportTarget)
+  const [reportTarget, setReportTarget] = useState<string>()
+  useLayoutEffect(() => {
+    if (!active || !reportRequested) return
+    setReportTarget(reportRequested)
+    navigate(['home', 'reporting'])
+    useAppPageStore.setState({ hubReportTarget: undefined })
+  }, [active, reportRequested])
   const settingsRequested = useAppPageStore((s) => s.hubSettingsRequested)
   useLayoutEffect(() => {
     if (!settingsRequested) return
@@ -323,7 +338,14 @@ function useHubState(active: boolean) {
       } else if (action === 'refresh') {
         useToastStore
           .getState()
-          .show(next.repository ? '已刷新本机快照，未联网' : '已刷新本机目录', 'info')
+          .show(
+            next.repository
+              ? panorama.rollup.path
+                ? '已刷新本机快照，正在检查新汇报'
+                : '已刷新本机快照，未联网'
+              : '已刷新本机目录',
+            'info',
+          )
       }
       if (action === 'choose' || typeof action === 'object') {
         navigate(['home'])
@@ -370,6 +392,7 @@ function useHubState(active: boolean) {
     path,
     route,
     scrollPositions,
+    reportTarget,
     sourcesPath,
     setShow,
     scope,

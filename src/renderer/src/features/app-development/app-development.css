@@ -44,6 +44,7 @@
 
 /* 功能目录 */
 .appdev-tree {
+  container: appdev-tree / inline-size;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -95,15 +96,44 @@
   color: var(--text-primary);
 }
 
-.appdev-tree .appdev-overview {
-  flex: none;
-  margin: 0 8px 5px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 5px;
-  font-size: 12px;
-  text-align: left;
+@container appdev-tree (max-width: 269px) {
+  .appdev-tree-head {
+    padding-inline: 6px;
+  }
+  .appdev-tree .appdev-icon-button {
+    width: 21px;
+  }
+  .appdev-tree .appdev-collapse-button {
+    padding-inline: 2px;
+  }
 }
+
+@container appdev-tree (max-width: 239px) {
+  .appdev-collapse-label {
+    display: none;
+  }
+}
+
+@container appdev-tree (max-width: 215px) {
+  .appdev-tree-tools {
+    gap: 0;
+  }
+  .appdev-tree .appdev-icon-button {
+    width: 18px;
+  }
+  .appdev-tree .appdev-guides i {
+    width: 7px;
+  }
+  .appdev-tree .appdev-row {
+    gap: 3px;
+  }
+}
+
+.appdev-tree .appdev-icon-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .appdev-tree .appdev-overview[aria-pressed='true'] {
   background: color-mix(in srgb, var(--text-accent) 16%, transparent);
 }
@@ -121,8 +151,7 @@
 .appdev-ancestors {
   border-block: 1px solid var(--border-color);
   padding: 4px 10px;
-  flex-wrap: wrap;
-  max-height: 25%;
+  height: 24px;
 }
 .appdev-ancestors button {
   padding: 0;
@@ -188,7 +217,8 @@
   display: flex;
   flex: none;
   gap: 5px;
-  padding: 0 8px 6px;
+  padding: 2px 8px 7px;
+  border-bottom: 1px solid var(--border-color);
 }
 
 .appdev-search input {
@@ -204,7 +234,12 @@
   font-size: 12px;
 }
 
+.appdev-search input:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
+}
+
 .appdev-filter-select {
+  field-sizing: content;
   flex: none;
   height: 26px;
   padding: 0 6px;
@@ -218,6 +253,7 @@
 
 .appdev-search input::placeholder {
   color: var(--text-secondary);
+  font-size: 11px;
 }
 
 .appdev-tree-notice {
@@ -233,7 +269,7 @@
 .appdev-tree-scroll {
   flex: 1;
   min-height: 0;
-  padding: 0 6px 8px;
+  padding: 4px 6px 8px;
   overflow: auto;
 }
 
@@ -246,10 +282,10 @@
 
 .appdev-row {
   display: flex;
-  font-size: 12px;
+  font-size: 12.5px;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  height: 27px;
   padding-right: 6px;
   border-radius: 4px;
   cursor: pointer;
@@ -298,8 +334,24 @@
   background: var(--bg-hover);
 }
 
+.appdev-row.is-reference,
+.appdev-row.is-overview {
+  color: var(--text-secondary);
+}
+
 .appdev-row.is-active {
+  position: relative;
+  color: var(--text-primary);
   background: color-mix(in srgb, var(--text-accent) 18%, transparent);
+}
+
+.appdev-row.is-active::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 4px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: #3b82f6;
 }
 
 .appdev-row.is-active > .appdev-icon {
@@ -327,7 +379,7 @@
 
 .appdev-row-name {
   flex: 1;
-  min-width: 4em;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -337,6 +389,110 @@
   flex: none;
   color: var(--error-color);
   font-size: 11px;
+}
+
+.appdev-tree-title span,
+.appdev-row-number {
+  flex: none;
+  color: var(--text-secondary);
+  opacity: 0.85;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.appdev-tree-round,
+.appdev-row .appdev-screen-badge.is-run {
+  flex: none;
+  padding-inline: 4px;
+  border-radius: 3px;
+  color: color-mix(in srgb, #3b82f6 60%, var(--text-primary));
+  background: color-mix(in srgb, #3b82f6 14%, transparent);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+
+.appdev-row .appdev-screen-badge {
+  border-radius: 9px;
+  padding-inline: 6px;
+  line-height: 18px;
+}
+
+.appdev-feature-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+
+.appdev-feature-dot.has-alert {
+  background: #f59e0b;
+}
+
+.appdev-feature-dot.running {
+  background: #3b82f6;
+}
+
+.appdev-feature-dot.complete {
+  background: #22c55e99;
+}
+
+.appdev-row.is-group-row > .appdev-icon {
+  color: var(--text-accent);
+}
+
+.appdev-rollup.has-alert,
+.appdev-row .appdev-screen-badge.is-warn,
+.appdev-row .appdev-progress-badge.is-warn {
+  color: color-mix(in srgb, #f59e0b 73%, var(--text-primary));
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+}
+
+.appdev-done-check {
+  flex: none;
+  padding-inline: 3px;
+  color: color-mix(in srgb, #22c55e 78%, var(--text-secondary));
+  font-size: 12px;
+}
+
+.appdev-node-files {
+  flex: none;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.appdev-node-files button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 27px;
+  padding: 0 10px;
+}
+
+.appdev-node-files button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.appdev-file-list {
+  max-height: 110px;
+  overflow: auto;
+  padding: 0 6px 4px;
+}
+
+.appdev-file-list button {
+  justify-content: space-between;
+  height: 23px;
+  border-radius: 4px;
+}
+
+.appdev-file-list span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 中央详情 */
@@ -2575,12 +2731,6 @@
   white-space: normal;
 }
 
-.appdev-tree-round {
-  flex: none;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
 .appdev-round-preview {
   width: min(560px, 90vw);
   max-height: 85vh;

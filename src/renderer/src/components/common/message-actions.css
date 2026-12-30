@@ -60,7 +60,6 @@
   top: 5px;
 }
 
-.agent-message.assistant:has(> .message-actions),
 .agent-message.system:has(> .message-actions) {
   display: grid;
   grid-template-columns: fit-content(calc(100% - 56px)) max-content;
@@ -69,14 +68,35 @@
   align-items: start;
 }
 
-.agent-message:is(.assistant, .system) > .message-actions {
+.agent-message.system > .message-actions {
   grid-area: 1 / 2;
 }
 
-.agent-message .agent-chat-author .message-actions {
-  margin-left: auto;
+.message-footer-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 28px;
+  gap: 6px 8px;
 }
-
-.agent-chat-author .message-actions svg {
-  color: inherit;
+.message-footer-row .message-actions {
+  position: relative;
+  opacity: 0.88;
+}
+.agent-message.assistant:has(~ :where(.agent-message.assistant)) .message-actions {
+  opacity: 0.48;
+}
+.agent-message.assistant:is(:hover, :focus-within) .message-actions,
+.agent-message.assistant
+  .message-actions:has(
+    [data-tts-action='pause'],
+    [data-tts-action='resume'],
+    [data-copied='true'],
+    [aria-busy='true']
+  ) {
+  opacity: 1;
+}
+.message-footer-row .message-actions > button {
+  width: 26px;
+  height: 26px;
 }

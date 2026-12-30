@@ -287,7 +287,7 @@ export async function safeBuffer(path: string, limit: number) {
 async function safeRead(path: string) {
   return (await safeBuffer(path, MAX_FILE)).toString('utf8')
 }
-export const MAX_IMAGE = 1024 * 1024
+export const MAX_IMAGE = 8 * 1024 * 1024
 export async function localHubImage(root: string, path: string) {
   if (!knownFile(path) || !/\.(png|jpe?g|webp)$/i.test(path)) return null
   return safeBuffer(join(root, path), MAX_IMAGE)

@@ -5,9 +5,10 @@ import type { CodexHostSessionView } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { ConversationMessageRenderer } from '../../components/common/ConversationMessageRenderer'
-import { BranchContext } from '../agent-conversations/conversation-branch'
+import { useBranchFeedback } from '../agent-conversations/branch-actions'
+import { BranchProvider } from '../agent-conversations/conversation-branch'
 import { useCodexHostSessionStore as store } from './codexhost-session-store'
-import { projectTurns } from './codexhost-turn-projection'
+import { projectTurns, type TurnReplies } from './codexhost-turn-projection'
 import { registerMessagePanel } from '../context-actions/message-panel-target'
 import { createMessageContextCommands } from '../context-actions/domains/message-context-actions'
 import { hostBranches } from './codexhost-branches'
@@ -74,7 +75,7 @@ function setup() {
   const open = vi.fn(),
     current = vi.fn(() => true)
   const adapter = (v = view, enabled = true) => {
-    const replies = new Map<string, string>()
+    const replies = new Map<string, TurnReplies>()
     const projected = projectTurns(v.turns, v.session.id, key, undefined, replies)
     return hostBranches(ref, v, replies, projected[0]?.id, enabled, current, open)!
   }
@@ -83,22 +84,50 @@ function setup() {
 
 afterEach(() => {
   store.setState(store.getInitialState(), true)
+  useBranchFeedback.setState(new Map(), true)
   vi.unstubAllGlobals()
 })
-it('uses the last projected assistant group only, including a leading tool, and hides unavailable points', () => {
+it('uses the last projected assistant group only, including a leading tool, and explains unavailable points', () => {
   const { adapter, view } = setup()
-  expect(adapter().canCreate('parent', last)).toBe(true)
-  expect(adapter().canCreate('parent', JSON.stringify(['t', 'a']))).toBe(false)
-  expect(adapter().canCreate('previous', last)).toBe(false)
-  expect(adapter(view, false).canCreate('parent', last)).toBe(false)
+  expect(adapter().availability('parent', last).ok).toBe(true)
+  expect(adapter().availability('parent', JSON.stringify(['t', 'a']))).toEqual({
+    ok: false,
+    code: 'earlier',
+    reason: '请从该轮最后一条回复新建分支',
+  })
+  expect(adapter().availability('parent', 'unmapped')).toMatchObject({ code: 'missing' })
+  expect(adapter().availability('previous', last).ok).toBe(false)
+  expect(adapter(view, false).availability('parent', last).ok).toBe(false)
   for (const patch of [{ activeTurnId: 'busy' }, { fork: false }])
-    expect(adapter({ ...view, ...patch }).canCreate('parent', last)).toBe(false)
+    expect(adapter({ ...view, ...patch }).availability('parent', last).ok).toBe(false)
   view.turns[0]!.summaryOnly = true
-  expect(adapter().canCreate('parent', last)).toBe(false)
+  expect(adapter().availability('parent', last).ok).toBe(false)
   view.turns[0]!.state = 'running'
-  expect(adapter().canCreate('parent', last)).toBe(false)
+  expect(adapter().availability('parent', last).ok).toBe(false)
 })
-it('shows the entry on ordinary read-only replies, but not protected sessions or detached CCLink messages', () => {
+it.each(['interrupted', 'failed', 'unknown'] as const)(
+  'explains every assistant group on a %s turn without enabling a fork',
+  async (state) => {
+    const { adapter, view, branchSession } = setup()
+    view.turns[0]!.state = state
+    const branches = adapter()
+    for (const message of [JSON.stringify(['t', 'a']), last]) {
+      expect(branches.availability('parent', message)).toEqual({
+        ok: false,
+        code: 'unfinished',
+        reason: '该轮未正常完成，无法从这里新建分支',
+      })
+      await expect(branches.create('parent', message, 'side')).rejects.toThrow('未正常完成')
+    }
+    expect(branchSession).not.toHaveBeenCalled()
+  },
+)
+it('keeps a textless final group without a branch position', () => {
+  const { adapter, view } = setup()
+  view.turns[0]!.items.pop()
+  expect(adapter().availability('parent', last)).toMatchObject({ code: 'missing' })
+})
+it('shows the entry on ordinary read-only replies, and explains protected sessions without enabling unbound projections', () => {
   const { adapter, view } = setup()
   view.approval = { mode: 'full', owned: false, outcome: '', protected: true }
   const entry = projectTurns(view.turns, 'parent', null).find((item) => item.id === last)
@@ -113,17 +142,16 @@ it('shows the entry on ordinary read-only replies, but not protected sessions or
     />
   )
   expect(renderToStaticMarkup(row)).not.toContain('从这里新建分支')
-  const html = renderToStaticMarkup(
-    <BranchContext.Provider value={adapter()}>{row}</BranchContext.Provider>,
-  )
+  const html = renderToStaticMarkup(<BranchProvider adapter={adapter()}>{row}</BranchProvider>)
   expect(html).toContain('从这里新建分支')
   expect(html).toContain('2 个分支')
   const protectedHtml = renderToStaticMarkup(
-    <BranchContext.Provider value={adapter({ ...view, fork: false })}>
+    <BranchProvider adapter={adapter({ ...view, fork: false, forkBlock: 'protected' })}>
       {row}
-    </BranchContext.Provider>,
+    </BranchProvider>,
   )
-  expect(protectedHtml).not.toContain('从这里新建分支')
+  expect(protectedHtml).toContain('受保护')
+  expect(protectedHtml).toContain('aria-disabled="true"')
 })
 it.each(['side', 'center'] as const)(
   'selects the verified child in %s and retains only the source draft',
@@ -172,7 +200,7 @@ it('jumps back to the last reply and disables a missing or archived source', asy
   expect(open).toHaveBeenCalledWith('parent')
   expect(frames).toHaveBeenCalledOnce()
   expect(adapter(v).row('child', last, 'side')?.boundary).toBe(true)
-  expect(adapter(v).canCreate('child', last)).toBe(true)
+  expect(adapter(v).availability('child', last).ok).toBe(true)
   Object.assign(data.sessions[0]!, { archivedAt: 1 })
   expect(origin()?.title).toBeUndefined()
   data.sessions.shift()
@@ -198,6 +226,14 @@ it('dispatches the shared command only through its live panel', async () => {
     branches: adapter(),
   }))
   try {
+    store.setState({ viewErrors: { parent: '读取错误' } })
+    const result = adapter().availability('parent', last)
+    expect(result).toMatchObject({ ok: false, code: 'read' })
+    expect(command.enabled?.(context)).toEqual({
+      enabled: false,
+      reason: !result.ok && result.reason,
+    })
+    store.setState({ viewErrors: {} })
     expect(command.enabled?.(context)).toBe(true)
     await command.action(context)
     expect(branchSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'parent', turnId: 't' })
@@ -205,4 +241,53 @@ it('dispatches the shared command only through its live panel', async () => {
     dispose()
   }
   expect(command.enabled?.(context)).toBe(false)
+})
+
+it('distinguishes host availability facts and never labels an unknown block as AI support', () => {
+  const { adapter, view } = setup()
+  const check = (patch: Partial<CodexHostSessionView> = {}) =>
+    adapter({ ...view, ...patch }).availability('parent', last)
+  expect(check({ fork: false })).toMatchObject({ code: 'unavailable' })
+  expect(check({ fork: false, forkBlock: 'protected' })).toMatchObject({ code: 'protected' })
+  expect(check({ fork: false, forkBlock: 'unsupported' })).toMatchObject({ code: 'unsupported' })
+  expect(adapter(view, false).availability('parent', last)).toMatchObject({ code: 'unsupported' })
+  expect(check({ activeTurnId: 't' })).toMatchObject({ code: 'running' })
+  expect(check({ delivery: { state: 'unknown', messageId: 'm' } })).toMatchObject({
+    code: 'delivery',
+  })
+  for (const state of ['waiting-approval', 'waiting-question'] as const)
+    expect(check({ activeTurnId: 't', turns: [{ ...view.turns[0]!, state }] })).toMatchObject({
+      code: 'waiting',
+    })
+  expect(check({ turns: [{ ...view.turns[0]!, summaryOnly: true }] })).toMatchObject({
+    code: 'summary',
+  })
+  expect(check({ session: { ...view.session, archivedAt: 1 } })).toMatchObject({ code: 'archived' })
+  const live = adapter()
+  for (const [code, patch] of [
+    ['disconnected', { links: { host: 'offline' } }],
+    ['restoring', { restoring: { parent: true } }],
+    ['read', { viewErrors: { parent: 'error' } }],
+    ['queued', { outboxes: { parent: { items: [], dispatchId: 'q' } } }],
+    ['delivery', { awaitingRead: { parent: true } }],
+    ['held', { held: { parent: { messageId: 'm' } } }],
+    ['handoff', { handoffs: { parent: { phase: 'reserved' } } }],
+    ['busy', { pendingActions: { parent: { kind: 'model' } } }],
+  ] as const) {
+    const before = store.getState()
+    store.setState(patch as Partial<typeof before>)
+    expect(live.availability('parent', last)).toMatchObject({ ok: false, code })
+    store.setState(before, true)
+  }
+})
+it('blocks a second fork after a lost acknowledgement', async () => {
+  const { adapter, branchSession } = setup()
+  branchSession.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'THREAD_UNKNOWN', message: '未收到确认' },
+  })
+  await expect(adapter().create('parent', last, 'side')).rejects.toThrow('未收到确认')
+  expect(adapter().availability('parent', last)).toMatchObject({ code: 'verify' })
+  await expect(adapter().create('parent', last, 'side')).rejects.toThrow('核对')
+  expect(branchSession).toHaveBeenCalledOnce()
 })

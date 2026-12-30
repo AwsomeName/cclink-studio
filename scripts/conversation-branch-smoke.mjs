@@ -1,4 +1,5 @@
 // Opt-in real local conversations with synthetic prompts, no project files or application profile.
+import { checkFooter, longPrompt } from './branch-footer-smoke.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
@@ -18,6 +19,19 @@ const kind = process.argv.includes('--local-claude')
     ? 'claude-code'
     : 'codex'
 const fixture = process.argv.includes('--loopback') && kind !== 'codex'
+const places = [
+  '湖滨公园 北山街 断桥残雪 白堤 平湖秋月 孤山 浙江省博物馆 西泠印社 西泠桥 岳庙 曲院风荷 苏堤春晓',
+  '花港观鱼 太子湾公园 浴鹄湾 乌龟潭 茅家埠 郭庄 杨公堤 杭州花圃 植物园 灵隐寺 飞来峰 永福寺',
+  '法喜寺 龙井村 九溪烟树 钱塘江大桥 六和塔 虎跑公园 满觉陇 净慈寺 雷峰塔 长桥公园 柳浪闻莺 钱王祠',
+]
+  .join(' ')
+  .split(' ')
+const tips = [
+  '沿步道欣赏湖景，适合拍照。',
+  '建议上午出发，避开人流。',
+  '预留半小时，放慢脚步。',
+  '傍晚光线柔和，适合散步。',
+]
 const server = createServer(async (req, res) => {
   if (!req.url?.startsWith('/v1/messages')) return res.writeHead(404).end()
   const chunks = []
@@ -43,7 +57,14 @@ const server = createServer(async (req, res) => {
     index: 0,
     delta: {
       type: 'text_delta',
-      text: city,
+      text:
+        body.includes('36 个景点') && !body.includes('苏州') && !body.includes('约定的城市名')
+          ? '## 杭州 · 三日步行路线\n\n' +
+            places
+              .map((name, i) => i + 1 + '. ' + name + ' · ' + tips[i % tips.length])
+              .join('\n') +
+            '\n\n**出行建议** · 从湖滨出发，沿湖步行，傍晚在长桥看日落。'
+          : city,
     },
   })
   event('content_block_stop', { index: 0 })
@@ -132,6 +153,11 @@ async function launch(create) {
 }
 try {
   const config = {}
+  const shots = process.env.BRANCH_SMOKE_SHOTS
+  if (shots) await mkdir(shots, { recursive: true })
+  const shot = async (name) => {
+    if (shots) await panel().screenshot({ path: join(shots, name + '.png') })
+  }
   if (kind === 'claude-code' && !fixture)
     throw Error('Studio Claude 验收使用 --loopback 和 STUDIO_TEST_CLAUDE_PATH')
   if (fixture) {
@@ -186,13 +212,110 @@ try {
     }),
   )
   const instance = await launch(true)
+  if (fixture)
+    await page.evaluate(async () => {
+      const { useClaudeComponentStatusStore } =
+        await import('/src/stores/claude-component-status-store.ts')
+      const result = await useClaudeComponentStatusStore.getState().installSdk()
+      if (!result?.success) throw Error(result?.error || 'Claude 连接组件安装失败')
+    })
   const parent = (await snapshot()).id
-  await send('本轮是对话测试，只记住城市是杭州。不要调用工具。仅答“已记住”。')
+  await send(longPrompt)
+  const resize = async (width, theme) => {
+    await page.evaluate(
+      async ([width, theme]) => {
+        ;(await import('/src/stores/theme-store.ts')).useThemeStore.getState().setTheme(theme)
+        ;(await import('/src/stores/ui-store.ts')).useUIStore.getState().setAgentPanelWidth(width)
+      },
+      [width, theme],
+    )
+    await page.waitForTimeout(300)
+  }
+  const reply = panel().locator('.agent-message.assistant').first()
+  await resize(640, 'dark')
+  await checkFooter(page, reply)
+  await shot('01-long')
+  await resize(380, 'dark')
+  await checkFooter(page, reply)
+  const width = (await panel().boundingBox()).width
+  console.log('Narrow panel', width)
+  assert(Math.abs(width - 380) < 15)
+  await shot('05-narrow')
+  await resize(640, 'light')
+  await checkFooter(page, reply)
+  await shot('06-light')
+  await resize(640, 'dark')
+  // Exercise a legacy reply and an actual main-process rejection in the isolated profile.
+  const patch = async (changes) =>
+    page.evaluate(async (changes) => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const { activeConversationId: id, conversations } = useAgentStore.getState()
+      const source = conversations[id]
+      useAgentStore.setState({
+        conversations: { ...conversations, [id]: { ...source, ...changes } },
+      })
+      return { branchPoints: source.branchPoints }
+    }, changes)
+  // Replay the same content across the streaming/settled boundary so native
+  // token timing cannot mask a layout jump when the buttons appear.
+  const layout = async (streaming) => {
+    await page.evaluate(async (streaming) => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const { activeConversationId: id, conversations } = useAgentStore.getState()
+      const source = conversations[id]
+      const messages = source.messages.map((m) =>
+        m.id === source.branchPoints[0].messageId ? { ...m, isStreaming: streaming } : m,
+      )
+      useAgentStore.setState({ conversations: { ...conversations, [id]: { ...source, messages } } })
+    }, streaming)
+    await reply.locator(streaming ? '.streaming-cursor' : '.message-branch').waitFor()
+    if (streaming) assert.equal(await reply.locator('.message-footer-row button').count(), 0)
+    return reply.evaluate((el) => {
+      const footer = el.querySelector('.message-footer-row').getBoundingClientRect()
+      const row = el.getBoundingClientRect()
+      return [footer.height, footer.y - row.y, row.height]
+    })
+  }
+  const generating = await layout(true)
+  assert.deepEqual(await layout(false), generating)
+  console.log('PASS stable streaming footer and reply dimensions', generating)
+  const saved = await patch({ branchPoints: [] })
+  const button = reply.locator('.message-branch')
+  await reply.locator('[data-tts-action]').focus()
+  await page.keyboard.press('Tab')
+  await reply.getByRole('tooltip').waitFor()
+  assert(await button.evaluate((el) => document.activeElement === el))
+  await button.hover()
+  assert.equal(await button.getAttribute('aria-disabled'), 'true')
+  await reply.getByRole('tooltip').waitFor()
+  await shot('02-disabled')
+  const box = await button.boundingBox()
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  assert.equal((await snapshot()).id, parent)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.locator('.context-menu-disabled-reason', { hasText: '该回复未记录分支位置' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.context-menu').waitFor({ state: 'hidden' })
+  await patch({
+    branchPoints: saved.branchPoints.map((point) => ({ ...point, runId: randomUUID() })),
+  })
+  await button.click()
+  const failure = reply.locator('.branch-failure')
+  await failure.waitFor()
+  assert.match(await failure.innerText(), /缺少匹配的原生会话位置/)
+  assert.deepEqual(await failure.getByRole('button').allTextContents(), ['关闭'])
+  await page.mouse.move(2, 2)
+  await failure.scrollIntoViewIfNeeded()
+  await shot('03-failure')
+  await failure.getByText('关闭').click()
+  await patch(saved)
   await send('本轮是对话测试，将城市改为苏州，不调用工具。仅答“已更新”。')
   await composer().fill('原会话草稿')
-  await panel().getByRole('button', { name: '更多消息操作' }).first().dispatchEvent('click')
-  await page.getByText('从这里新建分支', { exact: true }).dispatchEvent('click')
+  await (await checkFooter(page, reply)).click()
   await panel().locator('.branch-origin').waitFor({ timeout: 40000 })
+  await panel().locator('.branch-boundary').scrollIntoViewIfNeeded()
+  await page.mouse.move(2, 2)
+  await shot('04-branch')
   const child = await snapshot()
   assert.equal(child.branch, parent)
   assert.equal(child.count, 1)
@@ -200,10 +323,10 @@ try {
   assert(!child.lines.join('').includes('苏州'))
   console.log('Forked at first reply')
   await composer().fill('分支草稿')
-  await panel().locator('.branch-origin button').dispatchEvent('click')
-  await panel().locator('.branch-links button').first().dispatchEvent('click')
+  await panel().locator('.branch-origin button').click()
+  await panel().locator('.branch-links button').first().click()
   assert.equal((await snapshot()).input, '原会话草稿')
-  await panel().locator('.branch-list button').first().dispatchEvent('click')
+  await panel().locator('.branch-list button').first().click()
   assert.equal((await snapshot()).input, '分支草稿')
   assert.match(await send('不调用工具，只回复之前约定的城市名。'), /杭州/)
   await page.evaluate(async (path) => {
@@ -213,7 +336,7 @@ try {
   await launch(false)
   await panel().locator('.branch-origin').waitFor()
   assert.equal((await snapshot()).id, child.id)
-  await panel().locator('.branch-origin button').dispatchEvent('click')
+  await panel().locator('.branch-origin button').click()
   assert.equal((await snapshot()).input, '原会话草稿')
   assert.match(await send('不要调用工具，只回复当前约定的城市名。'), /苏州/)
   console.log('PASS independent history, drafts, replies, restart and return')
@@ -226,14 +349,11 @@ try {
   )
   assert(openTab)
   const center = page.locator('.agent-panel-center:visible')
-  await center
-    .locator('.agent-message.assistant [aria-label="更多消息操作"]')
-    .first()
-    .dispatchEvent('contextmenu', { clientX: 380, clientY: 260, button: 2 })
-  await page.getByText('从这里新建分支', { exact: true }).dispatchEvent('click')
+  await center.locator('.message-branch').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '从这里新建分支' }).click()
   await center.locator('.branch-origin button').waitFor({ timeout: 40000 })
-  await center.locator('.branch-origin button').dispatchEvent('click')
-  await center.getByText('2 个分支', { exact: false }).first().dispatchEvent('click')
+  await center.locator('.branch-origin button').click()
+  await center.getByText('2 个分支', { exact: false }).first().click()
   assert.equal(await center.locator('.branch-list button').count(), 2)
   assert.equal(
     await page.evaluate(

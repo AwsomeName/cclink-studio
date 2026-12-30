@@ -2,6 +2,7 @@
 // Run `npx electron-vite build` first. Uses the CLI's own login and a little real quota.
 //   node scripts/codexhost-branch-smoke.mjs [--harness=claude-code|antigravity]
 // Threads created in the temporary project are deleted at the end.
+import { checkFooter, longPrompt } from './branch-footer-smoke.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -18,6 +19,7 @@ const harness =
   process.argv.find((arg) => arg.startsWith('--harness='))?.slice('--harness='.length) ?? 'codex'
 const shots = process.env.BRANCH_SMOKE_SHOTS
 const root = await mkdtemp(join(tmpdir(), 'studio-host-branch-'))
+console.log('Temporary Host:', root)
 const project = join(root, 'sample')
 const profile = join(root, 'profile')
 let app, page, rpc, cwd
@@ -145,7 +147,8 @@ try {
     await page.locator('[data-runtime-option="' + harness + '"]:enabled').click()
   }
   const only = '只回复城市名，不使用任何工具。'
-  await ask('记住城市是杭州。' + only, '杭州', true)
+  await ask(longPrompt, '杭州', true)
+  await checkFooter(page, replies().first())
   await ask('城市改成苏州。' + only, '苏州')
   const threads = () => listOurs(30)
   const [source] = await threads()
@@ -154,9 +157,8 @@ try {
 
   const branch = async () => {
     const known = new Set((await threads()).map((t) => t.id))
-    await replies().first().hover()
-    await replies().first().getByRole('button', { name: '更多消息操作' }).click()
-    await page.getByRole('menuitem', { name: '从这里新建分支' }).click()
+    await draft().focus()
+    await (await checkFooter(page, replies().first())).click()
     await view.locator('.branch-origin').waitFor({ timeout: 60000 })
     // A branch already shows its own origin, so wait for the new Thread itself.
     let created = []
@@ -165,7 +167,7 @@ try {
       created = (await threads()).filter((t) => !known.has(t.id))
     }
     assert.equal(created.length, 1)
-    await view.getByRole('button', { name: '更多消息操作' }).first().waitFor()
+    await view.getByRole('button', { name: '从这里新建分支' }).first().waitFor()
     return created[0].id
   }
   const first = await branch()
@@ -189,6 +191,15 @@ try {
     .getByRole('button', { name: /1 个分支/ })
     .waitFor()
   console.log('PASS origin link returns to the source and its draft')
+  await replies().first().locator('.message-branch').focus()
+  await wait(300)
+  assert.equal(
+    await replies()
+      .first()
+      .locator('.message-actions')
+      .evaluate((el) => getComputedStyle(el).opacity),
+    '1',
+  )
   const second = await branch()
   assert.notEqual(second, first)
   await view.locator('.branch-origin button').click()

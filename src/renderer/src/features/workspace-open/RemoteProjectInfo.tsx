@@ -1,3 +1,4 @@
+import { DailyReportCard } from '../daily-report/DailyReport'
 import {
   workspaceRefLabel,
   workspaceRefSourceLabel,
@@ -257,6 +258,7 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
         )}
       </section>
 
+      <DailyReportCard key={workspaceRef.endpointId + workspaceRef.path} target={workspaceRef} />
       <section className="workspace-settings-group" aria-label="当前能力边界">
         <div className="workspace-settings-card-head">
           <h3>当前能力边界</h3>

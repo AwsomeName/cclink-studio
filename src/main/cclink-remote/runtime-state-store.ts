@@ -179,6 +179,7 @@ function sanitizeSession(value: unknown): CclinkRemoteSession | null {
     workspaceId: session.workspaceId,
     workspacePath: session.workspacePath,
     serverId: session.serverId,
+    ...(session.dailyReport === true ? { dailyReport: true as const } : {}),
     status: session.status === 'archived' ? 'archived' : 'idle',
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,

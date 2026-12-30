@@ -1236,6 +1236,7 @@ async function computeWorkflow(input: ComputeWorkflowInput): Promise<ProductFeat
         badge,
         confirmed,
         hasAlternativeB,
+        ...(relatedPending ? { pendingAsk: true } : {}),
         ...(digest ? { digest } : {}),
         ...(busy ? { busy: true } : {}),
         ...(confirmReason ? { confirmReason } : {}),

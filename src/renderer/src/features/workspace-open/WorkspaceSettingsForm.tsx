@@ -1,3 +1,4 @@
+import { DailyReportCard } from '../daily-report/DailyReport'
 export { WorkspaceCreationForm } from './WorkspaceCreationForm'
 import { ProjectAppControls } from '../personal-app/ProjectAppControls'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
@@ -443,6 +444,9 @@ function LocalSettings({
       {syncSection}
       <ProjectAppControls />
       <ReminderPanel key={ref.path} project={ref.path} collapsible />
+      {!isPersonal && !isFixedCompany && (
+        <DailyReportCard key={'daily-report:' + ref.path} target={ref} />
+      )}
       {isPersonal && <TechDailySettingsSection workspaceRef={ref} />}
     </section>
   )

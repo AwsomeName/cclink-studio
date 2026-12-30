@@ -29,7 +29,35 @@ const MAX_CELLS = 4_000_000
 const CONTEXT = 2
 const MAX_LINES = 400
 
-/** Line diff via LCS with a size bound; large files fall back to whole replacement. */
+type LineOp = [' ' | '+' | '-', string]
+
+// Distant edits can exceed the LCS budget even after trimming both ends.
+// Match equal lines in order in linear space, keeping both originals reconstructible.
+function largeLineDiff(a: string[], b: string[]): LineOp[] {
+  const positions = new Map<string, number[]>()
+  for (let j = b.length - 1; j >= 0; j--) {
+    const indices = positions.get(b[j])
+    if (indices) indices.push(j)
+    else positions.set(b[j], [j])
+  }
+  const ops: LineOp[] = []
+  let j = 0
+  for (const line of a) {
+    const indices = positions.get(line)
+    while (indices?.length && indices.at(-1)! < j) indices.pop()
+    const match = indices?.pop()
+    if (match === undefined) {
+      ops.push(['-', line])
+      continue
+    }
+    while (j < match) ops.push(['+', b[j++]])
+    ops.push([' ', b[j++]])
+  }
+  while (j < b.length) ops.push(['+', b[j++]])
+  return ops
+}
+
+/** Line diff via LCS with a size bound. */
 export function diffLines(
   before: string,
   after: string,
@@ -53,12 +81,14 @@ export function diffLines(
     a = a.slice(start)
     b = b.slice(start)
   }
-  let ops: Array<[' ' | '+' | '-', string]>
+  let ops: LineOp[]
   if ((a.length + 1) * (b.length + 1) > MAX_CELLS) {
-    ops = [
-      ...a.map((line) => ['-', line] as [' ' | '+' | '-', string]),
-      ...b.map((line) => ['+', line] as [' ' | '+' | '-', string]),
-    ]
+    ops = complete
+      ? largeLineDiff(a, b)
+      : [
+          ...a.map((line) => ['-', line] as [' ' | '+' | '-', string]),
+          ...b.map((line) => ['+', line] as [' ' | '+' | '-', string]),
+        ]
   } else {
     const width = b.length + 1
     const table = new Uint32Array((a.length + 1) * width)

@@ -2009,9 +2009,13 @@ export class AgentBridge {
       !source.branchPoints?.some((p) => p.runId === input.runId) ||
       !this.resolveRestorableSessionId(id, input.sessionId, input.fingerprint, source.workspaceKey)
     )
-      return { success: false, error: '此回复缺少匹配的原生会话位置，无法精确分支' }
+      return {
+        success: false,
+        retryable: false,
+        error: '此回复缺少匹配的原生会话位置，无法精确分支',
+      }
     if (this.isBusy(id) || this.runtimeStateStore.getActiveRun(id))
-      return { success: false, error: '请等待当前任务结束' }
+      return { success: false, retryable: true, error: '请等待当前任务结束' }
     this.switching.add(id)
     try {
       const root = input.workspaceRef.path

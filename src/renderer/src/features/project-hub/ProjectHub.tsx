@@ -1,3 +1,4 @@
+import { DailyReports } from '../daily-report/DailyReport'
 import { returnFromResearchBoard } from './navigation'
 import { HubExplorer } from './HubExplorer'
 import { JournalSidebar } from './JournalSidebar'
@@ -305,6 +306,7 @@ function HubNavigation() {
                 .map((p) => row('project:' + p.id, p.name, <IconFolder />))}
             </Tree>
             <Tree {...group('研发管理')}>
+              {row('reporting', '每日汇报', <IconList />)}
               {['daily', 'plans', 'changes', 'contracts'].map((id) =>
                 row(id, pageName(r, id), <IconList />),
               )}
@@ -346,6 +348,7 @@ function HubContent() {
     error,
     setError,
     sourcesPath,
+    reportTarget,
     scrollPositions,
     setShow,
     load,
@@ -376,7 +379,9 @@ function HubContent() {
         : '本机目录 · 含未提交内容'
   return (
     <section className="project-hub" aria-label="项目管理">
-      {route === 'journal' && sourcesPath !== path ? (
+      {route === 'reporting' && sourcesPath !== path ? (
+        <DailyReports initial={reportTarget} key={reportTarget} />
+      ) : route === 'journal' && sourcesPath !== path ? (
         <ProjectJournal key={source} />
       ) : !r || sourcesPath === path ? (
         <div className="hub-view">

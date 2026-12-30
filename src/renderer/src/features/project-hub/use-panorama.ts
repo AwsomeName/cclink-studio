@@ -332,7 +332,11 @@ export function usePanorama(r: Research | null, active: boolean, busy: boolean) 
     await openDate(view.today, 'sources')
   }, [view, selected, openDate])
 
-  const rollup = useProjectRollup(source, active && selected === view?.today ? view : undefined)
+  const rollup = useProjectRollup(
+    source,
+    active && selected === view?.today ? view : undefined,
+    r?.data,
+  )
   return {
     rollup,
     panel,

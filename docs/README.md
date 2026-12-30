@@ -61,3 +61,5 @@ Studio 是本地优先的桌面工作台。本地能力免费、免登录。CCLi
 | [回归与验收](testing/README.md) | 复现事故，查功能矩阵、真机证据和未验项。 |
 | [评审](reviews/README.md) | 核对权限和项目隔离整改，回看审查依据。 |
 | [调研](research/README.md) | 查协议实测、资源对比和预注册实验。 |
+
+- [项目每日汇报线](decisions/0107-project-daily-reporting-pipeline.md) · [交互原型](design/project-daily-reporting-2026-12-30/index.html)

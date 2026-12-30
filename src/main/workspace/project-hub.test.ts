@@ -233,12 +233,18 @@ it('only previews listed raster images from the selected source, refusing links 
   const png = Buffer.from('89504e470d0a1a0a', 'hex')
   await writeFile(join(root, path), png)
   await writeFile(join(dir, 'fake.png'), '<svg/>')
-  await writeFile(join(dir, 'large.jpg'), Buffer.alloc(1024 * 1024 + 1))
+  const full = Buffer.alloc(8 * 1024 * 1024)
+  png.copy(full)
+  await writeFile(join(dir, 'full.png'), full)
+  await writeFile(join(dir, 'large.jpg'), Buffer.concat([full, Buffer.alloc(1)]))
   await symlink(join(root, path), join(dir, 'link.png'))
   const data = await service.requestHub('choose', root)
   const readAt = data!.readAt
   expect(await service.hubImage({ path, readAt })).toBe(
     'data:image/png;base64,' + png.toString('base64'),
+  )
+  expect((await service.hubImage({ path: 'knowledge/full.png', readAt }))?.length).toBe(
+    'data:image/png;base64,'.length + full.toString('base64').length,
   )
   expect(await service.hubImage({ path, readAt: readAt - 1 })).toBeNull()
   await writeFile(join(dir, 'later.png'), png)
@@ -295,4 +301,33 @@ it('keeps core profiles alongside 100 days from ten projects and opens history o
   expect(await service.hubDocument({ path, readAt: board.readAt })).toBe('history')
   expect(await service.hubDocument({ path, readAt: 1 })).toBeNull()
   await service.flush()
+})
+
+it('reads a large historical image only from the blob pinned at the selected revision', async () => {
+  const { readHubImage } = await import('./project-hub-image')
+  const source = { readAt: 1, directory: '', repository: 'demo/hub', revision: 'a'.repeat(40) }
+  const path = 'reports/app/assets/2026-12/chart.png'
+  const png = Buffer.alloc(1024 * 1024 + 1)
+  Buffer.from('89504e470d0a1a0a', 'hex').copy(png)
+  const sha = 'b'.repeat(40)
+  const metadata = { type: 'file', path, sha, size: png.length, encoding: 'none', content: '' }
+  const blob = { sha, size: png.length, encoding: 'base64', content: png.toString('base64') }
+  const transport = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json(metadata))
+    .mockResolvedValueOnce(Response.json(blob))
+    .mockResolvedValueOnce(Response.json(metadata))
+    .mockResolvedValueOnce(Response.json({ ...blob, sha: 'c'.repeat(40) }))
+    .mockRejectedValue(Error('unexpected request'))
+  try {
+    const read = () => readHubImage(source, path, 'fixture', new AbortController().signal)
+    expect((await read())?.startsWith('data:image/png;base64,')).toBe(true)
+    expect(transport.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.github.com/repos/demo/hub/contents/' + path + '?ref=' + source.revision,
+      'https://api.github.com/repos/demo/hub/git/blobs/' + sha,
+    ])
+    expect(await read()).toBeNull()
+  } finally {
+    transport.mockRestore()
+  }
 })

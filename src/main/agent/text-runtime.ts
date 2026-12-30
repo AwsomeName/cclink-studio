@@ -37,6 +37,7 @@ export async function runText(
       await probe(slot)
     } catch (e) {
       signal.throwIfAborted()
+      if (e instanceof Error && e.name === 'AbortError') throw e
       const diagnostic = e instanceof Error ? e.message : ''
       const reason = /超时|timeout/i.test(diagnostic)
         ? '检测超时'
@@ -63,6 +64,7 @@ export async function runText(
       return { text, engine: { slot, model, ms: Date.now() - start }, attempts }
     } catch (e) {
       signal.throwIfAborted()
+      if (e instanceof Error && e.name === 'AbortError') throw e
       const message = e instanceof Error ? e.message : ''
       // Never persist raw provider errors, which can echo input or credentials.
       const reason = validating

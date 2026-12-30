@@ -40,6 +40,9 @@ export const ACTIVE_CODEXHOST_TURN_STATES = new Set([
 
 const QUIET_STATES = new Set(['completed', 'waiting-question', 'waiting-approval'])
 
+/** All projected assistant groups, with a separate anchor for navigation and creation. */
+export type TurnReplies = { ids: string[]; anchor?: string }
+
 /**
  * Turns become the same message stream the local panel renders: each user prompt is a message,
  * steps folded into one「执行过程」group, and only an ending worth knowing gets a status line.
@@ -49,7 +52,7 @@ export function projectTurns(
   conversationId: string,
   workspaceKey: string | null,
   synced?: string[],
-  replies?: Map<string, string>,
+  replies?: Map<string, TurnReplies>,
 ): AgentPanelTimelineItem[] {
   const timeline: AgentPanelTimelineItem[] = []
   for (const [index, turn] of turns.entries()) {
@@ -57,7 +60,9 @@ export function projectTurns(
     const running =
       ACTIVE_CODEXHOST_TURN_STATES.has(turn.state) || turn.state === 'running-elsewhere'
     let reply: AgentMessage | undefined
+    const ids: string[] | undefined = replies ? [] : undefined
     const push = (message: AgentMessage): AgentMessage => {
+      if (message.role === 'assistant') ids?.push(message.id)
       timeline.push({
         kind: 'message',
         detached: true,
@@ -119,7 +124,11 @@ export function projectTurns(
         reply.content.push(...projectStep(id, item, running && item === turn.items.at(-1)))
       }
     }
-    if (reply?.rawText.trim() && turn.state === 'completed') replies?.set(turn.id, reply.id)
+    if (ids?.length)
+      replies?.set(turn.id, {
+        ids,
+        anchor: reply?.rawText.trim() && turn.state === 'completed' ? reply.id : undefined,
+      })
     if (running && reply && timeline.at(-1)?.id === reply.id) reply.isStreaming = true
     if (QUIET_STATES.has(turn.state) || turn.state === 'running') continue
     timeline.push({

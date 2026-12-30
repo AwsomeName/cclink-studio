@@ -33,8 +33,10 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
  const prompt=params.prompt.find(x=>x.type==='text').text
  const data=JSON.parse(prompt.trim().split('\\n').at(-1))
  const text=JSON.stringify(data.markdown?{markdown:data.markdown+'\\n\\n## 重排样例\\n'}:{target:null,text:'隔离样本验证进展'})
+ setTimeout(()=>{
  send({method:'session/update',params:{sessionId:'test',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})
  send({id,result:{stopReason:'end_turn'}})
+ },500)
  }
 })`,
     { mode: 0o700 },
@@ -103,16 +105,31 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
     await doc().locator('tbody td').last().click()
     await page.keyboard.press('End')
     await page.keyboard.insertText(value)
-    await page.keyboard.press('Meta+s')
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
+    // A visible edit can still be in flight when Electron closes and persists drafts.
+    await doc().getByTitle('所有更改均已保存').first().waitFor({ state: 'attached' })
+    assert.ok((await readFile(path, 'utf8')).includes(value))
   }
   await edit('手写计划')
-  await button('增量整理').click()
+  await button('更多').click()
+  await page.getByRole('menuitem', { name: '刷新汇总资料' }).click()
+  await button('收到 1 份新汇报 · 手动补录').waitFor()
+  assert.equal(
+    await readFile(path, 'utf8').then((text) => text.includes('隔离样本验证进展')),
+    false,
+  )
+  await button('更新依据').click()
+  await button('立即增量整理').click()
+  await doc().locator('.ru-strip').getByRole('button', { name: '取消运行' }).waitFor()
+  await page.locator('.ru-sources').waitFor({ state: 'hidden' })
   await page.locator('.ru-pending').waitFor({ timeout: 30000 })
   const before = await readFile(path, 'utf8')
   assert.ok(before.includes('手写计划') && !before.includes('隔离样本验证进展'))
   assert.match(await page.locator('.ru-strip').innerText(), /本机 agy.*gemini-test/)
   await session.close()
   page = await start()
+  await button('更新依据').click()
+  await button('返回正文核对').click()
   await button('按插入块查看').click()
   await page.locator('.ru-diff').getByText('隔离样本验证进展').waitFor()
   await button('逐行对比 (Diff)').click()

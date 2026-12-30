@@ -6,7 +6,7 @@ import type { ArchiveState, RollupBranch } from '../../shared/project-rollup'
 import { GitExecutor, type GitAuthentication } from '../git-backup/git-executor'
 import { GitBackupError } from '../git-backup/git-backup-error'
 import { installedGh } from '../workspace/project-hub-cli'
-import { MAX_FILE, REGISTRY } from '../workspace/project-hub'
+import { MAX_FILE, MAX_IMAGE, REGISTRY } from '../workspace/project-hub'
 import { writeAtomic } from '../workspace/hub-journal-markdown'
 import { privateDir } from './rollup-store'
 
@@ -20,7 +20,8 @@ export interface Snapshot {
   branches: RollupBranch[]
   archive: ArchiveState
   snapshotAt: number
-  warning?: string
+  fetchWarning?: string
+  archiveWarning?: string
 }
 export interface MirrorAuth {
   authentication: (url: string) => Promise<GitAuthentication | null>
@@ -54,7 +55,9 @@ export class HubMirror {
       .update(hubRepo.parse(repo).toLowerCase())
       .digest('hex')
       .slice(0, 16)
-    const task = (queues.get(key) ?? Promise.resolve())
+    if (signal.aborted) return Promise.reject(signal.reason)
+    const previous = queues.get(key)
+    const task = (previous ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
         signal.throwIfAborted()
@@ -66,7 +69,16 @@ export class HubMirror {
       if (queues.get(key) === task) queues.delete(key)
     }
     void task.then(done, done)
-    return task
+    if (!previous) return task
+    // Only the caller may leave early. The queue keeps its original tail until
+    // the predecessor finishes and throwIfAborted skips the cancelled node.
+    return new Promise<Snapshot>((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      const detach = () => signal.removeEventListener('abort', abort)
+      signal.addEventListener('abort', abort, { once: true })
+      void previous.then(detach, detach)
+      void task.then(resolve, reject)
+    })
   }
   private async collect(
     dir: string,
@@ -82,9 +94,13 @@ export class HubMirror {
     await run('init', '--bare', '--quiet')
     // A failed fetch can still truncate FETCH_HEAD. Track only successful snapshots.
     const stamp = join(dir, 'studio-snapshot')
+    const initialized = await stat(stamp).then(
+      (s) => s.isFile(),
+      () => false,
+    )
     let network: GitExecutor | undefined,
       auth: GitAuthentication | undefined,
-      warning: string | undefined
+      fetchWarning: string | undefined
     try {
       auth = (await this.auth.authentication(url)) ?? undefined
       const token = this.auth.token()
@@ -110,19 +126,28 @@ export class HubMirror {
           '+refs/heads/report/*:' + prefix + '*',
         ],
         auth,
+        initialized ? 120_000 : 300_000,
       )
       await writeAtomic(stamp, 'ok', () => signal.throwIfAborted())
     } catch {
       signal.throwIfAborted()
-      warning = '无法同步，请检查网络与 GitHub 连接或 gh 登录'
+      fetchWarning = '无法同步，请检查网络与 GitHub 连接或 gh 登录'
     }
     const snapshotAt = await stat(stamp).then(
       (s) => s.mtimeMs,
       () => 0,
     )
+    const result: Snapshot = {
+      files: [],
+      branches: [],
+      archive: 'pending',
+      snapshotAt,
+      fetchWarning,
+    }
+    if (fetchWarning && !snapshotAt) return result
     const base = (
       await run('rev-parse', '--verify', main).catch(() => {
-        throw Error(warning ?? '缺少汇总仓快照')
+        throw Error(fetchWarning ?? '缺少汇总仓快照')
       })
     ).trim()
     if (!/^[0-9a-f]{40}$/.test(base)) throw Error('缺少汇总仓快照')
@@ -133,7 +158,6 @@ export class HubMirror {
       throw Error('汇总仓项目登记无效')
     const { projects } = hubRegistry.parse(JSON.parse(await git.readPolicyBlob(dir, registry.blob)))
     const registered = new Set(projects.map((p) => p.id))
-    const result: Snapshot = { files: [], branches: [], archive: 'pending', snapshotAt, warning }
     const overlay: Entry[] = []
     const current = new Map((await list(base, 'reports')).map((e) => [e.path, e.blob]))
     const refs = await run('for-each-ref', '--format=%(objectname) %(refname)', prefix)
@@ -176,7 +200,7 @@ export class HubMirror {
             throw Error()
           if (
             !Number.isFinite(size) ||
-            size > (/\.(jpg|png)$/i.test(path) ? 8 * 1024 * 1024 : MAX_FILE)
+            size > (/\.(jpg|png)$/i.test(path) ? MAX_IMAGE : MAX_FILE)
           ) {
             reason = '文件超限'
             throw Error()
@@ -193,7 +217,7 @@ export class HubMirror {
         result.branches.push({ projectId, result: 'rejected', reason })
       }
     }
-    if (!archive || warning || !network) return result
+    if (!archive || fetchWarning || !network) return result
     await archiving?.()
     try {
       if (overlay.length) {
@@ -229,7 +253,7 @@ export class HubMirror {
           signal.throwIfAborted()
         }
       }
-      result.warning = 'main 归档未成功，请核对写权限或分支保护后重试'
+      result.archiveWarning = 'main 归档未成功，请核对写权限或分支保护后重试'
     }
     return result
   }

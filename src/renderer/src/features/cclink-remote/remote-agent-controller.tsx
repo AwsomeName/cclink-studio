@@ -46,6 +46,7 @@ import {
   remoteQuestionKey,
   type RemoteQuestionAnswerSource,
 } from './remote-question-state'
+import { BranchProvider, remoteBranches } from '../agent-conversations/conversation-branch'
 import { ProjectConversation } from '../../components/agent-panel/project-conversation'
 import { useStudioPermission } from '../agent-composer/use-studio-permission'
 
@@ -448,10 +449,13 @@ export function RemoteAgentController({
       {
         kind: 'message',
         id: message.id,
-        message: toUnifiedRemoteMessage(message),
+        message:
+          running && message.type === 'agentText' && message === activeMessages.at(-1)
+            ? { ...toUnifiedRemoteMessage(message), isStreaming: true }
+            : toUnifiedRemoteMessage(message),
         detached: true,
         conversationId,
-        workspaceKey: remoteWorkspaceKey,
+        workspaceKey: workspaceRefKey(workspaceRef),
       },
     ]
   })
@@ -543,7 +547,7 @@ export function RemoteAgentController({
       ],
     }))
 
-  return (
+  const panel = (
     <ProjectConversation
       session={{
         runtime: 'remote',
@@ -732,4 +736,5 @@ export function RemoteAgentController({
       }}
     />
   )
+  return <BranchProvider adapter={remoteBranches}>{panel}</BranchProvider>
 }

@@ -27,6 +27,7 @@ import { fsIpcEvents } from '../../shared/ipc/fs'
 import { terminalIpcEvents } from '../../shared/ipc/terminal'
 import { windowIpcEvents } from '../../shared/ipc/window'
 import { workbenchWindowIpcEvents } from '../../shared/ipc/workbench-window'
+import { dailyReportIpcEvents } from '../../shared/ipc/daily-report'
 import { projectRollupIpcEvents } from '../../shared/ipc/project-rollup'
 import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
 import { settingsIpcEvents } from '../../shared/ipc/settings'
@@ -896,6 +897,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
       'onRelocationCommitRequest',
       'onRelocationAbort',
     ],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: dailyReportIpcEvents,
+    owner: 'DailyReport',
+    definitionFile: 'src/shared/ipc/daily-report.ts',
+    definitionName: 'dailyReportIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/daily-report/ipc.ts'],
+    bridgeFiles: ['src/preload/daily-report-api.ts'],
+    consumerFiles: ['src/renderer/src/features/daily-report/DailyReport.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onDailyReportChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

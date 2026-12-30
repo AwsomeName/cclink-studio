@@ -61,7 +61,7 @@ function startSession(root: string, tabId: string, generation: number) {
   let wanted = tab()?.productSelection
   let wantedVia = tab()?.productVia
   let confirming = false
-  let deferred: { key: string; via?: string; reveal: boolean } | undefined
+  let deferred: { key: string; via?: string; reveal: boolean; overview?: boolean } | undefined
   const remember = (node: ProductNode | null) => {
     const title = node ? 'App 开发 · ' + node.name : 'App 开发'
     if (
@@ -89,7 +89,12 @@ function startSession(root: string, tabId: string, generation: number) {
         (n) => objectKey(snapshot, n) === wantedVia && matchesReference(n.references, node),
       )) ||
     null
-  const onSelect = (node: ProductNode, via?: ProductNode, stateName?: string | null) => {
+  const onSelect = (
+    node: ProductNode,
+    via?: ProductNode,
+    stateName?: string | null,
+    overview = false,
+  ) => {
     const { snapshot, checking } = useProduct.getState()
     if (!current() || !snapshot?.nodes.includes(node)) return
     if (checking) {
@@ -97,6 +102,7 @@ function startSession(root: string, tabId: string, generation: number) {
         deferred = {
           key: objectKey(snapshot, node),
           via: via && objectKey(snapshot, via),
+          overview,
           reveal: false,
         }
         useProduct.setState({ notice: '正在核对目录，确认后切换到「' + node.name + '」' })
@@ -117,6 +123,7 @@ function startSession(root: string, tabId: string, generation: number) {
       via: findVia(snapshot, node),
       actionFeedback: null,
       revealVersion: s.revealVersion + 1,
+      overviewVersion: overview ? s.revealVersion + 1 : s.overviewVersion,
       conversationId: s.process?.discussion ?? useAgentStore.getState().activeConversationId,
       notice: node.bindable ? '' : '仅供查看，当前对象未绑定会话',
     }))
@@ -240,7 +247,7 @@ function startSession(root: string, tabId: string, generation: number) {
         const owner = request?.via
           ? snapshot?.nodes.find((n) => objectKey(snapshot, n) === request.via)
           : undefined
-        onSelect(target, owner)
+        onSelect(target, owner, undefined, request?.overview)
         if (request?.reveal) useProduct.getState().onReveal(target)
       }
     },

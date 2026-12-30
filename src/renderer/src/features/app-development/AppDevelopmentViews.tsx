@@ -1,5 +1,5 @@
 import { productMenuEvents } from '../context-actions/app-development-context-surface'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { productNodeRound } from '@shared/app-development'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
@@ -19,6 +19,7 @@ import type {
   ProductNode,
   ProductSnapshot,
 } from '@shared/app-development'
+import { ProductNodeFiles } from './ProductNodeFiles'
 import { CasesStationView } from './CasesStationView'
 import { DevelopStationView, readyForDevelopment } from './DevelopStationView'
 import { IterateStationView } from './IterateStationView'
@@ -48,7 +49,13 @@ export type AppDevelopmentViewProps = {
   casesReloadToken?: number
   /** Set when the selection is read through a reference. The source keeps ownership. */
   via: ProductNode | null
-  onSelect: (node: ProductNode, via?: ProductNode, stateName?: string | null) => void
+  onSelect: (
+    node: ProductNode,
+    via?: ProductNode,
+    stateName?: string | null,
+    overview?: boolean,
+  ) => void
+  overviewVersion?: number
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
   onTreeAction?: TreeAction
   onDefineAction?: (input: ProductDefineActionInput) => Promise<ProductDefineResult | null>
@@ -74,7 +81,16 @@ export type AppDevelopmentViewProps = {
 export type ProductTreeLayout = { closed: boolean; collapsed: string[] }
 const OPEN_LAYOUT: ProductTreeLayout = { closed: false, collapsed: [] }
 
-type TreeFilter = 'running' | 'all' | 'pending' | 'undecided' | 'confirmed' | 'issues'
+type TreeFilter =
+  | 'warn'
+  | 'wait'
+  | 'done'
+  | 'running'
+  | 'all'
+  | 'pending'
+  | 'undecided'
+  | 'confirmed'
+  | 'issues'
 type StationKey = 'define' | 'develop' | 'cases' | 'iterate'
 
 /** Survives a rename or move, unlike the path. */
@@ -99,6 +115,7 @@ type TreeRow = {
   hasChildren: boolean
   expanded: boolean
   ancestors: ProductNode[]
+  overview?: boolean
   reference?: { name: string; tag: string; broken: boolean; title: string }
   via?: ProductNode
 }
@@ -136,6 +153,41 @@ function buildIndex(nodes: ProductNode[]): ProductIndex {
     else children.set(parent, [node])
   }
   return { byKey, byId, byScopedId, children }
+}
+
+type TreeIndex = ProductIndex & {
+  numbers: Map<string, string>
+  statuses: Map<string, TreeStatus>
+}
+
+function buildTreeIndex(nodes: ProductNode[]): TreeIndex {
+  const index = buildIndex(nodes)
+  const statuses = new Map<string, TreeStatus>()
+  // Number the full tree before filtering. Older Studio projects lack book numbering.
+  const numbers = new Map<string, string>()
+  function visit(key: string | null, prefix = '', owner?: ProductNode) {
+    let directory = 0
+    let screen = 0
+    for (const child of index.children.get(key) ?? []) {
+      const status = treeStatus(child, owner)
+      if (status) statuses.set(child.key, status)
+      if (child.kind === 'group' || child.kind === 'feature') {
+        directory++
+        const number = child.number || prefix + directory
+        numbers.set(child.key, number)
+        visit(child.key, number + '.', child.kind === 'feature' ? child : undefined)
+      } else if (child.kind === 'screen') {
+        screen++
+        const number = child.screenIndex
+          ? child.screenIndex + '.'
+          : child.number || (child.parentScreenId ? prefix : '') + screen + '.'
+        numbers.set(child.key, number)
+        visit(child.key, number, owner)
+      }
+    }
+  }
+  visit(null)
+  return { ...index, numbers, statuses }
 }
 
 // Only page edges inherit a feature's ledger. Nested features have their own batches.
@@ -177,18 +229,22 @@ function findLive(selected: ProductNode | null, index: ProductIndex): ProductNod
   return node && node.id === selected.id && node.kind === selected.kind ? node : null
 }
 
-function nodeMatchesQuery(node: ProductNode, query: string): boolean {
+function nodeMatchesQuery(node: ProductNode, query: string, index: TreeIndex): boolean {
   const statesText = node.screenSpec?.states.map((s) => s.name).join(' ') ?? ''
-  return `${node.number ?? ''} ${node.name}\n${node.path}\n${node.id ?? ''}\n${statesText}`
+  return `${index.numbers.get(node.key) ?? ''} ${node.name}\n${node.path}\n${node.id ?? ''}\n${statesText}`
     .toLowerCase()
     .includes(query)
 }
 
-function nodeMatchesFilter(node: ProductNode, filter: TreeFilter): boolean {
+function nodeMatchesFilter(node: ProductNode, filter: TreeFilter, index: TreeIndex): boolean {
   if (filter === 'all') return true
+  if (filter === 'warn' || filter === 'wait' || filter === 'done') {
+    if (node.issues.length || pendingAsks(node)) return filter === 'warn'
+    return index.statuses.get(node.key)?.tone === filter
+  }
   if (filter === 'running') return isRunning(node)
   if (filter === 'issues') return node.issues.length > 0
-  if (filter === 'pending') return (node.featureWorkflow?.pendingAsks ?? 0) > 0
+  if (filter === 'pending') return pendingAsks(node) > 0 || !!node.screenWorkflow?.pendingAsk
   if (filter === 'confirmed') {
     if (node.kind === 'screen' || node.kind === 'scene')
       return node.screenWorkflow?.confirmed === true
@@ -209,28 +265,33 @@ function nodeMatchesFilter(node: ProductNode, filter: TreeFilter): boolean {
 
 function visibleReferences(
   node: ProductNode,
-  index: ProductIndex,
+  index: TreeIndex,
   query: string,
   filter: TreeFilter,
 ): string[] {
   return [...new Set(node.references)].filter((id) => {
     const targets = resolveReferenceTargets(id, index)
     const matchId = !query || id.toLowerCase().includes(query)
-    if (targets.length !== 1) return matchId && (filter === 'all' || filter === 'issues')
-    return (matchId || nodeMatchesQuery(targets[0], query)) && nodeMatchesFilter(targets[0], filter)
+    if (targets.length !== 1)
+      return matchId && (filter === 'all' || filter === 'issues' || filter === 'warn')
+    return (
+      (matchId || nodeMatchesQuery(targets[0], query, index)) &&
+      nodeMatchesFilter(targets[0], filter, index)
+    )
   })
 }
 
 function matchingKeys(
   nodes: ProductNode[],
-  index: ProductIndex,
+  index: TreeIndex,
   query: string,
   filter: TreeFilter,
 ): Set<string> | null {
   if (!query && filter === 'all') return null
   const keys = new Set<string>()
   for (const node of nodes) {
-    const match = (!query || nodeMatchesQuery(node, query)) && nodeMatchesFilter(node, filter)
+    const match =
+      (!query || nodeMatchesQuery(node, query, index)) && nodeMatchesFilter(node, filter, index)
     if (!match && visibleReferences(node, index, query, filter).length === 0) continue
     keys.add(node.key)
     for (const parent of ancestorsOf(node, index)) keys.add(parent.key)
@@ -251,21 +312,66 @@ function isRunning(node: ProductNode): boolean {
   )
 }
 
+function pendingAsks(node: ProductNode): number {
+  return (
+    node.featureWorkflow?.pendingAsks ??
+    node.askItems?.filter((ask) => !ask.chosen).length ??
+    node.asks?.length ??
+    0
+  )
+}
+
+type TreeStatus = { tone: 'warn' | 'run' | 'wait' | 'done' | 'muted'; text: string }
+
+function treeStatus(node: ProductNode, owner?: ProductNode): TreeStatus | undefined {
+  const wf = node.screenWorkflow
+  if (!wf) return
+  const { design, development, badge, lastRedraw } = wf
+  const warn = (text: string): TreeStatus => ({ tone: 'warn', text })
+  if (wf.hasAlternativeB || design === '挑 A/B') return warn('挑 A/B')
+  if (design === '需重定') return warn(design)
+  if (wf.pendingAsk) return warn('待确认')
+  for (const label of [development, badge]) {
+    if (
+      ['冲突', '需重定', '待定', '待确认', '挑 A/B', '需你定', '执行失败', '需重开发'].includes(
+        label,
+      )
+    )
+      return warn(label)
+  }
+  if (!wf.confirmed || design === '未定') return warn('待定')
+  if (lastRedraw?.state === 'running') return { tone: 'run', text: '重画中' }
+  if (lastRedraw?.state === 'queued') return { tone: 'run', text: '排队中' }
+  for (const label of [development, badge]) {
+    if (['开发中', '排队中'].includes(label)) return { tone: 'run', text: label }
+    if (['待审查', '等待复核'].includes(label)) return { tone: 'wait', text: '等待复核' }
+  }
+  if (wf.finalSigned) return { tone: 'done', text: '已签收' }
+  if (['已完成', '已完成（原有实现）', '已开发', '原有实现'].includes(development)) {
+    const feature = owner?.featureWorkflow
+    if (
+      feature &&
+      feature.total > 0 &&
+      feature.completed === feature.total &&
+      !feature.developmentDone
+    )
+      return { tone: 'wait', text: '等待复核' }
+    return { tone: 'done', text: development.includes('原有实现') ? '原有实现' : '已开发' }
+  }
+  return { tone: 'muted', text: badge }
+}
+
 type Summary = { running: number; pending: number; conflicts: number }
 
-function summarizeTree(index: ProductIndex): Map<string, Summary> {
+function summarizeTree(index: TreeIndex): Map<string, Summary> {
   const summaries = new Map<string, Summary>()
   function visit(node: ProductNode): Summary {
-    const wf = node.screenWorkflow
+    const status = index.statuses.get(node.key)
     const running = isRunning(node)
-    const pending =
-      wf &&
-      (!wf.confirmed ||
-        ['需重开发', '待审查', '需你定', '执行失败', '排队中'].includes(wf.development) ||
-        wf.lastRedraw?.state === 'queued')
+    const pending = status?.tone === 'warn' || status?.tone === 'wait' || status?.text === '排队中'
     const summary = {
       running: Number(running),
-      pending: (node.featureWorkflow?.pendingAsks ?? 0) + Number(Boolean(pending && !running)),
+      pending: pendingAsks(node) + Number(pending && !node.issues.length),
       conflicts: Number(node.issues.length > 0),
     }
     for (const child of index.children.get(node.key) ?? []) {
@@ -283,9 +389,9 @@ function summarizeTree(index: ProductIndex): Map<string, Summary> {
 
 function summaryLabel(summary: Summary): string {
   return [
-    summary.running && `运行中 ${summary.running}`,
-    summary.pending && `待处理 ${summary.pending}`,
     summary.conflicts && `冲突 ${summary.conflicts}`,
+    summary.pending && `待处理 ${summary.pending}`,
+    summary.running && `运行中 ${summary.running}`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -356,9 +462,8 @@ export function AppDevelopmentTree({
   onLayout,
 }: AppDevelopmentViewProps): ReactElement {
   const nodes = snapshot?.nodes ?? NO_NODES
-  const index = useMemo(() => buildIndex(nodes), [nodes])
+  const index = useMemo(() => buildTreeIndex(nodes), [nodes])
   const complete = snapshot?.complete ?? false
-  const isBookFormat = snapshot?.format === 'book'
   const panelCollapsed = layout.closed
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<TreeFilter>('all')
@@ -366,7 +471,8 @@ export function AppDevelopmentTree({
   const summaries = useMemo(() => summarizeTree(index), [index])
   const collapsed = useMemo(() => new Set(layout.collapsed), [layout.collapsed])
   const [focusKey, setFocusKey] = useState<string | null>(null)
-  const [scrollTarget, setScrollTarget] = useState<{ key: string } | null>(null)
+  const [scrolled, setScrolled] = useState(false)
+  const [scrollTarget, setScrollTarget] = useState<{ block: 'nearest' | 'center' } | null>(null)
   const rowElements = useRef(new Map<string, HTMLDivElement>())
   const handledReveal = useRef('')
 
@@ -376,12 +482,19 @@ export function AppDevelopmentTree({
     [nodes, index, query, filter],
   )
   const live = findLive(selected, index)
-  const activeKey = live && via ? `ref:${via.key}:${live.key}` : live?.key
-  const activeParents = live
-    ? via
-      ? [...ancestorsOf(via, index), via]
-      : ancestorsOf(live, index)
-    : []
+  const selectionKey = live && via ? `ref:${via.key}:${live.key}` : live?.key
+  const parents = live ? (via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)) : []
+  const owner =
+    live && (live.kind === 'feature' || live.kind === 'group')
+      ? live
+      : live &&
+        ancestorsOf(live, index)
+          .reverse()
+          .find((n) => n.kind === 'feature')
+  const folds = matches ? filteredFolds : collapsed
+  const showOverview = live?.kind === 'feature' && !via && !folds.has(foldKey(live))
+  const activeKey = showOverview ? `overview:${live.key}` : selectionKey
+  const activeParents = showOverview ? [...parents, live] : parents
   const activeBranch = new Set(activeParents.map((parent) => parent.key))
 
   const rows = useMemo(() => {
@@ -392,12 +505,25 @@ export function AppDevelopmentTree({
         if (matches && !matches.has(node.key)) continue
         const refs = visibleReferences(node, index, query, filter)
         const hasChildren =
+          node.kind === 'feature' ||
           refs.length > 0 ||
           (index.children.get(node.key) ?? []).some((child) => !matches || matches.has(child.key))
         const expanded = hasChildren && !(matches ? filteredFolds : collapsed).has(foldKey(node))
         result.push({ key: node.key, node, parentKey, level, ancestors, hasChildren, expanded })
         if (!expanded) continue
         const chain = [...ancestors, node]
+        if (node.kind === 'feature') {
+          result.push({
+            key: `overview:${node.key}`,
+            node,
+            parentKey: node.key,
+            level: level + 1,
+            ancestors: chain,
+            hasChildren: false,
+            expanded: false,
+            overview: true,
+          })
+        }
         walk(node.key, chain)
         const seen = new Set<string>()
         for (const id of refs) {
@@ -432,46 +558,55 @@ export function AppDevelopmentTree({
     return result
   }, [index, matches, collapsed, filteredFolds, query, filter, complete])
 
+  const reveal = useCallback(
+    (block: 'nearest' | 'center') => {
+      if (!live || !selectionKey) return
+      const open = new Set(
+        (via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)).map(foldKey),
+      )
+      if (matches) {
+        const visible =
+          matches.has((via ?? live).key) &&
+          (!via ||
+            visibleReferences(via, index, query, filter).some((id) =>
+              resolveReferenceTargets(id, index).includes(live),
+            ))
+        if (!visible) {
+          setSearch('')
+          setFilter('all')
+        }
+        if (!visible || [...open].some((key) => filteredFolds.has(key)))
+          setFilteredFolds(new Set([...filteredFolds].filter((key) => !open.has(key))))
+      }
+      if (layout.closed || layout.collapsed.some((key) => open.has(key)))
+        onLayout?.({ closed: false, collapsed: layout.collapsed.filter((key) => !open.has(key)) })
+      setScrollTarget({ block })
+    },
+    [live, selectionKey, via, index, matches, query, filter, filteredFolds, layout, onLayout],
+  )
+
   useEffect(() => {
-    if (!selected) {
+    if (!selectionKey) {
       handledReveal.current = ''
       return
     }
-    const revealKey = activeKey
-    const token = `${revealVersion}:${revealKey}`
-    if (!live || !revealKey || handledReveal.current === token) return
+    const token = `${revealVersion}:${selectionKey}`
+    if (handledReveal.current === token) return
     handledReveal.current = token
-    setFocusKey(revealKey)
-    setScrollTarget({ key: revealKey })
-    if (revealVersion === 0) return
-    const open = new Set(
-      (via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)).map(foldKey),
-    )
-    if (matches && [...open].some((key) => filteredFolds.has(key))) setFilteredFolds(new Set())
-    if (layout.closed || layout.collapsed.some((key) => open.has(key)))
-      onLayout?.({ closed: false, collapsed: layout.collapsed.filter((key) => !open.has(key)) })
-    if (matches && !rows.some((row) => row.key === revealKey)) {
-      setSearch('')
-      setFilter('all')
-    }
-  }, [
-    selected,
-    live,
-    via,
-    activeKey,
-    index,
-    matches,
-    filteredFolds,
-    rows,
-    revealVersion,
-    layout,
-    onLayout,
-  ])
+    if (revealVersion === 0) setScrollTarget({ block: 'nearest' })
+    else reveal('nearest')
+  }, [selectionKey, revealVersion, reveal])
 
   useEffect(() => {
-    if (scrollTarget)
-      rowElements.current.get(scrollTarget.key)?.scrollIntoView({ block: 'nearest' })
-  }, [scrollTarget])
+    if (!scrollTarget || !activeKey) return
+    setFocusKey(activeKey)
+    rowElements.current.get(activeKey)?.scrollIntoView(scrollTarget)
+    setScrollTarget(null)
+  }, [scrollTarget, activeKey])
+
+  useEffect(() => {
+    if (panelCollapsed) setScrolled(false)
+  }, [panelCollapsed])
 
   const tabKey = rows.some((row) => row.key === focusKey) ? focusKey : rows[0]?.key
 
@@ -493,7 +628,9 @@ export function AppDevelopmentTree({
   }
 
   const handleRowActivate = (row: TreeRow): void => {
-    onSelect(row.node, row.via)
+    if (row.node.kind === 'feature' && !row.reference)
+      onSelect(row.node, undefined, undefined, true)
+    else onSelect(row.node, row.via)
   }
 
   const handleKeyDown = (
@@ -533,10 +670,13 @@ export function AppDevelopmentTree({
     event.preventDefault()
   }
 
-  const collapseAll = (): void => {
-    const allExpandable = nodes
-      .filter((n) => index.children.has(n.key) || n.references.length)
-      .map(foldKey)
+  const expandAll = folds.size > 0
+  const toggleAll = (): void => {
+    const allExpandable = expandAll
+      ? []
+      : nodes
+          .filter((n) => n.kind === 'feature' || index.children.has(n.key) || n.references.length)
+          .map(foldKey)
     if (matches) {
       setFilteredFolds(new Set(allExpandable))
       return
@@ -556,10 +696,34 @@ export function AppDevelopmentTree({
     <section className="appdev-tree" aria-label="功能目录">
       <header className="appdev-tree-head">
         <span className="appdev-tree-title" title={projectName}>
-          功能目录{projectName && ` · ${projectName}`}
-          {isBookFormat && featureCount > 0 ? ` (${featureCount})` : ''}
+          功能目录 <span>({featureCount})</span>
         </span>
         <div className="appdev-tree-tools">
+          <button
+            type="button"
+            className="appdev-icon-button appdev-overview"
+            title="项目总览"
+            aria-label="项目总览"
+            aria-pressed={!selected}
+            onClick={onOverview}
+          >
+            <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="appdev-icon-button"
+            title="定位当前选中项"
+            aria-label="定位当前选中项"
+            disabled={!live}
+            onClick={() => reveal('center')}
+          >
+            <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="4.5" />
+              <path d="M8 1v3M8 12v3M1 8h3M12 8h3" />
+            </svg>
+          </button>
           {snapshot && onTreeAction && (
             <ProductTreeActions
               placement="sidebar"
@@ -572,9 +736,9 @@ export function AppDevelopmentTree({
             <button
               type="button"
               className="appdev-icon-button"
-              title="全部折叠"
-              aria-label="全部折叠"
-              onClick={collapseAll}
+              title={expandAll ? '全部展开' : '全部折叠'}
+              aria-label={expandAll ? '全部展开' : '全部折叠'}
+              onClick={toggleAll}
             >
               <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M4 6l4-3 4 3M4 10l4 3 4-3" />
@@ -594,6 +758,7 @@ export function AppDevelopmentTree({
             type="button"
             className="appdev-collapse-button"
             title={panelCollapsed ? '展开功能目录' : '收起功能目录'}
+            aria-label={panelCollapsed ? '展开功能目录' : '收起功能目录'}
             aria-expanded={!panelCollapsed}
             onClick={() => onLayout?.({ ...layout, closed: !panelCollapsed })}
           >
@@ -605,7 +770,7 @@ export function AppDevelopmentTree({
                 <path d="m6 4 4 4-4 4" />
               </svg>
             </span>
-            {panelCollapsed ? '展开' : '收起'}
+            <span className="appdev-collapse-label">{panelCollapsed ? '展开' : '收起'}</span>
           </button>
         </div>
       </header>
@@ -614,7 +779,7 @@ export function AppDevelopmentTree({
           <input
             type="search"
             value={search}
-            placeholder="搜索功能、画面、路径"
+            placeholder="搜索编号、功能、画面、路径…"
             aria-label="搜索功能目录"
             onChange={(event) => {
               setSearch(event.target.value)
@@ -637,6 +802,9 @@ export function AppDevelopmentTree({
             }}
           >
             <option value="all">全部</option>
+            <option value="warn">需关注</option>
+            <option value="wait">待复核</option>
+            <option value="done">已完成</option>
             <option value="running">运行中</option>
             <option value="undecided">未定</option>
             <option value="confirmed">已定</option>
@@ -645,27 +813,15 @@ export function AppDevelopmentTree({
           </select>
         </div>
       )}
-      {!panelCollapsed && (
-        <>
-          <button
-            className="appdev-overview"
-            type="button"
-            aria-pressed={!selected}
-            onClick={onOverview}
-          >
-            项目总览
-          </button>
-          {activeParents.length >= 2 && (
-            <nav className="appdev-ancestors" aria-label="父级路径">
-              第 {activeParents.length + 1} 层
-              {activeParents.map((parent) => (
-                <button type="button" key={parent.key} onClick={() => onSelect(parent)}>
-                  {parent.name}
-                </button>
-              ))}
-            </nav>
-          )}
-        </>
+      {!panelCollapsed && scrolled && activeParents.length > 0 && (
+        <nav className="appdev-ancestors" aria-label="父级路径">
+          第 {activeParents.length + 1} 层
+          {activeParents.map((parent) => (
+            <button type="button" key={parent.key} onClick={() => onSelect(parent)}>
+              {displayNodeLabel(parent)}
+            </button>
+          ))}
+        </nav>
       )}
       {notice && (
         <div className="appdev-tree-notice" role="status">
@@ -676,7 +832,10 @@ export function AppDevelopmentTree({
         <div className="appdev-tree-notice">扫描不完整，可能有内容未显示</div>
       )}
       {!panelCollapsed && (
-        <div className="appdev-tree-scroll">
+        <div
+          className="appdev-tree-scroll"
+          onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 28)}
+        >
           {emptyText ? (
             <div className="appdev-tree-empty" role="status">
               {emptyText}
@@ -692,12 +851,17 @@ export function AppDevelopmentTree({
           ) : (
             <div role="tree" aria-label="产品功能树">
               {rows.map((row, position) => {
-                const { node, reference } = row
+                const { node, reference, overview } = row
                 const active = row.key === activeKey
-                const wf = !reference && node.featureWorkflow
-                const swf = !reference && node.screenWorkflow
-                const summary =
-                  row.hasChildren && !row.expanded ? summaryLabel(summaries.get(node.key)!) : ''
+                const original = !reference && !overview
+                const wf = original && node.featureWorkflow
+                const number = original && index.numbers.get(node.key)
+                const round = original && productNodeRound(node)
+                const counts = summaries.get(node.key)!
+                const summary = row.hasChildren && !row.expanded ? summaryLabel(counts) : ''
+                const issues = original && node.issues.length > 0
+                const status = original && index.statuses.get(node.key)
+                const attention = counts.conflicts > 0 || counts.pending > 0
                 return (
                   <div
                     key={row.key}
@@ -710,10 +874,12 @@ export function AppDevelopmentTree({
                     aria-selected={active}
                     aria-expanded={row.hasChildren ? row.expanded : undefined}
                     tabIndex={row.key === tabKey ? 0 : -1}
-                    className={`appdev-row${active ? ' is-active' : ''}${!reference && activeBranch.has(node.key) ? ' is-ancestor' : ''}${node.kind === 'group' ? ' is-group-row' : ''}`}
+                    className={`appdev-row${active ? ' is-active' : ''}${original && activeBranch.has(node.key) ? ' is-ancestor' : ''}${node.kind === 'group' ? ' is-group-row' : ''}${overview ? ' is-overview' : ''}${reference ? ' is-reference' : ''}`}
                     title={
-                      reference?.title ??
-                      `${node.parentScreenId ? '子页面' : KIND_LABEL[node.kind]} · ${node.path}`
+                      overview
+                        ? `${node.name} · 总览`
+                        : (reference?.title ??
+                          `${node.parentScreenId ? '子页面' : KIND_LABEL[node.kind]} · ${node.path}`)
                     }
                     onFocus={() => setFocusKey(row.key)}
                     onClick={() => handleRowActivate(row)}
@@ -749,31 +915,55 @@ export function AppDevelopmentTree({
                     ) : (
                       <span className="appdev-chevron" aria-hidden="true" />
                     )}
-                    {reference ? (
+                    {overview ? (
+                      <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+                        <path d="M5 6h6M5 10h4" />
+                      </svg>
+                    ) : reference ? (
                       <svg className="appdev-icon" viewBox="0 0 16 16" aria-hidden="true">
                         <path d="M3 13 13 3M5 3h8v8" />
                       </svg>
+                    ) : node.kind === 'feature' ? (
+                      <span
+                        aria-hidden="true"
+                        className={`appdev-feature-dot ${attention ? 'has-alert' : counts.running ? 'running' : wf && wf.developmentDone ? 'complete' : ''}`}
+                      />
                     ) : (
                       <KindIcon kind={node.kind} nested={!!node.parentScreenId} />
                     )}
-                    <span className="appdev-row-name">{reference?.name ?? node.name}</span>
-                    {!reference && productNodeRound(node) && (
-                      <span className="appdev-tree-round">
-                        {productNodeRound(node)}
-                        {(node.screenWorkflow ?? node.featureWorkflow)?.finalSigned ? ' ✓' : ''}
-                      </span>
+                    {number && <span className="appdev-row-number">{number}</span>}
+                    <span className="appdev-row-name">
+                      {overview ? '总览' : (reference?.name ?? node.name)}
+                    </span>
+                    {round && /^R[1-9]\d*$/.test(round) && round !== 'R1' && (
+                      <span className="appdev-tree-round">{round}</span>
                     )}
-                    {summary && (
-                      <span className="appdev-rollup" title={summary}>
+                    {overview && pendingAsks(node) > 0 && (
+                      <span className="appdev-screen-badge is-warn">待确认</span>
+                    )}
+                    {reference?.broken && (
+                      <span className="appdev-screen-badge is-warn">{reference.tag}</span>
+                    )}
+                    {issues ? (
+                      <span
+                        className="appdev-row-issue appdev-screen-badge is-warn"
+                        title={node.issues.join('\n')}
+                      >
+                        {node.issues.some((issue) => /冲突|重复/.test(issue)) ? '冲突' : '待核对'}
+                      </span>
+                    ) : summary ? (
+                      <span
+                        className={`appdev-rollup${attention ? ' has-alert' : ''}`}
+                        title={summary}
+                      >
                         {summary}
                       </span>
-                    )}
-                    {reference && (
-                      <span className={`appdev-tag${reference.broken ? ' is-error' : ''}`}>
-                        {reference.tag}
+                    ) : wf && wf.finalSigned && !attention && !counts.running ? (
+                      <span className="appdev-done-check" title="已签收" aria-label="已签收">
+                        ✓
                       </span>
-                    )}
-                    {!summary && wf && (
+                    ) : wf ? (
                       <span
                         className={`appdev-progress-badge is-${wf.badgeTone}`}
                         title={
@@ -782,20 +972,23 @@ export function AppDevelopmentTree({
                             : `设计已定 ${wf.confirmed}/${wf.total}`
                         }
                       >
-                        {wf.badgeText}
+                        {wf.pendingAsks && wf.total ? `${wf.confirmed}/${wf.total}` : wf.badgeText}
                       </span>
-                    )}
-                    {!summary && swf && (
-                      <span
-                        className={`appdev-screen-badge${swf.confirmed ? ' is-done' : swf.hasAlternativeB ? ' is-warn' : ''}`}
-                      >
-                        {swf.badge}
-                      </span>
-                    )}
-                    {!reference && node.issues.length > 0 && (
-                      <span className="appdev-row-issue" title={node.issues.join('\n')}>
-                        待核对
-                      </span>
+                    ) : (
+                      status &&
+                      (status.tone === 'done' ? (
+                        <span
+                          className="appdev-done-check"
+                          title={status.text}
+                          aria-label={status.text}
+                        >
+                          ✓
+                        </span>
+                      ) : (
+                        <span className={`appdev-screen-badge is-${status.tone}`}>
+                          {status.text}
+                        </span>
+                      ))
                     )}
                   </div>
                 )
@@ -804,6 +997,7 @@ export function AppDevelopmentTree({
           )}
         </div>
       )}
+      {!panelCollapsed && <ProductNodeFiles owner={owner ?? undefined} snapshot={snapshot} />}
     </section>
   )
 }
@@ -2426,6 +2620,7 @@ function projectTasks(nodes: ProductNode[]) {
 }
 
 export function AppDevelopmentDetail({
+  overviewVersion,
   onViewRun,
   onTreeAction,
   snapshot,
@@ -2457,6 +2652,9 @@ export function AppDevelopmentDetail({
   const shown = live ?? selected
   const scroller = useRef<HTMLDivElement>(null)
   const [station, setStation] = useState<StationKey>('define')
+  useEffect(() => {
+    if (overviewVersion) setStation('define')
+  }, [overviewVersion])
   const crumbs = !live ? [] : via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)
   const ownerFeature =
     live?.kind === 'group'
@@ -2503,7 +2701,7 @@ export function AppDevelopmentDetail({
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
-  }, [selected?.key, station])
+  }, [selected?.key, station, overviewVersion])
 
   return (
     <main className="appdev-detail" aria-label="App 开发详情">

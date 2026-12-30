@@ -9,7 +9,11 @@ import { safeBuffer, MAX_FILE } from './project-hub'
 const image = z.object({
   type: z.literal('file'),
   path: z.string(),
-  encoding: z.literal('base64'),
+  encoding: z.enum(['base64', 'none']),
+  sha: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   size: z.number().int().positive().max(Math.max(MAX_FILE, MAX_IMAGE)),
   content: z.string().max(2 * MAX_IMAGE),
 })
@@ -53,7 +57,19 @@ export async function readHubFile(
       source.revision
     const response = image.parse(await api(endpoint))
     if (response.path !== path) return null
-    bytes = Buffer.from(response.content, 'base64')
+    if (text && response.size > MAX_FILE) return null
+    let content = response.content
+    // Large files may have metadata only. Resolve only the blob pinned by this path and revision.
+    if (response.encoding === 'none') {
+      if (text || !response.sha || signal.aborted) return null
+      const blob = image
+        .pick({ sha: true, encoding: true, size: true, content: true })
+        .parse(await api('repos/' + repo + '/git/blobs/' + response.sha))
+      if (blob.sha !== response.sha || blob.size !== response.size || blob.encoding !== 'base64')
+        return null
+      content = blob.content
+    }
+    bytes = Buffer.from(content, 'base64')
     if (bytes.length !== response.size) return null
   } else {
     if (!source.directory) return null

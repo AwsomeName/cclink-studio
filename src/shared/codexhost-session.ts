@@ -254,6 +254,7 @@ export interface CodexHostDelivery {
 }
 
 export interface CodexHostSessionView {
+  forkBlock?: 'protected' | 'unsupported'
   fork?: boolean
   historyIncomplete?: boolean
   delivery?: CodexHostDelivery

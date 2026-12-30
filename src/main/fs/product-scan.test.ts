@@ -101,6 +101,22 @@ function nodeAt(snapshot: ProductSnapshot, path: string): ProductNode {
 }
 
 describe('scanProduct', () => {
+  it('只标记关联到未决问题的画面，选定答案后解除', async () => {
+    const files = {
+      ...baseTree(),
+      [FEATURE + '/node.yaml']: identity('f1', 'feature', 'asks: [是否收藏]\naskLinks: {s1: [0]}'),
+      [FEATURE + '/screens/列表.yaml']: identity('list', 'screen'),
+    }
+    const before = productSnapshotSchema.parse(await scan(files))
+    expect(nodeAt(before, SCREEN).screenWorkflow?.pendingAsk).toBe(true)
+    expect(nodeAt(before, FEATURE + '/screens/列表.yaml').screenWorkflow?.pendingAsk).toBeFalsy()
+    const after = await scan({
+      ...files,
+      [FEATURE + '/runs/1-define/review.json']: JSON.stringify({ asks: { 0: '是' } }),
+    })
+    expect(nodeAt(after, SCREEN).screenWorkflow?.pendingAsk).toBeFalsy()
+  })
+
   it.each(['studio', 'book'])(
     '%s 平铺子页面无 runs 即可定稿，扫描只读且保持功能归属',
     async (format) => {

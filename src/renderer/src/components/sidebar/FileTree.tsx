@@ -67,6 +67,41 @@ function buildFileTarget(node: FileTreeNode, workspacePath: string | null): Cont
   }
 }
 
+export function fileTreeMenuEvents(
+  node: FileTreeNode,
+  workspacePath: string | null,
+  select?: () => void,
+) {
+  return {
+    onContextMenu(event: React.MouseEvent<HTMLElement>) {
+      if (isNativeEditableInputTarget(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      select?.()
+      useContextMenuStore.getState().show({
+        target: buildFileTarget(node, workspacePath),
+        x: event.clientX,
+        y: event.clientY,
+        focusReturn: event.currentTarget,
+      })
+    },
+    onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+      if (
+        isNativeEditableInputTarget(event.target) ||
+        !isContextMenuKeyboardEvent(event.nativeEvent)
+      )
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      useContextMenuStore
+        .getState()
+        .show(
+          buildKeyboardContextMenuInput(buildFileTarget(node, workspacePath), event.currentTarget),
+        )
+    },
+  }
+}
+
 function isTextEditingElement(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   return Boolean(
@@ -527,7 +562,6 @@ function FileTreeNodeView({
   onDirectoryDrop: (node: FileTreeNode, event: DragEvent<HTMLDivElement>) => void
 }): React.ReactElement {
   const isDir = node.type === 'directory'
-  const showMenu = useContextMenuStore((s) => s.show)
   const workspacePath = useFsStore((s) => s.workspacePath)
   const editingPath = useFsStore((s) => s.editingPath)
   const newFolderParent = useFsStore((s) => s.newFolderParent)
@@ -578,29 +612,7 @@ function FileTreeNodeView({
           }
         }}
         onFocus={() => setSelectedPath(node.path)}
-        onContextMenu={(e) => {
-          if (isNativeEditableInputTarget(e.target)) return
-          e.preventDefault()
-          setSelectedPath(node.path)
-          showMenu({
-            target: buildFileTarget(node, workspacePath),
-            x: e.clientX,
-            y: e.clientY,
-            focusReturn: e.currentTarget,
-          })
-        }}
-        onKeyDown={(event) => {
-          if (isNativeEditableInputTarget(event.target)) return
-          if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-          event.preventDefault()
-          event.stopPropagation()
-          showMenu(
-            buildKeyboardContextMenuInput(
-              buildFileTarget(node, workspacePath),
-              event.currentTarget,
-            ),
-          )
-        }}
+        {...fileTreeMenuEvents(node, workspacePath, () => setSelectedPath(node.path))}
       >
         {node.symbolicLink && (
           <span aria-label="符号链接" title="符号链接">

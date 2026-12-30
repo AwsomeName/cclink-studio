@@ -234,6 +234,18 @@ describe('CodexHostSessionService', () => {
     expect(client.chat).toHaveBeenCalledTimes(3)
   })
 
+  it('requests native full access only for dedicated reporting threads', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession(
+      { ref, harness: 'codex', text: '汇报', delegatedMode: 'full' },
+      true,
+    )
+    expect(client.chat).toHaveBeenCalledWith('thread/start', {
+      cwd: ref.path,
+      permissions: ':danger-full-access',
+      approvalPolicy: 'never',
+    })
+  })
   it('O14 retries an unloaded delegated thread but recognizes a deleted one', async () => {
     service.setChatEnabled(MACHINE, true)
     const created = await service.createSession({ ref, harness: 'codex', text: '检查构建' })

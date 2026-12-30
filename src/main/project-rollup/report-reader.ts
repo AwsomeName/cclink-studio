@@ -4,7 +4,13 @@ import { z } from 'zod'
 import { hubRegistry } from '../../shared/project-hub'
 import type { ConsumedReport } from '../../shared/project-rollup'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
-import { MAX_FILE, REGISTRY, reportWindowStart, safeBuffer } from '../workspace/project-hub'
+import {
+  MAX_FILE,
+  MAX_IMAGE,
+  REGISTRY,
+  reportWindowStart,
+  safeBuffer,
+} from '../workspace/project-hub'
 import type { ReportFile, Snapshot } from './hub-mirror'
 import { hash } from './rollup-document'
 import type { JournalDocuments } from '../workspace/hub-journal-markdown'
@@ -122,7 +128,9 @@ export async function readReports(
       .then(decode)
       .catch(() => '')
     if (!body.trim() || hasActualDocumentSecret(body) || body.length > 48000) {
-      issues.push(file.path + ' 内容为空、过长或含敏感信息，已跳过')
+      branch.reason = file.path + ' 内容为空、过长或含敏感信息，已跳过'
+      branch.synthesisFailed = true
+      issues.push(branch.reason)
       continue
     }
     const images: string[] = []
@@ -133,11 +141,11 @@ export async function readReports(
         const ext = asset.exec(name)?.[1]
         if (!ext) throw Error()
         const data = local
-          ? await safeBuffer(join(local, prefix, name), 8 * 1024 * 1024)
+          ? await safeBuffer(join(local, prefix, name), MAX_IMAGE)
           : await files.get(prefix + name)?.read()
         if (
           !data ||
-          data.length > 8 * 1024 * 1024 ||
+          data.length > MAX_IMAGE ||
           !(ext === 'png'
             ? data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
             : data.subarray(0, 3).toString('hex') === 'ffd8ff')

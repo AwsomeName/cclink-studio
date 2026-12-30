@@ -50,3 +50,32 @@ it('uses a fixed fallback when a target disappears', () => {
   expect(next.text).toContain('## 待归类进展')
   expect(next.conflict).toBe(true)
 })
+
+it('normalizes model decorations and escapes ordinary progress safely in the table', async () => {
+  const { synthesis } = await import('./rollup-synthesis')
+  const request = synthesis('进展带日期', [item], {
+    projectId: 'app',
+    reportDate: block.reportDate,
+    images: [],
+    body: '汇报',
+    file: { path: 'reports/app/d.md', blob: 'v1', read: async () => Buffer.alloc(0) },
+  })
+  const encode = (text: string) => JSON.stringify({ target: null, text })
+  expect(request.prompt).toContain('优先于规则文件中的日期格式描述')
+  const raw = encode(
+    '2026-12-30：冷启动 <100ms | 修复 List<String> 解析，接口 https://a.b 上线，完成 report/foo 分支推送 [文档](http://a.b) <script>（report/app）',
+  )
+  expect(request.validate(raw)).toBe(true)
+  const result = mergeBlocks(base, [request.parse(raw)], [], block.reportDate).consumed[0].inserted
+  expect(result).toBe(
+    '2026-12-30：冷启动 <100ms \\| 修复 List\\<String> 解析，接口 ［链接］ 上线，完成 foo 分支推送 文档 \\<script>（report/app）',
+  )
+  for (const invalid of [
+    '{',
+    '{}',
+    encode('2026-12-30：'),
+    encode('password=DoNotSend123456'),
+    encode('https://user:password@a.b'),
+  ])
+    expect(() => request.parse(invalid)).toThrow()
+})

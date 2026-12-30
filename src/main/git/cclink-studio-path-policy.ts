@@ -25,6 +25,7 @@ export const CCLINK_STUDIO_EXCLUDE_END = '# END CCLink Studio managed excludes v
 
 export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '/.cclink-studio/*',
+  '/.cclink-studio/daily-report.json',
   '!/.cclink-studio/capabilities/',
   '/.cclink-studio/capabilities/.create-*',
   '/.cclink-studio/capabilities/.restore-*',

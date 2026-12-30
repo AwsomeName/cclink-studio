@@ -181,7 +181,7 @@ export interface BranchRequest {
 }
 export type BranchResult =
   | { success: true; conversationId: string; sessionId: string }
-  | { success: false; error: string }
+  | { success: false; error: string; retryable?: boolean }
 
 export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessage'> {
   selectRuntime(): Promise<AgentRuntimeBinding>

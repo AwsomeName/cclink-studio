@@ -21,6 +21,7 @@ const branch = z.object({
   projectId: z.string(),
   result: z.enum(['accepted', 'rejected']),
   reason: z.string().optional(),
+  synthesisFailed: z.boolean().optional(),
   reportDate: day.optional(),
   receipt: z.string().optional(),
   summary: z.string().optional(),
@@ -72,20 +73,22 @@ const insertBlock = z.object({
   evidenceRefs: z.array(z.string()),
 })
 export type InsertBlock = z.infer<typeof insertBlock>
-export const rollupCandidate = z.object({
-  id: z.string(),
-  date: day,
-  mode: z.enum(['incremental', 'rewrite']),
-  baseHash: z.string(),
-  baseText: z.string(),
-  blocks: z.array(insertBlock).optional(),
-  markdown: z.string().optional(),
-  warnings: z.array(z.object({ heading: z.string(), message: z.string() })),
-  runId: z.string(),
-  createdAt: z.number(),
-  engine: engine.optional(),
-  branches: z.array(branch),
-})
+export const rollupCandidate = z
+  .object({
+    id: z.uuid(),
+    date: day,
+    mode: z.enum(['incremental', 'rewrite']),
+    baseHash: z.string(),
+    baseText: z.string(),
+    blocks: z.array(insertBlock).optional(),
+    markdown: z.string().optional(),
+    warnings: z.array(z.object({ heading: z.string(), message: z.string() })),
+    runId: z.string(),
+    createdAt: z.number(),
+    engine: engine.optional(),
+    branches: z.array(branch),
+  })
+  .refine((v) => (v.mode === 'rewrite' ? !!v.markdown?.trim() : !!v.blocks?.length))
 export type RollupCandidate = z.infer<typeof rollupCandidate>
 const consumed = z.object({
   projectId,
@@ -99,22 +102,29 @@ export const rollupState = z.object({
   run: rollupRun.optional(),
   archive: z.enum(['archived', 'pending', 'not-applicable']),
   consumed: z.array(consumed),
-  written: z.object({ date: day, hash: z.string() }).optional(),
+  written: z.object({ date: day, hash: z.string(), rewrite: z.boolean().optional() }).optional(),
   completed: day.optional(),
   checkedAt: z.number().optional(),
+  fetchRetry: z
+    .object({ date: day, failures: z.number().int().positive(), at: z.number().optional() })
+    .optional(),
+  lateDate: day.optional(),
+  checkWarning: z.string().optional(),
   late: z.array(projectId),
   snapshotAt: z.number().optional(),
 })
 export type RollupState = z.infer<typeof rollupState>
 export type ArchiveState = RollupState['archive']
-export type DocumentState = 'carried-over' | 'synthesized' | 'pending-apply'
+export type DocumentState = 'carried-over' | 'synthesized' | 'pending-apply' | 'unprocessed'
 export interface RollupView {
   date: string
+  recoveryWarning?: string
   documentState: DocumentState
   settings: RollupSettings
   order: import('./runtime-order').LocalSlot[]
   state: Omit<RollupState, 'consumed'>
   candidate?: Omit<RollupCandidate, 'baseText' | 'markdown'> & {
+    previewError?: string
     diffHash: string
     diff: string[]
     changed: boolean
@@ -123,7 +133,7 @@ export interface RollupView {
 }
 export const rollupSource = z.object({ source: z.string().min(1).max(4096) }).strict()
 export const rollupCommands = {
-  getView: rollupSource,
+  getView: rollupSource.extend({ checkReports: z.boolean().optional() }),
   run: rollupSource.extend({
     kind: z.enum(['incremental', 'late', 'rewrite']),
     projectIds: z.array(projectId).max(1000).optional(),

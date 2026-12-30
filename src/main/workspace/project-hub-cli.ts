@@ -33,7 +33,7 @@ export async function installedGh(): Promise<string> {
   )
 }
 
-function cliEnvironment(): NodeJS.ProcessEnv {
+export function cliEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     GH_PROMPT_DISABLED: '1',
     GH_NO_UPDATE_NOTIFIER: '1',

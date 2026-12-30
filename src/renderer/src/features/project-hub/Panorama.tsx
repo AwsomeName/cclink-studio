@@ -331,7 +331,7 @@ export function ProjectJournal() {
 }
 
 function JournalBody() {
-  const { panorama: p } = useHub()
+  const { panorama: p, setShow } = useHub()
   const v = p.view!
   const { day, markdownPath: path } = v
   const { panel, setPanel } = p
@@ -375,6 +375,8 @@ function JournalBody() {
     />
   )
   const rollup = p.rollup
+  const returnToDocument = () => void setPanel('doc')
+  const openSettings = () => setShow(true)
   const actions = <RollupActions rollup={rollup} open={() => void setPanel('sources')} />
   const more = (
     <>
@@ -385,7 +387,12 @@ function JournalBody() {
   const strip = editable && (
     <>
       <div className="ru-narrow">{actions}</div>
-      <RollupStatusStrip rollup={rollup} open={() => void setPanel('sources')} />
+      <RollupStatusStrip
+        rollup={rollup}
+        openSettings={openSettings}
+        returnToDocument={returnToDocument}
+        open={() => void setPanel('sources')}
+      />
       {rollup.view?.candidate && (
         <RollupPendingCard
           key={rollup.view.candidate.diffHash}
@@ -496,7 +503,13 @@ function JournalBody() {
             <span className="hub-grow" />
           </div>
           {panel === 'sources' && editable ? (
-            <RollupSources rollup={rollup} focus={focus} jump={jump} />
+            <RollupSources
+              rollup={rollup}
+              openSettings={openSettings}
+              returnToDocument={returnToDocument}
+              focus={focus}
+              jump={jump}
+            />
           ) : panel === 'source' ? (
             <pre>{text || '空文件'}</pre>
           ) : panel === 'changes' ? (

@@ -1,7 +1,7 @@
 import { hostDraftSelection } from './draft-harness'
 import { writingMessage, useWritingContext } from '../promotion/writing-context'
-import { BranchContext } from '../agent-conversations/conversation-branch'
-import { hostBranches } from './codexhost-branches'
+import { BranchProvider } from '../agent-conversations/conversation-branch'
+import { hostBlock, hostBranches } from './codexhost-branches'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { useToastStore } from '../../components/common/Toast'
 import { useHandoffTimeline } from './HostHandoff'
@@ -15,6 +15,7 @@ import { ChatConsentDialog } from './ChatConsentDialog'
 import {
   ACTIVE_CODEXHOST_TURN_STATES as ACTIVE_STATES,
   projectTurns,
+  type TurnReplies,
 } from './codexhost-turn-projection'
 import { messageSummary, userCopyText } from '../agent-conversations/pasted-text'
 import { hostTerminalTarget } from './codexhost-terminal-target'
@@ -1383,7 +1384,7 @@ function CodexHostController({
   const syncedIds = notice?.messageIds
   // Typing re-renders this panel; the messages only change with the session.
   const { projected, replies } = useMemo(() => {
-    const replies = new Map<string, string>()
+    const replies = new Map<string, TurnReplies>()
     return {
       projected: projectTurns(
         turns ?? [],
@@ -1402,8 +1403,8 @@ function CodexHostController({
     openSegment,
     (items, id) => projectTurns(items, id, workspaceKey),
   )
-  const canFork =
-    connected && !viewError && options.find((o) => o.id === session?.harness)?.fork !== false
+  const fork = options.find((o) => o.id === session?.harness)?.fork
+  const blocked = useCodexHostSessionStore(() => view && hostBlock(workspaceRef, view, fork))
   // Avoid invalidating every rendered message when the composer changes. The
   // navigation callbacks capture this selection and check it against the live stores.
   const branches = useMemo(
@@ -1413,11 +1414,21 @@ function CodexHostController({
         view,
         replies,
         projected.find((item) => item.kind === 'message')?.id,
-        canFork,
+        fork,
         currentSwitchView,
         openSegment,
       ),
-    [workspaceRef, view, replies, projected, canFork, selection, tabId, entry?.data?.sessions],
+    [
+      workspaceRef,
+      view,
+      replies,
+      projected,
+      blocked,
+      fork,
+      selection,
+      tabId,
+      entry?.data?.sessions,
+    ],
   )
   const timeline = [...previous, ...projected]
   const permissions: AgentPanelPermissionModel[] = []
@@ -1846,9 +1857,9 @@ function CodexHostController({
   }
   return (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
-      <BranchContext.Provider value={branches}>
+      <BranchProvider adapter={branches}>
         <ProjectConversation session={facts} />
-      </BranchContext.Provider>
+      </BranchProvider>
       {consent &&
         consent.draft === sourceDraft &&
         consent.mounted === mounted &&

@@ -34,7 +34,7 @@ it.each([undefined, 'repo/a'])(
     })
     function OriginProbe() {
       const local = usePanelBranches()(false)!
-      expect(local.canCreate(parent.id, 'reply')).toBe(true)
+      expect(local.availability(parent.id, 'reply').ok).toBe(true)
       expect(local.row(parent.id, 'reply', 'side')?.children?.map((c) => c.id)).toEqual([child.id])
       expect(local.row(foreign.id, 'reply', 'side')?.origin?.title).toBeUndefined()
       return local.row(child.id, 'reply', 'center')?.origin?.title ?? null

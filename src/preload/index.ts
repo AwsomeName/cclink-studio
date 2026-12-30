@@ -76,6 +76,7 @@ import {
   type PairAction,
 } from '../shared/ipc/studio-pairing'
 import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
+import { dailyReportApi } from './daily-report-api'
 import { projectRollupApi } from './project-rollup-api'
 import { techDailyApi } from './techdaily-api'
 import { dietApi } from './diet-api'
@@ -627,6 +628,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       return () => ipcRenderer.removeListener(codexHostWorkspaceIpcEvents.sessionChanged, handler)
     },
   } satisfies CodexHostWorkspaceApiContract,
+  dailyReport: dailyReportApi,
   projectRollup: projectRollupApi,
   techDaily: techDailyApi,
   diet: dietApi,

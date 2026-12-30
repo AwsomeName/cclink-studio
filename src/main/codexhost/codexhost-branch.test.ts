@@ -163,6 +163,7 @@ it.each(['review', 'create-home'] as const)(
     expect(store.participation(sessionId)).toBe(purpose === 'review' ? 'protected' : 'home')
     expect(await service.readSession(sessionId)).toMatchObject({
       fork: false,
+      forkBlock: 'protected',
       turns: [{ state: 'completed' }],
     })
     await expect(service.branchSession({ sessionId, turnId: '1' })).rejects.toThrow('普通会话')

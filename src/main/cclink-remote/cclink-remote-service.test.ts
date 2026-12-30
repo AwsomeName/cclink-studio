@@ -710,6 +710,27 @@ describe('CclinkRemoteService runtime protocol', () => {
     expect(service.cancelAgentImageUpload(uploadId)).toBe(false)
   })
 
+  it.each([true, false])('scopes unattended reporting to a single message (%s)', async (daily) => {
+    const { service } = createService()
+    await service.initialize()
+    installOnlineServer(service)
+    const transport = new ReceivingTransport()
+    service.getRequestRouter().attach(transport)
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    await service.sendAgentMessage(
+      remoteRef,
+      'session-1',
+      '检查',
+      [],
+      undefined,
+      undefined,
+      undefined,
+      daily,
+    )
+    expect(Reflect.get(transport.sent[0]!.message, 'permissions')).toEqual(
+      daily ? { default_mode: 'auto_all' } : undefined,
+    )
+  })
   it.each(['success', 'foreign', 'error', 'disabled', 'limit'])(
     'keeps CCLink suggestions transient and bound to the accepted request (%s)',
     async (scenario) => {

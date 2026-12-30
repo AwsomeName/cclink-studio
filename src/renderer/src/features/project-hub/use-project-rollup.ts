@@ -1,11 +1,22 @@
 import { useEffect, useState } from 'react'
+import type { HubOverview } from '@shared/project-hub'
 import type { JournalView } from '@shared/hub-journal'
 import type { RollupView, RollupSettings, RollupInput } from '@shared/project-rollup'
 import { useEditorStore } from '../../stores/editor-store'
 import { saveJournalDocument } from './journal-document'
 
 export type Rollup = ReturnType<typeof useProjectRollup>
-export function useProjectRollup(source: string, journal?: JournalView) {
+function errorMessage(e: unknown) {
+  return (
+    (e instanceof Error ? e.message : String(e)).replace(
+      /^(?:Error invoking remote method ['"][^'"]+['"]:\s*)?(?:Error:\s*)?/,
+      '',
+    ) || '汇总失败'
+  )
+}
+export function useProjectRollup(source: string, journal?: JournalView, board?: HubOverview) {
+  const [reload, setReload] = useState(0)
+  const [readError, setReadError] = useState('')
   const [snapshot, setView] = useState<{ source: string; view: RollupView }>()
   const [error, setError] = useState('')
   const [sending, send] = useState(false)
@@ -13,18 +24,19 @@ export function useProjectRollup(source: string, journal?: JournalView) {
   const today = journal?.today
   const view =
     snapshot?.source === source && snapshot.view.date === today ? snapshot.view : undefined
-  const run = view?.state.run
+  const run = view?.state.run?.date === today ? view?.state.run : undefined
   const candidate = view?.candidate
   const api = window.cclinkStudio.projectRollup
   useEffect(() => {
     if (!today) return
     let request = 0
-    function read() {
+    function read(checkReports = false) {
       const id = ++request
       void api
-        .getView({ source })
+        .getView({ source, checkReports })
         .then((data) => {
           if (id !== request) return
+          setReadError('')
           setView({ source, view: data })
           if (path && data.state.written?.date === today && useEditorStore.getState().files[path])
             void useEditorStore
@@ -34,8 +46,7 @@ export function useProjectRollup(source: string, journal?: JournalView) {
         })
         .catch((e: Error) => {
           if (id === request) {
-            setView(undefined)
-            setError(e.message)
+            setReadError(errorMessage(e))
           }
         })
     }
@@ -43,12 +54,12 @@ export function useProjectRollup(source: string, journal?: JournalView) {
     const off = api.onRollupChanged((change) => {
       if (change.source === source) read()
     })
-    read()
+    read(true)
     return () => {
       request++
       off()
     }
-  }, [today, source, path, api])
+  }, [today, source, path, api, board, reload])
   async function command(fn: () => Promise<unknown>, save = false) {
     send(true)
     setError('')
@@ -59,15 +70,19 @@ export function useProjectRollup(source: string, journal?: JournalView) {
       )
         throw Error('请先处理正文或生成规则的保存冲突')
       await fn()
+      return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : '汇总失败')
+      setError(errorMessage(e))
+      return false
     } finally {
       send(false)
     }
   }
   return {
     view,
-    error,
+    error: readError || error,
+    readError,
+    reload: () => setReload((n) => n + 1),
     path,
     busy: sending || (!!run && !run.endedAt),
     start: (kind: RollupInput<'run'>['kind'], projectIds?: string[]) =>

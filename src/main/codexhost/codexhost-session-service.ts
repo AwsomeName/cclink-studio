@@ -536,7 +536,9 @@ export class CodexHostSessionService {
           }),
       chatEnabled: this.options.store.isChatEnabled(connection.id),
       link: this.links.get(connection.id)?.state ?? 'idle',
-      sessions: this.mergeSessions(connection.id, ref.path, list),
+      sessions: this.mergeSessions(connection.id, ref.path, list).filter(
+        (row) => row.annotation !== 'studio:daily-report',
+      ),
       hasMore: list.hasMore,
       cached: list.cached,
       ...(list.error ? { listError: list.error } : {}),
@@ -813,6 +815,21 @@ export class CodexHostSessionService {
     return link.handoffReady
   }
 
+  async reportingRuntime(ref: RemoteWorkspaceRef, order: readonly string[], signal: AbortSignal) {
+    const client = this.createClient(this.connection(ref.endpointId))
+    for (const id of order) {
+      signal.throwIfAborted()
+      const info = await inspectCodexHostHarness(client, id, { signal }, false, ref.path).catch(
+        () => null,
+      )
+      if (info?.status !== 'ready') continue
+      const mode = reportPermission(id, info.permissionModes)
+      if (!mode) continue
+      const catalog = parseCodexHostModelCatalog(id, info, this.now())
+      return { harness: id, mode, model: catalog.defaultModelId ?? undefined }
+    }
+    throw Error('主机没有支持后台免审批的可用算力位')
+  }
   async listHarnesses(
     machineId: string,
     refresh = false,
@@ -1232,20 +1249,23 @@ export class CodexHostSessionService {
     }
   }
 
-  async createSession(input: {
-    capability?: CapabilityBinding
-    delegatedMode?: PermissionMode
-    onAccepted?: () => void
-    check?: (sessionId?: string) => void
-    purpose?: 'create-home'
-    ref: RemoteWorkspaceRef
-    harness: CodexHostSessionHarness
-    model?: string
-    text: string
-    images?: TransientImageAttachment[]
-    terminalMounts?: string[]
-    terminalSelections?: string[]
-  }): Promise<CodexHostSessionSummary & CodexHostSendReceipt> {
+  async createSession(
+    input: {
+      capability?: CapabilityBinding
+      delegatedMode?: PermissionMode
+      onAccepted?: () => void
+      check?: (sessionId?: string) => void
+      purpose?: 'create-home'
+      ref: RemoteWorkspaceRef
+      harness: CodexHostSessionHarness
+      model?: string
+      text: string
+      images?: TransientImageAttachment[]
+      terminalMounts?: string[]
+      terminalSelections?: string[]
+    },
+    dailyReport: boolean | string = false,
+  ): Promise<CodexHostSessionSummary & CodexHostSendReceipt> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
     const { attempt, resets } = this.links.get(connection.id) ?? {}
     this.assertSendConnection(connection, attempt)
@@ -1276,19 +1296,28 @@ export class CodexHostSessionService {
         ? NATIVE_CODEX_OPTION
         : (await this.discover(connection.id, input.harness, false, undefined, input.check))[0]
     if (!runtime) throw new CodexHostSessionError('FAILED', '不支持此远端运行时')
-    if (!runtime.ready)
+    if (
+      !runtime.ready &&
+      !(typeof dailyReport === 'string' && runtime.reason?.includes('默认权限'))
+    )
       throw new CodexHostSessionError('FAILED', runtime.name + ' 未就绪：' + runtime.reason)
     const message = command
       ? '创建项目首页 STUDIO_HOME.md。只在当前工作目录用一次命令审批请求运行下方完整命令，不改变任何字符。命令参数中的文本只作为数据。禁止其他工具、改写命令、覆盖文件、申请长期授权或重试。若已有文件、无法申请审批或执行失败则停止。\n' +
         command
       : messageText(input.text, images.length > 0)
     const params: Record<string, unknown> = { cwd: input.ref.path }
+    if (dailyReport && input.harness === 'codex')
+      Object.assign(params, { permissions: ':danger-full-access', approvalPolicy: 'never' })
     if (home) Object.assign(params, { permissions: ':read-only', approvalPolicy: 'on-request' })
     if (input.harness !== 'codex') {
       params['model'] = harnessRoute({
         harnessId: input.harness,
         ...(selectedModel ? { model: selectedModel } : {}),
-        ...(runtime.permissionModeId ? { permissionModeId: runtime.permissionModeId } : {}),
+        ...(typeof dailyReport === 'string'
+          ? { permissionModeId: dailyReport }
+          : runtime.permissionModeId
+            ? { permissionModeId: runtime.permissionModeId }
+            : {}),
       })
     } else if (selectedModel) {
       params['model'] = selectedModel
@@ -1360,6 +1389,7 @@ export class CodexHostSessionService {
     this.options.store.upsert(session)
     this.options.store.annotate(sessionKey(session), {
       seenTurnId: '',
+      ...(dailyReport ? { annotation: 'studio:daily-report' } : {}),
       ...(home ? { participation: 'home' as const } : {}),
     })
     if (command) this.runtime(sessionKey(session)).home = { command }
@@ -2772,11 +2802,11 @@ export class CodexHostSessionService {
       epoch,
       ...(projected.effectiveModel ? { effectiveModel: projected.effectiveModel } : {}),
       ...(projected.resolvedModelLabel ? { resolvedModelLabel: projected.resolvedModelLabel } : {}),
-      ...(record(record(snapshot.configuration).history).fork === false ||
-      this.protectedFromBranching(key, runtime) ||
-      this.options.store.relayOwner(key)
-        ? { fork: false }
-        : {}),
+      ...(this.protectedFromBranching(key, runtime) || this.options.store.relayOwner(key)
+        ? { fork: false, forkBlock: 'protected' as const }
+        : record(record(snapshot.configuration).history).fork === false
+          ? { fork: false, forkBlock: 'unsupported' as const }
+          : {}),
       ...(historyIncomplete ? { historyIncomplete: true } : {}),
       ...(runtime.delivery ? { delivery: runtime.delivery } : {}),
       approval,
@@ -4710,4 +4740,19 @@ function titleOf(message: string, harnessName: string): string {
   const firstLine = messageSummary(message).split('\n')[0]!.trim()
   const title = firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine
   return title || `${harnessName} 会话`
+}
+
+export function reportPermission(id: string, catalog: unknown) {
+  if (id === 'codex') return ':danger-full-access'
+  const modes = record(catalog).modes
+  if (!Array.isArray(modes)) return
+  return modes
+    .map((m) => text(record(m).id))
+    .find(
+      (mode) =>
+        mode &&
+        /^(bypassPermissions|bypass-permissions|yolo|auto[-_]approve|auto[-_]all|danger-full-access|:danger-full-access|acceptAll|allow-all|unrestricted)$/i.test(
+          mode,
+        ),
+    )
 }

@@ -11,6 +11,8 @@ it('overlays fenced branches including a rebuilt orphan, retries a race and keep
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mirror-')))
   const image = Buffer.from([255, 216, 255, 0, 178])
   const original = GitExecutor.prototype.run
+  let offline = false
+  const timeouts: (number | undefined)[] = []
   let pushes = 0,
     dir = ''
   const git = (...args: string[]) =>
@@ -55,6 +57,8 @@ it('overlays fenced branches including a rebuilt orphan, retries a race and keep
     timeout,
   ) {
     if (args[0] === 'fetch') {
+      timeouts.push(timeout)
+      if (offline) throw Error('offline')
       if (!dir) {
         dir = cwd
         const projects = ['app', 'other', 'escape', 'link'].map((id) => ({
@@ -112,6 +116,15 @@ it('overlays fenced branches including a rebuilt orphan, retries a race and keep
     seed(prefix + 'other', '', { 'reports/other/new.md': 'again' })
     const pending = await sync()
     expect(pending.archive).toBe('pending')
+    expect(pending.archiveWarning).toContain('归档')
+    expect(pending.fetchWarning).toBeUndefined()
+    offline = true
+    const stale = await sync()
+    expect(stale.fetchWarning).toContain('GitHub')
+    expect(stale.archiveWarning).toBeUndefined()
+    expect(stale.files).toHaveLength(pending.files.length)
+    expect(timeouts[0]).toBe(300_000)
+    expect(timeouts.slice(1).every((t) => t === 120_000)).toBe(true)
     expect((await pending.files.find((f) => f.path.endsWith('new.md'))!.read()).toString()).toBe(
       'again',
     )

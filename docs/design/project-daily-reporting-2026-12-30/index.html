@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio · 每日汇报 交互原型</title>
+<style>
+  :root {
+    --bg-titlebar: #191c22;
+    --titlebar-label: #adb7c6;
+    --titlebar-icon: #8996a9;
+    --titlebar-accent: #76bbff;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-agent: #252526;
+    --bg-statusbar: #007acc;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-toolbar: #252526;
+    --bg-input: #3c3c3c;
+    --bg-hover: #2a2d2e;
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-active: #ffffff;
+    --text-accent: #007acc;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+    --green-text: #79d88d;
+    --green-bg: rgba(63, 185, 80, 0.14);
+    --green-border: rgba(63, 185, 80, 0.32);
+    --amber-text: #efbe64;
+    --amber-bg: rgba(210, 153, 34, 0.15);
+    --amber-border: rgba(210, 153, 34, 0.36);
+    --red-text: #ff9b93;
+    --red-bg: rgba(248, 81, 73, 0.14);
+    --red-border: rgba(248, 81, 73, 0.38);
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #111317;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select { font: inherit; color: inherit; }
+  button { background: transparent; border: none; cursor: pointer; padding: 0; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* 顶部仅用于切换原型状态的细栏（不属于产品界面） */
+  .proto-bar {
+    height: 34px;
+    background: #111419;
+    border-bottom: 1px solid #282e38;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .proto-label {
+    font-size: 11.5px;
+    color: #7e8da1;
+    white-space: nowrap;
+  }
+  .proto-scenes {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .proto-btn {
+    height: 23px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    color: #9aa7b8;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .proto-btn:hover { background: #1d222b; color: #fff; }
+  .proto-btn.active {
+    background: rgba(0, 122, 204, 0.24);
+    border-color: rgba(65, 165, 255, 0.45);
+    color: #fff;
+  }
+
+  /* Studio 主壳层 */
+  .studio-shell {
+    height: calc(100vh - 34px);
+    display: flex;
+    flex-direction: column;
+  }
+  .titlebar {
+    height: 44px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    flex-shrink: 0;
+  }
+  .tb-left, .tb-right { display: flex; align-items: center; gap: 6px; }
+  .tb-icon {
+    width: 28px; height: 28px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--titlebar-icon);
+  }
+  .tb-pill {
+    height: 28px; padding: 0 10px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 6px;
+    color: var(--titlebar-label); font-size: 12.5px;
+    border: 1px solid transparent;
+  }
+  .tb-pill:hover { background: #252a33; color: #fff; }
+  .tb-pill.active { background: #2b323e; border-color: #3d4758; color: #fff; font-weight: 500; }
+  .tb-dot { width: 7px; height: 7px; border-radius: 50%; background: #54d5aa; }
+  .tb-dot.remote { background: #80afff; }
+  .tb-sep { width: 1px; height: 16px; background: #2d333f; margin: 0 2px; }
+  .tb-search {
+    width: 260px; height: 28px; border-radius: 6px;
+    background: #111419; border: 1px solid #2b303b;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; color: #7d8899; font-size: 12px;
+  }
+  .tb-act { height: 26px; padding: 0 8px; color: var(--titlebar-label); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+  .tb-chat { background: #1d324d; border: 1px solid #2e5583; color: #9ed0ff; padding: 0 9px; height: 26px; border-radius: 6px; font-size: 12px; display: inline-flex; align-items: center; }
+
+  .main-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+
+  /* 左栏 */
+  .sidebar {
+    width: 236px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .sb-cap {
+    height: 36px; padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px;
+  }
+  .sb-tree { flex: 1; overflow-y: auto; padding: 6px 0; }
+  .sb-group { padding: 10px 14px 4px; font-size: 11px; color: var(--text-secondary); }
+  .sb-item {
+    width: 100%; height: 29px; padding: 0 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--text-primary); font-size: 12.5px; text-align: left;
+  }
+  .sb-item.sub { padding-left: 28px; }
+  .sb-item:hover { background: var(--bg-hover); color: #fff; }
+  .sb-item.active { background: rgba(0, 122, 204, 0.32); color: #fff; }
+  .sb-footer {
+    height: 34px; border-top: 1px solid var(--border-color); padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--text-secondary);
+  }
+  .sb-footer.active { background: rgba(0, 122, 204, 0.24); color: #fff; font-weight: 500; }
+
+  /* 中栏 */
+  .workbench { flex: 1; min-width: 0; background: var(--bg-workbench); display: flex; flex-direction: column; }
+  .wb-tabbar {
+    height: 36px; background: var(--bg-toolbar); border-bottom: 1px solid var(--border-color);
+    display: flex; align-items: stretch;
+  }
+  .wb-tab {
+    padding: 0 14px; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; color: var(--text-secondary); background: var(--bg-tab);
+    border-right: 1px solid var(--border-subtle); border-top: 2px solid transparent;
+  }
+  .wb-tab.active { background: var(--bg-tab-active); color: var(--text-active); border-top-color: var(--text-accent); }
+  .wb-scroll { flex: 1; overflow-y: auto; }
+
+  /* 项目设置标准表单（严格对齐 WorkspaceSettingsForm.tsx） */
+  .ws-form {
+    display: flex; flex-direction: column; gap: 14px;
+    max-width: 720px; padding: 20px 24px 36px;
+  }
+  .ws-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .ws-title-row { display: flex; align-items: center; gap: 8px; }
+  .ws-title-row h2 { margin: 0; font-size: 18px; font-weight: 600; color: #fff; }
+  .ws-path { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); font-family: var(--font-mono); }
+
+  .badge {
+    font-size: 11px; line-height: 1.4; padding: 2px 8px; border-radius: 999px;
+    background: #2d2d2d; color: var(--text-secondary); border: 1px solid var(--border-color);
+  }
+  .badge.remote { background: rgba(55, 148, 255, 0.14); color: var(--titlebar-accent); border-color: rgba(55, 148, 255, 0.32); }
+  .badge.ok { background: var(--green-bg); color: var(--green-text); border-color: var(--green-border); }
+  .badge.warn { background: var(--amber-bg); color: var(--amber-text); border-color: var(--amber-border); }
+  .badge.err { background: var(--red-bg); color: var(--red-text); border-color: var(--red-border); }
+
+  .ws-card {
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 16px; border: 1px solid var(--border-color); border-radius: 8px;
+  }
+  .ws-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .ws-card-head h3 { margin: 0; font-size: 14.5px; color: #fff; }
+
+  .ws-grid { display: grid; grid-template-columns: 1fr 220px; gap: 12px; }
+  .ws-field { display: flex; flex-direction: column; gap: 6px; }
+  .ws-field > span { font-size: 12px; color: var(--text-secondary); }
+  .ws-input, .ws-select {
+    background: var(--bg-input); color: var(--text-primary);
+    border: 1px solid var(--border-color); border-radius: 5px;
+    padding: 8px 10px; width: 100%; outline: none;
+  }
+  .ws-input:focus, .ws-select:focus { border-color: #3794ff; }
+
+  .ws-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding-top: 10px; border-top: 1px solid var(--border-subtle); flex-wrap: wrap;
+  }
+  .muted { color: var(--text-secondary); font-size: 12px; }
+
+  .btn {
+    padding: 6px 12px; border: 1px solid var(--border-color); border-radius: 5px;
+    background: var(--bg-hover); color: var(--text-primary); font-size: 12.5px;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover:not(:disabled) { background: #35393e; color: #fff; }
+  .btn.primary { background: #2b74c4; border-color: transparent; color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #3584db; }
+
+  /* 开关 */
+  .switch-wrap { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12.5px; }
+  .switch {
+    width: 36px; height: 20px; border-radius: 999px; background: #484f58;
+    position: relative; transition: background 140ms;
+  }
+  .switch.on { background: #2ea043; }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    transition: transform 140ms;
+  }
+  .switch.on::after { transform: translateX(16px); }
+
+  /* 仅在异常时出现的单行提示条 */
+  .inline-notice {
+    padding: 9px 12px; border-radius: 6px; font-size: 12.5px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .inline-notice.warn { background: var(--amber-bg); border: 1px solid var(--amber-border); color: #f5d08a; }
+  .inline-notice.err { background: var(--red-bg); border: 1px solid var(--red-border); color: #ffb3ad; }
+  .inline-notice.info { background: rgba(0, 122, 204, 0.14); border: 1px solid rgba(55, 148, 255, 0.35); color: #cfe6ff; }
+
+  .kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; margin: 0; font-size: 12.5px; }
+  .kv dt { color: var(--text-secondary); }
+  .kv dd { margin: 0; }
+
+  /* 远程终端小抽屉 */
+  .term-box {
+    border-radius: 6px; background: #0f1217; border: 1px solid #334155; overflow: hidden;
+  }
+  .term-bar {
+    padding: 6px 10px; background: #171c24; border-bottom: 1px solid #283140;
+    display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #9fb0c7;
+  }
+  .term-code { padding: 9px 12px; font-family: var(--font-mono); font-size: 12px; color: #d1fae5; line-height: 1.5; }
+
+  /* 项目管理表格与预览 */
+  .hub-wrap { padding: 20px 24px 32px; display: flex; flex-direction: column; gap: 14px; max-width: 980px; }
+  .hub-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .hub-head h1 { margin: 0; font-size: 18px; font-weight: 600; color: #fff; }
+  .table {
+    width: 100%; border-collapse: collapse; border: 1px solid var(--border-color);
+    border-radius: 8px; overflow: hidden;
+  }
+  .table th {
+    text-align: left; padding: 9px 12px; background: #26282c;
+    color: var(--text-secondary); font-size: 12px; font-weight: 500;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .table td { padding: 10px 12px; border-bottom: 1px solid #2c2e33; font-size: 12.5px; vertical-align: middle; }
+  .table tr:last-child td { border-bottom: none; }
+  .table tr.row:hover td { background: #25282e; cursor: pointer; }
+  .table tr.selected td { background: rgba(0, 122, 204, 0.14); }
+
+  .preview-box {
+    border: 1px solid var(--border-color); border-radius: 8px; padding: 16px 18px;
+    background: #1a1c20; display: flex; flex-direction: column; gap: 10px;
+  }
+  .preview-box h3 { margin: 0; font-size: 14.5px; color: #fff; }
+  .preview-box ul { margin: 4px 0; padding-left: 18px; line-height: 1.65; }
+  .thumbs { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  .thumb {
+    width: 210px; border: 1px solid #323842; border-radius: 6px; padding: 8px;
+    background: #21252d; font-size: 11.5px; color: var(--text-secondary);
+  }
+  .thumb-img {
+    height: 76px; border-radius: 4px; background: #141820; border: 1px solid #2c3442;
+    display: flex; align-items: center; justify-content: center; color: #8ab4f8; margin-bottom: 6px;
+  }
+
+  /* 右栏保持干净的真实空会话状态 */
+  .agent-panel {
+    width: 300px; background: var(--bg-agent); border-left: 1px solid var(--border-color);
+    display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  .ap-head {
+    height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border-color);
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--text-secondary);
+  }
+  .ap-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: #68707c; font-size: 12px; }
+  .ap-foot { border-top: 1px solid var(--border-color); padding: 10px; }
+  .ap-input {
+    height: 58px; border-radius: 6px; background: #1c1d20; border: 1px solid var(--border-color);
+    padding: 8px 10px; color: #6e7681; font-size: 12px;
+  }
+
+  .statusbar {
+    height: 24px; background: var(--bg-statusbar); color: #fff;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; font-size: 11.5px; flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+
+<!-- 顶部仅用于切换原型演示状态 -->
+<div class="proto-bar">
+  <span class="proto-label">原型视图切换：</span>
+  <div class="proto-scenes" id="sceneBar">
+    <button class="proto-btn active" data-scene="local">1. 项目设置（正常已开启）</button>
+    <button class="proto-btn" data-scene="remote-gh">2. 远程项目（未登录 GitHub）</button>
+    <button class="proto-btn" data-scene="remote-pub">3. 误选公开仓库拦截</button>
+    <button class="proto-btn" data-scene="takeover">4. 换电脑打开已配置项目</button>
+    <button class="proto-btn" data-scene="batch">5. 项目管理 · 批量绑定</button>
+    <button class="proto-btn" data-scene="list">6. 项目管理 · 每日汇报列表</button>
+  </div>
+  <span class="proto-label">界面只留用户需要的操作</span>
+</div>
+
+<div class="studio-shell">
+  <header class="titlebar" id="titlebar"></header>
+  <div class="main-body">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="workbench" id="workbench"></main>
+    <aside class="agent-panel">
+      <div class="ap-head"><span>新会话</span><span>● 空闲</span></div>
+      <div class="ap-empty">继续提问，或用 @ 引用资源…</div>
+      <div class="ap-foot"><div class="ap-input">输入消息…</div></div>
+    </aside>
+  </div>
+  <footer class="statusbar">
+    <span>CCLink Studio</span>
+    <span>2026/12/30</span>
+    <span>v0.3.49</span>
+  </footer>
+</div>
+
+<script>
+  const state = {
+    scene: 'local',
+    enabled: true,
+    reportingNow: false,
+    lastTime: '今天 00:01（含 2 张配图）',
+    remoteLoggedIn: false,
+    showTerm: false,
+    adopted: false,
+    batchChecked: { a: true, b: true, c: true },
+    batchSaved: false,
+    activeRow: 'cclink-studio',
+  };
+
+  const reportItems = [
+    {
+      id: 'cclink-studio',
+      name: 'cclink-studio',
+      where: '本机',
+      date: '今天 00:01',
+      status: 'ok',
+      statusText: '已汇报',
+      title: 'cclink-studio · 2026-12-29 日报',
+      lines: [
+        '完成项目设置与项目管理中的「每日汇报」极简交互定稿。',
+        '支持各主机就地生成日报、压缩配图并推送至私有汇报仓库。',
+      ],
+      imgs: ['项目设置界面截图.png', '每日汇报列表截图.png'],
+    },
+    {
+      id: 'demo-tester',
+      name: 'demo-tester',
+      where: '测试机（CCLink）',
+      date: '今天 00:04',
+      status: 'ok',
+      statusText: '已汇报',
+      title: 'demo-tester · 2026-12-29 日报',
+      lines: [
+        '修正治具探针压降采样阈值，补充 20 组连续老化测试记录。',
+      ],
+      imgs: ['探针接触电阻波形.jpg'],
+    },
+    {
+      id: 'demo-service',
+      name: 'demo-service',
+      where: '书房 Mac',
+      date: '12-28',
+      status: 'muted',
+      statusText: '昨日无新进展',
+      title: '昨日无新进展，未生成日报',
+      lines: ['上次汇报为 2026-12-28，昨日无新提交或日志更新。'],
+      imgs: [],
+    },
+    {
+      id: 'demo-cad',
+      name: 'demo-cad',
+      where: '移动工作站',
+      date: '12-27',
+      status: 'warn',
+      statusText: '等待主机上线',
+      title: '移动工作站当前离线',
+      lines: ['主机上线后将自动补发汇报。'],
+      imgs: [],
+    },
+  ];
+
+  function go(scene) {
+    state.scene = scene;
+    render();
+  }
+
+  function renderChrome() {
+    const isHub = state.scene === 'batch' || state.scene === 'list';
+    const isLocal = state.scene === 'local';
+    const isRemote = !isHub && !isLocal;
+
+    document.getElementById('titlebar').innerHTML = `
+      <div class="tb-left">
+        <span class="tb-icon">◧</span>
+        <span class="tb-pill">⌂</span>
+        <span class="tb-pill">🏢</span>
+        <button class="tb-pill ${isHub ? 'active' : ''}" onclick="go('list')">⊞ 项目管理</button>
+        <span class="tb-pill">🖧</span>
+        <span class="tb-sep"></span>
+        <button class="tb-pill ${isLocal ? 'active' : ''}" onclick="go('local')"><span class="tb-dot"></span> cclink-studio</button>
+        <button class="tb-pill ${isRemote ? 'active' : ''}" onclick="go('remote-gh')"><span class="tb-dot remote"></span> demo-firmware · 书房 Mac</button>
+      </div>
+      <div class="tb-search"><span>🔍 全局搜索</span><span>⌘P</span></div>
+      <div class="tb-right">
+        <span class="tb-act">⚙ 设置</span>
+        <span class="tb-chat">💬 对话</span>
+      </div>
+    `;
+
+    document.getElementById('sidebar').innerHTML = isHub
+      ? `
+        <div class="sb-cap"><span>⌂ 默认能力 ▾</span><span class="muted">⊞ 全部</span></div>
+        <div class="sb-tree">
+          <button class="sb-item" onclick="go('list')"><span>⌂ 研发总览</span></button>
+          <button class="sb-item"><span>📦 产品矩阵</span></button>
+          <div class="sb-group">研发管理</div>
+          <button class="sb-item sub ${state.scene === 'list' ? 'active' : ''}" onclick="go('list')"><span>📡 每日汇报</span></button>
+          <button class="sb-item sub"><span>☷ 研发日报</span></button>
+          <button class="sb-item sub"><span>☷ 研发计划</span></button>
+        </div>
+        <div class="sb-footer"><span>⚙ 项目设置</span><span>cclink-hub</span></div>
+      `
+      : `
+        <div class="sb-cap"><span>⌂ 默认能力 ▾</span><span class="muted">⊞ 全部</span></div>
+        <div class="sb-tree">
+          <button class="sb-item"><span>⊞ 项目首页</span></button>
+          <button class="sb-item"><span>📁 文件</span></button>
+          <button class="sb-item"><span>⑂ Git</span></button>
+          <button class="sb-item"><span>>_ 终端</span></button>
+        </div>
+        <div class="sb-footer active"><span>⚙ 项目设置</span><span>${isLocal ? 'cclink-studio' : 'demo-firmware'}</span></div>
+      `;
+  }
+
+  function renderLocal() {
+    return `
+      <div class="wb-tabbar">
+        <div class="wb-tab">⊞ 项目首页</div>
+        <div class="wb-tab active">⚙ 项目设置</div>
+      </div>
+      <div class="wb-scroll">
+        <div class="ws-form">
+          <div class="ws-header">
+            <div>
+              <div class="ws-title-row">
+                <h2>项目设置 · cclink-studio</h2>
+                <span class="badge">本地项目</span>
+              </div>
+              <p class="ws-path">/Users/demo/work/cclink-studio</p>
+            </div>
+            <button class="btn">在访达中显示</button>
+          </div>
+
+          <section class="ws-card">
+            <div class="ws-card-head"><h3>项目基本信息</h3></div>
+            <div class="ws-grid">
+              <label class="ws-field"><span>显示名称</span><input class="ws-input" value="cclink-studio" readonly /></label>
+              <label class="ws-field"><span>项目类型</span><input class="ws-input" value="通用项目" readonly /></label>
+            </div>
+          </section>
+
+          <!-- 极简每日汇报卡片 -->
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <h3>每日汇报</h3>
+              <div class="switch-wrap" onclick="state.enabled=!state.enabled;render();">
+                <span class="muted">${state.enabled ? '已开启（每天 00:00）' : '已关闭'}</span>
+                <div class="switch ${state.enabled ? 'on' : ''}"></div>
+              </div>
+            </div>
+
+            <div class="ws-grid">
+              <label class="ws-field">
+                <span>私有汇报仓库</span>
+                <input class="ws-input" value="example-org/daily-reports" />
+              </label>
+              <label class="ws-field">
+                <span>项目标识</span>
+                <input class="ws-input" value="cclink-studio" />
+              </label>
+            </div>
+
+            <div class="ws-foot">
+              <span class="muted">上次汇报：${state.lastTime}</span>
+              <div style="display:flex;gap:8px;">
+                <button class="btn" onclick="go('list')">查看日报</button>
+                <button class="btn primary" ${state.reportingNow ? 'disabled' : ''} onclick="runNow()">
+                  ${state.reportingNow ? '汇报中…' : '立即汇报'}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRemote(mode) {
+    const isPubError = mode === 'remote-pub';
+    const needGh = mode === 'remote-gh' && !state.remoteLoggedIn;
+    const repoVal = isPubError ? 'example-org/public-notes' : 'example-org/daily-reports';
+    const canEnable = !isPubError && !needGh;
+
+    return `
+      <div class="wb-tabbar">
+        <div class="wb-tab">⊞ 项目首页</div>
+        <div class="wb-tab active">⚙ 项目信息</div>
+      </div>
+      <div class="wb-scroll">
+        <div class="ws-form">
+          <div class="ws-header">
+            <div>
+              <div class="ws-title-row">
+                <h2>项目信息 · demo-firmware</h2>
+                <span class="badge remote">CodexHost 远程</span>
+                <span class="badge ok">在线</span>
+              </div>
+              <p class="ws-path">/Users/demo/work/demo-firmware</p>
+            </div>
+            <button class="btn">刷新连接状态</button>
+          </div>
+
+          <section class="ws-card">
+            <div class="ws-card-head"><h3>连接与来源</h3></div>
+            <dl class="kv">
+              <dt>所在主机</dt><dd>书房 Mac</dd>
+              <dt>远端路径</dt><dd style="font-family:var(--font-mono);font-size:12px;">/Users/demo/work/demo-firmware</dd>
+            </dl>
+          </section>
+
+          <!-- 远程项目同一套极简卡片：只有出问题才提示具体那一项 -->
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <h3>每日汇报</h3>
+              <div class="switch-wrap" onclick="${canEnable ? 'state.enabled=!state.enabled;render();' : ''}">
+                <span class="muted">${canEnable ? '已开启（每天 00:00）' : '未开启'}</span>
+                <div class="switch ${canEnable ? 'on' : ''}"></div>
+              </div>
+            </div>
+
+            <div class="ws-grid">
+              <label class="ws-field">
+                <span>私有汇报仓库</span>
+                <input class="ws-input" value="${repoVal}" />
+              </label>
+              <label class="ws-field">
+                <span>项目标识</span>
+                <input class="ws-input" value="demo-firmware" />
+              </label>
+            </div>
+
+            ${isPubError ? `
+              <div class="inline-notice err">
+                <span>「example-org/public-notes」不是私有仓库，无法用于汇报。请更换为私有仓库。</span>
+                <button class="btn" onclick="go('local')">换回私有仓</button>
+              </div>
+            ` : ''}
+
+            ${needGh ? `
+              <div class="inline-notice warn">
+                <span>「书房 Mac」尚未登录 GitHub (gh)，登录后即可开启汇报。</span>
+                <button class="btn" onclick="state.showTerm=true;render();">去登录</button>
+              </div>
+            ` : ''}
+
+            ${state.showTerm && needGh ? `
+              <div class="term-box">
+                <div class="term-bar">
+                  <span>终端 · 书房 Mac</span>
+                  <button class="btn" style="padding:2px 8px;font-size:11.5px;" onclick="state.remoteLoggedIn=true;state.showTerm=false;render();">已完成登录</button>
+                </div>
+                <div class="term-code">$ gh auth login</div>
+              </div>
+            ` : ''}
+
+            ${canEnable ? `
+              <div class="ws-foot">
+                <span class="muted">由书房 Mac 直接推送汇报 · 尚未执行首次汇报</span>
+                <button class="btn primary" onclick="alert('已在书房 Mac 启动汇报')">立即汇报</button>
+              </div>
+            ` : ''}
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTakeover() {
+    return `
+      <div class="wb-tabbar">
+        <div class="wb-tab">⊞ 项目首页</div>
+        <div class="wb-tab active">⚙ 项目信息</div>
+      </div>
+      <div class="wb-scroll">
+        <div class="ws-form">
+          <div class="ws-header">
+            <div>
+              <div class="ws-title-row">
+                <h2>项目信息 · demo-firmware</h2>
+                <span class="badge remote">CodexHost 远程 · 书房 Mac</span>
+              </div>
+              <p class="ws-path">/Users/demo/work/demo-firmware</p>
+            </div>
+          </div>
+
+          <section class="ws-card">
+            <div class="ws-card-head">
+              <h3>每日汇报</h3>
+              <span class="badge ${state.adopted ? 'ok' : ''}">${state.adopted ? '已由本机每天 00:00 触发' : '已绑定 · 本机未开启定时'}</span>
+            </div>
+
+            <div class="ws-grid">
+              <label class="ws-field"><span>私有汇报仓库</span><input class="ws-input" value="example-org/daily-reports" readonly /></label>
+              <label class="ws-field"><span>项目标识</span><input class="ws-input" value="demo-firmware" readonly /></label>
+            </div>
+
+            ${!state.adopted ? `
+              <div class="inline-notice info">
+                <span>该项目已配置好每日汇报。需要由当前这台电脑每天 00:00 自动触发吗？</span>
+                <button class="btn primary" onclick="state.adopted=true;render();">由本机定时触发</button>
+              </div>
+            ` : `
+              <div class="ws-foot">
+                <span class="muted">上次汇报：今天 00:02</span>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn" onclick="state.adopted=false;render();">停用本机定时</button>
+                  <button class="btn primary">立即汇报</button>
+                </div>
+              </div>
+            `}
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderBatch() {
+    const count = Object.values(state.batchChecked).filter(Boolean).length;
+    return `
+      <div class="wb-tabbar">
+        <div class="wb-tab" onclick="go('list')" style="cursor:pointer;">📡 每日汇报</div>
+        <div class="wb-tab active">批量绑定</div>
+      </div>
+      <div class="wb-scroll">
+        <div class="hub-wrap">
+          <div class="hub-head">
+            <h1>批量绑定每日汇报</h1>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <input class="ws-input" style="width:240px;padding:6px 10px;" value="example-org/daily-reports" />
+              <button class="btn primary" ${!count ? 'disabled' : ''} onclick="state.batchSaved=true;render();">
+                ${state.batchSaved ? '已开启 (' + count + ')' : '绑定并开启 (' + count + ')'}
+              </button>
+            </div>
+          </div>
+
+          <table class="table">
+            <thead>
+              <tr>
+                <th style="width:36px;"></th>
+                <th>项目</th>
+                <th>位置</th>
+                <th>项目标识</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><input type="checkbox" ${state.batchChecked.a ? 'checked' : ''} onchange="state.batchChecked.a=!state.batchChecked.a;render();" /></td>
+                <td><b>cclink-studio</b></td>
+                <td class="muted">本机</td>
+                <td>cclink-studio</td>
+                <td><span class="badge ok">${state.batchSaved ? '已开启' : '就绪'}</span></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" ${state.batchChecked.b ? 'checked' : ''} onchange="state.batchChecked.b=!state.batchChecked.b;render();" /></td>
+                <td><b>demo-firmware</b></td>
+                <td class="muted">书房 Mac</td>
+                <td>demo-firmware</td>
+                <td><span class="badge ok">${state.batchSaved ? '已开启' : '就绪'}</span></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" ${state.batchChecked.c ? 'checked' : ''} onchange="state.batchChecked.c=!state.batchChecked.c;render();" /></td>
+                <td><b>demo-tester</b></td>
+                <td class="muted">测试机（CCLink）</td>
+                <td>demo-tester</td>
+                <td><span class="badge ok">${state.batchSaved ? '已开启' : '就绪'}</span></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" disabled /></td>
+                <td><b>demo-service</b></td>
+                <td class="muted">阿里云开发机</td>
+                <td>demo-service</td>
+                <td>
+                  <span class="badge warn">未登录 GitHub</span>
+                  <button class="btn" style="padding:2px 8px;font-size:11.5px;margin-left:6px;" onclick="go('remote-gh')">去登录</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderList() {
+    const cur = reportItems.find((x) => x.id === state.activeRow) || reportItems[0];
+    return `
+      <div class="wb-tabbar">
+        <div class="wb-tab">⌂ 首页</div>
+        <div class="wb-tab active">📡 每日汇报</div>
+      </div>
+      <div class="wb-scroll">
+        <div class="hub-wrap">
+          <div class="hub-head">
+            <div>
+              <h1>每日汇报</h1>
+              <div class="muted" style="margin-top:2px;">汇报仓库：example-org/daily-reports · 每天 00:00 自动运行</div>
+            </div>
+            <button class="btn" onclick="go('batch')">批量绑定…</button>
+          </div>
+
+          <table class="table">
+            <thead>
+              <tr>
+                <th>项目</th>
+                <th>位置</th>
+                <th>上次汇报</th>
+                <th>状态</th>
+                <th style="width:96px;"></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${reportItems.map((r) => `
+                <tr class="row ${r.id === cur.id ? 'selected' : ''}" onclick="state.activeRow='${r.id}';render();">
+                  <td><b>${r.name}</b></td>
+                  <td class="muted">${r.where}</td>
+                  <td class="muted">${r.date}</td>
+                  <td><span class="badge ${r.status === 'ok' ? 'ok' : r.status === 'warn' ? 'warn' : ''}">${r.statusText}</span></td>
+                  <td><button class="btn" style="padding:3px 9px;font-size:11.5px;" onclick="event.stopPropagation();alert('已触发 ${r.name} 立即汇报')">立即汇报</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+
+          <div class="preview-box">
+            <h3>${cur.title}</h3>
+            <ul>
+              ${cur.lines.map((l) => `<li>${l}</li>`).join('')}
+            </ul>
+            ${cur.imgs.length ? `
+              <div class="thumbs">
+                ${cur.imgs.map((img) => `
+                  <div class="thumb">
+                    <div class="thumb-img">🖼 配图预览</div>
+                    <div>${img}</div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function runNow() {
+    state.reportingNow = true;
+    render();
+    setTimeout(() => {
+      state.reportingNow = false;
+      state.lastTime = '刚刚（已更新今日日报）';
+      render();
+    }, 500);
+  }
+
+  function render() {
+    document.querySelectorAll('.proto-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.scene === state.scene);
+    });
+    renderChrome();
+    const wb = document.getElementById('workbench');
+    if (state.scene === 'local') wb.innerHTML = renderLocal();
+    else if (state.scene === 'remote-gh' || state.scene === 'remote-pub') wb.innerHTML = renderRemote(state.scene);
+    else if (state.scene === 'takeover') wb.innerHTML = renderTakeover();
+    else if (state.scene === 'batch') wb.innerHTML = renderBatch();
+    else wb.innerHTML = renderList();
+  }
+
+  document.getElementById('sceneBar').addEventListener('click', (e) => {
+    const b = e.target.closest('.proto-btn');
+    if (b) go(b.dataset.scene);
+  });
+
+  render();
+</script>
+</body>
+</html>

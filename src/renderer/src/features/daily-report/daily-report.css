@@ -1,0 +1,116 @@
+.dr {
+  font-size: 13px;
+  color: var(--text-primary);
+  padding: 16px;
+  overflow: auto;
+}
+.dr header,
+.dr footer,
+.dr-fields {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dr header > :first-child,
+.dr footer > :first-child {
+  margin-right: auto;
+}
+.dr footer,
+.dr-fields {
+  margin-top: 16px;
+}
+.dr-fields label {
+  flex: 1;
+  min-width: 155px;
+  display: grid;
+  gap: 7px;
+}
+.dr footer span,
+.dr label,
+.dr th,
+.dr button[role='switch'] {
+  color: var(--text-secondary);
+}
+.dr input:not([type='checkbox']),
+.dr button {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-radius: 5px;
+  padding: 6px 10px;
+  min-width: 0;
+  font: inherit;
+}
+.dr button {
+  cursor: pointer;
+}
+.dr button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dr button[role='switch'] {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  gap: 8px;
+}
+.dr button i {
+  border-radius: 10px;
+  background: #888;
+  width: 32px;
+  padding: 2px;
+}
+.dr button i:before {
+  content: '';
+  background: white;
+  width: 14px;
+  height: 14px;
+  display: block;
+  border-radius: 50%;
+}
+.dr button[aria-checked='true'] i,
+.dr button.dr-primary {
+  background: var(--accent-color, #1674ce);
+  color: white;
+}
+.dr button[aria-checked='true'] i:before {
+  margin-left: auto;
+}
+.dr [role='alert'] {
+  color: var(--text-error, #dc5656);
+  margin-top: 10px;
+}
+.dr table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 15px;
+}
+.dr td,
+.dr th {
+  padding: 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+}
+.dr tbody tr {
+  cursor: pointer;
+}
+.dr tbody tr:hover,
+.dr tr[aria-selected='true'] {
+  background: var(--bg-hover);
+}
+.dr article {
+  border-top: 1px solid var(--border-color);
+  margin-top: 18px;
+  padding: 16px 0;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dr article img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin: 12px 0;
+}
