@@ -65,7 +65,8 @@ mac:
       - CFBundleTypeName: 文本 / 代码
         CFBundleTypeRole: Editor
         LSHandlerRank: Alternate
-        CFBundleTypeExtensions: [txt, json, jsonl, yaml, yml, toml, xml, css, js, jsx, ts, tsx, py, sh, sql, log]
+        CFBundleTypeExtensions:
+          [txt, json, jsonl, yaml, yml, toml, xml, css, js, jsx, ts, tsx, py, sh, sql, log]
       - CFBundleTypeName: 表格文本
         CFBundleTypeRole: Editor
         LSHandlerRank: Alternate
@@ -113,7 +114,28 @@ mac:
       - CFBundleTypeName: 硬件 / Gerber
         CFBundleTypeRole: Viewer
         LSHandlerRank: Alternate
-        CFBundleTypeExtensions: [gbr, ger, gtl, gbl, gto, gbo, gts, gbs, gtp, gbp, gp1, gp2, gm1, gko, gml, gmb, gpb, drl, xln]
+        CFBundleTypeExtensions:
+          [
+            gbr,
+            ger,
+            gtl,
+            gbl,
+            gto,
+            gbo,
+            gts,
+            gbs,
+            gtp,
+            gbp,
+            gp1,
+            gp2,
+            gm1,
+            gko,
+            gml,
+            gmb,
+            gpb,
+            drl,
+            xln,
+          ]
     NSLocalNetworkUsageDescription: Studio 用本地网络发现和连接你明确配对的电脑，以访问授权的项目。
     NSMicrophoneUsageDescription: CCLink Studio 用麦克风做本地离线语音输入；录音只在本机内存中识别，不保存、不上传。
   extraResources:
@@ -123,6 +145,10 @@ mac:
       to: agent-host/chatcc-file-atomic
 win:
   icon: resources/icon.png
+  # OpenCode 官方程序随包提供，由 scripts/package-windows.mjs 下载并核对。
+  extraResources:
+    - from: dist/windows-opencode/${arch}
+      to: opencode
   executableName: cclink-studio
   target:
     - target: nsis

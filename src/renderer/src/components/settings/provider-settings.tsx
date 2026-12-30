@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from '@shared/windows-platform'
 import { revealSettingsItem } from './settings-navigation'
 import { useEffect, useState, useRef, type ReactNode } from 'react'
 import {
@@ -286,7 +287,8 @@ export function ProviderSettings({
             ? '在本机保存一次，按需授权给不同功能。'
             : web
               ? '按服务配置凭证。默认策略对所有项目生效，任务可以临时指定。'
-              : '管理可用连接和新会话偏好。Studio 默认 Agent 仍为 Codex。'}
+              : '管理可用连接和新会话偏好。Studio 默认 Agent ' +
+                (isWindowsPlatform() ? '为 OpenCode。' : '仍为 Codex。')}
         </small>
       </div>
       {editingKeys ? (
@@ -530,7 +532,11 @@ export function ProviderSettings({
                 if (editor === 'add')
                   void run(
                     { action: 'add', provider, label: name.trim(), key: secret, version },
-                    '已验证并保存，请选择用途。',
+                    isWindowsPlatform() &&
+                      !preferred('opencode') &&
+                      providerConsumers[provider].includes('opencode')
+                      ? '已验证并保存，已设为 OpenCode 默认连接，可以开始对话。'
+                      : '已验证并保存，请选择用途。',
                   )
                 if (editor === 'rename' && item)
                   void run(

@@ -14,6 +14,7 @@
     "resources/cclink-space.json",
     "src/main/**/*.ts",
     "src/main/local-tts/kokoro-files.json",
+    "src/main/runtime-components/windows-opencode.json",
     "src/main/agent-core/backends/claude-native-scheduling-policy.json",
     "src/shared/**/*.ts",
     "src/preload/**/*.ts"

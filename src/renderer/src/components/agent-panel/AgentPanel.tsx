@@ -1,3 +1,4 @@
+import { useWindowsSetupNotice } from '../../features/agent-composer/windows-setup-notice'
 import { publishingTabConversation } from '../../features/article-publishing/article-publishing-tab'
 import { publishingConversationId as affairConversationId } from '@shared/article-publishing/submission'
 import { observeConversationBrowserTasks } from '../../features/agent-conversations/browser-task-subscription'
@@ -1122,6 +1123,10 @@ export function LocalAgentPanelController({
             : null,
         }))
 
+  const windowsSetupNotice = useWindowsSetupNotice(
+    activeConversationId,
+    activeConversation.runtimeBinding,
+  )
   const permissionModels = studioToolPermissions(pendingConfirmations)
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
@@ -1178,6 +1183,7 @@ export function LocalAgentPanelController({
             : undefined,
         context: { activeWorkspaceRef },
         notices: [
+          ...windowsSetupNotice,
           ...(activeConversation.defaultRuntimeNotice &&
           !activeConversation.lastRunId &&
           !activeConversation.activeRunId

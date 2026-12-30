@@ -10,7 +10,14 @@ export const OWNER_SHELL_OUTPUT_BYTES = 262_144
 /** Same shell and flags as the Studio terminal: zsh opens as login + interactive. */
 export function ownerShellArgv(command: string, env: NodeJS.ProcessEnv = process.env): string[] {
   if (process.platform === 'win32')
-    return ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
+    return [
+      'powershell.exe',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      // 中文 Windows 默认输出 GBK，统一成 UTF-8，否则中文结果会乱码。
+      '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);' + command,
+    ]
   const shell = env.SHELL || '/bin/zsh'
   return [shell, ...(/(^|\/)zsh$/.test(shell) ? ['-l', '-i'] : ['-l']), '-c', command]
 }
@@ -45,6 +52,7 @@ export function runOwnerArgv(
       cwd,
       env,
       detached: process.platform !== 'win32',
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const stdout: Buffer[] = []

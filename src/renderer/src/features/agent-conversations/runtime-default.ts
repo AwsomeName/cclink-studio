@@ -1,4 +1,5 @@
-import { AGY_MIN_VERSION, versionAtLeast } from '@shared/agent-runtime'
+import { isWindowsPlatform } from '@shared/windows-platform'
+import { AGY_MIN_VERSION, OPEN_CODE_BINDING, versionAtLeast } from '@shared/agent-runtime'
 import { handoffBinding, handoffLabels } from '@shared/agent-handoff'
 import { isWindowStale, runtimeQuotaStatus, type ComputeSlotBoard } from '@shared/compute-slots'
 import { firstAvailable, localOrder, type LocalSlot } from '@shared/runtime-order'
@@ -54,6 +55,8 @@ export function localSlotProblem(
 
 export function newLocalRuntime() {
   const { runtimeOrders, provider } = useSettingsStore.getState().settings
+  // Windows 默认 OpenCode（国内可直连 DeepSeek）；用户自己排过顺序时以用户为准。
+  if (isWindowsPlatform() && !runtimeOrders?.local) return { runtimeBinding: OPEN_CODE_BINDING }
   const order = localOrder(runtimeOrders)
   const names = localSlotNames(provider === 'glm')
   const name = (slot: LocalSlot) => names[slot] + (slot === 'claude-code' ? '（Studio Key）' : '')

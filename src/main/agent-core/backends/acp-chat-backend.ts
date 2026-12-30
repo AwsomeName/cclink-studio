@@ -226,7 +226,8 @@ export abstract class AcpChatBackend implements IAgentBackend {
     if (this.scope.kind === 'all' && !o.forceVisibleBrowser) {
       context.runOwnerCommand = async (command, _confirmed, callSignal) => {
         signal.throwIfAborted()
-        if (this.host.hasFullLocalAccess(context))
+        // Windows 没有 Seatbelt；命令是否需要确认仍由 ToolHost 按用户权限档位统一决定。
+        if (process.platform === 'win32' || this.host.hasFullLocalAccess(context))
           return runOwnerShellCommand(command, cwd, callSignal)
         const policy = macOwnerCommandPolicy(
           { cwd, writable: [cwd], protected: [...(o.machineAccess?.protectedRoots ?? [])] },

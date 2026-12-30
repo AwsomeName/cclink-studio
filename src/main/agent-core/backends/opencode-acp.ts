@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { windowsOpenCodeEnvironment } from '../../runtime-components/windows-opencode'
 import { killWindowsProcessTree } from '../runtime/windows-agent-cli'
 import { guardAgentCommand } from '../tools/space-source-protection'
 import type { OpenCodeLease } from '../../runtime-components/opencode-manager'
@@ -35,6 +36,7 @@ export function openCodeEnvironment(
     HOME: home,
     PATH: '/usr/bin:/bin',
     LANG: 'en_US.UTF-8',
+    ...(process.platform === 'win32' ? windowsOpenCodeEnvironment(home) : {}),
     XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'),
     XDG_DATA_HOME: join(home, 'data'),
@@ -73,6 +75,7 @@ export async function openCodeSession(
   const provider = launch.provider ?? 'openai'
   const cwd = join(home, 'empty')
   await mkdir(cwd, { recursive: true, mode: 0o700 })
+  if (process.platform === 'win32') await mkdir(join(home, 'tmp'), { recursive: true })
   signal.throwIfAborted()
   const args = guardAgentCommand(launch.executable, ['acp'])
   const child = spawn(args.command, args.args, {

@@ -93,6 +93,7 @@ export class OpenCodeBackend extends AcpChatBackend {
             '。使用本轮列出的 studio_ 工具，路径按项目根目录解析。',
         context.runOwnerCommand && context.backendToolNames.includes('owner_command')
           ? '命令用 studio_owner_command。' +
+            (process.platform === 'win32' ? '命令在 Windows PowerShell 中执行。' : '') +
             (this.host.hasFullLocalAccess(context)
               ? '本轮完全访问，可按任务跨项目读写和联网。'
               : '')
