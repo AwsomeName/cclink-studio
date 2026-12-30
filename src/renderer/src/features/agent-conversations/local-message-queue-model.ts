@@ -14,6 +14,7 @@ export function localMessageQueueModel(
 ): QueueFacts {
   const phase = boundTabFor(conversation.id)?.phase
   return {
+    conversationId: conversation.id,
     items: conversation.queuedMessages ?? [],
     ...queueGate({
       pauseReason: conversation.messageQueuePauseReason,

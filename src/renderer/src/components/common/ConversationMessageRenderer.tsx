@@ -41,6 +41,7 @@ import {
   parseProductMessage,
   userCopyText,
 } from '../../features/agent-conversations/pasted-text'
+import { visibleBoundMessage } from '../../features/agent-conversations/bound-tab-context'
 import { UserMessageText } from '../../features/agent-conversations/pasted-text-cards'
 import { FileAttachmentCard } from '../../features/agent-conversations/composer-attachments'
 import { isMessageFile } from '../../features/agent-conversations/payload'
@@ -72,7 +73,7 @@ const MessageTime = memo(function MessageTime({ timestamp }: { timestamp: number
 })
 
 function ConversationMessage({
-  message,
+  message: storedMessage,
   surface = 'center',
   conversationId,
   workspaceKey,
@@ -96,6 +97,7 @@ function ConversationMessage({
   /** Projected messages cannot run local commands or fall back to a local conversation. */
   detached?: boolean
 }): React.ReactElement {
+  const message = visibleBoundMessage(storedMessage, conversationId)
   const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
   const partLinkEnv = useConversationAltiumPartEnv({
     conversationId,

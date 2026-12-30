@@ -2,6 +2,7 @@ import {
   BranchIcon,
   type ConversationBranches,
 } from '../../agent-conversations/conversation-branch'
+import { visibleBoundMessage } from '../../agent-conversations/bound-tab-context'
 import { userCopyText, editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { resolvePanelMessage } from '../message-panel-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -37,7 +38,8 @@ function resolveMessage(context?: CommandContext): {
     : null
 }
 
-function messageText(message: AgentMessage): string {
+function messageText(resolved: { message: AgentMessage; conversationId: string }): string {
+  const message = visibleBoundMessage(resolved.message, resolved.conversationId)
   if (message.rawText.trim())
     return message.role === 'user' ? userCopyText(message.rawText.trim()) : message.rawText.trim()
   return message.content
@@ -83,11 +85,11 @@ export function createMessageContextCommands(): Command[] {
       contextOnly: true,
       category: '会话消息',
       enabled: (context) =>
-        Boolean(resolveMessage(context) && messageText(resolveMessage(context)!.message)),
+        Boolean(resolveMessage(context) && messageText(resolveMessage(context)!)),
       action: async (context) => {
         const resolved = resolveMessage(context)
         if (!resolved) throw new Error('消息已不存在')
-        await copyTextToClipboard(messageText(resolved.message))
+        await copyTextToClipboard(messageText(resolved))
         useToastStore.getState().show('消息已复制', 'success')
       },
     },
@@ -97,11 +99,11 @@ export function createMessageContextCommands(): Command[] {
       contextOnly: true,
       category: '会话消息',
       enabled: (context) =>
-        Boolean(resolveMessage(context) && messageText(resolveMessage(context)!.message)),
+        Boolean(resolveMessage(context) && messageText(resolveMessage(context)!)),
       action: async (context) => {
         const resolved = resolveMessage(context)
         if (!resolved) throw new Error('消息已不存在')
-        await copyTextToClipboard(messageText(resolved.message))
+        await copyTextToClipboard(messageText(resolved))
         useToastStore.getState().show('消息 Markdown 已复制', 'success')
       },
     },
@@ -112,7 +114,7 @@ export function createMessageContextCommands(): Command[] {
         const resolved = resolveMessage(context)
         return Boolean(
           resolved &&
-          messageText(resolved.message) &&
+          messageText(resolved) &&
           (context?.target?.kind !== 'message' || !context.target.panelId || resolved.quote),
         )
       },
@@ -122,7 +124,7 @@ export function createMessageContextCommands(): Command[] {
         const resolved = resolveMessage(context)
         if (!resolved) throw new Error('消息已不存在')
         const store = useAgentStore.getState()
-        const text = messageText(resolved.message)
+        const text = messageText(resolved)
         const quote = text
           .split('\n')
           .map((line) => `> ${line}`)

@@ -1,3 +1,4 @@
+import type { AgentMessage } from '../../types'
 import { create } from 'zustand'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { isBoundConversation } from '../../utils/conversation-workspace'
@@ -95,6 +96,19 @@ export function editableBoundText(value: string, id: string) {
     return body
   } catch {
     return value
+  }
+}
+
+// Queued turns (including restored history) retain the original wire prompt for retries.
+// Project the user-visible text without modifying the stored blocks or the queue.
+export function visibleBoundMessage(message: AgentMessage, id: string): AgentMessage {
+  if (message.role !== 'user' || !isBoundConversation(id)) return message
+  return {
+    ...message,
+    rawText: editableBoundText(message.rawText, id),
+    content: message.content.map((block) =>
+      block.type === 'text' ? { ...block, text: editableBoundText(block.text, id) } : block,
+    ),
   }
 }
 

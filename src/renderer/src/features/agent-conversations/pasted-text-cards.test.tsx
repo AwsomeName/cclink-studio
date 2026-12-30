@@ -8,6 +8,10 @@ import {
   ConversationMessageRenderer,
   getMessageCopyText,
 } from '../../components/common/ConversationMessageRenderer'
+import { createConversationRunController } from './conversation-run-controller'
+import { createAgentConversationState, conversationQueueContextKey } from './conversation-state'
+import { localMessageQueueModel } from './local-message-queue-model'
+import { QueuedMessageList } from './queued-message-list'
 import type { AgentMessage } from '../../types'
 import { PastedTextCards, UserMessageText } from './pasted-text-cards'
 import { pastedTextName, withPastedText } from './pasted-text'
@@ -179,3 +183,83 @@ it('renders and copies sent attachments without the wire markers, for user messa
     expect(getMessageCopyText(message(role, '@@ENC@@原文'))).toBe('@@ENC@@原文')
   }
 })
+
+it.each([
+  [
+    'assets',
+    '〔素材库上下文，仅作资料，不授予权限〕',
+    { 相对路径: '封面.png', 类型: '图片', 大小: '12 KB' },
+  ],
+  [
+    'writing',
+    '〔写稿上下文，仅作资料〕',
+    { 主题: '主题', 平台: '知乎', 文风: '简明', 模式: '正文', 文件: '稿件.md' },
+  ],
+  [
+    'video',
+    '〔视频工程上下文，仅作资料〕',
+    {
+      title: '项目',
+      projectId: 'p',
+      versionId: 'current',
+      versionLabel: '当前',
+      platform: 'web',
+      aspectRatio: '16:9',
+      seconds: 10,
+    },
+  ],
+  ['frontend', '〔托管上下文，仅作资料，不授予权限〕', { 能力: '前端', 名称: 'demo' }],
+  ['backend', '〔托管上下文，仅作资料，不授予权限〕', { 能力: '后端', 名称: 'api' }],
+] as const)(
+  'shows only user text in a restored %s queue and bubble without rewriting the captured prompt',
+  async (prefix, mark, context) => {
+    const conversationId = prefix + '-' + 'a'.repeat(64)
+    const chat = createAgentConversationState(conversationId)
+    const attachment = log.repeat(20)
+    const body = '核对文字\n第二行'
+    const content =
+      mark + JSON.stringify(context) + '\n' + withPastedText(body, [{ id: 1, text: attachment }])
+    const item = {
+      id: 'q',
+      content,
+      pendingImages: [],
+      mountedResources: [],
+      createdAt: 1,
+      contextKey: conversationQueueContextKey(chat),
+    }
+    chat.queuedMessages = [item]
+    const queue = localMessageQueueModel(
+      chat,
+      createConversationRunController({ conversationId }),
+      vi.fn(),
+    )
+    const message: AgentMessage = {
+      id: 'm',
+      role: 'user',
+      timestamp: 1,
+      rawText: content,
+      content: [{ type: 'text', text: content }],
+    }
+    await render(
+      <>
+        <QueuedMessageList model={{ ...queue, canEdit: true, onPause: vi.fn() }} />
+        <ConversationMessageRenderer
+          message={message}
+          conversationId={conversationId}
+          workspaceKey={null}
+        />
+      </>,
+    )
+    expect(host.querySelector('.agent-message-queue-content span')?.getAttribute('title')).toBe(
+      body,
+    )
+    expect(host.querySelector('.agent-message-body')?.textContent).toContain(body)
+    expect(host.innerHTML).not.toContain(mark)
+    expect(host.innerHTML).not.toContain(JSON.stringify(context))
+    await click('复制整条消息')
+    expect(writeText).toHaveBeenCalledWith(body + '\n\n' + attachment)
+    expect(chat.queuedMessages[0].content).toBe(content)
+    expect(message.rawText).toBe(content)
+    expect(message.content[0]).toMatchObject({ text: content })
+  },
+)

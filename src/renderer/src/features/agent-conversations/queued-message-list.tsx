@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react'
+import { editableBoundText } from './bound-tab-context'
 import { waitingForStop, type QueueMessage } from './conversation-queue'
 import { parsePastedText, parseProductMessage, productTargetLabel } from './pasted-text'
 import { IconSend } from '../../components/common/Icons'
 import './queued-message-list.css'
 
 export interface QueueFacts {
+  conversationId?: string
   items: Array<QueueMessage & { missingImages?: boolean }>
   pauseReason?: string | null
   waitReason?: string
@@ -60,7 +62,9 @@ export function QueuedMessageList({
       ) : null}
       <ol>
         {model.items.map((item, index) => {
-          const { text, target } = parseProductMessage(item.content)
+          const { text, target } = parseProductMessage(
+            editableBoundText(item.content, model.conversationId ?? ''),
+          )
           const { body, files } = parsePastedText(text)
           const reason =
             model.resumeDisabledReason ||
