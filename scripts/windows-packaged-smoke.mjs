@@ -51,6 +51,46 @@ try {
   }
   const result = await checkPackage(executable, evidence)
   for (const name of result.checks) pass(name)
+  if (testInstallation) {
+    // Real official CLIs in a temporary npm prefix. No login and no model call.
+    const prefix = join(temporary, 'npm')
+    await mkdir(prefix)
+    await execFileAsync(
+      'cmd.exe',
+      [
+        '/d',
+        '/c',
+        'npm',
+        'install',
+        '-g',
+        '--prefix',
+        prefix,
+        '@openai/codex',
+        '@anthropic-ai/claude-code',
+      ],
+      { timeout: 240_000 },
+    )
+    const vitest = resolve(import.meta.dirname, '../node_modules/vitest/vitest.mjs')
+    const tests = await execFileAsync(
+      process.execPath,
+      [vitest, 'run', 'src/main/agent-core/runtime/windows-agent-cli'],
+      {
+        cwd: resolve(import.meta.dirname, '..'),
+        timeout: 180_000,
+        env: {
+          ...process.env,
+          PATH: prefix + ';' + process.env.PATH,
+          CCLINK_WINDOWS_CLI_PREFIX: prefix,
+          CODEX_HOME: await mkdtemp(join(temporary, 'codex-home-')),
+        },
+      },
+    ).catch((error) => {
+      throw new Error('Agent CLI tests failed:\n' + error.stdout + error.stderr)
+    })
+    console.log(tests.stdout)
+    assert.doesNotMatch(tests.stdout, /skipped/)
+    pass('real Codex and Claude Code are found, start and stop with a personal space')
+  }
   report.status = 'pass'
 } catch (error) {
   report.status = 'fail'

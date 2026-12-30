@@ -102,6 +102,8 @@ export function bindSpaceSource(getRoot: () => string | undefined, custom?: type
 
 // Always use the fixed space, even for global runs, fully trusted Bots and other projects.
 export function protectedSource() {
+  // Windows 没有等效沙箱。按产品决定直接放行 Agent，只遵守用户选的权限档位。
+  if (process.platform === 'win32') return
   const path = binding?.()
   if (!path) return
   try {

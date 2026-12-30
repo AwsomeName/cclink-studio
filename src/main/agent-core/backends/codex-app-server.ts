@@ -1,5 +1,6 @@
 import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { guardAgentCommand } from '../tools/space-source-protection'
+import { killWindowsProcessTree, windowsCodexCandidates } from '../runtime/windows-agent-cli'
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
 import { access } from 'node:fs/promises'
@@ -20,10 +21,11 @@ export interface CodexMessage {
 }
 
 export function codexExecutableCandidates(): string[] {
+  if (process.platform === 'win32') return [...new Set(windowsCodexCandidates())]
   const candidates = (process.env.PATH ?? '')
     .split(delimiter)
     .filter(Boolean)
-    .map((p) => join(p, process.platform === 'win32' ? 'codex.exe' : 'codex'))
+    .map((p) => join(p, 'codex'))
   if (process.platform === 'darwin') {
     for (const root of ['/Applications', join(homedir(), 'Applications')]) {
       for (const app of ['Codex.app', 'ChatGPT.app']) {
@@ -473,7 +475,8 @@ export class CodexAppServer {
     if (child && child.exitCode === null && child.signalCode === null) {
       const kill = (signal: NodeJS.Signals) => {
         try {
-          if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
+          if (process.platform === 'win32') killWindowsProcessTree(child)
+          else if (child.pid) process.kill(-child.pid, signal)
           else child.kill(signal)
         } catch {
           /* Already exited. */

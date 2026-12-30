@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { killWindowsProcessTree } from '../runtime/windows-agent-cli'
 import { guardAgentCommand } from '../tools/space-source-protection'
 import type { OpenCodeLease } from '../../runtime-components/opencode-manager'
 
@@ -77,7 +78,8 @@ export async function openCodeSession(
   const child = spawn(args.command, args.args, {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
-    detached: true,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
     env: openCodeEnvironment(
       home,
       model,
@@ -112,7 +114,8 @@ export async function openCodeSession(
     connection.close(Error('OpenCode 连接结束'))
     if (child.pid && child.exitCode === null && child.signalCode === null) {
       try {
-        process.kill(-child.pid, 'SIGKILL')
+        if (process.platform === 'win32') killWindowsProcessTree(child)
+        else process.kill(-child.pid, 'SIGKILL')
       } catch {
         child.kill('SIGKILL')
       }

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, isAbsolute, join } from 'node:path'
+import { killWindowsProcessTree } from './windows-agent-cli'
 import { sourceDenyRules } from '../tools/space-source-protection'
 import type {
   ClaudeActiveQuery,
@@ -588,7 +589,8 @@ function writeWorkerMessage(
 function terminateWorker(worker: ChildProcessWithoutNullStreams): void {
   if (worker.exitCode !== null || worker.signalCode !== null) return
   try {
-    worker.kill('SIGKILL')
+    if (process.platform === 'win32') killWindowsProcessTree(worker)
+    else worker.kill('SIGKILL')
   } catch {
     // Worker already exited.
   }

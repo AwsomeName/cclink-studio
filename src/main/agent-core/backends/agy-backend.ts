@@ -1,3 +1,4 @@
+import { killWindowsProcessTree } from '../runtime/windows-agent-cli'
 import { localDelegationPrompt } from '../runtime/local-delegation-guidance'
 import { sanitizedAgentError, unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
 import type { ToolAuthorizationResult } from '../tools/agent-tool-authorization-broker'
@@ -418,6 +419,13 @@ async function stopProcess(
     }
   }
   if (cancelled) await Promise.race([closed, delay(1_500)])
+  if (process.platform === 'win32') {
+    // taskkill /T 会一并结束命令子进程，不需要按进程组逐个核对。
+    killWindowsProcessTree(child)
+    connection.close()
+    await closed
+    return
+  }
   connection.close()
   kill('SIGTERM')
   await Promise.race([closed, delay(2_000)])

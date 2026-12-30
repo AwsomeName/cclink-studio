@@ -3,6 +3,9 @@ import { pathToFileURL } from 'node:url'
 import { appDisplayName } from './app-metadata'
 import { installRendererContextMenu } from '../browser/browser-context-menu'
 import { isAllowedMainRendererUrl } from '../ipc/trusted-renderer-guard'
+import { syncWindowsTitleBar, titleBarOptions } from './windows-title-bar'
+
+const TOP_BAR_HEIGHT = 49
 
 interface CreateMainWindowOptions {
   isDev: boolean
@@ -22,7 +25,7 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
     height: 900,
     show: false,
     title: options.title || appDisplayName(options.isDev),
-    titleBarStyle: 'hiddenInset',
+    ...titleBarOptions(TOP_BAR_HEIGHT),
     webPreferences: {
       preload: options.preloadPath,
       sandbox: true,
@@ -31,6 +34,7 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
     },
   })
 
+  syncWindowsTitleBar(window, TOP_BAR_HEIGHT)
   installMainRendererCsp(window, rendererEntryUrl, options.isDev)
   installRendererContextMenu(window, window.webContents, () =>
     isAllowedMainRendererUrl(window.webContents.getURL(), rendererEntryUrl),

@@ -9,6 +9,9 @@ import {
   defaultAuxiliaryWindowSize,
   resolveAuxiliaryWindowBounds,
 } from './auxiliary-window-placement'
+import { syncWindowsTitleBar, titleBarOptions } from '../runtime/windows-title-bar'
+
+const TITLE_BAR_HEIGHT = 41
 
 export interface AuxiliaryBrowserWindowOptions {
   isDev: boolean
@@ -45,7 +48,7 @@ export function createAuxiliaryBrowserWindow(
     minHeight: Math.min(360, initialBounds.height),
     show: false,
     title: `${appDisplayName(options.isDev)} — 浏览器`,
-    titleBarStyle: 'hiddenInset',
+    ...titleBarOptions(TITLE_BAR_HEIGHT),
     webPreferences: {
       preload: options.preloadPath,
       session: auxiliarySession,
@@ -55,6 +58,7 @@ export function createAuxiliaryBrowserWindow(
       backgroundThrottling: false,
     },
   })
+  syncWindowsTitleBar(window, TITLE_BAR_HEIGHT)
   installRendererContextMenu(window, window.webContents, () =>
     isAllowedMainRendererUrl(window.webContents.getURL(), rendererEntryUrl),
   )

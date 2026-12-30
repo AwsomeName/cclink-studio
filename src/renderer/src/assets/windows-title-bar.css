@@ -1,0 +1,11 @@
+/* 仅在系统窗口按钮覆盖页面时生效（Windows）：给右上角的最小化、最大化、关闭让出位置。 */
+@media (display-mode: window-controls-overlay) {
+  .app-topbar-right {
+    padding-right: calc(12px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  }
+
+  .auxiliary-browser-titlebar {
+    padding-left: 10px;
+    padding-right: calc(10px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  }
+}

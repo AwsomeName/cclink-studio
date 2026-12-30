@@ -3,6 +3,7 @@ import { loopbackProxyExclusions } from '../runtime/claude-process-environment'
 import { AGENT_MODEL_ID_PATTERN, type AgentRuntimeModelOption } from '../../../shared/agent-model'
 import { AGY_MIN_VERSION, versionAtLeast } from '../../../shared/agent-runtime'
 import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
+import { killWindowsProcessTree } from '../runtime/windows-agent-cli'
 import { guardAgentCommand } from '../tools/space-source-protection'
 import {
   PROTOCOL_VERSION,
@@ -67,7 +68,7 @@ export const AGY_PROFILE: AcpRuntimeProfile = {
     '/opt/homebrew/bin/agy',
     '/usr/local/bin/agy',
   ],
-  executableName: 'agy',
+  executableName: process.platform === 'win32' ? 'agy.exe' : 'agy',
   loginHint: '请在终端运行 agy，用 Google 账号登录后重试',
 }
 
@@ -87,6 +88,18 @@ export function buildAcpEnvironment(): NodeJS.ProcessEnv {
     // Studio 网络代理设置（见 main/network/network-proxy.ts）
     ...['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'],
     ...['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'],
+    ...(process.platform === 'win32'
+      ? [
+          'SystemRoot',
+          'COMSPEC',
+          'PATHEXT',
+          'TEMP',
+          'TMP',
+          'USERPROFILE',
+          'APPDATA',
+          'LOCALAPPDATA',
+        ]
+      : []),
   ]
   const environment: NodeJS.ProcessEnv = {}
   for (const key of keep) if (process.env[key]) environment[key] = process.env[key]
@@ -334,6 +347,7 @@ export function classifyAcpSessionOpenError(
 }
 
 function terminateAcp(child: ChildProcessWithoutNullStreams, detached = false) {
+  if (process.platform === 'win32') return killWindowsProcessTree(child)
   if (detached && child.pid) {
     try {
       process.kill(-child.pid, 'SIGKILL')
@@ -381,7 +395,8 @@ export async function connectAcp(
     cwd,
     env: { ...buildAcpEnvironment(), ...hostEnvironmentForAgent(), ...options.environment },
     shell: false,
-    detached: options.detached ?? false,
+    detached: process.platform !== 'win32' && (options.detached ?? false),
+    windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   child.stderr.resume()
