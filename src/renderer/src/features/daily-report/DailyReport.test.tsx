@@ -160,3 +160,65 @@ it('does not refetch previews for unrelated rows and distinguishes navigation fa
     await act(async () => root.unmount())
   }
 })
+it('prefills connected hub repository and suggested projectId with clear guidance for unbound remote projects', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref = {
+    kind: 'remote' as const,
+    workspaceId: 'codexhost:mac:cclink-studio',
+    transport: 'codexhost' as const,
+    endpointId: 'mac',
+    endpointName: '副Mac-Pro',
+    path: '/Users/apple/Desktop/cclink-dev/cclink-studio',
+  }
+  const command = vi.fn(async () => [{ ref }])
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: {
+      getFixedSpaces: async () => ({ hubRepository: 'acme/private-hub' }),
+    },
+    dailyReport: { command },
+  })
+  const el = document.createElement('div'),
+    root = createRoot(el)
+  try {
+    await act(async () => root.render(<DailyReportCard target={ref} />))
+    const inputs = Array.from(el.querySelectorAll('input'))
+    const toggle = el.querySelector<HTMLButtonElement>('button[role="switch"]')!
+    expect(inputs.map((x) => x.value)).toEqual(['acme/private-hub', 'cclink-studio'])
+    expect(toggle.disabled).toBe(false)
+    expect(el.textContent).toContain('report/cclink-studio')
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+it('explains why the toggle is disabled when hub repository is not configured', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref = {
+    kind: 'remote' as const,
+    workspaceId: 'codexhost:mac:demo',
+    transport: 'codexhost' as const,
+    endpointId: 'mac',
+    endpointName: '副Mac-Pro',
+    path: '/Users/apple/Desktop/中文目录',
+  }
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: {
+      getFixedSpaces: async () => ({}),
+    },
+    dailyReport: { command: async () => [{ ref }] },
+  })
+  const el = document.createElement('div'),
+    root = createRoot(el)
+  try {
+    await act(async () => root.render(<DailyReportCard target={ref} />))
+    const inputs = Array.from(el.querySelectorAll('input'))
+    const toggle = el.querySelector<HTMLButtonElement>('button[role="switch"]')!
+    expect(inputs.map((x) => x.value)).toEqual(['', ''])
+    expect(toggle.disabled).toBe(true)
+    expect(toggle.title).toContain('私有汇报仓库')
+    expect(el.textContent).toContain('请先填写私有汇报仓库和项目标识后再开启开关')
+  } finally {
+    await act(async () => root.unmount())
+  }
+})

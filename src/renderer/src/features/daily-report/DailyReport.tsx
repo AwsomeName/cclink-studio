@@ -4,11 +4,31 @@ import type { DailyCommand, DailyRow } from '@shared/daily-report'
 import { sameWorkspaceIdentity, workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-state'
 import './daily-report.css'
 const call = (input: DailyCommand) => window.cclinkStudio.dailyReport.command(input)
 const location = (r: ProjectRef) => (r.kind === 'local' ? '本机' : r.endpointName || r.endpointId)
 const name = (r: ProjectRef) =>
   (r.kind === 'remote' && r.label) || r.path.split(/[\\/]/).filter(Boolean).at(-1)
+function suggestProjectId(r: ProjectRef): string {
+  const raw = name(r)
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100)
+  return raw && /^[a-z][a-z0-9-]{0,99}$/.test(raw) ? raw : ''
+}
+async function readHubRepository(): Promise<string> {
+  const cached = useFixedSpacesStore.getState().spaces?.hubRepository?.trim()
+  if (cached) return cached
+  try {
+    const spaces = await window.cclinkStudio?.workspaceState?.getFixedSpaces?.()
+    return spaces?.hubRepository?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
 const time = (row?: DailyRow) =>
   row?.reportedAt ? new Date(row.reportedAt).toLocaleString() : '暂无'
 const key = (r: DailyRow) => workspaceRefKey(r.ref)!
@@ -178,17 +198,20 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
     [projectId, setProjectId] = useState(''),
     [busy, setBusy] = useState(false)
   const config = row.config,
-    changed = repo !== config?.repo || projectId !== config?.projectId
+    trimmedRepo = repo.trim(),
+    trimmedProjectId = projectId.trim(),
+    changed = trimmedRepo !== (config?.repo ?? '') || trimmedProjectId !== (config?.projectId ?? '')
   const enabled = !!config?.enabled && !changed
   useEffect(() => {
     if (!window.cclinkStudio.dailyReport) return
     let live = true
-    call({ action: 'read', ref })
-      .then(([r]) => {
+    Promise.all([call({ action: 'read', ref }), readHubRepository()])
+      .then(([[r], defaultRepo]) => {
         if (live && !submitted.current) {
           setRow(r)
-          if (!repoDirty.current) setRepo(r.config?.repo ?? '')
-          if (!projectIdDirty.current) setProjectId(r.config?.projectId ?? '')
+          if (!repoDirty.current) setRepo(r.config?.repo ?? defaultRepo)
+          if (!projectIdDirty.current)
+            setProjectId(r.config?.projectId ?? (r.config ? '' : suggestProjectId(ref)))
         }
       })
       .catch(() => {})
@@ -235,7 +258,13 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
           type="button"
           role="switch"
           aria-checked={enabled}
-          disabled={busy || !repo || !projectId || (!enabled && row.error?.startsWith('不是私有'))}
+          title={!trimmedRepo || !trimmedProjectId ? '请先填写私有汇报仓库和项目标识' : undefined}
+          disabled={
+            busy ||
+            !trimmedRepo ||
+            !trimmedProjectId ||
+            (!enabled && row.error?.startsWith('不是私有'))
+          }
           onClick={() => void submit('bind')}
         >
           {enabled ? '已开启（每天 00:00）' : config ? '已关闭' : '未开启'}
@@ -247,6 +276,7 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
           私有汇报仓库
           <input
             disabled={busy}
+            placeholder="例如：owner/hub-repo"
             value={repo}
             onChange={(e) => {
               repoDirty.current = true
@@ -259,6 +289,7 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
           项目标识
           <input
             disabled={busy}
+            placeholder="例如：cclink-studio（汇报仓里的项目 ID）"
             value={projectId}
             onChange={(e) => {
               projectIdDirty.current = true
@@ -268,6 +299,13 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
           />
         </label>
       </div>
+      <p className="dr-hint">
+        {!trimmedRepo || !trimmedProjectId
+          ? '请先填写私有汇报仓库和项目标识后再开启开关（也可在「项目管理 → 每日汇报 → 批量绑定」一键自动匹配）。'
+          : enabled
+            ? `每天 00:00 自动评估变更并推送至 report/${trimmedProjectId} 分支。`
+            : `项目标识对应汇报仓库里的英文 ID，决定推送分支 report/${trimmedProjectId} 与汇总归属；核对无误后点击右上角开关即可开启。`}
+      </p>
       <Issue row={row} />
       {row.notice && <div>{row.notice}</div>}
       {enabled && !row.owned && (
@@ -321,11 +359,11 @@ export function DailyReports({ initial }: { initial?: string } = {}) {
       version = 0
     const refresh = () => {
       const generation = ++version
-      void call({ action: 'list' })
-        .then((data) => {
+      void Promise.all([call({ action: 'list' }), readHubRepository()])
+        .then(([data, defaultRepo]) => {
           if (!live || version !== generation) return
           setRows(data)
-          setRepo((prev) => prev || data[0]?.config?.repo || '')
+          setRepo((prev) => prev || data[0]?.config?.repo || defaultRepo)
         })
         .catch(() => {
           if (live) setError('读取汇报列表失败')
@@ -403,6 +441,7 @@ export function DailyReports({ initial }: { initial?: string } = {}) {
             私有汇报仓库{' '}
             <input
               disabled={busy}
+              placeholder="例如：owner/hub-repo"
               value={repo}
               onChange={(e) => {
                 setRepo(e.target.value)

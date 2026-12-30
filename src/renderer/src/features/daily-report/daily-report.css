@@ -82,6 +82,12 @@
   color: var(--text-error, #dc5656);
   margin-top: 10px;
 }
+.dr-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
 .dr table {
   width: 100%;
   border-collapse: collapse;
