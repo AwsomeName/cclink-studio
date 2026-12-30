@@ -15,6 +15,7 @@ import { useTabStore } from '../../../stores/tab-store'
 import { UI_DEFAULTS, useUIStore } from '../../../stores/ui-store'
 import { useAppPageStore } from '../../../stores/app-page-store'
 import { useUpdateStore } from '../../../stores/update-store'
+import { activateAssets } from '../../promotion/asset-library'
 import { isStandardProject, useWorkspaceStore } from '../../../stores/workspace-store'
 import type { ActivityPanel } from '../../../types'
 import { newTerminal } from '../../../bootstrap/commands/terminal-navigation'
@@ -231,6 +232,10 @@ export function createShellContextCommands(): Command[] {
         }
         const ui = useUIStore.getState()
         if (panel === 'browser') return toggleBrowserPanel()
+        if (panel === 'promotion-assets') {
+          const ref = useWorkspaceStore.getState().activeWorkspaceRef
+          if (ref.kind !== 'global') return activateAssets(ref)
+        }
         if (ui.activePanel !== panel || !ui.sidebarVisible) ui.setActivePanel(panel)
       },
     },

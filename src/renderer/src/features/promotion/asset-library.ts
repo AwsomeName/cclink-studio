@@ -1,3 +1,5 @@
+import { useBoundTab } from '../agent-conversations/bound-tab-context'
+import { revealChatLayout, showBoundChat } from '../agent-conversations/project-conversations'
 import { remoteAssets } from './remote-commands'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { promotionKey, watchPromotionFiles } from './promotion-store'
@@ -101,12 +103,20 @@ export function goToTopics(ref: ProjectRef, featureId: string) {
 // and compare it with the draft's original hash, never reuse an old IPC result.
 const retainedEdits = new Map<string, { path: string; drafts: Map<string, Draft> }>()
 
+// Explicit navigation only. Restoring a tab or selecting another file must not steal chat.
+export function revealAssetsChat(tabId: string | null) {
+  const tab = useTabStore.getState().getActiveTab()
+  if (tab?.id !== tabId || tab.type !== 'promotion' || tab.promotionStage !== 'assets') return
+  revealChatLayout()
+  showBoundChat()
+  const binding = useBoundTab.getState()
+  if (binding?.tabId === tabId && binding.phase === 'left' && binding.current()) binding.retry()
+}
+
 export function activateAssets(ref: ProjectRef) {
-  const ui = useUIStore.getState()
-  if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
-  ui.showAgentChat()
-  ui.showPanel('promotion-assets', 'user')
+  useUIStore.getState().showPanel('promotion-assets', 'user')
   openPromotionPage(ref, 'assets')
+  revealAssetsChat(useTabStore.getState().activeTabId)
 }
 
 function createLibrary(

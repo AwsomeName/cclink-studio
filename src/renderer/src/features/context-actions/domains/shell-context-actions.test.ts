@@ -70,11 +70,21 @@ describe('shell context commands', () => {
         },
       })
     }
+    if (activityId === 'promotion-assets')
+      useUIStore.setState({ agentPanelMode: 'hidden', agentContentMode: 'list' })
     try {
       await command.action(context)
       await command.action(context)
     } finally {
       useFsStore.setState({ openRecentWorkspace: originalOpen, workspacePath })
+    }
+    if (activityId === 'promotion-assets') {
+      expect(useTabStore.getState().tabs).toHaveLength(1)
+      expect(useTabStore.getState().getActiveTab()?.promotionStage).toBe('assets')
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'right',
+        agentContentMode: 'chat',
+      })
     }
     // 会话列表只在左侧（2026-12-04）：「会话」和其他入口一样打开左侧侧栏。
     expect(useUIStore.getState()).toMatchObject({

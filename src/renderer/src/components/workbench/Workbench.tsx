@@ -27,6 +27,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { AndroidToolbar } from './AndroidToolbar'
 import { BrowserToolbar, usesTwoRowBrowserToolbar } from './BrowserToolbar'
+import { revealAssetsChat } from '../../features/promotion/asset-library'
 import { TabBar, useFoldedTabStrip } from './TabBar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { WorkbenchContent } from './WorkbenchContent'
@@ -662,7 +663,10 @@ export function Workbench({
           tabs={group.tabs}
           detachedTabs={group.side === 'left' ? detachedTabs : []}
           activeTabId={current?.id ?? null}
-          onActivate={activateTab}
+          onActivate={(id) => {
+            activateTab(id)
+            revealAssetsChat(id)
+          }}
           onClose={handleCloseTab}
           onReorder={handleReorder}
           onDetachDragStart={handleDetachDragStart}

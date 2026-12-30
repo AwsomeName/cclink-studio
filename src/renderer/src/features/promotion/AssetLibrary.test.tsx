@@ -25,7 +25,13 @@ import { useProjectNavigationScope } from '../workspace-open/use-project-navigat
 import { promotionPanel } from './promotion-stages'
 import { PromotionSidebar } from './PromotionSidebar'
 import { PromotionInfoTab } from './PromotionInfoTab'
-import { assetProjection, activateAssets, takeTopicSource, topicSourceEvent } from './asset-library'
+import {
+  assetProjection,
+  activateAssets,
+  revealAssetsChat,
+  takeTopicSource,
+  topicSourceEvent,
+} from './asset-library'
 
 vi.mock('../../components/workbench/PdfPreview', () => ({ PdfPreview: () => <div data-pdf /> }))
 const readTextDocument = vi.fn()
@@ -295,6 +301,53 @@ it('keeps Markdown drafts by path, preserves original hashes on conflict and iso
   expect(find('.pa-doc [role=alert]').textContent).toContain('已变化')
   expect(find('.pa-doc .pa-primary').hasAttribute('disabled')).toBe(true)
   await press('取消')
+})
+
+it('reveals chat only on explicit entry and resumes a left binding without rebinding on file clicks', async () => {
+  const ordinary = createProjectConversation(workspace)
+  activateAssets(workspace)
+  const tabId = useTabStore.getState().activeTabId!
+  const hide = () => {
+    useTabStore.getState().setTabLayout(tabId, 'focus')
+    useUIStore.setState({ agentPanelMode: 'hidden', agentContentMode: 'list' })
+  }
+  hide()
+  await mount()
+  await vi.waitFor(() => expect(useBoundTab.getState()?.phase).toBe('ready'))
+  expect(useUIStore.getState().agentPanelMode).toBe('hidden')
+  expect(useTabStore.getState().getActiveTab()?.workbenchLayout).toBe('focus')
+  act(() => useAgentStore.getState().switchConversation(ordinary))
+  expect(useBoundTab.getState()?.phase).toBe('left')
+  await choose('流程.gif')
+  expect(useBoundTab.getState()?.phase).toBe('left')
+  await act(async () => activateAssets(workspace))
+  await vi.waitFor(() => expect(useBoundTab.getState()?.phase).toBe('ready'))
+  expect(useAgentStore.getState().activeConversationId).toBe(useBoundTab.getState()?.conversationId)
+  const check = () => {
+    expect(useUIStore.getState()).toMatchObject({
+      agentPanelMode: 'right',
+      agentContentMode: 'chat',
+    })
+    expect(useTabStore.getState().getActiveTab()?.workbenchLayout).toBe('standard')
+  }
+  check()
+  act(() => {
+    useTabStore
+      .getState()
+      .openTab({
+        type: 'editor',
+        workspaceRef: workspace,
+        title: 'README',
+        filePath: '/project/README',
+        icon: '',
+      })
+    hide()
+  })
+  await act(async () => {
+    useTabStore.getState().activateTab(tabId)
+    revealAssetsChat(tabId)
+  })
+  check()
 })
 
 it('updates the bound header and envelope without rebinding, restores ordinary chat and keeps queued context', async () => {

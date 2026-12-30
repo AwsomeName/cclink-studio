@@ -126,6 +126,12 @@ export function useProjectSessions(workspace: WorkspaceRef, source?: string) {
   return { groups, active, activeId: active?.id ?? '', pending }
 }
 
+export function showBoundChat() {
+  const ui = useUIStore.getState()
+  if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
+  ui.showAgentChat()
+}
+
 export function revealChatLayout(): void {
   const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
   if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')

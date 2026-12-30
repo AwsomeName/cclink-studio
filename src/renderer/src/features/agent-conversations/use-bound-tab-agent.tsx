@@ -22,6 +22,7 @@ import { selectBrowserTabConversationTask } from './browser-task-binding'
 import { useBoundTab, type Binding, type VideoContext } from './bound-tab-context'
 import { isOrdinaryConversation, lastOrdinaryConversation } from './conversation-workspace-state'
 import {
+  showBoundChat,
   belongsToProject,
   createProjectConversation,
   projectConversationGroups,
@@ -82,11 +83,7 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
     const state = useAgentStore.getState()
     const selected = selectedProjectConversation(state, workspace, undefined)
     if (kind) {
-      if (hosting || kind === '视频工程') {
-        const ui = useUIStore.getState()
-        if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
-        ui.showAgentChat()
-      }
+      if (hosting || kind === '视频工程') showBoundChat()
       return
     }
     if (
