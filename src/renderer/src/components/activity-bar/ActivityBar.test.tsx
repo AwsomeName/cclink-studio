@@ -14,6 +14,7 @@ import {
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { useToastStore } from '../common/Toast'
 import { useUIStore, useWorkspaceStore, useTabStore, useCommandStore } from '../../stores'
+import { createShellContextCommands } from '../../features/context-actions/domains/shell-context-actions'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { ProjectSessionsDock } from '../../features/agent-conversations/project-sessions-dock'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
@@ -658,6 +659,52 @@ describe('ActivityBar', () => {
       }
     },
   )
+  it('closes All only on successful activity.open, including repeated mouse and keyboard opens', async () => {
+    const previous = useCommandStore.getState()
+    const menu = useContextMenuStore.getState
+    useCommandStore.getState().registerCommands(createShellContextCommands())
+    try {
+      await act(async () => root.render(<ActivityBar />))
+      const trigger = button('全部')
+      const invoke = async (event: Event, command?: string) => {
+        await act(async () => {
+          popupButton('文件').dispatchEvent(event)
+          const { target } = menu()
+          expect(target).toMatchObject({ kind: 'activity', activityId: 'files' })
+          menu().hide(command ? 'execute' : 'escape')
+          if (command)
+            expect(
+              (
+                await useCommandStore
+                  .getState()
+                  .executeCommand(command, { source: 'context-menu', target: target! })
+              ).ok,
+            ).toBe(true)
+        })
+      }
+      const mouse = () => new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      click(trigger)
+      await invoke(mouse())
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      await invoke(mouse(), 'activity.hideWorkMode')
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      await invoke(mouse(), 'activity.open')
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      click(trigger)
+      await invoke(
+        new KeyboardEvent('keydown', {
+          key: 'F10',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+        'activity.open',
+      )
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      useCommandStore.setState(previous, true)
+    }
+  })
   it('returns keyboard focus to the work mode row after Escape', async () => {
     await act(async () => root.render(<ActivityBar />))
     const trigger = button('全部')

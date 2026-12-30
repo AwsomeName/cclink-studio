@@ -12,6 +12,7 @@ import {
 } from '../common/Icons'
 import { ActivityHomeIcon, ActivityProjectsIcon } from './activity-bar-icons'
 import { ActivityButton } from './activity-entry'
+import { useCommandStore } from '../../stores/command-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
@@ -115,13 +116,24 @@ function Directory({
   const waiting = entries.filter((item) => !item.reason && item.pending?.length)
   const count = (items: Capability[]) =>
     items.reduce((sum, item) => sum + (item.reason ? 0 : (item.waiting ?? 0)), 0)
-  function close() {
+  const close = React.useCallback(() => {
     setLayer(null)
     search('')
     drag(null)
     over(null)
     ;(selecting ? selector : anchor).current?.focus({ preventScroll: true })
-  }
+  }, [selecting])
+  React.useEffect(() => {
+    if (!open) return
+    // Only successful commands update recents, including opening the same activity twice.
+    return useCommandStore.subscribe((state, previous) => {
+      if (
+        state.recentCommandIds !== previous.recentCommandIds &&
+        state.recentCommandIds[0] === 'activity.open'
+      )
+        close()
+    })
+  }, [open, close])
   function trigger(name: 'select' | 'all') {
     const show = () => {
       search('')
