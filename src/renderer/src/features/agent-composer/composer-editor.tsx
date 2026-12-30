@@ -14,6 +14,7 @@ import {
   editorPosition,
   moveCaret,
   readDocument,
+  segments,
 } from './composer-document'
 import {
   composerHandles,
@@ -41,6 +42,69 @@ function interactive(target: EventTarget | null) {
   return (
     target instanceof Element && !!target.closest('button,a,input,select,textarea,[role="button"]')
   )
+}
+
+// Compute both matches independently. Overlap means repeated characters
+// could belong to either side of a concurrent change.
+function matchingEdges(a: string, b: string) {
+  const limit = Math.min(a.length, b.length)
+  let prefix = 0,
+    suffix = 0
+  while (prefix < limit && a[prefix] === b[prefix]) prefix++
+  while (suffix < limit && a.at(-1 - suffix) === b.at(-1 - suffix)) suffix++
+  return { prefix, suffix, limit }
+}
+
+export function mergeComposition(
+  base: string,
+  composed: string,
+  external: string,
+  caretAtStart = base.length,
+) {
+  // Only map body positions. Long paste cards and their delimiters stay
+  // outside the editable range, even when the external body is empty.
+  const incoming = parseMessageParts(external)
+  const { body } = incoming
+  const edit = matchingEdges(base, composed)
+  // In a run of equal characters the selection disambiguates the IME edit.
+  const from = Math.min(edit.prefix, Math.max(caretAtStart, edit.limit - edit.suffix))
+  const tail = Math.min(edit.suffix, edit.limit - from)
+  const to = base.length - tail
+  const inserted = composed.slice(from, composed.length - tail)
+
+  const { prefix, suffix, limit } = matchingEdges(base, body)
+  const delta = body.length - base.length
+  // Both ends must lie in the same unambiguous unchanged span. Otherwise
+  // keep the external text and map only the insertion point.
+  const inPrefix = to <= Math.min(prefix, limit - suffix)
+  const inSuffix = from >= base.length - Math.min(suffix, limit - prefix)
+  const shift = body === base || inPrefix ? 0 : inSuffix ? delta : undefined
+  let start = from <= prefix ? from : Math.max(from + delta, body.length - suffix)
+  let end = start
+  if (
+    to > from &&
+    shift !== undefined &&
+    body.slice(from + shift, to + shift) === base.slice(from, to)
+  ) {
+    start = from + shift
+    end = to + shift
+  }
+
+  let offset = 0
+  for (const segment of segments(incoming)) {
+    if (typeof segment === 'string') {
+      offset += segment.length
+      continue
+    }
+    const edge = offset + referenceAnchor(segment).length
+    if (start > offset && start < edge) start = end = edge
+    else if (start < edge && end > offset) end = start
+    offset = edge
+  }
+  const merged = body === composed ? body : body.slice(0, start) + inserted + body.slice(end)
+  const value = withMessageParts({ ...incoming, body: merged })
+  const caret = start + inserted.length
+  return { before: { value: external, start, end }, after: { value, start: caret, end: caret } }
 }
 
 function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
@@ -85,38 +149,15 @@ function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
               publish(start, 'composition')
               return
             }
-            // Rebase the IME splice, preserving cards and references from the
-            // latest controlled value. An overlapping edit keeps both texts.
-            const base = parts.body
-            const composed = readDocument(view.state.doc).body
-            const incoming = parseMessageParts(external)
-            let left = 0,
-              right = 0
-            while (left < base.length && base[left] === composed[left]) left++
-            while (
-              right < Math.min(base.length, composed.length) - left &&
-              base.at(-1 - right) === composed.at(-1 - right)
+            const { before, after } = mergeComposition(
+              parts.body,
+              readDocument(view.state.doc).body,
+              external,
+              start.start,
             )
-              right++
-            const inserted = composed.slice(left, composed.length - right)
-            const removed = base.slice(left, base.length - right)
-            const pos = incoming.body.startsWith(base.slice(0, left))
-              ? left
-              : moveCaret(base, incoming.body, left)
-            const end = pos + (incoming.body.startsWith(removed, pos) ? removed.length : 0)
-            const body =
-              incoming.body === composed
-                ? composed
-                : incoming.body.slice(0, pos) + inserted + incoming.body.slice(end)
-            const next = withMessageParts({ ...incoming, body })
-            const before = { value: external, start: pos, end }
             undo.record(start, before, 'external')
             apply(before)
-            if (next !== external)
-              commit(
-                { value: next, start: pos + inserted.length, end: pos + inserted.length },
-                'composition',
-              )
+            if (after.value !== external) commit(after, 'composition')
           })
           return false
         },

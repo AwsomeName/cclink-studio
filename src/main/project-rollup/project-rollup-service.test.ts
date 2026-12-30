@@ -3,6 +3,7 @@ import { mkdtemp, realpath, mkdir, rm, writeFile, readFile } from 'node:fs/promi
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { ProjectRollupService } from './project-rollup-service'
+import { RollupStore } from './rollup-store'
 import { FileService } from '../fs/file-service'
 import { projectRollupIpcContracts } from '../../shared/ipc/project-rollup-contract'
 import { hash } from './rollup-document'
@@ -703,4 +704,36 @@ it('accepts one synthesis object wrapped in explanatory sentences', async () => 
     'succeeded',
   )
   expect(await readFile(path, 'utf8')).toContain('更新成功')
+})
+
+it('does not overwrite a completed run when a stale view finishes reading after the job exits', async () => {
+  let resume!: () => void
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  generate.mockImplementationOnce(async () => {
+    await gate
+    return {
+      text: JSON.stringify({ target: null, text: '完成验证' }),
+      engine: { slot: 'agy', ms: 1 },
+      attempts: [],
+    }
+  })
+  const id = await service.run({ source, kind: 'incremental' })
+  await vi.waitFor(() => expect(generate).toHaveBeenCalled())
+  const { store } = await service.context(source)
+  const inProgress = await store.state()
+  expect(inProgress.run?.endedAt).toBeUndefined()
+  const read = vi.spyOn(RollupStore.prototype, 'state').mockImplementationOnce(async () => {
+    resume()
+    expect((await finish(id)).state.run?.state).toBe('succeeded')
+    return inProgress
+  })
+  try {
+    expect((await service.getView({ source })).state.run?.state).toBe('succeeded')
+    expect((await store.state()).run?.state).toBe('succeeded')
+  } finally {
+    resume()
+    read.mockRestore()
+  }
 })

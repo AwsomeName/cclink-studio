@@ -105,9 +105,13 @@ export class ProjectRollupService {
     return { key, store, workspace, source, local, today, timezone, docs, check }
   }
   private async recover(c: Context) {
+    const revision = this.revision
     const state = await c.store.state()
     const run = state.run
     if (run && !run.endedAt && !this.jobs.has(c.key)) {
+      // A job can finish after the file was read but before this continuation.
+      // Its completion notification invalidates the in-flight snapshot.
+      if (revision !== this.revision) return c.store.state()
       run.state = 'failed'
       run.endedAt = Date.now()
       run.reason = { code: 'interrupted', message: '应用退出', next: 'retry' }
