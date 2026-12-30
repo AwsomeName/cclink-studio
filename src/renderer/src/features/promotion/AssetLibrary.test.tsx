@@ -834,3 +834,71 @@ it('uses an information card and native open for oversized text, with no reads o
   }
   expect(readTextDocument).not.toHaveBeenCalled()
 })
+
+it('refreshes same-size remote PDFs without mtime but preserves live audio and video', async () => {
+  const ref = {
+    kind: 'remote',
+    transport: 'codexhost',
+    path: '/project',
+    endpointId: 'host',
+    workspaceId: 'project',
+  } as const
+  useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+  const closeMedia = vi.fn(async () => {})
+  const preview = vi.fn(async ({ path }: { path: string }) => ({
+    success: true,
+    value: path.endsWith('.pdf')
+      ? { kind: 'pdf', path, fileName: '分镜.pdf', content: new Uint8Array(1) }
+      : {
+          kind: 'stream',
+          mediaKind: path.endsWith('.mp4') ? 'video' : 'audio',
+          url: 'stream',
+          id: path,
+        },
+  }))
+  Object.assign(window.cclinkStudio, {
+    remote: {
+      closeMedia,
+      preview,
+      getStatus: async () => ({ state: 'online', capabilities: { file: { read: true } } }),
+      listFileTree: async ({ path }: { path: string }) => ({
+        success: true,
+        tree: {
+          path,
+          type: 'directory',
+          children: (path === ref.path ? ['宣发素材库'] : ['分镜.pdf', '录音.mp3', '样片.mp4']).map(
+            (name) => ({
+              name,
+              path: path + '/' + name,
+              type: path === ref.path ? 'directory' : 'file',
+              size: 123,
+            }),
+          ),
+        },
+      }),
+    },
+  })
+  const refresh = async () =>
+    act(async () => {
+      await assetProjection.getStore(ref).getState().run({ action: 'scan' }, true)
+    })
+  await mount()
+  await choose('分镜.pdf')
+  expect(find('[data-pdf]')).toBeTruthy()
+  await refresh()
+  expect(preview).toHaveBeenCalledTimes(2)
+  for (const [name, selector] of [
+    ['录音.mp3', 'audio'],
+    ['样片.mp4', 'video'],
+  ]) {
+    await choose(name)
+    const media = find(selector)
+    expect(media).toBeTruthy()
+    closeMedia.mockClear()
+    preview.mockClear()
+    await refresh()
+    expect(find(selector)).toBe(media)
+    expect(preview).not.toHaveBeenCalled()
+    expect(closeMedia).not.toHaveBeenCalled()
+  }
+})

@@ -259,12 +259,13 @@ function createLibrary(
               )?.path
             if (imported) preferred = imported
           }
-          // Remote marks can keep their original revision. Without an mtime, re-read
-          // text on refresh even if its byte count did not change.
-          const unversionedText =
+          // Size alone cannot identify changes. Keep live audio/video streams mounted.
+          const unversionedPreview =
             ref.kind === 'remote' &&
-            file?.lastModified === undefined &&
-            (file?.kind === 'text' || file?.kind === 'markdown')
+            file &&
+            file.lastModified === undefined &&
+            file.kind !== 'audio' &&
+            file.kind !== 'video'
           set({
             library,
             missing,
@@ -275,7 +276,7 @@ function createLibrary(
               missing[0],
             scanError: result.warnings.join('\n'),
             refreshId:
-              unversionedText || (!automatic && command.action === 'scan')
+              unversionedPreview || (!automatic && command.action === 'scan')
                 ? refreshId + 1
                 : refreshId,
           })
