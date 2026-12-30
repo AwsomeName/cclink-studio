@@ -1,6 +1,6 @@
 # 上下文操作区域库存
 
-> 状态：M5 事实源。日期：2026-12-27。
+> 状态：M5 事实源。日期：2026-12-30。
 
 ## 结论
 
@@ -8,11 +8,11 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 当前维护门禁统计：
 
-- Renderer context-menu owner：34 个组件、Hook 或测试文件（含 1 个仅隔离右键冒泡的控件文件与 1 个测试文件）。
+- Renderer context-menu owner：35 个组件、Hook 或测试文件（含 1 个仅隔离右键冒泡的控件文件与 1 个测试文件）。
 - 主进程原生菜单适配器 owner：1 个文件（`src/main/browser/browser-context-menu.ts`，同时负责 Browser 网页、主/辅窗口普通文本输入控件标准编辑兜底及沙箱子帧/个人视图图片复制）。
 - 门禁的 `native=2` 统计两处 `Menu.buildFromTemplate` 所在文件。除原生右键适配器外，macOS 系统菜单栏由 `src/main/runtime/mac-command-menu.ts` 装配，只通过白名单调用现有命令，不提供右键菜单或弹出菜单。
 - ContextMenu Store owner：1 个。
-- 结构化 `ContextTarget`：29 种，全部有 contribution 覆盖。
+- 结构化 `ContextTarget`：30 种，全部有 contribution 覆盖。
 
 `pnpm verify:context-actions` 使用 TypeScript AST 校验 owner 文件；catalog 单元测试校验 command/contribution 唯一性、owner、分组、顺序和 target 覆盖。新增区域必须同时更新本库存和源码门禁。
 
@@ -24,6 +24,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | Studio 顶栏设置 | `activity` | `App.tsx` | 设置入口复用统一菜单和键盘触发，执行既有设置命令 |
 | Activity Bar  | `activity`    | `activity-entry.tsx` | 打开区域、显示或隐藏工作模式入口、Sidebar 布局 |
 | Sidebar 容器  | `sidebar`     | `Sidebar.tsx`      | 创建、刷新、宽度、隐藏                                                                   |
+| 前端托管列表 | `frontend-page` | `FrontendPages.tsx` | 右键、键盘和行操作按钮共用统一菜单，执行前核对工作区、代次和当前行可用操作 |
 | 本机文件夹标签 | `local-entry` | `FolderBrowserTab.tsx` | 复用统一菜单与本机打开入口，提供打开、定位、复制路径和选择项目目录 |
 | 文件树        | `file`        | `FileTree.tsx`     | 文件领域命令；复制/粘贴、重命名、删除等副作用由 FS owner 执行，作用域由 workspace 再校验 |
 | Workbench Tab | `tab`         | `TabBar.tsx`       | 发送到会话（当前、其他、新建）、从会话移除、重命名、固定/解除固定、复制页面、本地文件绝对/相对路径、批量关闭（保留固定标签）和关闭                                  |
