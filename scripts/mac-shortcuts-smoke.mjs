@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { composerValue, fillComposer } from './lib/agent-composer.mjs'
 import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -164,22 +165,27 @@ async function checkComposerSelectAll() {
   await page.locator('.app-topbar-new').click()
   const input = page.getByRole('textbox', { name: '对话消息', exact: true })
   const draft = '第一行草稿\nSecond line 👋'
-  await input.fill(draft)
-  await input.evaluate((el) => el.setSelectionRange(2, 2))
+  await fillComposer(input, draft)
+  await input.press('ArrowLeft')
+  assert.equal(await input.evaluate(() => window.getSelection()?.isCollapsed), true)
   await nativeSelectAll()
   await page.waitForFunction(
     (draft) => {
       const el = document.activeElement
+      const selection = window.getSelection()
       return (
-        el instanceof HTMLTextAreaElement &&
-        el.value.slice(el.selectionStart, el.selectionEnd) === draft
+        el?.matches('.agent-input') &&
+        selection?.rangeCount === 1 &&
+        el.contains(selection.anchorNode) &&
+        el.contains(selection.focusNode) &&
+        selection.getRangeAt(0).cloneContents().textContent === draft
       )
     },
     draft,
     { timeout: 3000 },
   )
   await page.keyboard.insertText('替换草稿')
-  assert.equal(await input.inputValue(), '替换草稿')
+  assert.equal(await composerValue(input), '替换草稿')
   await input.fill('')
   console.log('PASS native Cmd+A selects and replaces the entire conversation draft')
 }
@@ -414,14 +420,14 @@ try {
       .getAttribute('data-agent-command-conversation')
   const composerInput = page.getByRole('textbox', { name: '对话消息', exact: true })
   await press('Meta+KeyN')
-  await focused('textarea[aria-label="对话消息"]')
+  await focused('.agent-input[aria-label="对话消息"]')
   const first = await conversation()
   assert.ok(first)
   await composerInput.fill('unsent draft')
   await press('Meta+KeyN')
   await waitFor(async () => (await conversation()) !== first, 'second conversation')
-  await focused('textarea[aria-label="对话消息"]')
-  assert.equal(await composerInput.inputValue(), '')
+  await focused('.agent-input[aria-label="对话消息"]')
+  assert.equal(await composerValue(composerInput), '')
   assert.equal(await drafts.count(), 1)
   const second = await conversation()
   await page.locator('.tab-title', { hasText: 'original.md' }).first().click()

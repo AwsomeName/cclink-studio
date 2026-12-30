@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { composerPlaceholder, composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -96,7 +97,7 @@ try {
     { ref, real },
   )
   const panel = page.locator('[data-agent-panel-runtime="remote"]').first()
-  const input = panel.locator('textarea')
+  const input = panel.locator('.agent-input')
   const queue = panel.getByRole('region', { name: '待发送消息' })
   const inputTop = () => input.evaluate((node) => node.getBoundingClientRect().top)
   const sendDirect = async (text, screenshotName) => {
@@ -114,9 +115,9 @@ try {
         0,
         'The current direct submission must never be a waiting item',
       )
-      assert.equal(await input.getAttribute('placeholder'), '正在发送当前消息…')
+      assert.equal(await composerPlaceholder(input), '正在发送当前消息…')
       assert.equal(await inputTop(), before, 'Waiting for a receipt moved the composer')
-      assert.equal(await input.inputValue(), '')
+      assert.equal(await composerValue(input), '')
       const row = panel.locator('.agent-message.user').filter({ hasText: text })
       await row.waitFor({ state: 'visible' })
       assert.match(await row.innerText(), /发送中/)
@@ -245,9 +246,9 @@ try {
       await queueFixture('complete', '检查窄屏布局')
       await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
       await panel.locator('.agent-prompt-suggestion').waitFor({ timeout: 5000 })
-      assert.equal(await input.inputValue(), '')
+      assert.equal(await composerValue(input), '')
       await input.press(mode === 'right' ? 'Enter' : 'Tab')
-      assert.equal(await input.inputValue(), '检查窄屏布局')
+      assert.equal(await composerValue(input), '检查窄屏布局')
       assert.equal(await queueFixture('count'), sentBeforeFailure + 2)
       await input.fill('')
     }
@@ -290,10 +291,10 @@ try {
         true,
       )
       if (mode === 'right') {
-        assert.equal(await input.inputValue(), text)
+        assert.equal(await composerValue(input), text)
         await queueFixture('confirmAnswer', false)
         await card.getByText('夹具：回复未确认，请重试', { exact: true }).waitFor()
-        assert.equal(await input.inputValue(), text)
+        assert.equal(await composerValue(input), text)
         await panel.getByRole('button', { name: '直接回复', exact: true }).click()
       } else {
         assert.equal(await queue.locator('li').count(), 1)
@@ -312,7 +313,7 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll('.agent-message-queue li').length === 0,
       )
-      assert.equal(await input.inputValue(), '')
+      assert.equal(await composerValue(input), '')
       assert.equal(await queueFixture('count'), sentBeforeReply)
       assert.deepEqual(await queueFixture('answers'), { market: text, breadth: text })
       assert.equal(await card.getByLabel('大盘链').inputValue(), '')
@@ -330,7 +331,7 @@ try {
     await input.fill('第五条待修改')
     await input.press('Enter')
     await queue.getByRole('button', { name: '编辑', exact: true }).last().click()
-    assert.equal(await input.inputValue(), '第五条待修改')
+    assert.equal(await composerValue(input), '第五条待修改')
     await input.fill('第五条修改后')
     await input.press('Enter')
     await panel.getByRole('button', { name: '停止', exact: true }).click()
