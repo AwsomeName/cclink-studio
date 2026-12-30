@@ -165,10 +165,23 @@ it.skipIf(process.platform === 'win32')(
   async () => {
     const dir = folder()
     const runId = 'completed'
+    const receipt = Buffer.from(
+      JSON.stringify({
+        ...config,
+        runId,
+        reportDate: '2026-12-30',
+        reportedAt: '2026-12-30T12:00:00Z',
+      }),
+    )
+    const response = {
+      encoding: 'base64',
+      size: receipt.length,
+      content: receipt.toString('base64'),
+    }
     writeFileSync(
       join(dir, 'gh'),
       `#!/bin/sh
- echo '${JSON.stringify({ ...config, runId, reportDate: '2026-12-30', reportedAt: '2026-12-30T12:00:00Z' })}'
+ echo '${JSON.stringify(response)}'
  `,
       { mode: 0o700 },
     )
