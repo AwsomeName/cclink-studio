@@ -43,6 +43,8 @@ const first = '01-会话'
 const second = '02-远程'
 const promotionAssets = vi.fn()
 const showOpenDialog = vi.fn()
+const showMessageBox = vi.fn()
+const sidebarRender = vi.fn()
 const renderFile = vi.fn()
 const copy = vi.fn()
 function library(folder = first): PromotionLibrary {
@@ -107,7 +109,9 @@ function Shell() {
   return (
     <>
       {claim?.(<span>输入</span>)}
-      <PromotionSidebar stage={stage ?? 'assets'} />
+      <React.Profiler id="sidebar" onRender={sidebarRender}>
+        <PromotionSidebar stage={stage ?? 'assets'} />
+      </React.Profiler>
       {projectRef && tab?.type === 'promotion' && tab.workspaceRef === projectRef && (
         <PromotionInfoTab tabId={tab.id} stage={tab.promotionStage} />
       )}
@@ -156,6 +160,7 @@ beforeEach(() => {
         : { success: true, warnings: [] },
     )
   showOpenDialog.mockReset()
+  showMessageBox.mockReset()
   renderFile.mockReset().mockImplementation(async (path: string) => {
     const fileName = path.split('/').at(-1)
     if (path.endsWith('pdf')) return { kind: 'pdf', fileName, path, content: new Uint8Array(1) }
@@ -188,7 +193,7 @@ beforeEach(() => {
       pathForFile: () => '/drag/a.md',
       openPath: vi.fn(async () => {}),
     },
-    dialog: { showOpenDialog },
+    dialog: { showOpenDialog, showMessageBox },
   })
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true })
   document.body.append(container)
@@ -332,15 +337,13 @@ it('reveals chat only on explicit entry and resumes a left binding without rebin
   }
   check()
   act(() => {
-    useTabStore
-      .getState()
-      .openTab({
-        type: 'editor',
-        workspaceRef: workspace,
-        title: 'README',
-        filePath: '/project/README',
-        icon: '',
-      })
+    useTabStore.getState().openTab({
+      type: 'editor',
+      workspaceRef: workspace,
+      title: 'README',
+      filePath: '/project/README',
+      icon: '',
+    })
     hide()
   })
   await act(async () => {
@@ -608,3 +611,136 @@ it.each([false, true])(
     expect(writing.mock.calls.every(([input]) => input.command.action === 'scan')).toBe(true)
   },
 )
+
+const rescan = async () =>
+  act(async () => {
+    await assetProjection.getStore(workspace).getState().run({ action: 'scan' }, true)
+  })
+const beginDraft = async () => {
+  await mount()
+  await choose('文档.md')
+  await press('编辑')
+  await fill('.pa-doc textarea', '不能丢')
+}
+function withoutDocument() {
+  const data = library()
+  data.files = data.files!.filter((f) => f.name !== '文档.md')
+  return response(data)
+}
+
+it('warns before trash and clears the draft only after a confirmed main-process deletion', async () => {
+  await beginDraft()
+  showMessageBox.mockResolvedValueOnce({ response: 0 })
+  await press('删除')
+  expect(showMessageBox).toHaveBeenCalledWith(
+    expect.objectContaining({ detail: expect.stringContaining('未保存内容') }),
+  )
+  expect(promotionAssets).toHaveBeenCalledTimes(1)
+  expect(draft().value).toBe('不能丢')
+  showMessageBox.mockResolvedValue({ response: 1 })
+  promotionAssets
+    .mockResolvedValueOnce({ success: true, warnings: [], trashed: false })
+    .mockResolvedValueOnce(withoutDocument())
+  await press('删除')
+  expect(find('.pa-doc pre').textContent).toBe('不能丢')
+  await rescan()
+  expect(draft().value).toBe('不能丢')
+  promotionAssets
+    .mockResolvedValueOnce({ success: true, warnings: [], trashed: true })
+    .mockResolvedValueOnce(withoutDocument())
+  await press('删除')
+  expect(assetProjection.getStore(workspace).getState().drafts.size).toBe(0)
+  expect(find('.pa-side').textContent).not.toContain('文档.md')
+})
+
+it('keeps a detached draft reachable after rename and lets the user copy and discard without writing', async () => {
+  await beginDraft()
+  const renamed = withoutDocument()
+  renamed.library.files!.push({
+    ...library().files![5],
+    name: '新名.md',
+    path: '/project/宣发素材库/新名.md',
+  })
+  promotionAssets.mockResolvedValueOnce(renamed)
+  await rescan()
+  await choose('新名.md')
+  expect(draft()).toBeNull()
+  await choose('文档.md')
+  expect(find('.pa-side').textContent).toContain('原文件已不存在')
+  expect(find('.pa-delete').hasAttribute('disabled')).toBe(true)
+  await press('复制草稿')
+  expect(copy).toHaveBeenCalledWith('不能丢')
+  await press('放弃草稿')
+  expect(find('.pa-side').textContent).not.toContain('文档.md')
+  expect(promotionAssets.mock.calls.every(([i]) => i.command.action === 'scan')).toBe(true)
+})
+
+function pauseScan() {
+  let finish!: (value: ReturnType<typeof response>) => void
+  promotionAssets.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  return async () => act(async () => finish(response(library())))
+}
+it('queues save behind a scan without blocking typing or re-rendering the sidebar and retains failures on rescan', async () => {
+  await beginDraft()
+  const release = pauseScan()
+  await act(async () => {
+    void assetProjection.getStore(workspace).getState().run({ action: 'scan' }, true)
+  })
+  expect(draft().disabled).toBe(false)
+  sidebarRender.mockClear()
+  await fill('.pa-doc textarea', '新草稿')
+  expect(sidebarRender).not.toHaveBeenCalled()
+  promotionAssets.mockResolvedValueOnce({ success: false, error: { message: '写入失败' } })
+  await press('保存文档')
+  expect(promotionAssets).toHaveBeenCalledTimes(2)
+  await release()
+  expect(promotionAssets.mock.calls[2][0].command).toMatchObject({
+    action: 'save',
+    content: '新草稿',
+  })
+  await rescan()
+  expect(find('.pa-main').textContent).toContain('写入失败')
+  expect(draft().value).toBe('新草稿')
+  await press('取消')
+})
+
+it('queues picker results and selects the actual copy instead of a concurrent addition', async () => {
+  await mount()
+  await choose('流程.gif')
+  const release = pauseScan()
+  await act(async () => {
+    void assetProjection.getStore(workspace).getState().run({ action: 'scan' }, true)
+  })
+  const data = library()
+  const path = '/project/宣发素材库/文档 副本.md'
+  data.files!.push(
+    { ...data.files![5], name: '先到.md', path: '/project/宣发素材库/先到.md' },
+    { ...data.files![5], name: '文档 副本.md', path },
+  )
+  showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/other/文档.md'] })
+  promotionAssets
+    .mockResolvedValueOnce({ success: true, warnings: [], importedPaths: [path] })
+    .mockResolvedValueOnce(response(data))
+  await click('.pa-side [aria-label="导入素材文件"]')
+  expect(promotionAssets).toHaveBeenCalledTimes(2)
+  await release()
+  expect(promotionAssets.mock.calls[2][0].command.action).toBe('import')
+  expect(find('.pa-path').textContent).toContain('文档 副本.md')
+})
+
+it('rescans when all observers disappear and remount before the prior scan completes', async () => {
+  const release = pauseScan()
+  await mount()
+  await act(async () => root.render(null))
+  promotionAssets.mockResolvedValueOnce(withoutDocument())
+  await mount()
+  await release()
+  expect(promotionAssets).toHaveBeenCalledTimes(2)
+  expect(find('.pa-side').textContent).toContain('流程.gif')
+  expect(find('.pa-side').textContent).not.toContain('文档.md')
+})

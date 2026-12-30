@@ -1,3 +1,4 @@
+import { confirmTrashDrafts } from '../../../utils/confirm-trash-drafts'
 import { openVideo } from '../../media-production/video-navigation'
 import { suggestWorkFor } from '../../work-task/work-modes'
 import type { AgentMountedResource } from '../../../types'
@@ -179,21 +180,11 @@ async function confirmTrashedDrafts(paths: string[]): Promise<DiscardedDrafts | 
   const dirty = editors.filter(([, file]) => file.dirty)
   const discarded: DiscardedDrafts = new Map()
   if (!dirty.length) return discarded
-  const { response } = await window.cclinkStudio.dialog.showMessageBox({
-    type: 'warning',
-    title: '未保存的修改',
-    message: '有 ' + dirty.length + ' 个文件尚未保存，如何处理？',
-    detail:
-      '废纸篓只能恢复已保存的内容。放弃修改会丢失以下文件的未保存内容。\n' +
-      dirty
-        .map(([path]) => path)
-        .join('\n')
-        .slice(0, 60000),
-    buttons: ['取消', '保存后移到废纸篓', '放弃修改并移到废纸篓'],
-    defaultId: 0,
-    cancelId: 0,
-  })
-  if (response !== 1 && response !== 2) return null
+  const response = await confirmTrashDrafts(
+    dirty.map(([path]) => path),
+    true,
+  )
+  if (response === 'cancel') return null
   for (const [path, file] of dirty) {
     const editor = useEditorStore.getState()
     const current = editor.files[path]
@@ -205,7 +196,7 @@ async function confirmTrashedDrafts(paths: string[]): Promise<DiscardedDrafts | 
     ) {
       throw new Error('文件状态已变化，请重新确认删除')
     }
-    if (response === 2) discarded.set(path, file)
+    if (response === 'discard') discarded.set(path, file)
     else if (current.dirty && (await editor.saveFile(path)) !== 'saved')
       throw new Error('未能保存 ' + path + '，已取消删除')
   }

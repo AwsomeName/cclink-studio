@@ -1,3 +1,5 @@
+import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { Fragment, useState } from 'react'
 import type { ProjectRef } from '@shared/workspace-ref'
 import { assetNameSchema, libraryPath, type LibraryFile } from '@shared/promotion-assets'
@@ -11,7 +13,7 @@ import {
   IconRefresh,
 } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
-import { activateAssets, filters, useAssetLibrary } from './asset-library'
+import { activateAssets, filters, useAssetLibraryStore } from './asset-library'
 import './asset-library.css'
 
 export function NewAssetFolder({
@@ -21,7 +23,9 @@ export function NewAssetFolder({
   workspaceRef: ProjectRef
   onClose: () => void
 }) {
-  const { busy, run } = useAssetLibrary(workspaceRef)
+  const store = useAssetLibraryStore(workspaceRef)
+  const busy = useStore(store, (s) => s.busy)
+  const run = store.getState().run
   const [name, setName] = useState('')
   const valid = assetNameSchema.safeParse(name.trim()).success
   return (
@@ -30,7 +34,8 @@ export function NewAssetFolder({
       onSubmit={async (event) => {
         event.preventDefault()
         if (!valid || busy || workspaceRef.kind === 'remote') return
-        activateAssets(workspaceRef)
+        if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets')
+          activateAssets(workspaceRef)
         if (await run({ action: 'create', folder: name.trim() })) onClose()
       }}
     >
@@ -55,7 +60,23 @@ export function NewAssetFolder({
   )
 }
 export function AssetSidebar({ workspaceRef }: { workspaceRef: ProjectRef }) {
-  const { library, busy, error, drafts, file, run, select, pick } = useAssetLibrary(workspaceRef)
+  const store = useAssetLibraryStore(workspaceRef)
+  const { library, busy, error, scanError, file, missing } = useStore(
+    store,
+    useShallow(({ library, busy, error, scanError, file, missing }) => ({
+      library,
+      busy,
+      error,
+      scanError,
+      file,
+      missing,
+    })),
+  )
+  const drafts = useStore(
+    store,
+    useShallow((s) => new Set(s.drafts.keys())),
+  )
+  const { run, select, pick } = store.getState()
   const active = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.promotionStage === 'assets',
   )
@@ -64,6 +85,7 @@ export function AssetSidebar({ workspaceRef }: { workspaceRef: ProjectRef }) {
   const [collapsed, setCollapsed] = useState(new Set<string>())
   const remote = workspaceRef.kind === 'remote'
   const search = query.trim().toLowerCase()
+  const detached = missing.filter((item) => libraryPath(item).toLowerCase().includes(search))
   const groups = new Map<string, LibraryFile[]>()
   for (const item of library?.files ?? []) {
     if (![item.folder, item.name].join('/').toLowerCase().includes(search)) continue
@@ -126,9 +148,9 @@ export function AssetSidebar({ workspaceRef }: { workspaceRef: ProjectRef }) {
         <NewAssetFolder workspaceRef={workspaceRef} onClose={() => setCreating(false)} />
       )}
       {remote && <small>远程项目 · 素材库只读</small>}
-      {error && (
+      {(error || scanError) && (
         <div className="pa-warning" role="alert">
-          {error}
+          {[error, scanError].filter(Boolean).join('\n')}
         </div>
       )}
       {library?.folders.map(({ name }) => {
@@ -172,7 +194,13 @@ export function AssetSidebar({ workspaceRef }: { workspaceRef: ProjectRef }) {
         )
       })}
       {groups.get('')?.map(row)}
-      {search && !groups.size && <small>没有匹配的文件</small>}
+      {detached.map((item) => (
+        <Fragment key={item.path}>
+          <small>原文件已不存在或无法读取</small>
+          {row(item)}
+        </Fragment>
+      ))}
+      {search && !groups.size && !detached.length && <small>没有匹配的文件</small>}
     </section>
   )
 }

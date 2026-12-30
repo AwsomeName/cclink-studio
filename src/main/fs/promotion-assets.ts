@@ -200,7 +200,7 @@ export async function runPromotionAssets(
         const paths = [...new Set(cmd.paths)]
         const copies = await fs.importPickedFiles(workspacePath, target, paths)
         warnings.push(...copies.errors)
-        return
+        return { importedPaths: copies.copied.map((copy) => copy.destinationPath) }
       }
       const verify = async () => {
         const asset = await inspect(folder, cmd.name)
@@ -209,11 +209,11 @@ export async function runPromotionAssets(
       }
       await verify()
       if (cmd.action === 'trash') {
-        if (!(await confirmTrash(relativeAssetPath(cmd)))) return
+        if (!(await confirmTrash(relativeAssetPath(cmd)))) return { trashed: false }
         const targetPath = await verify()
         current()
         await fs.trashPath({ workspacePath, targetPath })
-        return
+        return { trashed: true }
       }
       const meta = await metadata(folder).catch(() => {
         throw Error(metadataProblem)
@@ -234,9 +234,9 @@ export async function runPromotionAssets(
       current()
       return { success: true, library, warnings }
     }
-    await withFeatureLock(join(root, ASSET_LIBRARY), () => mutate(command))
+    const outcome = await withFeatureLock(join(root, ASSET_LIBRARY), () => mutate(command))
     current()
-    return { success: true, warnings }
+    return { success: true, warnings, ...outcome }
   } catch (error) {
     return {
       success: false,

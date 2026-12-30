@@ -18,6 +18,8 @@ import {
   FilePreviewSurface,
   type FilePresentation,
 } from '../../components/workbench/FilePreview'
+import { copyTextToClipboard } from '../../utils/clipboard'
+import { useToastStore } from '../../components/common/Toast'
 import { SourceTextArea } from '../../components/workbench/source-text-surface'
 import { remoteFileSource, loadRemoteImage } from '../cclink-remote/remote-file-source'
 import { ReadonlyMarkdownDocument } from '../markdown/markdown-document-view'
@@ -42,6 +44,7 @@ function DocumentView({
   const [source, setSource] = useState(false)
   const { path, folder, name } = file
   const draft = state.drafts.get(path)
+  const writing = state.writingPath === path
   const conflict = !!draft && hash !== draft.expectedHash
   const resources = useMemo(() => {
     const store = assetProjection.getStore(workspace)
@@ -75,7 +78,13 @@ function DocumentView({
   }, [workspace, path])
   const save = () => {
     if (draft && !state.busy && !conflict)
-      void state.run({ action: 'save', folder, name, ...draft })
+      void state.run({
+        action: 'save',
+        folder,
+        name,
+        content: draft.content,
+        expectedHash: draft.expectedHash,
+      })
   }
   if (draft)
     return (
@@ -83,7 +92,7 @@ function DocumentView({
         <SourceTextArea
           aria-label={name}
           value={draft.content}
-          disabled={state.busy}
+          disabled={writing}
           onChange={(e) => state.edit(path, { ...draft, content: e.target.value })}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -100,7 +109,7 @@ function DocumentView({
         )}
         <div className="pa-actions">
           <span>Markdown · 未保存</span>
-          <button disabled={state.busy} onClick={() => state.edit(path)}>
+          <button disabled={writing} onClick={() => state.edit(path)}>
             取消
           </button>
           <button className="pa-primary" disabled={state.busy || conflict} onClick={save}>
@@ -115,7 +124,10 @@ function DocumentView({
       <div className="pa-actions">
         <button onClick={() => setSource(!source)}>{source ? '预览' : '源码'}</button>
         {hash && workspace.kind === 'local' && fileExtension(name) === '.md' && (
-          <button onClick={() => state.edit(path, { content: text, expectedHash: hash })}>
+          <button
+            disabled={writing}
+            onClick={() => state.edit(path, { file, content: text, expectedHash: hash })}
+          >
             编辑
           </button>
         )}
@@ -131,6 +143,41 @@ function DocumentView({
           renderToolbar={() => null}
         />
       )}
+    </div>
+  )
+}
+
+function DetachedDraft({
+  file,
+  state,
+  reason,
+}: {
+  file: LibraryFile
+  state: Library
+  reason: string
+}) {
+  const content = state.drafts.get(file.path)!.content
+  return (
+    <div className="pa-doc">
+      <div role="alert" className="pa-warning">
+        {reason}。草稿仅保留在本次运行中，请先复制。
+      </div>
+      <SourceTextArea readOnly aria-label={file.name} value={content} />
+      <div className="pa-actions">
+        <button
+          onClick={() =>
+            void copyTextToClipboard(content).then(
+              () => useToastStore.getState().show('已复制草稿', 'success'),
+              () => useToastStore.getState().show('复制失败，请手动复制草稿', 'error'),
+            )
+          }
+        >
+          复制草稿
+        </button>
+        <button disabled={state.writingPath === file.path} onClick={() => state.edit(file.path)}>
+          放弃草稿
+        </button>
+      </div>
     </div>
   )
 }
@@ -204,6 +251,7 @@ function Preview(props: ViewerProps) {
         {error && <div role="alert">{error}</div>}
       </div>
     )
+  if (error && props.state.drafts.has(path)) return <DetachedDraft {...props} reason={error} />
   if (error)
     return (
       <div role="alert" className="pa-warning">
@@ -283,13 +331,14 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
     contextHeader: AssetContextHeader,
   })
   const disabled = remote || busy
-  const kind = file?.folder && assetKind(file.name)
+  const missing = !!file && state.missing.includes(file)
+  const kind = !missing && file?.folder && assetKind(file.name)
   const target = file && { folder: file.folder, name: file.name, revision: file.revision }
   return (
     <main
       className="pa-main"
       aria-label="素材查看器"
-      aria-busy={busy}
+      aria-busy={busy || state.scanning}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -309,9 +358,9 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
       {remote && (
         <div className="pa-notice">远程项目只读，可查看素材与复制路径。写操作已禁用。</div>
       )}
-      {state.error && (
+      {(state.error || state.scanError) && (
         <div role="alert" className="pa-warning">
-          {state.error}
+          {[state.error, state.scanError].filter(Boolean).join('\n')}
         </div>
       )}
       {file && target ? (
@@ -343,7 +392,7 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
                   去写稿
                 </button>
               )}
-              {file.folder && (kind || file.name === FEATURE_DOCUMENT) && (
+              {!missing && file.folder && (kind || file.name === FEATURE_DOCUMENT) && (
                 <button
                   disabled={busy || state.drafts.has(file.path)}
                   onClick={() => goToTopics(workspace, file.folder)}
@@ -352,14 +401,14 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
                 </button>
               )}
               <button
-                disabled={disabled || !!file.metadataError}
+                disabled={disabled || missing || !!file.metadataError}
                 onClick={() => void run({ action: 'mark', ...target, outdated: !file.outdated })}
               >
                 {file.outdated ? '取消过期标记' : '标需重录'}
               </button>
               <button
                 className="pa-delete"
-                disabled={disabled}
+                disabled={disabled || missing}
                 onClick={() => void run({ action: 'trash', ...target })}
               >
                 删除
@@ -367,15 +416,19 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
             </div>
           </header>
           <div className="pa-stage">
-            <Preview
-              key={JSON.stringify([file.path, file.revision])}
-              {...{ workspace, file, state, tabId }}
-            />
+            {missing ? (
+              <DetachedDraft file={file} state={state} reason="原文件已不存在或无法读取" />
+            ) : (
+              <Preview
+                key={JSON.stringify([file.path, file.revision])}
+                {...{ workspace, file, state, tabId }}
+              />
+            )}
           </div>
         </>
       ) : (
         <div className="pa-empty">
-          <strong>{busy ? '正在读取素材库…' : '素材库已就位'}</strong>
+          <strong>{state.scanning ? '正在读取素材库…' : '素材库已就位'}</strong>
           <p>
             {remote
               ? '远程目录中暂无素材'

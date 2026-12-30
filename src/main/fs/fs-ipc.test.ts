@@ -268,7 +268,11 @@ describe('registerFsIpc directory watcher lifecycle', () => {
       })
       await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' })
       await pick()
-      await expect(importInB()).resolves.toEqual({ success: true, warnings: [] })
+      await expect(importInB()).resolves.toEqual({
+        success: true,
+        warnings: [],
+        importedPaths: [target],
+      })
       expect(await readFile(target, 'utf8')).toBe('chosen')
     } finally {
       await rm(temp, { recursive: true, force: true })

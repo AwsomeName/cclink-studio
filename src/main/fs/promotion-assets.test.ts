@@ -153,10 +153,18 @@ it('copies only native selections, keeps duplicate sources intact and recognizes
   expect(await run({ ...input, paths: [join(temp, 'other.txt')] })).toMatchObject({
     success: false,
   })
-  expect(await run(input)).toEqual({ success: true, warnings: [] })
+  expect(await run(input)).toEqual({
+    success: true,
+    warnings: [],
+    importedPaths: names.map((name) => join(dir, name)),
+  })
   expect((await scan()).folders).toEqual([{ name: folder, counts: { image: 5, gif: 1, video: 3 } }])
   await writeFile(paths[0], 'updated')
-  expect(await run({ ...input, paths: [paths[0]] })).toEqual({ success: true, warnings: [] })
+  expect(await run({ ...input, paths: [paths[0]] })).toEqual({
+    success: true,
+    warnings: [],
+    importedPaths: [join(dir, '图 副本.PNG')],
+  })
   expect(await readFile(join(dir, names[0]), 'utf8')).toBe('source')
   expect(await readFile(join(dir, '图 副本.PNG'), 'utf8')).toBe('updated')
   expect(await readFile(paths[0], 'utf8')).toBe('updated')
@@ -249,7 +257,7 @@ it('requires confirmation, rechecks the displayed file and uses system trash', a
     folder,
     revision: (await scan()).selected!.assets[0].revision,
   } as const
-  await run(cmd)
+  expect(await run(cmd)).toMatchObject({ success: true, trashed: false })
   expect(confirmTrash).toHaveBeenCalledWith([ASSET_LIBRARY, folder, name].join('/'))
   expect(trashItem).not.toHaveBeenCalled()
   confirmTrash.mockImplementationOnce(async () => {
@@ -259,7 +267,9 @@ it('requires confirmation, rechecks the displayed file and uses system trash', a
   expect(await run(cmd)).toMatchObject({ success: false })
   expect(trashItem).not.toHaveBeenCalled()
   confirmTrash.mockResolvedValueOnce(true)
-  await run({ ...cmd, revision: (await scan()).selected!.assets[0].revision })
+  expect(
+    await run({ ...cmd, revision: (await scan()).selected!.assets[0].revision }),
+  ).toMatchObject({ success: true, trashed: true })
   expect(trashItem).toHaveBeenCalledWith(path)
   expect((await scan()).selected!.assets).toHaveLength(0)
 })

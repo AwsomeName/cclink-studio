@@ -144,6 +144,8 @@ export const promotionAssetsResultSchema = z.discriminatedUnion('success', [
   z.object({
     success: z.literal(true),
     library: library.optional(),
+    trashed: z.boolean().optional(),
+    importedPaths: z.array(fsPathSchema).optional(),
     warnings: z.array(z.string()),
   }),
   z.object({

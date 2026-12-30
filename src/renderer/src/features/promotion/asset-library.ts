@@ -1,5 +1,6 @@
 import { useBoundTab } from '../agent-conversations/bound-tab-context'
 import { revealChatLayout, showBoundChat } from '../agent-conversations/project-conversations'
+import { confirmTrashDrafts } from '../../utils/confirm-trash-drafts'
 import { remoteAssets } from './remote-commands'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { promotionKey, watchPromotionFiles } from './promotion-store'
@@ -22,15 +23,20 @@ import { createPromotionProjection } from './promotion-store'
 import { panelForStage, promotionPage, type PromotionStage } from './promotion-stages'
 
 type Command = PromotionAssetsInput['command']
-type Draft = { content: string; expectedHash: string }
+type Draft = { file: LibraryFile; content: string; expectedHash: string }
 type LibraryState = {
   library?: PromotionLibrary
   file?: LibraryFile
+  missing: LibraryFile[]
   busy: boolean
+  writingPath?: string
+  scanning: boolean
+  refreshId: number
+  scanError?: string
   error?: string
   drafts: Map<string, Draft>
   edit: (path: string, draft?: Draft) => void
-  run: (command: Command) => Promise<boolean>
+  run: (command: Command, automatic?: boolean) => Promise<boolean>
   select: (file: LibraryFile) => void
   pick: (folder?: string, defaultPath?: string) => Promise<void>
   observe: () => () => void
@@ -140,18 +146,23 @@ function createLibrary(
   }
   let observers = 0
   let stop: (() => void) | undefined
-  let pending = false
+  let tail = Promise.resolve(true)
+  let scanQueued = false
+  let selection = 0
+  const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
   return createStore<LibraryState>((set, get) => ({
     drafts: retainedEdits.get(key)?.drafts ?? new Map(),
+    missing: [],
     busy: false,
+    scanning: false,
+    refreshId: 0,
     observe() {
       if (++observers === 1) {
+        const refresh = () => void get().run({ action: 'scan' }, true)
         stop = watchPromotionFiles(ref, (changes) => {
-          if (!changes.has('assets')) return
-          if (get().busy) pending = true
-          else void get().run({ action: 'scan' })
+          if (changes.has('assets')) refresh()
         })
-        void get().run({ action: 'scan' })
+        refresh()
       }
       return () => {
         observers--
@@ -166,68 +177,112 @@ function createLibrary(
       if (drafts.size)
         retainedEdits.set(key, { path: draft ? path : drafts.keys().next().value!, drafts })
       else retainedEdits.delete(key)
-      set({ drafts })
+      const { missing, file, library } = get()
+      if (!draft && missing.some((f) => f.path === path)) {
+        const remaining = missing.filter((f) => f.path !== path)
+        set({
+          drafts,
+          missing: remaining,
+          file: file?.path === path ? (library?.files?.[0] ?? remaining[0]) : file,
+        })
+      } else set({ drafts })
     },
-    async run(command) {
-      if (!current() || get().busy || (ref.kind === 'remote' && command.action !== 'scan'))
-        return false
-      set({ busy: true, error: undefined })
-      try {
-        const warnings: string[] = []
-        const before = get().file
-        if (command.action !== 'scan') {
-          const result = await request(command)
-          if (!current()) return false
-          warnings.push(...result.warnings)
-          if (command.action === 'save' && before) get().edit(before.path)
-        }
-        const result = await request({ action: 'scan', includeFiles: true })
+    run(command, automatic = false) {
+      if (!current() || (ref.kind === 'remote' && command.action !== 'scan'))
+        return Promise.resolve(false)
+      // Only coalesce waiting watcher scans. Events during an in-flight scan need a fresh read.
+      if (automatic && scanQueued) return tail
+      if (automatic) scanQueued = true
+      const previousSelection = selection
+      const target = get().file
+      const path =
+        (command.action === 'save' || command.action === 'trash') &&
+        target?.folder === command.folder &&
+        target.name === (command.name ?? FEATURE_DOCUMENT)
+          ? target.path
+          : undefined
+      const execute = async () => {
+        if (automatic) scanQueued = false
         if (!current()) return false
-        const library = result.library
-        if (!library) throw Error('素材库扫描结果缺失，请刷新重试。')
-        const files = library.files ?? []
-        const { file, library: previous } = get()
-        let preferred = file?.path ?? retainedEdits.get(key)?.path
-        if (file === before) {
-          if (command.action === 'create')
-            preferred = files.find(
-              (f) =>
-                f.folder.normalize() === command.folder.normalize() && f.name === FEATURE_DOCUMENT,
-            )?.path
-          if (command.action === 'import') {
-            const known = new Set(previous?.files?.map((f) => f.path))
-            preferred =
-              files.find((f) => f.folder === command.folder && !known.has(f.path))?.path ??
-              preferred
+        let imported: string | undefined
+        if (command.action !== 'scan') {
+          const draft = path ? get().drafts.get(path) : undefined
+          set({ busy: true, writingPath: path, error: undefined })
+          try {
+            if (command.action === 'trash' && draft) {
+              const choice = await confirmTrashDrafts([draft.file.path], false)
+              if (choice !== 'discard' || !current()) return false
+              if (get().drafts.get(draft.file.path) !== draft)
+                throw Error('草稿已变化，请重新确认删除')
+            }
+            const result = await request(command)
+            if (!current()) return false
+            imported = result.importedPaths?.[0]
+            if (
+              path &&
+              draft &&
+              get().drafts.get(path) === draft &&
+              (result.trashed ||
+                (command.action === 'save' &&
+                  draft.content === command.content &&
+                  draft.expectedHash === command.expectedHash))
+            )
+              get().edit(path)
+            set({ error: result.warnings.join('\n') })
+          } catch (error) {
+            if (current()) set({ error: message(error) })
+            return false
+          } finally {
+            set({ busy: false, writingPath: undefined })
           }
         }
-        // Never discard a draft on an unreadable scan or a transient atomic rename.
-        if (
-          command.action === 'trash' &&
-          before &&
-          !files.some((f) => f.path === before.path) &&
-          !library.unreadableFolders?.includes(before.folder)
-        )
-          get().edit(before.path)
-        set({
-          library,
-          file: files.find((f) => f.path === preferred) ?? files[0],
-          error: [...warnings, ...result.warnings].join('\n'),
-        })
-        return true
-      } catch (error) {
-        if (current()) set({ error: error instanceof Error ? error.message : String(error) })
-        return false
-      } finally {
-        set({ busy: false })
-        if (pending && observers) {
-          pending = false
-          void get().run({ action: 'scan' })
+        set({ scanning: true })
+        try {
+          const result = await request({ action: 'scan', includeFiles: true })
+          if (!current()) return false
+          const library = result.library
+          if (!library) throw Error('素材库扫描结果缺失，请刷新重试。')
+          const files = library.files ?? []
+          const { file, drafts, refreshId } = get()
+          const present = new Set(files.map((f) => f.path))
+          const missing = Array.from(drafts.values(), (d) => d.file).filter(
+            (f) => !present.has(f.path),
+          )
+          let preferred = file?.path ?? retainedEdits.get(key)?.path
+          if (selection === previousSelection) {
+            if (command.action === 'create')
+              preferred = files.find(
+                (f) =>
+                  f.folder.normalize() === command.folder.normalize() &&
+                  f.name === FEATURE_DOCUMENT,
+              )?.path
+            if (imported) preferred = imported
+          }
+          set({
+            library,
+            missing,
+            file:
+              files.find((f) => f.path === preferred) ??
+              missing.find((f) => f.path === preferred) ??
+              files[0] ??
+              missing[0],
+            scanError: result.warnings.join('\n'),
+            refreshId: !automatic && command.action === 'scan' ? refreshId + 1 : refreshId,
+          })
+          return true
+        } catch (error) {
+          if (current()) set({ scanError: message(error) })
+          return false
+        } finally {
+          set({ scanning: false })
         }
       }
+      tail = tail.then(execute, execute)
+      return tail
     },
     select(file) {
       if (!current()) return
+      selection++
       set({ file })
       if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets') activateAssets(ref)
     },
@@ -242,20 +297,22 @@ function createLibrary(
         if (!current() || choice.canceled || !choice.filePaths.length) return
         if (choice.filePaths.length > MAX_PASTE_FILES)
           throw Error(`一次最多添加 ${MAX_PASTE_FILES} 个文件`)
-        activateAssets(ref)
+        if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets') activateAssets(ref)
         await get().run({ action: 'import', folder, paths: choice.filePaths })
       } catch (error) {
-        if (current()) set({ error: error instanceof Error ? error.message : String(error) })
+        if (current()) set({ error: message(error) })
       }
     },
   }))
 }
 export const assetProjection = createPromotionProjection(createLibrary)
-export function useAssetLibrary(ref: ProjectRef) {
+export function useAssetLibraryStore(ref: ProjectRef) {
   const { store, committing } = assetProjection(ref)
-  const state = useStore(store)
   useEffect(() => {
     if (!committing) return store.getState().observe()
   }, [store, committing])
-  return state
+  return store
+}
+export function useAssetLibrary(ref: ProjectRef) {
+  return useStore(useAssetLibraryStore(ref))
 }
