@@ -680,6 +680,19 @@ async function main() {
       const { useThemeStore } = await import('/src/stores/theme-store.ts')
       useThemeStore.getState().setTheme('dark')
     })
+    await ensureActivityPanel(page, 'promotion-assets', '素材库')
+    await page.locator('.pa-side input[type=search]').waitFor()
+    await page.locator('.pa-main').waitFor()
+    await page.locator('.bound-video-title').filter({ hasText: '素材库' }).waitFor()
+    assert(
+      await page.evaluate(async () => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        return useTabStore.getState().getActiveTab()?.promotionStage === 'assets' &&
+          useAgentStore.getState().activeConversationId?.startsWith('assets-')
+      }),
+      'asset viewer and project conversation did not activate together',
+    )
     await ensureActivityPanel(page, 'video-creation', '视频创作')
     await page.locator('.promotional-video-sidebar').waitFor({ state: 'visible', timeout: 10_000 })
     assert(
