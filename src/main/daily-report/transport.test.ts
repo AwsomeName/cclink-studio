@@ -343,6 +343,34 @@ it('prioritizes a verified acknowledgement over earlier shell errors', async () 
   )
 })
 
+it.each([false, true])('removes only its own fragment directory (remembered=%s)', (remembered) => {
+  const root = mkdtempSync(join(tmpdir(), 'report-clean-'))
+  const pack = payload(job)
+  const own = join(root, 'studio-daily-report-' + pack.id)
+  const other = join(root, 'studio-daily-report-' + payload(job).id)
+  try {
+    for (const path of [own, other]) {
+      mkdirSync(path)
+      writeFileSync(join(path, '0'), 'part')
+    }
+    if (remembered) pack.remember(Buffer.from(own).toString('base64'))
+    const command = pack.cleanup().split('\n').at(-1)!
+    expect(command).not.toContain('!')
+    expect(command).not.toContain('readdir')
+    expect(command).toContain(remembered ? Buffer.from(own).toString('base64') : pack.id)
+    const tmp = remembered ? other : root
+    expect(
+      execSync(command, { env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp } })
+        .toString()
+        .trim(),
+    ).toBe('CLEANED')
+    expect(existsSync(own)).toBe(false)
+    expect(existsSync(join(other, '0'))).toBe(true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 it('reports missing fragments in a RESULT envelope', () => {
   const pack = payload(job)
   const output = execSync(pack.start({ harness: 'test' }, 2).split('\n').at(-1)!).toString()

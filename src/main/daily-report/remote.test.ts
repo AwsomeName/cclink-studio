@@ -252,11 +252,13 @@ function codexHost(sendMessage = vi.fn()) {
   return { runtime, createSession, readSession }
 }
 it('continues polling the same CodexHost turn after STALE', async () => {
-  const { runtime, createSession, readSession } = codexHost()
+  const send = vi.fn()
+  const { runtime, createSession, readSession } = codexHost(send)
   await expect(
     remoteReport(runtime, { ...ref, transport: 'codexhost' }, { action: 'bind', config }, signal),
   ).rejects.toThrow('分片校验失败')
-  expect(readSession).toHaveBeenCalledTimes(4)
+  expect(readSession).toHaveBeenCalledTimes(5)
+  expect(send.mock.calls.filter(([m]) => m.text.includes('仅清理本次'))).toHaveLength(1)
   expect(createSession).toHaveBeenCalledTimes(1)
 }, 10000)
 it.each([
@@ -292,6 +294,90 @@ it.each([
 )
 const codexRef = { ...ref, transport: 'codexhost' as const }
 const task = { action: 'run' as const, config, runId: 'run' }
+it.each([
+  'blocked',
+  'missing',
+  'cleanup-busy',
+  'result-error',
+  'aborted',
+  'offline',
+  'unknown',
+  'running',
+])(
+  'only cleans uploaded fragments after a settled fallback failure (%s)',
+  async (mode) => {
+    const controller = new AbortController()
+    const sent = vi.fn()
+    const { runtime, createSession, readSession } = codexHost(sent)
+    const pack = transport.payload({ action: 'bind', config })
+    const part = pack.chunks(2400)[0]
+    const dir = Buffer.from('/tmp/studio-daily-report-' + pack.id).toString('base64')
+    const one = vi.spyOn(transport, 'payload').mockReturnValue({ ...pack, chunks: () => [part] })
+    const completed = (text: string) => ({
+      turns: [{ state: 'completed', items: [{ kind: 'assistant', text }] }],
+    })
+    readSession.mockReset().mockResolvedValueOnce(completed(part.ack + ' DIR ' + dir + ' END'))
+    const blocked = 'BLOCKED 原始拒绝原因'
+    let error = blocked
+    if (mode === 'offline' || mode === 'unknown') {
+      const code = mode === 'offline' ? 'OFFLINE' : 'DELIVERY_UNKNOWN'
+      sent.mockRejectedValueOnce(Object.assign(Error(code), { code }))
+      error = mode === 'offline' ? '等待主机上线' : '结果待核对'
+    } else if (mode === 'running') {
+      readSession
+        .mockResolvedValueOnce({ activeTurnId: 'busy', turns: completed(blocked).turns })
+        .mockRejectedValueOnce(Object.assign(Error('offline'), { code: 'OFFLINE' }))
+      error = '等待主机上线'
+    } else {
+      if (mode === 'missing') error = '回复为空'
+      if (mode === 'result-error') error = '脚本已清理'
+      readSession
+        .mockImplementationOnce(async () => {
+          if (mode === 'aborted') controller.abort()
+          return completed(
+            mode === 'result-error'
+              ? 'RESULT {"error":"脚本已清理"}'
+              : mode === 'missing'
+                ? ''
+                : blocked,
+          )
+        })
+        .mockResolvedValue(completed('CLEANED'))
+      if (mode === 'cleanup-busy')
+        sent
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValue(Object.assign(Error('busy'), { code: 'BUSY' }))
+    }
+    try {
+      const progress = vi.fn()
+      await expect(
+        remoteReport(
+          runtime,
+          codexRef,
+          { action: 'bind', config },
+          controller.signal,
+          undefined,
+          undefined,
+          undefined,
+          progress,
+        ),
+      ).rejects.toThrow(error)
+      const clean = ['blocked', 'missing', 'cleanup-busy'].includes(mode)
+      expect(createSession).toHaveBeenCalledTimes(1)
+      expect(sent).toHaveBeenCalledTimes(clean ? 2 : 1)
+      if (clean) {
+        expect(sent.mock.calls[1][0]).toMatchObject({
+          sessionId: sent.mock.calls[0][0].sessionId,
+          text: pack.cleanup(),
+        })
+        expect(progress.mock.calls.map(([step]) => step)).toEqual([1, 2, 3])
+      }
+    } finally {
+      one.mockRestore()
+    }
+  },
+  10000,
+)
 it('waits through a three-second disconnect and resumes the same CodexHost session', async () => {
   const stale = Object.assign(Error('连接已变化，消息未发送'), { code: 'STALE' })
   let disconnected = false

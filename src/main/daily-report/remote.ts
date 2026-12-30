@@ -372,7 +372,10 @@ export async function remoteReport(
         })
         if (!view) return
         model = view.effectiveModel ?? model
-        if (recovery && view.removed) return ''
+        if (view.removed) {
+          if (recovery) return ''
+          throw Error('远端汇报会话已移除')
+        }
         if (view.activeTurnId) {
           const { activeTurnId: turnId, epoch } = view
           if (epoch) cancel = () => host.interrupt({ sessionId: target, ref, turnId, epoch })
@@ -479,8 +482,13 @@ export async function remoteReport(
       count = uploaded
     }
     const choice = codex ? await selectRuntime() : undefined
-    const send = async (text: string, executing = false) => {
-      signal.throwIfAborted()
+    let uploadedParts = count > 0
+    let canContinue = false
+    const send = async (text: string, executing = false, cleanupSignal?: AbortSignal) => {
+      // Only a completed reply permits another turn. A failed dispatch or poll never does.
+      canContinue = false
+      const stop = cleanupSignal ?? signal
+      stop.throwIfAborted()
       if (!id || !codex)
         text =
           '如找不到 node，Unix 主机先执行以下路径探测（用 sh，后续命令沿用探测到的 PATH）。仍无 node 时仅回复 NODE_MISSING。\n' +
@@ -489,7 +497,7 @@ export async function remoteReport(
           text
       if (Buffer.byteLength(text) > 8000) throw Error('远端汇报消息过长')
       if (choice) {
-        const check = () => signal.throwIfAborted()
+        const check = () => stop.throwIfAborted()
         for (let attempt = 0; ; attempt++) {
           try {
             if (!id)
@@ -516,6 +524,7 @@ export async function remoteReport(
               })
             break
           } catch (e) {
+            if (cleanupSignal) throw e
             const failure = e as {
               code?: string
               createdSessionId?: string
@@ -527,7 +536,7 @@ export async function remoteReport(
               remember?.(id)
               throw Error('结果待核对：远端会话已创建，首条消息送达状态未知')
             }
-            signal.throwIfAborted()
+            stop.throwIfAborted()
             const detail = e instanceof Error ? e.message : ''
             const code = String(failure?.code ?? detail).toUpperCase()
             const timeout =
@@ -551,7 +560,7 @@ export async function remoteReport(
             )
           }
         }
-        remember?.(id)
+        if (!cleanupSignal) remember?.(id)
       } else {
         const sent = await cc
           .sendAgentMessage(ref, id, text, [], undefined, undefined, undefined, true)
@@ -567,11 +576,18 @@ export async function remoteReport(
         progress?.(total - 1, total, waiting)
       }
       for (;;) {
-        await delay(1000, undefined, { signal })
+        await delay(1000, undefined, { signal: stop })
         const output = await poll(id)
         if (output === undefined) continue
+        canContinue = executing || !/\bRESULT\s+\{.*\}/.test(output)
+        if (!executing && /\bOK[ \t]+0[ \t]+[a-f0-9]{64}\b/i.test(output)) uploadedParts = true
         return output.trim()
       }
+    }
+    const cleanupParts = async () => {
+      if (!id || !uploadedParts || !canContinue || signal.aborted || cache) return
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
+      await withSignal(limit, send(pack.cleanup(), false, limit)).catch(() => {})
     }
     if (!codex) {
       const created = await cc
@@ -587,7 +603,15 @@ export async function remoteReport(
     if (!count && !cache) {
       const chunks = pack.chunks(2400)
       count = chunks.length
-      for (const part of chunks) await sendPart(part, send)
+      try {
+        for (const part of chunks) {
+          await sendPart(part, send)
+          uploadedParts = true
+        }
+      } catch (error) {
+        await cleanupParts()
+        throw error
+      }
     }
     const engine = {
       harness: choice?.harness ?? harness ?? status.runtime ?? 'CCLink',
@@ -616,6 +640,7 @@ export async function remoteReport(
         })
         if (found) return found
       }
+      if (!result) await cleanupParts()
       throw failure
     }
     if (job.action === 'run') {

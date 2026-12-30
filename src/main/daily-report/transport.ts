@@ -119,7 +119,14 @@ export function payload(job: Job) {
     )
     return { parts, command }
   }
-  return { id, data, chunks, start, check, remember }
+  const cleanup = () =>
+    '每日汇报未收到有效回执。仅清理本次上传分片的临时目录 studio-daily-report-' +
+    id +
+    '，不操作其他目录，不重试汇报。' +
+    exact +
+    '仅回复实际输出。\n' +
+    node(base() + "f.rmSync(p,{recursive:true,force:true});console.log('CLEANED')")
+  return { id, data, chunks, start, check, remember, cleanup }
 }
 export function instructions(job: Job) {
   const pack = payload(job),
