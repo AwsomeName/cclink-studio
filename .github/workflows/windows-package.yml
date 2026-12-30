@@ -3,13 +3,15 @@ name: windows-package
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/windows-package']
+    branches: ['windows']
     paths:
       - '.github/workflows/windows-package.yml'
       - 'electron-builder.yml'
       - 'package.json'
-      - 'scripts/package-windows.mjs'
-      - 'scripts/windows-packaged-smoke.mjs'
+      - 'pnpm-lock.yaml'
+      - 'electron.vite.config.*'
+      - 'resources/**'
+      - 'scripts/**'
       - 'src/**'
 
 permissions:
