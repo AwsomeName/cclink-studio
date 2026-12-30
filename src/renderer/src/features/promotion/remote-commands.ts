@@ -10,6 +10,7 @@ import {
 } from '@shared/promotion-topics'
 import {
   ASSET_LIBRARY,
+  assetKind,
   FEATURE_DOCUMENT,
   ASSET_METADATA,
   assetMetadataSchema,
@@ -167,6 +168,13 @@ export async function remoteAssets(
     return { success: true, library, warnings }
   }
   if (cmd.action === 'import') throw Error('暂不支持上传本机素材')
+  // The expanded local schema must not broaden the existing remote command set.
+  if (
+    !cmd.folder ||
+    (cmd.action === 'save' && cmd.name && cmd.name !== FEATURE_DOCUMENT) ||
+    ((cmd.action === 'trash' || cmd.action === 'mark') && !assetKind(cmd.name))
+  )
+    throw Error('远程素材库只读')
   const dir = ASSET_LIBRARY + '/' + cmd.folder
   const write = async (path: string, raw: string | null, value: unknown) =>
     runRemote(

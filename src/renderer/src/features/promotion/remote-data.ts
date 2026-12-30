@@ -1,4 +1,5 @@
 import {
+  assetKind,
   assetMetadataSchema,
   libraryPath,
   ASSET_LIBRARY,
@@ -91,7 +92,12 @@ export function remoteSource(ref: RemoteWorkspaceRef) {
           if (marked) {
             // Only marked rows need a content comparison. Without a stable metadata pair
             // keep the mark visible and defer the byte check until the user acts.
-            if (entry.size !== undefined && entry.lastModified !== undefined) {
+            if (!folder || !assetKind(name)) {
+              // The remote hash endpoint only accepts feature media. Keep legacy marks
+              // visible without requesting unsupported paths or granting new access.
+              revision = marked
+              warnings.push(name + ' 无法在远端核对版本，暂按原标记显示。')
+            } else if (entry.size !== undefined && entry.lastModified !== undefined) {
               const cache =
                 markedHashes.get(ref) ?? new Map<string, { revision: string; hash: string }>()
               markedHashes.set(ref, cache)

@@ -23,7 +23,7 @@ import {
 } from '../../shared/promotion-assets'
 import { fsIpcContracts } from '../../shared/ipc/fs-contract'
 import { FileService } from './file-service'
-import { runPromotionAssets } from './promotion-assets'
+import { runPromotionAssets, readPromotionAssetSummaries } from './promotion-assets'
 
 const trashItem = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({ shell: { trashItem } }))
@@ -275,7 +275,7 @@ it('requires a native grant before initializing the root and guards every root m
   expect(await browse()).toEqual([])
   const source = join(temp, '笔记.md')
   await writeFile(source, 'before')
-  const command = { action: 'import', folder: '', paths: [source] } as const
+  const command = { action: 'import' as const, folder: '', paths: [source] }
   expect((await run(command)).success).toBe(false)
   await expect(stat(library)).rejects.toMatchObject({ code: 'ENOENT' })
   files.registerPickerSelection(7, [source], 'file-read')
@@ -353,4 +353,8 @@ it('keeps v1 marks and media-only summaries separate from the flat file list', a
   })
   expect((await scan()).selected!.assets).toHaveLength(3)
   expect((await browse()).filter((f) => f.outdated)).toHaveLength(2)
+  const { summaries } = await readPromotionAssetSummaries(files, root, current)
+  expect(summaries).toHaveLength(1)
+  expect(summaries[0].outdatedCount).toBe(1)
+  expect(Object.values(summaries[0].available).reduce((n, value) => n + value, 0)).toBe(2)
 })

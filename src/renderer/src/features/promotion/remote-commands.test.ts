@@ -417,3 +417,35 @@ it('starts a new remote session with the first usable AI in this host order', as
     useSettingsStore.setState({ settings: before })
   }
 })
+
+it('reads root files without expanding the remote media hash or mutation scope', async () => {
+  const { createSession } = setup(false)
+  const assetHash = vi.fn()
+  Object.assign(window.cclinkStudio, { promotionTopics: { assetHash } })
+  files.set('/project/宣发素材库/笔记.md', '# 测试')
+  files.set('/project/宣发素材库/素材/录音.mp3', 'audio')
+  files.set(
+    '/project/宣发素材库/素材/.assets-meta.json',
+    JSON.stringify({ version: 1, outdated: [{ name: '录音.mp3', revision: 'old' }] }),
+  )
+  const { library, summaries } = await remoteSource(ref).assets({ includeFiles: true })
+  expect(library.files).toMatchObject([
+    { kind: 'audio', outdated: true },
+    { kind: 'markdown', folder: '' },
+  ])
+  expect(summaries).toMatchObject([{ available: { image: 0, gif: 0, video: 0 }, outdatedCount: 0 }])
+  expect(assetHash).not.toHaveBeenCalled()
+  await expect(
+    remoteAssets(ref, { action: 'trash', folder: '素材', name: '录音.mp3', revision: 'old' }),
+  ).rejects.toThrow('只读')
+  await expect(
+    remoteAssets(ref, {
+      action: 'save',
+      folder: '',
+      name: '笔记.md',
+      content: 'x',
+      expectedHash: null,
+    }),
+  ).rejects.toThrow('只读')
+  expect(createSession).not.toHaveBeenCalled()
+})
