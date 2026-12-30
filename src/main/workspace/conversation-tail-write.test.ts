@@ -11,7 +11,22 @@ import {
 
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
-  return { ...actual, truncate: vi.fn(actual.truncate) }
+  const { constants } = await import('node:fs')
+  // Exercise the tail algorithm on filesystems without reflinks too. A regular
+  // exclusive copy provides the same isolated bytes for the truncation checks.
+  return {
+    ...actual,
+    truncate: vi.fn(actual.truncate),
+    copyFile: vi.fn<typeof actual.copyFile>((src, dest, mode = 0) =>
+      actual.copyFile(
+        src,
+        dest,
+        mode & constants.COPYFILE_FICLONE_FORCE
+          ? (mode & ~constants.COPYFILE_FICLONE_FORCE) | constants.COPYFILE_FICLONE
+          : mode,
+      ),
+    ),
+  }
 })
 
 type Message = { id: string; note?: string; content: { type: string; text: string }[] }
@@ -124,12 +139,19 @@ it('rejects the save and keeps both files when history changes after the merge r
   expect(await readFile(path + '.bak', 'utf8')).toBe(backup)
 }, 120_000)
 
-it('writes the complete file when the volume cannot provide a clone', async () => {
-  await writeConversationBody(dir, 'c', null, { id: 'c', messages: history(1) })
-  await save('c', (m) => m)
-  vi.mocked(fsPromises.truncate).mockRejectedValueOnce(Error('unsupported'))
-  await save('c', (m) => m.slice(0, -1), 'full')
-  const saved = await onDisk('c')
-  expect(saved.title).toBe('full')
-  expect(JSON.stringify(saved.messages) === JSON.stringify(history(1).slice(0, -1))).toBe(true)
-}, 120_000)
+it.each(['copyFile', 'truncate'] as const)(
+  'writes the complete file when %s is unsupported',
+  async (operation) => {
+    await writeConversationBody(dir, 'c', null, { id: 'c', messages: history(1) })
+    await save('c', (m) => m)
+    const step = vi.mocked(fsPromises[operation])
+    step.mockClear()
+    step.mockRejectedValueOnce(Error('unsupported'))
+    await save('c', (m) => m.slice(0, -1), 'full')
+    const saved = await onDisk('c')
+    expect(step).toHaveBeenCalled()
+    expect(saved.title).toBe('full')
+    expect(JSON.stringify(saved.messages) === JSON.stringify(history(1).slice(0, -1))).toBe(true)
+  },
+  120_000,
+)

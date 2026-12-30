@@ -21,7 +21,7 @@ function purpose(job: Job) {
     return (
       '用户在 Studio ' +
       (job.config?.enabled ? '开启' : '关闭') +
-      '每日汇报。只允许写 .cclink-studio/daily-report.json、.git/info/exclude 和脚本自己的临时目录。脚本会调用 git' +
+      '每日汇报。只允许写 .cclink-studio/daily-report.json（含原子替换所需的同目录临时文件 daily-report.json.<UUID>，重命名或清理）、.git/info/exclude 和脚本自己的临时目录。脚本会调用 git' +
       (job.config?.enabled ? ' 和 gh' : '') +
       '。'
     )

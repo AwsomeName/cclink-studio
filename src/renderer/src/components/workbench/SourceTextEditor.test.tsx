@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { parseMessageParts } from '@shared/message-parts'
 import { getRendererDiagnosticLogSnapshot } from '../../features/diagnostics/renderer-diagnostic-log'
 import React, { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -304,6 +305,7 @@ it.each([
         ...agent.conversations,
         [id]: {
           ...conversation,
+          input: '',
           mountedResources: [],
           runtime: {
             ...conversation.runtime,
@@ -344,7 +346,9 @@ it.each([
     }
     await run('markdown.sendSelectionToConversation', true)
     side.remove()
-    expect(useAgentStore.getState().conversations[id].mountedResources?.at(-1)?.ref).toMatchObject({
+    expect(
+      parseMessageParts(useAgentStore.getState().conversations[id].input).refs[0]?.ref,
+    ).toMatchObject({
       selectedText: selected,
       sourceSnapshot: source,
     })
@@ -1125,6 +1129,7 @@ it('routes real journal shortcuts only to the shown editor when rules remain mou
       ...state.conversations,
       [id]: {
         ...chat,
+        input: '',
         mountedResources: [],
         runtime: { ...chat.runtime, workspaceRef: useWorkspaceStore.getState().activeWorkspaceRef },
       },
@@ -1173,7 +1178,9 @@ it('routes real journal shortcuts only to the shown editor when rules remain mou
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ filePath: '/notes/doc.md' }))
     await press('l')
     await vi.waitFor(() =>
-      expect(useAgentStore.getState().conversations[id].mountedResources[0]?.ref).toMatchObject({
+      expect(
+        parseMessageParts(useAgentStore.getState().conversations[id].input).refs[0]?.ref,
+      ).toMatchObject({
         path: '/notes/doc.md',
         selectedText: '今日进度',
       }),
@@ -1195,7 +1202,9 @@ it('routes real journal shortcuts only to the shown editor when rules remain mou
     expect(button.textContent).toContain('添加到会话')
     await act(async () => button.click())
     await vi.waitFor(() =>
-      expect(useAgentStore.getState().conversations[id].mountedResources[1]?.ref).toMatchObject({
+      expect(
+        parseMessageParts(useAgentStore.getState().conversations[id].input).refs[1]?.ref,
+      ).toMatchObject({
         path: '/notes/doc.md',
         selectedText: '甲\n进行中\n乙\n完成',
         sourceSnapshot: table,
