@@ -564,6 +564,43 @@ it('disables locally while offline and syncs only the disable operation after re
   await b.close()
   expect(runs).toBe(0)
 })
+it('matches one open project from the cached registry and degrades silently', async () => {
+  const local = { kind: 'local' as const, path: '/app' }
+  const hub = { kind: 'local' as const, path: '/hub' }
+  const registry = [{ id: 'app', repo: 'org/app' }]
+  const execute = vi.fn<Execute>(async () => ({ match: 'app' }))
+  const cached = vi.fn(async (): Promise<typeof registry | undefined> => registry)
+  const svc = new ProjectDailyReportService(
+    folder(),
+    () => [local, ref, hub],
+    execute,
+    () => {},
+    () => {},
+    (r) => r.path === hub.path,
+    cached,
+  )
+  const match = (target: ProjectRef) =>
+    svc.command({ action: 'match', repo: config.repo, ref: target })
+  for (const target of [local, ref]) {
+    execute.mockClear()
+    expect(await match(target)).toEqual([{ ref: target, match: 'app' }])
+    expect(execute.mock.calls.map((x) => x.slice(0, 2))).toEqual([
+      [target, { action: 'match', repo: config.repo, registry }],
+    ])
+  }
+  execute.mockClear()
+  expect(await match(hub)).toEqual([{ ref: hub }])
+  await expect(match({ kind: 'local', path: '/closed' })).rejects.toThrow('请先打开项目')
+  expect(execute).not.toHaveBeenCalled()
+  cached.mockRejectedValueOnce(Error('broken cache'))
+  execute.mockRejectedValueOnce(Error('等待主机上线'))
+  expect(await match(ref)).toEqual([{ ref }])
+  expect(execute.mock.calls[0][1].registry).toBeUndefined()
+  // Batch matching keeps contacting GitHub so that login guidance still surfaces.
+  await svc.command({ action: 'match', repo: config.repo })
+  expect(execute.mock.lastCall![1]).toEqual({ action: 'match', repo: config.repo })
+  await svc.close()
+})
 it('does not match active fixed spaces and bounds AI retries', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-30T10:00:00'))

@@ -1,8 +1,16 @@
 import type { Binding } from '../../shared/daily-report'
+export interface RegisteredProject {
+  id: string
+  repo?: string | null
+  archived?: boolean
+  state?: string
+}
 export interface Job {
   action: 'read' | 'bind' | 'run' | 'match' | 'preview' | 'take'
   config?: Binding
   repo?: string
+  /** Offline registry rows to try before any GitHub request (match only). */
+  registry?: RegisteredProject[]
   startISO?: string
   timezone?: string
   snapshot?: string
@@ -247,7 +255,7 @@ export async function reportHost(
         ),
       )
       if (!Array.isArray(data.projects)) throw Error('项目标识登记表无效')
-      return data.projects as { id: string; repo?: string; archived?: boolean; state?: string }[]
+      return data.projects as RegisteredProject[]
     } catch (e) {
       if (e instanceof Error && e.message === 'not-found') return undefined
       throw e
@@ -269,12 +277,16 @@ export async function reportHost(
       /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)?(?:\.git)?\/?$/i,
     )?.[1]
     if (!origin) return {}
+    const find = (projects: RegisteredProject[] = []) => {
+      const found = projects.filter(
+        (p) => !p.archived && p.repo?.toLowerCase() === origin.toLowerCase(),
+      )
+      return found.length === 1 ? found[0].id : undefined
+    }
+    const cached = find(job.registry)
+    if (cached) return { match: cached }
     await check()
-    const matches = ((await registry()) ?? []).filter(
-      (p: { repo?: string; archived?: boolean }) =>
-        !p.archived && p.repo?.toLowerCase() === origin.toLowerCase(),
-    )
-    return { match: matches.length === 1 ? matches[0].id : undefined }
+    return { match: find(await registry()) }
   }
   const config = job.config!,
     { projectId, enabled } = config

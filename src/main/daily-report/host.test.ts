@@ -147,6 +147,20 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
           signal,
         ),
       ).toEqual({ match: 'app' })
+      const match = (registry: { id: string; repo: string }[]) =>
+        reportHost(
+          dir,
+          { action: 'match', repo: config.repo, registry },
+          hasActualDocumentSecret,
+          write,
+          signal,
+        )
+      expect(await match([{ id: 'other', repo: 'org/other' }])).toEqual({ match: 'app' })
+      // A cache hit never reaches GitHub, so an unreachable hub does not matter.
+      writeFileSync(policy, 'network')
+      expect(await match([{ id: 'cached', repo: 'Org/Source' }])).toEqual({ match: 'cached' })
+      await expect(match([])).rejects.toThrow('网络暂时不可用')
+      writeFileSync(policy, 'PRIVATE')
       await expect(
         reportHost(
           dir,

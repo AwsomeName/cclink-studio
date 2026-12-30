@@ -69,6 +69,13 @@ it('matches via read-only origin and Studio credentials without starting an agen
     match: 'app',
   })
   expect(cc.createSession).not.toHaveBeenCalled()
+  vi.mocked(fetch).mockClear()
+  const match = (registry: { id: string; repo: string }[]) =>
+    remoteReport(runtime, ref, { action: 'match', repo: config.repo, registry }, signal)
+  expect(await match([{ id: 'cached', repo: 'Org/App' }])).toEqual({ match: 'cached' })
+  expect(fetch).not.toHaveBeenCalled()
+  expect(await match([{ id: 'other', repo: 'org/other' }])).toEqual({ match: 'app' })
+  expect(fetch).toHaveBeenCalled()
 })
 it('reconciles via Studio before contacting the host', async () => {
   api({ ...config, runId: 'same', reportDate: '2026-12-30', reportedAt: 'now' })

@@ -160,7 +160,7 @@ it('does not refetch previews for unrelated rows and distinguishes navigation fa
     await act(async () => root.unmount())
   }
 })
-it('prefills connected hub repository and suggested projectId with clear guidance for unbound remote projects', async () => {
+it('falls back to a labelled directory name, stays collapsed and expands on demand', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const ref = {
@@ -171,7 +171,7 @@ it('prefills connected hub repository and suggested projectId with clear guidanc
     endpointName: '副Mac-Pro',
     path: '/Users/apple/Desktop/cclink-dev/cclink-studio',
   }
-  const command = vi.fn(async () => [{ ref }])
+  const command = vi.fn(async (_input: unknown) => [{ ref }])
   vi.stubGlobal('cclinkStudio', {
     workspaceState: {
       getFixedSpaces: async () => ({ hubRepository: 'acme/private-hub' }),
@@ -182,11 +182,23 @@ it('prefills connected hub repository and suggested projectId with clear guidanc
     root = createRoot(el)
   try {
     await act(async () => root.render(<DailyReportCard target={ref} />))
-    const inputs = Array.from(el.querySelectorAll('input'))
+    const values = () => Array.from(el.querySelectorAll('input')).map((x) => x.value)
+    const click = (label: string) =>
+      act(async () =>
+        Array.from(el.querySelectorAll('button'))
+          .find((b) => b.textContent === label)!
+          .click(),
+      )
     const toggle = el.querySelector<HTMLButtonElement>('button[role="switch"]')!
-    expect(inputs.map((x) => x.value)).toEqual(['acme/private-hub', 'cclink-studio'])
+    expect(command).toHaveBeenCalledWith({ action: 'match', repo: 'acme/private-hub', ref })
+    expect(values()).toEqual([])
+    expect(el.textContent).toContain('汇报目标：acme/private-hub · cclink-studio（按目录名预填）')
     expect(toggle.disabled).toBe(false)
     expect(el.textContent).toContain('report/cclink-studio')
+    await click('修改')
+    expect(values()).toEqual(['acme/private-hub', 'cclink-studio'])
+    await click('收起')
+    expect(values()).toEqual([])
   } finally {
     await act(async () => root.unmount())
   }
@@ -220,5 +232,106 @@ it('explains why the toggle is disabled when hub repository is not configured', 
     expect(el.textContent).toContain('请先填写私有汇报仓库和项目标识后再开启开关')
   } finally {
     await act(async () => root.unmount())
+  }
+})
+
+function mountCard(command: (input: { action: string }) => Promise<unknown>, path: string) {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: { getFixedSpaces: async () => ({ hubRepository: 'acme/hub' }) },
+    dailyReport: { command },
+  })
+  const el = document.createElement('div'),
+    root = createRoot(el),
+    ref = { kind: 'local' as const, path }
+  const button = (label: string) =>
+    Array.from(el.querySelectorAll('button')).find((b) => b.textContent === label)!
+  return {
+    el,
+    root,
+    ref,
+    button,
+    toggle: () => el.querySelector<HTMLButtonElement>('button[role="switch"]')!,
+    render: () => act(async () => root.render(<DailyReportCard target={ref} />)),
+  }
+}
+it('waits for the exact origin match, then enables it with a single click', async () => {
+  let matched!: (rows: unknown[]) => void
+  const command = vi.fn(async (input: { action: string; config?: unknown }) => {
+    if (input.action === 'match') return new Promise((resolve) => (matched = resolve))
+    return [{ ref: card.ref, config: input.config, owned: !!input.config }]
+  })
+  const card = mountCard(command, '/work/中文目录旧名-renamed')
+  try {
+    await card.render()
+    expect(card.el.textContent).toContain('正在匹配…')
+    expect(card.toggle().disabled).toBe(true)
+    await act(async () => matched([{ ref: card.ref, match: 'cclink-studio' }]))
+    expect(card.el.querySelector('input')).toBeNull()
+    expect(card.el.textContent).toContain('汇报目标：acme/hub · cclink-studio（已自动匹配）')
+    await act(async () => card.toggle().click())
+    expect(command).toHaveBeenLastCalledWith({
+      action: 'bind',
+      ref: card.ref,
+      config: { version: 1, repo: 'acme/hub', projectId: 'cclink-studio', enabled: true },
+    })
+    expect(card.toggle().getAttribute('aria-checked')).toBe('true')
+    expect(card.el.textContent).not.toContain('已自动匹配')
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+it('keeps user edits made while the match is still running', async () => {
+  let matched!: (rows: unknown[]) => void
+  const card = mountCard(
+    async ({ action }) =>
+      action === 'match' ? new Promise((resolve) => (matched = resolve)) : [{ ref: card.ref }],
+    '/work/demo',
+  )
+  try {
+    await card.render()
+    await act(async () => card.button('修改').click())
+    const input = card.el.querySelectorAll('input')[1]
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'mine')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(card.toggle().disabled).toBe(false)
+    await act(async () => matched([{ ref: card.ref, match: 'registered' }]))
+    expect(input.value).toBe('mine')
+    await act(async () => card.button('收起').click())
+    expect(card.el.textContent).toContain('acme/hub · mine（修改未保存）')
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+it('collapses a saved binding without matching and survives a failed match', async () => {
+  const saved = vi.fn(async (_input: { action: string }) => [
+    { ref: first.ref, config: { version: 1, repo: 'old/hub', projectId: 'saved', enabled: true } },
+  ])
+  const first = mountCard(saved, '/work/demo')
+  try {
+    await first.render()
+    expect(first.el.querySelector('input')).toBeNull()
+    expect(first.el.querySelector('.dr-target span')!.textContent).toBe('汇报目标：old/hub · saved')
+    expect(saved.mock.calls.map(([x]) => x.action)).toEqual(['read'])
+  } finally {
+    await act(async () => first.root.unmount())
+  }
+  const failed = mountCard(async ({ action }) => {
+    if (action === 'match') throw Error('offline')
+    return [{ ref: failed.ref }]
+  }, '/work/中文')
+  try {
+    await failed.render()
+    expect(Array.from(failed.el.querySelectorAll('input')).map((x) => x.value)).toEqual([
+      'acme/hub',
+      '',
+    ])
+    expect(failed.toggle().disabled).toBe(true)
+    expect(failed.el.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    await act(async () => failed.root.unmount())
   }
 })

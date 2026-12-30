@@ -18,7 +18,8 @@ export const binding = z
 export type Binding = z.infer<typeof binding>
 export const dailyCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }),
-  z.object({ action: z.literal('match'), repo: hubRepo }),
+  // With ref, match only that open project and prefer the offline hub snapshot.
+  z.object({ action: z.literal('match'), repo: hubRepo, ref: ref.optional() }),
   z.object({ action: z.literal('bind'), ref, config: binding }),
   z.object({ action: z.literal('take'), ref, config: binding }),
   z.object({ action: z.enum(['read', 'run', 'preview']), ref }),

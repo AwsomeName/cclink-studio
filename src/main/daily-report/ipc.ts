@@ -5,6 +5,7 @@ import { localWorkspaceRef, type ProjectRef } from '../../shared/workspace-ref'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
+import { readHubCache } from '../workspace/project-hub-cache'
 import { reportHost } from './host'
 import { github, remoteReport } from './remote'
 import { ProjectDailyReportService } from './service'
@@ -61,6 +62,7 @@ export function registerDailyReport(runtime: CclinkStudioRuntimeState, root: str
       Object.values(runtime.workspaceStateService!.getFixedSpaces()).some(
         (x) => x?.workspacePath === ref.path,
       ),
+    async (repo) => (await readHubCache(root, repo))?.projects,
   )
   registerTrustedIpcContract(
     dailyReportIpcContracts.command,

@@ -13,7 +13,7 @@ import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { sessionKey } from '../codexhost/codexhost-session-key'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
-import { type Job, type Result } from './host'
+import { type Job, type RegisteredProject, type Result } from './host'
 
 const pending = '结果待核对：本机无法访问 GitHub 核验回执，请连接 GitHub'
 async function contents(
@@ -240,14 +240,18 @@ export async function remoteReport(
         /^\s*url\s*=\s*(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?\s*$/im,
       )?.[1]
     if (!origin) return {}
+    const find = (projects: RegisteredProject[] = []) => {
+      const found = projects.filter(
+        (p) => !p.archived && p.repo?.toLowerCase() === origin.toLowerCase(),
+      )
+      return found.length === 1 ? found[0].id : undefined
+    }
+    const cached = find(job.registry)
+    if (cached) return { match: cached }
     const data = JSON.parse(
       (await contents(runtime, job.repo!, 'projects/registry.json', signal)).toString(),
     )
-    const found = data.projects.filter(
-      (p: { archived?: boolean; repo?: string }) =>
-        !p.archived && p.repo?.toLowerCase() === origin.toLowerCase(),
-    )
-    return { match: found.length === 1 ? found[0].id : undefined }
+    return { match: find(data.projects) }
   }
   const release = codex ? host.pinMachine(ref.endpointId) : () => {}
   let id = '',

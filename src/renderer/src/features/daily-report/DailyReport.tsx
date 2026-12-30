@@ -196,25 +196,53 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
   const [row, setRow] = useState<DailyRow>({ ref }),
     [repo, setRepo] = useState(''),
     [projectId, setProjectId] = useState(''),
+    [matched, setMatched] = useState<{ repo: string; projectId: string }>(),
+    [matching, setMatching] = useState(false),
+    [editing, setEditing] = useState(false),
+    [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false)
   const config = row.config,
     trimmedRepo = repo.trim(),
     trimmedProjectId = projectId.trim(),
     changed = trimmedRepo !== (config?.repo ?? '') || trimmedProjectId !== (config?.projectId ?? '')
   const enabled = !!config?.enabled && !changed
+  const filled = !!trimmedRepo && !!trimmedProjectId
+  const collapsed = loaded && filled && !editing
+  const source = matching
+    ? '正在匹配…'
+    : config && !changed
+      ? ''
+      : matched?.repo === trimmedRepo && matched.projectId === trimmedProjectId
+        ? '已自动匹配'
+        : !config && trimmedProjectId === suggestProjectId(ref)
+          ? '按目录名预填'
+          : '修改未保存'
   useEffect(() => {
     if (!window.cclinkStudio.dailyReport) return
     let live = true
-    Promise.all([call({ action: 'read', ref }), readHubRepository()])
-      .then(([[r], defaultRepo]) => {
-        if (live && !submitted.current) {
-          setRow(r)
-          if (!repoDirty.current) setRepo(r.config?.repo ?? defaultRepo)
-          if (!projectIdDirty.current)
-            setProjectId(r.config?.projectId ?? (r.config ? '' : suggestProjectId(ref)))
-        }
-      })
+    const untouched = () =>
+      live && !submitted.current && !repoDirty.current && !projectIdDirty.current
+    void (async () => {
+      const [[r], defaultRepo] = await Promise.all([
+        call({ action: 'read', ref }),
+        readHubRepository(),
+      ])
+      if (!live || submitted.current) return
+      setRow(r)
+      if (!repoDirty.current) setRepo(r.config?.repo ?? defaultRepo)
+      if (!projectIdDirty.current) setProjectId(r.config?.projectId ?? suggestProjectId(ref))
+      setLoaded(true)
+      if (r.config || !defaultRepo || !untouched()) return
+      setMatching(true)
+      const [found] = await call({ action: 'match', repo: defaultRepo, ref })
+      if (!found?.match || !untouched()) return
+      setProjectId(found.match)
+      setMatched({ repo: defaultRepo, projectId: found.match })
+    })()
       .catch(() => {})
+      .finally(() => {
+        if (live) setMatching(false)
+      })
     return () => {
       live = false
     }
@@ -243,6 +271,7 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
       if (!result.error && action === 'bind') {
         setRepo(repo.trim())
         setProjectId(projectId.trim())
+        setEditing(false)
       }
     } catch {
       setRow({ ...row, error: '请检查仓库名称与项目标识' })
@@ -258,53 +287,71 @@ function ReportEditor({ target: ref }: { target: ProjectRef }) {
           type="button"
           role="switch"
           aria-checked={enabled}
-          title={!trimmedRepo || !trimmedProjectId ? '请先填写私有汇报仓库和项目标识' : undefined}
-          disabled={
-            busy ||
-            !trimmedRepo ||
-            !trimmedProjectId ||
-            (!enabled && row.error?.startsWith('不是私有'))
-          }
+          title={!filled ? '请先填写私有汇报仓库和项目标识' : undefined}
+          disabled={busy || matching || !filled || (!enabled && row.error?.startsWith('不是私有'))}
           onClick={() => void submit('bind')}
         >
           {enabled ? '已开启（每天 00:00）' : config ? '已关闭' : '未开启'}
           <i />
         </button>
       </header>
-      <div className="dr-fields">
-        <label>
-          私有汇报仓库
-          <input
-            disabled={busy}
-            placeholder="例如：owner/hub-repo"
-            value={repo}
-            onChange={(e) => {
-              repoDirty.current = true
-              setRepo(e.target.value)
-              setRow({ ...row, error: undefined })
-            }}
-          />
-        </label>
-        <label>
-          项目标识
-          <input
-            disabled={busy}
-            placeholder="例如：cclink-studio（汇报仓里的项目 ID）"
-            value={projectId}
-            onChange={(e) => {
-              projectIdDirty.current = true
-              setProjectId(e.target.value)
-              setRow({ ...row, error: undefined })
-            }}
-          />
-        </label>
-      </div>
+      {collapsed ? (
+        <div className="dr-target">
+          <span>
+            汇报目标：{trimmedRepo} · {trimmedProjectId}
+            {source && `（${source}）`}
+          </span>
+          <button type="button" disabled={busy} onClick={() => setEditing(true)}>
+            修改
+          </button>
+        </div>
+      ) : (
+        <div className="dr-fields" onFocus={() => setEditing(true)}>
+          <label>
+            私有汇报仓库
+            <input
+              disabled={busy}
+              placeholder="例如：owner/hub-repo"
+              value={repo}
+              onChange={(e) => {
+                repoDirty.current = true
+                setEditing(true)
+                setMatching(false)
+                setRepo(e.target.value)
+                setRow({ ...row, error: undefined })
+              }}
+            />
+          </label>
+          <label>
+            项目标识
+            <input
+              disabled={busy}
+              placeholder="例如：cclink-studio（汇报仓里的项目 ID）"
+              value={projectId}
+              onChange={(e) => {
+                projectIdDirty.current = true
+                setEditing(true)
+                setMatching(false)
+                setProjectId(e.target.value)
+                setRow({ ...row, error: undefined })
+              }}
+            />
+          </label>
+          {loaded && filled && (
+            <button type="button" disabled={busy} onClick={() => setEditing(false)}>
+              收起
+            </button>
+          )}
+        </div>
+      )}
       <p className="dr-hint">
-        {!trimmedRepo || !trimmedProjectId
+        {!filled
           ? '请先填写私有汇报仓库和项目标识后再开启开关（也可在「项目管理 → 每日汇报 → 批量绑定」一键自动匹配）。'
           : enabled
             ? `每天 00:00 自动评估变更并推送至 report/${trimmedProjectId} 分支。`
-            : `项目标识对应汇报仓库里的英文 ID，决定推送分支 report/${trimmedProjectId} 与汇总归属；核对无误后点击右上角开关即可开启。`}
+            : collapsed
+              ? `开启后每天 00:00 自动评估变更并推送至 report/${trimmedProjectId} 分支。`
+              : `项目标识对应汇报仓库里的英文 ID，决定推送分支 report/${trimmedProjectId} 与汇总归属；核对无误后点击右上角开关即可开启。`}
       </p>
       <Issue row={row} />
       {row.notice && <div>{row.notice}</div>}

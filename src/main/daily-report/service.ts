@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { binding, type DailyCommand, type DailyRow } from '../../shared/daily-report'
 import { workspaceRefKey, type ProjectRef } from '../../shared/workspace-ref'
 import { scheduleDay, type BuiltInDailyFlow } from '../scheduled-task/built-in-daily-flow'
-import type { Job, Result } from './host'
+import type { Job, RegisteredProject, Result } from './host'
 
 export type Entry = DailyRow & {
   disablePending?: boolean
@@ -55,6 +55,8 @@ export class ProjectDailyReportService {
     private refresh: () => void,
     private changed: () => void = () => {},
     private fixed: (ref: ProjectRef) => boolean = () => false,
+    private cachedRegistry: (repo: string) => Promise<RegisteredProject[] | undefined> = async () =>
+      undefined,
   ) {
     const dir = join(root, 'daily-reporting')
 
@@ -343,6 +345,20 @@ export class ProjectDailyReportService {
     const refs = new Map(
       [...[...this.entries.values()].map((x) => x.ref), ...this.refs()].map((r) => [key(r), r]),
     )
+    if (input.action === 'match' && input.ref) {
+      const { ref, repo } = input
+      if (refs.get(key(ref))?.path !== ref.path) throw Error('请先打开项目')
+      if (this.fixed(ref)) return [{ ref }]
+      const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(15000)])
+      try {
+        const registry = await this.cachedRegistry(repo).catch(() => undefined)
+        const { match } = await this.execute(ref, { action: 'match', repo, registry }, signal)
+        return [{ ref, match }]
+      } catch {
+        // Background prefill: offline, non-Git and unauthorized all mean "no match".
+        return [{ ref }]
+      }
+    }
     if (input.action === 'match')
       return Promise.all(
         [...refs.values()]
