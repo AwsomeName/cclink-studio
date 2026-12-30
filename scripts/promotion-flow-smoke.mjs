@@ -83,12 +83,12 @@ try {
   await page.getByLabel('目录名称', { exact: true }).fill(feature)
   await button('创建', view('.pa-side')).click()
   await text('.pa-path', feature + '/功能说明.md')
-  const editNote = button('编辑', view('.pa-doc'))
-  await editNote.waitFor()
+  const editNote = () => button('编辑', view('.pa-doc'))
+  await editNote().waitFor()
   const doc = join(project, '宣发素材库', feature, '功能说明.md')
   const original = await readFile(doc, 'utf8')
   await chmod(doc, 0o444)
-  await editNote.click()
+  await editNote().click()
   await page
     .getByLabel('功能说明.md', { exact: true })
     .fill('# 预览\n\n## 核心卖点\n实时预览\n\n## 宣发红线\n不承诺云同步')
@@ -126,7 +126,7 @@ try {
     BrowserWindow.getAllWindows()[0].setContentSize(1480, 900),
   )
   await chooseFile('功能说明.md')
-  await editNote.click()
+  await editNote().click()
   const description = (await readFile(doc, 'utf8')) + '\n- 不承诺远程预览'
   await page.getByLabel('功能说明.md', { exact: true }).fill(description)
   await chooseFile('当前.png')
@@ -550,7 +550,7 @@ try {
   // A native selection belongs to the activation that received it.
   await stage('素材库')
   await chooseFile('功能说明.md')
-  await editNote.click()
+  await editNote().click()
   await view('.pa-doc textarea').fill('项目 A 保留的草稿')
   await s.pickDirectory(files[0])
   const pick = await page.evaluate(() =>
