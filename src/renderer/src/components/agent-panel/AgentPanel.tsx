@@ -1,3 +1,5 @@
+import { pickInlineCandidate } from '../../features/agent-conversations/candidate-picker'
+import type { ComposerEditorHandle as ComposerHandle } from '../../features/agent-composer/composer-handle'
 import { useWindowsSetupNotice } from '../../features/agent-composer/windows-setup-notice'
 import { useHostingInfo } from '../../features/hosting/hosting-agent'
 import { useBoundTab, boundTabFor } from '../../features/agent-conversations/bound-tab-context'
@@ -80,6 +82,7 @@ import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   supportsAgentImages,
   supportsContextUsageReporting,
+  supportsCompactionFocus,
   supportsManualCompaction,
 } from '@shared/agent-runtime'
 import { handoffKindOf, ordinaryAgentChat } from '@shared/agent-handoff'
@@ -254,7 +257,7 @@ export function LocalAgentPanelController({
   const loadSavedQueries = useDataSourceStore((s) => s.loadSavedQueries)
   const showToast = useToastStore((s) => s.show)
   const { skills: availableSkills, error: skillsError } = useAgentSkills()
-  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const inputRef = useRef<ComposerHandle | null>(null)
   const focusedTabConversationRef = useRef<string | null>(null)
   const [picker, setPicker] = useState<CandidatePicker | null>(null)
   const resourceQuery = picker?.kind === 'resource' ? picker.query : null
@@ -475,14 +478,24 @@ export function LocalAgentPanelController({
 
   const handleCompactContext = useCallback(
     async (instructions: string) => {
+      const focusIgnored =
+        instructions.trim() && !supportsCompactionFocus(activeConversation?.runtimeBinding)
+      if (focusIgnored) showToast('当前运行环境不能指定保留重点，将按默认方式压缩', 'info')
       const result = await runController.compact(instructions)
       if (result.status === 'failed') showToast(result.error, 'error')
+      if (result.status === 'ignored')
+        showToast(
+          result.reason === 'busy'
+            ? '会话正忙，暂时不能压缩上下文'
+            : '当前对话还没有可压缩的上下文',
+          'error',
+        )
     },
-    [runController, showToast],
+    [activeConversation?.runtimeBinding, runController, showToast],
   )
 
   const updateMentionQueryFromInput = useCallback((text: string) => {
-    setPicker(candidatePickerFromInput(text))
+    setPicker(candidatePickerFromInput(text, inputRef.current?.selectionEnd))
     setMentionSelectedIndex(0)
   }, [])
 
@@ -495,6 +508,19 @@ export function LocalAgentPanelController({
   )
   const handleMountResource = useCallback(
     (resource: AgentResourceCandidate) => {
+      if (
+        pickInlineCandidate(
+          inputRef.current,
+          picker,
+          resource,
+          activeConversationId,
+          workspaceRefKey(activeWorkspaceRef),
+        )
+      ) {
+        setPicker(null)
+        setMentionSelectedIndex(0)
+        return
+      }
       if (resource.kind === 'terminal') {
         void mountTerminal(resource, activeConversationId).then((item) => {
           if (item) addMountedResource(item, activeConversationId)
@@ -506,7 +532,7 @@ export function LocalAgentPanelController({
       setMentionSelectedIndex(0)
       requestAnimationFrame(() => inputRef.current?.focus())
     },
-    [activeConversationId, addMountedResource, input, picker, setInput],
+    [activeConversationId, activeWorkspaceRef, addMountedResource, input, picker, setInput],
   )
 
   const handleRemoveMountedResource = useCallback(
@@ -1402,6 +1428,7 @@ export function LocalAgentPanelController({
         timeline,
         cost: lastCost,
         input: {
+          draftKey: JSON.stringify([timelineKey, activeConversation.productContext?.key]),
           reviewConversationId: activeConversationId,
           localAttachmentConversationId: activeConversationId,
           suggestionSource:

@@ -1,3 +1,4 @@
+import { composerValue, fillComposer } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
@@ -78,10 +79,13 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
     await input.fill('')
     const emptyHeight = await height()
     assert.equal(emptyHeight, 120, kind)
-    await input.fill(Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 行`).join('\n'))
+    await fillComposer(
+      input,
+      Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 行`).join('\n'),
+    )
     const growingHeight = await height()
     assert(growingHeight > emptyHeight && growingHeight < 240, kind)
-    await input.fill('多行输入\n'.repeat(50))
+    await fillComposer(input, '多行输入\n'.repeat(50))
     assert.equal(await height(), 240, kind)
     assert(await input.evaluate((el) => el.scrollHeight > el.clientHeight), kind)
     await input.fill('布局对照草稿')
@@ -93,7 +97,7 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
     assert(await page.locator('.agent-workspace-chat').evaluate((el) => el.inert), kind)
     await row.click()
     await presentation('chat')
-    assert.equal(await input.inputValue(), '布局对照草稿', kind)
+    assert.equal(await composerValue(input), '布局对照草稿', kind)
     await resize(1440)
     await presentation('chat')
     assert.deepEqual(await settled(), collapsed, kind)

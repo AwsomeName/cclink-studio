@@ -21,6 +21,7 @@ import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { CodexHostSessionRelations } from '../codexhost-workspace/CodexHostAgentPanel'
 import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
 import { CclinkSessionsList } from '../cclink-remote/cclink-session-list'
@@ -123,6 +124,7 @@ afterEach(() => {
   codex.useCodexHostSessionStore.setState(codex.useCodexHostSessionStore.getInitialState(), true)
   useToastStore.getState().dismiss()
   useTabStore.setState(useTabStore.getInitialState(), true)
+  useOpenProjectsStore.setState(useOpenProjectsStore.getInitialState(), true)
   useSessionGroupExpansion.setState(useSessionGroupExpansion.getInitialState(), true)
   reveal.mockClear()
   vi.restoreAllMocks()
@@ -1947,3 +1949,62 @@ it.each(['thread', 'codexhost-thread'] as const)(
     }
   },
 )
+
+it('says a computer is unreachable, which runs it cut off, and how they ended afterwards', async () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  const refresh = vi.fn().mockResolvedValue({ success: true })
+  vi.stubGlobal('cclinkStudio', { computeSlots: { refresh } })
+  const ids = ['running', 'asking', 'idle']
+  const activity = { waiting: false, preview: '', turnId: 't' }
+  act(() => {
+    useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [hostWorkspace] })
+    store.setState({
+      links: { machine: 'online' },
+      workspaces: {
+        [key]: {
+          ...entry,
+          data: { ...entry.data!, sessions: ids.map((id) => ({ ...hostThread, id, title: id })) },
+        },
+      },
+      activities: {
+        running: { ...activity, state: 'running' },
+        asking: { ...activity, state: 'waiting-question', waiting: true },
+        idle: { ...activity, state: 'interrupted', interruptReason: 'stopped' },
+      },
+    })
+  })
+  mount(hostWorkspace)
+  const track = (id: string) =>
+    bySelector(`[data-conversation-id=${id}]`)
+      .closest('.dock-session-row')!
+      .querySelector('.dock-track')?.textContent
+  expect(bySelector('.dock-connection')).toBeNull()
+  expect([track('running'), track('asking')]).toEqual(['', '待确认'])
+
+  act(() => store.setState({ links: { machine: 'reconnecting' } }))
+  expect(bySelector('.dock-connection').textContent).toContain('正在重连 · m')
+  expect(ids.map(track)).toEqual(['已断线', '已断线', undefined])
+  expect(bySelector('[data-conversation-id=running]').title).toContain('断线前正在运行')
+  expect(bySelector('[data-conversation-id=asking]').title).toContain('断线前在等你确认')
+  await click('.dock-connection button')
+  expect(refresh).toHaveBeenCalledWith({ nodeId: 'codexhost:machine' })
+
+  act(() => store.setState({ localOffline: { machine: true } }))
+  expect(bySelector('.dock-connection').textContent).toContain('本机断网')
+  expect(bySelector('.dock-connection button')).toBeNull()
+
+  act(() =>
+    store.setState({
+      localOffline: {},
+      links: { machine: 'online' },
+      activities: {
+        running: { ...activity, state: 'unknown' },
+        asking: { ...activity, state: 'interrupted', interruptReason: 'host-restart' },
+        idle: { ...activity, state: 'failed' },
+      },
+    }),
+  )
+  expect(bySelector('.dock-connection')).toBeNull()
+  expect(ids.map(track)).toEqual(['结果未知', '已中断', '执行失败'])
+})

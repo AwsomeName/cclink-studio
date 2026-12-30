@@ -1,3 +1,5 @@
+import { insertReferenceAt, parseMessageParts } from '@shared/message-parts'
+import { rememberTerminalChoice } from '../agent-composer/inline-terminal-grants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyAgentErrorToStore,
@@ -2047,5 +2049,64 @@ it.each(['success', 'rejected', 'queued', 'runtime'])(
       id,
       expect.objectContaining({ resources: [pin] }),
     )
+  },
+)
+
+it.each(['terminal', 'file'] as const)(
+  'stops an inline %s before dispatch and ignores late completion',
+  async (kind) => {
+    const { controller, api } = harness()
+    const pending = Promise.withResolvers<string>()
+    const access = vi.fn(async ({ action }) => (action === 'mount' ? pending.promise : undefined))
+    const stat = vi.fn(() => pending.promise)
+    const original = useTabStore.getState()
+    vi.stubGlobal('window', { cclinkStudio: { terminal: { access }, fs: { stat } } })
+    try {
+      useTabStore.setState({
+        tabs: [
+          {
+            id: 'tab',
+            type: 'terminal',
+            terminal: { sessionId: 'pty', runtime: { workspaceRef: { kind: 'global' } } },
+          },
+        ] as never,
+      })
+      const value = insertReferenceAt(
+        '看',
+        kind === 'terminal'
+          ? { kind, label: 'shell', ref: { type: kind, workspaceKey: null, tabId: 'tab' } }
+          : { kind, label: 'note', ref: { type: kind, path: '/note' } },
+        { start: 1, end: 1 },
+      ).value
+      const ref = parseMessageParts(value).refs[0]
+      expect(ref).toBeDefined()
+      if (kind === 'terminal') rememberTerminalChoice(ref, id)
+      useAgentStore.getState().setInput(value, id)
+      const sending = controller.send(value, undefined, { fromComposer: true })
+      await settle()
+      expect(kind === 'terminal' ? access : stat).toHaveBeenCalledOnce()
+      const other = createConversationRunController({ conversationId: id, agentApi: api })
+      expect((await other.abort()).status).toBe('accepted')
+      await settle()
+      expect(api.abort).not.toHaveBeenCalled()
+      expect(conversation().runStatus).toBe('cancelled')
+      expect(conversation().input).toBe(value)
+      expect(conversation().messages.some((m) => m.role === 'user')).toBe(false)
+      expect((await sending).status).toBe('ignored')
+      pending.resolve('late')
+      await settle()
+      if (kind === 'terminal') {
+        expect(access).toHaveBeenCalledTimes(2)
+        expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'late' })
+      }
+      expect(api.sendMessage).not.toHaveBeenCalled()
+      expect(conversation().input).toBe(value)
+      expect(conversation().mountedResources).toEqual([])
+    } finally {
+      pending.resolve('late')
+      await settle()
+      useTabStore.setState(original, true)
+      vi.unstubAllGlobals()
+    }
   },
 )

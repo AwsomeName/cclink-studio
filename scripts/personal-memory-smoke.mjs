@@ -1,3 +1,4 @@
+import { composerValue } from './lib/agent-composer.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 import { mkdtemp, rm, realpath, stat, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -74,13 +75,13 @@ esac
   await enter()
   const fixed = await page.evaluate(() => window.cclinkStudio.workspaceState.getFixedSpaces())
   assert.equal(fixed.memory.workspacePath, join(session.home, 'CCLink Studio', '记忆'))
-  const composer = page.locator('.agent-side-shell textarea.agent-input')
+  const composer = page.locator('.agent-side-shell .agent-input')
   await composer.fill('调整记忆专属草稿')
   // Symmetric toggle back to workbench and re-enter without initializing 我的空间
   await page.locator('.app-topbar-global-group .app-topbar-memory').click()
   await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
   await enter()
-  assert.equal(await composer.inputValue(), '调整记忆专属草稿')
+  assert.equal(await composerValue(composer), '调整记忆专属草稿')
   await page.keyboard.press('Escape')
   await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
   await enter()
@@ -214,7 +215,7 @@ esac
   await click('返回工作台')
   await settings.waitFor({ state: 'detached' })
   await page.locator('#studio-memory-page .pm-page').waitFor()
-  assert.equal(await composer.inputValue(), '调整记忆专属草稿')
+  assert.equal(await composerValue(composer), '调整记忆专属草稿')
   assert.equal(await page.locator('.pm-page input[type=search]').inputValue(), '结论')
   await page
     .getByRole('button', { name: /同步管理/ })

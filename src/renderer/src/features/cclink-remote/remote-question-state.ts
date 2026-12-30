@@ -1,3 +1,4 @@
+import { parseMessageParts } from '@shared/message-parts'
 import type { StateCreator } from 'zustand'
 import type { CclinkRemoteMessage } from '@shared/cclink'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
@@ -111,6 +112,8 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
     if (source.kind !== 'answers') {
       const images = source.kind === 'draft' ? state.remoteAgentImages[key] : queued?.pendingImages
       if (images?.length) return reject('当前问题只接收文字回复，请先处理图片附件')
+      if (replyText && parseMessageParts(replyText).refs.length)
+        return reject('回答提问不支持引用，请先移除引用')
       if (!replyText || replyText.length > 4096) return reject('请输入 1–4096 字的文字回复')
     }
     if (source.kind === 'answers') {
@@ -127,6 +130,8 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
             values.some((value) => !item.options?.some((option) => option.label === value)))
         )
           return reject('问题选项已更新，请重新确认答案')
+        if (values.some((value) => parseMessageParts(value).refs.length))
+          return reject('回答提问不支持引用，请先移除引用')
         if (values.join(', ').length > 4096) return reject('单题答案不能超过 4096 字')
       }
     }

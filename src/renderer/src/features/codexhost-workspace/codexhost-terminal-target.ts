@@ -1,7 +1,5 @@
-import {
-  MAX_CODEXHOST_MESSAGE_LENGTH,
-  MAX_CODEXHOST_TERMINAL_MOUNTS,
-} from '@shared/codexhost-session'
+import { remoteSendBlocked, useBoundTab } from '../agent-conversations/bound-tab-context'
+import { MAX_CODEXHOST_TERMINAL_MOUNTS } from '@shared/codexhost-session'
 import {
   sameWorkspaceIdentity,
   type RemoteWorkspaceRef,
@@ -14,6 +12,7 @@ import { tabResourceCandidate } from '../agent-conversations/view-model'
 import type { TabMount } from '../agent-conversations/tab-mounts'
 import {
   codexHostDraftKey,
+  codexHostSideDraftKey,
   codexHostTabSession,
   codexHostWorkspaceEntry,
   useCodexHostSessionStore,
@@ -72,13 +71,20 @@ export function hostTerminalTarget(
 export function sideTerminalTarget(ref: RemoteWorkspaceRef) {
   const target = { ref, generation: useWorkspaceStore.getState().generation }
   const id = codexHostWorkspaceEntry(get(), ref)?.selectedSessionId ?? null
-  return hostTerminalTarget(
+  const binding = useBoundTab.getState()
+  const scopeKey = codexHostSideDraftKey(ref, id)
+  const terminal = hostTerminalTarget(
     ref,
     id,
     () =>
       isWorkspaceTargetCurrent(target) &&
+      binding === useBoundTab.getState() &&
+      !remoteSendBlocked(ref, id) &&
       codexHostWorkspaceEntry(get(), ref)?.selectedSessionId === id,
+    scopeKey,
   )
+  if (remoteSendBlocked(ref, id)) terminal.unavailable = '正在核对专属会话'
+  return terminal
 }
 
 /** Derive the badge and removal choices from the same grants as the composer. */
@@ -94,34 +100,10 @@ export function hostTabMounts(
   return Object.entries(state.terminalMounts).flatMap(([conversationId, items]) => {
     if (!items.some((item) => item.id === resourceId && item.ref.terminalMount)) return []
     const session = codexHostTabSession(state, ref, conversationId)
+    if (conversationId.startsWith(draft + ':bound:'))
+      return [{ conversationId, title: '专属会话草稿', resourceIds: [resourceId] }]
     if (conversationId !== draft && !conversationId.startsWith(draft + ':capability:') && !session)
       return []
     return [{ conversationId, title: session?.title || '新会话', resourceIds: [resourceId] }]
-  })
-}
-
-/** Bind the same immutable selection chip as local to the current side composer. */
-export function mountHostSelection(ref: RemoteWorkspaceRef, resource: AgentMountedResource) {
-  const state = get()
-  const entry = codexHostWorkspaceEntry(state, ref)
-  if (!entry) throw new Error('远程会话仍在读取，请稍后再添加')
-  const id = entry.selectedSessionId
-  if (id && !codexHostTabSession(state, ref, id))
-    throw new Error('当前远程会话已失效，请先选择其他会话')
-  const key = codexHostDraftKey(ref, id)
-  if (!id && state.pendingActions[key]) throw new Error('正在创建会话，请稍后再添加选区')
-  state.updateTerminalMounts(key, (items) => {
-    const next = [...items, resource]
-    const selected = next.flatMap((item) => (item.ref.selectedText ? [item.ref.selectedText] : []))
-    if (selected.length > MAX_CODEXHOST_TERMINAL_MOUNTS)
-      throw new Error(`最多引用 ${MAX_CODEXHOST_TERMINAL_MOUNTS} 段终端选区，请先移除不需要的选区`)
-    if (
-      (state.drafts[key]?.text.trim().length ?? 0) + JSON.stringify(selected).length >
-      MAX_CODEXHOST_MESSAGE_LENGTH
-    )
-      throw new Error(
-        `选区加上当前输入超过 ${MAX_CODEXHOST_MESSAGE_LENGTH} 个字符，请缩小 Terminal 选区`,
-      )
-    return next
   })
 }

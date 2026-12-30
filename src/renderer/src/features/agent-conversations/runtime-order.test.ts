@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { NATIVE_CODEX_OPTION } from '@shared/codexhost-session'
-import { hostOrder, localOrder, moveSlot, type RuntimeOrders } from '@shared/runtime-order'
+import {
+  hostOrder,
+  localOrder,
+  textOrder,
+  moveSlot,
+  type RuntimeOrders,
+} from '@shared/runtime-order'
+import { useOpenCodeStatusStore } from '../../stores/opencode-status-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
@@ -16,25 +23,30 @@ beforeEach(() => {
   useSettingsStore.setState((state) => ({ settings: { ...state.settings, runtimeOrders: saved } }))
 })
 afterEach(() => {
+  useOpenCodeStatusStore.setState(useOpenCodeStatusStore.getInitialState(), true)
   useSettingsStore.setState(useSettingsStore.getInitialState(), true)
   useAgentStore.setState(useAgentStore.getInitialState(), true)
   useRuntimeQuotaStore.setState(useRuntimeQuotaStore.getInitialState(), true)
 })
 
 it('preserves defaults and hidden positions, and normalizes old or repeated ids', () => {
-  expect(localOrder()).toEqual(['codex', 'claude-local', 'agy', 'claude-code'])
+  expect(localOrder()).toEqual(['codex', 'claude-local', 'agy', 'claude-code', 'opencode'])
+  expect(localOrder(saved)).toEqual([...saved.local!, 'opencode'])
+  expect(textOrder({ local: ['opencode', ...saved.local!] })).toEqual(saved.local)
   expect(hostOrder(saved, 'new')).toEqual(['codex', 'claude-code', 'antigravity'])
   expect(moveSlot(localOrder(), ['codex', 'agy', 'claude-code'], 'agy', 0)).toEqual([
     'agy',
     'claude-local',
     'codex',
     'claude-code',
+    'opencode',
   ])
   expect(localOrder({ local: ['agy', 'agy'] })).toEqual([
     'agy',
     'codex',
     'claude-local',
     'claude-code',
+    'opencode',
   ])
 })
 
@@ -128,4 +140,53 @@ it('waits for a remote probe, skips unverified or unavailable choices, and keeps
   options[1] = { ...options[1], verified: true }
   expect(hostRuntimeDefault(saved, 'a', options, true, 'done').harness).toBe('claude-code')
   expect(hostRuntimeDefault(saved, 'b', options, true, 'done').harness).toBe('antigravity')
+})
+
+const selection = {
+  id: 'agent:connection:demo',
+  provider: 'deepseek',
+  generation: 'g1',
+  model: 'demo',
+  effort: 'default',
+} as const
+const ready: import('@shared/opencode').OpenCodeStatus = {
+  version: '1',
+  configured: true,
+  model: selection.model,
+  selection,
+  models: ['demo'],
+  effort: 'default',
+  active: false,
+}
+function order(local: RuntimeOrders['local']) {
+  useSettingsStore.setState(({ settings }) => ({
+    settings: { ...settings, runtimeOrders: { local } },
+  }))
+}
+
+it('pins the preferred OpenCode connection only for an explicit first choice, never as a fallback', () => {
+  useOpenCodeStatusStore.setState({ status: ready })
+  order(['opencode', 'codex'])
+  expect(createAgentConversationState().runtimeBinding).toEqual({
+    kind: 'acp',
+    implementationId: 'opencode',
+    selection,
+  })
+  order(['claude-code', 'opencode', 'codex'])
+  expect(createAgentConversationState()).toMatchObject({
+    runtimeBinding: { kind: 'codex' },
+    defaultRuntimeNotice: expect.stringContaining('需授权，已顺延至 Codex'),
+  })
+})
+
+it.each([
+  [{ version: undefined }, '未安装'],
+  [{ configured: false }, '未关联密钥'],
+  [{ model: undefined }, '未选模型'],
+] as const)('explains an unavailable first OpenCode slot (%s)', (patch, reason) => {
+  useOpenCodeStatusStore.setState({ status: { ...ready, ...patch } })
+  order(['opencode', 'claude-local'])
+  const draft = createAgentConversationState()
+  expect(draft.runtimeBinding).toEqual({ kind: 'claude-local' })
+  expect(draft.defaultRuntimeNotice).toContain(reason + '，已顺延至 本机 Claude')
 })

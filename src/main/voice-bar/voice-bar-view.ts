@@ -1,15 +1,14 @@
 import {
   app,
-  screen,
   session,
   webContents,
   WebContentsView,
   type BrowserWindow,
-  type Point,
   type WebContents,
 } from 'electron'
 import { setOverlay } from '../workbench/native-overlay'
-import { probeChannel, probeHtml } from './voice-bar-probe'
+import type { VoiceBarSize } from '../../shared/voice-bar'
+import { buildMainRendererCsp } from '../runtime/main-window'
 
 function belongsTo(win: BrowserWindow, target: WebContents): boolean {
   return (
@@ -22,12 +21,12 @@ function belongsTo(win: BrowserWindow, target: WebContents): boolean {
   )
 }
 
-// Chromium may already have focused the probe by the time pointerdown reaches preload.
-function trackFocus(win: BrowserWindow, probe: WebContents) {
+// Chromium may already have focused the bar by the time pointerdown reaches preload.
+function trackFocus(win: BrowserWindow, bar: WebContents) {
   let last = webContents.getFocusedWebContents()
   const subscriptions = new Set<() => void>()
   const watch = (target: WebContents) => {
-    if (target === probe || target.isDestroyed()) return
+    if (target === bar || target.isDestroyed()) return
     const remember = () => {
       if (!win.isDestroyed() && belongsTo(win, target)) last = target
     }
@@ -53,8 +52,15 @@ function trackFocus(win: BrowserWindow, probe: WebContents) {
   }
 }
 
-export function createVoiceBarView(win: BrowserWindow, preload: string): () => void {
-  const partition = session.fromPartition('studio-voice-bar-probe', { cache: false })
+export type VoiceBarView = ReturnType<typeof createVoiceBarView>
+export function createVoiceBarView(
+  win: BrowserWindow,
+  preload: string,
+  entry: string,
+  crash: () => void,
+  blur: () => void,
+) {
+  const partition = session.fromPartition('studio-voice-bar', { cache: false })
   const view = new WebContentsView({
     webPreferences: {
       session: partition,
@@ -68,66 +74,8 @@ export function createVoiceBarView(win: BrowserWindow, preload: string): () => v
     },
   })
   const wc = view.webContents
-  const ipc = wc.ipc
   const focus = trackFocus(win, wc)
   let closed = false
-  let position: Point | undefined
-  let timer: NodeJS.Timeout | undefined
-  let press:
-    | { target: WebContents | null; start?: Point; origin: Point; dragging: boolean }
-    | undefined
-
-  function layout() {
-    const area = win.getContentBounds()
-    const width = Math.min(480, area.width)
-    const height = Math.min(44, area.height)
-    view.setBounds({
-      width,
-      height,
-      x: Math.max(
-        0,
-        Math.min(area.width - width, position?.x ?? Math.round((area.width - width) / 2)),
-      ),
-      y: Math.max(0, Math.min(area.height - height, position?.y ?? area.height - height - 48)),
-    })
-  }
-
-  function move() {
-    if (!press?.start || win.isDestroyed()) return
-    const cursor = screen.getCursorScreenPoint()
-    const dx = cursor.x - press.start.x,
-      dy = cursor.y - press.start.y
-    if (!press.dragging && Math.hypot(dx, dy) < 10) return
-    press.dragging = true
-    position = { x: press.origin.x + dx, y: press.origin.y + dy }
-    layout()
-  }
-
-  function cancel() {
-    clearInterval(timer)
-    timer = undefined
-    press = undefined
-  }
-  function pointer(event: Electron.IpcMainInvokeEvent, action: unknown) {
-    if (closed || event.sender !== wc || event.senderFrame !== wc.mainFrame || win.isDestroyed())
-      return
-    if (action === 'cancel') return cancel()
-    if (!win.isFocused()) return cancel()
-    if (action === 'release') {
-      if (!press) return
-      move()
-      const { target } = press
-      cancel()
-      if (target && belongsTo(win, target) && wc.isFocused()) target.focus()
-    } else if ((action === 'drag' || action === 'press') && !press) {
-      press = { target: focus.previous(), origin: view.getBounds(), dragging: false }
-      if (action === 'drag') {
-        press.start = screen.getCursorScreenPoint()
-        timer = setInterval(move, 16)
-      }
-    }
-  }
-
   const deny = () => {
     partition.setPermissionCheckHandler(() => false)
     partition.setPermissionRequestHandler((_wc, _permission, done) => done(false))
@@ -135,48 +83,76 @@ export function createVoiceBarView(win: BrowserWindow, preload: string): () => v
   // The application-wide session policy is also installed again on the next tick.
   const permissions = setImmediate(deny)
   const prevent = (event: Electron.Event) => event.preventDefault()
+  function returnFocus() {
+    const target = focus.previous()
+    if (
+      !closed &&
+      !win.isDestroyed() &&
+      win.isFocused() &&
+      !wc.isDestroyed() &&
+      wc.isFocused() &&
+      target &&
+      belongsTo(win, target)
+    )
+      target.focus()
+  }
   function close() {
     if (closed) return
     closed = true
-    cancel()
     clearImmediate(permissions)
     focus.dispose()
-    win.off('resize', layout)
-    win.off('blur', cancel)
-    win.off('closed', close)
-    wc.off('blur', cancel)
+    wc.off('blur', blur)
     wc.off('will-navigate', prevent)
     wc.off('will-frame-navigate', prevent)
-    wc.off('render-process-gone', close)
-    wc.off('destroyed', close)
-    ipc.removeHandler(probeChannel)
+    wc.off('render-process-gone', crash)
+    wc.off('destroyed', crash)
+    partition.webRequest.onHeadersReceived(null)
     setOverlay(win, null)
     if (!wc.isDestroyed()) wc.close({ waitForBeforeUnload: false })
   }
+  let ready = false
+  let visible = false
+  let scale = 1
   try {
     deny()
+    const csp = buildMainRendererCsp(entry, !entry.startsWith('file:'))
+    partition.webRequest.onHeadersReceived((details, done) => {
+      if (details.resourceType !== 'mainFrame') return done({})
+      done({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } })
+    })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', prevent)
     wc.on('will-frame-navigate', prevent)
-    wc.once('render-process-gone', close)
-    wc.once('destroyed', close)
-    wc.on('blur', cancel)
-    win.once('closed', close)
-    win.on('blur', cancel)
-    win.on('resize', layout)
-    ipc.handle(probeChannel, pointer)
+    wc.once('render-process-gone', crash)
+    wc.once('destroyed', crash)
+    wc.on('blur', blur)
     view.setBackgroundColor('#00000000')
-    view.setBorderRadius(8)
-    layout()
+    view.setVisible(false)
     setOverlay(win, view)
     void wc
-      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(probeHtml))
-      .catch((error) => {
+      .loadURL(entry)
+      .then(() => {
         if (closed) return
-        console.error('[VoiceBarProbe] 加载失败', error)
-        close()
+        ready = true
+        wc.setZoomFactor(scale)
+        view.setVisible(visible)
       })
-    return close
+      .catch(() => {
+        if (!closed) crash()
+      })
+    return {
+      view,
+      close,
+      returnFocus,
+      apply(bounds: Electron.Rectangle, zoom: number, size: VoiceBarSize, show: boolean) {
+        scale = zoom
+        visible = show
+        if (ready && Math.abs(wc.getZoomFactor() - zoom) > 0.0001) wc.setZoomFactor(zoom)
+        view.setBorderRadius(Math.round((size === 'compact' ? 8 : 12) * zoom))
+        view.setBounds(bounds)
+        view.setVisible(ready && visible)
+      },
+    }
   } catch (error) {
     close()
     throw error

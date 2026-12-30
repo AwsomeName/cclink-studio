@@ -1,38 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type OpenCodeAction, type OpenCodeStatus } from '@shared/opencode'
+import { runOpenCodeAction, useOpenCodeStatusStore } from '../../stores/opencode-status-store'
+import { type OpenCodeAction } from '@shared/opencode'
 import { useAppPageStore } from '../../stores/app-page-store'
 
 export function useOpenCode() {
-  const [status, setStatus] = useState<OpenCodeStatus>()
-  const [error, setError] = useState('')
+  const { status, error } = useOpenCodeStatusStore()
   const [notice, setNotice] = useState('')
   const seq = useRef(0)
   const run = useCallback(async (input: OpenCodeAction) => {
     const id = ++seq.current
-    try {
-      const result = await window.cclinkStudio.runtimeComponents.openCode(input)
-      if (id === seq.current) {
-        setStatus(result)
-        setError('')
-        if (input.action !== 'status')
-          setNotice(
-            input.action === 'check'
-              ? '已核对 Studio 内置兼容版本目录'
-              : input.action === 'verify'
-                ? '已验证并保存。模型列表可读，调用额度以 OpenAI 账单为准。'
-                : input.action === 'select'
-                  ? '模型偏好已保存'
-                  : input.action === 'remove'
-                    ? '已删除本机密钥'
-                    : '',
-          )
-      }
-      return true
-    } catch (e) {
-      if (id === seq.current)
-        setError(e instanceof Error ? e.message : '无法读取 OpenCode，请重启 Studio')
-      return false
-    }
+    const ok = await runOpenCodeAction(input)
+    if (ok && id === seq.current && input.action !== 'status')
+      setNotice(
+        input.action === 'check'
+          ? '已核对 Studio 内置兼容版本目录'
+          : input.action === 'verify'
+            ? '已验证并保存。模型列表可读，调用额度以 OpenAI 账单为准。'
+            : input.action === 'select'
+              ? '模型偏好已保存'
+              : input.action === 'remove'
+                ? '已删除本机密钥'
+                : '',
+      )
+    return ok
   }, [])
   useEffect(() => {
     void run({ action: 'status' })

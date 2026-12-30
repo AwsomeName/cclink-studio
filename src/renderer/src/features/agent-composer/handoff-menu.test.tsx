@@ -3,6 +3,7 @@ import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
+import { useOpenCodeStatusStore } from '../../stores/opencode-status-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
@@ -56,6 +57,7 @@ const show = (modelName = 'test-model') =>
     ),
   )
 beforeEach(() => {
+  useOpenCodeStatusStore.setState(useOpenCodeStatusStore.getInitialState(), true)
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   useSettingsStore.setState(useSettingsStore.getInitialState(), true)
@@ -163,6 +165,7 @@ it('switches to agy in one click, shows its quota and lets it join the order', a
     'agy',
     'claude-local',
     'claude-code',
+    'opencode',
   ])
   expect(button('下一个本机算力位').textContent).toContain('本机 agy')
   await click('本机 agy')
@@ -241,4 +244,92 @@ it('drops where the pointer is released, even before the last move has rendered'
     fire('pointerup', 2)
   })
   expect(useSettingsStore.getState().settings.runtimeOrders.local?.[0]).toBe('claude-code')
+})
+
+const selection = {
+  id: 'agent:connection:demo',
+  provider: 'deepseek',
+  generation: 'g1',
+  model: 'demo',
+  effort: 'default',
+} as const
+const ready = {
+  version: '1',
+  configured: true,
+  model: selection.model,
+  selection,
+  models: ['demo'],
+  effort: selection.effort,
+  active: false,
+}
+function configured() {
+  vi.stubGlobal('cclinkStudio', {
+    ...window.cclinkStudio,
+    runtimeComponents: { openCode: async () => ready },
+  })
+}
+it('shows a single sortable OpenCode row, retains setup and matches the unsorted Windows default', async () => {
+  vi.stubGlobal('navigator', { platform: 'Win32' })
+  await show()
+  expect(container.querySelectorAll('[data-runtime-option="opencode"]')).toHaveLength(1)
+  expect(
+    container.querySelector('.default-tag')?.closest('[data-slot]')?.getAttribute('data-slot'),
+  ).toBe('opencode')
+  expect(button('本机 OpenCode').textContent).toContain('默认')
+  expect(button('本机 OpenCode').textContent).toContain('去设置')
+  expect(button('上移 本机 OpenCode').disabled).toBe(true)
+  await click('上移 Codex')
+  expect(useSettingsStore.getState().settings.runtimeOrders.local?.slice(0, 2)).toEqual([
+    'codex',
+    'opencode',
+  ])
+})
+
+it('moves OpenCode to first and allows a direct manual switch without a grant', async () => {
+  configured()
+  handoff.mockResolvedValue({ target: 'opencode', skipped: [] })
+  await show()
+  expect(container.querySelectorAll('.sortable-row')).toHaveLength(5)
+  expect(button('拖动调整 本机 OpenCode 顺序')).toBeTruthy()
+  for (let i = 0; i < 4; i++) await click('上移 本机 OpenCode')
+  expect(button('本机 OpenCode').textContent).toContain('默认')
+  const draft = state().createConversation({ activate: false })
+  expect(state().conversations[draft].runtimeBinding).toMatchObject({
+    implementationId: 'opencode',
+  })
+  await click('本机 OpenCode')
+  expect(handoff.mock.calls[0][1]).toMatchObject({
+    targets: ['opencode'],
+    next: undefined,
+    openCode: undefined,
+  })
+  expect(button('本机 OpenCode').textContent).toContain('当前')
+  expect(button('OpenCode 设置')).toBeTruthy()
+})
+
+it('authorizes only the displayed OpenCode connection for the shortcut and revokes it on change', async () => {
+  configured()
+  useSettingsStore.setState({
+    settings: { ...DEFAULT_SETTINGS, runtimeOrders: { local: ['codex', 'opencode'] } },
+  })
+  await show()
+  expect(button('下一个本机算力位').textContent).toContain('本机 Claude')
+  await click('自动接手')
+  expect(button('OpenCode 接手授权').textContent).toContain('需授权')
+  await click('OpenCode 接手授权')
+  expect(button('仅允许').disabled).toBe(true)
+  await React.act(async () => container.querySelector('input')!.click())
+  await click('仅允许')
+  expect(button('OpenCode 接手授权').textContent).toContain('已允许')
+  expect(handoff).not.toHaveBeenCalled()
+  await click('返回算力位')
+  expect(button('下一个本机算力位').textContent).toContain('本机 OpenCode')
+  await React.act(async () =>
+    useOpenCodeStatusStore.setState({
+      status: { ...ready, selection: { ...selection, generation: 'g2' } },
+    }),
+  )
+  expect(button('下一个本机算力位').textContent).toContain('本机 Claude')
+  await click('自动接手')
+  expect(button('OpenCode 接手授权').textContent).toContain('需授权')
 })

@@ -2,6 +2,7 @@ import type { MarkdownSelectionRange } from '../markdown/markdown-codec'
 import type { MarkdownTableTarget } from '../markdown/markdown-table-ops'
 
 export type ContextTarget =
+  | { kind: 'voice-bar' }
   | {
       kind: 'app-development'
       workspaceKey: string | null
@@ -30,8 +31,9 @@ export type ContextTarget =
       tabType: string
     }
   | {
-      /** ADR 0082: an entry listed in a folder tab; any local path, not a project file. */
+      /** ADR 0082: local path from a folder tab or a Finder shortcut. */
       kind: 'local-entry'
+      finderOnly?: { label: string; disabledReason?: string; missingMessage?: string }
       linkTarget?: string
       unresolvedLink?: boolean
       inCurrentProject?: boolean
@@ -230,6 +232,7 @@ export const CONTEXT_TARGET_KINDS = [
   'remote-workspace',
   'activity',
   'sidebar',
+  'voice-bar',
   'status-item',
   'layout',
   'thread',

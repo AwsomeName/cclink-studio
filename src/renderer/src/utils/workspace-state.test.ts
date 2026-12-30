@@ -164,6 +164,19 @@ describe('workspace-state utils', () => {
     })
     await expect(flushPendingWorkspaceStateWrites()).resolves.toBeUndefined()
   })
+  it('重试已离开项目的失败草稿，磁盘恢复后不再一直报失败', async () => {
+    const setSection = vi.fn().mockResolvedValue({ success: false, error: '磁盘已满' })
+    vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+    const value = { files: { draft: { currentContent: 'left behind' } } }
+    persistWorkspaceSection('editorDrafts', value, '/left', 'one')
+    await expect(flushPendingWorkspaceStateWrites()).rejects.toThrow('磁盘已满')
+    setSection.mockResolvedValue({ success: true })
+    await expect(flushPendingWorkspaceStateWrites()).resolves.toBeUndefined()
+    expect(setSection).toHaveBeenLastCalledWith('/left', 'editorDrafts', value, 'one')
+    const calls = setSection.mock.calls.length
+    await flushPendingWorkspaceStateWrites()
+    expect(setSection).toHaveBeenCalledTimes(calls)
+  })
   it('目标分区 flush 等待 running 和合并后的 pending，只等待指定 workspace/owner/section', async () => {
     let releaseAll = false
     const blocked: Array<{

@@ -73,7 +73,7 @@ try {
   }
   const checkInput = (value) =>
     page.waitForFunction(
-      (expected) => document.querySelector('.agent-input')?.value === expected,
+      (expected) => document.querySelector('.agent-input')?.textContent === expected,
       value,
     )
   await page.getByRole('button', { name: '全部主题', exact: true }).click()

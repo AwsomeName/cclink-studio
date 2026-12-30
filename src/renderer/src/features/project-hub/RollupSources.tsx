@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { handoffLabels } from '@shared/agent-handoff'
-import { localSlots } from '@shared/runtime-order'
+import { textSlots } from '@shared/runtime-order'
 import type { RollupSettings } from '@shared/project-rollup'
 import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
 import { loadMarkdownImageBlob } from '../markdown/markdown-image-clipboard'
@@ -120,7 +120,7 @@ export function RollupSources({
             }
           >
             <option value="follow">跟随全局顺序</option>
-            {localSlots.map((slot) => (
+            {textSlots.map((slot) => (
               <option key={slot} value={slot}>
                 优先：{handoffLabels[slot]}
               </option>

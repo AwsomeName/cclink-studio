@@ -57,24 +57,24 @@ afterEach(async () => {
   await act(async () => root.unmount())
   vi.unstubAllGlobals()
 })
-async function show(autoOpen = true) {
-  openHosting(ref.path, 'apps', { autoOpen })
+async function show() {
+  openHosting(ref.path, 'frontend')
   const tab = tabs().getActiveTab()!
   await act(async () =>
     root.render(
       <>
         <FrontendSidebar root={ref.path} />
-        <FrontendLanding root={ref.path} tabId={tab.id} autoOpen={tab.frontendAutoOpen} />
+        <FrontendLanding root={ref.path} tabId={tab.id} />
       </>,
     ),
   )
 }
-it('opens a listed page without waiting for discovery, shares the scan and removes the landing tab', async () => {
+it('opens a listed page without scanning and removes the landing tab', async () => {
   request.mockImplementation(async (_, input) =>
     input.action === 'list' ? list : new Promise(() => {}),
   )
   await show()
-  expect(request.mock.calls.filter(([, i]) => i.action === 'scan')).toHaveLength(1)
+  expect(request.mock.calls.filter(([, i]) => i.action === 'scan')).toHaveLength(0)
   expect(openLocalFile).toHaveBeenCalledOnce()
   expect(tabs().tabs.map((t) => t.filePath)).toEqual(['/demo/demo.html'])
 })
@@ -94,21 +94,25 @@ it('focuses a preview already in the project and leaves it focused on repeat', (
     icon: '',
     filePath: '/demo/note.md',
   })
-  openHosting(ref.path, 'apps')
-  openHosting(ref.path, 'apps')
+  openHosting(ref.path, 'frontend')
+  openHosting(ref.path, 'frontend')
   expect(tabs().activeTabId).toEqual(id)
   expect(tabs().tabs).toHaveLength(2)
 })
-it('does not reopen on return', async () => {
-  await show(false)
-  expect(node.textContent).toContain('从左侧选择页面')
-  expect(openLocalFile).not.toHaveBeenCalled()
+it('keeps legacy applications out of page focus and the empty state', async () => {
+  openHosting(ref.path, { id: 'legacy', name: '项目自定义应用' })
+  expect(tabs().getActiveTab()?.type).toBe('workspace-frontend')
+  await show()
+  expect(tabs().getActiveTab()?.filePath).toBe('/demo/demo.html')
+  expect(node.textContent).not.toContain('项目自定义应用')
+  expect(frontend).not.toHaveBeenCalled()
 })
-it('offers only creation and URL entry on an empty project', async () => {
+it('offers exactly three actions on an empty project', async () => {
   request.mockResolvedValue({ ...list, entries: [], paths: [], truncated: false })
   await show()
   expect([...node.querySelectorAll('.hosting-landing button')].map((b) => b.textContent)).toEqual([
     '新建 HTML',
+    '选择项目已有 HTML',
     '添加网址',
   ])
 })
@@ -121,16 +125,16 @@ it('never starts a stopped site or visits a URL from the repository', async () =
   })
   await show()
   expect(node.textContent).toContain('从左侧选择页面')
-  expect(frontend.mock.calls.every(([i]) => i.action === 'list')).toBe(true)
+  expect(frontend).not.toHaveBeenCalled()
   expect(tabs().tabs.map((t) => t.type)).toEqual(['frontend-hosting'])
 })
-it.each(['workspace', 'focus'])('drops a late scan after changing %s', async (change) => {
+it.each(['workspace', 'focus'])('drops a late list after changing %s', async (change) => {
   let done!: () => void
   request.mockImplementation(async (_, input) =>
-    input.action === 'list'
-      ? { ...list, entries: [] }
+    input.action !== 'list'
+      ? { paths: [] }
       : new Promise((resolve) => {
-          done = () => resolve({ paths: ['late.html'] })
+          done = () => resolve(list)
         }),
   )
   await show()
@@ -151,4 +155,37 @@ it.each(['workspace', 'focus'])('drops a late scan after changing %s', async (ch
     done()
   })
   expect(openLocalFile).not.toHaveBeenCalled()
+})
+
+it('scans only inside the picker, never on list refresh or cancel', async () => {
+  const paths = Array.from({ length: 240 }, (_, i) => 'demo/' + i + '/index.html')
+  request.mockImplementation(async (_, input) =>
+    input.action === 'list' ? { ...list, entries: [] } : { paths, truncated: false },
+  )
+  const dialog = HTMLDialogElement.prototype
+  const showModal = vi.fn()
+  const previous = { showModal: dialog.showModal, close: dialog.close }
+  Object.assign(dialog, { showModal, close: vi.fn() })
+  try {
+    await show()
+    await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="刷新列表"]')!.click())
+    expect(request.mock.calls.every(([, input]) => input.action === 'list')).toBe(true)
+    expect(node.querySelectorAll('.hosting-item')).toHaveLength(0)
+    const pick = node.querySelectorAll<HTMLButtonElement>('.hosting-landing button')[1]
+    await act(async () => pick.click())
+    expect(showModal).toHaveBeenCalledOnce()
+    expect(document.querySelectorAll('.frontend-choices label')).toHaveLength(240)
+    expect(node.querySelectorAll('.hosting-item')).toHaveLength(0)
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.frontend-dialog header button')!.click(),
+    )
+    expect(
+      request.mock.calls
+        .filter(([, input]) => input.action !== 'list')
+        .map(([, input]) => input.action),
+    ).toEqual(['scan'])
+    expect(openLocalFile).not.toHaveBeenCalled()
+  } finally {
+    Object.assign(dialog, previous)
+  }
 })

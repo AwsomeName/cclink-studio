@@ -1,8 +1,12 @@
 import { it, expect } from 'vitest'
-import { mkdtemp, writeFile, readFile, rm } from 'fs/promises'
+import { mkdir, mkdtemp, writeFile, readFile, rm } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { writeProjectManifest, writeStateFile } from './workspace-state-storage'
+import {
+  ensureProjectStateGitExclude,
+  writeProjectManifest,
+  writeStateFile,
+} from './workspace-state-storage'
 
 it.each([true, false])(
   'rotates a valid manifest only when preserveCurrent=%s',
@@ -37,6 +41,34 @@ it('preserves V2 bytes and refuses a future primary independently of memory', as
     await expect(writeStateFile(file, v2)).rejects.toThrow('较新版本')
     expect(await readFile(file, 'utf8')).toBe(future)
     expect(await readFile(file + '.bak', 'utf8')).toBe(old)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('keeps the user rules of an exclude file shared by worktrees saving at once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'exclude-'))
+  try {
+    const common = join(dir, 'main', '.git')
+    const exclude = join(common, 'info', 'exclude')
+    await mkdir(join(common, 'info'), { recursive: true })
+    const roots = [join(dir, 'main')]
+    for (let i = 0; i < 8; i++) {
+      const root = join(dir, 'tree' + i)
+      const gitDir = join(common, 'worktrees', 'tree' + i)
+      await mkdir(root)
+      await mkdir(gitDir, { recursive: true })
+      await writeFile(join(gitDir, 'commondir'), '../..')
+      await writeFile(join(root, '.git'), 'gitdir: ' + gitDir)
+      roots.push(root)
+    }
+    for (let round = 0; round < 10; round++) {
+      await writeFile(exclude, '/my-private-notes\n')
+      await Promise.all(roots.map(ensureProjectStateGitExclude))
+      const lines = (await readFile(exclude, 'utf8')).split('\n')
+      expect(lines).toContain('/my-private-notes')
+      expect(lines.filter((line) => line === '/.cclink-studio/state/')).toHaveLength(1)
+    }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

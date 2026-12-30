@@ -131,6 +131,8 @@ interface WorkspaceThreads {
   restarts: number
   /** Worktree Threads already looked at since the edges were last read. */
   tried: Set<string>
+  /** Worktree Threads by when they were last read, longest ago first: refreshes take turns. */
+  readOrder: Set<string>
   verifiedListCwd?: string
   syncedAt: number
   fullSyncAt: number
@@ -565,6 +567,7 @@ export class CodexHostThreadDirectory {
         treeStale: true,
         outside: new Set(),
         tried: new Set(),
+        readOrder: new Set(),
         syncedAt: 0,
         fullSyncAt: 0,
         open: false,
@@ -1073,9 +1076,21 @@ export class CodexHostThreadDirectory {
     if (!wanted.length && !forks.length) return rows
     const client = this.options.client(entry.machineId)
     const threads: Record<string, unknown>[] = []
+    const queued = new Set(wanted)
+    const due = [
+      ...wanted.filter((id) => !entry.readOrder.has(id)),
+      ...[...entry.readOrder].filter((id) => queued.has(id)),
+    ]
+    // Not read this time is not gone: dropping these folds and reopens their groups each refresh.
+    for (const id of due.slice(MAX_WORKTREE_READS)) {
+      const previous = known.get(id)
+      if (previous) rows.set(id, previous)
+    }
     await Promise.all(
-      wanted.slice(0, MAX_WORKTREE_READS).map(async (id) => {
+      due.slice(0, MAX_WORKTREE_READS).map(async (id) => {
         entry.tried.add(id)
+        entry.readOrder.delete(id)
+        entry.readOrder.add(id)
         let thread: Record<string, unknown>
         try {
           thread = record(
@@ -1083,9 +1098,8 @@ export class CodexHostThreadDirectory {
           )
         } catch (error) {
           const previous = known.get(id)
-          // Unreachable is not gone; an answered error is.
-          if (previous && !(error instanceof CodexHostError && error.code === 'remote-error'))
-            rows.set(id, previous)
+          // Unreachable or not loaded is not gone.
+          if (previous && !threadDeleted(error)) rows.set(id, previous)
           return
         }
         const cwd = text(thread['cwd'])

@@ -1349,13 +1349,16 @@ describe('Codex manual context compaction', () => {
       threadId: 'native-thread',
     })
     expect(fake.messages.some((m) => m.method === 'turn/start')).toBe(false)
-    fake.incoming?.({
-      method: 'thread/tokenUsage/updated',
-      params: {
-        threadId: 'native-thread',
-        tokenUsage: { modelContextWindow: 258000, last: { totalTokens: 16757 } },
-      },
-    })
+    // The summary request itself, then the window Codex recomputes from the compacted history.
+    for (const totalTokens of [244_284, 32_189])
+      fake.incoming?.({
+        method: 'thread/tokenUsage/updated',
+        params: {
+          threadId: 'native-thread',
+          tokenUsage: { modelContextWindow: 258_400, last: { totalTokens } },
+        },
+      })
+    expect(events.mock.calls.some(([, data]) => data.subtype === 'context_usage')).toBe(false)
     complete()
     await run
     const calls = events.mock.calls as Array<[string, Record<string, unknown>]>
@@ -1376,10 +1379,59 @@ describe('Codex manual context compaction', () => {
     expect(
       calls.some(([, data]) => (data as { event?: { type?: string } }).event?.type === 'session'),
     ).toBe(false)
-    expect(calls.some(([, data]) => data.subtype === 'context_usage')).toBe(false)
-    expect(await backend.getContextUsage()).toBeNull()
+    expect(calls.filter(([, data]) => data.subtype === 'context_usage')).toEqual([
+      [
+        'system',
+        expect.objectContaining({
+          contextUsage: expect.objectContaining({ totalTokens: 32_189, percentage: 12.5 }),
+        }),
+      ],
+    ])
+    expect(calls).toContainEqual([
+      'system',
+      expect.objectContaining({
+        subtype: 'compact_boundary',
+        compact_metadata: { trigger: 'manual', post_tokens: 32_189 },
+      }),
+    ])
+    expect((await backend.getContextUsage())?.totalTokens).toBe(32_189)
     expect(backend.getSessionId()).toBe('native-thread')
     expect(backend.getStatus().connected).toBe(false)
+  })
+
+  it('reports compaction Codex starts by itself during a turn', async () => {
+    const { backend, events } = fixture()
+    const run = backend.sendMessage('hello')
+    await started()
+    const usage = (totalTokens: number) =>
+      fake.incoming?.({
+        method: 'thread/tokenUsage/updated',
+        params: {
+          threadId: 'native-thread',
+          tokenUsage: { modelContextWindow: 258_400, last: { totalTokens } },
+        },
+      })
+    const item = (method: string) =>
+      fake.incoming?.({
+        method,
+        params: { threadId: 'native-thread', item: { type: 'contextCompaction', id: 'c1' } },
+      })
+    usage(244_284)
+    item('item/started')
+    usage(32_189)
+    item('item/completed')
+    complete()
+    await run
+    const system = events.mock.calls.filter(([type]) => type === 'system').map(([, data]) => data)
+    expect(system).toContainEqual(
+      expect.objectContaining({ subtype: 'status', status: 'compacting', operation: 'message' }),
+    )
+    expect(system).toContainEqual(
+      expect.objectContaining({
+        subtype: 'compact_boundary',
+        compact_metadata: { trigger: 'auto', pre_tokens: 244_284, post_tokens: 32_189 },
+      }),
+    )
   })
 
   it('refuses to compact a conversation without a Codex thread', async () => {

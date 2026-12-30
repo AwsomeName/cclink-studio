@@ -25,12 +25,22 @@ describe('unified Agent Panel production boundary', () => {
       )
         callers.push(path)
       if (
-        /^(?:renderer\/src\/(?:components\/agent-panel|features\/agent-composer))\//.test(path) &&
+        /^(?:renderer\/src\/(?:components\/agent-panel|features\/(?:agent-composer|agent-conversations|codexhost-workspace|cclink-remote)))\//.test(
+          path,
+        ) &&
         !path.includes('.test.')
       ) {
-        expect(source, path).not.toMatch(
-          /@tiptap\/pm\/history|prosemirror-history|new EditorView\b/,
+        expect(source, path).not.toMatch(/@tiptap\/pm\/history|prosemirror-history/)
+        if (!path.endsWith('/agent-panel/agent-panel-view.tsx'))
+          expect(source, path).not.toMatch(/<ComposerEditor\b/u)
+        if (
+          !path.endsWith('/agent-composer/composer-editor.tsx') &&
+          !path.endsWith('/agent-composer/use-composer-undo.ts')
         )
+          expect(source, path).not.toMatch(/\buseComposerUndo\(/u)
+        if (path.endsWith('/agent-composer/composer-editor.tsx'))
+          expect(source.match(/new EditorView\b/g)).toHaveLength(1)
+        else expect(source, path).not.toMatch(/new EditorView\b/)
       }
     }
     expect(callers).toEqual(['shared/message-parts.ts'])
@@ -113,12 +123,13 @@ describe('unified Agent Panel production boundary', () => {
     )
   })
 
-  it('keeps all production layout and the textarea inside the fixed AgentPanelView', () => {
+  it('keeps all production layout and the editor inside the fixed AgentPanelView', () => {
     const viewSource = read('./agent-panel-view.tsx')
     const localControllerSource = read('./AgentPanel.tsx')
     const remoteControllerSource = read('../../features/cclink-remote/remote-agent-controller.tsx')
 
-    expect(viewSource.match(/<textarea/gu)).toHaveLength(1)
+    expect(viewSource).not.toContain('<textarea')
+    expect(viewSource.match(/<ComposerEditor\b/gu)).toHaveLength(1)
     expect(viewSource).toContain('nativeEvent.isComposing')
     expect(viewSource).toContain('nativeEvent.keyCode === 229')
     expect(viewSource).toContain('onPointerDown={focusRenderer}')

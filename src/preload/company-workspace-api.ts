@@ -7,6 +7,11 @@ import {
 import { companyWorkspaceChangedSchema } from '../shared/company-workspace/company-workspace-schema'
 import { invokeIpcContract } from './ipc-contract-client'
 export const companyWorkspaceApi: CompanyWorkspaceApiContract = {
+  listDashboards: (input) => invokeIpcContract(companyWorkspaceIpc.listDashboards, input),
+  createDashboard: (input) => invokeIpcContract(companyWorkspaceIpc.createDashboard, input),
+  updateDashboard: (input) => invokeIpcContract(companyWorkspaceIpc.updateDashboard, input),
+  deleteDashboard: (input) => invokeIpcContract(companyWorkspaceIpc.deleteDashboard, input),
+  probeDashboard: (input) => invokeIpcContract(companyWorkspaceIpc.probeDashboard, input),
   getSnapshot: (input) => invokeIpcContract(companyWorkspaceIpc.getSnapshot, input),
   configure: (input) => invokeIpcContract(companyWorkspaceIpc.configure, input),
   createBusiness: (input) => invokeIpcContract(companyWorkspaceIpc.createBusiness, input),

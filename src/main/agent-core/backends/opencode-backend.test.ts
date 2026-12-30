@@ -8,6 +8,7 @@ import { fixture } from '../../session-delegation/local-test-fixture'
 import { expect, it, vi } from 'vitest'
 import { McpToolHost } from '../tools/tool-host'
 import { ownerCodexCommand } from '../tools/owner-codex-command'
+import { openResponsesEndpoint } from './opencode-openai'
 import { OpenCodeBackend } from './opencode-backend'
 import { runOwnerShellCommand } from './owner-shell-command'
 import { runMacOwnerCommand } from './macos-owner-command'
@@ -20,9 +21,6 @@ vi.mock('./owner-shell-command', () => ({ runOwnerShellCommand: vi.fn() }))
 vi.mock('./macos-owner-command', () => ({
   macOwnerCommandPolicy: vi.fn(),
   runMacOwnerCommand: vi.fn(),
-}))
-vi.mock('./opencode-openai', () => ({
-  openResponsesEndpoint: async () => ({ close: vi.fn(), failure: () => undefined }),
 }))
 vi.mock('./opencode-acp', () => ({
   openCodeSession: async (
@@ -310,8 +308,6 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
 })
 it('aborts the upstream fetch when closing a turn endpoint', async () => {
-  const { openResponsesEndpoint } =
-    await vi.importActual<typeof import('./opencode-openai')>('./opencode-openai')
   const saved = globalThis.fetch
   let active: AbortSignal | undefined
   const endpoint = await openResponsesEndpoint(
@@ -346,3 +342,172 @@ it('aborts the upstream fetch when closing a turn endpoint', async () => {
     endpoint.close()
   }
 })
+
+it.each(['complete', 'truncated', 'early ACP', 'quota'] as const)(
+  'settles ACP with the actual proxy outcome (%s)',
+  async (outcome) => {
+    const host = new McpToolHost({
+      needsConfirmation: () => false,
+      requestConfirmation: async () => true,
+    })
+    host.registerModule(ownerCodexCommand)
+    vi.spyOn(host, 'getPort').mockReturnValue(12345)
+    const lease = {
+      model: 'kimi-k2.6',
+      provider: 'opencode-go',
+      sessionTag: 'fixture',
+      key: () => 'fixture',
+      release: vi.fn(),
+    }
+    const finish = vi.fn()
+    const backend = new OpenCodeBackend(
+      {
+        manager: { acquire: async () => lease },
+        createUsageObserver: () => ({ observe: vi.fn(), finish }),
+      } as never,
+      host,
+    )
+    const events = vi.fn()
+    backend.onEvent(events)
+    const { c, service, state } = await fixture()
+    const { sessionId, activeTurnId } = await service.submit(c, { task: '检查', wait: false })
+    const localFetch = globalThis.fetch
+    const resetsAt = '2099-05-01T00:00:00Z'
+    const ok = { status: 'ok', percent: 1, resetsAt }
+    const monthly = outcome === 'quota' ? { ...ok, percent: 100 } : ok
+    const upstream = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        usage: { rolling: ok, weekly: ok, monthly },
+      }),
+    )
+    let reset!: () => void
+    upstream.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const text =
+              outcome === 'complete' ? 'data: [DONE]\n\n' : 'data: {"finish_reason":"stop"}\n\n'
+            controller.enqueue(new TextEncoder().encode(text))
+            reset = () => controller.error(Error('private upstream error'))
+          },
+        }),
+      ),
+    )
+    vi.stubGlobal('fetch', upstream)
+    prompt.mockImplementationOnce(async () => {
+      const { url, token } = previous.mock.calls.at(-1)![0]
+      const response = await localFetch(url + '/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token },
+        body: JSON.stringify({
+          model: lease.model,
+          stream: true,
+          messages: [],
+          tools: [{ type: 'function', function: { name: 'studio_owner_command' } }],
+        }),
+      })
+      if (!response.ok) throw Error('private ACP error')
+      const reader = response.body!.getReader()
+      await reader.read()
+      if (outcome !== 'early ACP') {
+        reset()
+        await reader.read().catch(() => null)
+      }
+      return { stopReason: 'end_turn' }
+    })
+    try {
+      const send = backend.sendMessage('检查', {
+        workspacePath: process.cwd(),
+        conversationId: sessionId,
+        runId: activeTurnId,
+        interactiveLocalMessage: true,
+      })
+      if (outcome === 'complete') {
+        await send
+        expect(events).toHaveBeenCalledWith(
+          'complete',
+          expect.objectContaining({ is_error: false }),
+        )
+        expect(finish).toHaveBeenCalledWith('succeeded')
+      } else {
+        const message =
+          outcome === 'quota'
+            ? 'Go 已达订阅限额（每月），预计本地时间 ' +
+              new Date(resetsAt).toLocaleString('zh-CN', { hour12: false }) +
+              ' 恢复，未改用其他连接'
+            : outcome === 'early ACP'
+              ? 'OpenCode 客户端已断开'
+              : '模型回复中途断开'
+        const error = await send.catch((e: Error) => e)
+        expect(error).toMatchObject({ message })
+        expect(finish).toHaveBeenCalledWith('failed')
+        expect(events).not.toHaveBeenCalledWith('complete', expect.anything())
+        await state.finishRun(sessionId, activeTurnId!, 'failed', {
+          message: (error as Error).message,
+        })
+        expect(await service.read(c, sessionId)).toMatchObject({ status: 'failed', error: message })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  },
+)
+
+it.each(['response.failed', 'error'])(
+  'keeps ACP rejection after the %s terminal event',
+  async (type) => {
+    const host = new McpToolHost({
+      needsConfirmation: () => false,
+      requestConfirmation: async () => true,
+    })
+    host.registerModule(ownerCodexCommand)
+    vi.spyOn(host, 'getPort').mockReturnValue(12345)
+    const lease = { model: 'gpt-5', provider: 'openai', key: () => 'fixture', release: vi.fn() }
+    const finish = vi.fn()
+    const backend = new OpenCodeBackend(
+      {
+        manager: { acquire: async () => lease },
+        createUsageObserver: () => ({ observe: vi.fn(), finish }),
+      } as never,
+      host,
+    )
+    const events = vi.fn()
+    backend.onEvent(events)
+    const localFetch = globalThis.fetch
+    const text = 'data: ' + JSON.stringify({ type, message: 'private provider error' }) + '\n\n'
+    const upstream = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(text))
+    vi.stubGlobal('fetch', upstream)
+    let received: string | undefined
+    prompt.mockImplementationOnce(async () => {
+      const { url, token } = previous.mock.calls.at(-1)![0]
+      const response = await localFetch(url + '/responses', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token },
+        body: JSON.stringify({
+          model: lease.model,
+          stream: true,
+          store: false,
+          tools: [{ type: 'function', name: 'studio_owner_command' }],
+        }),
+      })
+      received = await response.text()
+      throw Error('private ACP error')
+    })
+    try {
+      await expect(
+        backend.sendMessage('检查', {
+          workspacePath: process.cwd(),
+          conversationId: 'agent-default',
+          runId: 'protocol-error',
+          interactiveLocalMessage: true,
+        }),
+      ).rejects.toThrow('OpenCode 对话中断，请检查运行环境和会话记录')
+      expect(received).toBe(text)
+      expect(upstream).toHaveBeenCalledOnce()
+      expect(finish).toHaveBeenCalledWith('failed')
+      expect(events).not.toHaveBeenCalledWith('complete', expect.anything())
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  },
+)

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { composerValue } from './lib/agent-composer.mjs'
 import {
   openAffairHistory,
   openPanelCommand,
@@ -614,9 +615,9 @@ async function main() {
     const bar = page.locator('.activity-bar')
     const labels = await pinnedNames(page)
     assert(
-      JSON.stringify(labels) === JSON.stringify(['默认能力','文件','交办','终端','浏览器','前端','后端','写作']),
+      JSON.stringify(labels) ===
+        JSON.stringify(['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '写作']),
       'pinned capability order: ' + labels,
-
     )
     await bar.locator('.activity-all').click()
     const directory = page.locator('.cap-directory')
@@ -688,8 +689,10 @@ async function main() {
       await page.evaluate(async () => {
         const { useTabStore } = await import('/src/stores/tab-store.ts')
         const { useAgentStore } = await import('/src/stores/agent-store.ts')
-        return useTabStore.getState().getActiveTab()?.promotionStage === 'assets' &&
+        return (
+          useTabStore.getState().getActiveTab()?.promotionStage === 'assets' &&
           useAgentStore.getState().activeConversationId?.startsWith('assets-')
+        )
       }),
       'asset viewer and project conversation did not activate together',
     )
@@ -1505,7 +1508,7 @@ async function main() {
       const localPanel = page.locator('[data-agent-panel-runtime="local"]')
       await localPanel.waitFor({ state: 'visible', timeout: 10_000 })
       assert((await page.locator('.agent-panel').count()) === 1, 'expected one Agent Panel root')
-      const localComposer = localPanel.locator('textarea.agent-input')
+      const localComposer = localPanel.locator('.agent-input')
       await localComposer.waitFor({ state: 'visible', timeout: 10_000 })
       assert((await localComposer.count()) === 1, 'local runtime rendered more than one Composer')
       await localComposer.fill('输入法候选')
@@ -1518,7 +1521,7 @@ async function main() {
       })
       await page.waitForTimeout(100)
       assert(
-        (await localComposer.inputValue()) === '输入法候选',
+        (await composerValue(localComposer)) === '输入法候选',
         'IME candidate confirmation submitted or cleared the local draft',
       )
       await localComposer.fill('/')
@@ -1526,7 +1529,7 @@ async function main() {
       await skillCandidates.first().waitFor({ state: 'visible', timeout: 10_000 })
       await localComposer.press('Shift+Enter')
       assert(
-        (await localComposer.inputValue()) === '/\n',
+        (await composerValue(localComposer)) === '/\n',
         'Shift+Enter selected a candidate instead of inserting a newline',
       )
       await localComposer.fill('')
@@ -1639,7 +1642,7 @@ async function main() {
         'remote runtime duplicated Panel roots',
       )
       assert(
-        (await remotePanel.locator('textarea.agent-input').count()) === 1,
+        (await remotePanel.locator('.agent-input').count()) === 1,
         'remote runtime did not reuse AgentComposer',
       )
       assert(
@@ -1775,7 +1778,7 @@ async function main() {
         'remote approval conversation is not scrollable after wheel-boundary verification',
       )
       assert(
-        await remotePanel.locator('textarea.agent-input').isVisible(),
+        await remotePanel.locator('.agent-input').isVisible(),
         'remote approval overflow pushed the Composer out of view',
       )
 

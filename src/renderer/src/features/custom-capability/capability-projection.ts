@@ -32,6 +32,7 @@ interface Projection {
   warning?: string
   selected?: string
   pages: Record<string, Page>
+  sessionRead?: Promise<void>
   sessions: Record<string, Partial<Record<CapabilityMode, string>>>
   dialog?: { id: string; action: DialogAction }
 }
@@ -40,7 +41,7 @@ export const useCapabilities = create<Projection>(() => ({ items: [], pages: {},
 export function isCapabilitySession(workspaceKey: string | null, id: string) {
   const { root, sessions } = useCapabilities.getState()
   return (
-    root?.kind === 'local' &&
+    !!root &&
     workspaceRefKey(root) === workspaceKey &&
     Object.values(sessions).some((binding) => binding.design === id || binding.work === id)
   )

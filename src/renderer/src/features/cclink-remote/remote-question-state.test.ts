@@ -1,3 +1,4 @@
+import { insertReferenceAt } from '@shared/message-parts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CclinkRemoteMessage } from '@shared/cclink'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
@@ -83,6 +84,18 @@ afterEach(() => {
 })
 
 describe('remote question replies', () => {
+  it('refuses a reference in an answer and leaves the complete draft editable', async () => {
+    const value = insertReferenceAt(
+      reply,
+      { kind: 'terminal', label: '日志', ref: { type: 'terminal', selectedText: 'line' } },
+      { start: 1, end: 1 },
+    ).value
+    store().setRemoteAgentDraft(key, value)
+    expect(await submit()).toBe(false)
+    expect(api.answerQuestion).not.toHaveBeenCalled()
+    expect(store().remoteAgentDrafts[key]).toBe(value)
+    expect(store().error).toContain('请先移除引用')
+  })
   it('sends the exact free-form instruction for the entire question group without queuing or selecting options', async () => {
     expect(await submit()).toBe(true)
     expect(api.answerQuestion).toHaveBeenCalledWith({

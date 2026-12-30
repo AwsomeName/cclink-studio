@@ -43,6 +43,7 @@ function service(backupRemote: string | null) {
     verifyLocalIdentity: async () => undefined,
     getFixedSpaces: () => ({ personal: null }),
     getSnapshot: async () => ({ sections }),
+    getWorkbenchSnapshot: async () => ({ sections }),
     setSection: async (_key: string, section: string, value: unknown) => {
       sections[section] = value
     },

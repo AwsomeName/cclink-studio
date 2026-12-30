@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Only the disposable build receives the observer. No debugger port, app IPC or shared profile.
+// Only the disposable build receives the observer. No shared profile.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -18,7 +18,7 @@ const home = join(root, 'home')
 const workspace = join(home, 'workspace')
 const server = createServer((_, response) => {
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-  response.end(`<!doctype html><title>语音探针测试页</title>
+  response.end(`<!doctype html><title>语音控制栏测试页</title>
     <style>body{margin:0;min-height:350vh;font:18px system-ui}
     body.dark{background:#15181c;color:white}a{color:#4994ff}
     html:after{content:"";position:absolute;left:2109px;top:0;width:1px;height:1px}
@@ -31,12 +31,21 @@ const server = createServer((_, response) => {
     <section><a href="#left">左侧链接</a><a href="#below">下方链接</a><a href="#right">右侧链接</a></section>`)
 })
 
+async function until(label, read, ok = Boolean) {
+  let value
+  for (let i = 0; i < 300; i++) {
+    value = await read()
+    if (ok(value)) return value
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw Error(label + ': ' + JSON.stringify(value))
+}
+
 // Serialized into the isolated Electron entry below. Exercise Studio's actual renderer and manager.
 async function observe(runtime, options, require) {
   const assert = require('node:assert/strict')
   const { app, webContents, BrowserWindow } = require('electron')
-  const { setTimeout: sleep } = require('node:timers/promises')
-  const { profile, workspace, url, probe, restore, manual } = options
+  const { profile, workspace, url, enabled, restore, manual } = options
   assert.equal(app.getPath('userData'), profile)
   assert.equal(app.isPackaged, false)
   const win = runtime.mainWindow
@@ -44,15 +53,6 @@ async function observe(runtime, options, require) {
   const main = win.webContents
   main.setBackgroundThrottling(false)
   const evaluate = (fn, arg) => main.executeJavaScript(`(${fn})(${JSON.stringify(arg)})`)
-  async function until(label, read, ok = Boolean) {
-    let value
-    for (let i = 0; i < 300; i++) {
-      value = await read()
-      if (ok(value)) return value
-      await sleep(50)
-    }
-    throw Error(label + ': ' + JSON.stringify(value))
-  }
   await until('workbench', () => evaluate(() => !!document.querySelector('.main-window')))
   if (!restore) {
     await evaluate(async (path) => {
@@ -63,26 +63,152 @@ async function observe(runtime, options, require) {
     }, workspace)
   }
   const children = () => win.contentView.children
-  const bar = probe
-    ? await until('probe', () =>
-        children().find((v) => v.webContents?.getURL().startsWith('data:text/html')),
+
+  const bars = () =>
+    webContents.getAllWebContents().filter((w) => w.getURL().endsWith('/voice-bar.html'))
+  const mode = () => runtime.settingsService.getAll().voiceBarMode
+  if (!restore) {
+    assert.equal(mode(), 'off')
+    assert.equal(bars().length, 0)
+    if (enabled) {
+      await evaluate(async () => {
+        const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
+        useAppPageStore.getState().openSettings('voice-input')
+      })
+      await until('voice settings', () =>
+        evaluate(
+          () =>
+            !!document.querySelector(
+              '[data-setting-key="voiceBarMode"] button[aria-label="静音待命"]',
+            ),
+        ),
+      )
+      await evaluate(() =>
+        document
+          .querySelector('[data-setting-key="voiceBarMode"] button[aria-label="静音待命"]')
+          .click(),
+      )
+      await until('quiet mode', mode, (value) => value === 'quiet')
+      await until('projected settings', () =>
+        evaluate(() =>
+          document
+            .querySelector('.app-topbar-voice')
+            ?.getAttribute('aria-label')
+            ?.includes('静音待命'),
+        ),
+      )
+      await evaluate(() => document.querySelector('.app-topbar-voice').click())
+      await until('settings toggle', mode, (value) => value === 'off')
+      assert(await evaluate(() => !!document.querySelector('#studio-settings-page')))
+      await evaluate(() => document.querySelector('.status-voice-bar').click())
+      await until('reopened quiet', mode, (value) => value === 'quiet')
+      await evaluate(async () => {
+        const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
+        useAppPageStore.getState().showWorkbench()
+      })
+      await until('returned to workbench', () =>
+        evaluate(
+          () =>
+            !document.querySelector('#studio-settings-page') &&
+            !!document.querySelector('.workbench')?.offsetWidth,
+        ),
+      )
+      if (!manual) {
+        for (const page of ['memory', 'wechat']) {
+          await evaluate(async (page) => {
+            const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
+            const app = useAppPageStore.getState()
+            if (page === 'memory') app.openMemory()
+            else app.openWechat()
+          }, page)
+          const stillHere = () =>
+            evaluate(async (page) => {
+              const { useAppPageStore, waitForSettingsNavigationIdle } =
+                await import('/src/stores/app-page-store.ts')
+              await waitForSettingsNavigationIdle()
+              return (
+                useAppPageStore.getState().page === page &&
+                !!document.getElementById('studio-' + page + '-page')?.offsetWidth
+              )
+            }, page)
+          await until(page, stillHere)
+          for (const next of ['off', 'quiet']) {
+            await evaluate(() => document.querySelector('.app-topbar-voice').click())
+            await until(
+              page + ' toggle ' + next,
+              async () =>
+                mode() === next &&
+                (await evaluate(
+                  (open) =>
+                    document.querySelector('.app-topbar-voice')?.getAttribute('aria-pressed') ===
+                    String(open),
+                  next !== 'off',
+                )),
+            )
+            assert(await stillHere(), 'left ' + page)
+          }
+          process.send({ check: page + ' stays visible after topbar off and on' })
+          await evaluate(async () => {
+            const { useAppPageStore, waitForSettingsNavigationIdle } =
+              await import('/src/stores/app-page-store.ts')
+            useAppPageStore.getState().showWorkbench()
+            await waitForSettingsNavigationIdle()
+          })
+        }
+        const previous = await evaluate(async () => {
+          const { useUIStore } = await import('/src/stores/ui-store.ts')
+          const ui = useUIStore.getState()
+          ui.setAgentPanelMode('center')
+          return [ui.agentPanelMode, ui.agentPanelModeSource]
+        })
+        const gap = await until(
+          'centered Agent composer gap',
+          async () => {
+            const top = await evaluate(
+              () =>
+                document
+                  .querySelector('.agent-panel-center-shell .agent-composer-wrap')
+                  ?.getBoundingClientRect().top,
+            )
+            const bounds = children()
+              .find((v) => v.webContents?.getURL().endsWith('/voice-bar.html') && v.getVisible())
+              ?.getBounds()
+            return top && bounds ? top - (bounds.y + bounds.height) / main.getZoomFactor() : null
+          },
+          (gap) => gap !== null && Math.abs(gap - 12) <= 0.5 / main.getZoomFactor(),
+        )
+        process.send({ check: 'centered Agent composer gap: ' + gap + 'px' })
+        await evaluate(async (previous) => {
+          const { useUIStore } = await import('/src/stores/ui-store.ts')
+          useUIStore.getState().setAgentPanelMode(...previous)
+        }, previous)
+        await until('restored layout', () =>
+          evaluate(() => !!document.querySelector('.workbench')?.offsetWidth),
+        )
+      }
+    }
+  }
+  const bar = enabled
+    ? await until('voice bar', () =>
+        children().find(
+          (v) => v.webContents?.getURL().endsWith('/voice-bar.html') && v.getVisible(),
+        ),
       )
     : null
-  if (!restore) assert.equal(children().length, Number(probe))
-  const probeContents = () =>
-    webContents
-      .getAllWebContents()
-      .filter((w) => w.getURL().startsWith('data:text/html') && w.getTitle() === '语音探针')
-  assert.equal(probeContents().length, Number(probe))
   if (bar) {
-    const { width, height } = win.getContentBounds()
-    assert.deepEqual(bar.getBounds(), {
-      x: Math.round((width - 480) / 2),
-      y: height - 92,
-      width: 480,
-      height: 44,
-    })
-    assert.equal(await bar.webContents.executeJavaScript('document.title'), '语音探针')
+    assert.equal(mode(), 'quiet')
+    await until(
+      'standby',
+      () =>
+        bar.webContents.executeJavaScript("document.querySelector('.vb-main strong')?.textContent"),
+      (s) => s === '静音待命',
+    )
+    assert.deepEqual(
+      await bar.webContents.executeJavaScript('Object.keys(window.voiceBar).sort()'),
+      ['command', 'getSnapshot', 'onChanged'],
+    )
+    assert.equal(await bar.webContents.executeJavaScript('typeof window.cclinkStudio'), 'undefined')
+    assert.equal(bars().length, 1)
   }
   const open = async (initialUrl) => {
     const result = await evaluate(
@@ -137,7 +263,7 @@ async function observe(runtime, options, require) {
     zoom: wc.getZoomFactor(),
     scale: await wc.executeJavaScript('visualViewport.scale'),
     visible: view.getVisible(),
-    children: children().map((v) => (v === view ? 'page' : v === bar ? 'probe' : 'other')),
+    children: children().map((v) => (v === view ? 'page' : v === bar ? 'enabled' : 'other')),
   })
   async function fit(label, width, generation = -1, since = 0) {
     const diag = await until(
@@ -197,7 +323,7 @@ async function observe(runtime, options, require) {
     assert.equal(await mounted(id), view)
     process.send({ label: 'tab switch', state: await snapshot() })
 
-    const docId = 'voice-probe-doc'
+    const docId = 'voice-enabled-doc'
     const text = '<h1>文档预览</h1>'
     const provider = {
       getStatus: async () => ({ state: 'online', capabilities: { file: { read: true } } }),
@@ -249,39 +375,238 @@ async function observe(runtime, options, require) {
     process.send({ label: 'document, transfer and recovery', state: await snapshot() })
   }
   if (bar) {
-    // Toggle only the overlay. Never change the page's visibility or bounds.
-    assert(bar.getVisible())
-    bar.setVisible(false)
-    const before = await snapshot()
-    assert.equal(before.zoom, 1)
-    assert.equal(before.scale, 1)
-    bar.setVisible(true)
-    assert.deepEqual(await snapshot(), before)
-    const current = bar.getBounds()
-    bar.setBounds({ ...current, x: 40, y: 200 })
-    assert.equal(bar.getBounds().x, 40)
-    assert.deepEqual(await snapshot(), before)
     const contents = bar.webContents
-    const probeId = contents.id
-    await contents.executeJavaScript("document.querySelector('button').click()")
-    assert.equal(
-      await contents.executeJavaScript("document.querySelector('button').textContent"),
-      '计数 1',
-    )
-    contents.close()
-    await until('probe cleanup', () => contents.isDestroyed() && !children().includes(bar))
-    assert(!webContents.fromId(probeId))
-    assert.equal(probeContents().length, 0)
-    assert.deepEqual(await snapshot(), { ...before, children: ['page'] })
-    process.send({ check: 'show, move, counter, cleanup' })
+    const before = await snapshot()
+    const stateFile = require('node:path').join(profile, 'voice-bar-state.json')
+    const position = () =>
+      JSON.parse(require('node:fs').readFileSync(stateFile, 'utf8')).accounts.local.position
+    const drag = (stage) =>
+      contents.executeJavaScript(
+        'window.voiceBar.command(' + JSON.stringify({ type: 'drag', stage }) + ')',
+      )
+    const doubleClick = async () => {
+      for (let i = 0; i < 2; i++) {
+        await drag('start')
+        await drag('end')
+      }
+    }
+    const area = win.getContentBounds()
+    const center = await evaluate(() => {
+      const r = document.querySelector('.workbench').getBoundingClientRect()
+      return { x: r.x + r.width / 2, bottom: r.bottom }
+    })
+    if (restore) {
+      const saved = position()
+      assert.equal(saved.mode, 'free')
+      assert.equal(bar.getBounds().x, Math.round(saved.xRatio * area.width))
+      assert.equal(bar.getBounds().y, Math.round(saved.yRatio * area.height))
+    }
+    win.show()
+    win.focus()
+    await until('focused fixture', () => win.isFocused())
+    const { screen } = require('electron')
+    const readCursor = screen.getCursorScreenPoint
+    let cursor = { x: 500, y: 500 }
+    // Exercise the real command path with deterministic pointer deltas, without moving the OS cursor.
+    screen.getCursorScreenPoint = () => cursor
+    try {
+      if (restore) await doubleClick()
+      await until(
+        'anchored',
+        () => bar.getBounds(),
+        (r) =>
+          Math.abs(r.x + r.width / 2 - center.x) <= 1 &&
+          Math.abs(r.y + r.height + 16 - center.bottom) <= 1,
+      )
+      const start = bar.getBounds()
+      assert.equal(start.height, 44)
+      assert(start.width <= 640)
+      const overlay = async (left) =>
+        evaluate(
+          (x) => {
+            const el =
+              document.getElementById('test-dialog') ??
+              document.body.appendChild(document.createElement('div'))
+            el.id = 'test-dialog'
+            el.setAttribute('role', 'dialog')
+            el.style.cssText =
+              'position:fixed;left:' + x.left + 'px;top:' + x.top + 'px;width:12px;height:12px'
+          },
+          { left, top: start.y + 4 },
+        )
+      await overlay(start.x + 4)
+      await until('intersecting dialog', () => !bar.getVisible())
+      assert.equal(mode(), 'quiet')
+      await overlay(0)
+      await until('disjoint dialog', () => bar.getVisible())
+      await evaluate(() => document.getElementById('test-dialog').remove())
+      const capture = contents.capturePage
+      let captures = 0
+      contents.capturePage = (...args) => {
+        captures++
+        return capture.apply(contents, args)
+      }
+      try {
+        const png = await main.executeJavaScript(
+          'window.cclinkStudio.window.captureWorkbenchTab(' + JSON.stringify(id) + ')',
+          true,
+        )
+        assert(png?.startsWith('data:image/png;base64,'), 'no tab capture')
+        assert.equal(captures, 0)
+      } finally {
+        contents.capturePage = capture
+      }
+      await drag('start')
+      cursor = { x: 540, y: 420 }
+      await drag('move')
+      await drag('end')
+      assert.equal(bar.getBounds().x, start.x + 40)
+      assert.equal(bar.getBounds().y, start.y - 80)
+      assert.equal(position().mode, 'free')
+      assert.deepEqual(await snapshot(), before)
+      if (restore) {
+        await doubleClick()
+        assert.deepEqual(bar.getBounds(), start)
+        assert.equal(position().mode, 'anchored')
+        const barId = contents.id
+        await contents.executeJavaScript("document.querySelector('.vb-close').click()")
+        await until(
+          'voice bar cleanup',
+          () =>
+            contents.isDestroyed() &&
+            !children().includes(bar) &&
+            !webContents.fromId(barId) &&
+            !bars().length,
+        )
+        assert.equal(mode(), 'off')
+        assert.deepEqual(await snapshot(), { ...before, children: ['page'] })
+      }
+    } finally {
+      screen.getCursorScreenPoint = readCursor
+    }
+    process.send({
+      check: restore
+        ? 'restore position, reset and close'
+        : 'settings, occlusion, tab capture and drag',
+    })
   }
   process.send({ done: id })
   app.quit()
 }
 
+// Observe the unmodified production main, preload and renderer bundles in a fresh profile.
+async function observeProduction({ out, profile }, require) {
+  const { app, BrowserWindow } = require('electron')
+  const { join } = require('node:path')
+  const { pathToFileURL } = require('node:url')
+  const assert = require('node:assert/strict')
+  const errors = []
+  app.on('web-contents-created', (_, wc) => {
+    wc.on('console-message', ({ level, message }) => {
+      if (level === 'error') errors.push(message)
+    })
+    wc.on('preload-error', (_, file, error) => errors.push(file + ': ' + error.message))
+  })
+  await app.whenReady()
+  assert.equal(app.getPath('userData'), profile)
+  const url = (page) => pathToFileURL(join(out, 'renderer', page + '.html')).href
+  const win = await until('production index', () =>
+    BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url('index')),
+  )
+  const main = win.webContents
+  await until('production workbench', () =>
+    main.executeJavaScript(
+      "!!document.querySelector('.main-window .app-topbar-voice')?.offsetWidth",
+    ),
+  )
+  assert.equal(
+    await main.executeJavaScript("document.querySelectorAll('link[rel=stylesheet]').length"),
+    1,
+  )
+  await main.executeJavaScript("document.querySelector('.app-topbar-voice').click()")
+  const view = await until('production voice bar', () =>
+    win.contentView.children.find(
+      (v) => v.getVisible() && v.webContents?.getURL() === url('voice-bar'),
+    ),
+  )
+  const bar = view.webContents
+  const preload = join(out, 'preload', 'voiceBar.js')
+  require('node:fs').accessSync(preload)
+  // Electron does not expose the sandbox preload path in its public WebContents API.
+  // Exercise the bridge installed by the production preload, including trusted IPC.
+  assert.equal(
+    await bar.executeJavaScript('window.voiceBar.getSnapshot().then(s => s.mode)'),
+    'announce',
+  )
+  assert.deepEqual(await bar.executeJavaScript('Object.keys(window.voiceBar).sort()'), [
+    'command',
+    'getSnapshot',
+    'onChanged',
+  ])
+  assert.equal(await bar.executeJavaScript('typeof window.cclinkStudio'), 'undefined')
+  const inspect = () => {
+    const el = document.querySelector('.voice-bar')
+    const root = document.documentElement
+    const style = getComputedStyle(root)
+    return {
+      theme: root.dataset.theme,
+      token: style.getPropertyValue('--titlebar-top').trim(),
+      label: style.getPropertyValue('--titlebar-label').trim(),
+      background: el && getComputedStyle(el).backgroundColor,
+      display: el && getComputedStyle(el).display,
+      height: el?.offsetHeight,
+      width: el?.offsetWidth,
+      mic: el?.querySelector('.vb-mic')?.offsetWidth,
+      standby: el?.querySelector('.vb-standby')?.textContent,
+    }
+  }
+  const read = (wc) => wc.executeJavaScript('(' + inspect + ')()')
+  const backgrounds = new Set()
+  for (const theme of ['dark', 'light']) {
+    await main.executeJavaScript(
+      'window.cclinkStudio.settings.set(' + JSON.stringify({ themeSource: theme }) + ')',
+    )
+    const host = await until(
+      'workbench ' + theme,
+      () => read(main),
+      (s) => s.theme === theme,
+    )
+    const style = await until(
+      'bar ' + theme,
+      () => read(bar),
+      (s) => s.theme === theme && !!s.width,
+    )
+    assert(style.token && style.label)
+    assert.equal(style.token, host.token)
+    assert.equal(style.label, host.label)
+    assert.equal(style.display, 'flex')
+    assert.equal(style.height, 44)
+    assert.equal(style.mic, 28)
+    assert.equal(style.standby, '待命')
+    assert.notEqual(style.background, 'rgba(0, 0, 0, 0)')
+    assert(view.getVisible() && win.isVisible())
+    backgrounds.add(style.background)
+    process.send({ check: 'production ' + JSON.stringify(style) })
+  }
+  assert.equal(backgrounds.size, 2)
+  assert.deepEqual(errors, [])
+  // A caught EvalError verifies actual enforcement, without executing an inline script.
+  const blocked = await bar.executeJavaScript(`new Promise(resolve => setTimeout(() => {
+    try { window.Function('return 1')(); resolve(false) }
+    catch (error) { resolve(error instanceof EvalError && /Content Security Policy/i.test(error.message)) }
+  }, 0))`)
+  assert(blocked, 'production CSP did not block dynamic compilation')
+  assert.deepEqual(errors, [])
+  process.send({
+    check: 'production file:// index, voice-bar, isolated preload, CSP, zero console errors',
+    done: true,
+  })
+  app.quit()
+}
+
 let vite
-async function launch(probe, restore) {
-  const profile = join(root, probe ? 'probe' : 'default')
+async function launch(enabled, restore, production = false) {
+  const profile = join(root, production ? 'production' : enabled ? 'enabled' : 'default')
   if (!restore) {
     await mkdir(profile)
     await writeFile(
@@ -324,9 +649,18 @@ async function launch(probe, restore) {
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
       CCLINK_STUDIO_TEST_USER_DATA_PATH: profile,
-      ELECTRON_RENDERER_URL: new URL(vite.resolvedUrls.local[0]).origin,
-      SMOKE_OPTIONS: JSON.stringify({ probe, restore, workspace, url, profile, manual }),
-      ...(probe ? { CCLINK_STUDIO_VOICE_BAR_PROBE: '1' } : {}),
+      CCLINK_STUDIO_PACKAGED_SMOKE: production ? '1' : undefined,
+      ELECTRON_RENDERER_URL: production ? undefined : new URL(vite.resolvedUrls.local[0]).origin,
+      SMOKE_OPTIONS: JSON.stringify({
+        enabled,
+        restore,
+        workspace,
+        url,
+        profile,
+        manual,
+        production,
+        out: join(process.cwd(), 'out'),
+      }),
     },
   })
   let tail = '',
@@ -344,20 +678,20 @@ async function launch(probe, restore) {
     if (m.error) failure = m.error
     if (m.manual) {
       clearTimeout(timer)
-      console.log('G1', url, '请在测试窗口中按 Cmd+Q 退出')
+      console.log('1a + 1b 待真人验收', url, '请在测试窗口中按 Cmd+Q 退出')
       done = true
     }
     if (m.done) done = m.done
     if (m.check) console.log(m.check)
     if (m.label) {
-      console.log(probe ? 'probe' : 'default', JSON.stringify(m))
+      console.log(enabled ? 'enabled' : 'default', JSON.stringify(m))
       states.push(m.state)
     }
   })
   try {
     const [code] = await once(child, 'exit')
     if (code !== 0 || !done || failure)
-      throw Error(failure || 'Electron exit ' + code + '\n' + tail)
+      throw Error((failure || 'Electron exit ' + code) + '\n' + tail)
     return { id: done, states }
   } finally {
     clearTimeout(timer)
@@ -368,7 +702,7 @@ async function launch(probe, restore) {
 try {
   console.log('isolated profile root', root)
   await mkdir(workspace, { recursive: true })
-  await writeFile(join(workspace, '说明.md'), '# 语音探针\n')
+  await writeFile(join(workspace, '说明.md'), '# 语音控制栏\n')
   await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), 'dir')
   await writeFile(
     join(root, 'package.json'),
@@ -386,9 +720,18 @@ try {
     app.setAppLogsPath(process.env.HOME)
     require(${JSON.stringify(require.resolve('./smoke-view-offline.cjs'))})
     process.on('disconnect',()=>app.exit())
-    globalThis.observeStudio=runtime=>(${observe})(runtime,JSON.parse(process.env.SMOKE_OPTIONS),require)
-      .catch(error=>process.send({error:error.stack},()=>app.exit(1)))
-    require('./out/main/index.js')
+    const options = JSON.parse(process.env.SMOKE_OPTIONS)
+    const until = ${until}
+    const fail = error => process.send({error:error.stack},()=>app.exit(1))
+    if (options.production) {
+      // The Electron executable otherwise selects the development CSP for file URLs.
+      Object.defineProperty(app,'isPackaged',{value:true})
+      ;(${observeProduction})(options,require).catch(fail)
+      require(require('node:path').join(options.out,'main/index.js'))
+    } else {
+      globalThis.observeStudio=runtime=>(${observe})(runtime,options,require).catch(fail)
+      require('./out/main/index.js')
+    }
   `,
   )
   const { config } = await resolveConfig(
@@ -424,11 +767,12 @@ try {
   await once(server, 'listening')
   if (manual) await launch(true)
   else {
+    await launch(true, undefined, true)
     const baseline = await launch(false)
-    if (!process.argv.includes('--default-only')) {
+    {
       const enabled = await launch(true)
       assert.deepEqual(
-        enabled.states.map((s) => ({ ...s, children: s.children.filter((c) => c !== 'probe') })),
+        enabled.states.map((s) => ({ ...s, children: s.children.filter((c) => c !== 'enabled') })),
         baseline.states,
       )
       await launch(true, enabled.id)

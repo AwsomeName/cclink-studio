@@ -93,13 +93,13 @@ try {
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('.project-strip-item.active[data-project-path="' + project + '"]').waitFor()
-  const expectedTiles = ['默认能力','文件','交办','终端','浏览器','前端','后端','写作']
+  const expectedTiles = ['默认能力', '文件', '交办', '终端', '浏览器', '前端', '后端', '写作']
   assert.deepEqual(await pinnedNames(page), expectedTiles)
   const bounds = await bar.boundingBox()
   const nav = bar.locator('.activity-nav')
   assert.equal((await nav.boundingBox()).height, 36)
   assert.equal(bounds.height, 36)
-  assert.equal(await nav.locator('button').count(), 2)
+  assert.equal(await nav.locator('button').count(), 3)
   assert.equal(await bar.locator('.activity-grid').count(), 0)
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
@@ -111,7 +111,8 @@ try {
   await page.locator('.terminal-pty-surface .xterm').first().waitFor()
   assert.equal(await title.innerText(), '进度')
   assert.equal(await page.locator('.activity-popup').count(), 0)
-  await choose('默认能力')
+  await nav.getByRole('button', { name: '默认能力', exact: true }).click()
+  assert.equal(await title.innerText(), '默认能力')
   await shot('01-项目导览')
   // Seed a running status through the same renderer event used by the Agent runtime.
   await page
@@ -196,7 +197,8 @@ try {
   assert(await toggle.evaluate((el) => document.activeElement === el))
   await checkOriginalTab('选择当前能力')
   for (const width of [
-    500, 456, 455, 400, 399, 344, 343, 320, 288, 287, 268, 250, 232, 231, 200, 176, 175, 160,
+    500, 456, 455, 400, 399, 344, 343, 320, 288, 287, 268, 250, 232, 231, 216, 215, 200, 176, 175,
+    160,
   ]) {
     await resizeSidebar(width)
     await checkOriginalTab('拖动至 ' + width + 'px')
@@ -213,6 +215,9 @@ try {
   }
   for (const element of [
     bar,
+    nav,
+    nav.locator('.activity-home'),
+    toggle,
     bar.locator('.activity-all'),
     bar.locator('.activity-all .activity-bar-label'),
     page.locator('#project-sessions header'),
@@ -284,7 +289,10 @@ try {
   const assetsTab = await tab()
   await choose('素材库')
   assert.equal(await tab(), assetsTab)
-  await promotion.locator('.pa-tools').first().click({ button: 'right', position: { x: 3, y: 3 } })
+  await promotion
+    .locator('.pa-tools')
+    .first()
+    .click({ button: 'right', position: { x: 3, y: 3 } })
   const resetWidth = page.getByRole('menuitem', { name: '重置侧栏宽度' })
   await resetWidth.waitFor()
   await page.keyboard.press('Escape')
@@ -409,7 +417,7 @@ try {
     const names = await pinnedNames(page)
     assert.equal(names[0], '默认能力', space)
     for (const label of ['交办', '写作']) assert(names.includes(label))
-    assert.equal(await bar.getByRole('button',{name:'项目 Bot',exact:true}).count(),0)
+    assert.equal(await bar.getByRole('button', { name: '项目 Bot', exact: true }).count(), 0)
     assert(!names.includes('项目 Bot'))
     assert.equal(await bar.locator('.activity-tools-row').count(), 0)
     await allButton.click()

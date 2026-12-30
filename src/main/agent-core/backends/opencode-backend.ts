@@ -109,15 +109,17 @@ export class OpenCodeBackend extends AcpChatBackend {
         .filter(Boolean)
         .join('\n')
       const result = await session.connection.agent
-        .request<
-          PromptResponse,
-          PromptRequest
-        >('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }, ...this.imageBlocks(o)] })
+        .request<PromptResponse, PromptRequest>('session/prompt', {
+          sessionId,
+          prompt: [{ type: 'text', text: prompt }, ...this.imageBlocks(o)],
+        })
+        // Settle any still-open model request before trusting ACP's terminal result.
+        .finally(() => endpoint?.close())
         .catch(() => {
           throw Error(endpoint?.failure() ?? 'OpenCode 对话中断，请检查运行环境和会话记录')
         })
       if (endpoint.failure() || result.stopReason === 'cancelled')
-        throw Error(endpoint.failure() ?? 'OpenCode 已取消')
+        throw Error(endpoint.failure() ?? '本轮已取消')
       complete = true
       return { sessionId, text, stopReason: result.stopReason, usage: result.usage }
     } finally {

@@ -1,3 +1,5 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
+import { useBoundTab } from '../agent-conversations/bound-tab-context'
 import { plainMessage } from '@shared/message-parts'
 import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
 import { hostDraftSelection } from '../codexhost-workspace/draft-harness'
@@ -18,15 +20,49 @@ import {
 
 export class RemoteDeliveryUnknown extends Error {}
 export interface CommandTarget {
+  canReveal?: () => boolean
+  bindingKey?: string
   capability?: CapabilityBinding
   id: string | null
   name: string
   created?(id: string): void
   enableChat?: () => Promise<void>
-  selected?(id: string): void
 }
-export function revealRemote(ref: RemoteWorkspaceRef, id: string | null) {
-  if (ref.transport === 'codexhost') host.getState().select(ref, id)
+export class RemoteSessionRebuildRequired extends Error {}
+const creating = new Map<string, Promise<string>>()
+
+export function remoteSelection(ref: RemoteWorkspaceRef) {
+  return ref.transport === 'codexhost'
+    ? (codexHostWorkspaceEntry(host.getState(), ref)?.selectedSessionId ?? null)
+    : useCclinkStore.getState().selectedSessionId
+}
+
+// Receipts can settle their original command without taking over a newer panel.
+export function captureRemoteIntent(ref: RemoteWorkspaceRef) {
+  const intent = captureWorkbenchIntent()
+  const selection = remoteSelection(ref)
+  const binding = useBoundTab.getState()
+  return () =>
+    intent.current() && remoteSelection(ref) === selection && binding === useBoundTab.getState()
+}
+
+function captureReveal(ref: RemoteWorkspaceRef, target: CommandTarget) {
+  const current = target.canReveal ?? captureRemoteIntent(ref)
+  return (id: string | null) => {
+    if (!target.bindingKey || current()) revealRemote(ref, id, target.bindingKey)
+  }
+}
+
+export function revealRemote(ref: RemoteWorkspaceRef, id: string | null, bindingKey?: string) {
+  const binding = useBoundTab.getState()
+  if (
+    bindingKey &&
+    binding?.remote?.key === bindingKey &&
+    binding.current() &&
+    binding.phase !== 'left'
+  ) {
+    if (binding.conversationId !== id) binding.retry()
+  } else if (ref.transport === 'codexhost') host.getState().select(ref, id)
   else useCclinkStore.getState().selectSession(id)
   const ui = useUIStore.getState()
   ui.setAgentPanelMode('right')
@@ -37,40 +73,127 @@ export async function selectRemote(
   ref: RemoteWorkspaceRef,
   target: CommandTarget,
   current: () => boolean,
+  mode: 'reveal' | 'bound' | 'restore' = 'reveal',
 ) {
-  const label = target.capability ? '能力' : '稿件'
+  const bound = mode === 'bound'
+  const reveal = captureReveal(ref, target)
+  const label = target.capability ? '能力' : bound ? '专属' : '稿件'
   let id = target.id
+  if (!current()) return
+  if (mode === 'restore') {
+    // Returning to the empty composer must never create a session.
+    if (ref.transport === 'codexhost') host.getState().select(ref, id)
+    else useCclinkStore.getState().selectSession(id)
+    return id ?? ''
+  }
+  if (bound && id?.startsWith('deleted:'))
+    throw new RemoteSessionRebuildRequired('原专属会话已删除')
   if (ref.transport === 'codexhost') {
     if (id) {
       await host.getState().loadSession(id)
+      if (!current()) return
+      if (bound) {
+        const state = host.getState()
+        const view = state.views[id]
+        if (state.viewErrors[id]) throw Error(state.viewErrors[id])
+        if (
+          !view ||
+          view.session.id !== id ||
+          view.session.machineId !== ref.endpointId ||
+          view.session.workspacePath !== ref.path
+        )
+          throw Error('未能核对专属会话归属')
+        if (view.threadDeleted) throw new RemoteSessionRebuildRequired('原专属会话已删除')
+        if (view.removed) throw Error('远端线程暂不可用，请重试')
+        if (
+          view.session.archivedAt ||
+          codexHostWorkspaceEntry(state, ref)?.data?.sessions.find((s) => s.id === id)?.archivedAt
+        ) {
+          if (typeof window.cclinkStudio.codexHostWorkspace.updateSession !== 'function')
+            throw new RemoteSessionRebuildRequired('原专属会话已归档，当前主机不支持恢复')
+          await state.updateSession({ sessionId: id, archived: false })
+          if (!current()) return
+          await state.loadSession(id)
+          if (!current()) return
+        }
+        const latest = host.getState()
+        if (
+          latest.viewErrors[id] ||
+          latest.views[id]?.session.archivedAt ||
+          latest.views[id]?.removed ||
+          !latest.views[id]
+        )
+          throw Error(latest.viewErrors[id] || '未能恢复原专属会话')
+      }
       if (!codexHostTabSession(host.getState(), ref, id))
         throw Error(label + '会话不可用，请核对连接或恢复会话')
     }
   } else {
     const state = useCclinkStore.getState()
-    if (id && !state.sessions.some((s) => s.id === id)) await state.loadSessions(ref)
-    if (!current()) return
+    const lookup = () =>
+      useCclinkStore
+        .getState()
+        .sessions.find((s) => s.id === id && sessionMatchesRemoteWorkspace(s, ref))
+    const needsReconcile = () =>
+      !!id &&
+      useCclinkStore.getState().remoteMessageQueues[remoteAgentComposerKey(ref, id)]?.needsReconcile
     if (
       id &&
-      !useCclinkStore
-        .getState()
-        .sessions.some(
-          (s) => s.id === id && s.status !== 'archived' && sessionMatchesRemoteWorkspace(s, ref),
+      (!lookup() ||
+        (bound &&
+          (state.sessionsStale || needsReconcile() || lookup()?.statusUnconfirmed === true)))
+    ) {
+      await state.loadSessions(ref, bound)
+      if (current() && bound && lookup()?.statusUnconfirmed === true)
+        throw Error('设备尚未确认会话状态，请重试')
+    }
+    if (!current()) return
+    if (id) {
+      const row = lookup()
+      if (!row)
+        throw Error(useCclinkStore.getState().error || '未找到原' + label + '会话，请核对连接')
+      if (row.status === 'archived') {
+        if (bound && typeof window.cclinkStudio.cclink.setSessionArchived !== 'function')
+          throw new RemoteSessionRebuildRequired('原专属会话已归档，当前远端不支持恢复')
+        if (!bound || !(await state.setSessionArchived(id, false)))
+          throw Error(useCclinkStore.getState().error || '请恢复原' + label + '会话')
+        if (!current()) return
+      }
+    } else {
+      const create = async () => {
+        const session = await state.createSession(ref, target.name, {
+          select: false,
+          ...(target.capability ? { capability: target.capability } : {}),
+        })
+        if (!sessionMatchesRemoteWorkspace(session, ref)) throw Error(label + '会话不属于此项目')
+        target.created?.(session.id)
+        return session.id
+      }
+      const key = target.bindingKey
+      if (key && !creating.has(key))
+        creating.set(
+          key,
+          create().finally(() => creating.delete(key)),
         )
-    )
-      throw Error('请恢复原' + label + '会话')
-    if (!id) {
-      const session = await state.createSession(ref, target.name, {
-        select: false,
-        ...(target.capability ? { capability: target.capability } : {}),
-      })
-      if (!sessionMatchesRemoteWorkspace(session, ref)) throw Error(label + '会话不属于此项目')
-      id = session.id
-      target.created?.(id)
+      id = await (key ? creating.get(key)! : create())
+      if (!current()) return
+    }
+    if (bound) {
+      if (!lookup()) await state.loadSessions(ref)
+      if (!current()) return
+      await state.loadMessages(id, ref, true)
+      if (!current()) return
+      const row = lookup()
+      if (!row || row.status === 'archived' || needsReconcile())
+        throw Error('未能核对原专属会话，请检查远程连接后重试')
     }
   }
   if (current()) {
-    revealRemote(ref, id)
+    if (bound && target.bindingKey && localStorage.getItem(target.bindingKey) !== id)
+      throw Error('专属会话已变更，请重试')
+    if (!bound) reveal(id)
+    else if (ref.transport === 'codexhost') host.getState().select(ref, id, false, 'verified')
+    else useCclinkStore.getState().selectSession(id, true)
     return id ?? ''
   }
 }
@@ -105,6 +228,7 @@ export async function dispatchRemote(
     markSubmitted()
     return
   }
+  const reveal = captureReveal(ref, target)
   const store = host.getState()
   if (!codexHostWorkspaceEntry(store, ref)?.data) await store.loadWorkspace(ref, true)
   check()
@@ -159,8 +283,7 @@ export async function dispatchRemote(
     if (id) {
       record(id, result.success ? result.value.turnId : undefined)
       check()
-      target.selected?.(id)
-      revealRemote(ref, id)
+      reveal(id)
       void store.loadWorkspace(ref, true)
     }
     if (!result.success) throw Error(result.error.message)
@@ -178,7 +301,7 @@ export async function dispatchRemote(
   )
     throw Error('远程会话不可用或有待核对的发送，请检查原会话')
   record(id)
-  revealRemote(ref, id)
+  reveal(id)
   enqueueCodexHostMessage(id, text, [], latest.views[id], undefined, [])
   markSubmitted()
   await store.advance(id)

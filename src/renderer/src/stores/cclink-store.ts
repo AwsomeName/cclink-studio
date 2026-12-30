@@ -1,3 +1,5 @@
+import { leaveRemoteBinding } from '../features/agent-conversations/bound-tab-context'
+import { captureBindingDeletion, ordinaryRemoteFilter } from '../features/promotion/remote-binding'
 import { INTERRUPTED_DELIVERY } from '../features/agent-conversations/conversation-queue'
 import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
 import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
@@ -49,6 +51,8 @@ export interface CclinkState
   messages: Record<string, CclinkRemoteMessage[]>
   remoteAgentDrafts: Record<string, string>
   remoteAgentImages: Record<string, TransientImageAttachment[]>
+  sessionsStale?: boolean
+  emptySelection?: boolean
   selectedSessionId: string | null
   activeSessionsRef: RemoteWorkspaceRef | null
   initialized: boolean
@@ -67,15 +71,15 @@ export interface CclinkState
   ): Promise<boolean>
   logout(): Promise<void>
   refreshServers(background?: boolean): Promise<CclinkServer[] | null>
-  loadSessions(ref: RemoteWorkspaceRef): Promise<void>
+  loadSessions(ref: RemoteWorkspaceRef, verify?: boolean): Promise<void>
   createSession(
     ref: RemoteWorkspaceRef,
     name?: string,
     options?: { select?: boolean; capability?: CapabilityBinding },
   ): Promise<CclinkRemoteSession>
   setSessionArchived(sessionId: string, archived: boolean): Promise<boolean>
-  selectSession(sessionId: string | null): void
-  loadMessages(sessionId: string, ref?: RemoteWorkspaceRef): Promise<void>
+  selectSession(sessionId: string | null, bound?: boolean): void
+  loadMessages(sessionId: string, ref?: RemoteWorkspaceRef, verify?: boolean): Promise<void>
   deleteSession(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   stopTrackingAgentRun(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   setRemoteAgentDraft(workspaceKey: string, content: string): void
@@ -93,7 +97,16 @@ let sessionSelectionGeneration = 0
 let sessionRequestGeneration = 0
 let serverListRequest = 0
 let refreshingServers = false
-const messageReads = new Map<string, symbol>()
+const messageReads = new Map<string, { next?: Promise<void> }>()
+let listRead:
+  | {
+      ref: RemoteWorkspaceRef
+      session: AuthSession
+      generation: number
+      result: Promise<void>
+    }
+  | undefined
+const creatingUnselected = new Set<{ ref: RemoteWorkspaceRef; account?: string }>()
 
 // A late response may arrive while a different account or project is on screen.
 function sessionMutationScope(state: CclinkState, sessionId: string, ref?: RemoteWorkspaceRef) {
@@ -114,13 +127,23 @@ function sessionMutationScope(state: CclinkState, sessionId: string, ref?: Remot
   return { original, matches, sameAccount }
 }
 
+function creatingIn(ref: RemoteWorkspaceRef, account?: string) {
+  return [...creatingUnselected].some(
+    (job) => job.account === account && sameWorkspaceIdentity(job.ref, ref),
+  )
+}
+
 // External actions that reveal the side panel must target exactly the draft it displays.
 export function selectRemoteComposerSession(
-  state: Pick<CclinkState, 'sessions' | 'selectedSessionId' | 'remoteMessageQueues'>,
+  state: Pick<
+    CclinkState,
+    'sessions' | 'selectedSessionId' | 'remoteMessageQueues' | 'emptySelection'
+  >,
   ref: RemoteWorkspaceRef,
   pinnedId?: string | null,
 ): CclinkRemoteSession | null {
   const selected = pinnedId === undefined ? state.selectedSessionId : pinnedId
+  if (!selected && state.emptySelection) return null
   let first: CclinkRemoteSession | null = null
   for (const session of state.sessions) {
     if (session.status === 'archived' || !sessionMatchesRemoteWorkspace(session, ref)) continue
@@ -132,7 +155,16 @@ export function selectRemoteComposerSession(
     state.remoteMessageQueues[remoteAgentComposerKey(ref, null)]?.dispatchId
   )
     return null
-  return first
+  if (!first) return null
+  const account = useCclinkStore.getState().session.user?.id
+  if (creatingIn(ref, account)) return null
+  const ordinary = ordinaryRemoteFilter(ref, account)
+  return (
+    state.sessions.find(
+      (row) =>
+        row.status !== 'archived' && sessionMatchesRemoteWorkspace(row, ref) && ordinary(row.id),
+    ) ?? null
+  )
 }
 
 // Session creation pushes a list before returning the final ID. Keep the temporary
@@ -143,7 +175,10 @@ function projectSessionList(
   sessions: CclinkRemoteSession[],
 ) {
   sessions = sessions.filter((item) => sessionMatchesRemoteWorkspace(item, ref))
-  const selectedSessionId = selectRemoteComposerSession({ ...state, sessions }, ref)?.id ?? null
+  const pending = creatingIn(ref, state.session.user?.id)
+  const selectedSessionId = pending
+    ? state.selectedSessionId
+    : (selectRemoteComposerSession({ ...state, sessions }, ref)?.id ?? null)
   let queues = state.remoteMessageQueues
   if (deviceAvailable(state, ref)) {
     for (const session of sessions) {
@@ -174,7 +209,12 @@ function projectSessionList(
       }
     }
   }
-  return { sessions, selectedSessionId, remoteMessageQueues: queues }
+  return {
+    sessions,
+    selectedSessionId,
+    remoteMessageQueues: queues,
+    ...(pending && !selectedSessionId && { emptySelection: true }),
+  }
 }
 
 function resetRemoteSessions() {
@@ -197,6 +237,7 @@ function resetRemoteSessions() {
     remoteQuestionControls: {},
     remoteControls: {},
     selectedSessionId: null,
+    emptySelection: false,
     activeSessionsRef: null,
     pendingPermissions: [],
     loading: false,
@@ -387,7 +428,17 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  loadSessions: async (ref) => {
+  loadSessions: async (ref, verify) => {
+    const { session } = get()
+    if (
+      listRead &&
+      session.user?.id === listRead.session.user?.id &&
+      listRead.generation === sessionsRequestGeneration &&
+      sameWorkspaceIdentity(ref, listRead.ref)
+    ) {
+      if (verify) return listRead.result
+      return listRead.result.catch(() => {})
+    }
     const request = ++sessionRequestGeneration
     const generation = ++sessionsRequestGeneration
     const previous = get().activeSessionsRef
@@ -400,18 +451,30 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       activeSessionsRef: ref,
       loading: true,
       error: null,
-      ...(changed && { sessions: [], selectedSessionId: null }),
+      ...(changed && {
+        sessions: [],
+        selectedSessionId: null,
+        emptySelection: false,
+        sessionsStale: true,
+      }),
     })
-    try {
+    const result = (async () => {
       const sessions = await window.cclinkStudio.cclink.listSessions(ref)
-      if (generation !== sessionsRequestGeneration) return
+      if (generation !== sessionsRequestGeneration || session.user?.id !== get().session.user?.id)
+        throw Error('会话同步已失效，请重试')
       const projection = projectSessionList(get(), ref, sessions)
-      set(projection)
+      set({ ...projection, sessionsStale: !deviceAvailable(get(), ref) })
       const { selectedSessionId } = projection
       if (selectedSessionId) await get().loadMessages(selectedSessionId)
+    })()
+    listRead = { ref, session, generation, result }
+    try {
+      await result
     } catch (error) {
       if (request === sessionRequestGeneration) set({ error: message(error) })
+      if (verify) throw error
     } finally {
+      if (listRead?.result === result) listRead = undefined
       if (request === sessionRequestGeneration) set({ loading: false })
     }
   },
@@ -421,9 +484,16 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     const account = get().session.user?.id
     const target = captureActiveWorkspaceTarget()
     const selection = get().selectedSessionId
+    if (options?.select !== false) leaveRemoteBinding('cclink', ref)
     const intent = options?.select === false ? null : ++sessionSelectionGeneration
+    const pending = { ref, account }
+    if (intent === null) creatingUnselected.add(pending)
 
-    set({ loading: true, error: null })
+    set({
+      loading: true,
+      error: null,
+      ...(options?.select === false && !selection && { emptySelection: true }),
+    })
     try {
       const session = await window.cclinkStudio.cclink.createSession({
         ref,
@@ -451,6 +521,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         set({ error: message(error) })
       throw error
     } finally {
+      creatingUnselected.delete(pending)
       if (request === sessionRequestGeneration) set({ loading: false })
     }
   },
@@ -486,35 +557,46 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  selectSession: (selectedSessionId) => {
+  selectSession: (selectedSessionId, bound) => {
+    if (!bound) leaveRemoteBinding('cclink', undefined, selectedSessionId)
     ++sessionSelectionGeneration
-    set({ selectedSessionId })
+    set({ selectedSessionId, emptySelection: selectedSessionId === null })
   },
 
-  loadMessages: async (sessionId, expectedRef) => {
+  loadMessages: async (sessionId, expectedRef, verify) => {
     const scope = sessionMutationScope(get(), sessionId, expectedRef)
     if (!scope) return
     const ref = remoteSessionRef(scope.original)
     if (!ref) return
     const key = remoteAgentComposerKey(ref, sessionId)
-    const read = Symbol()
+    const previous = messageReads.get(key)
+    const read: { next?: Promise<void> } = {}
     messageReads.set(key, read)
     const { session, messages } = get()
     const current = () =>
       messageReads.get(key) === read &&
       session.user?.id === get().session.user?.id &&
       session.loggedIn === get().session.loggedIn
-    try {
+    // A newer same-session read owns the snapshot. A verifier follows that read's outcome.
+    const result = (async (): Promise<void> => {
       const snapshot = await window.cclinkStudio.cclink.listMessages(sessionId, ref)
-      if (!current()) return
+      if (!current()) throw Error('会话读取已更新，请重试')
       set((state) => ({
         messages: {
           ...state.messages,
           [key]: mergeHistory(snapshot, messages[key], state.messages[key]),
         },
       }))
+    })().catch((error) => {
+      if (read.next) return read.next
+      throw error
+    })
+    if (previous) previous.next = result
+    try {
+      await result
     } catch (error) {
       if (current()) set({ error: message(error) })
+      if (verify) throw error
     } finally {
       if (messageReads.get(key) === read) messageReads.delete(key)
     }
@@ -525,10 +607,12 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     if (!scope) return false
     const { matches, sameAccount } = scope
     const key = remoteAgentComposerKey(ref, sessionId)
+    const deleted = captureBindingDeletion(ref, sessionId, get().session.user?.id)
     get().pauseRemoteMessageQueue(key, '正在删除会话，队列已暂停')
     set({ error: null })
     try {
       const result = await window.cclinkStudio.cclink.deleteSession({ ref, sessionId })
+      if (result.success) deleted?.()
       if (!sameAccount()) return false
       if (!result.success) {
         if (get().sessions.some(matches)) set({ error: result.error || '远程会话删除失败' })
@@ -537,6 +621,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       const differentSession = get().sessions.some(
         (item) => item.id === sessionId && !matches(item),
       )
+      const ordinary = ordinaryRemoteFilter(ref, get().session.user?.id)
       messageReads.delete(key)
       cancelImageImport('remote:' + key)
       set((state) => {
@@ -560,7 +645,8 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           remoteQuestionControls,
           selectedSessionId:
             !differentSession && state.selectedSessionId === sessionId
-              ? (sessions.find((session) => session.status !== 'archived')?.id ?? null)
+              ? (sessions.find((session) => session.status !== 'archived' && ordinary(session.id))
+                  ?.id ?? null)
               : state.selectedSessionId,
         }
       })
@@ -751,6 +837,22 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 }))
+
+// Connection changes invalidate both cached rows and outstanding reads. Repeated
+// status objects for the same connection do not start another generation.
+useCclinkStore.subscribe((state, previous) => {
+  const ref = state.activeSessionsRef
+  if (
+    !ref ||
+    !previous.activeSessionsRef ||
+    !sameWorkspaceIdentity(ref, previous.activeSessionsRef)
+  )
+    return
+  const online = deviceAvailable(state, ref)
+  if (online === deviceAvailable(previous, ref)) return
+  ++sessionsRequestGeneration
+  useCclinkStore.setState({ sessionsStale: true })
+})
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)

@@ -1,3 +1,5 @@
+import { sourceSelectionRange } from '../../components/workbench/source-text-surface'
+import { registerRemoteSelection } from '../context-actions/remote-editor-selection'
 import { IconList, IconSearch } from '../../components/common/Icons'
 import { MarkdownOutline } from './markdown-outline'
 import { MarkdownSearchHighlights } from './markdown-search'
@@ -205,6 +207,7 @@ export function MarkdownDocumentView({
 }
 
 interface ScopedMarkdownProps {
+  remoteTabId?: string
   renderToolbar?: (tools: React.ReactNode) => React.ReactNode
   title: string
   source: string
@@ -220,6 +223,7 @@ export function ReadonlyMarkdownDocument(props: ScopedMarkdownProps) {
 /** Remote drafts and write permission remain with RemoteFileViewer. Never route
  * scoped links, image resolution, saves or paste through the local document store. */
 export function ScopedMarkdownDocument({
+  remoteTabId,
   title,
   source,
   resources,
@@ -306,6 +310,24 @@ export function ScopedMarkdownDocument({
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const find = useMarkdownFind(editor, title)
+  useLayoutEffect(() => {
+    if (!remoteTabId || !editor || disabled || !container) return
+    return registerRemoteSelection(
+      remoteTabId,
+      container,
+      () => {
+        const { doc, selection } = editor.state
+        const selectedText = doc.textBetween(selection.from, selection.to, '\n')
+        if (!selectedText) return null
+        const body = current.current.replaceAll('\r\n', '\n')
+        const offset = body.indexOf(selectedText)
+        return offset < 0 || offset !== body.lastIndexOf(selectedText)
+          ? { textOnly: true, selectedText, sourceSnapshot: selectedText }
+          : sourceSelectionRange(body, offset, offset + selectedText.length)
+      },
+      true,
+    )
+  }, [remoteTabId, editor, container, disabled, source])
   useLayoutEffect(() => {
     if (!editor) return
     if (loaded.current === editor && current.current === source) return

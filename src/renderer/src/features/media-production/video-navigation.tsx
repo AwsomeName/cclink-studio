@@ -54,24 +54,34 @@ export async function createQuickVideoProject(root: string, source?: string) {
   return result.project
 }
 
+export async function prepareVideoNavigation(projectId?: string, versionId = CURRENT_VERSION_ID) {
+  const { tabs, activeTabId } = useTabStore.getState()
+  const active = tabs.find((t) => t.id === activeTabId)
+  if (active?.type !== 'media-production' || !active.dirty) return true
+  if (
+    projectId &&
+    active.mediaProject?.projectId === projectId &&
+    (active.mediaProject.versionId ?? CURRENT_VERSION_ID) === versionId
+  )
+    return true
+
+  const saved = await getMediaProjectDraft(active.id)
+    ?.save()
+    .catch(() => false)
+  if (!saved) {
+    useToastStore.getState().show('当前视频尚未保存，请检查后再切换标签页', 'error')
+    return false
+  }
+  return useTabStore.getState().activeTabId === active.id
+}
+
 export async function openVideo(
   root: string,
   project?: Pick<MediaProjectSummary, 'title' | 'id'>,
   source?: string,
   version?: { id: string; label: string },
 ) {
-  const { tabs, activeTabId } = useTabStore.getState()
-  const active = tabs.find((t) => t.id === activeTabId)
-  const targetVersionId = version?.id ?? CURRENT_VERSION_ID
-  const switchingTarget =
-    active?.mediaProject?.projectId !== project?.id ||
-    (active?.mediaProject?.versionId ?? CURRENT_VERSION_ID) !== targetVersionId
-  if (active?.type === 'media-production' && active.dirty && switchingTarget) {
-    const saved = await getMediaProjectDraft(active.id)?.save()
-    if (!saved)
-      return useToastStore.getState().show('当前视频尚未保存，请检查后再切换版本或工程', 'error')
-    if (useTabStore.getState().activeTabId !== active.id) return
-  }
+  if (!(await prepareVideoNavigation(project?.id, version?.id))) return
 
   if (source) {
     await createQuickVideoProject(root, source)

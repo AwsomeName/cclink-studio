@@ -813,7 +813,7 @@ export class CclinkRemoteService implements RemoteProvider {
     terminalKeys?: string[],
     submissionId?: string,
     dailyReport = false,
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<{ success: boolean; error?: string; remoteError?: RemoteError }> {
     let uploadController: AbortController | null = null
     let ownsSubmissionLock = false
     try {
@@ -984,7 +984,19 @@ export class CclinkRemoteService implements RemoteProvider {
       try {
         await this.requestRouter.send(ref.endpointId, message)
       } catch (error) {
-        if (!accepted) throw error
+        if (!accepted) {
+          if (dailyReport && !(error instanceof CclinkRequestError))
+            throw new CclinkRequestError(
+              '远端消息送达状态未知',
+              remoteError(
+                'transport',
+                'REMOTE_TRANSPORT_SEND_FAILED',
+                '远端消息送达状态未知',
+                true,
+              ),
+            )
+          throw error
+        }
       }
       accept()
       if (imageUploadId && images.length > 0) {
@@ -1021,7 +1033,13 @@ export class CclinkRemoteService implements RemoteProvider {
           error: errorMessage,
         })
       }
-      return { success: false, error: errorMessage }
+      return {
+        success: false,
+        error: errorMessage,
+        ...(dailyReport && error instanceof CclinkRequestError
+          ? { remoteError: error.remoteError }
+          : {}),
+      }
     } finally {
       if (ownsSubmissionLock) this.submittingAgentSessions.delete(sessionId)
       if (imageUploadId && this.imageUploads.get(imageUploadId)?.controller === uploadController) {

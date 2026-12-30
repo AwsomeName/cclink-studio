@@ -12,7 +12,7 @@ import { FrontendPages } from './FrontendPages'
 export function FrontendSidebar({ root }: { root: string }) {
   const generation = useWorkspaceStore((s) => s.generation)
   return (
-    <div className="hosting-sidebar">
+    <div className="hosting-sidebar frontend-sidebar">
       <FrontendPages key={root + ':' + generation} root={root} />
     </div>
   )

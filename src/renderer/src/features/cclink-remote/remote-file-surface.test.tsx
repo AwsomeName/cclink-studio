@@ -806,7 +806,7 @@ it.each([true, false])(
       expect(
         view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to),
       ).toBe('second')
-      expect(getEditorContextSurface('text-fixture')).toBeFalsy()
+      expect(getEditorContextSurface('text-fixture')?.getSelectionText()).toBe('second')
       await act(async () => {
         view.dispatch(view.state.replaceSelection('changed'))
       })

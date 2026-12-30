@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { composerValue } from './lib/agent-composer.mjs'
 import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -180,7 +181,7 @@ try {
   )
   page.setDefaultTimeout(12000)
   const frame = page.locator('[data-agent-command-conversation="' + id + '"]:visible')
-  let input = frame.locator('textarea.agent-input:visible').first()
+  let input = frame.locator('.agent-input:visible').first()
   let ghost = frame.locator('.agent-prompt-suggestion:visible').first()
   await input.waitFor()
   assert(
@@ -238,7 +239,7 @@ try {
     )
     const suggestion = await ghost.locator('span').textContent()
     await input.press('Enter')
-    const draft = await input.inputValue()
+    const draft = await composerValue(input)
     assert(draft.length > 0 && suggestion === draft, 'wrong adoption')
     const userMessages = () =>
       page.evaluate(() =>
@@ -345,7 +346,7 @@ try {
           .locator(
             '.agent-panel-center [data-agent-command-conversation="' +
               id +
-              '"] textarea.agent-input:visible',
+              '"] .agent-input:visible',
           )
           .last()
         ghost = page
@@ -365,20 +366,20 @@ try {
       assert(!(await ghost.isVisible()), 'wrong workspace')
       await predict(run)
       await ghost.waitFor()
-      assert((await input.inputValue()) === '', 'leaked into draft')
+      assert((await composerValue(input)) === '', 'leaked into draft')
       await input.press('Tab')
-      assert((await input.inputValue()) === '补充窄屏测试', 'Tab failed')
+      assert((await composerValue(input)) === '补充窄屏测试', 'Tab failed')
       assert(
         await input.evaluate(
           (node) =>
-            node.selectionStart === node.value.length && node.selectionEnd === node.value.length,
+            getSelection().isCollapsed && getSelection().anchorOffset === node.textContent.length,
         ),
         'caret not at end',
       )
       const focused = () => input.evaluate((node) => node === document.activeElement)
       await input.press('Tab')
       assert(
-        (await focused()) && (await input.inputValue()) === '补充窄屏测试',
+        (await focused()) && (await composerValue(input)) === '补充窄屏测试',
         'draft Tab moved focus',
       )
       await input.fill('')
@@ -400,10 +401,10 @@ try {
       await waitForPrediction('started', after.started + 1)
       await launch.fixture('scenario:finish')
       await ghost.filter({ hasText: '补充键盘测试' }).waitFor()
-      assert((await input.inputValue()) === '', 'generation changed draft')
+      assert((await composerValue(input)) === '', 'generation changed draft')
       await input.press('Tab')
       assert(
-        (await input.inputValue()) === '补充键盘测试' && (await focused()),
+        (await composerValue(input)) === '补充键盘测试' && (await focused()),
         'manual adoption failed',
       )
       await input.press('Shift+Tab')
@@ -413,7 +414,7 @@ try {
       await predict(await start())
       await ghost.waitFor()
       await input.press('Shift+Enter')
-      assert((await input.inputValue()) === '\n', 'Shift+Enter adopted a suggestion')
+      assert((await composerValue(input)) === '\n', 'Shift+Enter adopted a suggestion')
       await ghost.waitFor({ state: 'hidden' })
       await input.fill('')
       await predict(await start())
@@ -422,9 +423,9 @@ try {
       await page.keyboard.down('Enter')
       await page.keyboard.down('Enter')
       await page.keyboard.up('Enter')
-      assert((await input.inputValue()) === '补充窄屏测试', 'held Enter sent the draft')
+      assert((await composerValue(input)) === '补充窄屏测试', 'held Enter sent the draft')
       await setting(false)
-      assert((await input.inputValue()) === '补充窄屏测试', 'setting dropped draft')
+      assert((await composerValue(input)) === '补充窄屏测试', 'setting dropped draft')
       await input.fill('')
       await predict(await start())
       await input.press('Tab')
@@ -465,7 +466,7 @@ try {
       store.switchConversation(id)
       store.addUserMessage('检查布局', id)
     }, id)
-    await frame.locator('textarea.agent-input').first().waitFor()
+    await frame.locator('.agent-input').first().waitFor()
     const finalRun = await start()
     await predict(finalRun)
     await frame.locator('.agent-prompt-suggestion').first().waitFor()
@@ -509,11 +510,11 @@ try {
     await switchTo(id)
     const restored = panel(id).locator('.agent-prompt-suggestion')
     await restored.waitFor({ timeout: 12000 })
-    const editor = panel(id).locator('textarea.agent-input')
+    const editor = panel(id).locator('.agent-input')
     assert((await restored.locator('span').textContent()) === '补充窄屏测试', 'wrong restored hint')
-    assert((await editor.inputValue()) === '', 'restored as draft')
+    assert((await composerValue(editor)) === '', 'restored as draft')
     await editor.press('Tab')
-    assert((await editor.inputValue()) === '补充窄屏测试', 'restored hint not editable')
+    assert((await composerValue(editor)) === '补充窄屏测试', 'restored hint not editable')
     await editor.fill('')
     await switchTo(other)
     await switchTo(id)

@@ -1,3 +1,5 @@
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { productObjectKey } from '@shared/app-development'
 import { locateProductTarget } from '../app-development/product-locate'
 import type { ActivityPanel, AgentMountedResource } from '../../types'
@@ -14,6 +16,21 @@ import { revealInFileTree } from '../workspace-open/diary-files'
  * in the left file tree, other kinds open their own left panel. Only presents existing state.
  */
 export function openMountedResource(resource: AgentMountedResource): void {
+  const { ref } = resource
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  if (ref.workspaceKey !== undefined && ref.workspaceKey !== workspaceRefKey(active)) {
+    useToastStore.getState().show('此选区属于其他工作空间', 'warning')
+    return
+  }
+  if (active.kind === 'remote' && ['file', 'file-range', 'folder'].includes(resource.kind)) {
+    if (ref.workspaceKey === workspaceRefKey(active) && ref.path)
+      openRemoteFile(active, ref.path, ref.startLine)
+    return
+  }
+  if ((resource.kind === 'terminal' || resource.kind === 'browser') && ref.tabId) {
+    activateExistingTab(ref.tabId)
+    return
+  }
   switch (resource.kind) {
     case 'product-node': {
       const workspace = useWorkspaceStore.getState().activeWorkspaceRef

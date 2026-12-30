@@ -35,6 +35,8 @@ export const browserPageCommands = [
   'tab.nextTab',
   'tab.prevTab',
   'agent.captureActiveTab',
+  'voiceBar.toggle',
+  'voiceBar.talk',
 ] as const
 export type BrowserPageCommand = (typeof browserPageCommands)[number]
 export function isBrowserPageCommand(value: unknown): value is BrowserPageCommand {

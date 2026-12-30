@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+import { composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright-core'
@@ -72,6 +73,11 @@ try {
   const env = { ...process.env, CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data') }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
+  await mkdir(env.CCLINK_STUDIO_TEST_USER_DATA_PATH)
+  await writeFile(
+    join(env.CCLINK_STUDIO_TEST_USER_DATA_PATH, 'settings.json'),
+    JSON.stringify({ browserAutomationMode: 'legacy-cdp' }),
+  )
   app = await electron.launch({ args: [resolve('.')], env })
   page = await app.firstWindow()
   await page.waitForSelector('.main-window', { timeout: 30_000 })
@@ -89,8 +95,8 @@ try {
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
   const panel = page.locator('[data-agent-panel-runtime="local"]')
   await panel.waitFor({ state: 'visible' })
-  const input = panel.locator('textarea.agent-input, textarea.agent-start-input')
-  const files = panel.locator('input[type="file"][accept*="image/png"]')
+  const input = panel.locator('.agent-input, textarea.agent-start-input')
+  const files = panel.locator('.agent-composer-toolbar input[type="file"][multiple]')
   const send = panel.locator('[data-agent-action="send"]')
   const thumbnails = panel.locator('.agent-image-attachment img')
   const clear = async () => {
@@ -184,7 +190,7 @@ try {
   await input.fill('保留草稿')
   assert.equal(await send.isDisabled(), true)
   await panel.getByRole('button', { name: '知道了' }).click()
-  assert.equal(await input.inputValue(), '保留草稿')
+  assert.equal(await composerValue(input), '保留草稿')
   pass('over-limit input is rejected without losing text')
 
   await input.fill('')
@@ -234,7 +240,7 @@ try {
   await panel.getByRole('button', { name: '取消处理' }).click()
   await page.waitForTimeout(300)
   assert.equal(await thumbnails.count(), 0)
-  assert.equal(await input.inputValue(), '保留草稿')
+  assert.equal(await composerValue(input), '保留草稿')
   pass('cancelling preparation terminates work without late attachments')
   // Give the composer time to display its busy state before pasting the next batch.
   await input.evaluate(async (element, png) => {
@@ -334,7 +340,7 @@ try {
   await send.click()
   await page.waitForFunction(
     () =>
-      document.querySelector('textarea.agent-input')?.value === 'RETRY_IMAGE_DRAFT' &&
+      document.querySelector('.agent-input')?.textContent === 'RETRY_IMAGE_DRAFT' &&
       document.querySelectorAll('.agent-image-attachment img').length === 1,
     null,
     { timeout: 30_000 },

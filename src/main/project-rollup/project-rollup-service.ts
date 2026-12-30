@@ -15,7 +15,7 @@ import type {
   InsertBlock,
   ConsumedReport,
 } from '../../shared/project-rollup'
-import type { LocalSlot } from '../../shared/runtime-order'
+import type { TextSlot } from '../../shared/runtime-order'
 import type { EditorSessionState } from '../../shared/ipc/editor'
 import type { FileService } from '../fs/file-service'
 import type { BuiltInDailyFlow } from '../scheduled-task/built-in-daily-flow'
@@ -36,15 +36,22 @@ import { synthesis } from './rollup-synthesis'
 import { RollupStore } from './rollup-store'
 
 interface Host {
+  hasRunningReports?: () => boolean
   root: string
   spaces: () => FixedSpaces
   editor: (path: string) => Promise<EditorSessionState>
   files: Pick<FileService, 'withAccess' | 'saveTextDocument'>
   mirror: Pick<HubMirror, 'sync'>
-  order: () => LocalSlot[]
+  order: () => TextSlot[]
   generate: (input: TextRequest) => Promise<TextResult>
   changed: (change: RollupChange) => void
   refresh: () => void
+}
+function blocksAutoRetry(state: RollupState, today: string) {
+  return (
+    state.run?.date === today &&
+    ['cancelled', 'interrupted', 'blocked'].includes(state.run.reason?.code ?? '')
+  )
 }
 type Context = Awaited<ReturnType<ProjectRollupService['context']>>
 type Job = { id: string; controller: AbortController; done: Promise<void> }
@@ -122,9 +129,7 @@ export class ProjectRollupService {
         time: settings.time,
         timezone: c.timezone,
         catchUp:
-          state.completed !== c.today &&
-          (!retry || !!retry.at) &&
-          !(state.run?.date === c.today && state.run.reason?.code === 'interrupted'),
+          state.completed !== c.today && (!retry || !!retry.at) && !blocksAutoRetry(state, c.today),
       }
     },
     trigger: async (trigger) => {
@@ -133,7 +138,10 @@ export class ProjectRollupService {
       if (
         (await c.store.settings()).autoEnabled &&
         state.completed !== c.today &&
-        (trigger === 'scheduled' || state.fetchRetry?.date !== c.today || !!state.fetchRetry.at) &&
+        (trigger === 'scheduled' ||
+          (!blocksAutoRetry(state, c.today) &&
+            (state.fetchRetry?.date !== c.today ||
+              (!!state.fetchRetry.at && state.fetchRetry.at <= Date.now())))) &&
         !(await c.store.pending(c.today))
       )
         this.start(c, trigger)
@@ -160,8 +168,8 @@ export class ProjectRollupService {
         !(await c.store.pending(c.today))
       ) {
         this.start(c, 'wake-retry')
+        return
       }
-      return
     }
     if (now - (state.checkedAt ?? 0) >= 1800000) this.checkReports(c, now)
   }
@@ -453,10 +461,15 @@ export class ProjectRollupService {
           state.written = { date: c.today, hash: hash(result.text), rewrite: true }
         }
       }
+      if (!diffHash && candidate.mode === 'incremental') {
+        if (state.lateDate !== c.today) state.late = []
+        state.lateDate = c.today
+        state.late.push(...(candidate.blocks ?? []).map((block) => block.projectId))
+      }
       if (state.run) state.run.step = diffHash ? '已应用候选' : '已放弃候选'
       await c.store.saveState(state)
       await c.store.discard(c.today)
-      recheck = !!diffHash && candidate.mode === 'rewrite'
+      recheck = diffHash ? candidate.mode === 'rewrite' : candidate.mode === 'incremental'
     } finally {
       this.busy.delete(c.key)
       if (recheck) {
@@ -491,7 +504,9 @@ export class ProjectRollupService {
       this.notify(c.source)
     }
     const issues: string[] = []
-    let fetchFailed = false
+    let fetchFailed = false,
+      generationFailed = false,
+      blocked = false
     const incremental = run.trigger !== 'rewrite' && run.trigger !== 'archive'
     // Only the daily occurrence starts a fresh budget. Wake retries and startup
     // catch-ups share the count persisted by the preceding attempt.
@@ -549,16 +564,7 @@ export class ProjectRollupService {
       }
       if (run.trigger === 'catch-up') {
         const end = run.startedAt + 900000
-        while (Date.now() < end) {
-          const probe = await this.snapshot(c, signal, false)
-          check()
-          const active = recent(probe, today)
-          const fresh = unconsumed(probe, today, state.consumed)
-          if (
-            probe.fetchWarning ||
-            active.every((x) => fresh.some((y) => x.projectId === y.projectId))
-          )
-            break
+        while (Date.now() < end && this.host.hasRunningReports?.()) {
           run.step = '等待本机汇报，最多 15 分钟'
           await progress('collecting')
           await this.pause(Math.min(end, Date.now() + 120000), signal)
@@ -619,7 +625,10 @@ export class ProjectRollupService {
       }
       const base = before ?? carry!
       const rules = await docs.readRules()
-      if (!rules?.trim()) throw Error('请先打开项目文档并保存生成规则')
+      if (!rules?.trim()) {
+        blocked = true
+        throw Error('请先打开项目文档并保存生成规则')
+      }
       const dir = join(this.host.root, 'project-panorama', c.key)
       const last = (await readdir(dir))
         .filter((n) => /^\d{4}-\d\d-\d\d\.json$/.test(n) && n.slice(0, 10) <= today)
@@ -647,6 +656,7 @@ export class ProjectRollupService {
       }
       const data = await readReports(snapshot, selected, docs, check, c.local)
       issues.push(...data.issues)
+      if (data.issues.some((issue) => issue.includes('敏感'))) blocked = true
       if (!selected.length) {
         run.state = issues.length ? 'partial' : 'skipped'
         if (!issues.length) run.step = '没有新汇报'
@@ -664,21 +674,32 @@ export class ProjectRollupService {
           request = synthesis(rules, items, report)
         } catch {
           branch.synthesisFailed = true
+          blocked = true
           branch.reason = '生成规则或相关事项含敏感信息，未发送'
           issues.push(report.projectId + ' ' + branch.reason)
           continue
         }
         let result: TextResult
+        let unsafe = false
         try {
           result = await this.host.generate({
             purpose: 'project-rollup',
             order,
             signal,
             prompt: request.prompt,
-            validate: request.validate,
+            validate: (text) => {
+              try {
+                return request.validate(text)
+              } catch (error) {
+                if (error instanceof Error && error.message.includes('敏感')) unsafe = true
+                throw error
+              }
+            },
           })
         } catch (e) {
           check()
+          if (unsafe || (e instanceof Error && /敏感|取消|规则/.test(e.message))) blocked = true
+          else generationFailed = true
           if (!(e instanceof TextRuntimeFailure)) throw e
           run.attempts.push(...e.attempts)
           branch.synthesisFailed = true
@@ -776,7 +797,7 @@ export class ProjectRollupService {
           ? e.message
           : '汇总资料读取或保存失败，请核对目录和连接'
       run.reason = {
-        code: cancelled ? 'cancelled' : 'failed',
+        code: cancelled ? 'cancelled' : blocked ? 'blocked' : 'failed',
         message,
         next:
           c.source === standaloneJournal || /GitHub|gh 登录/.test(message)
@@ -786,7 +807,7 @@ export class ProjectRollupService {
     } finally {
       if (issues.length && !run.reason)
         run.reason = {
-          code: fetchFailed ? 'fetch' : run.state,
+          code: blocked ? 'blocked' : fetchFailed ? 'fetch' : run.state,
           message: issues.join('，'),
           next: fetchFailed ? 'open-settings' : run.trigger === 'archive' ? undefined : 'retry',
         }
@@ -794,7 +815,8 @@ export class ProjectRollupService {
       if (!this.stopped) {
         if (
           incremental &&
-          fetchFailed &&
+          (fetchFailed || generationFailed) &&
+          !blocked &&
           state.completed !== today &&
           run.reason?.code !== 'cancelled' &&
           (await store.settings()).autoEnabled

@@ -1,3 +1,4 @@
+import { migrateSelections } from '../agent-composer/insert-composer-reference'
 import { isCapabilitySession } from '../custom-capability/capability-projection'
 import { isBoundConversation } from '../../utils/conversation-workspace'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
@@ -89,6 +90,22 @@ export function rememberWorkspaceActiveConversation(
   })
 }
 
+// Remote side selections are temporary while a bound tab owns the panel.
+// Keep the explicit empty composer distinct from a project we have never entered.
+export function remoteReturnSelection(key: string, selected?: string | null) {
+  const slot = workspaceActiveSlot(key)
+  const remembered = activeConversationByWorkspace.get(slot)
+  if (selected !== undefined) {
+    if (!remembered)
+      activeConversationByWorkspace.set(slot, { active: selected ?? '', ordinary: selected ?? '' })
+  }
+  return remembered?.ordinary
+}
+
+export function clearRemoteReturnSelection(key: string) {
+  activeConversationByWorkspace.delete(workspaceActiveSlot(key))
+}
+
 export function lastOrdinaryConversation(workspace: WorkspaceRef) {
   const key = workspaceRefKey(workspace)
   const id = activeConversationByWorkspace.get(workspaceActiveSlot(key))?.ordinary
@@ -105,11 +122,14 @@ function hasLegacyComposer(id: string): boolean {
   return mode === 'main' || mode === 'chat'
 }
 
-function localComposerText(id: string, conversation: PersistedAgentConversationState): string {
+function savesInput(id: string, conversation: PersistedAgentConversationState) {
   const local =
     conversation.runtime?.location === 'local' &&
     conversation.runtime.workspaceRef?.kind === 'local'
-  return (hasLegacyComposer(id) || local) && typeof conversation.input === 'string'
+  return hasLegacyComposer(id) || local
+}
+function localComposerText(id: string, conversation: PersistedAgentConversationState): string {
+  return savesInput(id, conversation) && typeof conversation.input === 'string'
     ? conversation.input
     : ''
 }
@@ -206,6 +226,12 @@ export function normalizeConversationSnapshot(
       profileRef?: unknown
       configurationEvents?: unknown
     }
+    const migrate = (text: string, resources?: AgentMountedResource[]) =>
+      migrateSelections(
+        text,
+        Array.isArray(resources) ? resources.map(stripImagePreview) : [],
+        ref ? workspaceRefKey(ref) : null,
+      )
     conversations[id] = {
       ...current,
       delegationWorktree:
@@ -257,9 +283,7 @@ export function normalizeConversationSnapshot(
           }
         : null,
       archivedAt: conversation.archivedAt ?? null,
-      mountedResources: Array.isArray(conversation.mountedResources)
-        ? conversation.mountedResources.map(stripImagePreview)
-        : [],
+
       pendingImages: [],
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,
@@ -276,9 +300,9 @@ export function normalizeConversationSnapshot(
             .map((item) => ({
               ...item,
               afterCancellation: undefined,
-              mountedResources: Array.isArray(item.mountedResources)
-                ? item.mountedResources.map(stripImagePreview)
-                : [],
+              ...(({ input: content, mountedResources }) => ({ content, mountedResources }))(
+                migrate(item.content, item.mountedResources),
+              ),
               pendingImages: [],
               queuedMessageDispatchId: null,
               missingImages: item.missingImages || Boolean(item.pendingImages?.length),
@@ -311,7 +335,14 @@ export function normalizeConversationSnapshot(
       streamingMessageId: awaitingRuntimeReconciliation
         ? (conversation.streamingMessageId ?? null)
         : null,
-      input: localComposerText(id, conversation),
+      ...(savesInput(id, conversation)
+        ? migrate(localComposerText(id, conversation), conversation.mountedResources)
+        : {
+            input: '',
+            mountedResources: Array.isArray(conversation.mountedResources)
+              ? conversation.mountedResources.map(stripImagePreview)
+              : [],
+          }),
       ...(hasLegacyComposer(id) ? { affairDraftLoaded: true } : {}),
       messages: Array.isArray(conversation.messages)
         ? conversation.messages.map((stored) => {

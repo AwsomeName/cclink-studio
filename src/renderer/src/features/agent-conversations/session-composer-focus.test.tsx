@@ -224,7 +224,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
       agentContentMode: 'chat',
     })
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
   })
 
   it('focuses the side composer when clicking a CodexHost remote session in the left dock', async () => {
@@ -269,7 +269,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     expect(useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId).toBe('ch-1')
     expect(useUIStore.getState().agentContentMode).toBe('chat')
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
   })
 
   it('focuses the side composer when clicking a CCLink remote session in the left dock', async () => {
@@ -298,7 +298,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     })
     expect(useCclinkStore.getState().selectedSessionId).toBe('cc-1')
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
   })
 
   it('focuses the composer from right-side list opens for both local and CodexHost sessions', async () => {
@@ -316,10 +316,10 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
       )
     })
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
 
     // Blur and switch to CodexHost right-side list open
-    side.input.textareaRef.current?.blur()
+    side.input.textareaRef.current?.element.blur()
     useWorkspaceStore.getState().commitActiveWorkspace(codexHostRef)
     const key = workspaceRefKey(codexHostRef)!
     useCodexHostSessionStore.setState({
@@ -348,7 +348,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
       })
     })
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
   })
 
   it('focuses the opened workbench tab composer for both local and remote conversations without focusing the side panel', async () => {
@@ -379,17 +379,17 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
       expect(openConversationInWorkbench(localId)).toBe(true)
     })
     await flushFrames()
-    expect(document.activeElement).toBe(tabSession.input.textareaRef.current)
+    expect(document.activeElement).toBe(tabSession.input.textareaRef.current?.element)
 
     // Remote tab open
-    tabSession.input.textareaRef.current?.blur()
+    tabSession.input.textareaRef.current?.element.blur()
     useWorkspaceStore.getState().commitActiveWorkspace(cclinkRef)
     useCclinkStore.setState({ sessions: [makeCclinkSession('cc-tab')] })
     await React.act(async () => {
       expect(openRemoteConversationInWorkbench('cc-tab', cclinkRef)).toBe(true)
     })
     await flushFrames()
-    expect(document.activeElement).toBe(tabSession.input.textareaRef.current)
+    expect(document.activeElement).toBe(tabSession.input.textareaRef.current?.element)
   })
 
   it('cancels stale scheduled focus when a workspace or session changes before the next frame', async () => {
@@ -417,11 +417,11 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     const onFocus = vi.fn()
     host.addEventListener('focusin', onFocus)
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
     expect(onFocus).toHaveBeenCalledTimes(1)
-    side.input.textareaRef.current?.blur()
+    side.input.textareaRef.current?.element.blur()
     await flushFrames()
-    expect(document.activeElement).not.toBe(side.input.textareaRef.current)
+    expect(document.activeElement).not.toBe(side.input.textareaRef.current?.element)
   })
 
   it('still reveals and focuses a dock row after workspace generation changes without remounting the dock', async () => {
@@ -453,7 +453,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
       agentContentMode: 'chat',
     })
     await flushFrames()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
   })
 
   it('does not reveal or focus after switching project-hub sources during an archived restore in the dock', async () => {

@@ -22,6 +22,8 @@ export const CODEXHOST_READ_METHODS = [
   'thread/turns/list',
   'codexhost/thread/ownership/list',
   'codexhost/thread/inspect',
+  // Context window and token counts the Host already holds; it does not run the AI.
+  'codexhost/thread/usage/inspect',
   // Delegation edges of that whole computer; the directory keeps those of listed Threads only.
   'codexhost/thread/tree/read',
   'codexhost/thread/handoff/history',

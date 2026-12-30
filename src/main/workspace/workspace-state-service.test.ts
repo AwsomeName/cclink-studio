@@ -98,6 +98,131 @@ describe('WorkspaceStateService', () => {
     expect(MissingConversationBaseError).toBe(CodecError)
     expect(new CodecError()).toBeInstanceOf(MissingConversationBaseError)
   })
+  describe('project work outside the central queue', () => {
+    const conversation = (id: string, text: string) => ({
+      conversations: { [id]: { id, createdAt: 1, messages: [{ id: 'm-' + text, rawText: text }] } },
+      conversationOrder: [id],
+      activeConversationId: id,
+    })
+    async function registered() {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      for (const root of [workspaceA, workspaceB])
+        await service.setSection(root, 'agentConversations', conversation('c', 'first'), 'local:me')
+      return service
+    }
+    function holdNextBodyWrite() {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      let entered!: () => void
+      const started = new Promise<void>((resolve) => (entered = resolve))
+      const write = vi.mocked(conversationBodyStore.writeConversationBody)
+      const actual = write.getMockImplementation()!
+      write.mockImplementationOnce(async (...args) => {
+        entered()
+        await gate
+        return actual(...args)
+      })
+      return { release, started }
+    }
+
+    it('reads and saves other projects while one project save is slow', async () => {
+      const service = await registered()
+      const { release, started } = holdNextBodyWrite()
+      const slow = service.setSection(
+        workspaceA,
+        'agentConversations',
+        conversation('c', 'slow'),
+        'local:me',
+      )
+      await started
+      try {
+        // Each of these would wait forever behind A if A still held the central queue.
+        await service.getWorkbenchSnapshot(workspaceB, 'local:me')
+        await service.setSection(workspaceB, 'layout', { width: 7 }, 'local:me')
+        await service.setSection(
+          workspaceB,
+          'agentConversations',
+          conversation('c', 'b'),
+          'local:me',
+        )
+        const other = await service.getSnapshot(workspaceB, 'local:me')
+        expect(other.sections.layout).toEqual({ width: 7 })
+        await service.setSection(null, 'layout', { width: 9 }, 'local:me')
+        // The slow project itself stays ordered: a read never overtakes its own save.
+        const read = vi.fn()
+        const same = service.getSnapshot(workspaceA, 'local:me').then((value) => {
+          read()
+          return value
+        })
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        expect(read).not.toHaveBeenCalled()
+        release()
+        await slow
+        expect(JSON.stringify((await same).sections.agentConversations)).toContain('slow')
+      } finally {
+        release()
+      }
+      await service.flush()
+    })
+
+    it('settles running project saves before a change that can bind or initialize a folder', async () => {
+      const service = await registered()
+      const { release, started } = holdNextBodyWrite()
+      const slow = service.setSection(
+        workspaceA,
+        'agentConversations',
+        conversation('c', 'slow'),
+        'local:me',
+      )
+      await started
+      const order: string[] = []
+      const bind = service.ensureDefaultWorkspace().then(() => order.push('bind'))
+      const later = (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        await service.setSection(workspaceB, 'layout', { width: 8 }, 'local:me')
+        order.push('later')
+      })()
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(order).toEqual([])
+      release()
+      await Promise.all([slow, bind, later])
+      expect(order).toEqual(['bind', 'later'])
+    })
+
+    it('never overlaps saves from missing owners that share one project file', async () => {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      await service.setSection(workspaceA, 'layout', { n: 0 })
+      await service.setSection(workspaceA, 'layout', { n: 0 }, null)
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) =>
+          service.setSection(workspaceA, 's' + i, { i }, i % 2 ? null : undefined),
+        ),
+      )
+      const { sections } = await service.getSnapshot(workspaceA, null)
+      for (let i = 0; i < 20; i++) expect(sections['s' + i]).toEqual({ i })
+    })
+
+    it('still records central changes found halfway through a project save', async () => {
+      const service = await registered()
+      const outside = join(tempDir, 'outside.md')
+      await writeFile(outside, 'x')
+      await service.setSection(
+        workspaceA,
+        'editorDrafts',
+        { files: { [outside]: { filePath: outside, content: 'draft', dirty: true } } },
+        'local:me',
+      )
+      await service.flush()
+      const state = join(workspaceA, '.cclink-studio', 'state')
+      const names = (await readdir(state)).filter((name) => name.endsWith('.json'))
+      expect(names).toHaveLength(1)
+      expect(await readFile(join(state, names[0]!), 'utf8')).not.toContain('outside.md')
+      expect(await readFile(join(tempDir, 'workspace-state.json'), 'utf8')).toContain('outside.md')
+    })
+  })
+
   it('rejects session checkout roots, descendants and aliases before creating project files', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

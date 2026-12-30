@@ -1,4 +1,5 @@
 import { promptSuggestionRequest, suggestionRequestId } from '../prompt-suggestion'
+import { modelSelectionSchema } from '../model-connections'
 import { handoffKinds, handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
 import { MAX_LOCAL_SUPPLEMENT_LENGTH } from '../agent-protocol'
 import { localModelRuntimeKeySchema } from '../agent-model'
@@ -98,6 +99,11 @@ export const agentIpcContracts = {
           targets: z.array(handoffKindSchema).min(1).max(handoffKinds.length),
           workspaceRef: workspaceRefSchema.optional(),
           quotaRunId: boundedIdentifierSchema().optional(),
+          next: z.literal(true).optional(),
+          openCode: z
+            .object({ conversationId: agentConversationIdSchema, selection: modelSelectionSchema })
+            .strict()
+            .optional(),
           api: z
             .object({
               provider: z.string().min(1).max(100),

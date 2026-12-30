@@ -15,7 +15,7 @@ import { IconCheck, IconGlobe, IconSearch } from '../common/Icons'
 import { useToastStore } from '../common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import type { MarkdownSourceRange } from '../../features/markdown/markdown-codec'
+import { sourceSelectionRange } from './source-text-surface'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
   buildKeyboardContextMenuInput,
@@ -39,26 +39,6 @@ interface SourceTextEditorProps {
   reuseLoaded?: boolean
   /** Shown inside a page (My Space) rather than its own tab, so page shortcuts reach it. */
   embedded?: boolean
-}
-
-function sourceSelectionRange(
-  content: string,
-  start: number,
-  end: number,
-): MarkdownSourceRange | null {
-  if (start === end) return null
-  const beforeStart = content.slice(0, start)
-  const beforeEnd = content.slice(0, end)
-  const startLines = beforeStart.split('\n')
-  const endLines = beforeEnd.split('\n')
-  return {
-    startLine: startLines.length,
-    endLine: endLines.length,
-    startColumn: (startLines.at(-1)?.length ?? 0) + 1,
-    endColumn: (endLines.at(-1)?.length ?? 0) + 1,
-    selectedText: content.slice(start, end),
-    sourceSnapshot: content.slice(start, end),
-  }
 }
 
 export function SourceTextEditor({

@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { boundMessage, editableRemoteText } from '../agent-conversations/bound-tab-context'
 import { storageKey } from './remote-session'
 import { useWritingAgent } from './writing-agent'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
@@ -464,9 +465,23 @@ it('keeps the newer source when an older insertion completes', async () => {
 it('rebinds the remote manuscript after a failed workspace switch', async () => {
   const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'w', path: '/remote' })
   const draft = { ...first, mode: 'body' as const }
+  const old = useCclinkStore.getState()
+  useCclinkStore.setState({
+    session: {
+      loggedIn: true,
+      user: {
+        id: 'writer',
+        phone: '',
+        nickname: 'writer',
+        avatarUrl: '',
+        loginMethod: 'phone',
+        lastLoginAt: 1,
+      },
+    },
+    realtime: { state: 'online' },
+  })
   const key = storageKey(remote, manuscriptPath(draft))
   localStorage.setItem(key, 'session')
-  const old = useCclinkStore.getState()
   let finish!: () => void
   const loadSessions = vi.fn(
     () =>
@@ -474,16 +489,25 @@ it('rebinds the remote manuscript after a failed workspace switch', async () => 
         finish = resolve
       }),
   )
-  const selectSession = vi.fn()
-  function Remote() {
-    useWritingAgent(remote, 'remote', draft, '主题', 'writing-id')
+  const selectSession = vi.fn(old.selectSession)
+  function Remote({ verified = true }) {
+    useWritingAgent(remote, 'remote', draft, '主题', verified ? 'writing-id' : undefined)
     return null
   }
   try {
-    useCclinkStore.setState({ sessions: [], loadSessions, selectSession })
+    useCclinkStore.setState({
+      sessions: [],
+      loadSessions,
+      selectSession,
+      loadMessages: vi.fn(async () => {}),
+    })
     await act(async () => {
       useWorkspaceStore.setState({ activeWorkspaceRef: remote })
       useTabStore.setState({ activeTabId: 'remote' })
+      root.render(<Remote verified={false} />)
+    })
+    expect(loadSessions).not.toHaveBeenCalled()
+    await act(async () => {
       root.render(<Remote />)
     })
     expect(loadSessions).toHaveBeenCalledOnce()
@@ -514,7 +538,15 @@ it('rebinds the remote manuscript after a failed workspace switch', async () => 
       useWorkspaceStore.setState({ committing: false })
     })
     expect(useWritingContext.getState()?.conversationId).toBe('session')
+    const wire = boundMessage('正文原话', 'session', remote)
+    expect(wire).toContain('〔写稿上下文')
+    expect(editableRemoteText(wire, manuscriptPath(draft))).toBe('正文原话')
+    expect(editableRemoteText(wire, 'assets')).toBe(wire)
+    expect(localStorage.getItem(key)).toBe('session')
   } finally {
+    await act(async () => {
+      root.render(null)
+    })
     useCclinkStore.setState(old, true)
     localStorage.removeItem(key)
   }

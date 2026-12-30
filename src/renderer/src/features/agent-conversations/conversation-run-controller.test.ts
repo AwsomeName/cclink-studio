@@ -1247,3 +1247,81 @@ it('keeps inline references and pasted files intact when binding and editing ass
     useBoundTab.setState(null, true)
   }
 })
+
+describe('inline draft isolation', () => {
+  const value = insertReferenceAt(
+    '看',
+    {
+      kind: 'file-range',
+      label: '文件',
+      ref: { type: 'file-range', path: 'a', selectedText: '快照', sourceSnapshot: '快照' },
+    },
+    { start: 1, end: 1 },
+  ).value
+  const mounted: AgentConversationState['mountedResources'] = [
+    { id: 'stable', label: 'stable', kind: 'folder', ref: { type: 'folder', path: 'docs' } },
+  ]
+  it('sends anchors and snapshots but only the original mounts own run state and recovery', async () => {
+    const { agentApi, controller, store } = createHarness(
+      createConversation({ input: value, mountedResources: mounted }),
+    )
+    agentApi.sendMessage.mockResolvedValueOnce({ success: false, error: 'rejected' })
+    const result = await controller.send(value, undefined, { fromComposer: true })
+    expect(result.status).toBe('failed')
+    expect(agentApi.sendMessage).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({
+        message: '看[引用1: 文件]',
+        resources: [
+          mounted[0],
+          expect.objectContaining({
+            label: '[引用1: 文件]',
+            ref: expect.objectContaining({ selectedText: '快照' }),
+          }),
+        ],
+      }),
+    )
+    expect(store.beginRun).toHaveBeenCalledWith('agent-1')
+    expect(store.submitUserMessage.mock.calls[0][0]).toBe(value)
+    expect(store.restoreFailedMessage.mock.calls[0][1]).toMatchObject({
+      mountedResources: mounted,
+      originalInput: value,
+    })
+    expect(store.conversations['agent-1'].mountedResources).toEqual(mounted)
+  })
+  it('queues full text, dispatches a one-shot resource without changing the queue context', async () => {
+    const chat = createConversation({ input: value, loading: true, mountedResources: mounted })
+    const { controller, store, agentApi } = createHarness(chat)
+    await controller.send(value, undefined, { fromComposer: true })
+    expect(store.enqueueMessage.mock.calls[0][0]).toBe(value)
+    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+    chat.loading = false
+    const item = {
+      id: 'queued-1',
+      content: value,
+      createdAt: 1,
+      contextKey: conversationQueueContextKey(chat),
+      mountedResources: mounted,
+      pendingImages: [],
+    }
+    chat.queuedMessages = [item]
+    agentApi.sendMessage.mockRejectedValueOnce(Error('disconnect'))
+    await controller.sendQueued(item)
+    expect(store.beginRun).toHaveBeenCalledWith(
+      chat.id,
+      JSON.stringify([item.contextKey, mounted]),
+      mounted,
+    )
+    expect(store.restoreQueuedMessage.mock.calls[0][0]).toMatchObject(item)
+  })
+  it('blocks a 21st resource before consuming the draft', async () => {
+    const { controller, store } = createHarness(
+      createConversation({ input: value, mountedResources: Array(20).fill(mounted[0]) }),
+    )
+    expect(await controller.send(value, undefined, { fromComposer: true })).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('20'),
+    })
+    expect(store.submitUserMessage).not.toHaveBeenCalled()
+  })
+})

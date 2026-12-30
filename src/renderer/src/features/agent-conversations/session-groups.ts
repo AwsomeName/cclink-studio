@@ -29,6 +29,13 @@ export interface SessionRelation {
   lastUserAt?: number
 }
 
+/** Something wrong with a session that is neither running, waiting nor unread. */
+export interface SessionIssue {
+  kind: 'error' | 'disconnected'
+  label: string
+  detail?: string
+}
+
 export interface SessionNode {
   id: string
   title: string

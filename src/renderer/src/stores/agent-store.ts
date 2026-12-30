@@ -1,3 +1,5 @@
+import { parseMessageParts } from '@shared/message-parts'
+import { nextContextUsage } from '../features/agent-conversations/context-compaction'
 import { pendingConversationSends } from '../features/agent-conversations/conversation-run-controller'
 import { unwrapRemoteIpcErrorMessage } from '../../../shared/agent-error'
 import {
@@ -1201,6 +1203,38 @@ function changedConversationWorkspaceKeys(
   return keys
 }
 
+/** Typing changes only the draft, on every key. Everything else is saved at once. */
+function onlyDraftsChanged(
+  state: AgentState,
+  previous: AgentState | null,
+  workspaceKey: string | null,
+): boolean {
+  if (
+    !previous ||
+    state.conversationOrder !== previous.conversationOrder ||
+    state.activeConversationId !== previous.activeConversationId
+  )
+    return false
+  const ids = new Set([...Object.keys(state.conversations), ...Object.keys(previous.conversations)])
+  for (const id of ids) {
+    const next = state.conversations[id]
+    const before = previous.conversations[id]
+    if (next === before) continue
+    if (!next || !before) return false
+    if (
+      conversationWorkspaceKey(next) !== workspaceKey &&
+      conversationWorkspaceKey(before) !== workspaceKey
+    )
+      continue
+    for (const key of new Set([...Object.keys(next), ...Object.keys(before)]) as Set<
+      keyof AgentConversationState
+    >) {
+      if (key !== 'input' && key !== 'updatedAt' && next[key] !== before[key]) return false
+    }
+  }
+  return true
+}
+
 function isWorkspaceStreaming(state: AgentState, workspaceKey: string | null): boolean {
   return Object.values(state.conversations).some(
     (conversation) =>
@@ -1239,15 +1273,18 @@ export function resetAgentConversationSaveThrottleForTests(): void {
 
 /**
  * 会话状态镜像到 WorkspaceState。每次快照都要遍历工作区全部消息并序列化，流式输出时
- * 按 token 频率执行会拖慢界面，因此只写发生变化的工作区，且正在流式输出的工作区合并为每秒一次；
- * 其余变化（含流式结束）立即写入。退出前 flushAgentConversationWorkspaceState 会补写全部工作区。
+ * 按 token 频率执行会拖慢界面，因此只写发生变化的工作区，且正在流式输出或只改了输入草稿的
+ * 工作区合并为每秒一次；其余变化（含流式结束、发送）立即写入。退出前 flushAgentConversationWorkspaceState 会补写全部工作区。
  */
 function saveStoredConversations(state: AgentState): void {
   const previous = lastObservedState
   lastObservedState = state
   if (isWorkspaceStateRestoring()) return
   for (const workspaceKey of changedConversationWorkspaceKeys(state, previous)) {
-    if (isWorkspaceStreaming(state, workspaceKey)) {
+    if (
+      isWorkspaceStreaming(state, workspaceKey) ||
+      onlyDraftsChanged(state, previous, workspaceKey)
+    ) {
       deferredSaveWorkspaceKeys.add(workspaceKey)
       continue
     }
@@ -1892,11 +1929,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) => updateConversation(state, id, (chat) => switchProductComposer(chat, context))),
   setInput: (text, conversationId) =>
     set((state) =>
-      updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
-        input: text,
-        updatedAt: Date.now(),
-      })),
+      updateConversation(state, conversationId, (conversation) =>
+        conversation.input === text
+          ? conversation
+          : { ...conversation, input: text, updatedAt: Date.now() },
+      ),
     ),
 
   setSupplementSupported: (supported, conversationId, viaRestart = false) =>
@@ -2309,11 +2346,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         },
         activeImageDraft:
           conversation.messages.at(-1)?.role === 'user' &&
-          conversation.messages
-            .at(-1)
-            ?.resources?.some(
-              (resource) => resource.kind === 'image' || isRetryableAttachment(resource),
-            )
+          (!!parseMessageParts(imageDraftText ?? conversation.messages.at(-1)?.rawText ?? '').refs
+            .length ||
+            conversation.messages
+              .at(-1)
+              ?.resources?.some(
+                (resource) => resource.kind === 'image' || isRetryableAttachment(resource),
+              ))
             ? {
                 runId,
                 messageId: conversation.messages.at(-1)!.id,
@@ -2718,12 +2757,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        contextUsage:
-          contextUsage &&
-          conversation.contextUsage &&
-          contextUsage.capturedAt < conversation.contextUsage.capturedAt
-            ? conversation.contextUsage
-            : contextUsage,
+        ...nextContextUsage(conversation, contextUsage),
         updatedAt: Date.now(),
       })),
     ),
@@ -2792,6 +2826,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           activeRunId: null,
           lastRunEventAt: now,
           lastRunTerminalReason: success ? 'completed' : 'error',
+          // No size arrived after compacting, so the one on screen is the old window.
+          ...(success && conversation.contextCompaction.postTokens === null
+            ? { contextUsage: null }
+            : {}),
           contextCompaction: {
             ...conversation.contextCompaction,
             status: success ? 'completed' : 'failed',

@@ -1,3 +1,4 @@
+import { DashboardHome } from './DashboardPanel'
 import { WorkspaceCreationForm } from '../workspace-open/WorkspaceSettingsForm'
 import { companyLinkedWorkspaceSchema } from '@shared/company-workspace/company-workspace-schema'
 import { beginLocalWorkspaceOpen } from '../workspace-open/local-workspace-open'
@@ -397,6 +398,7 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
           </header>
           {page === 'overview' && (
             <>
+              <DashboardHome key={ref.path} workspaceRef={ref} />
               <CompanyHome
                 snapshot={snapshot}
                 month={month}

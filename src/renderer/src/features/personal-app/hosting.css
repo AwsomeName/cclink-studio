@@ -172,3 +172,16 @@
 .hosting-task-failed {
   color: var(--error-color, #d47850);
 }
+.project-apps .hosting-row {
+  gap: 6px;
+  margin: 8px 0;
+}
+.project-apps .hosting-row > :first-child {
+  flex: 1;
+  justify-content: space-between;
+}
+.project-apps form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}

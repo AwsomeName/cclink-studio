@@ -222,13 +222,21 @@ export default defineConfig({
           index: resolve(__dirname, 'src/preload/index.ts'),
           auxiliary: resolve(__dirname, 'src/preload/auxiliary.ts'),
           browserHttpAuth: resolve(__dirname, 'src/preload/browser-http-auth.ts'),
-          voiceBarProbe: resolve(__dirname, 'src/preload/voice-bar-probe.ts'),
+          voiceBar: resolve(__dirname, 'src/preload/voice-bar.ts'),
           capabilityView: resolve(__dirname, 'src/preload/capability-view.ts'),
         },
       },
     },
   },
   renderer: {
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/renderer/index.html'),
+          voiceBar: resolve(__dirname, 'src/renderer/voice-bar.html'),
+        },
+      },
+    },
     // Match electron-vite's Chromium build baseline; noVNC requires top-level await.
     optimizeDeps: { esbuildOptions: { target: 'chrome142' } },
     server: rendererServer,

@@ -1,3 +1,4 @@
+import { DashboardPanel } from '../../features/company-workspace/DashboardPanel'
 import { FrontendSidebar, BackendSidebar } from '../../features/hosting/HostingSidebar'
 import { promotionPanel } from '../../features/promotion/promotion-stages'
 import {
@@ -97,6 +98,8 @@ function getSidebarTitle(
       return '数据源'
     case 'company-workspace':
       return '公司经营'
+    case 'company-dashboards':
+      return '固定看板'
     case 'company-accounts':
       return '公司账目'
     case 'video-creation':
@@ -357,6 +360,9 @@ function ProjectSidebarContent({
 
       {activePanel === 'data-sources' && <DataSourcesPanel />}
 
+      {activePanel === 'company-dashboards' && activeWorkspaceRef.kind === 'local' && (
+        <DashboardPanel key={activeWorkspaceRef.path} workspaceRef={activeWorkspaceRef} />
+      )}
       {activePanel === 'company-accounts' && <CompanyAccountsSidebarView />}
 
       {activePanel === 'cclink' && <CclinkPanel />}

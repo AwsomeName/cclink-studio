@@ -34,9 +34,18 @@ function paste(output: Buffer, size: Size, pixels: Buffer, rect: Rectangle): voi
   }
 }
 
-function visibleLayers(win: BrowserWindow, area: Rectangle) {
+function visibleLayers(
+  win: BrowserWindow,
+  area: Rectangle,
+  exclude?: (view: WebContentsView) => boolean,
+) {
   return win.contentView.children.flatMap((view) => {
-    if (!(view instanceof WebContentsView) || !view.getVisible() || view.webContents.isDestroyed())
+    if (
+      !(view instanceof WebContentsView) ||
+      exclude?.(view) ||
+      !view.getVisible() ||
+      view.webContents.isDestroyed()
+    )
       return []
     const bounds = view.getBounds()
     const x = Math.max(area.x, bounds.x)
@@ -62,11 +71,15 @@ type CaptureTarget =
   | { region: Rectangle; canCapture: (contents: WebContents) => boolean }
 
 /** Compose the renderer and its visible native children in window stacking order. */
-export async function captureWindowPixels(win: BrowserWindow, target: CaptureTarget) {
+export async function captureWindowPixels(
+  win: BrowserWindow,
+  target: CaptureTarget,
+  exclude?: (view: WebContentsView) => boolean,
+) {
   const bounds = win.getContentBounds()
   const region = 'region' in target ? target.region : undefined
   const area = region ?? { x: 0, y: 0, width: bounds.width, height: bounds.height }
-  const layers = visibleLayers(win, area)
+  const layers = visibleLayers(win, area, exclude)
   if ('canCapture' in target && layers.some(({ view }) => !target.canCapture(view.webContents)))
     throw Error('项目应用不支持截图')
   const [base, ...images] = await Promise.all([
@@ -76,7 +89,7 @@ export async function captureWindowPixels(win: BrowserWindow, target: CaptureTar
   if (base.isEmpty()) throw Error('窗口画面为空')
   if (region) {
     // Do not deliver a stale page after a native view was hidden, moved or replaced.
-    const current = visibleLayers(win, area)
+    const current = visibleLayers(win, area, exclude)
     if (
       current.length !== layers.length ||
       layers.some(({ view, bounds }, index) => {

@@ -1,3 +1,5 @@
+import { referenceLimit, remoteReferenceError } from '../../features/agent-conversations/payload'
+import type { ComposerEditorHandle } from '../../features/agent-composer/composer-handle'
 import { conversationEntryRead } from '../../features/agent-conversations/conversation-entry'
 import {
   submissionMessage,
@@ -77,7 +79,8 @@ type InputFacts = Pick<
     AgentPanelComposerModel['toolbar'],
     'loading' | 'onAddImages' | 'onAddFiles' | 'imageDisabledReason' | 'activeTabCapture'
   >
-  textareaRef: RefObject<HTMLTextAreaElement | null>
+  draftKey?: string
+  textareaRef: RefObject<ComposerEditorHandle | null>
   available: boolean
   messageError?: string
   hasContent?: boolean
@@ -371,7 +374,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     [timeline],
   )
   // The providers keep a single, lossless draft. Only the visible body is edited
-  // by the textarea; history, queue and submission always receive the full value.
+  // by the editor; history, queue and submission always receive the full value.
   const {
     body,
     refs,
@@ -546,6 +549,22 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       imageDisabledReason,
     },
     textareaRef,
+    draftKey: input.draftKey,
+    validate: (value) => {
+      const mounted = input.enhancements?.mountedResources?.items ?? []
+      const ref = session.context.activeWorkspaceRef
+      if (input.reply) return '回答提问不支持引用，请先移除引用'
+      return ref.kind === 'remote'
+        ? remoteReferenceError(value, mounted, workspaceKey!, ref.transport)
+        : referenceLimit(value, mounted, workspaceKey)
+    },
+    draft: input.value,
+    session: JSON.stringify([
+      workspaceKey,
+      input.draftKey ?? timelineKey,
+      input.reply ? 'reply' : 'draft',
+    ]),
+    onDraftChange: input.onChange,
     value: body,
     onChange: (value) => input.onChange(withMessageParts({ body: value, refs, files: textFiles })),
     pastedText: textFiles.length

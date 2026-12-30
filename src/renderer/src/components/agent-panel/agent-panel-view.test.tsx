@@ -190,8 +190,8 @@ describe('AgentPanelView product contract', () => {
       ])
       expect(actions(local)).toEqual(actions(remote))
       for (const panel of [local, remote]) expect(panel).toContain('aria-label="对话消息"')
-      expect(local.match(/<textarea/gu)).toHaveLength(1)
-      expect(remote.match(/<textarea/gu)).toHaveLength(1)
+      expect(local.match(/class="agent-input"/gu)).toHaveLength(1)
+      expect(remote.match(/class="agent-input"/gu)).toHaveLength(1)
       if (scenario === 'running') expect(remote).toContain('aria-label="停止等待"')
     },
   )

@@ -61,6 +61,7 @@ import './appearance-settings.css'
 import { EditorSettings } from './EditorSettings'
 import { SettingsRow, type AppSettingKey } from './SettingsRow'
 import { ReminderPanel } from '../../features/reminders/ReminderPanel'
+import { VoiceBarSettings } from '../../features/voice-bar/VoiceBarSettings'
 import { VoiceInputSettings } from '../../features/voice-input/VoiceInputSettings'
 import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
 import { ComponentManagementSettings } from './ComponentManagementSettings'
@@ -93,7 +94,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'editor', label: '编辑器', group: '通用', icon: IconFile },
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
   { id: 'reminders', label: '通知与提醒', group: '通用', icon: IconClock },
-  { id: 'voice-input', label: '语音输入', group: '通用', icon: IconMic },
+  { id: 'voice-input', label: '语音', group: '通用', icon: IconMic },
   { id: 'provider-keys', label: '服务商与密钥', group: '模型与服务', icon: IconLink },
   { id: 'search-service', label: '联网搜索', group: '模型与服务', icon: IconGlobe },
   { id: 'connections', label: '素材与云服务', group: '模型与服务', icon: IconLink },
@@ -1580,13 +1581,18 @@ export function SettingsPage({
         </section>
       )}
       {activeSection === 'voice-input' && (
-        <VoiceInputSettings
-          settings={settings}
-          update={update}
-          onReset={resetOne}
-          onOpenShortcuts={() => navigateSettings('shortcuts')}
-          onOpenComponents={() => navigateSettings('components', undefined, undefined, 'component')}
-        />
+        <>
+          <VoiceBarSettings />
+          <VoiceInputSettings
+            settings={settings}
+            update={update}
+            onReset={resetOne}
+            onOpenShortcuts={() => navigateSettings('shortcuts')}
+            onOpenComponents={() =>
+              navigateSettings('components', undefined, undefined, 'component')
+            }
+          />
+        </>
       )}
 
       {activeSection === 'shortcuts' && (

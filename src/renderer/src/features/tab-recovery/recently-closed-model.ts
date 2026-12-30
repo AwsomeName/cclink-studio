@@ -293,6 +293,8 @@ function normalizeEntry(value: unknown): ClosedTabEntry | null {
   if (migration) {
     raw.tabType = migration.type
     raw.title = migration.title
+    if ('settingsSection' in migration)
+      raw.snapshot = { ...raw.snapshot, settingsSection: migration.settingsSection }
     if ('hostingTarget' in migration)
       raw.snapshot = { ...raw.snapshot, hostingTarget: migration.hostingTarget }
   }

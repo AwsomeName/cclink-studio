@@ -86,7 +86,7 @@ export function ProjectAppControls() {
           <span className="workspace-settings-badge ok">已启用</span>
         </div>
         <div className="space-buttons">
-          <button type="button" onClick={() => openHosting(ref.path, 'apps', { autoOpen: false })}>
+          <button type="button" onClick={() => openHosting(ref.path, 'apps')}>
             管理应用
           </button>
         </div>
@@ -137,7 +137,7 @@ function Controls({ root, generation }: { root: string; generation: number }) {
           ? '项目应用已启用。'
           : state.exists
             ? '应用/App.tsx · 预览后可在独立标签中启用。'
-            : '在「前端」中添加独立的自定义前端。'}
+            : '可管理原版应用或新建自定义应用。'}
       </span>
       {state.git && (
         <small>
@@ -146,16 +146,14 @@ function Controls({ root, generation }: { root: string; generation: number }) {
       )}
       {problem && <p role="alert">{problem}</p>}
       <div className="space-buttons">
-        {state.enabled ? (
-          <button
-            disabled={busy}
-            onClick={() =>
-              current(root, generation) && openHosting(root, 'apps', { autoOpen: false })
-            }
-          >
-            管理应用
-          </button>
-        ) : state.git && state.exists ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => current(root, generation) && openHosting(root, 'apps')}
+        >
+          管理应用
+        </button>
+        {state.enabled ? null : state.git && state.exists ? (
           <button disabled={busy} className="primary" onClick={() => preview(root, generation)}>
             预览应用
           </button>

@@ -1,3 +1,4 @@
+import { composerHandleOf } from '../agent-composer/composer-handle'
 import { useShallow } from 'zustand/react/shallow'
 import { branchTitle } from '@shared/conversation-branch'
 import { createContext, useContext, useCallback, useState, useLayoutEffect, useId } from 'react'
@@ -109,7 +110,9 @@ export function revealBranchMessage(id: string, surface: Surface, messageId?: st
       )
       if (!row) return
       if (!messageId) {
-        row.closest('.agent-panel')?.querySelector<HTMLTextAreaElement>('.agent-input')?.focus()
+        composerHandleOf(
+          row.closest('.agent-panel')?.querySelector('.agent-input') ?? null,
+        )?.focus()
         return
       }
       row.scrollIntoView({ block: 'center' })

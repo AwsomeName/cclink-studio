@@ -111,7 +111,7 @@ function isOtherEditableElementFocused(): boolean {
   if (typeof document === 'undefined') return false
   const active = document.activeElement
   if (!active || active === document.body || active === document.documentElement) return false
-  if (active.matches('.agent-panel textarea.agent-input')) return false
+  if (active.matches('.agent-panel .agent-input')) return false
   return (
     active.tagName === 'INPUT' ||
     active.tagName === 'TEXTAREA' ||

@@ -1,3 +1,10 @@
+import {
+  dashboardFields,
+  type Dashboard,
+  type DashboardFields,
+  type DashboardStatus,
+} from '../../shared/company-workspace/company-dashboard'
+import { DASHBOARD_DDL, readDashboard, probeLocalDashboard } from './company-dashboards'
 import { companyLinkedWorkspaceSchema } from '../../shared/company-workspace/company-workspace-schema'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -48,8 +55,8 @@ interface Sources {
   changed?(workspaceId: string, revision: number): void
 }
 type Row = Record<string, unknown>
-const SCHEMA_VERSION = 3
-const SUPPORTED_VERSIONS = new Set([1, 2, SCHEMA_VERSION])
+const SCHEMA_VERSION = 4
+const SUPPORTED_VERSIONS = new Set([1, 2, 3, SCHEMA_VERSION])
 const MAX_CASES = 5000
 /** v2 adds locally recorded customer inquiries and after-sales cases. */
 const CUSTOMER_CASES_DDL =
@@ -145,6 +152,90 @@ export class CompanyWorkspaceService {
       },
       false,
     )
+  }
+
+  listDashboards(target: CompanyWorkspaceTarget, id?: string): Promise<Dashboard[]> {
+    return this.enqueue(async () => {
+      const path = await this.databasePath(target)
+      if (!existsSync(path)) return []
+      const db = this.open(path, target.workspaceId, true)
+      try {
+        if (
+          !db.prepare('SELECT 1 FROM settings WHERE id=1 AND enabled=1').get() ||
+          Number(db.prepare('PRAGMA user_version').get()?.user_version) < 4
+        )
+          return []
+        if (id !== undefined)
+          return db.prepare('SELECT * FROM pinned_dashboards WHERE id=?').all(id).map(readDashboard)
+        return db
+          .prepare('SELECT * FROM pinned_dashboards ORDER BY createdAt,id')
+          .all()
+          .map(readDashboard)
+      } finally {
+        db.close()
+      }
+    })
+  }
+
+  saveDashboard(
+    target: CompanyWorkspaceTarget,
+    fields: DashboardFields,
+    id?: string,
+  ): Promise<Dashboard> {
+    return this.enqueue(async () => {
+      const parsed = dashboardFields.safeParse(fields)
+      if (!parsed.success) throw new CompanyWorkspaceError('INVALID_INPUT', '看板字段无效')
+      const data = parsed.data
+      const key = id ?? randomUUID()
+      const now = new Date().toISOString()
+      let saved: Dashboard
+      await this.mutate(target, (db) => {
+        const params = [
+          data.name,
+          data.primaryUrl,
+          data.primaryLabel,
+          data.fallbackUrl ?? null,
+          data.fallbackLabel ?? null,
+          data.webAccountId ?? null,
+          data.startHint ?? null,
+          Number(data.pinned),
+          now,
+          key,
+        ]
+        if (id !== undefined) {
+          const result = db
+            .prepare(
+              `UPDATE pinned_dashboards SET name=?,primaryUrl=?,primaryLabel=?,
+            fallbackUrl=?,fallbackLabel=?,webAccountId=?,startHint=?,pinned=?,updatedAt=? WHERE id=?`,
+            )
+            .run(...params)
+          if (!result.changes) throw new CompanyWorkspaceError('NOT_FOUND', '看板已删除')
+        } else {
+          db.prepare(
+            `INSERT INTO pinned_dashboards(name,primaryUrl,primaryLabel,fallbackUrl,
+            fallbackLabel,webAccountId,startHint,pinned,updatedAt,id,createdAt) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          ).run(...params, now)
+        }
+        saved = readDashboard(db.prepare('SELECT * FROM pinned_dashboards WHERE id=?').get(key)!)
+      })
+      return saved!
+    })
+  }
+
+  deleteDashboard(target: CompanyWorkspaceTarget, id: string): Promise<void> {
+    return this.enqueue(() =>
+      this.mutate(target, (db) => {
+        if (!db.prepare('DELETE FROM pinned_dashboards WHERE id=?').run(id).changes)
+          throw new CompanyWorkspaceError('NOT_FOUND', '看板已删除')
+      }),
+    )
+  }
+
+  async probeDashboard(target: CompanyWorkspaceTarget, id: string): Promise<DashboardStatus> {
+    // Release the company write queue before waiting for a local server.
+    const [board] = await this.listDashboards(target, id)
+    if (!board) throw new CompanyWorkspaceError('NOT_FOUND', '看板不存在或公司已停用')
+    return probeLocalDashboard(board.primaryUrl)
   }
 
   createBusiness(
@@ -468,6 +559,7 @@ export class CompanyWorkspaceService {
           'BEGIN; CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), workspace_id TEXT NOT NULL, enabled INTEGER NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL); CREATE TABLE business_projects(id TEXT PRIMARY KEY,version INTEGER NOT NULL,name TEXT NOT NULL,goal TEXT NOT NULL,deliverable TEXT NOT NULL,due_date TEXT,ledger_project_id TEXT UNIQUE,archived INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL); CREATE TABLE resource_links(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES business_projects(id),kind TEXT NOT NULL,target TEXT NOT NULL,size INTEGER,modified REAL,created_at TEXT NOT NULL,UNIQUE(business_id,kind,target)); ' +
             CUSTOMER_CASES_DDL +
             DECISIONS_DDL +
+            DASHBOARD_DDL +
             ` PRAGMA user_version=${SCHEMA_VERSION};`,
         )
         db.prepare('INSERT INTO settings VALUES (1,?,0,?,0)').run(
@@ -500,6 +592,7 @@ export class CompanyWorkspaceService {
           'BEGIN IMMEDIATE; ' +
             CUSTOMER_CASES_DDL +
             DECISIONS_DDL +
+            DASHBOARD_DDL +
             ` PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`,
         )
       return db

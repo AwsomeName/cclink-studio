@@ -17,7 +17,11 @@ function fakeTextarea(value: string, start: number, end = start, focused = false
     value,
     selectionStart: start,
     selectionEnd: end,
-    isConnected: true,
+    element: { isConnected: true },
+    replaceRange: vi.fn((start: number, end: number, text: string) => {
+      textarea.value = textarea.value.slice(0, start) + text + textarea.value.slice(end)
+      textarea.selectionStart = textarea.selectionEnd = start + text.length
+    }),
     ownerDocument: doc,
     setSelectionRange(a: number, b: number) {
       textarea.selectionStart = a
@@ -34,20 +38,16 @@ describe('insertIntoTextarea', () => {
     const onChange = vi.fn()
     const result = insertIntoTextarea(textarea as never, '，找出原因', { onChange })
     expect(result).toEqual({ inserted: true, truncated: false })
-    expect(onChange).toHaveBeenCalledWith('先看日志，找出原因然后改')
+    expect(textarea.value).toBe('先看日志，找出原因然后改')
     expect(textarea.selectionStart).toBe(9)
     expect(textarea.ownerDocument.execCommand).not.toHaveBeenCalled()
   })
 
-  it('uses native editing when focused so one undo removes the sentence', () => {
+  it('uses a voice transaction when focused so one undo removes the sentence', () => {
     const textarea = fakeTextarea('run pnpm', 8, 8, true)
     const onChange = vi.fn()
     insertIntoTextarea(textarea as never, 'typecheck', { onChange })
-    expect(textarea.ownerDocument.execCommand).toHaveBeenCalledWith(
-      'insertText',
-      false,
-      ' typecheck',
-    )
+    expect(textarea.replaceRange).toHaveBeenCalledWith(8, 8, ' typecheck', 'voice')
     expect(textarea.value).toBe('run pnpm typecheck')
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -56,7 +56,7 @@ describe('insertIntoTextarea', () => {
     const textarea = fakeTextarea('把 Zustand 换成 Redux', 2, 9)
     const onChange = vi.fn()
     insertIntoTextarea(textarea as never, 'Jotai', { onChange })
-    expect(onChange).toHaveBeenCalledWith('把 Jotai 换成 Redux')
+    expect(textarea.value).toBe('把 Jotai 换成 Redux')
   })
 
   it('consecutive sentences in one batch read the DOM value, not stale React state', () => {
@@ -64,7 +64,7 @@ describe('insertIntoTextarea', () => {
     const onChange = vi.fn()
     insertIntoTextarea(textarea as never, '第一句。', { onChange })
     insertIntoTextarea(textarea as never, '第二句。', { onChange })
-    expect(onChange).toHaveBeenLastCalledWith('第一句。第二句。')
+    expect(textarea.value).toBe('第一句。第二句。')
   })
 
   it('truncates at maxLength instead of silently overflowing', () => {
@@ -74,12 +74,12 @@ describe('insertIntoTextarea', () => {
       inserted: true,
       truncated: true,
     })
-    expect(onChange).toHaveBeenCalledWith('12345678九十')
+    expect(textarea.value).toBe('12345678九十')
   })
 
   it('reports a closed box so the controller can keep the text for copying', () => {
     const textarea = fakeTextarea('', 0)
-    textarea.isConnected = false
+    textarea.element.isConnected = false
     expect(insertIntoTextarea(textarea as never, '话', { onChange: vi.fn() })).toEqual({
       inserted: false,
       truncated: false,

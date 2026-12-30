@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { prepareComposerWorkspace, openComposer } from './lib/composer-fixture.mjs'
+import { composerValue } from './lib/agent-composer.mjs'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
@@ -15,31 +17,6 @@ const studio = createDevelopmentSmoke(import.meta.url, {
 })
 const { runDir } = studio
 if (realRuntime && studio.offline) throw Error('Live Agent disabled in offline mode')
-const workspace = await mkdtemp(join(studio.home, 'workspace-'))
-const userData = join(runDir, 'user-data')
-await mkdir(userData)
-await writeFile(
-  join(userData, 'settings.json'),
-  JSON.stringify({ componentSetupPageSeenVersion: 99, lastWorkspacePath: workspace }),
-)
-// ADR 0052: only a main-owned registry entry grants access to the isolated project.
-await writeFile(
-  join(userData, 'workspace-state.json'),
-  JSON.stringify({
-    version: 2,
-    workspaces: {},
-    localWorkspaces: {
-      [workspace]: {
-        workspaceKey: workspace,
-        workspacePath: workspace,
-        ownerKey: null,
-        updatedAt: Date.now(),
-        storage: 'fallback',
-        projectId: null,
-      },
-    },
-  }),
-)
 let page
 const id = 'message-queue-smoke'
 const assert = (value, message) => {
@@ -47,73 +24,10 @@ const assert = (value, message) => {
 }
 
 try {
+  const workspace = await prepareComposerWorkspace(studio)
   page = (await studio.launch()).page
-  assert(page, 'Studio renderer did not start')
-  await page.waitForSelector('.main-window', { timeout: 30000 })
-  const close = page.getByRole('button', { name: '关闭首次使用', exact: true })
-  await close.waitFor({ timeout: 3000 }).catch(() => {})
-  if (await close.isVisible()) await close.click()
-  const back = page.getByRole('button', { name: '返回工作台', exact: true })
-  if (await back.isVisible()) await back.click()
-  await page.evaluate(
-    async ({ workspace, id, realRuntime }) => {
-      await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
-      const { openWorkspaceRef } =
-        await import('/src/features/workspace-open/workspace-open-controller.ts')
-      await openWorkspaceRef({ kind: 'local', path: workspace })
-      const { useAgentStore } = await import('/src/stores/agent-store.ts')
-      const { useUIStore } = await import('/src/stores/ui-store.ts')
-      useAgentStore.getState().createConversation({
-        id,
-        activate: true,
-        runtime: {
-          location: 'local',
-          transport: 'local',
-          backend: 'cclink-studio-agent',
-          workspaceRef: { kind: 'local', path: workspace },
-        },
-      })
-      useUIStore.getState().setAgentPanelMode('right', 'user')
-      if (!realRuntime) {
-        const { createConversationRunController } =
-          await import('/src/features/agent-conversations/conversation-run-controller.ts')
-        // Pause the app consumer during setup; test the same dispatcher with a deterministic backend.
-        useAgentStore.getState().setMessageQueuePauseReason('smoke setup', id)
-        window.queueSmokeSent = []
-        window.queueSmokeApi = {
-          saveMessageImages: window.cclinkStudio.agent.saveMessageImages,
-          sendMessage: async (conversationId, payload) => {
-            window.queueSmokeSent.push(payload.message)
-            return {
-              success: true,
-              configurationReceipt: {
-                conversationId,
-                runId: payload.runId,
-                configurationRevision: payload.configuration.revision,
-                configurationFingerprint: null,
-                runtimeSessionMode: 'new',
-                skills: [],
-              },
-            }
-          },
-          abort: async () => ({ accepted: true }),
-          compactConversation: async () => ({ success: true }),
-        }
-        // Keep the app consumer paused in deterministic mode. Unit tests cover automatic
-        // scheduling; this UI smoke dispatches through the production send controller.
-        window.queueSmokeDispatch = () => {
-          const item = useAgentStore.getState().conversations[id].queuedMessages?.[0]
-          return createConversationRunController({
-            conversationId: id,
-            agentApi: window.queueSmokeApi,
-          }).sendQueued(item)
-        }
-        useAgentStore.getState().beginRun(id)
-      }
-    },
-    { workspace, id, realRuntime },
-  )
-  const composer = page.locator('[data-agent-panel-runtime="local"] textarea').first()
+  await openComposer(page, workspace, id, realRuntime)
+  const composer = page.locator('[data-agent-panel-runtime="local"] .agent-input').first()
   await composer.waitFor({ state: 'visible' })
   const messages = realRuntime
     ? [
@@ -174,7 +88,7 @@ try {
   } else {
     // Edit returns the original item to the composer and keeps the queue paused.
     await queue.locator('li').first().getByRole('button', { name: '编辑' }).click()
-    assert((await composer.inputValue()) === messages[1], 'Editing lost the original text')
+    assert((await composerValue(composer)) === messages[1], 'Editing lost the original text')
     await composer.fill('检查修改并运行验证')
     await composer.press('Enter')
     await queue.locator('li').first().getByRole('button', { name: '删除' }).click()
@@ -193,7 +107,7 @@ try {
       useAgentStore.getState().beginRun(id)
       useUIStore.getState().setAgentPanelMode('center', 'user')
     }, id)
-    const centerComposer = page.locator('[data-agent-panel-runtime="local"] textarea').first()
+    const centerComposer = page.locator('[data-agent-panel-runtime="local"] .agent-input').first()
     await centerComposer.fill('排队任务 A')
     await centerComposer.press('Enter')
     await centerComposer.fill('排队任务 B')

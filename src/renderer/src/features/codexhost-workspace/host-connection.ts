@@ -51,6 +51,12 @@ export function hostConnection(id: string, sessions: Sessions, refs: Refs) {
   }
 }
 
+/** Checks a computer now instead of at the next scheduled retry; resolves to what went wrong. */
+export async function checkHostNow(id: string): Promise<string | undefined> {
+  const result = await window.cclinkStudio.computeSlots.refresh({ nodeId: 'codexhost:' + id })
+  return result.success ? undefined : result.error.message
+}
+
 export function useHostConnections() {
   const links = useCodexHostSessionStore((s) => s.links)
   const retries = useCodexHostSessionStore((s) => s.retries)

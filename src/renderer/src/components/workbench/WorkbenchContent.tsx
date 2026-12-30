@@ -19,9 +19,9 @@ import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbe
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { LocalServicePage } from '../../features/hosting/LocalServicePage'
 import { FrontendLanding } from '../../features/hosting/FrontendLanding'
+import { ProjectApps } from '../../features/personal-app/ProjectApps'
 import { FrontendTab } from '../../features/personal-app/HostingPage'
-import { isRegisteredSite } from '@shared/registered-application'
-import { legacyApp } from '../../features/personal-app/hosting-navigation'
+import { legacyApp, projectAppTab } from '../../features/personal-app/hosting-navigation'
 import { CustomHome } from '../../features/personal-app/CustomHome'
 import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
@@ -163,10 +163,10 @@ export function WorkbenchContent({
   const homeTab = (groupTabs ?? tabs).find((t) => t.type === 'workspace-home' && !t.hubPath)
   const showHome = !activeTab || (activeTab.type === 'workspace-home' && !activeTab.hubPath)
   const appTab =
+    activeTab?.type === 'settings' ||
     activeTab?.type === 'frontend-hosting' ||
     activeTab?.type === 'backend-hosting' ||
-    activeTab?.type === 'workspace-frontend' ||
-    (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))
+    projectAppTab(activeTab)
   const revision = useSpacePanel((s) => s.revision)
   const inHosts = useInHosts()
 
@@ -208,9 +208,8 @@ export function WorkbenchContent({
           activeTab?.type === 'settings' &&
           activeTab.settingsSection === 'personalization' &&
           activeWorkspaceRef.kind === 'local' && (
-            <FrontendLanding
-              key={workspaceGeneration}
-              tabId={activeTab.id}
+            <ProjectApps
+              key={activeTab.id + ':' + workspaceGeneration}
               root={activeWorkspaceRef.path}
             />
           )}
@@ -287,7 +286,6 @@ export function WorkbenchContent({
           ) : (
             <FrontendLanding
               tabId={activeTab.id}
-              autoOpen={activeTab.frontendAutoOpen}
               key={activeTab.id + ':' + workspaceGeneration}
               root={activeWorkspaceRef.path}
             />

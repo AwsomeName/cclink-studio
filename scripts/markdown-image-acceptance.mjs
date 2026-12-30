@@ -663,9 +663,7 @@ async function checkImages() {
     '跨域图片正文与原图均可复制，原图复制时图片服务器已关闭',
     { onlineBody, onlineViewer },
   )
-  const input = page
-    .locator('textarea.agent-input:visible, textarea.agent-start-input:visible')
-    .first()
+  const input = page.locator('.agent-input:visible, textarea.agent-start-input:visible').first()
   await input.press('Meta+v')
   const attachment = page.locator('.agent-image-attachment')
   const thumbnail = attachment.locator('img')
@@ -727,8 +725,9 @@ async function checkImages() {
     .locator('.markdown-selection-toolbar')
     .getByRole('button', { name: /添加到会话|发给会话/ })
     .click()
-  const strip = page.getByLabel('待发送图片')
+  const strip = page.getByLabel('本条消息的待发送附件')
   await strip.waitFor({ timeout: 20_000 })
+  await page.locator('.agent-input .reference-pill[data-kind="file-range"]').first().waitFor()
   await page.waitForFunction(() => document.querySelectorAll('.agent-image-attachment').length > 0)
   const chips = await page.locator('.agent-image-attachment').count()
   const toast = await page

@@ -1,6 +1,6 @@
 // Point LOCAL_APP_FIXTURE at a trusted checkout with installed dependencies and a production build.
 // Only the system job lookup is simulated. No real launch agents, data directories or .env files.
-import { selectHosting, selectCapability } from './sidebar-entry-lib.mjs'
+import { openProjectApps, selectHosting, selectCapability } from './sidebar-entry-lib.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
 import {
@@ -188,10 +188,16 @@ async function run() {
   await studio.pickDirectory(project)
   await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).first().click()
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
+  await selectHosting(page, 'frontend')
+  await page.locator('.hosting-landing').getByText('新建 HTML').waitFor()
+  assert.doesNotMatch(
+    await page.locator('.hosting-sidebar').innerText(),
+    /本机管理后台|项目自定义应用|原版管理端|发版测试清单/,
+  )
   const openRegistered = async () => {
-    await selectHosting(page, 'frontend')
+    await openProjectApps(page)
     await page
-      .locator('.hosting-sidebar')
+      .locator('.project-apps')
       .getByRole('button', { name: '本机管理后台', exact: true })
       .click()
   }
@@ -201,7 +207,7 @@ async function run() {
   await openRegistered()
   console.log('Registered application visible')
   await click('返回应用')
-  await page.locator('.hosting-landing').getByText('从左侧选择页面').waitFor()
+  await page.locator('.project-apps').waitFor()
   await openRegistered()
   await click('确认并检查')
   await page.waitForSelector('.registered-ready,.registered-application [role=alert]')
@@ -286,10 +292,9 @@ async function run() {
   )
   console.log('PASS original login, add item, batch, note and independent readback')
   await selectCapability(page, '默认能力')
-  await selectHosting(page, 'frontend')
-  const hosting = page.locator('.hosting-sidebar')
+  await openProjectApps(page)
+  const hosting = page.locator('.project-apps')
   const backend = page.locator('.hosting-page')
-  await hosting.getByRole('button', { name: '＋ 添加', exact: true }).click()
   await hosting.getByText('新建自定义应用', { exact: true }).click()
   await hosting.getByLabel('前端名称').fill('运营看板')
   await hosting.getByLabel('设为默认应用').check()
@@ -327,8 +332,7 @@ async function run() {
   await selectHosting(page, 'local', '本机管理后台')
   await backend.getByRole('heading', { name: '本机管理后台', exact: true }).waitFor()
   assert.equal(await backend.getByText('新建自定义应用').count(), 0)
-  await selectHosting(page, 'frontend')
-  await hosting.getByRole('button', { name: '＋ 添加', exact: true }).click()
+  await openProjectApps(page)
   await hosting.getByText('新建自定义应用', { exact: true }).click()
   await hosting.getByLabel('前端名称').fill('版本看板')
   await hosting.getByText('创建并预览').click()
@@ -359,7 +363,7 @@ async function run() {
   await page.locator('.hosting-preview').getByText('运营看板', { exact: true }).waitFor()
   console.log('PASS separate frontend origins, scoped panels and unchanged default')
   if (process.env.HOSTING_SHOTS) {
-    await selectHosting(page, 'frontend')
+    await openProjectApps(page)
     await hosting.getByText('运营看板', { exact: true }).waitFor()
     await page.screenshot({ path: join(process.env.HOSTING_SHOTS, 'hosting-live.png') })
   }
@@ -390,10 +394,16 @@ async function run() {
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
   await selectHosting(page, 'local')
   await backend.getByRole('heading', { name: '后台任务', exact: true }).waitFor()
-  assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
+  assert.doesNotMatch(
+    await page.locator('.hosting-sidebar').innerText(),
+    /本机管理后台|运营看板|版本看板/,
+  )
   await selectHosting(page, 'frontend')
   await page.locator('.hosting-landing').getByText('新建 HTML', { exact: true }).waitFor()
-  assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
+  assert.doesNotMatch(
+    await page.locator('.hosting-sidebar').innerText(),
+    /本机管理后台|运营看板|版本看板/,
+  )
   await waitFor(
     () =>
       !studio.app

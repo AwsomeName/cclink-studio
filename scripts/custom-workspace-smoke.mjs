@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir, homedir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import {
+  openProjectApps,
   selectHosting,
   selectCapability,
   pinnedNames,
@@ -215,8 +216,8 @@ try {
   await page.locator('.project-strip-list button').filter({ hasText: '研究组' }).first().click()
   await page.locator('.project-strip-item.active[data-project-path="' + space + '"]').waitFor()
   await until(body, '资料更新')
-  const apps = async () => selectHosting(page, 'frontend')
-  const hosting = page.locator('.hosting-sidebar')
+  const apps = async () => openProjectApps(page)
+  const hosting = page.locator('.project-apps')
   const oldApp = () => hosting.getByRole('button', { name: '项目自定义应用', exact: true }).click()
   await apps()
   await oldApp()
@@ -322,7 +323,7 @@ try {
   await click('个性化设置')
   page.once('dialog', (d) => d.accept())
   await click('停用项目应用')
-  await page.locator('.hosting-landing').getByText('从左侧选择页面').waitFor()
+  await page.locator('.project-apps').waitFor()
   assert((await readFile(file, 'utf8')).includes('组会'))
   await oldApp()
   await until(body, '示例资料')
@@ -436,6 +437,7 @@ try {
   const heading = page.locator('.ph-host').getByText('研究组项目主页', { exact: true }).first()
   await home()
   await heading.waitFor()
+  assert.equal(await page.locator('.workspace-home-frame').count(), 1)
   assert.equal(await page.locator('.custom-home').count(), 0)
   await page.locator('.ph-nav').getByText('研发进度').click()
   await apps()
@@ -458,13 +460,13 @@ try {
   await backend.getByRole('heading', { name: '后台任务', exact: true }).waitFor()
   assert.doesNotMatch(await backend.innerText(), /添加前端|项目自定义应用|自定义前端/)
   await apps()
-  await hosting.getByText('＋ 添加', { exact: true }).click()
   await hosting.getByText('新建自定义应用', { exact: true }).click()
   await hosting.getByLabel('前端名称').fill('研究看板')
   await hosting.getByText('创建并预览').click()
   await page.locator('.hosting-preview').getByText('研究看板', { exact: true }).waitFor()
   await home()
   await heading.waitFor()
+  assert.equal(await page.locator('.workspace-home-frame').count(), 1)
   console.log(
     'PASS legacy v2 home, progress selection, independent frontend tabs, default shortcut and isolated backend',
   )

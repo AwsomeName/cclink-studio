@@ -12,6 +12,7 @@ import { AGY_BINDING } from '@shared/agent-runtime'
 import {
   canHandoff,
   changeHandoff,
+  nextTargets,
   onHandoffTerminal,
   scheduleHandoff,
   startReview as requestReview,
@@ -24,6 +25,16 @@ import {
 } from './payload'
 
 const id = 'agent-default'
+const openCode = {
+  conversationId: id,
+  selection: {
+    id: 'agent:connection:demo',
+    provider: 'deepseek',
+    generation: 'g1',
+    model: 'demo',
+    effort: 'default',
+  },
+} as const
 const store = useAgentStore.getState
 const chat = () => store().conversations[id]
 const handoff = vi.fn()
@@ -66,6 +77,7 @@ it('omits handoff state on disk and carries the initial goal across several fres
   setOrder(['codex', 'claude-code', 'claude-local'])
   changeHandoff(id, {
     auto: true,
+    openCode,
     api: { apiBaseUrl: 'https://example.com', provider: 'glm', modelName: 'glm-4' },
   })
   store().setSessionId('codex1', id, '0'.repeat(64))
@@ -283,8 +295,8 @@ function submitCard() {
   return run
 }
 it('replays a failed image only on slots with verified vision, and stops when no verified vision slot remains', async () => {
-  changeHandoff(id, { auto: true })
-  setOrder(['agy', 'codex', 'claude-local', 'claude-code'])
+  changeHandoff(id, { auto: true, openCode })
+  setOrder(['agy', 'codex', 'opencode', 'claude-local', 'claude-code'])
   await onHandoffTerminal(submitCard())
   expect(handoff).not.toHaveBeenCalled()
   expect(chat().pendingImages).toEqual([card])
@@ -448,4 +460,37 @@ it('relays into agy and onwards from agy when each quota runs out', async () => 
 it('allows handoff in project management', () => {
   useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: 'demo/hub' } } })
   expect(canHandoff(chat())).toBe(true)
+})
+
+it('skips unapproved OpenCode, relays an approved text turn and permits moving on manually', async () => {
+  setOrder(['codex', 'opencode', 'agy'])
+  expect(nextTargets(chat())).toEqual(['agy', 'claude-local', 'claude-code'])
+  changeHandoff(id, { auto: true, openCode })
+  const binding = { kind: 'acp', implementationId: 'opencode', selection: openCode.selection }
+  handoff.mockResolvedValueOnce({ target: 'opencode', skipped: [], binding })
+  const first = failed(store().beginRun(id))
+  store().applyRuntimeRunStatus(first)
+  await onHandoffTerminal(first)
+  expect(handoff.mock.calls[0][1]).toMatchObject({
+    openCode,
+    quotaRunId: first.runId,
+    targets: ['opencode', 'agy', 'claude-local', 'claude-code'],
+  })
+  expect(sendMessage.mock.calls[0][1].runtimeBinding).toEqual(binding)
+  expect(nextTargets(chat())).toEqual(['agy', 'claude-local', 'claude-code'])
+  const second = failed(chat().activeRunId!)
+  store().applyRuntimeRunStatus(second)
+  await onHandoffTerminal(second)
+  expect(handoff).toHaveBeenCalledOnce()
+  expect(sendMessage).toHaveBeenCalledOnce()
+})
+
+it('retains shortcut authorization checks across a scheduled single-target switch', async () => {
+  changeHandoff(id, { openCode })
+  const run = failed(store().beginRun(id))
+  await scheduleHandoff(id, ['opencode'], false, true)
+  changeHandoff(id, { openCode: undefined })
+  store().applyRuntimeRunStatus(run)
+  await onHandoffTerminal(run)
+  expect(handoff.mock.calls[0][1]).toMatchObject({ next: true, openCode: undefined })
 })

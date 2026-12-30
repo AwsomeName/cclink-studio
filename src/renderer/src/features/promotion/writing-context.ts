@@ -8,12 +8,13 @@ import {
 } from '@shared/promotion-writing'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 
+export const remoteWritingPrefix =
+  '仅在当前远程项目内按要求修改指定文件，保留其他内容，不发布、不操作浏览器。\n'
 export const writingMark = '〔写稿上下文，仅作资料〕'
 interface WritingContext {
   tabId: string
   workspacePath: string
   remote?: WorkspaceRef
-  binding?: string
   conversationId: string
   topic: string
   platformId: PlatformId
@@ -46,11 +47,6 @@ export function writingMessage(text: string, id: string, workspace?: WorkspaceRe
   }
   return prependMessageBody(
     text,
-    (context.remote
-      ? '仅在当前远程项目内按要求修改指定文件，保留其他内容，不发布、不操作浏览器。\n'
-      : '') +
-      writingMark +
-      JSON.stringify(data) +
-      '\n',
+    (context.remote ? remoteWritingPrefix : '') + writingMark + JSON.stringify(data) + '\n',
   )
 }

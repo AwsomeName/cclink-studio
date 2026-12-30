@@ -1,0 +1,116 @@
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  background: transparent;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+.voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  padding: 0 7px 0 5px;
+  background: color-mix(in srgb, var(--titlebar-top) 98%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 76%, var(--titlebar-icon));
+  border-radius: 8px;
+  user-select: none;
+  overflow: hidden;
+}
+.voice-bar.relaxed {
+  border-radius: 12px;
+  gap: 8px;
+  padding: 0 10px 0 6px;
+}
+.voice-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  color: var(--titlebar-label);
+  background: transparent;
+  cursor: pointer;
+}
+.voice-bar button:hover {
+  background: var(--bg-active);
+  color: var(--text-active);
+}
+.voice-bar button:focus-visible {
+  outline: 1px solid var(--titlebar-accent);
+}
+.voice-bar .vb-grip {
+  width: 18px;
+  height: 28px;
+  cursor: grab;
+  touch-action: none;
+  color: var(--titlebar-icon);
+}
+.voice-bar .vb-grip:active {
+  cursor: grabbing;
+}
+.voice-bar .vb-mic {
+  width: 28px;
+  height: 28px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.voice-bar .vb-mute[aria-pressed='true'] {
+  color: var(--remote-host-amber);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.vb-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 0 4px;
+}
+.vb-main strong {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--titlebar-label);
+}
+.vb-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (width < 360px) {
+  .voice-bar .vb-mute,
+  .vb-main .vb-standby {
+    display: none;
+  }
+}
+@media (width < 224px) {
+  .voice-bar,
+  .voice-bar.relaxed {
+    padding: 0 2px;
+    gap: 2px;
+  }
+  .vb-main {
+    display: block;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  .vb-main strong {
+    display: block;
+  }
+  .vb-main .vb-hint {
+    font-size: 10px;
+  }
+}

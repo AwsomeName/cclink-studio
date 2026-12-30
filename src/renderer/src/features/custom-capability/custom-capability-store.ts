@@ -43,14 +43,43 @@ function target(p: Page) {
   return { workspaceRef: get().root!, id: p.id, instance: p.instance }
 }
 let listing = 0
-export async function refreshCapabilityList() {
+export function refreshCapabilityList() {
+  const { root, canUseAgent } = get()
+  const pending = readCapabilityList()
+  if (root?.kind === 'remote' && canUseAgent === undefined) {
+    set({ sessionRead: pending })
+    void pending.then(() => {
+      if (get().sessionRead === pending) set({ sessionRead: undefined })
+    })
+  }
+  return pending
+}
+async function readCapabilityList() {
   const workspaceRef = get().root
   if (!workspaceRef) return
   const sequence = ++listing
   try {
     const { items, truncated, canUseAgent } = await api().list({ workspaceRef })
+    if (listing !== sequence || get().root !== workspaceRef) return
+    // Rehydrate the persisted bindings even when no capability page has been opened.
+    const sessions: ReturnType<typeof get>['sessions'] = {}
+    if (workspaceRef.kind === 'remote') {
+      await Promise.all(
+        items.map(async ({ id }) => {
+          for (const mode of ['design', 'work'] as const) {
+            const { conversationId } = await api().session({ workspaceRef, id, mode })
+            if (conversationId) sessions[id] = { ...sessions[id], [mode]: conversationId }
+          }
+        }),
+      )
+    }
     if (listing === sequence && get().root === workspaceRef)
-      set({ items, canUseAgent, warning: truncated ? '能力数量超过上限，已截断' : undefined })
+      set({
+        items,
+        canUseAgent,
+        ...(workspaceRef.kind === 'remote' && { sessions: { ...sessions, ...get().sessions } }),
+        warning: truncated ? '能力数量超过上限，已截断' : undefined,
+      })
   } catch (e) {
     if (listing === sequence) set({ warning: message(e), canUseAgent: false })
   }
@@ -342,6 +371,7 @@ export function useCapabilityWorkspace(active: Tab | undefined, tabs: Tab[]) {
       sending: false,
       pages: {},
       sessions: {},
+      sessionRead: undefined,
       selected: undefined,
       warning: undefined,
       dialog: undefined,

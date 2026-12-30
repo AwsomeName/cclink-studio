@@ -68,6 +68,9 @@ interface SectionWriteQueue {
 }
 
 const sectionWriteQueues = new Map<string, SectionWriteQueue>()
+// Drafts of a project the user has left are no longer in EditorStore. Keep the last
+// unsaved value so a later flush can really retry it instead of failing forever.
+const failedDraftWrites = new Map<string, SectionWriteRequest>()
 
 interface SectionPersistenceStatus {
   status: 'saving' | 'saved' | 'error'
@@ -531,6 +534,7 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
             )
           }
         }
+        if (request.section === 'editorDrafts') failedDraftWrites.delete(queueKey)
         reportSectionPersistence(queueKey, {
           status: queue.pending.length ? 'saving' : 'saved',
           error: null,
@@ -540,6 +544,8 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
       } catch (error) {
         const normalizedError =
           error instanceof Error ? error : new Error(`保存 ${request.section} 失败`)
+        if (request.section === 'editorDrafts')
+          failedDraftWrites.set(queueKey, { ...request, waiters: [] })
         reportSectionPersistence(queueKey, { status: 'error', error: normalizedError })
         for (const waiter of request.waiters) waiter.reject(normalizedError)
       }
@@ -588,8 +594,7 @@ export async function flushPendingWorkspaceSectionWrites(
   }
 }
 
-/** 等待 renderer 内所有尚未送达 main process 的工作空间快照完成写盘。 */
-export async function flushPendingWorkspaceStateWrites(): Promise<void> {
+async function waitForSectionWrites(): Promise<void> {
   while (sectionWriteQueues.size > 0) {
     await Promise.all(
       Array.from(sectionWriteQueues.values()).map(
@@ -600,6 +605,22 @@ export async function flushPendingWorkspaceStateWrites(): Promise<void> {
           }),
       ),
     )
+  }
+}
+
+/** 等待 renderer 内所有尚未送达 main process 的工作空间快照完成写盘。 */
+export async function flushPendingWorkspaceStateWrites(): Promise<void> {
+  await waitForSectionWrites()
+  const { sections } = useWorkspacePersistenceStore.getState()
+  for (const key of failedDraftWrites.keys())
+    if (!sections[key]?.error) failedDraftWrites.delete(key)
+  if (failedDraftWrites.size) {
+    await Promise.allSettled(
+      [...failedDraftWrites.values()].map(({ section, value, workspaceKey, ownerKey, options }) =>
+        persistWorkspaceSectionNow(section, value, workspaceKey, ownerKey, options),
+      ),
+    )
+    await waitForSectionWrites()
   }
   // An empty queue does not mean the last draft was written successfully.
   const draftFailure = Object.entries(useWorkspacePersistenceStore.getState().sections).find(

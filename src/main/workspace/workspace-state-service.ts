@@ -1,3 +1,4 @@
+import { inspectCompanyGit, saveCompanyGit } from '../company-workspace/company-git'
 import { diaryYearFolder, diaryMonthFolder, diaryEntryName } from './diary-entry-path'
 import { machineBrowseGuard } from '../fs/machine-browse'
 import {
@@ -60,6 +61,7 @@ import type {
   FixedSpaces,
   CompanySpaceCandidate,
   ConnectCompanySpaceInput,
+  ConnectCompanySpaceResult,
   WorkspaceRecoveryTraceEntry,
   WorkspaceRecoveryTraceEvent,
   WorkspaceStateDiagnostics,
@@ -600,6 +602,14 @@ interface CentralEdit {
   afterCommit: Array<() => Promise<unknown> | void>
 }
 
+/** One queue per project state file. Missing owners have distinct central ids for
+ * undefined and null, but share the unowned file inside the project. */
+const projectQueueKey = (path: string, ownerKey?: string | null) =>
+  getWorkspaceId(path, ownerKey || null)
+
+/** A project-only attempt found that it must also change the central file. */
+class CentralEditRequiredError extends Error {}
+
 /** 普通项目现场以项目目录为事实源。userData 还保存全局状态、项目索引、记忆空间现场和只读 fallback。 */
 export class WorkspaceStateService {
   private activeLocalWorkspace: ActiveLocalWorkspaceSnapshot & WorkspaceActivation = {
@@ -622,6 +632,9 @@ export class WorkspaceStateService {
   private defaultWorkspaceQueue: Promise<unknown> = Promise.resolve()
   private fixedSpaceQueue: Promise<unknown> = Promise.resolve()
   private readonly workspaceQueues = new Map<string, Promise<unknown>>()
+  /** Project-only reads and writes running outside saveQueue. */
+  private readonly projectEdits = new Set<Promise<unknown>>()
+  private exclusiveChanges = 0
   private readonly pendingOperations = new Set<Promise<unknown>>()
   private readonly fixedSpacesListeners = new Set<() => void>()
   private readonly activeWorkspaceListeners = new Set<
@@ -865,7 +878,7 @@ export class WorkspaceStateService {
     options: { adoptExisting?: boolean; requireNew?: boolean } = {},
   ): Promise<string> {
     const operation = this.defaultWorkspaceQueue.then(() =>
-      this.commitCentralChange((edit) =>
+      this.commitExclusiveChange((edit) =>
         this.initializeDefaultWorkspace(edit, configuredPath, newDirectoryName, options),
       ),
     )
@@ -1019,7 +1032,7 @@ export class WorkspaceStateService {
 
   private fixedWriteOperation<T>(task: (edit: CentralEdit) => Promise<T>): Promise<T> {
     return this.enqueueFixedOperation(() =>
-      this.commitCentralChange((edit) => {
+      this.commitExclusiveChange((edit) => {
         this.assertCentralStateWritable()
         return task(edit)
       }),
@@ -1038,7 +1051,7 @@ export class WorkspaceStateService {
     edit?: CentralEdit,
   ): Promise<FixedSpaces> {
     if (!edit)
-      return this.commitCentralChange((current) =>
+      return this.commitExclusiveChange((current) =>
         this.commitFixedSpaces(next, notifyWorkspaceChange, current),
       )
     await edit.prepare()
@@ -1081,6 +1094,15 @@ export class WorkspaceStateService {
   }
   private async briefSyncEnabled(root: string) {
     if (!(await isProjectSyncRepository(root))) return false
+    return this.hasProjectSyncTarget(root)
+  }
+
+  async inspectCompanyGit(root: string) {
+    const status = await inspectCompanyGit(root)
+    return status && { ...status, projectSyncEnabled: await this.hasProjectSyncTarget(root) }
+  }
+
+  private async hasProjectSyncTarget(root: string) {
     // Snapshot recovery can migrate state and install Git excludes. Reading the
     // brief only needs the existing ownerless section under its mutation queue.
     const manifestPath = join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE)
@@ -1137,12 +1159,12 @@ export class WorkspaceStateService {
     const generation = this.activeLocalWorkspace.generation
     const root = await this.resolveLocalWorkspacePath(path)
     authorize(root)
-    await this.workspaceQueues.get(getWorkspaceId(root))?.catch(() => {})
+    await this.workspaceQueues.get(projectQueueKey(root))?.catch(() => {})
     return this.recordBrief(await readBrief(root, await this.briefSyncEnabled(root)), generation)
   }
   async saveBrief(input: SaveBrief, authorize: (root: string) => void) {
     const root = await this.resolveLocalWorkspacePath(input.workspacePath)
-    return this.enqueueWorkspaceMutation(getWorkspaceId(root), async () => {
+    return this.enqueueWorkspaceMutation(projectQueueKey(root), async () => {
       authorize(root)
       return this.recordBrief(
         await writeBrief(root, input, await this.briefSyncEnabled(root)),
@@ -1268,7 +1290,7 @@ export class WorkspaceStateService {
     const parent = await this.resolveLocalWorkspacePath(value.parentPath)
     authorize?.(parent)
     const root = join(parent, value.directoryName)
-    return this.commitCentralChange(async (edit) => {
+    return this.commitExclusiveChange(async (edit) => {
       await edit.prepare()
       await mkdir(root) // exclusive: an existing destination is never merged or removed
       try {
@@ -1405,8 +1427,32 @@ export class WorkspaceStateService {
     return { workspacePath: root, projectId }
   }
 
+  // Only a never-registered directory with no Studio metadata is eligible for
+  // first-time initialization. A missing identity is never repaired by binding.
+  private async freshCompanyRoot(path: string): Promise<string | null> {
+    const root = await this.resolveLocalWorkspacePath(path)
+    if (
+      this.roots.get(root)?.projectId ||
+      Object.values(this.state.localWorkspaces).some((entry) => entry.workspacePath === root) ||
+      fixedSpaceRefs(this.getFixedSpaces()).some((entry) => entry.workspacePath === root)
+    )
+      return null
+    const metadata = await lstat(join(root, PROJECT_METADATA_DIR)).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      },
+    )
+    if (metadata) return null
+    for (const entry of fixedSpaceRefs(this.getFixedSpaces()))
+      this.assertSeparateRoots(root, entry.workspacePath)
+    return root
+  }
+
   async inspectCompanySpace(path: string): Promise<CompanySpaceCandidate> {
     try {
+      const fresh = await this.freshCompanyRoot(path)
+      if (fresh) return { workspacePath: fresh, projectId: null, state: 'empty' }
       const ref = await this.inspectFixedIdentity(path)
       const company = await CompanyWorkspaceService.describeExisting({
         workspacePath: ref.workspacePath,
@@ -1491,6 +1537,16 @@ export class WorkspaceStateService {
     return join(await realpath(app.getPath('home')), 'CCLink Studio', '我的空间')
   }
 
+  private async isPersonalBindingValid(fixed: FixedSpaces, root: string): Promise<boolean> {
+    const personal = fixed.personal
+    if (!personal || personal.workspacePath !== root || personal.diaryRootConfirmed !== true)
+      return false
+    return this.inspectFixedIdentity(root, personal.projectId).then(
+      () => true,
+      () => false,
+    )
+  }
+
   /**
    * Returns the bound personal space. A binding to any other folder (older versions let My
    * Space adopt a project's directory) is dropped without touching that folder; the folder is
@@ -1501,18 +1557,23 @@ export class WorkspaceStateService {
     options: { createDefault?: boolean } = {},
   ): Promise<FixedSpaces> {
     const createDefault = options.createDefault ?? true
+    this.assertCentralStateWritable()
+    // Opening an already bound space only reads. Waiting behind queued workspace saves
+    // would leave the click without any response for seconds.
+    const bound = this.getFixedSpaces()
+    if (await this.isPersonalBindingValid(bound, await this.personalRootPath())) {
+      const latest = this.getFixedSpaces()
+      if (
+        latest.personal?.workspacePath === bound.personal?.workspacePath &&
+        latest.personal?.projectId === bound.personal?.projectId
+      )
+        return latest
+    }
     return this.fixedWriteOperation(async (edit) => {
       const fixed = this.getFixedSpaces()
       const root = await this.personalRootPath()
       if (fixed.personal) {
-        const valid =
-          fixed.personal.workspacePath === root &&
-          fixed.personal.diaryRootConfirmed === true &&
-          (await this.inspectFixedIdentity(root, fixed.personal.projectId).then(
-            () => true,
-            () => false,
-          ))
-        if (valid) return fixed
+        if (await this.isPersonalBindingValid(fixed, root)) return fixed
         return this.commitFixedSpaces(
           {
             ...fixed,
@@ -1537,29 +1598,31 @@ export class WorkspaceStateService {
     // recreate a missing bound workspace, even when its directory no longer exists.
     if (role !== 'personal' && role !== 'company') {
       const label = { hub: '项目管理', hosts: '主机', settings: '设置', memory: '记忆' }[role]
-      await this.fixedWriteOperation(async (edit) => {
-        const fixed = this.getFixedSpaces()
-        const root = join(await realpath(app.getPath('home')), 'CCLink Studio', label)
-        const bound = fixed[role]
-        if (bound) {
-          if (bound.workspacePath !== root) throw Error(label + '固定目录已变化，请恢复原目录')
-          return
-        }
-        for (const other of fixedSpaceRefs(fixed))
-          this.assertSeparateRoots(root, other.workspacePath)
-        if (fixed.hubDirectory) this.assertSeparateRoots(root, fixed.hubDirectory)
-        const path = await this.initializeDefaultWorkspace(
-          edit,
-          '',
-          label,
-          role === 'memory' ? { recoverIdentityOnly: true } : { requireNew: true },
-        )
-        await this.commitFixedSpaces(
-          { ...fixed, [role]: await this.inspectFixedIdentity(path) },
-          true,
-          edit,
-        )
-      })
+      const root = join(await realpath(app.getPath('home')), 'CCLink Studio', label)
+      // A matching binding needs no write, so it must not wait behind queued workspace saves.
+      if (this.getFixedSpaces()[role]?.workspacePath !== root)
+        await this.fixedWriteOperation(async (edit) => {
+          const fixed = this.getFixedSpaces()
+          const bound = fixed[role]
+          if (bound) {
+            if (bound.workspacePath !== root) throw Error(label + '固定目录已变化，请恢复原目录')
+            return
+          }
+          for (const other of fixedSpaceRefs(fixed))
+            this.assertSeparateRoots(root, other.workspacePath)
+          if (fixed.hubDirectory) this.assertSeparateRoots(root, fixed.hubDirectory)
+          const path = await this.initializeDefaultWorkspace(
+            edit,
+            '',
+            label,
+            role === 'memory' ? { recoverIdentityOnly: true } : { requireNew: true },
+          )
+          await this.commitFixedSpaces(
+            { ...fixed, [role]: await this.inspectFixedIdentity(path) },
+            true,
+            edit,
+          )
+        })
     }
     const ref = this.getFixedSpaces()[role]
     if (!ref)
@@ -1718,16 +1781,26 @@ export class WorkspaceStateService {
       target: { workspacePath: string; workspaceId: string },
       name: string,
     ) => Promise<void>,
-  ): Promise<FixedSpaces> {
+    authorize?: (root: string) => void,
+  ): Promise<ConnectCompanySpaceResult> {
     return this.fixedWriteOperation(async (edit) => {
       const fixed = this.getFixedSpaces()
       if (!input.workspacePath && !input.initializeName) throw new Error('请填写公司名称')
       // A broken bound company must never be replaced by an automatically created empty root.
       if (!input.workspacePath && fixed.company)
         throw new Error('已关联公司，请定位原目录或明确选择另一份已有公司')
-      const path =
+      let path =
         input.workspacePath ?? (await this.initializeDefaultWorkspace(edit, '', '我的公司'))
+      if (input.workspacePath && input.initializeName && !input.shortcutOnly) {
+        const fresh = await this.freshCompanyRoot(path)
+        if (fresh) {
+          authorize?.(fresh)
+          path = fresh
+          await this.getLocalIndexSnapshot(edit, fresh)
+        }
+      }
       const company = await this.inspectFixedIdentity(path)
+      if (input.workspacePath) authorize?.(company.workspacePath)
       if (fixed.hub) this.assertIndependent(company, fixed.hub)
       if (fixed.hosts) this.assertIndependent(company, fixed.hosts)
       if (fixed.settings) this.assertIndependent(company, fixed.settings)
@@ -1774,7 +1847,32 @@ export class WorkspaceStateService {
       }
       // Check again after the domain operation; an existing company is never configured here.
       await this.inspectFixedIdentity(company.workspacePath, company.projectId)
-      return this.commitFixedSpaces({ ...fixed, personal, company }, true, edit)
+      const result: ConnectCompanySpaceResult = await this.commitFixedSpaces(
+        { ...fixed, personal, company },
+        true,
+        edit,
+      )
+      const policy = input.gitPolicy
+      if (policy)
+        edit.afterCommit.push(async () => {
+          try {
+            const current = await this.inspectFixedIdentity(
+              company.workspacePath,
+              company.projectId,
+            )
+            if (current.workspacePath !== company.workspacePath) throw Error('公司目录已变化')
+            if (input.workspacePath) authorize?.(current.workspacePath)
+            await saveCompanyGit(current.workspacePath, policy)
+            const status = await inspectCompanyGit(current.workspacePath)
+            if (!status) throw Error('Git 不可用或目录已不是仓库')
+            if (status.conflicts?.length)
+              result.gitError =
+                '已绑定，Git 规则冲突，以下路径仍被忽略：' + status.conflicts.join('、')
+          } catch (error) {
+            result.gitError = '已绑定，隔离未生效。请检查后重试。' + String(error)
+          }
+        })
+      return result
     })
   }
 
@@ -1926,7 +2024,7 @@ export class WorkspaceStateService {
   }
 
   /** Tab, browser and bookmark models never consume conversation bodies. */
-  async getWorkbenchSnapshot(workspaceKey: string | null, ownerKey: string | null) {
+  async getWorkbenchSnapshot(workspaceKey: string | null, ownerKey?: string | null) {
     return this.readAssembledSnapshot(workspaceKey, ownerKey, false, true)
   }
 
@@ -1986,17 +2084,21 @@ export class WorkspaceStateService {
     return this.trackOperation(
       this.enqueueWorkspaceMutation(inputQueueKey, async () => {
         const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-        return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
+        return this.enqueueWorkspaceMutation(projectQueueKey(workspacePath, ownerKey), async () => {
           try {
-            const local = await this.commitCentralChange((edit) =>
-              this.getLocalIndexSnapshot(
-                edit,
-                workspacePath,
-                ownerKey,
-                workspaceKey,
-                diagnoseSelection,
-                true,
-              ),
+            const local = await this.editLocalWorkspace(
+              workspacePath,
+              ownerKey,
+              workspaceKey,
+              (edit) =>
+                this.getLocalIndexSnapshot(
+                  edit,
+                  workspacePath,
+                  ownerKey,
+                  workspaceKey,
+                  diagnoseSelection,
+                  true,
+                ),
             )
             const projected = await this.restoreLocalTabs(local.snapshot)
             if (indexOnly) return projected
@@ -2134,7 +2236,7 @@ export class WorkspaceStateService {
     const path = await this.resolveLocalWorkspacePath(root)
     const key = getWorkspaceId(path, ownerKey)
     return this.trackOperation(
-      this.enqueueWorkspaceMutation(key, async () => {
+      this.enqueueWorkspaceMutation(projectQueueKey(path, ownerKey), async () => {
         await this.assertWorkspaceOrigin(path)
         const entry = this.state.localWorkspaces[key]
         const manifest = await readProjectManifestFile(
@@ -2200,8 +2302,8 @@ export class WorkspaceStateService {
     const path = await this.resolveLocalWorkspacePath(root)
     const key = getWorkspaceId(path, ownerKey)
     return this.trackOperation(
-      this.enqueueWorkspaceMutation(key, async () => {
-        const local = await this.commitCentralChange((edit) =>
+      this.enqueueWorkspaceMutation(projectQueueKey(path, ownerKey), async () => {
+        const local = await this.editLocalWorkspace(path, ownerKey, root, (edit) =>
           this.getLocalIndexSnapshot(edit, path, ownerKey, root, false, true),
         )
         const section = local.snapshot.sections.agentConversations
@@ -2316,10 +2418,12 @@ export class WorkspaceStateService {
     const inputQueueKey = `input:${getWorkspaceId(workspaceKey, ownerKey)}`
     const operation = this.enqueueWorkspaceMutation(inputQueueKey, async () => {
       const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-      return this.enqueueWorkspaceEdit(getWorkspaceId(workspacePath, ownerKey), async (edit) => {
+      const attempted: Record<string, Record<string, unknown>> = {}
+      return this.enqueueLocalEdit(workspacePath, ownerKey, workspaceKey, async (edit) => {
         if (section === 'agentConversations') {
           return this.setLocalAgentConversationsSection(
             edit,
+            attempted,
             workspacePath,
             ownerKey,
             workspaceKey,
@@ -2394,7 +2498,7 @@ export class WorkspaceStateService {
     return this.trackOperation(
       this.enqueueWorkspaceMutation(inputQueueKey, async () => {
         const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-        return this.enqueueWorkspaceEdit(getWorkspaceId(workspacePath, ownerKey), async (edit) => {
+        return this.enqueueLocalEdit(workspacePath, ownerKey, workspaceKey, async (edit) => {
           const local = await this.getLocalIndexSnapshot(
             edit,
             workspacePath,
@@ -2440,7 +2544,7 @@ export class WorkspaceStateService {
       const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
       const canonicalId = getWorkspaceId(workspacePath, ownerKey)
       const candidateIds = getCandidateCentralWorkspaceIds(workspacePath, ownerKey, workspaceKey)
-      await this.enqueueWorkspaceEdit(canonicalId, async (edit) => {
+      await this.enqueueWorkspaceEdit(projectQueueKey(workspacePath, ownerKey), async (edit) => {
         await edit.prepare()
         const context = await this.ensureProjectContext(workspacePath, edit)
         for (const id of candidateIds) {
@@ -2979,6 +3083,9 @@ export class WorkspaceStateService {
 
   private async setLocalAgentConversationsSection(
     edit: CentralEdit,
+    /** Bodies an earlier attempt of this same save may already have written to the project.
+     * They no longer differ from disk, but a fallback copy must still contain them. */
+    attempted: Record<string, Record<string, unknown>>,
     workspacePath: string,
     ownerKey: string | null | undefined,
     legacyWorkspaceKey: string,
@@ -3014,13 +3121,8 @@ export class WorkspaceStateService {
       projectId: local.projectId,
       readOptions,
       source: useProjectDir ? 'project-primary' : 'fallback',
-      persist: async (
-        conversationsToWrite,
-        deleteTargetId,
-        nextIndexSnapshot,
-        indexChanged,
-        previous,
-      ) => {
+      persist: async (changed, deleteTargetId, nextIndexSnapshot, indexChanged, previous) => {
+        const conversationsToWrite = Object.assign(attempted, changed)
         const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
         let deletingBody = false
         if (useProjectDir && local.projectId) {
@@ -4668,6 +4770,90 @@ export class WorkspaceStateService {
     return this.enqueueWorkspaceMutation(key, () => this.commitCentralChange(change))
   }
 
+  private enqueueLocalEdit<T>(
+    path: string,
+    ownerKey: string | null | undefined,
+    legacyKey: string,
+    change: (edit: CentralEdit) => Promise<T>,
+  ) {
+    return this.enqueueWorkspaceMutation(projectQueueKey(path, ownerKey), () =>
+      this.editLocalWorkspace(path, ownerKey, legacyKey, change),
+    )
+  }
+
+  /** The project folder is the only store: registered, no fallback waiting to merge. */
+  private isProjectStored(path: string, ownerKey: string | null | undefined, legacyKey: string) {
+    if (this.stateLoadError || this.centralReadOnly) return false
+    const row = this.state.localWorkspaces[getWorkspaceId(path, ownerKey)]
+    return (
+      row?.storage === 'project' &&
+      !!row.projectId &&
+      row.workspacePath === path &&
+      this.state.fixedSpaces?.memory?.workspacePath !== path &&
+      !getCandidateCentralWorkspaceIds(path, ownerKey, legacyKey).some(
+        (id) => this.state.workspaces[id],
+      )
+    )
+  }
+
+  /**
+   * Call inside the workspace queue, which orders everything touching this project's files.
+   * A slow project must not hold saveQueue, or every other project waits for its disk.
+   * An attempt that turns out to need the central file is dropped at prepare(), before it
+   * changes any central state, and runs again from the start under saveQueue. A project
+   * write already made stays, so change must give the same result when it runs on top of it.
+   */
+  private async editLocalWorkspace<T>(
+    path: string,
+    ownerKey: string | null | undefined,
+    legacyKey: string,
+    change: (edit: CentralEdit) => Promise<T>,
+  ): Promise<T> {
+    if (!this.exclusiveChanges && this.isProjectStored(path, ownerKey, legacyKey)) {
+      let needsCentral = false
+      const attempt = change({
+        state: this.copyCentralState(),
+        afterCommit: [],
+        prepare: async () => {
+          needsCentral = true
+          throw new CentralEditRequiredError('需要更新中央索引')
+        },
+      })
+      this.projectEdits.add(attempt)
+      try {
+        const result = await attempt
+        // A degraded read may have caught the signal. Never return its result.
+        if (!needsCentral) return result
+      } catch (error) {
+        if (!needsCentral) throw error
+      } finally {
+        this.projectEdits.delete(attempt)
+      }
+    }
+    return this.commitCentralChange(change)
+  }
+
+  /** Changes that can bind or initialize any folder. Running project work settles first and
+   * later project work queues behind, so none of it sees the binding change halfway. */
+  private commitExclusiveChange<T>(change: (edit: CentralEdit) => Promise<T>): Promise<T> {
+    this.exclusiveChanges++
+    return this.commitCentralChange(async (edit) => {
+      await Promise.allSettled(this.projectEdits)
+      return change(edit)
+    }).finally(() => {
+      this.exclusiveChanges--
+    })
+  }
+
+  private copyCentralState(): WorkspaceStateFile {
+    return {
+      ...this.state,
+      workspaces: { ...this.state.workspaces },
+      localWorkspaces: { ...this.state.localWorkspaces },
+      localExternalTabs: this.state.localExternalTabs && { ...this.state.localExternalTabs },
+    }
+  }
+
   private enqueueWorkspaceMutation<T>(key: string, task: () => Promise<T>): Promise<T> {
     const previous = this.workspaceQueues.get(key)
     const next = (previous ? previous.catch(() => {}) : Promise.resolve()).then(task)
@@ -4693,18 +4879,14 @@ export class WorkspaceStateService {
   }
 
   // A delta runs once against the latest committed partitions. prepare is lazy:
-  // project-only work and unchanged projections never read the central file.
+  // unchanged projections never read the central file. The whole change holds saveQueue,
+  // so project-only work goes through editLocalWorkspace instead.
   private commitCentralChange<T>(change: (edit: CentralEdit) => Promise<T>): Promise<T> {
     let writing = false
     const operation = this.saveQueue
       .catch(() => {})
       .then(async () => {
-        const state = {
-          ...this.state,
-          workspaces: { ...this.state.workspaces },
-          localWorkspaces: { ...this.state.localWorkspaces },
-          localExternalTabs: this.state.localExternalTabs && { ...this.state.localExternalTabs },
-        }
+        const state = this.copyCentralState()
         let source: Buffer | null | undefined
         const edit: CentralEdit = {
           state,

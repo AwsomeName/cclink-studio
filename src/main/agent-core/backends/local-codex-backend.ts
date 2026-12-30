@@ -160,6 +160,10 @@ export class LocalCodexBackend implements IAgentBackend {
   private usage: ModelUsageObserver | undefined
   private model: string | null = null
   private lastContextUsage: AgentContextUsageSnapshot | null = null
+  /** Latest window reported during a manual compaction; published only once it succeeds. */
+  private compactedUsage: AgentContextUsageSnapshot | null = null
+  /** An automatic compaction in progress: the window before it, and the latest one since. */
+  private autoCompaction?: { before?: number; after?: number }
   private operation: 'message' | 'compact' = 'message'
 
   constructor(
@@ -215,6 +219,8 @@ export class LocalCodexBackend implements IAgentBackend {
     if (this.active || this.destroyed) throw new Error('Codex 当前不可开始新运行')
     this.sawTool = needsQuotaReview(options)
     this.operation = operation
+    this.compactedUsage = null
+    this.autoCompaction = undefined
     const preCompactUsage = operation === 'compact' ? this.lastContextUsage : null
     this.active = true
     let resolveRun!: () => void
@@ -766,16 +772,20 @@ export class LocalCodexBackend implements IAgentBackend {
     }
     if (succeeded && !this.cancelled && operation === 'compact') {
       const preTokens = preCompactUsage?.totalTokens
+      const compacted = this.compactedUsage as AgentContextUsageSnapshot | null
+      // Without a fresh report the size before compacting must not be served as current.
+      this.lastContextUsage = null
+      if (compacted) this.publishContextUsage(compacted)
       this.handler?.('system', {
         type: 'system',
         subtype: 'compact_boundary',
         session_id: this.sessionId,
         operation,
-        ...(preTokens !== undefined
-          ? {
-              compact_metadata: { trigger: 'manual', pre_tokens: preTokens },
-            }
-          : {}),
+        compact_metadata: {
+          trigger: 'manual',
+          ...(preTokens !== undefined ? { pre_tokens: preTokens } : {}),
+          ...(compacted ? { post_tokens: compacted.totalTokens } : {}),
+        },
       })
       this.handler?.('complete', {
         type: 'result',
@@ -873,6 +883,37 @@ export class LocalCodexBackend implements IAgentBackend {
     this.emit({ type: 'text-delta', messageId: this.textItemId, text: delta })
   }
 
+  private publishContextUsage(snapshot: AgentContextUsageSnapshot): void {
+    this.lastContextUsage = snapshot
+    this.handler?.('system', {
+      type: 'system',
+      subtype: 'context_usage',
+      session_id: this.sessionId ?? undefined,
+      contextUsage: snapshot,
+    })
+  }
+
+  /** Codex compacts by itself inside a turn and reports the new window before the item ends. */
+  private reportAutoCompaction(done: boolean): void {
+    const { before, after } = (done && this.autoCompaction) || {}
+    this.autoCompaction = done ? undefined : { before: this.lastContextUsage?.totalTokens }
+    const base = { type: 'system', session_id: this.sessionId ?? undefined, operation: 'message' }
+    this.handler?.(
+      'system',
+      done
+        ? {
+            ...base,
+            subtype: 'compact_boundary',
+            compact_metadata: {
+              trigger: 'auto',
+              ...(before !== undefined ? { pre_tokens: before } : {}),
+              ...(after !== undefined ? { post_tokens: after } : {}),
+            },
+          }
+        : { ...base, subtype: 'status', status: 'compacting' },
+    )
+  }
+
   private handleMessage(message: CodexMessage): void {
     if (this.cancelled) return
     const params = message.params ?? {}
@@ -912,18 +953,13 @@ export class LocalCodexBackend implements IAgentBackend {
         } catch {
           console.warn('[ModelUsage] event recording failed; Agent continues')
         }
-        // A compaction turn reports the summary request's own usage, not the compacted window;
-        // showing it would make the window look larger after compacting. The next turn reports it.
-        const snapshot =
-          this.operation === 'compact' ? null : codexContextUsageSnapshot(usage, this.model)
-        if (snapshot) {
-          this.lastContextUsage = snapshot
-          this.handler?.('system', {
-            type: 'system',
-            subtype: 'context_usage',
-            session_id: this.sessionId ?? undefined,
-            contextUsage: snapshot,
-          })
+        const snapshot = codexContextUsageSnapshot(usage, this.model)
+        // Codex recomputes the window right after replacing the history, so the last report of a
+        // compaction turn is the compacted size. An earlier one may be the summary request itself.
+        if (this.operation === 'compact') this.compactedUsage = snapshot ?? this.compactedUsage
+        else if (snapshot) {
+          if (this.autoCompaction) this.autoCompaction.after = snapshot.totalTokens
+          this.publishContextUsage(snapshot)
         }
         break
       }
@@ -953,6 +989,8 @@ export class LocalCodexBackend implements IAgentBackend {
         if (!['userMessage', 'agentMessage', 'reasoning', 'plan'].includes(text(item.type)))
           this.sawTool = true
         if (item.type === 'fileChange') this.items.set(text(item.id), item)
+        if (item.type === 'contextCompaction' && this.operation === 'message')
+          this.reportAutoCompaction(message.method === 'item/completed')
         if (!['mcpToolCall', 'commandExecution', 'fileChange'].includes(text(item.type))) break
         const external =
           item.type === 'mcpToolCall' &&

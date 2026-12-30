@@ -1,3 +1,7 @@
+import { resolveRemoteWorkspaceFilePath } from '@shared/remote-file-path'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { remoteSelectionTarget, insertRemoteSelection } from '../../agent-composer/remote-selection'
+import { insertLocalSelection } from '../../agent-composer/local-selection'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMountedResource } from '../../../types'
 import {
@@ -131,6 +135,52 @@ async function mountSelection(context?: CommandContext): Promise<void> {
   }
 
   const workspace = mountWorkspace(target)
+  if (workspace.kind === 'remote') {
+    const key = remoteSelectionTarget(workspace).key
+    const snapshotHash = await hashMarkdownSnapshotSha256(range.sourceSnapshot)
+    checkSelection()
+    const active = mountWorkspace(target)
+    if (active.kind !== 'remote' || !sameWorkspaceIdentity(active, workspace))
+      throw Error('此选区属于其他工作空间')
+    const full = resolveRemoteWorkspaceFilePath(workspace, target.filePath)
+    if (!full) throw Error('此选区属于其他工作空间')
+    const path = full
+      .slice(workspace.path.replace(/[\\/]+$/, '').length)
+      .replace(/^[\\/]+/, '')
+      .replaceAll('\\', '/')
+    const name = path.split('/').at(-1)
+    const inserted = insertRemoteSelection(
+      workspace,
+      {
+        id: target.tabId,
+        kind: 'file-range',
+        label: range.textOnly
+          ? name + ' · 选区文字'
+          : name + ':L' + range.startLine + '-L' + range.endLine,
+        ref: {
+          type: 'file-range',
+          workspaceKey: target.workspaceKey,
+          path,
+          selectedText: range.selectedText,
+          sourceSnapshot: range.sourceSnapshot,
+          snapshotHash,
+          dirty: target.dirty,
+          ...(range.textOnly
+            ? {}
+            : {
+                startLine: range.startLine,
+                endLine: range.endLine,
+                startColumn: range.startColumn,
+                endColumn: range.endColumn,
+              }),
+        },
+      },
+      key,
+    )
+    if (inserted) useToastStore.getState().show('已添加到会话', 'success')
+    revealAgentChatAndFocus()
+    return
+  }
   let destination = selectionMountConversation(workspace)
   if (!destination) {
     // A collapsed panel has no composer. Reveal without taking focus from the
@@ -160,20 +210,6 @@ async function mountSelection(context?: CommandContext): Promise<void> {
   const label = range.textOnly
     ? `${name} · 选区文字`
     : `${name}:L${range.startLine}-L${range.endLine}`
-  const alreadyMounted = chat.mountedResources.some(
-    (item) =>
-      item.kind === 'file-range' &&
-      item.label === label &&
-      item.ref.type === 'file-range' &&
-      item.ref.path === (target.filePath || undefined) &&
-      item.ref.snapshotHash === snapshotHash &&
-      item.ref.selectedText === range.selectedText,
-  )
-  if (alreadyMounted) {
-    useToastStore.getState().show('这段内容已在会话中', 'info')
-    revealAgentChatAndFocus({ conversationId })
-    return
-  }
   const resource: AgentMountedResource = {
     id: `file-range:${target.filePath || target.tabId}:${range.textOnly ? 'text' : range.startLine + ':' + range.endLine}:${Date.now()}`,
     kind: 'file-range',
@@ -183,6 +219,7 @@ async function mountSelection(context?: CommandContext): Promise<void> {
       : `${target.filePath || '未保存文档'} 第 ${range.startLine}-${range.endLine} 行`,
     ref: {
       type: 'file-range',
+      workspaceKey: target.workspaceKey,
       path: target.filePath || undefined,
       tabId: target.tabId,
       ...(range.textOnly
@@ -202,7 +239,7 @@ async function mountSelection(context?: CommandContext): Promise<void> {
       dirty: target.dirty,
     },
   }
-  useAgentStore.getState().addMountedResource(resource, conversationId)
+  if (!insertLocalSelection(chat, resource)) return
   // Pictures in the selection go along as images, not just as paths in the text.
   const images =
     !range.textOnly && target.filePath && isMarkdownDocumentPath(target.filePath)

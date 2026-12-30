@@ -10,7 +10,7 @@ import {
 } from '../../shared/git/git-sync-events'
 
 interface HistoryStore {
-  getSnapshot(workspacePath: string): Promise<{ sections: Record<string, unknown> }>
+  getWorkbenchSnapshot(workspacePath: string): Promise<{ sections: Record<string, unknown> }>
   setSection(workspacePath: string, section: string, value: unknown): Promise<unknown>
 }
 
@@ -71,7 +71,9 @@ export class GitSyncEventLog {
   /** Newest last. Persisted summaries for one project, or the process ring when no path. */
   async list(workspacePath: string | null): Promise<GitSyncEvent[]> {
     if (!workspacePath) return [...this.ring]
-    const saved = (await this.store.getSnapshot(workspacePath)).sections[GIT_SYNC_HISTORY_SECTION]
+    const saved = (await this.store.getWorkbenchSnapshot(workspacePath)).sections[
+      GIT_SYNC_HISTORY_SECTION
+    ]
     return Array.isArray(saved) ? (saved.filter(isEvent) as GitSyncEvent[]) : []
   }
 }

@@ -1,3 +1,4 @@
+import { runOpenCodeAction } from '../stores/opencode-status-store'
 import { useSettingsStore } from '../stores/settings-store'
 import { listenForExternalOpen } from '../features/local-browse/open-local-path'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
@@ -56,6 +57,8 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
         useSettingsStore.setState((state) => ({
           settings: { ...state.settings, runtimeOrders: settings.runtimeOrders },
         }))
+      if (settings?.runtimeOrders?.local?.[0] === 'opencode')
+        await waitForOptionalRuntime('Agent', runOpenCodeAction({ action: 'status' }))
       return settings
     },
     ensureDefaultWorkspace: () => window.cclinkStudio.workspaceState.ensureDefaultWorkspace(),

@@ -1,3 +1,4 @@
+import { rollupObject } from './rollup-json'
 import { z } from 'zod'
 import type { InsertBlock } from '../../shared/project-rollup'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
@@ -33,7 +34,7 @@ export function synthesis(rules: string, items: Item[], report: Report) {
   )
     throw Error('生成规则或相关事项含敏感信息')
   function parse(text: string): InsertBlock {
-    const result = response.parse(JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')))
+    const result = response.parse(rollupObject(text))
     if (hasActualDocumentSecret(result.text)) throw Error('整理结果含敏感信息')
     const progress = result.text
       .replace(/^\d{4}-\d{2}-\d{2}(?:\s*[：:]\s*|\s+)/, '')

@@ -97,7 +97,6 @@ export class ProjectFrontendsService {
             const path = join(directory, e.name)
             if (e.isDirectory() && !SEARCH_IGNORED_DIRECTORIES.has(e.name)) dirs.push(path)
             if (e.isFile() && /\.html?$/i.test(e.name)) {
-              if (paths.length >= 200) return { paths, truncated: true }
               paths.push(relative(root, path))
             }
           }
@@ -109,13 +108,17 @@ export class ProjectFrontendsService {
       const entries = before.entries.filter((e) => !('id' in input) || e.id !== input.id)
       if ('id' in input && entries.length === before.entries.length) throw Error(changed)
       if (input.action !== 'remove') {
-        const item: FrontendEntry =
-          input.action === 'create'
-            ? { kind: 'html', id: randomUUID(), path: input.path }
-            : { ...input.entry, id: 'id' in input ? input.id : randomUUID() }
-        if (item.kind === 'html' && input.action !== 'create' && !(await exists(item.path)))
-          throw Error('请选择项目内真实存在的 HTML 文件')
-        entries.push(item)
+        const additions =
+          input.action === 'registerHtml'
+            ? input.paths.map((path) => ({ kind: 'html' as const, path }))
+            : input.action === 'create'
+              ? [{ kind: 'html' as const, path: input.path }]
+              : [input.entry]
+        for (const item of additions) {
+          if (item.kind === 'html' && input.action !== 'create' && !(await exists(item.path)))
+            throw Error('请选择项目内真实存在的 HTML 文件：' + item.path)
+          entries.push({ ...item, id: 'id' in input ? input.id : randomUUID() })
+        }
       }
       const value = frontendManifest.safeParse({ version: 1, entries })
       if (!value.success) throw Error('页面已登记或清单已满')

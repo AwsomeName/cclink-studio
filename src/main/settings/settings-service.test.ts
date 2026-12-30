@@ -847,17 +847,26 @@ it('normalizes and persists device and host runtime preferences independently', 
   const first = createSettingsService()
   await first.loadState()
   expect(first.getAll().runtimeOrders).toEqual({})
-  expect(() => parseSettingsUpdate({ runtimeOrders: { local: ['opencode'] } })).toThrow()
+  expect(() => parseSettingsUpdate({ runtimeOrders: { local: ['unknown'] } })).toThrow()
+  expect(() => parseSettingsUpdate({ runtimeOrders: { hosts: { a: ['opencode'] } } })).toThrow()
+  const legacy = ['agy', 'claude-code', 'codex', 'claude-local']
+  expect(parseSettingsUpdate({ runtimeOrders: { local: legacy } }).runtimeOrders?.local).toEqual([
+    ...legacy,
+    'opencode',
+  ])
   expect(() => parseSettingsUpdate({ runtimeOrders: { hosts: { a: ['agy'] } } })).toThrow()
   await first.set(
     parseSettingsUpdate({
-      runtimeOrders: { local: ['agy', 'agy'], hosts: { a: ['claude-code'], b: ['antigravity'] } },
+      runtimeOrders: {
+        local: ['opencode', 'agy', 'agy'],
+        hosts: { a: ['claude-code'], b: ['antigravity'] },
+      },
     }),
   )
   const restarted = createSettingsService()
   await restarted.loadState()
   expect(restarted.getAll().runtimeOrders).toEqual({
-    local: ['agy', 'codex', 'claude-local', 'claude-code'],
+    local: ['opencode', 'agy', 'codex', 'claude-local', 'claude-code'],
     hosts: {
       a: ['claude-code', 'codex', 'antigravity'],
       b: ['antigravity', 'codex', 'claude-code'],
@@ -865,4 +874,34 @@ it('normalizes and persists device and host runtime preferences independently', 
   })
   await restarted.resetKey('runtimeOrders')
   expect(restarted.getAll().runtimeOrders).toEqual({})
+})
+
+it('commits mode and last-on together, restores them and keeps the previous snapshot on failure', async () => {
+  const first = createSettingsService()
+  await first.loadState()
+  expect(first.getAll()).toMatchObject({
+    voiceBarMode: 'off',
+    voiceBarLastOnMode: 'announce',
+    voiceBarSize: 'compact',
+  })
+  const changes = vi.fn()
+  first.onDidChange(changes)
+  await first.set({ voiceBarMode: 'quiet', voiceBarSize: 'relaxed' })
+  expect(changes).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ voiceBarMode: 'quiet', voiceBarLastOnMode: 'quiet' }),
+    'ipc',
+  )
+  await first.set({ voiceBarMode: 'off' })
+  const next = createSettingsService()
+  await next.loadState()
+  expect(next.getAll()).toMatchObject({
+    voiceBarMode: 'off',
+    voiceBarLastOnMode: 'quiet',
+    voiceBarSize: 'relaxed',
+  })
+  await next.applyValidatedFileSync({ voiceBarMode: 'announce' })
+  await rm(join(tempDir, 'settings.json'))
+  await mkdir(join(tempDir, 'settings.json'))
+  await expect(next.set({ voiceBarMode: 'quiet' })).rejects.toThrow()
+  expect(next.getAll()).toMatchObject({ voiceBarMode: 'announce', voiceBarLastOnMode: 'announce' })
 })

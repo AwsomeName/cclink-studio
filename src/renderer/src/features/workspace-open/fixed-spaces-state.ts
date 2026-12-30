@@ -7,7 +7,12 @@ import type { CompanySection } from '../company-workspace/company-workspace-comm
 /** Main owns bindings; this is a disposable projection and a transient setup request. */
 export const useFixedSpacesStore = create<{
   spaces: FixedSpaces | null
-  setup: { section: CompanySection; generation: number; error?: string } | null
+  setup: {
+    preferredPath?: string
+    section: CompanySection
+    generation: number
+    error?: string
+  } | null
   /** My Space is not set up yet: the first-use wizard is shown; nothing exists on disk. */
   firstUse: boolean
   firstUseBusy: boolean

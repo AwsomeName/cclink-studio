@@ -1,3 +1,4 @@
+import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
 import {
   CODEXHOST_HARNESS_LABEL,
   type CodexHostLinkState,
@@ -60,9 +61,13 @@ export function codexHostNodes(
   link: CodexHostLinkState,
   selectedId?: string | null,
   tabId?: string,
+  ref?: RemoteWorkspaceRef,
 ): CodexHostNode[] {
+  const scopes = ref && remoteScopes(ref)
   return sessions.map((session) => {
     const activity = activities[session.id]
+    const title = ref && remoteTitle(ref, scopes?.get(session.id))
+    if (title) session = { ...session, title }
     return {
       id: session.id,
       session,
@@ -106,6 +111,7 @@ export function currentCodexHostSessions(
       state.links[ref.endpointId] ?? entry?.data?.link ?? 'idle',
       entry?.selectedSessionId,
       activeTabSessionId(useTabStore.getState(), ref),
+      ref,
     ),
     useUIStore.getState().independentSessions,
   )

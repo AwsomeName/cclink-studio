@@ -327,11 +327,11 @@ function ProjectActivities(): React.ReactElement {
           id: 'frontend-hosting',
           label: '前端',
           Icon: ActivityProjectsIcon,
-          hint: 'HTML 页面与项目应用',
+          hint: 'HTML 页面与网址',
           active:
             activePanel === 'frontend-hosting' ||
             (nav && !!activeTab && frontendTab(activeTab, activeRef.path)),
-          open: () => openHosting(activeRef.path, 'apps'),
+          open: () => openHosting(activeRef.path, 'frontend'),
         },
         {
           id: 'backend-hosting',
@@ -403,6 +403,12 @@ function ProjectActivities(): React.ReactElement {
       },
     }
   }
+  const boundCompany = useFixedSpacesStore(
+    (s) =>
+      activeRef.kind === 'local' &&
+      s.spaces?.company?.workspacePath === activeRef.path &&
+      s.spaces.company.requireCompanyData !== false,
+  )
   const fixedCompany = workspaceType === 'company' && !hosting && activeRef.kind === 'local'
   if (workspaceType === 'diary') {
     entries.push(...pages.filter((p) => p.id !== '记忆').map(diaryEntry), ...hostingEntries)
@@ -531,6 +537,15 @@ function ProjectActivities(): React.ReactElement {
       })
     }
   }
+  if (activeRef.kind === 'local' && (workspaceType === 'company' || boundCompany))
+    entries.push(
+      panel({
+        id: 'company-dashboards',
+        Icon: ActivityProjectsIcon,
+        label: '看板',
+        hint: '固定看板',
+      }),
+    )
   if (fixedCompany && !legacy)
     entries.push(
       ...modes.map((item) => (item.id === 'writing' ? { ...item, recommended: false } : item)),

@@ -335,8 +335,9 @@ export function createTabConversationCommands(): Command[] {
           ? remoteTerminalActions(
               hostTerminalTarget(
                 ref,
-                mount.conversationId === codexHostDraftKey(ref, null) ? null : mount.conversationId,
+                mount.conversationId.startsWith('new:') ? null : mount.conversationId,
                 () => false,
+                mount.conversationId,
               ),
             )
           : null

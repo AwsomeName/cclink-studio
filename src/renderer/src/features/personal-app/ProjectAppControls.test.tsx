@@ -58,7 +58,7 @@ it.each([
         .find((b) => b.textContent === label)!
         .click(),
     )
-    expect(openHosting).toHaveBeenCalledWith('/demo', 'apps', { autoOpen: false })
+    expect(openHosting).toHaveBeenCalledWith('/demo', 'apps')
   }
 })
 it('reveals seed errors and switches from the empty disclosure to the existing template after success', async () => {

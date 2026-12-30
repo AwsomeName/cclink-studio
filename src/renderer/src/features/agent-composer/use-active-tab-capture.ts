@@ -1,3 +1,4 @@
+import type { ComposerEditorHandle } from '../../features/agent-composer/composer-handle'
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { focusedWorkbenchViewport, visibleWorkbenchRect } from '@shared/workbench-viewport'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -16,7 +17,7 @@ import { mainWindowTabs, useEditorGroupsStore } from '../editor-groups/editor-gr
 
 export function useActiveTabCapture(
   add: (acquire: ImageAcquisition) => void,
-  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  textareaRef: RefObject<ComposerEditorHandle | null>,
 ) {
   const workspaceKey = useWorkspaceStore((s) => workspaceRefKey(s.activeWorkspaceRef))
   const tabScope = useTabStore((s) => s.tabScope)

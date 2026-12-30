@@ -137,9 +137,18 @@ function ConversationMessage({
     message.role === 'user'
       ? (message.resources ?? []).filter((resource) => isMessageFile(resource))
       : []
+  const inlineIds = new Set(
+    message.role === 'user'
+      ? message.content.flatMap((block) =>
+          block.type === 'text' ? parseMessageParts(block.text).refs.map((r) => r.id) : [],
+        )
+      : [],
+  )
   const chipResources = (message.resources ?? []).filter(
     (resource) =>
-      resource.kind !== 'image' && !(message.role === 'user' && isMessageFile(resource)),
+      !inlineIds.has(resource.id) &&
+      resource.kind !== 'image' &&
+      !(message.role === 'user' && isMessageFile(resource)),
   )
   const isUserImageMessage = message.role === 'user' && imageResources.length > 0
   const units = buildContentRenderUnits(

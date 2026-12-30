@@ -1,3 +1,4 @@
+import { createVoiceBarRuntime } from '../voice-bar/voice-bar-runtime'
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
 import { createHostsRuntime } from '../hosts/hosts-runtime'
 import { createLocalCaptureRuntime } from '../local-capture/local-capture-runtime'
@@ -60,6 +61,7 @@ export function createRuntimeServiceRegistry(
   registry.register(createCompanyWorkspaceRuntime(runtime))
   registry.register(createLocalTtsRuntime(runtime))
   registry.register(createVoiceInputRuntime(runtime))
+  registry.register(createVoiceBarRuntime(runtime, windowOptions))
   registry.register(createDesktopRuntime(runtime))
   registry.register(createLocalCaptureRuntime(runtime))
   registry.register({

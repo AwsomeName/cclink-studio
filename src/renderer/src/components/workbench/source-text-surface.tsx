@@ -1,3 +1,4 @@
+import type { MarkdownSourceRange } from '../../features/markdown/markdown-codec'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSettingsStore } from '../../stores/settings-store'
 import { IconClose, IconSearch } from '../common/Icons'
@@ -31,9 +32,11 @@ export function findSourceTextMatches(
 
 export function SourceTextArea({
   highlight,
+  readonlyRef,
   navigation,
   ...props
 }: React.ComponentPropsWithRef<'textarea'> & {
+  readonlyRef?: React.Ref<HTMLPreElement>
   highlight?: { from: number; to: number }
   navigation?: object
 }) {
@@ -49,6 +52,7 @@ export function SourceTextArea({
     const text = props.value
     return (
       <pre
+        ref={readonlyRef}
         tabIndex={0}
         role="textbox"
         aria-readonly="true"
@@ -269,4 +273,24 @@ export function SourceFindBar({
       </button>
     </div>
   )
+}
+
+export function sourceSelectionRange(
+  content: string,
+  start: number,
+  end: number,
+): MarkdownSourceRange | null {
+  if (start === end) return null
+  const beforeStart = content.slice(0, start)
+  const beforeEnd = content.slice(0, end)
+  const startLines = beforeStart.split('\n')
+  const endLines = beforeEnd.split('\n')
+  return {
+    startLine: startLines.length,
+    endLine: endLines.length,
+    startColumn: (startLines.at(-1)?.length ?? 0) + 1,
+    endColumn: (endLines.at(-1)?.length ?? 0) + 1,
+    selectedText: content.slice(start, end),
+    sourceSnapshot: content.slice(start, end),
+  }
 }

@@ -3,6 +3,15 @@ import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { ScreenPreview, Evidence } from './VideoFraming'
 import { VideoCanvasFraming } from './VideoCanvasFraming'
+import {
+  FinderButton,
+  OutputButton,
+  openVideoFile,
+  outputTarget,
+  videoFileMenu,
+  videoFileTarget,
+} from './video-file-actions'
+import { useTimelineAudio } from './use-timeline-audio'
 import { VideoTimelineTracks } from './VideoTimelineTracks'
 import { VideoOutlineView } from './VideoOutlineView'
 import { VideoExportPreflight } from './VideoExportPreflight'
@@ -75,6 +84,7 @@ function usePreview(workspacePath: string, projectId: string, asset?: MediaProje
   const assetId = asset?.id
   const kind = asset?.kind
   useEffect(() => {
+    setResult(undefined)
     if (!path) return
     let obsolete = false
     if (kind === 'video' && assetId) {
@@ -106,10 +116,20 @@ function usePreview(workspacePath: string, projectId: string, asset?: MediaProje
         if (obsolete) return
         if ((file.kind === 'media' || file.kind === 'image') && file.content && file.mimeType)
           setResult({ path, url: 'data:' + file.mimeType + ';base64,' + file.content })
-        else setResult({ path, error: file.kind === 'media' ? file.reason : '无法内嵌预览此素材' })
+        else
+          setResult({
+            path,
+            error:
+              (file.kind === 'media' || file.kind === 'unsupported' ? file.reason : undefined) ||
+              '无法内嵌预览此素材',
+          })
       })
-      .catch(() => {
-        if (!obsolete) setResult({ path, error: '文件不可读取，请重新关联素材' })
+      .catch((reason: unknown) => {
+        if (!obsolete)
+          setResult({
+            path,
+            error: reason instanceof Error ? reason.message : '文件不可读取，请重新关联素材',
+          })
       })
     return () => {
       obsolete = true
@@ -176,14 +196,23 @@ export function VideoEditor({
   const [showDirectory, setShowDirectory] = useState(false)
   const [message, info] = useState('')
   const [pending, setPending] = useState(false)
-  const [tasks, setTasks] = useState<MediaRenderTask[]>([])
+  const [ledger, setLedger] = useState<{ tasks: MediaRenderTask[]; error?: string } | null>(null)
+  const [readAttempt, setReadAttempt] = useState(0)
+  const tasks = ledger?.tasks ?? []
   const [playhead, seek] = useState(0)
   const [playing, play] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [nativeVideoAspect, setNativeVideoAspect] = useState<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
-  const voiceAudioRef = useRef<HTMLAudioElement>(null)
-  const pendingSeekRef = useRef<number | null>(null)
+  const audition = useRef<HTMLAudioElement>(null)
+  const [playingUrl, setPlayingUrl] = useState<string>()
+  const pendingSeekRef = useRef<{
+    sceneId: string
+    assetId?: string | null
+    path?: string
+    at: number
+    continuous?: boolean
+  } | null>(null)
 
   useEffect(() => {
     setVoiceTrackMuted(Boolean(options.audioMuted))
@@ -213,6 +242,9 @@ export function VideoEditor({
     (a) => a.kind === 'audio' && a.id === p.renderSettings?.narrationAssetId,
   )
   const speech = usePreview(root, p.id, voice)
+  const bgmAsset = assets.find((a) => a.kind === 'audio' && a.id === p.renderSettings?.musicAssetId)
+  const bgmMissing = Boolean(bgmAsset && missing.includes(bgmAsset.id))
+  const music = usePreview(root, p.id, bgmMissing ? undefined : bgmAsset)
   const cues: VideoCue[] = scene?.clip?.cues ?? []
   const totalSeconds = totalScenesDuration(scenes)
   const before = totalScenesDuration(scenes.slice(0, index))
@@ -220,6 +252,39 @@ export function VideoEditor({
     ? Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start)))
     : 0
   const globalTime = rounded(before + cursor)
+  // A play request can precede the first frame or remain pending during buffering.
+  const transport = {
+    playing:
+      playing && isActiveTab && !!view?.url && (asset?.kind === 'image' || playingUrl === view.url),
+    seconds: globalTime,
+  }
+  useLayoutEffect(() => {
+    if (!playing || !isActiveTab || playingUrl !== view?.url) setPlayingUrl(undefined)
+  }, [playing, isActiveTab, playingUrl, view?.url])
+  const { ref: voiceAudioRef } = useTimelineAudio({
+    ...transport,
+    url: speech?.url,
+    muted: voiceTrackMuted,
+  })
+  const { ref: bgmAudioRef, error: bgmError } = useTimelineAudio({
+    ...transport,
+    url: music?.url,
+    muted: bgmTrackMuted,
+    loop: true,
+    volume: p.renderSettings?.musicVolume ?? 0.18,
+  })
+  useLayoutEffect(() => {
+    play(false)
+  }, [isActiveTab, versionId])
+
+  useLayoutEffect(() => {
+    const player = video.current
+    return () => player?.pause()
+  }, [isActiveTab, versionId, view?.url, viewMode])
+  useLayoutEffect(() => {
+    const sample = audition.current
+    return () => sample?.pause()
+  }, [isActiveTab, versionId, viewMode, inspectorOpen, speech?.url])
   useLayoutEffect(() => {
     if (isActiveTab && slice.id === versionId)
       reportContext?.({
@@ -275,13 +340,35 @@ export function VideoEditor({
     editSceneAt(index, patch, commit)
   }
 
+  const pendingForScene = () => {
+    const pending = pendingSeekRef.current
+    return pending &&
+      pending.sceneId === scene?.id &&
+      pending.assetId === scene.assetId &&
+      pending.path === asset?.path
+      ? pending
+      : null
+  }
+
   const jump = (at: number, targetSceneIdx?: number) => {
     play(false)
-    pendingSeekRef.current = at
+    const target = scenes[targetSceneIdx ?? index]
+    pendingSeekRef.current = target
+      ? {
+          sceneId: target.id,
+          assetId: target.assetId,
+          path: assets.find((item) => item.id === target.assetId)?.path,
+          at,
+        }
+      : null
     if (targetSceneIdx !== undefined && targetSceneIdx !== index) {
       setPreviewIndex(targetSceneIdx)
     }
-    if (video.current && (targetSceneIdx === undefined || targetSceneIdx === index)) {
+    if (
+      video.current &&
+      video.current.readyState >= 1 &&
+      (targetSceneIdx === undefined || targetSceneIdx === index)
+    ) {
       video.current.currentTime = at
       pendingSeekRef.current = null
     }
@@ -296,7 +383,6 @@ export function VideoEditor({
       if (targetSeconds <= acc + s.durationSeconds || i === scenes.length - 1) {
         const local = Math.max(0, Math.min(s.durationSeconds, targetSeconds - acc))
         const targetTime = rounded((s.clip?.start ?? 0) + local)
-        if (voiceAudioRef.current) voiceAudioRef.current.currentTime = Math.max(0, targetSeconds)
         jump(targetTime, i)
         return
       }
@@ -305,9 +391,7 @@ export function VideoEditor({
   }
 
   const pickScene = (i: number) => {
-    play(false)
-    pendingSeekRef.current = null
-    setPreviewIndex(i)
+    jump(scenes[i]?.clip?.start ?? 0, i)
   }
 
   const handlePlatformChange = (nextPlatform: MediaProjectPlatform) => {
@@ -472,24 +556,74 @@ export function VideoEditor({
     .filter(Boolean)
     .join('。')
 
+  const { outputs, unassigned, recentTasks } = useMemo(() => {
+    const outputs = new Map<string, MediaRenderTask>()
+    const unassigned = new Set<MediaRenderTask>()
+    for (const task of tasks) {
+      if (task.status !== 'succeeded' || task.projectId !== p.id || task.workspacePath !== root)
+        continue
+      const version = versions.find((v) => v.id === task.versionId)
+      // A promoted head or shifted legacy entry can reuse the same position.
+      if (
+        !version ||
+        !task.versionLabel ||
+        ((version.id === CURRENT_VERSION_ID || /^legacy-v-\d+$/.test(version.id)) &&
+          task.versionLabel !== version.label)
+      ) {
+        unassigned.add(task)
+        continue
+      }
+      const previous = outputs.get(version.id)
+      if (!previous || task.updatedAt > previous.updatedAt) outputs.set(version.id, task)
+    }
+    // Keep the usual four entries plus older outputs with no version-row link.
+    const recentTasks = tasks.filter((task, i) => i < 4 || unassigned.has(task))
+    return { outputs, unassigned, recentTasks }
+  }, [tasks, versions, root, p.id])
+
+  const ledgerIssue = !ledger ? '正在读取成片任务…' : ledger.error
+  const historyNotice = unassigned.size
+    ? '有历史成片，但无法确认属于该版本，可在编辑控制的最近导出记录中查看'
+    : undefined
   const renderActive = tasks.some((t) => t.status === 'running' || t.status === 'queued')
   useEffect(() => {
+    if (!isActiveTab) {
+      setLedger(null)
+      return
+    }
     let active = true
+    let timer: ReturnType<typeof setTimeout>
     const load = async () => {
       try {
         const result = await window.cclinkStudio.mediaRender.listTasks(root, p.id)
-        if (active && result.success) setTasks(result.tasks)
-      } catch {
-        if (active) info('无法读取成片任务，请重新打开工程')
+        if (!active) return
+        if (!result.success) throw new Error(result.error.message)
+        setLedger({ tasks: result.tasks })
+        if (result.tasks.some((t) => t.status === 'running' || t.status === 'queued'))
+          timer = setTimeout(load, 1200)
+      } catch (error) {
+        if (active)
+          setLedger({
+            tasks: [],
+            error: '成片任务读取失败，' + (error instanceof Error ? error.message : String(error)),
+          })
       }
     }
     void load()
-    const interval = renderActive ? setInterval(() => void load(), 1200) : undefined
     return () => {
       active = false
-      clearInterval(interval)
+      clearTimeout(timer)
     }
-  }, [root, p.id, renderActive])
+  }, [root, p.id, readAttempt, isActiveTab])
+
+  const refreshTasks = (created?: MediaRenderTask) => {
+    setLedger((previous) =>
+      created && previous && !previous.error
+        ? { tasks: [created, ...previous.tasks.filter((t) => t.id !== created.id)] }
+        : null,
+    )
+    setReadAttempt((attempt) => attempt + 1)
+  }
 
   const retry = async (task: MediaRenderTask) => {
     if (!window.confirm('用当前已保存的工程重新导出到 ' + task.outputPath + '？')) return
@@ -497,7 +631,7 @@ export function VideoEditor({
     try {
       const result = await window.cclinkStudio.mediaRender.retryTask(root, task.id)
       if (!result.success) throw Error(result.error.message)
-      setTasks((prev) => [result.task, ...prev.filter((t) => t.id !== result.task.id)])
+      refreshTasks(result.task)
       info('')
     } catch (e) {
       info(e instanceof Error ? e.message : String(e))
@@ -533,10 +667,10 @@ export function VideoEditor({
         projectRevision: exportRevision,
         outputPath,
         ...(exportRatio ? { aspectRatio: exportRatio } : {}),
-        ...(versionId !== CURRENT_VERSION_ID ? { versionId } : {}),
+        versionId,
       })
       if (!result.success) throw new Error(ratio + ' ' + result.error.message)
-      setTasks((prev) => [result.task, ...prev.filter((t) => t.id !== result.task.id)])
+      refreshTasks(result.task)
       setPreflightOpen(false)
       setControlsOpen(true)
       info('已提交导出任务，进度可在左栏「编辑控制」查看')
@@ -547,9 +681,42 @@ export function VideoEditor({
     }
   }
 
+  const togglePlayback = () => {
+    if (
+      !playing &&
+      scene &&
+      video.current &&
+      video.current.currentTime >= clip.start + scene.durationSeconds - 0.03
+    ) {
+      seek(clip.start)
+      video.current.currentTime = clip.start
+    }
+    play(!playing)
+  }
+
   const next = () => {
-    if (index + 1 < scenes.length) setPreviewIndex(index + 1)
-    else {
+    pendingSeekRef.current = null
+    const following = scenes[index + 1]
+    if (following) {
+      const at = following.clip?.start ?? 0
+      // Contiguous cuts in one source need no pause, seek or new play request.
+      if (
+        video.current &&
+        !video.current.paused &&
+        following.assetId === asset?.id &&
+        Math.abs(at - (clip.start + scene.durationSeconds)) < 0.00001
+      ) {
+        pendingSeekRef.current = {
+          sceneId: following.id,
+          assetId: following.assetId,
+          path: asset?.path,
+          at,
+          continuous: true,
+        }
+      }
+      seek(at)
+      setPreviewIndex(index + 1)
+    } else {
       play(false)
       video.current?.pause()
     }
@@ -563,7 +730,6 @@ export function VideoEditor({
       if (!v.paused) {
         seek(v.currentTime)
         if (v.currentTime >= clip.start + scene.durationSeconds) {
-          v.pause()
           next()
           return
         }
@@ -574,34 +740,30 @@ export function VideoEditor({
     return () => v.cancelVideoFrameCallback(id)
   }, [playing, index, clip.start, scene?.durationSeconds, view?.url])
 
-  useEffect(() => {
-    const target = pendingSeekRef.current ?? clip.start
+  useLayoutEffect(() => {
+    const pending = pendingForScene()
+    const target = pending?.at ?? clip.start
     seek(target)
     const player = video.current
     if (player && player.readyState >= 1) {
-      player.currentTime = target
+      if (!pending?.continuous) player.currentTime = target
       pendingSeekRef.current = null
-    } else if (!player || asset?.kind === 'image') {
+    } else if (!pending || (asset?.kind !== 'video' && view?.url)) {
       pendingSeekRef.current = null
     }
-  }, [index, clip.start, view?.url, asset?.kind])
+  }, [index, scene?.id, clip.start, view?.url, asset?.id, asset?.path, asset?.kind])
+
+  const requestVideoPlay = (player: HTMLVideoElement) => {
+    player.muted = voiceTrackMuted || Boolean(clip.audioMuted) || Boolean(speech?.url)
+    if (!player.paused || player.readyState < 1 || player.error) return
+    void player.play().catch((err: unknown) => {
+      if (video.current === player && !(err instanceof DOMException && err.name === 'AbortError'))
+        play(false)
+    })
+  }
 
   useEffect(() => {
-    const audioEl = voiceAudioRef.current
-    if (!audioEl) return
-    audioEl.muted = voiceTrackMuted
-    if (!playing) {
-      audioEl.pause()
-      return
-    }
-    if (Math.abs(audioEl.currentTime - globalTime) > 0.35) {
-      audioEl.currentTime = Math.max(0, globalTime)
-    }
-    void audioEl.play().catch(() => undefined)
-  }, [playing, voiceTrackMuted, speech?.url])
-
-  useEffect(() => {
-    if (!playing) {
+    if (!playing || !isActiveTab) {
       video.current?.pause()
       return
     }
@@ -614,19 +776,10 @@ export function VideoEditor({
       const timer = setTimeout(next, scene.durationSeconds * 1000)
       return () => clearTimeout(timer)
     }
-    const player = video.current
-    if (player) {
-      player.muted = voiceTrackMuted || Boolean(clip.audioMuted) || Boolean(speech?.url)
-      if (player.readyState >= 1) {
-        if (player.currentTime >= clip.start + scene.durationSeconds - 0.03)
-          player.currentTime = clip.start
-        void player.play().catch((err: unknown) => {
-          if (!(err instanceof DOMException && err.name === 'AbortError')) play(false)
-        })
-      }
-    }
+    if (video.current) requestVideoPlay(video.current)
   }, [
     playing,
+    isActiveTab,
     view?.url,
     index,
     asset?.id,
@@ -691,9 +844,13 @@ export function VideoEditor({
   const running = tasks.find((t) => t.status === 'running' || t.status === 'queued')
   const unassignedCount = scenes.filter((s) => !s.assetId).length
   const totalReviewTimes = scenes.reduce((sum, s) => sum + review(s).length, 0)
-  const bgmAsset = assets.find((a) => a.id === p.renderSettings?.musicAssetId)
   const hasBgm = Boolean(options.ambient || bgmAsset)
-  const bgmLabel = options.ambient ? '轻拨弦 · 本地合成' : (bgmAsset?.fileName ?? '')
+  const bgmLabel = bgmAsset?.fileName ?? ''
+  const bgmNotice = bgmMissing
+    ? '配乐文件缺失，请重新关联素材'
+    : !bgmAsset && options.ambient
+      ? '合成配乐仅在导出时生成，预览无声'
+      : music?.error || bgmError
 
   const activeControlsCount = [framingMode, compareOriginal, safe, showDiffBar, hasBgm].filter(
     Boolean,
@@ -708,12 +865,13 @@ export function VideoEditor({
         const tag = (e.target as HTMLElement | null)?.tagName
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return
         e.preventDefault()
-        play((prev) => !prev)
+        togglePlayback()
       }}
     >
       {speech?.url && (
         <audio ref={voiceAudioRef} src={speech.url} preload="auto" style={{ display: 'none' }} />
       )}
+      {music?.url && <audio ref={bgmAudioRef} src={music.url} preload="auto" hidden />}
       {isActiveTab &&
         rail(
           <fieldset disabled={disabled} className="video-rail-v2">
@@ -738,6 +896,10 @@ export function VideoEditor({
                       p.renderSettings?.musicAssetId === a.id ||
                       a.path === p.source.path
                     const absent = missing.includes(a.id)
+                    const target = videoFileTarget(root, a.path, {
+                      label: '在 Finder 中显示素材',
+                      disabledReason: absent ? '素材缺失，请先重连' : undefined,
+                    })
                     const videoIdx =
                       a.kind === 'video' ? videoAssets.findIndex((v) => v.id === a.id) : -1
                     const badge =
@@ -747,15 +909,13 @@ export function VideoEditor({
                           ? '♪'
                           : '图'
                     return (
-                      <div className="video-asset-row" key={a.id}>
+                      <div className="video-asset-row" key={a.id} {...videoFileMenu(target)}>
                         <span className={`video-asset-badge kind-${a.kind}`}>{badge}</span>
                         <button
                           type="button"
                           className="video-resource-file"
                           title={a.path}
-                          onClick={() =>
-                            absent ? void material(a) : void window.cclinkStudio.fs.openPath(a.path)
-                          }
+                          onClick={() => (absent ? void material(a) : void openVideoFile(target))}
                         >
                           {a.fileName}
                           <small>
@@ -766,6 +926,7 @@ export function VideoEditor({
                                 : '已归档'}
                           </small>
                         </button>
+                        <FinderButton target={target} />
                         {!absent && a.kind !== 'audio' && scenes.length < 100 && (
                           <button
                             type="button"
@@ -866,12 +1027,36 @@ export function VideoEditor({
                   ＋ 派生
                 </button>
               </div>
+              {(ledgerIssue || historyNotice) && (
+                <small className="video-rail-empty" role={ledger?.error ? 'alert' : 'status'}>
+                  {ledgerIssue || historyNotice}
+                  {ledger?.error && (
+                    <button type="button" className="video-mini-btn" onClick={() => refreshTasks()}>
+                      重新读取成片任务
+                    </button>
+                  )}
+                </small>
+              )}
               <div className="video-version-list">
                 {versions.map((ver) => {
                   const isCurrentTab = ver.id === slice.id
+                  const output = outputs.get(ver.id)
+                  const target = output
+                    ? outputTarget(root, output.outputPath)
+                    : videoFileTarget(
+                        root,
+                        directory,
+                        {
+                          label: '在 Finder 中打开工程目录',
+                          disabledReason: ledgerIssue,
+                          missingMessage: '工程目录已删除或移动',
+                        },
+                        'directory',
+                      )
                   return (
                     <div
                       key={ver.id}
+                      {...videoFileMenu(target)}
                       className={`video-version-row ${isCurrentTab ? 'active' : ''}`}
                     >
                       <button
@@ -891,6 +1076,11 @@ export function VideoEditor({
                           {ver.aspectRatio} · {ver.durationSeconds}s
                         </span>
                       </button>
+                      <OutputButton
+                        target={target}
+                        unavailable={ledgerIssue || historyNotice || '该版本尚未导出成片'}
+                      />
+                      <FinderButton target={target} />
                       <button
                         type="button"
                         className="video-icon-btn"
@@ -1088,7 +1278,7 @@ export function VideoEditor({
                   {tasks.length > 0 && (
                     <div className="video-control-tasks">
                       <small>最近导出记录</small>
-                      {tasks.slice(0, 4).map((t) => (
+                      {recentTasks.map((t) => (
                         <div key={t.id} className="video-task-item">
                           <button
                             type="button"
@@ -1096,7 +1286,7 @@ export function VideoEditor({
                             title={t.errorMessage ?? t.outputPath}
                             onClick={() =>
                               t.status === 'succeeded'
-                                ? void window.cclinkStudio.fs.openPath(t.outputPath)
+                                ? void openVideoFile(outputTarget(root, t.outputPath))
                                 : info(t.errorMessage ?? '正在生成成片')
                             }
                           >
@@ -1430,7 +1620,7 @@ export function VideoEditor({
               )
             }}
             onPreviewScene={(sceneIdx) => {
-              setPreviewIndex(sceneIdx)
+              pickScene(sceneIdx)
               setViewMode('video')
             }}
             onJumpReading={(at) => {
@@ -1520,17 +1710,9 @@ export function VideoEditor({
                             e.currentTarget.videoWidth / e.currentTarget.videoHeight,
                           )
                         }
-                        const target = pendingSeekRef.current ?? clip.start
-                        e.currentTarget.currentTime = target
+                        e.currentTarget.currentTime = pendingForScene()?.at ?? clip.start
                         pendingSeekRef.current = null
-                        if (playing) {
-                          e.currentTarget.muted =
-                            voiceTrackMuted || Boolean(clip.audioMuted) || Boolean(speech?.url)
-                          void e.currentTarget.play().catch((err: unknown) => {
-                            if (!(err instanceof DOMException && err.name === 'AbortError'))
-                              play(false)
-                          })
-                        }
+                        if (playing && isActiveTab) requestVideoPlay(e.currentTarget)
                         const realDuration = rounded(e.currentTarget.duration)
                         if (
                           asset?.kind === 'video' &&
@@ -1580,15 +1762,37 @@ export function VideoEditor({
                           )
                         }
                       }}
+                      onPlaying={(e) => {
+                        const player = e.currentTarget
+                        if (
+                          !playing ||
+                          !isActiveTab ||
+                          player !== video.current ||
+                          player.paused ||
+                          player.error ||
+                          player.readyState < 3
+                        )
+                          return
+                        seek(player.currentTime)
+                        setPlayingUrl(view.url)
+                      }}
+                      onWaiting={() => setPlayingUrl(undefined)}
+                      onPause={() => setPlayingUrl(undefined)}
+                      onEmptied={() => setPlayingUrl(undefined)}
                       onTimeUpdate={(e) => {
                         const time = e.currentTarget.currentTime
                         seek(time)
                         if (playing && scene && time >= clip.start + scene.durationSeconds) next()
                       }}
                       onEnded={() => {
+                        setPlayingUrl(undefined)
                         if (playing) next()
                       }}
-                      onError={() => info('视频解码失败，请检查原文件或转码为 MP4')}
+                      onError={() => {
+                        setPlayingUrl(undefined)
+                        play(false)
+                        info('视频解码失败，请检查原文件或转码为 MP4')
+                      }}
                     />
                   )}
                   {options.frame &&
@@ -1637,7 +1841,7 @@ export function VideoEditor({
               )}
             </div>
 
-            {/* 下方完整多轨时间轴（大纲章节 + V1 视频 + T1 字幕 + A1 原声/旁白波形 + A2 配乐避让波形） */}
+            {/* 下方完整多轨时间轴（大纲章节 + V1 视频 + T1 字幕 + A1 原声/旁白波形 + A2 配乐波形） */}
             <VideoTimelineTracks
               scenes={scenes}
               assets={assets}
@@ -1649,10 +1853,15 @@ export function VideoEditor({
               hasNarrationAudio={Boolean(voice)}
               hasBgm={hasBgm}
               bgmLabel={bgmLabel}
+              bgmNotice={bgmNotice}
+              bgmTarget={videoFileTarget(root, bgmAsset?.path ?? '', {
+                label: '在 Finder 中显示配乐',
+                disabledReason: !bgmAsset ? '无配乐文件' : bgmMissing ? '配乐文件缺失' : undefined,
+              })}
               voiceMuted={voiceTrackMuted}
               bgmMuted={bgmTrackMuted}
               reviewCountForScene={(s) => review(s).length}
-              onTogglePlay={() => play(!playing)}
+              onTogglePlay={togglePlayback}
               onSeekGlobal={seekGlobal}
               onSelectScene={pickScene}
               onToggleLock={() => editScene({ clip: { ...clip, locked: !clip.locked } }, true)}
@@ -2002,7 +2211,13 @@ export function VideoEditor({
                 {voice && speech?.url && (
                   <div className="vid-audio-preview">
                     <span>本地旁白试听</span>
-                    <audio aria-label="旁白试听" controls preload="metadata" src={speech.url} />
+                    <audio
+                      ref={audition}
+                      aria-label="旁白试听"
+                      controls
+                      preload="metadata"
+                      src={speech.url}
+                    />
                   </div>
                 )}
               </section>
@@ -2049,7 +2264,10 @@ export function VideoEditor({
           <h3>{shortPath(root, directory)}</h3>
           <p>video-project.json · 修订 {p.revision}</p>
           <p>素材/（已归档 {assets.filter((a) => a.storage !== 'reference').length} 项）</p>
-          <p>成片/ · 已导出 {tasks.filter((t) => t.status === 'succeeded').length} 个文件</p>
+          <p>
+            成片/ ·{' '}
+            {ledgerIssue || `已导出 ${tasks.filter((t) => t.status === 'succeeded').length} 个文件`}
+          </p>
           <div className="video-controls">
             <button type="button" onClick={() => void window.cclinkStudio.fs.openPath(directory)}>
               在 Finder 中打开

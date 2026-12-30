@@ -75,3 +75,20 @@ export async function selectHosting(page, target, service = '后台任务') {
       .getByRole('button', { name: service, exact: true })
       .click()
 }
+
+export async function openProjectApps(page) {
+  const manager = page.locator('.project-apps')
+  if (await manager.isVisible()) return
+  await page
+    .locator('.project-strip-item.active[data-project-path]')
+    .first()
+    .click({ button: 'right' })
+  await page.getByText('项目设置', { exact: true }).last().click()
+  const settings = page.locator('.workspace-settings-form')
+  const manage = settings.getByText('管理应用', { exact: true })
+  await manage.waitFor({ state: 'attached' })
+  const collapsed = settings.locator('details.project-app-choice:not([open]) summary')
+  if (await collapsed.count()) await collapsed.click()
+  await manage.click()
+  await manager.waitFor()
+}

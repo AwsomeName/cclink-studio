@@ -160,10 +160,10 @@ it('keeps the left target through pointerdown and click on the right conversatio
   }
   expect(capture).toHaveBeenCalledExactlyOnceWith('file')
   expect(captured[0]).toBe(host.querySelector('[data-group-side=left] .workbench-content'))
-  expect(document.activeElement).toBe(session.input.textareaRef.current)
+  expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   expect(useTabStore.getState().activeTabId).toBe('file')
   await act(async () => {
-    session.input.textareaRef.current!.dispatchEvent(
+    session.input.textareaRef.current!.element.dispatchEvent(
       new MouseEvent('pointerdown', { bubbles: true }),
     )
   })

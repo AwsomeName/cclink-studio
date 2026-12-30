@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildAgentSendPayload } from './payload'
 import { createAgentConversationState } from './conversation-state'
 import {
+  type AgentConversationCollection,
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
@@ -237,4 +238,33 @@ describe('Bot dispatch records', () => {
     const restored = normalizeConversationSnapshot(snapshotWith('thread-1'))!
     expect(restored.conversations['thread-1'].messages[0].rawText).toBe(dispatch)
   })
+})
+
+it('keeps a legacy global terminal selection mounted across two saves without persisting text', () => {
+  const id = 'agent-global'
+  const item = {
+    id: 't',
+    kind: 'terminal' as const,
+    label: 'shell',
+    ref: { type: 'terminal' as const, selectedText: 'selected', tabId: 'terminal-1' },
+  }
+  const chat = createAgentConversationState(id, {
+    workspaceRef: { kind: 'global' },
+    input: 'private',
+    mountedResources: [item],
+  })
+  let state: AgentConversationCollection = {
+    conversations: { [id]: chat },
+    conversationOrder: [id],
+    activeConversationId: id,
+  }
+  for (let i = 0; i < 2; i++) {
+    const snapshot = buildAgentConversationWorkspaceSnapshot(state, null)
+    expect(snapshot.conversations[id].input).toBe('')
+    state = normalizeConversationSnapshot(JSON.parse(JSON.stringify(snapshot)))!
+    const restored = state.conversations[id]
+    expect(restored.input).toBe('')
+    expect(restored.mountedResources).toEqual([item])
+    expect(buildAgentSendPayload('send', restored).resources).toEqual([item])
+  }
 })

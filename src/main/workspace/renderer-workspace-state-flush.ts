@@ -36,6 +36,8 @@ export class RendererWorkspaceStateFlushCoordinator {
   private preloadFailed = false
   /** From the last flush: an unsaved tab holds a My Space file (undefined when never told). */
   personalSpaceDirty: boolean | undefined
+  /** What the last failed flush could not save, in user-facing words. */
+  failureDetail: string | undefined
 
   constructor(
     private readonly mainWindow: BrowserWindow,
@@ -55,6 +57,8 @@ export class RendererWorkspaceStateFlushCoordinator {
         if (!acknowledgement) return
         if (acknowledgement.personalSpaceDirty !== undefined)
           this.personalSpaceDirty = acknowledgement.personalSpaceDirty
+        if (this.pending.has(acknowledgement.requestId))
+          this.failureDetail = acknowledgement.failureDetail
         this.installReadiness.get(acknowledgement.requestId)?.(acknowledgement)
         this.pending.get(acknowledgement.requestId)?.(
           acknowledgement.closeDecision ??
@@ -73,7 +77,8 @@ export class RendererWorkspaceStateFlushCoordinator {
     this.mainWindow.on('close', this.handleWindowClose)
   }
 
-  requestFlush(quitting = false): Promise<RendererWorkspaceFlushOutcome> {
+  requestFlush(quitting = false, timeoutMs?: number): Promise<RendererWorkspaceFlushOutcome> {
+    this.failureDetail = undefined
     if (this.mainWindow.isDestroyed() || this.mainWindow.webContents.isDestroyed()) {
       return Promise.resolve('unavailable')
     }
@@ -89,7 +94,10 @@ export class RendererWorkspaceStateFlushCoordinator {
         resolve(outcome)
       }
       const startTimer = () =>
-        setTimeout(() => finish('timeout'), this.options.timeoutMs ?? RENDERER_FLUSH_TIMEOUT_MS)
+        setTimeout(
+          () => finish('timeout'),
+          timeoutMs ?? this.options.timeoutMs ?? RENDERER_FLUSH_TIMEOUT_MS,
+        )
       let timeout = startTimer()
       this.pending.set(requestId, (outcome) => {
         if (outcome === 'asking' || outcome === 'continue') {
@@ -194,11 +202,12 @@ export class RendererWorkspaceStateFlushCoordinator {
               ? '有会话没存上，尚未关闭窗口。'
               : '草稿或工作现场保存失败，尚未关闭窗口。',
           detail:
-            outcome === 'agent_conversations_too_large'
+            (this.failureDetail ? `${this.failureDetail}\n\n` : '') +
+            (outcome === 'agent_conversations_too_large'
               ? '请先在会话面板点“重试保存”后再关闭。直接关闭会丢失这些会话的最新内容。'
               : outcome === 'timeout'
                 ? '保存尚未在规定时间内完成。可以继续编辑或重试；直接关闭可能丢失最新修改。'
-                : '请继续编辑并保存文件、另存为，或修复存储问题后重试。直接关闭可能丢失最新修改。',
+                : '请继续编辑并保存文件、另存为，或修复存储问题后重试。直接关闭可能丢失最新修改。'),
           buttons: ['继续编辑', '重试保存', '放弃未保存内容并关闭'],
           defaultId: 0,
           cancelId: 0,

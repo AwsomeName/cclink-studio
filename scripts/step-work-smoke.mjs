@@ -61,6 +61,7 @@ try {
   await writeFile(
     join(s.profile, 'settings.json'),
     JSON.stringify({
+      browserAutomationMode: 'legacy-cdp',
       componentSetupPageSeenVersion: 99,
       lastWorkspacePath: project,
       recentWorkspacePaths: [project],
@@ -245,9 +246,7 @@ try {
       await tab('右镜腿').click()
       await check('右镜腿')
       const code = 'return base.fuse(makeBox([-1,-1,19],[1,1,22]))'
-      const field = page
-        .locator('textarea.agent-input:visible, textarea.agent-start-input:visible')
-        .first()
+      const field = page.locator('.agent-input:visible, textarea.agent-start-input:visible').first()
       await field.fill(
         '仅对本次临时测试工作副本调用一次 cad_run_script，partDir 用短工作指定可写目录，brief 为顶部凸台，code 严格使用 ' +
           code +

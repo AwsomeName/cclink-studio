@@ -628,7 +628,7 @@ describe('agy in an ordinary chat', () => {
       model: 'gemini-4-neon',
       categories: [],
       autoCompactThreshold: null,
-      isAutoCompactEnabled: false,
+      isAutoCompactEnabled: null,
     })
   })
 })

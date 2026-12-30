@@ -1,3 +1,4 @@
+import { composerHandleOf } from './composer-handle'
 import { useCallback, useMemo, useRef, type KeyboardEvent } from 'react'
 import { parseProductMessage } from '@shared/message-parts'
 import type { AgentMessage } from '../../types'
@@ -61,7 +62,7 @@ export function useComposerHistory({
   messages: AgentMessage[]
   value: string
   onValueChange: (value: string) => void
-}): (event: KeyboardEvent<HTMLTextAreaElement>) => boolean {
+}): (event: KeyboardEvent<HTMLDivElement>) => boolean {
   const entries = useMemo(() => collectComposerHistory(messages), [messages])
   const revision = `${conversationId}:${entries.length}:${messages.findLast((message) => message.role === 'user')?.id ?? ''}`
   const stateRef = useRef<{
@@ -83,7 +84,7 @@ export function useComposerHistory({
   }
 
   return useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    (event: KeyboardEvent<HTMLDivElement>): boolean => {
       if (
         (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') ||
         event.altKey ||
@@ -94,16 +95,14 @@ export function useComposerHistory({
         return false
       }
 
+      const origin = composerHandleOf(event.currentTarget)
+      if (!origin) return false
       const navigation = stateRef.current.navigation
       const isBrowsing = navigation.index !== null
       if (
         event.key === 'ArrowUp' &&
         !isBrowsing &&
-        !canStartComposerHistory(
-          value,
-          event.currentTarget.selectionStart,
-          event.currentTarget.selectionEnd,
-        )
+        !canStartComposerHistory(value, origin.selectionStart, origin.selectionEnd)
       ) {
         return false
       }
@@ -119,12 +118,7 @@ export function useComposerHistory({
 
       event.preventDefault()
       stateRef.current.navigation = result.navigation
-      const origin = event.currentTarget
-      // Assigning a different textarea value already puts the caret at its end.
-      // Handle identical entries now, before the user can make a new selection.
-      if (origin.value === result.value) {
-        origin.setSelectionRange(result.value.length, result.value.length)
-      }
+      origin.recall(result.value)
       onValueChange(result.value)
       return true
     },

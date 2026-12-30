@@ -161,7 +161,7 @@ it('keeps the right cloud pane subscribed and polling when focus moves to the le
   }
 })
 
-it('merges registered and discovered paths, opens without writing, and exposes errors and one menu target', async () => {
+it('keeps 250 discovered files and old apps out of single-line rows, shares actions and pins an open page', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useWorkspaceStore.getState()
@@ -170,12 +170,14 @@ it('merges registered and discovered paths, opens without writing, and exposes e
   const app = createRoot(host)
   const request = vi.fn(async (_root: string, { action }: { action: string }) =>
     action === 'scan'
-      ? { paths: ['a.html', 'b.html'] }
-      : {
-          entries: [{ kind: 'html', path: 'a.html', id: 'one', name: '页面' }],
-          missing: [],
-          revision: null,
-        },
+      ? { paths: Array.from({ length: 250 }, (_, i) => i + '/b.html') }
+      : action === 'registerHtml'
+        ? { entries: [{ kind: 'html', path: 'b.html', id: 'two' }], missing: [], revision: 'next' }
+        : {
+            entries: [{ kind: 'html', path: 'a.html', id: 'one', name: '页面' }],
+            missing: [],
+            revision: null,
+          },
   )
   const resolveLocalFile = vi.fn(async (path: string) => ({
     path,
@@ -199,22 +201,48 @@ it('merges registered and discovered paths, opens without writing, and exposes e
       generation: 35,
       committing: false,
     })
+    useTabStore.setState({ tabs: [], activeTabId: null })
     await act(async () => app.render(<FrontendSidebar root="/one" />))
-    expect(
-      [...host.querySelectorAll('.hosting-item')].map((b) => b.getAttribute('aria-label')),
-    ).toEqual(['面板', '页面', 'b.html'])
-    expect(host.textContent?.match(/＋ 添加/g)).toHaveLength(1)
-    expect(host.textContent).toContain('签名无效')
-    expect(host.textContent).toContain('已跳过 2')
+    expect([...host.querySelectorAll('.hosting-item')].map((b) => b.textContent)).toEqual(['页面'])
+    expect(host.textContent).not.toMatch(/面板|签名无效|已跳过|新建自定义应用/)
+    const open = (type: 'browser' | 'editor') =>
+      act(async () => {
+        useTabStore.getState().openTab({
+          type,
+          title: 'b',
+          filePath: '/one/b.html',
+          workspaceRef: localWorkspaceRef('/one'),
+          icon: '',
+        })
+      })
+    await open('browser')
+    await open('editor')
     const row = host.querySelector<HTMLButtonElement>('[aria-label="b.html"]')!
-    await act(async () => row.click())
-    expect(resolveLocalFile).toHaveBeenCalledWith('/one/b.html', 'identity')
-    expect(request.mock.calls.map(([, input]) => input.action)).toEqual(['list', 'scan'])
+    expect(row.getAttribute('aria-pressed')).toBe('true')
+    expect(row.title).toBe('b.html')
+    expect(row.textContent).toBe('b.html')
+    expect(host.querySelectorAll('.hosting-item')).toHaveLength(2)
+    expect(row.querySelector('small,em')).toBeNull()
+    expect(request.mock.calls.map(([, input]) => input.action)).toEqual(['list'])
     host.querySelector<HTMLButtonElement>('[aria-label="更多操作 b.html"]')!.click()
     const target = useContextMenuStore.getState().target
     expect(target?.kind).toBe('frontend-page')
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
     expect(useContextMenuStore.getState().target).toEqual(target)
+    await act(async () => {
+      for (const tab of useTabStore.getState().tabs) useTabStore.getState().closeTab(tab.id)
+    })
+    expect(host.textContent).not.toContain('b.html')
+    expect(request).toHaveBeenCalledTimes(1)
+    await open('browser')
+    await act(async () => host.querySelector<HTMLButtonElement>('.frontend-pin')!.click())
+    expect(request).toHaveBeenCalledWith('/one', {
+      action: 'registerHtml',
+      paths: ['b.html'],
+      revision: null,
+    })
+    expect(host.querySelector('.frontend-pin')).toBeNull()
+    expect(host.querySelectorAll('[aria-label="b.html"]')).toHaveLength(1)
   } finally {
     useContextMenuStore.getState().hide()
     await act(async () => app.unmount())

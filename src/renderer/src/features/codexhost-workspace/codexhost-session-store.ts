@@ -1,3 +1,16 @@
+import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
+import {
+  leaveRemoteBinding,
+  boundTabFor,
+  remoteDispatchGuard,
+  editableRemoteText,
+  boundMessage,
+} from '../agent-conversations/bound-tab-context'
+import {
+  captureBindingDeletion,
+  ordinaryRemoteFilter,
+  remoteScopes,
+} from '../promotion/remote-binding'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import {
   submissionPreview,
@@ -7,7 +20,9 @@ import {
   type ConversationDraft as Draft,
   type SubmissionPreview,
 } from '../agent-conversations/conversation-submission'
-import { resolveAgentMessageText } from '../agent-conversations/payload'
+import { remoteReferenceError, isSelection } from '../agent-conversations/payload'
+import { migrateSelections } from '../agent-composer/insert-composer-reference'
+import { inlineTerminalGrants } from '../agent-composer/inline-terminal-grants'
 import { messageSummary } from '@shared/message-parts'
 import {
   cancelImageImport,
@@ -51,6 +66,7 @@ import {
   terminalMountKeys,
   type TerminalQueueMessage,
 } from '../agent-conversations/conversation-queue'
+import type { SessionIssue } from '../agent-conversations/session-groups'
 import type { AgentMountedResource } from '../../types'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
@@ -67,6 +83,7 @@ import type {
   CodexHostLinkState,
   CodexHostSessionSummary,
   CodexHostSessionView,
+  CodexHostInterruptReason,
   CodexHostTurnState,
   CodexHostWorkspaceSessions,
 } from '@shared/codexhost-session'
@@ -131,6 +148,7 @@ export interface CodexHostSessionActivity {
   epoch?: string
   turnId?: string
   state?: CodexHostTurnState
+  interruptReason?: CodexHostInterruptReason
   waiting: boolean
   preview: string
   /** Start of the newest turn seen with a user message; orders the session lists. */
@@ -150,6 +168,14 @@ export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 /** Unsent input and terminal mounts of one session, or of the workspace's new session. */
 export const codexHostDraftKey = (ref: RemoteWorkspaceRef, sessionId: string | null): string =>
   sessionId ?? 'new:' + workspaceRefKey(ref)
+
+export function codexHostSideDraftKey(ref: RemoteWorkspaceRef, id: string | null) {
+  const draft = codexHostDraftKey(ref, id)
+  const binding = !id ? boundTabFor('')?.remote : undefined
+  return binding && sameWorkspaceIdentity(binding.ref, ref)
+    ? draft + ':bound:' + binding.key
+    : draft
+}
 
 export interface PendingHostHarness {
   model?: string
@@ -235,13 +261,19 @@ interface CodexHostSessionState {
   loadWorkspace(ref: RemoteWorkspaceRef, listOnly?: boolean): Promise<void>
   /** Older sessions of that computer, one page at a time. */
   loadMore(ref: RemoteWorkspaceRef): Promise<void>
-  select(ref: RemoteWorkspaceRef, sessionId: string | null, afterSend?: boolean): void
+  select(
+    ref: RemoteWorkspaceRef,
+    sessionId: string | null,
+    afterSend?: boolean,
+    source?: 'verified' | 'fallback',
+  ): void
   localSends: Record<string, LocalSend[]>
   trackLocalSend(sessionId: string, text: string): () => void
   submitDraft(
     key: string,
     draft: Draft,
     imageScope: string,
+    wireContent?: string,
   ): {
     terminalMounts: string[]
     accept(sessionId: string, turnId: string, workspaceKey?: string): void
@@ -348,10 +380,10 @@ function removeLocalSend(key: string, entry: LocalSend) {
   })
 }
 
-function matchesLocalSend(entry: LocalSend, item: CodexHostItemView) {
+function matchesLocalSend(entry: LocalSend, item: CodexHostItemView, view: CodexHostSessionView) {
   return (
     item.kind === 'user' &&
-    item.text === entry.text &&
+    (item.text === entry.text || visibleHostText(view, item.text) === entry.text) &&
     (entry.images === undefined || entry.images === (item.images ?? 0))
   )
 }
@@ -404,10 +436,7 @@ const requestKey = (
 const withTerminals = (terminalMounts: string[]) =>
   terminalMounts.length ? { terminalMounts } : {}
 
-// Queues retain only identifiers. A fixed selection never acts as a PTY grant.
-const referenceKey = (item: AgentMountedResource) =>
-  item.ref.selectedText !== undefined ? item.id : item.ref.terminalMount
-
+const referenceKey = (item: AgentMountedResource) => item.ref.terminalMount
 export function terminalReferenceKeys(items: AgentMountedResource[] = []) {
   return items.flatMap((item) => referenceKey(item) ?? [])
 }
@@ -417,20 +446,12 @@ export function allowedTerminalMounts(key: string, submitted: string[] = []) {
   return current.filter((item) => submitted.includes(referenceKey(item) ?? ''))
 }
 
-export function terminalInput(items: AgentMountedResource[]) {
-  const terminalSelections = items.flatMap((item) =>
-    item.ref.selectedText ? [item.ref.selectedText] : [],
-  )
-  return {
-    ...withTerminals(terminalMountKeys(items)),
-    ...(terminalSelections.length ? { terminalSelections } : {}),
-  }
-}
-
 export function hostDraftText(draft: Draft, mounted: AgentMountedResource[] = []) {
-  return mounted.some((item) => item.ref.selectedText)
-    ? resolveAgentMessageText(draft.text, mounted, draft.images)
-    : draft.text.trim()
+  return migrateSelections(
+    draft.text,
+    mounted,
+    mounted.find((r) => r.ref.workspaceKey)?.ref.workspaceKey ?? null,
+  ).input.trim()
 }
 
 /** Bind only the first queued item to a turn. A later BUSY reply must not retarget it. */
@@ -443,6 +464,7 @@ export function enqueueCodexHostMessage(
   terminalMounts = terminalReferenceKeys(
     useCodexHostSessionStore.getState().terminalMounts[sessionId],
   ),
+  wireContent?: string,
 ): void {
   if (view && view.session.id !== sessionId) throw Error('队列与会话不匹配')
   const state = useCodexHostSessionStore.getState()
@@ -460,14 +482,18 @@ export function enqueueCodexHostMessage(
       ...(!box.items.length
         ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
         : {}),
-      items: insertWaiting(box.items, { ...item, ...withTerminals(terminalMounts) }),
+      items: insertWaiting(box.items, {
+        ...item,
+        ...(wireContent && wireContent !== content && { wireContent }),
+        ...withTerminals(terminalMounts),
+      }),
       ...(state.handoffs[sessionId] ? { pauseReason: HANDOFF_PAUSE } : {}),
     }),
   })
 }
 
 /** Only a matching terminal snapshot can release a replacement. The interrupt RPC is an acknowledgement. */
-export async function stopCodexHost(input: CodexHostStopInput, replace = false) {
+export async function stopCodexHost(input: CodexHostStopInput, replace = false, queuedId?: string) {
   const { sessionId: id, turnId, epoch } = input
   const state = useCodexHostSessionStore.getState()
   const view = state.views[id]
@@ -485,13 +511,13 @@ export async function stopCodexHost(input: CodexHostStopInput, replace = false) 
   const finish = state.beginAction(id, 'stop')
   if (!finish) throw new Error('正在等待上一条操作确认')
   try {
-    await interruptTurn(input, replace)
+    await interruptTurn(input, replace, queuedId)
   } finally {
     finish()
   }
 }
 
-async function interruptTurn(input: CodexHostStopInput, replace: boolean) {
+async function interruptTurn(input: CodexHostStopInput, replace: boolean, queuedId?: string) {
   const { sessionId: id, turnId, epoch, ref } = input
   const store = useCodexHostSessionStore
   const state = store.getState()
@@ -500,25 +526,43 @@ async function interruptTurn(input: CodexHostStopInput, replace: boolean) {
   const draft = state.drafts[id] ?? EMPTY_DRAFT
   const view = state.views[id]
   if (box?.replacement || box?.dispatchId) throw new Error('正在等待上一条操作确认')
-  const message: TerminalQueueMessage | undefined = replace
+  const queued = queuedId ? box?.items.find((item) => item.id === queuedId) : undefined
+  if (queuedId && !queued) throw new Error('排队消息已变化')
+  const message: TerminalQueueMessage | undefined = queued
     ? {
-        ...replacementMessage(hostDraftText(draft, state.terminalMounts[id]), draft.images, turnId),
-        ...withTerminals(terminalReferenceKeys(state.terminalMounts[id])),
+        ...queued,
+        afterCancellation: replacementMessage('', [], turnId).afterCancellation,
       }
-    : undefined
+    : replace
+      ? {
+          ...replacementMessage(
+            hostDraftText(draft, state.terminalMounts[id]),
+            draft.images,
+            turnId,
+          ),
+          ...withTerminals(terminalReferenceKeys(state.terminalMounts[id])),
+        }
+      : undefined
   if (message) {
-    if (queueFull(box?.items)) throw new Error(QUEUE_FULL)
+    if (!queued && queueFull(box?.items)) throw new Error(QUEUE_FULL)
+    if (!queued) {
+      const wire = boundMessage(message.content, id, ref)
+      if (wire !== message.content) message.wireContent = wire
+    }
     if (!message.content && !message.pendingImages.length) throw new Error('请先输入消息')
     state.updateOutbox(id, (b) => ({
       ...b,
-      items: insertWaiting(b.items, message),
+      items: insertWaiting(
+        b.items.filter((item) => item.id !== message.id),
+        message,
+      ),
       turnId,
       epoch,
       previousTurn: undefined,
       pauseReason: WAIT_FOR_STOP,
       replacement: { workspaceKey: key, accepted: false },
     }))
-    state.updateDraft(id, () => EMPTY_DRAFT)
+    if (!queued) state.updateDraft(id, () => EMPTY_DRAFT)
     const messageId = message.id
     setTimeout(
       () => {
@@ -572,6 +616,11 @@ const activityLanded = new Map<string, number>()
 const activityRunning = new Set<string>()
 const activityPasses = new Map<string, object>()
 
+function visibleHostText(view: CodexHostSessionView, text: string) {
+  const ref = [...workspaceRefs.values()].find((ref) => belongsToRef(view.session, ref))
+  return ref ? editableRemoteText(text, remoteScopes(ref).get(view.session.id)) : text
+}
+
 function activityOf(
   view: CodexHostSessionView,
   previous?: CodexHostSessionActivity,
@@ -592,8 +641,11 @@ function activityOf(
       (managed && last?.state === 'waiting-approval')
         ? 'running'
         : last?.state,
+    interruptReason: last?.interruptReason,
     waiting: view.interactions.some((item) => !managed || item.questions !== undefined),
-    preview: messageSummary(message?.text ?? '')
+    preview: messageSummary(
+      message?.kind === 'user' ? visibleHostText(view, message.text) : (message?.text ?? ''),
+    )
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 72),
@@ -634,6 +686,32 @@ export function codexHostActivityBadge(
     if (isRunning(activity.state)) return '运行中'
   }
   return activity.state === 'completed' && activity.turnId !== seenTurn ? '新完成' : null
+}
+
+/** What the badges cannot say: a run cut off by the connection, or one that ended badly. */
+export function codexHostActivityIssue(
+  activity: CodexHostSessionActivity | undefined,
+  link: CodexHostLinkState,
+): SessionIssue | undefined {
+  if (!activity) return undefined
+  if (activity.removed) return { kind: 'error', label: '远端已删除' }
+  if (activity.waiting || isRunning(activity.state))
+    return hasCodexHostStream(link)
+      ? undefined
+      : {
+          kind: 'disconnected',
+          label: '已断线',
+          detail:
+            (activity.waiting || activity.state?.startsWith('waiting-')
+              ? '断线前在等你确认'
+              : '断线前正在运行') + '，重连后更新结果',
+        }
+  if (activity.state === 'failed') return { kind: 'error', label: '执行失败' }
+  if (activity.state === 'unknown')
+    return { kind: 'error', label: '结果未知', detail: '本轮已结束，但无法确认结果' }
+  if (activity.state === 'interrupted' && activity.interruptReason === 'host-restart')
+    return { kind: 'error', label: '已中断', detail: 'CodexHost 重启，本轮已中断' }
+  return undefined
 }
 
 function persistSeenTurn(sessionId: string, seenTurnId: string): void {
@@ -750,9 +828,14 @@ function leaveSession(sessionId: string): void {
   for (const [key, entry] of Object.entries(workspaces)) {
     const ref = workspaceRefs.get(key)
     if (entry.selectedSessionId !== sessionId || !ref) continue
+    const ordinary = ordinaryRemoteFilter(ref)
     select(
       ref,
-      entry.data?.sessions.find((item) => item.id !== sessionId && !item.archivedAt)?.id ?? null,
+      entry.data?.sessions.find(
+        (item) => item.id !== sessionId && !item.archivedAt && ordinary(item.id),
+      )?.id ?? null,
+      false,
+      'fallback',
     )
   }
 }
@@ -764,8 +847,16 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   terminalMounts: {},
   updateTerminalMounts(key, change) {
     set((state) => {
-      const items = change(state.terminalMounts[key] ?? [])
+      const changed = change(state.terminalMounts[key] ?? [])
+      const draft = state.drafts[key] ?? EMPTY_DRAFT
+      const workspace =
+        codexHostSessionWorkspaceKey(state, key, key) ??
+        workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
+      const { input, mountedResources: items } = migrateSelections(draft.text, changed, workspace)
       return {
+        ...(changed.some(isSelection) && input !== draft.text
+          ? { drafts: { ...state.drafts, [key]: { ...draft, text: input } } }
+          : {}),
         terminalMounts: items.length
           ? { ...state.terminalMounts, [key]: items }
           : omit(state.terminalMounts, key),
@@ -1020,6 +1111,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       if (box.replacement) pause('工作空间已切换，新消息已保留')
       return
     }
+    if (remoteDispatchGuard(workspaceRefKey(activeRef)!, id)?.() === false) return
     const workspace = codexHostWorkspaceEntry(state, activeRef)?.data
     const link = state.links[activeRef.endpointId]
     const gate = queueGate({
@@ -1150,7 +1242,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     try {
       const result = await sendToCodexHostSession(
         id,
-        item.content,
+        item.wireContent ?? item.content,
         item.pendingImages,
         resumeIfCurrent &&
           (() => {
@@ -1267,6 +1359,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       return
     set((state) => {
       const previous = codexHostWorkspaceEntry(state, ref)
+      const ordinary = !previous && result.success ? ordinaryRemoteFilter(ref) : undefined
       const entry: WorkspaceEntry = result.success
         ? {
             data: result.value,
@@ -1275,7 +1368,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
                 ? previous.selectedSessionId
                 : // Another client's session is opened by the user, not by default.
                   (result.value.sessions.find(
-                    (item) => !item.archivedAt && item.origin === 'studio',
+                    (item) =>
+                      !item.archivedAt && item.origin === 'studio' && (ordinary?.(item.id) ?? true),
                   )?.id ?? null),
           }
         : {
@@ -1334,9 +1428,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     setWorkspaceData(ref, result.value)
     await get().refreshActivities(ref)
   },
-  select(ref, sessionId, afterSend = false) {
+  select(ref, sessionId, afterSend = false, source) {
     const known = sessionId ? get().views[sessionId]?.session : undefined
     if (known && !belongsToRef(known, ref)) return
+    if (!source) leaveRemoteBinding('codexhost', ref, sessionId)
     const before = get().workspaces[workspaceRefKey(ref)!]?.selectedSessionId
     if (before && before !== sessionId && (sessionId || !needsQueueRead(get().outboxes[before])))
       clearReadRetry(before)
@@ -1352,14 +1447,15 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (sessionId) {
       clearPendingRefresh(sessionId, true)
       if (afterSend) void get().readAfterSend(sessionId)
-      else void trackConversationEntry(key, sessionId, get().loadSession(sessionId))
+      else if (source !== 'verified')
+        void trackConversationEntry(key, sessionId, get().loadSession(sessionId))
     }
   },
   localSends: {},
   trackLocalSend(sessionId, text) {
     return watchLocalSend(sessionId, { id: crypto.randomUUID(), text: clipCodexHostText(text) })
   },
-  submitDraft(key, draft, imageScope) {
+  submitDraft(key, draft, imageScope, wireContent) {
     const owner = get().pendingActions[key]
     const mounted = get().terminalMounts[key]
     const { item: message, preview } = submitConversationDraft({
@@ -1367,7 +1463,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       text: hostDraftText(draft, mounted),
     })
     const terminalMounts = terminalReferenceKeys(mounted)
-    const item: TerminalQueueMessage = { ...message, ...withTerminals(terminalMounts) }
+    const item: TerminalQueueMessage = {
+      ...message,
+      ...(wireContent && wireContent !== message.content && { wireContent }),
+      ...withTerminals(terminalMounts),
+    }
     const entry = { ...preview, text: clipCodexHostText(preview.text) }
     set((state) => ({
       drafts: omit(state.drafts, key),
@@ -1457,6 +1557,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   async loadSession(sessionId, recent = false, verifyTurn = false) {
     const readStartedAt = Date.now()
+    const owner = getWorkspaceStateOwnerKey()
     clearReadRetry(sessionId, false)
     // Reads overlap (notifications, sends, approvals). A reply older than the one on screen is
     // dropped, or it could bring back an approval that was already answered. Newer replies always
@@ -1595,6 +1696,16 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }
     if (get().restoring[sessionId])
       set((state) => ({ restoring: omit(state.restoring, sessionId) }))
+    if (
+      result.success &&
+      result.value.threadDeleted &&
+      result.value.session.id === sessionId &&
+      owner === getWorkspaceStateOwnerKey()
+    ) {
+      const session = result.value.session
+      const ref = [...workspaceRefs.values()].find((r) => belongsToRef(session, r))
+      if (ref) captureBindingDeletion(ref, sessionId)?.()
+    }
     let persistSeen: string | undefined
     set((state) => {
       if (!result.success)
@@ -1736,15 +1847,32 @@ export async function sendToCodexHostSession(
   terminalMounts?: string[],
 ) {
   // Rebuilt for the second attempt: a terminal can be removed while the first one is refused.
-  const input = () => ({
-    sessionId,
-    text,
-    ...(afterStop ? { afterStop } : {}),
-    ...(images.length ? { images } : {}),
-    ...terminalInput(allowedTerminalMounts(sessionId, terminalMounts)),
-  })
   const api = window.cclinkStudio.codexHostWorkspace
-  let result = await api.sendMessage(input())
+  const state = useCodexHostSessionStore.getState
+  const workspace =
+    codexHostSessionWorkspaceKey(state(), sessionId) ??
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) ??
+    ''
+  const send = (allow = false) =>
+    withHostTerminals(
+      sessionId,
+      workspace,
+      text,
+      terminalMounts,
+      () =>
+        workspace === workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) &&
+        !!state().views[sessionId],
+      (terminals) =>
+        api.sendMessage({
+          sessionId,
+          text,
+          ...(afterStop ? { afterStop } : {}),
+          ...(images.length ? { images } : {}),
+          ...terminals,
+          ...(allow ? { allowUnattended: true } : {}),
+        }),
+    )
+  let result = await send()
   if (
     !result.success &&
     result.error.code === 'UNATTENDED' &&
@@ -1752,7 +1880,7 @@ export async function sendToCodexHostSession(
     window.confirm(result.error.message + '。\n\n仍要在这个会话里继续？') &&
     canConfirm()
   )
-    result = await api.sendMessage({ ...input(), allowUnattended: true })
+    result = await send(true)
   if (!result.success && result.error.code === 'DELIVERY_UNKNOWN' && !result.error.pendingMessageId)
     await useCodexHostSessionStore.getState().loadSession(sessionId, true)
   return result
@@ -1782,7 +1910,7 @@ function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
       messages.push(id)
       if (prior?.has(item.id)) continue
       const index = remaining.findIndex((entry) =>
-        entry.turnId ? entry.turnId === turn.id : matchesLocalSend(entry, item),
+        entry.turnId ? entry.turnId === turn.id : matchesLocalSend(entry, item, next),
       )
       if (index >= 0) clearTimeout(remaining.splice(index, 1)[0].timer)
       else appended.add(id)
@@ -1899,6 +2027,9 @@ const FOREGROUND_REFRESH_MS = 150
 const BACKGROUND_OPENED_REFRESH_MS = 2000
 const LISTED_ACTIVITY_REFRESH_MS = 1000
 const BACKGROUND_ACTIVITY_REFRESH_MS = 3000
+/** Another project is on screen and this turn is known to run. Its start, end, error and
+ * approvals arrive as urgent events, so its growing text only needs an occasional check. */
+const BACKGROUND_RUNNING_REFRESH_MS = 15_000
 
 function clearPendingRefresh(sessionId: string, dropDirty = false): void {
   clearTimeout(pending.get(sessionId))
@@ -1925,9 +2056,16 @@ function isForegroundCodexHostSession(state: CodexHostSessionState, sessionId: s
   return false
 }
 
+function isKnownRunning(state: CodexHostSessionState, sessionId: string): boolean {
+  const activity = state.activities[sessionId]
+  return Boolean(activity && isRunning(activity.state) && !activity.waiting)
+}
+
+/** A queue only moves when the running turn ends, which arrives as an urgent event. */
 function needsPromptBackgroundRefresh(state: CodexHostSessionState, sessionId: string): boolean {
   return Boolean(
-    state.outboxes[sessionId]?.items.length || state.views[sessionId]?.interactions.length,
+    state.views[sessionId]?.interactions.length ||
+    (state.outboxes[sessionId]?.items.length && !isKnownRunning(state, sessionId)),
   )
 }
 
@@ -1977,7 +2115,8 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
 
 /**
  * Re-reads a foreground session (or one with queued follow-ups / active approvals) at most every
- * 150 ms, background opened sessions every 2 s, and listed-only sessions every 1–3 s;
+ * 150 ms, background opened sessions every 2 s, listed-only sessions every 1–3 s, and turns
+ * known to be running in a project that is not on screen every 15 s;
  * CodexHost notifications are invalidations only.
  */
 function scheduleSessionRefresh(sessionId: string, urgent = false): void {
@@ -1997,11 +2136,14 @@ function scheduleSessionRefresh(sessionId: string, urgent = false): void {
     isForegroundCodexHostSession(initialState, sessionId) ||
     needsPromptBackgroundRefresh(initialState, sessionId)
       ? FOREGROUND_REFRESH_MS
-      : isOpened
-        ? BACKGROUND_OPENED_REFRESH_MS
-        : isInActiveCodexHostWorkspace(initialState, sessionId)
-          ? LISTED_ACTIVITY_REFRESH_MS
-          : BACKGROUND_ACTIVITY_REFRESH_MS
+      : !isInActiveCodexHostWorkspace(initialState, sessionId) &&
+          isKnownRunning(initialState, sessionId)
+        ? BACKGROUND_RUNNING_REFRESH_MS
+        : isOpened
+          ? BACKGROUND_OPENED_REFRESH_MS
+          : isInActiveCodexHostWorkspace(initialState, sessionId)
+            ? LISTED_ACTIVITY_REFRESH_MS
+            : BACKGROUND_ACTIVITY_REFRESH_MS
   if (pending.has(sessionId)) {
     // Promote an already-scheduled slow background timer when an urgent/foreground event arrives.
     if ((pendingDelay.get(sessionId) ?? delay) <= delay) return
@@ -2067,7 +2209,10 @@ export function startCodexHostSessionSync(): void {
       ref.transport === 'codexhost' &&
       hasCodexHostStream(store.links[ref.endpointId])
     ) {
-      const selectedId = codexHostWorkspaceEntry(store, ref)?.selectedSessionId
+      const entry = codexHostWorkspaceEntry(store, ref)
+      for (const { id } of entry?.data?.sessions ?? [])
+        if (pending.has(id)) scheduleSessionRefresh(id, id === entry?.selectedSessionId)
+      const selectedId = entry?.selectedSessionId
       if (selectedId && pending.has(selectedId)) scheduleSessionRefresh(selectedId, true)
     }
   })
@@ -2743,8 +2888,9 @@ function transferDraftBetweenSegments(
   } else {
     if (expectedDraft?.text) state.updateDraft(fromId, (d) => ({ ...d, text: '' }))
     if (includeLastUserTurn) {
-      const userItem = lastUserItem(state.views[fromId])
-      const userText = userItem?.text ?? ''
+      const view = state.views[fromId]
+      const userItem = lastUserItem(view)
+      const userText = userItem ? visibleHostText(view, userItem.text) : ''
       const userImageCount = userItem
         ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
         : 0
@@ -2845,7 +2991,7 @@ export function stagePendingHostHarness(input: {
     }
   } else {
     const userItem = lastUserItem(latest.views[sessionId])
-    const userText = userItem?.text ?? ''
+    const userText = editableRemoteText(userItem?.text ?? '', remoteScopes(ref).get(sessionId))
     const userImageCount = userItem
       ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
       : 0
@@ -3153,5 +3299,39 @@ export async function reconcileHostSwitch(
   } finally {
     finish()
     if (openedPivoted) pruneUnusedEmptyHandoff(ownerId, job.input.ref)
+  }
+}
+
+export async function withHostTerminals<T>(
+  key: string,
+  workspace: string,
+  text: string,
+  submitted: string[] | undefined,
+  current: () => boolean,
+  send: (input: { terminalMounts?: string[] }) => Promise<T>,
+) {
+  const mounted = allowedTerminalMounts(key, submitted)
+  const problem = remoteReferenceError(text, mounted, workspace, 'codexhost')
+  if (problem) throw Error(problem)
+  const verified = remoteDispatchGuard(workspace, key.startsWith('new:') ? '' : key)
+  if (verified && !verified()) throw Error('正在核对专属会话，请核对后重试')
+  const access = await inlineTerminalGrants(
+    text,
+    key,
+    key.startsWith('new:') ? 'pending-remote' : key,
+    mounted,
+    current,
+  )
+  try {
+    if (verified && (!verified() || !current())) throw Error('专属会话已切换，请核对后重试')
+    const keys = [
+      ...new Set([
+        ...terminalMountKeys(allowedTerminalMounts(key, submitted)),
+        ...access.grants.values(),
+      ]),
+    ]
+    return await send(withTerminals(keys))
+  } finally {
+    await access.release()
   }
 }

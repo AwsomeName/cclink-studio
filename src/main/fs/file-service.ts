@@ -2567,10 +2567,13 @@ export class FileService {
     dirPath: string,
     onChange: (event: 'add' | 'change' | 'unlink', filePath: string) => void,
     onInvalidated?: () => void,
+    /** Path relative to the watched directory. */
+    ignore?: (relativePath: string) => boolean,
   ): Promise<{ stop: () => void }> {
     const safe = await this.validatePath(dirPath)
     const watcher = watch(safe, { recursive: true }, (event, filename) => {
       if (filename) {
+        if (ignore?.(filename)) return
         onChange(event === 'rename' ? 'add' : 'change', join(safe, filename))
       } else onInvalidated?.()
     })

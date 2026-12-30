@@ -52,7 +52,7 @@ function commandConversation() {
 function captureTabButton(): HTMLButtonElement | null {
   const composer =
     document.activeElement?.closest('[data-agent-landmark="composer"]') ??
-    findAgentComposer()?.closest('[data-agent-landmark="composer"]')
+    findAgentComposer()?.element.closest('[data-agent-landmark="composer"]')
   return composer?.querySelector('[data-agent-action="captureActiveTab"]') ?? null
 }
 

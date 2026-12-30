@@ -416,7 +416,7 @@ it('shares one frontend session, strips URL secrets and keeps the queued page wh
     initialUrl: 'https://studio-local-' + 'a'.repeat(32) + '.invalid/',
     title: '管理端',
   })
-  expect(boundMessage('test', id, ref)).toContain('管理端')
+  expect(boundMessage('test', id, ref)).toBe('test')
   expect(boundMessage('test', id, ref)).not.toContain('studio-local')
   await show({ ...tab, type: 'frontend-hosting', title: '前端' })
   expect(boundMessage('test', id, ref)).toContain('尚未选择页面')

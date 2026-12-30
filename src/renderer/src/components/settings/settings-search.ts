@@ -431,6 +431,20 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   },
   {
     sectionId: 'voice-input',
+    key: 'voiceBarMode',
+    label: '浮动语音控制栏',
+    description: '通用 › 语音 › 控制栏状态',
+    keywords: ['voiceBarMode', '静音待命', '自动播报', '关闭语音'],
+  },
+  {
+    sectionId: 'voice-input',
+    key: 'voiceBarSize',
+    label: '语音控制栏尺寸',
+    description: '通用 › 语音',
+    keywords: ['voiceBarSize', '紧凑', '宽松', '44px', '52px'],
+  },
+  {
+    sectionId: 'voice-input',
     label: '语音输入',
     description: '选择麦克风并测试，设置没说话多久自动结束录音。',
     keywords: ['voice', 'mic', 'microphone', 'dictation', '语音', '麦克风', '听写', '录音'],

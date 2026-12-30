@@ -22,13 +22,17 @@ export async function activateOrFocusTab(
     return
   }
   try {
-    const result = await window.cclinkStudio.workbenchWindow.focusTabWindow({
-      tabId,
-      workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
-    })
-    if (!result.success) throw new Error(result.error.message)
+    await focusTabWindow(tabId)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     useToastStore.getState().show(`无法聚焦独立窗口：${reason}`, 'error')
   }
+}
+
+export async function focusTabWindow(tabId: string): Promise<void> {
+  const result = await window.cclinkStudio.workbenchWindow.focusTabWindow({
+    tabId,
+    workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+  })
+  if (!result.success) throw new Error(result.error.message)
 }

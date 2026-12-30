@@ -1,3 +1,6 @@
+import { ComposerEditor } from '../../features/agent-composer/composer-editor'
+import { composerHandleOf } from '../../features/agent-composer/composer-handle'
+import type { ComposerEditorHandle } from '../../features/agent-composer/composer-handle'
 import {
   useQuestionDrafts,
   type AnswerUpdate,
@@ -266,7 +269,12 @@ export interface AgentPanelComposerModel {
   submitting: boolean
   disabled?: boolean
   maxLength?: number
-  textareaRef?: Ref<HTMLTextAreaElement>
+  draftKey?: string
+  draft?: string
+  session?: string
+  validate?: (value: string) => string | undefined
+  onDraftChange?: (value: string) => void
+  textareaRef?: Ref<ComposerEditorHandle>
   onChange(value: string): void
   onSubmit(): void | Promise<void>
   onStop?(): void | Promise<void>
@@ -280,10 +288,10 @@ export interface AgentPanelComposerModel {
     onExecute?(): void | Promise<void>
   }>
   uploadProgress?: { label: string; percent: number }
-  onKeyDownBeforeSubmit?(event: KeyboardEvent<HTMLTextAreaElement>): boolean
-  onPaste?: ClipboardEventHandler<HTMLTextAreaElement>
-  onDragOver?: DragEventHandler<HTMLTextAreaElement>
-  onDrop?: DragEventHandler<HTMLTextAreaElement>
+  onKeyDownBeforeSubmit?(event: KeyboardEvent<HTMLDivElement>): boolean
+  onPaste?: ClipboardEventHandler<HTMLDivElement>
+  onDragOver?: DragEventHandler<HTMLDivElement>
+  onDrop?: DragEventHandler<HTMLDivElement>
   enhancements?: AgentPanelComposerEnhancements
   /** Names the bound object while typing and offers starters. Picking one only fills the draft. */
   subjectHints?: { hint: string; prompts: string[]; onPick(prompt: string): void }
@@ -426,7 +434,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
                 if (composer.maxLength && next.length > composer.maxLength)
                   throw new Error('引用后超过消息长度限制')
                 composer.onChange(next)
-                root.querySelector<HTMLTextAreaElement>('.agent-input')?.focus()
+                composerHandleOf(root.querySelector('.agent-input'))?.focus()
               },
       }
     })
@@ -1145,14 +1153,14 @@ export function ComposerFrame({
 }): ReactElement {
   const { activePermissionMode, permissionMode } = model.toolbar
   const composerRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const textareaRef = useRef<ComposerEditorHandle | null>(null)
   const externalTextareaRef = model.textareaRef
   const setTextareaRef = useCallback(
-    (node: HTMLTextAreaElement | null) => {
+    (node: ComposerEditorHandle | null) => {
       textareaRef.current = node
       if (typeof externalTextareaRef === 'function') externalTextareaRef(node)
       else if (externalTextareaRef)
-        (externalTextareaRef as React.MutableRefObject<HTMLTextAreaElement | null>).current = node
+        (externalTextareaRef as React.MutableRefObject<ComposerEditorHandle | null>).current = node
     },
     [externalTextareaRef],
   )
@@ -1309,7 +1317,7 @@ export function ComposerFrame({
   }, [model, followLatest])
 
   const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    (event: KeyboardEvent<HTMLDivElement>) => {
       if (
         composingRef.current ||
         event.nativeEvent.isComposing ||
@@ -1365,9 +1373,8 @@ export function ComposerFrame({
         if (event.key === 'Tab') {
           event.preventDefault()
           event.stopPropagation()
-          const node = event.currentTarget
-          if (picker || event.repeat || waiting || node.value || document.activeElement !== node)
-            return
+          const node = textareaRef.current
+          if (!node || picker || event.repeat || waiting || node.value || !node.isFocused()) return
           if (suggestion) acceptSuggestion()
           else if (!toolbarMenu.openMenu) requestManualSuggestion()
           return
@@ -1555,6 +1562,7 @@ export function ComposerFrame({
                 contextUsage={toolbar.contextUsage ?? null}
                 contextCompaction={toolbar.contextCompaction ?? IDLE_COMPACTION}
                 canCompact={toolbar.canCompact ?? false}
+                running={toolbar.loading}
                 runtimeBinding={toolbar.runtime.management?.runtimeBinding}
                 onCompactContext={toolbar.onCompactContext}
                 open={toolbarMenu.openMenu === 'context'}
@@ -1579,11 +1587,12 @@ export function ComposerFrame({
             </div>
           ) : null}
           <div className="agent-composer-entry">
-            <textarea
+            <ComposerEditor
               ref={setTextareaRef}
-              className="agent-input"
-              aria-label="对话消息"
-              value={model.value}
+              data-draft-key={model.draftKey}
+              draft={model.draft ?? model.value}
+              session={model.session ?? 'standalone'}
+              validate={model.validate}
               disabled={model.disabled}
               maxLength={model.maxLength}
               onPointerDown={focusRenderer}
@@ -1597,7 +1606,7 @@ export function ComposerFrame({
               }}
               onChange={(event) => {
                 dismiss()
-                model.onChange(event.target.value)
+                ;(model.onDraftChange ?? model.onChange)(event)
               }}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
@@ -1617,7 +1626,6 @@ export function ComposerFrame({
                     ? suggestionStatus + '。'
                     : '') + '按 Shift+Tab 反向移焦。'
               }
-              rows={2}
             />
             {suggestionStatus && (
               <div className="agent-prompt-suggestion" role="status">

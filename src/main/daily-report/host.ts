@@ -1,3 +1,4 @@
+import { applyGitProxy } from '../git-backup/git-proxy'
 import type { Binding } from '../../shared/daily-report'
 export interface RegisteredProject {
   id: string
@@ -18,6 +19,7 @@ export interface Job {
   date?: string
   wake?: boolean
   checkOnly?: boolean
+  verifyOnly?: boolean
   replaceSession?: boolean
   runId?: string
 }
@@ -32,7 +34,27 @@ export interface Result {
   body?: string
   images?: string[]
 }
+export type ReportProgress = (step: number, total: number, label: string) => void
 type Writer = (prompt: string, dir: string) => Promise<{ text: string; engine: unknown }>
+
+export async function sameRepository(
+  previous: unknown,
+  current: string,
+  lookup: (repo: string) => Promise<{ id?: number; full_name?: string }>,
+) {
+  if (
+    typeof previous !== 'string' ||
+    !/^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/i.test(previous)
+  )
+    return false
+  if (previous.toLowerCase() === current.toLowerCase()) return true
+  const [a, b] = await Promise.all([lookup(previous), lookup(current)])
+  if (a.id !== undefined || b.id !== undefined) return Number.isSafeInteger(a.id) && a.id === b.id
+  return !!a.full_name && a.full_name.toLowerCase() === b.full_name?.toLowerCase()
+}
+export function validDraft(text: string, secret: (v: string) => boolean) {
+  return !!text.trim() && !secret(text) && !/!\[|<img/i.test(text)
+}
 
 // Self-contained for transport. Use only Node builtins and the same scanner as report-reader.
 export async function reportHost(
@@ -42,6 +64,10 @@ export async function reportHost(
   write: Writer,
   signal: AbortSignal,
   builtin: typeof process.getBuiltinModule = process.getBuiltinModule,
+  progress?: ReportProgress,
+  validate?: typeof validDraft,
+  matches?: typeof sameRepository,
+  proxy?: typeof applyGitProxy,
 ): Promise<Result> {
   const fs = builtin('fs')!.promises
   const { join, resolve, dirname, delimiter, isAbsolute } = builtin('path')!
@@ -130,35 +156,70 @@ export async function reportHost(
         (e, out, stderr) => {
           if (!e) return ok(out)
           const detail = stderr.toString()
-          const reason =
-            bin === 'gh' && e.code === 'ENOENT'
-              ? 'gh-missing'
-              : /could not resolve to a repository|repository .*not found|repository not found/i.test(
-                    detail,
-                  ) ||
-                  (/HTTP 404|404 Not Found/i.test(detail) &&
-                    !args.some((x) => x.endsWith('/contents/projects/registry.json')))
-                ? '仓库不存在或当前 GitHub 账号无权访问'
-                : /HTTP 404|404 Not Found/i.test(detail)
-                  ? 'not-found'
-                  : /HTTP 401|bad credentials/i.test(detail)
-                    ? 'gh'
-                    : e.killed ||
-                        (bin === 'gh' && args[1] === 'user' && !detail.trim()) ||
-                        /timeout|could not resolve (?:host|proxy)|enotfound|eai_again|connect(?:ion|ing| to)|network|TLS|HTTP (5\d\d|429)|dial tcp|connection reset|timed out|unreachable/i.test(
-                          detail,
-                        )
-                      ? '网络暂时不可用'
-                      : bin === 'gh' && args[0] === 'auth'
-                        ? 'gh'
-                        : '主机命令执行失败'
+          const reason = /GH006|GH013|protected branch|repository rule violations/i.test(detail)
+            ? '汇报分支受保护，请检查分支规则'
+            : /SAML|\bSSO\b/i.test(detail)
+              ? '当前账号需要 GitHub SSO 授权'
+              : /rate limit|HTTP 429/i.test(detail)
+                ? '网络暂时不可用：GitHub 限流'
+                : /not a git repository/i.test(detail)
+                  ? '请选择 Git 项目根目录（非 Git 目录）'
+                  : bin === 'gh' && /HTTP 403|403 Forbidden/i.test(detail)
+                    ? '当前账号无权访问 GitHub（403）'
+                    : bin === 'gh' && e.code === 'ENOENT'
+                      ? 'gh-missing'
+                      : /could not resolve to a repository|repository .*not found|repository not found/i.test(
+                            detail,
+                          ) ||
+                          (/HTTP 404|404 Not Found/i.test(detail) &&
+                            !args.some((x) => x.endsWith('/contents/projects/registry.json')))
+                        ? '仓库不存在或当前 GitHub 账号无权访问'
+                        : /HTTP 404|404 Not Found/i.test(detail)
+                          ? 'not-found'
+                          : /HTTP 401|bad credentials/i.test(detail)
+                            ? 'gh'
+                            : e.killed ||
+                                (bin === 'gh' && args[1] === 'user' && !detail.trim()) ||
+                                /timeout|could not resolve (?:host|proxy)|enotfound|eai_again|connect(?:ion|ing| to)|network|TLS|HTTP (5\d\d|429)|dial tcp|connection reset|timed out|unreachable/i.test(
+                                  detail,
+                                )
+                              ? '网络暂时不可用'
+                              : bin === 'gh' && args[0] === 'auth'
+                                ? 'gh'
+                                : '主机命令执行失败'
           if (
             (e.code === 'ENOENT' &&
               ['sips', 'osascript', 'powershell.exe', 'python3'].includes(bin)) ||
             /No module named .PIL/.test(detail)
           )
             fail(Error('missing-codec'))
-          else fail(Error(reason))
+          else if (reason === 'not-found') fail(Error(reason))
+          else {
+            let i = 0
+            while (args[i] === '-c') i += 2
+            const commandName = [
+              bin,
+              args[i],
+              ...(bin === 'gh' && ['repo', 'auth'].includes(args[i]) ? [args[i + 1]] : []),
+            ].join(' ')
+            const line =
+              secret(detail) || /(?:token|password|authorization)\s*[:=]|\S+:\/\/\S+@/i.test(detail)
+                ? '敏感信息已隐藏'
+                : detail
+                    .trim()
+                    .split(/[\r\n]/)[0]
+                    .slice(0, 160)
+            fail(
+              Error(
+                reason +
+                  '：' +
+                  commandName +
+                  ' 退出码 ' +
+                  (e.code ?? e.signal ?? '未知') +
+                  (line ? ' · ' + line : ''),
+              ),
+            )
+          }
         },
       )
       child.stdin?.on('error', () => {}).end(input)
@@ -218,6 +279,10 @@ export async function reportHost(
     return c
   }
   if (job.action === 'read') return { config: await read() }
+  if (job.action === 'run') progress?.(1, 4, '读取配置与上次汇报记录')
+  else if (job.action === 'bind' && !job.config?.enabled) progress?.(1, 2, '同步关闭配置')
+  else if (job.action === 'bind' || job.action === 'take')
+    progress?.(1, 4, '检查 Git 项目与配置文件')
   if (await git('rev-parse', '--show-prefix')) throw Error('请选择 Git 项目根目录')
   const untracked = async () => {
     if (
@@ -229,21 +294,7 @@ export async function reportHost(
   await untracked()
   const repo = job.config?.repo ?? job.repo!
   const gh = (...args: string[]) => run(tmpdir(), 'gh', ...args)
-  const proxies = await run(
-    tmpdir(),
-    'git',
-    'config',
-    '--global',
-    '--get-regexp',
-    '^https?[.]proxy$',
-  ).catch(() => '')
-  for (const line of proxies.split('\n')) {
-    const m = /^(https?)\.proxy (.+)$/.exec(line)
-    if (m) {
-      env[m[1] + '_proxy'] ??= m[2]
-    }
-  }
-  if (!env.HTTPS_PROXY && !env.https_proxy && env.http_proxy) env.https_proxy = env.http_proxy
+  await (proxy ?? applyGitProxy)(env, (args) => run(tmpdir(), 'git', ...args))
   const registry = async () => {
     try {
       const data = JSON.parse(
@@ -297,13 +348,16 @@ export async function reportHost(
       throw Error('项目配置已变更，请重新确认')
   }
   if (enabled && (job.action === 'bind' || job.action === 'take')) {
+    progress?.(2, 4, '检查 GitHub 登录与私有仓库权限')
     await check()
+    progress?.(3, 4, '核对项目标识登记')
     const projects = await registry()
     if (
       projects &&
       !projects.some((p) => p.id === projectId && !p.archived && p.state !== 'archived')
     )
       throw Error('项目标识未登记或已归档，请核对后重试')
+    progress?.(4, 4, job.action === 'take' ? '核验项目配置与 Git 忽略规则' : '写入并核验项目配置')
   }
   if (job.action === 'bind' && !enabled && job.wake) {
     const previous = await read()
@@ -380,7 +434,9 @@ export async function reportHost(
       const last = JSON.parse(raw)
       if (
         last.projectId !== projectId ||
-        last.repo !== repo ||
+        !(await (matches ?? sameRepository)(last.repo, repo, async (name) =>
+          JSON.parse(await gh('api', 'repos/' + name)),
+        )) ||
         typeof last.reportedAt !== 'string' ||
         typeof last.runId !== 'string' ||
         typeof last.headOid !== 'string' ||
@@ -489,6 +545,7 @@ export async function reportHost(
       saved = JSON.parse(bytes.toString())
       if (saved?.parent !== parent) throw Error('汇报记录已变化，请重新汇报')
     }
+    progress?.(2, 4, '扫描项目提交与日志变更')
     const before = saved ?? (await state())
     const { headOid, worktreeDigest, logDigest, dayLogDigest } = before
     let missingCodec = !!saved?.missingCodec
@@ -671,6 +728,7 @@ export async function reportHost(
         )
           references(doc, await fs.readFile(doc, 'utf8'))
       }
+      let preparingImages = false
       for (const p of new Set(candidates)) {
         if (assets.size === 3) break
         if (
@@ -692,6 +750,10 @@ export async function reportHost(
             rawSource.subarray(0, 3).toString('hex') !== 'ffd8ff'
           )
             continue
+          if (!preparingImages) {
+            progress?.(2, 4, '筛选并压缩候选配图')
+            preparingImages = true
+          }
           await fs.writeFile(input, rawSource)
           const png = rawSource[0] === 137
           const transparent = png && ([4, 6].includes(rawSource[25]) || rawSource.includes('tRNS'))
@@ -867,18 +929,31 @@ function run(args){
       }
       await fs.writeFile(job.snapshot, JSON.stringify(capture), { mode: 0o600, flag: 'wx' })
     }
+    const total = assets.size ? 5 : 4
+    progress?.(3, total, 'AI 采编生成日报')
     const { text, engine } = await write(
-      prompt + '\n候选配图：' + JSON.stringify([...assets.keys()]),
+      prompt + '\n正文不要插图，图片由程序附加。候选配图：' + JSON.stringify([...assets.keys()]),
       dir,
     )
     await fs.writeFile(join(dir, 'draft.md'), text, { flag: 'wx', mode: 0o600 })
-    if (!text.trim() || secret(text) || /!\[|<img/i.test(text))
-      throw Error('日报为空或含敏感信息，请检查后重试')
+    if (!(validate ?? validDraft)(text, secret))
+      throw Error('日报为空、含敏感信息或正文插图，请检查后重试')
+    if (assets.size) progress?.(4, total, '处理日报配图')
     if (job.snapshot && job.resume) {
-      const selection = JSON.parse(
-        await fs.readFile(join(dirname(job.snapshot), 'images.json'), 'utf8'),
+      let selection
+      try {
+        const path = join(dirname(job.snapshot), 'images.json')
+        const stat = await optional(path)
+        if (stat && (!stat.isFile() || stat.size > 196000)) throw Error()
+        selection = stat ? JSON.parse(await fs.readFile(path, 'utf8')) : []
+      } catch {
+        throw Error('远端汇报配图清单无效')
+      }
+      if (
+        !Array.isArray(selection) ||
+        selection.length > 3 ||
+        selection.some((p) => !assets.has(p))
       )
-      if (!Array.isArray(selection) || selection.some((p) => !assets.has(p)))
         throw Error('远端汇报配图清单无效')
       for (const path of assets.keys()) if (!selection.includes(path)) assets.delete(path)
     }
@@ -893,7 +968,7 @@ function run(args){
       if (last?.reportDate > reportDate || same(last)) return done()
       const folder = prefix + 'assets/' + month + '/'
       const sizes = parent ? await g('ls-tree', '-rl', parent, '--', folder) : ''
-      let total = sizes
+      let stored = sizes
         .split('\n')
         .reduce((sum, l) => sum + Number(l.match(/\s(\d+)\t/)?.[1] ?? 0), 0)
       const prior =
@@ -915,13 +990,14 @@ function run(args){
       for (const [path, bytes] of assets) {
         if (images.includes(path) || images.length >= 3) continue
         const added = sizes.includes(prefix + path) ? 0 : bytes.length
-        if (total + added > 10000000) continue
-        total += added
+        if (stored + added > 10000000) continue
+        stored += added
         await stage(path, bytes)
         images.push(path)
       }
       const imageNotice =
         missingCodec && !images.length ? '未附配图：主机缺少可用图像处理工具' : undefined
+      progress?.(total, total, '准备并推送到 report/' + projectId + ' 分支')
       const body = [
         prior || '# ' + projectId + ' · ' + coveredFromDate + ' 至 ' + reportDate,
         '采集截至 ' + dateLabel + ' ' + (job.timezone ?? 'UTC'),

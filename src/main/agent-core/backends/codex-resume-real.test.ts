@@ -170,4 +170,35 @@ describe.skipIf(process.env.CCLINK_CODEX_RESUME_REAL_SMOKE !== '1')('real Codex 
     },
     180_000,
   )
+  it('reports the compacted window after a manual compaction', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'studio-codex-compact-'))
+    const host = new McpToolHost({
+      getMode: () => 'auto',
+      needsConfirmation: () => false,
+      requestConfirmation: async () => false,
+    })
+    const backend = new LocalCodexBackend(host, () => cwd)
+    try {
+      await host.start()
+      const filler = Array.from({ length: 9000 }, (_, i) => `item${i}`).join(' ')
+      const options = { workspacePath: cwd, disableBuiltinTools: true }
+      await backend.sendMessage(`Reply only OK. Ignore this filler: ${filler}`, options)
+      const before = (await backend.getContextUsage())?.totalTokens ?? 0
+      let metadata: Record<string, unknown> | undefined
+      backend.onEvent((_type, payload) => {
+        const event = payload as { subtype?: string; compact_metadata?: Record<string, unknown> }
+        if (event.subtype === 'compact_boundary') metadata = event.compact_metadata
+      })
+      await backend.compact(undefined, options)
+      const after = (await backend.getContextUsage())?.totalTokens ?? 0
+      console.info('[real compaction]', { before, after, metadata })
+      expect(metadata).toEqual({ trigger: 'manual', pre_tokens: before, post_tokens: after })
+      expect(after).toBeGreaterThan(0)
+      expect(after).toBeLessThan(before)
+    } finally {
+      await backend.destroy()
+      await host.stop()
+      await rm(cwd, { recursive: true, force: true })
+    }
+  }, 180_000)
 })

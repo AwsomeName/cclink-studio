@@ -89,8 +89,15 @@ describe('company workspace first loop', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         .all()
         .map((row) => row.name),
-    ).toEqual(['business_projects', 'customer_cases', 'decisions', 'resource_links', 'settings'])
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+    ).toEqual([
+      'business_projects',
+      'customer_cases',
+      'decisions',
+      'pinned_dashboards',
+      'resource_links',
+      'settings',
+    ])
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
     db.close()
     await service.dispose()
     service = new CompanyWorkspaceService(sources())
@@ -296,7 +303,9 @@ describe('company workspace first loop', () => {
     await service.createBusiness(a, create())
     const path = join(a.workspacePath, '.cclink-studio/company-workspace/company.sqlite')
     const db = new DatabaseSync(path)
-    db.exec('DROP TABLE customer_cases; DROP TABLE decisions; PRAGMA user_version=1;')
+    db.exec(
+      'DROP TABLE customer_cases; DROP TABLE decisions; DROP TABLE pinned_dashboards; PRAGMA user_version=1;',
+    )
     db.close()
     await expect(CompanyWorkspaceService.describeExisting(a)).resolves.toMatchObject({
       enabled: true,
@@ -317,20 +326,20 @@ describe('company workspace first loop', () => {
     expect(after.projects).toHaveLength(1)
     expect(after.cases).toHaveLength(1)
     const check = new DatabaseSync(path, { readOnly: true })
-    expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+    expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
     check.close()
   })
   it('reads v2 data without decisions and adds the table on the next write', async () => {
     await enable()
     const path = join(a.workspacePath, '.cclink-studio/company-workspace/company.sqlite')
     const db = new DatabaseSync(path)
-    db.exec('DROP TABLE decisions; PRAGMA user_version=2;')
+    db.exec('DROP TABLE decisions; DROP TABLE pinned_dashboards; PRAGMA user_version=2;')
     db.close()
     expect((await service.getSnapshot(a, month)).decisions).toEqual([])
     const after = await service.createDecision(a, { ...scope(), ...decisionInput })
     expect(after.decisions).toHaveLength(1)
     const check = new DatabaseSync(path, { readOnly: true })
-    expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+    expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
     check.close()
   })
   it('records a decision through Owner runs and adopts it without touching other data', async () => {
@@ -410,3 +419,50 @@ const decisionInput = {
   context: '首批 300 台',
   scopes: ['accounts' as const, 'sales' as const],
 }
+
+it('reads v3 without changes, upgrades on dashboard creation, and isolates the CRUD lifecycle', async () => {
+  await enable()
+  await enable(b)
+  const first = await service.createBusiness(a, create())
+  const path = join(a.workspacePath, '.cclink-studio/company-workspace/company.sqlite')
+  const db = new DatabaseSync(path)
+  db.exec('DROP TABLE pinned_dashboards; PRAGMA user_version=3;')
+  db.close()
+  const bytes = await readFile(path)
+  expect(await service.listDashboards(a)).toEqual([])
+  expect(await readFile(path)).toEqual(bytes)
+  const fields = {
+    name: '运营',
+    primaryUrl: 'https://example.org',
+    primaryLabel: '主站',
+    fallbackUrl: 'https://example.net',
+    fallbackLabel: '云端',
+    webAccountId: 'acct',
+    startHint: 'pnpm dev',
+    pinned: true,
+  }
+  const saved = await service.saveDashboard(a, fields)
+  expect(saved).toMatchObject(fields)
+  expect(await service.probeDashboard(a, saved.id)).toBe('unchecked')
+  expect(await service.listDashboards(b)).toEqual([])
+  await expect(service.probeDashboard(b, saved.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  await service.dispose()
+  service = new CompanyWorkspaceService(sources())
+  expect(await service.listDashboards(a)).toEqual([saved])
+  const updated = await service.saveDashboard(
+    a,
+    { ...fields, pinned: false, startHint: undefined },
+    saved.id,
+  )
+  expect(updated).toMatchObject({ id: saved.id, createdAt: saved.createdAt, pinned: false })
+  expect(updated.startHint).toBeUndefined()
+  await service.deleteDashboard(a, saved.id)
+  expect(await service.listDashboards(a)).toEqual([])
+  await expect(service.saveDashboard(a, fields, saved.id)).rejects.toMatchObject({
+    code: 'NOT_FOUND',
+  })
+  expect((await service.getSnapshot(a, month)).projects).toEqual(first.projects)
+  const check = new DatabaseSync(path, { readOnly: true })
+  expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 })
+  check.close()
+})

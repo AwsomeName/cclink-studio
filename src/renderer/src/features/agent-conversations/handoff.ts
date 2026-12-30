@@ -27,7 +27,8 @@ export interface HandoffOptions {
   replay?: { runId: string; message: string; draft: string }
   auto?: boolean
   api?: HandoffRequest['api']
-  pending?: HandoffReservation<HandoffKind>
+  openCode?: HandoffRequest['openCode']
+  pending?: HandoffReservation<HandoffKind> & { next?: true }
   switching?: boolean
   handled?: string
   attempts?: { messageId: string; exhausted: HandoffKind[] }
@@ -47,10 +48,12 @@ export function canReview(c?: AgentConversationState) {
   return canHandoff(c)
 }
 export function nextTargets(c: AgentConversationState) {
-  if (isOpenCode(c.runtimeBinding)) return []
   if (!canHandoff(c)) return []
   const order = localOrder(useSettingsStore.getState().settings.runtimeOrders)
-  return order.slice(order.findIndex((kind) => kind === handoffKindOf(c.runtimeBinding)) + 1)
+  const current = handoffKindOf(c.runtimeBinding)
+  return order
+    .slice(order.findIndex((kind) => kind === current) + 1)
+    .filter((kind) => kind !== 'opencode' || !!c.handoff?.openCode)
 }
 export function changeHandoff(id: string, update: Partial<HandoffOptions>) {
   const c = store().conversations[id]
@@ -77,7 +80,11 @@ export async function startReview(id: string, machine: CodexHostMachine, materia
   }
 }
 
-export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId?: string) {
+export async function switchAgent(
+  id: string,
+  targets: HandoffKind[],
+  { quotaRunId, next }: Pick<HandoffRequest, 'quotaRunId' | 'next'> = {},
+) {
   const c = store().conversations[id]
   if (!canHandoff(c) || c.remoteReview || c.handoff?.switching) return
   const from = handoffKindOf(c.runtimeBinding) ?? 'claude-code'
@@ -109,6 +116,8 @@ export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId
       workspaceRef: c.runtime.workspaceRef,
       quotaRunId,
       api: c.handoff?.api,
+      openCode: c.handoff?.openCode,
+      next,
     })
     const now = store().conversations[id]
     if (!now?.handoff?.switching || now.activeRunId || now.lastRunId !== c.lastRunId) return
@@ -147,10 +156,15 @@ export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId
   }
 }
 
-export async function scheduleHandoff(id: string, targets: HandoffKind[], stop: boolean) {
+export async function scheduleHandoff(
+  id: string,
+  targets: HandoffKind[],
+  stop: boolean,
+  next?: true,
+) {
   const c = store().conversations[id]
   if (!canHandoff(c) || !c.activeRunId) return
-  changeHandoff(id, { pending: reserveHandoff(c.activeRunId, targets, stop) })
+  changeHandoff(id, { pending: { ...reserveHandoff(c.activeRunId, targets, stop), next } })
   if (!stop) {
     store().addSystemMessage('已安排本轮结束后交接，可在算力位菜单取消。', id)
     return
@@ -178,12 +192,14 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
       store().addSystemMessage('原任务未确认取消，已保留当前算力位。', id)
       return
     }
-    if (await switchAgent(id, pending.targets)) {
+    if (await switchAgent(id, pending.targets, { next: pending.next })) {
       if (record.status !== 'succeeded')
         store().addSystemMessage('已交接。请核对中断前的操作，发送「继续」接手剩余任务。', id)
     }
   } else if (
     c.handoff?.auto &&
+    // OpenCode currently has no verified quota-exhaustion signal.
+    !isOpenCode(c.runtimeBinding) &&
     record.status === 'failed' &&
     (record.errorCode === 'quota_exhausted' || record.errorCode === 'quota_exhausted_review')
   ) {
@@ -226,7 +242,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
     const target = await switchAgent(
       id,
       nextTargets(before).filter((kind) => !exhausted.includes(kind)),
-      record.runId,
+      { quotaRunId: record.runId },
     )
     const current = store().conversations[id]
     if (

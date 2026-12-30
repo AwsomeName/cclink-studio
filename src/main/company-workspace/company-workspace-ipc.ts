@@ -4,7 +4,6 @@ import { companyWorkspaceIpcContracts } from '../../shared/company-workspace/com
 import type {
   CompanyWorkspaceResult,
   CompanyWorkspaceScope,
-  CompanyWorkspaceSnapshot,
 } from '../../shared/company-workspace/company-workspace-types'
 import {
   registerTrustedIpcContract,
@@ -24,18 +23,18 @@ export function registerCompanyWorkspaceIpc(
     input: CompanyWorkspaceScope,
   ) => Promise<CompanyWorkspaceTarget>,
 ): void {
-  function handle<T extends CompanyWorkspaceScope>(
-    contract: IpcInvokeContract<[T], CompanyWorkspaceResult<CompanyWorkspaceSnapshot>>,
+  function handle<T extends CompanyWorkspaceScope, R>(
+    contract: IpcInvokeContract<[T], CompanyWorkspaceResult<R>>,
     invoke: (
       service: CompanyWorkspaceService,
       target: CompanyWorkspaceTarget,
       input: T,
-    ) => Promise<CompanyWorkspaceSnapshot>,
+    ) => Promise<R>,
   ): void {
     registerTrustedIpcContract(
       contract,
       guard,
-      async (event, input): Promise<CompanyWorkspaceResult<CompanyWorkspaceSnapshot>> => {
+      async (event, input): Promise<CompanyWorkspaceResult<R>> => {
         try {
           const service = getService()
           if (!service)
@@ -62,6 +61,21 @@ export function registerCompanyWorkspaceIpc(
       },
     )
   }
+  handle(companyWorkspaceIpcContracts.listDashboards, (service, target) =>
+    service.listDashboards(target),
+  )
+  handle(companyWorkspaceIpcContracts.createDashboard, (service, target, input) =>
+    service.saveDashboard(target, input.fields),
+  )
+  handle(companyWorkspaceIpcContracts.updateDashboard, (service, target, input) =>
+    service.saveDashboard(target, input.fields, input.id),
+  )
+  handle(companyWorkspaceIpcContracts.deleteDashboard, (service, target, input) =>
+    service.deleteDashboard(target, input.id),
+  )
+  handle(companyWorkspaceIpcContracts.probeDashboard, (service, target, input) =>
+    service.probeDashboard(target, input.id),
+  )
   handle(companyWorkspaceIpcContracts.getSnapshot, (service, target, input) =>
     service.getSnapshot(target, input.month),
   )

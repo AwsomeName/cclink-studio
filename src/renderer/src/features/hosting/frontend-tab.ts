@@ -7,8 +7,7 @@ export function frontendTab(tab: Tab, root: string) {
     return false
   return (
     tab.type === 'frontend-hosting' ||
-    tab.type === 'workspace-frontend' ||
-    (tab.type === 'browser' && (!!tab.hostingEntryId || isRegisteredSite(tab.initialUrl))) ||
+    (tab.type === 'browser' && !!tab.hostingEntryId && !isRegisteredSite(tab.initialUrl)) ||
     ((tab.type === 'browser' || tab.type === 'editor') &&
       !tab.localExternal &&
       !!tab.filePath &&

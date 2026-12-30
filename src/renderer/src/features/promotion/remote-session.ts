@@ -1,33 +1,20 @@
-import { useWritingContext } from './writing-context'
-import { useWorkspacePersistenceStore } from '../../utils/workspace-state'
-import { useSettingsStore } from '../../stores/settings-store'
+import { remoteStorageKey, remoteTitle } from './remote-binding'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useSettingsStore } from '../../stores/settings-store'
+import { type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { selectRemote, dispatchRemote } from '../remote-session/remote-session-command'
 export { revealRemote, observe, type Receipt } from '../remote-session/remote-session-command'
 export function storageKey(ref: RemoteWorkspaceRef, scope: string) {
-  return (
-    'promotion:' +
-    JSON.stringify([
-      useWorkspacePersistenceStore.getState().ownerKey,
-      ref.transport === 'cclink' ? useCclinkStore.getState().session.user?.id : null,
-      workspaceRefKey(ref),
-      ref.path,
-      scope,
-    ])
-  )
+  return remoteStorageKey(ref, scope, useCclinkStore.getState().session.user?.id)
 }
-
 function target(ref: RemoteWorkspaceRef, folder: string) {
   const key = storageKey(ref, folder)
   return {
     id: localStorage.getItem(key),
-    name: '宣发 · ' + folder.split('/').pop(),
-    created: (id: string) => localStorage.setItem(key, id),
-    selected(id: string) {
-      const context = useWritingContext.getState()
-      if (context?.binding === key && !context.conversationId)
-        useWritingContext.setState({ conversationId: id })
+    name: remoteTitle(ref, folder) ?? '宣发 · ' + folder.split('/').pop(),
+    bindingKey: key,
+    created: (id: string) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, id)
     },
     async enableChat() {
       const api = window.cclinkStudio.codexHostWorkspace
@@ -43,7 +30,7 @@ function target(ref: RemoteWorkspaceRef, folder: string) {
   }
 }
 export function bindRemote(ref: RemoteWorkspaceRef, folder: string, current: () => boolean) {
-  return selectRemote(ref, target(ref, folder), current)
+  return selectRemote(ref, target(ref, folder), current, 'bound')
 }
 export async function dispatch(
   ref: RemoteWorkspaceRef,
@@ -52,6 +39,14 @@ export async function dispatch(
   check: () => void,
   record: (id: string, turn?: string) => void,
   markSubmitted: () => void,
+  canReveal?: () => boolean,
 ) {
-  return dispatchRemote(ref, target(ref, folder), text, check, record, markSubmitted)
+  return dispatchRemote(
+    ref,
+    { ...target(ref, folder), canReveal },
+    text,
+    check,
+    record,
+    markSubmitted,
+  )
 }

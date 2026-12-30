@@ -10,6 +10,7 @@ import {
   WECHAT_RISK_POINTS,
   type createWechatConnection,
 } from './wechat-connection'
+import { useInlineAction } from '../../components/settings/web-search-access'
 import './wechat-settings.css'
 
 const descriptions: Record<InboxComponent, string> = {
@@ -32,7 +33,11 @@ function LocalConnection({
   const [checks, recheck] = useState(0)
   const [riskAction, setRiskAction] = useState<'install' | 'repair' | null>(null)
   const [initPath, setInitPath] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const action = useInlineAction<string>()
+  const { prompt, show } = action
+  useEffect(() => {
+    if (prompt && prompt !== handle) show(null)
+  }, [prompt, handle, show])
   const issue = status === '读取异常'
   const showGuide = busy === 'idle' && (!handle || issue)
   useEffect(() => {
@@ -53,15 +58,13 @@ function LocalConnection({
     }
   }, [showGuide, checks])
 
-  const initCommand = initPath ? `sudo "${initPath}" init` : ''
-  const copyInit = () => {
-    if (!initCommand) return
-    void navigator.clipboard.writeText(initCommand).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
+  const initCommand = initPath ? `sudo "${initPath.replace(/["\\$`]/g, '\\$&')}" init` : ''
+  const copyInit = () =>
+    action.run('copy', async () => {
+      if (!navigator.clipboard?.writeText) throw Error('剪贴板不可用，请手动复制上方命令')
+      await navigator.clipboard.writeText(initCommand)
+      return '已复制'
     })
-  }
-
   const open = useAppPageStore((s) => s.openWechat)
   const connectLabel = message ? '重试连接' : '连接微信'
   const badge =
@@ -103,10 +106,16 @@ function LocalConnection({
           </p>
           <div className="wx-init-cmd">
             <code>{initCommand}</code>
-            <button type="button" className="settings-secondary-btn" onClick={copyInit}>
-              {copied ? '已复制' : '复制'}
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              disabled={action.busy}
+              onClick={copyInit}
+            >
+              复制
             </button>
           </div>
+          {action.feedback('copy')}
           <ul>
             <li>必须在图形终端（终端.app / iTerm）运行，不要通过 SSH。</li>
             <li>不需要关闭 SIP，也不改动微信本身。</li>
@@ -122,7 +131,14 @@ function LocalConnection({
         {handle ? (
           <>
             {issue && (
-              <button type="button" className="settings-secondary-btn" onClick={refresh}>
+              <button
+                type="button"
+                className="settings-secondary-btn"
+                onClick={() => {
+                  show(null)
+                  refresh()
+                }}
+              >
                 重试读取
               </button>
             )}
@@ -131,16 +147,21 @@ function LocalConnection({
                 打开收件箱
               </button>
             )}
-            <button type="button" className="settings-secondary-btn" onClick={() => end()}>
+            <button type="button" className="settings-secondary-btn" onClick={() => show(handle)}>
               断开连接
             </button>
           </>
+        ) : busy === 'preparing' ? (
+          <button type="button" className="settings-secondary-btn" onClick={() => end()}>
+            取消连接
+          </button>
         ) : busy === 'idle' && component !== 'checking' ? (
           <>
             {component !== 'unavailable' && component !== 'failed' && (
               <button
                 type="button"
-                className="settings-secondary-btn"
+                className="settings-secondary-btn wx-btn-primary"
+                disabled={action.busy}
                 onClick={() =>
                   component === 'install' || component === 'repair'
                     ? setRiskAction(component)
@@ -167,6 +188,23 @@ function LocalConnection({
           </>
         ) : null}
       </div>
+      {prompt === handle && handle && (
+        <div className="st-actions" role="group">
+          断开后将停止刷新，重新连接时需再次确认。
+          <button type="button" onClick={() => action.show(null)}>
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              action.show(null)
+              if (connection.getState().handle === prompt) end()
+            }}
+          >
+            确认断开
+          </button>
+        </div>
+      )}
       {riskAction && (
         <div
           className="wx-risk-backdrop"
@@ -234,7 +272,7 @@ export function WechatSettings() {
     return () => window.removeEventListener('keydown', onEscape)
   }, [])
   return (
-    <section className="settings-section wx-settings">
+    <section className="settings-section wx-settings st-surface">
       <h2>个人微信</h2>
       <p className="settings-description">管理这台电脑上的微信连接和读取权限。</p>
       {connection ? (

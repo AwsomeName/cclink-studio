@@ -59,6 +59,7 @@
 }
 
 .video-rail-v2 {
+  container-type: inline-size;
   border: 0;
   padding: 0;
   margin: 0;
@@ -126,7 +127,7 @@
 }
 
 .video-icon-btn {
-  padding: 2px 6px !important;
+  padding: 2px 3px !important;
   font-size: 11px !important;
   border-color: transparent !important;
   background: transparent !important;
@@ -150,7 +151,7 @@
 .video-version-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   padding: 4px 6px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -230,6 +231,25 @@
   color: var(--text-secondary);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+@container (max-width: 270px) {
+  .video-version-row .video-version-open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 4px;
+  }
+
+  .video-version-meta {
+    grid-column: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .video-asset-row .video-resource-file {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* 单行单选平台画幅 */
@@ -1069,6 +1089,22 @@
   background: rgba(15, 17, 21, 0.78);
   pointer-events: none;
   white-space: nowrap;
+}
+
+.vtl-bgm .vtl-track-head {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 4px;
+}
+
+.vtl-bgm .vtl-track-head span {
+  flex-basis: 100%;
+}
+
+.vtl-bgm .vtl-audio-chip {
+  max-width: calc(100% - 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ─── 按需展开的当前片段精修条 ───────────────────────── */

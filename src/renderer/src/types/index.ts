@@ -24,6 +24,7 @@ export type ActivityPanel =
   | 'data-sources'
   | 'company-accounts'
   | 'company-workspace'
+  | 'company-dashboards'
   | 'video-creation'
   | 'production'
   | 'terminal'
@@ -267,6 +268,7 @@ export interface Tab {
   /** 新建/复制浏览器 Tab 时的初始 URL（仅激活创建时消费一次） */
   initialUrl?: string
   /** 浏览器持久化 Profile，用于隔离平台登录态。 */
+  dashboard?: import('@shared/company-workspace/company-dashboard').DashboardRef
   browserProfile?: string | null
   /** 仅本次打开有效，恢复时重新申请登录环境。 */
   browserSaveError?: string
@@ -300,7 +302,6 @@ export interface Tab {
   hostingEntryUrl?: string
   hostingNarrow?: boolean
   frontendId?: string
-  frontendAutoOpen?: boolean
   hostingTarget?: import('@shared/backend-hosting').HostingTarget
   capabilityId?: string
   /** 设置页目标分组 */

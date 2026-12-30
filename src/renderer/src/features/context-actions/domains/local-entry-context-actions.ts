@@ -14,7 +14,7 @@ import type { MenuContribution } from '../menu-contribution-registry'
 
 /** ADR 0082: actions on an entry of a folder tab. No file operations in the first version. */
 
-type LocalEntryTarget = Extract<ContextTarget, { kind: 'local-entry' }>
+export type LocalEntryTarget = Extract<ContextTarget, { kind: 'local-entry' }>
 
 function localEntry(context?: CommandContext): LocalEntryTarget | null {
   return context?.target?.kind === 'local-entry' ? context.target : null
@@ -30,7 +30,7 @@ const isPackage = (target: Pick<LocalEntryTarget, 'path' | 'linkTarget'>) =>
   isMacPackagePath(target.path) || isMacPackagePath(target.linkTarget ?? '')
 const canOpen = (context: CommandContext) => {
   const target = localEntry(context)
-  return !!target && !isPackage(target)
+  return !!target && !target.finderOnly && !isPackage(target)
 }
 const isDirectory = (context: CommandContext) => localEntry(context)?.fileType === 'directory'
 const isFile = (context: CommandContext) => localEntry(context)?.fileType === 'file'
@@ -72,6 +72,18 @@ export async function openLocalEntry(
   tabs.setFolderBrowser(tab.id, { ...tab.folderBrowser, path: target.path })
 }
 
+export async function checkLocalEntry(target: LocalEntryTarget) {
+  const message = target.finderOnly?.missingMessage
+  if (!message) return
+  try {
+    if ((await window.cclinkStudio.fs.stat(target.path)).type !== target.fileType)
+      throw new Error(message)
+  } catch (error) {
+    if (/ENOENT|ENOTDIR|不存在/.test(String(error))) throw new Error(message)
+    throw error
+  }
+}
+
 export function createLocalEntryContextCommands(): Command[] {
   return [
     {
@@ -108,7 +120,21 @@ export function createLocalEntryContextCommands(): Command[] {
       label: '在 Finder 中显示',
       contextOnly: true,
       category: '文件',
-      action: (context) => window.cclinkStudio.fs.revealLocalPath(requireLocalEntry(context).path),
+      contextLabel: (context) => localEntry(context)?.finderOnly?.label ?? '在 Finder 中显示',
+      enabled: (context) => {
+        const reason = localEntry(context)?.finderOnly?.disabledReason
+        return reason ? { enabled: false, reason } : true
+      },
+      action: async (context) => {
+        const target = requireLocalEntry(context)
+        if (target.finderOnly) {
+          const workspace = captureActiveWorkspaceTarget()
+          await checkLocalEntry(target)
+          if (!isWorkspaceTargetCurrent(workspace)) return
+          if (target.fileType === 'directory') return window.cclinkStudio.fs.openPath(target.path)
+        }
+        return window.cclinkStudio.fs.revealLocalPath(target.path)
+      },
     },
     {
       id: 'localEntry.attach',
@@ -123,6 +149,7 @@ export function createLocalEntryContextCommands(): Command[] {
       id: 'localEntry.copyPath',
       shortcut: '⌥⌘C',
       label: '复制路径',
+      visible: (context) => !localEntry(context)?.finderOnly,
       contextOnly: true,
       category: '文件',
       action: async (context) => {

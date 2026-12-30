@@ -16,7 +16,10 @@ import {
   rememberWorkspaceActiveConversation,
 } from './conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from './view-model'
-import { findAgentComposer, scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
+import {
+  findAgentComposerElement,
+  scheduleAgentComposerFocus,
+} from '../markdown/markdown-navigation'
 
 export { activeProjectSource }
 
@@ -59,7 +62,7 @@ export function selectionMountConversation(workspace: WorkspaceRef) {
   const { agentPanelMode, agentContentMode } = useUIStore.getState()
   if (agentPanelMode !== 'right' || agentContentMode !== 'chat') return undefined
   const chat = selectedProjectConversation(useAgentStore.getState(), workspace)
-  const input = chat && findAgentComposer((id) => id === chat.id)
+  const input = chat && findAgentComposerElement((id) => id === chat.id)
   return input?.closest('.agent-side-shell') ? chat : undefined
 }
 

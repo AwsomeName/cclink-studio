@@ -119,6 +119,7 @@ export async function runRemote(
   request: string,
   proofs: Proof[],
   current: () => void,
+  canReveal?: () => boolean,
 ) {
   const key = storageKey(ref, 'pending')
   const binding = storageKey(ref, folder)
@@ -162,6 +163,7 @@ export async function runRemote(
         () => {
           sending = true
         },
+        canReveal,
       )
     } catch (error) {
       if (!sending && pending(key)?.marker === item.marker) localStorage.removeItem(key)

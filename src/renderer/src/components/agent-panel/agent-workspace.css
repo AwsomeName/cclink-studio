@@ -975,7 +975,7 @@
   color: var(--chat-muted);
   font-weight: 500;
 }
-.agent-chat-compact .agent-composer-wrap:not(.resized) textarea.agent-input {
+.agent-chat-compact .agent-composer-wrap:not(.resized) .agent-input {
   min-height: 120px;
   max-height: 240px;
   padding: 8px 9px 2px;
@@ -1007,7 +1007,7 @@
   font-size: 10.5px;
   color: var(--chat-muted);
 }
-.agent-chat-compact .agent-input::placeholder {
+.agent-chat-compact .agent-input[data-empty='true']::before {
   opacity: 1;
   color: var(--chat-muted);
 }

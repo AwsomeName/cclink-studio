@@ -1,7 +1,15 @@
 import { goUsage, type ModelProvider, type GoUsage } from '../../shared/model-connections'
 import { verifiedModels } from '../runtime-components/opencode-manager'
 
-async function read(url: string, key: string, signal?: AbortSignal) {
+type QueryObserver = (status: number | null, bytes: number, error?: unknown) => void
+
+export async function readProviderJson(response: Response, received: (size: number) => void) {
+  const data = await response.arrayBuffer()
+  received(data.byteLength)
+  return JSON.parse(new TextDecoder().decode(data))
+}
+
+async function read(url: string, key: string, signal?: AbortSignal, report?: QueryObserver) {
   const response = await fetch(url, {
     headers: url.startsWith('https://api.anthropic.com/')
       ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
@@ -10,9 +18,11 @@ async function read(url: string, key: string, signal?: AbortSignal) {
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
       : AbortSignal.timeout(15000),
-  }).catch(() => {
+  }).catch((error) => {
+    report?.(null, 0, error)
     throw Error('服务商暂时不可达，请检查网络或代理')
   })
+  report?.(response.status, 0)
   if (!response.ok) {
     await response.body?.cancel()
     if (response.status === 401) throw Error('服务商拒绝此密钥，请核对账户')
@@ -24,13 +34,20 @@ async function read(url: string, key: string, signal?: AbortSignal) {
       )
     throw Error('服务商查询失败 HTTP ' + response.status)
   }
-  return response.json().catch(() => {
+  try {
+    if (!report) return await response.json()
+    return await readProviderJson(response, (size) => report(response.status, size))
+  } catch {
     throw Error('服务商返回了无效响应')
-  })
+  }
 }
-export async function queryGo(key: string, signal?: AbortSignal): Promise<GoUsage> {
+export async function queryGo(
+  key: string,
+  signal?: AbortSignal,
+  report?: QueryObserver,
+): Promise<GoUsage> {
   const result = goUsage.safeParse(
-    (await read('https://opencode.ai/inference/go/v1/usage', key, signal))?.usage,
+    (await read('https://opencode.ai/inference/go/v1/usage', key, signal, report))?.usage,
   )
   if (!result.success) throw Error('无法确认 Go 订阅用量，已暂停')
   return result.data

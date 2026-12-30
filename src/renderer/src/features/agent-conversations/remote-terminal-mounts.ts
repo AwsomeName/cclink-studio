@@ -1,10 +1,16 @@
+import type { ComposerEditorHandle } from '../../features/agent-composer/composer-handle'
 import { useEffect, useState, type RefObject } from 'react'
-import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  workspaceRefKey,
+  sameWorkspaceIdentity,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
 import { useTabStore } from '../../stores/tab-store'
 import type { AgentMountedResource, Tab } from '../../types'
 import {
   candidatePickerFromInput,
+  pickInlineCandidate,
   resourceCompletionDraft,
   RESOURCE_BUTTON_PICKER,
   type CandidatePicker,
@@ -138,7 +144,7 @@ export function useRemoteTerminalMounts(
     draft: string
     getDraft: () => string
     setDraft: (text: string) => void
-    inputRef: RefObject<HTMLTextAreaElement | null>
+    inputRef: RefObject<ComposerEditorHandle | null>
   },
 ) {
   const { scopeKey, mounted, draft, getDraft, setDraft, unavailable, inputRef } = target
@@ -159,6 +165,16 @@ export function useRemoteTerminalMounts(
   })
   const pick = async (item: AgentResourceCandidate) => {
     setPicker(null)
+    if (
+      pickInlineCandidate(
+        inputRef.current,
+        picker,
+        item,
+        scopeKey,
+        workspaceRefKey(target.workspaceRef),
+      )
+    )
+      return
     if (!(await actions.pick(item))) return
     if (getDraft() === draft) setDraft(resourceCompletionDraft(draft, picker))
     inputRef.current?.focus()
@@ -166,7 +182,7 @@ export function useRemoteTerminalMounts(
 
   return {
     onInput(text: string): void {
-      setPicker(unavailable ? null : candidatePickerFromInput(text))
+      setPicker(unavailable ? null : candidatePickerFromInput(text, inputRef.current?.selectionEnd))
       setIndex(0)
     },
     openMenu(): void {

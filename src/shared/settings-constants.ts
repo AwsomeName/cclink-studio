@@ -1,3 +1,4 @@
+import type { VoiceBarMode, VoiceBarSize } from './voice-bar'
 import type { RuntimeOrders } from './runtime-order'
 import type { NetworkProxyMode } from './network-proxy'
 import type { DefaultRuntimeModels } from './agent-model'
@@ -197,6 +198,12 @@ export interface AppSettings {
 
   // ─── 语音输入 ───
 
+  /** 浮动语音控制栏的开关和静音状态，默认关闭。 */
+  voiceBarMode: VoiceBarMode
+  /** 重新打开控制栏时恢复的状态，随打开状态一起写入。 */
+  voiceBarLastOnMode: Exclude<VoiceBarMode, 'off'>
+  /** 控制栏尺寸，紧凑为 44px，宽松为 52px。 */
+  voiceBarSize: VoiceBarSize
   /** 录音用的麦克风 deviceId；空串＝跟随系统默认。不可用时自动退回系统默认。 */
   voiceInputDeviceId: string
   /** 一直没听到说话多少秒后自动结束；0＝不自动结束（仍受单次 3 分钟上限约束）。 */
@@ -396,6 +403,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorLineNumbers: true,
 
   // 语音输入
+  voiceBarMode: 'off',
+  voiceBarLastOnMode: 'announce',
+  voiceBarSize: 'compact',
   voiceInputDeviceId: '',
   voiceInputSilenceTimeoutSec: 60,
 

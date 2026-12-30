@@ -57,6 +57,7 @@ export interface CCLinkStudioAPI {
   localCapture: import('../shared/ipc/local-capture').LocalCaptureApi
   remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
   hosts: import('../shared/ipc/hosts').HostsApi
+  voiceBar: import('../shared/voice-bar').VoiceBarHostApi
   localTts: import('../shared/local-tts').LocalTtsApi
   voiceInput: import('../shared/voice-input').VoiceInputApi
   reportWorkbenchBounds: (bounds: BrowserWorkbenchBounds) => void

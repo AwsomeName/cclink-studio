@@ -1,5 +1,14 @@
+import { parseMessageParts } from '@shared/message-parts'
+import { remoteReferenceError } from '../agent-conversations/payload'
+import type { ComposerEditorHandle as ComposerHandle } from '../../features/agent-composer/composer-handle'
 import { hostDraftSelection } from './draft-harness'
-import { writingMessage, useWritingContext } from '../promotion/writing-context'
+import {
+  useBoundTab,
+  boundMessage,
+  remoteSendBlocked,
+} from '../agent-conversations/bound-tab-context'
+import { RemoteBoundPanel } from '../agent-conversations/use-bound-tab-agent'
+import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
 import { BranchProvider } from '../agent-conversations/conversation-branch'
 import { hostBlock, hostBranches } from './codexhost-branches'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
@@ -18,6 +27,7 @@ import {
   type TurnReplies,
 } from './codexhost-turn-projection'
 import { messageSummary, userCopyText } from '@shared/message-parts'
+import { checkHostNow } from './host-connection'
 import { hostTerminalTarget } from './codexhost-terminal-target'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
 import { shouldEnqueue, queueGate } from '../agent-conversations/conversation-queue'
@@ -25,7 +35,7 @@ import {
   ProjectConversation,
   type ProjectSession,
 } from '../../components/agent-panel/project-conversation'
-import { codexHostSteerReason, steerCodexHost } from './codexhost-steer'
+import { codexHostSteerReason, queuedSendMayStop, steerCodexHost } from './codexhost-steer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -70,13 +80,13 @@ import { capabilityDraftKey } from '../custom-capability/capability-session-port
 import { currentTabWorkspace, isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
-  allowedTerminalMounts,
   hostDraftText,
-  terminalInput,
+  withHostTerminals,
   cancelHostSwitch,
   canStartNewHostSession,
   clearPendingHostHarness,
   codexHostDraftKey,
+  codexHostSideDraftKey,
   pruneSupersededUnfinishedSession,
   requestHostSwitch,
   reconcileHostSwitch,
@@ -160,6 +170,8 @@ export function CodexHostSessionRelations({
           { activities, seenTurns },
           link ?? entry?.data?.link ?? 'idle',
           sessionId,
+          undefined,
+          workspaceRef,
         ),
         marks,
       ),
@@ -191,6 +203,8 @@ export function CodexHostAgentPanel({
     pinnedSessionId ? codexHostTabSession(state, workspaceRef, pinnedSessionId) : undefined,
   )
   const id = pinned?.id
+  const pinnedTitle =
+    pinned && (remoteTitle(workspaceRef, remoteScopes(workspaceRef).get(pinned.id)) ?? pinned.title)
   useEffect(() => {
     if (id && hasCodexHostStream(link)) {
       const store = useCodexHostSessionStore.getState()
@@ -203,8 +217,8 @@ export function CodexHostAgentPanel({
     }
   }, [id, link])
   useEffect(() => {
-    if (tabId && pinned?.title) useTabStore.getState().updateTabTitle(tabId, pinned.title)
-  }, [tabId, pinned?.title])
+    if (tabId && pinnedTitle) useTabStore.getState().updateTabTitle(tabId, pinnedTitle)
+  }, [tabId, pinnedTitle])
   if (pinnedSessionId !== undefined && pinnedSessionId !== null && !pinned)
     return (
       <div className="workbench-agent-empty">
@@ -240,10 +254,21 @@ function CodexHostController({
   const sessionId =
     pinnedSessionId === undefined ? (entry?.selectedSessionId ?? null) : pinnedSessionId
   const generation = useWorkspaceStore((state) => state.generation)
+  const binding = useBoundTab((s) =>
+    pinnedSessionId === undefined && s?.remote && s.phase !== 'left' ? s : null,
+  )
+  const dedicated =
+    binding?.phase === 'ready' && binding.conversationId === (sessionId ?? '') && binding.current()
+      ? binding.remote
+      : undefined
+  const scope = useMemo(
+    () => (sessionId ? remoteScopes(workspaceRef).get(sessionId) : undefined),
+    [workspaceRef, sessionId],
+  )
   // A late receipt may settle its own draft, but must never navigate a newer view.
   const selection = useMemo(
-    () => ({ ref: workspaceRef, generation, sessionId }),
-    [workspaceRef, generation, sessionId],
+    () => ({ ref: workspaceRef, generation, sessionId, binding }),
+    [workspaceRef, generation, sessionId, binding],
   )
   const live = useRef<typeof selection | null>(null)
   useLayoutEffect(() => {
@@ -261,6 +286,9 @@ function CodexHostController({
     live.current === selection &&
     isWorkspaceTargetCurrent(selection) &&
     stillBound() &&
+    (pinnedSessionId !== undefined ||
+      (!remoteSendBlocked(workspaceRef, sessionId) &&
+        (!binding || binding === useBoundTab.getState()))) &&
     (pinnedSessionId === undefined
       ? codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspaceRef)
           ?.selectedSessionId === sessionId
@@ -355,7 +383,7 @@ function CodexHostController({
   useEffect(() => {
     if (link === 'online' && handoffUnsettled) setProbeRequest({ refresh: false })
   }, [link, handoffUnsettled])
-  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const inputRef = useRef<ComposerHandle>(null)
   const activeCapability = useTabStore((s) =>
     !tabId ? s.tabs.find((t) => t.id === s.activeTabId)?.capabilityId : undefined,
   )
@@ -366,7 +394,9 @@ function CodexHostController({
       : undefined
   const draftKey = capability
     ? capabilityDraftKey(workspaceRef, capability)
-    : codexHostDraftKey(workspaceRef, sessionId)
+    : pinnedSessionId === undefined
+      ? codexHostSideDraftKey(workspaceRef, sessionId)
+      : codexHostDraftKey(workspaceRef, sessionId)
   const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
   const { text: draft, images } = sourceDraft
   const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)
@@ -523,7 +553,8 @@ function CodexHostController({
     imageHarness && !CODEXHOST_IMAGE_HARNESSES.includes(imageHarness)
       ? '这个远端 AI 暂不支持发送图片'
       : undefined
-  const imageScope = 'codexhost:' + workspaceRefKey(workspaceRef) + ':' + (sessionId ?? 'new')
+  const imageScope =
+    'codexhost:' + workspaceRefKey(workspaceRef) + ':' + (sessionId ?? dedicated?.key ?? 'new')
 
   const mounted = useCodexHostSessionStore((state) => state.terminalMounts[draftKey]) ?? NO_MOUNTS
   const terminals = useRemoteTerminalMounts({
@@ -554,12 +585,13 @@ function CodexHostController({
       (store.terminalMounts[draftKey] ?? NO_MOUNTS) !== mounted
     )
       return
-    const context = useWritingContext.getState()
-    const message = writingMessage(
-      hostDraftText(sourceDraft, mounted),
-      sessionId ?? '',
-      workspaceRef,
-    )
+    const original = hostDraftText(sourceDraft, mounted)
+    const message = dedicated ? boundMessage(original, sessionId ?? '', workspaceRef) : original
+    const problem = remoteReferenceError(message, mounted, workspaceKey, 'codexhost')
+    if (problem) {
+      setError(problem)
+      return
+    }
     const attached = images
     if ((!message && attached.length === 0) || !canSend) return
     if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
@@ -580,7 +612,15 @@ function CodexHostController({
     }
     if (sessionId && enqueue) {
       try {
-        enqueueCodexHostMessage(sessionId, message, attached, view, sourceDraft)
+        enqueueCodexHostMessage(
+          sessionId,
+          original,
+          attached,
+          view,
+          sourceDraft,
+          undefined,
+          message,
+        )
         setError(null)
       } catch (error) {
         setError(error instanceof Error ? error.message : String(error))
@@ -592,7 +632,7 @@ function CodexHostController({
     if (!finish) return
     const submitting = useCodexHostSessionStore.getState().pendingActions[draftKey]
     const initialSelection = codexHostWorkspaceEntry(store, workspaceRef)?.selectedSessionId
-    const submission = store.submitDraft(draftKey, sourceDraft, imageScope)
+    const submission = store.submitDraft(draftKey, sourceDraft, imageScope, message)
     setError(null)
     let pruneSourceId: string | undefined
     try {
@@ -671,11 +711,12 @@ function CodexHostController({
             competing === lastTurn?.id
           enqueueCodexHostMessage(
             sessionId,
-            message,
+            original,
             attached,
             unconfirmed ? view : latest,
             undefined,
             submission.terminalMounts,
+            message,
           )
           submission.cancel()
           if (
@@ -721,17 +762,24 @@ function CodexHostController({
         )
         await store.readAfterSend(sessionId)
       } else {
-        const terminalMounts = allowedTerminalMounts(draftKey, submission.terminalMounts)
         const draftModel = (activePendingHarness ?? draftChoice)?.model
-        const result = await api.createSession({
-          ref: workspaceRef,
-          harness: targetCreateHarness,
-          ...(capability ? { capability } : {}),
-          ...(draftModel ? { model: draftModel } : {}),
-          text: message,
-          ...withImages,
-          ...terminalInput(terminalMounts),
-        })
+        const result = await withHostTerminals(
+          draftKey,
+          workspaceKey,
+          message,
+          submission.terminalMounts,
+          isCurrent,
+          (terminals) =>
+            api.createSession({
+              ref: workspaceRef,
+              harness: targetCreateHarness,
+              ...(capability ? { capability } : {}),
+              ...(draftModel ? { model: draftModel } : {}),
+              text: message,
+              ...withImages,
+              ...terminals,
+            }),
+        )
         if (
           capability &&
           result.success &&
@@ -755,7 +803,7 @@ function CodexHostController({
           stillOwnsDraft &&
           !current.drafts[draftKey] &&
           !imageImportBlockReason(imageScope)
-        const bind = consumed && isWorkspaceTargetCurrent(selection) && stillBound()
+        const bind = !dedicated && consumed && isWorkspaceTargetCurrent(selection) && stillBound()
         const selectCreated =
           (!capability ||
             useCapabilities.getState().pages[capability.capabilityId]?.mode === capability.mode) &&
@@ -763,16 +811,36 @@ function CodexHostController({
           isCurrent() &&
           initialSelection === sessionId &&
           codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === sessionId
-        if (
-          createdId &&
-          context?.binding &&
-          context.conversationId === '' &&
-          message.includes('〔写稿上下文') &&
-          context === useWritingContext.getState() &&
-          bind
-        ) {
-          localStorage.setItem(context.binding, createdId)
-          useWritingContext.setState({ conversationId: createdId })
+        if (createdId && dedicated) {
+          if (
+            result.success &&
+            (result.value.workspacePath !== workspaceRef.path ||
+              result.value.machineId !== workspaceRef.endpointId)
+          )
+            throw Error('远程会话不属于当前项目，请核对发送结果')
+          const mapped = localStorage.getItem(dedicated.key)
+          if (mapped === sessionId) {
+            localStorage.setItem(dedicated.key, createdId)
+            const nextDraft = current.drafts[draftKey]
+            if (nextDraft && !current.drafts[createdId]) {
+              store.updateDraft(createdId, () => nextDraft)
+              store.updateDraft(draftKey, () => EMPTY_DRAFT)
+            }
+            if (binding?.assets)
+              void store
+                .updateSession({ sessionId: createdId, title: dedicated.title })
+                .catch((error) => {
+                  if (isCurrent()) setError(String(error))
+                })
+            // Re-entry may own a different mount. Only its own verification can select the receipt.
+            const activeBinding = useBoundTab.getState()
+            if (
+              activeBinding?.remote?.key === dedicated.key &&
+              activeBinding.phase !== 'left' &&
+              activeBinding.current()
+            )
+              activeBinding.retry()
+          }
         }
         if (createdId) store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
         // A receipt can consume the submitted choice even if its tab is no longer active.
@@ -1309,11 +1377,9 @@ function CodexHostController({
                 id: 'retry',
                 label: '立即检查',
                 onInvoke: () =>
-                  void window.cclinkStudio.computeSlots
-                    .refresh({ nodeId: 'codexhost:' + workspaceRef.endpointId })
-                    .then((result) => {
-                      if (!result.success && isCurrent()) setError(result.error.message)
-                    }),
+                  void checkHostNow(workspaceRef.endpointId).then((message) => {
+                    if (message && isCurrent()) setError(message)
+                  }),
               },
             ]
           : []),
@@ -1392,16 +1458,25 @@ function CodexHostController({
         workspaceRefKey(workspaceRef),
         syncedIds,
         replies,
+        scope,
       ),
       replies,
     }
-  }, [turns, sessionId, workspaceRef, syncedIds])
+  }, [turns, sessionId, workspaceRef, syncedIds, scope])
   const previous = useHandoffTimeline(
     entry?.data?.sessions,
     sessionId,
     hasStream,
     openSegment,
-    (items, id) => projectTurns(items, id, workspaceKey),
+    (items, id) =>
+      projectTurns(
+        items,
+        id,
+        workspaceKey,
+        undefined,
+        undefined,
+        remoteScopes(workspaceRef).get(id),
+      ),
   )
   const fork = options.find((o) => o.id === session?.harness)?.fork
   const blocked = useCodexHostSessionStore(() => view && hostBlock(workspaceRef, view, fork))
@@ -1435,6 +1510,15 @@ function CodexHostController({
   for (const interaction of view?.interactions ?? []) {
     const respond = async (actionId: string, answers?: Record<string, string[]>) => {
       if (!sessionId || busy || !isCurrent()) return
+      if (
+        answers &&
+        Object.values(answers)
+          .flat()
+          .some((text) => parseMessageParts(text).refs.length)
+      ) {
+        setError('回答提问不支持引用，请先移除引用')
+        return
+      }
       const questionKey = answers ? card.question?.id : undefined
       const finish = useCodexHostSessionStore
         .getState()
@@ -1488,7 +1572,7 @@ function CodexHostController({
     runtime: 'remote',
     context: { activeWorkspaceRef: workspaceRef },
     variant,
-    timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
+    timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId ?? dedicated?.key]),
     onCompletionViewed:
       !restoring &&
       !viewError &&
@@ -1500,7 +1584,11 @@ function CodexHostController({
         ? markViewed
         : undefined,
     onReachTop: canLoadOlderHistory ? loadOlderHistory : undefined,
-    title: session?.title ?? '新会话',
+    title:
+      remoteTitle(workspaceRef, scope) ??
+      (binding?.assets ? dedicated?.title : undefined) ??
+      session?.title ??
+      '新会话',
     relations: sessionId && (
       <CodexHostSessionRelations
         workspaceRef={workspaceRef}
@@ -1569,6 +1657,7 @@ function CodexHostController({
             }
           : undefined,
       textareaRef: inputRef,
+      draftKey,
       maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
       value: draft,
       hasContent: Boolean(
@@ -1608,6 +1697,7 @@ function CodexHostController({
                 running: active,
               }),
               sendNow: {
+                mayStop: (id) => active && !!target && queuedSendMayStop(target, id),
                 reason: (id) => {
                   if (
                     !connected ||
@@ -1689,6 +1779,8 @@ function CodexHostController({
       },
       toolbar: {
         ...permission,
+        // A pending switch to another AI starts a new window; the old one no longer applies.
+        contextUsage: activePendingHarness ? null : view?.contextUsage,
         onOpenResourceMenu: terminals.openMenu,
         activePermissionMode:
           active && view?.approval?.owned
@@ -1855,7 +1947,7 @@ function CodexHostController({
       },
     },
   }
-  return (
+  const panel = (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
       <BranchProvider adapter={branches}>
         <ProjectConversation session={facts} />
@@ -1876,6 +1968,11 @@ function CodexHostController({
           />
         )}
     </div>
+  )
+  return pinnedSessionId !== undefined ? (
+    panel
+  ) : (
+    <RemoteBoundPanel sessionId={sessionId}>{panel}</RemoteBoundPanel>
   )
 }
 

@@ -43,8 +43,9 @@ export type HubTransport = (path: string, query?: string) => Promise<unknown>
 
 // Only fixed GraphQL queries and the pinned Git tree, never a URL from a document.
 export function githubTransport(token: string, signal: AbortSignal): HubTransport {
-  return async (path, query) => {
+  const request: HubTransport = async (path, query) => {
     if (!token) throw new HubReadError(needToken)
+    const identity = !query && /^repos\/[\w.-]+\/[\w.-]+$/.test(path)
     const result = await fetch('https://api.github.com/' + path, {
       headers: {
         Authorization: 'Bearer ' + token,
@@ -54,13 +55,20 @@ export function githubTransport(token: string, signal: AbortSignal): HubTranspor
       },
       method: query ? 'POST' : 'GET',
       body: query ? JSON.stringify({ query }) : undefined,
-      redirect: 'error',
+      redirect: identity ? 'manual' : 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
     }).catch(() => {
       throw new HubReadError('GitHub 连接失败或超时，请检查网络。')
     })
     if (!result.ok || !result.body) {
       await result.body?.cancel()
+      // Renames redirect to the immutable repository ID. Never forward a token to a supplied URL.
+      if (identity && result.status === 301) {
+        const target = result.headers
+          .get('location')
+          ?.match(/^https:\/\/api\.github\.com\/(repositories\/\d+)$/)?.[1]
+        if (target) return request(target)
+      }
       if (result.status === 401) throw new HubReadError('GitHub 认证已失效。' + needToken)
       if (result.status === 429 || result.headers.get('x-ratelimit-remaining') === '0')
         throw new HubReadError('GitHub 限流，请稍后同步。')
@@ -84,6 +92,7 @@ export function githubTransport(token: string, signal: AbortSignal): HubTranspor
       await reader.cancel().catch(() => {})
     }
   }
+  return request
 }
 async function query(api: HubTransport, fields: string) {
   const result = response.parse(

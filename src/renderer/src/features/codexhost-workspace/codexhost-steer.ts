@@ -1,4 +1,6 @@
+import { boundMessage, remoteSendBlocked } from '../agent-conversations/bound-tab-context'
 import { followUpBlock, type FollowUpAction } from '../agent-conversations/follow-up-actions'
+import { MAX_SUPPLEMENT_LENGTH } from '@shared/agent-protocol'
 import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
 import type { CodexHostSteerResult } from '@shared/ipc/codexhost-workspace'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -16,12 +18,35 @@ import {
 
 type Target = Extract<ContextTarget, { kind: 'codexhost-thread' }>
 
+/** Rows a running turn cannot accept (long text, images, terminals) stop it and go next. */
+function queuedSendAction(id: string, queuedId: string): FollowUpAction {
+  const item = useCodexHostSessionStore
+    .getState()
+    .outboxes[id]?.items.find((entry) => entry.id === queuedId)
+  return item &&
+    ((item.wireContent ?? item.content).trim().length > MAX_SUPPLEMENT_LENGTH ||
+      item.pendingImages.length > 0 ||
+      allowedTerminalMounts(id, item.terminalMounts).length > 0)
+    ? 'replace'
+    : 'supplement'
+}
+
+/** Tells the user before the click that the running task may end. */
+export function queuedSendMayStop(target: Target, queuedId: string): boolean {
+  const { sessionId: id } = target
+  return (
+    useCodexHostSessionStore.getState().views[id]?.session.harness !== 'codex' ||
+    queuedSendAction(id, queuedId) === 'replace'
+  )
+}
+
 export function codexHostSteerReason(
   target: Target,
   action: FollowUpAction = 'supplement',
   queuedId?: string,
 ): string | null {
   const { workspaceKey, sessionId: id, turnId, epoch } = target
+  if (queuedId) action = queuedSendAction(id, queuedId)
   const state = useCodexHostSessionStore.getState()
   const entry = state.workspaces[workspaceKey]
   if (state.handoffs[id]) return '请先取消交接预约或核对结果'
@@ -41,8 +66,10 @@ export function codexHostSteerReason(
   if (state.pendingActions[id] || state.outboxes[id]?.dispatchId) return '正在发送上一条消息'
   const last = state.steering[id]
   const item = state.outboxes[id]?.items.find((entry) => entry.id === queuedId)
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  if (ref.kind === 'remote' && workspaceRefKey(ref) === workspaceKey && remoteSendBlocked(ref, id))
+    return '正在核对专属会话'
   if (queuedId) {
-    const ref = useWorkspaceStore.getState().activeWorkspaceRef
     if (
       ref.kind !== 'remote' ||
       ref.transport !== 'codexhost' ||
@@ -51,24 +78,23 @@ export function codexHostSteerReason(
     )
       return '会话已切换或不可用'
   }
-  if (queuedId && (!item || action !== 'supplement' || state.outboxes[id]?.epoch !== epoch))
-    return '排队消息或会话已变化'
-  if (queuedId && view.session.harness !== 'codex') return '远端 AI 可能停止本轮，不能直接补充'
+  if (queuedId && (!item || state.outboxes[id]?.epoch !== epoch)) return '排队消息或会话已变化'
   const draft = item
     ? { text: item.content, images: item.pendingImages }
     : (state.drafts[id] ?? EMPTY_DRAFT)
   const terminals = item
     ? allowedTerminalMounts(id, item.terminalMounts)
     : (state.terminalMounts[id] ?? [])
+  const content = hostDraftText(draft, terminals)
   return (
     imageImportBlockReason('codexhost:' + workspaceKey + ':' + id) ??
     followUpBlock({
       action,
       maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
-      items: state.outboxes[id]?.items,
+      items: state.outboxes[id]?.items.filter((entry) => entry.id !== queuedId),
       images: draft.images.length > 0,
       stopping: view.turns.at(-1)?.state === 'stopping',
-      content: hostDraftText(draft, terminals),
+      content: item ? (item.wireContent ?? content) : boundMessage(content, id, ref),
       hasAttachments: false,
       // Only a new turn carries terminal output. Never drop it silently.
       unavailable: terminals.length
@@ -86,6 +112,7 @@ export async function steerCodexHost(
   action: FollowUpAction = 'supplement',
   queuedId?: string,
 ): Promise<void> {
+  if (queuedId) action = queuedSendAction(target.sessionId, queuedId)
   const reason = codexHostSteerReason(target, action, queuedId)
   if (reason) throw new Error(reason)
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
@@ -98,11 +125,13 @@ export async function steerCodexHost(
     !epoch
   )
     throw new Error('工作空间或任务已切换')
-  if (action === 'replace') return stopCodexHost({ sessionId: id, ref, turnId, epoch }, true)
+  if (action === 'replace')
+    return stopCodexHost({ sessionId: id, ref, turnId, epoch }, true, queuedId)
   const store = useCodexHostSessionStore
   const current = store.getState()
   const item = current.outboxes[id]?.items.find((entry) => entry.id === queuedId)
   const content = (item ? item.content : current.drafts[id].text).trim()
+  const wireContent = item ? (item.wireContent ?? content) : boundMessage(content, id, ref)
   const messageId = crypto.randomUUID()
   const pending = { turnId, epoch, content, messageId, status: 'pending' as const }
   store.setState({ steering: { ...current.steering, [id]: pending } })
@@ -112,13 +141,12 @@ export async function steerCodexHost(
   let result: CodexHostSteerResult
   try {
     const reply = await window.cclinkStudio.codexHostWorkspace.steer({
-      ...(item ? { sameTurnOnly: true } : {}),
       ref,
       sessionId: id,
       turnId,
       epoch,
       messageId,
-      content,
+      content: wireContent,
     })
     result = reply.success ? reply.value : { status: 'rejected', error: reply.error.message }
   } catch {
@@ -142,7 +170,7 @@ export async function steerCodexHost(
   }
   if (!item && result.status === 'rejected' && !state.drafts[id])
     state.updateDraft(id, () => current.drafts[id])
-  if (state.outboxes[id] && (result.replacementTurnId || result.status === 'unknown'))
+  if (store.getState().outboxes[id] && (result.replacementTurnId || result.status === 'unknown'))
     state.updateOutbox(id, (box) => ({
       ...box,
       pauseReason: result.replacementTurnId

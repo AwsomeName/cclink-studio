@@ -193,7 +193,7 @@ export async function writeConversationBody(
       ? undefined
       : await readRawConversationFile(cloned ? tempPath : primaryPath, conversationId, cloned, true)
     if (stream) {
-      await writeProjectedBody(tempPath, projection)
+      await writeProjectedBody(tempPath, projection, verified ? primaryPath : undefined)
       if (verified && proof.version !== (await fileVersion(primaryPath, projectId)))
         throw Error('会话文件已变化，请重新读取')
     } else if (cloned && current?.status === 'ok' && current.bytes) {
@@ -216,7 +216,7 @@ export async function writeConversationBody(
       (current?.status === 'ok' &&
         (current.value.projectId === projectId || current.value.projectId === null))
     ) {
-      await copyFile(primaryPath, backupPath)
+      await replaceBackup(primaryPath, backupPath)
     } else if (current?.status === 'invalid') {
       // Keep damaged content for manual recovery instead of overwriting it.
       await rename(primaryPath, `${primaryPath}.corrupt-${Date.now()}`)
@@ -226,6 +226,18 @@ export async function writeConversationBody(
     await rename(tempPath, primaryPath)
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+/** Clone where the volume supports it, and never leave a partly copied backup. */
+async function replaceBackup(primaryPath: string, backupPath: string): Promise<void> {
+  const staged = `${backupPath}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await copyFile(primaryPath, staged, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+    await rename(staged, backupPath)
+  } catch (error) {
+    await rm(staged, { force: true }).catch(() => {})
     throw error
   }
 }

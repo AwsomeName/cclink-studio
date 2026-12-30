@@ -37,7 +37,7 @@ export function acpContextUsageSnapshot(
     model: model ?? '',
     categories: [],
     autoCompactThreshold: null,
-    isAutoCompactEnabled: false,
+    isAutoCompactEnabled: null,
     capturedAt: now,
   }
 }

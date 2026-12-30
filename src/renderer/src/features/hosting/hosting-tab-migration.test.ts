@@ -12,7 +12,7 @@ it('preserves the active target, pinned position and unrelated entries across up
       pinned: true,
       hostingTarget: { platform: 'cloudflare' },
     },
-    { type: 'frontend-hosting' },
+    { type: 'settings', settingsSection: 'personalization' },
   ])
   expect(mergeHostingTabs(once, 'cloud-services')).toEqual(once)
   const batches = normalizeRecentlyClosedSection({
@@ -36,6 +36,6 @@ it('preserves the active target, pinned position and unrelated entries across up
   })
   expect(batches[0].entries).toMatchObject([
     { tabType: 'backend-hosting', snapshot: { hostingTarget: { platform: 'local-service' } } },
-    { tabType: 'frontend-hosting' },
+    { tabType: 'settings', snapshot: { settingsSection: 'personalization' } },
   ])
 })

@@ -112,7 +112,8 @@ export interface ClaudeStreamEventData {
   compact_failure_code?: import('./agent-failure').ContextCompactionFailureCode
   compact_metadata?: {
     trigger: 'manual' | 'auto'
-    pre_tokens: number
+    /** Absent when the runtime does not know the size before compacting. */
+    pre_tokens?: number
     post_tokens?: number
   }
   contextUsage?: AgentContextUsageSnapshot
@@ -305,7 +306,7 @@ export interface AgentContextUsageCategory {
   isDeferred?: boolean
 }
 
-/** Claude Agent SDK 返回的当前上下文窗口真实占用快照。 */
+/** 运行时上报的当前上下文窗口占用快照。 */
 export interface AgentContextUsageSnapshot {
   totalTokens: number
   maxTokens: number
@@ -314,7 +315,8 @@ export interface AgentContextUsageSnapshot {
   model: string
   categories: AgentContextUsageCategory[]
   autoCompactThreshold: number | null
-  isAutoCompactEnabled: boolean
+  /** null: the runtime does not say whether it compacts by itself. */
+  isAutoCompactEnabled: boolean | null
   capturedAt: number
 }
 

@@ -1,7 +1,8 @@
+import { rollupObject as parse } from './rollup-json'
 import MarkdownIt from 'markdown-it'
 import { z } from 'zod'
 import type { RollupCandidate, RollupRun } from '../../shared/project-rollup'
-import type { LocalSlot } from '../../shared/runtime-order'
+import type { TextSlot } from '../../shared/runtime-order'
 import { TextRuntimeFailure, type TextRequest, type TextResult } from '../agent/text-runtime'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
 import { catalog } from './rollup-document'
@@ -138,14 +139,12 @@ function pieces(body: string): Piece[] {
   out.push({ body: lines.slice(from).join('\n'), prefix })
   return out
 }
-const parse = (text: string) =>
-  JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, ''))
 const output = z.object({ markdown: z.string().min(1) }).strict()
 type Input = {
   base: string
   rules: string
   run: RollupRun
-  order: LocalSlot[]
+  order: TextSlot[]
   signal: AbortSignal
   generate: (request: TextRequest) => Promise<TextResult>
   progress: () => Promise<void>

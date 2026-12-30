@@ -69,3 +69,34 @@ it('keeps host colors across active, inactive, pinned, history and recent projec
     vi.unstubAllGlobals()
   }
 })
+
+it('shows progress on the first click and does not restart the same request', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let fail!: (error: Error) => void
+  const ensurePersonalSpace = vi.fn(
+    () => new Promise((_resolve, reject: (error: Error) => void) => (fail = reject)),
+  )
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: { getFixedSpaces: async () => null, ensurePersonalSpace },
+  })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const home = () => container.querySelector<HTMLButtonElement>('[aria-label="我的空间"]')!
+  try {
+    await act(async () => root.render(<ProjectStrip openButton={null} fixedSetup={undefined} />))
+    await act(async () => home().click())
+    expect(home().getAttribute('aria-busy')).toBe('true')
+    expect(home().classList.contains('pending')).toBe(true)
+    await act(async () => home().click())
+    expect(ensurePersonalSpace).toHaveBeenCalledTimes(1)
+    await act(async () => fail(new Error('打不开')))
+    expect(home().hasAttribute('aria-busy')).toBe(false)
+    await act(async () => home().click())
+    expect(ensurePersonalSpace).toHaveBeenCalledTimes(2)
+    await act(async () => fail(new Error('打不开')))
+  } finally {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

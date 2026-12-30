@@ -8,7 +8,7 @@
 }
 .wx-settings-card p,
 .wx-settings dd {
-  color: var(--text-secondary);
+  color: var(--st-muted);
   margin: 0;
 }
 .wx-settings-card p {
@@ -26,7 +26,7 @@
 }
 .wx-settings-row span {
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--st-muted);
 }
 .wx-settings-row span::before {
   content: '';
@@ -39,22 +39,22 @@
   vertical-align: 1px;
 }
 .wx-settings-row [data-state='已连接'] {
-  color: color-mix(in srgb, var(--text-primary) 20%, #08aa78);
+  color: var(--st-ok);
 }
 .wx-settings-row :is([data-state='读取异常'], [data-state='数据不全']),
 .wx-settings-card p[role='alert'] {
-  color: var(--status-warning, var(--text-primary));
+  color: var(--text-primary);
 }
 .wx-settings-actions:not(:empty) {
   margin-top: 16px;
 }
-.wx-settings-actions .settings-secondary-btn:first-child:not(:only-child) {
-  background: var(--accent);
+.wx-settings-actions .wx-btn-primary {
+  background: #165eb1;
   color: white;
   border-color: transparent;
 }
-.wx-settings-actions .settings-secondary-btn:first-child:not(:only-child):hover {
-  background: var(--accent-hover);
+.wx-settings-actions .wx-btn-primary:enabled:hover {
+  background: #134f96;
 }
 /* 首次初始化引导 */
 .wx-init-guide {
@@ -70,7 +70,7 @@
 .wx-init-guide ul {
   margin: 10px 0 0;
   padding-left: 18px;
-  color: var(--text-secondary);
+  color: var(--st-muted);
 }
 .wx-init-guide li {
   margin: 4px 0;
@@ -83,8 +83,9 @@
 }
 .wx-init-cmd code {
   flex: 1;
-  overflow-x: auto;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 8px 10px;
   border-radius: 6px;
   background: var(--bg-input, #1b1b1b);
@@ -122,7 +123,7 @@
   font-size: 14px;
 }
 .wx-risk-modal p {
-  color: var(--text-secondary);
+  color: var(--st-muted);
   margin: 10px 0 0;
 }
 .wx-risk-lead {
@@ -131,27 +132,28 @@
 .wx-risk-modal ol {
   margin: 8px 0 0;
   padding-left: 20px;
-  color: var(--text-secondary);
+  color: var(--st-muted);
 }
 .wx-risk-modal li {
   margin: 7px 0;
 }
 .wx-risk-note {
-  color: var(--status-warning, var(--text-primary)) !important;
+  color: var(--text-primary) !important;
 }
 .wx-risk-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 18px;
 }
 .wx-risk-actions .wx-risk-confirm {
-  background: var(--accent);
+  background: #165eb1;
   color: #fff;
   border-color: transparent;
 }
-.wx-risk-actions .wx-risk-confirm:hover {
-  background: var(--accent-hover);
+.wx-risk-actions .wx-risk-confirm:enabled:hover {
+  background: #134f96;
 }
 
 .wx-settings dl {
@@ -164,4 +166,16 @@
   padding: 13px 0;
   line-height: 1.65;
   border-bottom: 1px solid var(--border-subtle);
+}
+@container settings-content (max-width:680px) {
+  .wx-settings dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .wx-init-cmd {
+    flex-wrap: wrap;
+  }
+  .wx-init-cmd code {
+    flex-basis: 100%;
+  }
 }

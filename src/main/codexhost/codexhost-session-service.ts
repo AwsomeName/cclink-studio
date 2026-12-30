@@ -22,6 +22,7 @@ import {
   type PromptSuggestionTarget,
 } from '../agent-core/backends/prompt-suggestion'
 import { recordMainDiagnosticLog } from '../diagnostics/main-diagnostic-log'
+import { codexHostContextUsage } from './codexhost-context-usage'
 import { handoffOf, historyPage, inspectHandoff } from './codexhost-handoff'
 import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
@@ -193,6 +194,7 @@ interface MachineLink {
   handoffConnection?: Pick<CodexHostConnection, 'origin' | 'token' | 'studioPeer'>
   handoffScope?: AbortController
   supportsKnownTurns?: boolean
+  usageUnsupported?: boolean
   recent?: SnapshotTurns
   steady?: boolean
   deferBackground?: boolean
@@ -283,6 +285,8 @@ interface SessionRuntime {
   readsStarted: number
   readsLanded: number
   generation?: number
+  contextUsage?: CodexHostSessionView['contextUsage']
+  readingUsage?: boolean
 }
 
 export class CodexHostSessionError extends Error {
@@ -816,7 +820,7 @@ export class CodexHostSessionService {
   }
 
   async reportingRuntime(ref: RemoteWorkspaceRef, order: readonly string[], signal: AbortSignal) {
-    const client = this.createClient(this.connection(ref.endpointId))
+    const { client } = this.chatClient(ref.endpointId)
     for (const id of order) {
       signal.throwIfAborted()
       const info = await inspectCodexHostHarness(client, id, { signal }, false, ref.path).catch(
@@ -2405,6 +2409,39 @@ export class CodexHostSessionService {
     }
   }
 
+  /** Never delays or fails the conversation: a late or changed value asks for another read. */
+  private async refreshContextUsage(
+    client: CodexHostClient,
+    session: CodexHostSessionSummary,
+    runtime: SessionRuntime,
+    link: MachineLink,
+  ): Promise<void> {
+    if (runtime.readingUsage || link.usageUnsupported) return
+    runtime.readingUsage = true
+    try {
+      const usage = codexHostContextUsage(
+        await client.call('codexhost/thread/usage/inspect', { threadId: session.id }),
+        this.now(),
+      )
+      const previous = runtime.contextUsage
+      if (
+        this.disposed ||
+        this.links.get(session.machineId) !== link ||
+        this.runtimes.get(sessionKey(session)) !== runtime ||
+        (usage?.percentage === previous?.percentage && usage?.totalTokens === previous?.totalTokens)
+      )
+        return
+      runtime.contextUsage = usage
+      if (hasCodexHostStream(link.state))
+        this.emitContentChange(session.machineId, link, session.id, false)
+    } catch (error) {
+      if (error instanceof CodexHostError && error.code === 'incompatible')
+        link.usageUnsupported = true
+    } finally {
+      runtime.readingUsage = false
+    }
+  }
+
   async readSession(
     sessionId: string,
     includeHistory = true,
@@ -2528,11 +2565,20 @@ export class CodexHostSessionService {
             })
           this.clearRuntime(key)
         }
-        return { session, link, turns: [], interactions: [], removed: true }
+        return {
+          session,
+          link,
+          turns: [],
+          interactions: [],
+          removed: true,
+          ...(threadDeleted(error) && { threadDeleted: true as const }),
+        }
       }
       throw this.mapError(error, connection, attempt)
     }
     if (stale()) throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+    if (watched && includeHistory && mode === true)
+      void this.refreshContextUsage(client, session, runtime, watched)
     if (runtime.retrying && !runtime.recovery && runtime.refreshRevision === refreshRevision) {
       clearTimeout(runtime.refresh)
       runtime.refresh = undefined
@@ -2802,6 +2848,7 @@ export class CodexHostSessionService {
       epoch,
       ...(projected.effectiveModel ? { effectiveModel: projected.effectiveModel } : {}),
       ...(projected.resolvedModelLabel ? { resolvedModelLabel: projected.resolvedModelLabel } : {}),
+      ...(runtime.contextUsage ? { contextUsage: runtime.contextUsage } : {}),
       ...(this.protectedFromBranching(key, runtime) || this.options.store.relayOwner(key)
         ? { fork: false, forkBlock: 'protected' as const }
         : record(record(snapshot.configuration).history).fork === false
@@ -2893,8 +2940,6 @@ export class CodexHostSessionService {
       if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
       await this.requireOwnCwd(session, thread)
       const external = session.harness !== 'codex' || thread['modelProvider'] === 'codexhost'
-      if (external && input.sameTurnOnly)
-        throw new CodexHostSessionError('STALE', '远端 AI 可能停止本轮，未发送队列消息')
       if (external && thread['codexhostSupportsStrictSteer'] !== true)
         throw new CodexHostSessionError('FAILED', '远端版本无法锁定目标任务，请升级 CodexHost')
       assertTarget()

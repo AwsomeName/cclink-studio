@@ -6,9 +6,7 @@ import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/worksp
 interface Projection {
   key: string
   data?: FrontendList
-  scan?: { paths: string[]; truncated: boolean }
   error?: string
-  scanError?: string
   busy?: boolean
 }
 const empty: Projection = { key: '' }
@@ -25,8 +23,6 @@ export function usePageList(root: string) {
   return projection((s) => (s.key === keyFor(root, generation) ? s : empty))
 }
 
-// The main process cancels the previous scan on every new scan, including in StrictMode.
-let pendingScan: { key: string; job: Promise<void> } | undefined
 export function usePages(root: string) {
   const generation = useWorkspaceStore((s) => s.generation)
   const snapshot = usePageList(root)
@@ -58,24 +54,7 @@ export function usePages(root: string) {
   function refresh() {
     if (!current()) return
     if (projection.getState().key !== key) projection.setState({ key }, true)
-    void request({ action: 'list' })
-    if (pendingScan?.key === key) return pendingScan.job
-    projection.setState({ scanError: undefined })
-    const job = window.cclinkStudio.projectFrontends
-      .request(root, { action: 'scan' })
-      .then((result) => {
-        if (!current()) return
-        if (!('paths' in result)) throw Error()
-        projection.setState({ scan: result })
-      })
-      .catch(() => {
-        if (current()) projection.setState({ scanError: '扫描失败，请重试' })
-      })
-      .finally(() => {
-        if (pendingScan?.job === job) pendingScan = undefined
-      })
-    pendingScan = { key, job }
-    return job
+    return request({ action: 'list' })
   }
   useEffect(() => {
     if (!committing) void refresh()

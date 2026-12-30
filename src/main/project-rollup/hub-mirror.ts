@@ -27,6 +27,31 @@ export interface MirrorAuth {
   authentication: (url: string) => Promise<GitAuthentication | null>
   token: () => string | null
 }
+export function syncFailure(error: unknown) {
+  const failure = error instanceof GitBackupError ? error : undefined
+  const detail =
+    String(failure?.details?.stderr ?? '') + ' ' + (error instanceof Error ? error.message : '')
+  if (/未找到 GitHub CLI|gh:.*not found|spawn gh ENOENT/i.test(detail))
+    return '未安装 GitHub CLI (gh)，请安装并登录或在 Studio 配置 GitHub 连接'
+  if (
+    /couldn't find remote ref (?:refs\/heads\/)?main|remote branch main not found|missing main/i.test(
+      detail,
+    )
+  )
+    return '汇总仓库缺少 main 分支，请先创建 main'
+  if (/proxy|代理|407/i.test(detail)) return 'GitHub 代理连接失败，请检查网络与代理配置'
+  if (
+    failure?.code === 'AUTHENTICATION_FAILED' ||
+    /authentication|401|403|permission denied|repository not found|登录/i.test(detail)
+  )
+    return 'GitHub 认证失败，请检查账号登录与汇总仓库权限'
+  if (
+    failure?.code === 'NETWORK_ERROR' ||
+    /network|connect|resolve host|offline|timeout|timed out|超时/i.test(detail)
+  )
+    return 'GitHub 网络连接失败，请检查网络与代理配置'
+  return '汇总仓库同步失败，请检查 GitHub 仓库地址和访问权限'
+}
 const main = 'refs/hub/main'
 const prefix = 'refs/hub/report/'
 const queues = new Map<string, Promise<Snapshot>>()
@@ -113,7 +138,11 @@ export class HubMirror {
             if (this.auth.token() !== token) throw Error('账号已变化')
           },
         }
-      network = new GitExecutor({ ...config, ghHelper: auth ? undefined : await installedGh() })
+      network = new GitExecutor({
+        ...config,
+        useGlobalProxy: true,
+        ghHelper: auth ? undefined : await installedGh(),
+      })
       await network.run(
         dir,
         [
@@ -129,9 +158,9 @@ export class HubMirror {
         initialized ? 120_000 : 300_000,
       )
       await writeAtomic(stamp, 'ok', () => signal.throwIfAborted())
-    } catch {
+    } catch (error) {
       signal.throwIfAborted()
-      fetchWarning = '无法同步，请检查网络与 GitHub 连接或 gh 登录'
+      fetchWarning = syncFailure(error)
     }
     const snapshotAt = await stat(stamp).then(
       (s) => s.mtimeMs,

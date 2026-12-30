@@ -1,11 +1,11 @@
-import type { LocalSlot } from '../../shared/runtime-order'
+import type { TextSlot } from '../../shared/runtime-order'
 import type { RollupRun } from '../../shared/project-rollup'
 import { handoffLabels } from '../../shared/agent-handoff'
 
 export interface TextRequest {
   purpose: string
   prompt: string
-  order: readonly LocalSlot[]
+  order: readonly TextSlot[]
   signal: AbortSignal
   timeoutMs?: number
   validate: (text: string) => boolean
@@ -25,8 +25,8 @@ export class TextRuntimeFailure extends Error {
 }
 export async function runText(
   input: TextRequest,
-  probe: (slot: LocalSlot) => Promise<void>,
-  invoke: (slot: LocalSlot) => Promise<{ text: string; model?: string }>,
+  probe: (slot: TextSlot) => Promise<void>,
+  invoke: (slot: TextSlot) => Promise<{ text: string; model?: string }>,
 ): Promise<TextResult> {
   const attempts: RollupRun['attempts'] = []
   const { signal } = input

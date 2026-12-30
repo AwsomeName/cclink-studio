@@ -20,6 +20,8 @@ export interface OpenWebAccountDraftTabResult {
 }
 
 export interface OpenDefaultBrowserTabOptions {
+  dashboard?: import('@shared/company-workspace/company-dashboard').DashboardRef
+  webAccountId?: string
   hostingEntryId?: string
   fromGlobalSearch?: boolean
   initialUrl?: string
@@ -146,7 +148,19 @@ async function openBrowserTab(
   const ordinary = !requireSaveable && !options.newTabId && options.reuseSiteLogin !== false
   let fields: NonNullable<Awaited<ReturnType<typeof siteLogin>>>
   let ownedDraft: string | undefined
-  if (ordinary && /^https?:\/\//i.test(initialUrl)) {
+  if (options.webAccountId) {
+    const result = await window.cclinkStudio.webResources.resolveLaunch({
+      workspaceRef,
+      accountId: options.webAccountId,
+    })
+    if (!result.success) throw Error(result.error.message)
+    if (result.data.webResourceRef.accountId !== options.webAccountId)
+      throw Error('关联账号已变化，请重新选择')
+    fields = {
+      browserProfile: result.data.browserProfileId,
+      webResourceRef: result.data.webResourceRef,
+    }
+  } else if (ordinary && /^https?:\/\//i.test(initialUrl)) {
     try {
       const resolved = await siteLogin(
         workspaceRef,
@@ -169,6 +183,7 @@ async function openBrowserTab(
     fields = draftFields(allocation)
   }
   const tab = {
+    dashboard: options.dashboard,
     hostingEntryId: options.hostingEntryId,
     title: options.title?.trim() || '浏览器',
     initialUrl,

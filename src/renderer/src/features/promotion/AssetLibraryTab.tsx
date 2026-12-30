@@ -297,12 +297,13 @@ function assetContext(file?: LibraryFile) {
 }
 function readAssets() {
   const workspace = useWorkspaceStore.getState().activeWorkspaceRef
-  if (workspace.kind === 'local')
-    return assetContext(assetProjection.getStore(workspace).getState().file)
+  if (workspace.kind === 'global') return
+  const file = assetProjection.getStore(workspace).getState().file
+  if (file || workspace.kind === 'local') return assetContext(file)
 }
 function AssetContextHeader() {
   const { projectRef } = useProjectNavigationScope()
-  return projectRef?.kind === 'local' ? <AssetContext workspace={projectRef} /> : null
+  return projectRef ? <AssetContext workspace={projectRef} /> : null
 }
 function AssetContext({ workspace }: { workspace: ProjectRef }) {
   const { store } = assetProjection(workspace)
@@ -330,10 +331,10 @@ function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: strin
   )
   const identity = useBoundProjectId(workspace, remote ? undefined : 'assets')
   useBoundTabAgent({
-    ref: remote ? undefined : workspace,
+    ref: workspace,
     tabId,
-    ...identity,
-    title: '素材库 · ' + (name || workspaceRefLabel(workspace)),
+    ...(remote ? {} : identity),
+    title: '素材库 · ' + ((!remote && name) || workspaceRefLabel(workspace)),
     assets: readAssets,
     contextHeader: AssetContextHeader,
   })

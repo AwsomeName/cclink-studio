@@ -1,22 +1,19 @@
+import { insertLocalSelection } from '../../agent-composer/local-selection'
 import { macShortcut } from '@shared/keybindings'
-import { remoteAgentComposerKey } from '@shared/cclink-runtime'
-import {
-  sameWorkspaceIdentity,
-  workspaceRefKey,
-  type RemoteWorkspaceRef,
-} from '@shared/workspace-ref'
+import { insertRemoteSelection } from '../../agent-composer/remote-selection'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMountedResource } from '../../../types'
 import { isTerminalFinalStatus, TERMINAL_SELECTION_LIMIT } from '@shared/terminal'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
-import { selectRemoteComposerSession, useCclinkStore } from '../../../stores/cclink-store'
+
 import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
-import { mountHostSelection } from '../../codexhost-workspace/codexhost-terminal-target'
+
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
-import { editMessageBody } from '@shared/message-parts'
+
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
 import { terminalInputBlockReason } from '../../../utils/terminal-access'
@@ -35,45 +32,6 @@ function targetTerminal(context?: CommandContext) {
     .getState()
     .tabs.find((tab) => tab.id === target?.tabId && tab.terminal?.sessionId === target.sessionId)
     ?.terminal
-}
-
-const REMOTE_AGENT_MESSAGE_MAX_BYTES = 8 * 1024
-
-function remoteAgentSizeError(message: string): string | undefined {
-  return new TextEncoder().encode(message).byteLength > REMOTE_AGENT_MESSAGE_MAX_BYTES
-    ? '选区加上当前输入超过远程消息 8 KiB 限制，请缩小 Terminal 选区'
-    : undefined
-}
-
-function appendToCclinkComposer(ref: RemoteWorkspaceRef, selectionText: string): void {
-  const state = useCclinkStore.getState()
-  const session = selectRemoteComposerSession(state, ref)
-  const key = remoteAgentComposerKey(ref, session?.id ?? null)
-  state.setRemoteAgentDraft(
-    key,
-    appendRemoteTerminalSelectionDraft(state.remoteAgentDrafts[key] ?? '', selectionText),
-  )
-}
-
-export function appendRemoteTerminalSelectionDraft(
-  currentDraft: string,
-  selectionText: string,
-): string {
-  if (!selectionText.trim()) throw new Error('Terminal 选区为空')
-  const normalizedSelection = selectionText.replace(/\r\n/gu, '\n').replace(/\n+$/u, '')
-  const terminalContext = [
-    '以下是我从当前远程 Terminal 选中的只读输出，请把它作为上下文分析：',
-    '<terminal_output>',
-    normalizedSelection,
-    '</terminal_output>',
-  ].join('\n')
-  const nextDraft = editMessageBody(currentDraft, (body) => {
-    const normalizedDraft = body.trimEnd()
-    return normalizedDraft ? `${normalizedDraft}\n\n${terminalContext}` : terminalContext
-  })
-  const error = remoteAgentSizeError(nextDraft.trim())
-  if (error) throw new Error(error)
-  return nextDraft
 }
 
 function resolveTerminal(context?: CommandContext) {
@@ -183,6 +141,7 @@ function mountTerminalSelection(context?: CommandContext): void {
     ref: {
       type: 'terminal',
       tabId: target.tabId,
+      sourceId: target.sessionId,
       workspaceKey: target.workspaceKey,
       selectedText: selectionText,
     },
@@ -193,8 +152,7 @@ function mountTerminalSelection(context?: CommandContext): void {
     if (!target.workspaceKey || active.kind !== 'remote' || !sameWorkspaceIdentity(active, ref)) {
       throw new Error('当前远程 Agent 已切换到其他项目')
     }
-    if (ref.transport === 'codexhost') mountHostSelection(ref, resource)
-    else appendToCclinkComposer(ref, selectionText)
+    if (!insertRemoteSelection(ref, resource)) return
   } else {
     const agentStore = useAgentStore.getState()
     const conversation = agentStore.conversations[agentStore.activeConversationId]
@@ -203,10 +161,10 @@ function mountTerminalSelection(context?: CommandContext): void {
       : null
     if (!conversation || conversationWorkspaceKey !== target.workspaceKey)
       throw new Error('当前 Agent 会话属于其他项目')
-    agentStore.addMountedResource(resource, agentStore.activeConversationId)
+    if (!insertLocalSelection(conversation, resource)) return
   }
   useUIStore.getState().setAgentPanelMode('right', 'user')
-  useToastStore.getState().show('已将 Terminal 选区挂到 Agent，未执行任何命令', 'success')
+  useToastStore.getState().show('已将 Terminal 选区插入输入框，未执行任何命令', 'success')
   revealAgentChatAndFocus()
 }
 

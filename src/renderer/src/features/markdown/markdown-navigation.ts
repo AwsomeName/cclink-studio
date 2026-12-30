@@ -1,3 +1,4 @@
+import { composerHandleOf, type ComposerEditorHandle } from '../agent-composer/composer-handle'
 import type { AgentMountedResource } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
 import { normalizeMarkdownSource, scanMarkdownBlocks } from './markdown-codec'
@@ -108,15 +109,15 @@ export function isElementShown(element: Element): boolean {
  * The composer a focus request lands on: usable, shown, side panel before tabs.
  * The same session can be open in both, so resolve once by layout, never by mount order.
  */
-export function findAgentComposer(
+export function findAgentComposerElement(
   matches: (conversationId?: string) => boolean = () => true,
-): HTMLTextAreaElement | null {
+): HTMLElement | null {
   if (typeof document === 'undefined') return null
   const candidates = Array.from(
-    document.querySelectorAll<HTMLTextAreaElement>('.agent-panel textarea.agent-input'),
+    document.querySelectorAll<HTMLElement>('.agent-panel .agent-input'),
   ).filter(
     (input) =>
-      !input.disabled &&
+      !composerHandleOf(input)?.disabled &&
       matches(
         input.closest<HTMLElement>('[data-agent-landmark="composer"]')?.dataset
           .agentCommandConversation,
@@ -125,15 +126,22 @@ export function findAgentComposer(
   )
   return candidates.find((input) => input.closest('.agent-panel-side')) ?? candidates[0] ?? null
 }
+export function findAgentComposer(
+  matches?: (conversationId?: string) => boolean,
+): ComposerEditorHandle | null {
+  return composerHandleOf(findAgentComposerElement(matches))
+}
 
-export function findWorkbenchTabComposer(tabId: string): HTMLTextAreaElement | null {
+export function findWorkbenchTabComposer(tabId: string): ComposerEditorHandle | null {
   if (typeof document === 'undefined') return null
   const escaped =
     typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(tabId) : tabId
-  const input = document.querySelector<HTMLTextAreaElement>(
-    `[data-workbench-content-tab="${escaped}"] .agent-panel textarea.agent-input`,
+  const input = document.querySelector<HTMLElement>(
+    `[data-workbench-content-tab="${escaped}"] .agent-panel .agent-input`,
   )
-  return input && !input.disabled && isElementShown(input) ? input : null
+  return input && !composerHandleOf(input)?.disabled && isElementShown(input)
+    ? composerHandleOf(input)
+    : null
 }
 
 /**

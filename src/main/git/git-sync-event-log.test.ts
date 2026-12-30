@@ -6,7 +6,7 @@ function memoryStore() {
   const sections: Record<string, Record<string, unknown>> = {}
   return {
     sections,
-    getSnapshot: vi.fn(async (path: string) => ({ sections: sections[path] ?? {} })),
+    getWorkbenchSnapshot: vi.fn(async (path: string) => ({ sections: sections[path] ?? {} })),
     setSection: vi.fn(async (path: string, section: string, value: unknown) => {
       sections[path] = { ...(sections[path] ?? {}), [section]: value }
     }),
@@ -64,8 +64,8 @@ describe('GitSyncEventLog', () => {
   it('keeps both records when two arrive at once for the same project', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
     const store = memoryStore()
-    const slow = store.getSnapshot.getMockImplementation()!
-    store.getSnapshot.mockImplementation(async (path: string) => {
+    const slow = store.getWorkbenchSnapshot.getMockImplementation()!
+    store.getWorkbenchSnapshot.mockImplementation(async (path: string) => {
       await new Promise((r) => setTimeout(r, 5))
       return slow(path)
     })

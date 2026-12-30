@@ -19,7 +19,8 @@ export interface UpdateInstaller {
 export interface UpdateInstallLifecycle {
   inspect(): Promise<UpdateInstallImpact[]>
   acquire?: () => (() => void) | Promise<() => void>
-  flush(): Promise<void>
+  /** `patient` allows a slow save to finish; startup acknowledgement needs the short timeout. */
+  flush(options?: { patient?: boolean }): Promise<void>
   quit(): void
 }
 
@@ -28,7 +29,11 @@ export type UpdateInstallFlushFailureCode =
   | 'workspace_flush_failed'
 
 export class UpdateInstallFlushError extends Error {
-  constructor(readonly code: UpdateInstallFlushFailureCode) {
+  constructor(
+    readonly code: UpdateInstallFlushFailureCode,
+    /** User-facing: what was not saved, why, and what to do. */
+    readonly detail?: string,
+  ) {
     super(code)
     this.name = 'UpdateInstallFlushError'
   }

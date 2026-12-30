@@ -28,6 +28,7 @@ export interface CompanyWebAccountRow {
  * account's browser profile stay the owners; the Company home only shows their state.
  */
 export function useCompanyWebAccounts(workspaceRef: WorkspaceRef | undefined): {
+  loaded: boolean
   rows: CompanyWebAccountRow[]
   checking: boolean
   error: string | null
@@ -104,7 +105,7 @@ export function useCompanyWebAccounts(workspaceRef: WorkspaceRef | undefined): {
     await load()
     await check()
   }, [check, load])
-  return { rows, checking, error, refresh }
+  return { rows, loaded: snapshot !== null, checking, error, refresh }
 }
 
 /**

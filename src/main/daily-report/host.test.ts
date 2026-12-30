@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { deflateSync, crc32 } from 'node:zlib'
 import { it, expect, vi } from 'vitest'
 import { execFileSync, execSync } from 'node:child_process'
@@ -14,7 +15,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { reportHost } from './host'
+import { runText } from '../agent/text-runtime'
+import { reportHost, validDraft } from './host'
 import { payload } from './transport'
 import { instructions } from './remote'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
@@ -238,12 +240,14 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
         date: '2026-12-31',
         startISO: '2026-12-31T00:00:00+09:00',
       })
-      const parts = pack.chunks(420)
+      const parts = pack.chunks(300)
       const check = pack.check!(parts.length)
       // Execute exactly the commands delivered via PTY in a Node 18 style environment.
       for (const part of [...parts, ...check.parts]) {
         expect(Buffer.byteLength(part.command)).toBeLessThan(900)
-        expect(execSync(part.command, { cwd: dir }).toString().trim()).toBe(part.ack)
+        expect(execSync(part.command, { cwd: dir }).toString().trim()).toMatch(
+          new RegExp('^' + part.ack),
+        )
       }
       const response = execSync(
         check.command.replace('node -e " ', 'node -e " process.getBuiltinModule=undefined;'),
@@ -264,12 +268,37 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
       writeFileSync(policy, 'PRIVATE')
       write.mockResolvedValueOnce({ text: 'password=abc123456789', engine: 'test' })
       await expect(run('leak')).rejects.toThrow('敏感')
-      expect((await run('one')).status).toBe('已汇报')
+      for (const fix of [false, true]) {
+        const bundle = payload({ action: 'run', config, date: '2026-12-30', runId: 'one' })
+        const parts = bundle.chunks(2400)
+        const temp = join(root, 'studio-daily-report-' + bundle.id)
+        const execute = (cmd: string) =>
+          execSync(cmd, { cwd: dir, env: { ...process.env, TMPDIR: other } }).toString()
+        const first = execSync(parts[0].command, { cwd: dir }).toString()
+        bundle.remember(first.split(' DIR ')[1].split(' ')[0])
+        const cmd = bundle.start({ harness: 'test' }, parts.length).split('\n').at(-1)!
+        for (const part of parts.slice(1)) execute(part.command)
+        const capture = execute(cmd)
+        expect(capture).toContain('正文不要插图')
+        const resume = cmd + ' ' + capture.match(/ ([a-f0-9]{64}) /)![1]
+        writeFileSync(join(temp, 'draft.md'), '![invalid](x)')
+        expect(execute(resume)).toContain('RETRY')
+        if (fix) {
+          writeFileSync(join(temp, 'draft.md'), '完成界面')
+          const { images } = JSON.parse(readFileSync(join(temp, 'snapshot.json'), 'utf8'))
+          writeFileSync(
+            join(temp, 'images.json'),
+            JSON.stringify(images.map(([name]: [string, string]) => name)),
+          )
+        }
+        expect(execute(resume)).toContain(fix ? '已汇报' : 'RESULT {"error":')
+        expect(existsSync(temp)).toBe(false)
+      }
       const tip = git('ls-remote', bare, 'report/app')
       expect((await run('one')).status).toBe('已汇报')
       expect((await run('two')).status).toBe('昨日无新进展')
       expect(git('ls-remote', bare, 'report/app')).toBe(tip)
-      expect(write).toHaveBeenCalledTimes(3)
+      expect(write).toHaveBeenCalledTimes(2)
       const original = GitExecutor.prototype.run
       vi.spyOn(GitExecutor.prototype, 'run').mockImplementation(function (
         this: GitExecutor,
@@ -556,5 +585,146 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
     }
   },
   // Real Git round trips, PTY chunk processes and macOS image conversion share this test budget.
-  120_000,
+  300_000,
 )
+
+it('reports real host steps, skips empty scans and keeps the serialized six-argument runner usable', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'daily-steps-')))
+  const progress = vi.fn()
+  const write = vi.fn(async () => ({ text: '日报', engine: 'test' }))
+  const signal = new AbortController().signal
+  let changed = false
+  const execFile = (
+    bin: string,
+    args: string[],
+    _: unknown,
+    done: (e: null, out: Buffer) => void,
+  ) => {
+    let output = ''
+    if (bin === 'gh' && args[0] === 'repo')
+      output = '{"visibility":"PRIVATE","viewerPermission":"WRITE"}'
+    if (bin === 'gh' && args[1]?.includes('registry.json')) output = '{"projects":[{"id":"app"}]}'
+    if (args.includes('--git-path')) output = '.git/info/exclude'
+    if (args.includes('status') && changed) output = '?? demo.txt\0'
+    if (args.includes('push')) expect(progress.mock.lastCall?.[2]).toContain('report/app')
+    done(null, Buffer.from(output))
+    return {}
+  }
+  const builtin = ((name: string) =>
+    name === 'child_process'
+      ? { execFile }
+      : process.getBuiltinModule(name)) as typeof process.getBuiltinModule
+  const run = () =>
+    reportHost(
+      dir,
+      { action: 'run', config, date: '2026-12-30', runId: 'run' },
+      () => false,
+      write,
+      signal,
+      builtin,
+      progress,
+    )
+  try {
+    await reportHost(dir, { action: 'bind', config }, () => false, write, signal, builtin, progress)
+    expect(progress.mock.calls.map((x) => x[2])).toEqual([
+      '检查 Git 项目与配置文件',
+      '检查 GitHub 登录与私有仓库权限',
+      '核对项目标识登记',
+      '写入并核验项目配置',
+    ])
+    const script =
+      '(' +
+      reportHost.toString() +
+      ')(process.cwd(),{action:"read"},()=>false,null,new AbortController().signal,require).then(v=>console.log(JSON.stringify(v)))'
+    expect(
+      JSON.parse(execFileSync(process.execPath, ['-'], { cwd: dir, input: script }).toString()),
+    ).toEqual({ config })
+    progress.mockClear()
+    expect((await run()).status).toBe('昨日无新进展')
+    expect(progress.mock.calls.map((x) => x[0])).toEqual([1, 2])
+    expect(write).not.toHaveBeenCalled()
+    changed = true
+    progress.mockClear()
+    const snapshot = join(dir, 'snapshot.json')
+    const job = { action: 'run' as const, config, date: '2026-12-30', runId: 'run', snapshot }
+    await expect(
+      reportHost(
+        dir,
+        job,
+        () => false,
+        async () => {
+          throw Error('DRAFT')
+        },
+        signal,
+        builtin,
+      ),
+    ).rejects.toThrow('DRAFT')
+    const resume = createHash('sha256').update(readFileSync(snapshot)).digest('hex')
+    expect(existsSync(join(dir, 'images.json'))).toBe(false)
+    progress.mockClear()
+    expect(
+      (await reportHost(dir, { ...job, resume }, () => false, write, signal, builtin, progress))
+        .status,
+    ).toBe('已汇报')
+    expect(progress.mock.calls.map((x) => x[2])).toEqual([
+      '读取配置与上次汇报记录',
+      '扫描项目提交与日志变更',
+      'AI 采编生成日报',
+      '准备并推送到 report/app 分支',
+    ])
+    expect(progress.mock.calls.map(([step, total]) => step + '/' + total)).toEqual([
+      '1/4',
+      '2/4',
+      '3/4',
+      '4/4',
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('switches engines when a draft embeds Markdown images', async () => {
+  const result = await runText(
+    {
+      purpose: '日报',
+      prompt: '',
+      order: ['codex', 'agy'],
+      signal: new AbortController().signal,
+      validate: (text) => validDraft(text, hasActualDocumentSecret),
+    },
+    async () => {},
+    async (slot) => ({ text: slot === 'codex' ? '![bad](x)' : '完成' }),
+  )
+  expect(result.engine.slot).toBe('agy')
+})
+it.each([
+  ['GH006 protected branch', '分支受保护'],
+  ['HTTP 403', '403'],
+  ['HTTP 403 SAML SSO', 'SSO'],
+  ['HTTP 403 rate limit', '限流'],
+  ['not a git repository', '非 Git 目录'],
+  ['token=abc123456789', '敏感信息已隐藏'],
+])('classifies and redacts %s', async (detail, reason) => {
+  const builtin = ((name: string) =>
+    name === 'child_process'
+      ? {
+          execFile: (bin: string, args: string[], _: unknown, done: CallableFunction) => {
+            if (bin === 'gh' || reason === '非 Git 目录')
+              done({ code: 128 }, null, Buffer.from(detail + '\nsecond line'))
+            else done(null, Buffer.from(''))
+            return {}
+          },
+        }
+      : process.getBuiltinModule(name)) as typeof process.getBuiltinModule
+  const work = reportHost(
+    process.cwd(),
+    { action: 'bind', config },
+    hasActualDocumentSecret,
+    vi.fn(),
+    new AbortController().signal,
+    builtin,
+  )
+  await expect(work).rejects.toThrow(reason)
+  await expect(work).rejects.toThrow(/(?:git rev-parse|gh auth token) 退出码 128/)
+  await expect(work).rejects.not.toThrow(/abc123456789|second line/)
+})

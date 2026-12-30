@@ -1,9 +1,17 @@
 import type { AgentMessage } from '../../types'
 import { editMessageBody, prependMessageBody } from '@shared/message-parts'
 import { create } from 'zustand'
-import type { WorkspaceRef } from '@shared/workspace-ref'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+  type WorkspaceRef,
+} from '@shared/workspace-ref'
 import { isBoundConversation } from '../../utils/conversation-workspace'
-import { writingMessage, writingMark } from '../promotion/writing-context'
+import { assetsScope } from '../promotion/remote-binding'
+import { ASSET_LIBRARY } from '@shared/promotion-assets'
+import { manuscriptRoot } from '@shared/promotion-writing'
+import { writingMessage, writingMark, remoteWritingPrefix } from '../promotion/writing-context'
 import { CURRENT_VERSION_ID } from '@shared/media-production/video-versions'
 
 export interface VideoContext {
@@ -22,6 +30,9 @@ export type HostingContext = {
   [key: string]: string | number | boolean | undefined
 }
 export interface Binding {
+  returning?: true
+  remote?: { ref: RemoteWorkspaceRef; key: string; title: string }
+  rebuild?: () => void
   contextHeader?: React.ComponentType
   assets?: () => { 相对路径: string; 类型: string; 大小: string } | undefined
   hosting?: () => HostingContext | undefined
@@ -38,6 +49,47 @@ export interface Binding {
 
 // Only a mounted, verified Tab supplies context. The queue owns the resulting text.
 export const useBoundTab = create<Binding | null>(() => null)
+
+export function leaveRemoteBinding(
+  transport: RemoteWorkspaceRef['transport'],
+  ref?: RemoteWorkspaceRef,
+  selected?: string | null,
+) {
+  const binding = useBoundTab.getState()
+  if (
+    binding?.remote?.ref.transport === transport &&
+    !(
+      selected &&
+      (binding.conversationId === selected || localStorage.getItem(binding.remote.key) === selected)
+    ) &&
+    (!ref || sameWorkspaceIdentity(binding.remote.ref, ref))
+  )
+    binding.leave?.()
+}
+
+export function remoteSendBlocked(ref: RemoteWorkspaceRef, id: string | null) {
+  const binding = useBoundTab.getState()
+  return (
+    !!binding?.remote &&
+    binding.phase !== 'left' &&
+    sameWorkspaceIdentity(binding.remote.ref, ref) &&
+    (!binding.current() || binding.phase !== 'ready' || binding.conversationId !== (id ?? ''))
+  )
+}
+
+// Terminal grants can arrive after a tab switch. Only the bound destination
+// waits for its verification. Unrelated background queues keep their own target.
+export function remoteDispatchGuard(workspace: string, id: string) {
+  const binding = useBoundTab.getState()
+  if (
+    !binding?.remote ||
+    binding.phase === 'left' ||
+    workspaceRefKey(binding.remote.ref) !== workspace ||
+    (binding.conversationId ?? localStorage.getItem(binding.remote.key) ?? '') !== id
+  )
+    return
+  return () => binding.phase === 'ready' && binding === boundTabFor(id)
+}
 
 export function boundTabFor(id: string) {
   const binding = useBoundTab.getState()
@@ -74,7 +126,19 @@ export function editableBoundText(value: string, id: string) {
   return editMessageBody(value, (body) => stripBoundHeader(body, id))
 }
 
-function stripBoundHeader(value: string, id: string) {
+// Only a registered scope can undo its own complete, canonical envelope.
+export function editableRemoteText(value: string, scope?: string) {
+  const assets = scope === assetsScope
+  if (!assets && !scope?.startsWith(manuscriptRoot + '/')) return value
+  return editMessageBody(value, (body) => {
+    if (!assets && !body.startsWith(remoteWritingPrefix)) return body
+    const payload = assets ? body : body.slice(remoteWritingPrefix.length)
+    const result = stripBoundHeader(payload, assets ? 'assets-' : 'writing-', scope)
+    return result === payload ? body : result
+  })
+}
+
+function stripBoundHeader(value: string, id: string, scope?: string) {
   const video = id.startsWith('video-')
   const hosting = /^(frontend|backend)-/.test(id)
   const assets = id.startsWith('assets-')
@@ -93,6 +157,15 @@ function stripBoundHeader(value: string, id: string) {
     if (
       !keys.every((key) => typeof data[key] === 'string') ||
       (video && typeof data.seconds !== 'number')
+    )
+      return value
+    if (
+      scope &&
+      (Object.keys(data).join() !== keys.join() ||
+        JSON.stringify(data) !== value.slice(mark.length, end) ||
+        (assets
+          ? !data.相对路径.startsWith(ASSET_LIBRARY + '/') || !data.类型 || !data.大小
+          : !data.文件.startsWith(scope + '/')))
     )
       return value
     const body = value.slice(end + 1)
@@ -123,8 +196,10 @@ export function boundMessage(text: string, id: string, workspace?: WorkspaceRef)
     text &&
     binding?.phase === 'ready' &&
     (binding.assets || binding.hosting) &&
-    workspace?.kind === 'local' &&
-    binding.workspacePath === workspace.path
+    workspace &&
+    (binding.remote
+      ? sameWorkspaceIdentity(binding.remote.ref, workspace)
+      : workspace.kind === 'local' && binding.workspacePath === workspace.path)
   ) {
     const info = binding.assets ? binding.assets() : binding.hosting?.()
     return info
@@ -141,7 +216,9 @@ export function boundMessage(text: string, id: string, workspace?: WorkspaceRef)
     workspace?.kind !== 'local' ||
     binding.workspacePath !== workspace.path
   )
-    return writingMessage(text, id, workspace)
+    return workspace?.kind === 'remote' && (!binding?.remote || binding.phase !== 'ready')
+      ? text
+      : writingMessage(text, id, workspace)
   const video = binding.video()
   if (!video) return text
   const limitation = video.versionId !== CURRENT_VERSION_ID ? versionWarning : ''

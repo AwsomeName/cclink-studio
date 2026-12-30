@@ -45,22 +45,32 @@ export const DEFAULT_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'claud
 /** Default for new local chats and the preferred engine of automatic tasks. Legacy data remains Claude. */
 export const NEW_LOCAL_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'codex' }
 
-/** Runtimes whose Studio-owned session supports manual context compaction (Claude SDK /compact, Codex thread/compact/start). */
+/**
+ * Runtimes whose Studio-owned session supports manual context compaction (Claude SDK /compact,
+ * Codex thread/compact/start). OpenCode has no compact command over ACP. agy 1.6.4 accepts
+ * `/compact` there, but the next turn is as large as before, so it is not offered.
+ */
 export function supportsManualCompaction(binding?: AgentRuntimeBinding | null): boolean {
   return (
     binding?.kind === 'claude-local' || binding?.kind === 'claude-code' || binding?.kind === 'codex'
   )
 }
 
+/** Claude's /compact takes a focus hint; Codex compaction has no such parameter. */
+export function supportsCompactionFocus(binding?: AgentRuntimeBinding | null): boolean {
+  return binding?.kind === 'claude-local' || binding?.kind === 'claude-code'
+}
+
 /**
- * Runtimes whose Studio-owned backend reliably reports context window usage
- * (Claude SDK getContextUsage, Codex thread/tokenUsage/updated).
- * Other runtimes (e.g. ACP backends whose CLI may not emit usage_update) only show
- * the context usage indicator once an actual snapshot arrives.
+ * Runtimes whose Studio-owned backend reports context window usage (Claude SDK getContextUsage,
+ * Codex thread/tokenUsage/updated, ACP usage_update after every OpenCode and agy turn).
  */
 export function supportsContextUsageReporting(binding?: AgentRuntimeBinding | null): boolean {
   return (
-    binding?.kind === 'claude-local' || binding?.kind === 'claude-code' || binding?.kind === 'codex'
+    binding?.kind === 'claude-local' ||
+    binding?.kind === 'claude-code' ||
+    binding?.kind === 'codex' ||
+    isInteractiveAcp(binding)
   )
 }
 

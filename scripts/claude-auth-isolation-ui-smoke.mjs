@@ -134,9 +134,8 @@ function inspectStoredSession(configDir, sessionId) {
         }));`,
         process.env.CCLINK_CLAUDE_SDK_PATH
           ? pathToFileURL(resolve(process.env.CCLINK_CLAUDE_SDK_PATH)).href
-          : pathToFileURL(
-              join(userData, 'runtime-components', 'claude-sdk', '0.3.211', 'sdk.mjs'),
-            ).href,
+          : pathToFileURL(join(userData, 'runtime-components', 'claude-sdk', '0.3.211', 'sdk.mjs'))
+              .href,
         sessionId,
       ],
       {
@@ -152,20 +151,21 @@ function inspectStoredSession(configDir, sessionId) {
   )
 }
 try {
-  if (managedInstall) {
-    await mkdir(userData, { recursive: true })
-    await writeFile(
-      join(userData, 'settings.json'),
-      JSON.stringify({
+  await mkdir(userData, { recursive: true })
+  const settings = managedInstall
+    ? {
         claudeRuntimeSource: 'custom',
         claudeCodePath: join(runDir, 'missing-claude'),
         provider: 'custom',
         apiFormat: 'anthropic',
         apiBaseUrl,
         modelName: 'claude-sonnet-4-6',
-      }),
-    )
-  }
+      }
+    : {}
+  await writeFile(
+    join(userData, 'settings.json'),
+    JSON.stringify({ ...settings, browserAutomationMode: 'legacy-cdp' }),
+  )
   let page = await launch()
   if (managedInstall) {
     const recordPath = join(
@@ -290,7 +290,7 @@ try {
     .filter({ hasText: 'Claude Code' })
     .first()
     .waitFor({ state: 'attached' })
-  const composer = page.locator('textarea.agent-input:visible').first()
+  const composer = page.locator('.agent-input:visible').first()
   await composer.fill('Reply exactly CCLINK_CONNECTION_OK. Do not use tools.')
   await composer.press('Enter')
   await page

@@ -16,6 +16,7 @@ import {
   createEditorGroupCommands,
   editorGroupMenuContributions,
 } from '../editor-groups/editor-group-commands'
+import { createVoiceBarCommands, voiceBarContributions } from '../voice-bar/voice-bar-commands'
 import { createTtsCommands, ttsMenuContributions } from '../local-tts/tts-commands'
 import { createFileContextCommands, fileMenuContributions } from './domains/file-context-actions'
 import {
@@ -81,6 +82,7 @@ import {
 } from './domains/altium-context-actions'
 
 export const contextActionCommands = [
+  ...createVoiceBarCommands(),
   ...createTtsCommands(),
   ...createTabContextCommands(),
   ...createTabConversationCommands(),
@@ -108,6 +110,7 @@ export const contextActionCommands = [
 ]
 
 export const contextActionContributions = [
+  ...voiceBarContributions,
   ...ttsMenuContributions,
   ...tabMenuContributions,
   ...tabConversationContributions,

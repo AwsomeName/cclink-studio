@@ -116,13 +116,22 @@ function Directory({
   const waiting = entries.filter((item) => !item.reason && item.pending?.length)
   const count = (items: Capability[]) =>
     items.reduce((sum, item) => sum + (item.reason ? 0 : (item.waiting ?? 0)), 0)
-  const close = React.useCallback(() => {
-    setLayer(null)
-    search('')
-    drag(null)
-    over(null)
-    ;(selecting ? selector : anchor).current?.focus({ preventScroll: true })
-  }, [selecting])
+  const close = React.useCallback(
+    (focusTarget: HTMLButtonElement | null = (selecting ? selector : anchor).current) => {
+      setLayer(null)
+      search('')
+      drag(null)
+      over(null)
+      focusTarget?.focus({ preventScroll: true })
+    },
+    [selecting],
+  )
+  function activate(item: Capability, focusTarget?: HTMLButtonElement) {
+    if (generation !== useWorkspaceStore.getState().generation) return
+    if (layer) close(focusTarget)
+    setTerminalOrigin(item.actionOnly ? shown.id : undefined)
+    item.open()
+  }
   React.useEffect(() => {
     if (!open) return
     // Only successful commands update recents, including opening the same activity twice.
@@ -237,12 +246,7 @@ function Directory({
                   capability: { pinned: fixed, generation, panel: !!item.panel },
                 }
         }
-        onClick={() => {
-          if (generation !== useWorkspaceStore.getState().generation) return
-          close()
-          setTerminalOrigin(item.actionOnly ? shown.id : undefined)
-          item.open()
-        }}
+        onClick={() => activate(item)}
       >
         {item.badge}
         {selecting && item === home && <small className="cap-description">{defaultHint}</small>}
@@ -378,6 +382,16 @@ function Directory({
       <div className="activity-nav">
         <button
           type="button"
+          className="activity-bar-icon activity-home"
+          aria-label={home.label}
+          aria-pressed={shown === home}
+          title={defaultHint}
+          onClick={(event) => activate(home, event.currentTarget)}
+        >
+          <ActivityHomeIcon size={16} />
+        </button>
+        <button
+          type="button"
           className="cap-select-btn"
           ref={selector}
           aria-label={'当前能力：' + shown.label}
@@ -386,7 +400,7 @@ function Directory({
           title={'当前能力：' + shown.label + '（点击切换能力）'}
           {...trigger('select')}
         >
-          <shown.Icon size={16} />
+          {shown !== home && <shown.Icon size={16} />}
           <span className="activity-nav-current">{shown.label}</span>
           {waitBadge(count(pinned.filter((item) => item !== shown)), '常驻能力')}
           <IconChevronDown size={14} />
@@ -422,7 +436,7 @@ function Directory({
         gap={2}
         viewportPadding={6}
         open={selecting}
-        onRequestClose={close}
+        onRequestClose={() => close()}
         initialFocusRef={initial}
         className="activity-popup cap-select-menu"
         style={{ zIndex: 9990, maxHeight: 'min(440px, calc(100vh - 110px))' }}
@@ -452,7 +466,7 @@ function Directory({
         placement="bottom-start"
         viewportPadding={6}
         open={open}
-        onRequestClose={close}
+        onRequestClose={() => close()}
         initialFocusRef={input}
         role="dialog"
         className="activity-popup cap-popup"

@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
   messages: [] as string[],
   sends: [] as Array<{ type: string; options?: AgentSendOptions }>,
   pending: false,
+  exhausted: false,
   result: '# Generated',
   failure: false,
   errorResult: false,
@@ -43,6 +44,10 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
         fixture.sends.push({ type: config.type, options })
         if (fixture.failure) throw new Error('model request failed')
         if (fixture.pending) return
+        if (fixture.exhausted) {
+          handler('error', { type: 'error', code: 'quota_exhausted', message: '额度耗尽' })
+          return
+        }
         handler('complete', {
           model: 'backend-v1',
           result: fixture.errorResult ? 'provider refused' : fixture.result,
@@ -69,6 +74,7 @@ beforeEach(() => {
   fixture.messages = []
   fixture.sends = []
   fixture.pending = false
+  fixture.exhausted = false
   fixture.result = '# Generated'
   fixture.failure = false
   fixture.errorResult = false
@@ -555,6 +561,111 @@ describe('ordinary chat handoff', () => {
       modelName: 'claude-sonnet-4-6',
     },
   }
+  const selection = {
+    id: 'agent:connection:demo',
+    provider: 'deepseek',
+    generation: 'g1',
+    model: 'demo',
+    effort: 'default',
+  } as const
+  const openCode = { conversationId: id, selection }
+  const offer = { from: 'codex' as const, targets: ['opencode' as const], workspaceRef }
+  function installOpenCode(patch = {}) {
+    const preferred = vi.fn(
+      (): import('../../shared/model-connections').ModelSelection => selection,
+    )
+    bridge['deps'].openCode = {
+      connections: { preferred, resolve: vi.fn() },
+      action: async () => ({
+        configured: true,
+        version: '1',
+        model: selection.model,
+        selection,
+        ...patch,
+      }),
+    } as never
+    return preferred
+  }
+  it('checks a conversation-specific OpenCode approval against the current connection before quota replay', async () => {
+    const preferred = installOpenCode()
+    const quotaRunId = 'quota'
+    fixture.exhausted = true
+    await bridge.sendMessage('first', id, {
+      workspaceRef,
+      runId: quotaRunId,
+      runtimeBinding: { kind: 'codex' },
+    })
+    fixture.exhausted = false
+    await vi.waitFor(() => expect(state.getRun(id, quotaRunId)?.errorCode).toBe('quota_exhausted'))
+    for (const approval of [
+      undefined,
+      { ...openCode, conversationId: 'agent-default' },
+      ...[{ generation: 'g2' }, { id: 'agent:connection:other' }, { model: 'other' }].map(
+        (patch) => ({ conversationId: id, selection: { ...selection, ...patch } }),
+      ),
+    ]) {
+      await expect(
+        bridge.handoff(id, { ...offer, quotaRunId, openCode: approval }, () => true),
+      ).rejects.toThrow('计费')
+      expect(bridge.getStatus(id).runtimeBinding).toEqual({ kind: 'codex' })
+    }
+    await expect(
+      bridge.handoff(id, { ...offer, quotaRunId, openCode }, () => true),
+    ).resolves.toMatchObject({
+      target: 'opencode',
+      binding: { implementationId: 'opencode', selection },
+    })
+    const replay = {
+      workspaceRef,
+      interactiveLocalMessage: true,
+      resendOf: quotaRunId,
+      runtimeBinding: { kind: 'acp', implementationId: 'opencode', selection },
+    } as const
+    preferred.mockReturnValueOnce({ ...selection, model: 'different' })
+    await expect(bridge.sendMessage('first', id, replay)).rejects.toThrow('重新授权')
+    await expect(
+      bridge.sendMessage('first', id, {
+        ...replay,
+        images: [{ id: 'card', name: 'card.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+      }),
+    ).rejects.toThrow('带图')
+    expect(fixture.sends).toHaveLength(1)
+    await bridge.sendMessage('first', id, replay)
+    expect(fixture.sends[1].type).toBe('local-opencode')
+  })
+  it('checks even a single shortcut target but permits a direct manual OpenCode switch', async () => {
+    installOpenCode()
+    await expect(bridge.handoff(id, { ...offer, next: true }, () => true)).rejects.toThrow('计费')
+    await expect(bridge.handoff(id, offer, () => true)).resolves.toMatchObject({
+      target: 'opencode',
+    })
+    await expect(
+      bridge.handoff(id, { from: 'opencode', targets: ['codex'], workspaceRef }, () => true),
+    ).resolves.toMatchObject({ target: 'codex' })
+  })
+  it.each([{ version: undefined }, { configured: false }, { model: undefined }])(
+    'skips unavailable OpenCode (%s)',
+    async (patch) => {
+      installOpenCode(patch)
+      await expect(
+        bridge.handoff(id, { ...offer, targets: ['opencode', 'agy'], openCode }, () => true),
+      ).resolves.toMatchObject({
+        target: 'agy',
+        skipped: [expect.stringContaining('安装和配置')],
+      })
+    },
+  )
+  it('rejects a changed preferred model during the asynchronous handoff commit', async () => {
+    const preferred = installOpenCode()
+    const clear = state.clearSession.bind(state)
+    vi.spyOn(state, 'clearSession').mockImplementationOnce(async (conversationId) => {
+      preferred.mockReturnValue({ ...selection, model: 'different' })
+      await clear(conversationId)
+    })
+    await expect(
+      bridge.handoff(id, { ...offer, next: true, openCode }, () => true),
+    ).rejects.toThrow('重新授权')
+  })
   it('checks readiness before detaching, changes the backend and retains the logical conversation', async () => {
     await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
     select.mockRejectedValueOnce(Error('no key'))

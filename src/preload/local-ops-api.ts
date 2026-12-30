@@ -107,6 +107,7 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
   initializePersonalSpace: () => invokeIpcContract(workspaceStateIpc.initializePersonalSpace),
   ensurePersonalSpace: () => invokeIpcContract(workspaceStateIpc.ensurePersonalSpace),
   listCompanySpaces: () => invokeIpcContract(workspaceStateIpc.listCompanySpaces),
+  inspectCompanyGit: (path) => invokeIpcContract(workspaceStateIpc.inspectCompanyGit, path),
   inspectCompanySpace: (path) => invokeIpcContract(workspaceStateIpc.inspectCompanySpace, path),
   connectCompanySpace: (input) => invokeIpcContract(workspaceStateIpc.connectCompanySpace, input),
   resolveFixedSpace: (role) => invokeIpcContract(workspaceStateIpc.resolveFixedSpace, role),

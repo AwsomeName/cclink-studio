@@ -1,3 +1,5 @@
+import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
+import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import type {
   AgentConversationContinuity,
   AgentImageAttachment,
@@ -12,7 +14,13 @@ import {
   type PromptSuggestionRequest,
 } from '@shared/prompt-suggestion'
 import { sanitizeDiagnosticText } from '@shared/diagnostics'
-import { editMessageBody, parseMessageParts, parseProductMessage } from '@shared/message-parts'
+import {
+  referenceAnchor,
+  withMessageParts,
+  editMessageBody,
+  parseMessageParts,
+  parseProductMessage,
+} from '@shared/message-parts'
 import { historyExcerpt } from './handoff-history'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AgentConversationState } from '../../stores/agent-store'
@@ -451,4 +459,95 @@ function findLatestTasks(messages: AgentMessage[]): AgentConversationContinuity[
 
 export function stripTrailingMentionToken(text: string): string {
   return editMessageBody(text, (body) => body.replace(/(^|\s)([@/])([^\s@/]*)$/, '$1').trimEnd())
+}
+
+export function splitInlineReferences(content: string) {
+  const { body, refs, files } = parseMessageParts(content)
+  const resources: AgentSendResource[] = refs.map(({ id, kind, label, number, ref, detail }) => ({
+    id,
+    kind,
+    label: referenceAnchor({ label, number }),
+    ref,
+    ...(detail ? { detail } : {}),
+  }))
+  const only =
+    resources.length && !resources.reduce((text, r) => text.replaceAll(r.label, ''), body).trim()
+  const prefix = only
+    ? resources.some((r) => r.ref.selectedText)
+      ? '请结合当前对话查看我选中的文本。'
+      : '请查看我引用的内容。'
+    : ''
+  return { message: withMessageParts({ body: prefix + body, files, refs: [] }), resources }
+}
+
+export const isSelection = (r: Pick<AgentMountedResource, 'kind' | 'ref'>) =>
+  r.kind === 'file-range' || (r.kind === 'terminal' && r.ref.selectedText !== undefined)
+export const legacyLimit = '旧选区超出限制，请移除后重新选择'
+
+export function referenceLimit(
+  value: string,
+  mounted: AgentMountedResource[],
+  workspace?: string | null,
+  remote = false,
+) {
+  const { refs } = parseMessageParts(value)
+  if (mounted.length + refs.length > MAX_CONTEXT_RESOURCES)
+    return '本条消息最多包含 20 项资源，请移除部分引用'
+  let bytes = 0
+  for (const item of refs) {
+    const r = item.ref
+    if (
+      workspace !== undefined &&
+      (remote || r.workspaceKey !== undefined) &&
+      r.workspaceKey !== workspace
+    )
+      return '此选区属于其他工作空间'
+    if (
+      remote &&
+      ((r.path && (/^(?:[\\/]|[a-z]:)/i.test(r.path) || r.path.split(/[\\/]/).includes('..'))) ||
+        !['terminal', 'file-range'].includes(item.kind))
+    )
+      return '此选区属于其他工作空间'
+    if (!isSelection(item)) continue
+    const text = r.sourceSnapshot ?? r.selectedText ?? ''
+    const size = new TextEncoder().encode(text).length
+    if (
+      !text ||
+      size > MAX_FILE_RANGE_BYTES ||
+      new TextEncoder().encode(r.selectedText ?? '').length > MAX_FILE_RANGE_BYTES ||
+      text.split('\n').length > MAX_FILE_RANGE_LINES ||
+      (r.endLine ?? 0) - (r.startLine ?? 0) + 1 > MAX_FILE_RANGE_LINES
+    )
+      return '选区最多 200 行且不超过 32KB'
+    if (item.kind === 'file-range') {
+      if (!r.sourceSnapshot) return '选区快照缺失，请重新选择'
+      bytes += size
+      if (bytes > MAX_MESSAGE_FILE_RANGE_BYTES) return '本条消息的文件选区合计不能超过 64KB'
+    }
+  }
+  return undefined
+}
+
+export function remoteReferenceError(
+  value: string,
+  mounted: AgentMountedResource[],
+  key: string,
+  transport: string,
+) {
+  const { refs } = parseMessageParts(value)
+  const reason = referenceLimit(value, mounted, key, true)
+  if (reason) return reason
+  const terminals = new Set(
+    [...mounted, ...refs]
+      .filter((item) => item.kind === 'terminal')
+      .map((item) => (item.ref.selectedText ? item.id : item.ref.tabId)),
+  )
+  if (terminals.size > 8) return '一条消息最多引用 8 个远程终端'
+  if (transport === 'codexhost')
+    return value.length > MAX_CODEXHOST_MESSAGE_LENGTH
+      ? '选区加上当前输入超过 ' + MAX_CODEXHOST_MESSAGE_LENGTH + ' 个字符'
+      : undefined
+  if (new TextEncoder().encode(value).length > 8192)
+    return '选区加上当前输入超过远程消息 8 KiB 限制'
+  return undefined
 }

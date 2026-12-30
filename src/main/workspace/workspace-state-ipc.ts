@@ -511,6 +511,16 @@ export function registerWorkspaceStateIpc(
     },
   )
   registerTrustedIpcContract(
+    workspaceStateIpcContracts.inspectCompanyGit,
+    trustedRendererGuard,
+    async (event, path) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      const root = await realpath(path)
+      assertWorkspaceAccess(event.sender.id, root)
+      return workspaceStateService.inspectCompanyGit(root)
+    },
+  )
+  registerTrustedIpcContract(
     workspaceStateIpcContracts.inspectCompanySpace,
     trustedRendererGuard,
     async (event, path) => {
@@ -523,16 +533,15 @@ export function registerWorkspaceStateIpc(
     trustedRendererGuard,
     async (event, input) => {
       if (input.workspacePath) assertWorkspaceAccess(event.sender.id, input.workspacePath)
-      const fixed = await workspaceStateService.connectCompanySpace(input, async (target, name) => {
-        const service = getCompanyService?.()
-        if (!service) throw new Error('公司能力当前不可用，请稍后重试；原资料已保留')
-        await service.configure(target, {
-          workspaceRef: { kind: 'local', path: target.workspacePath },
-          name,
-          enabled: true,
-          month: new Date().toISOString().slice(0, 7),
-        })
-      })
+      const fixed = await workspaceStateService.connectCompanySpace(
+        input,
+        async (target, name) => {
+          const service = getCompanyService?.()
+          if (!service) throw new Error('公司能力当前不可用，请稍后重试；原资料已保留')
+          await service.enableForBinding(target, name)
+        },
+        (root) => assertWorkspaceAccess(event.sender.id, root),
+      )
       grant(
         event.sender,
         [fixed.personal?.workspacePath, fixed.company?.workspacePath].filter(

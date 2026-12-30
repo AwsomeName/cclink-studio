@@ -1,4 +1,5 @@
 // Real Studio renderer in an isolated profile. Remote projects use offline store fixtures.
+import { composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -65,9 +66,9 @@ try {
   }, workspace)
   const side = page.locator('.agent-panel-side')
   const button = side.locator('[data-agent-action="open-tab"]')
-  const input = side.locator('[data-agent-landmark="composer"] textarea')
+  const input = side.locator('[data-agent-landmark="composer"] .agent-input')
   const center = page.locator('.workbench-content .agent-panel-center')
-  const composer = center.locator('[data-agent-landmark="composer"] textarea')
+  const composer = center.locator('[data-agent-landmark="composer"] .agent-input')
   const presentation = (panel) =>
     panel.evaluate((node) => {
       const color = (selector) => getComputedStyle(node.querySelector(selector)).backgroundColor
@@ -78,7 +79,7 @@ try {
         actions: [...node.querySelectorAll('[data-agent-action]')]
           .map((action) => action.dataset.agentAction)
           .filter((name) => name !== 'open-tab'),
-        placeholder: node.querySelector('textarea.agent-input').placeholder,
+        placeholder: node.querySelector('.agent-input').dataset.placeholder,
       }
     })
   for (const transport of ['local', 'cclink', 'cclink-draft', 'codexhost', 'codexhost-draft']) {
@@ -160,11 +161,11 @@ try {
       )
     }, log)
     await side.locator('.agent-input-card .pasted-text-open').waitFor()
-    assert.equal(await input.inputValue(), draft)
+    assert.equal(await composerValue(input), draft)
     await button.click()
-    await page.waitForSelector('.workbench-content .agent-panel-center textarea:focus')
+    await page.waitForSelector('.workbench-content .agent-panel-center .agent-input:focus')
     assert.equal(await button.getAttribute('data-tab-open'), 'true')
-    assert.equal(await composer.inputValue(), draft)
+    assert.equal(await composerValue(composer), draft)
     await center.locator('.agent-input-card .pasted-text-open').click()
     const preview = page.locator('.pasted-text-dialog')
     assert.equal(await preview.locator('pre').textContent(), log)
@@ -172,7 +173,7 @@ try {
     await preview.waitFor({ state: 'detached' })
     await side.locator('.agent-input-card .pasted-text-open').click()
     await preview.getByRole('button', { name: '还原为正文' }).click()
-    assert.equal(await composer.inputValue(), draft + '\n' + log.replaceAll('\r\n', '\n'))
+    assert.equal(await composerValue(composer), draft + '\n' + log)
     assert.equal(await center.locator('.agent-input-card .pasted-text-open').count(), 0)
     await composer.fill(draft)
     console.log('PASS', transport, 'shared long paste, exact preview, restore')
@@ -196,7 +197,7 @@ try {
       }
       await side.locator('.agent-chat-note').click()
       await side.getByLabel('会话标题').press('Escape')
-      assert.equal(await composer.inputValue(), draft)
+      assert.equal(await composerValue(composer), draft)
       // Hold the real settings write until both copies have observed the pending change.
       await page.evaluate(async () => {
         const { useSettingsStore } = await import('/src/stores/settings-store.ts')
@@ -256,9 +257,9 @@ try {
       }
     }
     await composer.fill(draft + '-edit')
-    assert.equal(await input.inputValue(), draft + '-edit')
+    assert.equal(await composerValue(input), draft + '-edit')
     await button.press('Enter')
-    await page.waitForSelector('.workbench-content .agent-panel-center textarea:focus')
+    await page.waitForSelector('.workbench-content .agent-panel-center .agent-input:focus')
     const ids = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       return useTabStore
@@ -279,15 +280,15 @@ try {
         return useAgentStore.getState().activeConversationId !== id
       }, originalId)
       await input.fill('另一条未发消息')
-      assert.equal(await composer.inputValue(), '')
+      assert.equal(await composerValue(composer), '')
       await composer.fill(draft + '-edit')
-      assert.equal(await input.inputValue(), '另一条未发消息')
+      assert.equal(await composerValue(input), '另一条未发消息')
       await page.evaluate(async (id) => {
         const { useAgentStore } = await import('/src/stores/agent-store.ts')
         useAgentStore.getState().switchConversation(id)
       }, originalId)
       await page.waitForFunction(
-        (value) => document.querySelector('.agent-panel-side textarea')?.value === value,
+        (value) => document.querySelector('.agent-panel-side .agent-input')?.textContent === value,
         draft + '-edit',
       )
 
@@ -314,10 +315,10 @@ try {
         }, id)
       await select(null)
       await page.waitForFunction(
-        () => document.querySelector('.agent-panel-side textarea')?.value === '',
+        () => document.querySelector('.agent-panel-side .agent-input')?.textContent === '',
       )
       await input.fill('另一条未发消息')
-      assert.equal(await composer.inputValue(), draft + '-edit')
+      assert.equal(await composerValue(composer), draft + '-edit')
       await select('example')
     }
     const tab = page.locator('.tab-bar [data-workbench-tab-id="' + ids[0] + '"]')
@@ -325,7 +326,7 @@ try {
     await tab.locator('.tab-close').click()
     await center.waitFor({ state: 'detached' })
     assert.equal(await button.getAttribute('data-tab-open'), null)
-    assert.equal(await input.inputValue(), draft + '-edit')
+    assert.equal(await composerValue(input), draft + '-edit')
     console.log('PASS', transport, 'open, focus, shared draft, deduplication, close')
   }
 } finally {

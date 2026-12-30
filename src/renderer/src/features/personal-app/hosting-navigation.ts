@@ -1,3 +1,5 @@
+import { isRegisteredSite } from '@shared/registered-application'
+import type { Tab } from '../../types'
 import { frontendTab } from '../hosting/frontend-tab'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { useTabStore } from '../../stores/tab-store'
@@ -5,40 +7,61 @@ import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { WorkspaceFrontend } from '@shared/ipc/personal-app'
 import type { HostingTarget } from '@shared/backend-hosting'
+export function projectAppTab(tab: Tab | undefined) {
+  return (
+    tab?.type === 'workspace-frontend' ||
+    (tab?.type === 'browser' && isRegisteredSite(tab.initialUrl))
+  )
+}
 export function openHosting(
   root: string,
-  target: 'apps' | 'services' | 'cloud' | WorkspaceFrontend | HostingTarget,
-  { autoOpen = true }: { autoOpen?: boolean } = {},
+  target: 'frontend' | 'apps' | 'services' | 'cloud' | WorkspaceFrontend | HostingTarget,
 ) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (ref.kind !== 'local' || ref.path !== root) return
   const ui = useUIStore.getState()
   if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
   const app = typeof target === 'object' && !('platform' in target) ? target : undefined
-  const backend = target !== 'apps' && !app
+  const store = useTabStore.getState()
+  if (target === 'apps' || app) {
+    ui.showPanel('workspace-home', 'user')
+    store.openTab({
+      workspaceRef: ref,
+      type: app ? 'workspace-frontend' : 'settings',
+      settingsSection: app ? undefined : 'personalization',
+      title: app?.name ?? '项目应用',
+      frontendId: app?.id,
+      icon: '◫',
+    })
+    return
+  }
+  const backend = target !== 'frontend'
   const panel = backend ? 'backend-hosting' : 'frontend-hosting'
   ui.showPanel(panel, 'user')
-  const store = useTabStore.getState()
-  if (target === 'apps' && autoOpen) {
+  if (!backend) {
     const active = store.getActiveTab()
-    if (active && frontendTab(active, root)) return
-    const existing = store.tabs.find(
-      (t) => t.workspaceRef && t.type !== 'frontend-hosting' && frontendTab(t, root),
-    )
-    if (existing) return void activateOrFocusTab(existing.id)
+    const page =
+      (active && active.type !== 'frontend-hosting' && frontendTab(active, root)
+        ? active
+        : undefined) ??
+      store.tabs.find(
+        (t) => t.workspaceRef && t.type !== 'frontend-hosting' && frontendTab(t, root),
+      )
+    if (page) {
+      if (page !== active) void activateOrFocusTab(page.id)
+      closeFrontendLanding(root)
+      return
+    }
   }
   store.openTab({
-    frontendAutoOpen: target === 'apps' ? autoOpen : undefined,
     workspaceRef: ref,
-    type: app ? 'workspace-frontend' : panel,
+    type: panel,
     title:
-      app?.name ??
-      (typeof target === 'object' && 'platform' in target && target.platform === 'google-cloud-run'
+      typeof target === 'object' && 'platform' in target && target.platform === 'google-cloud-run'
         ? '后端 · Google Cloud Run'
         : backend
           ? '后端'
-          : '前端'),
-    frontendId: app?.id,
+          : '前端',
     icon: backend ? '☁' : '◫',
     hostingTarget:
       typeof target === 'object' && 'platform' in target
@@ -47,6 +70,18 @@ export function openHosting(
           ? { platform: 'local-service' }
           : undefined,
   })
+}
+
+export function closeFrontendLanding(root: string) {
+  const store = useTabStore.getState()
+  for (const tab of store.tabs) {
+    if (
+      tab.type === 'frontend-hosting' &&
+      tab.workspaceRef?.kind === 'local' &&
+      tab.workspaceRef.path === root
+    )
+      store.closeTab(tab.id)
+  }
 }
 
 export const legacyApp = { id: 'legacy', name: '项目自定义应用' } as const

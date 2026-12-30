@@ -3,7 +3,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { companySections, openCompanyWorkspace } from './company-workspace-commands'
 import './company-workspace.css'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
+import { openBindingSettings } from './CompanyGit'
 export function CompanySidebar(): React.ReactElement {
   const tab = useTabStore((state) => state.tabs.find((item) => item.id === state.activeTabId))
   const ref = useWorkspaceStore((state) => state.activeWorkspaceRef)
@@ -29,14 +29,7 @@ export function CompanySidebar(): React.ReactElement {
         </button>
       ))}
       {ref.kind === 'local' && ref.path === boundCompany?.workspacePath && (
-        <button
-          className="company-binding-settings"
-          onClick={() =>
-            useFixedSpacesStore.setState({
-              setup: { section: 'overview', generation: beginWorkspaceRuntimeTransition() },
-            })
-          }
-        >
+        <button className="company-binding-settings" onClick={openBindingSettings}>
           关联设置
         </button>
       )}

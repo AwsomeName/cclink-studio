@@ -19,3 +19,7 @@ export function setOverlay(win: BaseWindow, view: View | null): void {
     overlays.set(win, view)
   }
 }
+
+export function isNativeOverlay(win: BaseWindow, view: View): boolean {
+  return overlays.get(win) === view
+}

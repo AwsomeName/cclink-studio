@@ -139,7 +139,7 @@ describe('plain Enter on a blank workbench', () => {
 
     const first = await press({ code })
     expect(first.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    expect(document.activeElement).toBe(data.input.textareaRef.current?.element)
     expect(data.input.onSubmit).not.toHaveBeenCalled()
     expect(data.input.onChange).not.toHaveBeenCalled()
   })
@@ -148,7 +148,7 @@ describe('plain Enter on a blank workbench', () => {
     const data = session()
     await render(<ProjectConversation session={data} />)
     await press({}, document.documentElement)
-    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    expect(document.activeElement).toBe(data.input.textareaRef.current?.element)
   })
 
   it('swallows the rest of a long press, then lets a new Enter send as before', async () => {
@@ -156,7 +156,7 @@ describe('plain Enter on a blank workbench', () => {
     await render(<ProjectConversation session={data} />)
     await press()
     const reachedInput = vi.fn()
-    data.input.textareaRef.current!.addEventListener('keydown', reachedInput)
+    data.input.textareaRef.current!.element.addEventListener('keydown', reachedInput)
 
     for (let i = 0; i < 3; i++) expect((await press({ repeat: true })).defaultPrevented).toBe(true)
     // Adding a modifier mid-press must not turn the repeats into new lines.
@@ -176,7 +176,7 @@ describe('plain Enter on a blank workbench', () => {
     await render(<ProjectConversation session={data} />)
     await press()
     const reachedInput = vi.fn()
-    data.input.textareaRef.current!.addEventListener('keydown', reachedInput)
+    data.input.textareaRef.current!.element.addEventListener('keydown', reachedInput)
     // New command objects rebuild the bindings and re-attach the router listeners.
     await React.act(async () => useCommandStore.getState().registerCommands(createAgentCommands()))
 
@@ -200,9 +200,9 @@ describe('plain Enter on a blank workbench', () => {
     const data = session()
     await render(<ProjectConversation session={data} />)
     await press()
-    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    expect(document.activeElement).toBe(data.input.textareaRef.current?.element)
     if (end === 'keyup')
-      data.input.textareaRef.current!.dispatchEvent(
+      data.input.textareaRef.current!.element.dispatchEvent(
         new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }),
       )
     else window.dispatchEvent(new Event('blur'))
@@ -217,8 +217,9 @@ describe('plain Enter on a blank workbench', () => {
   it('leaves Shift+Enter in a focused composer alone', async () => {
     const data = session()
     await render(<ProjectConversation session={data} />)
-    data.input.textareaRef.current!.focus()
-    expect((await press({ shiftKey: true })).defaultPrevented).toBe(false)
+    data.input.textareaRef.current!.element.focus()
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(true)
+    expect(data.input.onChange).toHaveBeenCalledWith('\n' + data.input.value)
     expect(data.input.onSubmit).not.toHaveBeenCalled()
   })
 
@@ -274,7 +275,7 @@ describe('plain Enter on a blank workbench', () => {
 
     popover.style.display = 'none'
     expect((await press()).defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    expect(document.activeElement).toBe(data.input.textareaRef.current?.element)
   })
 
   it('ignores dialogs kept mounted inside a hidden panel', async () => {
@@ -283,7 +284,7 @@ describe('plain Enter on a blank workbench', () => {
     const panel = append('div', { hidden: '' })
     panel.append(append('div', { role: 'dialog', 'aria-modal': 'true' }))
     await press()
-    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    expect(document.activeElement).toBe(data.input.textareaRef.current?.element)
   })
 
   it('does not act behind a floating surface or the command palette', async () => {
@@ -344,11 +345,11 @@ describe('plain Enter on a blank workbench', () => {
     )
     await render(view())
     await press()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
 
-    side.input.textareaRef.current!.blur()
+    side.input.textareaRef.current!.element.blur()
     await render(view('none'))
     await press()
-    expect(document.activeElement).toBe(tab.input.textareaRef.current)
+    expect(document.activeElement).toBe(tab.input.textareaRef.current?.element)
   })
 })

@@ -1,3 +1,4 @@
+import type { CompanyGitPolicy, CompanyGitStatus } from '../company-workspace/company-git'
 import type { WorkspaceRef, RemoteWorkspaceRef } from '../workspace-ref'
 import type { FixedSpaceRole } from '../fixed-spaces'
 import type { BackgroundWorkRequest, BackgroundWorkResult } from '../background-work'
@@ -102,6 +103,8 @@ export interface WorkspaceStateFlushAcknowledgement {
   requestId: string
   success: boolean
   failureCode?: WorkspaceStatePersistenceFailureCode
+  /** What was not saved and why, shown to the user. */
+  failureDetail?: string
   updateInstallImpacts?: UpdateInstallImpact[]
   /** Close flush: an unsaved tab holds a file My Space would sync, so quitting skips the upload. */
   personalSpaceDirty?: boolean
@@ -115,6 +118,15 @@ export function parseWorkspaceStateFlushRequest(value: unknown): string | null {
     !value.includes('\0')
     ? value
     : null
+}
+
+/** One bounded line, so it also satisfies the update error contract. */
+export function flushFailureText(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim()
+    .slice(0, 600)
 }
 
 export function parseWorkspaceStateFlushAcknowledgement(
@@ -164,10 +176,14 @@ export function parseWorkspaceStateFlushAcknowledgement(
       ...dirty,
     }
   }
+  const failureDetail = acknowledgement.success
+    ? ''
+    : flushFailureText(acknowledgement.failureDetail)
   return {
     requestId,
     success: acknowledgement.success,
     ...(acknowledgement.failureCode ? { failureCode: acknowledgement.failureCode } : {}),
+    ...(failureDetail ? { failureDetail } : {}),
     ...dirty,
   }
 }
@@ -338,10 +354,14 @@ export interface CompanySpaceCandidate {
   relatedData?: 'ledger' | 'manuscripts'
   error?: string
 }
+export interface ConnectCompanySpaceResult extends FixedSpaces {
+  gitError?: string
+}
 export interface ConnectCompanySpaceInput {
   /** Omitted only when explicitly creating a new company in the managed root. */
   workspacePath?: string
   initializeName?: string
+  gitPolicy?: CompanyGitPolicy
   shortcutOnly?: boolean
 }
 
@@ -381,8 +401,9 @@ export interface WorkspaceStateApiContract {
   initializePersonalSpace: () => Promise<FixedSpaces>
   ensurePersonalSpace: () => Promise<FixedSpaces>
   listCompanySpaces: () => Promise<CompanySpaceCandidate[]>
+  inspectCompanyGit: (workspacePath: string) => Promise<CompanyGitStatus | null>
   inspectCompanySpace: (workspacePath: string) => Promise<CompanySpaceCandidate>
-  connectCompanySpace: (input: ConnectCompanySpaceInput) => Promise<FixedSpaces>
+  connectCompanySpace: (input: ConnectCompanySpaceInput) => Promise<ConnectCompanySpaceResult>
   resolveFixedSpace: (role: FixedSpaceRole) => Promise<DefaultWorkspaceResult>
   getDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
@@ -476,10 +497,13 @@ export const workspaceStateIpc = {
   initializePersonalSpace: defineIpcCall<[], FixedSpaces>('workspaceState:initializePersonalSpace'),
   ensurePersonalSpace: defineIpcCall<[], FixedSpaces>('workspaceState:ensurePersonalSpace'),
   listCompanySpaces: defineIpcCall<[], CompanySpaceCandidate[]>('workspaceState:listCompanySpaces'),
+  inspectCompanyGit: defineIpcCall<[workspacePath: string], CompanyGitStatus | null>(
+    'workspaceState:inspectCompanyGit',
+  ),
   inspectCompanySpace: defineIpcCall<[workspacePath: string], CompanySpaceCandidate>(
     'workspaceState:inspectCompanySpace',
   ),
-  connectCompanySpace: defineIpcCall<[input: ConnectCompanySpaceInput], FixedSpaces>(
+  connectCompanySpace: defineIpcCall<[input: ConnectCompanySpaceInput], ConnectCompanySpaceResult>(
     'workspaceState:connectCompanySpace',
   ),
   resolveFixedSpace: defineIpcCall<[role: FixedSpaceRole], DefaultWorkspaceResult>(

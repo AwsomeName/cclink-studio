@@ -4,7 +4,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 export function migrateHostingTab(type: string) {
   switch (type) {
     case 'workspace-apps':
-      return { type: 'frontend-hosting', title: '前端' } as const
+      return { type: 'settings', settingsSection: 'personalization', title: '项目应用' } as const
     case 'workspace-services':
       return {
         type: 'backend-hosting',

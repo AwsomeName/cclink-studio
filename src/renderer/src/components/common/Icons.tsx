@@ -1261,3 +1261,35 @@ export function IconNewspaper(p: IconProps = defaults): React.ReactElement {
     </>,
   )
 }
+
+export function IconVoiceWave({ muted, ...p }: IconProps & { muted?: boolean }) {
+  return I(
+    p,
+    <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+      <path d="M2.5 8h.01M5 5.5v5M8 3v10M11 5.5v5M13.5 8h.01" />
+      {muted && <path d="M2 2l12 12" />}
+    </g>,
+  )
+}
+export function IconVoiceGrip(p: IconProps) {
+  return I(
+    p,
+    <g fill="currentColor">
+      {[4, 8, 12].map((y) => (
+        <g key={y}>
+          <circle cx="5.5" cy={y} r="1" />
+          <circle cx="10.5" cy={y} r="1" />
+        </g>
+      ))}
+    </g>,
+  )
+}
+export function IconVoiceSpeaker({ muted, ...p }: IconProps & { muted: boolean }) {
+  return I(
+    p,
+    <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 6h3l4-3v10l-4-3H2Z" />
+      <path d={muted ? 'M11 6l3 4M14 6l-3 4' : 'M11.5 5.8a3.2 3.2 0 0 1 0 4.4'} />
+    </g>,
+  )
+}

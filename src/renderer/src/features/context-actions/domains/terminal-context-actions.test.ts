@@ -1,3 +1,5 @@
+import { insertComposerReference } from '../../agent-composer/insert-composer-reference'
+import { remoteReferenceError } from '../../agent-conversations/payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
 import type { TerminalStatus, TerminalTabRef } from '@shared/terminal'
@@ -13,11 +15,22 @@ import { useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { registerTerminalContextSurface, terminalContextTarget } from '../terminal-context-surface'
-import {
-  appendRemoteTerminalSelectionDraft,
-  createTerminalContextCommands,
-} from './terminal-context-actions'
+import { createTerminalContextCommands } from './terminal-context-actions'
 
+function appendRemoteTerminalSelectionDraft(value: string, selectedText: string) {
+  const result = insertComposerReference(
+    value,
+    {
+      label: 'Terminal',
+      kind: 'terminal',
+      ref: { type: 'terminal', workspaceKey: 'remote', selectedText },
+    },
+    { start: 0, end: 0 },
+    (v) => remoteReferenceError(v, [], 'remote', 'cclink'),
+  )
+  if (result.status === 'rejected') throw Error(result.reason)
+  return result.value
+}
 const runtime: TerminalTabRef['runtime'] = {
   location: 'local',
   transport: 'local',
@@ -291,8 +304,12 @@ describe('terminal selection to remote Agent', () => {
 
       const drafts = useCclinkStore.getState().remoteAgentDrafts
       expect(parseMessageParts(drafts[key])).toEqual({
-        refs: [],
-        body: expect.stringContaining(selectionText),
+        refs: [
+          expect.objectContaining({
+            ref: expect.objectContaining({ selectedText: selectionText }),
+          }),
+        ],
+        body: expect.stringContaining('[引用1: Terminal 选区]'),
         files,
       })
       expect(drafts[other]).toBe('另一份草稿')
@@ -392,7 +409,7 @@ describe('terminal selection to remote Agent', () => {
     })
 
     it.each([null, 'selected'])(
-      'mounts the selection on the current composer without editing the draft (%s)',
+      'inserts the selection without a persistent grant (%s)',
       (sessionId) => {
         select(sessionId)
         const key = codexHostDraftKey(hostRef, sessionId)
@@ -402,16 +419,18 @@ describe('terminal selection to remote Agent', () => {
         })
         add(sessionId ? 'context-menu' : 'shortcut')
         const { drafts, outboxes, terminalMounts } = useCodexHostSessionStore.getState()
-        expect(Object.keys(terminalMounts)).toEqual([key])
-        expect(terminalMounts[key]).toMatchObject([
+        expect(Object.keys(terminalMounts)).toEqual([])
+        const parts = parseMessageParts(drafts[key].text)
+        expect(parts.refs).toMatchObject([
           {
             kind: 'terminal',
             label: 'Terminal 选区',
             ref: { tabId: 'terminal-tab', selectedText: selectionText },
           },
         ])
-        expect(terminalMounts[key][0].ref.terminalMount).toBeUndefined()
-        expect(drafts[key].text).toBe('分析')
+        expect(parts.refs[0].ref).not.toHaveProperty('terminalMount')
+        expect(terminalMounts[key]).toBeUndefined()
+        expect(parts.body).toBe('[引用1: Terminal 选区]分析')
         expect(drafts[key].images).toEqual([image])
         expect(drafts.other).toBe(other)
         expect(outboxes).toEqual({})
@@ -439,9 +458,10 @@ describe('terminal selection to remote Agent', () => {
       const drafts = { selected: { text: 'x'.repeat(20_000), images: [] } }
       useCodexHostSessionStore.setState({ drafts })
       add()
-      expect(useCodexHostSessionStore.getState().terminalMounts.selected[0].ref.selectedText).toBe(
-        selectionText,
-      )
+      expect(
+        parseMessageParts(useCodexHostSessionStore.getState().drafts.selected.text).refs[0].ref
+          .selectedText,
+      ).toBe(selectionText)
       unregisterTerminalSurface()
       const full = { selected: { text: 'x'.repeat(MAX_CODEXHOST_MESSAGE_LENGTH - 10), images: [] } }
       useCodexHostSessionStore.setState({ drafts: full })
@@ -460,8 +480,8 @@ describe('terminal selection to remote Agent', () => {
         ),
       )
       expect(draft.files).toEqual(files)
-      expect(draft.body.startsWith(body)).toBe(true)
-      expect(draft.body).toContain('<terminal_output>\nnpm test\n</terminal_output>')
+      expect(draft.body.endsWith(body)).toBe(true)
+      expect(draft.refs[0].ref.selectedText).toBe('npm test\n')
     }
   })
 

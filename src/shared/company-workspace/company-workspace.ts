@@ -1,3 +1,10 @@
+import type {
+  Dashboard,
+  DashboardCreate,
+  DashboardUpdate,
+  DashboardTarget,
+  DashboardStatus,
+} from './company-dashboard'
 import { defineIpcCall } from '../ipc/contract'
 import type {
   CompanyWorkspaceResult,
@@ -15,6 +22,21 @@ import type {
 } from './company-workspace-types'
 type Result = CompanyWorkspaceResult<CompanyWorkspaceSnapshot>
 export const companyWorkspaceIpc = {
+  listDashboards: defineIpcCall<[CompanyWorkspaceScope], CompanyWorkspaceResult<Dashboard[]>>(
+    'company-workspace:list-dashboards',
+  ),
+  createDashboard: defineIpcCall<[DashboardCreate], CompanyWorkspaceResult<Dashboard>>(
+    'company-workspace:create-dashboard',
+  ),
+  updateDashboard: defineIpcCall<[DashboardUpdate], CompanyWorkspaceResult<Dashboard>>(
+    'company-workspace:update-dashboard',
+  ),
+  deleteDashboard: defineIpcCall<[DashboardTarget], CompanyWorkspaceResult<void>>(
+    'company-workspace:delete-dashboard',
+  ),
+  probeDashboard: defineIpcCall<[DashboardTarget], CompanyWorkspaceResult<DashboardStatus>>(
+    'company-workspace:probe-dashboard',
+  ),
   getSnapshot: defineIpcCall<[CompanyWorkspaceScope], Result>('company-workspace:get-snapshot'),
   configure: defineIpcCall<[CompanyConfigureInput], Result>('company-workspace:configure'),
   createBusiness: defineIpcCall<[CompanyCreateBusinessInput], Result>(
@@ -36,6 +58,11 @@ export const companyWorkspaceIpc = {
 } as const
 export const companyWorkspaceIpcEvents = { changed: 'company-workspace:changed' } as const
 export interface CompanyWorkspaceApiContract {
+  listDashboards(input: CompanyWorkspaceScope): Promise<CompanyWorkspaceResult<Dashboard[]>>
+  createDashboard(input: DashboardCreate): Promise<CompanyWorkspaceResult<Dashboard>>
+  updateDashboard(input: DashboardUpdate): Promise<CompanyWorkspaceResult<Dashboard>>
+  deleteDashboard(input: DashboardTarget): Promise<CompanyWorkspaceResult<void>>
+  probeDashboard(input: DashboardTarget): Promise<CompanyWorkspaceResult<DashboardStatus>>
   getSnapshot(input: CompanyWorkspaceScope): Promise<Result>
   configure(input: CompanyConfigureInput): Promise<Result>
   createBusiness(input: CompanyCreateBusinessInput): Promise<Result>

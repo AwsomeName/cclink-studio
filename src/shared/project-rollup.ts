@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { localSlots } from './runtime-order'
-const slot = z.enum(localSlots)
+import { textSlots } from './runtime-order'
+const slot = z.enum(textSlots)
 const day = z.iso.date()
 const projectId = z.string().regex(/^[a-z][a-z0-9-]{0,99}$/)
 export const preferredEngine = z.union([slot, z.literal('follow')])
@@ -121,7 +121,7 @@ export interface RollupView {
   recoveryWarning?: string
   documentState: DocumentState
   settings: RollupSettings
-  order: import('./runtime-order').LocalSlot[]
+  order: import('./runtime-order').TextSlot[]
   state: Omit<RollupState, 'consumed'>
   candidate?: Omit<RollupCandidate, 'baseText' | 'markdown'> & {
     previewError?: string

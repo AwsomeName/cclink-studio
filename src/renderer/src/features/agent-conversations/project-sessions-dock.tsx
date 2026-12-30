@@ -37,6 +37,11 @@ import {
   useCodexHostSessionRows,
 } from '../codexhost-workspace/codexhost-session-list'
 import {
+  checkHostNow,
+  hostConnection,
+  useHostConnections,
+} from '../codexhost-workspace/host-connection'
+import {
   revealAgentChatAndFocus,
   selectedProjectConversation,
   runNewConversationCommand,
@@ -52,6 +57,7 @@ import {
   filterSessionGroups,
   type LogicalSession,
   type SessionGroup,
+  type SessionIssue,
   type SessionNode,
 } from './session-groups'
 import {
@@ -69,6 +75,7 @@ export interface DockSession extends SessionNode {
   matches: (query: string) => boolean
   actions: SessionRowActions
   detail?: string
+  issue?: SessionIssue
 }
 
 // Use calendar boundaries even on days when the local UTC offset changes.
@@ -152,6 +159,7 @@ function CompactSessionRow({
   const { row: node, pinOrder, badge, sortedAt, active, archived, independent } = session
   const moved = useSessionGroupExpansion((s) => s.moved === session.key)
   const { id, title, actions, detail } = node
+  const issue = badge ? undefined : node.issue
   const [editing, setEditing] = useState(false)
   const renameHandled = useRef(false)
   const row = useRef<HTMLDivElement>(null)
@@ -283,6 +291,7 @@ function CompactSessionRow({
     title,
     pinOrder ? '已置顶' : null,
     archived ? '已归档' : activity,
+    issue && [issue.label, issue.detail].filter(Boolean).join('：'),
     slots.detail,
     detail,
     time,
@@ -379,6 +388,11 @@ function CompactSessionRow({
               <span aria-hidden="true" className={'dock-track ' + status}>
                 <i />
                 {trackLabel && <span className="dock-track-label">{trackLabel}</span>}
+              </span>
+            ) : issue ? (
+              <span aria-hidden="true" className={'dock-track ' + issue.kind}>
+                <i />
+                <span className="dock-track-label">{issue.label}</span>
               </span>
             ) : (
               <span aria-hidden="true" className="dock-time">
@@ -560,14 +574,83 @@ function CodexHostDockContent({
   workspace,
   ...frame
 }: DockFrame & { workspace: RemoteWorkspaceRef }) {
-  const { rows, loaded, error, notice, hasMore } = useCodexHostSessionRows(workspace)
+  const { rows, loaded, error, notice, hasMore, machineName } = useCodexHostSessionRows(workspace)
+  const connections = useHostConnections()
+  const connection = hostConnection(
+    workspace.endpointId,
+    connections,
+    connections.openRemoteWorkspaceRefs,
+  )
+  const lost = connection && (connection.retry || connection.blocked) ? connection : undefined
   return (
     <DockContent
       {...frame}
       sessions={rows}
-      notice={error ?? notice ?? (loaded ? undefined : '正在加载会话…')}
+      banner={
+        lost && (
+          <HostConnectionBanner
+            machineId={workspace.endpointId}
+            machineName={machineName}
+            connection={lost}
+          />
+        )
+      }
+      // The banner already says why existing rows are not up to date.
+      notice={
+        lost && rows.length
+          ? undefined
+          : (error ?? notice ?? (loaded ? undefined : '正在加载会话…'))
+      }
       more={hasMore ? <LoadMoreSessions workspaceRef={workspace} /> : undefined}
     />
+  )
+}
+
+/** Above the rows, so it stays in view: what they show dates from before the connection was lost. */
+function HostConnectionBanner({
+  machineId,
+  machineName,
+  connection,
+}: {
+  machineId: string
+  machineName: string
+  connection: NonNullable<ReturnType<typeof hostConnection>>
+}) {
+  const [checking, setChecking] = useState(false)
+  const check = async () => {
+    setChecking(true)
+    try {
+      const message = await checkHostNow(machineId)
+      if (message) useToastStore.getState().show(message, 'error')
+    } catch (error) {
+      useToastStore.getState().show(error instanceof Error ? error.message : '检查失败', 'error')
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <div className="dock-connection" title={connection.recovery}>
+      <div role="status">
+        <strong>
+          {connection.label} · {machineName}
+        </strong>
+        <span>会话状态停留在断线前</span>
+      </div>
+      {connection.canRetry ? (
+        <button type="button" disabled={checking} onClick={() => void check()}>
+          {checking ? '检查中…' : '立即检查'}
+        </button>
+      ) : (
+        connection.blocked && (
+          <button
+            type="button"
+            onClick={() => useAppPageStore.getState().openSettings('codexhost:' + machineId)}
+          >
+            排查连接
+          </button>
+        )
+      )}
+    </div>
   )
 }
 
@@ -581,10 +664,13 @@ function DockContent({
   sessions,
   extraAction,
   revealChatLayout,
+  banner,
   notice,
   more,
 }: DockFrame & {
   sessions: DockSession[]
+  /** Stays above the scrolling rows. */
+  banner?: React.ReactNode
   extraAction?: React.ReactNode
   /** Loading or failure text; replaces the empty state, never existing rows. */
   notice?: string
@@ -707,6 +793,7 @@ function DockContent({
               </button>
             </div>
           )}
+          {banner}
           <div
             className="dock-session-list"
             onKeyDown={(event) => {

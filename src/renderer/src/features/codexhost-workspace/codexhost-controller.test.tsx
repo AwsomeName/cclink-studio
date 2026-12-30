@@ -898,7 +898,7 @@ it.each(['permission', 'mount', 'draft', 'model'])(
             id: 't',
             kind: 'terminal',
             label: 't',
-            ref: { type: 'terminal', selectedText: 'output' },
+            ref: { type: 'terminal', tabId: 't', terminalMount: 'mount' },
           },
         ])
       await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))

@@ -19,6 +19,7 @@ import {
   useProjectSyncSchedule,
 } from '../../features/project-sync/project-sync-view-state'
 import { useEffect, useLayoutEffect, useRef } from 'react'
+import { VoiceBarTopbarEntry } from '../../features/voice-bar/VoiceBarTopbarEntry'
 import { TtsStatusPlayer } from '../../features/local-tts/TtsStatusPlayer'
 import { VoiceInputStatusItem } from '../../features/voice-input/VoiceInput'
 import {
@@ -293,6 +294,7 @@ export function StatusBar(): React.ReactElement {
         <div className="status-bar-right">
           <div id="status-local-quota" />
           <TtsStatusPlayer />
+          <VoiceBarTopbarEntry status />
           <RecordingStatusItem
             workspacePath={
               activeWorkspaceRef.kind === 'local' && !switchingPath ? activeWorkspaceRef.path : null

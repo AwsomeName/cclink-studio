@@ -4,7 +4,6 @@ import {
   removeCodexHostSession,
   setCodexHostSessionArchived,
 } from './codexhost-session-nodes'
-import type { SessionBadge } from '../agent-conversations/session-groups'
 import { ProjectSessionList } from '../agent-conversations/project-session-list'
 import { pinnedSessionIds, useClearArchivedMarks } from '../agent-conversations/session-pins'
 import { activeTabSessionId, useTabStore } from '../../stores/tab-store'
@@ -20,7 +19,7 @@ import { openCodexHostSession } from '../context-actions/domains/codexhost-threa
 import { useToastStore } from '../../components/common/Toast'
 import { sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import { useWorkspaceEntry } from './CodexHostAgentPanel'
-import { useCodexHostSessionStore, type CodexHostSessionActivity } from './codexhost-session-store'
+import { codexHostActivityIssue, useCodexHostSessionStore } from './codexhost-session-store'
 
 /** Where the session was started if that was not in this Studio. */
 const sourceLabel = (session: CodexHostSessionSummary) =>
@@ -41,6 +40,7 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
     link,
     entry?.selectedSessionId,
     activeTab,
+    workspaceRef,
   ).map((node) => {
     const { session, activity } = node
     const text = [
@@ -54,6 +54,7 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
       .toLowerCase()
     return {
       ...node,
+      issue: node.archived ? undefined : codexHostActivityIssue(activity, link),
       matches: (query: string) => text.includes(query.trim().toLowerCase()),
       actions: sessionRowActions({
         kind: 'codexhost-thread',
@@ -150,12 +151,13 @@ export function CodexHostSessionsList({
       error={error}
       notice={notice}
       more={hasMore && <LoadMoreSessions workspaceRef={workspaceRef} />}
-      describe={({ row: { session, activity, actions }, badge }) => ({
+      describe={({ row: { session, activity, actions, issue }, badge }) => ({
         annotation: session.annotation,
         preview: [sourceLabel(session), session.annotation || activity?.preview]
           .filter(Boolean)
           .join(' · '),
-        status: failure(activity, badge),
+        status: badge || !issue ? undefined : { kind: 'error', label: issue.label },
+        activityTitle: badge ? undefined : issue?.detail,
         removal: {
           label: '从 Studio 移除',
           question: `从 Studio 移除「${session.title}」？`,
@@ -174,16 +176,4 @@ export function CodexHostSessionsList({
       })}
     />
   )
-}
-
-/** What only CodexHost can report; the shared list shows running, waiting and idle itself. */
-function failure(
-  activity: CodexHostSessionActivity | undefined,
-  badge: SessionBadge,
-): { kind: 'error'; label: string } | undefined {
-  if (activity?.removed) return { kind: 'error', label: '远端已删除' }
-  if (badge === '待确认' || badge === '运行中') return undefined
-  if (activity?.state === 'failed') return { kind: 'error', label: '执行失败' }
-  if (activity?.state === 'unknown') return { kind: 'error', label: '结果未知' }
-  return undefined
 }

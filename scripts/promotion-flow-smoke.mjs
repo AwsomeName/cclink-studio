@@ -40,7 +40,7 @@ const restore = async (id, input) => {
   assert.equal(await activeId(), id)
 }
 const checkInput = (value) =>
-  page.waitForFunction((v) => document.querySelector('.agent-input')?.value === v, value)
+  page.waitForFunction((v) => document.querySelector('.agent-input')?.textContent === v, value)
 const read = async (path) => JSON.parse(await readFile(path, 'utf8'))
 const text = (selector, hasText) => view(selector).filter({ hasText }).first().waitFor()
 try {

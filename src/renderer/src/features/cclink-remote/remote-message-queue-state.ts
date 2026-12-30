@@ -1,4 +1,10 @@
-import { writingMessage } from '../promotion/writing-context'
+import { inlineTerminalGrants } from '../agent-composer/inline-terminal-grants'
+import { remoteReferenceError } from '../agent-conversations/payload'
+import {
+  boundMessage,
+  remoteDispatchGuard,
+  remoteSendBlocked,
+} from '../agent-conversations/bound-tab-context'
 import {
   submissionPreview,
   type SubmissionPreview,
@@ -24,7 +30,11 @@ import { imageImportBlockReason, moveImageImport } from '../agent-conversations/
 import type { StateCreator } from 'zustand'
 import type { CclinkRealtimeEvent, CclinkImageUploadProgress } from '@shared/ipc/cclink'
 import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
-import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  workspaceRefKey,
+  sameWorkspaceIdentity,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import type { CclinkState } from '../../stores/cclink-store'
 import {
@@ -187,16 +197,16 @@ export const createRemoteMessageQueueSlice: StateCreator<
   [],
   [],
   RemoteMessageQueueSlice
-> = (set, get) => ({
+> = (set, get, store) => ({
   remoteTerminalMounts: {},
   remoteMessageQueues: {},
   enqueueRemoteAgentDraft: (ref, sessionId) => get().submitRemoteAgentDraft(ref, sessionId, true),
   submitRemoteAgentDraft: (ref, sessionId, forceQueue = false, instruction) => {
     const key = remoteAgentComposerKey(ref, sessionId)
     const state = get()
-    const content =
-      instruction ??
-      writingMessage((state.remoteAgentDrafts[key] ?? '').trim(), sessionId ?? '', ref)
+    if (!instruction && remoteSendBlocked(ref, sessionId)) return false
+    const content = instruction ?? (state.remoteAgentDrafts[key] ?? '').trim()
+    const wireContent = instruction ?? boundMessage(content, sessionId ?? '', ref)
     const pendingImages = instruction ? [] : [...(state.remoteAgentImages[key] ?? [])]
     const imageBlock = imageImportBlockReason(`remote:${key}`)
     if (imageBlock) {
@@ -233,7 +243,14 @@ export const createRemoteMessageQueueSlice: StateCreator<
       set({ error: QUEUE_FULL })
       return false
     }
-    const error = remoteMessageSizeError(content)
+    const error =
+      remoteMessageSizeError(wireContent) ??
+      remoteReferenceError(
+        wireContent,
+        state.remoteTerminalMounts[key] ?? [],
+        workspaceRefKey(ref)!,
+        ref.transport,
+      )
     if (error) {
       set({ error })
       return false
@@ -242,6 +259,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
     const keys = instruction ? [] : terminalMountKeys(state.remoteTerminalMounts[key])
     const item = {
       ...submitted,
+      ...(content !== wireContent && { wireContent }),
       ...(keys.length ? { terminalMounts: keys } : {}),
     }
     set({
@@ -364,6 +382,9 @@ export const createRemoteMessageQueueSlice: StateCreator<
       )?.status !== 'idle'
     )
       return
+    const verified =
+      queue.sessionId && remoteDispatchGuard(workspaceRefKey(queue.ref)!, queue.sessionId)
+    if (!direct && verified && !verified()) return
     const accountId = get().session.user?.id
     const selectedAtDispatch = get().selectedSessionId
     const ownsDispatch = (): boolean =>
@@ -423,6 +444,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       },
     }))
     try {
+      if (verified && !verified()) throw Error('正在核对专属会话，请核对后重试')
       const status = await window.cclinkStudio.remote.getStatus(queue.ref)
       if (!ownsDispatch()) return
       if (!direct && !selectedId && get().remoteMessageQueues[key].needsReconcile) return
@@ -534,17 +556,47 @@ export const createRemoteMessageQueueSlice: StateCreator<
         throw new Error('远程会话当前不可发送，请核对会话状态后继续队列')
       }
       // Main emits started/completed; an IPC acceptance alone must never unlock the next item.
+      const mounted = (get().remoteTerminalMounts[key] ?? []).filter((r) =>
+        item.terminalMounts?.includes(r.ref.terminalMount ?? ''),
+      )
+      const reason = remoteReferenceError(
+        item.content,
+        mounted,
+        workspaceRefKey(queue.ref)!,
+        queue.ref.transport,
+      )
+      if (reason) throw Error(reason)
+      const access = await inlineTerminalGrants(
+        item.content,
+        initialKey,
+        sessionId,
+        mounted,
+        () => ownsDispatch() && isWorkspaceTargetCurrent(target) && !signal?.aborted,
+      )
+      if (
+        !ownsDispatch() ||
+        signal?.aborted ||
+        !isWorkspaceTargetCurrent(target) ||
+        (verified && !verified())
+      ) {
+        await access.release()
+        throw Error('队列调度已停止')
+      }
+      const terminalKeys = [...new Set([...(item.terminalMounts ?? []), ...access.grants.values()])]
       update({ awaitingCompletion: true })
+      access.watch(store.subscribe, () =>
+        Boolean(get().remoteMessageQueues[key]?.awaitingCompletion),
+      )
       const receipt = await window.cclinkStudio.cclink
         .sendAgentMessage({
           ref: queue.ref,
           sessionId,
-          content: item.content,
+          content: item.wireContent ?? item.content,
           submissionId: item.id,
           ...(item.pendingImages.length
             ? { images: item.pendingImages, imageUploadId: item.id }
             : {}),
-          ...(item.terminalMounts ? { terminalMounts: item.terminalMounts } : {}),
+          ...(terminalKeys.length ? { terminalMounts: terminalKeys } : {}),
         })
         .catch((error: unknown) => ({
           success: false,
@@ -554,6 +606,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       const state = get()
       const current = state.remoteMessageQueues[key]
       if (!receipt.success && !current.projectedDispatch) {
+        void access.release()
         fail(receipt.error || '远程消息发送失败')
         return
       }

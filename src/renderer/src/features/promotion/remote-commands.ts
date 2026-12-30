@@ -32,6 +32,7 @@ import {
 } from '@shared/promotion-writing'
 import { indexPath, planPath } from '@shared/promotion-remote'
 import { remoteSource, digest } from './remote-data'
+import { captureRemoteIntent } from '../remote-session/remote-session-command'
 import { generationBase, runRemote } from './remote-operation'
 const hash = async (text: string | null) => (text === null ? null : digest(text))
 const file = async (path: string, old: string | null, content: unknown) => ({
@@ -243,6 +244,7 @@ export async function remoteWriting(
 ): Promise<WritingResult> {
   const { command: cmd } = writingInputSchema.parse({ workspacePath: ref.path, command })
   const source = remoteSource(ref)
+  const canReveal = captureRemoteIntent(ref)
   const target = 'target' in cmd ? cmd.target : undefined
   const { stored, raw, index, topicId, warning, packet } = await source.writing(target)
   if (cmd.action === 'scan' || cmd.action === 'open')
@@ -277,6 +279,7 @@ export async function remoteWriting(
         JSON.stringify(changes),
       proofs,
       source.check,
+      canReveal,
     )
   }
   if (cmd.action === 'createTopic') {
@@ -357,6 +360,7 @@ export async function remoteWriting(
       copy + '按清单写入，content 原样写入，最后应用索引增量：' + JSON.stringify(changes),
       proofs,
       source.check,
+      canReveal,
     )
   }
   const result = await source.writing(target)

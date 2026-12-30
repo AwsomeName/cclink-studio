@@ -86,7 +86,7 @@ export function openRegisteredSite(site: Site) {
     if (tab) {
       if (useUIStore.getState().agentPanelMode === 'center')
         useUIStore.getState().setAgentPanelMode('right', 'user')
-      useUIStore.getState().showPanel('frontend-hosting', 'user')
+      useUIStore.getState().showPanel('workspace-home', 'user')
       store.activateTab(tab.id)
       return
     }
@@ -201,7 +201,7 @@ export function ApplicationConfirmation({ site, tabId }: { site: Site; tabId: st
             <button
               disabled={busy}
               onClick={() => {
-                openHosting(site.root, 'apps', { autoOpen: false })
+                openHosting(site.root, 'apps')
                 useTabStore.getState().closeTab(tabId)
               }}
             >

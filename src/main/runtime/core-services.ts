@@ -190,7 +190,7 @@ import { ProjectRollupService } from '../project-rollup/project-rollup-service'
 import { HubMirror } from '../project-rollup/hub-mirror'
 import { registerProjectRollupIpc } from '../project-rollup/project-rollup-ipc'
 import { projectRollupIpcEvents } from '../../shared/ipc/project-rollup'
-import { localOrder } from '../../shared/runtime-order'
+import { textOrder } from '../../shared/runtime-order'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
 import { DietService } from '../diet/diet-service'
@@ -350,7 +350,7 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     lookupNotificationRun: (id, runId) => runtime.agentRuntimeStateStore?.getRun(id, runId),
     settings: () => runtime.settingsService!.getAll(),
     beforeDiaryDraft: async (root, folder) => {
-      const snapshot = await runtime.workspaceStateService!.getSnapshot(root)
+      const snapshot = await runtime.workspaceStateService!.getWorkbenchSnapshot(root)
       const saved = snapshot.sections['personal-diary-sync'] as
         | import('../../shared/git').GitTransferSnapshot
         | undefined
@@ -1023,7 +1023,9 @@ export async function bootstrapMainProcessServices(
   )
 
   const root = app.getPath('userData')
+  const daily = (runtime.dailyReportService = registerDailyReport(runtime, root))
   const rollup = (runtime.projectRollupService = new ProjectRollupService({
+    hasRunningReports: () => daily.hasRunningReports(),
     root,
     spaces: () => runtime.workspaceStateService!.getFixedSpaces(),
     files: runtime.fileService!,
@@ -1032,7 +1034,7 @@ export async function bootstrapMainProcessServices(
         throw Error('编辑器状态未知')
       return runtime.editorModule.querySessionState(path)
     },
-    order: () => localOrder(runtime.settingsService?.getAll().runtimeOrders),
+    order: () => textOrder(runtime.settingsService?.getAll().runtimeOrders),
     generate: async (input) => {
       if (!runtime.agentBridge) throw Error('本机 Agent 尚未就绪')
       return runtime.agentBridge.runTextWithFallback(input)
@@ -1050,7 +1052,6 @@ export async function bootstrapMainProcessServices(
       void runtime.scheduledTaskService?.refreshBuiltInFlows()
     },
   }))
-  const daily = (runtime.dailyReportService = registerDailyReport(runtime, root))
   runtime.scheduledTaskService?.registerBuiltInFlow(daily.beforeRollup(rollup.flow))
   registerProjectRollupIpc(rollup, runtime.trustedRendererGuard)
   try {
@@ -2011,7 +2012,7 @@ export async function bootstrapMainProcessServices(
     installer,
     installLifecycle: dmgInspector ? createUpdateInstallLifecycle(runtime) : undefined,
     confirmOpenWithUnsavedWork: dmgInspector
-      ? async (failureCode) => {
+      ? async (failureCode, failureDetail) => {
           const messageBoxOptions: Electron.MessageBoxOptions = {
             type: 'warning',
             title: '工作现场尚未安全保存',
@@ -2019,10 +2020,7 @@ export async function bootstrapMainProcessServices(
               failureCode === 'agent_conversations_too_large'
                 ? '有 Agent 会话没存上，是否仍要打开安装包？'
                 : '草稿或工作现场尚未保存成功，是否仍要打开安装包？',
-            detail:
-              failureCode === 'agent_conversations_too_large'
-                ? '建议先在会话面板点“重试保存”。现在覆盖安装或退出当前版本会丢失这些会话的最新内容。'
-                : '建议先保存文档或在会话面板点“重试保存”。现在覆盖安装或退出当前版本会丢失未存上的最新内容。',
+            detail: `${failureDetail ?? '没有拿到具体原因。'}\n\n现在覆盖安装或退出当前版本，会丢失没存上的最新内容。`,
             buttons: ['先不打开', '仍要打开'],
             defaultId: 0,
             cancelId: 0,

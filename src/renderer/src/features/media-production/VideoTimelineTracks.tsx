@@ -1,3 +1,9 @@
+import {
+  FinderButton,
+  openVideoFile,
+  videoFileMenu,
+  type VideoFileTarget,
+} from './video-file-actions'
 import { useEffect, useRef } from 'react'
 import type {
   MediaProjectAsset,
@@ -14,16 +20,14 @@ function formatClock(seconds: number): string {
 
 function WaveformCanvas({
   variant,
-  segments,
+  segments = [],
   totalSeconds,
   muted,
-  hasVoiceDucking,
 }: {
   variant: 'voice' | 'bgm'
-  segments: { start: number; duration: number; kind: 'original' | 'tts' | 'silent' }[]
+  segments?: { start: number; duration: number; kind: 'original' | 'tts' | 'silent' }[]
   totalSeconds: number
   muted: boolean
-  hasVoiceDucking?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -60,22 +64,21 @@ function WaveformCanvas({
       for (let i = 0; i < bars; i++) {
         const ratio = (i + 0.5) / bars
         const at = ratio * totalSeconds
-        const seg = segments.find((s) => at >= s.start && at <= s.start + s.duration)
         const seed = Math.abs(
           Math.sin(i * 12.9898 + (variant === 'voice' ? 1.7 : 4.3)) * 43758.5453,
         )
         const energy = seed - Math.floor(seed)
 
         if (variant === 'voice') {
+          const seg = segments.find((s) => at >= s.start && at <= s.start + s.duration)
           if (!seg || seg.kind === 'silent') continue
           const amp = (0.28 + energy * 0.65) * (height * 0.44)
           ctx.fillStyle = seg.kind === 'original' ? '#34d399' : '#38bdf8'
           ctx.fillRect(i * step, mid - amp, barWidth, amp * 2)
         } else {
-          const duck = hasVoiceDucking && seg && seg.kind !== 'silent' ? 0.35 : 0.85
           const fade = totalSeconds - at < 2 ? Math.max(0.15, (totalSeconds - at) / 2) : 1
-          const amp = (0.2 + energy * 0.65) * (height * 0.42) * duck * fade
-          ctx.fillStyle = duck < 0.5 ? 'rgba(139, 92, 246, 0.55)' : 'rgba(139, 92, 246, 0.9)'
+          const amp = (0.2 + energy * 0.65) * (height * 0.42) * 0.85 * fade
+          ctx.fillStyle = 'rgba(139, 92, 246, 0.9)'
           ctx.fillRect(i * step, mid - amp, barWidth, amp * 2)
         }
       }
@@ -85,7 +88,7 @@ function WaveformCanvas({
     const observer = new ResizeObserver(() => draw())
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [variant, segments, totalSeconds, muted, hasVoiceDucking])
+  }, [variant, segments, totalSeconds, muted])
 
   return <canvas ref={canvasRef} className="vtl-waveform" />
 }
@@ -101,6 +104,8 @@ export function VideoTimelineTracks({
   hasNarrationAudio,
   hasBgm,
   bgmLabel,
+  bgmNotice,
+  bgmTarget,
   voiceMuted,
   bgmMuted,
   reviewCountForScene,
@@ -127,6 +132,8 @@ export function VideoTimelineTracks({
   hasNarrationAudio: boolean
   hasBgm: boolean
   bgmLabel: string
+  bgmNotice?: string
+  bgmTarget: VideoFileTarget
   voiceMuted: boolean
   bgmMuted: boolean
   reviewCountForScene: (scene: MediaProjectScene) => number
@@ -437,9 +444,20 @@ export function VideoTimelineTracks({
           </div>
 
           {/* A2 · 背景配乐音轨 */}
-          <div className="vtl-row">
+          <div className="vtl-row vtl-bgm" {...videoFileMenu(bgmTarget)}>
             <div className="vtl-track-head">
               <span>A2 · 背景配乐</span>
+              <button
+                type="button"
+                className="vtl-head-icon"
+                title={bgmTarget.finderOnly.disabledReason || '在 Tab 中打开'}
+                aria-label="在 Tab 中打开"
+                disabled={!!bgmTarget.finderOnly.disabledReason}
+                onClick={() => void openVideoFile(bgmTarget)}
+              >
+                ▷
+              </button>
+              <FinderButton target={bgmTarget} className="vtl-head-icon" />
               <button
                 type="button"
                 className="vtl-head-icon"
@@ -450,24 +468,19 @@ export function VideoTimelineTracks({
                 {!hasBgm || bgmMuted ? '🔇' : '🎵'}
               </button>
             </div>
-            <div className="vtl-track-lane vtl-audio-lane">
+            <div className="vtl-track-lane vtl-audio-lane" title={bgmNotice || bgmLabel}>
               <WaveformCanvas
                 variant="bgm"
-                segments={sceneSpans.map((s) => ({
-                  start: s.start,
-                  duration: s.duration,
-                  kind: s.audioKind,
-                }))}
                 totalSeconds={totalSeconds}
                 muted={!hasBgm || bgmMuted}
-                hasVoiceDucking={!voiceMuted}
               />
               <span className="vtl-audio-chip">
-                {!hasBgm
-                  ? '未配置配乐（可在左栏编辑控制开启）'
-                  : bgmMuted
-                    ? `${bgmLabel} · 已静音`
-                    : `${bgmLabel} · 人声区自动避让 -12dB`}
+                {bgmNotice ||
+                  (!hasBgm
+                    ? '未配置配乐（可在左栏编辑控制开启）'
+                    : bgmMuted
+                      ? `${bgmLabel} · 已静音`
+                      : `${bgmLabel} · 循环播放`)}
               </span>
               <div className="vtl-playhead-line" style={{ left: `${playheadPercent}%` }} />
             </div>

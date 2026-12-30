@@ -1,3 +1,4 @@
+import { parseMessageParts } from '@shared/message-parts'
 import { editableBoundText } from './bound-tab-context'
 import { switchProductComposer, type ProductContext } from './product-composer'
 import { recoverConversationDraft } from './conversation-submission'
@@ -99,7 +100,9 @@ export function recoverFailedImageDraft(
   if (
     !message ||
     !images ||
-    (!images.length && !retry.mountedResources.some(isRetryableAttachment))
+    (!images.length &&
+      !retry.mountedResources.some(isRetryableAttachment) &&
+      !parseMessageParts(retry.text ?? message.rawText ?? '').refs.length)
   )
     return cleared
   const origin = retry.queueOrigin
@@ -125,7 +128,9 @@ export function recoverFailedImageDraft(
       ],
       messageQueuePauseReason: images.length
         ? '图片消息发送失败，请检查后重试'
-        : '文件消息发送失败，请检查后重试',
+        : parseMessageParts(origin.content).refs.length
+          ? '引用消息发送失败，请检查后重试'
+          : '文件消息发送失败，请检查后重试',
     }
   }
   const content =

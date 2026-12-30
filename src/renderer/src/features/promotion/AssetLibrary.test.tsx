@@ -454,7 +454,7 @@ it('watches only assets, falls back on deletion and offers scoped actions for un
   expect(find('.pa-path').textContent).toContain('主图.svg')
 })
 
-it('browses remote root files without local binding, mutations or leaked media streams', async () => {
+it('keeps remote browsing read-only even while the dedicated Host session is unavailable', async () => {
   const ref = {
     kind: 'remote',
     transport: 'codexhost',
@@ -529,7 +529,7 @@ it('browses remote root files without local binding, mutations or leaked media s
   expect(
     await assetProjection.getStore(ref).getState().run({ action: 'create', folder: 'blocked' }),
   ).toBe(false)
-  expect(useBoundTab.getState()).toBeNull()
+  expect(useBoundTab.getState()).toMatchObject({ phase: 'failed', remote: { ref } })
   expect(promotionAssets).not.toHaveBeenCalled()
   expect(renderFile).not.toHaveBeenCalled()
 })

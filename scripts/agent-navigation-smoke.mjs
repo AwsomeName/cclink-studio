@@ -1,3 +1,4 @@
+import { composerValue, fillComposer } from './lib/agent-composer.mjs'
 import { join } from 'node:path'
 
 // Real Electron layout + controlled main→renderer events. Does not claim a real model run.
@@ -91,10 +92,10 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       compactHeight >= 118 && compactHeight <= 126,
       `Empty input is too tall: ${compactHeight}`,
     )
-    await input.fill(Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行输入`).join('\n'))
+    await fillComposer(input, Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行输入`).join('\n'))
     const grownHeight = await inputHeight()
     assert(grownHeight > compactHeight + 20, `Input did not grow: ${grownHeight}`)
-    await input.fill(Array.from({ length: 50 }, (_, i) => `长草稿 ${i + 1}`).join('\n'))
+    await fillComposer(input, Array.from({ length: 50 }, (_, i) => `长草稿 ${i + 1}`).join('\n'))
     const cappedHeight = await inputHeight()
     assert(cappedHeight <= 241, `Long input covers messages: ${cappedHeight}`)
     assert(
@@ -118,7 +119,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     await presentation('chat')
     await waitWidth(350)
     assert(
-      (await input.inputValue()) === '导航草稿：切换和收放后保留',
+      (await composerValue(input)) === '导航草稿：切换和收放后保留',
       'Draft lost after list-only',
     )
     assert(
@@ -171,7 +172,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     await page.locator('.agent-navigation-list .session-sidebar-row[title="导航测试 A"]').click()
     await selected(ids.first)
     assert(
-      (await input.inputValue()) === '导航草稿：切换和收放后保留',
+      (await composerValue(input)) === '导航草稿：切换和收放后保留',
       'Cross-conversation draft corruption',
     )
     assert(
@@ -212,7 +213,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     await presentation('chat')
     await waitWidth(350)
     assert(
-      (await input.inputValue()) === '导航草稿：切换和收放后保留',
+      (await composerValue(input)) === '导航草稿：切换和收放后保留',
       'Draft lost after whole panel hide',
     )
     await wait(
@@ -241,7 +242,10 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       const el = document.querySelector('.agent-workspace .agent-messages')
       return el.scrollHeight - el.clientHeight - el.scrollTop < 2
     })
-    await input.fill(Array.from({ length: 8 }, (_, i) => `自动增高时保留最新消息 ${i}`).join('\n'))
+    await fillComposer(
+      input,
+      Array.from({ length: 8 }, (_, i) => `自动增高时保留最新消息 ${i}`).join('\n'),
+    )
     await settleLayout()
     const bottomGapAfterTyping = await messages.evaluate(
       (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
@@ -256,7 +260,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       return el.scrollHeight - el.clientHeight - el.scrollTop > 500
     })
     const readingPosition = await messages.evaluate((el) => el.scrollTop)
-    await input.fill(Array.from({ length: 8 }, (_, i) => `阅读历史时输入 ${i}`).join('\n'))
+    await fillComposer(input, Array.from({ length: 8 }, (_, i) => `阅读历史时输入 ${i}`).join('\n'))
     await settleLayout()
     const readingPositionAfterTyping = await messages.evaluate((el) => el.scrollTop)
     if (Math.abs(readingPosition - readingPositionAfterTyping) >= 1)

@@ -1,4 +1,4 @@
-import { isWindowsPlatform } from '@shared/windows-platform'
+import { useOpenCodeStatusStore } from '../../stores/opencode-status-store'
 import { AGY_MIN_VERSION, OPEN_CODE_BINDING, versionAtLeast } from '@shared/agent-runtime'
 import { handoffBinding, handoffLabels } from '@shared/agent-handoff'
 import { isWindowStale, runtimeQuotaStatus, type ComputeSlotBoard } from '@shared/compute-slots'
@@ -16,6 +16,14 @@ export function localSlotProblem(
   board: ComputeSlotBoard | null,
   sdkHealth?: string,
 ) {
+  if (slot === 'opencode') {
+    const { status, error } = useOpenCodeStatusStore.getState()
+    if (!status) return error ? '读取失败' : '状态未知'
+    if (!status.version) return '未安装'
+    if (!status.configured) return '未关联密钥'
+    if (!status.model) return '未选模型'
+    return
+  }
   // A grant belongs only to the authorizing conversation, never a future one.
   if (slot === 'claude-code') return '需授权'
   if (slot === 'claude-local' && sdkHealth && sdkHealth !== 'healthy')
@@ -55,18 +63,24 @@ export function localSlotProblem(
 
 export function newLocalRuntime() {
   const { runtimeOrders, provider } = useSettingsStore.getState().settings
-  // Windows 默认 OpenCode（国内可直连 DeepSeek）；用户自己排过顺序时以用户为准。
-  if (isWindowsPlatform() && !runtimeOrders?.local) return { runtimeBinding: OPEN_CODE_BINDING }
   const order = localOrder(runtimeOrders)
+  // An unsorted Windows installation keeps its setup draft even before linking a key.
+  if (!runtimeOrders?.local && order[0] === 'opencode') return { runtimeBinding: OPEN_CODE_BINDING }
   const names = localSlotNames(provider === 'glm')
   const name = (slot: LocalSlot) => names[slot] + (slot === 'claude-code' ? '（Studio Key）' : '')
   const board = useRuntimeQuotaStore.getState().board
   const sdk = useClaudeComponentStatusStore.getState().claudeSdk
   const { first, selected, reason } = firstAvailable(order, (slot) =>
-    localSlotProblem(slot, board, sdk?.health),
+    slot === 'opencode' && slot !== order[0]
+      ? '需手动选择'
+      : localSlotProblem(slot, board, sdk?.health),
   )
+  const selection = useOpenCodeStatusStore.getState().status?.selection
   return {
-    runtimeBinding: handoffBinding(selected ?? 'codex'),
+    runtimeBinding:
+      selected === 'opencode' && selection
+        ? { ...OPEN_CODE_BINDING, selection }
+        : handoffBinding(selected ?? 'codex'),
     defaultRuntimeNotice: !selected
       ? '暂无可用算力位，已保留 Codex 草稿，请检查登录或手动选择。'
       : reason

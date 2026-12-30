@@ -4,6 +4,7 @@ import { StaleContextTargetError, type CommandContext } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
 const labels = {
+  save: '固定',
   pin: '设为默认',
   unpin: '取消默认',
   details: '查看版本与数据目录',
@@ -17,11 +18,11 @@ const labels = {
 }
 export type FrontendActions = Partial<Record<keyof typeof labels, () => unknown>>
 type Resolver = (row: string) => FrontendActions | undefined
-let resolve: Resolver | undefined
+const resolvers = new Set<Resolver>()
 export function bindFrontendActions(resolver: Resolver) {
-  resolve = resolver
+  resolvers.add(resolver)
   return () => {
-    if (resolve === resolver) resolve = undefined
+    resolvers.delete(resolver)
   }
 }
 function actions(context?: CommandContext) {
@@ -34,7 +35,10 @@ function actions(context?: CommandContext) {
     })
   )
     return
-  return resolve?.(t.row)
+  for (const resolve of resolvers) {
+    const found = resolve(t.row)
+    if (found) return found
+  }
 }
 
 export const frontendCommands: Command[] = (Object.keys(labels) as (keyof typeof labels)[]).map(

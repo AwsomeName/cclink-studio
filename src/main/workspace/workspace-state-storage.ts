@@ -119,6 +119,10 @@ export async function writeProjectManifest(
   await rename(tempFilePath, filePath)
 }
 
+// Worktrees share one exclude file, and projects save concurrently. Only one may rewrite
+// it at a time: reading while another truncates would drop the user's own rules.
+let excludeWrites: Promise<void> = Promise.resolve()
+
 export async function ensureProjectStateGitExclude(workspacePath: string): Promise<void> {
   try {
     const gitDir = await resolveGitDirectory(workspacePath)
@@ -129,20 +133,29 @@ export async function ensureProjectStateGitExclude(workspacePath: string): Promi
       `/${PROJECT_METADATA_DIR}/${PROJECT_MANIFEST_FILE}`,
       `/${PROJECT_METADATA_DIR}/${PROJECT_STATE_DIR}/`,
     ]
-    const current = await readFile(excludePath, 'utf-8').catch((error: unknown) => {
-      if (isMissingFileError(error)) return ''
-      throw error
+    const plan = async () => {
+      const current = await readFile(excludePath, 'utf-8').catch((error: unknown) => {
+        if (isMissingFileError(error)) return ''
+        throw error
+      })
+      const managed = updateCclinkStudioExcludeBlock(current)
+      const existingRules = new Set(managed.split(/\r?\n/))
+      const missingRules = rules.filter((rule) => !existingRules.has(rule))
+      const next =
+        managed +
+        (managed.endsWith('\n') ? '' : '\n') +
+        missingRules.map((rule) => rule + '\n').join('')
+      return next === current ? null : next
+    }
+    if ((await plan()) === null) return
+    const write = excludeWrites.then(async () => {
+      const next = await plan()
+      if (next === null) return
+      await mkdir(dirname(excludePath), { recursive: true })
+      await writeFile(excludePath, next, 'utf8')
     })
-    const managed = updateCclinkStudioExcludeBlock(current)
-    const existingRules = new Set(managed.split(/\r?\n/))
-    const missingRules = rules.filter((rule) => !existingRules.has(rule))
-    const next =
-      managed +
-      (managed.endsWith('\n') ? '' : '\n') +
-      missingRules.map((rule) => rule + '\n').join('')
-    if (next === current) return
-    await mkdir(dirname(excludePath), { recursive: true })
-    await writeFile(excludePath, next, 'utf8')
+    excludeWrites = write.catch(() => {})
+    await write
   } catch {
     // Git 本地排除失败不阻断项目状态保存。
   }

@@ -16,6 +16,7 @@ import {
   handoffBinding,
   handoffKindOf,
   handoffLabels,
+  openCodeApproved,
   type HandoffRequest,
   type HandoffResult,
 } from '../../shared/agent-handoff'
@@ -845,6 +846,16 @@ export class AgentBridge {
             context?.resendOf,
           )
         : undefined
+    // Handoff and replay are separate IPC calls. Never replay on a substituted paid connection.
+    if (replay && isOpenCode(effectiveRuntime)) {
+      const preferred = this.deps.openCode?.connections?.preferred('opencode')
+      if (context?.images?.length) throw Error('带图消息不能自动交给 OpenCode')
+      if (
+        !openCodeApproved(conversationId, replay.openCode, effectiveRuntime.selection) ||
+        !openCodeApproved(conversationId, replay.openCode, preferred)
+      )
+        throw Error('OpenCode 连接已变化，请重新授权')
+    }
     if (replay) source = replay.source
     const newUserMessage = source.kind === 'user' && !replay
     context?.assertSessionSource?.()
@@ -2097,6 +2108,7 @@ export class AgentBridge {
         const run = this.runtimeStateStore.getRun(id, request.quotaRunId)
         if (
           !source ||
+          isOpenCode(source) ||
           this.runtimeStateStore.latestRunId(id) !== request.quotaRunId ||
           run?.status !== 'failed' ||
           run.workspaceKey !== key ||
@@ -2110,15 +2122,18 @@ export class AgentBridge {
       await this.runtime.getBackend(id).waitForTerminalCleanup?.()
       check()
       const skipped: string[] = []
+      const ordered = !!request.quotaRunId || request.next || request.targets.length > 1
       for (const target of new Set(request.targets)) {
         if (target === request.from) continue
+        let binding: AgentRuntimeBinding
         try {
           if (target === 'opencode') {
-            if (request.quotaRunId || request.targets.length !== 1 || workspace.kind !== 'local')
-              throw Error('OpenCode 仅支持在本地项目手动选择')
+            if (workspace.kind !== 'local') throw Error('OpenCode 仅用于普通本地项目会话')
             const status = await this.deps.openCode?.action({ action: 'status' })
             if (!status?.version || !status.configured || !status.model)
               throw Error('请在设置 → API Key 与连接 → 本机 OpenCode 完成安装和配置')
+            if (ordered && !openCodeApproved(id, request.openCode, status.selection))
+              throw Error('请确认当前 OpenCode 连接和 API 计费')
           } else if (target === 'claude-local') {
             await this.prepareLocalClaude()
             if (!this.localClaudeStatus?.installed) throw Error('未安装')
@@ -2148,17 +2163,33 @@ export class AgentBridge {
               order: [target],
             })
           }
+          binding = this.resolveRuntimeBinding(id, handoffBinding(target))
+          if (
+            ordered &&
+            isOpenCode(binding) &&
+            !openCodeApproved(id, request.openCode, binding.selection)
+          )
+            throw Error('OpenCode 连接已变化，请重新授权')
         } catch (error) {
           skipped.push(handoffLabels[target] + ' · ' + this.extractErrorMessage(error))
           continue
         }
         check()
-        const binding = this.resolveRuntimeBinding(id, handoffBinding(target))
         const config = this.configForBinding(id, binding)
         const oldSession = this.runtimeStateStore.getSession(id)
         await this.runtimeStateStore.clearSession(id)
         try {
           check()
+          if (
+            ordered &&
+            isOpenCode(binding) &&
+            !openCodeApproved(
+              id,
+              request.openCode,
+              this.deps.openCode?.connections?.preferred('opencode'),
+            )
+          )
+            throw Error('OpenCode 连接已变化，请重新授权')
         } catch (error) {
           if (oldSession) await this.runtimeStateStore.rememberSession(oldSession)
           throw sanitizedAgentError(error)
@@ -2169,7 +2200,12 @@ export class AgentBridge {
         this.runtime.bindConversationBackend(id, config)
         this.conversationRuntimeBindings.set(id, binding)
         this.conversationWorkspaceKeys.set(id, key)
-        if (request.quotaRunId) this.turnSources.handoff(id, request.quotaRunId)
+        if (request.quotaRunId)
+          this.turnSources.handoff(
+            id,
+            request.quotaRunId,
+            target === 'opencode' ? request.openCode : undefined,
+          )
         return {
           target,
           skipped,

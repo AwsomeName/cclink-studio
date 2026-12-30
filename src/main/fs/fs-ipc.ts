@@ -43,6 +43,16 @@ const FILE_PRIVACY_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'
 
 /**
+ * Studio's own session files. Each save touches several of them and every page watching
+ * the project would be woken. Pages read this state from its owner, never from disk.
+ * A directory watched inside state still reports its own files.
+ */
+export function isStudioStatePath(relativePath: string): boolean {
+  const parts = relativePath.split(/[\\/]/)
+  return parts.some((part, i) => part === '.cclink-studio' && parts[i + 1] === 'state')
+}
+
+/**
  * 注册文件系统相关的 IPC 处理器
  */
 export function registerFsIpc(
@@ -554,6 +564,7 @@ export function registerFsIpc(
           }
           sender.send(fsIpcEvents.watchDirChanged, payload)
         },
+        isStudioStatePath,
       )
       if (!current()) watcher.stop()
       else {

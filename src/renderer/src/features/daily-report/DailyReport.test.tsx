@@ -247,11 +247,18 @@ function mountCard(command: (input: { action: string }) => Promise<unknown>, pat
     ref = { kind: 'local' as const, path }
   const button = (label: string) =>
     Array.from(el.querySelectorAll('button')).find((b) => b.textContent === label)!
+  const edit = (index: number, value: string) =>
+    act(async () => {
+      const field = el.querySelectorAll('input')[index]
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
   return {
     el,
     root,
     ref,
     button,
+    edit,
     toggle: () => el.querySelector<HTMLButtonElement>('button[role="switch"]')!,
     render: () => act(async () => root.render(<DailyReportCard target={ref} />)),
   }
@@ -333,5 +340,461 @@ it('collapses a saved binding without matching and survives a failed match', asy
     expect(failed.el.querySelector('[role="alert"]')).toBeNull()
   } finally {
     await act(async () => failed.root.unmount())
+  }
+})
+
+it.each(['enable', 'disable', 'take', 'run'])(
+  'keeps %s labels and pending controls independent',
+  async (action) => {
+    const config = { version: 1, repo: 'acme/hub', projectId: 'app', enabled: action !== 'enable' }
+    let finish!: (rows: unknown[]) => void
+    const card = mountCard(async (input) => {
+      if (input.action === 'read') return [{ ref: card.ref, config, owned: action !== 'take' }]
+      return new Promise((resolve) => (finish = resolve))
+    }, '/app')
+    try {
+      await card.render()
+      const button =
+        action === 'run'
+          ? card.button('立即汇报')
+          : action === 'take'
+            ? card.button('由本机定时触发')
+            : card.toggle()
+      await act(async () => button.click())
+      expect(card.toggle().disabled).toBe(action !== 'run')
+      expect(card.toggle().textContent).toBe(
+        action === 'enable' ? '开启中…' : action === 'disable' ? '关闭中…' : '已开启（每天 00:00）',
+      )
+      expect(card.toggle().getAttribute('aria-checked')).toBe(String(action !== 'disable'))
+      expect(card.button(action === 'run' ? '汇报中…' : '立即汇报').disabled).toBe(true)
+      if (action === 'take') expect(button.textContent).toBe('接管中…')
+      expect(card.el.textContent).not.toContain('处理中')
+      await act(async () => finish([{ ref: card.ref, config, error: '网络暂时不可用' }]))
+      expect(card.el.querySelector('[role="alert"]')?.textContent).toBe('网络暂时不可用')
+      expect(card.toggle().disabled).toBe(false)
+      expect(card.toggle().getAttribute('aria-checked')).toBe(String(config.enabled))
+    } finally {
+      await act(async () => card.root.unmount())
+    }
+  },
+)
+
+it.each(['enable', 'run'])(
+  'restores %s on mount and accepts progress only for this project until completion',
+  async (action) => {
+    vi.stubGlobal('React', React)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const ref = { kind: 'local' as const, path: '/app' }
+    const config = { version: 1, repo: 'acme/hub', projectId: 'registered', enabled: true }
+    const progress = {
+      action,
+      step: 2,
+      total: 4,
+      label: '第二步',
+      target: action === 'enable' ? config : undefined,
+    }
+    const row = {
+      ref,
+      config: action === 'enable' ? undefined : config,
+      owned: action === 'run',
+      progress,
+    }
+    const command = vi.fn(async () => [row])
+    const dispose = vi.fn()
+    let update!: (row: unknown) => void
+    vi.stubGlobal('cclinkStudio', {
+      dailyReport: {
+        command,
+        onDailyReportChanged: (callback: typeof update) => {
+          update = callback
+          return dispose
+        },
+      },
+    })
+    const el = document.createElement('div'),
+      root = createRoot(el)
+    try {
+      await act(async () => root.render(<DailyReportCard target={ref} />))
+      expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'read', ref })
+      expect(el.textContent).toContain('acme/hub · registered')
+      expect(el.textContent).toContain(action === 'run' ? '汇报中…' : '开启中…')
+      expect(el.textContent).toContain('第二步2/4')
+      expect(el.querySelector<HTMLButtonElement>('[role=switch]')!.disabled).toBe(action !== 'run')
+      expect(el.querySelector<HTMLButtonElement>('.dr-primary')!.disabled).toBe(true)
+      await act(async () => update({ ref: { ...ref, path: '/other' } }))
+      expect(el.querySelector('progress')?.value).toBe(2)
+      await act(async () => update({ ...row, progress: { ...progress, step: 3, label: '第三步' } }))
+      expect(el.textContent).toContain('第三步3/4')
+      await act(async () => update({ ref, config, owned: true, status: '已汇报' }))
+      expect(el.querySelector('progress')).toBeNull()
+      expect(el.textContent).toContain('已汇报')
+      expect(el.querySelector<HTMLButtonElement>('.dr-primary')!.disabled).toBe(false)
+    } finally {
+      await act(async () => root.unmount())
+      expect(dispose).toHaveBeenCalledOnce()
+    }
+  },
+)
+
+it('shows the actual stage per list row without locking unrelated projects', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rows = ['one', 'two', 'three'].map((id) => ({
+    ref: { kind: 'local', path: '/' + id },
+    config: { enabled: true, repo: 'org/hub', projectId: id },
+    owned: true,
+    progress:
+      id === 'one' ? { action: 'run', step: 3, total: 4, label: 'AI 采编生成日报' } : undefined,
+  }))
+  let update!: (row: unknown) => void
+  let finish!: (rows: unknown[]) => void
+  vi.stubGlobal('cclinkStudio', {
+    dailyReport: {
+      onDailyReportChanged: (callback: typeof update) => {
+        update = callback
+      },
+      command: async ({ action }: { action: string }) =>
+        action === 'run' ? new Promise((resolve) => (finish = resolve)) : rows,
+    },
+  })
+  const el = document.createElement('div'),
+    root = createRoot(el)
+  try {
+    await act(async () => root.render(<DailyReports />))
+    const buttons = el.querySelectorAll<HTMLButtonElement>('tbody button')
+    expect(buttons[0].disabled).toBe(true)
+    expect(buttons[0].textContent).toBe('汇报中…')
+    expect(el.querySelector('tbody tr')?.textContent).toContain('AI 采编生成日报3/4')
+    await act(async () => buttons[1].click())
+    expect(buttons[1].textContent).toBe('汇报中…')
+    await act(async () =>
+      update({
+        ...rows[1],
+        progress: { action: 'run', step: 1, total: 5, label: '等待同主机队列' },
+      }),
+    )
+    expect(el.querySelectorAll('tbody tr')[1].textContent).toContain('等待同主机队列1/5')
+    expect(el.querySelector('tbody tr')?.textContent).toContain('AI 采编生成日报3/4')
+    expect(buttons[2].textContent).toBe('立即汇报')
+    expect(buttons[2].disabled).toBe(false)
+    await act(async () => finish([{ ...rows[1], status: '昨日无新进展' }]))
+    expect(el.textContent).toContain('昨日无新进展')
+    expect(buttons[1].disabled).toBe(false)
+    expect(buttons[0].disabled).toBe(true)
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+it('shows login guidance after leaving before bind fails and reopening the card', async () => {
+  let finish!: () => void
+  let error: string | undefined
+  const card = mountCard(async ({ action }) => {
+    if (action === 'bind') {
+      await new Promise<void>((resolve) => (finish = resolve))
+      error = 'gh'
+    }
+    return [{ ref: card.ref, error }]
+  }, '/app')
+  try {
+    await card.render()
+    await act(async () => card.toggle().click())
+    expect(card.toggle().textContent).toBe('开启中…')
+    await act(async () => card.root.render(null))
+    await act(async () => finish())
+    await card.render()
+    expect(card.el.querySelector('[role="alert"]')?.textContent).toContain('尚未登录 GitHub')
+    expect(card.button('去登录')).toBeTruthy()
+    expect(card.toggle().getAttribute('aria-checked')).toBe('false')
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+
+it('prefills and matches after a missing config notification arrives before read resolves', async () => {
+  let update!: (row: unknown) => void
+  let matched!: (rows: unknown[]) => void
+  const command = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'match') return new Promise((resolve) => (matched = resolve))
+    const missing = { ref: card.ref, error: '汇报配置已丢失，请重新绑定', status: '配置已丢失' }
+    update(missing)
+    return [missing]
+  })
+  const card = mountCard(command, '/app')
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: { getFixedSpaces: async () => ({ hubRepository: 'acme/hub' }) },
+    dailyReport: {
+      command,
+      onDailyReportChanged: (callback: typeof update) => {
+        update = callback
+      },
+    },
+  })
+  try {
+    await card.render()
+    expect(card.el.textContent).toContain('acme/hub · app')
+    expect(card.el.textContent).toContain('汇报配置已丢失')
+    expect(command).toHaveBeenLastCalledWith({ action: 'match', ref: card.ref, repo: 'acme/hub' })
+    await act(async () => matched([{ ref: card.ref, match: 'registered' }]))
+    expect(card.el.textContent).toContain('acme/hub · registered（已自动匹配）')
+    expect(card.toggle().disabled).toBe(false)
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+
+it('allows closing during a run and preserves both labels through queue, remount and handoff', async () => {
+  let update!: (row: unknown) => void
+  let finishRun!: (rows: unknown[]) => void
+  let finishClose!: (rows: unknown[]) => void
+  const config = { version: 1, repo: 'acme/hub', projectId: 'app', enabled: true }
+  const ref = { kind: 'local', path: '/app' }
+  const saved = { ref, config, owned: true }
+  const running = {
+    ...saved,
+    progress: { action: 'run', step: 3, total: 4, label: 'AI 采编生成日报' },
+  }
+  const queued = { ...saved, progress: { ...running.progress, disableQueued: true } }
+  let snapshot: unknown = saved
+  const command = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'run') return new Promise((resolve) => (finishRun = resolve))
+    if (action === 'bind') return new Promise((resolve) => (finishClose = resolve))
+    return [snapshot]
+  })
+  const card = mountCard(command, '/app')
+  vi.stubGlobal('cclinkStudio', {
+    dailyReport: {
+      command,
+      onDailyReportChanged: (callback: typeof update) => {
+        update = callback
+      },
+    },
+  })
+  try {
+    await card.render()
+    await act(async () => card.button('立即汇报').click())
+    await act(async () => update(running))
+    expect(card.toggle().disabled).toBe(false)
+    await act(async () => card.toggle().click())
+    expect(command).toHaveBeenLastCalledWith({
+      action: 'bind',
+      ref,
+      config: { ...config, enabled: false },
+    })
+    expect(card.toggle().textContent).toBe('关闭中…')
+    expect(card.toggle().disabled).toBe(true)
+    expect(card.button('汇报中…').disabled).toBe(true)
+    snapshot = queued
+    await act(async () => update(queued))
+    await act(async () => card.root.render(null))
+    await card.render()
+    expect(card.toggle().textContent).toBe('关闭中…')
+    expect(card.el.textContent).toContain('AI 采编生成日报 · 关闭已排队')
+    expect(card.button('汇报中…').disabled).toBe(true)
+    const closing = {
+      ...saved,
+      progress: { action: 'disable', step: 2, total: 3, label: '同步关闭配置' },
+    }
+    await act(async () => {
+      update(closing)
+      finishRun([closing])
+    })
+    expect(card.toggle().textContent).toBe('关闭中…')
+    expect(card.el.textContent).toContain('同步关闭配置')
+    expect(card.button('立即汇报').disabled).toBe(true)
+    const off = { ref, config: { ...config, enabled: false }, owned: false }
+    await act(async () => {
+      update(off)
+      finishClose([off])
+    })
+    expect(card.toggle().textContent).toBe('已关闭')
+    expect(card.el.querySelector('progress')).toBeNull()
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+
+it('rechecks a newly private repository and cleans IPC exceptions', async () => {
+  const command = vi.fn(async ({ action }: { action: string }) => {
+    if (action === 'read') return [{ ref: card.ref, error: '不是私有仓库' }]
+    throw Error("Error invoking remote method 'dailyReport:command': Error: 主机拒绝")
+  })
+  const card = mountCard(command, '/repo')
+  try {
+    await card.render()
+    expect(card.toggle().disabled).toBe(true)
+    await act(async () => card.button('重新检查').click())
+    expect(card.el.textContent).toContain('主机拒绝')
+    expect(card.el.textContent).not.toContain('invoking remote')
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+
+it('retries the same repository after a private visibility failure and remount', async () => {
+  const failedTarget = { repo: 'acme/hub', projectId: 'app' }
+  const error = '不是私有仓库，无法用于汇报。请更换为私有仓库。'
+  let attempts = 0
+  const command = vi.fn(async (input: { action: string; config?: unknown }) => {
+    if (input.action === 'bind' && ++attempts === 2)
+      return [{ ref: card.ref, config: input.config, owned: true }]
+    return [{ ref: card.ref, ...(attempts ? { error, failedTarget } : {}) }]
+  })
+  const card = mountCard(command, '/app')
+  try {
+    await card.render()
+    await act(async () => card.toggle().click())
+    expect(card.el.textContent).toContain(error)
+    await act(async () => card.root.render(null))
+    await card.render()
+    expect(card.el.textContent).toContain(error)
+    expect(card.toggle().disabled).toBe(false)
+    await act(async () => card.toggle().click())
+    const binds = command.mock.calls.filter(([input]) => input.action === 'bind')
+    expect(binds).toHaveLength(2)
+    expect(binds[1]).toEqual(binds[0])
+    expect(card.toggle().textContent).toBe('已开启（每天 00:00）')
+    expect(card.el.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+
+it('restores a manually entered failed target without auto-matching and allows edits before retry', async () => {
+  let failedTarget: { repo: string; projectId: string } | undefined
+  const command = vi.fn(async (input: { action: string; config?: typeof failedTarget }) => {
+    if (input.action === 'match') return [{ ref: card.ref, match: 'registered' }]
+    if (input.action === 'bind') {
+      if (failedTarget) return [{ ref: card.ref, config: input.config, owned: true }]
+      const { repo, projectId } = input.config!
+      failedTarget = { repo, projectId }
+    }
+    return [
+      { ref: card.ref, failedTarget, error: failedTarget ? '项目标识未登记 custom' : undefined },
+    ]
+  })
+  const card = mountCard(command, '/app')
+  try {
+    await card.render()
+    await act(async () => card.button('修改').click())
+    await card.edit(0, 'me/other')
+    await card.edit(1, 'custom')
+    await act(async () => card.toggle().click())
+    await act(async () => card.root.render(null))
+    command.mockClear()
+    await card.render()
+    expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'read', ref: card.ref })
+    expect(card.el.textContent).toContain('me/other · custom')
+    expect(card.el.textContent).toContain('项目标识未登记 custom')
+    await act(async () => card.button('修改').click())
+    await card.edit(1, 'corrected')
+    expect(card.el.querySelector('[role="alert"]')).toBeNull()
+    await act(async () => card.toggle().click())
+    expect(command).toHaveBeenLastCalledWith({
+      action: 'bind',
+      ref: card.ref,
+      config: { version: 1, enabled: true, repo: 'me/other', projectId: 'corrected' },
+    })
+    expect(card.toggle().getAttribute('aria-checked')).toBe('true')
+  } finally {
+    await act(async () => card.root.unmount())
+  }
+})
+
+it.each([false, true])(
+  'restores and retries the failed replacement after remount (old binding enabled: %s)',
+  async (enabled) => {
+    const config = { version: 1, repo: 'old/hub', projectId: 'saved', enabled }
+    const failedTarget = { repo: 'me/other', projectId: 'custom' }
+    const error = '项目标识未登记 custom'
+    let attempts = 0
+    const command = vi.fn(async (input: { action: string; config?: unknown }) => {
+      if (input.action === 'bind' && ++attempts === 2)
+        return [{ ref: card.ref, config: input.config, owned: true }]
+      return [
+        { ref: card.ref, config, owned: enabled, ...(attempts ? { failedTarget, error } : {}) },
+      ]
+    })
+    const card = mountCard(command, '/app')
+    const replacement = {
+      action: 'bind',
+      ref: card.ref,
+      config: { version: 1, ...failedTarget, enabled: true },
+    }
+    try {
+      await card.render()
+      expect(card.toggle().getAttribute('aria-checked')).toBe(String(enabled))
+      await act(async () => card.button('修改').click())
+      await card.edit(0, failedTarget.repo)
+      await card.edit(1, failedTarget.projectId)
+      await act(async () => card.toggle().click())
+      expect(command).toHaveBeenLastCalledWith(replacement)
+      await act(async () => card.root.render(null))
+      await card.render()
+      expect(card.el.querySelector('.dr-target span')?.textContent).toContain('me/other · custom')
+      expect(card.el.querySelector('[role="alert"]')?.textContent).toBe(error)
+      expect(card.toggle().getAttribute('aria-checked')).toBe('false')
+      await act(async () => card.toggle().click())
+      expect(command).toHaveBeenLastCalledWith(replacement)
+      expect(card.toggle().getAttribute('aria-checked')).toBe('true')
+      expect(card.el.querySelector('[role="alert"]')).toBeNull()
+    } finally {
+      await act(async () => card.root.unmount())
+    }
+  },
+)
+
+it('allows manual project IDs and keeps failed sessions alongside rejected IPC calls', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const refs = ['one', 'two', 'three'].map((path) => ({
+    kind: 'remote',
+    transport: 'codexhost',
+    workspaceId: path,
+    path: '/' + path,
+    endpointId: 'host',
+  }))
+  const command = vi.fn(
+    async ({ action, ref }: { action: string; ref?: (typeof refs)[number] }) => {
+      if (action === 'list') return [{ ref: refs[0], config: { repo: ' org/hub ' } }]
+      if (action === 'match')
+        return refs.map((ref, i) => ({ ref, match: i ? ref.workspaceId : undefined }))
+      if (ref === refs[1]) throw Error('IPC offline')
+      return ref === refs[0] ? [{ ref, error: '同步失败', sessionId: 'failed' }] : [{ ref }]
+    },
+  )
+  vi.stubGlobal('cclinkStudio', { dailyReport: { command } })
+  const el = document.createElement('div'),
+    root = createRoot(el)
+  const click = (label: string) =>
+    act(async () =>
+      Array.from(el.querySelectorAll('button'))
+        .find((b) => b.textContent === label)!
+        .click(),
+    )
+  try {
+    await act(async () => root.render(<DailyReports />))
+    await click('批量绑定…')
+    await click('匹配项目')
+    const input = el.querySelector<HTMLInputElement>('tbody input[aria-label]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        input,
+        ' manual ',
+      )
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => el.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    await click('绑定并开启')
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        config: { version: 1, repo: 'org/hub', projectId: 'manual', enabled: true },
+      }),
+    )
+    expect(el.querySelectorAll('tbody tr')).toHaveLength(2)
+    expect(el.textContent).toContain('IPC offline')
+    expect(el.textContent).toContain('查看执行会话')
+  } finally {
+    await act(async () => root.unmount())
   }
 })

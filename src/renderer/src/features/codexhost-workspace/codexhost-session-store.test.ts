@@ -1077,25 +1077,20 @@ describe('CodexHost session store', () => {
     })
   })
 
-  it('only includes selections kept from enqueue through dispatch, without turning them into grants', async () => {
+  it('keeps legacy terminal selections in queued text after their source disappears', async () => {
     const { sendMessage, readSession, current } = activeSession()
     const get = useCodexHostSessionStore.getState
     useCodexHostSessionStore.setState({ outboxes: {} })
-    const selection = (id: string) => ({
-      ...terminal(id),
-      ref: { type: 'terminal' as const, tabId: 'build', selectedText: 'output-' + id },
-    })
-    get().updateTerminalMounts('th1', () => [selection('a'), selection('b')])
-    enqueueCodexHostMessage('th1', 'D', [], current, get().drafts.th1)
-    expect(JSON.stringify(get().outboxes.th1)).not.toContain('output-')
-    get().updateTerminalMounts('th1', (items) => [items[0], selection('c')])
+    get().updateTerminalMounts('th1', () => [
+      { ...terminal('a'), ref: { type: 'terminal', tabId: 'build', selectedText: 'output-a' } },
+    ])
+    const draft = get().drafts.th1
+    expect(draft.text).toContain('output-a')
+    enqueueCodexHostMessage('th1', draft.text, [], current, draft)
+    get().updateTerminalMounts('th1', () => [])
     readSession.mockResolvedValue(settledView())
     await get().loadSession('th1')
-    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
-      sessionId: 'th1',
-      text: 'D',
-      terminalSelections: ['output-a'],
-    })
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: draft.text })
   })
 
   it('drops a terminal revoked between a refused send and its confirmed retry', async () => {
@@ -1137,7 +1132,8 @@ describe('CodexHost session store', () => {
     enqueueCodexHostMessage('th1', 'with terminal', [], current)
     const queued = get().outboxes.th1.items.at(-1)!.id
     expect(codexHostSteerReason(target)).toContain('终端输出')
-    expect(codexHostSteerReason(target, 'supplement', queued)).toContain('终端输出')
+    // A queued row stops the turn instead, so its terminals still go along.
+    expect(codexHostSteerReason(target, 'supplement', queued)).toBeNull()
     get().updateTerminalMounts('th1', () => [])
     expect(codexHostSteerReason(target, 'supplement', queued)).toBeNull()
   })
@@ -1257,11 +1253,71 @@ describe('CodexHost session store', () => {
       'supplement',
       row.id,
     )
-    expect(steer).toHaveBeenCalledWith(
-      expect.objectContaining({ content: 'C', turnId: 't', sameTurnOnly: true }),
-    )
+    expect(steer).toHaveBeenCalledWith(expect.objectContaining({ content: 'C', turnId: 't' }))
     expect(sendMessage).not.toHaveBeenCalled()
     expect(store().outboxes.th1).toMatchObject({ pauseReason: 'paused', items: [{ content: 'B' }] })
+    expect(store().drafts.th1.text).toBe('D')
+  })
+  it('sends a queued row to a running external AI and pauses the rest if it replaced the turn', async () => {
+    const { target } = activeSession()
+    const store = useCodexHostSessionStore.getState
+    const steer = vi
+      .fn()
+      .mockResolvedValue({ success: true, value: { status: 'received', replacementTurnId: 't2' } })
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { steer })
+    const current = store().views.th1
+    useCodexHostSessionStore.setState({
+      views: { th1: { ...current, session: { ...current.session, harness: 'claude' } } },
+    })
+    const thread = {
+      ...target,
+      kind: 'codexhost-thread' as const,
+      workspaceKey: workspaceRefKey(ref)!,
+    }
+    const row = store().outboxes.th1.items[1]
+    expect(codexHostSteerReason(thread, 'supplement', row.id)).toBeNull()
+    await steerCodexHost(thread, 'supplement', row.id)
+    expect(steer).toHaveBeenCalledTimes(1)
+    expect(store().outboxes.th1.items.map((item) => item.content)).toEqual(['B'])
+    expect(store().outboxes.th1.pauseReason).toContain('已停止后继续')
+    // The last row leaves no empty queue behind.
+    useCodexHostSessionStore.setState({
+      views: { th1: { ...current, session: { ...current.session, harness: 'claude' } } },
+      steering: {},
+    })
+    store().updateOutbox('th1', (box) => ({ ...box, pauseReason: undefined }))
+    await steerCodexHost(thread, 'supplement', store().outboxes.th1.items[0].id)
+    expect(store().outboxes.th1).toBeUndefined()
+  })
+  it('stops the turn once and sends a queued row that is too long to steer', async () => {
+    const { target, interrupt, readSession, sendMessage, stopped } = activeSession()
+    const store = useCodexHostSessionStore.getState
+    const steer = vi.fn()
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { steer })
+    const long = 'x'.repeat(75_639)
+    const row = store().outboxes.th1.items[1]
+    store().updateOutbox('th1', (box) => ({
+      ...box,
+      items: box.items.map((item) => (item.id === row.id ? { ...item, content: long } : item)),
+    }))
+    await steerCodexHost(
+      { ...target, kind: 'codexhost-thread', workspaceKey: workspaceRefKey(ref)! },
+      'supplement',
+      row.id,
+    )
+    expect(steer).not.toHaveBeenCalled()
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(store().outboxes.th1.items.map((item) => item.content)).toEqual([long, 'B'])
+    readSession.mockResolvedValue({ success: true, value: stopped })
+    await store().loadSession('th1')
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'th1',
+      text: long,
+      afterStop: { turnId: 't', epoch: 'e' },
+    })
+    expect(store().outboxes.th1.items.map((item) => item.content)).toEqual(['B'])
+    expect(store().outboxes.th1.pauseReason).toBeTruthy()
     expect(store().drafts.th1.text).toBe('D')
   })
   it('sends a non-head row from a paused idle queue without resuming the other rows', async () => {
@@ -2005,6 +2061,47 @@ describe('CodexHost session store', () => {
       await vi.advanceTimersByTimeAsync(150)
       expect(readSession).toHaveBeenCalledTimes(1)
       freshStore.setState({ views: { th1: view(0) } })
+
+      // A turn known to run in a project that is not on screen is only checked occasionally,
+      // even with a queued follow-up: the end of the turn arrives as an urgent event.
+      readSession.mockClear()
+      const idle = freshStore.getState()
+      freshStore.setState({
+        activities: { th1: { ...idle.activities.th1!, state: 'running', waiting: false } },
+        outboxes: { th1: { items: [{ id: 'q1', content: 'next', pendingImages: [] }] } } as never,
+      })
+      for (let i = 0; i < 140; i++) {
+        emitChanged({
+          machineId: ref.endpointId,
+          link: 'online',
+          sessionIds: ['th1'],
+          contentOnly: true,
+        })
+        await vi.advanceTimersByTimeAsync(100)
+      }
+      expect(readSession).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      readSession.mockClear()
+      freshStore.setState({
+        activities: { th1: { ...idle.activities.th1!, state: 'running', waiting: false } },
+      })
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+      })
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+        urgent: true,
+      })
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      freshStore.setState({ activities: idle.activities, outboxes: idle.outboxes })
 
       // An urgent contentOnly transition (approval / turn completion) skips listSessions but reads promptly (150ms).
       readSession.mockClear()

@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import type { MediaProject } from '../../shared/media-production/media-project-types'
 import type { MediaProjectService } from './media-project-service'
+import { applyCut } from '../mcp/modules/video/recording-tools'
 import { MediaRenderService } from './media-render-service'
 import { parseMediaProject } from '../../shared/media-production/media-project-schema'
 
@@ -230,7 +231,83 @@ describe('MediaRenderService', () => {
         step: 'rendering-scenes',
         recovery: expect.stringContaining('重试'),
       })
+      expect(result.tasks[0].versionLabel).toBeUndefined()
       expect(result.tasks).toEqual(results[0].tasks)
+    }
+  })
+
+  it('persists the resolved head label across restart and resolves it again after an AI cut on retry', async () => {
+    const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-render-head-'))
+    try {
+      const image = join(workspacePath, 'image.png')
+      await writeFile(image, 'image')
+      const project = createProject(workspacePath, image)
+      project.source.path = image
+      project.video = {
+        kind: 'footage',
+        sourceSeconds: 5,
+        platforms: ['web'],
+        mutedCopy: false,
+        selectedScene: 0,
+        stage: 'edit',
+        activeVersionId: 'label:原版',
+      }
+      const now = incrementingClock()
+      const restart = () =>
+        new MediaRenderService(projectService(project), {
+          now,
+          configuredExecutable: '/test/ffmpeg',
+          run: async (_exe, args) => {
+            if (args.includes('-version')) return { stdout: 'ffmpeg version test', stderr: '' }
+            if (args.includes('-filters')) return { stdout: 'subtitles', stderr: '' }
+            if (args.includes('-encoders')) return { stdout: 'libx264', stderr: '' }
+            if (args.at(-1) && !args.at(-1)!.startsWith('-')) await writeFile(args.at(-1)!, 'video')
+            return { stdout: '', stderr: '' }
+          },
+        })
+      const first = restart()
+      const created = await first.createTask({
+        workspacePath,
+        projectId: PROJECT_ID,
+        projectRevision: 1,
+        outputPath: join(workspacePath, 'head.mp4'),
+        versionId: 'current',
+      })
+      expect(created).toMatchObject({
+        success: true,
+        task: { versionId: 'current', versionLabel: '原版' },
+      })
+      const done = await waitForTerminal(first, workspacePath)
+      const restored = restart()
+      expect((await restored.listTasks(workspacePath, PROJECT_ID)).tasks[0]).toMatchObject({
+        id: done.id,
+        versionId: 'current',
+        versionLabel: '原版',
+      })
+      Object.assign(
+        project,
+        applyCut(
+          project,
+          {
+            projectDir: workspacePath,
+            revision: 1,
+            summary: '剪辑',
+            segments: [{ start: 0, end: 3, reason: '演示', cues: [] }],
+          },
+          new Set([1]),
+        ),
+        { revision: 2 },
+      )
+      const retried = await restored.retryTask(workspacePath, done.id)
+      expect(retried).toMatchObject({
+        success: true,
+        task: { versionId: 'current', versionLabel: 'v2 · AI 剪辑', projectRevision: 2 },
+      })
+      await waitForTerminal(restored, workspacePath)
+      const history = (await restart().listTasks(workspacePath, PROJECT_ID)).tasks
+      expect(history.map((t) => t.versionLabel)).toEqual(['v2 · AI 剪辑', '原版'])
+    } finally {
+      await rm(workspacePath, { recursive: true, force: true })
     }
   })
 
@@ -302,6 +379,7 @@ describe('MediaRenderService', () => {
       const done = await waitForTerminal(service, workspacePath)
       expect(done.status).toBe('succeeded')
       expect(done.versionId).toBe('ver-douyin')
+      expect(done.versionLabel).toBe('v2 · 抖音竖屏')
       // Head project remains untouched (16:9 / 5s / original subtitle).
       expect(project.brief.aspectRatio).toBe('16:9')
       expect(project.scenes[0].subtitle).toBe('产品已发布')

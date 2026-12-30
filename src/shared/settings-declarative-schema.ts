@@ -1,3 +1,4 @@
+import { VOICE_BAR_MODES, VOICE_BAR_ON_MODES, VOICE_BAR_SIZES } from './voice-bar'
 import { z } from 'zod'
 import {
   APP_ZOOM_LEVEL_MAX,
@@ -114,6 +115,9 @@ export const generalDeclarativeSettingsSchema = z
       .strict(),
     voiceInput: z
       .object({
+        voiceBarMode: z.enum(VOICE_BAR_MODES).optional(),
+        voiceBarLastOnMode: z.enum(VOICE_BAR_ON_MODES).optional(),
+        voiceBarSize: z.enum(VOICE_BAR_SIZES).optional(),
         voiceInputDeviceId: z.string().max(512),
         voiceInputSilenceTimeoutSec: z.number().finite().int().min(0).max(600),
       })
@@ -237,6 +241,9 @@ export function toGeneralDeclarativeSettings(settings: AppSettings): GeneralDecl
       notifyPreview: settings.notifyPreview,
     },
     voiceInput: {
+      voiceBarMode: settings.voiceBarMode,
+      voiceBarLastOnMode: settings.voiceBarLastOnMode,
+      voiceBarSize: settings.voiceBarSize,
       voiceInputDeviceId: settings.voiceInputDeviceId,
       voiceInputSilenceTimeoutSec: settings.voiceInputSilenceTimeoutSec,
     },
@@ -404,6 +411,9 @@ export const GENERAL_FIELD_PATHS: Readonly<Record<string, string>> = {
   notifyFailure: 'notifications.notifyFailure',
   notifyMessage: 'notifications.notifyMessage',
   notifyPreview: 'notifications.notifyPreview',
+  voiceBarMode: 'voiceInput.voiceBarMode',
+  voiceBarLastOnMode: 'voiceInput.voiceBarLastOnMode',
+  voiceBarSize: 'voiceInput.voiceBarSize',
   voiceInputDeviceId: 'voiceInput.voiceInputDeviceId',
   voiceInputSilenceTimeoutSec: 'voiceInput.voiceInputSilenceTimeoutSec',
   startupWorkspaceTarget: 'workspace.startupWorkspaceTarget',

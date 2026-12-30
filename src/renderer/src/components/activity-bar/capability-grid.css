@@ -338,17 +338,26 @@
   color: var(--text-active);
   font-weight: 500;
 }
+.activity-nav .activity-home,
 .activity-nav .activity-all {
   flex: none;
-  width: auto;
   height: 28px;
-  gap: 4px;
   border-radius: 6px;
+}
+.activity-nav .activity-home {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.activity-nav .activity-all {
+  width: auto;
+  gap: 4px;
 }
 .activity-nav .activity-all .activity-bar-label {
   color: inherit;
   font-size: 12px;
 }
+.activity-nav .activity-home[aria-pressed='true'],
 .activity-nav .activity-all:is(.active, [aria-expanded='true']),
 .cap-select-btn[aria-expanded='true'],
 .cap-select-menu .activity-bar-icon.active {

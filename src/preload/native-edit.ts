@@ -29,25 +29,36 @@ export function installNativeEditTarget(): () => void {
     if (credentialMouse) event.preventDefault()
     const control = nativeEditControl(event.target)
     if (!control || control !== document.activeElement) return
-    const sensitive = control.type === 'password' || control.hasAttribute('data-studio-credential')
-    const target: NativeEditTarget = { sensitive, readOnly: control.readOnly }
-    if (keyboard || credentialMouse) {
+    const composer = control instanceof HTMLDivElement
+    const readOnly = !composer && control.readOnly
+    const sensitive =
+      (!composer && control.type === 'password') || control.hasAttribute('data-studio-credential')
+    const target: NativeEditTarget = { sensitive, readOnly }
+    if (keyboard || credentialMouse || composer) {
       const editFlags = {
-        canUndo: document.queryCommandEnabled('undo'),
-        canRedo: document.queryCommandEnabled('redo'),
+        canUndo: composer
+          ? control.dataset.canUndo === 'true'
+          : document.queryCommandEnabled('undo'),
+        canRedo: composer
+          ? control.dataset.canRedo === 'true'
+          : document.queryCommandEnabled('redo'),
         canCut: !sensitive && document.queryCommandEnabled('cut'),
         canCopy: !sensitive && document.queryCommandEnabled('copy'),
-        canPaste: !control.readOnly,
+        canPaste: !readOnly,
         canDelete: document.queryCommandEnabled('delete'),
         canSelectAll: true,
       }
-      if (keyboard) {
+      if (keyboard || composer) {
         // macOS does not generate a context-menu event for Shift+F10.
         event.preventDefault()
         const rect = control.getBoundingClientRect()
         target.keyboard = {
-          x: Math.max(0, Math.round(rect.left + Math.min(24, rect.width / 2))),
-          y: Math.max(0, Math.round(rect.top + Math.min(24, rect.height))),
+          x: !keyboard
+            ? event.clientX
+            : Math.max(0, Math.round(rect.left + Math.min(24, rect.width / 2))),
+          y: !keyboard
+            ? event.clientY
+            : Math.max(0, Math.round(rect.top + Math.min(24, rect.height))),
           editFlags,
         }
       } else {

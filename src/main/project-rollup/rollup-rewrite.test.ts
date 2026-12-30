@@ -1,3 +1,4 @@
+import { rollupObject } from './rollup-json'
 import { expect, it, vi } from 'vitest'
 import type { RollupRun } from '../../shared/project-rollup'
 import { runText } from '../agent/text-runtime'
@@ -100,4 +101,13 @@ it('refuses all-failed candidates and propagates cancellation', async () => {
   })
   await expect(cancelled.start()).rejects.toThrow()
   expect(cancelled.invoke).toHaveBeenCalledTimes(1)
+})
+
+it('reads a unique response wrapped in prose with braces in strings', async () => {
+  const { start, invoke } = setup(before)
+  invoke.mockResolvedValueOnce('说明\n' + JSON.stringify({ markdown: before }) + '\n以上为整理结果')
+  expect((await start()).markdown).toBe(before)
+  expect(rollupObject('说明 {"text":"} {","nested":{"key":1}} 后记')).toMatchObject({ text: '} {' })
+  for (const text of ['{} {}', '{"a":', '[{}]', '{{}', '{} {', '{} }', '说明'])
+    expect(() => rollupObject(text)).toThrow()
 })

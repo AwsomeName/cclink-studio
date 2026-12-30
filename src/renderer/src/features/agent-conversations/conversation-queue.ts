@@ -15,6 +15,8 @@ export interface QueueMessage {
 
 /** A waiting message keeps the grants it was submitted with, never ones mounted later. */
 export interface TerminalQueueMessage extends QueueMessage {
+  /** Frozen at enqueue. Editing, previews and recovery keep the user-authored content. */
+  wireContent?: string
   terminalMounts?: string[]
 }
 

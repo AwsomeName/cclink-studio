@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, realpath, rm, writeFile, readFile, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { selectHosting, selectCapability } from './sidebar-entry-lib.mjs'
+import { openProjectApps, selectHosting, selectCapability } from './sidebar-entry-lib.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'project-app-')))
@@ -71,9 +71,9 @@ try {
   const resumeApp = async () => {
     await selectCapability(page, '默认能力')
     await page.getByRole('group', { name: '项目首页工具栏' }).waitFor()
-    await selectHosting(page, 'frontend')
+    await openProjectApps(page)
     await page
-      .locator('.hosting-sidebar')
+      .locator('.project-apps')
       .getByRole('button', { name: '项目自定义应用', exact: true })
       .click()
   }
@@ -174,10 +174,10 @@ try {
   git(imported, 'remote', 'set-url', 'origin', 'https://fixture.invalid/other.git')
   await launch()
   await page.locator('.project-strip-item.active[data-project-path="' + imported + '"]').waitFor()
-  // The new origin invalidates approval. The sidebar still opens the existing review surface.
-  await selectHosting(page, 'frontend')
+  // The new origin invalidates approval. The app manager still opens the existing review surface.
+  await openProjectApps(page)
   await page
-    .locator('.hosting-sidebar')
+    .locator('.project-apps')
     .getByRole('button', { name: '项目自定义应用', exact: true })
     .click()
   await page
@@ -205,9 +205,9 @@ try {
   await writeFile(doc, original.replace('2026-12-21', 'invalid-date'))
   await selectCapability(page, '默认能力')
   await page.locator('.ph-host [role=alert]').filter({ hasText: '首页读取失败' }).waitFor()
-  await selectHosting(page, 'frontend')
+  await openProjectApps(page)
   await page
-    .locator('.hosting-sidebar')
+    .locator('.project-apps')
     .getByRole('button', { name: '项目自定义应用', exact: true })
     .waitFor()
   await writeFile(doc, original)

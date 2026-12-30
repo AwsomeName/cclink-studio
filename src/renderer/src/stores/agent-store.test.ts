@@ -545,6 +545,30 @@ describe('useAgentStore', () => {
       if (mode === 'stream-image') expect(current.pendingImages).toHaveLength(1)
       expect(current.input).toBe(mode === 'stream' || mode === 'cancelled' ? '' : 'hello')
     })
+    it.each(['run', 'event'])('preserves the OpenCode failure in the %s channel', (channel) => {
+      const state = useAgentStore.getState()
+      const id = state.activeConversationId
+      const runId = state.beginRun(id)
+      state.applyRunRuntimeBinding({ kind: 'acp', implementationId: 'opencode' }, id, runId)
+      const message =
+        'Go 已达订阅限额（滚动、每周），预计本地时间 2099/2/1 08:01:00 恢复，未改用其他连接'
+      if (channel === 'event')
+        applyAgentErrorToStore({ conversationId: id, runId, message, code: 'runtime_error' })
+      applyAgentRunStatusToStore({
+        conversationId: id,
+        runId,
+        workspaceKey: null,
+        status: 'failed',
+        startedAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+        errorMessage: message,
+      })
+      const messages = useAgentStore.getState().conversations[id].messages
+      expect(
+        messages.filter((m) => m.role === 'system' && m.rawText.includes(message)),
+      ).toHaveLength(1)
+    })
     it.each(['codex', 'claude-code', 'claude-local', 'agy', 'opencode'])(
       'pauses queued messages on %s stream failure',
       (kind) => {
@@ -2231,6 +2255,51 @@ describe('useAgentStore', () => {
       expect(setSection).toHaveBeenCalledTimes(1)
     })
 
+    it('连续输入草稿合并为每秒一次写入，发送和退出前立即写入', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const agent = useAgentStore.getState()
+      const id = agent.createConversation({
+        runtime: {
+          location: 'local',
+          transport: 'local',
+          workspaceRef: localWorkspaceRef('/tmp/typing-project'),
+        },
+      })
+      agent.addUserMessage('问题', id)
+      await flushPendingWorkspaceStateWrites()
+      setSection.mockClear()
+
+      for (let index = 1; index <= 40; index += 1) agent.setInput('草'.repeat(index), id)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(setSection.mock.calls[0]?.[2])).toContain('草'.repeat(40))
+
+      // 相同内容不产生新状态，也不写入。
+      setSection.mockClear()
+      const before = useAgentStore.getState().conversations[id]
+      agent.setInput('草'.repeat(40), id)
+      expect(useAgentStore.getState().conversations[id]).toBe(before)
+
+      agent.setInput('退出前的草稿', id)
+      await flushAgentConversationWorkspaceState()
+      const project = setSection.mock.calls.filter((call) => call[0] === '/tmp/typing-project')
+      expect(project).toHaveLength(1)
+      expect(JSON.stringify(project[0]?.[2])).toContain('退出前的草稿')
+
+      setSection.mockClear()
+      agent.setInput('马上发送', id)
+      agent.addUserMessage('马上发送', id)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS * 3)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+    })
+
     it('只写发生变化的工作区', async () => {
       const agent = useAgentStore.getState()
       const first = agent.activeConversationId
@@ -2248,6 +2317,7 @@ describe('useAgentStore', () => {
       vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
 
       agent.setInput('只改全局会话', first)
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS)
       await flushPendingWorkspaceStateWrites()
       expect(setSection.mock.calls.map((call) => call[0])).toEqual([null])
 

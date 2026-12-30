@@ -1,3 +1,4 @@
+import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
 import { useMemo } from 'react'
 import { useClearArchivedMarks } from '../agent-conversations/session-pins'
 import { lastUserMessageAt, sessionSortTime } from '../agent-conversations/session-order'
@@ -47,7 +48,11 @@ export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
   )
   const archivedSessions = useMemo(() => scoped.filter((s) => s.status === 'archived'), [scoped])
   useClearArchivedMarks(ref, archivedSessions)
+  const account = useCclinkStore((s) => s.session.user?.id)
+  const scopes = remoteScopes(ref, account)
   const rows = scoped.map((session) => {
+    const name = remoteTitle(ref, scopes.get(session.id))
+    if (name) session = { ...session, name }
     const badge = remoteSessionBadge({ messages, remoteMessageQueues }, ref, session)
     const archived = session.status === 'archived'
     const text = [

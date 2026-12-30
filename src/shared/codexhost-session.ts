@@ -264,6 +264,8 @@ export interface CodexHostSessionView {
   effectiveModel?: string
   /** Human-readable resolved model label reported by CodexHost snapshot configuration. */
   resolvedModelLabel?: string
+  /** Context window of this Thread, when its Host reports one. */
+  contextUsage?: import('./agent-protocol').AgentContextUsageSnapshot
   session: CodexHostSessionSummary
   link: CodexHostLinkState
   turns: CodexHostTurnView[]
@@ -271,6 +273,8 @@ export interface CodexHostSessionView {
   activeTurnId?: string
   /** The Thread no longer exists on that computer. */
   removed?: boolean
+  /** Explicit missing-thread response, unlike a temporarily unloaded thread. */
+  threadDeleted?: true
 }
 
 /** Main → renderer: something changed; re-read what is shown. Never content. */

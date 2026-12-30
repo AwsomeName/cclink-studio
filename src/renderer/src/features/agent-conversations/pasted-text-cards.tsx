@@ -1,3 +1,5 @@
+import { segments } from '../agent-composer/composer-document'
+import { ReferencePill } from './reference-pill'
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
@@ -6,6 +8,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { locateProductTarget } from '../app-development/product-locate'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
+  referenceAnchor,
   isLongPaste,
   parseMessageParts,
   parseProductMessage,
@@ -329,11 +332,31 @@ function UserText({
   leadingAttachments?: React.ReactNode
 }): React.ReactElement {
   const [expanded, setExpanded] = useState(false)
-  const { body, files } = useMemo(() => parseMessageParts(text), [text])
+  const { body, refs, files } = useMemo(() => parseMessageParts(text), [text])
   const long = useMemo(
     () => foldLong && files.length === 0 && isLongPaste(body),
     [foldLong, files, body],
   )
+  const collapsed = long && !expanded
+  const visible = collapsed ? excerpt(body) : body
+  // Only include whole references in a collapsed excerpt. Ordinary bracketed
+  // text (including something that looks like a partial anchor) stays literal.
+  let remaining = visible.length - 1
+  const content = refs.length
+    ? segments({ body: collapsed ? body.trimStart() : body, refs }).flatMap(
+        (s, index): React.ReactNode[] => {
+          if (!collapsed)
+            return [typeof s === 'string' ? s : <ReferencePill key={index} item={s} />]
+          const size = typeof s === 'string' ? s.length : referenceAnchor(s).length
+          const available = remaining
+          remaining -= size
+          if (available <= 0) return []
+          if (typeof s === 'string') return [s.slice(0, available)]
+          return available < size ? [] : [<ReferencePill key={index} item={s} />]
+        },
+      )
+    : visible
+  if (Array.isArray(content) && collapsed) content.push('…')
   if (long)
     return (
       <div className="pasted-text-message">
@@ -345,7 +368,7 @@ function UserText({
         ) : (
           <PastedTextCard name={LONG_MESSAGE_NAME} text={body} />
         )}
-        <div className="content-text">{expanded ? body : excerpt(body)}</div>
+        <div className="content-text">{content}</div>
         <button
           type="button"
           className="pasted-text-toggle"
@@ -357,13 +380,13 @@ function UserText({
       </div>
     )
   if (files.length === 0) {
-    if (!leadingAttachments) return <div className="content-text">{body}</div>
+    if (!leadingAttachments) return <div className="content-text">{content}</div>
     return (
       <div className="pasted-text-message">
         <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
           {leadingAttachments}
         </div>
-        {body.trim() && <div className="content-text">{body}</div>}
+        {body.trim() && <div className="content-text">{content}</div>}
       </div>
     )
   }
@@ -379,7 +402,7 @@ function UserText({
       ) : (
         <PastedTextCards files={files} />
       )}
-      {body.trim() && <div className="content-text">{body}</div>}
+      {body.trim() && <div className="content-text">{content}</div>}
     </div>
   )
 }

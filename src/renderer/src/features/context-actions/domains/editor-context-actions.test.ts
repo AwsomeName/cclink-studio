@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { parseMessageParts } from '@shared/message-parts'
 import { agentSendMessageInputSchema } from '@shared/ipc/agent-schema'
 import { toSendResources } from '../../agent-conversations/payload'
 import * as attachments from '../../agent-conversations/markdown-image-attachments'
@@ -229,7 +230,7 @@ describe('editor context commands on page-embedded editors', () => {
     await command('markdown.sendSelectionToConversation').action(selectionContext(EMBEDDED_ID))
 
     const state = useAgentStore.getState()
-    const mounted = state.conversations[state.activeConversationId]?.mountedResources ?? []
+    const mounted = parseMessageParts(state.conversations[state.activeConversationId].input).refs
     expect(mounted).toHaveLength(1)
     expect(mounted[0]).toMatchObject({
       kind: 'file-range',
@@ -402,7 +403,7 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
 
   function mounted() {
     const state = useAgentStore.getState()
-    return state.conversations[state.activeConversationId]?.mountedResources ?? []
+    return parseMessageParts(state.conversations[state.activeConversationId].input).refs
   }
 
   it('binds ⌘L in the editor scope only, leaving the browser ⌘L alone', () => {
@@ -745,7 +746,10 @@ describe('active editor ownership', () => {
     document.querySelector('textarea')!.focus()
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'palette' })
     const state = useAgentStore.getState()
-    expect(state.conversations[state.activeConversationId].mountedResources).toHaveLength(1)
+    expect(state.conversations[state.activeConversationId].mountedResources).toHaveLength(0)
+    expect(
+      parseMessageParts(state.conversations[state.activeConversationId].input).refs,
+    ).toHaveLength(1)
     useTabStore.setState({ activeTabId: 'right' })
     expect(() => command('editor.copy').action(ctx)).toThrow('编辑器 Tab 已切换')
   })
@@ -860,7 +864,9 @@ describe('active editor ownership', () => {
     )
     await command(SEND_SELECTION_COMMAND_ID).action(ctx)
     const state = useAgentStore.getState()
-    const [item] = toSendResources(state.conversations[state.activeConversationId].mountedResources)
+    const [item] = toSendResources(
+      parseMessageParts(state.conversations[state.activeConversationId].input).refs,
+    )
     expect(item.ref).toMatchObject({ selectedText: content, sourceSnapshot: content })
     expect(() =>
       agentSendMessageInputSchema.parse({ message: '查看选区', resources: [item] }),
@@ -926,9 +932,9 @@ describe('active editor ownership', () => {
         agentPanelModeSource: 'user',
       })
       if (mode === 'hidden') expect(useTabStore.getState().tabs[0].workbenchLayout).toBe('standard')
-      expect(useAgentStore.getState().conversations[id].mountedResources).toMatchObject([
-        { ref: { selectedText: SELECTED } },
-      ])
+      expect(
+        parseMessageParts(useAgentStore.getState().conversations[id].input).refs,
+      ).toMatchObject([{ ref: { selectedText: SELECTED } }])
     },
   )
 

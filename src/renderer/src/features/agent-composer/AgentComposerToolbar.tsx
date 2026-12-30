@@ -4,7 +4,12 @@ import { ManagedRuntimeOptions, type RuntimeManagement } from './managed-runtime
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { PermissionMode } from '../../types'
 import type { AgentContextCompactionState } from '../../stores/agent-store'
-import { supportsManualCompaction, type AgentRuntimeBinding } from '@shared/agent-runtime'
+import {
+  supportsCompactionFocus,
+  supportsManualCompaction,
+  type AgentRuntimeBinding,
+} from '@shared/agent-runtime'
+import { compactionResultText, formatTokens } from '../agent-conversations/context-compaction'
 import {
   IconChevronDown,
   IconFile,
@@ -42,6 +47,8 @@ export interface AgentContextUsageControlProps {
   contextUsage: AgentContextUsageSnapshot | null
   contextCompaction: AgentContextCompactionState
   canCompact: boolean
+  /** The Agent is replying; compaction has to wait for it. */
+  running?: boolean
   runtimeBinding?: AgentRuntimeBinding
   onCompactContext?: (instructions: string) => void
   open: boolean
@@ -52,6 +59,7 @@ export function AgentContextUsageControl({
   contextUsage,
   contextCompaction,
   canCompact,
+  running,
   runtimeBinding,
   onCompactContext,
   open,
@@ -64,6 +72,12 @@ export function AgentContextUsageControl({
   const contextPercent = Math.round(contextUsage?.percentage ?? 0)
   const clampedPercent = Math.min(100, Math.max(0, contextPercent))
   const compactTone = resolveCompactContextUsageTone(contextUsage, contextCompaction)
+  // Some remote hosts report only a percentage.
+  const windowText =
+    contextUsage && contextUsage.maxTokens > 0
+      ? `${formatTokens(contextUsage.totalTokens)}/${formatTokens(contextUsage.maxTokens)}`
+      : null
+  const windowTitle = windowText ? ` · ${windowText.replace('/', ' / ')} tokens` : ''
   const contextCategories = [...(contextUsage?.categories ?? [])]
     .filter((category) => category.tokens > 0)
     .sort((a, b) => b.tokens - a.tokens)
@@ -74,8 +88,8 @@ export function AgentContextUsageControl({
       ? '正在压缩上下文'
       : contextUsage
         ? compactTone === 'critical'
-          ? `上下文即将耗尽 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens，点击可立即压缩`
-          : `上下文 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens`
+          ? `上下文即将耗尽 ${contextPercent}%${windowTitle}${canCompact ? '，点击可立即压缩' : ''}`
+          : `上下文 ${contextPercent}%${windowTitle}`
         : '上下文占用将在 Agent 运行后显示'
 
   return (
@@ -125,7 +139,7 @@ export function AgentContextUsageControl({
               <span className="agent-ctx-bar-fill" style={{ width: `${clampedPercent}%` }} />
             </span>
             <span className="agent-ctx-pct">{contextPercent}%</span>
-            <span className="agent-ctx-hint">建议压缩</span>
+            {onCompactContext ? <span className="agent-ctx-hint">建议压缩</span> : null}
             <IconChevronDown size={10} className="agent-ctx-caret" />
           </>
         ) : (
@@ -134,12 +148,14 @@ export function AgentContextUsageControl({
               <span className="agent-ctx-bar-fill" style={{ width: `${clampedPercent}%` }} />
             </span>
             <span className="agent-ctx-pct">{contextPercent}%</span>
-            <span className="agent-ctx-sep" aria-hidden="true">
-              ·
-            </span>
-            <span className="agent-ctx-tokens">
-              {formatTokens(contextUsage.totalTokens)}/{formatTokens(contextUsage.maxTokens)}
-            </span>
+            {windowText ? (
+              <>
+                <span className="agent-ctx-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="agent-ctx-tokens">{windowText}</span>
+              </>
+            ) : null}
             <IconChevronDown size={10} className="agent-ctx-caret" />
           </>
         )}
@@ -160,7 +176,7 @@ export function AgentContextUsageControl({
         <div className="agent-context-usage-heading">
           <span>
             <strong>上下文窗口</strong>
-            <em>{contextUsage?.model || '等待 SDK 数据'}</em>
+            <em>{contextUsage ? contextUsage.model : '等待运行时上报'}</em>
           </span>
           <b>{contextUsage ? `${contextPercent}%` : '未知'}</b>
         </div>
@@ -170,10 +186,12 @@ export function AgentContextUsageControl({
             <div className="agent-context-usage-meter" aria-hidden="true">
               <span style={{ width: `${contextPercent}%` }} />
             </div>
-            <div className="agent-context-usage-total">
-              <span>{formatTokens(contextUsage.totalTokens)} 已使用</span>
-              <span>{formatTokens(contextUsage.maxTokens)} 可用</span>
-            </div>
+            {windowText ? (
+              <div className="agent-context-usage-total">
+                <span>{formatTokens(contextUsage.totalTokens)} 已使用</span>
+                <span>共 {formatTokens(contextUsage.maxTokens)}</span>
+              </div>
+            ) : null}
             {contextCategories.length > 0 && (
               <div className="agent-context-category-list">
                 {contextCategories.map((category) => (
@@ -184,64 +202,69 @@ export function AgentContextUsageControl({
                 ))}
               </div>
             )}
-            <div className="agent-context-auto-compact">
-              自动压缩
-              <strong>
-                {contextUsage.isAutoCompactEnabled
-                  ? contextUsage.autoCompactThreshold
-                    ? `约 ${formatTokens(contextUsage.autoCompactThreshold)}`
-                    : '已启用'
-                  : '未启用'}
-              </strong>
-            </div>
+            {contextUsage.isAutoCompactEnabled === null ? null : (
+              <div className="agent-context-auto-compact">
+                自动压缩
+                <strong>
+                  {contextUsage.isAutoCompactEnabled
+                    ? contextUsage.autoCompactThreshold
+                      ? `约 ${formatTokens(contextUsage.autoCompactThreshold)}`
+                      : '已启用'
+                    : '未启用'}
+                </strong>
+              </div>
+            )}
           </>
         ) : (
-          <div className="agent-context-empty">暂无 SDK 用量数据</div>
+          <div className="agent-context-empty">发送一条消息后，运行时会上报占用</div>
         )}
 
         {contextCompaction.status !== 'idle' && (
-          <div className={`agent-context-compact-result ${contextCompaction.status}`}>
+          <div className={`agent-context-compact-result ${contextCompaction.status}`} role="status">
             <span>{compactionStatusLabel(contextCompaction)}</span>
-            {contextCompaction.preTokens !== null && (
-              <strong>
-                {formatTokens(contextCompaction.preTokens)}
-                {contextCompaction.postTokens !== null
-                  ? ` → ${formatTokens(contextCompaction.postTokens)}`
-                  : ''}
-              </strong>
-            )}
+            {contextCompaction.status !== 'compacting' && contextCompaction.updatedAt ? (
+              <strong>{formatClock(contextCompaction.updatedAt)}</strong>
+            ) : null}
           </div>
         )}
 
-        <div className="agent-context-compact-controls">
-          <input
-            value={compactInstructions}
-            onChange={(event) => setCompactInstructions(event.target.value)}
-            placeholder="可选：指定要保留的重点"
-            maxLength={1000}
-            disabled={!onCompactContext || contextCompaction.status === 'compacting'}
-          />
-          <button
-            type="button"
-            className="agent-context-compact-btn"
-            disabled={!canCompact || contextCompaction.status === 'compacting'}
-            onClick={() => onCompactContext?.(compactInstructions)}
-          >
-            <IconRefresh size={13} />
-            <span>
-              <strong>
-                {contextCompaction.status === 'compacting' ? '正在压缩' : '压缩上下文'}
-              </strong>
-              <em>
-                {canCompact
-                  ? '保留当前会话并生成摘要'
-                  : runtimeBinding && supportsManualCompaction(runtimeBinding)
-                    ? '会话启动后可用'
-                    : '当前 Agent 暂不支持手动压缩'}
-              </em>
-            </span>
-          </button>
-        </div>
+        {onCompactContext ? (
+          <div className="agent-context-compact-controls">
+            {supportsCompactionFocus(runtimeBinding) ? (
+              <input
+                value={compactInstructions}
+                onChange={(event) => setCompactInstructions(event.target.value)}
+                placeholder="可选：指定要保留的重点"
+                maxLength={1000}
+                disabled={contextCompaction.status === 'compacting'}
+              />
+            ) : null}
+            <button
+              type="button"
+              className="agent-context-compact-btn"
+              disabled={!canCompact || contextCompaction.status === 'compacting'}
+              onClick={() => onCompactContext(compactInstructions)}
+            >
+              <IconRefresh size={13} />
+              <span>
+                <strong>
+                  {contextCompaction.status === 'compacting' ? '正在压缩' : '压缩上下文'}
+                </strong>
+                <em>
+                  {contextCompaction.status === 'compacting'
+                    ? '可能需要一两分钟，完成后在对话中显示结果'
+                    : canCompact
+                      ? '保留当前会话并生成摘要'
+                      : !supportsManualCompaction(runtimeBinding)
+                        ? '当前 Agent 暂不支持手动压缩'
+                        : running
+                          ? '当前回复结束后可用'
+                          : '会话启动后可用'}
+                </em>
+              </span>
+            </button>
+          </div>
+        ) : null}
       </FloatingSurface>
     </div>
   )
@@ -509,12 +532,6 @@ export function AgentComposerToolbarView({
   )
 }
 
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}m`
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`
-  return String(Math.round(tokens))
-}
-
 function formatCategoryName(name: string): string {
   const labels: Record<string, string> = {
     system_prompt: '系统提示',
@@ -530,5 +547,13 @@ function formatCategoryName(name: string): string {
 function compactionStatusLabel(state: AgentContextCompactionState): string {
   if (state.status === 'compacting') return '正在压缩上下文'
   if (state.status === 'failed') return state.error || '压缩失败'
-  return state.trigger === 'auto' ? 'SDK 已自动压缩' : '上下文已压缩'
+  return compactionResultText(state)
+}
+
+function formatClock(time: number): string {
+  return new Date(time).toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 }

@@ -1,3 +1,4 @@
+import { composerHandleOf } from '../agent-composer/composer-handle'
 import { plainMessage } from '@shared/message-parts'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import {
@@ -61,6 +62,6 @@ export function askAi(text: string, target = captureActiveWorkspaceTarget()): vo
     window.dispatchEvent(new Event(AGENT_FOCUS_COMPOSER_EVENT))
     // Continue typing after the prefilled file reference.
     const input = document.activeElement
-    if (input instanceof HTMLTextAreaElement) input.setSelectionRange(text.length, text.length)
+    composerHandleOf(input)?.setSelectionRange(text.length, text.length)
   }, 50)
 }

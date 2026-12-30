@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { HandoffRequest } from '../../shared/agent-handoff'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import type { ReviewBasis } from '../agent-core/tools/ai-review'
@@ -26,7 +27,12 @@ export class TurnSources {
   // an unmarked retry until this conversation sends again or closes.
   private pending = new Map<
     string,
-    { runId: string; hash?: string; workspaceKey?: string | null }
+    {
+      runId: string
+      hash?: string
+      workspaceKey?: string | null
+      openCode?: HandoffRequest['openCode']
+    }
   >()
 
   register(
@@ -52,9 +58,9 @@ export class TurnSources {
   }
 
   // Called only after the bridge has verified the quota failure and switched successfully.
-  handoff(id: string, runId: string) {
+  handoff(id: string, runId: string, openCode?: HandoffRequest['openCode']) {
     const turn = this.turns.get(key(id, runId))
-    this.pending.set(id, { runId, hash: turn?.hash, workspaceKey: turn?.workspaceKey })
+    this.pending.set(id, { runId, openCode, hash: turn?.hash, workspaceKey: turn?.workspaceKey })
   }
 
   resolve(
@@ -79,7 +85,7 @@ export class TurnSources {
       original.hash !== hash
     )
       throw Error('现场已变化，请核对后手动继续')
-    return { source: original.source, basis: original.basis }
+    return { source: original.source, basis: original.basis, openCode: pending?.openCode }
   }
   forget(id: string) {
     this.pending.delete(id)

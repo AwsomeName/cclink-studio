@@ -1,3 +1,4 @@
+import { dailyReportIpcEvents } from '../shared/ipc/daily-report'
 import { botSupervisorIpcEvents } from '../shared/ipc/bot-supervisor'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentIpcEvents } from '../shared/ipc/agent'
@@ -40,6 +41,29 @@ describe('preload event boundaries', () => {
     exposeInMainWorld.mockClear()
     ipcRenderer.invoke.mockReset()
     ipcRenderer.on.mockClear()
+  })
+
+  it('passes bounded daily report snapshots without the IPC event and removes its listener', async () => {
+    const { dailyReportApi } = await import('./daily-report-api')
+    const callback = vi.fn()
+    const off = dailyReportApi.onDailyReportChanged(callback)
+    const channel = dailyReportIpcEvents.changed
+    const listener = listeners.get(channel)!
+    const progress = { action: 'run', step: 2, total: 4, label: '扫描变更' }
+    const row = { ref: { kind: 'local', path: '/demo' }, progress }
+    listener({}, { ...row, progress: { ...progress, step: 5 } })
+    listener({}, { ...row, pending: {} })
+    listener({}, row)
+    expect(callback).toHaveBeenCalledExactlyOnceWith(row)
+    callback.mockClear()
+    const failedTarget = { repo: 'me/other', projectId: 'custom' }
+    const failed = { ref: row.ref, error: '项目标识未登记', failedTarget }
+    listener({}, { ...failed, failedTarget: { ...failedTarget, enabled: true } })
+    listener({}, { ...failed, failedTarget: { ...failedTarget, projectId: '../invalid' } })
+    listener({}, failed)
+    expect(callback).toHaveBeenCalledExactlyOnceWith(failed)
+    off()
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener)
   })
 
   it('filters project supervisor events and releases only its own listener', async () => {

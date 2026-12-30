@@ -1,3 +1,5 @@
+import { closeFirstUseDialog } from './first-use-dialog.mjs'
+import { composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,6 +17,7 @@ try {
   await writeFile(
     join(root, 'profile/settings.json'),
     JSON.stringify({
+      browserAutomationMode: 'legacy-cdp',
       componentSetupPageSeenVersion: 99,
       lastWorkspacePath: join(root, 'workspace'),
     }),
@@ -54,7 +57,8 @@ try {
       name,
       exact: true,
     })
-  await panel.waitFor()
+  await panel.waitFor({ state: 'attached' })
+  await closeFirstUseDialog(page)
   // A fresh profile opens the “我的空间” first-run dialog over Studio 设置; dismiss both.
   // It opens again on every boot (a reload too) until 我的空间 is set up.
   const firstRun = page.getByRole('dialog', { name: '设置我的空间' })
@@ -68,10 +72,13 @@ try {
   await dismissFirstRun()
   const backToWorkbench = page.getByRole('button', { name: '返回工作台', exact: true })
   if (await backToWorkbench.isVisible().catch(() => false)) await backToWorkbench.click()
+  await panel.waitFor()
   let width = (await panel.boundingBox()).width
   async function create(title, note) {
     await button('新建项目会话').click()
-    await page.waitForFunction(() => document.activeElement?.matches('.agent-workspace textarea'))
+    await page.waitForFunction(() =>
+      document.activeElement?.matches('.agent-workspace .agent-input'),
+    )
     await panel.locator('.conversation-edit-title').click()
     await panel.getByLabel('会话标题').fill(title)
     await panel.getByLabel('个人标注').fill(note)
@@ -130,7 +137,7 @@ try {
   await create('核验附件', '等待处理')
   await create('校对更新日志', '草稿核对')
   await create('发布前检查', '等公证回执')
-  await panel.locator('textarea:visible').fill('下次继续核对公证结果。')
+  await panel.locator('.agent-input:visible').fill('下次继续核对公证结果。')
   await button('项目会话列表').click()
   assert.equal((await panel.boundingBox()).width, width)
   const lookup = (title) =>
@@ -223,7 +230,7 @@ try {
   const draft = '下次继续核对公证结果。'
   const assertCurrentDraft = async () => {
     assert.match(await panel.locator('.conversation-edit-title:visible').innerText(), /发布前检查/)
-    assert.equal(await panel.locator('textarea:visible').inputValue(), draft)
+    assert.equal(await composerValue(panel.locator('.agent-input:visible')), draft)
   }
   await assertCurrentDraft()
   assert.equal(await panel.locator('.agent-workspace-header').count(), 0)
@@ -301,7 +308,7 @@ try {
   assert.ok(attach.x + attach.width <= runtime.x && runtime.x + runtime.width <= permissions.x)
   assert.ok(runtime.x - attach.x < 40, 'runtime stays next to attachments')
   // Top slot and context usage capsule live inside the top of .agent-input-card above textarea.
-  const textarea = await bounds('textarea.agent-input:visible')
+  const textarea = await bounds('.agent-input:visible')
   assert.ok(
     topSlot.y >= field.y && topSlot.y + topSlot.height <= textarea.y + 1,
     'top slot is inside the top of .agent-input-card above textarea',
@@ -440,7 +447,7 @@ try {
   await target.getByRole('button', { name: '删除会话' }).click()
   await button('确认删除').click()
   await button('当前对话').click()
-  await panel.locator('textarea:visible').evaluate((field) => {
+  await panel.locator('.agent-input:visible').evaluate((field) => {
     const canvas = document.createElement('canvas')
     return new Promise((resolve) =>
       canvas.toBlob((blob) => {
@@ -548,7 +555,7 @@ try {
   await panel.getByText('上下文压缩失败', { exact: true }).first().waitFor()
   await firstRun.waitFor({ timeout: 3000 }).catch(() => {})
   await dismissFirstRun()
-  const composer = panel.locator('textarea:visible')
+  const composer = panel.locator('.agent-input:visible')
   await composer.fill('继续聊天')
   assert.ok(await button('发送').isEnabled())
   await app.evaluate(({ ipcMain }) => {
@@ -570,7 +577,7 @@ try {
   await page.locator('.command-palette-item').filter({ hasText: '重置 Agent 会话' }).click()
   await ack.first().waitFor({ state: 'detached' })
   assert.match(await panel.locator('.conversation-edit-title:visible').innerText(), /校对更新日志/)
-  assert.equal(await composer.inputValue(), '继续聊天')
+  assert.equal(await composerValue(composer), '继续聊天')
   console.log('PASS: lost compaction displayed a failure after reload and re-enabled sending')
 
   const names = [
@@ -623,7 +630,7 @@ try {
       .filter({ has: page.getByText(name, { exact: true }) })
     await option.click()
     await resourceMenu.waitFor({ state: 'hidden' })
-    assert.equal(await composer.inputValue(), '/model')
+    assert.equal(await composerValue(composer), '/model')
   }
   await composer.fill('/model')
   await page.locator('.agent-slash-menu').waitFor()

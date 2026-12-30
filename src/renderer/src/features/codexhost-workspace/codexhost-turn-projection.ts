@@ -1,3 +1,4 @@
+import { editableRemoteText } from '../agent-conversations/bound-tab-context'
 import type { CodexHostItemView, CodexHostTurnView } from '@shared/codexhost-session'
 import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
 import type { AgentMessage } from '../../types'
@@ -53,6 +54,7 @@ export function projectTurns(
   workspaceKey: string | null,
   synced?: string[],
   replies?: Map<string, TurnReplies>,
+  scope?: string,
 ): AgentPanelTimelineItem[] {
   const timeline: AgentPanelTimelineItem[] = []
   for (const [index, turn] of turns.entries()) {
@@ -76,6 +78,7 @@ export function projectTurns(
     for (const item of turn.items) {
       const id = JSON.stringify([turn.id, item.id])
       if (item.kind === 'user') {
+        const text = editableRemoteText(item.text, scope)
         reply = undefined
         const resources = item.imageAssetIds?.map((imageAssetId, index) => ({
           id: id + ':image:' + index,
@@ -93,7 +96,7 @@ export function projectTurns(
             {
               type: 'text',
               text: editMessageBody(
-                item.text,
+                text,
                 (body) =>
                   (synced?.includes(id) ? '同步追加 · ' : '') +
                   body +
@@ -104,7 +107,7 @@ export function projectTurns(
             },
           ],
           // What the user typed: copying and the ↑ history must not pick up our own marks.
-          rawText: item.text,
+          rawText: text,
         })
         continue
       }

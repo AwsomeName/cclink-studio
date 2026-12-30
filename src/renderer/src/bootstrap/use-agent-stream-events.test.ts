@@ -685,7 +685,7 @@ describe('applyAgentStreamEventToStore', () => {
     expect(conversation.loading).toBe(false)
   })
 
-  it('手动压缩事件不创建消息，并只结束对应会话的压缩运行', () => {
+  it('手动压缩不写入摘要输出，只在对话中留下一条结果，并结束对应会话的压缩运行', () => {
     const conversationId = useAgentStore.getState().activeConversationId
     const initialMessageCount = useAgentStore.getState().messages.length
     const runId = useAgentStore.getState().beginContextCompaction(conversationId)
@@ -712,7 +712,11 @@ describe('applyAgentStreamEventToStore', () => {
     applyAgentCompleteToStore({ operation: 'compact', conversationId, runId })
 
     const conversation = useAgentStore.getState().conversations[conversationId]
-    expect(conversation.messages).toHaveLength(initialMessageCount)
+    expect(conversation.messages).toHaveLength(initialMessageCount + 1)
+    expect(conversation.messages.at(-1)).toMatchObject({
+      role: 'system',
+      rawText: '上下文已压缩：160k → 28k',
+    })
     expect(conversation.contextCompaction).toMatchObject({
       status: 'completed',
       trigger: 'manual',
@@ -720,6 +724,51 @@ describe('applyAgentStreamEventToStore', () => {
       postTokens: 28_000,
     })
     expect(conversation.activeRunId).toBeNull()
+  })
+
+  it('压缩后没有新用量时不再显示旧占用，下次上报补上压缩后的大小', () => {
+    const conversationId = useAgentStore.getState().activeConversationId
+    const usage = (totalTokens: number, capturedAt: number) => ({
+      categories: [],
+      totalTokens,
+      maxTokens: 258_000,
+      rawMaxTokens: 258_000,
+      percentage: Math.round((totalTokens / 258_000) * 100),
+      model: 'gpt',
+      autoCompactThreshold: null,
+      isAutoCompactEnabled: true,
+      capturedAt,
+    })
+    const report = (totalTokens: number, capturedAt: number) =>
+      applyAgentStreamEventToStore({
+        type: 'system',
+        subtype: 'context_usage',
+        conversationId,
+        contextUsage: usage(totalTokens, capturedAt),
+      })
+    const before = Date.now() - 60_000
+    report(223_000, before)
+    const runId = useAgentStore.getState().beginContextCompaction(conversationId)
+    applyAgentStreamEventToStore({
+      type: 'system',
+      subtype: 'compact_boundary',
+      operation: 'compact',
+      conversationId,
+      runId,
+      compact_metadata: { trigger: 'manual' },
+    })
+    applyAgentCompleteToStore({ operation: 'compact', conversationId, runId })
+    const current = () => useAgentStore.getState().conversations[conversationId]
+    expect(current().contextUsage).toBeNull()
+    expect(current().messages.at(-1)?.rawText).toContain('新的占用会在下次回复后显示')
+
+    // A cached snapshot from before the compaction must not bring the old window back.
+    report(223_000, before)
+    expect(current().contextUsage).toBeNull()
+
+    report(31_000, Date.now() + 1)
+    expect(current().contextUsage?.totalTokens).toBe(31_000)
+    expect(current().contextCompaction).toMatchObject({ preTokens: 223_000, postTokens: 31_000 })
   })
 
   it('预算中止后保留失效 Session 作为严格续聊边界，但清除用量', () => {

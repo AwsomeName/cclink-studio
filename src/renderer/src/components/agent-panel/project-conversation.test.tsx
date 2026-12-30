@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerHandleOf } from '../../features/agent-composer/composer-handle'
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
@@ -182,6 +183,48 @@ describe('mounted project conversation', () => {
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
   })
+  it.each(['local', 'remote'] as const)(
+    'shares undo between views only for the same %s draft key',
+    async (runtime) => {
+      const s = session()
+      s.runtime = runtime
+      s.timelineKey = 'same-timeline-' + runtime
+      const render = async (
+        draftKey: string,
+        value: string,
+        variant: 'side' | 'center' = 'side',
+      ) => {
+        await React.act(async () =>
+          root.render(
+            <ProjectConversation
+              session={{ ...s, variant, input: { ...s.input, value, draftKey } }}
+            />,
+          ),
+        )
+        return composerHandleOf(host.querySelector('.agent-input'))!
+      }
+      const undo = async () => {
+        await React.act(async () => {
+          host.querySelector('.agent-input')!.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'z',
+              metaKey: true,
+              cancelable: true,
+              bubbles: true,
+            }),
+          )
+        })
+      }
+      await render('scope-a', 'first')
+      await render('scope-a', 'edited')
+      const other = await render('scope-b', 'second')
+      await undo()
+      expect(other.draft).toBe('second')
+      const same = await render('scope-a', 'edited', 'center')
+      await undo()
+      expect(same.draft).toBe('first')
+    },
+  )
   it('keeps Tab in the composer, requests only for an idle local history, and cancels on Escape', async () => {
     const request = vi.fn(() => new Promise(() => {}))
     const cancel = vi.fn(async () => {})
@@ -203,18 +246,18 @@ describe('mounted project conversation', () => {
       await React.act(async () => root.render(<ProjectConversation session={{ ...s }} />))
     }
     await render()
-    const input = host.querySelector('textarea')!
+    const input = composerHandleOf(host.querySelector('.agent-input'))!
     input.focus()
     const key = (key: string, init: KeyboardEventInit = {}) => {
       const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...init })
       React.act(() => {
-        input.dispatchEvent(event)
+        input.element.dispatchEvent(event)
       })
       return event.defaultPrevented
     }
     expect(key('Tab')).toBe(true)
     expect(key('Tab', { shiftKey: true })).toBe(false)
-    expect(input.getAttribute('aria-description')).toContain('Shift+Tab')
+    expect(input.element.getAttribute('aria-description')).toContain('Shift+Tab')
     c.messages.push({ ...c.messages[0], id: 'valid' })
     await render('草稿')
     expect(key('Tab')).toBe(true)
@@ -324,7 +367,7 @@ describe('mounted project conversation', () => {
         expect(image).toMatchObject({ type: 'image/png', size: 4 })
         expect(draft.items).toEqual([prepared])
         expect(host.querySelectorAll('.agent-image-attachment')).toHaveLength(1)
-        expect(document.activeElement).toBe(data.input.textareaRef.current)
+        expect(document.activeElement).toBe(data.input.textareaRef.current?.element)
       },
     )
 
@@ -374,7 +417,7 @@ describe('mounted project conversation', () => {
             host.querySelector<HTMLButtonElement>('[data-agent-action=send]')!.click()
           else
             host
-              .querySelector('textarea')!
+              .querySelector('.agent-input')!
               .dispatchEvent(
                 new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }),
               )
@@ -404,7 +447,7 @@ describe('mounted project conversation', () => {
       send('click')
       await finish(null)
       expect(sent).toHaveLength(0)
-      expect(host.querySelector('textarea')!.value).toBe('第二条')
+      expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('第二条')
       expect(alert()).toContain('截取标签页失败')
       expect(useToastStore.getState().message).toBeFalsy()
       expect(button().disabled).toBe(false)
@@ -418,7 +461,7 @@ describe('mounted project conversation', () => {
       await finish()
       expect(sent).toHaveLength(0)
       expect(draft.items.map((item) => item.id)).toEqual(['capture'])
-      expect(host.querySelector('textarea')!.value).toBe('修改后的文字')
+      expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('修改后的文字')
     })
 
     it.each([false, true])(
@@ -430,7 +473,7 @@ describe('mounted project conversation', () => {
           value: { files: [new File(['a'], 'paste.png', { type: 'image/png' })] },
         })
         React.act(() => {
-          host.querySelector('textarea')!.dispatchEvent(event)
+          host.querySelector('.agent-input')!.dispatchEvent(event)
         })
         if (switchTab) {
           React.act(() => useTabStore.setState({ activeTabId: null }))
@@ -634,7 +677,7 @@ describe('mounted project conversation', () => {
       const event = new Event('drop', { bubbles: true, cancelable: true })
       Object.defineProperty(event, 'dataTransfer', { value: transfer })
       await React.act(async () => {
-        host.querySelector('textarea')!.dispatchEvent(event)
+        host.querySelector('.agent-input')!.dispatchEvent(event)
       })
       expect(event.defaultPrevented).toBe(true)
     }
@@ -686,7 +729,7 @@ describe('mounted project conversation', () => {
     await React.act(async () => root.render(<ProjectConversation session={data} />))
     const event = new Event('paste', { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'clipboardData', { value: null })
-    host.querySelector('textarea')!.dispatchEvent(event)
+    host.querySelector('.agent-input')!.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(false)
     expect(data.input.onChange).not.toHaveBeenCalled()
   })
@@ -701,7 +744,7 @@ describe('mounted project conversation', () => {
       value: { types: ['text/plain', 'Files'], files: [], getData },
     })
     await React.act(async () => {
-      host.querySelector('textarea')!.dispatchEvent(event)
+      host.querySelector('.agent-input')!.dispatchEvent(event)
     })
     expect(event.defaultPrevented).toBe(true)
     expect(getData).not.toHaveBeenCalled()
@@ -726,7 +769,7 @@ describe('mounted project conversation', () => {
       Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', {
         value: { files: [file] },
       })
-      host.querySelector('textarea')!.dispatchEvent(event)
+      host.querySelector('.agent-input')!.dispatchEvent(event)
       expect(event.defaultPrevented).toBe(true)
       expect(useToastStore.getState().message).toBe(reason)
       useToastStore.getState().dismiss()
@@ -784,7 +827,7 @@ describe('mounted project conversation', () => {
     const enter = () =>
       React.act(async () => {
         host
-          .querySelector('textarea')!
+          .querySelector('.agent-input')!
           .dispatchEvent(
             new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
           )
@@ -1193,9 +1236,9 @@ describe('mounted project conversation', () => {
         errors: [],
       })
       await React.act(async () => root.render(<ProjectConversation session={data} />))
-      const input = host.querySelector('textarea')!
+      const input = composerHandleOf(host.querySelector('.agent-input'))!
       const key = (key: string, init: KeyboardEventInit = {}) =>
-        input.dispatchEvent(
+        input.element.dispatchEvent(
           new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...init }),
         )
       key('Enter', { isComposing: true })
@@ -1214,7 +1257,7 @@ describe('mounted project conversation', () => {
           value: { files: [file] },
         })
         await React.act(async () => {
-          input.dispatchEvent(event)
+          input.element.dispatchEvent(event)
         })
         expect(event.defaultPrevented).toBe(true)
       }
@@ -1247,10 +1290,10 @@ describe('mounted project conversation', () => {
       vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
         frames.push(callback),
       )
-      const input = host.querySelector('textarea')!
+      const input = composerHandleOf(host.querySelector('.agent-input'))!
       input.focus()
       input.setSelectionRange(0, 0)
-      input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }))
+      input.element.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }))
       data.input.value = '第一条'
       await render()
       expect(input.selectionStart).toBe(input.value.length)
@@ -1267,9 +1310,11 @@ describe('mounted project conversation', () => {
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
       frames.push(callback),
     )
-    const input = host.querySelector('textarea')!
+    const input = composerHandleOf(host.querySelector('.agent-input'))!
     const key = (key: string) =>
-      input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key }))
+      input.element.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key }),
+      )
     input.setSelectionRange(0, 0)
     key('ArrowUp')
     data.input.value = '第一条'
@@ -1280,16 +1325,16 @@ describe('mounted project conversation', () => {
     data.timelineKey = 'another-session'
     await render()
     for (const frame of frames.splice(0)) frame(0)
-    expect(document.activeElement).not.toBe(host.querySelector('textarea'))
+    expect(document.activeElement).not.toBe(host.querySelector('.agent-input'))
     expect(data.input.onChange).toHaveBeenCalledTimes(1)
   })
   it('restores the draft even if a new assistant message arrives while browsing', async () => {
     const data = session()
     const render = () => React.act(async () => root.render(<ProjectConversation session={data} />))
     await render()
-    const input = host.querySelector('textarea')!
+    const input = composerHandleOf(host.querySelector('.agent-input'))!
     input.setSelectionRange(0, 0)
-    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }))
+    input.element.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }))
     data.input.value = '第一条'
     data.timeline = [
       ...data.timeline,
@@ -1309,7 +1354,7 @@ describe('mounted project conversation', () => {
       },
     ]
     await render()
-    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }))
+    input.element.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }))
     expect(data.input.onChange).toHaveBeenLastCalledWith('第二条')
   })
   it.each(['center', 'side'] as const)(
@@ -1444,14 +1489,14 @@ describe('mounted project conversation', () => {
     const onFocus = vi.fn()
     host.addEventListener('focusin', onFocus)
     focusConversationComposer('s')
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
     expect(onFocus).toHaveBeenCalledTimes(1)
     side.input.followUp = bind('another')
     await render()
     focusConversationComposer('s')
-    expect(document.activeElement).toBe(tab.input.textareaRef.current)
+    expect(document.activeElement).toBe(tab.input.textareaRef.current?.element)
     focusAgentComposer()
-    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(document.activeElement).toBe(side.input.textareaRef.current?.element)
     expect(onFocus).toHaveBeenCalledTimes(3)
   })
   it('quotes only into the originating draft and rejects a stale menu after a session switch', async () => {

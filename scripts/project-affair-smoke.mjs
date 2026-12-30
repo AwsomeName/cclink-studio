@@ -86,9 +86,7 @@ try {
   await page.getByText('方案已保存', { exact: true }).waitFor()
   assert.equal(await readFile(file, 'utf8'), '# 只核对可见光波段 400–700nm')
   console.log('✓ 无 Bot 新建、落盘')
-  const input = page
-    .locator('[data-agent-panel-runtime="local"] textarea.agent-input:visible')
-    .last()
+  const input = page.locator('[data-agent-panel-runtime="local"] .agent-input:visible').last()
   await input.fill('请复述波段')
   await input.press('Enter')
   await page
@@ -100,14 +98,14 @@ try {
   await plan.fill('未保存的方案')
   await create('镜腿温升')
   await page.waitForFunction(() =>
-    [...document.querySelectorAll('textarea.agent-input')].some(
-      (x) => x.offsetWidth && x.value === '',
+    [...document.querySelectorAll('.agent-input')].some(
+      (x) => x.offsetWidth && x.textContent === '',
     ),
   )
   await page.locator('[data-project-affair] button').filter({ hasText: '镜片透过率' }).click()
   await page.waitForFunction(() =>
-    [...document.querySelectorAll('textarea.agent-input')].some(
-      (x) => x.offsetWidth && x.value === '追问草稿',
+    [...document.querySelectorAll('.agent-input')].some(
+      (x) => x.offsetWidth && x.textContent === '追问草稿',
     ),
   )
   assert.equal(await plan.inputValue(), '未保存的方案')

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerHandleOf } from '../../features/agent-composer/composer-handle'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -139,7 +140,7 @@ async function pasteImage() {
   const file = new File(['abc'], 'image.png', { type: 'image/png' })
   Object.defineProperty(event, 'clipboardData', { value: { files: [file] } })
   await act(async () => {
-    host.querySelector('textarea')!.dispatchEvent(event)
+    host.querySelector('.agent-input')!.dispatchEvent(event)
   })
   expect(event.defaultPrevented).toBe(true)
 }
@@ -227,10 +228,10 @@ it.each(['cclink', 'codexhost'] as const)(
       expect(ghost()).toBeNull()
       await turn('second', true)
       expect(ghost()?.textContent).toContain('再检查窄屏')
-      const input = host.querySelector('textarea')!
+      const input = composerHandleOf(host.querySelector('.agent-input'))!
       expect(input.value).toBe('')
       await act(async () => {
-        input.dispatchEvent(
+        input.element.dispatchEvent(
           new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
         )
       })
@@ -279,8 +280,8 @@ it.each(['cclink', 'codexhost'] as const)(
   'uses the shared input card and action order for %s',
   async (transport) => {
     await show({ ...ref, transport })
-    expect(host.querySelectorAll('textarea.agent-input')).toHaveLength(1)
-    expect(host.querySelector('textarea.agent-input')?.getAttribute('aria-label')).toBe('对话消息')
+    expect(host.querySelectorAll('.agent-input')).toHaveLength(1)
+    expect(host.querySelector('.agent-input')?.getAttribute('aria-label')).toBe('对话消息')
     expect(host.querySelector('.agent-context-bar')).toBeNull()
     expect(
       host.querySelector('.agent-input-card .agent-input-top-slot .agent-chat-usage'),
@@ -318,7 +319,7 @@ it.each(['cclink', 'codexhost'] as const)(
   async (transport) => {
     const workspace = { ...ref, transport }
     await show(workspace)
-    const input = host.querySelector('textarea')!
+    const input = composerHandleOf(host.querySelector('.agent-input'))!
     const forged = insertReferenceAt(
       '',
       { kind: 'terminal', label: 'shell', ref: { type: 'terminal', tabId: 't' } },
@@ -326,11 +327,7 @@ it.each(['cclink', 'codexhost'] as const)(
     )
     expect(forged.status).toBe('inserted')
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-        input,
-        forged.value,
-      )
-      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }))
+      input.replaceRange(0, 0, forged.value, 'paste')
     })
     const stored =
       transport === 'cclink'
@@ -583,13 +580,13 @@ it.each([false, true])(
     try {
       await show(workspace)
       await clickSend()
-      expect(host.querySelector('textarea')!.value).toBe('')
+      expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('')
       expect(host.querySelector('.agent-messages')?.textContent).toContain('发送中 · first')
       await pasteImage()
       if (submitEarly) {
         await act(async () => {
           host
-            .querySelector('textarea')!
+            .querySelector('.agent-input')!
             .dispatchEvent(
               new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
             )
@@ -645,7 +642,7 @@ it('leaves the selected session and the next draft alone when session creation f
     store().select(ref, 'other')
     store().updateDraft('other', (d) => ({ ...d, text: 'keep me' }))
   })
-  expect(composerCommandTarget(host.querySelector('textarea'))).toMatchObject({
+  expect(composerCommandTarget(host.querySelector('.agent-input'))).toMatchObject({
     kind: 'codexhost-thread',
     workspaceKey: key,
     sessionId: 'other',
@@ -654,7 +651,7 @@ it('leaves the selected session and the next draft alone when session creation f
   expect(host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')?.disabled).toBe(false)
   await act(async () => finish())
   expect(store().workspaces[key]?.selectedSessionId).toBe('other')
-  expect(host.querySelector('textarea')?.value).toBe('keep me')
+  expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('keep me')
 })
 
 it.each([
@@ -917,7 +914,7 @@ it('isolates answers to identically numbered CCLink questions and disables offli
     },
   })
   await show(workspace)
-  expect(composerCommandTarget(host.querySelector('textarea'))).toBeUndefined()
+  expect(composerCommandTarget(host.querySelector('.agent-input'))).toBeUndefined()
   const select = () => host.querySelector<HTMLSelectElement>('.agent-question-card select')!
   await act(async () => {
     select().value = '当前项目'
@@ -997,7 +994,7 @@ it('keeps a pending CodexHost send locked across project remounts', async () => 
   await act(async () => store().updateDraft(draftKey, (d) => ({ ...d, text: 'once' })))
   await act(async () => send().click())
   const timeline = () => host.querySelector('.agent-messages')?.textContent
-  expect(host.querySelector('textarea')!.value).toBe('')
+  expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('')
   expect(timeline()).toContain('发送中 · once')
   await show({ ...ref, endpointId: 'other-machine' })
   expect(timeline()).not.toContain('发送中 · once')
@@ -1030,12 +1027,12 @@ it('keeps both drafts when creation fails after the user starts typing again', a
   await clickSend()
   await type('second')
   await act(async () => fail())
-  expect(host.querySelector('textarea')!.value).toBe('second')
+  expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('second')
   expect(store().held[draftKey].submitted?.text).toBe('first')
   await type('')
   const restore = [...host.querySelectorAll('button')].find((b) => b.textContent === '取回原稿')
   await act(async () => restore!.click())
-  expect(host.querySelector('textarea')!.value).toBe('first')
+  expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('first')
   expect(createSession).toHaveBeenCalledTimes(1)
 })
 
@@ -1096,7 +1093,7 @@ it('keeps the last edited CodexHost queue item paused until explicit resume', as
   } finally {
     unsubscribe()
   }
-  expect(host.querySelector('textarea')?.value).toBe('edit this')
+  expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('edit this')
   expect(host.querySelector('.agent-composer-queue-hint')?.textContent).toContain('加入队列后')
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click(),
@@ -1177,8 +1174,8 @@ it.each(['codexhost', 'cclink'] as const)(
       host.querySelectorAll<HTMLButtonElement>('.agent-message-queue button'),
     ).find((button) => button.textContent === '编辑')!
     await act(async () => edit.click())
-    expect(document.activeElement).toBe(host.querySelector('textarea'))
-    expect(host.querySelector('textarea')?.value).toBe(item.content)
+    expect(document.activeElement).toBe(host.querySelector('.agent-input'))
+    expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe(item.content)
   },
 )
 
@@ -1248,7 +1245,11 @@ it('shares one capability probe and retry across side and pinned chats, and canc
         </>,
       ),
     )
-    const hints = () => Array.from(host.querySelectorAll('textarea'), (node) => node.placeholder)
+    const hints = () =>
+      Array.from(
+        host.querySelectorAll('.agent-input'),
+        (node) => composerHandleOf(node)?.placeholder,
+      )
     expect(probe).toHaveBeenCalledTimes(1)
     expect(hints()).toEqual(['重试中', '重试中'])
     await act(async () => vi.advanceTimersByTimeAsync(5000))
@@ -1422,7 +1423,7 @@ async function pasteText(text: string) {
     value: { files: [], getData: (type: string) => (type === 'text/plain' ? text : '') },
   })
   await act(async () => {
-    host.querySelector('textarea')!.dispatchEvent(event)
+    host.querySelector('.agent-input')!.dispatchEvent(event)
   })
   return event.defaultPrevented
 }
@@ -1436,7 +1437,11 @@ it.each(['cclink', 'codexhost'] as const)(
       transport === 'cclink'
         ? useCclinkStore.getState().remoteAgentDrafts[remoteAgentComposerKey(workspace, null)]
         : useCodexHostSessionStore.getState().drafts['new:' + key]?.text
-    expect(await pasteText('🙂'.repeat(1999))).toBe(false)
+    expect(await pasteText('🙂'.repeat(1999))).toBe(true)
+    const field = composerHandleOf(host.querySelector('.agent-input'))!
+    expect(field.value).toBe('🙂'.repeat(1999))
+    expect(host.querySelector('.pasted-text-open')).toBeNull()
+    await act(async () => field.replaceRange(0, field.value.length, ''))
     const log = '首\n' + '日志\r\n'.repeat(40) + '尾  '
     expect(await pasteText(log)).toBe(true)
     if (transport === 'codexhost') {
@@ -1449,7 +1454,7 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(
       await pasteText('汉'.repeat(transport === 'cclink' ? 3000 : MAX_CODEXHOST_MESSAGE_LENGTH)),
     ).toBe(true)
-    expect(host.querySelector('textarea')!.value).toBe('')
+    expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('')
     expect(host.querySelectorAll('.agent-input-card .pasted-text-open')).toHaveLength(2)
     expect(host.querySelector('.agent-composer-queue-hint')?.textContent).toContain(
       transport === 'cclink' ? '8 KiB' : MAX_CODEXHOST_MESSAGE_LENGTH.toLocaleString('zh-CN'),
@@ -1504,7 +1509,7 @@ it('sends a full CodexHost text attachment alongside an image and recovers it on
   const text = '首行\n' + 'a'.repeat(66000) + '末行  '
   await pasteText(text)
   const pending = store().drafts.s
-  expect(host.querySelector('textarea')!.value).toBe('请核对')
+  expect(composerHandleOf(host.querySelector('.agent-input'))!.value).toBe('请核对')
   await clickSend()
   expect(sendMessage).toHaveBeenCalledWith({
     sessionId: 's',

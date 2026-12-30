@@ -1680,18 +1680,6 @@ describe('CodexHostSessionService', () => {
     })
     expect(client.respond).not.toHaveBeenCalled()
   })
-  it('rejects queued corrections when a fresh snapshot shows a provider that can replace the turn', async () => {
-    service.setChatEnabled(MACHINE, true)
-    await service.createSession({ ref, harness: 'codex', text: 'A' })
-    await service.readSession('th1')
-    client.chat.mockClear()
-    client.snapshot.mockResolvedValueOnce({
-      ...approvalSnapshot(),
-      thread: { modelProvider: 'codexhost', codexhostSupportsStrictSteer: true },
-    })
-    await expect(service.steer({ ...steer, sameTurnOnly: true })).rejects.toThrow('未发送队列消息')
-    expect(client.chat).not.toHaveBeenCalled()
-  })
   it('requires strict targeting on external hosts and distinguishes a confirmed replacement', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'antigravity', text: 'A' })
@@ -4726,6 +4714,15 @@ describe('CodexHostSessionService', () => {
     expect((await service.readSession('th1')).turns[0]!.interruptReason).toBeUndefined()
   })
 
+  it('distinguishes temporary unloading from an authoritative missing thread', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'x' })
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', 'thread not loaded'))
+    expect(await service.readSession('th1')).not.toHaveProperty('threadDeleted', true)
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', 'thread not found'))
+    expect(await service.readSession('th1')).toHaveProperty('threadDeleted', true)
+  })
+
   it('forgets only a confirmed removed thread in the local index', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'x' })
@@ -4867,6 +4864,63 @@ describe('CodexHostSessionService', () => {
     expect(onTurnSettled).toHaveBeenCalledExactlyOnceWith(MACHINE, [ref.path])
     expect(JSON.stringify(events)).not.toContain(connection.token)
     service.watch([])
+  })
+
+  it('adds the context window without delaying the conversation, and stops asking an older host', async () => {
+    store.upsert({
+      id: 'th1',
+      harness: 'codex',
+      workspacePath: ref.path,
+      machineId: MACHINE,
+      title: 'usage',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(controller) {
+            const hello = { type: 'hello', version: 1, cursor: { epoch: 'e1', sequence: 1 } }
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(hello) + '\n'))
+          },
+        }),
+    )
+    client.snapshot.mockImplementation(async () => ({ ...approvalSnapshot(), interactions: [] }))
+    const fallback = client.call.getMockImplementation()!
+    let usage: () => Promise<unknown> = async () => ({
+      usage: { contextUsedTokens: 64_600, contextWindowTokens: 258_400 },
+    })
+    const asked = () =>
+      client.call.mock.calls.filter(([method]) => method === 'codexhost/thread/usage/inspect')
+    client.call.mockImplementation(async (method: string) =>
+      method === 'codexhost/thread/usage/inspect' ? usage() : fallback(method),
+    )
+    service.watch([MACHINE])
+    await vi.waitFor(() => expect(service.linkDiagnostics(MACHINE).state).toBe('online'))
+    events.length = 0
+
+    const key = sessionKey({ id: 'th1', machineId: MACHINE, workspacePath: ref.path })
+    expect((await service.readSession(key)).contextUsage).toBeUndefined()
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(
+        expect.objectContaining({ sessionIds: ['th1'], contentOnly: true }),
+      ),
+    )
+    expect((await service.readSession(key)).contextUsage).toMatchObject({
+      totalTokens: 64_600,
+      percentage: 25,
+    })
+
+    usage = async () => {
+      throw new CodexHostError('incompatible', 'unsupported', { rpcCode: -32601 })
+    }
+    await vi.waitFor(async () => {
+      await service.readSession(key)
+      expect(asked().length).toBeGreaterThan(2)
+    })
+    const count = asked().length
+    await service.readSession(key)
+    expect(asked()).toHaveLength(count)
   })
 
   it('coalesces high-frequency streaming deltas into contentOnly events and flushes immediately on turn/completed', async () => {
@@ -5414,6 +5468,14 @@ describe('CodexHostSessionService', () => {
       vi.useRealTimers()
     }
     expect(service.isChatEnabled(MACHINE)).toBe(false)
+    expect(client.chat).not.toHaveBeenCalled()
+  })
+
+  it('rejects daily report draft preparation before probing a chat-disabled machine', async () => {
+    await expect(
+      service.reportingRuntime(ref, ['codex'], new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'CHAT_DISABLED' })
+    expect(client.call).not.toHaveBeenCalled()
     expect(client.chat).not.toHaveBeenCalled()
   })
 

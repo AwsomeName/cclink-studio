@@ -1,6 +1,6 @@
 import * as transport from './transport'
 import { afterEach, expect, it, vi } from 'vitest'
-import { remoteReport } from './remote'
+import { github, remoteReport } from './remote'
 import { reportPermission } from '../codexhost/codexhost-session-service'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
@@ -156,9 +156,24 @@ it.each(['2026-12-30'])(
       listMessages: () => [{ type: 'agentText', content: 'RESULT {"status":"已汇报"}' }],
     })
     const job = { action: 'run' as const, runId: 'automatic', date: '2026-12-29', config }
-    expect((await remoteReport(runtime, ref, job, signal, 'earlier')).status).toBe('已汇报')
+    const progress = vi.fn()
+    expect(
+      (await remoteReport(runtime, ref, job, signal, 'earlier', undefined, undefined, progress))
+        .status,
+    ).toBe('已汇报')
+    expect(progress.mock.calls).toEqual([[1, 4, '核对上次远端汇报回执']])
     expect(cc.createSession).not.toHaveBeenCalled()
-    expect((await remoteReport(runtime, ref, job, signal)).status).toBe('已汇报')
+    progress.mockClear()
+    expect(
+      (await remoteReport(runtime, ref, job, signal, undefined, undefined, undefined, progress))
+        .status,
+    ).toBe('已汇报')
+    expect(progress.mock.calls).toEqual([
+      [1, 4, '连接远端主机'],
+      [2, 4, '上传脚本并派发远端执行'],
+      [3, 4, '等待远端执行完成'],
+      [4, 4, '核验远端汇报回执'],
+    ])
     expect(cc.createSession).toHaveBeenCalledTimes(1)
   },
 )
@@ -298,9 +313,10 @@ it('waits through a three-second disconnect and resumes the same CodexHost sessi
     .mockResolvedValueOnce(completed(ack))
     .mockResolvedValue(completed('RESULT {"status":"昨日无新进展"}'))
   const pack = transport.payload(task)
-  const mock = vi
-    .spyOn(transport, 'payload')
-    .mockReturnValue({ ...pack, chunks: () => [{ ack, command: 'part' }] })
+  const mock = vi.spyOn(transport, 'payload').mockReturnValue({
+    ...pack,
+    chunks: () => [{ ack, command: 'part', purpose: '', remember: undefined }],
+  })
   try {
     expect((await remoteReport(runtime, codexRef, task, signal)).status).toBe('昨日无新进展')
     expect(online).toHaveBeenCalledTimes(2)
@@ -338,3 +354,163 @@ it('remembers a created session before reconciling an interrupted first turn', a
   expect(remember).toHaveBeenCalledWith('created')
   expect(createSession).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  'RESULT {"error":"first"}\nRESULT {"status":"已汇报"}\nRESULT {',
+  'RESULT {"error":"failed"}',
+  'RESULT {"status":',
+  'BLOCKED 权限不足',
+])('checks the receipt before failing %s', async (content) => {
+  api({ ...config, runId: 'run', reportDate: '2026-12-30', reportedAt: 'now' })
+  const { runtime } = host({
+    connect: async () => {},
+    getStatus: async () => ({
+      state: 'online',
+      capabilities: { file: { create: true, delete: true } },
+    }),
+    createFile: async () => ({ success: true }),
+    deleteFile: async () => ({ success: true }),
+    listMessages: () => [{ type: 'agentText', content }],
+  })
+  expect(await remoteReport(runtime, ref, task, signal)).toMatchObject({ status: '已汇报' })
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+it.each([
+  [
+    'command not found: node\nRESULT {"error":"old"}\nRESULT ' +
+      JSON.stringify({ config }) +
+      '\nRESULT {',
+    '',
+  ],
+  ['BLOCKED 文件只读', '远端汇报未返回结果：BLOCKED 文件只读'],
+  ['没有回执 token=abc123456789', '敏感信息已隐藏'],
+  ['command not found: node', '主机未安装 Node'],
+])('parses the last complete result or explains its absence %s', async (content, error) => {
+  const { runtime } = host({
+    getStatus: async () => ({
+      state: 'online',
+      capabilities: { file: { create: true, delete: true } },
+    }),
+    createFile: async () => ({ success: true }),
+    deleteFile: async () => ({ success: true }),
+    listMessages: () => [{ type: 'agentText', content }],
+  })
+  const work = remoteReport(runtime, ref, { action: 'bind', config }, signal)
+  if (error) await expect(work).rejects.toThrow(error)
+  else expect(await work).toEqual({ config })
+})
+it('preserves CCLink send errors', async () => {
+  const { runtime } = host({
+    sendAgentMessage: async () => ({ success: false, error: 'disallowed' }),
+  })
+  await expect(remoteReport(runtime, ref, { action: 'bind', config }, signal)).rejects.toThrow(
+    'disallowed',
+  )
+})
+
+it.each([
+  ['REMOTE_SERVER_OFFLINE', false, 'offline'],
+  ['REMOTE_REQUEST_TIMEOUT', false, 'transient'],
+  ['REMOTE_REQUEST_TIMEOUT', true, 'unknown'],
+  ['REMOTE_TRANSPORT_SEND_FAILED', true, 'unknown'],
+] as const)('classifies CCLink %s during send=%s', async (code, sending, kind) => {
+  const remoteError = { layer: 'transport', retryable: true, code, message: 'fixture' }
+  const { runtime, cc } = host(
+    sending
+      ? { sendAgentMessage: vi.fn(async () => ({ success: false, remoteError })) }
+      : {
+          createSession: async () => {
+            throw Object.assign(Error('fixture'), { remoteError })
+          },
+        },
+  )
+  await expect(
+    remoteReport(runtime, ref, { action: 'bind', config }, signal),
+  ).rejects.toMatchObject({ kind })
+  expect(cc.sendAgentMessage).toHaveBeenCalledTimes(Number(sending))
+})
+it('stops waiting when status ignores its signal', async () => {
+  const { runtime } = host({ getStatus: () => new Promise(() => {}) })
+  const controller = new AbortController()
+  const work = remoteReport(runtime, ref, { action: 'read' }, controller.signal)
+  controller.abort()
+  await expect(work).rejects.toMatchObject({ name: 'AbortError' })
+})
+it.each([
+  ['ORG/HUB', 'app', 2, true],
+  ['org/old', 'app', 1, true],
+  ['org/old', 'app', 2, false],
+  ['org/old', 'other', 1, false],
+] as const)(
+  'checks receipt repo %s project %s against GitHub id %i',
+  async (repo, projectId, id, ok) => {
+    const { runtime } = host()
+    const receipt = { repo, projectId, reportedAt: 'today', runId: 'run', reportDate: '2026-12-30' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.includes('/contents/')
+          ? Response.json({
+              encoding: 'base64',
+              content: Buffer.from(JSON.stringify(receipt)).toString('base64'),
+            })
+          : Response.json({ id: url.endsWith('/old') ? id : 1 }),
+      ),
+    )
+    const work = github(config, signal, false, runtime)
+    if (ok) expect(await work).toEqual(receipt)
+    else await expect(work).rejects.toThrow('格式无效')
+    if (projectId !== 'app' || repo === 'ORG/HUB') expect(fetch).toHaveBeenCalledTimes(1)
+  },
+)
+it('distinguishes invalid receipt from inaccessible GitHub', async () => {
+  api({ bad: true })
+  await expect(remoteReport(host().runtime, ref, task, signal, 's')).rejects.toThrow(
+    '结果待核对：汇报记录格式无效',
+  )
+})
+it('does not redispatch even when an unconfirmed CCLink session is no longer listed', async () => {
+  api({ ...config, runId: 'other', reportDate: '2026-12-30', reportedAt: 'now' })
+  const { runtime, cc } = host()
+  await expect(
+    remoteReport(runtime, ref, { ...task, verifyOnly: true }, signal, 's'),
+  ).rejects.toThrow('结果待核对')
+  expect(cc.createSession).not.toHaveBeenCalled()
+  expect(cc.sendAgentMessage).not.toHaveBeenCalled()
+})
+
+it.each([true, false])(
+  'accepts a rename only at the pinned GitHub repository endpoint (%s)',
+  async (safe) => {
+    const { runtime } = host()
+    const receipt = {
+      ...config,
+      repo: 'org/old',
+      runId: 'run',
+      reportedAt: 'now',
+      reportDate: '2026-12-30',
+    }
+    const api = vi.fn(async (url: string) => {
+      if (url.includes('/contents/'))
+        return Response.json({
+          encoding: 'base64',
+          content: Buffer.from(JSON.stringify(receipt)).toString('base64'),
+        })
+      if (url.endsWith('/old'))
+        return new Response(null, {
+          status: 301,
+          headers: {
+            location: 'https://' + (safe ? 'api.github.com' : 'other.invalid') + '/repositories/12',
+          },
+        })
+      return Response.json({ id: 12 })
+    })
+    vi.stubGlobal('fetch', api)
+    if (safe) expect(await github(config, signal, false, runtime)).toEqual(receipt)
+    else {
+      const { githubTransport } = await import('../workspace/project-hub-github')
+      await expect(githubTransport('fixture', signal)('repos/org/old')).rejects.toThrow('301')
+    }
+    expect(api.mock.calls.some(([url]) => url.includes('other.invalid'))).toBe(false)
+  },
+)

@@ -68,6 +68,7 @@ async function computer(home: string, name: string) {
     verifyLocalIdentity: async () => undefined,
     getFixedSpaces: () => ({ personal: { workspacePath: root, diaryRootConfirmed: true } }),
     getSnapshot: async () => ({ sections }),
+    getWorkbenchSnapshot: async () => ({ sections }),
     setSection: async (_path: string, key: string, value: unknown) => {
       sections[key] = value
     },

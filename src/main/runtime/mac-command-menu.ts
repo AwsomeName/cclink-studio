@@ -1,3 +1,4 @@
+import { editHistory } from '../runtime/composer-edit'
 import {
   Menu,
   MenuItem,
@@ -27,6 +28,17 @@ export function installMacCommandMenu(win: BrowserWindow): (keys: MenuKeys) => v
     // A native selectAll accelerator would bypass the rich editor's selection steps.
     const edit = new MenuItem({ role: 'editMenu' })
     const editItems = edit.submenu?.items.map((entry): MenuItemConstructorOptions => {
+      const role = entry.role?.toLowerCase()
+      if (role === 'undo' || role === 'redo')
+        return {
+          label: entry.label + (role === 'undo' ? '　⌘Z' : '　⇧⌘Z'),
+          click: () => {
+            if (win.isDestroyed() || !win.isFocused()) return
+            const focused = webContents.getFocusedWebContents()
+            if (focused === win.webContents) editHistory(focused, role)
+            else focused?.[role]()
+          },
+        }
       if (entry.role?.toLowerCase() === 'selectall') {
         return {
           label: '全选　⌘A',

@@ -176,6 +176,25 @@ describe('update installation work protection', () => {
     )
   })
 
+  it('reports what failed, and does not call a timeout unsaved work', async () => {
+    const runtime = createRuntimeState(false)
+    const requestFlush = vi.fn(async () => 'failed')
+    runtime.rendererWorkspaceStateFlush = { requestFlush, failureDetail: '没存上的是：A' } as never
+    const lifecycle = createUpdateInstallLifecycle(runtime)
+    await expect(lifecycle.flush()).rejects.toMatchObject({ detail: '没存上的是：A' })
+    expect(requestFlush).toHaveBeenLastCalledWith(false, undefined)
+    requestFlush.mockResolvedValue('timeout')
+    await expect(lifecycle.flush({ patient: true })).rejects.toMatchObject({
+      detail: expect.stringContaining('不代表有内容没保存'),
+    })
+    expect(requestFlush).toHaveBeenLastCalledWith(false, 30_000)
+    requestFlush.mockResolvedValue('flushed')
+    runtime.mediaAssetService = { flush: async () => Promise.reject(Error('只读磁盘')) } as never
+    await expect(lifecycle.flush()).rejects.toMatchObject({
+      detail: '没存上的是：媒体素材。原因：只读磁盘。',
+    })
+  })
+
   it('drains predictions before collecting installation impacts and fails closed on timeout', async () => {
     const runtime = createRuntimeState(false)
     const state = new AgentRuntimeStateStore()

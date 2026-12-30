@@ -1489,6 +1489,37 @@ input:focus {
   background: var(--text-accent);
 }
 
+/* 已点击、目标还没显示：保持可见反馈，避免误以为没点中 */
+.project-strip-item.pending {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  cursor: progress;
+}
+
+.project-strip-item.pending::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  left: 8px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--text-accent);
+  animation: project-strip-pending 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes project-strip-pending {
+  from {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-strip-item.pending::after {
+    animation: none;
+  }
+}
+
 .project-strip-item.dragging {
   opacity: 0.4;
 }
@@ -9409,7 +9440,7 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 .agent-panel .agent-composer-wrap.resized .agent-composer-entry {
-  /* Reserve controls and attachments while long drafts scroll inside the textarea. */
+  /* Reserve controls and attachments while long drafts scroll inside the editor. */
   contain: size;
   min-height: 64px;
 }
@@ -9573,7 +9604,6 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   padding: 11px 38px 5px 13px;
   font-size: 13px;
   line-height: 1.4;
-  resize: none;
   min-height: 56px;
   max-height: 120px;
   background: transparent;
@@ -9587,7 +9617,7 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   box-shadow: none;
 }
 
-.agent-input::placeholder {
+.agent-input[data-empty='true']::before {
   color: var(--text-secondary);
   opacity: 0.5;
 }
@@ -15390,4 +15420,52 @@ h6.file-preview-office-heading {
   margin: 0;
   padding-left: 18px;
   color: var(--text-secondary);
+}
+
+.app-topbar-right .app-topbar-voice {
+  margin-left: 4px;
+  height: 24px;
+  border-radius: 6px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--titlebar-well);
+  border-color: var(--border-subtle);
+}
+.app-topbar-right .app-topbar-voice.active,
+.voice-bar-options button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--text-accent) 18%, transparent);
+  color: var(--text-active);
+  border-color: color-mix(in srgb, var(--titlebar-accent) 45%, transparent);
+}
+.app-topbar-right .app-topbar-voice.muted-mode {
+  background: var(--bg-active);
+  color: var(--titlebar-label);
+}
+.status-voice-bar.active {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.voice-bar-options {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.voice-bar-options button {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 0;
+  cursor: pointer;
+}
+.voice-bar-options button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.voice-bar-options button:focus-visible {
+  outline: 1px solid var(--titlebar-accent);
+  outline-offset: -2px;
 }

@@ -37,11 +37,13 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/features/agent-conversations/pasted-text-cards.tsx',
   'src/renderer/src/features/agent-conversations/project-sessions-dock.tsx',
   'src/renderer/src/features/agent-conversations/session-sidebar-primitives.tsx',
+  'src/renderer/src/features/voice-bar/VoiceBarTopbarEntry.tsx',
   'src/renderer/src/features/context-actions/app-development-context-surface.ts',
   'src/renderer/src/features/context-actions/use-conversation-selection-menu.ts',
   'src/renderer/src/features/context-actions/use-register-context-actions.ts',
-  'src/renderer/src/features/hosting/FrontendPages.tsx',
+  'src/renderer/src/features/hosting/PageRow.tsx',
   'src/renderer/src/features/local-browse/FolderBrowserTab.tsx',
+  'src/renderer/src/features/media-production/video-file-actions.tsx',
   // Portaled view controls only stop propagation to the Workbench Tab menu.
   'src/renderer/src/features/remote-desktop/desktop-controls.tsx',
 ])

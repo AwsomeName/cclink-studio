@@ -1,3 +1,5 @@
+import { CompanyGitOptions, useCompanyGit } from '../company-workspace/CompanyGit'
+import { ignoreCompanyData, type CompanyGitPolicy } from '@shared/company-workspace/company-git'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CompanySpaceCandidate } from '@shared/ipc/workspace-state'
@@ -19,6 +21,18 @@ export function CompanySpaceDialog({
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const [candidates, setCandidates] = useState<CompanySpaceCandidate[]>([])
   const [selected, setSelected] = useState('')
+  const git = useCompanyGit(request && selected !== '__new__' ? selected : '')
+  const [choice, setChoice] = useState<CompanyGitPolicy>()
+  const status = git?.status
+  const gitPolicy = status
+    ? (choice ??
+      (status.managed ? status.ignored : status.projectSyncEnabled ? undefined : ignoreCompanyData))
+    : undefined
+  const [retryGit, setRetryGit] = useState(false)
+  useEffect(() => {
+    setChoice(undefined)
+    setRetryGit(false)
+  }, [request, selected])
   const [name, setName] = useState('我的公司')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -48,7 +62,14 @@ export function CompanySpaceDialog({
         if (disposed) return
         setCandidates(items)
         const usable = items.filter((item) => item.state === 'company')
-        if (usable.length === 1) setSelected(usable[0].workspacePath)
+        const bound = usable.find(
+          (item) =>
+            item.workspacePath ===
+            (request.preferredPath ??
+              useFixedSpacesStore.getState().spaces?.company?.workspacePath),
+        )
+        if (bound) setSelected(bound.workspacePath)
+        else if (usable.length === 1) setSelected(usable[0].workspacePath)
         else if (items.length === 0 && !useFixedSpacesStore.getState().spaces?.company)
           setSelected('__new__')
       })
@@ -72,7 +93,7 @@ export function CompanySpaceDialog({
     candidate?.projectId && candidate.projectId === spaces?.personal?.projectId,
   )
   const changingCompany = Boolean(
-    spaces?.company && candidate?.projectId !== spaces.company.projectId,
+    !retryGit && spaces?.company && candidate?.projectId !== spaces.company.projectId,
   )
   const needsConfirmation = changingCompany
   const activate = async (): Promise<void> => {
@@ -93,11 +114,22 @@ export function CompanySpaceDialog({
       }
       if (!isWorkspaceRuntimeTransitionCurrent(request.generation))
         throw new Error('工作空间已切换，请关闭此面板后重新进入我的公司')
-      const next = await window.cclinkStudio.workspaceState.connectCompanySpace({
+      const { gitError, ...next } = await window.cclinkStudio.workspaceState.connectCompanySpace({
+        ...(gitPolicy &&
+        (status?.managed || !status?.projectSyncEnabled || Object.values(gitPolicy).some(Boolean))
+          ? { gitPolicy }
+          : {}),
         ...(selected && selected !== '__new__' ? { workspacePath: selected } : {}),
         ...(candidate?.state !== 'company' ? { initializeName: name.trim() } : {}),
       })
       useFixedSpacesStore.setState({ spaces: next })
+      if (gitError) {
+        setChoice(gitPolicy)
+        setRetryGit(true)
+        setError(gitError)
+        return
+      }
+      setRetryGit(false)
       setActivationPending(true)
       if (isWorkspaceRuntimeTransitionCurrent(request.generation)) await activate()
       else if (useFixedSpacesStore.getState().setup === request)
@@ -240,6 +272,19 @@ export function CompanySpaceDialog({
             />
           </label>
         )}
+        {selected &&
+          candidate?.state !== 'unavailable' &&
+          (git?.error ? (
+            <p role="alert">{git.error}</p>
+          ) : (
+            <CompanyGitOptions
+              key={selected + String(git?.status?.managed)}
+              status={selected === '__new__' ? null : git?.status}
+              policy={gitPolicy}
+              disabled={busy || activationPending || (!git && selected !== '__new__')}
+              onChange={setChoice}
+            />
+          ))}
         <p>“我的空间”使用独立目录；旧目录中混有个人资料时，本次保留整个目录，不自动拆分。</p>
         {replacingPersonal && (
           <p className="fixed-space-error" role="alert">
@@ -284,6 +329,7 @@ export function CompanySpaceDialog({
               loading ||
               (!activationPending &&
                 (!selected ||
+                  (selected !== '__new__' && (!git || !!git.error)) ||
                   replacingPersonal ||
                   (needsConfirmation && !confirmed) ||
                   candidate?.state === 'unavailable' ||
@@ -295,13 +341,15 @@ export function CompanySpaceDialog({
               ? '正在连接…'
               : activationPending
                 ? '重试进入公司'
-                : candidate?.state === 'company'
-                  ? '使用这份公司资料'
-                  : selected === '__new__'
-                    ? '启用新公司'
-                    : candidate?.state === 'empty'
-                      ? '在原目录启用公司'
-                      : '选择公司资料'}
+                : retryGit
+                  ? '重试 Git 隔离'
+                  : candidate?.state === 'company'
+                    ? '使用这份公司资料'
+                    : selected === '__new__'
+                      ? '启用新公司'
+                      : candidate?.state === 'empty'
+                        ? '在原目录启用公司'
+                        : '选择公司资料'}
           </button>
         </footer>
       </div>

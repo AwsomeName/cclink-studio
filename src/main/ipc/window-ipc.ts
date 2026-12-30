@@ -11,6 +11,7 @@
 
 import { app, nativeImage, nativeTheme, type BrowserWindow } from 'electron'
 import { isLocalSiteContents } from '../browser/local-site'
+import { isNativeOverlay } from '../workbench/native-overlay'
 import { captureWindowPixels } from '../workbench/window-composite'
 import type { WindowRecorder } from '../recording/window-recorder'
 import { windowIpc, type MenuKeys } from '../../shared/ipc/window'
@@ -147,10 +148,14 @@ export function registerWindowIpc(
       const bottom = Math.floor((rect.y + rect.height) * zoom)
       if (right > width || bottom > height || right <= x || bottom <= y) return null
       try {
-        const { output, size } = await captureWindowPixels(mainWindow, {
-          region: { x, y, width: right - x, height: bottom - y },
-          canCapture: (contents) => !isLocalSiteContents(contents),
-        })
+        const { output, size } = await captureWindowPixels(
+          mainWindow,
+          {
+            region: { x, y, width: right - x, height: bottom - y },
+            canCapture: (contents) => !isLocalSiteContents(contents),
+          },
+          (view) => isNativeOverlay(mainWindow, view),
+        )
         if (!foreground() || event.sender.isDestroyed() || event.sender.getZoomFactor() !== zoom)
           return null
         return nativeImage.createFromBitmap(output, size).toDataURL()

@@ -77,7 +77,7 @@ const prompts = async () => s.app.evaluate(() => global.prompts)
 const active = (path) =>
   p.locator('.project-strip-item[data-project-path="' + path + '"][aria-current=page]').first()
 const edit = async (text) => {
-  const e = p.locator('.ProseMirror:visible').last()
+  const e = p.locator('.tiptap.ProseMirror:visible').last()
   await e.focus()
   await p.keyboard.press('Meta+End')
   await p.keyboard.insertText(text)
@@ -106,7 +106,7 @@ async function verifyEditorRecovery() {
     await tab(name).click({ button: 'right' })
     await p.getByRole('menuitem', { name: /另存为/ }).click()
   }
-  const editor = (text) => p.locator('.ProseMirror:visible').filter({ hasText: text })
+  const editor = (text) => p.locator('.tiptap.ProseMirror:visible').filter({ hasText: text })
   const expectCancel = async (path, text) => {
     const before = (await prompts()).length
     const disk = await readFile(path, 'utf8')
@@ -244,7 +244,7 @@ async function verifyLinkRetry() {
   await p.getByRole('button', { name: '打开系统设置' }).waitFor()
   await chmod(blocked, 0o700)
   await p.getByRole('button', { name: '重试', exact: true }).click()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'RETRY' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'RETRY' }).waitFor()
   console.log('PASS initial keyboard focus, EACCES link and retry')
   await p.keyboard.press('Meta+w')
   await tab('Links').click()
@@ -425,9 +425,9 @@ try {
   assert.equal(await readFile(file, 'utf8'), 'MEETING')
   await tab('Downloads').click()
   await row('alias.md').dblclick()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'CANCEL' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'CANCEL' }).waitFor()
   await picker(alias, 'Meta+o')
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'CANCEL' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'CANCEL' }).waitFor()
   assert.equal(await tab('alias.md').count(), 0)
   assert.equal(await p.locator('[data-workbench-tab-id]').filter({ hasText: 'note.md' }).count(), 1)
   console.log('PASS file link and picker preserve dirty content')
@@ -462,11 +462,11 @@ try {
   const tree = p.locator('.file-tree-name').getByText('inside.md', { exact: true })
   if (!(await tree.isVisible())) await selectCapability(p, '文件')
   await p.locator('.file-tree-name').getByText('inside-link.md', { exact: true }).dblclick()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   assert.equal(await tab('inside-link.md').count(), 0)
   console.log('PASS project tree follows internal file alias into existing tab')
   await tree.click()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   await picker(a)
   await row('inside.md').click({ button: 'right' })
   await p.getByRole('menuitem', { name: /添加到 Agent 上下文/ }).click()
@@ -476,7 +476,7 @@ try {
     .waitFor()
   console.log('PASS explicit project file attachment without sending')
   await row('inside.md').dblclick()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   assert.equal(
     await p.locator('[data-workbench-tab-id]').filter({ hasText: 'inside.md' }).count(),
     1,
@@ -503,7 +503,7 @@ try {
   await active(a).waitFor()
   await bar().getByRole('button', { name: '切换到「Second」' }).click()
   await active(sub).waitFor()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'ANOTHER PROJECT' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'ANOTHER PROJECT' }).waitFor()
   assert.equal(await bar().count(), 0)
   await p
     .locator('.project-strip-item[data-project-path="' + a + '"]')
@@ -514,7 +514,7 @@ try {
   console.log('PASS switch to matched project only on request')
   // The child is still part of A until the user registers Nested.
   await picker(nestedNote, 'Meta+o')
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'CHILD' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'CHILD' }).waitFor()
   assert.equal(await bar().count(), 0)
   await picker(nested)
   await row('child.md').waitFor()
@@ -523,7 +523,7 @@ try {
   await active(nested).waitFor()
   const beforeChildSave = (await prompts()).length
   await picker(nestedNote, 'Meta+o')
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'CHILD' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'CHILD' }).waitFor()
   assert.equal(await bar().count(), 0)
   await edit('OWNER')
   await check(
@@ -578,7 +578,7 @@ try {
         await active(path).waitFor()
       }
       await tab('child.md').click()
-      await p.locator('.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
+      await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
       await picker(nestedNote, 'Meta+o')
       await check(
         async () =>
@@ -586,7 +586,7 @@ try {
           1,
         'nested tab deduplication',
       )
-      await p.locator('.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
+      await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
       // Simulate interruption in this isolated profile after the dirty snapshot has landed.
       // A normal quit would explicitly ask the user to save or discard the draft.
       const closed = s.app.waitForEvent('close')
@@ -597,7 +597,7 @@ try {
       await launch()
       await active(a).waitFor()
       await tab('child.md').click()
-      await p.locator('.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
+      await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
       await bar().getByRole('button', { name: '切换到「Nested」' }).waitFor()
       assert.equal(await readFile(nestedNote, 'utf8'), originalChild)
       console.log(
@@ -610,7 +610,7 @@ try {
   await picker(changed, 'Meta+o')
   await tab('changed.ts').waitFor()
   await picker(recovery, 'Meta+o')
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'RECOVERY' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'RECOVERY' }).waitFor()
   await edit('KEEP-DRAFT')
   await check(
     async () => (await readFile(state, 'utf8')).includes('KEEP-DRAFT'),
@@ -624,7 +624,7 @@ try {
     async () => (await prompts()).some((item) => item.title === '退出 Studio'),
     'quit confirmation',
   )
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'KEEP-DRAFT' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'KEEP-DRAFT' }).waitFor()
   await rm(recovery)
   await p
     .locator('.project-strip-item[data-project-path="' + sub + '"]')
@@ -641,7 +641,7 @@ try {
   assert.ok((await p.locator('textarea[readonly]').first().inputValue()).includes('KEEP-DRAFT'))
   await writeFile(recovery, 'RECOVERY')
   await p.getByRole('button', { name: '重试', exact: true }).click()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'KEEP-DRAFT' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'KEEP-DRAFT' }).waitFor()
   await p.keyboard.press('Meta+w')
   await tab('recover.md').waitFor({ state: 'detached' })
   console.log('PASS quit cancellation, missing draft and retry')
@@ -666,7 +666,7 @@ try {
   await p.evaluate(() => {
     delete navigator.clipboard.writeText
   })
-  await row('note.md').dragTo(p.locator('textarea.agent-input:visible').first())
+  await row('note.md').dragTo(p.locator('.agent-input:visible').first())
   await check(
     async () => (await prompts()).some((item) => item.title === '附加本机文件'),
     'explicit Agent drop confirmation',
@@ -683,11 +683,11 @@ try {
   const [tx, ty] = await point(tab('note.md'))
   await p.mouse.move(tx, ty + 65, { steps: 8 })
   await p.mouse.move(tx, ty, { steps: 8 })
-  const target = p.locator('.ProseMirror:visible').last()
+  const target = p.locator('.tiptap.ProseMirror:visible').last()
   await target.waitFor()
   await p.mouse.move(...(await point(target.locator('p').first())), { steps: 12 })
   await p.mouse.up()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'test.pdf' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'test.pdf' }).waitFor()
   await p.keyboard.press('Meta+z')
   console.log('PASS Markdown drop via editor tab')
   await picker(join(formats, 'test.kicad_pro'), 'Meta+o')
@@ -733,7 +733,7 @@ try {
     const path = join(formats, name + '.md')
     await writeFile(path, 'ON DISK')
     await picker(path, 'Meta+o')
-    await p.locator('.ProseMirror:visible').filter({ hasText: 'ON DISK' }).waitFor()
+    await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'ON DISK' }).waitFor()
     await edit('QUIT-' + name)
     await check(
       async () => (await prompts()).some((item) => item.detail?.includes(path)),
@@ -774,7 +774,7 @@ try {
   await center()
   await picker(file, 'Meta+o')
   await bar().waitFor()
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
   console.log('PASS open file and folder over center chat')
   const copy = join(a, 'copied.md')
   await s.app.evaluate(({ dialog }, filePath) => {
@@ -785,7 +785,7 @@ try {
   await tab('copied.md').waitFor()
   assert.equal(await bar().count(), 0)
   await picker(copy, 'Meta+o')
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
   const beforeCopySave = (await prompts()).length
   await edit('COPIED')
   await check(
@@ -800,7 +800,7 @@ try {
   await p.locator('.project-strip-remote-item .project-strip-item').first().click()
   await p.locator('.project-strip-remote-item .project-strip-item.active').first().waitFor()
   await picker(file, 'Meta+o')
-  await p.locator('.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
+  await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
   await picker(downloads)
   await row('note.md').waitFor()
   await p.locator('.folder-browser-local').filter({ hasText: '未上传到远程主机' }).waitFor()
@@ -834,7 +834,10 @@ try {
     await row(name).dblclick()
     if (name === 'short.work.md')
       await bar().getByText('以普通 Markdown 打开', { exact: false }).waitFor()
-    await p.locator('.ProseMirror:visible').filter({ hasText: 'EXTERNAL DOCUMENT' }).waitFor()
+    await p
+      .locator('.tiptap.ProseMirror:visible')
+      .filter({ hasText: 'EXTERNAL DOCUMENT' })
+      .waitFor()
     await tab('Formats').click()
   }
   for (const [name, reason] of [

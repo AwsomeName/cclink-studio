@@ -39,6 +39,7 @@ function resetSidebarWidth() {
 
 const ACTIVITY_LABELS: Record<string, string> = {
   'workspace-home': '项目首页',
+  'company-dashboards': '固定看板',
   'company-workspace': '公司经营',
   'company-accounts': '公司账目',
   cclink: 'CCLink 远程',

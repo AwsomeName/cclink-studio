@@ -32,6 +32,7 @@ export interface MediaRenderTask {
   projectId: string
   projectRevision: number
   versionId?: string
+  versionLabel?: string
   status: MediaRenderTaskStatus
   step: MediaRenderStep
   progress: number

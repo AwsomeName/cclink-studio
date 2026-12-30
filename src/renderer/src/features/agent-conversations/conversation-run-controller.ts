@@ -1,4 +1,6 @@
-import { plainMessage } from '@shared/message-parts'
+import { checkReference } from './reference-source'
+import { inlineTerminalGrants } from '../agent-composer/inline-terminal-grants'
+import { parseMessageParts, plainMessage } from '@shared/message-parts'
 import { boundMessage, boundTabSendBlock } from './bound-tab-context'
 import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
@@ -28,6 +30,9 @@ import type { AgentRunConfigurationReceipt } from '@shared/agent-conversation'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import {
   buildAgentSendPayload,
+  splitInlineReferences,
+  referenceLimit,
+  legacyLimit,
   isMessageFile,
   isTransientMount,
   resolveAgentMessageText,
@@ -96,6 +101,7 @@ interface ConversationRunStore {
     reference?: QueuedAgentMessage['reference'],
   ) => string | null
   removeQueuedMessage: ReturnType<typeof useAgentStore.getState>['removeQueuedMessage']
+  editQueuedMessage?: (id: string, conversationId: string) => boolean
   restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: ReturnType<typeof useAgentStore.getState>['restoreFailedMessage']
@@ -274,6 +280,13 @@ export function createConversationRunController({
         : resolved
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
+    const inline = splitInlineReferences(text)
+    const invalid = conversation.mountedResources.some((r) => r.detail === legacyLimit)
+      ? legacyLimit
+      : referenceLimit(text, conversation.mountedResources, conversationWorkspaceKey(conversation))
+    if (invalid) return { status: 'failed', error: invalid }
+    if (textOnly && inline.resources.length)
+      return { status: 'failed', error: '调研回合只接受文本资料' }
     const files = conversation.mountedResources.filter(isMessageFile)
     const productNodes = conversation.mountedResources.filter((r) => r.kind === 'product-node')
     const project = conversation.runtime.workspaceRef
@@ -322,7 +335,7 @@ export function createConversationRunController({
     const workspaceActive = () =>
       !isWorkspaceStateRestoring() && workspaceRefKey(currentTabWorkspace()) === workspaceKey
     const initial: PendingMessageResources = { mountedResources: conversation.mountedResources }
-    const hasPage = Boolean(browserTarget(initial.mountedResources))
+    const hasPage = Boolean(browserTarget([...initial.mountedResources, ...inline.resources]))
     if (hasPage && !workspaceActive())
       return { status: 'failed', error: '工作空间已切换，请返回原工作空间核对网页后再发送' }
     const pruneClosed = (snapshot: typeof initial) => {
@@ -535,17 +548,21 @@ export function createConversationRunController({
 
     // Interrupt the wait as well as the eventual send. A slow file check or image
     // save may finish after a retry has already begun and must not touch it.
+    let cancelled = false
     const stopped = new Promise<null>((resolve) => {
-      if (!files.length && !images.length) return
+      if (!files.length && !images.length && !inline.resources.length) return
       pendingSends.set(conversationId, {
         runId,
         stop: () => {
+          cancelled = true
           restoreDraft(undefined, true)
           store.cancelStreaming(conversationId, 'cancelled', runId, unsent)
           resolve(null)
         },
       })
     })
+    let releaseTerminal: (() => Promise<void>) | undefined
+    let invalidLiveSource = false
     try {
       for (const file of files) {
         const path = file.ref.path
@@ -583,11 +600,61 @@ export function createConversationRunController({
         throw Error('工作空间已切换，未发送文件')
       if (hasPage && !workspaceActive())
         throw new Error('工作空间已切换，消息未发送，请返回原工作空间核对网页')
+      invalidLiveSource = true
+      for (const item of parseMessageParts(text).refs) {
+        if (item.ref.selectedText || item.kind === 'terminal') continue
+        const reason = await Promise.race([checkReference(item), stopped])
+        if (cancelled) return { status: 'ignored', reason: 'aborting' }
+        if (reason) throw Error(reason)
+        const stale = settledResult('preparing')
+        if (stale) return stale
+      }
+      if (hasPage && pruneClosed({ mountedResources: inline.resources }).browserTargetLost)
+        throw Error('目标网页已关闭，请重新选择')
+      const active = () => {
+        const chat = getStore().conversations[conversationId]
+        return (
+          !cancelled &&
+          chat?.activeRunId === runId &&
+          chat.runStatus !== 'cancelling' &&
+          !chat.archivedAt
+        )
+      }
+      if (inline.resources.some((r) => r.kind === 'terminal' && !r.ref.selectedText)) {
+        const granting = inlineTerminalGrants(
+          text,
+          conversationId,
+          conversationId,
+          draft.mountedResources,
+          active,
+        )
+        // The grant can settle in the same microtask turn as stop. Release
+        // even when the caller has already left the race.
+        const access = await Promise.race([granting, stopped])
+        if (!access || cancelled) {
+          void granting.then(
+            (late) => late.release(),
+            () => {},
+          )
+          return { status: 'ignored', reason: 'aborting' }
+        }
+        releaseTerminal = access.release
+        access.watch(useAgentStore.subscribe)
+        for (const item of inline.resources) {
+          const grant = access.grants.get(item.id)
+          if (grant) item.ref = { ...item.ref, terminalMount: grant }
+        }
+        if (!active()) {
+          await access.release()
+          throw Error('当前任务已停止')
+        }
+      }
+      invalidLiveSource = false
       const payload = buildAgentSendPayload(
-        text,
+        inline.message,
         {
           ...sendSnapshot,
-          mountedResources: draft.mountedResources,
+          mountedResources: [...draft.mountedResources, ...inline.resources],
           pendingImages: images,
         },
         runId,
@@ -598,7 +665,7 @@ export function createConversationRunController({
         delete payload.reviewContext
       }
       if (resume) payload.resendOf = resume.resendOf
-      payload.message = withMessageReference(prompt, reference)
+      payload.message = withMessageReference(splitInlineReferences(prompt).message, reference)
       if (textOnly) payload.toolAccess = 'none'
       // Main checks quota retries against the exact original prompt. Keep only this run in memory.
       const handoff = getStore().conversations[conversationId]?.handoff
@@ -615,6 +682,7 @@ export function createConversationRunController({
       // Codex may keep the IPC call open until the entire turn finishes.
       pendingSends.set(conversationId, { runId, selectedId: selected ? queued?.id : undefined })
       const result = await agentApi.sendMessage(conversationId, payload)
+      if (!result.success) await releaseTerminal?.()
       const stale = settledResult(result.success ? 'accepted' : 'rejected', result.error)
       if (delegationResume) {
         const receipt = result.configurationReceipt
@@ -706,6 +774,7 @@ export function createConversationRunController({
       }
       return { status: 'accepted', runId }
     } catch (cause) {
+      await releaseTerminal?.()
       const stale = settledResult('rejected', errorMessage(cause))
       if (stale && delegationResume)
         return { status: 'failed', reason: 'unknown', error: errorMessage(cause), runId }
@@ -716,6 +785,8 @@ export function createConversationRunController({
       if (unsent && (!pending || 'stop' in pending || pending.runId !== runId))
         store.cancelStreaming(conversationId, 'error', runId, unsent)
       else store.cancelStreaming(conversationId, 'error', runId)
+      if (invalidLiveSource && queued && !selected)
+        store.editQueuedMessage?.(queued.id, conversationId)
       store.addSystemMessage(`发送失败: ${error}`, conversationId)
       store.setBackendState('error', conversationId)
       return {

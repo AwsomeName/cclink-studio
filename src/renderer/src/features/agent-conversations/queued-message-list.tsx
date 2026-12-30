@@ -13,6 +13,7 @@ export interface QueueFacts {
   dispatchId?: string | null
   sendNow?: {
     reason(id: string): string | null
+    mayStop?(id: string): boolean
     send(id: string): void
   }
   reply?: { canReply(id: string): boolean; onReply(id: string): void }
@@ -98,7 +99,12 @@ export function QueuedMessageList({
                     type="button"
                     className="agent-queue-send-now"
                     disabled={Boolean(reason)}
-                    title={reason || '只发送这一条，其他消息保持原顺序和暂停状态'}
+                    title={
+                      reason ||
+                      (model.sendNow.mayStop?.(item.id)
+                        ? '立即发送这一条，可能会停止当前任务，其他消息保留并暂停'
+                        : '只发送这一条，其他消息保持原顺序和暂停状态')
+                    }
                     onClick={() => model.sendNow?.send(item.id)}
                   >
                     <IconSend size={14} />

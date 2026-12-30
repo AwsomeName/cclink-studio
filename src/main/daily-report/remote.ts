@@ -3,7 +3,17 @@ import { cliEnvironment } from '../workspace/project-hub-cli'
 import { createHash } from 'node:crypto'
 import { hostOrder } from '../../shared/runtime-order'
 import { githubTransport } from '../workspace/project-hub-github'
-import { nodePath, payload, uploadCache, uploadTerminal, sendPart, cleanupCache } from './transport'
+import { diagnostic, ReportFailure, withSignal } from './diagnostic'
+import {
+  terminalOrigin,
+  missingResult,
+  nodePath,
+  payload,
+  uploadCache,
+  uploadTerminal,
+  sendPart,
+  cleanupCache,
+} from './transport'
 export { instructions } from './transport'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
@@ -13,9 +23,45 @@ import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { sessionKey } from '../codexhost/codexhost-session-key'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
-import { type Job, type RegisteredProject, type Result } from './host'
+import {
+  sameRepository,
+  type Job,
+  type RegisteredProject,
+  type ReportProgress,
+  type Result,
+} from './host'
 
-const pending = '结果待核对：本机无法访问 GitHub 核验回执，请连接 GitHub'
+function ccFailure(error: unknown, sending: boolean): never {
+  const { remoteError: reason, error: detail } = (error ?? {}) as {
+    remoteError?: import('../../shared/remote-error').RemoteError
+    error?: string
+  }
+  const code = reason?.code ?? ''
+  if (/OFFLINE|TRANSPORT_UNAVAILABLE|DISCONNECTED/.test(code)) throw new ReportFailure('offline')
+  if (
+    sending &&
+    (/DELIVERY_UNKNOWN|HANDOFF_UNKNOWN|TIMEOUT|TRANSPORT_SEND_FAILED/.test(code) ||
+      (reason?.layer === 'transport' && reason.retryable))
+  )
+    throw new ReportFailure('unknown', '远端消息送达状态未知 ' + code)
+  if (reason?.retryable || (reason?.layer === 'transport' && code.includes('TIMEOUT')))
+    throw new ReportFailure('transient', code)
+  throw Error(
+    (sending ? '远端汇报消息发送失败：' : '远端汇报会话创建失败：') +
+      diagnostic(detail ?? reason?.message ?? error),
+  )
+}
+function receiptFailure(e: Error) {
+  const reason =
+    e.message === 'not-found'
+      ? '等待本次汇报回执更新'
+      : e.message.startsWith('网络')
+        ? '本机无法访问 GitHub 核验回执，网络暂时不可用'
+        : e.message.startsWith('汇报记录')
+          ? e.message
+          : '本机无法访问 GitHub 核验回执，请检查 GitHub 登录与仓库读取权限'
+  return Error('结果待核对：' + reason)
+}
 async function contents(
   runtime: CclinkStudioRuntimeState | undefined,
   repo: string,
@@ -29,13 +75,14 @@ async function contents(
   } catch {
     /* Fall back to the active CLI account. */
   }
-  const url = 'repos/' + repo + '/contents/' + path
+  const url = 'repos/' + repo + (path ? '/contents/' + path : '')
   if (token) {
     try {
       const response = (await githubTransport(token, signal)(url)) as {
         content?: string
         encoding?: string
       }
+      if (!path) return Buffer.from(JSON.stringify(response))
       if (response.encoding === 'base64' && typeof response.content === 'string')
         return Buffer.from(response.content, 'base64')
     } catch (e) {
@@ -118,16 +165,26 @@ export async function github(
       signal,
     )
   const data = await get('latest.json')
-  if (data.length > 32000 || hasActualDocumentSecret(data.toString())) throw Error()
-  const last = JSON.parse(data.toString())
+  const invalid = Error('汇报记录格式无效，请检查 latest.json')
+  if (data.length > 32000 || hasActualDocumentSecret(data.toString())) throw invalid
+  let last
+  try {
+    last = JSON.parse(data.toString())
+  } catch {
+    throw invalid
+  }
   if (
+    !last ||
     typeof last.runId !== 'string' ||
+    !last.runId ||
     typeof last.reportedAt !== 'string' ||
-    last.repo !== repo ||
     last.projectId !== projectId ||
-    !/^\d{4}-\d\d-\d\d$/.test(last.reportDate)
+    !/^\d{4}-\d\d-\d\d$/.test(last.reportDate) ||
+    !(await sameRepository(last.repo, repo, async (name) =>
+      JSON.parse((await contents(runtime, name, '', signal)).toString()),
+    ))
   )
-    throw Error()
+    throw invalid
   if (!preview) return last
   const body = (await get(last.reportDate + '.md')).toString()
   if (body.length > 48000 || hasActualDocumentSecret(body)) throw Error()
@@ -156,20 +213,21 @@ export async function remoteReport(
   session?: string,
   remember?: (s: string) => void,
   root?: string,
+  progress?: ReportProgress,
 ): Promise<Result> {
   const codex = ref.transport === 'codexhost'
   const host = runtime.codexHostSessionService!,
     cc = runtime.cclinkRemoteService!
   const provider = codex ? runtime.codexHostRemoteProvider : cc
   const offline = () => {
-    throw Error('等待主机上线')
+    throw new ReportFailure('offline')
   }
   const covered = (receipt: { runId: string; reportDate: string }) =>
     receipt.runId === job.runId || !!(job.date && receipt.reportDate > job.date)
   const reconcile = async () => {
     const receipt = await github(job.config!, signal, false, runtime).catch((e) => {
       if (e.message === 'not-found') return null
-      throw Error(pending)
+      throw receiptFailure(e)
     })
     if (receipt && covered(receipt))
       return {
@@ -180,33 +238,40 @@ export async function remoteReport(
           : {}),
       }
   }
-  if (session && job.runId) {
+  if ((session || job.verifyOnly) && job.runId) {
+    progress?.(1, 4, '核对上次远端汇报回执')
     const found = await reconcile()
     if (found) {
       if (root && !codex && cc) await cleanupCache(runtime, ref, root).catch(() => {})
       return found
     }
   }
+  if (job.verifyOnly) throw new ReportFailure('unknown', '等待本次汇报回执更新')
+  progress?.(session ? 2 : 1, 4, '连接远端主机')
   if (!provider) return offline()
-  if (!codex && (job.action === 'run' || job.wake)) await cc.connect().catch(offline)
-  const status = await provider.getStatus(ref).catch(offline)
+  if (!codex && (job.action === 'run' || job.wake))
+    await withSignal(signal, cc.connect().catch(offline))
+  const status = await withSignal(signal, provider.getStatus(ref).catch(offline))
   if (status.state !== 'online') return offline()
   if (root && !codex && job.action !== 'read' && job.action !== 'match')
     await cleanupCache(runtime, ref, root).catch(() => {})
   const read = async (path: string) => {
-    const file = await provider
-      .readFile({ ref, path: ref.path.replace(/[\\/]$/, '') + '/' + path })
-      .catch((error: unknown) => {
-        const detail = error instanceof Error ? error.message : ''
-        if (
-          (error as NodeJS.ErrnoException)?.code === 'ENOENT' ||
-          /ENOENT|no such file|文件不存在/i.test(detail)
-        )
-          return undefined
-        if (/offline|离线|断开/i.test(detail)) return offline()
-        if (/timeout|network|connect|网络|超时/i.test(detail)) throw Error('网络暂时不可用')
-        throw Error('远程文件接口不可用，请检查主机权限')
-      })
+    const file = await withSignal(
+      signal,
+      provider
+        .readFile({ ref, path: ref.path.replace(/[\\/]$/, '') + '/' + path })
+        .catch((error: unknown) => {
+          const detail = error instanceof Error ? error.message : ''
+          if (
+            (error as NodeJS.ErrnoException)?.code === 'ENOENT' ||
+            /ENOENT|no such file|文件不存在/i.test(detail)
+          )
+            return undefined
+          if (/offline|离线|断开/i.test(detail)) return offline()
+          if (/timeout|network|connect|网络|超时/i.test(detail)) throw Error('网络暂时不可用')
+          throw Error('远程文件接口不可用，请检查主机权限')
+        }),
+    )
     if (!file) return
     if (file.success && file.file?.complete) return file.file.content
     const reason = file.remoteError
@@ -229,17 +294,27 @@ export async function remoteReport(
   if (job.action === 'match') {
     // The current Host status contract exposes the branch but not its URL.
     if (codex && runtime.codexHostRemoteProvider?.readGit) {
-      const git = await runtime.codexHostRemoteProvider.readGit({ ref, action: 'status' }, signal)
+      const git = await withSignal(
+        signal,
+        runtime.codexHostRemoteProvider.readGit({ ref, action: 'status' }, signal),
+      )
       if (git.kind === 'error' && git.code === 'not-repository') return {}
     }
-    const config = await read('.git/config')
-    const origin = config
+    const config = await read('.git/config').catch((e) => {
+      signal.throwIfAborted()
+      if (e instanceof ReportFailure) throw e
+      return undefined
+    })
+    let url = config
       ?.split(/^[ \t]*\[/m)
       .find((section) => /^remote "origin"\]\s*$/im.test(section))
-      ?.match(
-        /^\s*url\s*=\s*(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?\s*$/im,
-      )?.[1]
-    if (!origin) return {}
+      ?.match(/^\s*url\s*=\s*(.+?)\s*$/im)?.[1]
+    if (!url && codex && status.capabilities?.shell?.pty)
+      url = await withSignal(signal, terminalOrigin(runtime, ref, signal)).catch(() => undefined)
+    const origin = url?.match(
+      /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i,
+    )?.[1]
+    if (!origin) return { notice: '无法自动识别，请手填项目标识' }
     const find = (projects: RegisteredProject[] = []) => {
       const found = projects.filter(
         (p) => !p.archived && p.repo?.toLowerCase() === origin.toLowerCase(),
@@ -254,6 +329,7 @@ export async function remoteReport(
     return { match: find(data.projects) }
   }
   const release = codex ? host.pinMachine(ref.endpointId) : () => {}
+  let terminalFailure = ''
   let id = '',
     cache: Awaited<ReturnType<typeof uploadCache>>
   const archive = (target: string) => {
@@ -320,8 +396,10 @@ export async function remoteReport(
         !recovery &&
         last?.type === 'system' &&
         (last.remoteError || /失败|中止|取消|error/i.test(last.content))
-      )
-        throw Error('远端汇报会话失败或已中止')
+      ) {
+        if (last.remoteError) ccFailure(last, true)
+        throw Error('远端汇报会话失败或已中止：' + diagnostic(last.content))
+      }
       const index = messages.map((m) => m.type).lastIndexOf('user')
       return messages
         .slice(index + 1)
@@ -329,28 +407,62 @@ export async function remoteReport(
         .join('\n')
     }
     if (session) {
+      progress?.(3, 4, '核对远端会话状态')
       const state = await poll(session, true).catch((error) => {
         if (!job.replaceSession || signal.aborted) throw error
         return undefined
       })
       if (state === undefined) {
-        if (!job.replaceSession) throw Error('远端仍在运行')
+        if (!job.replaceSession) throw new ReportFailure('running')
         if (cancel)
           await Promise.resolve()
             .then(cancel)
             .catch(() => {})
       }
       signal.throwIfAborted()
+      progress?.(4, 4, '核验远端汇报回执')
       const found = await reconcile()
       archive(session)
       return found ?? { retryDispatch: true }
     }
+    const closing = job.action === 'bind' && !job.config?.enabled
+    progress?.(2, 4, closing ? '派发远端关闭配置' : '上传脚本并派发远端执行')
     let pack = payload(job),
       count = 0
-    if (codex && status.capabilities?.shell.pty) {
-      const uploaded = await uploadTerminal(runtime, ref, pack, signal).catch((error: unknown) => {
+    let total = 4
+    let selection: ReturnType<typeof host.reportingRuntime> | undefined
+    const selectRuntime = () =>
+      (selection ??= host.reportingRuntime(
+        ref,
+        hostOrder(runtime.settingsService?.getAll().runtimeOrders, ref.endpointId),
+        signal,
+      ))
+    if (codex && status.capabilities?.shell?.pty) {
+      const onPreflight = () => {
+        if (job.action !== 'run') {
+          progress?.(
+            3,
+            total,
+            closing ? '等待远端同步关闭配置' : '等待远端核对 GitHub 权限、项目标识和配置',
+          )
+          return
+        }
+        total = 5
+        progress?.(3, total, '远端检查项目变更')
+      }
+      const uploaded = await uploadTerminal(
+        runtime,
+        ref,
+        pack,
+        signal,
+        onPreflight,
+        selectRuntime,
+      ).catch((error: unknown) => {
         signal.throwIfAborted()
-        if (error instanceof Error && error.message.startsWith('主机未安装 Node')) throw error
+        // Runtime refusal is not a transport failure. Never retry it via an AI conversation.
+        if (selection || (error instanceof Error && error.message.startsWith('主机未安装 Node')))
+          throw error
+        terminalFailure = diagnostic(error)
         pack = payload(job)
         return 0
       })
@@ -358,16 +470,11 @@ export async function remoteReport(
         if (uploaded.error) throw Error(uploaded.error)
         return uploaded
       }
+      if (total === 5) progress?.(3, total, '派发远端汇报执行')
       count = uploaded
     }
-    const choice = codex
-      ? await host.reportingRuntime(
-          ref,
-          hostOrder(runtime.settingsService?.getAll().runtimeOrders, ref.endpointId),
-          signal,
-        )
-      : undefined
-    const send = async (text: string) => {
+    const choice = codex ? await selectRuntime() : undefined
+    const send = async (text: string, executing = false) => {
       signal.throwIfAborted()
       if (!id || !codex)
         text =
@@ -441,35 +548,35 @@ export async function remoteReport(
         }
         remember?.(id)
       } else {
-        const sent = await cc.sendAgentMessage(
-          ref,
-          id,
-          text,
-          [],
-          undefined,
-          undefined,
-          undefined,
-          true,
-        )
-        if (!sent.success) throw Error('远端汇报消息发送失败')
+        const sent = await cc
+          .sendAgentMessage(ref, id, text, [], undefined, undefined, undefined, true)
+          .catch((e) => ccFailure(e, true))
+        if (!sent.success) ccFailure(sent, true)
+      }
+      if (executing) {
+        const waiting = closing
+          ? '等待远端同步关闭配置'
+          : job.action === 'run'
+            ? '等待远端执行完成'
+            : '等待远端核对 GitHub 权限、项目标识和配置'
+        progress?.(total - 1, total, waiting)
       }
       for (;;) {
         await delay(1000, undefined, { signal })
         const output = await poll(id)
         if (output === undefined) continue
-        if (/NODE_MISSING|node: (command )?not found|command not found: node/i.test(output))
-          throw Error('主机未安装 Node.js，请安装后重试')
-        if (!output.trim()) throw Error('远端汇报会话已结束，未返回结果')
         return output.trim()
       }
     }
     if (!codex) {
-      const created = await cc.createSession(ref, '每日汇报', undefined, true)
+      const created = await cc
+        .createSession(ref, '每日汇报', undefined, true)
+        .catch((e) => ccFailure(e, false))
       id = created.id
       model = created.reportEngine?.model
       harness = created.reportEngine?.harness
       remember?.(id)
-      if (status.capabilities?.file.create && status.capabilities.file.delete)
+      if (status.capabilities?.file?.create && status.capabilities.file.delete)
         cache = await uploadCache(runtime, ref, id, pack, root).catch(() => undefined)
     }
     if (!count && !cache) {
@@ -484,17 +591,37 @@ export async function remoteReport(
         choice?.model ??
         (status.capabilityProbe?.response as { model?: string } | undefined)?.model,
     }
-    const reply = await send(pack.start(engine, count, cache?.cache))
-    const result = JSON.parse(reply.match(/RESULT (\{[^\n]*\})/)?.[1] ?? '{}')
-    if (result.error) throw Error(String(result.error))
+    const reply = await send(pack.start(engine, count, cache?.cache), true)
+    let result
+    for (const line of reply.split(/\r?\n/).reverse()) {
+      const json = line.match(/\bRESULT\s+(\{.*\})/)?.[1]
+      if (!json) continue
+      try {
+        result = JSON.parse(json)
+        break
+      } catch {
+        continue
+      }
+    }
+    if (!result || result.error) {
+      const failure = result ? Error(diagnostic(result.error)) : missingResult(reply)
+      if (job.action === 'run') {
+        const found = await reconcile().catch((e: Error) => {
+          throw Error(e.message + '；' + failure.message)
+        })
+        if (found) return found
+      }
+      throw failure
+    }
     if (job.action === 'run') {
       if (result.status === '昨日无新进展')
         return {
           status: result.status,
           reportedAt: typeof result.reportedAt === 'string' ? result.reportedAt : undefined,
         }
-      const last = await github(job.config!, signal, false, runtime).catch(() => {
-        throw Error(pending)
+      progress?.(total, total, '核验远端汇报回执')
+      const last = await github(job.config!, signal, false, runtime).catch((e) => {
+        throw receiptFailure(e)
       })
       if (!covered(last))
         throw Error(
@@ -509,6 +636,9 @@ export async function remoteReport(
       }
     }
     return { config: binding.parse(result.config) }
+  } catch (error) {
+    if (terminalFailure) throw Error(diagnostic(error) + '；终端：' + terminalFailure)
+    throw error
   } finally {
     if (cache) await cache.cleanup().catch(() => {})
     if (id) archive(id)

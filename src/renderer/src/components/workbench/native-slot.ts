@@ -1,3 +1,5 @@
+import { intersectsSurface } from '@shared/surface-rect'
+
 export type SlotRect = { x: number; y: number; width: number; height: number } | null
 /** Withdraw a native surface while its pane is hidden or covered by workbench UI. */
 export function observeNativeSlot(
@@ -17,13 +19,9 @@ export function observeNativeSlot(
       document.querySelectorAll('.floating-surface, .unified-context-menu'),
     ).some((menu) => {
       const box = menu.getBoundingClientRect()
-      return (
-        box.width > 0 &&
-        box.height > 0 &&
-        box.left < x + width &&
-        box.right > x &&
-        box.top < y + height &&
-        box.bottom > y
+      return intersectsSurface(
+        { x, y, width, height },
+        { x: box.left, y: box.top, width: box.width, height: box.height },
       )
     })
     const clear =

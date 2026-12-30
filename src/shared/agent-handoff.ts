@@ -2,24 +2,27 @@ import { z } from 'zod'
 import { MAX_AGENT_IMAGES } from './agent-image-limits'
 import {
   AGY_BINDING,
+  agentRuntimeBindingsEqual,
   isAgy,
   isOpenCode,
   OPEN_CODE_BINDING,
   type AgentRuntimeBinding,
 } from './agent-runtime'
+import type { ModelSelection } from './model-connections'
 import { localSlots as localKinds } from './runtime-order'
 import type { WorkspaceRef } from './workspace-ref'
 
-export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
+export const localHandoffKindSchema = z.enum(localKinds)
 export const handoffKinds = localKinds
-export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'
-export const handoffKindSchema = z.enum([...handoffKinds, 'opencode'])
+export type HandoffKind = (typeof handoffKinds)[number]
+export const handoffKindSchema = localHandoffKindSchema
 export const handoffOrderSchema = z
-  // Older orders may still name CodexHost, or predate agy; agy then joins at the end.
+  // Older orders may still name CodexHost, or predate agy and OpenCode.
   .array(z.enum([...localKinds, 'codexhost']))
   .max(localKinds.length + 1)
   .transform((order) => order.filter((kind) => kind !== 'codexhost'))
   .transform((order) => (order.includes('agy') ? order : [...order, 'agy' as const]))
+  .transform((order) => (order.includes('opencode') ? order : [...order, 'opencode' as const]))
   .refine(
     (order) =>
       new Set(order).size === order.length && localKinds.every((kind) => order.includes(kind)),
@@ -47,7 +50,24 @@ export interface HandoffRequest {
   targets: HandoffKind[]
   workspaceRef?: WorkspaceRef
   quotaRunId?: string
+  /** A shortcut is still an ordered handoff even when only one target remains. */
+  next?: true
+  openCode?: { conversationId: string; selection: ModelSelection }
   api?: { provider: string; modelName: string; apiBaseUrl: string }
+}
+export function openCodeApproved(
+  id: string,
+  approval: HandoffRequest['openCode'],
+  selection?: ModelSelection,
+) {
+  return (
+    !!selection &&
+    approval?.conversationId === id &&
+    agentRuntimeBindingsEqual(
+      { ...OPEN_CODE_BINDING, selection },
+      { ...OPEN_CODE_BINDING, selection: approval.selection },
+    )
+  )
 }
 export interface HandoffResult {
   target: HandoffKind

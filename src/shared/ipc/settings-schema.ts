@@ -1,3 +1,4 @@
+import { VOICE_BAR_MODES, VOICE_BAR_ON_MODES, VOICE_BAR_SIZES } from '../voice-bar'
 import { z } from 'zod'
 import type { AppSettings } from '../settings-constants'
 import { DECLARATIVE_SETTINGS_FILE_NAMES, type DeclarativeSettingsFileName } from './settings'
@@ -88,6 +89,9 @@ const settingsUpdateSchema = z
     editorWordWrap: z.boolean(),
     markdownAutoSave: z.boolean(),
     editorLineNumbers: z.boolean(),
+    voiceBarMode: z.enum(VOICE_BAR_MODES),
+    voiceBarLastOnMode: z.enum(VOICE_BAR_ON_MODES),
+    voiceBarSize: z.enum(VOICE_BAR_SIZES),
     voiceInputDeviceId: z.string().max(512),
     voiceInputSilenceTimeoutSec: z.number().finite().int().min(0).max(600),
     notifySchedule: z.boolean(),

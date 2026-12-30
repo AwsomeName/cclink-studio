@@ -1,3 +1,4 @@
+import { composerHandleOf } from '../agent-composer/composer-handle'
 import { AGENT_FOLLOW_UP } from '../agent-conversations/follow-up-actions'
 import { useToastStore } from '../../components/common/Toast'
 import type { ContextTarget } from '../context-actions/context-target'
@@ -397,6 +398,13 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         !event.shiftKey &&
         event.code === 'KeyA' &&
         !event.defaultPrevented
+      const composer = macSelectAll ? composerHandleOf(document.activeElement) : null
+      if (composer && !composer.isComposing && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (!event.repeat) composer.select()
+        return
+      }
       if (
         macSelectAll &&
         (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) &&

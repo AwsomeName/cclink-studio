@@ -1,3 +1,4 @@
+import { registerRemoteSelection } from '../context-actions/remote-editor-selection'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import './remote-file.css'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
@@ -12,6 +13,7 @@ import { openAs, OpenAsSelect } from '../../components/workbench/ContentPresenta
 import { contentPresentation } from '../../utils/content-presentation'
 import {
   SourceTextArea,
+  sourceSelectionRange,
   SourceFindBar,
   useSourceText,
 } from '../../components/workbench/source-text-surface'
@@ -68,6 +70,7 @@ const MarkdownSourceView = lazy(async () => ({
 }))
 
 function RemoteSource({
+  tabId,
   text,
   file,
   title,
@@ -76,6 +79,7 @@ function RemoteSource({
   onChange,
 }: {
   text: string
+  tabId: string
   file: NonNullable<Tab['remoteFile']>
   title: string
   renderToolbar: (tools: React.ReactNode, find?: React.ReactNode) => React.ReactNode
@@ -87,6 +91,27 @@ function RemoteSource({
     line: file.line,
     findInitiallyOpen: true,
   })
+  const readOnlySource = useRef<HTMLPreElement>(null)
+  useLayoutEffect(() => {
+    const node = source.textareaRef.current
+    if (node && !disabled)
+      return registerRemoteSelection(tabId, node, () =>
+        sourceSelectionRange(node.value, node.selectionStart, node.selectionEnd),
+      )
+    const pre = readOnlySource.current
+    if (pre && !disabled)
+      return registerRemoteSelection(tabId, pre, () => {
+        const selected = document.getSelection()
+        if (!selected?.rangeCount || selected.isCollapsed) return null
+        const range = selected.getRangeAt(0)
+        if (!pre.contains(range.commonAncestorContainer)) return null
+        const prefix = range.cloneRange()
+        prefix.selectNodeContents(pre)
+        prefix.setEnd(range.startContainer, range.startOffset)
+        const from = prefix.toString().length
+        return sourceSelectionRange(pre.textContent ?? '', from, from + range.toString().length)
+      })
+  }, [tabId, source.textareaRef, disabled, text, onChange])
   return (
     <>
       {renderToolbar(
@@ -111,6 +136,7 @@ function RemoteSource({
       )}
       <SourceTextArea
         ref={source.textareaRef}
+        readonlyRef={readOnlySource}
         highlight={source.highlight}
         navigation={file}
         aria-label={title + ' 源码'}
@@ -800,6 +826,7 @@ function RemoteDocumentTab({
               <KicadDocumentPreview path={remoteFile.path} text={content} />
             ) : mode === 'markdown' && resources && writable ? (
               <ScopedMarkdownDocument
+                remoteTabId={tab.id}
                 renderToolbar={renderToolbar}
                 title={tab.title}
                 source={content}
@@ -812,6 +839,7 @@ function RemoteDocumentTab({
               />
             ) : mode === 'markdown' ? (
               <ReadonlyMarkdownDocument
+                remoteTabId={tab.id}
                 line={remoteFile.line}
                 renderToolbar={renderToolbar}
                 title={tab.title}
@@ -852,6 +880,7 @@ function RemoteDocumentTab({
               </Suspense>
             ) : (
               <RemoteSource
+                tabId={tab.id}
                 renderToolbar={renderToolbar}
                 title={tab.title}
                 text={content}

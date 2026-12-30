@@ -532,6 +532,7 @@ interface OpenTabOptions {
   /** 新建/复制浏览器 Tab 时的初始 URL（仅激活创建时消费一次） */
   initialUrl?: string
   /** 浏览器持久化 Profile，用于隔离平台登录态。 */
+  dashboard?: Tab['dashboard']
   browserProfile?: string | null
   browserSaveError?: string
   fromGlobalSearch?: boolean
@@ -554,7 +555,6 @@ interface OpenTabOptions {
   /** 本项目内的独立前端标识 */
   hostingEntryId?: string
   frontendId?: string
-  frontendAutoOpen?: boolean
   hostingTarget?: Tab['hostingTarget']
   capabilityId?: string
   /** 设置页目标分组 */
@@ -667,6 +667,7 @@ interface TabState {
   setRemoteTextPreview: (id: string, available: boolean) => void
   updateWriting: (id: string, update: (writing: WritingTabRef) => WritingTabRef) => void
   updateTabDirty: (id: string, dirty: boolean) => void
+  setDashboard: (id: string, dashboard: Tab['dashboard'], initialUrl?: string) => void
   setHostingBrowser: (
     id: string,
     fields: Pick<Tab, 'hostingEntryId' | 'hostingEntryUrl' | 'hostingNarrow'>,
@@ -852,7 +853,6 @@ export const useTabStore = create<TabState>((set, get) => ({
       remoteConversation,
       hostingEntryId,
       frontendId,
-      frontendAutoOpen,
       hostingTarget,
       capabilityId,
       settingsSection,
@@ -1006,7 +1006,6 @@ export const useTabStore = create<TabState>((set, get) => ({
                   ? {
                       ...tab,
                       ...(type === 'workspace-home' ? { title, settingsSection } : {}),
-                      ...(type === 'frontend-hosting' ? { frontendAutoOpen } : {}),
                       ...(hostingTarget ? { hostingTarget, title } : {}),
                       companyWorkspace: companyWorkspace ?? tab.companyWorkspace,
                       companyAccounts: companyAccounts ?? tab.companyAccounts,
@@ -1228,6 +1227,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         remoteFile,
         initialContent,
         initialUrl,
+        ...(type === 'browser' && input.dashboard ? { dashboard: input.dashboard } : {}),
         browserProfile,
         browserSaveError,
         ...(fromGlobalSearch ? { fromGlobalSearch: true } : {}),
@@ -1239,7 +1239,6 @@ export const useTabStore = create<TabState>((set, get) => ({
         hostingEntryId,
         hostingEntryUrl: hostingEntryId ? initialUrl : undefined,
         frontendId,
-        frontendAutoOpen,
         hostingTarget,
         capabilityId,
         settingsSection,
@@ -1577,6 +1576,14 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
     })),
 
+  setDashboard: (id, dashboard, initialUrl) =>
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === id && t.type === 'browser'
+          ? { ...t, dashboard, initialUrl: initialUrl ?? t.initialUrl }
+          : t,
+      ),
+    })),
   setHostingBrowser: (id, fields) =>
     set((s) => ({
       tabs: s.tabs.map((t) => (t.id === id && t.type === 'browser' ? { ...t, ...fields } : t)),

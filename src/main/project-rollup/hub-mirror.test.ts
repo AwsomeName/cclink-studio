@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { GitBackupError } from '../git-backup/git-backup-error'
 import { GitExecutor } from '../git-backup/git-executor'
-import { HubMirror } from './hub-mirror'
+import { HubMirror, syncFailure } from './hub-mirror'
 
 it('overlays fenced branches including a rebuilt orphan, retries a race and keeps rejected snapshots readable', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'mirror-')))
@@ -162,6 +162,75 @@ printf '%s\\n' "$@"
       await expect(
         git.run(root, ['ls-remote', 'https://invalid.example/test/hub.git']),
       ).rejects.toThrow('认证目标')
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+it.each([
+  ['未找到 GitHub CLI', '未安装 GitHub CLI'],
+  ['fatal: Authentication failed', '认证失败'],
+  ["fatal: couldn't find remote ref refs/heads/main", '缺少 main'],
+  ['Could not resolve proxy: socks5://user:secret@127.0.0.1', '代理连接失败'],
+  ['failed to connect to github.com', '网络连接失败'],
+])('explains sync failure without stderr: %s', (detail, label) => {
+  const message = syncFailure(
+    new GitBackupError('GIT_COMMAND_FAILED', 'failed', { stderr: detail }),
+  )
+  expect(message).toContain(label)
+  expect(message).not.toContain('secret')
+})
+it.skipIf(process.platform === 'win32')(
+  'uses only global proxies on isolated transfers, preferring environment and hiding credentials',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'proxy-report-')))
+    try {
+      const gitPath = join(root, 'git-stub')
+      await writeFile(
+        gitPath,
+        `#!/bin/sh
+if [ "$1" = config ];then exec git "$@";fi
+test "$GIT_CONFIG_GLOBAL" = /dev/null && test "$GIT_CONFIG_NOSYSTEM" = 1 || exit 2
+case "$*" in
+ *fetch*) test "$https_proxy" = "socks5://user:secret@proxy.invalid" || exit 3
+ echo "$https_proxy" >&2;exit 1;;
+ *push*) test "$https_proxy" = "http://env.invalid" || exit 4;;
+ *) test -z "$https_proxy" || exit 5;;
+esac
+`,
+        { mode: 0o700 },
+      )
+      vi.stubEnv('HOME', root)
+      for (const key of [
+        'HTTP_PROXY',
+        'HTTPS_PROXY',
+        'http_proxy',
+        'https_proxy',
+        'ALL_PROXY',
+        'all_proxy',
+        'XDG_CONFIG_HOME',
+      ])
+        vi.stubEnv(key, undefined)
+      await writeFile(
+        join(root, '.gitconfig'),
+        '[http]\nproxy=socks5://user:secret@proxy.invalid\n[credential]\nhelper=forbidden\n',
+      )
+      const git = new GitExecutor({
+        gitPath,
+        isolatedConfig: true,
+        useGlobalProxy: true,
+        askPassDirectory: root,
+      })
+      await git.run(root, ['status'])
+      const work = git.run(root, ['fetch'])
+      await expect(work).rejects.toThrow('REDACTED')
+      await expect(work).rejects.toMatchObject({
+        details: { exitCode: 1, stderr: expect.not.stringContaining('secret') },
+      })
+      vi.stubEnv('HTTPS_PROXY', 'http://env.invalid')
+      await git.run(root, ['push'])
     } finally {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true, force: true })

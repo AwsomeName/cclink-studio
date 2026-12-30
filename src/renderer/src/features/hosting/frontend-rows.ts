@@ -1,125 +1,104 @@
 import type { FrontendEntry } from '@shared/ipc/project-frontends'
-import type { WorkspaceFrontend } from '@shared/ipc/personal-app'
-import { isRegisteredSite } from '@shared/registered-application'
-import { useRef } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
+import { useToastStore } from '../../components/common/Toast'
 import { openLocalFile } from '../local-browse/open-local-path'
 import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
-import { useHostingCatalog } from '../personal-app/HostingPage'
+import { closeFrontendLanding } from '../personal-app/hosting-navigation'
+import { frontendTab } from './frontend-tab'
 import { usePages } from './frontend-store'
 
-export type RowEntry = FrontendEntry | (WorkspaceFrontend & { kind: 'app' })
+const opening = new Set<string>()
+function pageName(entry: FrontendEntry) {
+  return entry.kind === 'url' ? entry.name : entry.name || entry.path.split('/').at(-1)!
+}
 export function useFrontendRows(root: string) {
   const pages = usePages(root)
-  const catalog = useHostingCatalog(root)
-  const { entries, state, managed, site, connected } = catalog
-  const { data, scan, current } = pages
-  const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
-  const active =
-    tab?.workspaceRef?.kind === 'local' && tab.workspaceRef.path === root ? tab : undefined
-  const registered = new Set(data?.entries.flatMap((e) => (e.kind === 'html' ? [e.path] : [])))
-  const rows: RowEntry[] = [
-    ...entries
-      .map((e) => ({ ...e, kind: 'app' as const }))
-      .sort((a, b) => Number(b.id === state?.pinned) - Number(a.id === state?.pinned)),
-    ...(data?.entries ?? []),
-    ...(scan?.paths ?? [])
-      .filter((path) => !registered.has(path))
-      .map((path) => ({ kind: 'html' as const, id: '', path })),
-  ]
-  function describe(entry: RowEntry) {
-    if (entry.kind === 'html')
-      return {
-        key: 'html:' + (entry.id || entry.path),
-        name: entry.name || entry.path,
-        badge: 'HTML',
-        detail: entry.path,
-        selected: active?.filePath === root + '/' + entry.path,
-        missing: data?.missing.includes(entry.id),
-      }
-    if (entry.kind === 'url')
-      return {
-        key: 'url:' + entry.id,
-        name: entry.name,
-        badge: 'URL',
-        detail: entry.url.split(/[?#]/)[0],
-        selected: active?.hostingEntryId === entry.id,
-      }
-    const { id, name } = entry
-    const selected =
-      active?.frontendId === id ||
-      (active?.type === 'browser' &&
-        isRegisteredSite(active.initialUrl) &&
-        (site ? id === 'registered' && site.tabId === active.id : id === 'managed'))
-    const detail =
-      id === 'managed'
-        ? managed?.running
-          ? '运行中'
-          : managed?.cached
-            ? '已安装'
-            : '待安装'
-        : id === 'registered'
-          ? connected
-            ? '已打开'
-            : '仅连接'
-          : id === 'legacy'
-            ? state?.legacyEnabled
-              ? '已启用'
-              : '待预览'
-            : '自定义应用'
+  const { data, current } = pages
+  const tabs = useTabStore((s) => s.tabs)
+  const activeId = useTabStore((s) => s.activeTabId)
+  const active = tabs.find((t) => t.id === activeId && frontendTab(t, root))
+  const registered = data?.entries ?? []
+  const seen = new Set(registered.flatMap((e) => (e.kind === 'html' ? [e.path] : [])))
+  const rows: FrontendEntry[] = []
+  for (const tab of tabs) {
+    if (!tab.filePath || !frontendTab(tab, root)) continue
+    const path = tab.filePath.slice(root.length + 1)
+    if (seen.has(path)) continue
+    seen.add(path)
+    const entry = { kind: 'html' as const, id: '', path }
+    if (tab.filePath === active?.filePath) rows.unshift(entry)
+    else rows.push(entry)
+  }
+  rows.push(...registered)
+  const names = new Map<string, number>()
+  for (const row of rows) names.set(pageName(row), (names.get(pageName(row)) ?? 0) + 1)
+  function describe(entry: FrontendEntry) {
+    const name = pageName(entry)
+    const html = entry.kind === 'html'
+    const detail = html ? entry.path : entry.url.split(/[?#]/)[0]
     return {
-      key: 'app:' + id,
+      key: html ? 'html:' + entry.path : 'url:' + entry.id,
       name,
-      badge: '应用',
-      selected,
-      detail: (state?.pinned === id ? '默认 · ' : '') + detail,
+      detail,
+      suffix:
+        names.get(name)! > 1
+          ? html
+            ? entry.path.split('/').at(-2)
+            : new URL(entry.url).host
+          : undefined,
+      selected: html
+        ? active?.filePath === root + '/' + entry.path
+        : active?.hostingEntryId === entry.id,
+      missing: html && data?.missing.includes(entry.id),
     }
   }
-  const opening = useRef(false)
-  async function launch(entry: RowEntry, valid = current) {
-    if (!valid() || opening.current) return
-    opening.current = true
+  async function launch(entry: FrontendEntry, valid = current) {
+    const key = JSON.stringify([root, pages.generation, describe(entry).key])
+    if (!valid() || opening.has(key)) return
+    opening.add(key)
     try {
-      if (entry.kind === 'app') return await catalog.launch(entry)
-      if (entry.kind === 'html')
-        return await openLocalFile(root + '/' + entry.path, {
+      if (entry.kind === 'html') {
+        await openLocalFile(root + '/' + entry.path, {
           workspaceOnly: true,
           restoreHtmlView: 'browser',
           current: valid,
         })
-      const store = useTabStore.getState()
-      const tabs = store.tabs.filter(
-        (t) =>
-          t.workspaceRef?.kind === 'local' && t.workspaceRef.path === root && t.type === 'browser',
-      )
-      const existing =
-        tabs.find(
+      } else {
+        const store = useTabStore.getState()
+        const browsers = store.tabs.filter(
           (t) =>
-            t.hostingEntryId === entry.id &&
-            (!t.hostingEntryUrl || t.hostingEntryUrl === entry.url),
-        ) ?? tabs.find((t) => !t.hostingEntryId && t.initialUrl === entry.url)
-      if (existing) {
-        store.setHostingBrowser(existing.id, {
-          hostingEntryId: entry.id,
-          hostingEntryUrl: entry.url,
-        })
-        await activateOrFocusTab(existing.id)
-      } else
-        await openDefaultBrowserTab(
-          { kind: 'local', path: root },
-          { title: entry.name, initialUrl: entry.url, hostingEntryId: entry.id, current: valid },
+            t.workspaceRef?.kind === 'local' &&
+            t.workspaceRef.path === root &&
+            t.type === 'browser',
         )
+        const existing =
+          browsers.find(
+            (t) =>
+              t.hostingEntryId === entry.id &&
+              (!t.hostingEntryUrl || t.hostingEntryUrl === entry.url),
+          ) ?? browsers.find((t) => !t.hostingEntryId && t.initialUrl === entry.url)
+        if (existing) {
+          store.setHostingBrowser(existing.id, {
+            hostingEntryId: entry.id,
+            hostingEntryUrl: entry.url,
+          })
+          await activateOrFocusTab(existing.id)
+        } else
+          await openDefaultBrowserTab(
+            { kind: 'local', path: root },
+            { title: entry.name, initialUrl: entry.url, hostingEntryId: entry.id, current: valid },
+          )
+      }
+      const opened = useTabStore.getState().getActiveTab()
+      if (current() && opened && opened.type !== 'frontend-hosting' && frontendTab(opened, root))
+        closeFrontendLanding(root)
     } catch {
-      if (valid()) catalog.message('页面打开失败，请重试')
+      if (valid()) useToastStore.getState().show('页面打开失败，请重试', 'error')
     } finally {
-      opening.current = false
+      opening.delete(key)
     }
   }
-  const first = rows.find((e) =>
-    e.kind === 'app'
-      ? e.id !== 'managed' || managed?.running
-      : e.kind === 'html' && !data?.missing.includes(e.id),
-  )
-  return { pages, catalog, rows, describe, launch, first }
+  const first = registered.find((e) => e.kind === 'html' && !data?.missing.includes(e.id))
+  return { pages, rows, describe, launch, first, root }
 }

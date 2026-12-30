@@ -15,6 +15,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { hostsApi } from './hosts-api'
 import { localCaptureApi } from './local-capture-api'
 import { desktopApi } from './remote-desktop-api'
+import { voiceBarHostApi } from './voice-bar-api'
 import { localTtsApi } from './local-tts-api'
 import { voiceInputApi } from './voice-input-api'
 import {
@@ -560,6 +561,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   localCapture: localCaptureApi,
   remoteDesktop: desktopApi,
   hosts: hostsApi,
+  voiceBar: voiceBarHostApi,
   localTts: localTtsApi,
   voiceInput: voiceInputApi,
 

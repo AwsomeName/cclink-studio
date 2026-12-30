@@ -145,7 +145,7 @@ it.each([true, false])(
       }
       await act(async () => root.render(<Tab />))
       expect(createSession).not.toHaveBeenCalled()
-      expect(container.querySelector('textarea')?.value).toBe('草稿')
+      expect(container.querySelector('.agent-input')?.textContent).toBe('草稿')
       await act(async () =>
         container.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click(),
       )
@@ -164,7 +164,7 @@ it.each([true, false])(
       ])
       expect(host.getState().workspaces[key].selectedSessionId).toBe(switched ? 'other' : 'created')
       expect(host.getState().draftHarness[key]).toBeUndefined()
-      expect(container.querySelector('textarea')?.value).toBe('')
+      expect(container.querySelector('.agent-input')?.textContent).toBe('')
       expect(createSession).toHaveBeenCalledTimes(1)
     } finally {
       await act(async () => root.unmount())

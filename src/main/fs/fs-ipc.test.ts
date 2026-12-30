@@ -84,6 +84,29 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     const stop = getHandler('fs:watchDirStop')
     return { start, stop, off, callbacks, dispose: () => callbacks.forEach((fn) => fn()) }
   }
+  it('keeps Studio session saves out of page watchers, but not files opened from state', async () => {
+    const watch = vi.fn().mockResolvedValue({ stop: vi.fn() })
+    await watchScope(watch).start({ sender: createSender() }, '/a')
+    const ignore = watch.mock.calls[0]![3] as (path: string) => boolean
+    for (const path of [
+      '.cclink-studio/state',
+      '.cclink-studio/state/abc.json.12.tmp',
+      '.cclink-studio/state/abc.conversations/f.json.bak',
+      'sub/.cclink-studio/state/abc.json',
+      '.cclink-studio\\state\\abc.json',
+    ])
+      expect(ignore(path)).toBe(true)
+    for (const path of [
+      'notes.md',
+      '.git/config',
+      'state/abc.json',
+      '.cclink-studio/project.json',
+      '.cclink-studio/workspace-settings.json',
+      '.cclink-studio/shared/journal/2026-12-30.md',
+      'abc.conversations/f.json',
+    ])
+      expect(ignore(path)).toBe(false)
+  })
   it.each(['dispose', 'did-navigate'] as const)(
     'isolates teardown failures on %s and drops stale events',
     async (mode) => {

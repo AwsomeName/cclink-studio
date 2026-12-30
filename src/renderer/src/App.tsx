@@ -1,3 +1,6 @@
+import { useDashboardPage } from './features/company-workspace/DashboardPage'
+import { closeFrontendLanding, projectAppTab } from './features/personal-app/hosting-navigation'
+import { frontendTab } from './features/hosting/frontend-tab'
 import { useHostingAgent } from './features/hosting/hosting-agent'
 import { isWorkspaceStateRestoring } from './utils/workspace-state'
 import { promotionPanel, promotionPage, panelForStage } from './features/promotion/promotion-stages'
@@ -82,6 +85,8 @@ import {
   usePersonalMemoryPendingBadge,
 } from './features/personal-memory/PersonalMemoryPanel'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
+import { VoiceBarHost } from './features/voice-bar/VoiceBarHost'
+import { VoiceBarTopbarEntry } from './features/voice-bar/VoiceBarTopbarEntry'
 import { ProjectBotTopbarEntry } from './features/bot-supervisor/ProjectBotTopbarEntry'
 import { BotSupervisionTaskView } from './features/bot-supervisor/BotSupervisionTaskView'
 import { BotContext, useBotSupervisor } from './features/bot-supervisor/use-bot-supervisor'
@@ -428,23 +433,25 @@ function MainLayout(): React.ReactElement {
   const hostingPanel =
     activeTab?.type === 'backend-hosting'
       ? 'backend-hosting'
-      : activeTab?.type === 'frontend-hosting' || activeTab?.type === 'workspace-frontend'
+      : activeTab?.type === 'frontend-hosting'
         ? 'frontend-hosting'
         : undefined
-  const ownsHostingTab =
-    !!hostingPanel &&
-    promotionProject?.kind === 'local' &&
-    !!activeTab?.workspaceRef &&
-    sameWorkspaceIdentity(activeTab.workspaceRef, promotionProject)
   useLayoutEffect(() => {
     if (
-      !committingWorkspace &&
-      ownsHostingTab &&
-      hostingPanel &&
-      useUIStore.getState().activePanel !== hostingPanel
+      committingWorkspace ||
+      promotionProject?.kind !== 'local' ||
+      !activeTab?.workspaceRef ||
+      !sameWorkspaceIdentity(activeTab.workspaceRef, promotionProject)
     )
-      useUIStore.getState().showPanel(hostingPanel)
-  }, [activeTabId, activeWorkspaceKey, committingWorkspace, ownsHostingTab, hostingPanel])
+      return
+    const ui = useUIStore.getState()
+    if (hostingPanel && ui.activePanel !== hostingPanel) ui.showPanel(hostingPanel)
+    else if (projectAppTab(activeTab) && ui.activePanel === 'frontend-hosting')
+      ui.showPanel('workspace-home')
+    // Files and conversation links can open a page while the sidebar is unmounted.
+    if (!hostingPanel && frontendTab(activeTab, promotionProject.path))
+      closeFrontendLanding(promotionProject.path)
+  }, [activeTabId, activeWorkspaceKey, committingWorkspace, promotionProject, hostingPanel])
   useLayoutEffect(
     () =>
       useTabStore.subscribe((state, previous) => {
@@ -547,8 +554,10 @@ function MainLayout(): React.ReactElement {
   useBrowserOpenRequests(workspaceReady)
   useAgentWebResourceLaunchRequests(workspaceReady)
   useBrowserEvents()
+  const dashboardPage = useDashboardPage(activeTab)
   useBrowserViewLifecycle(
-    workbenchCovered ||
+    dashboardPage?.blocked ||
+      workbenchCovered ||
       inSettings ||
       inMemory ||
       ownCenter !== (activeTab?.tabScope !== undefined) ||
@@ -652,7 +661,7 @@ function MainLayout(): React.ReactElement {
           if (
             !button ||
             button.closest(
-              '[aria-controls="studio-settings-page"], [aria-controls="studio-memory-page"], [aria-controls="studio-wechat-page"], .cclink-account-trigger, .cclink-account-dialog',
+              '[aria-controls="studio-settings-page"], [aria-controls="studio-memory-page"], [aria-controls="studio-wechat-page"], .cclink-account-trigger, .cclink-account-dialog, .app-topbar-voice',
             )
           )
             return
@@ -808,6 +817,7 @@ function MainLayout(): React.ReactElement {
             active={supervising}
             disabled={workspaceLoading || workspaceSwitching || workspacePicking || !!fixedSetup}
           />
+          <VoiceBarTopbarEntry />
           <div
             onClickCapture={() => {
               if (supervising) useUIStore.getState().showProjectNav()
@@ -879,6 +889,7 @@ function MainLayout(): React.ReactElement {
           </button>
         </div>
       )}
+      <VoiceBarHost />
       <HostsRuntime />
       <WechatConnectionContext.Provider value={wechat}>
         <WechatInbox visible={inWechat} entryRef={wechatEntry} connection={wechat} />
@@ -988,7 +999,10 @@ function MainLayout(): React.ReactElement {
                       <PanelErrorFallback error={e} retry={retry} title="主区域" />
                     )}
                   >
-                    <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
+                    <Workbench
+                      dashboardPage={dashboardPage}
+                      shortcutHelp={inlineShortcutHelp ? shortcutHelp : null}
+                    />
                   </ErrorBoundary>
                 )}
               </div>

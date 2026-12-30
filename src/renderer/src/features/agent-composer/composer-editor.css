@@ -1,0 +1,112 @@
+.agent-input.ProseMirror {
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  cursor: text;
+}
+.agent-input[data-empty='true']::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  pointer-events: none;
+  color: var(--text-secondary);
+  opacity: 0.65;
+}
+.reference-pill {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 4px;
+  max-width: min(220px, 95%);
+  margin: 0 3px;
+  padding: 1px 5px;
+  border: 1px solid var(--chat-chip-border, var(--border-color));
+  border-radius: 4px;
+  background: var(--chat-chip-bg);
+  font-size: 11px;
+  line-height: 17px;
+  user-select: none;
+}
+.reference-pill[data-kind='file-range'] {
+  border: 1px dashed var(--chat-blue-border);
+  background: var(--chat-blue-dim);
+}
+.reference-pill button {
+  background: none;
+  color: inherit;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.reference-pill.flash,
+.ProseMirror-selectednode .reference-pill {
+  outline: 2px solid var(--chat-blue);
+}
+.reference-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  font: inherit;
+  line-height: inherit;
+}
+.reference-link span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reference-link svg,
+.reference-link code,
+.reference-link strong {
+  flex: none;
+}
+.reference-link code {
+  font-size: 10px;
+  color: var(--chat-blue);
+  background: var(--chat-blue-dim);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+.reference-pill[data-kind='terminal'][data-selection='true'] {
+  border: 1px dashed var(--success-color, #548f76);
+  background: color-mix(in srgb, #548f76 12%, transparent);
+}
+.reference-pill[data-status='changed'],
+.reference-pill[data-status='unavailable'] {
+  border-color: var(--warning-color, #be8935);
+}
+.reference-pill strong {
+  font-size: 10px;
+  color: var(--warning-color, #be8935);
+}
+.reference-preview {
+  width: min(340px, 90vw);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  box-shadow: 0 6px 24px #0003;
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  padding: 10px;
+  font-size: 12px;
+  pointer-events: none;
+}
+.reference-preview pre {
+  white-space: pre-wrap;
+  max-height: 10em;
+  overflow: hidden;
+  font-size: 11px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reference-pill.flash {
+    animation: reference-flash 0.7s ease-out;
+  }
+}
+@keyframes reference-flash {
+  from {
+    box-shadow: 0 0 0 3px var(--chat-blue);
+  }
+  to {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}

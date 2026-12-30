@@ -1,3 +1,5 @@
+import { sourceSelectionRange } from '../../components/workbench/source-text-surface'
+import { registerRemoteSelection } from '../context-actions/remote-editor-selection'
 import { useLayoutEffect, useRef } from 'react'
 import {
   Compartment,
@@ -240,7 +242,12 @@ export function MarkdownSourceView({
     })
     viewRef.current = view
     if (!local) {
+      const unregister = registerRemoteSelection(tabId, view.dom, () => {
+        const { from, to } = view.state.selection.main
+        return sourceSelectionRange(view.state.doc.toString(), from, to)
+      })
       return () => {
+        unregister()
         view.destroy()
         viewRef.current = null
       }

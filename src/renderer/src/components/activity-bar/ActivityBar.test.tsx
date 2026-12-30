@@ -31,6 +31,7 @@ const popupButton = (name: string) =>
 const pin = (name: string) =>
   document.querySelector<HTMLButtonElement>(`.activity-popup .cap-pin[aria-label$="：${name}"]`)!
 const click = (el: HTMLElement) => act(() => el.click())
+const home = () => container.querySelector<HTMLButtonElement>('.activity-nav .activity-home')!
 const selector = () => container.querySelector<HTMLButtonElement>('.cap-select-btn')!
 const openList = () => {
   click(selector())
@@ -230,7 +231,17 @@ describe('ActivityBar', () => {
     const previous = useTabStore.getState()
     try {
       await act(async () => root.render(<ActivityBar />))
-      expect(container.querySelectorAll('.activity-nav button')).toHaveLength(2)
+      expect([...container.querySelectorAll('.activity-nav > button')]).toEqual([
+        home(),
+        selector(),
+        button('全部'),
+      ])
+      expect(home().getAttribute('aria-label')).toBe('默认能力')
+      expect(home().getAttribute('aria-pressed')).toBe('true')
+      expect(home().title).toBe('普通模式 · 首页与项目会话')
+      expect(home().querySelectorAll('svg')).toHaveLength(1)
+      expect(selector().querySelectorAll('svg')).toHaveLength(1)
+      expect(selector().firstElementChild?.className).toBe('activity-nav-current')
       expect(container.querySelector('.activity-grid')).toBeNull()
       expect(selector().textContent).toBe('默认能力')
       expect(selector().querySelector('[role=status]')?.getAttribute('data-count')).toBe('1')
@@ -238,6 +249,10 @@ describe('ActivityBar', () => {
       press(selector(), 'ArrowDown')
       await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
       expect(document.activeElement).toBe(popupButton('默认能力'))
+      expect(home().querySelector('svg')!.innerHTML).toBe(
+        popupButton('默认能力').querySelector('svg')!.innerHTML,
+      )
+      const shapeIcon = popupButton('结构设计').querySelector('svg')!.innerHTML
       press(popupButton('默认能力'), 'ArrowUp')
       expect(document.activeElement).toBe(popupButton('结构设计'))
       press(popupButton('结构设计'), 'Escape')
@@ -245,15 +260,77 @@ describe('ActivityBar', () => {
       choose('结构设计')
       expect(document.querySelector('.activity-popup')).toBeNull()
       expect(selector().textContent).toBe('结构设计')
+      expect(home().getAttribute('aria-pressed')).toBe('false')
+      expect(selector().querySelectorAll('svg')).toHaveLength(2)
+      expect(selector().querySelector('svg')!.innerHTML).toBe(shapeIcon)
       expect(selector().querySelector('[role=status]')).toBeNull()
       choose('结构设计')
       expect(useUIStore.getState().activePanel).toBe('product-shape')
       choose('默认能力')
       expect(selector().textContent).toBe('默认能力')
+      expect(home().getAttribute('aria-pressed')).toBe('true')
+      expect(selector().querySelectorAll('svg')).toHaveLength(1)
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
       expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
     } finally {
       act(() => useTabStore.setState(previous))
+    }
+  })
+
+  it.each([
+    { label: '文件', layer: 'select' as const },
+    { label: '后端', layer: 'all' as const },
+  ])(
+    'returns to default capability from $label and closes the $layer popup via home',
+    async ({ label, layer }) => {
+      useUIStore.setState({
+        capabilities: { legacy: false, visible: [], order: [], hidden: ['backend-hosting'] },
+      })
+      const previous = useTabStore.getState()
+      try {
+        await act(async () => root.render(<ActivityBar />))
+        if (layer === 'select') choose(label)
+        else {
+          click(button('全部'))
+          click(popupButton(label))
+        }
+        expect(selector().textContent).toBe(label)
+        expect(home().getAttribute('aria-pressed')).toBe('false')
+        const trigger = layer === 'select' ? selector() : button('全部')
+        click(trigger)
+        expect(trigger.getAttribute('aria-expanded')).toBe('true')
+        click(home())
+        expect(document.querySelector('.activity-popup')).toBeNull()
+        expect(trigger.getAttribute('aria-expanded')).toBe('false')
+        expect(document.activeElement).toBe(home())
+        expect(home().getAttribute('aria-pressed')).toBe('true')
+        expect(selector().textContent).toBe('默认能力')
+        expect(useUIStore.getState().activePanel).toBe('workspace-home')
+        expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
+      } finally {
+        act(() => useTabStore.setState(previous))
+      }
+    },
+  )
+
+  it('ignores a home click from the previous workspace generation', async () => {
+    const { generation } = useWorkspaceStore.getState()
+    const previous = useTabStore.getState()
+    try {
+      await act(async () => root.render(<ActivityBar />))
+      choose('文件')
+      const staleHome = home()
+      act(() => {
+        useWorkspaceStore.setState({ generation: generation + 1 })
+        staleHome.click()
+      })
+      expect(useUIStore.getState().activePanel).toBe('files')
+      expect(selector().textContent).toBe('文件')
+    } finally {
+      act(() => {
+        useWorkspaceStore.setState({ generation })
+        useTabStore.setState(previous)
+      })
     }
   })
 
@@ -287,7 +364,7 @@ describe('ActivityBar', () => {
     }
   })
 
-  it('keeps a temporary tab capability when a terminal replaces its tab', async () => {
+  it('keeps a temporary capability under a terminal until home clears the origin', async () => {
     useUIStore.setState({
       capabilities: { legacy: false, visible: [], order: [], hidden: ['backend-hosting'] },
     })
@@ -295,10 +372,7 @@ describe('ActivityBar', () => {
     const command = vi
       .spyOn(useCommandStore.getState(), 'executeCommand')
       .mockImplementation(async () => {
-        useTabStore.setState({
-          tabs: [{ id: 'term', type: 'terminal', title: '终端', icon: '' }],
-          activeTabId: 'term',
-        })
+        useTabStore.getState().openTab({ type: 'terminal', title: '终端', icon: '' })
         return { ok: true }
       })
     try {
@@ -309,8 +383,18 @@ describe('ActivityBar', () => {
       expect(openList().textContent).toContain('当前临时打开')
       click(popupButton('终端'))
       expect(command).toHaveBeenCalledWith('terminal.newTab', { source: 'toolbar' })
+      const terminal = useTabStore.getState().getActiveTab()!
+      expect(terminal.type).toBe('terminal')
       expect(selector().textContent).toBe('后端')
       expect(document.querySelector('.activity-popup')).toBeNull()
+      click(home())
+      expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
+      act(() => useTabStore.getState().activateTab(terminal.id))
+      expect(useTabStore.getState().getActiveTab()?.type).toBe('terminal')
+      expect(selector().textContent).toBe('默认能力')
+      expect(home().getAttribute('aria-pressed')).toBe('true')
+      click(home())
+      expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
       expect(useUIStore.getState().capabilities.visible).toEqual([])
     } finally {
       act(() => useTabStore.setState(previous))
@@ -326,7 +410,6 @@ describe('ActivityBar', () => {
       expect(useTabStore.getState().getActiveTab()).toMatchObject({
         type: 'frontend-hosting',
         workspaceRef: workspace,
-        frontendAutoOpen: true,
       })
     } finally {
       act(() => useTabStore.setState(previous))
@@ -378,6 +461,7 @@ describe('ActivityBar', () => {
       expect(button('宣发')).toBeNull()
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       expect(button('工作模式')).toBeNull()
+      expect(Boolean(button('看板'))).toBe(type === 'company')
       for (const name of ['写作', '视频创作', '结构设计'])
         expect(button(name).parentElement).toBe(grid)
       expect(
@@ -627,7 +711,7 @@ describe('ActivityBar', () => {
   it.each([
     ['frontend-hosting', '前端'],
     ['backend-hosting', '后端'],
-    ['workspace-frontend', '前端'],
+    ['workspace-frontend', '默认能力'],
   ] as const)(
     'shows a single current capability when leaving %s for a work mode',
     async (type, label) => {
@@ -667,7 +751,7 @@ describe('ActivityBar', () => {
         const selected = activePanel !== 'files'
         expect(button('进度').classList.contains('active')).toBe(selected)
         expect(button('进度').getAttribute('aria-selected')).toBe(String(selected))
-        expect(button('默认能力').classList.contains('active')).toBe(false)
+        expect(popupButton('默认能力').classList.contains('active')).toBe(false)
         expect(button('文件').classList.contains('active')).toBe(!selected)
       } finally {
         act(() => useTabStore.setState({ tabs: previous.tabs, activeTabId: previous.activeTabId }))
@@ -990,7 +1074,7 @@ describe('ActivityBar', () => {
         })
       })
       expect(container.querySelector('.activity-calendar')).toBeNull()
-      expect(button('默认能力')).not.toBeNull()
+      expect(popupButton('默认能力')).not.toBeNull()
       expect(button('今天')).toBeNull()
 
       act(() => {
@@ -1005,7 +1089,7 @@ describe('ActivityBar', () => {
         })
       })
       expect(button('项目')).toBeNull()
-      expect(button('默认能力')).not.toBeNull()
+      expect(popupButton('默认能力')).not.toBeNull()
 
       // When remote PTY is available (e.g. CCLink online with shell.pty), terminal becomes enabled.
       act(() => {

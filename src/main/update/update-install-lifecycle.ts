@@ -1,10 +1,13 @@
 import { app, BrowserWindow } from 'electron'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
+import { flushFailureText } from '../../shared/ipc/workspace-state'
 import type { UpdateInstallImpact } from '../../shared/update'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { inspectTerminalActivities, type ListProcesses } from '../terminal/terminal-activity'
 import { workspaceRefLabel } from '../../shared/workspace-ref'
 import { UpdateInstallFlushError, type UpdateInstallLifecycle } from './update-installer'
+
+const PATIENT_FLUSH_TIMEOUT_MS = 30_000
 
 export function createUpdateInstallLifecycle(
   runtime: CclinkStudioRuntimeState,
@@ -42,28 +45,53 @@ export function createUpdateInstallLifecycle(
         resumeScheduler?.()
       }
     },
-    flush: async () => {
-      const rendererOutcome = await runtime.rendererWorkspaceStateFlush?.requestFlush()
+    flush: async (options) => {
+      const coordinator = runtime.rendererWorkspaceStateFlush
+      const rendererOutcome = await coordinator?.requestFlush(
+        false,
+        options?.patient ? PATIENT_FLUSH_TIMEOUT_MS : undefined,
+      )
       if (rendererOutcome !== 'flushed') {
+        const detail =
+          rendererOutcome === 'timeout'
+            ? '保存还没在限定时间内完成，不代表有内容没保存。请等工作台空闲后重试。'
+            : coordinator?.failureDetail
+        console.error('[UpdateService] 安装前保存失败:', rendererOutcome, detail)
         throw new UpdateInstallFlushError(
           rendererOutcome === 'agent_conversations_too_large'
             ? 'agent_conversations_too_large'
             : 'workspace_flush_failed',
+          detail,
         )
       }
+      let step = ''
       try {
         // Installation is fail-closed; normal shutdown's best-effort wrappers are deliberately not used here.
+        step = '工作现场'
         await runtime.workspaceStateService?.flush()
+        step = 'Agent 运行记录'
         await runtime.agentRuntimeStateStore?.flush()
+        step = '定时任务'
         await runtime.scheduledTaskService?.flush()
+        step = '媒体项目'
         await runtime.mediaProjectService?.flush()
+        step = '媒体素材'
         await runtime.mediaAssetService?.flush()
+        step = '视频生成记录'
         await runtime.videoGenerationService?.flush()
+        step = '媒体渲染记录'
         await runtime.mediaRenderService?.flush()
+        step = '文章发布进度'
         await runtime.webAffairService?.flush()
+        step = '网页资源'
         await runtime.webResourceService?.flush()
-      } catch {
-        throw new UpdateInstallFlushError('workspace_flush_failed')
+      } catch (error) {
+        console.error('[UpdateService] 安装前保存失败:', step, error)
+        const reason = flushFailureText(error instanceof Error ? error.message : '').slice(0, 200)
+        throw new UpdateInstallFlushError(
+          'workspace_flush_failed',
+          `没存上的是：${step}。原因：${reason || '未知错误'}。`,
+        )
       }
     },
     quit: () => {

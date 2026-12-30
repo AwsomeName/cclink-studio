@@ -26,6 +26,8 @@ const EMPTY_TAB_URL = 'about:blank'
 export interface BrowserTabState {
   /** 当前 URL */
   url: string
+  /** 运行时网页已确认地址。初始值、还原快照和导航请求均不能证明页面已到达。 */
+  urlConfirmed?: boolean
   /** URL 输入框内容 */
   urlInput: string
   /** 用户输入了还没提交的网址；同一页面的状态更新不能覆盖它。不进入 WorkspaceState。 */
@@ -71,7 +73,11 @@ interface BrowserState {
   /** 移除某个浏览器 Tab 状态（Tab 关闭时调用） */
   removeTab: (tabId: string) => void
   /** 设置 URL（同时更新输入框） */
-  setUrl: (tabId: string, url: string, nav?: { history?: string[]; historyIndex?: number }) => void
+  setUrl: (
+    tabId: string,
+    url: string,
+    nav?: { history?: string[]; historyIndex?: number; pending?: boolean },
+  ) => void
   /** 仅设置 URL 输入框内容 */
   setUrlInput: (tabId: string, url: string) => void
   /** 地址栏已经提交，等待主进程发布真实导航结果。 */
@@ -177,7 +183,12 @@ export function saveStoredBrowserTabs(state: BrowserState, transientIds: Set<str
     const tabs: Record<string, BrowserTabState> = {}
     for (const [id, tab] of Object.entries(state.tabs)) {
       if (transientIds.has(id)) continue
-      const { navigation: _navigation, addressDraft: _addressDraft, ...persistedTab } = tab
+      const {
+        urlConfirmed: _confirmed,
+        navigation: _navigation,
+        addressDraft: _addressDraft,
+        ...persistedTab
+      } = tab
       tabs[id] = { ...persistedTab, ready: false }
     }
     const workspaceKey = getWorkspaceStateKey()
@@ -226,6 +237,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
           [tabId]: {
             ...tab,
             url,
+            urlConfirmed: !nav?.pending,
             // 页面加载收尾会重复上报同一网址，不能冲掉正在输入的内容；真的换了页面才刷新。
             ...(tab.addressDraft && url === tab.url
               ? {}
@@ -258,6 +270,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
             ...tab,
             urlInput: url,
             addressDraft: false,
+            urlConfirmed: false,
             navigation: { targetUrl: url, status: 'loading', error: null },
           },
         },

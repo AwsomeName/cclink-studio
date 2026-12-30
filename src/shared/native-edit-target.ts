@@ -5,7 +5,7 @@ export function nativeEditControl(target: EventTarget | null) {
   const element =
     target instanceof Node && !(target instanceof Element) ? target.parentElement : target
   if (!(element instanceof Element)) return null
-  const control = element.closest('input,textarea')
+  const control = element.closest('input,textarea,.agent-input[contenteditable=true]')
   if (
     !control ||
     control.matches(
@@ -14,6 +14,8 @@ export function nativeEditControl(target: EventTarget | null) {
     control.closest('.xterm')
   )
     return null
+  if (control instanceof HTMLDivElement && control.matches('.agent-input[contenteditable=true]'))
+    return control
   if (control instanceof HTMLTextAreaElement) return control
   return control instanceof HTMLInputElement && textTypes.has(control.type) ? control : null
 }

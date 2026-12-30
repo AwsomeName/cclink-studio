@@ -6,6 +6,7 @@
 // 并确认内嵌网页拿不到麦克风。用法：
 //   CCLINK_VOICE_FAKE_MIC_WAV=/abs/speech.wav node scripts/voice-input-smoke.mjs
 // WAV 需含开头静音、若干句语音和足够长的结尾静音。
+import { composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -83,7 +84,7 @@ const voiceState = () =>
     return { phase: s.phase, owner: s.owner, notice: s.notice, engineReady: s.engineReady }
   })
 const squash = (text) => text.toLowerCase().replace(/\s+/g, '')
-const inputValue = () => page.locator('textarea.agent-input:visible').first().inputValue()
+const inputValue = () => composerValue(page.locator('.agent-input:visible').first())
 
 try {
   browser = await studio.launch()
@@ -105,7 +106,7 @@ try {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setAgentPanelMode('right')
   })
-  const textarea = page.locator('textarea.agent-input:visible').first()
+  const textarea = page.locator('.agent-input:visible').first()
   await textarea.waitFor()
   const mic = page.locator('[data-agent-action="voice-input"]:visible').first()
   await textarea.fill('先说明：')

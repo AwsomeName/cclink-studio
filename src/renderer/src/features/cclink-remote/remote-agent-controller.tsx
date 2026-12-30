@@ -1,3 +1,7 @@
+import type { ComposerEditorHandle as ComposerHandle } from '../../features/agent-composer/composer-handle'
+import { RemoteBoundPanel } from '../agent-conversations/use-bound-tab-agent'
+import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
+import { remoteSendBlocked, useBoundTab } from '../agent-conversations/bound-tab-context'
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { parseMessageParts } from '@shared/message-parts'
 import { submissionPreview } from '../agent-conversations/conversation-submission'
@@ -167,12 +171,13 @@ export function RemoteAgentController({
       : undefined,
   )
   const probeError = useWorkspaceStore((state) => state.remoteStatusError)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const inputRef = useRef<ComposerHandle>(null)
   const workspaceTarget = useMemo<WorkspaceTarget>(
     () => ({ ref: workspaceRef, generation: workspaceGeneration }),
     [workspaceGeneration, workspaceRef],
   )
   const pinned = sessionId !== undefined
+  const binding = useBoundTab((s) => (!pinned && s?.remote ? s : null))
   const activeSession = useCclinkStore((state) =>
     selectRemoteComposerSession(state, workspaceRef, sessionId),
   )
@@ -180,6 +185,11 @@ export function RemoteAgentController({
     ? (messages[remoteAgentComposerKey(workspaceRef, activeSession.id)] ?? [])
     : []
   const activeSessionId = activeSession?.id ?? null
+  const account = useCclinkStore((s) => s.session.user?.id)
+  const scope = useMemo(
+    () => (activeSessionId ? remoteScopes(workspaceRef, account).get(activeSessionId) : undefined),
+    [workspaceRef, activeSessionId, account],
+  )
   const suggestionTurn = activeMessages.findLast((message) => message.type === 'user')?.id
 
   // An unavailable pinned tab must never bind the new-session draft during a refresh.
@@ -265,9 +275,9 @@ export function RemoteAgentController({
       : remoteStatus?.capabilities.shell?.terminalRead === true
         ? undefined
         : '设备不支持读取终端，请升级远程 Agent 或手动分享选区',
-    canMount: () => isWorkspaceTargetCurrent(workspaceTarget),
+    canMount: () => isWorkspaceTargetCurrent(workspaceTarget) && currentComposer(),
     canCommit: () => !useCclinkStore.getState().remoteMessageQueues[remoteWorkspaceKey]?.dispatchId,
-    limit: 20,
+    limit: 8,
     confirmsRevoke: true,
     inputRef,
   })
@@ -297,12 +307,19 @@ export function RemoteAgentController({
       )
       return
     }
-    if (activeSessionId !== selectedSessionId) selectSession(activeSessionId)
-  }, [activeSessionId, loadMessages, selectSession, selectedSessionId, sessionId])
+    if (activeSessionId !== selectedSessionId && !remoteSendBlocked(workspaceRef, activeSessionId))
+      selectSession(activeSessionId)
+  }, [activeSessionId, loadMessages, selectSession, selectedSessionId, sessionId, workspaceRef])
 
+  const currentComposer = () =>
+    pinned ||
+    ((!binding || binding === useBoundTab.getState()) &&
+      !remoteSendBlocked(workspaceRef, activeSessionId) &&
+      useCclinkStore.getState().selectedSessionId === activeSessionId)
   const submit = (): void => {
     if (
       !agentAvailable ||
+      !currentComposer() ||
       !isWorkspaceTargetCurrent(workspaceTarget) ||
       (pendingImages.length > 0 && !imageInputAvailable)
     )
@@ -396,7 +413,7 @@ export function RemoteAgentController({
     message: Extract<CclinkRemoteMessage, { type: 'userQuestion' }>,
     source: RemoteQuestionAnswerSource,
   ): Promise<void> => {
-    if (!activeSession || replying || !canRespond()) return
+    if (!activeSession || replying || !canRespond() || !currentComposer()) return
     const accepted = await useCclinkStore
       .getState()
       .answerRemoteQuestion(workspaceRef, activeSession.id, remoteQuestionKey(message), source)
@@ -452,7 +469,7 @@ export function RemoteAgentController({
         message:
           running && message.type === 'agentText' && message === activeMessages.at(-1)
             ? { ...toUnifiedRemoteMessage(message), isStreaming: true }
-            : toUnifiedRemoteMessage(message),
+            : toUnifiedRemoteMessage(message, scope),
         detached: true,
         conversationId,
         workspaceKey: workspaceRefKey(workspaceRef),
@@ -553,7 +570,7 @@ export function RemoteAgentController({
         runtime: 'remote',
         variant,
         timelineKey: `remote:${remoteWorkspaceKey}:${activeSession?.id ?? 'pending'}`,
-        title: activeSession?.name ?? 'Agent',
+        title: remoteTitle(workspaceRef, scope) ?? activeSession?.name ?? 'Agent',
         workbenchSessionId: activeSessionId,
         pinned,
         status: agentVisualStatus,
@@ -624,6 +641,7 @@ export function RemoteAgentController({
                 }
               : undefined,
           textareaRef: inputRef,
+          draftKey: remoteWorkspaceKey,
           reply: replying ? 'submitting' : pendingQuestion ? 'pending' : undefined,
           // Image jobs remain session-scoped. Only moveImageImport can carry an
           // existing submit intent to the real session within this workspace generation.
@@ -640,7 +658,7 @@ export function RemoteAgentController({
             sendNow: {
               reason: () => (running ? '远程任务执行中，暂不支持直接补充' : null),
               send: (id) => {
-                if (!running && canRespond())
+                if (!running && canRespond() && currentComposer())
                   void useCclinkStore
                     .getState()
                     .dispatchRemoteMessage(remoteWorkspaceKey, undefined, id)
@@ -657,6 +675,7 @@ export function RemoteAgentController({
                       item?.content.trim() &&
                       item.content.trim().length <= 4096 &&
                       !parseMessageParts(item.content).files.length &&
+                      !parseMessageParts(item.content).refs.length &&
                       !item.pendingImages.length &&
                       queue?.dispatchId !== id,
                     )
@@ -671,16 +690,18 @@ export function RemoteAgentController({
             onPause: (reason) =>
               useCclinkStore.getState().pauseRemoteMessageQueue(remoteWorkspaceKey, reason),
             onResume: () => {
-              if (canRespond())
+              if (canRespond() && currentComposer())
                 useCclinkStore.getState().pauseRemoteMessageQueue(remoteWorkspaceKey, null)
             },
           },
           value: draft,
           maxLength: pendingQuestion ? 4096 : 8192,
           messageError: pendingQuestion
-            ? parseMessageParts(draft).files.length
-              ? '当前问题只接收正文，请先还原或移除文本附件。'
-              : undefined
+            ? parseMessageParts(draft).refs.length
+              ? '回答提问不支持引用，请先移除引用'
+              : parseMessageParts(draft).files.length
+                ? '当前问题只接收正文，请先还原或移除文本附件。'
+                : undefined
             : remoteMessageSizeError(draft),
           disabled: Boolean(sessionId && !activeSession),
           onChange: (content) => {
@@ -736,5 +757,10 @@ export function RemoteAgentController({
       }}
     />
   )
-  return <BranchProvider adapter={remoteBranches}>{panel}</BranchProvider>
+  const conversation = <BranchProvider adapter={remoteBranches}>{panel}</BranchProvider>
+  return pinned ? (
+    conversation
+  ) : (
+    <RemoteBoundPanel sessionId={activeSessionId}>{conversation}</RemoteBoundPanel>
+  )
 }

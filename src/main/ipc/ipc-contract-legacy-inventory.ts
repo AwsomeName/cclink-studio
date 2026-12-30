@@ -1,3 +1,4 @@
+import { voiceBarIpc } from '../../shared/voice-bar'
 import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
 import { projectFrontendsIpc } from '../../shared/ipc/project-frontends'
 import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
@@ -153,6 +154,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: desktopIpc,
     handlerFiles: ['src/main/remote-desktop/desktop-runtime.ts'],
     preloadFiles: ['src/preload/remote-desktop-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'VoiceBar',
+    definitionFile: 'src/shared/voice-bar.ts',
+    definitionName: 'voiceBarIpc',
+    definitions: voiceBarIpc,
+    handlerFiles: ['src/main/voice-bar/voice-bar-runtime.ts'],
+    preloadFiles: ['src/preload/voice-bar-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'LocalTts',

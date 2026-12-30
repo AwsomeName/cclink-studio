@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { app } from 'electron'
+import { applyGitProxy } from './git-proxy'
 import { GitBackupError } from './git-backup-error'
 
 export interface GitAuthentication {
@@ -19,6 +20,7 @@ export interface GitCommandResult {
 interface GitExecutorOptions {
   signal?: AbortSignal
   ghHelper?: string
+  useGlobalProxy?: boolean
   indexFile?: string
   isolatedConfig?: boolean
   gitPath?: string
@@ -137,6 +139,23 @@ export class GitExecutor {
     while (args[first]?.startsWith('-') && args[first] !== '--')
       first += ['-c', '-C'].includes(args[first]) ? 2 : 1
     const network = ['clone', 'fetch', 'push', 'ls-remote', 'pull'].includes(args[first])
+    if (network && this.isolatedConfig && this.options.useGlobalProxy) {
+      const readEnv = { ...env }
+      delete readEnv.GIT_CONFIG_GLOBAL
+      await applyGitProxy(
+        env,
+        (args) =>
+          new Promise<string>((resolve, reject) => {
+            execFile(
+              this.gitPath,
+              args,
+              { cwd, env: readEnv, signal: this.options.signal, timeout: 10000, windowsHide: true },
+              (error, stdout) => (error ? reject(error) : resolve(stdout)),
+            )
+          }),
+      )
+      this.options.signal?.throwIfAborted()
+    }
     const authenticated = network && authentication
     const helper = network && !authenticated && this.isolatedConfig && this.options.ghHelper
     if (helper) {
@@ -268,7 +287,7 @@ export class GitExecutor {
 function sanitizeOutput(value: string, authentication?: GitAuthentication): string {
   let output = value
   if (authentication?.token) output = output.split(authentication.token).join('[REDACTED]')
-  return output.replace(/(https?:\/\/)[^\s/?#]+@/gi, '$1[REDACTED]@')
+  return output.replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/?#]+@/gi, '$1[REDACTED]@')
 }
 
 function classifyGitFailure(

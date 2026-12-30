@@ -14,6 +14,7 @@
   font-size: 12px;
   --dock-wait: #f1bc59;
   --dock-running: #78b3ff;
+  --dock-error: var(--status-error, #f47174);
   --dock-selected: color-mix(in srgb, var(--text-primary) 10%, var(--bg-sidebar));
   background: color-mix(in srgb, var(--bg-workbench) 76%, #10101a);
 }
@@ -24,6 +25,7 @@
 [data-theme='light'] .project-sessions-dock {
   --dock-wait: #8a5700;
   --dock-running: #0061ad;
+  --dock-error: #b3261e;
   background: var(--bg-sidebar);
 }
 .project-sessions-dock button {
@@ -95,6 +97,46 @@
 }
 .project-sessions-dock :is(.running, .completed) {
   color: var(--dock-running);
+}
+.project-sessions-dock .dock-track.error {
+  color: var(--dock-error);
+}
+.project-sessions-dock .dock-track.disconnected {
+  color: var(--dock-wait);
+}
+.dock-connection {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  margin: 0 var(--dock-inset) 7px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--dock-wait) 40%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dock-wait) 9%, transparent);
+}
+.dock-connection > div {
+  flex: 1;
+  min-width: 0;
+}
+.dock-connection :is(strong, span) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dock-connection strong {
+  font-weight: 500;
+  color: var(--dock-wait);
+}
+.dock-connection span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.project-sessions-dock .dock-connection button {
+  flex: none;
+  padding: 3px 6px;
+  color: var(--text-accent);
 }
 #project-sessions-body {
   --dock-inset: 7px;
@@ -272,7 +314,7 @@
   display: grid;
   place-items: center;
 }
-.dock-track:is(.completed, .waiting) {
+.dock-track:is(.completed, .waiting, .error, .disconnected) {
   grid-auto-flow: column;
   align-items: center;
   gap: 5px;

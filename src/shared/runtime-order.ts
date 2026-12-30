@@ -1,6 +1,11 @@
 import { z } from 'zod'
 
-export const localSlots = ['codex', 'claude-local', 'agy', 'claude-code'] as const
+import { isWindowsPlatform } from './windows-platform'
+
+// Internal text tasks (daily reports and rollups) keep their existing engine set.
+export const textSlots = ['codex', 'claude-local', 'agy', 'claude-code'] as const
+export type TextSlot = (typeof textSlots)[number]
+export const localSlots = [...textSlots, 'opencode'] as const
 export const hostSlots = ['codex', 'claude-code', 'antigravity'] as const
 export type LocalSlot = (typeof localSlots)[number]
 export type HostSlot = (typeof hostSlots)[number]
@@ -32,7 +37,11 @@ export const runtimeOrdersSchema = z
 export type RuntimeOrders = z.infer<typeof runtimeOrdersSchema>
 
 export function localOrder(saved?: RuntimeOrders) {
-  return normalizeOrder(localSlots, saved?.local)
+  const preferred = !saved?.local && isWindowsPlatform() ? ['opencode'] : saved?.local
+  return normalizeOrder(localSlots, preferred)
+}
+export function textOrder(saved?: RuntimeOrders) {
+  return normalizeOrder(textSlots, saved?.local)
 }
 export function hostOrder(saved: RuntimeOrders | undefined, machineId: string) {
   return normalizeOrder(hostSlots, saved?.hosts?.[machineId])

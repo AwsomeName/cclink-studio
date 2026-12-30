@@ -3,17 +3,10 @@ import { useCclinkStore } from '../../stores/cclink-store'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import { notifyPromotionFiles } from './promotion-store'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
-import { bindRemote, storageKey } from './remote-session'
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect } from 'react'
 import { manuscriptPath, platforms, type WritingTabRef } from '@shared/promotion-writing'
 import type { ProjectRef } from '@shared/workspace-ref'
 import { useBoundTabAgent } from '../agent-conversations/use-bound-tab-agent'
-import { useTabStore } from '../../stores/tab-store'
-import {
-  captureActiveWorkspaceTarget,
-  isWorkspaceTargetCurrent,
-  useWorkspaceStore,
-} from '../../stores/workspace-store'
 import { useWritingContext } from './writing-context'
 
 export function useWritingAgent(
@@ -23,64 +16,44 @@ export function useWritingAgent(
   topic: string,
   conversationId?: string,
 ) {
-  const local = useBoundTabAgent({
-    ref: w ? ref : undefined,
-    tabId,
-    id: conversationId,
-    title: w ? (platforms[w.platformId].name + ' · ' + topic).slice(0, 80) : '',
-  })
-  const committing = useWorkspaceStore((s) => s.committing)
-  const generation = useWorkspaceStore((s) => s.generation)
-  const [error, setError] = useState('')
   const mode = w?.mode
   const platformId = w?.platformId
   const folder = w && manuscriptPath(w)
+  const binding = useBoundTabAgent({
+    ref: w ? ref : undefined,
+    tabId,
+    folder,
+    id: conversationId,
+    pending: !conversationId,
+    title: w ? (platforms[w.platformId].name + ' · ' + topic).slice(0, 80) : '',
+  })
   useLayoutEffect(() => {
-    if (committing || !conversationId || !mode || !platformId || !folder) return
-    const target = captureActiveWorkspaceTarget()
-    let live = true
-    const current = () =>
-      live &&
-      isWorkspaceTargetCurrent(target) &&
-      sameWorkspaceIdentity(target.ref, ref) &&
-      useTabStore.getState().activeTabId === tabId
-    const bind = async () => {
-      if (!current()) return
-      if (ref.kind === 'remote') {
-        const id = await bindRemote(ref, folder, current)
-        if (id === undefined || !current()) return
-        useWritingContext.setState(
-          {
-            tabId,
-            workspacePath: ref.path,
-            remote: ref,
-            conversationId: id,
-            topic,
-            platformId,
-            mode,
-            folder,
-            binding: storageKey(ref, folder),
-          },
-          true,
-        )
-        setError('')
-        return
-      }
-      if (local?.phase !== 'ready' || local.conversationId !== conversationId) return
-      setError('')
-      useWritingContext.setState(
-        { tabId, workspacePath: ref.path, conversationId, topic, platformId, mode, folder },
-        true,
-      )
-    }
-    void bind().catch((e) => {
-      if (current()) setError(String(e))
-    })
+    if (
+      !mode ||
+      !platformId ||
+      !folder ||
+      binding?.phase !== 'ready' ||
+      !binding.current() ||
+      binding.conversationId === undefined
+    )
+      return
+    useWritingContext.setState(
+      {
+        tabId,
+        workspacePath: ref.path,
+        conversationId: binding.conversationId,
+        topic,
+        platformId,
+        mode,
+        folder,
+        ...(binding.remote && { remote: ref }),
+      },
+      true,
+    )
     return () => {
-      live = false
       if (useWritingContext.getState()?.tabId === tabId) useWritingContext.setState(null, true)
     }
-  }, [ref, tabId, conversationId, topic, platformId, mode, folder, local, committing, generation])
+  }, [ref, tabId, topic, platformId, mode, folder, binding])
   // Ordinary edits typed into the bound remote chat have no button receipt.
   // Refresh from disk on a terminal event without inferring what the agent wrote.
   useLayoutEffect(() => {
@@ -115,5 +88,5 @@ export function useWritingAgent(
         notifyPromotionFiles()
     })
   }, [ref, tabId, folder])
-  return ref.kind === 'remote' ? error : (local?.error ?? '')
+  return binding?.error ?? ''
 }

@@ -32,8 +32,8 @@ export function PageForm({
     const result = await model.pages.request(input)
     if (!result) return
     close()
-    if (input.action === 'create') {
-      void useFsStore.getState().refreshWorkspace()
+    if (input.action === 'create' || input.action === 'register') {
+      if (input.action === 'create') void useFsStore.getState().refreshWorkspace()
       await model.launch(result.entries[result.entries.length - 1])
     }
   }
@@ -90,13 +90,7 @@ export function PageForm({
           onChange={(e) => edit({ ...form, name: e.target.value })}
         />
       )}
-      {form.mode === 'url' && (
-        <p>
-          完整地址将写入项目清单，请勿包含令牌。
-          <br />
-          {form.value}
-        </p>
-      )}
+      {form.mode === 'url' && <p>完整地址将写入项目清单，请勿包含令牌。</p>}
       <div className="hosting-actions">
         <button disabled={busy} type="submit">
           {form.mode === 'create' ? '创建并预览' : '保存登记'}

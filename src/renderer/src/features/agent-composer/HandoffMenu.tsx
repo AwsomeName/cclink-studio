@@ -1,4 +1,3 @@
-import { isWindowsPlatform } from '@shared/windows-platform'
 import { localOrder, type LocalSlot } from '@shared/runtime-order'
 import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useSettingsStore } from '../../stores/settings-store'
@@ -6,7 +5,12 @@ import { localSlotNames, localSlotProblem } from '../agent-conversations/runtime
 import { RuntimeOrderList } from './RuntimeOrderList'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { providerNames } from '@shared/model-connections'
-import { handoffKindOf, handoffLabels, type HandoffKind } from '@shared/agent-handoff'
+import {
+  handoffKindOf,
+  handoffLabels,
+  openCodeApproved,
+  type HandoffKind,
+} from '@shared/agent-handoff'
 import type { AppSettings } from '@shared/ipc/settings'
 import {
   IconError,
@@ -26,7 +30,6 @@ import { agySlotStatus } from '../runtime-quota/quota-view'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore } from '../../stores/agent-store'
 import {
-  canHandoff,
   canReview,
   changeHandoff,
   nextTargets,
@@ -42,6 +45,7 @@ const titles = {
   main: '算力位',
   rules: '交接规则',
   api: 'Studio Key 授权',
+  opencode: 'OpenCode 接手授权',
   review: '借用远端 Codex · 文字评审',
   connection: '用其他连接新建会话',
   details: '额度与设置',
@@ -62,7 +66,7 @@ export function HandoffMenu({
 }) {
   const c = useAgentStore((s) => s.conversations[id])
   const [page, setPage] = useState<Page>('main')
-  const [request, setRequest] = useState<{ runId: string; targets: HandoffKind[] }>()
+  const [request, setRequest] = useState<{ runId: string; targets: HandoffKind[]; next?: true }>()
   const orders = useSettingsStore((state) => state.settings.runtimeOrders)
   const root = useRef<HTMLDivElement>(null)
   const { status, error } = useOpenCode()
@@ -99,7 +103,9 @@ export function HandoffMenu({
   const selection =
     c.runtimeBinding && 'selection' in c.runtimeBinding ? c.runtimeBinding.selection : undefined
   const pinned = selection ? providerNames[selection.provider] + ' · ' + selection.model : undefined
-  const ready = status?.version && status.configured && status.model
+  const openCodeProblem = localSlotProblem('opencode', board)
+  const ready = !openCodeProblem
+  const openCodeAllowed = ready && openCodeApproved(id, c.handoff?.openCode, status?.selection)
   const openSettings = () => {
     close()
     useAppPageStore.getState().openSettings('connections:opencode')
@@ -122,7 +128,9 @@ export function HandoffMenu({
   const localTargets = nextTargets(c).filter((kind) =>
     kind === 'claude-code'
       ? allowed
-      : !localSlotProblem(kind, board, sdk?.health) && (kind !== 'agy' || agyReady),
+      : kind === 'opencode'
+        ? openCodeAllowed
+        : !localSlotProblem(kind, board, sdk?.health) && (kind !== 'agy' || agyReady),
   )
   const lockReason = c.remoteReview
     ? '远端任务待回读'
@@ -157,22 +165,16 @@ export function HandoffMenu({
           ? '读取失败'
           : !status
             ? '检查中…'
-            : !status.version
-              ? '未安装'
-              : !status.configured
-                ? '未关联密钥'
-                : !status.model
-                  ? '未选模型'
-                  : [status.account, status.model].filter(Boolean).join(' · '),
+            : (openCodeProblem ?? [status.account, status.model].filter(Boolean).join(' · ')),
   }
-  function pick(targets: HandoffKind[]) {
+  function pick(targets: HandoffKind[], next?: true) {
     if (locked || !targets.length) return
     if (runId) {
       setPage('main')
-      setRequest({ runId, targets })
+      setRequest({ runId, targets, next })
       return
     }
-    void switchAgent(id, targets)
+    void switchAgent(id, targets, { next })
     close()
   }
   function choose(kind: HandoffKind) {
@@ -184,7 +186,7 @@ export function HandoffMenu({
   function slot(kind: HandoffKind, tag: ReactNode) {
     const active = current === kind
     const paid = kind === 'claude-code'
-    const manual = kind === 'opencode'
+    const openCode = kind === 'opencode'
     const agyBlocked = kind === 'agy' && !active && !agyReady
     const label =
       kind === 'codex'
@@ -200,7 +202,7 @@ export function HandoffMenu({
         ? allowed
           ? '已允许'
           : '需授权'
-        : manual && !ready
+        : openCode && !ready
           ? '去设置'
           : kind === 'agy'
             ? agy.state === 'login'
@@ -220,7 +222,7 @@ export function HandoffMenu({
       <IconCheck size={14} />
     ) : paid ? (
       <IconLock size={13} />
-    ) : manual ? (
+    ) : openCode ? (
       <IconTool size={13} />
     ) : agyBlocked && agy.state !== 'checking' ? (
       <IconError size={13} />
@@ -239,7 +241,7 @@ export function HandoffMenu({
           data-runtime-option={kind}
           disabled={disabled}
           aria-current={active || undefined}
-          title={manual && error ? error : label + ' · ' + info[kind]}
+          title={openCode && error ? error : label + ' · ' + info[kind]}
           aria-label={[label, info[kind], badge].filter(Boolean).join(' · ')}
           onClick={() => choose(kind)}
         >
@@ -248,7 +250,7 @@ export function HandoffMenu({
           {badge && (
             <small
               className={
-                (paid && !allowed && !active) || (manual && !ready && !active) || agyBlocked
+                (paid && !allowed && !active) || (openCode && !ready && !active) || agyBlocked
                   ? 'warning'
                   : ''
               }
@@ -257,7 +259,7 @@ export function HandoffMenu({
             </small>
           )}
           {((paid && !manageApi) ||
-            (manual && !ready && !active) ||
+            (openCode && !ready && !active) ||
             (agyBlocked && agy.state !== 'checking')) && <IconChevronRight size={13} />}
         </button>
         {manageApi && (
@@ -270,7 +272,7 @@ export function HandoffMenu({
             <IconChevronRight size={14} />
           </button>
         )}
-        {manual && (ready || active) && (
+        {openCode && (ready || active) && (
           <button className="handoff-icon" aria-label="OpenCode 设置" onClick={openSettings}>
             <IconTool size={14} />
           </button>
@@ -278,7 +280,6 @@ export function HandoffMenu({
       </>
     )
   }
-  const openCodeRow = canHandoff(c) && <div className="handoff-row">{slot('opencode', null)}</div>
   return (
     <div className="handoff" ref={root}>
       <header>
@@ -301,7 +302,7 @@ export function HandoffMenu({
             <button
               disabled={locked}
               onClick={() => {
-                void scheduleHandoff(id, pendingSwitch, false)
+                void scheduleHandoff(id, pendingSwitch, false, request?.next)
                 close()
               }}
             >
@@ -310,7 +311,7 @@ export function HandoffMenu({
             <button
               disabled={locked}
               onClick={() => {
-                void scheduleHandoff(id, pendingSwitch, true)
+                void scheduleHandoff(id, pendingSwitch, true, request?.next)
                 close()
               }}
             >
@@ -332,13 +333,16 @@ export function HandoffMenu({
         )}
         {view === 'main' && (
           <section>
-            {isWindowsPlatform() && openCodeRow}
             <RuntimeOrderList<LocalSlot>
               caption="可切换算力位"
               order={order}
               name={(kind) => names[kind]}
               sortable={() => true}
-              warning={localSlotProblem(order[0], board, sdk?.health)}
+              warning={
+                order[0] === 'opencode' && !orders?.local
+                  ? undefined
+                  : localSlotProblem(order[0], board, sdk?.health)
+              }
               read={localOrder}
               save={(local, current) => ({ ...current, local })}
               render={slot}
@@ -360,17 +364,33 @@ export function HandoffMenu({
                     ? '当前'
                     : n < order.findIndex((item) => item === current)
                       ? '已跳过'
-                      : kind === 'claude-code' && allowed
-                        ? '已允许'
-                        : localSlotProblem(kind, board, sdk?.health)}
+                      : kind === 'opencode'
+                        ? (openCodeProblem ?? (openCodeAllowed ? '已允许' : '需授权'))
+                        : kind === 'claude-code' && allowed
+                          ? '已允许'
+                          : localSlotProblem(kind, board, sdk?.health)}
                 </small>
               </div>
             ))}
+            <button
+              disabled={locked}
+              onClick={() => (ready && status?.selection ? setPage('opencode') : openSettings())}
+            >
+              <i>
+                <IconLock size={13} />
+              </i>
+              OpenCode 接手授权
+              <small>
+                {!ready || !status?.selection ? '去设置' : openCodeAllowed ? '已允许' : '需授权'}
+              </small>
+              <IconChevronRight size={13} />
+            </button>
           </section>
         )}
         {view === 'rules' && (
           <div className="handoff-note">
-            只向下查找，到末尾停止。OpenCode 仅支持手动切换。执行过工具时需手动核对。
+            只向下查找，到末尾停止。OpenCode
+            可接手文字消息，自身失败时不会自动转交。执行过工具时需手动核对。
             <p>
               交接包含首条需求、历史摘录、近期对话和待办，长消息会截断。历史图片和其他附件需重新添加。
             </p>
@@ -380,7 +400,6 @@ export function HandoffMenu({
         {view === 'main' && (
           <>
             <section>
-              {!isWindowsPlatform() && openCodeRow}
               {c.handoff?.pending ? (
                 <button onClick={() => changeHandoff(id, { pending: undefined })}>
                   取消预定交接
@@ -388,7 +407,7 @@ export function HandoffMenu({
               ) : (
                 <button
                   disabled={locked || !localTargets.length}
-                  onClick={() => pick(localTargets)}
+                  onClick={() => pick(localTargets, true)}
                 >
                   <i>
                     <IconRefresh size={13} />
@@ -437,7 +456,7 @@ export function HandoffMenu({
         {view === 'api' && (
           <ApiPermission
             key={JSON.stringify(api)}
-            settings={settings}
+            source={api.provider + ' · ' + api.modelName}
             allowed={allowed}
             locked={locked}
             active={current === 'claude-code'}
@@ -452,6 +471,32 @@ export function HandoffMenu({
             }}
           />
         )}
+        {view === 'opencode' &&
+          (ready && status?.selection ? (
+            <ApiPermission
+              key={JSON.stringify(status.selection)}
+              source={
+                (status.account ?? providerNames[status.selection.provider]) +
+                ' · ' +
+                status.selection.model
+              }
+              allowed={openCodeAllowed}
+              locked={locked}
+              active={current === 'opencode'}
+              onAllow={(useNow) => {
+                if (!status.selection) return
+                changeHandoff(id, { openCode: { conversationId: id, selection: status.selection } })
+                if (useNow) pick(['opencode'], true)
+                else setPage('rules')
+              }}
+              onRevoke={() => {
+                changeHandoff(id, { openCode: undefined })
+                setPage('rules')
+              }}
+            />
+          ) : (
+            <button onClick={openSettings}>OpenCode 配置已变化，去设置</button>
+          ))}
         {reviewAllowed && view === 'review' && (
           <RemoteReview c={c} disabled={blocked} close={close} />
         )}
@@ -479,14 +524,14 @@ export function HandoffMenu({
 }
 
 function ApiPermission({
-  settings,
+  source,
   allowed,
   locked,
   active,
   onAllow,
   onRevoke,
 }: {
-  settings: AppSettings
+  source: string
   allowed: boolean
   locked: boolean
   active: boolean
@@ -498,11 +543,12 @@ function ApiPermission({
     <div className="handoff-review">
       <div className="handoff-key">
         <span>模型与来源</span>
-        <strong>
-          {settings.provider} · {settings.modelName}
-        </strong>
+        <strong>{source}</strong>
       </div>
-      <span>仅此会话有效，重开 Studio 或更换 API 后需要重新允许。自动接手也可使用此连接。</span>
+      <span>
+        仅此会话有效，重开
+        Studio、更换密钥来源或模型后需要重新允许。自动接手和「下一个本机算力位」都可使用此连接。
+      </span>
       {!allowed && (
         <label>
           <input

@@ -77,7 +77,7 @@ it('does not follow links or overwrite malformed metadata', async () => {
   await symlink(join(root, 'x'), file)
   expect(await send({ action: 'list' })).toHaveProperty('error')
 })
-it('skips ignored trees, bounds results and aborts on activation change', async () => {
+it('skips ignored trees, finds pages beyond 200 and aborts on activation change', async () => {
   for (const dir of ['.hidden', 'node_modules', 'dist']) {
     await mkdir(join(root, dir))
     await writeFile(join(root, dir, 'x.html'), '')
@@ -85,10 +85,24 @@ it('skips ignored trees, bounds results and aborts on activation change', async 
   expect(await send({ action: 'scan' })).toEqual({ paths: [], truncated: false })
   await Promise.all(Array.from({ length: 201 }, (_, i) => writeFile(join(root, i + '.htm'), '')))
   const scan = await send({ action: 'scan' })
-  expect(scan).toHaveProperty('truncated', true)
-  if ('paths' in scan) expect(scan.paths).toHaveLength(200)
+  expect(scan).toHaveProperty('truncated', false)
+  if ('paths' in scan) expect(scan.paths).toHaveLength(201)
   let checks = 0
   expect(await service.request(root, { action: 'scan' }, () => ++checks < 10)).toHaveProperty(
     'error',
   )
+})
+
+it('registers a selection atomically without touching files or allowing stale writes', async () => {
+  await Promise.all(['a.html', 'b.html'].map((path) => writeFile(join(root, path), 'source')))
+  const batch = { action: 'registerHtml', revision: null, paths: ['a.html', 'b.html'] } as const
+  const paths = [...batch.paths]
+  expect(await send({ ...batch, paths: [...paths, 'gone.html'] })).toHaveProperty('error')
+  expect(await send({ action: 'list' })).toMatchObject({ entries: [], revision: null })
+  expect(await send({ ...batch, paths })).toMatchObject({
+    entries: paths.map((path) => ({ path })),
+  })
+  expect(await send({ ...batch, paths })).toHaveProperty('error')
+  expect(await readFile(join(root, 'a.html'), 'utf8')).toBe('source')
+  expect(frontendInput.safeParse({ ...batch, paths: ['../x.html'] }).success).toBe(false)
 })

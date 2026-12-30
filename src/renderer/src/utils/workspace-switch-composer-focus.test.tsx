@@ -221,14 +221,14 @@ describe('workspace switch composer focus', () => {
       expect(await switchWorkspace(projectB)).toBe(true)
     })
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
 
     stripButton.focus()
     await React.act(async () => {
       expect(await switchWorkspace(remoteProject)).toBe(true)
     })
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   })
 
   it('does not steal focus when re-opening the already active workspace', async () => {
@@ -281,7 +281,7 @@ describe('workspace switch composer focus', () => {
       reconcileFixedWorkspacePage('workbench', 'settings')
     })
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   })
 
   it('waits for floating surfaces (e.g. project opener / history) to close before focusing the composer', async () => {
@@ -304,7 +304,7 @@ describe('workspace switch composer focus', () => {
     }
 
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   })
 
   it('does not let WorkspaceOpenSurface restore focus to its anchor button after switching projects, but still restores on cancel', async () => {
@@ -346,7 +346,7 @@ describe('workspace switch composer focus', () => {
       useWorkspaceOpenStore.getState().close()
     })
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   })
 
   it('does not steal focus when another flow cancels composer focus or focuses another editable control', async () => {
@@ -400,7 +400,7 @@ describe('workspace switch composer focus', () => {
     }
 
     await flushFrames()
-    expect(document.activeElement).not.toBe(session.input.textareaRef.current)
+    expect(document.activeElement).not.toBe(session.input.textareaRef.current?.element)
   })
 
   it('does not let CompanySpaceDialog restore previous focus after switching projects, but still restores on cancel', async () => {
@@ -438,7 +438,7 @@ describe('workspace switch composer focus', () => {
       useFixedSpacesStore.setState({ setup: null })
     })
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   })
 
   it('cancels stale outgoing composer focus frames when deferring focus behind an open floating surface', async () => {
@@ -463,6 +463,6 @@ describe('workspace switch composer focus', () => {
     }
 
     await flushFrames()
-    expect(document.activeElement).toBe(session.input.textareaRef.current)
+    expect(document.activeElement).toBe(session.input.textareaRef.current?.element)
   })
 })

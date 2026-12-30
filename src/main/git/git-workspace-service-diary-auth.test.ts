@@ -35,7 +35,8 @@ function service(
     listLocalWorkspaces: () => [{ workspacePath: root, projectId: 'p' }],
     verifyLocalIdentity: async () => undefined,
     getFixedSpaces: () => ({ personal: { workspacePath: root, diaryRootConfirmed: true } }),
-    getSnapshot: async () => ({
+    getSnapshot: async () => ({ sections: {} }),
+    getWorkbenchSnapshot: async () => ({
       sections: { 'personal-diary-sync': { remoteUrl: 'https://github.com/me/my-space.git' } },
     }),
     setSection: async () => undefined,

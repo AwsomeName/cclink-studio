@@ -11,9 +11,18 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MediaProject } from '@shared/media-production/media-project-types'
-import { CURRENT_VERSION_ID } from '@shared/media-production/video-versions'
+import { registerMediaProjectDraft } from './media-project-draft-registry'
+import { CURRENT_VERSION_ID, deleteProjectVersion } from '@shared/media-production/video-versions'
 import { PromotionalVideoSidebar } from './PromotionalVideoSidebar'
 import { VideoEditor } from './VideoEditor'
+import { useToastStore } from '../../components/common/Toast'
+import { useCommandStore } from '../../stores/command-store'
+import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { resolveContextMenu } from '../context-actions/resolve-context-menu'
+import {
+  createLocalEntryContextCommands,
+  localEntryMenuContributions,
+} from '../context-actions/domains/local-entry-context-actions'
 
 const WORKSPACE = '/workspace/ring-demo'
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
@@ -246,9 +255,8 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
     })
   }
 
-  async function mountBoundProject() {
+  async function mountBoundProject(project = createFixtureProject(), withSidebar = false) {
     stubTestIdentity()
-    const project = createFixtureProject()
     const tab = {
       id: 'bound',
       title: project.title,
@@ -269,7 +277,19 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
       save,
       onChanged: onChanged.mockReturnValue(() => {}),
     })
-    await act(async () => root.render(<VideoCreationWorkspace tab={tab} />))
+    await act(async () =>
+      root.render(
+        <>
+          {withSidebar && (
+            <PromotionalVideoSidebar
+              workspacePath={WORKSPACE}
+              workspaceRef={project.workspaceRef}
+            />
+          )}
+          <VideoCreationWorkspace tab={tab} />
+        </>,
+      ),
+    )
     expect(useBoundTab.getState()?.conversationId).toBeTruthy()
     const id = useBoundTab.getState()!.conversationId!
     return { receipt, project, get, save, id, changed: onChanged.mock.calls[0][0] }
@@ -422,6 +442,703 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
     }
   })
 
+  describe('timeline audio and local files', () => {
+    const directory = WORKSPACE + '/视频/蓝牙戒指'
+    const external = '/external/bgm.wav'
+    const commands = createLocalEntryContextCommands()
+    const read = vi.fn()
+    const stat = vi.fn()
+    const reveal = vi.fn()
+    const choose = vi.fn()
+    const tasks = vi.fn()
+    const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)!
+    const click = async (selector: string) =>
+      act(async () => {
+        button(selector).click()
+      })
+    const mediaEvent = async (element: HTMLMediaElement, type: string) => {
+      await act(async () => {
+        element.dispatchEvent(new Event(type))
+      })
+    }
+    const readyVideo = async () => {
+      const player = video()
+      Object.defineProperty(player, 'readyState', { value: 4, configurable: true })
+      player.play = vi.fn(async () => {
+        Object.defineProperty(player, 'paused', { value: false, configurable: true })
+      })
+      player.pause = vi.fn(() => {
+        Object.defineProperty(player, 'paused', { value: true, configurable: true })
+      })
+      await mediaEvent(player, 'loadedmetadata')
+      return player
+    }
+    const signalPlaying = async () => {
+      expect(video().play).toHaveBeenCalled()
+      expect(video().paused).toBe(false)
+      await mediaEvent(video(), 'playing')
+    }
+    const toggle = async () => {
+      if (video() && !video().readyState) await readyVideo()
+      await click('.vtl-play-btn')
+      if (video() && button('.vtl-play-btn').ariaLabel === '暂停') await signalPlaying()
+    }
+    const music = () => container.querySelector<HTMLAudioElement>('audio[hidden]')!
+    const voice = () => container.querySelector<HTMLAudioElement>('audio:not([hidden])')!
+    const video = () => container.querySelector('video')!
+    const activeTab = () =>
+      useTabStore.getState().tabs.find((t) => t.id === useTabStore.getState().activeTabId)
+    const metadata = async (audio: HTMLAudioElement, duration: number) => {
+      Object.defineProperty(audio, 'duration', { value: duration, configurable: true })
+      await act(async () => {
+        audio.dispatchEvent(new Event('loadedmetadata'))
+      })
+    }
+    const scrub = async (time: number) => {
+      const input = container.querySelector('.vtl-scrubber')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          String(time),
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    const menu = (selector: string) => {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      container.querySelector(selector)!.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      const target = useContextMenuStore.getState().target!
+      const context = { source: 'context-menu' as const, target }
+      const { items } = resolveContextMenu({
+        context,
+        commands,
+        contributions: localEntryMenuContributions,
+      })
+      expect(items.map((item) => item.commandId)).toEqual(['localEntry.reveal'])
+      return { context, item: items[0] }
+    }
+
+    let project: MediaProject
+    beforeEach(() => {
+      project = createFixtureProject()
+      for (const id of ['bgm', 'speech', 'new']) {
+        project.assets!.push({
+          ...project.assets![0],
+          kind: 'audio',
+          id,
+          fileName: id + '.wav',
+          path: '/external/' + id + '.wav',
+          mimeType: 'audio/wav',
+        })
+      }
+      Object.assign(project.renderSettings!, {
+        musicAssetId: 'bgm',
+        narrationAssetId: 'speech',
+        musicVolume: 0.32,
+      })
+      useWorkspaceStore.setState({ activeWorkspaceRef: project.workspaceRef, committing: false })
+      useTabStore.setState({ tabs: [], activeTabId: null })
+      useCommandStore.getState().registerCommands(commands)
+      read.mockReset().mockImplementation(async (path: string) => ({
+        kind: 'media',
+        mimeType: 'audio/wav',
+        content: btoa(path),
+      }))
+      stat.mockReset().mockImplementation(async (path: string) => ({
+        type: path === directory ? 'directory' : 'file',
+      }))
+      choose.mockReset().mockResolvedValue({ canceled: true, filePaths: [] })
+      reveal.mockReset().mockResolvedValue(undefined)
+      tasks.mockReset().mockResolvedValue({ success: true, tasks: [] })
+      Object.assign(window.cclinkStudio.fs, {
+        renderFile: read,
+        stat,
+        revealLocalPath: reveal,
+        resolveLocalFile: vi.fn(async (path: string) => ({
+          path,
+          workspacePath: path.startsWith(WORKSPACE) ? WORKSPACE : null,
+          size: 1200,
+        })),
+      })
+      Object.assign(window.cclinkStudio, { dialog: { showOpenDialog: choose } })
+      window.cclinkStudio.mediaRender.listTasks = tasks
+      HTMLVideoElement.prototype.requestVideoFrameCallback = vi.fn().mockReturnValue(1)
+      HTMLVideoElement.prototype.cancelVideoFrameCallback = vi.fn()
+    })
+    afterEach(() => {
+      useContextMenuStore.getState().hide('execute')
+      useToastStore.getState().dismiss()
+      for (const command of commands) useCommandStore.getState().unregisterCommand(command.id)
+    })
+
+    async function render(
+      active = true,
+      missing: string[] = [],
+      version: string = CURRENT_VERSION_ID,
+    ) {
+      await act(async () => {
+        root.render(
+          <>
+            <PromotionalVideoSidebar
+              workspacePath={WORKSPACE}
+              workspaceRef={project.workspaceRef}
+            />
+            <VideoEditor
+              project={project}
+              versionId={version}
+              isActiveTab={active}
+              directory={directory}
+              missing={missing}
+              dirty={false}
+              busy={false}
+              error={null}
+              save={vi.fn()}
+              voiceover={vi.fn()}
+              mutate={vi.fn()}
+              update={vi.fn()}
+            />
+          </>,
+        )
+      })
+    }
+
+    it('loops music at the mix volume, seeks both tracks and never restarts exhausted narration', async () => {
+      await render()
+      await metadata(music(), 3)
+      await metadata(voice(), 5)
+      music().play = vi.fn().mockResolvedValue(undefined)
+      voice().play = vi.fn().mockResolvedValue(undefined)
+      music().pause = vi.fn()
+      expect(music().loop).toBe(true)
+      expect(voice().loop).toBe(false)
+      expect(music().volume).toBe(0.32)
+      await toggle()
+      expect(music().play).toHaveBeenCalledOnce()
+      expect(voice().play).toHaveBeenCalledOnce()
+      await click('[title="静音配乐轨"]')
+      expect(music().muted).toBe(true)
+      await click('[title="开启配乐轨"]')
+      expect(music().muted).toBe(false)
+      await toggle()
+      expect(music().pause).toHaveBeenCalled()
+      await scrub(13.5)
+      expect(music().currentTime).toBe(1.5)
+      expect(voice().currentTime).toBe(5)
+      await toggle()
+      expect(voice().play).toHaveBeenCalledOnce()
+      await click('.vtl-clip-card')
+      expect(music().currentTime).toBe(0)
+      await scrub(4)
+      expect(voice().currentTime).toBe(4)
+      expect(music().currentTime).toBe(1)
+    })
+
+    it('keeps a single play request across cuts in the same source and stops short narration', async () => {
+      project.scenes[1].assetId = ASSET_VIDEO_A
+      project.scenes[1].clip!.start = 35
+      Object.assign(project.renderSettings!, { musicVolume: undefined })
+      await render()
+      await metadata(music(), 4)
+      await metadata(voice(), 5)
+      expect(music().volume).toBe(0.18)
+      music().play = vi.fn().mockResolvedValue(undefined)
+      voice().play = vi.fn().mockResolvedValue(undefined)
+      voice().pause = vi.fn()
+      await toggle()
+      for (const time of [7, 10, 36]) {
+        await act(async () => {
+          video().currentTime = time
+          video().dispatchEvent(new Event('timeupdate'))
+        })
+      }
+      expect(music().currentTime).toBe(3)
+      expect(music().play).toHaveBeenCalledOnce()
+      expect(voice().currentTime).toBe(5)
+      expect(voice().pause).toHaveBeenCalled()
+      expect(voice().play).toHaveBeenCalledOnce()
+    })
+
+    it('waits for actual video playback, pauses both tracks on buffering or failure and resyncs', async () => {
+      await render()
+      await metadata(music(), 3)
+      await metadata(voice(), 9)
+      const audio = [music(), voice()]
+      for (const track of audio) {
+        track.play = vi.fn().mockResolvedValue(undefined)
+        track.pause = vi.fn()
+      }
+      await click('.vtl-play-btn')
+      for (const track of audio) expect(track.play).not.toHaveBeenCalled()
+      const player = await readyVideo()
+      expect(player.play).toHaveBeenCalledOnce()
+      for (const track of audio) expect(track.play).not.toHaveBeenCalled()
+      await signalPlaying()
+      for (const track of audio) expect(track.play).toHaveBeenCalledOnce()
+      await mediaEvent(player, 'waiting')
+      for (const track of audio) expect(track.pause).toHaveBeenCalled()
+      player.currentTime = 4.5
+      await signalPlaying()
+      expect(music().currentTime).toBe(1.5)
+      expect(voice().currentTime).toBe(4.5)
+      for (const track of audio) {
+        expect(track.play).toHaveBeenCalledTimes(2)
+        vi.mocked(track.pause).mockClear()
+      }
+      await mediaEvent(player, 'error')
+      for (const track of audio) expect(track.pause).toHaveBeenCalled()
+      expect(button('.vtl-play-btn').ariaLabel).toBe('播放')
+      await click('.vtl-play-btn')
+      for (const track of audio) expect(track.play).toHaveBeenCalledTimes(2)
+    })
+
+    it('avoids per-frame writes across small drift, a natural loop and a contiguous cut', async () => {
+      project.scenes[1].assetId = ASSET_VIDEO_A
+      await render()
+      const player = await readyVideo()
+      const track = music()
+      await metadata(track, 4)
+      let position = 0
+      const writeTime = vi.fn((value: number) => {
+        position = value
+      })
+      Object.defineProperty(track, 'currentTime', { get: () => position, set: writeTime })
+      track.play = vi.fn(async () => {
+        Object.defineProperty(track, 'paused', { value: false, configurable: true })
+      })
+      track.pause = vi.fn()
+      await toggle()
+      for (const [time, audioTime] of [
+        [1, 0.95],
+        [4, 3.95],
+        [10, 1.9],
+      ]) {
+        position = audioTime
+        player.currentTime = time
+        await mediaEvent(player, 'timeupdate')
+      }
+      expect(player.play).toHaveBeenCalledOnce()
+      expect(track.play).toHaveBeenCalledOnce()
+      expect(track.pause).not.toHaveBeenCalled()
+      expect(writeTime).not.toHaveBeenCalled()
+      player.currentTime = 11
+      await mediaEvent(player, 'timeupdate')
+      expect(writeTime).toHaveBeenCalledExactlyOnceWith(3)
+      await scrub(12.5)
+      expect(writeTime).toHaveBeenLastCalledWith(0.5)
+    })
+
+    it.each(['missing', 'delayed'])(
+      'discards a %s scene seek when the outline previews a different scene',
+      async (mode) => {
+        if (mode === 'missing') project.scenes[1].assetId = null
+        await render()
+        await metadata(music(), 3)
+        await scrub(11.5)
+        await click('.video-mode-switch button:nth-child(2)')
+        await click('.vo-preview-btn')
+        const player = await readyVideo()
+        expect(player.currentTime).toBe(0)
+        expect(music().currentTime).toBe(0)
+      },
+    )
+
+    it('keeps a delayed seek only while its source is unchanged', async () => {
+      await render()
+      await scrub(11.5)
+      expect((await readyVideo()).currentTime).toBe(11.5)
+      await scrub(1.5)
+      project = {
+        ...project,
+        scenes: project.scenes.map((s) => ({ ...s, assetId: ASSET_VIDEO_B })),
+      }
+      await render()
+      expect((await readyVideo()).currentTime).toBe(0)
+    })
+
+    it('follows the existing image timer and does not start without a visual URL', async () => {
+      project.scenes = project.scenes.slice(0, 1)
+      project.assets![0].kind = 'image'
+      let ready!: () => void
+      read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            ready = () => resolve({ kind: 'image', content: 'YQ==', mimeType: 'image/png' })
+          }),
+      )
+      await render()
+      await metadata(music(), 4)
+      music().play = vi.fn().mockResolvedValue(undefined)
+      await toggle()
+      expect(music().play).not.toHaveBeenCalled()
+      vi.useFakeTimers()
+      try {
+        await act(async () => ready())
+        expect(music().play).toHaveBeenCalledOnce()
+        music().pause = vi.fn()
+        await act(async () => {
+          vi.advanceTimersByTime(10000)
+        })
+        expect(music().pause).toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('uses the current cursor on late load, follows scene transitions and stops at end', async () => {
+      await render()
+      await toggle()
+      await act(async () => {
+        video().currentTime = 7
+        video().dispatchEvent(new Event('timeupdate'))
+      })
+      await metadata(music(), 4)
+      expect(music().currentTime).toBe(3)
+      const track = music()
+      track.pause = vi.fn()
+      track.play = vi.fn().mockResolvedValue(undefined)
+      await act(async () => {
+        video().dispatchEvent(new Event('ended'))
+      })
+      expect(track.currentTime).toBe(2)
+      expect(track.play).not.toHaveBeenCalled()
+      await readyVideo()
+      expect(track.play).not.toHaveBeenCalled()
+      await signalPlaying()
+      expect(track.play).toHaveBeenCalledOnce()
+      vi.mocked(track.pause).mockClear()
+      await act(async () => {
+        video().dispatchEvent(new Event('ended'))
+      })
+      expect(track.pause).toHaveBeenCalled()
+      expect(button('.vtl-play-btn').ariaLabel).toBe('播放')
+    })
+
+    it('pauses the previous source on replacement, clearing, deactivation, version change and unmount', async () => {
+      await render()
+      await metadata(music(), 3)
+      await toggle()
+      const first = music()
+      first.pause = vi.fn()
+      project.renderSettings!.musicAssetId = 'new'
+      await render()
+      expect(first.pause).toHaveBeenCalled()
+      const replacement = music()
+      replacement.play = vi.fn().mockResolvedValue(undefined)
+      await metadata(replacement, 4)
+      expect(replacement.play).toHaveBeenCalled()
+      replacement.pause = vi.fn()
+      project.renderSettings!.musicAssetId = null
+      await render()
+      expect(replacement.pause).toHaveBeenCalled()
+      expect(music()).toBeNull()
+      project.renderSettings!.musicAssetId = 'bgm'
+      await render()
+      await metadata(music(), 3)
+      await metadata(voice(), 5)
+      for (const stop of [
+        () => render(false),
+        () => render(true, [], 'ver-douyin'),
+        () =>
+          act(async () => {
+            root.render(null)
+          }),
+      ]) {
+        const players = [music(), voice(), video()]
+        for (const player of players) player.pause = vi.fn()
+        await stop()
+        for (const player of players) expect(player.pause).toHaveBeenCalled()
+        if (!container.firstChild) break
+        await render()
+        expect(button('.vtl-play-btn').ariaLabel).toBe('播放')
+        await toggle()
+      }
+    })
+
+    it('reports unreadable, undecodable and synthesized tracks and disables absent file actions', async () => {
+      read
+        .mockRejectedValueOnce(new Error('不可读'))
+        .mockRejectedValueOnce(new Error('没有配乐读取权限'))
+      await render()
+      expect(container.querySelector('.vtl-bgm')?.textContent).toContain('没有配乐读取权限')
+      project.renderSettings!.musicAssetId = 'new'
+      await render()
+      await act(async () => {
+        music().dispatchEvent(new Event('error'))
+      })
+      expect(container.querySelector('.vtl-bgm')?.textContent).toContain('解码失败')
+      project.renderSettings!.musicAssetId = null
+      project.video!.ambient = true
+      await render()
+      expect(container.textContent).toContain('合成配乐仅在导出时生成，预览无声')
+      expect(button('[aria-label="在 Tab 中打开"]').disabled).toBe(true)
+      expect(button('.vtl-bgm [title^="在 Finder"]').disabled).toBe(true)
+      expect(menu('.vtl-bgm').item.enabled).toBe(false)
+      project.video!.ambient = false
+      await render()
+      expect(container.textContent).toContain('未配置配乐')
+      expect(menu('.vtl-bgm').item.enabled).toBe(false)
+    })
+
+    it('opens external references in a shared file Tab and keeps missing assets on reconnect', async () => {
+      await render(true, [ASSET_VIDEO_A])
+      await click('.video-resource-file')
+      expect(choose).toHaveBeenCalledOnce()
+      expect(button('.video-asset-row [title^="在 Finder"]').disabled).toBe(true)
+      expect(menu('.video-asset-row').item.disabledReason).toContain('素材缺失')
+      await click('.video-resource-file[title="' + external + '"]')
+      expect(activeTab()).toMatchObject({
+        type: 'file-preview',
+        filePath: external,
+        localExternal: true,
+      })
+      await click('[aria-label="在 Tab 中打开"]')
+      expect(useTabStore.getState().tabs).toHaveLength(1)
+      expect(window.cclinkStudio.fs.openPath).not.toHaveBeenCalled()
+      await click('.video-asset-row:nth-child(2) .video-resource-file')
+      expect(activeTab()?.filePath).toBe(project.assets![1].path)
+    })
+
+    const headOutput = {
+      id: 'a',
+      projectId: PROJECT_ID,
+      workspacePath: WORKSPACE,
+      status: 'succeeded',
+      updatedAt: 1,
+      versionId: CURRENT_VERSION_ID,
+      versionLabel: 'v3 · B站横屏',
+      outputPath: directory + '/成片/A.mp4',
+    }
+    const historyNotice = '有历史成片，但无法确认属于该版本，可在编辑控制的最近导出记录中查看'
+
+    it.each([
+      ['素材', '.video-resource-file', WORKSPACE + '/rec.mp4'],
+      ['配乐', '[aria-label="在 Tab 中打开"]', external],
+      ['版本成片', '[title="在 Tab 中播放成片"]', headOutput.outputPath],
+      ['最近导出', '.video-task-item button', headOutput.outputPath],
+    ])(
+      'saves the active draft before opening %s and stays put on failure',
+      async (_, selector, path) => {
+        tasks.mockResolvedValue({ success: true, tasks: [headOutput] })
+        try {
+          const { save, receipt } = await mountBoundProject(project, true)
+          save
+            .mockResolvedValueOnce({ success: false, error: { message: '写入失败' } })
+            .mockImplementation(async ({ project }) => ({
+              ...receipt,
+              project: { ...project, revision: 4 },
+            }))
+          await click('.video-mode-switch button:nth-child(2)')
+          const input = container.querySelector('.vo-chapter-title')!
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+              input,
+              '未保存的标题',
+            )
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+          await click('.video-mode-switch button:first-child')
+          await click('.video-collapse-toggle')
+          expect(activeTab()?.dirty).toBe(true)
+          expect(save).not.toHaveBeenCalled()
+          await click(selector)
+          expect(save).toHaveBeenCalledOnce()
+          expect(activeTab()).toMatchObject({ id: 'bound', dirty: true })
+          expect(useToastStore.getState().message).toContain('当前视频尚未保存')
+          expect(window.cclinkStudio.fs.resolveLocalFile).not.toHaveBeenCalled()
+          expect(stat).not.toHaveBeenCalled()
+          await click(selector)
+          expect(save).toHaveBeenCalledTimes(2)
+          expect(save.mock.calls[1][0].project.video.outline.chapters[0].title).toBe('未保存的标题')
+          expect(useTabStore.getState().tabs.find((t) => t.id === 'bound')?.dirty).toBe(false)
+          expect(activeTab()?.filePath).toBe(path)
+          expect(window.cclinkStudio.fs.openPath).not.toHaveBeenCalled()
+        } finally {
+          vi.unstubAllGlobals()
+        }
+      },
+    )
+
+    it('does not steal focus when the active tab changed during a draft save', async () => {
+      const tab = {
+        id: 'dirty',
+        type: 'media-production' as const,
+        dirty: true,
+        title: '编辑中',
+        icon: '',
+        workspaceRef: project.workspaceRef,
+        mediaProject: { projectId: PROJECT_ID },
+      }
+      useTabStore.setState({ activeTabId: tab.id, tabs: [tab] })
+      const unregister = registerMediaProjectDraft(tab.id, {
+        save: async () => {
+          useTabStore.setState({ activeTabId: null })
+          return true
+        },
+      })
+      try {
+        await render()
+        await click('.video-resource-file')
+        expect(useTabStore.getState().activeTabId).toBeNull()
+        expect(window.cclinkStudio.fs.resolveLocalFile).not.toHaveBeenCalled()
+      } finally {
+        unregister()
+      }
+    })
+
+    it.each(['promotion', 'AI cut', 'legacy shift', 'no label', 'no id'])(
+      'does not attach historical output after %s',
+      async (mode) => {
+        const record: { versionId?: string; versionLabel?: string } = { ...headOutput }
+        if (mode === 'legacy shift') {
+          const entry = project.versions![0]
+          project.versions = [
+            { ...entry, id: undefined, label: 'A' },
+            { ...entry, id: undefined, label: 'B' },
+          ]
+          record.versionId = 'legacy-v-0'
+          record.versionLabel = 'A'
+        }
+        if (mode === 'no label') {
+          record.versionId = 'ver-douyin'
+          delete record.versionLabel
+        }
+        if (mode === 'no id') delete record.versionId
+        tasks.mockResolvedValue({ success: true, tasks: [record] })
+        await render()
+        if (mode === 'promotion' || mode === 'legacy shift' || mode === 'AI cut') {
+          expect(button('[title="在 Tab 中播放成片"]')).toBeTruthy()
+          if (mode === 'AI cut')
+            project = {
+              ...project,
+              video: { ...project.video!, activeVersionId: 'label:v3 · AI 剪辑' },
+            }
+          else
+            project = deleteProjectVersion(
+              project,
+              mode === 'promotion' ? CURRENT_VERSION_ID : 'legacy-v-0',
+            )!.project
+          await render()
+        }
+        expect(button('[title="在 Tab 中播放成片"]')).toBeNull()
+        expect(button('[title="该版本尚未导出成片"]')).toBeNull()
+        expect(container.textContent).toContain(historyNotice)
+        for (const row of container.querySelectorAll('.video-version-row')) {
+          expect(row.querySelector('button[title="在 Finder 中打开工程目录"]')).toBeTruthy()
+        }
+        await click('.video-collapse-toggle')
+        await click('.video-task-item button')
+        expect(activeTab()?.filePath).toBe(headOutput.outputPath)
+      },
+    )
+
+    it('keeps unassigned outputs accessible beyond the four recent exports', async () => {
+      const newer = Array.from({ length: 5 }, (_, i) => ({
+        ...headOutput,
+        id: String(i),
+        outputPath: directory + '/成片/' + i + '.mp4',
+        updatedAt: 10 - i,
+      }))
+      tasks.mockResolvedValue({
+        success: true,
+        tasks: [...newer, { ...headOutput, versionLabel: undefined }],
+      })
+      await render()
+      await click('.video-collapse-toggle')
+      expect(container.querySelectorAll('.video-task-item')).toHaveLength(5)
+      await click('.video-task-item:last-child button')
+      expect(activeTab()?.filePath).toBe(headOutput.outputPath)
+    })
+
+    it('distinguishes reading, failure, retry and confirmed empty results, clearing stale links', async () => {
+      let finish!: (value: unknown) => void
+      tasks
+        .mockResolvedValueOnce({ success: true, tasks: [headOutput] })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve
+            }),
+        )
+        .mockRejectedValueOnce(new Error('连接断开'))
+      await render()
+      expect(button('[title="在 Tab 中播放成片"]')).toBeTruthy()
+      await render(false)
+      await render()
+      expect(button('[title="正在读取成片任务…"]').disabled).toBe(true)
+      expect(button('[title="在 Tab 中播放成片"]')).toBeNull()
+      expect(menu('.video-version-row').item.enabled).toBe(false)
+      await act(async () => {
+        finish({ success: false, tasks: [], error: { message: '账本损坏' } })
+      })
+      expect(container.textContent).toContain('账本损坏')
+      expect(button('[title="该版本尚未导出成片"]')).toBeNull()
+      expect(menu('.video-version-row').item.enabled).toBe(false)
+      await click('.video-rail-empty button')
+      expect(container.textContent).toContain('连接断开')
+      await click('.video-rail-empty button')
+      expect(button('[title="该版本尚未导出成片"]').disabled).toBe(true)
+      expect(menu('.video-version-row').item.enabled).toBe(true)
+    })
+
+    it('resolves only explicitly matched successful outputs and shares Finder commands across all rows', async () => {
+      const output = directory + '/成片/latest.mp4'
+      const success = {
+        projectId: PROJECT_ID,
+        workspacePath: WORKSPACE,
+        status: 'succeeded',
+        id: 'explicit',
+        versionId: 'ver-douyin',
+        versionLabel: '改名前的标签',
+        updatedAt: 3,
+        outputPath: output,
+      }
+      tasks.mockResolvedValue({
+        success: true,
+        tasks: [
+          { ...success, id: 'failed', updatedAt: 5, status: 'failed', outputPath: 'failed.mp4' },
+          { ...success, id: 'other', updatedAt: 4, versionId: 'current', projectId: 'other' },
+          { ...success, id: 'old', updatedAt: 2, outputPath: 'old.mp4' },
+          success,
+        ],
+      })
+      await render()
+      expect(button('[title="该版本尚未导出成片"]').disabled).toBe(true)
+      await click('.video-version-row:nth-child(2) .video-version-open')
+      expect(activeTab()).toMatchObject({
+        type: 'media-production',
+        mediaProject: { versionId: 'ver-douyin' },
+      })
+      await click('[title="在 Tab 中播放成片"]')
+      expect(activeTab()?.filePath).toBe(output)
+      for (const [row, path] of [
+        ['.video-asset-row', project.assets![0].path],
+        ['.vtl-bgm', external],
+        ['.video-version-row:nth-child(2)', output],
+        ['.video-version-row:first-child', directory],
+      ]) {
+        const action = path === directory ? vi.mocked(window.cclinkStudio.fs.openPath) : reveal
+        action.mockClear()
+        await click(row + ' [title^="在 Finder"]')
+        expect(action).toHaveBeenCalledWith(path)
+        const { context, item } = menu(row)
+        expect(item.label).toBe(button(row + ' [title^="在 Finder"]').title)
+        expect((await useCommandStore.getState().executeCommand(item.commandId, context)).ok).toBe(
+          true,
+        )
+        expect(action).toHaveBeenCalledTimes(2)
+        expect(action).toHaveBeenLastCalledWith(path)
+      }
+      useToastStore.getState().dismiss()
+      stat.mockRejectedValue(new Error('ENOENT'))
+      await click('[title="在 Tab 中播放成片"]')
+      expect(useToastStore.getState().message).toContain('成片文件已删除')
+      useToastStore.getState().dismiss()
+      await click('[title="在 Finder 中显示成片"]')
+      expect(useToastStore.getState().message).toContain('成片文件已删除')
+    })
+  })
+
   it('mounts 4-block sidebar, switches Video/Outline cleanly without dirtying, edits outline atomically, and exports active versionId', async () => {
     const project = createFixtureProject()
     const updateMock = vi.fn()
@@ -523,6 +1240,9 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
       confirmBtn.click()
     })
     expect(createTaskMock).toHaveBeenCalledTimes(1)
+    expect(createTaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({ versionId: CURRENT_VERSION_ID }),
+    )
   })
 
   it('supports inline project rename, collapsible edit controls with canvas framing, and non-head version export isolation', async () => {

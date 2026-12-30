@@ -53,6 +53,11 @@ export const frontendInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({ action: z.literal('scan') }),
   z.strictObject({ action: z.literal('create'), revision, path, template: z.boolean() }),
+  z.strictObject({
+    action: z.literal('registerHtml'),
+    revision,
+    paths: z.array(path).min(1).max(500),
+  }),
   z.strictObject({ action: z.literal('register'), revision, entry }),
   z.strictObject({ action: z.literal('update'), revision, id, entry }),
   z.strictObject({ action: z.literal('remove'), revision, id }),

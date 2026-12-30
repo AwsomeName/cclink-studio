@@ -331,6 +331,32 @@ describe('fixed spaces preserve original data', () => {
     await expect(service.inspectDiaryImport(empty)).rejects.toThrow('没有找到日记')
   })
 
+  it('opens bound spaces without waiting behind queued workspace saves', async () => {
+    const fixed = await service.ensurePersonalSpace()
+    const hub = await service.resolveFixedSpace('hub')
+    await service.flush()
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    const queue = service as unknown as {
+      commitCentralChange(change: () => Promise<void>): Promise<void>
+    }
+    const save = queue.commitCentralChange(() => blocked)
+    let settled = false
+    const opened = Promise.all([
+      service.ensurePersonalSpace('', { createDefault: false }),
+      service.resolveFixedSpace('hub'),
+    ]).finally(() => (settled = true))
+    try {
+      await vi.waitFor(() => expect(settled).toBe(true))
+    } finally {
+      release()
+      await save
+    }
+    const [personal, path] = await opened
+    expect(personal.personal).toEqual(fixed.personal)
+    expect(path).toBe(hub)
+  })
+
   it('initializes once, keeps company lazy and survives restart', async () => {
     const [a, b] = await Promise.all([service.ensurePersonalSpace(), service.ensurePersonalSpace()])
     expect(a).toEqual(b)
@@ -575,4 +601,90 @@ describe('fixed spaces preserve original data', () => {
     await expect(restarted.resolveFixedSpace('settings')).rejects.toThrow()
     await restarted.flush()
   })
+})
+
+it('inspects an unregistered Git folder read-only and initializes only on explicit binding', async () => {
+  const path = join(paths.root, 'new-repo')
+  await mkdir(path)
+  const { execFileSync } = await import('node:child_process')
+  execFileSync('git', ['init', '-q'], { cwd: path })
+  expect(await service.inspectCompanySpace(path)).toMatchObject({ state: 'empty', projectId: null })
+  expect(await readdir(path)).toEqual(['.git'])
+  const bound = await service.connectCompanySpace(
+    {
+      workspacePath: path,
+      initializeName: '公司',
+      gitPolicy: { workspace: true, accounts: true, operations: false },
+    },
+    (target, name) => company.enableForBinding(target, name),
+  )
+  expect(bound.company?.workspacePath).toBe(path)
+  const { inspectCompanyGit } = await import('../company-workspace/company-git')
+  expect((await inspectCompanyGit(path))?.ignored).toEqual({
+    workspace: true,
+    accounts: true,
+    operations: false,
+  })
+  expect(await service.resolveFixedSpace('company')).toBe(path)
+})
+
+it('R1 checks the canonical grant before initializing a fresh company', async () => {
+  const real = join(paths.root, 'outside')
+  const alias = join(paths.root, 'allowed')
+  await mkdir(real)
+  await symlink(real, alias)
+  const authorize = (root: string) => {
+    if (root !== alias) throw Error('未授权根目录')
+  }
+  await expect(
+    service.connectCompanySpace(
+      { workspacePath: alias, initializeName: '公司' },
+      (target, name) => company.enableForBinding(target, name),
+      authorize,
+    ),
+  ).rejects.toThrow('未授权根目录')
+  expect(await readdir(real)).toEqual([])
+  expect(service.getFixedSpaces().company).toBeNull()
+})
+
+it('R1 reads project sync without changing the shared scope', async () => {
+  const path = await original()
+  const { execFileSync } = await import('node:child_process')
+  execFileSync('git', ['init', '-q'], { cwd: path })
+  const { markProjectSyncRepository } = await import('../git/project-sync-scope')
+  await markProjectSyncRepository(path)
+  expect((await service.inspectCompanyGit(path))?.projectSyncEnabled).toBe(false)
+  await service.setSection(path, 'project-sync', { remoteUrl: 'https://example.org/private.git' })
+  expect((await service.inspectCompanyGit(path))?.projectSyncEnabled).toBe(true)
+  await service.connectCompanySpace({ workspacePath: path }, configure)
+  await expect(readFile(join(path, '.gitignore'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await service.inspectCompanyGit(path))?.projectSyncEnabled).toBe(true)
+})
+
+it('R1 commits binding before isolation and permits retry after a Git failure', async () => {
+  const path = join(paths.root, 'retry')
+  await mkdir(path)
+  const { execFileSync } = await import('node:child_process')
+  execFileSync('git', ['init', '-q'], { cwd: path })
+  const input = {
+    workspacePath: path,
+    initializeName: '公司',
+    gitPolicy: { workspace: true, accounts: true, operations: false },
+  }
+  await expect(
+    service.connectCompanySpace(input, async () => {
+      throw Error('初始化失败')
+    }),
+  ).rejects.toThrow('初始化失败')
+  const file = join(path, '.gitignore')
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  await writeFile(file, '# BEGIN CCLink Studio company data\n')
+  const result = await service.connectCompanySpace(input, (target, name) =>
+    company.enableForBinding(target, name),
+  )
+  expect(await service.resolveFixedSpace('company')).toBe(path)
+  expect(result.gitError).toContain('已绑定，隔离未生效')
+  await writeFile(file, '# restored\n')
+  expect((await service.connectCompanySpace(input, configure)).gitError).toBeUndefined()
+  expect(await readFile(file, 'utf8')).toContain('!/运营/')
 })

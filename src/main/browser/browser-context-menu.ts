@@ -1,3 +1,4 @@
+import { editHistory } from '../runtime/composer-edit'
 import { isAbsolute } from 'node:path'
 import {
   app,
@@ -159,20 +160,20 @@ function buildNativeEditMenuItems(
   webContents: WebContents,
   editFlags: NativeEditFlags,
   run: (action: () => void) => () => void,
-  options: { hideCopyCut?: boolean; readOnly?: boolean } = {},
+  options: { studio?: boolean; hideCopyCut?: boolean; readOnly?: boolean } = {},
 ): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [
     {
       id: 'undo',
       label: '撤销',
       enabled: editFlags.canUndo,
-      click: run(() => webContents.undo()),
+      click: run(() => (options.studio ? editHistory(webContents, 'undo') : webContents.undo())),
     },
     {
       id: 'redo',
       label: '重做',
       enabled: editFlags.canRedo,
-      click: run(() => webContents.redo()),
+      click: run(() => (options.studio ? editHistory(webContents, 'redo') : webContents.redo())),
     },
     separator(),
   ]
@@ -242,6 +243,7 @@ export function buildRendererContextMenuTemplate({
     return []
   return buildNativeEditMenuItems(webContents, editFlags, run, {
     hideCopyCut,
+    studio: true,
     readOnly: !params.isEditable,
   })
 }

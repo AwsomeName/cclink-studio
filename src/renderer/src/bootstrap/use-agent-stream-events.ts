@@ -1,4 +1,5 @@
 import { plainMessage } from '@shared/message-parts'
+import { compactionResultText } from '../features/agent-conversations/context-compaction'
 import {
   deliverPromptSuggestion,
   syncPromptSuggestionRuntime,
@@ -91,7 +92,7 @@ type AgentStreamEventPayload = {
   compact_failure_code?: string
   compact_metadata?: {
     trigger: 'manual' | 'auto'
-    pre_tokens: number
+    pre_tokens?: number
     post_tokens?: number
   }
   contextUsage?: AgentContextUsageSnapshot
@@ -199,6 +200,16 @@ export function applyAgentStreamEventToStore(
           {
             status: 'compacting',
             trigger: event.operation === 'compact' ? 'manual' : 'auto',
+            // A manual run recorded the size when the user clicked. An automatic one starts here.
+            ...(event.operation === 'compact'
+              ? {}
+              : {
+                  preTokens:
+                    (conversationId &&
+                      store.conversations[conversationId]?.contextUsage?.totalTokens) ||
+                    null,
+                  postTokens: null,
+                }),
             error: null,
           },
           conversationId,
@@ -209,7 +220,9 @@ export function applyAgentStreamEventToStore(
           {
             status: 'completed',
             trigger: event.compact_metadata.trigger,
-            preTokens: event.compact_metadata.pre_tokens,
+            ...(event.compact_metadata.pre_tokens !== undefined
+              ? { preTokens: event.compact_metadata.pre_tokens }
+              : {}),
             postTokens: event.compact_metadata.post_tokens ?? null,
             error: null,
           },
@@ -436,6 +449,10 @@ export function applyAgentCompleteToStore(
   if (!acceptsRunEvent(store, conversationId, result.runId)) return
   if (result.operation === 'compact') {
     store.finishContextCompaction(true, conversationId, result.runId)
+    const compaction =
+      conversationId && useAgentStore.getState().conversations[conversationId]?.contextCompaction
+    if (compaction && compaction.status === 'completed')
+      store.addSystemMessage(compactionResultText(compaction), conversationId)
     return
   }
   if (result.branchReady) store.finishStreamingMessage(conversationId, result.runId, true)

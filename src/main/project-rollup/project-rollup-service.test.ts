@@ -24,8 +24,9 @@ const generate = vi.fn(async (input: TextRequest): Promise<TextResult> => {
   input.validate(text)
   return { text, engine: { slot: 'agy' as const, ms: 10 }, attempts: [] }
 })
-function setup(sync?: HubMirror['sync']) {
+function setup(sync?: HubMirror['sync'], hasRunningReports = () => false) {
   return new ProjectRollupService({
+    hasRunningReports,
     root,
     spaces: () =>
       ({
@@ -182,6 +183,9 @@ it('restores rewrite candidates on restart and requires a second review after an
   expect(await readFile(path, 'utf8')).toBe(markdown)
 })
 it('waits on scheduler wakes for a late project during catch-up and skips a second firing', async () => {
+  await service.close()
+  let running = true
+  service = setup(undefined, () => running)
   await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
   await finish(await service.run({ source, kind: 'incremental' }))
   const c = await service.context(source)
@@ -192,6 +196,7 @@ it('waits on scheduler wakes for a late project during catch-up and skips a seco
   await service.flow.trigger('catch-up', now)
   await vi.waitFor(() => expect(service.flow.nextWakeAt!()).toBeGreaterThanOrEqual(now + 120000))
   expect(generate).toHaveBeenCalledTimes(1)
+  running = false
   await writeFile(report, '补跑汇报')
   service.flow.onWake!(service.flow.nextWakeAt!()!)
   await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2))
@@ -452,9 +457,9 @@ it('reserves the 01:00 occurrence and three retries even after pre-01:00 manual 
     vi.setSystemTime(scheduled)
     await service.flow.trigger('scheduled', scheduled)
     await exhaust(true)
-    // Catch-up also takes one read-only snapshot before the archival attempt.
+    // Without active reports, catch-up can fetch and archive in one pass.
     expect(sync.mock.calls.filter(([, , archive]) => archive)).toHaveLength(8)
-    expect(sync).toHaveBeenCalledTimes(9)
+    expect(sync).toHaveBeenCalledTimes(8)
     expect((await service.getView({ source })).state.run?.trigger).toBe('scheduled')
   } finally {
     vi.useRealTimers()
@@ -519,6 +524,12 @@ it('keeps a broken preview discardable and recovers corrupt files', async () => 
   ).rejects.toThrow('重新读取')
   await service.discard({ source, candidateId: candidate!.id })
   expect((await service.getView({ source })).candidate).toBeUndefined()
+  // Finish the post-discard probe's atomic write before injecting disk corruption.
+  await vi.waitFor(async () =>
+    expect((await service.getView({ source })).state.checkedAt!).toBeGreaterThan(
+      invalid.state.checkedAt!,
+    ),
+  )
   const { key } = await service.context()
   const dir = join(root, 'project-panorama', key)
   await writeFile(join(dir, 'rollup/state.json'), '{')
@@ -553,4 +564,143 @@ it('never baselines a failed older revision while applying a newer report for th
   expect((await store.state()).consumed.some((x) => x.blob === hash('修订版'))).toBe(false)
   await finish(await service.run({ source, kind: 'incremental' }))
   expect(await readFile(path, 'utf8')).toContain(yesterday + '：完成验证')
+})
+
+it('immediately rolls up new work alongside a project with no new changes', async () => {
+  await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
+  await finish(await service.run({ source, kind: 'incremental' }))
+  const context = await service.context()
+  const state = await context.store.state()
+  delete state.completed
+  await context.store.saveState(state)
+  await writeFile(
+    join(source, 'projects/registry.json'),
+    JSON.stringify({
+      projects: ['app', 'second'].map((id) => ({ id, scope: id, state: 'active', repo: null })),
+    }),
+  )
+  await mkdir(join(source, 'reports/second'))
+  await writeFile(join(source, 'reports/second', today + '.md'), '新进展')
+  await service.flow.trigger('catch-up', Date.now())
+  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2))
+  expect((await finish()).state.completed).toBe(today)
+  expect(service.flow.nextWakeAt!()).toBeUndefined()
+})
+it('bounds the catch-up wait even if a reporting job remains active', async () => {
+  await service.close()
+  service = setup(undefined, () => true)
+  await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(Date.parse(today + 'T10:00:00+08:00'))
+    const now = Date.now()
+    await service.flow.trigger('catch-up', now)
+    await vi.waitFor(() => expect(service.flow.nextWakeAt!()).toBeGreaterThanOrEqual(now + 120000))
+    vi.setSystemTime(now + 900000)
+    service.flow.onWake!(Date.now())
+    await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(1))
+    expect((await finish()).state.completed).toBe(today)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+it('persists synthesis backoff after two failed engines, then succeeds on a wake', async () => {
+  await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
+  const fail = (input: TextRequest) =>
+    runText(
+      input,
+      async () => {},
+      async () => {
+        throw Error('timeout')
+      },
+    )
+  generate.mockImplementationOnce(fail).mockImplementationOnce(fail)
+  await service.flow.trigger('scheduled', Date.now())
+  const first = (await finish()).state
+  expect(first.run?.attempts).toHaveLength(2)
+  expect(first.fetchRetry).toMatchObject({ failures: 1, at: first.run!.endedAt! + 300000 })
+  await service.close()
+  service = setup()
+  await service.flow.readSchedule()
+  expect(service.flow.nextWakeAt!()).toBe(first.fetchRetry!.at)
+  await service.flow.trigger('catch-up', Date.now())
+  expect(generate).toHaveBeenCalledTimes(1)
+  service.flow.onWake!(first.fetchRetry!.at!)
+  await vi.waitFor(async () =>
+    expect((await service.getView({ source })).state.fetchRetry?.failures).toBe(2),
+  )
+  const second = (await finish()).state
+  expect(second.fetchRetry?.at).toBe(second.run!.endedAt! + 600000)
+  service.flow.onWake!(second.fetchRetry!.at!)
+  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(3))
+  expect((await finish()).state.completed).toBe(today)
+  expect(service.flow.nextWakeAt!()).toBeUndefined()
+})
+it('continues thirty-minute read-only discovery on a failed day', async () => {
+  await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
+  await writeFile(report, 'password=Private123456')
+  await service.flow.trigger('scheduled', Date.now())
+  const first = (await finish()).state
+  expect(first.completed).toBeUndefined()
+  expect(first.fetchRetry).toBeUndefined()
+  expect((await service.flow.readSchedule())?.catchUp).toBe(false)
+  const due = first.checkedAt! + 1800000
+  await writeFile(
+    join(source, 'projects/registry.json'),
+    JSON.stringify({
+      projects: ['app', 'late'].map((id) => ({ id, scope: id, state: 'active', repo: null })),
+    }),
+  )
+  await mkdir(join(source, 'reports/late'))
+  await writeFile(join(source, 'reports/late', today + '.md'), '晚到进展')
+  service.flow.onWake!(due)
+  await vi.waitFor(async () =>
+    expect((await service.getView({ source })).state.late).toContain('late'),
+  )
+  expect(generate).not.toHaveBeenCalled()
+})
+it('returns discarded projects to late and rechecks immediately', async () => {
+  dirty = true
+  const { candidate, state } = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(state.late).toEqual([])
+  await service.discard({ source, candidateId: candidate!.id })
+  expect((await service.getView({ source })).state.late).toEqual(['app'])
+  await vi.waitFor(async () =>
+    expect((await service.getView({ source })).state.checkedAt!).toBeGreaterThan(state.checkedAt!),
+  )
+})
+it.each(['cancel', 'secret', 'rules'])('does not schedule AI retries after %s', async (mode) => {
+  await service.saveSettings({ source, autoEnabled: true, preferredEngine: 'follow' })
+  if (mode === 'cancel') generate.mockRejectedValueOnce(new DOMException('cancel', 'AbortError'))
+  if (mode === 'rules') {
+    const { docs } = await service.context()
+    vi.spyOn(Object.getPrototypeOf(docs), 'readRules').mockResolvedValueOnce('')
+  }
+  if (mode === 'secret')
+    generate.mockImplementationOnce((input) =>
+      runText(
+        input,
+        async () => {},
+        async () => ({ text: JSON.stringify({ target: null, text: 'password=Private123456' }) }),
+      ),
+    )
+  try {
+    await service.flow.trigger('scheduled', Date.now())
+    expect((await finish()).state.fetchRetry).toBeUndefined()
+    expect((await service.flow.readSchedule())?.catchUp).toBe(false)
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
+
+it('accepts one synthesis object wrapped in explanatory sentences', async () => {
+  generate.mockImplementationOnce(async (input) => {
+    const text = '整理如下。\n{"target":null,"text":"更新成功"}\n以上是进展。'
+    input.validate(text)
+    return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
+  })
+  expect((await finish(await service.run({ source, kind: 'incremental' }))).state.run?.state).toBe(
+    'succeeded',
+  )
+  expect(await readFile(path, 'utf8')).toContain('更新成功')
 })

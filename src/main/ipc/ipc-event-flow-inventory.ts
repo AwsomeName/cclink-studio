@@ -1,3 +1,4 @@
+import { voiceBarIpcEvents } from '../../shared/voice-bar'
 import { capabilityViewIpcEvents } from '../../shared/custom-capability/capability-bridge'
 import { personalAppIpcEvents } from '../../shared/ipc/personal-app'
 import { localTtsIpcEvents } from '../../shared/local-tts'
@@ -108,6 +109,22 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/preload/capability-view.ts'],
     payloadBoundary: 'bounded-main-parser',
     evidenceTerms: ['onFilesChange', 'onStateChange'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: voiceBarIpcEvents,
+    owner: 'VoiceBar',
+    definitionFile: 'src/shared/voice-bar.ts',
+    definitionName: 'voiceBarIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/voice-bar/voice-bar-runtime.ts'],
+    bridgeFiles: ['src/preload/voice-bar-api.ts'],
+    consumerFiles: [
+      'src/renderer/src/voice-bar/main.tsx',
+      'src/renderer/src/features/voice-bar/VoiceBarHost.tsx',
+    ],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

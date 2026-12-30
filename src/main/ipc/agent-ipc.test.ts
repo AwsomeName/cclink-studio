@@ -372,17 +372,31 @@ describe('registerAgentIpc', () => {
       ...deps,
       getAgentBridge: () => ({ ...deps.agentBridge, handoff }),
     } as never)
-    const switchTo = (targets: string[], quotaRunId?: string) =>
+    const switchTo = (targets: string[], quotaRunId?: string, openCode?: unknown) =>
       mockIpcMain.handlers.get('agent:handoff')!({ sender: 'trusted' }, 'agent-default', {
         from: 'codex',
         targets,
         quotaRunId,
+        openCode,
         workspaceRef: { kind: 'local', path: '/tmp/project' },
       })
     expect(() => switchTo(['codexhost'])).toThrow('Invalid option')
     for (const kind of ['opencode', 'agy', 'claude-local']) await switchTo([kind])
     await switchTo(['claude-local'], 'run-1')
-    expect(handoff).toHaveBeenCalledTimes(4)
+    const openCode = {
+      conversationId: 'agent-default',
+      selection: {
+        id: 'agent:connection:demo',
+        provider: 'deepseek',
+        generation: 'g1',
+        model: 'demo',
+        effort: 'default',
+      },
+    }
+    expect(() => switchTo(['opencode'], 'run-1', { ...openCode, extra: true })).toThrow()
+    await switchTo(['opencode'], 'run-1', openCode)
+    expect(handoff.mock.calls.at(-1)?.[1]).toMatchObject({ quotaRunId: 'run-1', openCode })
+    expect(handoff).toHaveBeenCalledTimes(5)
   })
 
   it('rejects a renderer workspace that is not the main-process current workspace', async () => {

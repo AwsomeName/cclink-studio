@@ -35,11 +35,13 @@ function fixture(root: string) {
 }
 const models = () => Response.json({ data: [{ id: 'gpt-5.4' }, { id: 'tts-1' }] })
 describe('OpenCode', () => {
-  it('keeps the fixed profile out of automatic handoff and arbitrary installation requests', () => {
+  it('accepts OpenCode in handoff orders and rejects arbitrary installation requests', () => {
     expect(normalizeAgentRuntimeBinding(OPEN_CODE_BINDING)).toEqual(OPEN_CODE_BINDING)
-    expect(handoffOrderSchema.safeParse([...handoffKinds.slice(0, 3), 'opencode']).success).toBe(
-      false,
+    expect(handoffOrderSchema.parse(handoffKinds.slice(0, 4))).toEqual(handoffKinds)
+    expect(handoffOrderSchema.parse([...handoffKinds].reverse())).toEqual(
+      [...handoffKinds].reverse(),
     )
+    expect(handoffOrderSchema.safeParse([...handoffKinds, 'opencode']).success).toBe(false)
     expect(
       openCodeActionSchema.safeParse({ action: 'install', url: 'https://example.com' }).success,
     ).toBe(false)

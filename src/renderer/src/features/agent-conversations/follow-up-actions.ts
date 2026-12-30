@@ -1,3 +1,5 @@
+import { parseMessageParts } from '@shared/message-parts'
+import { isSelection } from './payload'
 import { queueFull, type QueueMessage } from './conversation-queue'
 import { MAX_SUPPLEMENT_LENGTH, MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
 import type { ContextTarget } from '../context-actions/context-target'
@@ -67,6 +69,8 @@ export function followUpBlock(input: {
     return text.length > (input.maxLength ?? MAX_AGENT_MESSAGE_LENGTH)
       ? '消息过长，请精简后再停止并发送'
       : null
+  if (parseMessageParts(text).refs.some((r) => !isSelection(r)))
+    return '补充仅支持文字和选区，可改为排队发送'
   if (text.length > MAX_SUPPLEMENT_LENGTH)
     return `补充内容最多 ${MAX_SUPPLEMENT_LENGTH} 个字符，请精简后发送`
   if (input.unavailable) return input.unavailable

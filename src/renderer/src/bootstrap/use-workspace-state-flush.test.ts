@@ -4,13 +4,37 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createConversationRunController } from '../features/agent-conversations/conversation-run-controller'
 import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
 import { normalizeConversationSnapshot } from '../features/agent-conversations/conversation-workspace-state'
-import { useAgentStore } from '../stores/agent-store'
+import { useAgentStore, useConversationSaveStatusStore } from '../stores/agent-store'
 import { useTabStore } from '../stores/tab-store'
-import { inspectRendererUpdateImpacts, useWorkspaceStateFlush } from './use-workspace-state-flush'
+import {
+  describeFlushFailure,
+  inspectRendererUpdateImpacts,
+  useWorkspaceStateFlush,
+} from './use-workspace-state-flush'
 
 afterEach(() => {
   useAgentStore.setState(useAgentStore.getInitialState(), true)
   useTabStore.setState(useTabStore.getInitialState(), true)
+})
+
+it('names the project, conversation and reason even when that project is not open', () => {
+  const chat = createAgentConversationState('c1', {
+    workspaceRef: { kind: 'local', path: '/code/shop' },
+  })
+  useAgentStore.setState({ conversations: { c1: { ...chat, title: '改价格' } } })
+  useConversationSaveStatusStore.setState({
+    buckets: {
+      [JSON.stringify([null, '/code/shop'])]: { failedConversationIds: ['c1'], savingCount: 0 },
+    },
+  })
+  try {
+    expect(describeFlushFailure('会话', new Error('磁盘\n已满'))).toBe(
+      '没存上的是：项目「shop」的会话《改价格》。原因：磁盘 已满。请打开该项目，在会话面板点“重试保存”后再试。',
+    )
+    expect(describeFlushFailure('标签页', undefined)).toBe('没存上的是：标签页。原因：未知错误。')
+  } finally {
+    useConversationSaveStatusStore.setState({ buckets: {} })
+  }
 })
 
 describe('update readiness in the workbench', () => {

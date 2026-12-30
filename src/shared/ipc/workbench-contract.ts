@@ -1,3 +1,4 @@
+import { companyGitPolicy } from '../company-workspace/company-git'
 import { backgroundWorkRequest } from '../background-work'
 import { fixedSpaceRoles } from '../fixed-spaces'
 import { hubAction, hubImageInput, hubDocumentInput } from '../project-hub'
@@ -408,6 +409,9 @@ export const workspaceStateIpcContracts = {
   initializePersonalSpace: bindLegacyNoArgs(workspaceStateIpc.initializePersonalSpace),
   ensurePersonalSpace: bindLegacyNoArgs(workspaceStateIpc.ensurePersonalSpace),
   listCompanySpaces: bindLegacyNoArgs(workspaceStateIpc.listCompanySpaces),
+  inspectCompanyGit: bindIpcParser(workspaceStateIpc.inspectCompanyGit, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
   inspectCompanySpace: bindIpcParser(workspaceStateIpc.inspectCompanySpace, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
   ),
@@ -416,6 +420,7 @@ export const workspaceStateIpcContracts = {
       z
         .object({
           workspacePath: absolutePathSchema.optional(),
+          gitPolicy: companyGitPolicy.optional(),
           initializeName: z.string().trim().min(1).max(128).optional(),
           shortcutOnly: z.boolean().optional(),
         })

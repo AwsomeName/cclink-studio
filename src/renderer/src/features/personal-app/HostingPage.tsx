@@ -49,7 +49,7 @@ export function HostingHomeEntry({ root }: { root: string }) {
       disabled={working}
       onClick={() => (item ? void launch(item) : openHosting(root, 'apps'))}
     >
-      {item ? '打开应用' : entries.length ? '选择应用' : '添加前端'}
+      {item ? '打开应用' : entries.length ? '选择应用' : '管理应用'}
     </button>
   )
 }

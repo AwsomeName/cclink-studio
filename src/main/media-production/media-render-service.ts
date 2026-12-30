@@ -5,7 +5,10 @@ import {
 } from '../../shared/media-production/video-creation'
 import { cropFilter } from './recording-analysis'
 import { videoAspects } from '../../shared/media-production/video-creation'
-import { activateVersionForExport } from '../../shared/media-production/video-versions'
+import {
+  activateVersionForExport,
+  resolveVersionSlice,
+} from '../../shared/media-production/video-versions'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -101,9 +104,8 @@ export class MediaRenderService {
     }
     if (projectResult.missingAssetIds?.length)
       return failure('MEDIA_PROJECT_RENDER_FAILED', '请先重新关联缺失的素材')
-    const renderProject = input.versionId
-      ? activateVersionForExport(projectResult.project, input.versionId)
-      : projectResult.project
+    const version = resolveVersionSlice(projectResult.project, input.versionId)
+    const renderProject = activateVersionForExport(projectResult.project, version.id)
     const settings = renderProject.video
     if (
       input.aspectRatio &&
@@ -119,7 +121,8 @@ export class MediaRenderService {
       workspacePath: renderProject.workspaceRef.path,
       projectId: input.projectId,
       projectRevision: input.projectRevision,
-      ...(input.versionId ? { versionId: input.versionId } : {}),
+      versionId: version.id,
+      versionLabel: version.label,
       status: 'queued',
       step: 'validating',
       progress: 0,
@@ -932,6 +935,7 @@ function parseTask(value: unknown): MediaRenderTask {
     typeof task.workspacePath !== 'string' ||
     typeof task.projectId !== 'string' ||
     typeof task.projectRevision !== 'number' ||
+    (task.versionLabel !== undefined && typeof task.versionLabel !== 'string') ||
     typeof task.outputPath !== 'string' ||
     typeof task.status !== 'string' ||
     typeof task.step !== 'string' ||

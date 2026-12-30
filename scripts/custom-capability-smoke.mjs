@@ -1,4 +1,5 @@
 // ADR 0103. Real isolated WebContentsViews and disk, no model traffic or network Git remote.
+import { composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -472,9 +473,9 @@ async function sessionSmoke(first) {
       (await api('snapshots', { workspaceRef: ref, id })).some((v) => v.health === 'ready'),
     )
     await button('定制左栏').click()
-    const composer = page.locator('.agent-workspace-chat textarea:visible').last()
+    const composer = page.locator('.agent-workspace-chat .agent-input:visible').last()
     await check('design draft', async () =>
-      (await composer.inputValue({ timeout: 600 })).includes('sidebar.html'),
+      (await composerValue(composer, { timeout: 600 })).includes('sidebar.html'),
     )
     await composer.press('Enter')
     await button('信任并更新').waitFor({ timeout: 12000 })
@@ -490,7 +491,7 @@ async function sessionSmoke(first) {
     )
     assert.equal(draft.status, 'drafted')
     await check('work draft', async () =>
-      (await composer.inputValue({ timeout: 600 })).includes('Update data'),
+      (await composerValue(composer, { timeout: 600 })).includes('Update data'),
     )
     await composer.press('Enter')
     await check('work session', () => bound('work'))
@@ -728,9 +729,9 @@ try {
     .waitFor()
   await button('发给定制 Agent 修复').click()
   await check('repair draft', async () =>
-    (
-      await page.locator('textarea.agent-input:visible').last().inputValue({ timeout: 500 })
-    ).includes('PROBE_ERR'),
+    (await composerValue(page.locator('.agent-input:visible').last(), { timeout: 500 })).includes(
+      'PROBE_ERR',
+    ),
   )
   await button('一键恢复上一版').click()
   await count(2)

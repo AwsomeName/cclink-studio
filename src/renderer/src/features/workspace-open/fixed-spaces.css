@@ -602,3 +602,19 @@
     text-align: left;
   }
 }
+.company-git-options {
+  margin: 12px 0;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  line-height: 1.7;
+}
+.company-git-options label {
+  display: block;
+  cursor: pointer;
+}
+.company-git-options input {
+  margin-right: 6px;
+}
+.company-git-options small {
+  color: var(--text-secondary);
+}

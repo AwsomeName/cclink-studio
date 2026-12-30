@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { parseMessageParts } from '@shared/message-parts'
+import { ComposerEditor } from '../agent-composer/composer-editor'
+import type { ComposerEditorHandle } from '../agent-composer/composer-handle'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -22,7 +25,16 @@ let model: AgentPanelViewModel
 vi.mock('../../components/agent-panel/agent-panel-view', () => ({
   AgentPanelView: (props: { model: AgentPanelViewModel }) => {
     model = props.model
-    return null
+    const c = model.composer
+    return (
+      <ComposerEditor
+        session={c.session!}
+        ref={c.textareaRef!}
+        draft={c.draft!}
+        placeholder={c.placeholder}
+        onChange={c.onDraftChange!}
+      />
+    )
   },
 }))
 vi.mock('./codexhost-session-store', async (importOriginal) => ({
@@ -134,10 +146,20 @@ afterEach(async () => {
 })
 
 it('mounts this project’s terminals only and says when their output is sent', async () => {
-  await act(async () => model.composer.onChange('look @bui'))
+  await act(async () =>
+    (model.composer.textareaRef as React.RefObject<ComposerEditorHandle>).current.replaceRange(
+      0,
+      0,
+      'look @bui',
+    ),
+  )
   expect(resources().open).toBe(true)
   expect(resources().items.map((item) => item.label)).toEqual(['build · Mac'])
   await act(async () => void (await resources().onPick(resources().items[0]!)))
+  expect(access).not.toHaveBeenCalled()
+  expect(mounts().items).toHaveLength(0)
+  expect(parseMessageParts(model.composer.draft!).refs[0]?.ref.tabId).toBe('build')
+  await mount('build')
   expect(access).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'mount',
@@ -146,7 +168,7 @@ it('mounts this project’s terminals only and says when their output is sent', 
       conversationId: 'pending-remote',
     }),
   )
-  expect(model.composer.value.trim()).toBe('look')
+  expect(model.composer.value).toMatch(/^look /)
   expect(mounts().items[0]!.detail).toContain('每次发送时附带该终端的最新输出')
   await act(async () => model.composer.toolbar.onOpenResourceMenu!())
   expect(resources().items.map((item) => item.label)).toEqual(['build · Mac', 'tests · Mac'])
@@ -260,11 +282,13 @@ it('submits a selection by itself and keeps it separate from the same terminal�
   } finally {
     unregister()
   }
-  const selection = mounts().items[0]
+  const text = model.composer.draft!
+  const selection = parseMessageParts(text).refs[0]
+  expect(mounts().items).toHaveLength(0)
   expect(selection.label).toBe('Terminal 选区')
   expect(api.createSession).not.toHaveBeenCalled()
   expect(model.composer.canSubmit).toBe(true)
-  expect(model.composer.value).toBe('')
+  expect(model.composer.value).toBe('[引用1: Terminal 选区]')
   api.createSession.mockImplementationOnce(async () => {
     sessions = ['s']
     return ok({ ...summary('s'), turnId: 't' })
@@ -273,20 +297,19 @@ it('submits a selection by itself and keeps it separate from the same terminal�
   expect(api.createSession).toHaveBeenCalledWith({
     ref,
     harness: 'codex',
-    text: '请结合当前对话查看我选中的文本。',
-    terminalSelections: ['  first\nsecond'],
+    text,
   })
   expect(access).not.toHaveBeenCalled()
   await mount('build')
-  expect(mounts().items).toHaveLength(2)
+  expect(mounts().items).toHaveLength(1)
   await send('both')
   expect(api.sendMessage).toHaveBeenLastCalledWith({
     sessionId: 's',
     text: 'both',
-    terminalSelections: ['  first\nsecond'],
+
     terminalMounts: ['mount-1'],
   })
-  await act(async () => mounts().onRemove(selection.id))
+  expect(selection.ref.selectedText).toBe('  first\nsecond')
   expect(access).toHaveBeenCalledTimes(1)
   await send('live')
   expect(api.sendMessage).toHaveBeenLastCalledWith({

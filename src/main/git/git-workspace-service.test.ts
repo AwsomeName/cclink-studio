@@ -586,12 +586,26 @@ describe('explicit HTTPS sync with a real upstream and second clone', () => {
   )
 })
 
+it('reads saved sync state without assembling conversation bodies', async () => {
+  const getSnapshot = vi.fn()
+  const getWorkbenchSnapshot = vi.fn(async () => ({
+    sections: { 'project-sync': { remoteUrl: 'https://github.com/a/b' } },
+  }))
+  const service = new GitWorkspaceService({ getSnapshot, getWorkbenchSnapshot } as never)
+  await service.getSyncPrefs('/project')
+  await service.getProjectSyncState('/project')
+  await service.listSyncEvents('/project')
+  expect(getWorkbenchSnapshot).toHaveBeenCalledTimes(3)
+  expect(getSnapshot).not.toHaveBeenCalled()
+})
+
 function createService(
   workspacePath: string,
   options: ConstructorParameters<typeof GitWorkspaceService>[1] = {},
 ): GitWorkspaceService {
   const workspaceStateService = {
     getSnapshot: async () => ({ sections: {} }),
+    getWorkbenchSnapshot: async () => ({ sections: {} }),
     setSection: async () => {},
     resolveLocalWorkspace: async (requestedPath: string) => ({
       valid: requestedPath === workspacePath,

@@ -454,6 +454,8 @@ try {
   await checkConnectedPage()
   await inbox.getByRole('button', { name: '管理连接' }).click()
   await action('断开连接').click()
+  assert.equal((await state()).disconnects, 0)
+  await action('确认断开').click()
   await action('连接微信').waitFor()
   assert.equal((await state()).disconnects, 1)
   assert.equal(await entry.getAttribute('data-state'), '未连接')

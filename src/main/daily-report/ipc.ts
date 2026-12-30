@@ -1,12 +1,12 @@
 import { dailyReportIpcEvents } from '../../shared/ipc/daily-report'
 import { dailyReportIpcContracts } from '../../shared/ipc/daily-report-contract'
-import { localOrder } from '../../shared/runtime-order'
+import { textOrder } from '../../shared/runtime-order'
 import { localWorkspaceRef, type ProjectRef } from '../../shared/workspace-ref'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { hasActualDocumentSecret } from '../workspace/hub-journal-evidence'
 import { readHubCache } from '../workspace/project-hub-cache'
-import { reportHost } from './host'
+import { reportHost, validDraft } from './host'
 import { github, remoteReport } from './remote'
 import { ProjectDailyReportService } from './service'
 export function registerDailyReport(runtime: CclinkStudioRuntimeState, root: string) {
@@ -28,9 +28,10 @@ export function registerDailyReport(runtime: CclinkStudioRuntimeState, root: str
   const service = new ProjectDailyReportService(
     root,
     refs,
-    (ref, job, signal, id, save) => {
+    (ref, job, signal, id, save, progress) => {
       if (job.action === 'preview') return github(job.config!, signal, true, runtime)
-      if (ref.kind === 'remote') return remoteReport(runtime, ref, job, signal, id, save, root)
+      if (ref.kind === 'remote')
+        return remoteReport(runtime, ref, job, signal, id, save, root, progress)
       return reportHost(
         ref.path,
         job,
@@ -41,21 +42,26 @@ export function registerDailyReport(runtime: CclinkStudioRuntimeState, root: str
             .runTextWithFallback({
               purpose: '每日汇报',
               prompt,
-              order: localOrder(runtime.settingsService?.getAll().runtimeOrders),
+              order: textOrder(runtime.settingsService?.getAll().runtimeOrders),
               signal,
-              validate: (text) => !!text.trim(),
+              validate: (text) => validDraft(text, hasActualDocumentSecret),
             })
-            .catch(() => {
-              throw Error('AI 采编超时或暂不可用，请稍后重试')
+            .catch((error: unknown) => {
+              throw Error(
+                'AI 采编：' + (error instanceof Error ? error.message : '暂不可用，请稍后重试'),
+              )
             })
         },
         signal,
+        undefined,
+        progress,
       )
     },
     () => void runtime.scheduledTaskService?.refreshBuiltInFlows(),
-    () => {
+    (row) => {
       const win = runtime.mainWindow
-      if (win && !win.isDestroyed()) win.webContents.send(dailyReportIpcEvents.changed)
+      if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+        win.webContents.send(dailyReportIpcEvents.changed, row)
     },
     (ref) =>
       ref.kind === 'local' &&

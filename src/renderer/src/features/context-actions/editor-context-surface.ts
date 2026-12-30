@@ -105,7 +105,8 @@ export function registerEditorContextSurface(
   visibleOwner()
   const entry: RegisteredEditor = {
     surface,
-    active: (id, type) => (options.embedded || type === 'editor') && visibleOwner() === id,
+    active: (id, type) =>
+      (options.embedded || type === 'editor' || type === 'remote-file') && visibleOwner() === id,
   }
   surfaces.set(tabId, entry)
   return () => {

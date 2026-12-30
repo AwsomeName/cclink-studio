@@ -1,5 +1,5 @@
 import { createHash, hash as digest, randomUUID } from 'node:crypto'
-import { open, type FileHandle } from 'node:fs/promises'
+import { copyFile, open, rm, truncate, type FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { inlineChars, projectConversationJson, quotedParts } from '../../shared/conversation-json'
 import {
@@ -170,11 +170,68 @@ function closingQuote(text: string, start: number) {
   return -1
 }
 
-// One bounded, single-use index for an immediate reread after a streamed merge.
+// Bounded indexes of recent streamed writes, for the reread and the tail-only
+// rewrite of the next save. Several long conversations can be saving in turn.
 // Never retain message text, project paths, handles or the JSON skeleton.
 type Range = Pick<ConversationText, 'offset' | 'bytes' | 'chars' | 'digest'>
-type WriteIndex = { version: string; checksum: string; size: number; ranges: Range[] }
-let recentWrite: WriteIndex | undefined
+/** `chain` identifies every byte of the file before `offset`, which follows `fields` fields. */
+type Mark = { fields: number; offset: number; chain: string }
+type WriteIndex = {
+  version: string
+  /** One digest per WINDOW_BYTES, so an unchanged prefix keeps its digests. */
+  blocks: string[]
+  size: number
+  ranges: Range[]
+  marks: Mark[]
+}
+const INDEX_FIELDS = 65_536
+const INDEX_TOTAL_FIELDS = 100_000
+const recentWrites = new Map<string, WriteIndex>()
+
+function rememberWrite(index: WriteIndex) {
+  recentWrites.delete(index.version)
+  recentWrites.set(index.version, index)
+  let total = 0
+  for (const entry of recentWrites.values()) total += entry.ranges.length
+  for (const [key, entry] of recentWrites) {
+    if (recentWrites.size === 1 || (total <= INDEX_TOTAL_FIELDS && recentWrites.size <= 8)) break
+    recentWrites.delete(key)
+    total -= entry.ranges.length
+  }
+}
+
+async function readBlock(handle: FileHandle, buffer: Buffer, pos: number, bytes: number) {
+  for (let done = 0; done < bytes; ) {
+    const { bytesRead } = await handle.read(buffer, done, bytes - done, pos + done)
+    if (!bytesRead) throw Error('会话文件读取中断')
+    done += bytesRead
+  }
+  return buffer.subarray(0, bytes)
+}
+
+class BlockDigests {
+  private hash = createHash('sha256')
+  private used = 0
+  constructor(private readonly blocks: string[] = []) {}
+  update(bytes: Buffer) {
+    for (let i = 0; i < bytes.length; ) {
+      const part = bytes.subarray(i, i + WINDOW_BYTES - this.used)
+      this.hash.update(part)
+      this.used += part.length
+      i += part.length
+      if (this.used === WINDOW_BYTES) this.close()
+    }
+  }
+  private close() {
+    this.blocks.push(this.hash.digest('hex'))
+    this.hash = createHash('sha256')
+    this.used = 0
+  }
+  finish() {
+    if (this.used) this.close()
+    return this.blocks
+  }
+}
 
 async function readIndexedStructure(
   handle: FileHandle,
@@ -182,16 +239,17 @@ async function readIndexedStructure(
   marker: string,
   index: WriteIndex,
 ) {
-  recentWrite = undefined
-  const hash = createHash('sha256')
   const buffer = Buffer.allocUnsafe(WINDOW_BYTES)
   const pieces: Buffer[] = []
   let i = 0
   for (let pos = 0; pos < size; ) {
-    const { bytesRead } = await handle.read(buffer, 0, Math.min(size - pos, buffer.length), pos)
-    if (!bytesRead) throw Error('会话文件读取中断')
-    hash.update(buffer.subarray(0, bytesRead))
-    const end = pos + bytesRead
+    const block = await readBlock(handle, buffer, pos, Math.min(size - pos, buffer.length))
+    // Check even the bytes skipped below. A mismatch requires the normal parser.
+    if (digest('sha256', block) !== index.blocks[pos / WINDOW_BYTES]) {
+      recentWrites.delete(index.version)
+      return
+    }
+    const end = pos + block.length
     let cursor = pos
     while (cursor < end) {
       const range = index.ranges[i]
@@ -204,8 +262,6 @@ async function readIndexedStructure(
     }
     pos = end
   }
-  // Check even the bytes skipped above. A mismatch requires the normal parser.
-  if (hash.digest('hex') !== index.checksum) return
   return { structure: Buffer.concat(pieces).toString('utf8'), ranges: index.ranges }
 }
 
@@ -228,10 +284,9 @@ export async function readConversationJson(handle: FileHandle, path?: string, de
   let keyExpected = false
   let inline = 0
   const size = (await handle.stat()).size
+  const recent = 'version' in source ? recentWrites.get(source.version) : undefined
   const indexed =
-    'version' in source && recentWrite?.version === source.version && recentWrite.size === size
-      ? await readIndexedStructure(handle, size, marker, recentWrite)
-      : undefined
+    recent?.size === size ? await readIndexedStructure(handle, size, marker, recent) : undefined
   if (indexed) {
     structure = indexed.structure
     for (const [i, { offset, bytes, chars, digest }] of indexed.ranges.entries())
@@ -374,64 +429,162 @@ export function bodyChars(value: unknown) {
   return length
 }
 
-export async function writeProjectedBody(path: string, projection: ReturnType<typeof projectBody>) {
+type Projection = ReturnType<typeof projectBody>
+type Chain = ReturnType<typeof createHash>
+
+function escapedDigest(field: string): Omit<Range, 'offset'> {
+  const checksum = createHash('sha256')
+  let bytes = 0
+  let chars = 0
+  for (const piece of quotedParts(field)) {
+    // quotedParts emits the two delimiters separately. A quote in
+    // content is always escaped, so cannot be a standalone delimiter.
+    if (piece === '"') continue
+    checksum.update(piece)
+    bytes += Buffer.byteLength(piece)
+    chars += piece.length
+  }
+  return { bytes, chars, digest: checksum.digest('hex') }
+}
+
+function extendChain(chain: Chain, part: string, field: Omit<Range, 'offset'>) {
+  chain.update(`${part.length}:`).update(part).update(`${field.bytes}:${field.digest}`)
+}
+
+/** Longest marked prefix of the indexed file that the projection would write unchanged. */
+function unchangedPrefix(index: WriteIndex, parts: string[], fields: Projection['fields']) {
+  const chain = createHash('sha256')
+  let found: { mark: number; chain: Chain } | undefined
+  let next = 0
+  for (let i = 0; i < fields.length && next < index.marks.length; i++) {
+    const field = fields[i]!
+    const old = index.ranges[i]
+    if (!old || (typeof field === 'string' ? field.length > old.chars : field.bytes !== old.bytes))
+      break
+    const range = typeof field === 'string' ? escapedDigest(field) : field
+    if (range.digest !== old.digest) break
+    extendChain(chain, parts[i]!, range)
+    const mark = index.marks[next]!
+    if (mark.fields !== i + 1) continue
+    if (chain.copy().digest('hex') !== mark.chain) break
+    found = { mark: next++, chain: chain.copy() }
+  }
+  return found
+}
+
+/** Copy-on-write clone of `base`, cut after the bytes that this save does not change. */
+async function cloneUnchangedPrefix(
+  path: string,
+  base: string,
+  parts: string[],
+  fields: Projection['fields'],
+) {
+  const source = await open(base, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(
+    () => undefined,
+  )
+  if (!source) return
+  try {
+    const index = recentWrites.get(await version(source))
+    const prefix = index && unchangedPrefix(index, parts, fields)
+    if (!index || !prefix) return
+    const { offset, fields: count } = index.marks[prefix.mark]!
+    if (offset < WINDOW_BYTES) return
+    // Darwin libuv rejects FICLONE_FORCE. A normal copy is still an isolated file.
+    await copyFile(
+      base,
+      path,
+      (process.platform === 'darwin'
+        ? constants.COPYFILE_FICLONE
+        : constants.COPYFILE_FICLONE_FORCE) | constants.COPYFILE_EXCL,
+    )
+    // Check the block that is cut against its known digest before extending it.
+    const block = Math.floor(offset / WINDOW_BYTES)
+    const start = block * WINDOW_BYTES
+    const digests = new BlockDigests(index.blocks.slice(0, block))
+    const clone = await open(path, 'r')
+    try {
+      if ((await clone.stat()).size !== index.size) throw Error('会话文件已变化')
+      const bytes = Math.min(WINDOW_BYTES, index.size - start)
+      const tail = await readBlock(clone, Buffer.allocUnsafe(bytes), start, bytes)
+      if (digest('sha256', tail) !== index.blocks[block]) throw Error('会话文件校验失败')
+      digests.update(tail.subarray(0, offset - start))
+    } finally {
+      await clone.close()
+    }
+    await truncate(path, offset)
+    return {
+      offset,
+      digests,
+      chain: prefix.chain,
+      ranges: index.ranges.slice(0, count),
+      marks: index.marks.slice(0, prefix.mark + 1),
+      replaced: index.version,
+    }
+  } catch {
+    // Any doubt about the clone falls back to writing the complete file.
+    await rm(path, { force: true })
+    return
+  } finally {
+    await source.close()
+  }
+}
+
+/** `base` is the verified current file. Its unchanged leading bytes are cloned, not rewritten. */
+export async function writeProjectedBody(path: string, projection: Projection, base?: string) {
   const { skeleton, fields, marker } = projection
   const parts = skeleton.split(JSON.stringify(marker))
   if (parts.length !== fields.length + 1) throw Error('会话字段标识冲突')
-  const file = await open(path, 'wx', 0o600)
+  const indexable =
+    skeleton.length <= 8 * 1024 * 1024 &&
+    fields.length <= INDEX_FIELDS &&
+    fields.reduce((n, f) => n + (typeof f === 'string' ? f.length : f.bytes), 0) > 8 * 1024 * 1024
+  const kept = indexable && base ? await cloneUnchangedPrefix(path, base, parts, fields) : undefined
+  const file = await open(path, kept ? 'a' : 'wx', 0o600)
   try {
-    const ranges: Range[] = []
-    let offset = 0
-    const hash =
-      skeleton.length <= 1024 * 1024 &&
-      fields.length <= 8192 &&
-      fields.reduce((n, f) => n + (typeof f === 'string' ? f.length : f.bytes), 0) > 8 * 1024 * 1024
-        ? createHash('sha256')
-        : undefined
-    const record = ({ bytes, chars, digest }: Omit<Range, 'offset'>) => {
-      offset += Buffer.byteLength(parts[ranges.length]!) + 1
-      ranges.push({ offset, bytes, chars, digest })
-      offset += bytes + 1
+    const ranges: Range[] = kept?.ranges ?? []
+    const marks: Mark[] = kept?.marks ?? []
+    let offset = kept?.offset ?? 0
+    const digests = indexable ? (kept?.digests ?? new BlockDigests()) : undefined
+    const chain = kept?.chain ?? createHash('sha256')
+    const record = (field: Omit<Range, 'offset'>) => {
+      const part = parts[ranges.length]!
+      extendChain(chain, part, field)
+      offset += Buffer.byteLength(part) + 1
+      ranges.push({ offset, bytes: field.bytes, chars: field.chars, digest: field.digest })
+      offset += field.bytes + 1
+      const last = marks.at(-1)
+      if (ranges.length - (last?.fields ?? 0) >= 16 || offset - (last?.offset ?? 0) >= WINDOW_BYTES)
+        marks.push({ fields: ranges.length, offset, chain: chain.copy().digest('hex') })
     }
     const write = async (text: string) => {
       const bytes = Buffer.from(text)
-      hash?.update(bytes)
+      digests?.update(bytes)
       await file.writeFile(bytes)
     }
     // Preserve the original JSON escapes for verified disk ranges. Coalesce
     // punctuation, small values and skeleton pieces in the private staging file.
-    let pending = parts[0]!
-    for (let index = 0; index < fields.length; ) {
+    let pending = parts[ranges.length]!
+    for (let index = ranges.length; index < fields.length; ) {
       const field = fields[index]!
       if (typeof field === 'string') {
-        const checksum = hash && createHash('sha256')
-        let bytes = 0
-        let chars = 0
+        if (digests) record(escapedDigest(field))
         for (const piece of quotedParts(field)) {
-          // quotedParts emits the two delimiters separately. A quote in
-          // content is always escaped, so cannot be a standalone delimiter.
-          if (checksum && piece !== '"') {
-            checksum.update(piece)
-            bytes += Buffer.byteLength(piece)
-            chars += piece.length
-          }
           pending += piece
           if (pending.length >= BLOCK) {
             await write(pending)
             pending = ''
           }
         }
-        if (checksum) record({ bytes, chars, digest: checksum.digest('hex') })
         pending += parts[++index]!
       } else if (field.bytes > WINDOW_BYTES) {
-        if (hash) record(field)
+        if (digests) record(field)
         await write(pending + '"')
         for await (const piece of field.parts()) await write(piece)
         pending = '"' + parts[++index]!
       } else {
         const values = await ConversationText.readWindow(fields, index)
         for (const value of values) {
-          if (hash) record(fields[index] as ConversationText)
+          if (digests) record(fields[index] as ConversationText)
           pending += '"' + value + '"' + parts[++index]!
         }
       }
@@ -442,10 +595,13 @@ export async function writeProjectedBody(path: string, projection: ReturnType<ty
     }
     if (pending) await write(pending)
     await file.sync()
-    if (hash) {
+    if (digests) {
       const size = offset + Buffer.byteLength(parts[fields.length]!)
       const stamp = await version(file).catch(() => undefined)
-      if (stamp) recentWrite = { version: stamp, checksum: hash.digest('hex'), size, ranges }
+      if (stamp) {
+        if (kept) recentWrites.delete(kept.replaced)
+        rememberWrite({ version: stamp, blocks: digests.finish(), size, ranges, marks })
+      }
     }
   } finally {
     await file.close()

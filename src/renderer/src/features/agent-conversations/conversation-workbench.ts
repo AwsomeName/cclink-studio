@@ -1,3 +1,4 @@
+import { remoteScopes, remoteTitle } from '../promotion/remote-binding'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useAgentStore } from '../../stores/agent-store'
@@ -184,7 +185,12 @@ export function openRemoteConversationInWorkbench(
 
   useTabStore.getState().openTab({
     type: 'remote-conversation',
-    title,
+    title: sessionId
+      ? (remoteTitle(
+          workspaceRef,
+          remoteScopes(workspaceRef, useCclinkStore.getState().session.user?.id).get(sessionId),
+        ) ?? title)
+      : title,
     icon: '☁️',
     workspaceRef,
     remoteConversation: { sessionId },

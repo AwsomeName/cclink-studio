@@ -1,3 +1,4 @@
+import { composerValue } from './lib/agent-composer.mjs'
 import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises'
@@ -101,7 +102,7 @@ try {
   await tree.getByText('报价 单.pdf', { exact: true }).nth(1).waitFor()
   assert.equal(await readFile(join(project, '报价 单.pdf'), 'utf8'), 'sample ' + files[0])
   console.log('PASS Finder batch, duplicate and root')
-  const field = p.locator('textarea.agent-input:visible').first()
+  const field = p.locator('.agent-input:visible').first()
   await field.fill('核对')
   await session.app.evaluate(({ dialog }) => {
     globalThis.confirmations = []
@@ -123,7 +124,7 @@ try {
           const data = new DataTransfer()
           for (const f of el.files) data.items.add(f)
           document
-            .querySelector('textarea.agent-input')
+            .querySelector('.agent-input')
             .dispatchEvent(
               new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }),
             )
@@ -142,7 +143,7 @@ try {
   assert.equal(await preview.count(), 0)
   const attachments = p.locator('.composer-att-file strong')
   assert.equal(await attachments.count(), 0)
-  assert.equal(await field.inputValue(), '核对')
+  assert.equal(await composerValue(field), '核对')
   await add()
   await attachments.nth(1).waitFor()
   await preview.waitFor()
@@ -185,7 +186,7 @@ try {
   await stop.click()
   await attachments.first().waitFor()
   await previewRow.first().waitFor({ state: 'detached' })
-  assert.equal(await field.inputValue(), '确认前停止')
+  assert.equal(await composerValue(field), '确认前停止')
   await session.app.evaluate(() => globalThis.releasePasteCheck())
   await p.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),

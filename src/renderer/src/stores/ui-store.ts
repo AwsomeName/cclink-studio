@@ -195,6 +195,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'backend-hosting',
   'workspace-home',
   'company-workspace',
+  'company-dashboards',
   'company-accounts',
   'handoffs',
   'project-bot',

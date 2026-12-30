@@ -1,3 +1,9 @@
+import {
+  DashboardBar,
+  DashboardRecovery,
+  type DashboardPage,
+} from '../../features/company-workspace/DashboardPage'
+import { submitBrowserNavigation } from '../../features/browser/submit-browser-navigation'
 import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
 import { createPortal } from 'react-dom'
 import { DesktopTab } from '../../features/remote-desktop/DesktopTab'
@@ -182,8 +188,10 @@ function DesktopMount({
 }
 
 export function Workbench({
+  dashboardPage,
   shortcutHelp = null,
 }: {
+  dashboardPage?: DashboardPage | null
   shortcutHelp?: ShortcutHelpContext | null
 }): React.ReactElement {
   const tabScope = useTabStore((s) => s.tabScope)
@@ -209,9 +217,6 @@ export function Workbench({
   const showToast = useToastStore((s) => s.show)
   const browserTabs = useBrowserStore((s) => s.tabs)
   const setBrowserUrlInput = useBrowserStore((s) => s.setUrlInput)
-  const beginBrowserNavigation = useBrowserStore((s) => s.beginNavigation)
-  const completeBrowserNavigation = useBrowserStore((s) => s.completeNavigation)
-  const failBrowserNavigation = useBrowserStore((s) => s.failNavigation)
   const clearBrowserNavigation = useBrowserStore((s) => s.clearNavigation)
   const contentRef = useRef<HTMLDivElement>(null)
   const tabBarRef = useRef<HTMLDivElement>(null)
@@ -377,34 +382,9 @@ export function Workbench({
           return
         }
       }
-      beginBrowserNavigation(activeTabId, url)
-      const submitted = useBrowserStore.getState().tabs[activeTabId]?.navigation
-      const current = () =>
-        submitted && useBrowserStore.getState().tabs[activeTabId]?.navigation === submitted
-      stopEditingAddress(activeTabId)
-      void window.cclinkStudio.browser
-        .navigate(activeTabId, url)
-        .then(() => {
-          if (current()) completeBrowserNavigation(activeTabId, url)
-        })
-        .catch((error) => {
-          if (!current()) return
-          const message = error instanceof Error ? error.message : String(error)
-          failBrowserNavigation(activeTabId, url, message)
-          showToast('网页打开失败，可在页面中重试', 'error')
-        })
+      submitBrowserNavigation(activeTabId, url)
     },
-    [
-      activeTabId,
-      beginBrowserNavigation,
-      completeBrowserNavigation,
-      failBrowserNavigation,
-      showToast,
-      stopEditingAddress,
-      showBrowserNewTab,
-      activeTab,
-      activeWorkspaceRef,
-    ],
+    [activeTabId, showBrowserNewTab, activeTab, activeWorkspaceRef],
   )
 
   const handleNavigate = useCallback(
@@ -733,6 +713,9 @@ export function Workbench({
           />
         )}
 
+        {focused && dashboardPage && current?.id === dashboardPage.tabId && (
+          <DashboardBar page={dashboardPage} />
+        )}
         {focused && isBrowserTab && <ShortcutHelp context={shortcutHelp} inline />}
 
         {focused &&
@@ -766,7 +749,9 @@ export function Workbench({
           contentRef={focused ? contentRef : otherContentRef}
           groupTabs={groups.split ? group.tabs : undefined}
           overlay={
-            !focused && currentIsBrowser && current ? (
+            focused && dashboardPage?.blocked && current?.id === dashboardPage.tabId ? (
+              <DashboardRecovery key={current.id} page={dashboardPage} />
+            ) : !focused && currentIsBrowser && current ? (
               <BrowserSnapshot tabId={current.id} title={current.title} />
             ) : focused &&
               currentIsBrowser &&

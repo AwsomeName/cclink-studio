@@ -296,7 +296,7 @@ function OperatedPageTag(): ReactElement {
   )
 }
 
-function formatCompactResourceChip(resource: AgentMountedResource): {
+export function formatCompactResourceChip(resource: AgentMountedResource): {
   name: string
   rangeBadge: string | null
   isTransientRange: boolean
@@ -341,7 +341,7 @@ function formatCompactResourceChip(resource: AgentMountedResource): {
   }
 }
 
-function resourceIcon(kind: AgentMountedResourceKind): ReactElement {
+export function resourceIcon(kind: AgentMountedResourceKind): ReactElement {
   switch (kind) {
     case 'file':
     case 'file-range':

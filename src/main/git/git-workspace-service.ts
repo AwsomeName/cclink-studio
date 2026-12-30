@@ -190,7 +190,7 @@ export class GitWorkspaceService {
   }
 
   async getSyncPrefs(workspacePath: string): Promise<GitSyncPrefs> {
-    const saved = (await this.workspaceStateService.getSnapshot(workspacePath)).sections[
+    const saved = (await this.workspaceStateService.getWorkbenchSnapshot(workspacePath)).sections[
       GIT_SYNC_PREFS_SECTION
     ]
     return parseGitSyncPrefs(saved)
@@ -722,9 +722,9 @@ export class GitWorkspaceService {
           throw Error('请先确认我的空间目录')
         const { settings } = await readWorkspaceSettings(key)
         if (settings.type !== 'diary' || !settings.diary) throw Error('我的空间日记目录未配置')
-        const saved = (await this.workspaceStateService.getSnapshot(key)).sections[diarySection] as
-          | GitTransferSnapshot
-          | undefined
+        const saved = (await this.workspaceStateService.getWorkbenchSnapshot(key)).sections[
+          diarySection
+        ] as GitTransferSnapshot | undefined
         savedDiary = saved
         const pending = saved?.pendingRemoteUrl
         this.requirePendingDestination(input, saved)
@@ -917,7 +917,7 @@ export class GitWorkspaceService {
   }
 
   private async readPersonalRound(key: string): Promise<PersonalSyncRoundState> {
-    const sections = (await this.workspaceStateService.getSnapshot(key)).sections
+    const sections = (await this.workspaceStateService.getWorkbenchSnapshot(key)).sections
     return readRoundState(sections[PERSONAL_SYNC_ROUND_SECTION])
   }
 
@@ -1164,7 +1164,7 @@ export class GitWorkspaceService {
         return null
       })
       if (metadata?.isDirectory()) {
-        const saved = (await this.workspaceStateService.getSnapshot(root)).sections[
+        const saved = (await this.workspaceStateService.getWorkbenchSnapshot(root)).sections[
           'personal-diary-sync'
         ] as GitTransferSnapshot | undefined
         const run = async (args: string[]) => (await this.transferRunner.run(root, args)).stdout
@@ -1193,7 +1193,7 @@ export class GitWorkspaceService {
     const personal = service.getFixedSpaces().personal
     const diary = personal?.diaryRootConfirmed && personal.workspacePath === path
     const section = diary ? 'personal-diary-sync' : PROJECT_SYNC_SECTION
-    const saved = (await service.getSnapshot(path)).sections[section] as
+    const saved = (await service.getWorkbenchSnapshot(path)).sections[section] as
       | GitTransferSnapshot
       | undefined
     if (!diary && !saved?.remoteUrl) return
@@ -1255,7 +1255,7 @@ export class GitWorkspaceService {
     const key = await realpath(requestedPath)
     if (!personal?.diaryRootConfirmed || personal.workspacePath !== key)
       throw Error('请先确认我的空间目录')
-    const sections = (await this.workspaceStateService.getSnapshot(key)).sections
+    const sections = (await this.workspaceStateService.getWorkbenchSnapshot(key)).sections
     const saved = sections['personal-diary-sync'] as GitTransferSnapshot | undefined
     const round = readRoundState(sections[PERSONAL_SYNC_ROUND_SECTION])
     const base = {
@@ -1407,7 +1407,7 @@ export class GitWorkspaceService {
 
   /** Project sync status as last recorded on this computer, or null when never set up. */
   async getProjectSyncState(path: string): Promise<GitTransferSnapshot | null> {
-    const saved = (await this.workspaceStateService.getSnapshot(path)).sections[
+    const saved = (await this.workspaceStateService.getWorkbenchSnapshot(path)).sections[
       PROJECT_SYNC_SECTION
     ] as GitTransferSnapshot | undefined
     return saved?.remoteUrl ? saved : null

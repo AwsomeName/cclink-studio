@@ -107,7 +107,7 @@ try {
       { workspace, id, center, runtimeKind, editor },
     )
     let composer = page
-      .locator('[data-agent-command-conversation="follow-up-smoke"] textarea:visible')
+      .locator('[data-agent-command-conversation="follow-up-smoke"] .agent-input:visible')
       .first()
     await composer.waitFor({ state: 'visible' })
 
@@ -193,7 +193,7 @@ try {
         )
         assert(opened, 'Could not open workbench tab')
         composer = page.locator(
-          '.agent-panel-center [data-agent-command-conversation="follow-up-smoke"] textarea.agent-input:visible',
+          '.agent-panel-center [data-agent-command-conversation="follow-up-smoke"] .agent-input:visible',
         )
         await composer.waitFor({ timeout: 8000 })
         assert(

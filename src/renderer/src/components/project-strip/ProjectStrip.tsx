@@ -142,6 +142,24 @@ export function ProjectStrip({
   const projectRefs = useRef(new Map<string, HTMLButtonElement>())
   const draggingKeyRef = useRef<string | null>(null)
   const suppressClickRef = useRef(false)
+  // The clicked entry shows progress until it is on screen. Resolving it can take seconds
+  // before the shared switching state is set, and another click would restart the request.
+  const [pendingKey, setPendingKey] = useState<string | null>(null)
+  const pendingRef = useRef<{ key: string } | null>(null)
+  const openWithProgress = async (key: string, open: () => Promise<unknown>): Promise<void> => {
+    if (pendingRef.current?.key === key) return
+    const request = { key }
+    pendingRef.current = request
+    setPendingKey(key)
+    try {
+      await open()
+    } finally {
+      if (pendingRef.current === request) {
+        pendingRef.current = null
+        setPendingKey(null)
+      }
+    }
+  }
 
   useFloatingSurfaceRegistration(historyOpen)
   useEscapeDismiss(historyOpen, () => {
@@ -207,6 +225,19 @@ export function ProjectStrip({
         : !openKeys.has(workspaceRefKey(ref)),
     )
   }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, spaces])
+
+  // Opening continues in the background after the switch; the entry is already usable.
+  const activeRole =
+    activePath &&
+    (['personal', 'company', 'hub', 'hosts'] as const).find(
+      (role) => spaces?.[role]?.workspacePath === activePath,
+    )
+  useEffect(() => {
+    const key = pendingRef.current?.key
+    if (!key || (key !== activeWorkspaceKey && key !== activeRole)) return
+    pendingRef.current = null
+    setPendingKey(null)
+  }, [activeWorkspaceKey, activeRole])
 
   // Reveal an activated or restored item without pulling the viewport away from a drop.
   const activeListed = stripEntries.some((ref) => workspaceRefKey(ref) === activeWorkspaceKey)
@@ -378,11 +409,13 @@ export function ProjectStrip({
             // Setup is the visible page; the underlying project stays bound until confirmation.
             const active =
               !inGlobalOverlay && (fixedSetup ? role === fixedSetup : !!path && path === activePath)
+            const pending = !active && pendingKey === role
             return (
               <button
                 key={label}
                 type="button"
-                className={`project-strip-item project-strip-space ${active ? 'active' : ''}`}
+                className={`project-strip-item project-strip-space ${active ? 'active' : ''} ${pending ? 'pending' : ''}`}
+                aria-busy={pending || undefined}
                 aria-label={label}
                 data-project-path={path}
                 title={path ? `${label} · ${path}` : label}
@@ -400,7 +433,9 @@ export function ProjectStrip({
                     dismissIdleFirstUse()
                     if (path && path === activePath) return
                   } else if (active) useUIStore.getState().showProjectNav(path === hubPath)
-                  void open().catch((error) => showToast(String(error), 'error'))
+                  void openWithProgress(role, open).catch((error) =>
+                    showToast(String(error), 'error'),
+                  )
                 }}
               >
                 <Icon size={14} />
@@ -446,6 +481,7 @@ export function ProjectStrip({
                   ? { kind: 'project', workspaceKey: key, path: ref.path }
                   : { kind: 'remote-workspace', workspaceKey: key }
               const active = !inGlobalOverlay && !fixedSetup && key === activeWorkspaceKey
+              const pending = !active && pendingKey === key
               const dropClass = dragOver?.key === key ? `drop-${dragOver.placement}` : ''
               const remote = ref.kind === 'remote'
               const path = ref.path
@@ -463,7 +499,8 @@ export function ProjectStrip({
                     if (element) projectRefs.current.set(key, element)
                     else projectRefs.current.delete(key)
                   }}
-                  className={`project-strip-item ${active ? 'active' : ''} ${draggingKey === key ? 'dragging' : ''} ${dropClass}`}
+                  className={`project-strip-item ${active ? 'active' : ''} ${pending ? 'pending' : ''} ${draggingKey === key ? 'dragging' : ''} ${dropClass}`}
+                  aria-busy={pending || undefined}
                   draggable={!workspaceBusy}
                   data-project-path={remote ? undefined : path}
                   data-workspace-key={remote ? key : undefined}
@@ -474,8 +511,9 @@ export function ProjectStrip({
                     if (suppressClickRef.current) return
                     if (fixedSetup === 'personal' && key === activeWorkspaceKey)
                       return dismissIdleFirstUse()
-                    if (remote) void activateRemoteProject(ref)
-                    else void activateProject(path)
+                    void openWithProgress(key, () =>
+                      remote ? activateRemoteProject(ref) : activateProject(path),
+                    )
                   }}
                   {...projectMenuHandlers(target)}
                   onDragStart={(event) => {

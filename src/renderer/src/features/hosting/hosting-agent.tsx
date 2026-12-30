@@ -2,7 +2,6 @@ import { phases } from '../cloud-services/deployment-phases'
 import { readLocalServices, useLocalServices } from './local-services'
 import { readCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { isRegisteredSite } from '@shared/registered-application'
 import type { Tab, ActivityPanel } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
@@ -51,12 +50,11 @@ export function readHosting(): HostingContext | undefined {
   }
   if (!frontendTab(tab, root)) return
   const path = tab.filePath?.slice(root.length + 1)
-  const internal = tab.type === 'browser' && isRegisteredSite(tab.initialUrl)
   const entry = readPages(root)?.entries.find((e) =>
     e.kind === 'html' ? e.path === path : e.id === tab.hostingEntryId,
   )
   let address = ''
-  if (!path && !internal && tab.type === 'browser') {
+  if (!path && tab.type === 'browser') {
     try {
       const url = new URL(
         useBrowserStore.getState().tabs[tab.id]?.url || tab.hostingEntryUrl || tab.initialUrl || '',
@@ -73,11 +71,9 @@ export function readHosting(): HostingContext | undefined {
     名称:
       tab.type === 'frontend-hosting'
         ? '尚未选择页面'
-        : internal
-          ? tab.title
-          : entry?.name ||
-            path?.split('/').at(-1) ||
-            (tab.type === 'browser' ? '关联页面' : tab.title),
+        : entry?.name ||
+          path?.split('/').at(-1) ||
+          (tab.type === 'browser' ? '关联页面' : tab.title),
     路径: path,
     地址: address || undefined,
     视图: tab.type === 'editor' ? '源码' : tab.type === 'browser' ? '预览' : undefined,

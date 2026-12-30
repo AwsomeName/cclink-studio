@@ -829,6 +829,37 @@ describe('CodexHost remote Threads', () => {
       await expect(service.readSession('task')).resolves.toBeTruthy()
     })
 
+    it('keeps every worktree task listed when there are more than one refresh reads', async () => {
+      const tasks = Array.from({ length: 70 }, (_, i) => `task${i}`)
+      const move = (id: string, updatedAt: number) => thread(id, updatedAt, { cwd: tree })
+      host.threads = [thread('root', 1), ...tasks.map((id, i) => move(id, i + 2))]
+      host.tree = { parents: Object.fromEntries(tasks.map((id) => [id, 'root'])) }
+      const directory = new CodexHostThreadDirectory({
+        client: () => host as unknown as CodexHostClient,
+        reachable: () => true,
+        changed: vi.fn(),
+        describeError: () => 'err',
+      })
+      const refresh = async () =>
+        new Map(
+          (await directory.refresh(MACHINE, '/w/proj')).sessions.map((row) => [row.id, row.title]),
+        )
+      // Each refresh reads a limited number, new ones first, and drops none it did not get to.
+      const sizes: number[] = []
+      for (let i = 0; i < 5; i += 1) sizes.push((await refresh()).size)
+      expect(sizes).toEqual([31, 61, 71, 71, 71])
+      // The reads take turns, so a change to any of them still arrives.
+      host.threads = host.threads.map((item) => ({ ...item, name: `new ${item.id}` }))
+      for (let i = 0; i < 2; i += 1) await refresh()
+      const titles = await refresh()
+      expect(tasks.filter((id) => titles.get(id) !== `new ${id}`)).toEqual([])
+      // An unloaded task is still there; one the Host no longer records is not.
+      host.threads = host.threads.filter(({ id }) => id === 'root')
+      for (let i = 0; i < 3; i += 1) expect((await refresh()).size).toBe(71)
+      host.tree = { parents: {} }
+      expect((await refresh()).size).toBe(1)
+    })
+
     it('still hides helper Threads the Host happens to record', () => {
       const child = thread('child', 1, { parentThreadId: 'root' })
       expect(isUserThread(child)).toBe(false)

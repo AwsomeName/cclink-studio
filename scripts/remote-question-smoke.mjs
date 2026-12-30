@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { composerValue } from './lib/agent-composer.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -246,6 +247,7 @@ try {
                   runtime: { label: '本机 Claude', detail: '我的登录' },
                   permissionMode: 'auto',
                   activePermissionMode: 'strict',
+                  contextUsageSupported: true,
                 }
               : { runtime: { label: '隔离测试' } },
           },
@@ -282,7 +284,7 @@ try {
   const card = page.locator('#project-chat-smoke .agent-question-card')
   await card.waitFor()
   const host = page.locator('#project-chat-smoke')
-  const composer = host.locator('textarea.agent-input')
+  const composer = host.locator('.agent-input')
   const separator = host.locator('.agent-composer-resize-handle')
   await composer.fill('长草稿'.repeat(600))
   await separator.evaluate((handle) => {
@@ -301,7 +303,7 @@ try {
       const list = node.querySelector('.agent-messages')
       const toolbar = node.querySelector('.agent-composer-toolbar')
       const toolbarBox = toolbar.getBoundingClientRect()
-      const textarea = node.querySelector('textarea.agent-input')
+      const textarea = node.querySelector('.agent-input')
       const buttons = [...toolbar.querySelectorAll('button')].map((b) => b.getBoundingClientRect())
       // AI reviews and cloud proposals use the same inline row, without a live service here.
       const review = document.createElement('div')
@@ -675,7 +677,7 @@ try {
   const panel = page.locator('#project-chat-smoke .agent-panel')
   await host.evaluate((node) => (node.style.width = '320px'))
   await setVariant('side')
-  const input = panel.locator('textarea.agent-input')
+  const input = panel.locator('.agent-input')
   await page.mouse.move(0, 0)
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
@@ -708,7 +710,7 @@ try {
               icon.getBoundingClientRect().toJSON(),
               getComputedStyle(icon).color,
             ]),
-            inputs: node.querySelectorAll('textarea.agent-input').length,
+            inputs: node.querySelectorAll('.agent-input').length,
             overflow: tools.scrollWidth > tools.clientWidth + 1,
             actions: [...node.querySelectorAll('[data-agent-action]')].map((el) => [
               el.dataset.agentAction,
@@ -749,31 +751,48 @@ try {
       )
     }
   }
+  async function moveToStart() {
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home')
+    // Native cursor navigation updates the editor on the next selectionchange.
+    await page.waitForFunction(async () => {
+      const { composerHandleOf } = await import('/src/features/agent-composer/composer-handle.ts')
+      const edit = composerHandleOf(document.querySelector('#project-chat-smoke .agent-input'))
+      return (
+        edit?.isFocused() &&
+        edit.selectionStart === 0 &&
+        edit.selectionEnd === 0 &&
+        document.getSelection()?.anchorOffset === 0
+      )
+    })
+  }
+  // A real click tells ProseMirror the next move to position zero is intentional,
+  // not Chromium resetting the selection after an automatic focus.
+  await input.click()
   await input.fill('原始草稿')
-  await input.evaluate((node) => node.setSelectionRange(0, 0))
-  await input.press('ArrowUp')
-  assert.equal(await input.inputValue(), '上一条')
-  await input.press('ArrowDown')
-  assert.equal(await input.inputValue(), '原始草稿')
-  await input.evaluate((node) => node.setSelectionRange(0, 0))
-  await input.press('ArrowUp')
+  await moveToStart()
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await composerValue(input), '上一条')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await composerValue(input), '原始草稿')
+  await moveToStart()
+  await page.keyboard.press('ArrowUp')
   await input.fill('修改后的历史')
-  await input.press('ArrowDown')
-  assert.equal(await input.inputValue(), '修改后的历史')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await composerValue(input), '修改后的历史')
   await input.fill('起草')
   await input.press('Shift+Enter')
-  assert.equal(await input.inputValue(), '起草\n')
+  assert.equal(await composerValue(input), '起草\n')
   await input.press('Enter')
   assert.equal(await page.evaluate(() => window.questionSmoke.enqueued), '起草\n')
   await input.fill('保留草稿')
   await panel.locator('.agent-follow-up-toggle').click()
   assert.equal(await panel.locator('.agent-follow-up-menu button:disabled').count(), 2)
   await page.keyboard.press('Escape')
-  assert.equal(await input.inputValue(), '保留草稿')
+  assert.equal(await composerValue(input), '保留草稿')
   const original = await page.evaluate(() => window.questionSmoke.openPinned())
-  const pinned = page.locator('#project-chat-smoke .agent-panel-center textarea.agent-input')
+  const pinned = page.locator('#project-chat-smoke .agent-panel-center .agent-input')
   await pinned.waitFor({ timeout: 8000 })
-  assert.equal(await pinned.inputValue(), '固定会话草稿')
+  assert.equal(await composerValue(pinned), '固定会话草稿')
   await pinned.fill('编辑固定会话')
   assert.deepEqual(await page.evaluate(() => window.questionSmoke.inspect()), {
     active: true,

@@ -28,6 +28,7 @@ import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
 import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
 import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
+import { VOICE_BAR_MODES, VOICE_BAR_ON_MODES, VOICE_BAR_SIZES } from '../../shared/voice-bar'
 import { runtimeOrdersSchema } from '../../shared/runtime-order'
 import { normalizeDefaultRuntimeModels } from '../../shared/agent-model'
 import { normalizeWorkbenchName, WORKBENCH_ICON_FILE_PATTERN } from '../../shared/workbench-name'
@@ -45,6 +46,9 @@ const MESHY_CREDENTIAL_ID = 'extension:meshy:default'
 
 /** 每个 key 的合法值集合（用于校验 IPC 传入的数据；数值/字符串字段不在此列） */
 const VALID_VALUES: Record<string, Set<string>> = {
+  voiceBarMode: new Set(VOICE_BAR_MODES),
+  voiceBarLastOnMode: new Set(VOICE_BAR_ON_MODES),
+  voiceBarSize: new Set(VOICE_BAR_SIZES),
   macShortcutLayout: new Set(['pending', 'classic', 'standard']),
   macNewTabTarget: new Set(['terminal', 'markdown']),
   downloadLocationMode: new Set(DOWNLOAD_LOCATION_MODES),
@@ -73,6 +77,10 @@ const VALID_VALUES: Record<string, Set<string>> = {
   apiFormat: new Set<string>(['anthropic']),
   cadBackend: new Set<string>(['none', 'local-freecad', 'managed-freecad', 'occt-experimental']),
   networkProxyMode: new Set<string>(NETWORK_PROXY_MODES),
+}
+
+function normalizeVoiceBarSettings(settings: AppSettings): void {
+  if (settings.voiceBarMode !== 'off') settings.voiceBarLastOnMode = settings.voiceBarMode
 }
 
 export class SettingsService {
@@ -156,6 +164,7 @@ export class SettingsService {
       parsed.autoProjectAccess = 'workspace'
     }
     this.applyPersistedSettings(parsed)
+    normalizeVoiceBarSettings(this.store)
     // Missing/invalid version on an existing installation is an upgrade, even without custom keys.
     if (
       (settingsFileExists || settingsReadFailed) &&
@@ -501,6 +510,7 @@ export class SettingsService {
         throw new Error('请先通过文件夹选择器指定自定义保存目录')
       const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
       const nextStore = { ...this.store, ...normalized }
+      normalizeVoiceBarSettings(nextStore)
       this.assertKeyDestination(nextStore)
       assertValidNetworkProxy(nextStore)
       await this.saveState(nextStore)
@@ -549,6 +559,7 @@ export class SettingsService {
         throw new Error('请先通过文件夹选择器指定自定义保存目录')
       const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
       const nextStore = { ...this.store, ...normalized }
+      normalizeVoiceBarSettings(nextStore)
       this.assertKeyDestination(nextStore)
       assertValidNetworkProxy(nextStore)
       await this.saveState(nextStore)
@@ -602,6 +613,7 @@ export class SettingsService {
             ? { ...DEFAULT_SETTINGS.defaultRuntimeModels }
             : DEFAULT_SETTINGS[key],
       }
+      normalizeVoiceBarSettings(nextStore)
       this.assertKeyDestination(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore

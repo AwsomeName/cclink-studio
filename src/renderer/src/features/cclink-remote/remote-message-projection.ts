@@ -1,8 +1,10 @@
+import { editableRemoteText } from '../agent-conversations/bound-tab-context'
 import type { CclinkRemoteMessage } from '@shared/cclink-runtime'
 import type { AgentMessage } from '../../types'
 
 export function toUnifiedRemoteMessage(
   message: Exclude<CclinkRemoteMessage, { type: 'userQuestion' }>,
+  scope?: string,
 ): AgentMessage {
   if (message.type === 'agentTool') {
     const stateLabels = {
@@ -46,12 +48,14 @@ export function toUnifiedRemoteMessage(
       ],
     }
   }
+  const text =
+    message.type === 'user' ? editableRemoteText(message.content, scope) : message.content
   return {
     id: message.id,
     role: message.type === 'agentText' ? 'assistant' : message.type,
     timestamp: message.timestamp,
-    rawText: message.content,
-    content: [{ type: 'text', text: message.content }],
+    rawText: text,
+    content: [{ type: 'text', text }],
     ...(message.type === 'user' && message.images?.length
       ? {
           resources: message.images.map((sourceUrl, index) => ({

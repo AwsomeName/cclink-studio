@@ -67,7 +67,10 @@ export interface UpdateServiceOptions {
   openPath?: (path: string) => Promise<string>
   installer?: UpdateInstaller
   installLifecycle?: UpdateInstallLifecycle
-  confirmOpenWithUnsavedWork?: (failureCode: UpdateInstallFlushFailureCode) => Promise<boolean>
+  confirmOpenWithUnsavedWork?: (
+    failureCode: UpdateInstallFlushFailureCode,
+    detail?: string,
+  ) => Promise<boolean>
   pendingInstallStartup?: boolean
 }
 
@@ -714,18 +717,19 @@ export class UpdateService {
 
     if (this.options.installLifecycle) {
       try {
-        await this.options.installLifecycle.flush()
+        await this.options.installLifecycle.flush({ patient: true })
       } catch (error) {
         const failureCode: UpdateInstallFlushFailureCode =
           error instanceof UpdateInstallFlushError ? error.code : 'workspace_flush_failed'
+        const detail = error instanceof UpdateInstallFlushError ? error.detail : undefined
         const confirmOpen = this.options.confirmOpenWithUnsavedWork
-        const confirmed = confirmOpen ? await confirmOpen(failureCode).catch(() => false) : false
+        const confirmed = confirmOpen
+          ? await confirmOpen(failureCode, ...(detail ? [detail] : [])).catch(() => false)
+          : false
         if (!confirmed) {
           const mapped = new UpdateOperationError(
             'install_blocked',
-            failureCode === 'agent_conversations_too_large'
-              ? '有会话没存上，未打开安装包。请先在会话面板点“重试保存”。'
-              : '工作现场保存失败，未打开安装包。请先保存未存内容或点“重试保存”。',
+            `工作现场保存失败，未打开安装包。${flushFailureReason(error)}`,
             true,
           )
           this.setSnapshot({
@@ -1324,24 +1328,23 @@ function isInvalidUpdateAsset(code: UpdateErrorCode, error?: unknown): boolean {
 
 async function flushInstallWorkspace(lifecycle: UpdateInstallLifecycle): Promise<void> {
   try {
-    await lifecycle.flush()
+    await lifecycle.flush({ patient: true })
   } catch (error) {
-    if (
-      error instanceof UpdateInstallFlushError &&
-      error.code === 'agent_conversations_too_large'
-    ) {
-      throw new UpdateOperationError(
-        'install_blocked',
-        'Agent 会话历史无法保存，工作现场未保存；当前版本没有退出。请先在会话面板点“重试保存”后再试。',
-        true,
-      )
-    }
     throw new UpdateOperationError(
       'install_blocked',
-      '工作现场保存失败，当前版本没有退出。请先在会话面板点“重试保存”或保存未存内容后再试。',
+      `工作现场保存失败，当前版本没有退出。${flushFailureReason(error)}`,
       true,
     )
   }
+}
+
+function flushFailureReason(error: unknown): string {
+  if (error instanceof UpdateInstallFlushError) {
+    if (error.detail) return error.detail
+    if (error.code === 'agent_conversations_too_large')
+      return 'Agent 会话历史无法保存，请先在会话面板点“重试保存”后再试。'
+  }
+  return '没有拿到具体原因，请重试；会话面板如有“重试保存”，请先点它。'
 }
 
 function summarizeRelease(
