@@ -1,3 +1,4 @@
+import { mountPageView } from '../workbench/native-overlay'
 import { session, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { installIsolatedImageMenu } from '../browser/browser-context-menu'
@@ -146,7 +147,7 @@ export abstract class IsolatedViewHost {
       h = Math.min(height - y, Math.round(rect.height * scale))
     if (y < 40 || w < 1 || h < 1) return this.show(null)
     this.view.setBounds({ x, y, width: w, height: h })
-    if (!this.mounted) this.win.contentView.addChildView(this.view)
+    if (!this.mounted) mountPageView(this.win, this.view)
     this.mounted = true
   }
   close() {

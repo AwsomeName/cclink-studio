@@ -20,6 +20,7 @@ import { PhysicalDeviceManager } from '../android/physical-device-manager'
 import { ScrcpyBridge } from '../android/scrcpy-bridge'
 import { registerPersonalizationIpc } from '../personalization/personalization-runtime'
 import { installMacCommandMenu } from './mac-command-menu'
+import { createVoiceBarView } from '../voice-bar/voice-bar-view'
 import { createMainWindow } from './main-window'
 import { installRendererHangMonitor } from '../diagnostics/renderer-hang-monitor'
 import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
@@ -61,6 +62,13 @@ export function createWindowRuntime(
     appZoomLevel: runtime.settingsService?.getAll().appZoomLevel ?? 0,
     title: runtime.personalizationService?.getAppearance().name,
   })
+  if (!app.isPackaged && process.env.CCLINK_STUDIO_VOICE_BAR_PROBE === '1') {
+    try {
+      createVoiceBarView(runtime.mainWindow, join(__dirname, '../preload/voiceBarProbe.js'))
+    } catch (error) {
+      console.error('[VoiceBarProbe] 初始化失败', error)
+    }
+  }
   installRendererHangMonitor(runtime.mainWindow)
   getRuntimeLagSampler()?.attachMainWindow(runtime.mainWindow, () => {
     const windows = runtime.workbenchWindowService

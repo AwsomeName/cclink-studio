@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio 桌面端 · 浮动语音控制栏交互原型 v2（7 类 4 级）</title>
+  <style>
+    :root {
+      --bg-titlebar: #191c22;
+      --titlebar-well: rgba(7, 9, 13, 0.55);
+      --titlebar-label: #adb7c6;
+      --titlebar-accent: #76bbff;
+      --bg-sidebar: #1b1e24;
+      --bg-workbench: #16191f;
+      --bg-agent: #1a1d23;
+      --bg-panel-elevated: #21252d;
+      --bg-card: #1f232b;
+      --bg-input: #232730;
+      --bg-hover: #272c36;
+      --bg-active: #2e3440;
+      --bg-statusbar: #1d68b8;
+      --text-primary: #dce1e8;
+      --text-secondary: #8c95a6;
+      --text-muted: #656e7e;
+      --text-active: #ffffff;
+      --border-color: #2d333f;
+      --border-subtle: #232833;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --accent-border: rgba(96, 165, 250, 0.45);
+      --danger: #e5534b;
+      --danger-soft: rgba(229, 83, 75, 0.14);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.15);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      /* 独立原生视图控制栏：近乎不透明 + 1px 描边 */
+      --voicebar-bg: rgba(27, 31, 39, 0.98);
+      --voicebar-border: #384050;
+      --voicebar-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.35);
+      --voicebar-chip: #252a35;
+      --voicebar-chip-hover: #2f3644;
+    }
+
+    html[data-theme="light"] {
+      --bg-titlebar: #eef0f4;
+      --titlebar-well: rgba(15, 23, 42, 0.06);
+      --titlebar-label: #3d4654;
+      --titlebar-accent: #1d68b8;
+      --bg-sidebar: #f4f5f8;
+      --bg-workbench: #ffffff;
+      --bg-agent: #f7f8fa;
+      --bg-panel-elevated: #ffffff;
+      --bg-card: #f8f9fb;
+      --bg-input: #ffffff;
+      --bg-hover: #e8ebf1;
+      --bg-active: #dfe4ec;
+      --text-primary: #1f2430;
+      --text-secondary: #5a6475;
+      --text-muted: #7f8899;
+      --text-active: #0f172a;
+      --border-color: #d6dce6;
+      --border-subtle: #e5e9f0;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.11);
+      --accent-border: rgba(37, 99, 235, 0.38);
+      --voicebar-bg: rgba(250, 251, 253, 0.98);
+      --voicebar-border: #cbd3e1;
+      --voicebar-shadow: 0 10px 26px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
+      --voicebar-chip: #eceff5;
+      --voicebar-chip-hover: #e1e6f0;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%; width: 100%; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+      font-size: 13px; color: var(--text-primary); background: #0d0f13;
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font: inherit; color: inherit; background: transparent; border: none; cursor: pointer; }
+
+    /* ===== 原型评审场景条（仅用于评审，非应用界面） ===== */
+    .proto-strip {
+      min-height: 36px; background: #0c0e12; border-bottom: 1px solid #232834;
+      color: #9ba4b5; display: flex; align-items: center; gap: 5px;
+      padding: 4px 10px; overflow-x: auto; white-space: nowrap; font-size: 11.5px;
+    }
+    .proto-badge { color: #76bbff; font-weight: 600; padding-right: 6px; border-right: 1px solid #262c38; }
+    .proto-btn {
+      height: 23px; padding: 0 7px; border-radius: 5px; border: 1px solid #2b3240;
+      background: #161a22; color: #cdd5e2; font-size: 11px;
+    }
+    .proto-btn:hover { background: #212734; border-color: #3f4a5e; }
+    .proto-btn.active { background: rgba(59, 130, 246, 0.22); border-color: #4c86e8; color: #fff; }
+    .proto-btn.l0 { border-color: rgba(63, 185, 80, 0.4); color: #7ee787; }
+    .proto-btn.l1 { border-color: rgba(118, 187, 255, 0.4); color: #8cc4ff; }
+    .proto-btn.l2 { border-color: rgba(210, 153, 34, 0.45); color: #eab64d; }
+    .proto-btn.l3 { border-color: rgba(229, 83, 75, 0.45); color: #f08078; }
+    .proto-sep { width: 1px; height: 14px; background: #262c38; flex-shrink: 0; margin: 0 2px; }
+
+    /* ===== Studio 主窗口 ===== */
+    .studio-window {
+      position: relative; height: calc(100vh - 36px); width: 100%;
+      display: flex; flex-direction: column; background: var(--bg-workbench); overflow: hidden;
+    }
+
+    /* 顶栏 */
+    .app-topbar {
+      height: 40px; background: var(--bg-titlebar); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; padding: 0 10px; gap: 6px; flex-shrink: 0; user-select: none;
+    }
+    .traffic-lights { display: flex; gap: 7px; padding: 0 8px 0 4px; }
+    .tl { width: 11px; height: 11px; border-radius: 50%; background: #3b4250; }
+    .app-topbar-left, .project-strip, .app-topbar-right { display: flex; align-items: center; gap: 4px; }
+    .app-topbar-right { flex-shrink: 0; }
+    .strip-pill {
+      height: 24px; padding: 0 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; color: var(--titlebar-label); border: 1px solid transparent;
+    }
+    .strip-pill:hover { background: var(--bg-hover); }
+    .strip-pill.active { background: var(--bg-active); border-color: var(--border-color); color: var(--text-active); }
+    .topbar-search {
+      margin: 0 auto; height: 24px; width: 200px; max-width: 22vw; border-radius: 6px;
+      background: var(--titlebar-well); border: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 8px;
+      color: var(--text-secondary); font-size: 11.5px; cursor: pointer;
+    }
+    .topbar-search:hover { border-color: var(--border-color); }
+    .topbar-search kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--text-muted); }
+
+    .app-topbar-global-group, .app-topbar-agent-actions {
+      display: inline-flex; align-items: center; height: 26px; padding: 0 2px; border-radius: 7px;
+      background: var(--titlebar-well); border: 1px solid var(--border-subtle); gap: 1px;
+    }
+    .app-topbar-global-sep { width: 1px; height: 12px; background: var(--border-color); margin: 0 2px; }
+    .app-topbar-icon {
+      height: 24px; padding: 0 7px; border-radius: 6px; display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; font-weight: 500; color: var(--titlebar-label); border: 1px solid transparent;
+      transition: background 100ms, border-color 100ms, color 100ms;
+    }
+    .app-topbar-icon:hover { background: var(--bg-hover); color: var(--text-active); }
+    .app-topbar-icon.active, .app-topbar-icon[aria-pressed="true"] {
+      background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-active);
+    }
+    .app-topbar-voice {
+      margin-left: 2px; background: var(--titlebar-well); border-color: var(--border-subtle);
+    }
+    .app-topbar-voice.muted-mode {
+      background: var(--bg-active); border-color: var(--border-color); color: var(--text-secondary);
+    }
+    .voice-live-dot { width: 4px; height: 4px; border-radius: 50%; background: currentColor; display: inline-block; }
+    .voice-live-dot.hidden { display: none; }
+    .account-chip { height: 22px; padding: 0 6px; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--titlebar-label); }
+    .account-badge { font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 4px; background: rgba(59, 130, 246, 0.25); color: #8bc0ff; }
+
+    /* 三栏主体 */
+    .studio-body { flex: 1; min-height: 0; display: flex; position: relative; }
+    .sidebar {
+      width: 248px; background: var(--bg-sidebar); border-right: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden;
+    }
+    .sidebar.hidden { display: none; }
+    .sidebar-head {
+      height: 36px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle);
+    }
+    .cap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px; border-bottom: 1px solid var(--border-subtle); }
+    .cap-item {
+      height: 46px; border-radius: 7px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; font-size: 11px; color: var(--text-secondary); border: 1px solid transparent;
+    }
+    .cap-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+    .cap-item.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-active); }
+    .sidebar-section { padding: 10px 10px; flex: 1; overflow-y: auto; }
+    .sidebar-section h4 { font-size: 11px; font-weight: 600; color: var(--text-muted); margin: 8px 2px 6px; }
+    .sidebar-section h4:first-child { margin-top: 0; }
+    .list-row {
+      padding: 6px 8px; border-radius: 6px; display: flex; align-items: center; justify-content: space-between;
+      gap: 6px; font-size: 12px; color: var(--text-primary); cursor: pointer; margin-bottom: 2px;
+    }
+    .list-row:hover { background: var(--bg-hover); }
+    .list-row.active { background: var(--bg-active); }
+    .tag-pill { font-size: 10px; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--border-color); color: var(--text-secondary); white-space: nowrap; }
+    .tag-pill.warn { color: var(--warn); border-color: rgba(210, 153, 34, 0.45); background: var(--warn-soft); }
+    .tag-pill.run { color: var(--titlebar-accent); border-color: var(--accent-border); background: var(--accent-soft); }
+    .tag-pill.ok { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); background: var(--ok-soft); }
+    .tag-pill.danger { color: #f08078; border-color: rgba(229, 83, 75, 0.45); background: var(--danger-soft); }
+
+    /* 中央画布 */
+    .workbench { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-workbench); position: relative; }
+    .workbench-tabs {
+      height: 36px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; padding: 0 8px; gap: 4px; flex-shrink: 0; overflow-x: auto;
+    }
+    .wb-tab {
+      height: 26px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; color: var(--text-secondary); border: 1px solid transparent; white-space: nowrap;
+    }
+    .wb-tab:hover { background: var(--bg-hover); color: var(--text-primary); }
+    .wb-tab.active { background: var(--bg-workbench); border-color: var(--border-color); color: var(--text-active); }
+    .dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); display: inline-block; }
+    .workbench-content { flex: 1; min-height: 0; overflow-y: auto; position: relative; }
+
+    .browser-bar {
+      height: 38px; padding: 0 12px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; gap: 8px; background: var(--bg-panel-elevated);
+    }
+    .url-box {
+      flex: 1; height: 26px; border-radius: 6px; background: var(--bg-input); border: 1px solid var(--border-color);
+      padding: 0 10px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--text-secondary);
+    }
+    .page-wrap { padding: 18px 24px 96px; max-width: 860px; margin: 0 auto; }
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px;
+      padding: 15px 17px; margin-bottom: 12px;
+    }
+    .card h3 { font-size: 13.5px; font-weight: 600; margin-bottom: 7px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card p { font-size: 12.2px; color: var(--text-secondary); line-height: 1.6; }
+    .plain-btn {
+      height: 27px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-color);
+      background: var(--bg-panel-elevated); color: var(--text-primary); font-size: 12px;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .plain-btn:hover { background: var(--bg-hover); }
+    .plain-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .plain-btn.danger { border-color: rgba(229, 83, 75, 0.5); color: #f08078; background: var(--danger-soft); }
+
+    /* 命令总表视图 */
+    table.cmd-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    table.cmd-table th, table.cmd-table td {
+      text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-subtle); vertical-align: top;
+    }
+    table.cmd-table th { color: var(--text-muted); font-weight: 600; font-size: 11px; }
+    .lvl-badge {
+      display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .lvl-L0 { background: var(--ok-soft); color: var(--ok); }
+    .lvl-L1 { background: var(--accent-soft); color: var(--titlebar-accent); }
+    .lvl-L2 { background: var(--warn-soft); color: var(--warn); }
+    .lvl-L3 { background: var(--danger-soft); color: #f08078; }
+
+    /* 设置页 */
+    .settings-group { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+    .settings-group-title {
+      padding: 9px 14px; font-size: 12px; font-weight: 600; color: var(--text-secondary);
+      border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel-elevated);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .settings-row { padding: 11px 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border-subtle); }
+    .settings-row:last-child { border-bottom: none; }
+    .settings-row strong { display: block; font-size: 12.5px; font-weight: 500; margin-bottom: 2px; }
+    .settings-row span { display: block; font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; }
+    .seg-control { display: inline-flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; flex-shrink: 0; }
+    .seg-control button { height: 26px; padding: 0 9px; font-size: 11.5px; color: var(--text-secondary); background: var(--bg-input); }
+    .seg-control button.active { background: var(--accent-soft); color: var(--text-active); font-weight: 500; }
+    .switch { width: 34px; height: 19px; border-radius: 99px; background: var(--border-color); position: relative; flex-shrink: 0; }
+    .switch::after { content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: transform 120ms; }
+    .switch[aria-checked="true"] { background: var(--accent); }
+    .switch[aria-checked="true"]::after { transform: translateX(15px); }
+    .field-select, .field-input {
+      height: 28px; border-radius: 6px; border: 1px solid var(--border-color);
+      background: var(--bg-input); color: var(--text-primary); padding: 0 8px; font-size: 12px; min-width: 210px;
+    }
+
+    /* 右侧 Agent 面板 */
+    .agent-panel {
+      width: 354px; background: var(--bg-agent); border-left: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; flex-shrink: 0;
+    }
+    .agent-panel.hidden { display: none; }
+    .agent-panel.center-mode { flex: 1; width: auto; border-left: none; }
+    .agent-head {
+      height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 500;
+    }
+    .status-chip { height: 22px; padding: 0 8px; border-radius: 99px; border: 1px solid var(--border-color); display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-secondary); }
+    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+    .status-dot.run { background: var(--accent); }
+    .agent-timeline { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+    .msg { padding: 9px 11px; border-radius: 8px; font-size: 12.2px; line-height: 1.55; border: 1px solid var(--border-subtle); background: var(--bg-card); }
+    .msg.user { background: var(--accent-soft); border-color: var(--accent-border); align-self: flex-end; max-width: 90%; }
+    .msg-role { font-size: 10.5px; color: var(--text-muted); margin-bottom: 3px; display: flex; justify-content: space-between; }
+
+    .permission-card {
+      border: 1px solid rgba(210, 153, 34, 0.45); background: var(--bg-panel-elevated);
+      border-radius: 9px; padding: 11px 12px; transition: box-shadow 200ms, border-color 200ms;
+    }
+    .permission-card.focused { border-color: var(--warn); box-shadow: 0 0 0 2px rgba(210, 153, 34, 0.3); }
+    .permission-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+      background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 6px;
+      padding: 7px 9px; margin: 6px 0 9px; word-break: break-all;
+    }
+    .queue-box { margin: 0 10px 6px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--border-color); background: var(--bg-panel-elevated); font-size: 11.5px; display: none; }
+    .queue-box.visible { display: block; }
+    .composer { margin: 8px 10px 10px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-card); padding: 8px 10px; transition: border-color 150ms, box-shadow 150ms; }
+    .composer.draft-flash { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25); }
+    .composer textarea { width: 100%; min-height: 52px; resize: none; border: none; outline: none; background: transparent; color: var(--text-primary); font: inherit; font-size: 12.2px; line-height: 1.5; }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-secondary); }
+
+    /* 底栏状态条（含语音三态入口） */
+    .statusbar {
+      height: 24px; background: var(--bg-statusbar); color: rgba(255, 255, 255, 0.94);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 10px;
+      font-size: 11.5px; flex-shrink: 0; user-select: none;
+    }
+    .statusbar-group { display: flex; align-items: center; gap: 10px; }
+    .sb-action {
+      height: 20px; padding: 0 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11.5px; color: #fff;
+    }
+    .sb-action:hover { background: rgba(255, 255, 255, 0.16); }
+    .sb-action.active { background: rgba(255, 255, 255, 0.22); font-weight: 500; }
+
+    /* ===== 浮动语音控制栏（模拟独立小原生 WebContentsView） ===== */
+    .voice-overlay-layer { position: absolute; inset: 40px 0 24px 0; pointer-events: none; z-index: 40; }
+    .voice-bar {
+      position: absolute; pointer-events: auto; height: 44px; min-width: 360px; max-width: 680px;
+      border-radius: 8px; background: var(--voicebar-bg); border: 1px solid var(--voicebar-border);
+      box-shadow: var(--voicebar-shadow); display: flex; align-items: center; gap: 6px;
+      padding: 0 7px 0 5px; overflow: hidden; user-select: none;
+      transition: height 120ms, border-radius 120ms, border-color 140ms;
+    }
+    .voice-bar.hidden { display: none; }
+    .voice-bar.size-52 { height: 52px; border-radius: 12px; padding: 0 10px 0 6px; gap: 8px; }
+    .voice-bar.dragging { cursor: grabbing; border-color: var(--accent-border); }
+    .voice-bar.state-l1 { border-color: var(--accent-border); }
+    .voice-bar.state-l2 { border-color: rgba(210, 153, 34, 0.6); }
+    .voice-bar.state-l3 { border-color: rgba(229, 83, 75, 0.65); }
+    .voice-bar.state-live { border-color: var(--accent-border); }
+
+    .vb-grip {
+      width: 18px; height: 28px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--text-muted); cursor: grab; flex-shrink: 0;
+    }
+    .vb-grip:hover { background: var(--voicebar-chip); color: var(--text-secondary); }
+    .vb-mic {
+      width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--voicebar-chip); color: var(--text-primary); border: 1px solid transparent; flex-shrink: 0;
+    }
+    .vb-mic:hover { background: var(--voicebar-chip-hover); }
+    .vb-mic.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--titlebar-accent); }
+
+    .vb-main { flex: 1; min-width: 110px; display: flex; align-items: center; gap: 6px; overflow: hidden; cursor: pointer; padding: 3px 4px; border-radius: 5px; }
+    .vb-main:hover { background: rgba(127, 136, 153, 0.08); }
+    .vb-state-tag { font-size: 11px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
+    .vb-state-tag.live { color: var(--titlebar-accent); }
+    .vb-state-tag.warn { color: var(--warn); }
+    .vb-state-tag.danger { color: #f08078; }
+    .vb-subtitle { font-size: 12px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .vb-timer { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--text-secondary); flex-shrink: 0; }
+    .vb-metrics { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--text-muted); padding: 2px 5px; border-radius: 4px; background: var(--voicebar-chip); white-space: nowrap; flex-shrink: 0; display: none; }
+    .vb-metrics.visible { display: inline-block; }
+    .vb-btn {
+      height: 26px; padding: 0 8px; border-radius: 6px; background: var(--voicebar-chip); color: var(--text-primary);
+      font-size: 11.5px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px;
+      white-space: nowrap; flex-shrink: 0; border: 1px solid transparent;
+    }
+    .vb-btn:hover { background: var(--voicebar-chip-hover); }
+    .vb-btn.primary { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-active); }
+    .vb-btn.warn { background: var(--warn-soft); border-color: rgba(210, 153, 34, 0.45); color: var(--warn); }
+    .vb-btn.danger-subtle { color: #ef867f; }
+    .vb-btn.danger-subtle:hover { background: var(--danger-soft); }
+    .vb-icon-btn {
+      width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--text-secondary); flex-shrink: 0;
+    }
+    .vb-icon-btn:hover { background: var(--voicebar-chip); color: var(--text-active); }
+    .vb-icon-btn.muted { color: var(--warn); background: var(--warn-soft); }
+    .vb-progress-track { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; }
+    .vb-progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 60ms linear; }
+
+    /* 上下文菜单（顶栏语音右键） & 命令面板 */
+    .context-menu {
+      position: absolute; min-width: 176px; background: var(--bg-panel-elevated);
+      border: 1px solid var(--border-color); border-radius: 8px; padding: 4px;
+      box-shadow: var(--voicebar-shadow); z-index: 80; display: none;
+    }
+    .context-menu.open { display: block; }
+    .ctx-item {
+      width: 100%; text-align: left; padding: 6px 9px; border-radius: 5px; font-size: 12px;
+      display: flex; align-items: center; justify-content: space-between; color: var(--text-primary);
+    }
+    .ctx-item:hover { background: var(--bg-hover); }
+    .ctx-sep { height: 1px; background: var(--border-subtle); margin: 4px 2px; }
+
+    .modal-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.52); display: none; align-items: center; justify-content: center; z-index: 60; }
+    .modal-backdrop.open { display: flex; }
+    .modal { width: 440px; max-width: calc(100% - 32px); background: var(--bg-panel-elevated); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px 20px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5); }
+    .modal h3 { font-size: 14.5px; font-weight: 600; margin-bottom: 8px; }
+    .modal p, .modal li { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+    .modal ul { padding-left: 16px; margin: 8px 0 14px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+    .toast {
+      position: absolute; top: 48px; left: 50%; transform: translateX(-50%);
+      background: var(--voicebar-bg); border: 1px solid var(--voicebar-border); color: var(--text-primary);
+      padding: 6px 12px; border-radius: 7px; font-size: 12px; box-shadow: var(--voicebar-shadow);
+      z-index: 90; opacity: 0; pointer-events: none; transition: opacity 150ms;
+    }
+    .toast.show { opacity: 1; }
+
+    svg.ico { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    svg.ico-sm { width: 13px; height: 13px; }
+  </style>
+</head>
+<body>
+
+  <!-- ===== 原型评审场景条（按 7 类 × 4 级组织） ===== -->
+  <div class="proto-strip" role="toolbar" aria-label="原型评审场景条">
+    <span class="proto-badge">原型 v2 · 7类4级</span>
+    <button class="proto-btn" id="p-theme">深/浅色</button>
+    <button class="proto-btn" id="p-toggle-mode">三态：开/静音/关</button>
+    <span class="proto-sep"></span>
+    <button class="proto-btn l0" id="p-l0-query">L0 漏洞挖掘跑完了吗</button>
+    <button class="proto-btn l0" id="p-l0-file">L0 打开文件/Tab</button>
+    <button class="proto-btn l0" id="p-l0-company">L0 打开公司账目(只开不读)</button>
+    <span class="proto-sep"></span>
+    <button class="proto-btn l1" id="p-l1-switch-ambig">L1 切到漏洞挖掘(别名确认)</button>
+    <button class="proto-btn l1" id="p-l1-no-match">L1 未命中项目(防误发)</button>
+    <button class="proto-btn l1" id="p-l1-close-dirty">L1 关未保存Tab(升L3)</button>
+    <span class="proto-sep"></span>
+    <button class="proto-btn l2" id="p-l2-send-full">L2 发给会话(完全访问3s)</button>
+    <button class="proto-btn l2" id="p-l2-live">2档 实时对话</button>
+    <span class="proto-sep"></span>
+    <button class="proto-btn l3" id="p-l3-approval">L3 高危审批拦截</button>
+    <button class="proto-btn l3" id="p-lock">锁屏0ms存草稿</button>
+  </div>
+
+  <!-- ===== Studio 主窗口 ===== -->
+  <div class="studio-window" id="studio-window">
+
+    <!-- 顶栏 -->
+    <header class="app-topbar">
+      <div class="traffic-lights" aria-hidden="true"><span class="tl"></span><span class="tl"></span><span class="tl"></span></div>
+      <div class="app-topbar-left">
+        <button class="app-topbar-icon active" id="btn-toggle-sidebar" title="展开/收起左侧栏">
+          <svg class="ico" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+        </button>
+        <div class="project-strip" id="project-strip">
+          <button class="strip-pill" data-proj="我的空间">我的空间</button>
+          <button class="strip-pill" data-proj="我的公司">我的公司</button>
+          <button class="strip-pill active" data-proj="cclink-studio">cclink-studio</button>
+          <button class="strip-pill" data-proj="vuln-hunt">vuln-hunt</button>
+        </div>
+      </div>
+
+      <button class="topbar-search" id="btn-cmd-palette" title="命令面板（⌘P）可搜索语音命令">
+        <span>全局搜索 / 命令</span>
+        <kbd>⌘P</kbd>
+      </button>
+
+      <div class="app-topbar-right">
+        <button class="app-topbar-icon" id="btn-wechat" title="微信收件箱（只开不读）">微信</button>
+        <div class="app-topbar-global-group">
+          <button class="app-topbar-icon" id="btn-memory">记忆</button>
+          <span class="app-topbar-global-sep"></span>
+          <button class="app-topbar-icon" id="btn-topbar-settings" aria-pressed="false">
+            <svg class="ico" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor"/><circle cx="6.5" cy="11.5" r="1.4" fill="currentColor"/></svg>
+            <span>设置</span>
+          </button>
+          <span class="app-topbar-global-sep"></span>
+          <span class="account-chip"><span class="account-badge">CC</span><span>0001</span></span>
+        </div>
+
+        <button class="app-topbar-icon" title="主机 Bot">
+          <svg class="ico" viewBox="0 0 16 16"><rect x="3" y="4.5" width="10" height="8" rx="2"/><path d="M8 2v2.5M6 8.5h.01M10 8.5h.01"/></svg>
+          <span>Bot</span>
+        </button>
+
+        <!-- 顶栏主开关：单击开关控制栏，右键菜单切三态/归位 -->
+        <button class="app-topbar-icon app-topbar-voice active" id="btn-topbar-voice" aria-pressed="true" title="单击激活/关闭（⌘⌥V）· 右键静音/归位 · ⌘⌥⇧V 直接开麦">
+          <svg class="ico" id="topbar-voice-ico" viewBox="0 0 16 16"><path d="M2.5 8v0M5 5.5v5M8 3v10M11 5.5v5M13.5 8v0"/></svg>
+          <span id="topbar-voice-label">语音</span>
+          <span class="voice-live-dot hidden" id="topbar-voice-dot"></span>
+        </button>
+
+        <div class="app-topbar-agent-actions">
+          <button class="app-topbar-icon" id="btn-agent-cycle" title="切换 Agent 面板（右侧/居中/收起）">
+            <svg class="ico" viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h10M3 11.5h10"/></svg>
+          </button>
+          <button class="app-topbar-icon active" id="btn-agent-toggle" aria-pressed="true">
+            <svg class="ico" viewBox="0 0 16 16"><path d="M3 3.5h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3.5 14v-2H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></svg>
+            <span>对话</span>
+          </button>
+          <button class="app-topbar-icon" id="btn-new-session" title="新建项目会话">
+            <svg class="ico" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 三栏工作台 -->
+    <div class="studio-body">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-head">
+          <span id="sidebar-project-title">cclink-studio</span>
+          <span>全部</span>
+        </div>
+        <div class="cap-grid">
+          <button class="cap-item active" data-tab="browser"><svg class="ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11"/></svg><span>浏览器</span></button>
+          <button class="cap-item" data-tab="file"><svg class="ico" viewBox="0 0 16 16"><path d="M4 2.5h5.5L12.5 5.5v8H4v-11Z"/></svg><span>文件</span></button>
+          <button class="cap-item" data-tab="taxonomy"><svg class="ico" viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h7M3 11.5h9"/></svg><span>命令表</span></button>
+          <button class="cap-item" data-tab="company"><svg class="ico" viewBox="0 0 16 16"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><path d="M6 6h4M6 9h4"/></svg><span>账目</span></button>
+        </div>
+        <div class="sidebar-section">
+          <h4>项目与后台进度</h4>
+          <div class="list-row active" data-switch-proj="cclink-studio"><span>cclink-studio</span><span class="tag-pill ok">空闲</span></div>
+          <div class="list-row" data-switch-proj="vuln-hunt"><span>vuln-hunt <span id="alias-tag" style="color:var(--text-muted);font-size:10.5px;"></span></span><span class="tag-pill run">运行中</span></div>
+          <div class="list-row" data-switch-proj="sec-audit-2026"><span>sec-audit-2026</span><span class="tag-pill">未加载</span></div>
+          <div class="list-row" data-switch-proj="mac-studio-remote"><span>Mac-Studio · 远程</span><span class="tag-pill warn">离线</span></div>
+
+          <h4>当前项目会话</h4>
+          <div class="list-row active"><span>主窗口会话 · Codex</span><span class="tag-pill" id="sb-s1-tag">空闲</span></div>
+          <div class="list-row"><span>架构评审会话</span><span class="tag-pill ok">已完成</span></div>
+        </div>
+      </aside>
+
+      <main class="workbench" id="workbench">
+        <div class="workbench-tabs" id="wb-tabs">
+          <button class="wb-tab active" data-tab="browser"><span>内嵌浏览器（原生 WebContentsView）</span></button>
+          <button class="wb-tab" data-tab="taxonomy"><span>7 类 4 级语音命令总表</span></button>
+          <button class="wb-tab" data-tab="file" id="tab-file"><span>README.md</span><span class="dirty-dot" title="有未保存修改"></span></button>
+          <button class="wb-tab" data-tab="company" id="tab-company" style="display:none;"><span>我的公司 · 12月账目</span></button>
+          <button class="wb-tab" data-tab="settings" id="tab-settings" style="display:none;"><span>Studio 设置 · 语音</span></button>
+        </div>
+
+        <!-- 浏览器 Tab -->
+        <section class="workbench-content" id="view-browser">
+          <div class="browser-bar">
+            <div class="url-box">
+              <span>https://docs.cclink.local/studio/voice-dual-mode</span>
+              <span class="tag-pill run">原生层不隐藏 · 100% 可点可滚</span>
+            </div>
+            <button class="plain-btn" id="btn-browser-ping">页面点击测试 (<span id="ping-count">0</span>)</button>
+          </div>
+          <div class="page-wrap">
+            <div class="card">
+              <h3>激活 / 静音 / 关闭 三态入口验证 <span class="tag-pill ok">三态统一</span></h3>
+              <p>1. <strong>顶栏「语音」键</strong>：单击一键激活/关闭（<code>⌘⌥V</code>），右键弹出上下文菜单可切「静音播报 / 归位居中 / 彻底关闭」。<br/>
+                 2. <strong>底栏状态条「语音」</strong>：与现有「朗读」并排，随时显示当前三态并可单击开关。<br/>
+                 3. <strong>控制栏本体分离</strong>：新增单色「静音播报」键；1/2 档进行中点「结束/取消」只退回 0 档待命并存草稿，0 档待命态点「退出」才彻底关闭控制栏。<br/>
+                 4. <strong>直达开麦</strong>：按 <code>⌘⌥⇧V</code>（或 <code>Alt+Shift+V</code>），即使控制栏当前已关闭，也会一键唤出并直接开 1 档麦。</p>
+            </div>
+            <div class="card">
+              <h3>7 类 × 4 级（L0–L3）全功能控制体验</h3>
+              <p>请使用最上方评审条直接体验：<strong>L0 跨项目只查不切</strong>（「漏洞挖掘那个项目跑完了吗」）、<strong>L0 隐私页只开不读</strong>（打开公司账目但不把金额发给云端）、<strong>L1 口语别名确认并记住</strong>（切到 <code>vuln-hunt</code> 且不断麦）、<strong>L1 关未保存 Tab 自动升 L3</strong>、<strong>L2 完全访问 3 秒核对醒目标注</strong>、以及 <strong>L3 高危审批红线</strong>。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7 类 4 级总表 Tab -->
+        <section class="workbench-content" id="view-taxonomy" style="display:none;">
+          <div class="page-wrap">
+            <div class="card">
+              <h3>CCLink Studio 语音命令 7 大分类 × 4 级执行策略</h3>
+              <table class="cmd-table">
+                <thead>
+                  <tr><th style="width:120px;">功能分类</th><th>典型命令</th><th style="width:62px;">分级</th><th>交互与安全边界</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>1. 项目与空间</strong></td><td>漏洞挖掘跑完了吗 / 打开我的公司·主机·设置</td><td><span class="lvl-badge lvl-L0">L0</span></td><td>只查不切；未加载如实告知；隐私页只开不读</td></tr>
+                  <tr><td></td><td>切到漏洞挖掘 / 打开最近或远程项目</td><td><span class="lvl-badge lvl-L1">L1</span></td><td>精确直切，别名/歧义先确认并记住；切仓不断麦</td></tr>
+                  <tr><td><strong>2. 文件与 Tab</strong></td><td>打开 README.md / 切到浏览器 Tab</td><td><span class="lvl-badge lvl-L0">L0</span></td><td>聚焦或只读打开，不覆盖未保存改动</td></tr>
+                  <tr><td></td><td>关闭当前 Tab / 拆分 / 刷新</td><td><span class="lvl-badge lvl-L1">L1</span></td><td>有未保存修改或运行任务时自动升为 L3 人工确认</td></tr>
+                  <tr><td><strong>3. 会话与 Agent</strong></td><td>查活跃会话 / 切聚焦会话 / 读近期摘要</td><td><span class="lvl-badge lvl-L0">L0</span></td><td>只读清洗摘要</td></tr>
+                  <tr><td></td><td>新建会话 / 切换会话列表视图 / 停止当前回合</td><td><span class="lvl-badge lvl-L1">L1</span></td><td>可逆直执行；停止仅在整句命中且目标唯一时立即执行</td></tr>
+                  <tr><td></td><td>发送指令 / 追问入队</td><td><span class="lvl-badge lvl-L2">L2</span></td><td>统一 3 秒核对（标明完全访问）；原草稿只并入不直发</td></tr>
+                  <tr><td><strong>4. 布局与面板</strong></td><td>开关左栏 / Agent 右侧·居中·收起 / 切能力面板</td><td><span class="lvl-badge lvl-L0">L0</span></td><td>1 档离线毫秒级驱动，0 费用</td></tr>
+                  <tr><td><strong>5. 业务能力</strong></td><td>查 Git 状态·定时任务·主机 / 新建空白终端·交办</td><td><span class="lvl-badge lvl-L0">L0/L1</span></td><td>不自动跑命令；派任务给 Bot 走 L2（3 秒核对）</td></tr>
+                  <tr><td><strong>6. 审批与高危</strong></td><td>右侧核对 / 拒绝待审批；批准写文件·Shell·推送·发布·改密钥</td><td><span class="lvl-badge lvl-L3">L3</span></td><td>语音永不批准或代执行高危动作，仅定位原生审批卡/界面</td></tr>
+                  <tr><td><strong>7. 语音自身</strong></td><td>开启·退出语音模式 / 静音·恢复播报 / 归位 / 实时对话</td><td><span class="lvl-badge lvl-L0">L0/L1</span></td><td>顶栏、底栏、快捷键、设置页共用同一三态</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 文件 Tab（含未保存脏标记，用于验证 L1→L3 升级保护） -->
+        <section class="workbench-content" id="view-file" style="display:none;">
+          <div class="page-wrap">
+            <div class="card">
+              <h3>README.md <span class="tag-pill warn">未保存修改</span></h3>
+              <p>模拟已通过语音 L0「打开 README.md」聚焦此文件。因存在未保存修改，当你尝试语音执行「关闭当前 Tab」（原 L1）时，系统自动升级为 L3 拦截，绝不静默丢稿。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 我的公司账目 Tab（隐私只开不读） -->
+        <section class="workbench-content" id="view-company" style="display:none;">
+          <div class="page-wrap">
+            <div class="card">
+              <h3>我的公司 · 2026 年 12 月账目 <span class="tag-pill danger">隐私保护：只开不云端朗读</span></h3>
+              <p>语音命令「打开我的公司看看本月账目」已通过 L0 导航为你打开本页。账目金额、个人微信与个人记忆原文不会发送给第三方实时语音模型，也不会由云端播报。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Studio 设置 · 语音（唯一设置归位） -->
+        <section class="workbench-content" id="view-settings" style="display:none;">
+          <div class="page-wrap">
+            <div class="settings-group">
+              <div class="settings-group-title"><span>语音模式总开关与三态记忆</span><span>唯一设置归位</span></div>
+              <div class="settings-row">
+                <div><strong>浮动语音控制栏状态（重启记忆，绝不自动开麦）</strong><span>顶栏、底栏、快捷键与此处共用同一个设置项</span></div>
+                <div class="seg-control">
+                  <button id="set-mode-off">已关闭</button>
+                  <button id="set-mode-muted">静音待命</button>
+                  <button class="active" id="set-mode-live">自动播报</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div><strong>控制栏高度档位</strong><span>44px 紧凑（8px 圆角）或 52px 宽松（12px 圆角）</span></div>
+                <div class="seg-control">
+                  <button class="active" id="set-size-44">44px 紧凑</button>
+                  <button id="set-size-52">52px 宽松</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div><strong>锁定本机内置麦克风与扬声器（禁用蓝牙）</strong><span>找不到内置麦时停止并提示，绝不回落蓝牙 HFP</span></div>
+                <button class="switch" id="set-lock-builtin" role="switch" aria-checked="true"></button>
+              </div>
+              <div class="settings-row">
+                <div><strong>显示实时延迟指标（建连 / 首包 / 打断 ms）</strong><span>2 档通话时在控制栏显示等宽数字指标</span></div>
+                <button class="switch" id="set-show-metrics" role="switch" aria-checked="true"></button>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title"><span>2 档实时语音模型与按账号隔离 BYOK 凭证</span><span>CredentialService · 账号 0001</span></div>
+              <div class="settings-row">
+                <div><strong>实时语音路线（三家一键横评）</strong><span>CCLink 托管暂未开放</span></div>
+                <select class="field-select" id="set-provider">
+                  <option value="qwen">阿里百炼 · Qwen-Omni-Realtime（16k/24k · semantic_vad）</option>
+                  <option value="openai">OpenAI · gpt-realtime-2.1（24k/24k · 支持手填）</option>
+                  <option value="doubao">火山豆包 · 实时语音 3.0（JSON 事件协议 · 16k/24k）</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <div><strong>第三方实时语音知情同意</strong><span id="consent-status-text">当前状态：尚未同意（首次唤醒 2 档时弹窗确认）</span></div>
+                <button class="plain-btn danger" id="btn-revoke-consent" disabled>撤回同意</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- 右侧原生 Agent 面板 -->
+      <aside class="agent-panel" id="agent-panel">
+        <div class="agent-head">
+          <span id="agent-session-title">主窗口会话</span>
+          <span class="status-chip"><span class="status-dot" id="agent-status-dot"></span><span id="agent-status-text">空闲 · 完全访问</span></span>
+        </div>
+        <div class="agent-timeline" id="agent-timeline">
+          <div class="msg">
+            <div class="msg-role"><span>本机 Codex</span><span>14:40</span></div>
+            当前工作空间 <code>cclink-studio</code>，会话处于「完全访问」权限。右侧原生审批卡与输入框全程可操作。
+          </div>
+          <div class="permission-card" id="native-permission-card" style="display:none;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--warn);margin-bottom:5px;">
+              <span>待人工核对 · Shell 执行</span><span>仅限人工批准</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-secondary);">会话：<code>主窗口会话</code> · 请求：<code>req_92f1</code></div>
+            <div class="permission-code">git push origin main --tags</div>
+            <div style="display:flex;gap:6px;justify-content:flex-end;">
+              <button class="plain-btn danger" id="btn-card-reject">拒绝</button>
+              <button class="plain-btn primary" id="btn-card-approve">核对无误 · 允许</button>
+            </div>
+          </div>
+        </div>
+        <div class="queue-box" id="queue-box">
+          <div style="color:var(--text-secondary);font-size:11px;">原生追问队列</div>
+          <div id="queue-items"></div>
+        </div>
+        <div class="composer" id="native-composer">
+          <textarea id="composer-input" placeholder="继续提问，或用 @ 引用资源…（语音取消/锁屏/原有草稿并入都会落在此处）"></textarea>
+          <div class="composer-foot">
+            <span>本机 Codex · 权限：完全访问</span>
+            <button class="plain-btn primary" id="btn-manual-send" style="height:24px;padding:0 10px;">发送</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ===== 浮动语音控制栏（外层 pointer-events:none） ===== -->
+    <div class="voice-overlay-layer" id="voice-overlay-layer">
+      <div class="voice-bar" id="voice-bar" role="region" aria-label="浮动语音控制栏">
+        <button class="vb-grip" id="vb-grip" title="按住拖拽（≥10px）· 单击开麦 · 双击归位" aria-label="拖拽握把">
+          <svg class="ico ico-sm" viewBox="0 0 16 16">
+            <circle cx="5.5" cy="4" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.5" cy="4" r="0.9" fill="currentColor" stroke="none"/>
+            <circle cx="5.5" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="0.9" fill="currentColor" stroke="none"/>
+            <circle cx="5.5" cy="12" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.5" cy="12" r="0.9" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+
+        <button class="vb-mic" id="vb-mic" title="1 档本机离线指令（⌘⌥⇧V）" aria-label="麦克风">
+          <svg class="ico" viewBox="0 0 16 16"><rect x="5.5" y="2.2" width="5" height="7.6" rx="2.5"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.8 14.2h4.4"/></svg>
+        </button>
+
+        <div class="vb-main" id="vb-main">
+          <span class="vb-state-tag" id="vb-state-tag">语音</span>
+          <span class="vb-subtitle" id="vb-subtitle">待命 · 自动播报 · 0 麦克风占用</span>
+        </div>
+
+        <span class="vb-timer" id="vb-timer" style="display:none;">00:00</span>
+        <span class="vb-metrics" id="vb-metrics">建连 178ms · 首包 295ms · 打断 124ms</span>
+
+        <div id="vb-actions" style="display:flex;align-items:center;gap:4px;"></div>
+
+        <!-- 静音播报切换键（不关控制栏） -->
+        <button class="vb-icon-btn" id="vb-mute-btn" title="切换静音待命 / 自动播报" aria-label="静音播报">
+          <svg class="ico ico-sm" id="vb-mute-ico" viewBox="0 0 16 16"><path d="M3 6.2h2.5L9 3.5v9L5.5 9.8H3v-3.6Z"/><path d="M11.5 5.8a3.2 3.2 0 0 1 0 4.4"/></svg>
+        </button>
+
+        <!-- 明确分离：1/2 档进行中为「中止回待命」，0 档待命为「退出语音模式」 -->
+        <button class="vb-icon-btn" id="vb-exit-btn" title="退出语音控制栏（彻底关闭）" aria-label="退出语音模式">
+          <svg class="ico ico-sm" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+
+        <div class="vb-progress-track"><div class="vb-progress-fill" id="vb-progress-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- 顶栏「语音」右键上下文菜单 -->
+    <div class="context-menu" id="voice-ctx-menu" role="menu">
+      <button class="ctx-item" id="ctx-toggle-mute"><span>静音自动播报</span><span id="ctx-mute-check"></span></button>
+      <button class="ctx-item" id="ctx-start-mic"><span>唤出并直接开麦</span><span style="color:var(--text-muted)">⌘⌥⇧V</span></button>
+      <button class="ctx-item" id="ctx-reset-pos"><span>控制栏归位居中</span></button>
+      <div class="ctx-sep"></div>
+      <button class="ctx-item" id="ctx-close-all" style="color:#f08078;"><span>彻底关闭语音模式</span><span style="color:var(--text-muted)">⌘⌥V</span></button>
+    </div>
+
+    <!-- 底部状态栏（含底栏「语音」三态入口） -->
+    <footer class="statusbar">
+      <div class="statusbar-group">
+        <span id="sb-proj-name">cclink-studio</span>
+        <span>AI 就绪</span>
+        <span id="sb-audio-route">本机内置麦/扬声器 · 待命 0 占用</span>
+      </div>
+      <div class="statusbar-group">
+        <button class="sb-action active" id="sb-voice-entry" title="点击激活/关闭语音控制栏（⌘⌥V）">
+          <svg class="ico ico-sm" viewBox="0 0 16 16"><path d="M2.5 8v0M5 5.5v5M8 3v10M11 5.5v5M13.5 8v0"/></svg>
+          <span id="sb-voice-text">语音 · 自动播报</span>
+        </button>
+        <span>朗读</span>
+        <span>CCLink Studio 原型 v2</span>
+      </div>
+    </footer>
+
+    <!-- 知情同意弹窗 -->
+    <div class="modal-backdrop" id="consent-modal" role="dialog" aria-modal="true">
+      <div class="modal">
+        <h3>开启 2 档第三方实时语音对话</h3>
+        <p>仅在 2 档通话期间发送语音流及必要的项目/会话最小元信息（显示名、目录名、状态）：</p>
+        <ul>
+          <li>当前路线：<strong id="consent-provider-name">阿里百炼 · Qwen-Omni-Realtime</strong></li>
+          <li><strong>账目金额、微信、个人记忆原文绝不外发</strong>；高危操作仅打开原生界面由人核对。</li>
+          <li>下发任务统一经过 3 秒核对；四重自动断连保护（下发后断 / 15s 静音 / 5m 保底 / 锁屏 0ms 存草稿）。</li>
+        </ul>
+        <div class="modal-actions">
+          <button class="plain-btn" id="btn-consent-cancel">取消</button>
+          <button class="plain-btn primary" id="btn-consent-agree">知情并开启</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+
+      const state = {
+        // 三态：'off' | 'muted' | 'live-standby'
+        voiceMode: 'live-standby',
+        barSize: 44,
+        lockBuiltinAudio: true,
+        showMetrics: true,
+        provider: 'qwen',
+        consentGranted: false,
+        sidebarVisible: true,
+        agentMode: 'right',
+        activeProject: 'cclink-studio',
+        activeTab: 'browser',
+        learnedAlias: false,
+        customPos: null,
+        // 运行态：'idle' | 'l0-result' | 'l1-confirm' | 'l1-nomatch' | 'l2-gate' | 'l3-block' | 't1-listening' | 't2-live'
+        barState: 'idle',
+        levelTag: '',
+        subtitle: '',
+        pendingText: '',
+        confirmTimer: null,
+        liveTimer: null,
+        liveSeconds: 0,
+        clicks: 0,
+      };
+
+      const PROVIDER_LABEL = {
+        qwen: '阿里百炼 · Qwen-Omni-Realtime',
+        openai: 'OpenAI · gpt-realtime-2.1',
+        doubao: '火山豆包 · 实时语音 3.0（JSON）',
+      };
+
+      function toast(msg) {
+        const el = $('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('show'), 2600);
+      }
+
+      function clearTimers() {
+        if (state.confirmTimer) { clearInterval(state.confirmTimer); state.confirmTimer = null; }
+        if (state.liveTimer) { clearInterval(state.liveTimer); state.liveTimer = null; }
+        $('vb-progress-fill').style.width = '0%';
+      }
+
+      function fmtTime(s) {
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      }
+
+      function writeDraft(text, msg) {
+        const input = $('composer-input');
+        const prev = input.value.trim();
+        input.value = prev ? `${prev}\n${text}` : text;
+        $('native-composer').classList.add('draft-flash');
+        setTimeout(() => $('native-composer').classList.remove('draft-flash'), 1200);
+        toast(msg);
+      }
+
+      function syncVoiceModeUI() {
+        const on = state.voiceMode !== 'off';
+        const muted = state.voiceMode === 'muted';
+        const topBtn = $('btn-topbar-voice');
+        topBtn.classList.toggle('active', state.voiceMode === 'live-standby');
+        topBtn.classList.toggle('muted-mode', muted);
+        topBtn.setAttribute('aria-pressed', String(on));
+        $('topbar-voice-label').textContent = muted ? '语音(静音)' : '语音';
+
+        const sbBtn = $('sb-voice-entry');
+        sbBtn.classList.toggle('active', on);
+        $('sb-voice-text').textContent = !on
+          ? '语音 · 已关闭'
+          : state.barState === 't1-listening'
+            ? '语音 · 识别中'
+            : state.barState === 't2-live'
+              ? '语音 · 实时对话'
+              : muted ? '语音 · 静音待命' : '语音 · 自动播报';
+
+        $('vb-mute-btn').classList.toggle('muted', muted);
+        $('vb-mute-ico').innerHTML = muted
+          ? '<path d="M3 6.2h2.5L9 3.5v9L5.5 9.8H3v-3.6Z"/><path d="M11 6l3 4M14 6l-3 4"/>'
+          : '<path d="M3 6.2h2.5L9 3.5v9L5.5 9.8H3v-3.6Z"/><path d="M11.5 5.8a3.2 3.2 0 0 1 0 4.4"/>';
+        $('ctx-mute-check').textContent = muted ? '已静音' : '';
+
+        $('set-mode-off').classList.toggle('active', state.voiceMode === 'off');
+        $('set-mode-muted').classList.toggle('active', state.voiceMode === 'muted');
+        $('set-mode-live').classList.toggle('active', state.voiceMode === 'live-standby');
+
+        positionBar();
+      }
+
+      function updateLayout() {
+        $('sidebar').classList.toggle('hidden', !state.sidebarVisible);
+        $('btn-toggle-sidebar').classList.toggle('active', state.sidebarVisible);
+        $('sidebar-project-title').textContent = state.activeProject;
+        $('sb-proj-name').textContent = state.activeProject;
+        document.querySelectorAll('#project-strip .strip-pill').forEach((b) => {
+          b.classList.toggle('active', b.dataset.proj === state.activeProject);
+        });
+
+        const panel = $('agent-panel');
+        const wb = $('workbench');
+        panel.classList.remove('hidden', 'center-mode');
+        wb.style.display = 'flex';
+        if (state.agentMode === 'hidden') panel.classList.add('hidden');
+        else if (state.agentMode === 'center') { panel.classList.add('center-mode'); wb.style.display = 'none'; }
+        $('btn-agent-toggle').classList.toggle('active', state.agentMode !== 'hidden');
+
+        ['browser', 'taxonomy', 'file', 'company', 'settings'].forEach((t) => {
+          $(`view-${t}`).style.display = state.activeTab === t ? 'block' : 'none';
+        });
+        $('tab-company').style.display = state.activeTab === 'company' ? 'inline-flex' : 'none';
+        $('tab-settings').style.display = state.activeTab === 'settings' ? 'inline-flex' : 'none';
+        $('btn-topbar-settings').classList.toggle('active', state.activeTab === 'settings');
+        document.querySelectorAll('.wb-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.activeTab));
+        document.querySelectorAll('.cap-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.activeTab));
+        $('alias-tag').textContent = state.learnedAlias ? '(别名:漏洞挖掘)' : '';
+
+        requestAnimationFrame(positionBar);
+      }
+
+      function positionBar() {
+        const bar = $('voice-bar');
+        const layer = $('voice-overlay-layer');
+        if (state.voiceMode === 'off') { bar.classList.add('hidden'); return; }
+        bar.classList.remove('hidden');
+        bar.classList.toggle('size-52', state.barSize === 52);
+
+        const lr = layer.getBoundingClientRect();
+        const bw = Math.min(bar.offsetWidth || 500, lr.width - 16);
+        const bh = state.barSize;
+
+        if (state.customPos) {
+          bar.style.left = `${Math.round(Math.max(8, Math.min(state.customPos.leftRatio * lr.width, lr.width - bw - 8)))}px`;
+          bar.style.top = `${Math.round(Math.max(8, Math.min(state.customPos.topRatio * lr.height, lr.height - bh - 8)))}px`;
+          return;
+        }
+        const anchorEl = state.agentMode === 'center' ? $('agent-panel') : $('workbench');
+        const ar = anchorEl.getBoundingClientRect();
+        const cx = (ar.left - lr.left) + ar.width / 2;
+        const left = Math.max(8, Math.min(cx - bw / 2, lr.width - bw - 8));
+        const bottomGap = state.agentMode === 'center' ? 126 : 16;
+        bar.style.left = `${Math.round(left)}px`;
+        bar.style.top = `${Math.round(Math.max(8, lr.height - bh - bottomGap))}px`;
+      }
+
+      function renderBar() {
+        const bar = $('voice-bar');
+        const mic = $('vb-mic');
+        const tag = $('vb-state-tag');
+        const sub = $('vb-subtitle');
+        const timer = $('vb-timer');
+        const metrics = $('vb-metrics');
+        const actions = $('vb-actions');
+        const dot = $('topbar-voice-dot');
+        const exitBtn = $('vb-exit-btn');
+
+        bar.classList.remove('state-l1', 'state-l2', 'state-l3', 'state-live');
+        mic.classList.remove('active');
+        tag.className = 'vb-state-tag';
+        timer.style.display = 'none';
+        metrics.classList.remove('visible');
+        dot.classList.add('hidden');
+        exitBtn.title = '退出语音控制栏（彻底关闭）';
+
+
+        if (state.barState === 'idle') {
+          tag.textContent = state.voiceMode === 'muted' ? '静音待命' : '语音';
+          sub.textContent = state.voiceMode === 'muted'
+            ? '已暂停自动播报 · 0 麦克风占用 · 点麦随时可用'
+            : '待命 · 0 麦克风占用 · 说口令或点实时对话';
+          actions.innerHTML = `<button class="vb-btn primary" id="dyn-live">实时对话</button>`;
+          $('dyn-live').onclick = () => requestLive();
+          $('sb-audio-route').textContent = '本机内置麦/扬声器 · 待命 0 占用';
+        } else if (state.barState === 'l0-result') {
+          tag.textContent = '直执行';
+          sub.textContent = state.subtitle;
+          actions.innerHTML = `<button class="vb-btn" id="dyn-back-idle">知道了</button><button class="vb-btn primary" id="dyn-live">实时对话</button>`;
+          $('dyn-back-idle').onclick = () => enterIdle();
+          $('dyn-live').onclick = () => requestLive();
+        } else if (state.barState === 'l1-confirm') {
+          bar.classList.add('state-l1');
+          tag.classList.add('live');
+          tag.textContent = '切项目确认';
+          sub.textContent = '“漏洞挖掘”匹配到 vuln-hunt（后台运行中）· 确认切换并记住别名？';
+          actions.innerHTML = `
+            <button class="vb-btn" id="dyn-cancel-l1">取消</button>
+            <button class="vb-btn primary" id="dyn-confirm-l1">确认切换</button>
+          `;
+          $('dyn-cancel-l1').onclick = () => enterIdle('已取消切换，保留当前项目 cclink-studio');
+          $('dyn-confirm-l1').onclick = () => {
+            state.activeProject = 'vuln-hunt';
+            state.learnedAlias = true;
+            updateLayout();
+            state.barState = 'l0-result';
+            state.subtitle = '已切换至 vuln-hunt（已记住别名「漏洞挖掘」，切仓未断麦）';
+            renderBar();
+            toast('已切换到 vuln-hunt，下次离线可直接命中「漏洞挖掘」');
+          };
+        } else if (state.barState === 'l1-nomatch') {
+          bar.classList.add('state-l1');
+          tag.textContent = '未命中';
+          sub.textContent = '未找到匹配项目（不误发给会话）· 可选：vuln-hunt / sec-audit-2026';
+          actions.innerHTML = `<button class="vb-btn" id="dyn-pick-1">vuln-hunt</button><button class="vb-btn" id="dyn-pick-2">取消</button>`;
+          $('dyn-pick-1').onclick = () => {
+            state.barState = 'l0-result';
+            state.subtitle = 'vuln-hunt 仍在运行中（1 个任务执行中，未切当前项目）';
+            renderBar();
+          };
+          $('dyn-pick-2').onclick = () => enterIdle();
+        } else if (state.barState === 't1-listening') {
+          mic.classList.add('active');
+          dot.classList.remove('hidden');
+          tag.classList.add('live');
+          tag.textContent = '本机识别中';
+          sub.textContent = '“漏洞挖掘那个项目跑完了吗” / “打开 README.md” / “给当前会话发…”';
+          exitBtn.title = '取消本次识别并回到待命';
+          actions.innerHTML = `<button class="vb-btn primary" id="dyn-sim-l2">下发测试</button><button class="vb-btn" id="dyn-to-t2">转实时对话</button>`;
+          $('dyn-sim-l2').onclick = () => startL2Gate('让 Agent 跑完语音控制栏单测并推送代码');
+          $('dyn-to-t2').onclick = () => requestLive();
+          $('sb-audio-route').textContent = '本机内置麦 · 1 档 16kHz 识别中';
+        } else if (state.barState === 'l2-gate') {
+          bar.classList.add('state-l2');
+          dot.classList.remove('hidden');
+          tag.classList.add('warn');
+          tag.textContent = '3s核对·完全访问';
+          sub.textContent = `即将直发（完全访问会话）：${state.pendingText}`;
+          exitBtn.title = '取消下发并保存草稿';
+          actions.innerHTML = `<button class="vb-btn" id="dyn-cancel-l2">取消存草稿</button><button class="vb-btn primary" id="dyn-send-l2">立即下发</button>`;
+          $('dyn-cancel-l2').onclick = () => {
+            clearTimers();
+            writeDraft(state.pendingText, '已取消下发，已写入右侧原生输入框草稿');
+            enterIdle();
+          };
+          $('dyn-send-l2').onclick = () => commitL2();
+        } else if (state.barState === 'l3-block') {
+          bar.classList.add('state-l3');
+          tag.classList.add('danger');
+          tag.textContent = '人工核对';
+          sub.textContent = state.subtitle;
+          actions.innerHTML = `
+            <button class="vb-btn danger-subtle" id="dyn-l3-reject">拒绝</button>
+            <button class="vb-btn warn" id="dyn-l3-focus">右侧核对 →</button>
+          `;
+          $('dyn-l3-reject').onclick = () => {
+            $('native-permission-card').style.display = 'none';
+            enterIdle('已拒绝待审批请求（req_92f1）');
+          };
+          $('dyn-l3-focus').onclick = () => {
+            if (state.agentMode === 'hidden') state.agentMode = 'right';
+            updateLayout();
+            const card = $('native-permission-card');
+            card.style.display = 'block';
+            card.classList.add('focused');
+            setTimeout(() => card.classList.remove('focused'), 1800);
+            toast('已定位到右侧原生审批卡，请人工核对参数');
+          };
+        } else if (state.barState === 't2-live') {
+          bar.classList.add('state-live');
+          mic.classList.add('active');
+          dot.classList.remove('hidden');
+          tag.classList.add('live');
+          tag.textContent = '实时对话';
+          sub.textContent = `${PROVIDER_LABEL[state.provider]} · 7类4级网关 · AEC <200ms打断`;
+          timer.style.display = 'inline';
+          timer.textContent = fmtTime(state.liveSeconds);
+          if (state.showMetrics) metrics.classList.add('visible');
+          exitBtn.title = '结束实时对话并回到待命';
+          actions.innerHTML = `<button class="vb-btn primary" id="dyn-live-send">下发</button><button class="vb-btn danger-subtle" id="dyn-live-stop">结束</button>`;
+          $('dyn-live-send').onclick = () => startL2Gate('把 7 类 4 级语音命令表整理后交给当前会话实现 Stage 1');
+          $('dyn-live-stop').onclick = () => enterIdle('已断开 2 档实时连接并释放麦克风');
+          $('sb-audio-route').textContent = `2 档全双工 · ${state.provider === 'openai' ? '24k/24k' : '16k/24k'}`;
+        }
+
+        syncVoiceModeUI();
+      }
+
+      function ensureActiveBar() {
+        if (state.voiceMode === 'off') state.voiceMode = 'live-standby';
+      }
+
+      function enterIdle(msg) {
+        clearTimers();
+        state.barState = 'idle';
+        renderBar();
+        if (msg) toast(msg);
+      }
+
+      function startL2Gate(text) {
+        ensureActiveBar();
+        clearTimers();
+        state.barState = 'l2-gate';
+        state.pendingText = text;
+        renderBar();
+        const t0 = performance.now();
+        state.confirmTimer = setInterval(() => {
+          const pct = Math.min(100, ((performance.now() - t0) / 3000) * 100);
+          $('vb-progress-fill').style.width = `${pct}%`;
+          if (pct >= 100) commitL2();
+        }, 50);
+      }
+
+      function commitL2() {
+        clearTimers();
+        const existing = $('composer-input').value.trim();
+        if (existing) {
+          writeDraft(state.pendingText, '原输入框已有草稿：仅并入草稿，未自动发送');
+          enterIdle();
+          return;
+        }
+        const div = document.createElement('div');
+        div.className = 'msg user';
+        div.innerHTML = `<div class="msg-role"><span>你（语音下发）</span><span>刚刚</span></div>${state.pendingText}`;
+        $('agent-timeline').appendChild(div);
+        $('agent-timeline').scrollTop = $('agent-timeline').scrollHeight;
+        enterIdle('已下发至主窗口会话（完全访问）');
+      }
+
+      function requestLive() {
+        ensureActiveBar();
+        if (!state.consentGranted) {
+          $('consent-provider-name').textContent = PROVIDER_LABEL[state.provider];
+          $('consent-modal').classList.add('open');
+          return;
+        }
+        clearTimers();
+        state.barState = 't2-live';
+        state.liveSeconds = 0;
+        renderBar();
+        state.liveTimer = setInterval(() => {
+          state.liveSeconds += 1;
+          $('vb-timer').textContent = fmtTime(state.liveSeconds);
+        }, 1000);
+      }
+
+      // 6点握把拖拽 + 单击开麦 + 双击归位
+      (() => {
+        const grip = $('vb-grip'), bar = $('voice-bar'), layer = $('voice-overlay-layer');
+        let down = false, drag = false, sx = 0, sy = 0, ol = 0, ot = 0, clickTimer = null;
+        grip.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          down = true; drag = false; sx = e.clientX; sy = e.clientY; ol = bar.offsetLeft; ot = bar.offsetTop;
+          grip.setPointerCapture(e.pointerId);
+        });
+        grip.addEventListener('pointermove', (e) => {
+          if (!down) return;
+          const dx = e.clientX - sx, dy = e.clientY - sy;
+          if (!drag && Math.hypot(dx, dy) >= 10) { drag = true; bar.classList.add('dragging'); }
+          if (!drag) return;
+          const lr = layer.getBoundingClientRect();
+          const left = Math.max(8, Math.min(ol + dx, lr.width - bar.offsetWidth - 8));
+          const top = Math.max(8, Math.min(ot + dy, lr.height - bar.offsetHeight - 8));
+          bar.style.left = `${Math.round(left)}px`;
+          bar.style.top = `${Math.round(top)}px`;
+          state.customPos = { leftRatio: left / lr.width, topRatio: top / lr.height };
+        });
+        grip.addEventListener('pointerup', () => {
+          if (!down) return;
+          down = false;
+          if (drag) { drag = false; bar.classList.remove('dragging'); toast('已记忆自由坐标（双击握把归位）'); return; }
+          if (clickTimer) {
+            clearTimeout(clickTimer); clickTimer = null; state.customPos = null; positionBar();
+            toast('已归位到中间画布底部居中');
+          } else {
+            clickTimer = setTimeout(() => { clickTimer = null; state.barState = 't1-listening'; renderBar(); }, 250);
+          }
+        });
+      })();
+
+      // 顶栏/底栏/控制栏三态入口联动
+      function toggleVoiceBar() {
+        if (state.voiceMode === 'off') {
+          state.voiceMode = 'live-standby';
+          state.barState = 'idle';
+          toast('已激活语音控制栏（自动播报待命）');
+        } else {
+          clearTimers();
+          state.voiceMode = 'off';
+          state.barState = 'idle';
+          toast('已彻底关闭语音模式（0 播报 · 0 音频占用）');
+        }
+        renderBar();
+      }
+
+      $('btn-topbar-voice').onclick = toggleVoiceBar;
+      $('sb-voice-entry').onclick = toggleVoiceBar;
+      $('btn-topbar-voice').oncontextmenu = (e) => {
+        e.preventDefault();
+        const m = $('voice-ctx-menu');
+        m.style.left = `${Math.min(e.clientX, window.innerWidth - 190)}px`;
+        m.style.top = '44px';
+        m.classList.toggle('open');
+      };
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#voice-ctx-menu') && !e.target.closest('#btn-topbar-voice')) {
+          $('voice-ctx-menu').classList.remove('open');
+        }
+      });
+
+      function toggleMute() {
+        ensureActiveBar();
+        state.voiceMode = state.voiceMode === 'muted' ? 'live-standby' : 'muted';
+        renderBar();
+        toast(state.voiceMode === 'muted' ? '已切至静音待命（暂停 0 档自动播报）' : '已恢复 0 档自动播报');
+      }
+      $('vb-mute-btn').onclick = toggleMute;
+      $('ctx-toggle-mute').onclick = () => { $('voice-ctx-menu').classList.remove('open'); toggleMute(); };
+      $('ctx-start-mic').onclick = () => { $('voice-ctx-menu').classList.remove('open'); ensureActiveBar(); state.barState = 't1-listening'; renderBar(); };
+      $('ctx-reset-pos').onclick = () => { $('voice-ctx-menu').classList.remove('open'); state.customPos = null; positionBar(); toast('控制栏已归位居中'); };
+      $('ctx-close-all').onclick = () => { $('voice-ctx-menu').classList.remove('open'); clearTimers(); state.voiceMode = 'off'; state.barState = 'idle'; renderBar(); toast('已彻底关闭语音模式'); };
+
+      // 明确分离：进行中点退出仅中止回待命；待命态点退出才彻底关闭
+      $('vb-exit-btn').onclick = () => {
+        if (state.barState !== 'idle') {
+          if (state.barState === 'l2-gate' && state.pendingText) writeDraft(state.pendingText, '已中止下发并存草稿，退回 0 档待命');
+          else toast('已结束本次操作，回到 0 档待命（再点一次退出关闭控制栏）');
+          enterIdle();
+          return;
+        }
+        clearTimers();
+        state.voiceMode = 'off';
+        renderBar();
+        toast('已彻底关闭语音模式');
+      };
+
+      $('vb-mic').onclick = () => {
+        if (state.barState === 't1-listening') enterIdle('已停止本机识别');
+        else { state.barState = 't1-listening'; renderBar(); }
+      };
+      $('vb-main').onclick = () => { if (state.barState === 'idle') { state.barState = 't1-listening'; renderBar(); } };
+
+      // 常规工作台控件
+      $('btn-toggle-sidebar').onclick = () => { state.sidebarVisible = !state.sidebarVisible; updateLayout(); };
+      $('btn-agent-cycle').onclick = () => {
+        state.agentMode = state.agentMode === 'right' ? 'center' : state.agentMode === 'center' ? 'hidden' : 'right';
+        updateLayout();
+      };
+      $('btn-agent-toggle').onclick = () => { state.agentMode = state.agentMode === 'hidden' ? 'right' : 'hidden'; updateLayout(); };
+      $('btn-topbar-settings').onclick = () => { state.activeTab = state.activeTab === 'settings' ? 'browser' : 'settings'; updateLayout(); };
+      $('btn-cmd-palette').onclick = () => { state.activeTab = 'taxonomy'; updateLayout(); toast('已打开 7 类 4 级语音命令总表'); };
+      document.querySelectorAll('.wb-tab, .cap-item').forEach((el) => {
+        el.onclick = () => { if (el.dataset.tab) { state.activeTab = el.dataset.tab; updateLayout(); } };
+      });
+      $('btn-browser-ping').onclick = () => { state.clicks += 1; $('ping-count').textContent = String(state.clicks); };
+      $('btn-manual-send').onclick = () => {
+        const t = $('composer-input').value.trim();
+        if (!t) return;
+        $('composer-input').value = '';
+        const div = document.createElement('div');
+        div.className = 'msg user';
+        div.innerHTML = `<div class="msg-role"><span>你</span><span>刚刚</span></div>${t}`;
+        $('agent-timeline').appendChild(div);
+      };
+      $('btn-card-reject').onclick = () => { $('native-permission-card').style.display = 'none'; enterIdle('已拒绝请求'); };
+      $('btn-card-approve').onclick = () => { $('native-permission-card').style.display = 'none'; enterIdle('人工核对完成，已放行'); };
+
+      // 设置页绑定
+      $('set-mode-off').onclick = () => { clearTimers(); state.voiceMode = 'off'; state.barState = 'idle'; renderBar(); };
+      $('set-mode-muted').onclick = () => { state.voiceMode = 'muted'; renderBar(); };
+      $('set-mode-live').onclick = () => { state.voiceMode = 'live-standby'; renderBar(); };
+      $('set-size-44').onclick = () => { state.barSize = 44; $('set-size-44').classList.add('active'); $('set-size-52').classList.remove('active'); positionBar(); };
+      $('set-size-52').onclick = () => { state.barSize = 52; $('set-size-52').classList.add('active'); $('set-size-44').classList.remove('active'); positionBar(); };
+      $('set-lock-builtin').onclick = (e) => { state.lockBuiltinAudio = !state.lockBuiltinAudio; e.currentTarget.setAttribute('aria-checked', String(state.lockBuiltinAudio)); };
+      $('set-show-metrics').onclick = (e) => { state.showMetrics = !state.showMetrics; e.currentTarget.setAttribute('aria-checked', String(state.showMetrics)); renderBar(); };
+      $('set-provider').onchange = (e) => { state.provider = e.target.value; if (state.barState === 't2-live') renderBar(); };
+      $('btn-consent-cancel').onclick = () => $('consent-modal').classList.remove('open');
+      $('btn-consent-agree').onclick = () => {
+        state.consentGranted = true;
+        $('consent-status-text').textContent = '当前状态：已同意（2026-12-30 14:48）';
+        $('btn-revoke-consent').disabled = false;
+        $('consent-modal').classList.remove('open');
+        requestLive();
+      };
+      $('btn-revoke-consent').onclick = () => {
+        state.consentGranted = false;
+        $('consent-status-text').textContent = '当前状态：尚未同意（首次唤醒 2 档时弹窗确认）';
+        $('btn-revoke-consent').disabled = true;
+        if (state.barState === 't2-live') enterIdle('已撤回同意并断开实时对话');
+      };
+
+      // ===== 顶部评审场景按钮 =====
+      $('p-theme').onclick = () => {
+        document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      };
+      $('p-toggle-mode').onclick = () => {
+        const order = ['live-standby', 'muted', 'off'];
+        state.voiceMode = order[(order.indexOf(state.voiceMode) + 1) % 3];
+        if (state.voiceMode === 'off') { clearTimers(); state.barState = 'idle'; }
+        renderBar();
+        toast(`语音模式三态已切换为：${state.voiceMode === 'off' ? '已关闭' : state.voiceMode === 'muted' ? '静音待命' : '自动播报'}`);
+      };
+      $('p-l0-query').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        state.barState = 'l0-result';
+        state.subtitle = '“漏洞挖掘(vuln-hunt)”仍在运行中，暂未完成（只查不切当前项目）';
+        renderBar();
+      };
+      $('p-l0-file').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        state.activeTab = 'file'; updateLayout();
+        state.barState = 'l0-result';
+        state.subtitle = '已打开并聚焦文件 Tab：README.md';
+        renderBar();
+      };
+      $('p-l0-company').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        state.activeTab = 'company'; updateLayout();
+        state.barState = 'l0-result';
+        state.subtitle = '已打开「我的公司 · 12月账目」（隐私保护：仅打开页面，不云端朗读金额）';
+        renderBar();
+      };
+      $('p-l1-switch-ambig').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        state.barState = 'l1-confirm';
+        renderBar();
+      };
+      $('p-l1-no-match').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        state.barState = 'l1-nomatch';
+        renderBar();
+      };
+      $('p-l1-close-dirty').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        state.activeTab = 'file'; updateLayout();
+        state.barState = 'l3-block';
+        state.subtitle = 'README.md 有未保存修改，关闭 Tab 需要你手动确认';
+        renderBar();
+      };
+      $('p-l2-send-full').onclick = () => startL2Gate('让 Agent 跑完单测后把代码推上去');
+      $('p-l2-live').onclick = () => requestLive();
+      $('p-l3-approval').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        $('native-permission-card').style.display = 'block';
+        state.barState = 'l3-block';
+        state.subtitle = '主窗口会话请求执行 git push（语音不能批准，请人工核对）';
+        renderBar();
+      };
+      $('p-lock').onclick = () => {
+        ensureActiveBar(); clearTimers();
+        writeDraft(state.pendingText || '（锁屏保存）检查 7 类 4 级命令注册表的风险校验', '模拟锁屏/休眠：0ms 断连释放麦，未发要点已写入原生草稿');
+        enterIdle();
+      };
+
+      // 双快捷键：Alt+V（开关控制栏），Alt+Shift+V（一键唤出并直接开麦）
+      window.addEventListener('keydown', (e) => {
+        if (e.altKey && e.shiftKey && e.code === 'KeyV') {
+          e.preventDefault();
+          ensureActiveBar();
+          state.barState = 't1-listening';
+          renderBar();
+          toast('⌘⌥⇧V：已一键唤出控制栏并开启 1 档离线识别');
+        } else if (e.altKey && !e.shiftKey && e.code === 'KeyV') {
+          e.preventDefault();
+          toggleVoiceBar();
+        }
+      });
+
+      window.addEventListener('resize', positionBar);
+      updateLayout();
+      renderBar();
+    })();
+  </script>
+</body>
+</html>

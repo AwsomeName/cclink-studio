@@ -1,3 +1,4 @@
+import { mountPageView } from '../workbench/native-overlay'
 import { isDeepStrictEqual } from 'node:util'
 import { BrowserWindow, session, WebContentsView, type WebContents, type Rectangle } from 'electron'
 import {
@@ -249,7 +250,7 @@ export class DocumentViews {
     const height = Math.min(area.height - y, Math.round(rect.height * scale))
     if (x < 0 || y < 40 || width < 1 || height < 1) return this.place(guest, null)
     view.setBounds({ x, y, width, height })
-    if (!guest.mounted) win.contentView.addChildView(view)
+    if (!guest.mounted) mountPageView(win, view)
     guest.mounted = true
   }
   dispose() {

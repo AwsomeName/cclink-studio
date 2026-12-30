@@ -1,3 +1,4 @@
+import { mountPageView } from '../workbench/native-overlay'
 import { BrowserNightMode } from './browser-night-mode'
 import { keepViewRendering } from './browser-view-rendering'
 import { chooseSiteAccount } from '../../shared/web-resources/choose-site-account'
@@ -2634,7 +2635,7 @@ export class BrowserManager {
 
     this.releaseBackgroundViewport(entry)
     entry.view.setVisible(true)
-    win.contentView.addChildView(entry.view)
+    mountPageView(win, entry.view)
     entry.view.setBounds(host.currentBounds)
     host.activeViewId = tabId
     // Agent 新建页面或重新挂载 View 时只更新可见性，用户点击网页时由 Electron 接管焦点。
@@ -2685,7 +2686,7 @@ export class BrowserManager {
       const activate = options.activate ?? true
       if (activate) this.releaseBackgroundViewport(entry)
       entry.view.setVisible(activate)
-      if (activate) targetWindow.contentView.addChildView(entry.view)
+      if (activate) mountPageView(targetWindow, entry.view)
       entry.ownerWindowId = targetWindowId
       if (activate) {
         target.activeViewId = tabId
@@ -2703,7 +2704,7 @@ export class BrowserManager {
     } catch (error) {
       try {
         entry.view.setVisible(true)
-        sourceWindow.contentView.addChildView(entry.view)
+        mountPageView(sourceWindow, entry.view)
         entry.ownerWindowId = sourceWindowId
         source.activeViewId = tabId
         entry.view.setBounds(source.currentBounds)
@@ -2742,7 +2743,7 @@ export class BrowserManager {
     }
     this.releaseBackgroundViewport(entry)
     entry.view.setVisible(true)
-    recoveryWindow.contentView.addChildView(entry.view)
+    mountPageView(recoveryWindow, entry.view)
     if (source?.activeViewId === tabId) source.activeViewId = null
     entry.ownerWindowId = recoveryWindowId
     recovery.activeViewId = tabId
