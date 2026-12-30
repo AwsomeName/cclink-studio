@@ -5,9 +5,9 @@ import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
 import type { ProjectRef } from '@shared/workspace-ref'
 import {
-  ASSET_EXTENSIONS,
+  FEATURE_DOCUMENT,
   ASSET_LIBRARY,
-  type AssetKind,
+  type LibraryFile,
   type PromotionAssetsInput,
   type PromotionLibrary,
 } from '@shared/promotion-assets'
@@ -19,29 +19,29 @@ import { getWorkspaceOwnerRevision } from '../../utils/workspace-state'
 import { createPromotionProjection } from './promotion-store'
 import { panelForStage, promotionPage, type PromotionStage } from './promotion-stages'
 
-type Filter = AssetKind | 'all' | 'doc'
 type Command = PromotionAssetsInput['command']
-type Draft = { content: string; expectedHash: string | null }
+type Draft = { content: string; expectedHash: string }
 type LibraryState = {
   library?: PromotionLibrary
+  file?: LibraryFile
   busy: boolean
   error?: string
-  filter: Filter
-  preview?: string
-  showPreview: (name?: string) => void
   drafts: Map<string, Draft>
-  edit: (folder: string, draft?: Draft) => void
+  edit: (path: string, draft?: Draft) => void
   run: (command: Command) => Promise<boolean>
-  select: (folder: string, filter?: Filter) => void
-  pick: (folder: string) => Promise<void>
+  select: (file: LibraryFile) => void
+  pick: (folder?: string, defaultPath?: string) => Promise<void>
+  observe: () => () => void
 }
-
 export const filters = {
-  all: '全部',
   image: '效果图',
   gif: '动图',
   video: '视频',
-  doc: '说明文档',
+  audio: '音频',
+  markdown: 'Markdown',
+  text: '文本',
+  pdf: 'PDF',
+  other: '其他',
 } as const
 
 export function openPromotionPage(workspaceRef: ProjectRef, stage: PromotionStage) {
@@ -51,7 +51,7 @@ export function openPromotionPage(workspaceRef: ProjectRef, stage: PromotionStag
       type: 'promotion',
       promotionStage: page.id,
       workspaceRef,
-      title: page.label,
+      title: stage === 'assets' ? page.name : page.label,
       icon: '◉',
     })
 }
@@ -99,7 +99,15 @@ export function goToTopics(ref: ProjectRef, featureId: string) {
 
 // Keep only unsaved edits in renderer memory. A new activation must rescan the disk
 // and compare it with the draft's original hash, never reuse an old IPC result.
-const retainedEdits = new Map<string, { folder?: string; drafts: Map<string, Draft> }>()
+const retainedEdits = new Map<string, { path: string; drafts: Map<string, Draft> }>()
+
+export function activateAssets(ref: ProjectRef) {
+  const ui = useUIStore.getState()
+  if (ui.agentPanelMode === 'center') ui.setAgentPanelMode('right', 'user')
+  ui.showAgentChat()
+  ui.showPanel('promotion-assets', 'user')
+  openPromotionPage(ref, 'assets')
+}
 
 function createLibrary(
   ref: ProjectRef,
@@ -120,83 +128,111 @@ function createLibrary(
     if (!result.success) throw Error(result.error.message)
     return result
   }
+  let observers = 0
+  let stop: (() => void) | undefined
+  let pending = false
   return createStore<LibraryState>((set, get) => ({
     drafts: retainedEdits.get(key)?.drafts ?? new Map(),
-    filter: 'all',
-    showPreview(name) {
-      if (!current()) return
-      set({ preview: name })
-    },
     busy: false,
-    edit(folder, draft) {
-      if (!current()) return
+    observe() {
+      if (++observers === 1) {
+        stop = watchPromotionFiles(ref, (changes) => {
+          if (!changes.has('assets')) return
+          if (get().busy) pending = true
+          else void get().run({ action: 'scan' })
+        })
+        void get().run({ action: 'scan' })
+      }
+      return () => {
+        observers--
+        if (!observers) stop?.()
+      }
+    },
+    edit(path, draft) {
+      if (!current() || ref.kind !== 'local') return
       const drafts = new Map(get().drafts)
-      if (draft) drafts.set(folder, draft)
-      else drafts.delete(folder)
-      if (drafts.size) retainedEdits.set(key, { folder, drafts })
+      if (draft) drafts.set(path, draft)
+      else drafts.delete(path)
+      if (drafts.size)
+        retainedEdits.set(key, { path: draft ? path : drafts.keys().next().value!, drafts })
       else retainedEdits.delete(key)
       set({ drafts })
     },
     async run(command) {
-      if (get().busy || !current()) return false
+      if (!current() || get().busy || (ref.kind === 'remote' && command.action !== 'scan'))
+        return false
       set({ busy: true, error: undefined })
       try {
         const warnings: string[] = []
+        const before = get().file
         if (command.action !== 'scan') {
           const result = await request(command)
           if (!current()) return false
           warnings.push(...result.warnings)
-          if (command.action === 'save') get().edit(command.folder)
-          if (command.action === 'create' || command.action === 'import')
-            set({ filter: 'all', preview: undefined })
+          if (command.action === 'save' && before) get().edit(before.path)
         }
-        const folder = command.folder ?? retainedEdits.get(key)?.folder
-        const result = await request({ action: 'scan', folder })
+        const result = await request({ action: 'scan', includeFiles: true })
         if (!current()) return false
         const library = result.library
         if (!library) throw Error('素材库扫描结果缺失，请刷新重试。')
-        // A listed but unreadable directory may still have a draft. Only prune confirmed absences.
-        let drafts = get().drafts
-        if (drafts.size) {
-          const present = new Set(library.folders.map((item) => item.name))
-          for (const name of library.unreadableFolders ?? []) present.add(name)
-          drafts = new Map([...drafts].filter(([name]) => present.has(name)))
-          if (drafts.size)
-            retainedEdits.set(key, {
-              folder: library.selected?.folder ?? drafts.keys().next().value,
-              drafts,
-            })
-          else retainedEdits.delete(key)
+        const files = library.files ?? []
+        const { file, library: previous } = get()
+        let preferred = file?.path ?? retainedEdits.get(key)?.path
+        if (file === before) {
+          if (command.action === 'create')
+            preferred = files.find(
+              (f) =>
+                f.folder.normalize() === command.folder.normalize() && f.name === FEATURE_DOCUMENT,
+            )?.path
+          if (command.action === 'import') {
+            const known = new Set(previous?.files?.map((f) => f.path))
+            preferred =
+              files.find((f) => f.folder === command.folder && !known.has(f.path))?.path ??
+              preferred
+          }
         }
-        set({ library, drafts, error: [...warnings, ...result.warnings].join('\n') })
-        if (command.action === 'create') openPromotionPage(ref, 'assets')
+        // Never discard a draft on an unreadable scan or a transient atomic rename.
+        if (
+          command.action === 'trash' &&
+          before &&
+          !files.some((f) => f.path === before.path) &&
+          !library.unreadableFolders?.includes(before.folder)
+        )
+          get().edit(before.path)
+        set({
+          library,
+          file: files.find((f) => f.path === preferred) ?? files[0],
+          error: [...warnings, ...result.warnings].join('\n'),
+        })
         return true
       } catch (error) {
         if (current()) set({ error: error instanceof Error ? error.message : String(error) })
         return false
       } finally {
         set({ busy: false })
+        if (pending && observers) {
+          pending = false
+          void get().run({ action: 'scan' })
+        }
       }
     },
-    select(folder, filter = 'all') {
-      if (get().busy || !current()) return
-      set({ filter, preview: undefined })
-      if (get().library?.selected?.folder !== folder) void get().run({ action: 'scan', folder })
-      openPromotionPage(ref, 'assets')
+    select(file) {
+      if (!current()) return
+      set({ file })
+      if (useTabStore.getState().getActiveTab()?.promotionStage !== 'assets') activateAssets(ref)
     },
-    async pick(folder) {
-      if (ref.kind === 'remote') return
+    async pick(folder = '', defaultPath) {
+      if (ref.kind !== 'local' || !current() || get().busy) return
       try {
         const choice = await window.cclinkStudio.dialog.showOpenDialog({
-          title: '添加素材到 ' + folder,
+          title: '选择导入到 ' + (folder || ASSET_LIBRARY) + ' 的文件',
           multiSelections: true,
-          filters: [
-            { name: '效果图、动图和视频', extensions: Object.values(ASSET_EXTENSIONS).flat() },
-          ],
+          defaultPath,
         })
         if (!current() || choice.canceled || !choice.filePaths.length) return
         if (choice.filePaths.length > MAX_PASTE_FILES)
           throw Error(`一次最多添加 ${MAX_PASTE_FILES} 个文件`)
+        activateAssets(ref)
         await get().run({ action: 'import', folder, paths: choice.filePaths })
       } catch (error) {
         if (current()) set({ error: error instanceof Error ? error.message : String(error) })
@@ -204,20 +240,12 @@ function createLibrary(
     },
   }))
 }
-
-const useProjection = createPromotionProjection(createLibrary)
+export const assetProjection = createPromotionProjection(createLibrary)
 export function useAssetLibrary(ref: ProjectRef) {
-  const { store, committing } = useProjection(ref)
+  const { store, committing } = assetProjection(ref)
   const state = useStore(store)
   useEffect(() => {
-    if (!committing) {
-      const refresh = () => {
-        const { run, library } = store.getState()
-        void run({ action: 'scan', folder: library?.selected?.folder })
-      }
-      refresh()
-      if (ref.kind === 'remote') return watchPromotionFiles(ref, refresh)
-    }
-  }, [store, committing, ref])
+    if (!committing) return store.getState().observe()
+  }, [store, committing])
   return state
 }

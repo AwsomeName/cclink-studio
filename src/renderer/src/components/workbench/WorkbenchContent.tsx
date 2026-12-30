@@ -342,7 +342,7 @@ export function WorkbenchContent({
             {activeTab.type === 'promotion' &&
               activeTab.workspaceRef &&
               sameWorkspaceIdentity(activeTab.workspaceRef, activeWorkspaceRef) && (
-                <PromotionInfoTab stage={activeTab.promotionStage} />
+                <PromotionInfoTab tabId={activeTab.id} stage={activeTab.promotionStage} />
               )}
             {activeTab.type === 'workspace-progress' &&
               activeTab.workspaceRef?.kind === 'remote' &&

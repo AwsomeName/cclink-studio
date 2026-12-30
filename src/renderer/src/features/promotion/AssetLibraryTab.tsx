@@ -1,354 +1,405 @@
-import { selectWritingAsset } from './writing-store'
-import { promotionKey } from './promotion-store'
-import { useEffect, useState } from 'react'
-import type { ProjectRef } from '@shared/workspace-ref'
+import { useEffect, useMemo, useState } from 'react'
+import { fileExtension } from '@shared/file-types'
+import { normalizeDirectoryPath, resolvePosixPath } from '@shared/markdown-paths'
 import {
   ASSET_LIBRARY,
+  assetKind,
   FEATURE_DOCUMENT,
-  featureTemplate,
-  type PromotionLibrary,
+  libraryPath,
+  type LibraryFile,
 } from '@shared/promotion-assets'
+import { useStore } from 'zustand'
+import { useBoundProjectId, useBoundTabAgent } from '../agent-conversations/use-bound-tab-agent'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { workspaceRefLabel, workspaceRefKey, type ProjectRef } from '@shared/workspace-ref'
+import { IconClipboard } from '../../components/common/Icons'
 import {
-  IconArrowRight,
-  IconChevronDown,
-  IconChevronRight,
-  IconFolder,
-  IconPencil,
-  IconPlus,
-  IconRefresh,
-} from '../../components/common/Icons'
-import { captureWorkbenchIntent } from '../../utils/workbench-intent'
+  FilePreview,
+  FilePreviewSurface,
+  type FilePresentation,
+} from '../../components/workbench/FilePreview'
+import { SourceTextArea } from '../../components/workbench/source-text-surface'
+import { remoteFileSource, loadRemoteImage } from '../cclink-remote/remote-file-source'
+import { ReadonlyMarkdownDocument } from '../markdown/markdown-document-view'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
-import { filters, goToTopics, useAssetLibrary } from './asset-library'
-import { AssetDrawer, AssetPreview, assetDetails, copyReference } from './AssetPreview'
+import { assetProjection, filters, goToTopics, useAssetLibrary } from './asset-library'
+import { NewAssetFolder } from './AssetSidebar'
+import { assetSize, copyReference } from './AssetPreview'
+import { promotionKey } from './promotion-store'
+import { selectWritingAsset } from './writing-store'
 import './asset-library.css'
 
-type Detail = NonNullable<PromotionLibrary['selected']>
 type Library = ReturnType<typeof useAssetLibrary>
+type ViewerProps = { workspace: ProjectRef; file: LibraryFile; state: Library; tabId: string }
 
-function DocumentPreview({ content }: { content: string }) {
-  // Only split the template sections. Preserve arbitrary user Markdown as plain text.
-  const sections = content.match(
-    /^(?:# [^\n]*\r?\n\s*)?## 核心卖点[ \t]*\r?\n([\s\S]*?)\r?\n## 宣发红线[ \t]*\r?\n([\s\S]*)/,
-  )
-  if (!sections) return <pre>{content || '说明文档为空'}</pre>
-  return (
-    <div className="pa-columns">
-      {['核心卖点', '宣发红线'].map((title, index) => (
-        <div key={title}>
-          <strong>{title}</strong>
-          <pre>
-            {sections[index + 1]
-              .trim()
-              .replace(/^-\s*$/gm, '待补充')
-              .replace(/^[-*] /gm, '• ')}
-          </pre>
+function DocumentView({
+  workspace,
+  file,
+  state,
+  text,
+  hash,
+}: { text: string; hash?: string } & ViewerProps) {
+  const [source, setSource] = useState(false)
+  const { path, folder, name } = file
+  const draft = state.drafts.get(path)
+  const conflict = !!draft && hash !== draft.expectedHash
+  const resources = useMemo(() => {
+    const store = assetProjection.getStore(workspace)
+    const lookup = (target: string) =>
+      store.getState().library?.files?.find((f) => f.path === target)
+    return {
+      resolve: (href: string) => {
+        try {
+          const dir = normalizeDirectoryPath(path)
+          const resolved = dir && resolvePosixPath(dir, decodeURIComponent(href))
+          return resolved ? (lookup(resolved)?.path ?? null) : null
+        } catch {
+          return null
+        }
+      },
+      image: async (target: string) => {
+        const asset = lookup(target)
+        if (asset && (asset.kind === 'image' || asset.kind === 'gif')) {
+          if (workspace.kind === 'remote') return loadRemoteImage(workspace, true, target)
+          const result = await window.cclinkStudio.fs.renderFile(target)
+          if (result.kind === 'image')
+            return 'data:' + result.mimeType + ';base64,' + result.content
+        }
+        throw Error('未找到库内图片')
+      },
+      open: (target: string) => {
+        const asset = lookup(target)
+        if (asset) store.getState().select(asset)
+      },
+    }
+  }, [workspace, path])
+  const save = () => {
+    if (draft && !state.busy && !conflict)
+      void state.run({ action: 'save', folder, name, ...draft })
+  }
+  if (draft)
+    return (
+      <div className="pa-doc">
+        <SourceTextArea
+          aria-label={name}
+          value={draft.content}
+          disabled={state.busy}
+          onChange={(e) => state.edit(path, { ...draft, content: e.target.value })}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+              e.preventDefault()
+              e.stopPropagation()
+              save()
+            }
+          }}
+        />
+        {conflict && (
+          <div role="alert" className="pa-warning">
+            磁盘文档已变化，请复制草稿后取消编辑并核对。
+          </div>
+        )}
+        <div className="pa-actions">
+          <span>Markdown · 未保存</span>
+          <button disabled={state.busy} onClick={() => state.edit(path)}>
+            取消
+          </button>
+          <button className="pa-primary" disabled={state.busy || conflict} onClick={save}>
+            保存文档
+          </button>
         </div>
-      ))}
+      </div>
+    )
+  if (file.kind !== 'markdown') return <SourceTextArea readOnly aria-label={name} value={text} />
+  return (
+    <div className="pa-doc">
+      <div className="pa-actions">
+        <button onClick={() => setSource(!source)}>{source ? '预览' : '源码'}</button>
+        {hash && workspace.kind === 'local' && fileExtension(name) === '.md' && (
+          <button onClick={() => state.edit(path, { content: text, expectedHash: hash })}>
+            编辑
+          </button>
+        )}
+      </div>
+      {source ? (
+        <SourceTextArea readOnly aria-label={name} value={text} />
+      ) : (
+        <ReadonlyMarkdownDocument
+          title={name}
+          source={text}
+          resources={resources}
+          onSource={() => setSource(true)}
+          renderToolbar={() => null}
+        />
+      )}
     </div>
   )
 }
 
-function FeatureDocument({ detail, state }: { detail: Detail; state: Library }) {
-  const { folder, document, documentError } = detail
-  const { busy, edit, drafts, filter, run } = state
-  const draft = drafts.get(folder)
-  const [expanded, setExpanded] = useState(true)
-  const open = expanded || !!draft || filter === 'doc'
-  const changed = draft && draft.expectedHash !== (document?.hash ?? null)
-  return (
-    <section className="pa-doc">
-      <div className="pa-line">
-        <button
-          type="button"
-          aria-expanded={open}
-          disabled={!!draft || filter === 'doc'}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {open ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-          <strong>{FEATURE_DOCUMENT}</strong>
-        </button>
-        {!draft && !documentError && (
-          <button
-            type="button"
-            className="pa-end"
-            onClick={() =>
-              edit(folder, {
-                content: document?.content ?? featureTemplate(folder),
-                expectedHash: document?.hash ?? null,
-              })
-            }
-          >
-            <IconPencil size={13} /> {document ? '编辑说明' : '创建说明'}
-          </button>
-        )}
-      </div>
-      {documentError && (
-        <div className="pa-warning" role="alert">
-          {documentError}
-        </div>
-      )}
-      {draft ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!changed && !documentError) void run({ action: 'save', folder, ...draft })
-          }}
-        >
-          <textarea
-            aria-label={FEATURE_DOCUMENT}
-            autoFocus
-            disabled={busy}
-            value={draft.content}
-            onChange={(event) => edit(folder, { ...draft, content: event.target.value })}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-                event.stopPropagation()
-                event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
-              }
-            }}
-          />
-          {changed && (
-            <div className="pa-warning" role="alert">
-              磁盘上的说明已变化，请先复制草稿，再取消编辑并核对最新内容。
-            </div>
-          )}
-          <div className="pa-line">
-            <span>Markdown · 未保存</span>
-            <button type="button" className="pa-end" disabled={busy} onClick={() => edit(folder)}>
-              取消
-            </button>
-            <button
-              type="submit"
-              className="pa-primary"
-              disabled={busy || !!changed || !!documentError}
-            >
-              保存说明
-            </button>
-          </div>
-        </form>
-      ) : (
-        open &&
-        !documentError &&
-        (document ? (
-          <DocumentPreview content={document.content} />
-        ) : (
-          <p>此目录还没有功能说明.md。</p>
-        ))
-      )}
-    </section>
-  )
-}
-
-function FolderView({
-  detail,
-  workspaceRef,
-  state,
-}: {
-  detail: Detail
-  workspaceRef: ProjectRef
-  state: Library
-}) {
-  const { folder, assets, metadataError } = detail
-  const { filter, select, busy, pick, run, error } = state
-  const path = `${ASSET_LIBRARY}/${folder}/`
-  const { preview, showPreview } = state
-  const draft = state.drafts.get(folder)
-  const conflict =
-    draft && (detail.documentError || draft.expectedHash !== (detail.document?.hash ?? null))
-  async function proceed() {
-    if (draft) {
-      const intent = captureWorkbenchIntent(workspaceRef)
-      if (!(await run({ action: 'save', folder, ...draft })) || !intent.current()) return
-    }
-    goToTopics(workspaceRef, folder)
-  }
-  const [poster, setPoster] = useState<string>()
-  const shown = assets.filter((asset) => filter === 'all' || asset.kind === filter)
-  const asset = shown.find((item) => item.name === preview)
+function Preview(props: ViewerProps) {
+  const { file, tabId, workspace } = props
+  const [doc, setDoc] = useState<{ text: string; hash?: string; partial?: boolean }>()
+  const [result, setResult] = useState<FilePresentation>()
+  const [error, setError] = useState('')
+  const text = file.kind === 'text' || file.kind === 'markdown'
+  const path = file.path
+  const isRemote = workspace.kind === 'remote'
+  const [remote, setRemote] = useState<ReturnType<typeof remoteFileSource>>()
   useEffect(() => {
-    if (!asset && preview) showPreview()
-  }, [asset, preview, showPreview])
-  const expired = assets.filter((item) => item.outdated).length
-  return (
-    <>
-      <div className="pa-scroll">
-        <header className="pa-line">
-          <div>
-            <h1>{folder.replace(/^\d+-/, '') || folder}</h1>
-            <button
-              className="pa-path"
-              type="button"
-              title="复制目录相对路径"
-              onClick={() => void copyReference(path)}
-            >
-              <IconFolder size={13} /> {path}
-            </button>
-          </div>
+    if (file.kind === 'other') return
+    let live = true
+    let release: (() => void) | undefined
+    async function load() {
+      if (workspace.kind === 'remote') {
+        const source = remoteFileSource(
+          workspace,
+          await window.cclinkStudio.remote.getStatus(workspace),
+        )
+        if (!live) return
+        const data = await source.read(path)
+        if (data.kind === 'preview') {
+          if (!live) {
+            data.release?.()
+            return
+          }
+          setRemote(source)
+          release = data.release
+          setResult(data.result)
+        } else if (live) {
+          if (data.complete && data.rendered && !text) {
+            setRemote(source)
+            setResult(data.rendered)
+          } else setDoc({ text: data.text, partial: !data.complete })
+        }
+      } else if (text) {
+        const data = await window.cclinkStudio.fs.readTextDocument(path)
+        if (live) setDoc({ text: data.content, hash: data.hash })
+      }
+    }
+    void load().catch((e) => {
+      if (live) setError(String(e))
+    })
+    return () => {
+      live = false
+      release?.()
+    }
+  }, [file.kind, path, workspace, text])
+  const common = { filePath: path, tabId, workspaceKey: workspaceRefKey(workspace) }
+  if (file.kind === 'other')
+    return (
+      <div className="pa-empty">
+        <strong>{file.name}</strong>
+        <p>
+          {libraryPath(file)} · {assetSize(file.size)}
+        </p>
+        <p>此格式暂不支持预览</p>
+        {!isRemote && (
           <button
-            type="button"
-            className="pa-primary pa-end"
-            disabled={busy || workspaceRef.kind === 'remote'}
-            title={workspaceRef.kind === 'remote' ? '暂不支持将本机素材上传到远程项目' : undefined}
-            onClick={() => void pick(folder)}
-          >
-            <IconPlus size={14} /> 添加素材
-          </button>
-        </header>
-        {error && (
-          <div className="pa-warning" role="alert">
-            {error}
-          </div>
-        )}
-        {workspaceRef.kind === 'remote' && (
-          <small>暂不支持上传本机素材，请在远程项目目录添加后刷新。</small>
-        )}
-        <FeatureDocument detail={detail} state={state} />
-        {metadataError && (
-          <div className="pa-warning" role="alert">
-            {metadataError}
-          </div>
-        )}
-        <div className="pa-line">
-          <h2>{filter === 'doc' ? '说明文档' : '素材画廊'}</h2>
-          <span>
-            {filter === 'doc' ? (
-              detail.document ? (
-                '1 份说明'
-              ) : (
-                '暂无说明'
-              )
-            ) : (
-              <>
-                {filter === 'all' ? '' : shown.length + ' / '}
-                {assets.length} 份素材{expired ? ` · ${expired} 项需重录` : ''}
-              </>
-            )}
-          </span>
-          {filter !== 'all' && (
-            <button
-              type="button"
-              className="pa-primary"
-              aria-label="清除筛选"
-              onClick={() => select(folder)}
-            >
-              {filters[filter]} ×
-            </button>
-          )}
-        </div>
-        {filter !== 'doc' &&
-          (shown.length ? (
-            <div className="pa-grid">
-              {shown.map((item) => (
-                <button
-                  type="button"
-                  className="pa-card"
-                  data-kind={item.kind}
-                  onMouseEnter={() => item.kind === 'video' && setPoster(item.name)}
-                  onFocus={() => item.kind === 'video' && setPoster(item.name)}
-                  key={item.name + ':' + item.revision}
-                  aria-label={'预览 ' + item.name}
-                  onClick={() => showPreview(item.name)}
-                >
-                  <AssetPreview asset={item} gallery poster={poster === item.name} />
-                  <span className="pa-type">
-                    {item.name.split('.').pop()?.toUpperCase()} · {filters[item.kind]}
-                  </span>
-                  {item.outdated && <span className="pa-expired">已过期需重录</span>}
-                  <span className="pa-label">
-                    <strong title={item.name}>{item.name}</strong>
-                    <small>{assetDetails(item)}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="pa-empty">
-              {assets.length
-                ? '当前筛选没有匹配素材'
-                : '点击「添加素材」导入效果图、GIF 或演示视频。'}
-            </div>
-          ))}
-      </div>
-      <footer className="pa-line">
-        <span>
-          {metadataError ? '素材状态待核对' : `${assets.length - expired} 份可用素材`}
-          {conflict && ' · 请核对说明文档'}
-        </span>
-        <button
-          type="button"
-          className="pa-primary pa-end"
-          disabled={busy || !!conflict}
-          onClick={() => void proceed()}
-        >
-          {draft ? '保存说明并去选题' : '基于此功能去选题'} <IconArrowRight size={14} />
-        </button>
-      </footer>
-      {asset && (
-        <AssetDrawer
-          key={asset.name + ':' + asset.revision}
-          asset={asset}
-          path={path + asset.name}
-          busy={busy}
-          error={error}
-          metadataError={metadataError}
-          onClose={() => showPreview()}
-          onWrite={() => {
-            if (captureWorkbenchIntent(workspaceRef).current()) {
-              showPreview()
-              selectWritingAsset(workspaceRef, folder, asset)
+            onClick={() =>
+              void window.cclinkStudio.fs.openPath(path).catch((e) => setError(String(e)))
             }
-          }}
-          onMark={() =>
-            void run({
-              action: 'mark',
-              folder,
-              name: asset.name,
-              revision: asset.revision,
-              outdated: !asset.outdated,
-            })
-          }
-          onTrash={() =>
-            void run({ action: 'trash', folder, name: asset.name, revision: asset.revision })
-          }
-        />
-      )}
-    </>
+          >
+            用系统应用打开
+          </button>
+        )}
+        {error && <div role="alert">{error}</div>}
+      </div>
+    )
+  if (error)
+    return (
+      <div role="alert" className="pa-warning">
+        {error}
+      </div>
+    )
+  if (!isRemote && !text) return <FilePreview {...common} />
+  if (doc)
+    return (
+      <>
+        {doc.partial && <p>仅显示远程文件的部分内容</p>}
+        <DocumentView {...props} {...doc} />
+      </>
+    )
+  if (result && remote)
+    return (
+      <FilePreviewSurface
+        {...common}
+        result={result}
+        openExternal={() => {}}
+        remote={{
+          openDocument: () => {},
+          renderDrawing: (options) => remote.drawing(path, options),
+        }}
+      />
+    )
+  return <p>正在读取…</p>
+}
+
+function assetContext(file?: LibraryFile) {
+  return {
+    相对路径: file ? libraryPath(file) : ASSET_LIBRARY + '/',
+    类型: file ? filters[file.kind] : '目录',
+    大小: file ? assetSize(file.size) : '—',
+  }
+}
+function readAssets() {
+  const workspace = useWorkspaceStore.getState().activeWorkspaceRef
+  if (workspace.kind === 'local')
+    return assetContext(assetProjection.getStore(workspace).getState().file)
+}
+function AssetContextHeader() {
+  const { projectRef } = useProjectNavigationScope()
+  return projectRef?.kind === 'local' ? <AssetContext workspace={projectRef} /> : null
+}
+function AssetContext({ workspace }: { workspace: ProjectRef }) {
+  const { store } = assetProjection(workspace)
+  const file = useStore(store, (s) => s.file)
+  const info = assetContext(file)
+  return (
+    <div className="bound-video-title">
+      素材库 · {info.相对路径}
+      <span>
+        {info.类型} · {info.大小}
+      </span>
+    </div>
   )
 }
 
-function LibraryView({ workspaceRef }: { workspaceRef: ProjectRef }) {
-  const state = useAssetLibrary(workspaceRef)
-  const selected = state.library?.selected
+function LibraryView({ workspace, tabId }: { workspace: ProjectRef; tabId: string }) {
+  const state = useAssetLibrary(workspace)
+  const { file, busy, run, pick } = state
+  const [creating, setCreating] = useState(false)
+  const remote = workspace.kind === 'remote'
+  const name = useWorkspaceStore((s) =>
+    s.settingsSnapshot?.workspacePath === workspace.path
+      ? s.settingsSnapshot.settings.name
+      : undefined,
+  )
+  const identity = useBoundProjectId(workspace, remote ? undefined : 'assets')
+  useBoundTabAgent({
+    ref: remote ? undefined : workspace,
+    tabId,
+    ...identity,
+    title: '素材库 · ' + (name || workspaceRefLabel(workspace)),
+    assets: readAssets,
+    contextHeader: AssetContextHeader,
+  })
+  const disabled = remote || busy
+  const kind = file?.folder && assetKind(file.name)
+  const target = file && { folder: file.folder, name: file.name, revision: file.revision }
   return (
-    <main className="pa-main" aria-label="产品资料与素材库" aria-busy={state.busy}>
-      {selected ? (
-        <FolderView
-          key={selected.folder}
-          detail={selected}
-          state={state}
-          workspaceRef={workspaceRef}
-        />
+    <main
+      className="pa-main"
+      aria-label="素材查看器"
+      aria-busy={busy}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          e.stopPropagation()
+          e.dataTransfer.dropEffect = disabled ? 'none' : 'copy'
+        }
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        e.stopPropagation()
+        // Drag paths only locate the picker. Its native result is the sole authorization.
+        if (!disabled)
+          void pick('', window.cclinkStudio.fs.pathForFile(e.dataTransfer.files[0]) || undefined)
+      }}
+    >
+      {remote && (
+        <div className="pa-notice">远程项目只读，可查看素材与复制路径。写操作已禁用。</div>
+      )}
+      {state.error && (
+        <div role="alert" className="pa-warning">
+          {state.error}
+        </div>
+      )}
+      {file && target ? (
+        <>
+          <header>
+            <div className="pa-info">
+              <strong>{file.name}</strong>{' '}
+              {file.outdated && <span className="pa-warning">已过期需重录</span>}
+              <div>
+                <button
+                  className="pa-path"
+                  title="复制相对路径"
+                  aria-label="复制相对路径"
+                  onClick={() => void copyReference(libraryPath(file))}
+                >
+                  {libraryPath(file)} <IconClipboard size={13} />
+                </button>
+                <small>
+                  {filters[file.kind]} · {assetSize(file.size)}
+                </small>
+              </div>
+            </div>
+            <div className="pa-actions">
+              {kind && (
+                <button
+                  disabled={busy || !!file.metadataError}
+                  onClick={() => selectWritingAsset(workspace, file.folder, { ...file, kind })}
+                >
+                  去写稿
+                </button>
+              )}
+              {file.folder && (kind || file.name === FEATURE_DOCUMENT) && (
+                <button
+                  disabled={busy || state.drafts.has(file.path)}
+                  onClick={() => goToTopics(workspace, file.folder)}
+                >
+                  去选题
+                </button>
+              )}
+              <button
+                disabled={disabled || !!file.metadataError}
+                onClick={() => void run({ action: 'mark', ...target, outdated: !file.outdated })}
+              >
+                {file.outdated ? '取消过期标记' : '标需重录'}
+              </button>
+              <button
+                className="pa-delete"
+                disabled={disabled}
+                onClick={() => void run({ action: 'trash', ...target })}
+              >
+                删除
+              </button>
+            </div>
+          </header>
+          <div className="pa-stage">
+            <Preview
+              key={JSON.stringify([file.path, file.revision])}
+              {...{ workspace, file, state, tabId }}
+            />
+          </div>
+        </>
       ) : (
         <div className="pa-empty">
-          {state.error || (state.busy ? '正在读取目录…' : '请在宣发侧栏新建功能文件夹。')}
-          <button
-            type="button"
-            disabled={state.busy}
-            onClick={() => void state.run({ action: 'scan' })}
-          >
-            <IconRefresh size={14} /> 刷新素材库
-          </button>
+          <strong>{busy ? '正在读取素材库…' : '素材库已就位'}</strong>
+          <p>
+            {remote
+              ? '远程目录中暂无素材'
+              : '拖入文件后在系统选择器中确认，或直接选择导入。也可以让右侧 Agent 帮你整理素材。'}
+          </p>
+          <div className="pa-actions">
+            <button disabled={disabled} className="pa-primary" onClick={() => void pick()}>
+              导入素材文件
+            </button>
+            <button disabled={disabled} onClick={() => setCreating(true)}>
+              新建目录
+            </button>
+          </div>
+          {creating && (
+            <NewAssetFolder workspaceRef={workspace} onClose={() => setCreating(false)} />
+          )}
         </div>
       )}
     </main>
   )
 }
-
-export function AssetLibraryTab() {
+export function AssetLibraryTab({ tabId }: { tabId: string }) {
   const { projectRef } = useProjectNavigationScope()
   return projectRef ? (
-    <LibraryView key={promotionKey(projectRef)} workspaceRef={projectRef} />
+    <LibraryView workspace={projectRef} tabId={tabId} key={promotionKey(projectRef)} />
   ) : null
 }

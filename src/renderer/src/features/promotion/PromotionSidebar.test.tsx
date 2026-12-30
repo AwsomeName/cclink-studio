@@ -17,6 +17,8 @@ import { useProjectNavigationScope } from '../workspace-open/use-project-navigat
 import { PromotionInfoTab } from './PromotionInfoTab'
 import { goToTopics, takeTopicSource, topicSourceEvent } from './asset-library'
 
+vi.mock('../../components/workbench/PdfPreview', () => ({ PdfPreview: () => null }))
+
 const workspace = localWorkspaceRef('/demo')
 const container = document.createElement('div')
 let root: ReturnType<typeof createRoot>
@@ -79,7 +81,7 @@ function Shell() {
     <PublishingHistoryProvider workspaceRef={ref}>
       <ActivityBar />
       <Sidebar />
-      {tab?.type === 'promotion' && <PromotionInfoTab stage={tab.promotionStage} />}
+      {tab?.type === 'promotion' && <PromotionInfoTab tabId={tab.id} stage={tab.promotionStage} />}
     </PublishingHistoryProvider>
   )
 }
@@ -381,7 +383,9 @@ it('opens promotion on the first explicit project click after a failed panel res
     document.querySelector<HTMLButtonElement>('.activity-popup ' + entry)!.click(),
   )
   expect(useUIStore.getState().sidebarVisible).toBe(true)
-  expect(find('.promotion-sidebar .sidebar-header-title').textContent).toBe('素材库')
+  expect(find('.promotion-sidebar .sidebar-header-title')).toBeNull()
+  expect(active()?.promotionStage).toBe('assets')
+  expect(useUIStore.getState().agentPanelMode).toBe('right')
   expect(scan).toHaveBeenCalledOnce()
 })
 
@@ -467,10 +471,28 @@ it('uses the sidebar context target for pointer and keyboard, preserving file ro
   }
 })
 
-it('switches the four stages, project navigation and the shared file tree without changing the editor', async () => {
+it('keeps the active editor on snapshot restoration and opens assets only on explicit selection', async () => {
+  const editor = active()
+  useUIStore.getState().hydrateFromWorkspaceState({
+    activePanel: 'promotion-assets',
+    agentPanelMode: 'hidden',
+    capabilities: useUIStore.getState().capabilities,
+  })
+  await act(async () => root.render(<Shell />))
+  expect(find('.pa-side')).toBeTruthy()
+  expect(active()).toBe(editor)
+  expect(useUIStore.getState().agentPanelMode).toBe('hidden')
+  await click(entry)
+  expect(active()?.promotionStage).toBe('assets')
+  expect(useUIStore.getState().agentPanelMode).toBe('right')
+})
+
+it('opens a single asset tab and keeps it across sidebar-only stage changes', async () => {
   await act(async () => root.render(<Shell />))
   const editor = active()
   await click(entry)
+  const assetTab = active()
+  expect(assetTab?.promotionStage).toBe('assets')
   expect(find('.promotion-stages')).toBeNull()
   expect(useUIStore.getState().activePanel).toBe('promotion-assets')
   expect(find('.pa-side')).toBeTruthy()
@@ -480,7 +502,7 @@ it('switches the four stages, project navigation and the shared file tree withou
   for (const n of [1, 2, 3, 4]) {
     await stage(n)
     expect(useUIStore.getState().activePanel).toBe(promotionStages[n - 1].panelId)
-    expect(active()).toBe(editor)
+    expect(active()?.id).toBe(assetTab?.id)
   }
   await stage(4)
   expect(useUIStore.getState().activePanel).toBe('promotion-publish')
@@ -490,14 +512,14 @@ it('switches the four stages, project navigation and the shared file tree withou
   expect(useUIStore.getState().activePanel).toBe('promotion-publish')
   await click('[aria-label="切回项目文件树"]')
   expect(find('.file-tree').textContent).toContain('index.ts')
-  expect(active()).toBe(editor)
+  expect(active()?.id).toBe(assetTab?.id)
   await click(entry)
   await stage(3)
   await click('.file-tree-children .file-tree-item.file')
   expect(active()).toMatchObject({ type: 'editor', filePath: '/demo/docs/稿.markdown' })
   await click('[data-capability="files"]')
   await click('.file-tree-children .file-tree-item.file')
-  expect(useTabStore.getState().tabs).toHaveLength(2)
+  expect(useTabStore.getState().tabs).toHaveLength(3)
   expect(useTabStore.getState().tabs).toContainEqual(editor)
 })
 
@@ -602,7 +624,7 @@ async function enterTopics() {
   await act(async () => root.render(<Shell />))
   await click(entry)
   await stage(2)
-  expect(active()?.type).toBe('editor')
+  expect(active()?.promotionStage).toBe('assets')
   await press('今日自动出题', '.topic-side nav button')
   expect(active()?.promotionStage).toBe('topics')
 }
@@ -730,6 +752,7 @@ it('keeps both selectors on one tab, reflects real command replies and carries a
   expect(find('.topic-actions [aria-label="新建知乎稿件"]')).toBeTruthy()
   expect(useTabStore.getState().tabs.map((t) => t.type)).toEqual([
     'editor',
+    'promotion',
     'promotion',
     'promotion',
   ])

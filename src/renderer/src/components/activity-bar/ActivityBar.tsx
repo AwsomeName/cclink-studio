@@ -1,3 +1,4 @@
+import { activateAssets } from '../../features/promotion/asset-library'
 import { promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconMobile } from '../common/Icons'
@@ -250,6 +251,7 @@ function ProjectActivities(): React.ReactElement {
   }, [activeRef])
 
   const handleClick = (id: ActivityPanel, destination?: 'existing-work'): void => {
+    if (id === 'promotion-assets' && projectRef) return activateAssets(projectRef)
     if (id === 'video-creation' && activeRef.kind === 'local' && !destination) {
       if (agentPanelMode !== 'right') setAgentPanelMode('right', 'user')
       if (

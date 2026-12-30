@@ -83,29 +83,31 @@ export function PromotionSidebar({ stage }: { stage: PromotionStage }) {
 
   return (
     <>
-      <div className="sidebar-header">
-        <span className="sidebar-header-title">{promotionPage(stage)?.name}</span>
-        {stage === 'publish' && (
-          <small title={error}>
-            {error
-              ? '待处理数不可用'
-              : pending === undefined
-                ? '读取中…'
-                : pending
-                  ? `待我处理 ${pending}`
-                  : '无待处理'}
-          </small>
-        )}
-        <button
-          type="button"
-          className="sidebar-header-action"
-          title="切回项目文件树"
-          aria-label="切回项目文件树"
-          onClick={showProjectFiles}
-        >
-          <IconFolder size={15} />
-        </button>
-      </div>
+      {stage !== 'assets' && (
+        <div className="sidebar-header">
+          <span className="sidebar-header-title">{promotionPage(stage)?.name}</span>
+          {stage === 'publish' && (
+            <small title={error}>
+              {error
+                ? '待处理数不可用'
+                : pending === undefined
+                  ? '读取中…'
+                  : pending
+                    ? `待我处理 ${pending}`
+                    : '无待处理'}
+            </small>
+          )}
+          <button
+            type="button"
+            className="sidebar-header-action"
+            title="切回项目文件树"
+            aria-label="切回项目文件树"
+            onClick={showProjectFiles}
+          >
+            <IconFolder size={15} />
+          </button>
+        </div>
+      )}
       <div className="sidebar-content">
         <div className="promotion-stage-content" key={promotionKey(workspaceRef) + stage}>
           {workspaceRef.kind === 'remote' && <RemoteOperationStatus workspace={workspaceRef} />}

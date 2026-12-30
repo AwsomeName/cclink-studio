@@ -1,4 +1,20 @@
 // @vitest-environment jsdom
+import { webcrypto } from 'node:crypto'
+import {
+  boundMessage,
+  editableBoundText,
+  useBoundTab,
+} from '../agent-conversations/bound-tab-context'
+import { useBoundTabNavigation } from '../agent-conversations/use-bound-tab-agent'
+import { agentPanelSurfaces } from '../../components/agent-panel/agent-panel-surfaces'
+import { createProjectConversation } from '../agent-conversations/project-conversations'
+import { useAgentStore } from '../../stores/agent-store'
+import {
+  boundConversationId,
+  isBoundConversation,
+  scopeWorkspaceAgentSnapshot,
+} from '../../utils/conversation-workspace'
+import { buildAgentConversationWorkspaceSnapshot } from '../agent-conversations/conversation-workspace-state'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,8 +25,11 @@ import { useProjectNavigationScope } from '../workspace-open/use-project-navigat
 import { promotionPanel } from './promotion-stages'
 import { PromotionSidebar } from './PromotionSidebar'
 import { PromotionInfoTab } from './PromotionInfoTab'
-import { openPromotionPage, takeTopicSource, topicSourceEvent } from './asset-library'
+import { assetProjection, activateAssets, takeTopicSource, topicSourceEvent } from './asset-library'
 
+vi.mock('../../components/workbench/PdfPreview', () => ({ PdfPreview: () => <div data-pdf /> }))
+const readTextDocument = vi.fn()
+const watchDir = vi.fn()
 const container = document.createElement('div')
 let root: ReturnType<typeof createRoot>
 let workspace = localWorkspaceRef('/project')
@@ -22,7 +41,30 @@ const renderFile = vi.fn()
 const copy = vi.fn()
 function library(folder = first): PromotionLibrary {
   const counts = { image: 1, gif: 1, video: 1 }
+  const files: NonNullable<PromotionLibrary['files']> = []
+  for (const [folder, name, kind] of [
+    [first, '主图.svg', 'image'],
+    [first, '流程.gif', 'gif'],
+    [first, '演示.mp4', 'video'],
+    [first, '功能说明.md', 'markdown'],
+    [second, '功能说明.md', 'markdown'],
+    ['', '文档.md', 'markdown'],
+    ['', '说明.txt', 'text'],
+    ['', '摘要.pdf', 'pdf'],
+    ['', '声音.mp3', 'audio'],
+    ['', '未知.zip', 'other'],
+  ] as const)
+    files.push({
+      folder,
+      name,
+      kind,
+      path: ['/project/宣发素材库', folder, name].filter(Boolean).join('/'),
+      size: 987,
+      revision: 'v1',
+      outdated: false,
+    })
   return {
+    files,
     folders: [
       { name: first, counts },
       { name: second, counts: { image: 0, gif: 0, video: 0 } },
@@ -52,11 +94,16 @@ function Shell() {
   const stage = useUIStore((s) => promotionPanel(s.activePanel)?.id)
   const { projectRef } = useProjectNavigationScope()
   const tab = useTabStore((s) => s.tabs.find((item) => item.id === s.activeTabId))
+  useBoundTabNavigation(tab)
+  const claim = agentPanelSurfaces()
+    .find((s) => s.id === 'bound-tab')!
+    .useClaim()
   return (
     <>
+      {claim?.(<span>输入</span>)}
       <PromotionSidebar stage={stage ?? 'assets'} />
       {projectRef && tab?.type === 'promotion' && tab.workspaceRef === projectRef && (
-        <PromotionInfoTab stage={tab.promotionStage} />
+        <PromotionInfoTab tabId={tab.id} stage={tab.promotionStage} />
       )}
     </>
   )
@@ -75,6 +122,10 @@ const response = (data: PromotionLibrary) => ({ success: true, warnings: [], lib
 
 beforeEach(() => {
   vi.stubGlobal('React', React)
+  vi.stubGlobal('crypto', webcrypto)
+  useAgentStore.setState(useAgentStore.getInitialState(), true)
+  watchDir.mockReset().mockResolvedValue(() => {})
+  readTextDocument.mockReset().mockResolvedValue({ content: '说明', hash: 'a'.repeat(64) })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   workspace = localWorkspaceRef('/project')
   useWorkspaceStore.setState({
@@ -100,15 +151,39 @@ beforeEach(() => {
     )
   showOpenDialog.mockReset()
   renderFile.mockReset().mockImplementation(async (path: string) => {
-    if (path.endsWith('mp4'))
-      return { kind: 'media', playable: true, content: 'YQ==', mimeType: 'video/mp4' }
+    const fileName = path.split('/').at(-1)
+    if (path.endsWith('pdf')) return { kind: 'pdf', fileName, path, content: new Uint8Array(1) }
+    if (path.endsWith('mp4') || path.endsWith('mp3')) {
+      const video = path.endsWith('mp4')
+      return {
+        kind: 'media',
+        path,
+        fileName,
+        mediaKind: video ? 'video' : 'audio',
+        playable: true,
+        content: 'YQ==',
+        mimeType: video ? 'video/mp4' : 'audio/mpeg',
+      }
+    }
     return {
       kind: 'image',
+      path,
+      fileName,
       content: 'YQ==',
       mimeType: path.endsWith('gif') ? 'image/gif' : 'image/svg+xml',
     }
   })
-  vi.stubGlobal('cclinkStudio', { fs: { promotionAssets, renderFile }, dialog: { showOpenDialog } })
+  vi.stubGlobal('cclinkStudio', {
+    fs: {
+      watchDir,
+      readTextDocument,
+      promotionAssets,
+      renderFile,
+      pathForFile: () => '/drag/a.md',
+      openPath: vi.fn(async () => {}),
+    },
+    dialog: { showOpenDialog },
+  })
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true })
   document.body.append(container)
   root = createRoot(container)
@@ -121,215 +196,259 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('creates from an empty library, focuses a single feature and keeps one workbench tab', async () => {
-  promotionAssets.mockResolvedValueOnce(response({ folders: [], selected: null }))
+const choose = (name: string) => click('.pa-file[title$="/' + name + '"]')
+const press = async (label: string) =>
+  act(async () =>
+    [...container.querySelectorAll<HTMLButtonElement>('.pa-main button')]
+      .find((b) => b.textContent === label)!
+      .click(),
+  )
+const draft = () => find('.pa-doc textarea') as HTMLTextAreaElement
+
+it('has no mount side effects on tabs, creates from empty, validates names and reuses one tab', async () => {
+  promotionAssets.mockResolvedValueOnce(response({ files: [], folders: [], selected: null }))
   await mount()
-  expect(find('.pa-side').textContent).toContain('宣发素材库/')
   expect(find('.pa-main')).toBeNull()
-  await click('.pa-new')
-  await fill('.pa-side input', '../escape')
+  expect(useTabStore.getState().tabs).toHaveLength(0)
+  await act(async () => activateAssets(workspace))
+  expect(find('.pa-empty').textContent).toContain('拖入')
+  await click('.pa-side [aria-label="新建目录"]')
+  await fill('.pa-side form input', '../escape')
   expect(find('.pa-side [type=submit]').hasAttribute('disabled')).toBe(true)
-  await fill('.pa-side input', first)
+  await fill('.pa-side form input', first)
   await click('.pa-side [type=submit]')
-  expect(promotionAssets).toHaveBeenCalledWith({
-    workspacePath: workspace.path,
-    command: { action: 'create', folder: first },
-  })
-  expect(find('.pa-folder').textContent).toContain('效果图 1 · 动图 1 · 视频 1')
-  expect(find('.pa-main').textContent).toContain('宣发素材库/' + first + '/')
-  await click('.pa-folder[aria-pressed=false]')
-  expect(find('.pa-main').textContent).not.toContain(first)
-  expect(find('.pa-main').textContent).toContain(second)
-  expect(find('.pa-empty')).toBeTruthy()
+  expect(find('.pa-path').textContent).toContain(first + '/功能说明.md')
+  await click('.pa-folder button')
+  expect(find('.pa-file[title$="流程.gif"]')).toBeNull()
+  await fill('.pa-side input[type=search]', 'gif')
+  await choose('流程.gif')
+  expect(find('.pa-stage img').getAttribute('src')).toContain('data:image/gif')
   expect(useTabStore.getState().tabs).toHaveLength(1)
 })
 
-it('keeps unsaved drafts separate, submits the original hash and retains the draft after a conflict', async () => {
+it('treats a drop only as a picker hint and imports confirmed paths at the root', async () => {
   await mount()
-  await click('.pa-folder')
-  await click('.pa-doc .pa-end')
-  await fill('.pa-doc textarea', '## 新卖点')
-  await click('.pa-folder[aria-pressed=false]')
-  expect(find('.pa-doc').textContent).toContain('说明 ' + second)
-  await click('.pa-folder[aria-pressed=false]')
-  expect((find('textarea') as HTMLTextAreaElement).value).toBe('## 新卖点')
-  promotionAssets.mockResolvedValueOnce({
-    success: false,
-    error: { code: 'CONFLICT', message: '说明已修改' },
+  await act(async () => activateAssets(workspace))
+  const drop = async () =>
+    act(async () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.assign(event, { dataTransfer: { files: [new File(['a'], 'a.md')] } })
+      find('.pa-main').dispatchEvent(event)
+    })
+  showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+  await drop()
+  expect(showOpenDialog).toHaveBeenCalledWith(
+    expect.objectContaining({ defaultPath: '/drag/a.md' }),
+  )
+  expect(promotionAssets).toHaveBeenCalledTimes(1)
+  showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/chosen/b.md'] })
+  await drop()
+  expect(promotionAssets).toHaveBeenCalledWith({
+    workspacePath: workspace.path,
+    command: { action: 'import', folder: '', paths: ['/chosen/b.md'] },
   })
-  await click('.pa-doc [type=submit]')
-  expect(find('.pa-main [role=alert]').textContent).toContain('说明已修改')
-  expect((find('textarea') as HTMLTextAreaElement).value).toBe('## 新卖点')
-  await click('.pa-doc [type=submit]')
+})
+
+it('keeps Markdown drafts by path, preserves original hashes on conflict and isolates projects', async () => {
+  await mount()
+  await choose('文档.md')
+  await press('编辑')
+  await fill('.pa-doc textarea', 'draft A')
+  await choose('功能说明.md')
+  await press('编辑')
+  await fill('.pa-doc textarea', 'draft B')
+  await choose('文档.md')
+  expect(draft().value).toBe('draft A')
+  promotionAssets.mockResolvedValueOnce({ success: false, error: { message: '文档已修改' } })
+  await press('保存文档')
+  expect(find('.pa-main [role=alert]').textContent).toContain('文档已修改')
+  expect(draft().value).toBe('draft A')
+  await press('保存文档')
   expect(promotionAssets).toHaveBeenCalledWith({
     workspacePath: workspace.path,
     command: {
       action: 'save',
-      folder: first,
-      content: '## 新卖点',
+      name: '文档.md',
+      folder: '',
+      content: 'draft A',
       expectedHash: 'a'.repeat(64),
     },
   })
-  expect(find('textarea')).toBeNull()
-})
-
-it('restores the edited folder and original draft per project, including external conflicts', async () => {
-  let hashA = 'a'.repeat(64)
-  const hashB = 'b'.repeat(64)
-  promotionAssets.mockImplementation(async ({ workspacePath, command }: PromotionAssetsInput) => {
-    if (command.action !== 'scan') return { success: true, warnings: [] }
-    const data = library(command.folder)
-    data.selected!.document!.hash = workspacePath === '/a' ? hashA : hashB
-    return response(data)
-  })
-  const activate = async (path: string) => {
-    await act(async () => {
+  expect(draft()).toBeNull()
+  const activate = async (path: string) =>
+    act(async () => {
       const ref = localWorkspaceRef(path)
       useTabStore.setState(useTabStore.getInitialState())
-      useWorkspaceStore.setState((state) => ({
+      useWorkspaceStore.setState((s) => ({
         activeWorkspaceRef: ref,
-        settingsSnapshot: {
-          workspacePath: ref.path,
-          settings: { version: 1 as const, name: '项目', type: 'general' as const },
-          revision: null,
-          status: 'saved' as const,
-        },
-        generation: state.generation + 1,
+        generation: s.generation + 1,
+        settingsSnapshot: { ...s.settingsSnapshot!, workspacePath: path },
       }))
-      openPromotionPage(ref, 'assets')
+      activateAssets(ref)
     })
-  }
-  const value = () => (find('.pa-doc textarea') as HTMLTextAreaElement).value
-  await activate('/a')
-  await mount()
-  for (const path of ['/a', '/b']) {
-    if (path === '/b') await activate(path)
-    await click('.pa-folder[aria-pressed=false]')
-    expect(find('.pa-doc textarea')).toBeNull()
-    await click('.pa-doc .pa-end')
-    await fill('.pa-doc textarea', 'draft ' + path)
-  }
-  await activate('/a')
-  expect(find('.pa-path').textContent).toContain(second)
-  expect(value()).toBe('draft /a')
-  expect(find('.pa-doc [type=submit]').hasAttribute('disabled')).toBe(false)
-  await activate('/b')
-  expect(value()).toBe('draft /b')
-  hashA = 'c'.repeat(64)
-  await click('.pa-doc [type=submit]')
-  expect(find('.pa-doc textarea')).toBeNull()
-  await activate('/a')
-  expect(value()).toBe('draft /a')
-  expect(find('.pa-doc [role=alert]').textContent).toContain('磁盘上的说明已变化')
-  expect(find('footer button').hasAttribute('disabled')).toBe(true)
-  expect(find('.pa-doc [type=submit]').hasAttribute('disabled')).toBe(true)
-  await click('.pa-doc .pa-end')
-  await activate('/b')
-  expect(find('.pa-doc textarea')).toBeNull()
-  await activate('/a')
-  expect(find('.pa-doc textarea')).toBeNull()
-  expect(promotionAssets.mock.calls.filter(([input]) => input.command.action === 'save')).toEqual([
-    [
-      {
-        workspacePath: '/b',
-        command: { action: 'save', folder: second, content: 'draft /b', expectedHash: hashB },
-      },
-    ],
-  ])
+  await activate('/other')
+  await choose('功能说明.md')
+  expect(draft()).toBeNull()
+  readTextDocument.mockResolvedValue({ content: '新说明', hash: 'b'.repeat(64) })
+  await activate('/project')
+  expect(draft().value).toBe('draft B')
+  expect(find('.pa-doc [role=alert]').textContent).toContain('已变化')
+  expect(find('.pa-doc .pa-primary').hasAttribute('disabled')).toBe(true)
+  await press('取消')
 })
 
-it('opens a file directly from the current feature and protects unsaved descriptions on handoff', async () => {
+it('updates the bound header and envelope without rebinding, restores ordinary chat and keeps queued context', async () => {
+  const ordinary = createProjectConversation(workspace)
+  useAgentStore.getState().setInput('保留', ordinary)
   await mount()
-  expect(container.querySelectorAll('.pa-contents button')).toHaveLength(4)
-  await click('.pa-contents [title="流程.gif"]')
-  expect(find('.pa-drawer img').getAttribute('alt')).toBe('流程.gif')
-  await click('.pa-contents button')
-  expect(find('.pa-drawer')).toBeNull()
-  expect(find('.pa-card')).toBeNull()
-  await click('.pa-doc .pa-end')
-  await fill('.pa-doc textarea', '手动修改的说明')
-  expect(find('footer button').textContent).toContain('保存说明并去选题')
-  promotionAssets.mockResolvedValueOnce({ success: false, error: { message: '只读' } })
-  await click('footer button')
-  expect(useUIStore.getState().activePanel).toBe('promotion-assets')
-  expect((find('.pa-doc textarea') as HTMLTextAreaElement).value).toBe('手动修改的说明')
-  await click('.pa-doc form [type=button]')
-  expect(find('footer button').hasAttribute('disabled')).toBe(false)
-  await click('.pa-filters button:first-child')
-  await act(async () => find('.pa-card[data-kind="video"]').focus())
-  expect(find('.pa-card video').getAttribute('src')).toContain('video/mp4')
-  expect(find('.pa-card video').hasAttribute('controls')).toBe(false)
-})
-
-it('loads real preview URLs lazily, filters, copies a relative reference and requests guarded actions', async () => {
-  await mount()
-  await click('.pa-folder')
-  expect(container.querySelectorAll('.pa-card')).toHaveLength(3)
-  expect(find('img').getAttribute('src')).toBe('data:image/svg+xml;base64,YQ==')
-  expect(renderFile.mock.calls.some(([path]) => path.endsWith('mp4'))).toBe(false)
-  await click('.pa-filters button:nth-child(3)')
-  expect(container.querySelectorAll('.pa-card')).toHaveLength(1)
-  expect(find('img').getAttribute('src')).toContain('image/gif')
-  await click('.pa-filters button:nth-child(4)')
-  await click('.pa-card')
-  expect(find('.pa-drawer video').getAttribute('src')).toBe('data:video/mp4;base64,YQ==')
-  await click('.pa-drawer .pa-primary')
-  expect(copy).toHaveBeenCalledWith('宣发素材库/' + first + '/演示.mp4')
-  const marked = library()
-  marked.selected!.assets[2].outdated = true
-  marked.folders[0].outdatedCount = 1
-  promotionAssets
-    .mockResolvedValueOnce({ success: true, warnings: [] })
-    .mockResolvedValueOnce(response(marked))
-  await click('.pa-drawer > button:has(+ .pa-delete)')
-  expect(find('.pa-expired').textContent).toBe('已过期需重录')
-  expect(find('.pa-folder .pa-outdated-count').textContent).toBe('1 项需重录')
-  expect(find('.pa-folder .pa-dot')).toBeTruthy()
-  expect(find('.pa-contents [title="演示.mp4"] .pa-dot')).toBeTruthy()
-  expect(find('.pa-folder[aria-pressed=false] .pa-outdated-count')).toBeNull()
-  expect(find('.pa-drawer').textContent).toContain('取消过期标记')
-  await click('.pa-delete')
-  expect(promotionAssets).toHaveBeenCalledWith({
-    workspacePath: workspace.path,
-    command: { action: 'trash', folder: first, name: '演示.mp4', revision: 'v1' },
+  await choose('流程.gif')
+  const id = await boundConversationId(workspace, 'assets', 'assets')
+  await vi.waitFor(() => expect(useBoundTab.getState()?.phase).toBe('ready'))
+  expect(isBoundConversation(id)).toBe(true)
+  expect(await boundConversationId(localWorkspaceRef('/other'), 'assets', 'assets')).not.toBe(id)
+  const invalid = scopeWorkspaceAgentSnapshot(
+    { conversations: { [id]: { id, messages: null } }, conversationOrder: [id] },
+    workspace,
+  )
+  // Both the disk record and order can report the same unavailable id before hydration.
+  expect(invalid.conversationIdMap.has(id)).toBe(false)
+  expect(invalid.value).toMatchObject({
+    conversationOrder: [],
+    unavailableConversationIds: expect.arrayContaining([id]),
   })
-  await click('[aria-label="关闭预览"]')
-  await click('.pa-filters button:nth-child(5)')
-  expect(find('.pa-card')).toBeNull()
-  expect(find('.pa-doc').textContent).toContain(first)
-  await click('[aria-label="清除筛选"]')
-  expect(container.querySelectorAll('.pa-card')).toHaveLength(3)
-})
-
-it('prunes only vanished drafts, including the retained copy after reopening a same-name folder', async () => {
-  await mount()
-  await click('.pa-folder')
-  await click('.pa-doc .pa-end')
-  await fill('.pa-doc textarea', '已移走的草稿')
-  await click('.pa-folder[aria-pressed=false]')
-  await click('.pa-doc .pa-end')
-  await fill('.pa-doc textarea', '另一份草稿')
-  const refresh = () => click('.pa-side [aria-label="刷新素材库"]')
-  const remaining = library(second)
-  remaining.folders = remaining.folders.slice(1)
-  promotionAssets.mockResolvedValueOnce(response({ ...remaining, unreadableFolders: [first] }))
-  await refresh()
-  await refresh()
-  expect(find('.pa-folder[aria-pressed=false]').textContent).toContain('说明未保存')
-  promotionAssets.mockResolvedValueOnce(response(remaining))
-  await refresh()
-  expect((find('.pa-doc textarea') as HTMLTextAreaElement).value).toBe('另一份草稿')
-  await refresh()
-  await click('.pa-folder[aria-pressed=false]')
-  expect(find('.pa-doc textarea')).toBeNull()
-  expect(find('.pa-doc').textContent).toContain('说明 ' + first)
+  expect(useAgentStore.getState().activeConversationId).toBe(id)
+  expect(useAgentStore.getState().conversations[id].title).toBe('素材库 · 项目')
+  const queued = boundMessage('整理', id, workspace)
+  expect(queued).toContain('宣发素材库/' + first + '/流程.gif')
+  const updates = vi.fn()
+  const stop = useBoundTab.subscribe(updates)
+  for (const [name, selector] of [
+    ['主图.svg', 'img'],
+    ['演示.mp4', 'video'],
+    ['声音.mp3', 'audio'],
+    ['摘要.pdf', '[data-pdf]'],
+    ['说明.txt', 'pre'],
+    ['文档.md', '[role=document]'],
+  ]) {
+    await choose(name)
+    expect(find('.pa-stage ' + selector)).toBeTruthy()
+  }
+  stop()
+  expect(updates).not.toHaveBeenCalled()
+  expect(find('.bound-video-title').textContent).toContain('宣发素材库/文档.md')
+  expect(boundMessage('再看', id, workspace)).toContain('Markdown')
+  expect(queued).not.toContain('文档.md')
+  expect(editableBoundText(queued, id)).toBe('整理')
+  expect(editableBoundText(queued.replace('大小', '无效'), id)).toContain('素材库上下文')
+  expect(boundMessage('test', id, localWorkspaceRef('/other'))).toBe('test')
+  expect(
+    buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), workspace.path)
+      .activeConversationId,
+  ).toBe(ordinary)
+  expect(useTabStore.getState().tabs).toHaveLength(1)
   await act(async () => {
-    useWorkspaceStore.setState((s) => ({ generation: s.generation + 1 }))
+    useTabStore.getState().openTab({
+      type: 'editor',
+      workspaceRef: workspace,
+      filePath: '/project/readme.md',
+      title: 'readme',
+      icon: '',
+    })
   })
-  expect(find('.pa-doc textarea')).toBeNull()
-  expect(find('.pa-folder[aria-pressed=false]').textContent).toContain('说明未保存')
-  await click('.pa-folder[aria-pressed=false]')
-  await click('.pa-doc .pa-end')
+  expect(useAgentStore.getState().activeConversationId).toBe(ordinary)
+  expect(useAgentStore.getState().input).toBe('保留')
+  await choose('声音.mp3')
+  await vi.waitFor(() => expect(useAgentStore.getState().activeConversationId).toBe(id))
+  expect(boundMessage('试听', id, workspace)).toContain('声音.mp3')
+})
+
+it('watches only assets, falls back on deletion and offers scoped actions for unknown files', async () => {
+  await mount()
+  await choose('未知.zip')
+  await press('用系统应用打开')
+  await click('.pa-path')
+  expect(copy).toHaveBeenCalledWith('宣发素材库/未知.zip')
+  expect(find('.pa-main').textContent).not.toContain('去写稿')
+  await press('标需重录')
+  await press('删除')
+  for (const action of ['mark', 'trash'])
+    expect(promotionAssets).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({ action, name: '未知.zip', folder: '', revision: 'v1' }),
+      }),
+    )
+  expect(watchDir).toHaveBeenCalledOnce()
+  const notify = watchDir.mock.calls[0][1]
+  const count = promotionAssets.mock.calls.length
+  const change = async (filePath: string) =>
+    act(async () => {
+      notify({ filePath })
+      await new Promise((done) => setTimeout(done, 110))
+    })
+  await change('/project/宣发/写稿.json')
+  expect(promotionAssets).toHaveBeenCalledTimes(count)
+  const data = library()
+  data.files!.pop()
+  promotionAssets.mockResolvedValueOnce(response(data))
+  await change('/project/宣发素材库/未知.zip')
+  expect(find('.pa-path').textContent).toContain('主图.svg')
+})
+
+it('browses remote root files without local binding, mutations or leaked media streams', async () => {
+  const ref = {
+    kind: 'remote',
+    transport: 'codexhost',
+    path: '/project',
+    endpointId: 'host',
+    workspaceId: 'project',
+  } as const
+  useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+  const closeMedia = vi.fn(async () => {})
+  const preview = vi.fn(async ({ path }) => ({
+    success: true,
+    value: path.endsWith('.md')
+      ? { kind: 'text', text: '远程文档', complete: true }
+      : { kind: 'stream', mediaKind: 'audio', url: 'stream', id: '1' },
+  }))
+  Object.assign(window.cclinkStudio, {
+    remote: {
+      closeMedia,
+      preview,
+      getStatus: async () => ({ state: 'online', capabilities: { file: { read: true } } }),
+      listFileTree: async ({ path }: { path: string }) => ({
+        success: true,
+        tree: {
+          path,
+          type: 'directory',
+          children: (path === ref.path ? ['宣发素材库'] : ['录音.mp3', '笔记.md']).map((name) => ({
+            name,
+            path: path + '/' + name,
+            type: path === ref.path ? 'directory' : 'file',
+          })),
+        },
+      }),
+    },
+  })
+  await mount()
+  await choose('录音.mp3')
+  expect(find('.pa-stage audio').getAttribute('src')).toBe('stream')
+  await choose('笔记.md')
+  expect(closeMedia).toHaveBeenCalledOnce()
+  expect(find('.pa-main').textContent).toContain('远程文档')
+  expect(find('.pa-doc .tiptap').getAttribute('contenteditable')).toBe('false')
+  await click('.pa-path')
+  expect(copy).toHaveBeenCalledWith('宣发素材库/笔记.md')
+  expect(find('.pa-main').textContent).toContain('只读')
+  expect(find('.pa-main').textContent).not.toContain('编辑')
+  expect(find('.pa-side [aria-label="导入素材文件"]').hasAttribute('disabled')).toBe(true)
+  expect(find('.pa-side [aria-label="新建目录"]').hasAttribute('disabled')).toBe(true)
+  expect(find('.pa-delete').hasAttribute('disabled')).toBe(true)
+  expect(
+    await assetProjection.getStore(ref).getState().run({ action: 'create', folder: 'blocked' }),
+  ).toBe(false)
+  expect(useBoundTab.getState()).toBeNull()
+  expect(promotionAssets).not.toHaveBeenCalled()
+  expect(renderFile).not.toHaveBeenCalled()
 })
 
 it('imports only picker results, shows unknown state on corruption and hands off just the scoped feature identity', async () => {
@@ -343,9 +462,9 @@ it('imports only picker results, shows unknown state on corruption and hands off
   }))
   Object.assign(window.cclinkStudio, { promotionTopics: { command, onChanged: () => () => {} } })
   await mount()
-  await click('.pa-folder')
+  await choose('主图.svg')
   showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
-  await click('.pa-main header .pa-primary')
+  await click('.pa-folder button[title]')
   expect(promotionAssets.mock.calls.some(([input]) => input.command.action === 'import')).toBe(
     false,
   )
@@ -354,8 +473,8 @@ it('imports only picker results, shows unknown state on corruption and hands off
   showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/outside/图.svg'] })
   promotionAssets
     .mockResolvedValueOnce({ success: true, warnings: [] })
-    .mockResolvedValueOnce(response(damaged))
-  await click('.pa-main header .pa-primary')
+    .mockResolvedValueOnce({ ...response(damaged), warnings: ['标记损坏'] })
+  await click('.pa-folder button[title]')
   expect(promotionAssets).toHaveBeenCalledWith({
     workspacePath: workspace.path,
     command: {
@@ -365,10 +484,10 @@ it('imports only picker results, shows unknown state on corruption and hands off
     },
   })
   expect(find('.pa-main').textContent).toContain('标记损坏')
-  expect(find('footer').textContent).not.toContain('份可用素材')
+
   const listener = vi.fn()
   window.addEventListener(topicSourceEvent, listener, { once: true })
-  await click('footer .pa-primary')
+  await press('去选题')
   const source = {
     workspacePath: workspace.path,
     featureId: first,
@@ -404,6 +523,7 @@ it('drops a late scan when a different local workspace becomes active', async ()
     }))
   })
   await act(async () => finish(response(library())))
+  expect(useTabStore.getState().tabs).toHaveLength(0)
   expect(find('.pa-folder')).toBeNull()
   expect(find('.pa-side').textContent).not.toContain(first)
 })
@@ -423,7 +543,7 @@ it.each([false, true])(
       },
     })
     await mount()
-    await click('.pa-contents [title="流程.gif"]')
+    await choose('流程.gif')
     const data = library()
     if (changed) data.selected!.assets[1].revision = 'v2'
     promotionAssets.mockResolvedValue(response(data))

@@ -5,11 +5,11 @@ import { promotionPage, type PromotionPage } from './promotion-stages'
 import { TopicTab } from './TopicTab'
 import './promotion.css'
 
-export function PromotionInfoTab({ stage }: { stage?: PromotionPage }) {
+export function PromotionInfoTab({ tabId, stage }: { tabId: string; stage?: PromotionPage }) {
   const info = promotionPage(stage)
   if (!info) return null
   if (info.id === 'drafts') return <WritingPage />
   if (info.id === 'publish') return <SubmissionRecords />
-  if (info.id === 'assets') return <AssetLibraryTab />
+  if (info.id === 'assets') return <AssetLibraryTab tabId={tabId} />
   if (info.id === 'topics') return <TopicTab />
 }
