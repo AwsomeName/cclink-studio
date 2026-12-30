@@ -10,7 +10,7 @@ import {
   type CodexHostSessionOrigin,
   type CodexHostSessionSummary,
 } from '../../shared/codexhost-session'
-import { threadPreviewSummary } from '../../shared/pasted-text'
+import { threadPreviewSummary } from '../../shared/message-parts'
 import { CodexHostError, record, text, type CodexHostClient } from './codexhost-client'
 import { userRequest } from './codexhost-session-projection'
 import { writePrivateJson } from './private-json-file'

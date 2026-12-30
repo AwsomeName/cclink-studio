@@ -6,7 +6,7 @@ import {
   parseCodexHostSessionChangedEvent,
   type CodexHostSessionChangedEvent,
 } from '../../shared/codexhost-session'
-import { withPastedText } from '../../shared/pasted-text'
+import { withMessageParts } from '../../shared/message-parts'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import { CodexHostError, CodexHostClient } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
@@ -269,7 +269,11 @@ describe('CodexHost remote Threads', () => {
   })
 
   it('uses the file name for attachment-only thread previews, even when truncated', async () => {
-    const preview = withPastedText('', [{ id: 2, text: '日志\n'.repeat(40) }])
+    const preview = withMessageParts({
+      body: '',
+      refs: [],
+      files: [{ id: 2, text: '日志\n'.repeat(40) }],
+    })
     host.threads = [
       thread('full', 3, { preview }),
       thread('short', 2, { preview: preview.slice(0, 40) }),

@@ -1,5 +1,5 @@
 import { productRefFromKey } from '@shared/app-development'
-import { messageSummary } from './pasted-text'
+import { messageSummary } from '@shared/message-parts'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import type { DataSourceConfig, SavedDataQuery } from '@shared/ipc/data-source'

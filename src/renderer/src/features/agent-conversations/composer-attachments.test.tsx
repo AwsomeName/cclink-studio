@@ -7,7 +7,7 @@ import type { AgentImageAttachment } from '@shared/ipc/agent'
 import type { AgentMountedResource } from '../../types'
 import { ComposerAttachments, FileAttachmentCard } from './composer-attachments'
 import { UserMessageText } from './pasted-text-cards'
-import { withPastedText } from './pasted-text'
+import { withMessageParts } from '@shared/message-parts'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -161,7 +161,11 @@ describe('ComposerAttachments unified tray', () => {
     const longLog = Array.from({ length: 42 }, (_, idx) => `log line ${idx + 1}`).join('\n')
     const el = await render(
       <UserMessageText
-        text={withPastedText('帮我核对这两份', [{ id: 1, text: longLog }])}
+        text={withMessageParts({
+          body: '帮我核对这两份',
+          refs: [],
+          files: [{ id: 1, text: longLog }],
+        })}
         leadingAttachments={<FileAttachmentCard file={file} variant="sent" onOpen={onOpen} />}
       />,
     )

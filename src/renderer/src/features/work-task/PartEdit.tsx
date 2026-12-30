@@ -35,7 +35,7 @@ import {
   parseStl,
 } from '../../components/workbench/three-stage'
 import { showWorkTaskConversation } from './work-task-actions'
-import { editPastedTextBody } from '../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 
 /**
  * 零件修改短工作（W4, ADR 0035）. The part directory on disk is the only fact: 改后 is its
@@ -295,7 +295,7 @@ export function PartEditTop({
       const current = agent.conversations[conversationId]?.input ?? ''
       const text = `点选位置 (${mm(picked.x)}, ${mm(picked.y)}, ${mm(picked.z)}) mm`
       agent.setInput(
-        editPastedTextBody(current, (body) =>
+        editMessageBody(current, (body) =>
           body.trim() ? `${body.trimEnd()}\n${text}：` : `${text}：`,
         ),
         conversationId,

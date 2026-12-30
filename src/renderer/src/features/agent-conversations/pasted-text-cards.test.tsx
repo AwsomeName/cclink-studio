@@ -14,7 +14,7 @@ import { localMessageQueueModel } from './local-message-queue-model'
 import { QueuedMessageList } from './queued-message-list'
 import type { AgentMessage } from '../../types'
 import { PastedTextCards, UserMessageText } from './pasted-text-cards'
-import { pastedTextName, withPastedText } from './pasted-text'
+import { pastedTextName, withMessageParts } from '@shared/message-parts'
 
 const log = '  首行 <b>x</b>\r\n\r\n\t末行  '
 
@@ -166,7 +166,10 @@ it('renders and copies sent attachments without the wire markers, for user messa
       <ConversationMessageRenderer message={value} conversationId="c" workspaceKey={null} />,
     )
   const original = log.repeat(20)
-  const sent = message('user', withPastedText('请分析', [{ id: 1, text: original }]))
+  const sent = message(
+    'user',
+    withMessageParts({ body: '请分析', refs: [], files: [{ id: 1, text: original }] }),
+  )
   expect(html(sent)).toContain('pasted-text-card')
   expect(html(sent)).toContain('请分析')
   expect(html(sent)).not.toContain('文本附件结束')
@@ -218,7 +221,10 @@ it.each([
     const attachment = log.repeat(20)
     const body = '核对文字\n第二行'
     const content =
-      mark + JSON.stringify(context) + '\n' + withPastedText(body, [{ id: 1, text: attachment }])
+      mark +
+      JSON.stringify(context) +
+      '\n' +
+      withMessageParts({ body, refs: [], files: [{ id: 1, text: attachment }] })
     const item = {
       id: 'q',
       content,

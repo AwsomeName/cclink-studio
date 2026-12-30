@@ -36,12 +36,8 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdown'
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
-import {
-  parsePastedText,
-  parseProductMessage,
-  userCopyText,
-} from '../../features/agent-conversations/pasted-text'
 import { visibleBoundMessage } from '../../features/agent-conversations/bound-tab-context'
+import { parseMessageParts, parseProductMessage, userCopyText } from '@shared/message-parts'
 import { UserMessageText } from '../../features/agent-conversations/pasted-text-cards'
 import { FileAttachmentCard } from '../../features/agent-conversations/composer-attachments'
 import { isMessageFile } from '../../features/agent-conversations/payload'
@@ -178,7 +174,7 @@ function ConversationMessage({
             ? []
             : [
                 message.role === 'user'
-                  ? parsePastedText(parseProductMessage(block.text).text).body
+                  ? parseMessageParts(parseProductMessage(block.text).text).body
                   : block.text,
               ],
         )

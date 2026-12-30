@@ -12,7 +12,7 @@ import {
   type PromptSuggestionRequest,
 } from '@shared/prompt-suggestion'
 import { sanitizeDiagnosticText } from '@shared/diagnostics'
-import { editPastedTextBody, parsePastedText, parseProductMessage } from './pasted-text'
+import { editMessageBody, parseMessageParts, parseProductMessage } from '@shared/message-parts'
 import { historyExcerpt } from './handoff-history'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AgentConversationState } from '../../stores/agent-store'
@@ -311,7 +311,8 @@ export function buildConversationContinuity(
         .flatMap((b) => (b.type === 'text' ? [b.text] : []))
         .join('\n')
         .trim()
-      return text ? [(m.role === 'user' ? '用户' : '助手') + ' · ' + text] : []
+      if (!text) return []
+      return [m.role === 'user' ? '用户 · ' + continuityUserText(text) : '助手 · ' + text]
     })
     const earlierText = historyExcerpt(earlier, currentMessage, 12000)
     if (earlierText) return { recentMessages, tasks, earlierText }
@@ -351,7 +352,7 @@ export function manualSuggestionHistory(messages: AgentMessage[]) {
     const body =
       message.role === 'assistant'
         ? getContinuityMessageText(message)
-        : parsePastedText(parseProductMessage(message.rawText).text).body
+        : parseMessageParts(parseProductMessage(message.rawText).text).body
     const text = sanitizeDiagnosticText(body, manualTurnTextLimit)
       .replace(/(?:[A-Za-z]:\\|~?\/)[^\s，。]+/g, '[路径]')
       .replace(/\b(?:sk-|ghp_|github_pat_)[\w-]+/g, '[凭证]')
@@ -401,7 +402,13 @@ function getContinuityMessageText(message: AgentMessage): string {
       .trim()
     return visibleText
   }
-  return message.rawText.trim()
+  return message.role === 'user' ? continuityUserText(message.rawText) : message.rawText.trim()
+}
+
+// Keep legacy continuity verbatim, but never replay an inline snapshot as instructions.
+function continuityUserText(value: string) {
+  const { body, refs } = parseMessageParts(value)
+  return (refs.length ? body : value).trim()
 }
 
 function truncateContinuityText(text: string): string {
@@ -443,5 +450,5 @@ function findLatestTasks(messages: AgentMessage[]): AgentConversationContinuity[
 }
 
 export function stripTrailingMentionToken(text: string): string {
-  return editPastedTextBody(text, (body) => body.replace(/(^|\s)([@/])([^\s@/]*)$/, '$1').trimEnd())
+  return editMessageBody(text, (body) => body.replace(/(^|\s)([@/])([^\s@/]*)$/, '$1').trimEnd())
 }

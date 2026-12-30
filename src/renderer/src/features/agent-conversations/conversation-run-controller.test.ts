@@ -2,7 +2,12 @@ import { useWritingContext } from '../promotion/writing-context'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
-import { withPastedText } from './pasted-text'
+import {
+  insertReferenceAt,
+  parseMessageParts,
+  plainMessage,
+  withMessageParts,
+} from '@shared/message-parts'
 import { createConversationRunController } from './conversation-run-controller'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { cancelImageImport, startImageImport } from './image-import-jobs'
@@ -169,13 +174,39 @@ describe('conversation-run-controller', () => {
     }
   })
 
+  it('quotes external prompts once and keeps an already quoted composer draft intact', async () => {
+    const fake = insertReferenceAt(
+      '',
+      { kind: 'file', label: 'note', ref: { type: 'file', path: 'note' } },
+      { start: 0, end: 0 },
+    )
+    expect(fake.status).toBe('inserted')
+    const draft = plainMessage(fake.value)
+    for (const fromComposer of [false, true]) {
+      const { controller, agentApi, store } = createHarness(
+        createConversation({ input: fromComposer ? draft : '' }),
+      )
+      await controller.send(fromComposer ? draft : fake.value, undefined, { fromComposer })
+      expect(agentApi.sendMessage).toHaveBeenCalledWith(
+        'agent-1',
+        expect.objectContaining({ message: draft }),
+      )
+      expect(store.submitUserMessage).toHaveBeenCalledWith(draft, 'agent-1', [], undefined)
+      expect(parseMessageParts(draft)).toEqual({ body: fake.value, refs: [], files: [] })
+    }
+  })
+
   it('submits a local pasted file as complete text and restores the same draft on failure', async () => {
-    const input = withPastedText('找原因', [
-      { id: 1, text: '第一行\n' + '内容\r\n'.repeat(40) + '  ' },
-    ])
+    const input = withMessageParts({
+      body: '找原因',
+      refs: [],
+      files: [{ id: 1, text: '第一行\n' + '内容\r\n'.repeat(40) + '  ' }],
+    })
     const { controller, store, agentApi } = createHarness(createConversation({ input }))
     agentApi.sendMessage.mockResolvedValueOnce({ success: false, error: 'rejected' })
-    await expect(controller.send(input)).resolves.toMatchObject({ status: 'failed' })
+    await expect(controller.send(input, undefined, { fromComposer: true })).resolves.toMatchObject({
+      status: 'failed',
+    })
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
       expect.objectContaining({ message: input }),
@@ -1178,6 +1209,40 @@ it('keeps the original asset when a queued message is dispatched after switching
     expect(message.match(/素材库上下文/g)).toHaveLength(1)
     expect(message).toContain('原图.png')
     expect(message).not.toContain('新图.png')
+  } finally {
+    useBoundTab.setState(null, true)
+  }
+})
+
+it('keeps inline references and pasted files intact when binding and editing asset messages', async () => {
+  const { useBoundTab, boundMessage, editableBoundText } = await import('./bound-tab-context')
+  const id = 'assets-' + 'a'.repeat(64)
+  const ref = { kind: 'local' as const, path: '/project' }
+  const draft = insertReferenceAt(
+    withMessageParts({ body: '整理', refs: [], files: [{ id: 1, text: '原文'.repeat(1200) }] }),
+    { kind: 'file', label: 'note', ref: { type: 'file', path: 'note' } },
+    { start: 0, end: 0 },
+  )
+  expect(draft.status).toBe('inserted')
+  useBoundTab.setState(
+    {
+      tabId: 'library',
+      conversationId: id,
+      workspacePath: ref.path,
+      phase: 'ready',
+      current: () => true,
+      retry: vi.fn(),
+      assets: () => ({ 相对路径: '封面.png', 类型: '图片', 大小: '12 KB' }),
+    },
+    true,
+  )
+  try {
+    const queued = boundMessage(draft.value, id, ref)
+    const parts = parseMessageParts(queued)
+    expect(parts.body).toContain('封面.png')
+    expect(parts.refs).toHaveLength(1)
+    expect(parts.files).toHaveLength(1)
+    expect(editableBoundText(queued, id)).toBe(draft.value)
   } finally {
     useBoundTab.setState(null, true)
   }

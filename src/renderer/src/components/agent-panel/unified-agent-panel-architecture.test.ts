@@ -6,6 +6,36 @@ function read(relativePath: string): string {
 }
 
 describe('unified Agent Panel production boundary', () => {
+  it('reserves the low-level pasted text codec for the shared message protocol', () => {
+    const root = new URL('../../../../', import.meta.url)
+    const callers: string[] = []
+    for (const entry of readdirSync(root, { recursive: true })) {
+      const path = entry.toString().replaceAll('\\', '/')
+      if (
+        !/\.[cm]?[jt]sx?$/.test(path) ||
+        path === 'shared/pasted-text.ts' ||
+        path === 'renderer/src/components/agent-panel/unified-agent-panel-architecture.test.ts'
+      )
+        continue
+      const source = readFileSync(new URL(path, root), 'utf8')
+      if (
+        /\b(?:pastedTextCodec|parsePastedText|withPastedText|editPastedTextBody)\b|['"][^'"\n]*\/pasted-text(?:\.ts)?['"]/.test(
+          source,
+        )
+      )
+        callers.push(path)
+      if (
+        /^(?:renderer\/src\/(?:components\/agent-panel|features\/agent-composer))\//.test(path) &&
+        !path.includes('.test.')
+      ) {
+        expect(source, path).not.toMatch(
+          /@tiptap\/pm\/history|prosemirror-history|new EditorView\b/,
+        )
+      }
+    }
+    expect(callers).toEqual(['shared/message-parts.ts'])
+  })
+
   it('keeps one production call site for each layer, including future hosts', () => {
     const root = new URL('../../', import.meta.url)
     const owners = new Map<string, string[]>()
@@ -162,7 +192,7 @@ describe('unified Agent Panel production boundary', () => {
         /contextChips:|inputLabel:|buildActiveContextChips|canEdit:|changeWaiting|takeForEditing|removeWaiting|EDIT_PAUSE|已手动暂停队列|已暂停自动发送/,
       )
       expect(source, path).not.toMatch(
-        /<AgentPanelView|<textarea|onKeyDownBeforeSubmit|onPaste:|onDrop:|submitLabel:|actionBar:|useComposerHistory|Enter 加入队列/,
+        /<ComposerEditor|EditorView|contentEditable|<AgentPanelView|<textarea|onKeyDownBeforeSubmit|onPaste:|onDrop:|submitLabel:|actionBar:|useComposerHistory|Enter 加入队列/,
       )
     }
     expect(tab).toContain('pinnedId={conversationId}')

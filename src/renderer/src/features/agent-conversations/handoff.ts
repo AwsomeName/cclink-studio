@@ -1,3 +1,4 @@
+import { parseMessageParts } from '@shared/message-parts'
 import { localOrder } from '@shared/runtime-order'
 import { useSettingsStore } from '../../stores/settings-store'
 import { isOpenCode, isRetiredRuntimeBinding } from '@shared/agent-runtime'
@@ -205,7 +206,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
       !last ||
       last.supplement ||
       !matchesQuotaDraft(before, last) ||
-      last.rawText.trim().startsWith('/') ||
+      parseMessageParts(last.rawText).body.trim().startsWith('/') ||
       before.queuedMessages?.length ||
       before.mountedResources.length ||
       before.mountedSkills.length ||

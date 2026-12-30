@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, type KeyboardEvent } from 'react'
-import { parseProductMessage } from '@shared/pasted-text'
+import { parseProductMessage } from '@shared/message-parts'
 import type { AgentMessage } from '../../types'
 
 export interface ComposerHistoryNavigation {

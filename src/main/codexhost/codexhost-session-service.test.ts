@@ -11,7 +11,7 @@ import {
   parseCodexHostSessionChangedEvent,
   type CodexHostSessionChangedEvent,
 } from '../../shared/codexhost-session'
-import { withPastedText } from '../../shared/pasted-text'
+import { withMessageParts } from '../../shared/message-parts'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostIdentityError,
@@ -1624,7 +1624,11 @@ describe('CodexHostSessionService', () => {
 
   it('titles an attachment-only session by file name and still sends the full text', async () => {
     service.setChatEnabled(MACHINE, true)
-    const text = withPastedText('', [{ id: 1, text: '日志\n'.repeat(40) }])
+    const text = withMessageParts({
+      body: '',
+      refs: [],
+      files: [{ id: 1, text: '日志\n'.repeat(40) }],
+    })
     const session = await service.createSession({ ref, harness: 'codex', text })
     expect(session.title).toBe('粘贴文本.txt')
     expect(client.chat).toHaveBeenCalledWith(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withPastedText } from './pasted-text'
+import { withMessageParts } from './message-parts'
 import {
   deriveRemoteSessionTitle,
   isGenericRemoteSessionTitle,
@@ -20,8 +20,12 @@ describe('CCLink remote session titles', () => {
 
   it('never puts pasted text or its markers into the title', () => {
     const files = [{ id: 1, text: '日志\n'.repeat(40) }]
-    expect(deriveRemoteSessionTitle(withPastedText('找原因', files))).toBe('找原因')
-    expect(deriveRemoteSessionTitle(withPastedText('', files))).toBe('粘贴文本.txt')
+    expect(deriveRemoteSessionTitle(withMessageParts({ body: '找原因', refs: [], files }))).toBe(
+      '找原因',
+    )
+    expect(deriveRemoteSessionTitle(withMessageParts({ body: '', refs: [], files }))).toBe(
+      '粘贴文本.txt',
+    )
   })
 
   it('keeps a meaningful local title when sync only returns a placeholder', () => {

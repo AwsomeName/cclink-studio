@@ -5,7 +5,7 @@ import type { Review, CloudItem } from '@shared/ipc/cloud-services'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useBoundTab } from '../agent-conversations/bound-tab-context'
-import { parsePastedText, withPastedText } from '../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 import { useToastStore } from '../../components/common/Toast'
 import { useTabStore } from '../../stores/tab-store'
 import { revealAgentChatAndFocus } from '../agent-conversations/project-conversations'
@@ -128,8 +128,10 @@ export function askCloudAgent(
     const chat = s.conversations[id]
     if (chat?.archivedAt) return false
     if (!chat || s.activeConversationId !== id) return true
-    const draft = parsePastedText(chat.input)
-    s.setInput(withPastedText([draft.body, prompt].filter(Boolean).join('\n\n'), draft.files), id)
+    s.setInput(
+      editMessageBody(chat.input, (body) => [body, prompt].filter(Boolean).join('\n\n')),
+      id,
+    )
     if (chat.input) useToastStore.getState().show('已追加到后端助手草稿，原内容已保留', 'info')
     revealAgentChatAndFocus()
     return true

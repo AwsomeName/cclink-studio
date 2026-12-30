@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
 import { hostDraftSelection } from '../codexhost-workspace/draft-harness'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -82,11 +83,12 @@ export interface Receipt {
 export async function dispatchRemote(
   ref: RemoteWorkspaceRef,
   target: CommandTarget,
-  text: string,
+  prompt: string,
   check: () => void,
   record: (id: string, turn?: string) => void,
   markSubmitted: () => void,
 ) {
+  const text = plainMessage(prompt)
   let id = target.id
   check()
   if (ref.transport === 'cclink') {

@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import { boundMessage, boundTabSendBlock } from './bound-tab-context'
 import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
@@ -145,7 +146,7 @@ export interface ConversationRunController {
   send: (
     content: string,
     mode?: 'text-only-now' | MessageReference,
-    conditions?: SendConditions,
+    conditions?: SendConditions & { fromComposer?: boolean },
   ) => Promise<ConversationCommandResult>
   resumeHandoff: (
     text: string,
@@ -839,7 +840,10 @@ export function createConversationRunController({
     }
   }
   return {
-    send: (content, mode, conditions) => guardedSend(content, { mode, ...conditions }),
+    // Only the shared composer passes a serialized draft. Programmatic prompts
+    // are literal text, including any footer copied from an external source.
+    send: (content, mode, { fromComposer, ...conditions } = {}) =>
+      guardedSend(fromComposer ? content : plainMessage(content), { mode, ...conditions }),
     resumeHandoff: (text, resendOf, images = []) =>
       guardedSend(text, { resume: { resendOf, images } }),
     sendQueued: (item) => guardedSend(item.content, { queued: item }),

@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { isGerberFileExtension } from '../../utils/hardware-files'
@@ -209,13 +210,15 @@ export function HardwareProductionSection({
     })
     renameConversation(conversationId, '硬件生产检查')
     setInput(
-      [
-        '请基于当前硬件项目做生产前检查。',
-        `工作空间：${workspacePath}`,
-        reportFilePath ? `已有检查报告：${reportFilePath}` : '请先调用硬件检查工具生成报告。',
-        '重点检查 Gerber、BOM、坐标文件、源工程缺失、位号不一致和嘉立创打样风险。',
-        '不要自动下单、付款或修改电路板；所有高风险动作必须先让我确认。',
-      ].join('\n'),
+      plainMessage(
+        [
+          '请基于当前硬件项目做生产前检查。',
+          `工作空间：${workspacePath}`,
+          reportFilePath ? `已有检查报告：${reportFilePath}` : '请先调用硬件检查工具生成报告。',
+          '重点检查 Gerber、BOM、坐标文件、源工程缺失、位号不一致和嘉立创打样风险。',
+          '不要自动下单、付款或修改电路板；所有高风险动作必须先让我确认。',
+        ].join('\n'),
+      ),
       conversationId,
     )
     openTab({

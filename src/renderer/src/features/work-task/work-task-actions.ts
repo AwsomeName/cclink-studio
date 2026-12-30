@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
@@ -94,7 +95,7 @@ export async function showWorkTaskConversation(
   if (!bound.success) throw new Error(bound.error)
   if (!current()) return null
   if (options.draft && useAgentStore.getState().conversations[id]?.input === '')
-    useAgentStore.getState().setInput(options.draft, id)
+    useAgentStore.getState().setInput(plainMessage(options.draft), id)
   revealConversation(id)
   return id
 }

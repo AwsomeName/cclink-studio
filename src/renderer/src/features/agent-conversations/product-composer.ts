@@ -1,4 +1,4 @@
-import { parseProductMessage, withProductTarget } from '@shared/pasted-text'
+import { parseProductMessage, withProductTarget } from '@shared/message-parts'
 import { draftMaterial, restoreMaterial } from './composer-material'
 import type { AgentConversationState } from './conversation-state'
 

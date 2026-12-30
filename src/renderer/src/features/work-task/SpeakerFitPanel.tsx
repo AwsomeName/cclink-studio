@@ -18,7 +18,7 @@ import {
 } from '@shared/cad/speaker-fit'
 import { useAgentStore, useTabStore, useWorkspaceStore } from '../../stores'
 import { showWorkTaskConversation } from './work-task-actions'
-import { parsePastedText, withPastedText } from '../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 import { base64ToArrayBuffer } from '../../components/workbench/three-stage'
 import {
   type FitOptions,
@@ -429,10 +429,9 @@ export function useSpeakerFit(input: {
       const store = useAgentStore.getState()
       const convo = store.conversations[id]
       if (!read) {
-        const draft = parsePastedText(convo.input)
-        const text = withPastedText(
+        const text = editMessageBody(convo.input, (body) =>
           [
-            draft.body,
+            body,
             benchSummary,
             cableOnly && sweep?.report.cable
               ? '请分析这段跨铰链圆线的开合风险，分别列出缺线、单侧擦碰和夹线，建议改法，先不要改文件。单位为 mm 和度。' +
@@ -500,7 +499,6 @@ export function useSpeakerFit(input: {
           ]
             .filter(Boolean)
             .join('\n'),
-          draft.files,
         )
         store.setInput(text, id)
         setMessage(

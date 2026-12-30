@@ -7,13 +7,13 @@ import { locateProductTarget } from '../app-development/product-locate'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   isLongPaste,
-  parsePastedText,
+  parseMessageParts,
   parseProductMessage,
   pastedTextName,
   pastedTextStats,
   productTargetLabel,
   type PastedTextFile,
-} from './pasted-text'
+} from '@shared/message-parts'
 import './pasted-text-cards.css'
 
 const LONG_MESSAGE_NAME = '长消息.txt'
@@ -329,23 +329,23 @@ function UserText({
   leadingAttachments?: React.ReactNode
 }): React.ReactElement {
   const [expanded, setExpanded] = useState(false)
-  const { body, files } = useMemo(() => parsePastedText(text), [text])
+  const { body, files } = useMemo(() => parseMessageParts(text), [text])
   const long = useMemo(
-    () => foldLong && files.length === 0 && isLongPaste(text),
-    [foldLong, files, text],
+    () => foldLong && files.length === 0 && isLongPaste(body),
+    [foldLong, files, body],
   )
   if (long)
     return (
       <div className="pasted-text-message">
         {leadingAttachments ? (
           <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
-            <PastedTextCard name={LONG_MESSAGE_NAME} text={text} />
+            <PastedTextCard name={LONG_MESSAGE_NAME} text={body} />
             {leadingAttachments}
           </div>
         ) : (
-          <PastedTextCard name={LONG_MESSAGE_NAME} text={text} />
+          <PastedTextCard name={LONG_MESSAGE_NAME} text={body} />
         )}
-        <div className="content-text">{expanded ? text : excerpt(text)}</div>
+        <div className="content-text">{expanded ? body : excerpt(body)}</div>
         <button
           type="button"
           className="pasted-text-toggle"
@@ -357,13 +357,13 @@ function UserText({
       </div>
     )
   if (files.length === 0) {
-    if (!leadingAttachments) return <div className="content-text">{text}</div>
+    if (!leadingAttachments) return <div className="content-text">{body}</div>
     return (
       <div className="pasted-text-message">
         <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
           {leadingAttachments}
         </div>
-        {text.trim() && <div className="content-text">{text}</div>}
+        {body.trim() && <div className="content-text">{body}</div>}
       </div>
     )
   }

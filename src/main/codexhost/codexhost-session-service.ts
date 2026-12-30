@@ -54,7 +54,7 @@ import type {
   CodexHostReviewInput,
 } from '../../shared/ipc/codexhost-workspace'
 import { randomUUID } from 'node:crypto'
-import { messageSummary } from '../../shared/pasted-text'
+import { messageSummary } from '../../shared/message-parts'
 import {
   CODEXHOST_HARNESS_LABEL,
   MAX_CODEXHOST_MESSAGE_LENGTH as MAX_MESSAGE_CHARS,

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { editableBoundText } from './bound-tab-context'
 import { waitingForStop, type QueueMessage } from './conversation-queue'
-import { parsePastedText, parseProductMessage, productTargetLabel } from './pasted-text'
+import { parseMessageParts, parseProductMessage, productTargetLabel } from '@shared/message-parts'
 import { IconSend } from '../../components/common/Icons'
 import './queued-message-list.css'
 
@@ -65,7 +65,7 @@ export function QueuedMessageList({
           const { text, target } = parseProductMessage(
             editableBoundText(item.content, model.conversationId ?? ''),
           )
-          const { body, files } = parsePastedText(text)
+          const { body, files } = parseMessageParts(text)
           const reason =
             model.resumeDisabledReason ||
             (model.dispatchId ? '正在等待上一条消息确认' : model.sendNow?.reason(item.id))

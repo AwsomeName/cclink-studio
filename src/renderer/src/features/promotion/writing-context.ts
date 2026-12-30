@@ -1,3 +1,4 @@
+import { prependMessageBody } from '@shared/message-parts'
 import { create } from 'zustand'
 import {
   platforms,
@@ -43,13 +44,13 @@ export function writingMessage(text: string, id: string, workspace?: WorkspaceRe
     模式: context.mode === 'outline' ? '大纲模式' : '正文模式',
     文件: context.folder + '/' + writingFiles[context.mode],
   }
-  return (
+  return prependMessageBody(
+    text,
     (context.remote
       ? '仅在当前远程项目内按要求修改指定文件，保留其他内容，不发布、不操作浏览器。\n'
       : '') +
-    writingMark +
-    JSON.stringify(data) +
-    '\n' +
-    text
+      writingMark +
+      JSON.stringify(data) +
+      '\n',
   )
 }

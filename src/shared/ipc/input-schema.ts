@@ -4,7 +4,7 @@ import { z } from 'zod'
 const MAX_JSON_DEPTH = 64
 const MAX_JSON_NODES = 100_000
 
-export { boundedIdentifierSchema, boundedTextSchema } from './bounded-text-schema'
+export { boundedIdentifierSchema, boundedTextSchema, httpUrlSchema } from './bounded-text-schema'
 import { boundedIdentifierSchema } from './bounded-text-schema'
 
 export const absolutePathSchema = z
@@ -15,23 +15,6 @@ export const absolutePathSchema = z
   .refine((value) => path.isAbsolute(value), '路径必须是绝对路径')
 
 export const optionalOwnerKeySchema = boundedIdentifierSchema().nullable().optional()
-
-export const httpUrlSchema = (maxLength = 32_768) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(maxLength)
-    .url()
-    .superRefine((value, context) => {
-      const url = new URL(value)
-      if (!['http:', 'https:'].includes(url.protocol)) {
-        context.addIssue({ code: 'custom', message: '仅允许 HTTP(S) URL' })
-      }
-      if (url.username || url.password) {
-        context.addIssue({ code: 'custom', message: 'URL 不得包含明文凭证' })
-      }
-    })
 
 export function boundedJsonValueSchema(maxBytes: number, label: string): z.ZodType<unknown> {
   return z.unknown().superRefine((value, context) => {

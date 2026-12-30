@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../../../stores/agent-store'
 import type { CommandContext } from '../context-target'
-import { parsePastedText, withPastedText } from '../../agent-conversations/pasted-text'
+import { parseMessageParts, withMessageParts } from '@shared/message-parts'
 import {
   altiumMenuContributions,
   createAltiumContextCommands,
@@ -74,9 +74,9 @@ describe('altium context actions', () => {
     const files = [{ id: 1, text: '日志\r\n'.repeat(40) + '末行  ' }]
     vi.spyOn(store, 'addMountedResource').mockImplementation(() => {})
     try {
-      store.setInput(withPastedText('检查', files), id)
+      store.setInput(withMessageParts({ body: '检查', refs: [], files }), id)
       command('altium.sendComponentToConversation').action(withPart)
-      const draft = parsePastedText(useAgentStore.getState().conversations[id].input)
+      const draft = parseMessageParts(useAgentStore.getState().conversations[id].input)
       expect(draft.files).toEqual(files)
       expect(draft.body).toMatch(/^检查\nLCD\.PcbDoc 里的 U3/)
     } finally {

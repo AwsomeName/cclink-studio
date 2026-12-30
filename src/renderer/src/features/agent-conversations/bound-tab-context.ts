@@ -1,4 +1,5 @@
 import type { AgentMessage } from '../../types'
+import { editMessageBody, prependMessageBody } from '@shared/message-parts'
 import { create } from 'zustand'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { isBoundConversation } from '../../utils/conversation-workspace'
@@ -70,6 +71,10 @@ const versionWarning =
 // Undo one generated envelope only. A lookalike in user text or a malformed header is literal.
 export function editableBoundText(value: string, id: string) {
   if (!isBoundConversation(id)) return value
+  return editMessageBody(value, (body) => stripBoundHeader(body, id))
+}
+
+function stripBoundHeader(value: string, id: string) {
   const video = id.startsWith('video-')
   const hosting = /^(frontend|backend)-/.test(id)
   const assets = id.startsWith('assets-')
@@ -123,7 +128,10 @@ export function boundMessage(text: string, id: string, workspace?: WorkspaceRef)
   ) {
     const info = binding.assets ? binding.assets() : binding.hosting?.()
     return info
-      ? (binding.assets ? assetsMark : hostingMark) + JSON.stringify(info) + '\n' + text
+      ? prependMessageBody(
+          text,
+          (binding.assets ? assetsMark : hostingMark) + JSON.stringify(info) + '\n',
+        )
       : text
   }
   if (
@@ -137,5 +145,5 @@ export function boundMessage(text: string, id: string, workspace?: WorkspaceRef)
   const video = binding.video()
   if (!video) return text
   const limitation = video.versionId !== CURRENT_VERSION_ID ? versionWarning : ''
-  return videoMark + JSON.stringify(video) + '\n' + limitation + text
+  return prependMessageBody(text, videoMark + JSON.stringify(video) + '\n' + limitation)
 }

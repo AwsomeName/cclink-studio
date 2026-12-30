@@ -5,7 +5,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import type { Command } from '../../../stores/command-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
-import { editPastedTextBody } from '../../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import { useProduct } from '../../app-development/product-view-state'
 import type { TreeEdit } from '../../app-development/ProductTreeActions'
@@ -105,7 +105,7 @@ async function mount(context: CommandContext | undefined, other = false, control
   )
   if (line)
     store.setInput(
-      editPastedTextBody(
+      editMessageBody(
         store.conversations[id].input,
         (body) => body + (body.trim() ? '\n' : '') + line,
       ),

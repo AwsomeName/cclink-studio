@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import type { CodexHostSessionHarness } from '@shared/codexhost-session'
 import type {
   AgentOpenSessionHarness,
@@ -110,7 +111,7 @@ async function openLocalSession(request: AgentOpenSessionRequest): Promise<Agent
     agentStore.activeConversationId === request.sourceConversationId
 
   const runtimeBinding = toLocalRuntimeBinding(request.harness) ?? source?.runtimeBinding
-  const promptText = request.prompt?.trim() ?? ''
+  const promptText = plainMessage(request.prompt?.trim() ?? '')
   const shouldSend = request.send && promptText.length > 0
   const conversationId = createProjectConversation(
     workspace,
@@ -179,7 +180,7 @@ async function openCodexHostSession(
   const harness =
     toCodexHostHarness(request.harness) ??
     resolveSourceCodexHostHarness(ref, request.sourceConversationId)
-  const promptText = request.prompt?.trim() ?? ''
+  const promptText = plainMessage(request.prompt?.trim() ?? '')
   const shouldSend = request.send && promptText.length > 0
 
   if (shouldSend) {

@@ -10,7 +10,7 @@ import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { withPastedText } from '../agent-conversations/pasted-text'
+import { withMessageParts } from '@shared/message-parts'
 import { EDIT_PAUSE } from '../agent-conversations/conversation-queue'
 import { installRemoteMessageQueue } from './remote-message-queue'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
@@ -323,11 +323,19 @@ describe('remote conversation message queue', () => {
   })
 
   it('rejects oversized UTF-8 before queueing and sends and restores an attachment-only draft intact', async () => {
-    const tooLarge = withPastedText('', [{ id: 1, text: '汉'.repeat(2800) }])
+    const tooLarge = withMessageParts({
+      body: '',
+      refs: [],
+      files: [{ id: 1, text: '汉'.repeat(2800) }],
+    })
     expect(enqueue(tooLarge)).toBe(false)
     expect(store().remoteAgentDrafts[key]).toBe(tooLarge)
     expect(api.sendAgentMessage).not.toHaveBeenCalled()
-    const content = withPastedText('', [{ id: 1, text: '头\r\n' + '中'.repeat(2000) + '尾  ' }])
+    const content = withMessageParts({
+      body: '',
+      refs: [],
+      files: [{ id: 1, text: '头\r\n' + '中'.repeat(2000) + '尾  ' }],
+    })
     api.sendAgentMessage.mockResolvedValueOnce({ success: false })
     expect(submit(content)).toBe(true)
     await settle()

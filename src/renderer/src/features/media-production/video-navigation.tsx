@@ -12,7 +12,7 @@ import type {
 import { CURRENT_VERSION_ID, VIDEO_PLATFORMS } from '@shared/media-production/video-versions'
 import { useAgentStore } from '../../stores/agent-store'
 import { mountFileResource } from '../agent-conversations/mount-file'
-import { parsePastedText, withPastedText } from '../agent-conversations/pasted-text'
+import { parseMessageParts, withMessageParts } from '@shared/message-parts'
 import { useToastStore } from '../../components/common/Toast'
 
 export const NEW_VIDEO = 'new-video'
@@ -317,7 +317,7 @@ export async function askVideoAgent(options: {
   )
   if (!current() || useAgentStore.getState().conversations[id]?.input !== conversation.input) return
 
-  const draft = parsePastedText(conversation.input)
+  const draft = parseMessageParts(conversation.input)
   const header = `[预填时版本 ${options.versionLabel} · ${options.viewMode === 'outline' ? '大纲' : '视频'}${
     options.focusHint ? ' · ' + options.focusHint : ''
   }，发送前请核对当前版本]`
@@ -326,7 +326,7 @@ export async function askVideoAgent(options: {
     draft.body.trim() || options.intent,
     `工程目录：${shortPath(options.root, options.directory)}`,
   ].join('\n')
-  store.setInput(withPastedText(text, draft.files), id)
+  store.setInput(withMessageParts({ ...draft, body: text }), id)
   useUIStore.getState().setAgentPanelMode('right', 'user')
   useToastStore.getState().show('已将当前版本上下文填至右侧会话，确认后发送即可。', 'info')
 }

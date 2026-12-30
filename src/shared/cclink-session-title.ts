@@ -1,4 +1,4 @@
-import { messageSummary } from './pasted-text'
+import { messageSummary } from './message-parts'
 
 const REMOTE_SESSION_TITLE_LIMIT = 30
 

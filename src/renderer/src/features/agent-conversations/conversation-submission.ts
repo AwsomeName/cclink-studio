@@ -1,7 +1,7 @@
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { AgentMessage, AgentMountedResource } from '../../types'
 import { queueMessage, type QueueMessage } from './conversation-queue'
-import { editPastedTextBody } from './pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 import { useImageImportJobs } from './image-import-jobs'
 
 export interface ConversationDraft {
@@ -45,7 +45,7 @@ export function submissionMessage(
   const label = accepted ? '已接收，正在同步' : '发送中'
   const display = recorded
     ? text
-    : editPastedTextBody(
+    : editMessageBody(
         text,
         (body) =>
           label +

@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import {
   useWorkspaceStore,
@@ -39,9 +40,10 @@ export function askAi(text: string, target = captureActiveWorkspaceTarget()): vo
     !current.loading &&
     !current.pendingImages?.length &&
     !current.mountedResources.length
-  const id = reuse ? current.id : startProjectConversation(ref, undefined, text)
+  const draft = plainMessage(text)
+  const id = reuse ? current.id : startProjectConversation(ref, undefined, draft)
   if (reuse) {
-    store.setInput(text, id)
+    store.setInput(draft, id)
     revealProjectChat(source)
   }
   useUIStore.getState().setAgentPanelMode('right', 'user')

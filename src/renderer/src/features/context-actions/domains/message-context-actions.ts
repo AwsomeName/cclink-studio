@@ -3,7 +3,7 @@ import {
   type ConversationBranches,
 } from '../../agent-conversations/conversation-branch'
 import { visibleBoundMessage } from '../../agent-conversations/bound-tab-context'
-import { userCopyText, editPastedTextBody } from '../../agent-conversations/pasted-text'
+import { userCopyText, editMessageBody } from '@shared/message-parts'
 import { resolvePanelMessage } from '../message-panel-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMessage } from '../../../types'
@@ -137,7 +137,7 @@ export function createMessageContextCommands(): Command[] {
         }
         const current = store.conversations[resolved.conversationId]?.input ?? ''
         store.setInput(
-          editPastedTextBody(current, (body) => `${body}${body.trim() ? '\n\n' : ''}${quote}\n\n`),
+          editMessageBody(current, (body) => `${body}${body.trim() ? '\n\n' : ''}${quote}\n\n`),
           resolved.conversationId,
         )
         store.switchConversation(resolved.conversationId)

@@ -17,7 +17,7 @@ import {
   projectTurns,
   type TurnReplies,
 } from './codexhost-turn-projection'
-import { messageSummary, userCopyText } from '../agent-conversations/pasted-text'
+import { messageSummary, userCopyText } from '@shared/message-parts'
 import { hostTerminalTarget } from './codexhost-terminal-target'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
 import { shouldEnqueue, queueGate } from '../agent-conversations/conversation-queue'

@@ -4,7 +4,7 @@ import type { TerminalStatus, TerminalTabRef } from '@shared/terminal'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
 import type { Tab } from '../../../types'
-import { parsePastedText, withPastedText } from '../../agent-conversations/pasted-text'
+import { parseMessageParts, withMessageParts } from '@shared/message-parts'
 import {
   codexHostDraftKey,
   useCodexHostSessionStore,
@@ -265,7 +265,10 @@ describe('terminal selection to remote Agent', () => {
               messageCount: 0,
             }))
           : [],
-        remoteAgentDrafts: { [key]: withPastedText('分析', files), [other]: '另一份草稿' },
+        remoteAgentDrafts: {
+          [key]: withMessageParts({ body: '分析', refs: [], files }),
+          [other]: '另一份草稿',
+        },
       })
       setTerminalTab('running', remoteRuntime)
       useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef, generation: 1 })
@@ -287,7 +290,8 @@ describe('terminal selection to remote Agent', () => {
       })
 
       const drafts = useCclinkStore.getState().remoteAgentDrafts
-      expect(parsePastedText(drafts[key])).toEqual({
+      expect(parseMessageParts(drafts[key])).toEqual({
+        refs: [],
         body: expect.stringContaining(selectionText),
         files,
       })
@@ -449,8 +453,11 @@ describe('terminal selection to remote Agent', () => {
   it('adds the selection to the question and keeps pasted attachments intact', () => {
     const files = [{ id: 1, text: '日志\r\n'.repeat(40) + '末行  ' }]
     for (const body of ['', '检查']) {
-      const draft = parsePastedText(
-        appendRemoteTerminalSelectionDraft(withPastedText(body, files), 'npm test\n'),
+      const draft = parseMessageParts(
+        appendRemoteTerminalSelectionDraft(
+          withMessageParts({ body, refs: [], files }),
+          'npm test\n',
+        ),
       )
       expect(draft.files).toEqual(files)
       expect(draft.body.startsWith(body)).toBe(true)
@@ -459,7 +466,11 @@ describe('terminal selection to remote Agent', () => {
   })
 
   it('rejects a selection that would exceed the remote message byte limit', () => {
-    const draft = withPastedText('', [{ id: 1, text: '汉'.repeat(2650) }])
+    const draft = withMessageParts({
+      body: '',
+      refs: [],
+      files: [{ id: 1, text: '汉'.repeat(2650) }],
+    })
     expect(() => appendRemoteTerminalSelectionDraft(draft, '错'.repeat(100))).toThrow(
       '超过远程消息 8 KiB 限制',
     )

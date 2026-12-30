@@ -1,7 +1,7 @@
 import type { CodexHostItemView, CodexHostTurnView } from '@shared/codexhost-session'
 import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
 import type { AgentMessage } from '../../types'
-import { editPastedTextBody } from '../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 
 const TURN_TEXT: Record<CodexHostTurnView['state'], string> = {
   running: '执行中',
@@ -92,7 +92,7 @@ export function projectTurns(
           content: [
             {
               type: 'text',
-              text: editPastedTextBody(
+              text: editMessageBody(
                 item.text,
                 (body) =>
                   (synced?.includes(id) ? '同步追加 · ' : '') +

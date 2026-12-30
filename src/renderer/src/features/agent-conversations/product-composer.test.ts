@@ -2,11 +2,11 @@ import { it, expect } from 'vitest'
 import { switchProductComposer, productMessage, queuedEditBlock } from './product-composer'
 import {
   messageSummary,
-  parsePastedText,
+  parseMessageParts,
   parseProductMessage,
   userCopyText,
-  withPastedText,
-} from './pasted-text'
+  withMessageParts,
+} from '@shared/message-parts'
 import { createAgentConversationState } from './conversation-state'
 import {
   buildAgentConversationWorkspaceSnapshot,
@@ -99,12 +99,12 @@ it('keeps the target of a sent message apart from its text, title and attachment
     target: 'a',
   }
   const log = { id: 1, text: 'x\n'.repeat(60) }
-  const sent = productMessage(withPastedText('看一下', [log]), context)
+  const sent = productMessage(withMessageParts({ body: '看一下', refs: [], files: [log] }), context)
   expect(sent).toContain('product/阅读页.yaml')
   // The attachment is still an attachment, not text spilled into the message.
-  expect(parsePastedText(sent).files).toEqual([log])
+  expect(parseMessageParts(sent).files).toEqual([log])
   const { text, target } = parseProductMessage(sent)
-  expect(parsePastedText(text)).toEqual({ body: '看一下', files: [log] })
+  expect(parseMessageParts(text)).toEqual({ refs: [], body: '看一下', files: [log] })
   expect(target).toEqual({ name: '阅读页', path: 'product/阅读页.yaml', round: 'r1', target: 'a' })
   expect(messageSummary(sent)).toBe('看一下')
   expect(userCopyText(sent)).toBe('看一下\n\n' + log.text)
@@ -114,8 +114,12 @@ it('keeps the target of a sent message apart from its text, title and attachment
   expect(again).not.toContain('阅读页.yaml"' + ',"round":"r1"')
   const typed = '〔App 开发 · 当前讨论对象，仅供定位〕{"name":1}'
   expect(parseProductMessage(typed)).toEqual({ text: typed, target: null })
-  const attachmentOnly = productMessage(withPastedText('', [log]), context)
-  expect(parsePastedText(parseProductMessage(attachmentOnly).text)).toEqual({
+  const attachmentOnly = productMessage(
+    withMessageParts({ body: '', refs: [], files: [log] }),
+    context,
+  )
+  expect(parseMessageParts(parseProductMessage(attachmentOnly).text)).toEqual({
+    refs: [],
     body: '',
     files: [log],
   })

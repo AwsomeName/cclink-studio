@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { messageTtsAction } from '../../features/local-tts/TtsButton'
 import type { TtsSnapshot } from '@shared/local-tts'
-import { withPastedText } from '../../features/agent-conversations/pasted-text'
+import { withMessageParts } from '@shared/message-parts'
 import type { ContentBlock } from '../../types'
 import {
   ConversationMessageRenderer,
@@ -143,7 +143,11 @@ describe('ConversationMessageRenderer', () => {
 
   it('renders sent user message images above the bubble and file references beside pasted text cards', () => {
     const longLog = Array.from({ length: 42 }, (_, idx) => `log line ${idx + 1}`).join('\n')
-    const text = withPastedText('请核对这些材料', [{ id: 1, text: longLog }])
+    const text = withMessageParts({
+      body: '请核对这些材料',
+      refs: [],
+      files: [{ id: 1, text: longLog }],
+    })
     const rendered = renderToStaticMarkup(
       createElement(ConversationMessageRenderer, {
         conversationId: 'test',

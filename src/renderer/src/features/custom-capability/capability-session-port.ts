@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import type { ProjectRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
 import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
@@ -62,8 +63,9 @@ export async function selectCapabilitySession(
     const session = await selectRemote(ref, target, current)
     if (session === undefined || !current()) return 'busy'
     selected(session)
-    const draft = options.draft?.trim()
-    if (!draft) return 'drafted'
+    const prompt = options.draft?.trim()
+    if (!prompt) return 'drafted'
+    const draft = plainMessage(prompt)
     const key =
       ref.transport === 'codexhost'
         ? session || capabilityDraftKey(ref, target.capability!)
@@ -90,7 +92,7 @@ export async function selectCapabilitySession(
       await dispatchRemote(
         ref,
         { ...target, id: session || null },
-        draft,
+        prompt,
         () => {
           if (!current()) throw Error('会话已切换')
         },
@@ -133,8 +135,9 @@ export async function selectCapabilitySession(
   useAgentStore.getState().switchConversation(conversationId)
   useUIStore.getState().setAgentContentMode('chat')
   useUIStore.getState().setAgentPanelMode('right', 'user')
-  const text = options.draft?.trim()
-  if (!text) return 'drafted'
+  const prompt = options.draft?.trim()
+  if (!prompt) return 'drafted'
+  const text = plainMessage(prompt)
   if (chat.input.trim() && chat.input.trim() !== text) {
     notice('已有草稿，未覆盖。请先处理草稿。')
     return 'draft-exists'
@@ -144,7 +147,7 @@ export async function selectCapabilitySession(
     return 'drafted'
   }
   try {
-    const result = await createConversationRunController({ conversationId }).send(text)
+    const result = await createConversationRunController({ conversationId }).send(prompt)
     if (result.status === 'accepted' || result.status === 'queued') return 'submitted'
     throw Error(result.status === 'failed' ? result.error : '发送未开始，已保留草稿')
   } catch (error) {

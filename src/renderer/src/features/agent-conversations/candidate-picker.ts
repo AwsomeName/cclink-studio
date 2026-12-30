@@ -1,4 +1,4 @@
-import { parsePastedText } from './pasted-text'
+import { parseMessageParts } from '@shared/message-parts'
 import { stripTrailingMentionToken } from './payload'
 export type CandidatePicker =
   | { kind: 'resource'; source: 'button' | 'input'; query: string }
@@ -7,7 +7,7 @@ export type CandidatePicker =
 export const RESOURCE_BUTTON_PICKER = { kind: 'resource', source: 'button', query: '' } as const
 
 export function candidatePickerFromInput(value: string): CandidatePicker | null {
-  const { body: text, files } = parsePastedText(value)
+  const { body: text, files } = parseMessageParts(value)
   const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
   if (!match) return null
   const query = match[2] ?? ''

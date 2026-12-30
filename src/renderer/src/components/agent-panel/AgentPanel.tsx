@@ -40,7 +40,7 @@ import {
 } from '../../stores'
 import { MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
 import { useProductComposerHints } from '../../features/app-development/product-workspace'
-import { parsePastedText } from '../../features/agent-conversations/pasted-text'
+import { editMessageBody, parseMessageParts, plainMessage } from '@shared/message-parts'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
@@ -469,7 +469,7 @@ export function LocalAgentPanelController({
   const subjectHints = useProductComposerHints(activeConversationId)
   const handleSend = useCallback(async () => {
     setPicker(null)
-    const result = await runController.send(input, reference ?? undefined)
+    const result = await runController.send(input, reference ?? undefined, { fromComposer: true })
     if (result.status === 'failed') showToast(result.error, 'error')
   }, [input, runController, showToast, reference])
 
@@ -1087,14 +1087,18 @@ export function LocalAgentPanelController({
         return
       }
       // 带参数的命令只补全命令名，由用户补参数后回车。
-      setInput(`/${candidate.command.name} ${rest}`.trimEnd() + ' ', activeConversationId)
+      setInput(
+        editMessageBody(rest, (body) => `/${candidate.command.name} ${body}`.trimEnd() + ' '),
+        activeConversationId,
+      )
       requestAnimationFrame(() => inputRef.current?.focus())
     },
     [activeConversationId, handleMountSkill, input, runStudioCommand, setInput],
   )
 
   const handleSubmit = useCallback(async () => {
-    const parsed = parsePastedText(input).files.length ? null : parseLeadingSlashCommand(input)
+    const { body, files, refs } = parseMessageParts(input)
+    const parsed = files.length || refs.length ? null : parseLeadingSlashCommand(body)
     const studio = parsed ? resolveStudioCommand(parsed.name) : null
     if (parsed && studio) {
       setPicker(null)
@@ -1254,7 +1258,7 @@ export function LocalAgentPanelController({
             : []),
           ...(!loading && !input && !activeConversation.archivedAt
             ? commandNotice(messages, (text) => {
-                setInput(text, activeConversationId)
+                setInput(plainMessage(text), activeConversationId)
                 requestAnimationFrame(() => inputRef.current?.focus())
               })
             : []),

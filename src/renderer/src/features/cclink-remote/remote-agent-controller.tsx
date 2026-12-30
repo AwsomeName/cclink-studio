@@ -1,5 +1,5 @@
 import { trackConversationEntry } from '../agent-conversations/conversation-entry'
-import { parsePastedText } from '../agent-conversations/pasted-text'
+import { parseMessageParts } from '@shared/message-parts'
 import { submissionPreview } from '../agent-conversations/conversation-submission'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
@@ -656,7 +656,7 @@ export function RemoteAgentController({
                       !replying &&
                       item?.content.trim() &&
                       item.content.trim().length <= 4096 &&
-                      !parsePastedText(item.content).files.length &&
+                      !parseMessageParts(item.content).files.length &&
                       !item.pendingImages.length &&
                       queue?.dispatchId !== id,
                     )
@@ -678,7 +678,7 @@ export function RemoteAgentController({
           value: draft,
           maxLength: pendingQuestion ? 4096 : 8192,
           messageError: pendingQuestion
-            ? parsePastedText(draft).files.length
+            ? parseMessageParts(draft).files.length
               ? '当前问题只接收正文，请先还原或移除文本附件。'
               : undefined
             : remoteMessageSizeError(draft),

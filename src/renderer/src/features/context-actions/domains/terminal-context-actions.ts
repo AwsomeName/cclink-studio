@@ -16,7 +16,7 @@ import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { mountHostSelection } from '../../codexhost-workspace/codexhost-terminal-target'
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
-import { editPastedTextBody } from '../../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
 import { terminalInputBlockReason } from '../../../utils/terminal-access'
@@ -67,7 +67,7 @@ export function appendRemoteTerminalSelectionDraft(
     normalizedSelection,
     '</terminal_output>',
   ].join('\n')
-  const nextDraft = editPastedTextBody(currentDraft, (body) => {
+  const nextDraft = editMessageBody(currentDraft, (body) => {
     const normalizedDraft = body.trimEnd()
     return normalizedDraft ? `${normalizedDraft}\n\n${terminalContext}` : terminalContext
   })

@@ -30,11 +30,7 @@ import {
   type ImageDraft,
   type ImagePreparation,
 } from '../../features/agent-conversations/use-image-import'
-import {
-  isLongPaste,
-  parsePastedText,
-  withPastedText,
-} from '../../features/agent-conversations/pasted-text'
+import { isLongPaste, parseMessageParts, withMessageParts } from '@shared/message-parts'
 import { isTransientMount } from '../../features/agent-conversations/payload'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
 import { useActiveTabCapture } from '../../features/agent-composer/use-active-tab-capture'
@@ -376,17 +372,18 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   )
   // The providers keep a single, lossless draft. Only the visible body is edited
   // by the textarea; history, queue and submission always receive the full value.
-  const { body, files: textFiles } = useMemo(() => parsePastedText(input.value), [input.value])
+  const {
+    body,
+    refs,
+    files: textFiles,
+  } = useMemo(() => parseMessageParts(input.value), [input.value])
   const removeText = (id: number, restore = false) => {
     if (input.disabled) return
     const file = textFiles.find((file) => file.id === id)
     if (!file) return
     const next = restore ? (body ? body + '\n' : '') + file.text : body
     input.onChange(
-      withPastedText(
-        next,
-        textFiles.filter((file) => file.id !== id),
-      ),
+      withMessageParts({ body: next, refs, files: textFiles.filter((file) => file.id !== id) }),
     )
     textareaRef.current?.focus()
   }
@@ -530,7 +527,13 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       ...input.subjectHints,
       onPick: (prompt) => {
         if (body.includes(prompt)) return
-        input.onChange(withPastedText(body.trim() ? body + '\n' + prompt : prompt, textFiles))
+        input.onChange(
+          withMessageParts({
+            body: body.trim() ? body + '\n' + prompt : prompt,
+            refs,
+            files: textFiles,
+          }),
+        )
         textareaRef.current?.focus()
       },
     },
@@ -544,7 +547,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     },
     textareaRef,
     value: body,
-    onChange: (value) => input.onChange(withPastedText(value, textFiles)),
+    onChange: (value) => input.onChange(withMessageParts({ body: value, refs, files: textFiles })),
     pastedText: textFiles.length
       ? {
           key: timelineKey,
@@ -592,7 +595,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       if (!isLongPaste(text)) return
       event.preventDefault()
       const id = (textFiles.at(-1)?.id ?? 0) + 1
-      input.onChange(withPastedText(body, [...textFiles, { id, text }]))
+      input.onChange(withMessageParts({ body, refs, files: [...textFiles, { id, text }] }))
     },
     onDragOver: (event) => {
       if (

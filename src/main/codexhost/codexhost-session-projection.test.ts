@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { withPastedText } from '../../shared/pasted-text'
+import { withMessageParts } from '../../shared/message-parts'
 import { projectSnapshot, userRequest, withTerminalContext } from './codexhost-session-projection'
 
 it('projects times, reasoning summaries and named steps, never raw reasoning', () => {
@@ -127,7 +127,7 @@ it('only permits replay after a typed Host hard limit on a complete, untouched u
 
 it('keeps the question and the whole log when a pasted log repeats the image wrapper heading', () => {
   const log = '首行\n## My request:\n' + '日志\n'.repeat(40) + '末行'
-  const text = withPastedText('请核对', [{ id: 1, text: log }])
+  const text = withMessageParts({ body: '请核对', refs: [], files: [{ id: 1, text: log }] })
   const wrapped =
     '# Files mentioned by the user:\n\n## a.png: /h/a.png\nImage attachment: true\n\n## My request:\n' +
     text
@@ -153,7 +153,10 @@ it('keeps the end of a full-length user attachment after reopening a Host thread
 it('restores image-only and pasted drafts without reusing mounted output on retry', () => {
   const wrapper = '# Files mentioned by the user:\n\n## image.png\n## My request:\n'
   const snapshots = [{ output: 'log\n[Studio 终端输出结束]\n## My request:\nlast' }]
-  for (const draft of ['', withPastedText('看图', [{ id: 1, text: 'log\n'.repeat(45) }])]) {
+  for (const draft of [
+    '',
+    withMessageParts({ body: '看图', refs: [], files: [{ id: 1, text: 'log\n'.repeat(45) }] }),
+  ]) {
     const sent = withTerminalContext(draft, snapshots)
     expect(userRequest(wrapper + sent)).toBe(draft)
     expect(userRequest(sent)).toBe(draft)

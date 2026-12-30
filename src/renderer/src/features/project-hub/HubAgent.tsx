@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import { useMemo, type ReactNode } from 'react'
 import { useWorkspaceStore, useAgentStore } from '../../stores'
 import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
@@ -147,7 +148,7 @@ export function HubAgent({
       {!selected.input && (journal || reading.materials) && (
         <button
           className="hub-prompt"
-          onClick={() => useAgentStore.getState().setInput(prompt, id)}
+          onClick={() => useAgentStore.getState().setInput(plainMessage(prompt), id)}
         >
           {prompt}
         </button>

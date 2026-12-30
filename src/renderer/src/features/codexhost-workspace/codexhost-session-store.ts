@@ -8,7 +8,7 @@ import {
   type SubmissionPreview,
 } from '../agent-conversations/conversation-submission'
 import { resolveAgentMessageText } from '../agent-conversations/payload'
-import { messageSummary } from '../agent-conversations/pasted-text'
+import { messageSummary } from '@shared/message-parts'
 import {
   cancelImageImport,
   imageImportBlockReason,

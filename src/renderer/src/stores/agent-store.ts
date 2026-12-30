@@ -50,7 +50,7 @@ import {
   resolveEffectiveRuntimeModel,
 } from '@shared/agent-model'
 import { editableBoundText, useBoundTab } from '../features/agent-conversations/bound-tab-context'
-import { messageSummary, parseProductMessage } from '../features/agent-conversations/pasted-text'
+import { messageSummary, parseProductMessage } from '@shared/message-parts'
 import { RENDERER_WORK_CONVERSATION_SNAPSHOT } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 import type {

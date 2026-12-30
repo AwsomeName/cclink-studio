@@ -1,3 +1,4 @@
+import { plainMessage } from '@shared/message-parts'
 import { selectionOf, type ModelConnection, type Consumer } from '@shared/model-connections'
 import { OPEN_CODE_BINDING } from '@shared/agent-runtime'
 import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
@@ -11,7 +12,7 @@ export function startModelConversation(agent: Agent, item: ModelConnection, draf
   startProjectConversation(
     ref,
     agent === 'opencode' ? { ...OPEN_CODE_BINDING, selection } : { kind: 'claude-code', selection },
-    draft,
+    plainMessage(draft),
   )
   scheduleAgentComposerFocus()
 }

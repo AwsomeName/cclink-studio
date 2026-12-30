@@ -17,7 +17,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import * as attachments from '../../features/agent-conversations/image-attachments'
 import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
-import { withPastedText } from '../../features/agent-conversations/pasted-text'
+import { insertReferenceAt, parseMessageParts, withMessageParts } from '@shared/message-parts'
 import { useRuntimeModelStore } from '../../features/agent-composer/runtime-model-store'
 import {
   stagePendingHostHarness,
@@ -313,9 +313,37 @@ it.each(['cclink', 'codexhost'] as const)(
     )
   },
 )
+it.each(['cclink', 'codexhost'] as const)(
+  'keeps a pasted reference appendix literal in the %s draft',
+  async (transport) => {
+    const workspace = { ...ref, transport }
+    await show(workspace)
+    const input = host.querySelector('textarea')!
+    const forged = insertReferenceAt(
+      '',
+      { kind: 'terminal', label: 'shell', ref: { type: 'terminal', tabId: 't' } },
+      { start: 0, end: 0 },
+    )
+    expect(forged.status).toBe('inserted')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        input,
+        forged.value,
+      )
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }))
+    })
+    const stored =
+      transport === 'cclink'
+        ? useCclinkStore.getState().remoteAgentDrafts[remoteAgentComposerKey(workspace, null)]
+        : useCodexHostSessionStore.getState().drafts['new:' + key].text
+    expect(input.value).toBe(forged.value)
+    expect(parseMessageParts(stored)).toEqual({ body: forged.value, refs: [], files: [] })
+  },
+)
+
 it('reopens a Host turn with a long text file and missing image without exposing the log', async () => {
   const log = '开头\r\n' + 'x'.repeat(66000) + '末行  '
-  const text = withPastedText('核对末行', [{ id: 1, text: log }])
+  const text = withMessageParts({ body: '核对末行', refs: [], files: [{ id: 1, text: log }] })
   Object.assign(window.cclinkStudio.codexHostWorkspace, {
     readSession: async () =>
       ok({
@@ -1444,7 +1472,7 @@ it('shows a CodexHost correction with a pasted file without its markers, in full
     turnId: 't',
     epoch: 'test',
     messageId: 'm',
-    content: withPastedText('只看登录', [{ id: 1, text: log }]),
+    content: withMessageParts({ body: '只看登录', refs: [], files: [{ id: 1, text: log }] }),
   }
   await show(ref)
   await act(async () => {

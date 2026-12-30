@@ -4,7 +4,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useCommandStore } from '../../../stores/command-store'
 import { createConversationRuntimeForWorkspace } from '../../agent-conversations/view-model'
-import { parsePastedText, withPastedText } from '../../agent-conversations/pasted-text'
+import { parseMessageParts, withMessageParts } from '@shared/message-parts'
 import { empty, useProduct } from '../../app-development/product-view-state'
 import type { AppDevelopmentTarget } from '../app-development-context-surface'
 import { resolveContextMenu } from '../resolve-context-menu'
@@ -109,7 +109,7 @@ it('mounts the clicked nested source without selecting it, including through a r
 it('inserts just the control line, preserving attached text and not sending', async () => {
   const id = chat()
   const files = [{ id: 1, text: '日志\n'.repeat(50) }]
-  useAgentStore.getState().setInput(withPastedText('请看', files), id)
+  useAgentStore.getState().setInput(withMessageParts({ body: '请看', refs: [], files }), id)
   const detail = {
     item: { type: 'mockup', state: '双屏镜像', variant: 'b' } as const,
     control: '双屏镜像开关',
@@ -122,7 +122,7 @@ it('inserts just the control line, preserving attached text and not sending', as
   const messages = current().messages
   await run('sendControl', detail)
   await run('sendCurrent', detail)
-  expect(parsePastedText(current().input)).toMatchObject({
+  expect(parseMessageParts(current().input)).toMatchObject({
     body: '请看\n显示设置抽屉（双屏镜像态）里的「双屏镜像开关」：',
     files,
   })

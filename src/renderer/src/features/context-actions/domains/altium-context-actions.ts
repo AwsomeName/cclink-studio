@@ -5,7 +5,7 @@ import { useUIStore } from '../../../stores/ui-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
-import { editPastedTextBody } from '../../agent-conversations/pasted-text'
+import { editMessageBody } from '@shared/message-parts'
 import type { CommandContext, ContextTarget } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
@@ -65,7 +65,7 @@ export function createAltiumContextCommands(): Command[] {
           (conversationId ? store.conversations[conversationId]?.input : undefined) ?? ''
         const line = describeAltiumComponent(target, component)
         store.setInput(
-          editPastedTextBody(current, (body) => `${body}${body.trim() ? '\n' : ''}${line}`),
+          editMessageBody(current, (body) => `${body}${body.trim() ? '\n' : ''}${line}`),
           conversationId ?? undefined,
         )
         useUIStore.getState().setAgentPanelMode('right', 'user')
