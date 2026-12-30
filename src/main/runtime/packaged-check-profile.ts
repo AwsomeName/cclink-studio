@@ -13,8 +13,9 @@ export function preparePackagedCheck(
   if (env.CCLINK_STUDIO_PACKAGE_SELF_CHECK !== '1') return
   assert(packaged && env.CCLINK_STUDIO_PACKAGED_SMOKE === '1')
   assert(!env.ELECTRON_RENDERER_URL)
-  const root = realpathSync(cwd)
-  assert.equal(dirname(root), realpathSync(tmpdir()))
+  // Only the native variant expands Windows 8.3 names such as RUNNER~1.
+  const root = realpathSync.native(cwd)
+  assert.equal(dirname(root), realpathSync.native(tmpdir()))
   assert.match(basename(root), /^cclink-package-[a-zA-Z0-9]{6}$/)
   const profile = join(root, 'profile')
   assert.equal(env.CCLINK_STUDIO_TEST_USER_DATA_PATH, profile)

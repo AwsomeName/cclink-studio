@@ -97,8 +97,8 @@ function startMainApplication(): void {
   let check: ReturnType<typeof preparePackagedCheck>
   try {
     check = preparePackagedCheck(app.isPackaged)
-  } catch {
-    console.error('Invalid packaged check environment')
+  } catch (error) {
+    console.error('Invalid packaged check environment', error)
     app.exit(1)
     return
   }
