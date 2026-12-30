@@ -22,26 +22,42 @@ export function readCloud(root: string) {
     ? state.data
     : empty
 }
-export function useCloudChanges(root?: string) {
+// Split panes and the sidebar share one IPC listener for each workspace generation.
+const subscriptions = new Map<string, { users: number; stop: () => void }>()
+
+function subscribe(root: string, generation: number) {
+  let epoch = 0
+  const off = window.cclinkStudio.cloudServices.onChanged((changed) => {
+    if (root !== changed) return
+    const token = ++epoch
+    void window.cclinkStudio.cloudServices
+      .workspace(root, { action: 'list' })
+      .then((result) => {
+        if (token === epoch && result.ok) publishCloud(root, generation, result.value)
+      })
+      .catch(() => {})
+  })
+  return {
+    users: 0,
+    stop() {
+      epoch++
+      off()
+    },
+  }
+}
+
+export function useCloudChanges(root: string) {
   const generation = useWorkspaceStore((s) => s.generation)
   useEffect(() => {
-    if (!root) return
-    let live = true,
-      epoch = 0
-    const off = window.cclinkStudio.cloudServices.onChanged((changed) => {
-      if (root !== changed) return
-      const token = ++epoch
-      void window.cclinkStudio.cloudServices
-        .workspace(root, { action: 'list' })
-        .then((result) => {
-          if (live && token === epoch && result.ok) publishCloud(root, generation, result.value)
-        })
-        .catch(() => {})
-    })
+    const key = JSON.stringify([root, generation])
+    const subscription = subscriptions.get(key) ?? subscribe(root, generation)
+    subscriptions.set(key, subscription)
+    subscription.users++
     return () => {
-      live = false
-      off()
-      projection.setState({ data: empty }, true)
+      if (--subscription.users === 0) {
+        subscriptions.delete(key)
+        subscription.stop()
+      }
     }
   }, [root, generation])
 }

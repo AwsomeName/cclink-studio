@@ -2,6 +2,11 @@
 import { askCloudAgent } from '../cloud-services/CloudProposal'
 import { publishCloud } from '../cloud-services/cloud-store'
 import type { CloudItem } from '@shared/ipc/cloud-services'
+import {
+  useCapabilities,
+  openCapability,
+  showMode,
+} from '../custom-capability/custom-capability-store'
 import { useHostingAgent } from '../hosting/hosting-agent'
 import { boundConversationId } from '../../utils/conversation-workspace'
 import { editableBoundText } from './bound-tab-context'
@@ -408,6 +413,56 @@ it('shares one frontend session, strips URL secrets and keeps the queued page wh
   await show(next, true)
   expect(selected()).toBe(ordinary)
 })
+
+it.each(['design', 'work'] as const)(
+  'restores the original chat after a custom %s session → backend → file',
+  async (mode) => {
+    const backend = await boundConversationId(ref, 'backend', 'backend')
+    const newer = createProjectConversation(ref)
+    agent().switchConversation(ordinary)
+    const capability = createProjectConversation(ref, undefined, undefined, undefined, {
+      activate: false,
+    })
+    vi.stubGlobal('cclinkStudio', {
+      customCapability: { session: async () => ({ conversationId: capability }) },
+    })
+    const previous = useCapabilities.getState()
+    function Host({ tab }: { tab: Tab }) {
+      useHostingAgent(tab, tab.type === 'backend-hosting' ? 'backend-hosting' : 'files', true)
+      return null
+    }
+    const show = async (type: 'backend-hosting' | 'editor') => {
+      const tab: Tab = { id: type, type, title: type, icon: '', workspaceRef: ref }
+      await act(async () => {
+        useTabStore.setState({ tabs: [tab], activeTabId: type })
+        root.render(<Host tab={tab} />)
+      })
+    }
+    try {
+      useCapabilities.setState({ root: ref, sessions: {}, pages: {} })
+      openCapability(ref, {
+        id: 'demo',
+        identity: 'custom-html:demo',
+        name: '清单',
+        description: '测试',
+        status: 'ready',
+      })
+      await showMode('demo', mode)
+      expect(selected()).toBe(capability)
+      expect(buildAgentConversationWorkspaceSnapshot(agent(), ref.path).activeConversationId).toBe(
+        ordinary,
+      )
+      await show('backend-hosting')
+      await vi.waitFor(() => expect(selected()).toBe(backend))
+      await show('editor')
+      expect(selected()).not.toBe(newer)
+      expect(selected()).toBe(ordinary)
+      expect(agent().input).toBe('普通草稿')
+    } finally {
+      useCapabilities.setState(previous, true)
+    }
+  },
+)
 
 it('keeps backend drafts during a run and switches targets without injecting account data', async () => {
   vi.stubGlobal('cclinkStudio', { cloudServices: { onChanged: () => () => {} } })

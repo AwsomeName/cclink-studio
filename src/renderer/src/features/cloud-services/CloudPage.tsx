@@ -1,4 +1,4 @@
-import { publishCloud, useCloudSnapshot } from './cloud-store'
+import { publishCloud, useCloudChanges, useCloudSnapshot } from './cloud-store'
 import type { HostingTarget } from '@shared/backend-hosting'
 import { openHosting } from '../personal-app/hosting-navigation'
 import { CloudInsights } from './CloudInsights'
@@ -70,6 +70,7 @@ function History({ item }: { item: CloudItem }) {
   )
 }
 export function CloudPage({ root, target }: { root: string; target?: HostingTarget }) {
+  useCloudChanges(root)
   const page = useAppPageStore((s) => s.page)
   const data = useCloudSnapshot(root)
   const generation = useWorkspaceStore((s) => s.generation)

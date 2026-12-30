@@ -14,7 +14,10 @@ import {
   selectRemote,
   type CommandTarget,
 } from '../remote-session/remote-session-command'
-import { belongsToProject } from '../agent-conversations/project-conversations'
+import {
+  belongsToProject,
+  rememberSelectedOrdinaryConversation,
+} from '../agent-conversations/project-conversations'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 
@@ -126,6 +129,7 @@ export async function selectCapabilitySession(
     (chat.activeRunId || chat.loading || chat.queuedMessages?.length)
   )
     return 'busy'
+  rememberSelectedOrdinaryConversation(ref)
   useAgentStore.getState().switchConversation(conversationId)
   useUIStore.getState().setAgentContentMode('chat')
   useUIStore.getState().setAgentPanelMode('right', 'user')

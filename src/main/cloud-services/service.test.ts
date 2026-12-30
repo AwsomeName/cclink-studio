@@ -159,7 +159,16 @@ beforeEach(async () => {
       return Response.json({ workflow_run_id: 72 })
     }
     if (url.endsWith('/actions/runs/72')) return Response.json(run)
-    if (url.includes(file + '/runs?')) return Response.json({ workflow_runs: [run] })
+    if (url.includes(file + '/runs?')) {
+      const head = new URL(url).searchParams.get('head_sha')
+      const runs = [
+        { ...run, id: 69, display_title: run.display_title + '-other' },
+        { ...run, id: 70, path: '.github/workflows/other.yml' },
+        { ...run, id: 71, event: 'push' },
+        run,
+      ]
+      return Response.json({ workflow_runs: runs.filter((r) => !head || r.head_sha === head) })
+    }
     if (jobsUnavailable === 'empty' && url.includes('/runs/72/jobs?'))
       return Response.json({ jobs: [] })
     if (jobsUnavailable && url.includes('/runs/72/jobs?'))
@@ -264,6 +273,23 @@ it.each([true, false])(
     expect(await readFile(join(paths.dir, 'state.json'), 'utf8')).not.toMatch(/gitToken|demoToken/)
   },
 )
+it('finds the exact dispatch after a lost receipt and main advancing, without accepting the new SHA', async () => {
+  const id = await bind()
+  const reviewed = sha
+  lose = true
+  const result = ok(await service.workspace(scope, { action: 'deploy', ticket: await review(id) }))
+  expect(result.items[0].history[0]).toMatchObject({ phase: 'unknown', operation, sha: reviewed })
+  sha = 'c'.repeat(40)
+  const checked = ok(await create().workspace(scope, { action: 'status', id }))
+  expect(checked.items[0].history[0]).toMatchObject({
+    operation,
+    run: 72,
+    sha: reviewed,
+    phase: 'failed',
+    result: '提交已变化',
+  })
+  expect(posts).toBe(1)
+})
 it('shows failed health despite a changed serving version', async () => {
   const id = await bind()
   ok(await service.workspace(scope, { action: 'deploy', ticket: await review(id) }))

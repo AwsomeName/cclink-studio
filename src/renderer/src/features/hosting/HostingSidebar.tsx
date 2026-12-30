@@ -4,7 +4,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useCatalog, useLauncher } from '../personal-app/HostingPage'
 import { openHosting } from '../personal-app/hosting-navigation'
-import { publishCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
+import { publishCloud, useCloudChanges, useCloudSnapshot } from '../cloud-services/cloud-store'
 import { environment } from '../cloud-services/AddService'
 import './hosting-sidebar.css'
 import { FrontendPages } from './FrontendPages'
@@ -36,6 +36,7 @@ export function FrontendSidebar({ root }: { root: string }) {
   )
 }
 export function BackendSidebar({ root }: { root: string }) {
+  useCloudChanges(root)
   const { items } = useCloudSnapshot(root)
   const { state } = useCatalog(root)
   const { site } = useLauncher(root, state)

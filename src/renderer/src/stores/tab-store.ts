@@ -666,7 +666,10 @@ interface TabState {
   setRemoteTextPreview: (id: string, available: boolean) => void
   updateWriting: (id: string, update: (writing: WritingTabRef) => WritingTabRef) => void
   updateTabDirty: (id: string, dirty: boolean) => void
-  setHostingBrowser: (id: string, fields: Pick<Tab, 'hostingEntryId' | 'hostingNarrow'>) => void
+  setHostingBrowser: (
+    id: string,
+    fields: Pick<Tab, 'hostingEntryId' | 'hostingEntryUrl' | 'hostingNarrow'>,
+  ) => void
   setTabLayout: (id: string, layout: 'standard' | 'focus') => void
   /** 远程文件或目录重命名后同步相关 Tab。 */
   rebaseRemoteFilePaths: (ref: RemoteWorkspaceRef, oldPrefix: string, newPrefix: string) => void
@@ -1231,6 +1234,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         conversation,
         remoteConversation,
         hostingEntryId,
+        hostingEntryUrl: hostingEntryId ? initialUrl : undefined,
         frontendId,
         hostingTarget,
         capabilityId,

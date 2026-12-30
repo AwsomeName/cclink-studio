@@ -161,10 +161,10 @@ export class Actions {
           .object({ workflow_runs: z.array(runSchema) })
           .parse(
             await this.api(
+              // main can advance between review and dispatch. Check the SHA after locating the run.
               'actions/workflows/' +
                 pipeline.workflow +
-                '/runs?event=workflow_dispatch&per_page=100&head_sha=' +
-                op.sha,
+                '/runs?event=workflow_dispatch&per_page=100',
             ),
           )
           .workflow_runs.find(matches)

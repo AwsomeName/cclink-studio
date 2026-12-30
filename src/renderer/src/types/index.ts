@@ -296,6 +296,8 @@ export interface Tab {
   }
   /** 本项目内的独立前端标识 */
   hostingEntryId?: string
+  /** 登记时的目标地址。保存账号及恢复网页可以改变 initialUrl。 */
+  hostingEntryUrl?: string
   hostingNarrow?: boolean
   frontendId?: string
   hostingTarget?: import('@shared/backend-hosting').HostingTarget

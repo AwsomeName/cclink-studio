@@ -19,15 +19,12 @@ import type { Tab } from '../../types'
 import { publishingTabConversation } from '../article-publishing/article-publishing-tab'
 import { selectBrowserTabConversationTask } from './browser-task-binding'
 import { useBoundTab, type Binding, type VideoContext } from './bound-tab-context'
-import {
-  isOrdinaryConversation,
-  lastOrdinaryConversation,
-  rememberWorkspaceActiveConversation,
-} from './conversation-workspace-state'
+import { isOrdinaryConversation, lastOrdinaryConversation } from './conversation-workspace-state'
 import {
   belongsToProject,
   createProjectConversation,
   projectConversationGroups,
+  rememberSelectedOrdinaryConversation,
   selectProjectConversation,
   selectedProjectConversation,
 } from './project-conversations'
@@ -107,7 +104,7 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
       state.conversationOrder,
       state.conversations,
       workspace,
-    ).current.filter((c) => isOrdinaryConversation(c.id))
+    ).current.filter((c) => isOrdinaryConversation(workspaceRefKey(workspace), c.id))
     const next = available.find((c) => c.id === ordinary) ?? available[0]
     if (next) selectProjectConversation(workspace, undefined, next.id)
     else createProjectConversation(workspace)
@@ -216,9 +213,7 @@ export function useBoundTabAgent({
       }
       const agent = useAgentStore.getState()
       const chat = agent.conversations[id]
-      const previous = selectedProjectConversation(agent, ref, undefined)
-      if (previous && previous.managedBy !== 'bot' && isOrdinaryConversation(previous.id))
-        rememberWorkspaceActiveConversation(workspaceRefKey(ref), previous.id)
+      rememberSelectedOrdinaryConversation(ref)
       if (agent.unavailableConversationIds?.has(id))
         throw Error('专属会话历史未完整恢复，请检查会话文件')
       if (

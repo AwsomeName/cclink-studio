@@ -35,6 +35,9 @@ export interface ClosedTabEntry {
   filePath?: string
   localExternal?: true
   browserProfile?: string | null
+  hostingEntryId?: string
+  hostingEntryUrl?: string
+  hostingNarrow?: boolean
   webResourceRef?: { accountId: string }
   webResourceDraftRef?: { draftId: string }
   editorPresentation?: Tab['editorPresentation']
@@ -156,6 +159,22 @@ function captureSnapshot(tab: Tab): ClosedTabSnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as ClosedTabSnapshot
 }
 
+export function hostingBrowserFields(
+  source: Pick<Tab, 'hostingEntryId' | 'hostingEntryUrl' | 'hostingNarrow'>,
+) {
+  return {
+    ...(typeof source.hostingEntryId === 'string' && source.hostingEntryId
+      ? {
+          hostingEntryId: source.hostingEntryId,
+          ...(typeof source.hostingEntryUrl === 'string'
+            ? { hostingEntryUrl: source.hostingEntryUrl }
+            : {}),
+        }
+      : {}),
+    ...(typeof source.hostingNarrow === 'boolean' ? { hostingNarrow: source.hostingNarrow } : {}),
+  }
+}
+
 function isBlankUrl(url: string | undefined): boolean {
   return !url || url === 'about:blank'
 }
@@ -212,7 +231,9 @@ export function captureClosedTabEntry(
     ...(url ? { url } : {}),
     ...(tab.localExternal ? { localExternal: true } : {}),
     ...(tab.filePath ? { filePath: tab.filePath } : {}),
-    ...(tabType === 'browser' ? { browserProfile: tab.browserProfile ?? null } : {}),
+    ...(tabType === 'browser'
+      ? { browserProfile: tab.browserProfile ?? null, ...hostingBrowserFields(tab) }
+      : {}),
     ...(tab.webResourceRef ? { webResourceRef: { accountId: tab.webResourceRef.accountId } } : {}),
     ...(tab.webResourceDraftRef
       ? { webResourceDraftRef: { draftId: tab.webResourceDraftRef.draftId } }
@@ -306,7 +327,10 @@ function normalizeEntry(value: unknown): ClosedTabEntry | null {
     ...(raw.localExternal === true ? { localExternal: true } : {}),
     ...(typeof raw.filePath === 'string' ? { filePath: raw.filePath } : {}),
     ...(raw.tabType === 'browser'
-      ? { browserProfile: typeof raw.browserProfile === 'string' ? raw.browserProfile : null }
+      ? {
+          browserProfile: typeof raw.browserProfile === 'string' ? raw.browserProfile : null,
+          ...hostingBrowserFields(raw),
+        }
       : {}),
     ...(typeof raw.webResourceRef?.accountId === 'string'
       ? { webResourceRef: { accountId: raw.webResourceRef.accountId } }

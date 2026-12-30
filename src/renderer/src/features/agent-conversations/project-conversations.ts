@@ -9,7 +9,12 @@ import { useMemo } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { isOwnerConversationId } from '@shared/legacy-owner'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
-import { conversationWorkspaceKey, lastOrdinaryConversation } from './conversation-workspace-state'
+import {
+  conversationWorkspaceKey,
+  lastOrdinaryConversation,
+  isOrdinaryConversation,
+  rememberWorkspaceActiveConversation,
+} from './conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from './view-model'
 import { findAgentComposer, scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 
@@ -41,6 +46,13 @@ export function selectedProjectConversation(
   const id = state.activeConversationId
   const chat = id ? state.conversations[id] : undefined
   return chat && !chat.archivedAt && belongsToProject(chat, workspace, ...scope) ? chat : undefined
+}
+
+export function rememberSelectedOrdinaryConversation(workspace: WorkspaceRef) {
+  const previous = selectedProjectConversation(useAgentStore.getState(), workspace, undefined)
+  const key = workspaceRefKey(workspace)
+  if (previous && previous.managedBy !== 'bot' && isOrdinaryConversation(key, previous.id))
+    rememberWorkspaceActiveConversation(key, previous.id)
 }
 
 export function selectionMountConversation(workspace: WorkspaceRef) {

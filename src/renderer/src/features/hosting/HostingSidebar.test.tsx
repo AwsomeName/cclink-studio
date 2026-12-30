@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import type { CloudWorkspaceInput } from '@shared/ipc/cloud-services'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { useCloudChanges } from '../cloud-services/cloud-store'
+import { readCloud } from '../cloud-services/cloud-store'
+import { CloudPage } from '../cloud-services/CloudPage'
 import { BackendSidebar } from './HostingSidebar'
 
 it('lists local snapshots only and scopes refresh and late notifications to the active project', async () => {
@@ -47,10 +48,6 @@ it('lists local snapshots only and scopes refresh and late notifications to the 
       },
     },
   })
-  function Panel({ path }: { path: string }) {
-    useCloudChanges(path)
-    return <BackendSidebar root={path} />
-  }
   const activate = async (path: string, generation: number) =>
     act(async () => {
       useWorkspaceStore.setState({
@@ -58,7 +55,7 @@ it('lists local snapshots only and scopes refresh and late notifications to the 
         generation,
         committing: false,
       })
-      app.render(<Panel key={path} path={path} />)
+      app.render(<BackendSidebar key={path} root={path} />)
     })
   try {
     await activate('/one', 1)
@@ -82,6 +79,79 @@ it('lists local snapshots only and scopes refresh and late notifications to the 
   } finally {
     await act(async () => app.unmount())
     useWorkspaceStore.setState(previous, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps the right cloud pane subscribed and polling when focus moves to the left frontend pane', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const previous = useWorkspaceStore.getState()
+  const host = document.createElement('div')
+  const app = createRoot(host)
+  const off = vi.fn()
+  const onChanged = vi.fn(() => off)
+  let polls = 0
+  const workspace = vi.fn(async (root: string, input: CloudWorkspaceInput) => {
+    if (input.action === 'status') polls++
+    return {
+      ok: true,
+      value: {
+        accounts: [{ account: 'demo', verified: 'now' }],
+        items: [
+          {
+            id: 'worker',
+            alias: root + '-worker',
+            kind: 'Worker',
+            account: 'demo',
+            environment: 'staging',
+            history: [{ operation: 'op', phase: 'running', sha: 'abc', started: 1 }],
+          },
+        ],
+      },
+    }
+  })
+  vi.stubGlobal('cclinkStudio', {
+    personalApp: { frontend: async () => ({}) },
+    cloudServices: { workspace, onChanged },
+  })
+  function Split() {
+    const [left, focusLeft] = React.useState(false)
+    return (
+      <>
+        {!left && <BackendSidebar root="/one" />}
+        <button id="frontend" onClick={() => focusLeft(true)}>
+          前端总览
+        </button>
+        <CloudPage root="/one" />
+      </>
+    )
+  }
+  try {
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/one'), generation: 42 })
+    await act(async () => app.render(<Split />))
+    expect(onChanged).toHaveBeenCalledOnce()
+    expect(polls).toBe(1)
+    await act(async () => host.querySelector<HTMLButtonElement>('#frontend')!.click())
+    expect(off).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('/one-worker')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000)
+    })
+    expect(polls).toBe(2)
+    await act(async () => app.render(null))
+    expect(off).toHaveBeenCalledOnce()
+    expect(readCloud('/one').items).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(polls).toBe(2)
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/two'), generation: 43 })
+    expect(readCloud('/two').items).toEqual([])
+    expect(readCloud('/one').items).toEqual([])
+  } finally {
+    await act(async () => app.unmount())
+    useWorkspaceStore.setState(previous, true)
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

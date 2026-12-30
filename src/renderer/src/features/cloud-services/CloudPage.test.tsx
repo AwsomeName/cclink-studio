@@ -75,7 +75,9 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
       })
     return { ok: true, value: { accounts: [...accounts], items: [] } }
   })
-  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace, settings } })
+  vi.stubGlobal('cclinkStudio', {
+    cloudServices: { workspace, settings, onChanged: () => () => {} },
+  })
   function Harness() {
     const page = useAppPageStore((s) => s.page)
     return (
@@ -195,7 +197,7 @@ it('opens the shared rollback review from the completed Agent run without trigge
       value.review = review
     return { ok: true, value }
   })
-  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace } })
+  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace, onChanged: () => () => {} } })
   const host = document.createElement('div')
   const app = createRoot(host)
   try {
@@ -298,7 +300,7 @@ it('still checks the foreground project when a proposal link was left in another
       accounts: [{ account: 'acct', verified: 'today' }],
     },
   }))
-  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace } })
+  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace, onChanged: () => () => {} } })
   try {
     useWorkspaceStore.setState({ generation: 3, activeWorkspaceRef: localWorkspaceRef('/new') })
     useCloudLink.setState({
@@ -337,7 +339,7 @@ it('only inspects the selected binding and ignores late results after switching 
       })
     return { ok: true, value: { items, accounts: [{ account: 'demo', verified: 'now' }] } }
   })
-  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace } })
+  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace, onChanged: () => () => {} } })
   try {
     const activate = async (path: string, generation: number) =>
       act(async () => {

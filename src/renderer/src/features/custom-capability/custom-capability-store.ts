@@ -5,13 +5,10 @@ import {
   type RemoteWorkspaceRef,
 } from '@shared/workspace-ref'
 import { useEffect } from 'react'
-import { create } from 'zustand'
 import type {
-  CapabilityDetailDto,
   CapabilitySummaryDto,
   CapabilityMode,
   CapabilityViewDto,
-  CapabilityDataFileDto,
   AgentRequestStatus,
 } from '@shared/ipc/custom-capability'
 import type { Tab } from '../../types'
@@ -25,34 +22,8 @@ import {
 } from '../remote-session/remote-session-command'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { remoteTarget, selectCapabilitySession, type Intent } from './capability-session-port'
-type Page = {
-  id: string
-  instance: string
-  detail?: CapabilityDetailDto
-  view?: CapabilityViewDto
-  files: CapabilityDataFileDto[]
-  mode: CapabilityMode
-  conversationId?: string
-  notice?: string
-  pending?: boolean
-  loading?: boolean
-  dataError?: string
-  request?: number
-}
-export type DialogAction = 'rename' | 'remove' | 'snapshots' | 'data' | 'source'
-interface Projection {
-  root?: ProjectRef
-  items: CapabilitySummaryDto[]
-  canUseAgent?: boolean
-  operation?: string
-  sending?: boolean
-  warning?: string
-  selected?: string
-  pages: Record<string, Page>
-  sessions: Record<string, Partial<Record<CapabilityMode, string>>>
-  dialog?: { id: string; action: DialogAction }
-}
-export const useCapabilities = create<Projection>(() => ({ items: [], pages: {}, sessions: {} }))
+import { useCapabilities, type Page, type DialogAction } from './capability-projection'
+export { useCapabilities, type DialogAction }
 const { getState: get, setState: set } = useCapabilities
 const api = () => window.cclinkStudio.customCapability
 const message = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')

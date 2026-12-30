@@ -24,6 +24,7 @@ import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab
 import { draftHasOpenTab, referencedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   captureClosedTabEntry,
+  hostingBrowserFields,
   isNonLocalBatchAllowed,
   closedEntryKind,
   describeClosedEntries,
@@ -426,6 +427,11 @@ export async function restoreClosedBatch(
           missing++
           continue
         }
+        if (
+          entry.tabType === 'browser' &&
+          (entry.hostingEntryId || entry.hostingNarrow !== undefined)
+        )
+          tabs.setHostingBrowser(tab.id, hostingBrowserFields(entry))
         if (entry.pinned) tabs.setTabPinned(tab.id, true)
         const absent = live.entries.filter((e) => e.index < entry.index).length
         tabs.placeTabAt(tab.id, entry.index - absent)

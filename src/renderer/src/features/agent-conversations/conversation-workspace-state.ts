@@ -1,3 +1,4 @@
+import { isCapabilitySession } from '../custom-capability/capability-projection'
 import { isBoundConversation } from '../../utils/conversation-workspace'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { supervisorRefSchema, workerId } from '@shared/bot-supervisor/bot-supervisor-types'
@@ -62,9 +63,13 @@ function workspaceActiveSlot(workspaceKey: string | null): string {
   return JSON.stringify([getWorkspaceStateOwnerKey(), workspaceKey ?? GLOBAL_WORKSPACE_ACTIVE_SLOT])
 }
 
-export function isOrdinaryConversation(id: string) {
+function isWorkspaceBound(workspaceKey: string | null, id: string) {
+  return isBoundConversation(id) || isCapabilitySession(workspaceKey, id)
+}
+
+export function isOrdinaryConversation(workspaceKey: string | null, id: string) {
   return (
-    !isBoundConversation(id) &&
+    !isWorkspaceBound(workspaceKey, id) &&
     !id.startsWith('article-publishing-') &&
     !isOwnerConversationId(id) &&
     !workerId.safeParse(id).success
@@ -78,15 +83,16 @@ export function rememberWorkspaceActiveConversation(
   const slot = workspaceActiveSlot(workspaceKey)
   activeConversationByWorkspace.set(slot, {
     active: conversationId,
-    ordinary: !isOrdinaryConversation(conversationId)
+    ordinary: !isOrdinaryConversation(workspaceKey, conversationId)
       ? activeConversationByWorkspace.get(slot)?.ordinary
       : conversationId,
   })
 }
 
 export function lastOrdinaryConversation(workspace: WorkspaceRef) {
-  return activeConversationByWorkspace.get(workspaceActiveSlot(workspaceRefKey(workspace)))
-    ?.ordinary
+  const key = workspaceRefKey(workspace)
+  const id = activeConversationByWorkspace.get(workspaceActiveSlot(key))?.ordinary
+  return id && isOrdinaryConversation(key, id) ? id : undefined
 }
 
 export function resetAgentWorkspaceActiveConversationMemoryForTests(): void {
@@ -638,7 +644,7 @@ export function buildAgentConversationWorkspaceSnapshot(
     ? state.conversations[state.activeConversationId]
     : undefined
   const currentActiveConversationId =
-    !isBoundConversation(state.activeConversationId) &&
+    !isWorkspaceBound(workspaceKey, state.activeConversationId) &&
     !isOwnerConversationId(state.activeConversationId) &&
     activeCandidate &&
     !activeCandidate.archivedAt
@@ -649,8 +655,8 @@ export function buildAgentConversationWorkspaceSnapshot(
   }
   const remembered = activeConversationByWorkspace.get(workspaceActiveSlot(workspaceKey))
   const rememberedActiveConversationId =
-    (activeCandidate && isBoundConversation(state.activeConversationId)) ||
-    (remembered && isBoundConversation(remembered.active))
+    (activeCandidate && isWorkspaceBound(workspaceKey, state.activeConversationId)) ||
+    (remembered && isWorkspaceBound(workspaceKey, remembered.active))
       ? remembered?.ordinary
       : remembered?.active
   const rememberedCandidate =
@@ -661,11 +667,12 @@ export function buildAgentConversationWorkspaceSnapshot(
     currentActiveConversationId ??
     (rememberedActiveConversationId &&
     !isOwnerConversationId(rememberedActiveConversationId) &&
+    !isWorkspaceBound(workspaceKey, rememberedActiveConversationId) &&
     rememberedCandidate &&
     !rememberedCandidate.archivedAt
       ? rememberedActiveConversationId
       : (conversationOrder.find(
-          (id) => isOrdinaryConversation(id) && !state.conversations[id]?.archivedAt,
+          (id) => isOrdinaryConversation(workspaceKey, id) && !state.conversations[id]?.archivedAt,
         ) ??
         conversationOrder.find(
           (id) => !isOwnerConversationId(id) && !state.conversations[id]?.archivedAt,

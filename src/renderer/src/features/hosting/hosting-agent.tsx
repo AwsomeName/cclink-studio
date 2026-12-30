@@ -1,4 +1,4 @@
-import { readCloud, useCloudChanges, useCloudSnapshot } from '../cloud-services/cloud-store'
+import { readCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
 import { useCallback, useLayoutEffect, useState } from 'react'
 import { isWorkspaceFile } from '@shared/tab-workspace'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -103,11 +103,6 @@ export function useHostingAgent(
           ? 'frontend'
           : undefined
       : undefined
-  useCloudChanges(
-    enabled && ref.kind === 'local' && (kind === 'backend' || panel === 'backend-hosting')
-      ? ref.path
-      : undefined,
-  )
   useBoundTabNavigation(tab, kind)
   const [state, set] = useState<{ key: string; id?: string; error?: string }>()
   const [attempt, retry] = useState(0)

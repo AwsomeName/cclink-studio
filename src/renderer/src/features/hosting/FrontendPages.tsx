@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import type { FrontendInput, FrontendEntry, FrontendList } from '@shared/ipc/project-frontends'
+import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { useTabStore } from '../../stores/tab-store'
 import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/workspace-store'
 import { openLocalFile } from '../local-browse/open-local-path'
@@ -18,7 +19,9 @@ export function FrontendPages({ root }: { root: string }) {
     id?: string
     template: boolean
   }>()
-  const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  const tabs = useTabStore((s) => s.tabs)
+  const activeId = useTabStore((s) => s.activeTabId)
+  const tab = tabs.find((t) => t.id === activeId)
   const generation = useWorkspaceStore((s) => s.generation)
   const ref = { kind: 'local' as const, path: root }
   const current = () => isWorkspaceTargetCurrent({ ref, generation })
@@ -37,16 +40,24 @@ export function FrontendPages({ root }: { root: string }) {
         })
       else {
         const store = useTabStore.getState()
-        const existing = store.tabs.find(
+        const pages = store.tabs.filter(
           (t) =>
             t.workspaceRef?.kind === 'local' &&
             t.workspaceRef.path === root &&
-            t.type === 'browser' &&
-            (t.hostingEntryId === entry.id || t.initialUrl === entry.url),
+            t.type === 'browser',
         )
+        const existing =
+          pages.find(
+            (t) =>
+              t.hostingEntryId === entry.id &&
+              (!t.hostingEntryUrl || t.hostingEntryUrl === entry.url),
+          ) ?? pages.find((t) => !t.hostingEntryId && t.initialUrl === entry.url)
         if (existing) {
-          store.setHostingBrowser(existing.id, { hostingEntryId: entry.id })
-          store.activateTab(existing.id)
+          store.setHostingBrowser(existing.id, {
+            hostingEntryId: entry.id,
+            hostingEntryUrl: entry.url,
+          })
+          await activateOrFocusTab(existing.id)
         } else
           await openDefaultBrowserTab(ref, {
             title: entry.name,
@@ -73,20 +84,6 @@ export function FrontendPages({ root }: { root: string }) {
         return
       }
       if (!('entries' in res)) return
-      // Keep open pages alive but release obsolete URL associations.
-      const store = useTabStore.getState()
-      for (const t of store.tabs) {
-        if (
-          t.type !== 'browser' ||
-          !t.hostingEntryId ||
-          t.workspaceRef?.kind !== 'local' ||
-          t.workspaceRef.path !== root
-        )
-          continue
-        const url = res.entries.find((e) => e.id === t.hostingEntryId)
-        if (url?.kind !== 'url' || url.url !== t.initialUrl)
-          store.setHostingBrowser(t.id, { hostingEntryId: undefined })
-      }
       set(res)
       if (input.action !== 'list') edit(undefined)
       if (input.action === 'create') {
@@ -124,6 +121,25 @@ export function FrontendPages({ root }: { root: string }) {
       sequence.current++
     }
   }, [root, generation])
+  // A recently closed page can return while the sidebar is already mounted.
+  useEffect(() => {
+    if (!data || !current()) return
+    const targets = new Map(data.entries.filter((e) => e.kind === 'url').map((e) => [e.id, e.url]))
+    const { setHostingBrowser } = useTabStore.getState()
+    for (const t of tabs) {
+      if (
+        t.type !== 'browser' ||
+        !t.hostingEntryId ||
+        t.workspaceRef?.kind !== 'local' ||
+        t.workspaceRef.path !== root
+      )
+        continue
+      const url = targets.get(t.hostingEntryId)
+      if (!url || (t.hostingEntryUrl && t.hostingEntryUrl !== url))
+        setHostingBrowser(t.id, { hostingEntryId: undefined, hostingEntryUrl: undefined })
+      else if (!t.hostingEntryUrl) setHostingBrowser(t.id, { hostingEntryUrl: url })
+    }
+  }, [data, tabs, root, generation])
   const entries = data?.entries ?? []
   const registered = new Set(entries.flatMap((e) => (e.kind === 'html' ? [e.path] : [])))
   const paths =
