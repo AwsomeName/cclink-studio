@@ -70,9 +70,10 @@ export function CompanyGitOptions({
 }: {
   status?: CompanyGitStatus | null
   policy?: CompanyGitPolicy
-  onChange: (value: CompanyGitPolicy) => void
+  onChange: (value?: CompanyGitPolicy) => void
   disabled: boolean
 }) {
+  const [expanded, setExpanded] = useState(false)
   const all = !!policy && Object.values(policy).every(Boolean)
   return (
     <fieldset disabled={disabled || status === null} className="company-git-options">
@@ -81,13 +82,13 @@ export function CompanyGitOptions({
         <input
           type="checkbox"
           role="switch"
-          checked={all}
+          checked={all && !expanded}
           onChange={(e) => {
-            onChange(
-              e.target.checked
-                ? ignoreCompanyData
-                : { workspace: false, accounts: false, operations: false },
-            )
+            // Expanding directory choices must not release any data. A synced
+            // project's unsaved opt-in can still be withdrawn without writing rules.
+            setExpanded(!e.target.checked)
+            if (e.target.checked) onChange(ignoreCompanyData)
+            else if (status?.projectSyncEnabled && !status.managed) onChange(undefined)
           }}
         />
         公司经营数据不进 Git
@@ -98,7 +99,7 @@ export function CompanyGitOptions({
       {status?.conflicts?.length ? (
         <p role="alert">Git 规则冲突，以下路径仍被忽略：{status.conflicts.join('、')}</p>
       ) : null}
-      {policy && !all && (
+      {policy && (expanded || !all) && (
         <div>
           勾选要继续忽略的目录
           {(
@@ -112,7 +113,10 @@ export function CompanyGitOptions({
               <input
                 type="checkbox"
                 checked={policy[key]}
-                onChange={(e) => onChange({ ...policy, [key]: e.target.checked })}
+                onChange={(e) => {
+                  setExpanded(false)
+                  onChange({ ...policy, [key]: e.target.checked })
+                }}
               />
               {label}
             </label>

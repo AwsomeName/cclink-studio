@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { WorkbenchPlacementChanged } from '@shared/ipc/workbench-window'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { useBrowserStore } from '../stores/browser-store'
 import { useTabStore } from '../stores/tab-store'
-import { useWorkbenchWindowStore } from '../stores/workbench-window-store'
+import { isDetachedFromMain, useWorkbenchWindowStore } from '../stores/workbench-window-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import type { Tab } from '../types'
 import { workspaceRefFromKey } from '../utils/conversation-workspace'
@@ -91,8 +92,39 @@ export function useWorkbenchWindowEvents(): boolean {
     const disposePlacement = window.cclinkStudio.workbenchWindow.onPlacementChanged((placement) => {
       const tab = useTabStore.getState().tabs.find((t) => t.id === placement.tabId)
       if (tab?.workspaceRef && workspaceRefKey(tab.workspaceRef) !== placement.workspaceKey) return
+      const previous = useWorkbenchWindowStore.getState().placements[placement.tabId]
       useWorkbenchWindowStore.getState().applyPlacement(placement)
       if (useWorkbenchWindowStore.getState().placements[placement.tabId] !== placement) return
+      // Only the owning window receives URL events. The last address confirmed
+      // here cannot describe a dashboard after a transfer.
+      if (tab?.dashboard && (isDetachedFromMain(placement) || isDetachedFromMain(previous))) {
+        const browser = useBrowserStore.getState()
+        const state = browser.tabs[tab.id]
+        if (state?.urlConfirmed) browser.setUrl(tab.id, state.url, { pending: true })
+        if (state?.ready && placement.windowId === 'main' && placement.state === 'attached') {
+          const generation = useWorkspaceStore.getState().generation
+          void window.cclinkStudio.browser
+            .getCurrentURL(tab.id)
+            .then((url) => {
+              const live = useBrowserStore.getState().tabs[tab.id]
+              if (
+                !cancelled &&
+                url &&
+                live &&
+                !live.urlConfirmed &&
+                !live.navigation &&
+                useWorkspaceStore.getState().generation === generation &&
+                useWorkbenchWindowStore.getState().placements[tab.id] === placement &&
+                useTabStore.getState().tabs.find((t) => t.id === tab.id)?.dashboard ===
+                  tab.dashboard
+              )
+                browser.setUrl(tab.id, url)
+            })
+            .catch(() => {
+              /* Keep the address unconfirmed until the next navigation. */
+            })
+        }
+      }
       // 返回主窗口的 transition 可以一次性建议激活；后续 TabStore 更新必须服从
       // TabModel/用户选择，不能持续重放 placement 中可能已经过期的 native active 投影。
       reconcileSelection(placement.active ? placement.tabId : undefined)

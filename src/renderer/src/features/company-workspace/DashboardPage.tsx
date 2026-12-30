@@ -23,6 +23,7 @@ interface Check {
 
 export function useDashboardPage(tab?: Tab) {
   const [result, setResult] = useState<Check>()
+  const selected = useRef<DashboardRef | null>(null)
   const resumed = useRef<DashboardRef | null>(null)
   const generation = useWorkspaceStore((s) => s.generation)
   const committing = useWorkspaceStore((s) => s.committing)
@@ -103,7 +104,12 @@ export function useDashboardPage(tab?: Tab) {
           identity.workspaceKey !== workspaceRefKey(scope.workspaceRef))
       )
         throw Error('网页已切换，请重新打开看板')
-      if (active.initialUrl !== url || dashboardMode(board, state.url) !== check.ref.mode) {
+      // An address change while this tab was in the background is not a request
+      // to leave that page. Only an explicit selection can re-open the same entry.
+      const reselect =
+        selected.current === check.ref && dashboardMode(board, state.url) !== check.ref.mode
+      selected.current = null
+      if (active.initialUrl !== url || reselect) {
         if (state.ready || identity) submitBrowserNavigation(check.tabId, url)
         else browser.setUrl(check.tabId, url, { pending: true })
         useTabStore.getState().setDashboard(check.tabId, check.ref, url)
@@ -147,8 +153,10 @@ export function useDashboardPage(tab?: Tab) {
     }
   }, [mode, check, ref, tabId, committing, offline, status])
   if (!ref || !tabId) return null
-  const select = (mode: DashboardRef['mode']) =>
-    useTabStore.getState().setDashboard(tabId, { id: ref.id, mode })
+  const select = (mode: DashboardRef['mode']) => {
+    selected.current = { id: ref.id, mode }
+    useTabStore.getState().setDashboard(tabId, selected.current)
+  }
   return {
     tabId,
     mode,

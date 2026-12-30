@@ -116,3 +116,20 @@ it('R1 leaves sync untouched after an opt-in is withdrawn', async () => {
   await save()
   expect(connectCompanySpace).toHaveBeenCalledWith({ workspacePath })
 })
+
+it('R2 keeps all managed directories ignored when expanding choices and saving unchanged', async () => {
+  inspectCompanyGit.mockResolvedValue({ ...status, managed: true })
+  await show()
+  await act(async () => toggle().click())
+  expect(toggle().checked).toBe(false)
+  expect
+    .soft(
+      Array.from(
+        document.querySelectorAll<HTMLInputElement>('fieldset div input'),
+        (el) => el.checked,
+      ),
+    )
+    .toEqual([true, true, true])
+  await save()
+  expect(connectCompanySpace).toHaveBeenCalledWith({ workspacePath, gitPolicy: ignoreCompanyData })
+})

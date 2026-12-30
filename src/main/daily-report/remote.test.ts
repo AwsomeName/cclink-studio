@@ -1,6 +1,6 @@
 import * as transport from './transport'
 import { afterEach, expect, it, vi } from 'vitest'
-import { github, remoteReport } from './remote'
+import { decodeReportFile, github, remoteReport } from './remote'
 import { reportPermission } from '../codexhost/codexhost-session-service'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
@@ -41,6 +41,14 @@ function api(data: unknown) {
   )
 }
 afterEach(() => vi.unstubAllGlobals())
+it('decodes wrapped GitHub Contents base64 without treating JPEG bytes as text', () => {
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9])
+  const file = { encoding: 'base64', size: bytes.length, content: '/9j/4AAQ\n/9k=\n' }
+  expect(decodeReportFile(file)).toEqual(bytes)
+  expect(decodeReportFile({ ...file, size: bytes.length + 1 })).toBeUndefined()
+  expect(decodeReportFile({ ...file, encoding: 'none' })).toBeUndefined()
+})
+
 it('distinguishes an unbound project from unsupported files and offline hosts', async () => {
   const read = (code: string, layer: string) =>
     remoteReport(

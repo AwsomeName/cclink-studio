@@ -62,6 +62,15 @@ function receiptFailure(e: Error) {
           : '本机无法访问 GitHub 核验回执，请检查 GitHub 登录与仓库读取权限'
   return Error('结果待核对：' + reason)
 }
+// gh's raw output can fail on non-UTF-8 image bytes. Both transports use the
+// GitHub Contents JSON envelope and decode the binary payload only once here.
+export function decodeReportFile(response: unknown) {
+  const file = response as { encoding?: unknown; content?: unknown; size?: unknown } | null
+  if (file?.encoding !== 'base64' || typeof file.content !== 'string') return
+  const bytes = Buffer.from(file.content, 'base64')
+  if (file.size !== undefined && file.size !== bytes.length) return
+  return bytes
+}
 async function contents(
   runtime: CclinkStudioRuntimeState | undefined,
   repo: string,
@@ -78,13 +87,10 @@ async function contents(
   const url = 'repos/' + repo + (path ? '/contents/' + path : '')
   if (token) {
     try {
-      const response = (await githubTransport(token, signal)(url)) as {
-        content?: string
-        encoding?: string
-      }
+      const response = await githubTransport(token, signal)(url)
       if (!path) return Buffer.from(JSON.stringify(response))
-      if (response.encoding === 'base64' && typeof response.content === 'string')
-        return Buffer.from(response.content, 'base64')
+      const bytes = decodeReportFile(response)
+      if (bytes) return bytes
     } catch (e) {
       if (signal.aborted) throw e
       networkFailure = e instanceof Error && /网络|超时|连接失败/.test(e.message)
@@ -104,17 +110,11 @@ async function contents(
   const cli = (endpoint: string) =>
     promisify(execFile)(
       'gh',
-      [
-        'api',
-        '--hostname',
-        'github.com',
-        endpoint,
-        '-H',
-        'Accept: application/vnd.github.raw+json',
-      ],
+      ['api', '--hostname', 'github.com', endpoint, '-H', 'Accept: application/vnd.github+json'],
       {
         signal,
         encoding: 'buffer',
+        maxBuffer: 2 * 1024 * 1024,
         timeout: 20000,
         env: {
           ...cliEnvironment(),
@@ -129,8 +129,13 @@ async function contents(
       },
     )
   try {
-    return (await cli(url)).stdout
+    const { stdout } = await cli(url)
+    if (!path) return stdout
+    const bytes = decodeReportFile(JSON.parse(stdout.toString()))
+    if (!bytes) throw Error('汇报记录格式无效，请检查文件大小与编码')
+    return bytes
   } catch (e) {
+    if (e instanceof Error && e.message.startsWith('汇报记录')) throw e
     if (
       String((e as { stderr?: unknown }).stderr).includes('HTTP 404') &&
       (await cli('repos/' + repo + '/contents').then(

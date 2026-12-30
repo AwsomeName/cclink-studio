@@ -3,6 +3,9 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useWorkbenchWindowEvents } from '../../bootstrap/use-workbench-window-events'
+import { useBrowserEvents } from '../../components/workbench/use-browser-events'
+import type { WorkbenchPlacementChanged } from '@shared/ipc/workbench-window'
 import { useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import type { Dashboard } from '@shared/company-workspace/company-dashboard'
@@ -392,4 +395,113 @@ it('R1 never asserts read-only on a failed navigation or an unconfirmed initial 
     browser.failNavigation(id, board.primaryUrl, 'failed')
   })
   expect(host.textContent).not.toContain('写入请切回')
+})
+
+function WindowHarness() {
+  useWorkbenchWindowEvents()
+  useBrowserEvents()
+  return (
+    <>
+      <DashboardPanel workspaceRef={workspaceRef} />
+      <Harness />
+    </>
+  )
+}
+
+async function dashboardWithHome() {
+  probe.mockResolvedValue({ success: true, data: 'reachable' })
+  await openDashboard(workspaceRef, board)
+  const tabId = useTabStore.getState().activeTabId!
+  const browser = useBrowserStore.getState()
+  browser.ensureTab(tabId, board.primaryUrl)
+  browser.setReady(tabId)
+  useTabStore.setState((s) => ({
+    tabs: [
+      ...s.tabs,
+      { id: 'home', type: 'workspace-home', workspaceRef, title: '首页', icon: '' },
+    ],
+  }))
+  let place!: (event: WorkbenchPlacementChanged) => void
+  let receive!: (event: { tabId: string; url: string }) => void
+  let actual = board.primaryUrl
+  Object.assign(window.cclinkStudio, {
+    workbenchWindow: {
+      onPlacementChanged: (handler: typeof place) => {
+        place = handler
+        return () => {}
+      },
+      getProjection: async () => ({ placements: [] }),
+    },
+  })
+  const getCurrentURL = vi.fn(async () => actual)
+  Object.assign(window.cclinkStudio.browser, {
+    getCurrentURL,
+    onUrlChanged: (handler: typeof receive) => {
+      receive = handler
+      return () => {}
+    },
+    onPageMetaChanged: () => () => {},
+    onViewStateChanged: () => () => {},
+  })
+  await act(async () => root.render(<WindowHarness />))
+  const navigateInOwner = (url: string) =>
+    act(async () => {
+      actual = url
+      // BrowserManager publishes the event to the owning renderer only.
+      const owner = useWorkbenchWindowStore.getState().placements[tabId]?.windowId ?? 'main'
+      if (owner === 'main') receive({ tabId, url })
+    })
+  await navigateInOwner(board.primaryUrl)
+  return {
+    tabId,
+    getCurrentURL,
+    navigateInOwner,
+    transfer: (windowId: string, generation: number) =>
+      act(async () =>
+        place({
+          tabId,
+          workspaceKey: workspaceRef.path,
+          windowId,
+          generation,
+          state: 'attached',
+          active: true,
+        }),
+      ),
+  }
+}
+
+it('R2 rechecks the returned dashboard URL after an auxiliary window navigates locally', async () => {
+  const { tabId, getCurrentURL, navigateInOwner, transfer } = await dashboardWithHome()
+  await act(async () => button('云端只读版')!.click())
+  await navigateInOwner(board.fallbackUrl!)
+  expect(host.textContent).toContain('写入请切回')
+  await transfer('aux', 2)
+  expect(useTabStore.getState().activeTabId).toBe('home')
+  await navigateInOwner(board.primaryUrl + 'edit')
+  expect.soft(host.querySelector('.dashboard-row')?.textContent).not.toContain('云端只读')
+  await transfer('main', 4)
+  expect(useTabStore.getState().activeTabId).toBe(tabId)
+  expect.soft(getCurrentURL).toHaveBeenCalledWith(tabId)
+  expect.soft(host.textContent).not.toContain('写入请切回')
+  expect.soft(button('本机完整版')?.getAttribute('aria-pressed')).toBe('true')
+  expect.soft(useBrowserStore.getState().tabs[tabId].url).toBe(board.primaryUrl + 'edit')
+  await act(async () => button('云端只读版')!.click())
+  expect(navigate.mock.calls).toEqual([
+    [tabId, board.fallbackUrl],
+    [tabId, board.fallbackUrl],
+  ])
+})
+
+it('R2 preserves a completed background login on ordinary tab activation', async () => {
+  const { tabId, navigateInOwner } = await dashboardWithHome()
+  await act(async () => useTabStore.getState().activateTab('home'))
+  const login = 'https://elsewhere.example/login'
+  await navigateInOwner(login)
+  expect(useBrowserStore.getState().tabs[tabId].url).toBe(login)
+  await act(async () => useTabStore.getState().activateTab(tabId))
+  expect(navigate).not.toHaveBeenCalled()
+  expect(host.querySelector('.dashboard-bar [aria-pressed=true]')).toBeNull()
+  expect(host.textContent).not.toContain('写入请切回')
+  await act(async () => button('本机完整版')!.click())
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(tabId, board.primaryUrl)
 })

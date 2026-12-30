@@ -239,9 +239,8 @@ function DashboardRow({
   )
   const detached = useWorkbenchWindowStore((s) => tab && isDetachedFromMain(s.placements[tab.id]))
   const state = useBrowserStore((s) => tab && s.tabs[tab.id])
-  const mode = detached
-    ? tab?.dashboard?.mode
-    : state?.urlConfirmed && !state.navigation
+  const mode =
+    !detached && state?.urlConfirmed && !state.navigation
       ? dashboardMode(board, state.url)
       : undefined
   const cloud =
@@ -249,13 +248,15 @@ function DashboardRow({
     mode === 'fallback' &&
     !!board.fallbackUrl
   const url = new URL(cloud ? board.fallbackUrl! : board.primaryUrl)
-  const label = cloud
-    ? '云端只读'
-    : mode === 'other'
-      ? '其他页面'
-      : tab && !mode && status !== 'offline'
-        ? '未确认'
-        : statusLabel(status, url)
+  const label = detached
+    ? '独立窗口'
+    : cloud
+      ? '云端只读'
+      : mode === 'other'
+        ? '其他页面'
+        : tab && !mode && status !== 'offline'
+          ? '未确认'
+          : statusLabel(status, url)
   async function change(remove = false) {
     setBusy(true)
     try {

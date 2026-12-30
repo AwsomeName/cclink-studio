@@ -1711,9 +1711,13 @@ async function main() {
       await page.keyboard.press('Escape')
 
       await createTabFromToolbar(page, 'Terminal')
-      const terminal = page.locator('.terminal-pty-shell').first()
-      await terminal.waitFor({ timeout: 15_000 })
-      await terminal.click({ button: 'right' })
+      // The shell can be visible before the new session has mounted its context surface.
+      const terminal = page.locator('.terminal-pty-shell:visible').first()
+      const screen = terminal.locator(
+        '.terminal-pty-surface[data-terminal-session-id] .xterm-screen',
+      )
+      await screen.waitFor({ state: 'visible', timeout: 15_000 })
+      await screen.click({ button: 'right' })
       await page.locator('[data-context-action="terminal.paste"]').waitFor({ timeout: 10_000 })
       await page.keyboard.press('Escape')
       await terminal.focus()
