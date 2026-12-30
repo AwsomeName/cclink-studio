@@ -541,5 +541,6 @@ exec "${realGit}" -c "url.${bare}.insteadOf=https://github.com/test/hub.git" "$@
       rmSync(root, { recursive: true, force: true })
     }
   },
-  60000,
+  // Real Git round trips, PTY chunk processes and macOS image conversion share this test budget.
+  120_000,
 )
