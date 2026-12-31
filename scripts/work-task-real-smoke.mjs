@@ -199,7 +199,7 @@ try {
     window.__workCheck = { text: '', tools: [], errors: [] }
   })
   await page.evaluate(async () => {
-    const { openNewWorkTaskForm } = await import('/src/features/work-task/work-task-actions.ts')
+    const { openNewWorkTaskForm } = await import('/src/features/task-tabs/task-actions.ts')
     openNewWorkTaskForm([{ path: '需求说明.md', access: 'write' }])
   })
   const form2 = page.locator('form.work-task-form')
@@ -285,7 +285,7 @@ try {
       window.__workCheck = { text: '', tools: [], errors: [] }
     })
     await page.evaluate(async () => {
-      const { openNewWorkTaskForm } = await import('/src/features/work-task/work-task-actions.ts')
+      const { openNewWorkTaskForm } = await import('/src/features/task-tabs/task-actions.ts')
       openNewWorkTaskForm([{ path: '需求说明.md', access: 'write' }])
     })
     const form = page.locator('form.work-task-form')

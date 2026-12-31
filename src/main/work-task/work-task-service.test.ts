@@ -23,11 +23,40 @@ describe('WorkTaskService', () => {
         folder,
         title,
         goal: '把需求说明整理成三段。',
-        mode: 'writing',
+        mode: 'board-check',
         resources: [{ path: '需求说明.md', access: 'write' }],
       }),
     )
 
+  it.each(['writing', 'ai-video'] as const)(
+    'keeps %s read-only even for stale mutation requests',
+    async (mode) => {
+      await access(async () => {
+        const original = await tasks.create({
+          root,
+          mode: 'board-check',
+          title: '旧稿',
+          goal: '旧稿',
+          resources: [],
+        })
+        const bytes = (await readFile(original.path, 'utf8')).replace(
+          'mode: board-check',
+          'mode: ' + mode,
+        )
+        await writeFile(original.path, bytes)
+        const old = await tasks.read(original.path, root)
+        expect(old.document?.properties.mode).toBe(mode)
+        await expect(tasks.transition(old.path, root, 'running', '重试')).rejects.toThrow(
+          '仅供查看',
+        )
+        await expect(tasks.updateGoal(old.path, root, old.hash, '新')).rejects.toThrow('仅供查看')
+        await expect(
+          tasks.create({ root, mode, title: '新', goal: '新', resources: [] }),
+        ).rejects.toThrow('停止新建')
+        expect(await readFile(old.path, 'utf8')).toBe(bytes)
+      })
+    },
+  )
   it('lists historical custom work but blocks creation and mutation', async () => {
     expect(() =>
       workTaskIpcContracts.create.parseArgs([
@@ -65,7 +94,7 @@ describe('WorkTaskService', () => {
       cclink: 'work/1',
       title: '整理需求说明',
       status: 'draft',
-      mode: 'writing',
+      mode: 'board-check',
       resources: [{ path: '需求说明.md', access: 'write' }],
     })
     expect(task.document?.records).toEqual([{ text: '2026-11-30 16:20 新建' }])

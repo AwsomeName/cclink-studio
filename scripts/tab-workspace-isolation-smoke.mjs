@@ -318,7 +318,7 @@ try {
     page.evaluate(
       async ({ path, draft }) => {
         const { showWorkTaskConversation } =
-          await import('/src/features/work-task/work-task-actions.ts')
+          await import('/src/features/task-tabs/task-actions.ts')
         const { useAgentStore } = await import('/src/stores/agent-store.ts')
         const id = await showWorkTaskConversation(path, '隔离验收', { create: !!draft, draft })
         if (!id) return null

@@ -61,7 +61,7 @@ try {
   const invoke = async (input) => {
     const start = performance.now()
     const result = await page.evaluate(async (req) => {
-      const res = await window.cclinkStudio.workTask.designStep(req)
+      const res = await window.cclinkStudio.cad.designStep(req)
       if (!res.success) throw Error(res.error)
       // Exclude large previews from the Playwright observation channel.
       return Object.fromEntries(

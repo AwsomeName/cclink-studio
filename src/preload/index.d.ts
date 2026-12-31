@@ -13,6 +13,7 @@ import type { CodexHostWorkspaceApiContract } from '../shared/ipc/codexhost-work
 import type { ProjectRollupApiContract } from '../shared/ipc/project-rollup'
 import type { TechDailyApiContract } from '../shared/ipc/techdaily'
 import type { DietApiContract } from '../shared/ipc/diet'
+import type { ProjectAffairApiContract } from '../shared/ipc/project-affair'
 import type { WorkTaskApiContract } from '../shared/ipc/work-task'
 import type { DiagnosticsApiContract } from '../shared/ipc/diagnostics'
 import type { CredentialsApiContract } from '../shared/ipc/credentials'
@@ -90,6 +91,7 @@ export interface CCLinkStudioAPI {
   techDaily: TechDailyApiContract
   diet: DietApiContract
   botSupervisor: import('../shared/ipc/bot-supervisor').BotSupervisorApiContract
+  projectAffair: ProjectAffairApiContract
   workTask: WorkTaskApiContract
   customCapability: import('../shared/ipc/custom-capability').CustomCapabilityApiContract
   companyWorkspace: CompanyWorkspaceApiContract

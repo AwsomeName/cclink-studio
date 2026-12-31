@@ -16,6 +16,7 @@ import { posix, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import type {
+  CodexHostAttachedFile,
   CodexHostDirectory,
   CodexHostPrepareOpenResult,
   CodexHostSearch,
@@ -33,7 +34,11 @@ import type {
   RemoteProvider,
   RemoteStatus,
 } from '../../shared/remote-protocol'
-import type { CodexHostMachine, CodexHostProjectList } from '../../shared/codexhost-workspace'
+import {
+  isCodexHostAttachmentPath,
+  type CodexHostMachine,
+  type CodexHostProjectList,
+} from '../../shared/codexhost-workspace'
 import type { CodexHostLinkState } from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
@@ -465,6 +470,40 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         children.push(entry.name)
     }
     return { path: dir, parent: dir === normalizeRoot(home) ? null : posix.dirname(dir), children }
+  }
+
+  /** Copies one local file to the Host's attachment folder and returns where the AI can read it. */
+  async attachFile(
+    ref: RemoteWorkspaceRef,
+    name: string,
+    bytes: Buffer,
+  ): Promise<CodexHostAttachedFile> {
+    const connection = this.connection(ref.endpointId)
+    const manifest = await this.manifest(connection, false)
+    if (!manifest.attachments || !manifest.homeDir)
+      throw new CodexHostError('incompatible', '主机的 CodexHost 版本不支持接收文件，请先更新')
+    const client = this.createClient(connection)
+    const stored = await client.uploadAttachment(name, bytes)
+    this.checkCurrent(connection)
+    // The Host names the file but not its folder; a custom data folder must not yield a dead path.
+    const separator = /^[a-z]:/iu.test(manifest.homeDir) ? '\\' : '/'
+    const folder = [
+      manifest.homeDir.replace(/[\\/]+$/u, ''),
+      '.codexhost',
+      'web',
+      'attachments',
+      'files',
+      stored.sha256,
+    ].join(separator)
+    const path = folder + separator + stored.name
+    // The dirs endpoint lists subdirectories only. The upload receipt identifies the file.
+    const listing = isCodexHostAttachmentPath(path)
+      ? await client.directories(folder).catch(() => null)
+      : null
+    this.checkCurrent(connection)
+    if (listing?.path !== folder || !Array.isArray(listing.entries))
+      throw new CodexHostError('incompatible', '文件已上传，但无法确认它在主机上的位置，未附加')
+    return { path, name: stored.name, bytes: bytes.length }
   }
 
   private async checkedFile(ref: RemoteWorkspaceRef, path: string) {

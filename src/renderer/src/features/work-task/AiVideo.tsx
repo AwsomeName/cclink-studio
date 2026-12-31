@@ -1,6 +1,8 @@
-import { gitStep } from './git-step'
+import { sceneChanges, sceneTitle } from '@shared/media-production/storyboard-review'
+export { sceneChanges } from '@shared/media-production/storyboard-review'
+import { gitStep } from '../task-tabs/git-step'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { MediaProject, MediaProjectScene } from '@shared/media-production/media-project-types'
+import type { MediaProject } from '@shared/media-production/media-project-types'
 import type {
   MediaRenderRuntimeStatus,
   MediaRenderTask,
@@ -25,13 +27,6 @@ export interface AiVideoState {
   error: string | null
 }
 
-export interface SceneChange {
-  sceneId: string
-  index: number
-  title: string
-  parts: string[]
-}
-
 const EMPTY: AiVideoState = {
   project: null,
   directory: null,
@@ -39,35 +34,6 @@ const EMPTY: AiVideoState = {
   renders: [],
   runtime: null,
   error: null,
-}
-
-function sceneTitle(scene: MediaProjectScene, index: number): string {
-  const text = (scene.subtitle || scene.visualDescription || scene.narration).trim()
-  return text ? text.slice(0, 14) : `镜头 ${index + 1}`
-}
-
-/** What changed per scene between 改前 and now (by scene id). */
-export function sceneChanges(before: MediaProject | null, now: MediaProject | null): SceneChange[] {
-  if (!before || !now) return []
-  const old = new Map(before.scenes.map((scene) => [scene.id, scene]))
-  const changes: SceneChange[] = []
-  now.scenes.forEach((scene, index) => {
-    const previous = old.get(scene.id)
-    const parts: string[] = []
-    if (!previous) parts.push('新镜头')
-    else {
-      if (previous.durationSeconds !== scene.durationSeconds)
-        parts.push(`时长 ${previous.durationSeconds} → ${scene.durationSeconds} 秒`)
-      if (previous.subtitle !== scene.subtitle)
-        parts.push(`字幕「${previous.subtitle}」→「${scene.subtitle}」`)
-      if (previous.narration !== scene.narration) parts.push('口播已改')
-      if (previous.visualDescription !== scene.visualDescription) parts.push('画面说明已改')
-      if ((previous.assetId ?? null) !== (scene.assetId ?? null)) parts.push('换了素材')
-    }
-    if (parts.length)
-      changes.push({ sceneId: scene.id, index, title: sceneTitle(scene, index), parts })
-  })
-  return changes
 }
 
 /** The newest render of the project's current revision, if any. */

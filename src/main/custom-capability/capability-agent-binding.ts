@@ -1,3 +1,4 @@
+import { fileCapabilityForConversation } from '../../shared/file-capabilities'
 import { localWorkspaceRef } from '../../shared/workspace-ref'
 import { join } from 'node:path'
 import { filterAgentEvidence, stripUrlCredentials } from '../workspace/workspace-brief-ai'
@@ -44,7 +45,11 @@ export class CapabilityAgentBinding implements ConversationRunBinding {
     },
   ) {}
   private async eligible(id: string, root: string) {
-    return ordinaryAgentChat(id) && (await this.hooks.eligible(id, root))
+    return (
+      !fileCapabilityForConversation(id) &&
+      ordinaryAgentChat(id) &&
+      (await this.hooks.eligible(id, root))
+    )
   }
   async session({ workspacePath: root, id, mode }: Target) {
     const project = projectRef(root)

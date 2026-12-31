@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isValidKeyChord } from '@shared/keybindings'
 import { createAgentCommands } from '../../bootstrap/commands/agent-commands'
+import { createEditorGroupCommands } from '../editor-groups/editor-group-commands'
 import {
   ProjectConversation,
   type ProjectSession,
@@ -117,6 +118,109 @@ afterEach(async () => {
   Reflect.deleteProperty(window, 'cclinkStudio')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+describe('macOS runtime shortcuts', () => {
+  const digit = (n: number) => ({ key: String(n), code: 'Digit' + n, metaKey: true })
+  beforeEach(() => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    useCommandStore
+      .getState()
+      .registerCommands([...createAgentCommands(), ...createEditorGroupCommands()])
+  })
+
+  it('uses the focused input and current menu order, preserving drafts and split shortcuts elsewhere', async () => {
+    const pick = vi.fn()
+    const focusLeft = vi.fn()
+    const left = useCommandStore
+      .getState()
+      .commands.find((c) => c.id === 'workbench.focusLeftGroup')!
+    useCommandStore.getState().registerCommand({ ...left, enabled: () => true, action: focusLeft })
+    const side = session()
+    const tab = session('center')
+    let order = ['a', 'b', 'c', 'd', 'e']
+    tab.input.toolbar.runtime.renderMenu = (close) =>
+      order.map((id) => (
+        <button
+          key={id}
+          data-runtime-option={id}
+          disabled={id === 'b'}
+          aria-current={id === 'c'}
+          onClick={() => {
+            pick(id)
+            close()
+          }}
+        >
+          {id}
+        </button>
+      ))
+    await render(
+      <>
+        <ProjectConversation session={side} />
+        <ProjectConversation session={tab} />
+      </>,
+    )
+    const input = tab.input.textareaRef.current!
+    input.focus()
+    expect((await press(digit(1))).defaultPrevented).toBe(true)
+    expect(pick).toHaveBeenCalledWith('a')
+    order = ['d', 'b', 'c', 'a', 'e']
+    await press(digit(1))
+    await press(digit(4))
+    await press(digit(3))
+    expect(document.querySelector('.agent-runtime-menu')).toBeNull()
+    expect((await press(digit(5))).defaultPrevented).toBe(false)
+    await press({ ...digit(1), repeat: true })
+    await press({ ...digit(1), isComposing: true })
+    expect(document.activeElement).toBe(input.element)
+    expect(focusLeft).not.toHaveBeenCalled()
+    host.querySelector<HTMLButtonElement>('[data-agent-action="runtime"]')!.focus()
+    await press(digit(1))
+    expect(focusLeft).toHaveBeenCalledOnce()
+    input.focus()
+    await press(digit(2))
+    expect(document.querySelector('[data-runtime-option="b"]:disabled')).toBeTruthy()
+    await press(digit(1))
+    expect(pick.mock.calls).toEqual([['a'], ['d'], ['a']])
+    expect(input.value).toBe('未发送的草稿')
+    expect(tab.input.onSubmit).not.toHaveBeenCalled()
+  })
+
+  it.each([2, 4])(
+    'uses the actual handoff or authorization page for Cmd+%i without switching directly',
+    async (n) => {
+      const data = session()
+      const id = 'agent-default'
+      const handoff = vi.fn()
+      Object.assign(window.cclinkStudio, {
+        agent: { handoff },
+        runtimeComponents: { openCode: async () => ({}) },
+        computeSlots: { refresh: () => new Promise(() => {}) },
+      })
+      const initial = useAgentStore.getState()
+      try {
+        useAgentStore.getState().beginRun(id)
+        data.input.toolbar.runtime.management = {
+          settings: useSettingsStore.getState().settings,
+          conversationId: id,
+          runtimeBinding: { kind: 'codex' },
+          canChangeRuntime: false,
+          onRuntimeChange: vi.fn(),
+          onOpenSettings: vi.fn(),
+        }
+        await render(<ProjectConversation session={data} />)
+        data.input.textareaRef.current!.focus()
+        await press(digit(n))
+        const menu = document.querySelector('.agent-runtime-menu')
+        expect(menu?.textContent).toContain(n === 2 ? '本轮结束后换' : 'Studio Key 授权')
+        expect(handoff).not.toHaveBeenCalled()
+        expect(useAgentStore.getState().conversations[id].handoff?.pending).toBeUndefined()
+      } finally {
+        await render()
+        useAgentStore.setState(initial, true)
+      }
+    },
+  )
 })
 
 describe('macOS Cmd+A in plain text fields', () => {

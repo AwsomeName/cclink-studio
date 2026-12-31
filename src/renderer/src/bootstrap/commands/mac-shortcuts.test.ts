@@ -65,6 +65,45 @@ it.each([true, false])('uses Cmd+N for project chat unless remapped (standard=%s
   expect(owners([{ commandId: 'agent.newConversation', bindings: [] }])).toEqual([])
 })
 
+it.each([true, false])(
+  'scopes Cmd+1…4 to runtime rows without stealing split focus (standard=%s)',
+  (standard) => {
+    const commands = registry(standard)
+    const bindings = resolveEffectiveKeybindings(commands, [])
+    const owner = (n: number, agent: boolean) =>
+      selectShortcutBinding(
+        bindings,
+        'primary:Digit' + n,
+        new Set(agent ? ['global', 'interface', 'agent'] : ['global', 'interface', 'workbench']),
+        agent,
+      )?.commandId
+    expect([1, 2, 3, 4, 5].map((n) => owner(n, true))).toEqual([
+      'agent.runtimeSlot1',
+      'agent.runtimeSlot2',
+      'agent.runtimeSlot3',
+      'agent.runtimeSlot4',
+      undefined,
+    ])
+    expect([1, 2, 3, 4].map((n) => owner(n, false))).toEqual([
+      'workbench.focusLeftGroup',
+      'workbench.focusRightGroup',
+      undefined,
+      undefined,
+    ])
+    const custom = resolveOverrides(commands, [
+      {
+        commandId: 'agent.newConversation',
+        bindings: [{ code: 'Digit1', modifiers: ['primary'] }],
+      },
+    ])
+    expect(
+      resolveEffectiveKeybindings(commands, custom)
+        .filter((b) => keyChordId(b.chord) === 'primary:Digit1')
+        .map((b) => b.commandId),
+    ).toEqual(['agent.newConversation'])
+  },
+)
+
 it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () => {
   const commands = registry()
   const bindings = resolveEffectiveKeybindings(commands, [])
@@ -95,10 +134,10 @@ it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () 
       .map((b) => b.scope)
       .sort(),
   ).toEqual(['browser', 'interface'])
-  expect(commands).toHaveLength(76)
-  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(65)
-  expect(bindings).toHaveLength(70)
-  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(61)
+  expect(commands).toHaveLength(80)
+  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(69)
+  expect(bindings).toHaveLength(74)
+  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(63)
 })
 it.each([true, false])(
   'keeps global search, command palette and in-page find distinct (standard=%s)',

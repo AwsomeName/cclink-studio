@@ -2,7 +2,7 @@ import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { CompanyProductShortcuts } from '../../features/company-workspace/DashboardPanel'
 import { activateAssets } from '../../features/promotion/asset-library'
 import { promotionStages } from '../../features/promotion/promotion-stages'
-import { isProjectAffairPath } from '@shared/work-task/project-affair'
+import { isProjectAffairPath } from '@shared/project-affair/project-affair'
 import { IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
 import {
@@ -11,7 +11,7 @@ import {
   useTerminalReason,
 } from '../../features/workspace-open/project-tools'
 import { frontendTab } from '../../features/hosting/frontend-tab'
-import { useProjectBlockers } from '../../features/work-task/project-blockers'
+import { useProjectBlockers } from '../../features/project-affair/project-blockers'
 import { usePublishingHistory } from '../../features/article-publishing/publishing-history'
 import { useProjectNavigationScope } from '../../features/workspace-open/use-project-navigation-scope'
 import { useDetectRegisteredSite } from '../../features/personal-app/RegisteredApplication'

@@ -4,6 +4,7 @@ import type { AgentSupplementInput } from '../agent-protocol'
 import type { RemoteCloneInput, RemoteCloneOptions } from '../git/remote-clone'
 import { defineIpcCall } from './contract'
 import type {
+  CodexHostAttachedFile,
   CodexHostDirectory,
   CodexHostSearch,
   CodexHostMachine,
@@ -85,6 +86,11 @@ export interface CodexHostWorkspaceApiContract {
     ref: RemoteWorkspaceRef
     query: string
   }): Promise<CodexHostWorkspaceResult<CodexHostSearch>>
+  /** Copies one local file to the remote computer for the draft of a conversation. */
+  attachFile(input: {
+    ref: RemoteWorkspaceRef
+    path: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostAttachedFile>>
   listMachines(): Promise<CodexHostWorkspaceResult<CodexHostMachine[]>>
   listProjects(input: {
     machineId: string
@@ -205,6 +211,10 @@ export const codexHostWorkspaceIpc = {
     [{ ref: RemoteWorkspaceRef; query: string }],
     CodexHostWorkspaceResult<CodexHostSearch>
   >('codexhost-workspace:search'),
+  attachFile: defineIpcCall<
+    [{ ref: RemoteWorkspaceRef; path: string }],
+    CodexHostWorkspaceResult<CodexHostAttachedFile>
+  >('codexhost-workspace:attach-file'),
   listMachines: defineIpcCall<[], CodexHostWorkspaceResult<CodexHostMachine[]>>(
     'codexhost-workspace:list-machines',
   ),

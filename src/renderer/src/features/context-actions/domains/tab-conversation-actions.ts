@@ -217,13 +217,64 @@ export async function attachLocalEntry(path: string, dropConversationId: string)
   if (result.errors.length) throw Error(result.errors.join('、'))
 }
 
+export interface AttachFilesResult {
+  cancelled: boolean
+  errors: string[]
+}
+
+/** Checks each pasted or picked file once; `outside` lists those beyond the current project. */
+export async function checkLocalAttachments(paths: string[], validate: () => unknown) {
+  const workspace = activeWorkspace()
+  const errors: string[] = []
+  const files = new Map<string, number>()
+  const outside: string[] = []
+  for (const path of paths) {
+    validate()
+    try {
+      const info = await resolveAttachment(path, workspace)
+      if (files.has(info.path)) continue
+      if (!info.inside) outside.push(info.path)
+      files.set(info.path, info.size)
+    } catch (error) {
+      errors.push(path.split('/').at(-1) + '：' + (error as Error).message)
+    }
+  }
+  return { files, outside, errors }
+}
+
+export async function confirmLocalAttachments(
+  message: string,
+  detail: string,
+  paths: string[],
+  imageNames: string[],
+  errors: string[],
+) {
+  const answer = await window.cclinkStudio.dialog.showMessageBox({
+    type: 'question',
+    title: '附加本机文件',
+    message,
+    detail: [
+      detail,
+      ...paths,
+      imageNames.length ? '同批图片附件：' + imageNames.join('、') : '',
+      ...errors,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    buttons: ['附加', '取消'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return answer.response === 0
+}
+
 /** Attachment gestures are scoped to one draft. Resource menu commands go through localResourceActions. */
 export async function attachLocalFiles(
   paths: string[],
   conversationId: string,
   imageNames: string[] = [],
   current = () => true,
-) {
+): Promise<AttachFilesResult> {
   const workspace = activeWorkspace()
   const id = conversationId
   const validate = () => {
@@ -241,42 +292,21 @@ export async function attachLocalFiles(
     return conversation
   }
   validate()
-  const errors: string[] = []
-  const files = new Map<string, number>()
-  const outside: string[] = []
-  for (const path of paths) {
-    validate()
-    try {
-      const info = await resolveAttachment(path, workspace)
-      if (files.has(info.path)) continue
-      if (!info.inside) outside.push(info.path)
-      files.set(info.path, info.size)
-    } catch (error) {
-      errors.push(path.split('/').at(-1) + '：' + (error as Error).message)
-    }
-  }
+  const { files, outside, errors } = await checkLocalAttachments(paths, validate)
   const mounted = (path: string) =>
     validate().mountedResources.some((r) => r.kind === 'file' && r.ref.path === path)
   const confirm = outside.filter((path) => !mounted(path))
-  if (confirm.length) {
-    const answer = await window.cclinkStudio.dialog.showMessageBox({
-      type: 'question',
-      title: '附加本机文件',
-      message: '将项目外文件引用附加到本条消息？',
-      detail: [
-        '仅引用原件，不复制到项目。',
-        ...confirm,
-        imageNames.length ? '同批图片附件：' + imageNames.join('、') : '',
-        ...errors,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      buttons: ['附加', '取消'],
-      defaultId: 1,
-      cancelId: 1,
-    })
-    if (answer.response !== 0) return { cancelled: true, errors: [] }
-  }
+  if (
+    confirm.length &&
+    !(await confirmLocalAttachments(
+      '将项目外文件引用附加到本条消息？',
+      '仅引用原件，不复制到项目。',
+      confirm,
+      imageNames,
+      errors,
+    ))
+  )
+    return { cancelled: true, errors: [] }
   validate()
   for (const [path, size] of files) {
     const label = path.split('/').at(-1)!

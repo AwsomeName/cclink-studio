@@ -24,8 +24,11 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     )
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
-      workTask: {
+      projectAffair: {
         listProjectAffairs: async () => ({ success: true, data: [] }),
+        onChanged: () => () => undefined,
+      },
+      workTask: {
         list: async () => ({ success: false as const, error: 'not-configured' }),
         onChanged: () => () => undefined,
       },

@@ -1,8 +1,8 @@
-import { isProjectAffairPath } from '@shared/work-task/project-affair'
-import { ProjectAffairView, NewProjectAffairForm } from './ProjectAffairView'
-import { LegacyCustomWorkView } from './LegacyCustomWorkView'
+import { HistoricalWork } from '../writing/HistoricalWork'
+import { isProjectAffairPath } from '@shared/project-affair/project-affair'
+import { ProjectAffairView, NewProjectAffairForm } from '../project-affair/ProjectAffairView'
 import { benchTag } from '@shared/cad/cable-bench'
-import { gitStep } from './git-step'
+import { gitStep } from '../task-tabs/git-step'
 import { lastFit, savedSteps } from '@shared/cad/speaker-fit'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -17,13 +17,21 @@ import { useToastStore } from '../../components/common/Toast'
 import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import type { Tab } from '../../types'
 import { NewWorkTaskForm } from './NewWorkTaskForm'
-import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
-import { PublishingStrip, PublishingTop, usePublishingAffair } from './Publishing'
-import { PartEditSteps, PartEditTop, partEditSteps, usePartEdit } from './PartEdit'
-import { AiVideoChanges, AiVideoTop, aiVideoSteps, useAiVideo, useAutoRender } from './AiVideo'
-import { workModeForMode } from './work-modes'
+import { BoardCheckResults, BoardTop, useBoardCheck } from '../hardware/BoardCheck'
+import { usePublishingAffair } from './Publishing'
+import {
+  PartEditSteps,
+  PartEditTop,
+  partEditSteps,
+  usePartEdit,
+} from '../cad/product-design/PartEdit'
+import { creatableWorkModes, workModeForMode } from './work-modes'
 import { StatusDot } from './ShortWorkSidebar'
-import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
+import {
+  openNewWorkTaskForm,
+  showWorkTaskConversation,
+  startWorkTaskRun,
+} from '../task-tabs/task-actions'
 import './work-task.css'
 
 type BottomTab = 'progress' | 'details' | 'records' | 'source'
@@ -32,9 +40,6 @@ const SPLIT_KEY = 'cclink-studio.work-task.split'
 const BOARD_TAB = ':board'
 /** The 3D view's subtab id in 零件修改. */
 const PART_TAB = ':part'
-/** The video preview's subtab id in AI 视频. */
-const VIDEO_TAB = ':video'
-
 interface ResourceDiff {
   path: string
   content: string
@@ -68,7 +73,34 @@ export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
   if (tab.filePath && isProjectAffairPath(tab.filePath))
     return <ProjectAffairView key={tab.id} tab={tab} path={tab.filePath} />
   if (!tab.filePath && tab.workTaskDraft?.kind === 'affair')
-    return <NewProjectAffairForm tab={tab} />
+    return (
+      <NewProjectAffairForm
+        tab={tab}
+        abilityOptions={(disabled) => (
+          <details>
+            <summary>使用能力新建任务</summary>
+            <div className="work-task-form-actions" style={{ flexWrap: 'wrap' }}>
+              {creatableWorkModes.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    openNewWorkTaskForm([], mode, {
+                      lockMode: true,
+                      label: WORK_TASK_MODE_LABEL[mode],
+                    })
+                  }
+                >
+                  {WORK_TASK_MODE_LABEL[mode]}
+                </button>
+              ))}
+            </div>
+            <small>任务保留原文件、会话与验收流程，创建后也可从项目交办打开。</small>
+          </details>
+        )}
+      />
+    )
   if (!tab.filePath) return <NewWorkTaskForm tab={tab} />
   return <WorkTaskDetail key={tab.filePath} tab={tab} path={tab.filePath} />
 }
@@ -139,31 +171,26 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const isActive = useTabStore((s) => s.activeTabId === tab.id)
   const isPart = properties?.mode === 'part-edit'
   const commitStep = gitStep(status, snapshot?.git)
-  const part = usePartEdit(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isPart)
+  const part = usePartEdit(
+    path,
+    root,
+    writable[0]?.path ?? null,
+    snapshot?.hash ?? '',
+    isPart,
+    window.cclinkStudio.workTask.partBaseline,
+  )
   const partSteps = isPart ? partEditSteps(status, part, snapshot?.git) : []
   const accepted =
     !properties?.assembly ||
     (savedSteps(document?.records ?? []).at(-1)?.revision === part.after?.revision?.id &&
       !!part.after?.revision)
   const partVerified = partSteps.find((step) => step.key === 'verify')?.state === 'done'
-  const isVideo = properties?.mode === 'ai-video'
-  const video = useAiVideo(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isVideo)
-  const autoRender = useAutoRender(video, root, isVideo ? status : null)
-  const videoSteps = isVideo ? aiVideoSteps(status, video, autoRender.error, snapshot?.git) : []
-  const videoRendered = videoSteps.find((step) => step.key === 'render')?.state === 'done'
-  const videoRenderStuck = ['failed', 'pending'].includes(
-    videoSteps.find((step) => step.key === 'render')?.state ?? '',
-  )
   const publishing = usePublishingAffair(path, workspaceRef, isPublishing)
-  // The publishing page takes the space; 详情/记录 stay one click away below the strip.
   useEffect(() => {
     if (isPart && writable[0]?.path.startsWith('产品设计/')) {
       setBottomCollapsed(true)
       return
     }
-    if (!isPublishing) return
-    setBottomCollapsed(true)
-    setBottom('records')
   }, [isPublishing, isPart])
   const check = useBoardCheck(
     root,
@@ -173,7 +200,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
 
   // Assembly setup opens a bound draft. Tab changes restore its session without sending a run.
   useEffect(() => {
-    if (!properties || !isActive || properties.custom) return
+    if (!properties || !isActive || (!isPart && !isBoard)) return
     const assembly = properties.assembly
     const current = () => {
       const ref = useWorkspaceStore.getState().activeWorkspaceRef
@@ -207,9 +234,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   useEffect(() => {
     if (!resource && isBoard) setResource(BOARD_TAB)
     else if (!resource && isPart) setResource(PART_TAB)
-    else if (!resource && isVideo) setResource(VIDEO_TAB)
     else if (!resource && resources.length > 0) setResource(resources[0].path)
-  }, [resource, resources, isBoard, isPart, isVideo])
+  }, [resource, resources, isBoard, isPart])
 
   const loadDiffs = useCallback(async () => {
     if (!root || writable.length === 0) return setDiffs([])
@@ -291,30 +317,10 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     act('drop', async () => {
       if (
         !window.confirm(
-          isPublishing
-            ? '放弃这项任务？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
-            : '放弃这项任务？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
+          '放弃这项任务？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
         )
       )
         return
-      // 文章发布：先停下发布任务的执行，状态仍由发布任务自己记录。
-      const execution = publishing.affair?.articlePublishing?.execution
-      if (
-        isPublishing &&
-        publishing.affair &&
-        execution?.currentAttemptId &&
-        execution.currentLaunchOperationId &&
-        ['preparing', 'running', 'checking-runtime', 'waiting-human'].includes(execution.status)
-      ) {
-        const stopped = await window.cclinkStudio.articlePublishing.terminateRuntime({
-          workspaceRef,
-          affairId: publishing.affair.id,
-          attemptId: execution.currentAttemptId,
-          executionGeneration: execution.currentGeneration,
-          launchOperationId: execution.currentLaunchOperationId,
-        })
-        if (!stopped.success) throw new Error(`发布没有停下：${stopped.error.message}`)
-      }
       const result = await window.cclinkStudio.workTask.transition({
         path,
         to: 'dropped',
@@ -374,19 +380,6 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       }),
     [path],
   )
-  const openedBroken = useRef<string | null>(null)
-  useEffect(() => {
-    if (
-      !snapshot?.error ||
-      !isActive ||
-      !/^mode:\s*['"]?custom['"]?\s*$/m.test(raw) ||
-      openedBroken.current === path
-    )
-      return
-    openedBroken.current = path
-    openAsText()
-  }, [snapshot?.error, isActive, raw, path, openAsText])
-
   if (loadError)
     return (
       <div className="work-task-view">
@@ -398,38 +391,16 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     )
   if (!snapshot) return <div className="work-task-view work-task-loading">正在读取…</div>
 
-  if (!document || !properties)
+  if (!document || !properties || (!isBoard && !isPart))
     return (
-      <div className="work-task-view">
-        <div className="work-task-broken" role="alert">
-          <h2>任务文件格式有误，只读显示</h2>
-          <p>
-            {snapshot.error?.line ? `第 ${snapshot.error.line} 行：` : ''}
-            {snapshot.error?.message}
-          </p>
-          <p className="muted">
-            Studio 不会改动这个文件。请以文本打开并修正，保存后这里会自动刷新。
-          </p>
-          <button type="button" onClick={openAsText}>
-            以文本打开
-          </button>
-          <pre className="work-task-raw" aria-label="任务文件原文">
-            {raw.split('\n').map((line, index) => (
-              <div
-                key={index}
-                className={snapshot.error?.line === index + 1 ? 'work-task-raw-error' : undefined}
-              >
-                <span className="work-task-raw-line">{index + 1}</span>
-                {line}
-              </div>
-            ))}
-          </pre>
-        </div>
-      </div>
+      <HistoricalWork
+        path={path}
+        raw={raw}
+        document={document}
+        affair={publishing.affair}
+        issue={publishing.error}
+      />
     )
-
-  if (properties.custom)
-    return <LegacyCustomWorkView properties={properties} path={path} openAsText={openAsText} />
   const activeResource = resources.find((item) => item.path === resource) ?? null
   const resourcePath =
     activeResource && root ? `${root.replace(/\/+$/, '')}/${activeResource.path}` : null
@@ -462,31 +433,18 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           <button
             type="button"
             className="primary"
-            disabled={
-              busy !== null || !accepted || (isPart && !partVerified) || (isVideo && !videoRendered)
-            }
+            disabled={busy !== null || !accepted || (isPart && !partVerified)}
             title={
               !accepted
                 ? '请先采纳并保存零件版本'
                 : isPart && !partVerified
                   ? '新外形还没有通过核验'
-                  : isVideo && !videoRendered
-                    ? '新成片还没有渲染完成'
-                    : undefined
+                  : undefined
             }
             onClick={() => void complete()}
           >
             {busy === 'complete' ? '正在提交…' : '确认并提交'}
           </button>
-          {isVideo && !videoRendered && videoRenderStuck && (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void complete('只提交分镜，没有新成片')}
-            >
-              只提交分镜
-            </button>
-          )}
           <button type="button" disabled={busy !== null} onClick={() => void reviseAgain()}>
             再改改
           </button>
@@ -528,27 +486,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         )}
       </header>
 
-      {isPublishing && (
-        <>
-          <section className="work-task-top publishing" aria-label="投稿网页">
-            <PublishingTop
-              ownerTabId={tab.id}
-              affair={publishing.affair}
-              error={publishing.error}
-            />
-          </section>
-          <PublishingStrip
-            affair={publishing.affair}
-            workspaceRef={workspaceRef}
-            taskStatus={status}
-            busy={busy !== null}
-            onFinishDraft={() => void complete('只保存草稿，未公开发布')}
-          />
-        </>
-      )}
       <section
         className="work-task-top"
-        hidden={isPublishing}
         style={{ flexBasis: bottomCollapsed ? 'calc(100% - 36px)' : `${split * 100}%` }}
         aria-label="资源"
       >
@@ -562,17 +501,6 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
               onClick={() => setResource(BOARD_TAB)}
             >
               板子
-            </button>
-          )}
-          {isVideo && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={resource === VIDEO_TAB}
-              className={resource === VIDEO_TAB ? 'active' : ''}
-              onClick={() => setResource(VIDEO_TAB)}
-            >
-              ▶ 预览
             </button>
           )}
           {isPart && (
@@ -610,8 +538,6 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <div className="work-task-top-body">
           {resource === BOARD_TAB ? (
             <BoardTop check={check} />
-          ) : resource === VIDEO_TAB ? (
-            <AiVideoTop state={video} />
           ) : resource === PART_TAB ? (
             <PartEditTop
               root={root!}
@@ -668,7 +594,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <div className="work-task-subtabs" role="tablist" aria-label="进度与信息">
           {(
             [
-              ...(isPublishing ? [] : [['progress', '进度']]),
+              ['progress', '进度'],
               ['details', '详情'],
               ['records', `记录 ${document.records.length}`],
               ['source', '原文'],
@@ -718,34 +644,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                     }
                   />
                 )}
-                {isVideo && (
-                  <div className="ai-video-progress">
-                    <PartEditSteps
-                      label="AI 视频步骤"
-                      steps={videoSteps}
-                      actions={(key) =>
-                        key === 'edit' ? (
-                          actionButtons(status === 'draft' ? 'define' : 'agent')
-                        ) : key === 'render' ? (
-                          status === 'waiting' &&
-                          videoSteps.find((step) => step.key === 'render')?.state !== 'active' ? (
-                            <button
-                              type="button"
-                              disabled={busy !== null}
-                              onClick={() => void autoRender.start()}
-                            >
-                              重新渲染
-                            </button>
-                          ) : null
-                        ) : key === 'confirm' ? (
-                          actionButtons('confirm')
-                        ) : null
-                      }
-                    />
-                    <AiVideoChanges state={video} />
-                  </div>
-                )}
-                <ol className="work-task-steps" hidden={isPart || isVideo}>
+                <ol className="work-task-steps" hidden={isPart}>
                   {STEPS.map((step) => {
                     const done = status ? step.doneAt.includes(status) : false
                     const active = status ? step.activeAt.includes(status) : false
@@ -786,7 +685,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                   </li>
                 </ol>
                 {isBoard && <BoardCheckResults check={check} />}
-                {diffs && diffs.length > 0 && !isPart && !isVideo && (
+                {diffs && diffs.length > 0 && !isPart && (
                   <div className="work-task-diffs" aria-label="可写资源的改动">
                     <h3>可写资源的改动（与上次提交相比）</h3>
                     {diffs.map((diff) => (

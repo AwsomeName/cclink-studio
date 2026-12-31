@@ -1039,7 +1039,7 @@ export class AgentBridge {
         }),
       )
       const capability = boundRun?.kind === 'capability' ? boundRun : undefined
-      if (capability) {
+      if (capability && !capability.builtin) {
         if (tree || worker || dispatch || resourceContext.workspace.key !== project)
           throw Error('能力会话的项目或执行目录不匹配')
         if (capability.executionRoot) resourceContext.workspace.rootPath = capability.executionRoot

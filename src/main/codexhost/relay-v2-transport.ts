@@ -18,6 +18,8 @@ const frame = {
   pong: 49,
   ack: 50,
 }
+/** Queued bytes stay below this during an upload, so heartbeats are answered on a slow uplink. */
+const UPLOAD_QUEUE_BYTES = 512 * 1024
 const json = (value: unknown) => Buffer.from(JSON.stringify(value))
 
 interface Socket extends WebSocket {
@@ -117,7 +119,9 @@ export class RelayV2Transport {
         !String(input).startsWith(this.origin) ||
         (!/^\/api\/(peer|ch)\/v1\//.test(path) &&
           !(init.method === 'POST' && /^\/api\/codexhost\/git\/(status|diff|log)$/.test(path))) ||
-        (init.body != null && typeof init.body !== 'string') ||
+        (init.body != null &&
+          typeof init.body !== 'string' &&
+          !(init.body instanceof Uint8Array)) ||
         this.streams.size >= 64
       )
         throw new RelayFailure('closed')
@@ -267,16 +271,42 @@ export class RelayV2Transport {
     const stream = this.streams.get(id)!
     const { init, path } = stream
     const headers = Object.fromEntries(new Headers(init.headers).entries())
-    const data = typeof init.body === 'string' ? Buffer.from(init.body) : undefined
+    const data =
+      typeof init.body === 'string'
+        ? Buffer.from(init.body)
+        : init.body instanceof Uint8Array
+          ? Buffer.from(init.body.buffer, init.body.byteOffset, init.body.byteLength)
+          : undefined
     this.send(
       frame.request,
       id,
       json({ method: init.method ?? 'GET', path, headers, hasBody: !!data }),
     )
     if (!data) return
+    if (typeof init.body !== 'string') {
+      const channel = this.channel
+      void this.upload(id, data).catch(() => {
+        if (this.channel === channel) this.fail('closed')
+      })
+      return
+    }
     const chunk = 65536
     for (let i = 0; i < data.length; i += chunk)
       this.send(frame.upload, id, data.subarray(i, i + chunk))
+    this.send(frame.uploaded, id)
+  }
+
+  /** Files are paced; the stream may be cancelled or answered while bytes still wait. */
+  private async upload(id: number, data: Buffer) {
+    const { socket, channel } = this
+    const stream = this.streams.get(id)
+    const chunk = 65536
+    for (let i = 0; i < data.length; i += chunk) {
+      while (socket!.bufferedAmount > UPLOAD_QUEUE_BYTES && this.streams.get(id) === stream)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      if (this.channel !== channel || this.streams.get(id) !== stream) return
+      this.send(frame.upload, id, data.subarray(i, i + chunk))
+    }
     this.send(frame.uploaded, id)
   }
 

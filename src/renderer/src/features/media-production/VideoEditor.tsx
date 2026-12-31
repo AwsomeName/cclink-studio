@@ -1,3 +1,4 @@
+import { StoryboardReview } from './StoryboardReview'
 import type { VideoContext } from '../agent-conversations/bound-tab-context'
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
@@ -198,7 +199,7 @@ export function VideoEditor({
   const [pending, setPending] = useState(false)
   const [ledger, setLedger] = useState<{ tasks: MediaRenderTask[]; error?: string } | null>(null)
   const [readAttempt, setReadAttempt] = useState(0)
-  const tasks = ledger?.tasks ?? []
+  const tasks = useMemo(() => ledger?.tasks.filter((t) => !t.review) ?? [], [ledger])
   const [playhead, seek] = useState(0)
   const [playing, play] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
@@ -288,6 +289,7 @@ export function VideoEditor({
   useLayoutEffect(() => {
     if (isActiveTab && slice.id === versionId)
       reportContext?.({
+        directory,
         title: p.title,
         projectId: p.id,
         versionId: slice.id,
@@ -300,6 +302,7 @@ export function VideoEditor({
   }, [
     isActiveTab,
     reportContext,
+    directory,
     p.id,
     p.title,
     slice.id,
@@ -610,7 +613,11 @@ export function VideoEditor({
       }
     }
     void load()
+    const off = window.cclinkStudio.mediaProjects.onChanged?.((workspace) => {
+      if (workspace === root) setReadAttempt((n) => n + 1)
+    })
     return () => {
+      off?.()
       active = false
       clearTimeout(timer)
     }
@@ -626,7 +633,8 @@ export function VideoEditor({
   }
 
   const retry = async (task: MediaRenderTask) => {
-    if (!window.confirm('用当前已保存的工程重新导出到 ' + task.outputPath + '？')) return
+    if (!task.review && !window.confirm('用当前已保存的工程重新导出到 ' + task.outputPath + '？'))
+      return
     setPending(true)
     try {
       const result = await window.cclinkStudio.mediaRender.retryTask(root, task.id)
@@ -1434,6 +1442,19 @@ export function VideoEditor({
       )}
 
       <main className="video-tab-body">
+        {slice.id === CURRENT_VERSION_ID && (
+          <StoryboardReview
+            tasks={ledger?.tasks ?? []}
+            active={isActiveTab}
+            scenes={scenes}
+            pick={(i) => {
+              setViewMode('video')
+              pickScene(i)
+            }}
+            retry={retry}
+            dirty={dirty}
+          />
+        )}
         {viewMode === 'outline' ? (
           <VideoOutlineView
             project={p}

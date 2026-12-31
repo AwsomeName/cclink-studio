@@ -1,3 +1,24 @@
+import { StoryTurns } from './storyboard-turn'
+import { z } from 'zod'
+import type { StoryReview } from '../../shared/media-production/storyboard-review'
+import { createHash } from 'node:crypto'
+const reviewSchema = z.object({
+  changes: z.array(
+    z.object({
+      sceneId: z.string(),
+      index: z.number(),
+      title: z.string(),
+      parts: z.array(z.string()),
+    }),
+  ),
+  revision: z.number(),
+  manual: z.boolean(),
+  runId: z.string(),
+  digest: z.string().optional(),
+})
+function sceneDigest(project: MediaProject) {
+  return createHash('sha256').update(JSON.stringify(project.scenes)).digest('hex')
+}
 import {
   captionIntervals,
   frameRegions,
@@ -39,7 +60,7 @@ interface CommandResult {
 
 interface MediaRenderDependencies {
   now: () => number
-  run: (executable: string, args: string[]) => Promise<CommandResult>
+  run: (executable: string, args: string[], signal?: AbortSignal) => Promise<CommandResult>
   configuredExecutable?: string
   /** Where Studio's one-click install puts FFmpeg; tried right after an explicitly configured one. */
   studioExecutable?: string
@@ -47,15 +68,20 @@ interface MediaRenderDependencies {
 
 const DEFAULT_DEPENDENCIES: MediaRenderDependencies = {
   now: Date.now,
-  run: (executable, args) =>
+  run: (executable, args, signal) =>
     new Promise((resolve, reject) => {
-      execFile(executable, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) {
-          reject(new Error(`${stderr || stdout || error.message}`.trim()))
-          return
-        }
-        resolve({ stdout, stderr })
-      })
+      execFile(
+        executable,
+        args,
+        { maxBuffer: 16 * 1024 * 1024, signal },
+        (error, stdout, stderr) => {
+          if (error) {
+            reject(new Error(`${stderr || stdout || error.message}`.trim()))
+            return
+          }
+          resolve({ stdout, stderr })
+        },
+      )
     }),
   configuredExecutable: process.env.CCLINK_FFMPEG_PATH,
 }
@@ -82,13 +108,52 @@ export class MediaRenderService {
   constructor(
     private readonly projectService: MediaProjectService,
     private readonly dependencies: MediaRenderDependencies = DEFAULT_DEPENDENCIES,
-  ) {}
+  ) {
+    this.projectService.onStoryboardSaved = (before, after, owner) =>
+      this.storyTurns.saved(before, after, owner)
+  }
+  readonly storyTurns = new StoryTurns(async (project, review, signal) => {
+    const workspacePath = project.workspaceRef.path
+    const projectId = project.id
+    const outputPath = join(
+      await this.renderDirectory(workspacePath, projectId, randomUUID()),
+      '预览.mp4',
+    )
+    signal.throwIfAborted()
+    const input = { workspacePath, projectId, projectRevision: project.revision, outputPath }
+    const snapshot = { ...review, digest: review.digest ?? sceneDigest(project) }
+    const result = await this.createTask(input, { review: snapshot, signal })
+    if (!result.success && !signal.aborted) {
+      const now = this.dependencies.now()
+      await this.upsertTask({
+        ...input,
+        id: randomUUID(),
+        review: snapshot,
+        createdAt: now,
+        updatedAt: now,
+        step: 'validating',
+        progress: 0,
+        status: 'failed',
+        errorMessage: result.error.message,
+        runtimeUnavailable: result.error.code === 'MEDIA_PROJECT_RENDER_UNAVAILABLE',
+      })
+    }
+    this.projectService.notifyChanged(workspacePath)
+    if (result.success) await this.activeTasks.get(result.task.id)
+  })
+  dispose() {
+    this.projectService.onStoryboardSaved = undefined
+    this.storyTurns.dispose()
+  }
 
   async getRuntimeStatus(): Promise<MediaRenderRuntimeStatusResult> {
     return { success: true, runtime: (await this.resolveRuntime()).status }
   }
 
-  async createTask(input: CreateMediaRenderTaskInput): Promise<MediaRenderTaskResult> {
+  async createTask(
+    input: CreateMediaRenderTaskInput,
+    preview?: { review: StoryReview; signal: AbortSignal },
+  ): Promise<MediaRenderTaskResult> {
     const runtime = await this.resolveRuntime()
     if (!runtime.executable) {
       return failure(
@@ -115,8 +180,10 @@ export class MediaRenderService {
     const validationError = await validateProjectForRender(renderProject)
     if (validationError) return failure('MEDIA_PROJECT_RENDER_FAILED', validationError)
 
+    preview?.signal.throwIfAborted()
     const now = this.dependencies.now()
     const task: MediaRenderTask = {
+      ...(preview ? { review: preview.review } : {}),
       id: randomUUID(),
       workspacePath: renderProject.workspaceRef.path,
       projectId: input.projectId,
@@ -132,7 +199,7 @@ export class MediaRenderService {
       updatedAt: now,
     }
     await this.upsertTask(task)
-    this.startRender(task, renderProject, runtime.executable)
+    this.startRender(task, renderProject, runtime.executable, preview?.signal)
     return { success: true, task }
   }
 
@@ -162,6 +229,9 @@ export class MediaRenderService {
           return task
         })
         if (changed) await this.writeTasks(project.project.workspaceRef.path, projectId, reconciled)
+        const digest = sceneDigest(project.project)
+        for (const t of reconciled)
+          if (t.review?.digest && t.review.digest !== digest) t.review.manual = true
         return { success: true, tasks: reconciled.sort((a, b) => b.createdAt - a.createdAt) }
       })
     } catch (error) {
@@ -185,6 +255,18 @@ export class MediaRenderService {
       if (!task) continue
       const project = await this.projectService.get(workspacePath, task.projectId)
       if (!project.success) return project
+      if (task.review) {
+        if (task.projectId !== summary.id) return failure('MEDIA_PROJECT_INVALID', '预览项目不匹配')
+        const latest = await this.listTasks(workspacePath, summary.id)
+        if (!latest.success || latest.tasks.find((t) => t.review && !t.superseded)?.id !== taskId)
+          return failure('MEDIA_PROJECT_INVALID', '预览已经更新')
+        await this.storyTurns.retry(project.project, task.review)
+        const next = await this.listTasks(workspacePath, summary.id)
+        const fresh = next.tasks.find((t) => t.review && !t.superseded)
+        return fresh
+          ? { success: true, task: fresh }
+          : failure('MEDIA_PROJECT_RENDER_FAILED', '无法重新渲染')
+      }
       return this.createTask({
         workspacePath,
         projectId: task.projectId,
@@ -201,8 +283,13 @@ export class MediaRenderService {
     await this.mutationQueue.catch(() => undefined)
   }
 
-  private startRender(task: MediaRenderTask, project: MediaProject, executable: string): void {
-    const promise = this.render(task, project, executable)
+  private startRender(
+    task: MediaRenderTask,
+    project: MediaProject,
+    executable: string,
+    signal?: AbortSignal,
+  ): void {
+    const promise = this.render(task, project, executable, signal)
       .catch(async (error) => {
         const latest = (
           await this.readTasks(task.workspacePath, task.projectId).catch(() => [])
@@ -210,7 +297,8 @@ export class MediaRenderService {
         await this.upsertTask({
           ...(latest ?? task),
           status: 'failed',
-          errorMessage: sanitizeProcessError(error),
+          superseded: signal?.aborted,
+          errorMessage: signal?.aborted ? '工程已更新，旧预览已取消' : sanitizeProcessError(error),
           recovery: '工程和素材均已保留；修复提示的问题后可单独重试导出',
           updatedAt: this.dependencies.now(),
         })
@@ -223,7 +311,15 @@ export class MediaRenderService {
     task: MediaRenderTask,
     project: MediaProject,
     executable: string,
+    signal?: AbortSignal,
   ): Promise<void> {
+    const run = (executable: string, args: string[]) => {
+      signal?.throwIfAborted()
+      return signal
+        ? this.dependencies.run(executable, args, signal)
+        : this.dependencies.run(executable, args)
+    }
+    signal?.throwIfAborted()
     const renderDirectory = await this.renderDirectory(task.workspacePath, task.projectId, task.id)
     await mkdir(renderDirectory, { recursive: true })
     await mkdir(dirname(task.outputPath), { recursive: true })
@@ -314,7 +410,7 @@ export class MediaRenderService {
               '-shortest',
             ]
         : ['-an']
-      await this.dependencies.run(executable, [
+      await run(executable, [
         ...baseArgs,
         ...audioInputs,
         '-vf',
@@ -348,7 +444,7 @@ export class MediaRenderService {
     )
     const concatenated = join(renderDirectory, 'concatenated.mp4')
     currentTask = await this.setProgress(currentTask, 'concatenating', 68)
-    await this.dependencies.run(executable, [
+    await run(executable, [
       '-y',
       '-f',
       'concat',
@@ -369,7 +465,7 @@ export class MediaRenderService {
       dirname(task.outputPath),
       `.${basename(task.outputPath, extname(task.outputPath))}.${task.id}.tmp.mp4`,
     )
-    await this.dependencies.run(
+    await run(
       executable,
       buildCompositeArgs(
         project,
@@ -384,7 +480,7 @@ export class MediaRenderService {
     if (project.video) {
       const prefix = task.outputPath.slice(0, -4)
       if (project.video.mutedCopy)
-        await this.dependencies.run(executable, [
+        await run(executable, [
           '-y',
           '-i',
           temporaryOutput,
@@ -398,7 +494,7 @@ export class MediaRenderService {
           prefix + '-无声.mp4',
         ])
       const duration = project.scenes.reduce((t, s) => t + s.durationSeconds, 0)
-      await this.dependencies.run(executable, [
+      await run(executable, [
         '-y',
         '-ss',
         String(Math.min(project.video.coverAt ?? 0, Math.max(0, duration - 0.1))),
@@ -442,7 +538,9 @@ export class MediaRenderService {
         'utf-8',
       )
     }
+    signal?.throwIfAborted()
     await rename(temporaryOutput, task.outputPath)
+    signal?.throwIfAborted()
     await this.upsertTask({
       ...currentTask,
       status: 'succeeded',
@@ -945,6 +1043,7 @@ function parseTask(value: unknown): MediaRenderTask {
   ) {
     throw new Error('成片任务无效')
   }
+  if (task.review) task.review = reviewSchema.safeParse(task.review).data
   return task as MediaRenderTask
 }
 

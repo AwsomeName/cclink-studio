@@ -49,13 +49,35 @@ describe('WorkTaskAgentBinding', () => {
         root,
         title: '整理需求说明',
         goal: '整理成三段',
-        mode: 'writing',
+        mode: 'board-check',
         resources: [
           { path: '需求说明.md', access: 'write' },
           { path: '参考.md', access: 'read' },
         ],
       }),
     )
+
+  it('keeps a running historical manuscript byte-for-byte intact and its original session readable', async () => {
+    const task = await access(() =>
+      tasks.create({ root, mode: 'board-check', title: '历史', goal: '润色', resources: [] }),
+    )
+    await binding.bindSession(task, root, 'old')
+    await access(() => tasks.transition(task.path, root, 'running', '旧版运行'))
+    await writeFile(
+      task.path,
+      (await readFile(task.path, 'utf8')).replace('mode: board-check', 'mode: writing'),
+    )
+    const running = await access(() => tasks.read(task.path, root))
+    await expect(binding.bindSession(running, root, 'new')).rejects.toThrow('仅供查看')
+    const bytes = await readFile(task.path)
+    await access(() => binding.reconcile(running, root))
+    expect(await readFile(task.path)).toEqual(bytes)
+    expect(await binding.getSession(running)).toBe('old')
+    await expect(
+      binding.prepareRun({ workspacePath: root, conversationId: 'old', runId: 'old-run' }),
+    ).rejects.toThrow('历史')
+    expect(await readFile(task.path)).toEqual(bytes)
+  })
 
   it('never completes a run in a replacement directory even with identical task and conversation ids', async () => {
     const original = await createTask()
@@ -219,7 +241,7 @@ describe('WorkTaskAgentBinding', () => {
       binding.prepareRun({ conversationId: 'conv-1', runId: 'r', workspacePath: root }),
     ).rejects.toThrow('已经结束')
     const other = await access(() =>
-      tasks.create({ root, title: '另一件', goal: 'x', mode: 'writing', resources: [] }),
+      tasks.create({ root, title: '另一件', goal: 'x', mode: 'board-check', resources: [] }),
     )
     await expect(binding.bindSession(other, root, 'conv-1')).rejects.toThrow('另一项任务')
   })
@@ -238,7 +260,9 @@ describe('WorkTaskAgentBinding', () => {
       service: tasks,
       files,
     })
+    const bytes = await readFile(task.path)
     current = await access(() => restarted.reconcile(current, root))
+    expect(await readFile(task.path)).toEqual(bytes)
     expect(current.document?.properties.status).toBe('waiting')
     expect(current.document?.records.at(-1)?.text).toContain('上一轮运行已中断')
   })

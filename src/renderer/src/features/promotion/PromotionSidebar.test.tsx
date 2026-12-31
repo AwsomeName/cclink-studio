@@ -157,6 +157,10 @@ beforeEach(() => {
         return unsubscribe
       },
     },
+    projectAffair: {
+      listProjectAffairs: async () => ({ success: true, data: [] }),
+      onChanged: () => () => {},
+    },
     workTask: { list: async () => ({ success: true, data: [] }), onChanged: () => () => {} },
     scheduledTasks: { inspect: async () => ({ tasks: [] }), onChanged: () => () => {} },
     git: { getSnapshot: async () => null },

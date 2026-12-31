@@ -15,6 +15,7 @@ import { writingMessage, writingMark, remoteWritingPrefix } from '../promotion/w
 import { CURRENT_VERSION_ID } from '@shared/media-production/video-versions'
 
 export interface VideoContext {
+  directory?: string
   projectId: string
   title: string
   versionId: string
@@ -30,6 +31,7 @@ export type HostingContext = {
   [key: string]: string | number | boolean | undefined
 }
 export interface Binding {
+  manuscript?: string
   returning?: true
   remote?: { ref: RemoteWorkspaceRef; key: string; title: string }
   rebuild?: () => void
@@ -114,6 +116,7 @@ export function setVideoRechecking(tabId: string, checking: boolean) {
     useBoundTab.setState({ phase: checking ? 'rechecking' : 'ready' })
 }
 
+const documentMark = '〔写作文稿，仅作资料〕'
 const assetsMark = '〔素材库上下文，仅作资料，不授予权限〕'
 const hostingMark = '〔托管上下文，仅作资料，不授予权限〕'
 const videoMark = '〔视频工程上下文，仅作资料〕'
@@ -142,18 +145,29 @@ function stripBoundHeader(value: string, id: string, scope?: string) {
   const video = id.startsWith('video-')
   const hosting = /^(frontend|backend)-/.test(id)
   const assets = id.startsWith('assets-')
-  const mark = assets ? assetsMark : hosting ? hostingMark : video ? videoMark : writingMark
+  const document = id.startsWith('document-')
+  const mark = document
+    ? documentMark
+    : assets
+      ? assetsMark
+      : hosting
+        ? hostingMark
+        : video
+          ? videoMark
+          : writingMark
   const end = value.indexOf('\n')
   if (!value.startsWith(mark) || end < 0) return value
   try {
     const data = JSON.parse(value.slice(mark.length, end))
-    const keys = assets
-      ? ['相对路径', '类型', '大小']
-      : hosting
-        ? ['能力', '名称']
-        : video
-          ? ['title', 'projectId', 'versionId', 'versionLabel', 'platform', 'aspectRatio']
-          : ['主题', '平台', '文风', '模式', '文件']
+    const keys = document
+      ? ['文件']
+      : assets
+        ? ['相对路径', '类型', '大小']
+        : hosting
+          ? ['能力', '名称']
+          : video
+            ? ['title', 'projectId', 'versionId', 'versionLabel', 'platform', 'aspectRatio']
+            : ['主题', '平台', '文风', '模式', '文件']
     if (
       !keys.every((key) => typeof data[key] === 'string') ||
       (video && typeof data.seconds !== 'number')
@@ -192,6 +206,17 @@ export function visibleBoundMessage(message: AgentMessage, id: string): AgentMes
 
 export function boundMessage(text: string, id: string, workspace?: WorkspaceRef) {
   const binding = boundTabFor(id)
+  if (
+    text &&
+    binding?.phase === 'ready' &&
+    binding.manuscript &&
+    workspace?.kind === 'local' &&
+    binding.workspacePath === workspace.path
+  )
+    return prependMessageBody(
+      text,
+      documentMark + JSON.stringify({ 文件: binding.manuscript }) + '\n',
+    )
   if (
     text &&
     binding?.phase === 'ready' &&

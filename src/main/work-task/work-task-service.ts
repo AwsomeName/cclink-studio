@@ -1,6 +1,5 @@
-import { ProjectAffairFiles } from './project-affair-files'
-import { isProjectAffairPath } from '../../shared/work-task/project-affair'
-import { markConflicts, scanTaskFiles } from './task-file-scan'
+import { markConflicts } from './mark-conflicts'
+import { scanWorkspaceFiles } from '../workspace/scan-workspace-files'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
@@ -23,6 +22,9 @@ import {
 } from '../../shared/work-task/work-task-file'
 import type { FileService } from '../fs/file-service'
 
+function retiredMode(mode?: WorkTaskMode) {
+  return mode === 'writing' || mode === 'ai-video'
+}
 export const DEFAULT_WORK_TASK_DIR = '任务/短工作'
 
 export interface WorkTaskSnapshot {
@@ -89,12 +91,9 @@ function isoWithOffset(date: Date): string {
 
 /**
  * Task documents (ADR 0035, 0097) are re-read from disk for each operation.
- * Project affairs use the same workspace access and session binding as short work.
  */
 export class WorkTaskService {
-  readonly affairs: ProjectAffairFiles
   async sessionTarget(path: string, root: string) {
-    if (isProjectAffairPath(path)) return this.affairs.read(root, path)
     const snapshot = await this.read(path, root)
     if (snapshot.document?.properties.custom) throw Error('旧版自定义工作仅供查看')
     return snapshot
@@ -102,9 +101,7 @@ export class WorkTaskService {
   constructor(
     private readonly files: FileService,
     private readonly now: () => Date = () => new Date(),
-  ) {
-    this.affairs = new ProjectAffairFiles(files, now)
-  }
+  ) {}
 
   async read(path: string, root: string): Promise<WorkTaskSnapshot> {
     if (!isWorkTaskPath(path)) throw new Error('不是能力任务文件（.work.md）')
@@ -125,7 +122,7 @@ export class WorkTaskService {
     warn?: (message: string) => void,
     paths?: string[],
   ): Promise<WorkTaskListItem[]> {
-    const found = paths ?? (await scanTaskFiles(this.files, root, isWorkTaskPath, warn))
+    const found = paths ?? (await scanWorkspaceFiles(this.files, root, isWorkTaskPath, warn))
     const items: WorkTaskListItem[] = []
     for (const path of found) {
       const snapshot = await this.read(path, root).catch((error: unknown) => ({
@@ -179,11 +176,13 @@ export class WorkTaskService {
           (snapshot.error?.message ?? '无法读取') +
           '。请先修正，Studio 不会覆盖它。',
       )
+    if (retiredMode(snapshot.document.properties.mode)) throw Error('历史工作仅供查看')
     if (snapshot.document.properties.custom) throw Error('旧版自定义工作仅供查看')
     return snapshot as WorkTaskSnapshot & { document: WorkTaskDocument }
   }
 
   async create(input: CreateWorkTaskInput): Promise<WorkTaskSnapshot> {
+    if (retiredMode(input.mode)) throw Error('已停止新建写作和视频短工作')
     if (input.mode === 'custom') throw Error('已停止新建旧版自定义工作')
     if (input.mode === 'publishing') throw Error('已停止新建文章发布短工作')
     const folderRel = (input.folder ?? DEFAULT_WORK_TASK_DIR).replace(/^\/+|\/+$/g, '')
@@ -240,6 +239,7 @@ export class WorkTaskService {
     >,
   ): Promise<WorkTaskSnapshot> {
     const current = await this.load(path, root, expectedHash)
+    if (retiredMode(patch.mode)) throw Error('已停止新建写作和视频短工作')
     if (patch.mode === 'custom') throw Error('已停止新建旧版自定义工作')
     if (patch.mode === 'publishing' && current.document.properties.mode !== 'publishing')
       throw Error('已停止新建文章发布短工作')

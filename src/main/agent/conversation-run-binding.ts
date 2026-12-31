@@ -13,6 +13,7 @@ export type PreparedRun =
     }
   | {
       kind: 'capability'
+      builtin?: true
       capability: { id: string; mode: 'design' | 'work' }
       contextText: string
       executionRoot?: string

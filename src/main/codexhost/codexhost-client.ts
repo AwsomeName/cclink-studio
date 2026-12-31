@@ -1,4 +1,5 @@
 import type { CodexHostRequestId } from '../../shared/codexhost-session'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { RelayFailure, type RelayV2Transport } from './relay-v2-transport'
 /**
@@ -114,6 +115,8 @@ export interface CodexHostManifestDetails extends CodexHostManifest {
   /** Only Studio pairing restricts chat separately from file access. */
   chat?: boolean
   officePreview?: boolean
+  /** `capabilities.attachments`: the Host accepts files for a conversation. */
+  attachments?: boolean
   /** `capabilities.workspaceFiles`: the Host's file service (dsh) is up. */
   workspaceFiles: boolean
   projects: CodexHostManifestProject[]
@@ -159,6 +162,7 @@ export interface CodexHostRequestOptions {
 }
 
 export const CODEXHOST_REQUEST_TIMEOUT_MS = 15_000
+const UPLOAD_TIMEOUT_MS = 10 * 60_000
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 /** A snapshot cannot be paged, and a running turn's tool output comes untruncated. */
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
@@ -331,6 +335,55 @@ export class CodexHostClient {
     return Buffer.from(await response.arrayBuffer())
   }
 
+  /**
+   * Stores one file among the Host's own conversation attachments, addressed by its SHA-256.
+   * A slow or failed upload says nothing about the event stream, so it never reports a Host failure.
+   */
+  async uploadAttachment(name: string, bytes: Buffer): Promise<{ sha256: string; name: string }> {
+    const signal = AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+    let reply: Record<string, unknown>
+    try {
+      const response = await this.fetchImpl(
+        this.options.origin +
+          '/api/peer/v1/uploads?' +
+          new URLSearchParams({ scope: randomUUID(), name }),
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + this.options.token,
+            Accept: 'application/json',
+            'Content-Type': 'application/octet-stream',
+          },
+          body: bytes as Uint8Array<ArrayBuffer>,
+          redirect: 'error',
+          signal,
+        },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => {})
+        throw new CodexHostError('incompatible', '主机的 CodexHost 版本不支持接收文件，请先更新')
+      }
+      reply = record(await this.parseReply(response, 64 * 1024))
+    } catch (error) {
+      if (signal.aborted) throw new CodexHostError('timeout', '上传文件超时')
+      throw this.requestError(error, false)
+    }
+    if (reply.ok !== true) throw new CodexHostError('remote-error', '主机拒绝接收此文件')
+    const file = record(record(reply.value).file)
+    const stored = text(file.name)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    if (
+      !stored ||
+      stored === '.' ||
+      stored === '..' ||
+      /[\\/\u0000-\u001f\u007f]/u.test(stored) ||
+      file.bytes !== bytes.length ||
+      file.attachmentId !== 'web-file:' + sha256 + '/' + encodeURIComponent(stored)
+    )
+      throw new CodexHostError('protocol', '主机返回的附件信息与本机文件不符')
+    return { sha256, name: stored }
+  }
+
   private async verifiedManifest(options: CodexHostRequestOptions) {
     const body = record(await this.request('GET', '/api/peer/v1/manifest', undefined, options))
     if (this.options.remoteNodeId && this.options.remoteNodeId !== text(body['nodeId']))
@@ -364,6 +417,7 @@ export class CodexHostClient {
       ...(text(body['homeDir']) ? { homeDir: text(body['homeDir']) } : {}),
       ...(text(body['epoch']) ? { epoch: text(body['epoch']) } : {}),
       officePreview: capabilities.officePreview === 1,
+      attachments: capabilities.attachments === 1,
       workspaceFiles: Boolean(capabilities['workspaceFiles']),
       projects: projects.slice(0, MAX_MANIFEST_PROJECTS).flatMap((value) => {
         const project = record(value)

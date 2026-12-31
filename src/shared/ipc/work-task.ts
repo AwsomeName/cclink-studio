@@ -1,11 +1,8 @@
-import type {
-  ProjectAdvance,
-  ProjectAffairItem,
-  ProjectAffairSnapshot,
-  CreateProjectAffair,
-  SaveProjectPlan,
-} from '../work-task/project-affair'
-import type { DesignAction, DesignResult } from '../cad/speaker-fit'
+import {
+  type TaskResult as WorkTaskResult,
+  type TaskListResult as WorkListResult,
+} from './task-common'
+export type { TaskResult as WorkTaskResult, TaskListResult as WorkListResult } from './task-common'
 import { defineIpcCall } from './contract'
 import type {
   WorkTaskDocument,
@@ -15,14 +12,8 @@ import type {
   WorkTaskStatus,
 } from '../work-task/work-task-file'
 
-export type WorkTaskResult<T> = { success: true; data: T } | { success: false; error: string }
-
-export type WorkListResult<T> = WorkTaskResult<T[]> & { warning?: string }
-
-export type WorkTaskGitResult =
-  | { state: 'committed'; commit: string }
-  | { state: 'not-repository' | 'unverified' | 'failed'; message: string }
-
+import type { WorkTaskGitResult } from './task-common'
+export type { WorkTaskGitResult } from './task-common'
 export interface WorkTaskSnapshotDto {
   /** Only supplied for completed work. An absent result never proves a commit. */
   git?: WorkTaskGitResult
@@ -65,11 +56,6 @@ export interface WorkTaskCompleteResult {
 export type WorkTaskUserTransition = 'dropped'
 
 export interface WorkTaskApiContract {
-  listProjectAffairs(nativeRoot?: string): Promise<WorkListResult<ProjectAffairItem>>
-  readProjectAffair(input: { path: string }): Promise<WorkTaskResult<ProjectAffairSnapshot>>
-  createProjectAffair(input: CreateProjectAffair): Promise<WorkTaskResult<ProjectAffairSnapshot>>
-  advanceProjectAffair(input: ProjectAdvance): Promise<WorkTaskResult<null>>
-  saveProjectPlan(input: SaveProjectPlan): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   list(): Promise<WorkListResult<WorkTaskListItemDto>>
   read(input: { path: string }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   create(input: CreateWorkTaskRequest): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
@@ -96,7 +82,6 @@ export interface WorkTaskApiContract {
   getAffair(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindAffair(input: { path: string; affairId: string }): Promise<WorkTaskResult<null>>
   /** 零件修改短工作：第一次运行前的零件外形（这台电脑上保存），或 null。 */
-  designStep(input: DesignAction): Promise<WorkTaskResult<DesignResult>>
   partBaseline(input: { path: string }): Promise<WorkTaskResult<WorkTaskPartBaselineDto | null>>
   /** The task's current Agent conversation on this device, or null. */
   getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
@@ -118,21 +103,6 @@ export interface WorkTaskPartBaselineDto {
 }
 
 export const workTaskIpc = {
-  listProjectAffairs: defineIpcCall<[nativeRoot?: string], WorkListResult<ProjectAffairItem>>(
-    'work-task:project-affairs',
-  ),
-  readProjectAffair: defineIpcCall<[{ path: string }], WorkTaskResult<ProjectAffairSnapshot>>(
-    'work-task:read-project-affair',
-  ),
-  createProjectAffair: defineIpcCall<[CreateProjectAffair], WorkTaskResult<ProjectAffairSnapshot>>(
-    'work-task:create-project-affair',
-  ),
-  advanceProjectAffair: defineIpcCall<[ProjectAdvance], WorkTaskResult<null>>(
-    'work-task:advance-project-affair',
-  ),
-  saveProjectPlan: defineIpcCall<[SaveProjectPlan], WorkTaskResult<ProjectAffairSnapshot>>(
-    'work-task:save-project-plan',
-  ),
   list: defineIpcCall<[], WorkListResult<WorkTaskListItemDto>>('work-task:list'),
   read: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskSnapshotDto>>('work-task:read'),
   create: defineIpcCall<[CreateWorkTaskRequest], WorkTaskResult<WorkTaskSnapshotDto>>(
@@ -160,7 +130,6 @@ export const workTaskIpc = {
   bindAffair: defineIpcCall<[{ path: string; affairId: string }], WorkTaskResult<null>>(
     'work-task:bind-affair',
   ),
-  designStep: defineIpcCall<[DesignAction], WorkTaskResult<DesignResult>>('work-task:design-step'),
   partBaseline: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskPartBaselineDto | null>>(
     'work-task:part-baseline',
   ),
@@ -175,12 +144,3 @@ export const workTaskIpc = {
 export const workTaskIpcEvents = {
   changed: 'work-task:changed',
 } as const
-
-export function parseWorkTaskChangedEvent(value: unknown): string | null {
-  return typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= 4096 &&
-    value.startsWith('/')
-    ? value
-    : null
-}

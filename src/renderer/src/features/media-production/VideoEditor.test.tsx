@@ -986,6 +986,28 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
       }
     })
 
+    it('keeps automatic storyboard previews separate from exported files', async () => {
+      tasks.mockResolvedValue({
+        success: true,
+        tasks: [
+          {
+            ...headOutput,
+            review: {
+              changes: [{ sceneId: 'a', index: 0, title: '开场', parts: ['字幕变化'] }],
+              revision: 1,
+              runId: 'turn',
+              manual: true,
+            },
+          },
+        ],
+      })
+      await render()
+      expect(container.querySelector('.story-review')?.textContent).toContain('预览已完成')
+      expect(container.querySelector('[title="在 Tab 中播放成片"]')).toBeNull()
+      await click('.story-review [aria-expanded]')
+      expect(container.querySelector('.story-review-list')?.textContent).toContain('之后有手动修改')
+    })
+
     it.each(['promotion', 'AI cut', 'legacy shift', 'no label', 'no id'])(
       'does not attach historical output after %s',
       async (mode) => {

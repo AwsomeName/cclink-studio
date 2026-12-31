@@ -187,3 +187,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0107 项目每日汇报线](0107-project-daily-reporting-pipeline.md) accepted（2026-12-30）。各主机就地采编并推送至私有仓库。
 - [0108 随项目运行的本地 Node 服务](0108-local-backend-hosting.md) accepted（2026-12-31）。
 - [0109 我的公司的固定产品与托管服务](0109-company-products.md) accepted（2026-12-31）。
+- [0110 能力直接处理项目文件，跟踪和验收归交办](0110-file-based-capabilities.md) accepted（2026-12-31 用户确认方案与第 1 期原型）。取代 0035 的短工作部分，修订 0097 和 0103 的旧文件兼容约定。第 0 期保留现有用户流程。

@@ -1,6 +1,6 @@
 import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { WorkCleanupDialog } from '../../features/running-work/WorkCleanupDialog'
-import { usePendingProjects } from '../../features/work-task/project-blockers'
+import { usePendingProjects } from '../../features/project-affair/project-blockers'
 import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {

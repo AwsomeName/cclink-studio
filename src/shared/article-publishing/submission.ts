@@ -4,7 +4,7 @@ import type { ArticlePublishingState } from './article-publishing-types'
 import type { WorkspaceRef } from '../workspace-ref'
 import { isMarkdownDocumentPath } from '../markdown-document'
 import { isLongtermPath } from '../work-task/longterm-task-file'
-import { isProjectAffairPath } from '../work-task/project-affair'
+import { isProjectAffairPath } from '../project-affair/project-affair'
 import { isWorkTaskPath } from '../work-task/work-task-file'
 
 export const submissionPlatforms = [

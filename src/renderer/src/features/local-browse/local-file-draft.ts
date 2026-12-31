@@ -1,5 +1,5 @@
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { workTaskTitleFromPath } from '../work-task/work-task-actions'
+import { workTaskTitleFromPath } from '../task-tabs/task-actions'
 import { getFileIcon } from '../../components/sidebar/file-tree-icons'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { fileExtension, fileFormat } from '@shared/file-types'

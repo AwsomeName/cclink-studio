@@ -1,3 +1,4 @@
+import { WritingSidebar } from '../../features/writing/WritingSidebar'
 import { DashboardPanel } from '../../features/company-workspace/DashboardPanel'
 import { FrontendSidebar, BackendSidebar } from '../../features/hosting/HostingSidebar'
 import { promotionPanel } from '../../features/promotion/promotion-stages'
@@ -6,8 +7,8 @@ import {
   useActiveLocalRoot,
   useTerminalReason,
 } from '../../features/workspace-open/project-tools'
-import { ProductAssembly } from '../../features/work-task/ProductAssembly'
-import { StepPicker } from '../../features/work-task/StepEntry'
+import { ProductAssembly } from '../../features/cad/product-design/ProductAssembly'
+import { StepPicker } from '../../features/cad/product-design/StepEntry'
 import {
   useUIStore,
   useTabStore,
@@ -55,7 +56,7 @@ import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledT
 import { CapabilitySidebar } from '../../features/custom-capability/CapabilitySidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { BotSupervisorSidebar } from '../../features/bot-supervisor/BotSupervisorSidebar'
-import { ProjectAffairSidebar } from '../../features/work-task/ProjectAffairSidebar'
+import { ProjectAffairSidebar } from '../../features/project-affair/ProjectAffairSidebar'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { useBrowserHistory } from '../../features/browser/use-browser-history'
@@ -166,6 +167,12 @@ export function Sidebar(): React.ReactElement {
   // 能力 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
   // library its existing service owns below. Remote projects keep the plain tool view.
   const workMode = activeWorkspaceRef.kind === 'local' ? workModeForPanel(activePanel) : null
+  if (workMode?.panel === 'writing' && workspacePath)
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <WritingSidebar key={workspacePath} root={workspacePath} />
+      </div>
+    )
   if (
     workMode?.panel === 'video-creation' &&
     activeWorkspaceRef.kind === 'local' &&
@@ -650,7 +657,11 @@ function WorkModeLibrary({
       return (
         <div className="work-mode-library-empty">
           {workspacePath && (
-            <ProductAssembly key={'assembly:' + workspacePath} root={workspacePath} />
+            <ProductAssembly
+              documents={window.cclinkStudio.workTask}
+              key={'assembly:' + workspacePath}
+              root={workspacePath}
+            />
           )}
           {workspacePath && <StepPicker key={workspacePath} root={workspacePath} />}
           <p>从描述新建简单直壁外壳</p>

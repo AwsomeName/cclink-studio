@@ -1,3 +1,5 @@
+import { designAction } from '../cad/speaker-fit'
+import { bind, one } from './task-parsers'
 import { companyGitPolicy } from '../company-workspace/company-git'
 import { backgroundWorkRequest } from '../background-work'
 import { fixedSpaceRoles } from '../fixed-spaces'
@@ -604,6 +606,7 @@ export const hardwareIpcContracts = {
 } as const
 
 export const cadIpcContracts = {
+  designStep: bind(cadIpc.designStep, (args) => one(args, designAction)),
   getBackendStatus: bindLegacyNoArgs(cadIpc.getBackendStatus),
   getModelSupport: bindIpcParser(cadIpc.getModelSupport, (args) =>
     ipcArgs(cadPathSchema.parse(args[0])),

@@ -1,3 +1,7 @@
+import { readVideoProjectId } from '../../media-production/video-project-file'
+import { useUIStore } from '../../../stores/ui-store'
+import { isManuscript } from '../../writing/documents'
+import { openWriting } from '../../writing/open-writing'
 import { confirmTrashDrafts } from '../../../utils/confirm-trash-drafts'
 import { openVideo } from '../../media-production/video-navigation'
 import { suggestWorkFor } from '../../work-task/work-modes'
@@ -22,7 +26,7 @@ import { captureWorkbenchIntent } from '../../../utils/workbench-intent'
 import { useScheduledTaskStore } from '../../scheduled-tasks/scheduled-task-store'
 import { fileTaskTab, isTaskArchive } from '../../scheduled-tasks/file-task'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
-import { openNewWorkTaskForm, projectRelativePath } from '../../work-task/work-task-actions'
+import { openNewWorkTaskForm, projectRelativePath } from '../../task-tabs/task-actions'
 import { localResourceActions } from './tab-conversation-actions'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { usesMarkdownResources } from '@shared/markdown-paths'
@@ -113,19 +117,6 @@ function treeContainsPath(
   return nodes.some(
     (node) => node.path === path || (node.children ? treeContainsPath(node.children, path) : false),
   )
-}
-
-/** The id in a folder's video-project.json, or null when it is not a video project. */
-async function readVideoProjectId(directory: string): Promise<string | null> {
-  try {
-    const file = await window.cclinkStudio.fs.readFile(
-      `${directory.replace(/\/+$/, '')}/video-project.json`,
-    )
-    const value = JSON.parse(file.content) as { id?: unknown }
-    return typeof value.id === 'string' ? value.id : null
-  } catch {
-    return null
-  }
 }
 
 function parentPath(path: string): string {
@@ -348,6 +339,14 @@ export function createFileContextCommands(): Command[] {
     {
       id: 'fileTree.startShortWork',
       label: '对它使用能力',
+      contextLabel: (context) => {
+        const t = context && fileTarget(context)
+        return t?.fileType === 'file' && isManuscript(t.path)
+          ? '用写作能力打开'
+          : t?.name === 'video-project.json'
+            ? '用视频创作打开'
+            : '对它使用能力'
+      },
       contextOnly: true,
       category: '文件',
       visible: (context) => {
@@ -360,8 +359,16 @@ export function createFileContextCommands(): Command[] {
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
         if (!relative) throw new Error('只能对当前项目里的文件使用能力')
+        if (target.fileType === 'file' && isManuscript(target.path))
+          return openWriting(target.workspaceKey!, target.path)
+        if (target.fileType === 'file' && target.name === 'video-project.json') {
+          const id = await readVideoProjectId(target.path.slice(0, -'/video-project.json'.length))
+          if (!id) throw Error('视频工程文件无效')
+          await openVideo(target.workspaceKey!, { id, title: target.name })
+          return
+        }
         if (target.fileType === 'file' && /\.ste?p$/i.test(target.path)) {
-          const { startStepDesign } = await import('../../work-task/StepEntry')
+          const { startStepDesign } = await import('../../cad/product-design/StepEntry')
           return startStepDesign(target.path)
         }
         // A folder with model.step is a part to edit in place.
@@ -388,6 +395,15 @@ export function createFileContextCommands(): Command[] {
           isVideo,
           children,
         })
+        if (suggestion.mode === 'ai-video') {
+          const id = await readVideoProjectId(target.path)
+          if (id) await openVideo(target.workspaceKey!, { id, title: target.name })
+          return
+        }
+        if (suggestion.mode === 'writing') {
+          useUIStore.getState().showPanel('writing')
+          return
+        }
         openNewWorkTaskForm(suggestion.resources, suggestion.mode)
       },
     },

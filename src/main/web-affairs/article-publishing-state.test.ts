@@ -289,10 +289,10 @@ describe('article publishing persistent state', () => {
   )
 
   it('refuses any publish action while a short-work task holds publishing at the draft', async () => {
-    const created = await createStartedTask(directory, sourcePath, imagePath)
+    const created = await createStartedTask(directory, sourcePath, imagePath, true)
     const internal = Reflect.get(created.service, 'snapshot') as WebAffairSnapshot
     const state = internal.affairs.find((a) => a.id === created.affairId)!.articlePublishing!
-    state.publishHold = { heldAt: '2026-12-01T00:00:00Z' }
+    expect(state.publishHold?.heldAt).toBeTruthy()
     state.execution.currentStepId = 'publish'
     state.assets = state.assets.map((asset) => ({ ...asset, status: 'uploaded' }))
     const result = await created.service.reserveArticlePublishingSideEffect(
@@ -5424,8 +5424,13 @@ describe('article publishing persistent state', () => {
   })
 })
 
-async function createStartedTask(directory: string, sourcePath: string, imagePath: string) {
-  const created = await createDraftTask(directory, sourcePath, imagePath)
+async function createStartedTask(
+  directory: string,
+  sourcePath: string,
+  imagePath: string,
+  holdPublish?: true,
+) {
+  const created = await createDraftTask(directory, sourcePath, imagePath, undefined, holdPublish)
   const started = await created.service.startAttempt(
     {
       workspaceRef: { kind: 'local', path: directory },
@@ -5848,6 +5853,7 @@ async function createDraftTask(
   sourcePath: string,
   imagePath: string,
   existing?: { service: WebAffairService; accountId: string },
+  holdPublish?: true,
 ) {
   const service = existing?.service ?? createService(directory)
   if (!existing) await service.load()
@@ -5878,6 +5884,7 @@ async function createDraftTask(
   const created = await service.createArticlePublishingAffair(
     {
       preview,
+      holdPublish,
       accountId: existing?.accountId ?? ACCOUNT_ID,
       fields: { title: 'Article', summary: 'summary', tags: [], category: '' },
       workspaceRef: { kind: 'local', path: directory },

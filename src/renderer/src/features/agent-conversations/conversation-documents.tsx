@@ -4,7 +4,11 @@ import type { AgentMessage } from '../../types'
 export type Documents = Map<string, string[]>
 export const ConversationDocuments = createContext<Documents | undefined>(undefined)
 
-export function documentsForReply(message: AgentMessage, history: AgentMessage[] = []): Documents {
+export function documentsForReply(
+  message: AgentMessage,
+  history: AgentMessage[] = [],
+  writesOnly = false,
+): Documents {
   const documents: Documents = new Map()
   function add(path: unknown, body?: unknown) {
     if (typeof path !== 'string' || !/\.[\w+-]{1,18}$/u.test(path) || /[\x00-\x1f\x7f]/u.test(path))
@@ -28,9 +32,10 @@ export function documentsForReply(message: AgentMessage, history: AgentMessage[]
   }
   const success = new Set<string>()
   for (const item of turn) {
-    for (const resource of item.resources ?? []) {
-      if (resource.kind === 'file' || resource.kind === 'file-range') add(resource.ref.path)
-    }
+    if (!writesOnly)
+      for (const resource of item.resources ?? []) {
+        if (resource.kind === 'file' || resource.kind === 'file-range') add(resource.ref.path)
+      }
     for (const block of item.content)
       if (!item.isStreaming && block.type === 'tool_result' && !block.is_error)
         success.add(block.tool_use_id)
@@ -39,6 +44,7 @@ export function documentsForReply(message: AgentMessage, history: AgentMessage[]
     for (const block of item.content) {
       if (block.type !== 'tool_use' || !success.has(block.id)) continue
       const { name, input } = block
+      if (writesOnly && /read/i.test(name)) continue
       if (
         /^(?:mcp__cclink_studio__)?(?:editor_(?:write|read|save)|fs_(?:read|write)_file|Read|Write|Edit)$/u.test(
           name,

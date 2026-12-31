@@ -119,14 +119,14 @@ describe('PublishingTaskFollower', () => {
     await expect(access(() => tasks.create({ ...input, mode: 'publishing' }))).rejects.toThrow(
       '已停止新建',
     )
-    const created = await access(() => tasks.create({ ...input, mode: 'writing' }))
+    const created = await access(() => tasks.create({ ...input, mode: 'board-check' }))
     await expect(
       access(() =>
         tasks.updateProperties(created.path, root, created.hash, { mode: 'publishing' }),
       ),
     ).rejects.toThrow('已停止新建')
     const original = await readFile(created.path, 'utf8')
-    await writeFile(created.path, original.replace('mode: writing', 'mode: publishing'))
+    await writeFile(created.path, original.replace('mode: board-check', 'mode: publishing'))
     const task = await access(() => tasks.read(created.path, root))
     expect(task.document?.properties.mode).toBe('publishing')
     let current = affair({ status: 'running', currentStepId: 'save-draft' })

@@ -1,4 +1,6 @@
 import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
+import { isCodexHostAttachmentPath } from '@shared/codexhost-workspace'
+import type { RemoteWorkspaceTransport } from '@shared/workspace-ref'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import type {
   AgentConversationContinuity,
@@ -543,11 +545,21 @@ export function messageResources<T extends Reference>(items: T[]) {
     .reverse()
 }
 
+/** A copy Studio placed on the remote computer, not a file of the remote project. */
+export const isHostAttachment = (
+  { kind, ref }: Pick<Reference, 'kind' | 'ref'>,
+  transport: RemoteWorkspaceTransport,
+) =>
+  transport === 'codexhost' &&
+  kind === 'file' &&
+  !!ref.workspaceKey &&
+  isCodexHostAttachmentPath(ref.path)
+
 export function referenceLimit(
   value: string,
   mounted: AgentMountedResource[],
   workspace?: string | null,
-  remote = false,
+  remote?: RemoteWorkspaceTransport,
 ) {
   const { refs } = parseMessageParts(value)
   if (messageResources([...mounted, ...refs]).length > MAX_CONTEXT_RESOURCES)
@@ -563,6 +575,7 @@ export function referenceLimit(
       return '此选区属于其他工作空间'
     if (
       remote &&
+      !isHostAttachment(item, remote) &&
       ((r.path && (/^(?:[\\/]|[a-z]:)/i.test(r.path) || r.path.split(/[\\/]/).includes('..'))) ||
         !['terminal', 'file-range'].includes(item.kind))
     )
@@ -591,10 +604,10 @@ export function remoteReferenceError(
   value: string,
   mounted: AgentMountedResource[],
   key: string,
-  transport: string,
+  transport: RemoteWorkspaceTransport,
 ) {
   const { refs } = parseMessageParts(value)
-  const reason = referenceLimit(value, mounted, key, true)
+  const reason = referenceLimit(value, mounted, key, transport)
   if (reason) return reason
   const terminals = new Set(
     [...mounted, ...refs]

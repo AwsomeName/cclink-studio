@@ -58,6 +58,8 @@ import {
 } from './project-conversations'
 
 function kindOf(tab?: Tab) {
+  if (tab?.type === 'editor' && tab.manuscriptId && tab.workspaceRef?.kind === 'local')
+    return '写作'
   if (tab?.type === 'promotion' && tab.promotionStage === 'assets') return '素材库'
   if (tab?.type === 'promotion' && tab.writing) return '稿件'
   if (
@@ -192,7 +194,7 @@ export function useBoundTabNavigation(tab?: Tab, hosting?: string) {
     const state = useAgentStore.getState()
     const selected = selectedProjectConversation(state, workspace, undefined)
     if (kind) {
-      if (hosting || kind === '视频工程') showBoundChat()
+      if (hosting || kind === '视频工程' || kind === '写作') showBoundChat()
       return
     }
     if (
@@ -257,6 +259,7 @@ export function useBoundProjectId(
 }
 const restoring = new Map<string, Promise<void>>()
 interface Options {
+  manuscript?: string
   ref?: WorkspaceRef
   tabId: string
   folder?: string
@@ -281,6 +284,7 @@ export function useBoundTabAgent({
   video,
   assets,
   hosting,
+  manuscript,
   contextHeader,
   pending,
 }: Options) {
@@ -366,6 +370,7 @@ export function useBoundTabAgent({
       hosting,
       assets,
       contextHeader,
+      manuscript,
       retry: () => {
         if (current()) {
           if (error) reload?.()
@@ -573,7 +578,10 @@ export function useBoundTabAgent({
         await pending
       }
       if (!current() || interrupted.current) return
-      if ((!chat || video || assets) && useAgentStore.getState().conversations[id]?.title !== title)
+      if (
+        (!chat || video || assets || manuscript) &&
+        useAgentStore.getState().conversations[id]?.title !== title
+      )
         agent.renameConversation(id, title)
       if (!current() || interrupted.current) return
       if (!selectProjectConversation(ref, undefined, id)) throw Error('未能恢复专属会话')
@@ -607,6 +615,7 @@ export function useBoundTabAgent({
     assets,
     hosting,
     contextHeader,
+    manuscript,
     pending,
     attempt,
   ])
@@ -657,6 +666,15 @@ function claimBoundPanel(
     return (standard) => (
       <div className="bound-video-agent">
         <Header />
+        {standard}
+      </div>
+    )
+  if (bound.manuscript)
+    return (standard) => (
+      <div className="bound-video-agent">
+        <div className="bound-video-title" title={bound.manuscript}>
+          写作专属会话 · {bound.manuscript?.split('/').pop()}
+        </div>
         {standard}
       </div>
     )

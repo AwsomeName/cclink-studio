@@ -150,6 +150,38 @@ describe('MediaRenderService', () => {
     expect(calls.some((args) => args.includes('-filter_complex'))).toBe(true)
   })
 
+  it('persists the storyboard comparison and distinguishes a missing runtime from a render error', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cclink-review-runtime-'))
+    try {
+      const project = createProject(root, join(root, 'image.png'))
+      const projects = projectService(project)
+      projects.notifyChanged = () => {}
+      const deps = {
+        now: Date.now,
+        run: async () => {
+          throw Error('unavailable')
+        },
+      }
+      const service = new MediaRenderService(projects, deps)
+      await service.storyTurns.retry(project, {
+        revision: 1,
+        manual: false,
+        runId: 'turn',
+        changes: [{ sceneId: SCENE_ID, index: 0, title: '标题', parts: ['字幕变化'] }],
+      })
+      service.dispose()
+      project.scenes[0].subtitle = '后来改过'
+      const next = new MediaRenderService(projects, deps)
+      const result = await next.listTasks(root, project.id)
+      expect(result.tasks).toMatchObject([
+        { status: 'failed', runtimeUnavailable: true, review: { manual: true, runId: 'turn' } },
+      ])
+      next.dispose()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('degrades without blocking the project when a compatible runtime is absent', async () => {
     const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-render-missing-'))
     const project = createProject(workspacePath, join(workspacePath, 'missing.png'))

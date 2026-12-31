@@ -10,6 +10,7 @@ import { classifyPaste, hasClipboardFiles } from '../../features/local-browse/pa
 import {
   attachLocalEntry,
   attachLocalFiles,
+  type AttachFilesResult,
 } from '../../features/context-actions/domains/tab-conversation-actions'
 import { fileFormat } from '@shared/file-types'
 import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
@@ -100,6 +101,13 @@ type InputFacts = Pick<
   reviewConversationId?: string
   /** Only a local composer can mount a path. Other destinations require image confirmation. */
   localAttachmentConversationId?: string
+  /** A remote composer that can receive copies of local files. */
+  attachRemoteFiles?: (
+    paths: string[],
+    imageNames: string[],
+    current: () => boolean,
+    onProgress: (label: string) => void,
+  ) => Promise<AttachFilesResult>
   followUp?: {
     target: FollowUpTarget
     unavailable: Parameters<typeof followUpButtons>[1]
@@ -422,22 +430,28 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     preparation.add(files)
   }
   const localId = !input.reply ? input.localAttachmentConversationId : undefined
+  const attachFiles: InputFacts['attachRemoteFiles'] = input.reply
+    ? undefined
+    : localId
+      ? (paths, names, current) => attachLocalFiles(paths, localId, names, current)
+      : input.attachRemoteFiles
   const batch = useRef<symbol | null>(null)
   const [addingFiles, setAddingFiles] = useState(false)
-  useEffect(() => {
+  const [attachProgress, setAttachProgress] = useState<string | null>(null)
+  useLayoutEffect(() => {
     setAddingFiles(false)
+    setAttachProgress(null)
     return () => {
       batch.current = null
     }
-  }, [localId, timelineKey])
-  const addFiles = async (entries: File[]) => {
-    const { files, paths, errors } = classifyPaste(entries, (file) =>
-      window.cclinkStudio.fs.pathForFile(file),
-    )
+  }, [localId, timelineKey, input.draftKey, input.reply, workspaceKey])
+  const addFiles = (entries: File[]) =>
+    addEntries(classifyPaste(entries, (file) => window.cclinkStudio.fs.pathForFile(file)))
+  const addEntries = async ({ files, paths, errors }: ReturnType<typeof classifyPaste>) => {
     const notify = (message: string) => useToastStore.getState().show(message, 'warning')
-    if (paths.length && !localId)
+    if (paths.length && !attachFiles)
       errors.push('此会话不支持附加本机文件，已跳过 ' + paths.length + ' 个文件')
-    if (paths.length && localId) {
+    if (paths.length && attachFiles) {
       if (batch.current) {
         notify('正在核对附件，请稍后再试')
         return
@@ -446,11 +460,13 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       batch.current = key
       setAddingFiles(true)
       try {
-        const result = await attachLocalFiles(
+        const result = await attachFiles(
           paths,
-          localId,
           files.map((f) => f.name),
           () => batch.current === key,
+          (label) => {
+            if (batch.current === key) setAttachProgress(label)
+          },
         )
         if (result.cancelled || batch.current !== key) return
         errors.push(...result.errors)
@@ -461,6 +477,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         if (batch.current === key) {
           batch.current = null
           setAddingFiles(false)
+          setAttachProgress(null)
         }
       }
     }
@@ -468,6 +485,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     if (errors.length) notify(errors.join('、'))
   }
   const presentation = composerPresentation(input, steerKey, preparation)
+  const canSubmit = presentation.canSubmit && !addingFiles
   const submit = usePreparedImageSend(
     preparation,
     images,
@@ -478,7 +496,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         input.imageContext?.(),
         input.queue?.pauseReason,
       ]),
-    presentation.canSubmit,
+    canSubmit,
     input.onSubmit,
   )
   const working = input.running && status.tone !== 'connecting' && status.tone !== 'unavailable'
@@ -545,7 +563,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       loading: presentation.submitting,
       onAddImages: images ? addImages : undefined,
       activeTabCapture,
-      onAddFiles: localId ? addFiles : undefined,
+      onAddFiles: attachFiles ? addFiles : undefined,
       imageDisabledReason,
     },
     textareaRef,
@@ -575,7 +593,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           onRestore: input.disabled ? undefined : (id) => removeText(id, true),
         }
       : undefined,
-    canSubmit: presentation.canSubmit && !preparation.send && !addingFiles,
+    canSubmit: canSubmit && !preparation.send,
     submitLabel: preparation.send ? '等待处理' : presentation.submitLabel,
     onSubmit: submit,
     disabled: input.disabled,
@@ -583,7 +601,8 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     onStop: stopCapability.state === 'enabled' ? input.onStop : undefined,
     stopCapability,
     queue: queuePresentation(input, preparation.busy),
-    uploadProgress: input.uploadProgress,
+    uploadProgress:
+      input.uploadProgress ?? (attachProgress ? { label: attachProgress } : undefined),
     enhancements: images
       ? {
           ...input.enhancements,
@@ -629,9 +648,9 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         event.preventDefault()
         const attach = async () => {
           if (fileFormat(path) !== 'image') {
-            if (!input.localAttachmentConversationId)
-              throw Error('此会话仅支持拖入图片，请通过附件入口上传其他文件')
-            return attachLocalEntry(path, input.localAttachmentConversationId)
+            if (input.localAttachmentConversationId)
+              return attachLocalEntry(path, input.localAttachmentConversationId)
+            return addEntries({ files: [], paths: [path], errors: [] })
           }
           if (imageDisabledReason || !images)
             throw Error(imageDisabledReason || '当前会话不支持图片')

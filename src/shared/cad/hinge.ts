@@ -1,6 +1,6 @@
 import type { CableReport } from './hinge-cable'
 import { z } from 'zod'
-import { workTaskResourcePath } from '../work-task/work-task-file'
+import { projectResourcePath } from '../project-resource-path'
 const coord = z.number().min(-10000).max(10000)
 const point = z.tuple([coord, coord, coord])
 const size = z.number().min(0.01).max(500)
@@ -21,7 +21,7 @@ export type Cable = z.infer<typeof cableSpec>
 export const hingeSpec = z
   .strictObject({
     cable: cableSpec.optional(),
-    path: workTaskResourcePath.refine((p) => /\.ste?p$/i.test(p)),
+    path: projectResourcePath.refine((p) => /\.ste?p$/i.test(p)),
     from: point,
     to: point,
     angle: z

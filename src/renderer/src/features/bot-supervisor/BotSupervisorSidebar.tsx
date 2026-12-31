@@ -12,7 +12,7 @@ import { badge, goal, ledger, useSupervisor } from './use-bot-supervisor'
 
 import { openAgentFileTab } from '../../stores/tab-store'
 import { fileTabDraft } from '../local-browse/local-file-draft'
-import { openWorkTaskTab } from '../work-task/work-task-actions'
+import { openWorkTaskTab } from '../task-tabs/task-actions'
 
 function showProjectFile(panel: 'files' | 'handoffs') {
   const ui = useUIStore.getState()

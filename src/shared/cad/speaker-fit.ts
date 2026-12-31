@@ -4,7 +4,7 @@ import { outerForm, type FormCurves, type OuterForm, type FormPreview } from './
 import { benchScope, benchData, trialFile, type BenchScope } from './cable-bench'
 import { hingeSpec, type Hinge, type MotionReport } from './hinge'
 import { z } from 'zod'
-import { stepAssembly, type AssemblyInstance } from '../work-task/work-task-file'
+import { stepAssembly, type AssemblyInstance } from './product-design/assembly'
 const absolutePathSchema = z
   .string()
   .max(32768)

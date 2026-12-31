@@ -63,6 +63,37 @@ it('counts the whole UTF-8 message and restricts remote paths and workspace iden
     expect(remoteReferenceError(selection(path), [], 'key', 'codexhost')).toContain('工作空间')
 })
 
+it('accepts only Host attachment copies as whole remote files', () => {
+  const file = (path: string, kind: 'file' | 'folder' = 'file') =>
+    insertComposerReference(
+      '',
+      { kind, label: 'a.pdf', ref: { type: kind, path, workspaceKey: 'key' } },
+      { start: 0, end: 0 },
+    ).value
+  const folder = '/attachments/files/' + 'a'.repeat(64) + '/'
+  const home = '/Users/me/.codexhost/web'
+  for (const path of [
+    home + folder + '中文 a.pdf',
+    'C:\\Users\\me\\.codexhost\\web' + folder.replaceAll('/', '\\') + 'a.pdf',
+  ])
+    expect(remoteReferenceError(file(path), [], 'key', 'codexhost')).toBeUndefined()
+  for (const value of [
+    file('/etc/passwd'),
+    file('/Users/me' + folder + 'a.pdf'),
+    file(home + folder + '.'),
+    file(home + folder + 'a\nb.pdf'),
+    file('src/a'),
+    file(home + folder + 'x/y'),
+    file(home + '/../..' + folder + 'a.pdf'),
+    file(home + folder + 'a.pdf', 'folder'),
+  ])
+    expect(remoteReferenceError(value, [], 'key', 'codexhost')).toContain('工作空间')
+  expect(remoteReferenceError(file(home + folder + 'a'), [], 'key', 'cclink')).toContain('工作空间')
+  expect(remoteReferenceError(file(home + folder + 'a'), [], 'other', 'codexhost')).toContain(
+    '工作空间',
+  )
+})
+
 it.each(['browser', 'terminal', 'file', 'folder', 'data-source', 'android'] as const)(
   'deduplicates %s across mounts and inline anchors at the 20-item boundary',
   (kind) => {

@@ -1535,3 +1535,47 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+.story-review {
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-color);
+  padding: 5px 12px;
+  font-size: 12px;
+}
+.story-review > div:first-child {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.story-review > div:first-child span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.story-review button,
+.story-review-link {
+  color: var(--text-link, #66b4ee);
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 5px;
+}
+.story-review-list {
+  max-height: 190px;
+  overflow: auto;
+  padding-top: 6px;
+}
+.story-review-list button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  gap: 4px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.story-review button:hover,
+.story-review-link:hover {
+  background: var(--bg-hover);
+}
+.story-review-list strong {
+  color: #dfb267;
+}

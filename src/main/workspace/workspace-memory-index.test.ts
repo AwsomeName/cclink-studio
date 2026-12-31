@@ -1,4 +1,4 @@
-import { scanTaskFiles } from '../work-task/task-file-scan'
+import { scanWorkspaceFiles } from './scan-workspace-files'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { mkdir, mkdtemp, realpath, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -334,7 +334,7 @@ it.each([137, 5000, 5001, 7341, 12000])(
         ]
       })
       const options = { signal: abort.signal, prefetch }
-      const found = await scanTaskFiles(
+      const found = await scanWorkspaceFiles(
         files,
         '0',
         (name) => name.endsWith('.work.md'),
@@ -513,7 +513,7 @@ it.each(['limit', 'abort'])(
       }))
     })
     let outcome: number | string = 'pending'
-    const scan = scanTaskFiles(files, root, () => true, undefined, undefined, {
+    const scan = scanWorkspaceFiles(files, root, () => true, undefined, undefined, {
       signal: controller.signal,
       prefetch: true,
     }).then(

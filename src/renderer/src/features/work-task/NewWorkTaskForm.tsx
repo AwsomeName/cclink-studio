@@ -4,12 +4,16 @@ import { WORK_TASK_MODE_LABEL, type WorkTaskMode } from '@shared/work-task/work-
 import { useTabStore } from '../../stores'
 import { useToastStore } from '../../components/common/Toast'
 import type { Tab } from '../../types'
-import { openWorkTaskTab, startWorkTaskRun, type WorkTaskDraftResource } from './work-task-actions'
+import {
+  openWorkTaskTab,
+  startWorkTaskRun,
+  type WorkTaskDraftResource,
+} from '../task-tabs/task-actions'
 import { useWorkspaceStore } from '../../stores'
 import { creatableWorkModes, workModeForMode } from './work-modes'
 
 /** Modes that work in this build; the rest are listed but not yet selectable. */
-const READY_MODES = new Set<WorkTaskMode>(['writing', 'board-check', 'part-edit', 'ai-video'])
+const READY_MODES = new Set<WorkTaskMode>(['board-check', 'part-edit'])
 
 const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
   'board-check':
@@ -23,7 +27,7 @@ const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
  */
 export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   const initial = tab.workTaskDraft?.resources ?? []
-  const initialMode = tab.workTaskDraft?.mode ?? 'writing'
+  const initialMode = tab.workTaskDraft?.mode ?? 'board-check'
   const modeLocked = tab.workTaskDraft?.lockMode === true
   const entryLabel = workModeForMode(initialMode)?.label ?? WORK_TASK_MODE_LABEL[initialMode]
   const firstName =
@@ -32,11 +36,7 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
       .pop()
       ?.replace(/\.[^.]+$/, '') ?? ''
   const verb =
-    initialMode === 'board-check'
-      ? '检查'
-      : initialMode === 'part-edit' || initialMode === 'ai-video'
-        ? '修改'
-        : '整理'
+    initialMode === 'board-check' ? '检查' : initialMode === 'part-edit' ? '修改' : '整理'
   const [title, setTitle] = useState(firstName ? `${verb}${firstName}` : '')
   const [mode, setMode] = useState<WorkTaskMode>(initialMode)
   const [goal, setGoal] = useState(DEFAULT_GOAL[initialMode] ?? '')
@@ -49,6 +49,7 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const [error, setError] = useState<string | null>(null)
 
+  if (mode === 'writing' || mode === 'ai-video') return <p>请从左侧能力直接打开文稿或视频工程。</p>
   if (mode === 'custom') return <p>旧版自定义工作仅供查看</p>
   if (mode === 'publishing')
     return <p className="work-task-empty">已停止新建文章发布短工作。已有工作可从原文件打开。</p>
@@ -65,8 +66,6 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
     if (start && !goal.trim()) return setError('请写清楚要做什么')
     if (mode === 'part-edit' && cleaned.filter((item) => item.access === 'write').length !== 1)
       return setError('零件修改需要且只能有一个可写资源：要修改的零件目录（含 model.step）')
-    if (mode === 'ai-video' && cleaned.filter((item) => item.access === 'write').length !== 1)
-      return setError('AI 视频需要且只能有一个可写资源：视频工程文件夹（含 video-project.json）')
     if (start && !cleaned.some((item) => item.access === 'write'))
       return setError('至少要有一个可写资源，Agent 才能动手')
     const intent = captureWorkbenchIntent(workspaceRef)
@@ -147,9 +146,7 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           placeholder={
             mode === 'part-edit'
               ? '例如：右边加宽 5 mm，四个安装孔位置不变。'
-              : mode === 'ai-video'
-                ? '例如：续航那个镜头缩到 4 秒，字幕改短；其他镜头不动。'
-                : '例如：把需求说明整理成三段：背景、要求、验收。'
+              : '例如：检查生产资料是否齐全。'
           }
         />
       </label>

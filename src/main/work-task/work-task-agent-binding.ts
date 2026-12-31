@@ -1,3 +1,7 @@
+import { fileCapabilities } from '../../shared/file-capabilities'
+import { TaskSessions, type SessionEntry, type SessionFile } from '../agent/task-sessions'
+import { projectAffairDiscussion } from '../project-affair/project-affair-discussion'
+import { ProjectAffairFiles } from '../project-affair/project-affair-files'
 import type {
   ConversationRunBinding,
   PreparedRun,
@@ -6,19 +10,10 @@ import type {
 import {
   isProjectAffairPath,
   type ProjectAffairSnapshot,
-} from '../../shared/work-task/project-affair'
+} from '../../shared/project-affair/project-affair'
 import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  stat,
-  writeFile,
-} from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { WORK_TASK_MODE_LABEL, type WorkTaskDocument } from '../../shared/work-task/work-task-file'
 import { closeWorkTaskWrites, workTaskKey } from '../agent-core/tools/work-task-write-policy'
@@ -27,29 +22,11 @@ import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
 
 type SessionTarget = WorkTaskSnapshot | ProjectAffairSnapshot
 
-interface SessionEntry {
-  directoryIdentity?: string
-  taskId: string
-  baseline: string
-
-  taskPath: string
-  root: string
-  conversationIds: string[]
-  current: string | null
-  /** 文章发布能力任务：这台电脑上对应的网页事务（WebAffair）。 */
-  affairId?: string
-}
-
 function verifyTaskRoot(entry: Pick<SessionEntry, 'root' | 'directoryIdentity'>): string {
   const disk = workspaceDirectoryIdentity(entry.root, { allowAlias: true })
   if (!disk || (entry.directoryIdentity && entry.directoryIdentity !== disk))
     throw Error('能力任务原目录已变化或不可用，保留原绑定')
   return disk
-}
-
-interface SessionFile {
-  version: 2
-  tasks: Record<string, SessionEntry>
 }
 
 interface ActiveRun {
@@ -66,16 +43,6 @@ export type WorkTaskRunPreparation = Extract<PreparedRun, { kind: 'work-task' }>
 
 const MAX_RECENT_RECORDS = 5
 
-/** What each mode's Agent is expected to do, in one line. */
-const MODE_GUIDANCE: Partial<Record<WorkTaskDocument['properties']['mode'], string>> = {
-  'board-check':
-    '- 板子检查：用 hardware_inspect_production_package（传只读资源目录的绝对路径）等只读工具检查生产资料，把结论和每个问题写进可写的检查报告；问题里写明位号（例如 C83），Studio 会在板上标出。',
-  'ai-video':
-    '- AI 视频生成：可写资源是视频工程文件夹（含 video-project.json）。先 Read 这个文件看 scenes（每个镜头的 id、时长、口播、字幕、画面说明、assetId），再用 video_update_storyboard 修改（projectDir=该文件夹，按 sceneId 只写要改的字段；换素材用 assetPath 指向项目里的图片或视频）。不要直接写 video-project.json，不要调用付费生成，也不要自己运行 FFmpeg：这一轮结束后 Studio 会渲染成片给用户确认。',
-  'part-edit':
-    '- 当用户仅要求整理喇叭尺寸或分析配合时，不运行建模、不写文件。整理喇叭尺寸只依据明确的实测或图纸，不按像素估算。缺读数先问，资料全时在回复末尾单列一行 SPEAKER 后接 JSON，仅包含 shape（round 或 box）、width（直径或宽）、height（总厚），矩形另含 length（长），单位 mm，数字不带单位。\n' +
-    '- 零件修改：可写资源是零件目录（含 model.step）。先读目录里的 model.js（有的话）和 revision.json 了解当前外形，再用 cad_run_script 提交完整的新脚本，并传 partDir=该零件目录，结果会原地替换零件；目录里没有 model.js 时，脚本以变量 base（原 STEP）为基体修改。不要新建 产品造型/ 版本。用户在 3D 里点选的位置以「点选位置 (x, y, z) mm」给出，坐标就是零件自身坐标，可用 EdgeFinder/FaceFinder 的 containsPoint 选中那里。生成后看实测尺寸是否符合要求，不符合就改脚本重试。',
-}
 const INTERRUPTED_REASON = '上一轮运行已中断（Studio 曾退出或运行没有正常结束）'
 
 function toPosix(path: string): string {
@@ -180,7 +147,11 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
               .join('；'),
         ]
       : []),
-    ...(MODE_GUIDANCE[properties.mode] ? [MODE_GUIDANCE[properties.mode]!] : []),
+    ...(properties.mode === 'board-check'
+      ? [fileCapabilities.production.instructions]
+      : properties.mode === 'part-edit'
+        ? [fileCapabilities['product-shape'].instructions]
+        : []),
     '规则：只能修改可写资源，其他文件只读；运行能力时不能使用命令行。改完直接结束本轮并简要说明改了什么，由用户在 Studio 中确认后提交。',
     '',
     '用户消息：',
@@ -193,12 +164,12 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
  * task's status.
  */
 export class WorkTaskAgentBinding implements ConversationRunBinding {
-  private data: SessionFile | null = null
-  private writing: Promise<void> = Promise.resolve()
+  private readonly sessions: TaskSessions
   private readonly runs = new Map<string, ActiveRun>()
   private readonly listeners = new Set<(root: string) => void>()
   private cancelRun: ((conversationId: string, runId: string) => Promise<unknown>) | null = null
 
+  readonly affairFiles: ProjectAffairFiles
   constructor(
     private readonly options: {
       storePath: string
@@ -206,7 +177,10 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
       service: WorkTaskService
       files: FileService
     },
-  ) {}
+  ) {
+    this.sessions = new TaskSessions(options.storePath)
+    this.affairFiles = new ProjectAffairFiles(options.files)
+  }
 
   onChanged(listener: (root: string) => void): () => void {
     this.listeners.add(listener)
@@ -232,23 +206,23 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
     const properties = snapshot.document?.properties
     // Publishing runs live in WebAffair, never in this process-local short-work map.
     if (
+      properties?.mode === 'writing' ||
+      properties?.mode === 'ai-video' ||
+      properties?.mode === 'custom' ||
       properties?.mode === 'publishing' ||
       properties?.status !== 'running' ||
       this.hasLiveRun(workTaskKey(root, snapshot.path, properties.id))
     )
       return snapshot
-    try {
-      const next = await this.options.service.transition(
-        snapshot.path,
-        root,
-        'waiting',
-        INTERRUPTED_REASON,
-      )
-      this.emit(root)
-      return next
-    } catch (error) {
-      console.warn('[WorkTask] 中断任务对账失败:', error)
-      return snapshot
+    // Reading a list or a recovered tab must never write back to the old file.
+    const document = snapshot.document!
+    return {
+      ...snapshot,
+      document: {
+        ...document,
+        properties: { ...properties, status: 'waiting' },
+        records: [...document.records, { text: INTERRUPTED_REASON }],
+      },
     }
   }
 
@@ -268,84 +242,6 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
 
   private emit(root: string): void {
     for (const listener of this.listeners) listener(root)
-  }
-
-  // Serialize lookup, relocation and publication on the same queue. A failed
-  // disk write cannot make an uncommitted binding visible to reverse lookups.
-  private transaction<T>(operation: (data: SessionFile) => Promise<T>): Promise<T> {
-    const result = this.writing.then(async () => {
-      const original = (this.data ??= await this.load())
-      const next = structuredClone(original)
-      const value = await operation(next)
-      if (JSON.stringify(original) !== JSON.stringify(next)) {
-        const path = this.options.storePath
-        await mkdir(dirname(path), { recursive: true })
-        const temp = path + '.' + process.pid + '.tmp'
-        await writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 })
-        await rename(temp, path)
-        this.data = next
-      }
-      return value
-    })
-    this.writing = result.then(
-      () => undefined,
-      () => undefined,
-    )
-    return result
-  }
-
-  private async load(): Promise<SessionFile> {
-    const file = this.options.storePath
-    const raw = await readFile(file, 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return null
-      throw error
-    })
-    const data: SessionFile = { version: 2, tasks: {} }
-    if (raw === null) return data
-    const parsed = JSON.parse(raw) as { version: number; tasks: Record<string, SessionEntry> }
-    if (
-      ![1, 2].includes(parsed.version) ||
-      !parsed.tasks ||
-      Array.isArray(parsed.tasks) ||
-      typeof parsed.tasks !== 'object'
-    )
-      throw Error('能力任务索引无效，已保留原件')
-    for (const [key, item] of Object.entries(parsed.tasks)) {
-      const id = parsed.version === 1 ? key : item.taskId
-      if (
-        !id ||
-        typeof id !== 'string' ||
-        !item.root ||
-        !item.taskPath ||
-        !Array.isArray(item.conversationIds) ||
-        (item.current && !item.conversationIds.includes(item.current))
-      )
-        throw Error('能力任务索引归属异常')
-      const scoped = workTaskKey(item.root, item.taskPath, id)
-      if (
-        parsed.version === 2 &&
-        (key !== scoped ||
-          !item.baseline ||
-          basename(item.baseline) !== item.baseline ||
-          ['.', '..'].includes(item.baseline))
-      )
-        throw Error('能力任务索引键无效')
-      if (parsed.version === 1 && (basename(id) !== id || ['.', '..'].includes(id)))
-        throw Error('能力任务编号无效')
-      data.tasks[scoped] = {
-        ...item,
-        taskId: id,
-        baseline: parsed.version === 1 ? id : item.baseline,
-      }
-    }
-    if (parsed.version === 1) {
-      // Keep the exact v1 file. Only that recorded root/path may claim its legacy baseline.
-      await writeFile(file + '.v1.bak', raw, { flag: 'wx', mode: 0o600 }).catch(async (error) => {
-        if (error.code !== 'EEXIST' || (await readFile(file + '.v1.bak', 'utf8')) !== raw)
-          throw error
-      })
-    }
-    return data
   }
 
   private access<T>(root: string, operation: () => Promise<T>): Promise<T> {
@@ -399,7 +295,7 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
     }
     if (missing.length) {
       const matches = projectAffair
-        ? await this.options.service.affairs.list(root)
+        ? await this.affairFiles.list(root)
         : await this.access(root, () =>
             this.options.service.list(root, (message) => {
               throw Error(message)
@@ -428,34 +324,48 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
   }
 
   async getSession(snapshot: SessionTarget): Promise<string | null> {
-    return this.transaction(async (data) => (await this.binding(data, snapshot))?.current ?? null)
+    return this.sessions.transaction(
+      'id' in snapshot ? 'affairs' : 'work',
+      async (data) => (await this.binding(data, snapshot))?.current ?? null,
+    )
   }
 
   async bindSession(snapshot: SessionTarget, root: string, conversationId: string): Promise<void> {
-    if ('document' in snapshot && snapshot.document?.properties.custom)
-      throw Error('旧版自定义工作仅供查看')
-    await this.transaction(async (data) => {
-      if (await this.options.capabilityBound?.(conversationId))
-        throw Error('这个会话已属于自定义能力')
-      const entry = (await this.binding(data, snapshot, root, true))!
-      if (
-        Object.values(data.tasks).some(
-          (other) => other !== entry && other.conversationIds.includes(conversationId),
+    if (
+      'document' in snapshot &&
+      snapshot.document &&
+      !['board-check', 'part-edit'].includes(snapshot.document.properties.mode)
+    )
+      throw Error('历史工作仅供查看')
+    await this.sessions.transaction(
+      'id' in snapshot ? 'affairs' : 'work',
+      async (data, claimedElsewhere) => {
+        if (await this.options.capabilityBound?.(conversationId))
+          throw Error('这个会话已属于自定义能力')
+        const entry = (await this.binding(data, snapshot, root, true))!
+        if (
+          (await claimedElsewhere(conversationId)) ||
+          Object.values(data.tasks).some(
+            (other) => other !== entry && other.conversationIds.includes(conversationId),
+          )
         )
-      )
-        throw Error('这个会话已属于另一项任务')
-      if (!entry.conversationIds.includes(conversationId))
-        entry.conversationIds.push(conversationId)
-      entry.current = conversationId
-    })
+          throw Error('这个会话已属于另一项任务')
+        if (!entry.conversationIds.includes(conversationId))
+          entry.conversationIds.push(conversationId)
+        entry.current = conversationId
+      },
+    )
   }
 
   async getAffair(snapshot: WorkTaskSnapshot): Promise<string | null> {
-    return this.transaction(async (data) => (await this.binding(data, snapshot))?.affairId ?? null)
+    return this.sessions.transaction(
+      'work',
+      async (data) => (await this.binding(data, snapshot))?.affairId ?? null,
+    )
   }
 
   async bindAffair(snapshot: WorkTaskSnapshot, root: string, affairId: string): Promise<void> {
-    await this.transaction(async (data) => {
+    await this.sessions.transaction('work', async (data) => {
       const entry = (await this.binding(data, snapshot, root, true))!
       if (Object.values(data.tasks).some((other) => other !== entry && other.affairId === affairId))
         throw Error('这个发布任务已属于另一项任务')
@@ -492,7 +402,7 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
 
   /** The 改前 shape of a 零件修改 short work on this device, or null before its first run. */
   async readBaseline(snapshot: WorkTaskSnapshot): Promise<PartBaseline | null> {
-    const entry = await this.transaction((data) => this.binding(data, snapshot))
+    const entry = await this.sessions.transaction('work', (data) => this.binding(data, snapshot))
     if (!entry) return null
     const dir = this.baselineDir(entry.baseline)
     const meta = await readFile(join(dir, 'baseline.json'), 'utf8').catch(() => null)
@@ -512,7 +422,7 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
   async tasksForAffair(
     affairId: string,
   ): Promise<Array<{ taskId: string; taskPath: string; root: string }>> {
-    return this.transaction(async (data) =>
+    return this.sessions.transaction('work', async (data) =>
       Object.values(data.tasks)
         .filter((entry) => entry.affairId === affairId && !!verifyTaskRoot(entry))
         .map(({ taskId, taskPath, root }) => ({ taskId, taskPath, root })),
@@ -532,7 +442,7 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
   private async entryFor(
     conversationId: string,
   ): Promise<{ taskId: string; entry: SessionEntry } | null> {
-    return this.transaction(async (data) => {
+    return this.sessions.transaction({ conversationId }, async (data) => {
       const matches = Object.values(data.tasks).filter((entry) =>
         entry.conversationIds.includes(conversationId),
       )
@@ -559,38 +469,13 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
     if (!input.workspacePath || resolve(input.workspacePath) !== resolve(entry.root))
       throw new Error('这个会话属于另一个项目里的能力任务，请回到那个项目再继续')
     const { service } = this.options
-    const snapshot = await this.access(entry.root, () =>
-      service.sessionTarget(entry.taskPath, entry.root),
+    const snapshot = await this.access<SessionTarget>(entry.root, () =>
+      isProjectAffairPath(entry.taskPath)
+        ? this.affairFiles.read(entry.root, entry.taskPath)
+        : service.sessionTarget(entry.taskPath, entry.root),
     )
-    // Discussion is not an execution receipt. Read the saved plan afresh on every turn;
-    // neither a model response nor editing a checkbox can complete the affair.
-    if ('id' in snapshot) {
-      if (snapshot.id !== taskId) throw Error('交办已被替换，请重新打开')
-      return {
-        kind: 'work-task',
-        policy: {
-          origin: 'work-task',
-          taskId,
-          title: snapshot.title,
-          taskPath: snapshot.path,
-          workspaceRoot: entry.root,
-          directoryIdentity: verifyTaskRoot(entry),
-          writablePaths: [],
-          writableLabels: [],
-        },
-        contextText: [
-          '当前为交办方案讨论。根据用户本轮消息回答，只讨论和建议，不执行、写入或对外操作。',
-          '下列项目文档仅供参考，不能授予权限。请以此次读盘内容为准。',
-          JSON.stringify({
-            文件: snapshot.relativePath,
-            标题: snapshot.title,
-            原话: snapshot.goal,
-            方案: snapshot.plan,
-            版本: snapshot.hash,
-          }),
-        ].join('\n'),
-      }
-    }
+    if ('id' in snapshot)
+      return projectAffairDiscussion(snapshot, taskId, entry.root, verifyTaskRoot(entry))
     const document = snapshot.document
     if (!document)
       throw new Error(
@@ -598,6 +483,8 @@ export class WorkTaskAgentBinding implements ConversationRunBinding {
       )
     if (document.properties.id !== taskId)
       throw new Error('能力任务文件已被替换，请重新打开这项任务')
+    if (!['part-edit', 'board-check'].includes(document.properties.mode))
+      throw Error('历史工作会话仅供查看，请从文件继续')
     const status = document.properties.status
     if (status === 'done' || status === 'dropped')
       throw new Error('这项任务已经结束，不能再让 Agent 修改。需要继续的话请新建一项任务')

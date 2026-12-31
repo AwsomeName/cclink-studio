@@ -52,6 +52,13 @@ export async function openFileTreeNode(node: FileTreeNode, workspacePath: string
   if (node.type !== 'file' || node.symbolicLink?.error || !workspacePath) return
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   if (ref.kind !== 'local' || ref.path !== workspacePath) return
+  const state = useTabStore.getState()
+  if (state.tabs.some((t) => t.filePath === node.path && t.manuscriptId))
+    useTabStore.setState({
+      tabs: state.tabs.map((t) =>
+        t.filePath === node.path ? { ...t, manuscriptId: undefined, manuscriptGoal: undefined } : t,
+      ),
+    })
   return openLocalFile(node.path, { workspaceOnly: !!node.symbolicLink })
 }
 

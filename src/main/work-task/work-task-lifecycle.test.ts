@@ -1,3 +1,6 @@
+import { cadIpcContracts } from '../../shared/ipc/workbench-contract'
+import { projectAffairIpcContracts } from '../../shared/ipc/project-affair-contract'
+import { ProjectAffairHarness } from '../project-affair/project-affair-harness'
 import { expect, it, vi } from 'vitest'
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
@@ -10,7 +13,7 @@ import { ServiceRegistry } from '../runtime/service-registry'
 import { PublishingTaskFollower } from './publishing-task-follower'
 import { WorkTaskAgentBinding } from './work-task-agent-binding'
 import { WorkTaskService } from './work-task-service'
-import { registerWorkTaskIpc } from './work-task-ipc'
+import { registerTaskIpc } from '../runtime/task-ipc'
 
 const channels = vi.hoisted(() => new Map<string, (event: unknown) => unknown>())
 vi.mock('electron', () => ({
@@ -48,8 +51,10 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
   registry.register({
     name: 'work',
     start() {
-      stop = registerWorkTaskIpc({
+      stop = registerTaskIpc({
         guard,
+        notifyAffair: vi.fn(),
+        affairs: new ProjectAffairHarness(binding.affairFiles, '/unused', vi.fn(), vi.fn()),
         service,
         binding,
         fileService: files,
@@ -74,7 +79,11 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
     if (step) await registry.restartAll()
     expect([...channels.keys()].some((key) => key.includes('longterm'))).toBe(false)
     expect([...channels.keys()].sort()).toEqual(
-      Object.values(workTaskIpcContracts)
+      [
+        ...Object.values(workTaskIpcContracts),
+        ...Object.values(projectAffairIpcContracts),
+        cadIpcContracts.designStep,
+      ]
         .map((contract) => contract.channel)
         .sort(),
     )
@@ -85,10 +94,24 @@ it('releases subscriptions, handlers and local calls on rollback, two rebuilds a
     vi.spyOn(guard, 'assert').mockImplementation(() => {})
     const list = channels.get(workTaskIpcContracts.list.channel)!
     await expect(list({ sender: { id: 7 } })).resolves.toEqual({ success: true, data: [] })
+    if (step === 2) {
+      const path = '/project/old.work.md'
+      vi.spyOn(service, 'read').mockResolvedValue({
+        document: { properties: { mode: 'publishing' } },
+      } as never)
+      const transition = vi.spyOn(service, 'transition').mockResolvedValue({} as never)
+      const drop = channels.get(workTaskIpcContracts.transition.channel)! as (
+        ...args: unknown[]
+      ) => unknown
+      await expect(
+        drop({ sender: { id: 7 } }, { path, to: 'dropped', reason: '旧窗口' }),
+      ).resolves.toMatchObject({ success: false, error: expect.stringContaining('仅供查看') })
+      expect(transition).not.toHaveBeenCalled()
+    }
   }
   await registry.stopAll()
   await registry.stopAll()
   await checkStopped()
   binding.notifyChanged('/project')
-  expect(send).toHaveBeenCalledTimes(3)
+  expect(send).toHaveBeenCalledTimes(4)
 })

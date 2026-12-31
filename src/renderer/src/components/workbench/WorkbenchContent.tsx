@@ -1,3 +1,4 @@
+import { WritingEntry, WritingSession } from '../../features/writing/WritingSession'
 import { CompanyProductPage } from '../../features/company-workspace/CompanyProduct'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { backendPlatforms } from '@shared/backend-hosting'
@@ -412,6 +413,9 @@ export function WorkbenchContent({
                 tab={activeTab}
               />
             )}
+            {activeTab.type === 'editor' && activeTab.manuscriptId && (
+              <WritingSession key={activeTab.manuscriptRequest ?? activeTab.id} tab={activeTab} />
+            )}
             {activeTab.type === 'editor' &&
               (activeTab.filePath && contentPresentation(activeTab)?.selected === 'source' ? (
                 <SourceTextEditor
@@ -421,6 +425,7 @@ export function WorkbenchContent({
                 />
               ) : (
                 <MarkdownEditor
+                  toolbarExtra={<WritingEntry tab={activeTab} />}
                   key={activeTab.filePath ?? activeTab.id}
                   filePath={activeTab.filePath}
                   tabId={activeTab.id}

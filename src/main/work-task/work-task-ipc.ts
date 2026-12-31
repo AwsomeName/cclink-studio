@@ -1,7 +1,5 @@
-import { listShortWork, projectCatalog } from './project-catalog'
-import type { ProjectAffairHarness } from './project-affair-harness'
+import { listShortWork } from './project-catalog'
 import { savedSteps } from '../../shared/cad/speaker-fit'
-import { designStep } from './step-design'
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
 import {
   workTaskIpcEvents,
@@ -21,14 +19,6 @@ import {
 import type { PublishingTaskFollower } from './publishing-task-follower'
 import type { WorkTaskService } from './work-task-service'
 import type { WorkTaskAgentBinding } from './work-task-agent-binding'
-
-async function run<T>(operation: () => Promise<T>): Promise<WorkTaskResult<T>> {
-  try {
-    return { success: true, data: await operation() }
-  } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : '能力任务操作失败' }
-  }
-}
 
 /** The part's current revision.json must be a valid solid measured by the kernel. */
 export async function assertPartVerified(
@@ -56,118 +46,28 @@ export function notifyWorkTask(window: Electron.BrowserWindow | null, root: stri
 }
 
 export function registerWorkTaskIpc(options: {
-  affairs?: ProjectAffairHarness
-  notify?: (root: string) => void
   service: WorkTaskService
   fileService: FileService
   git: () => GitWorkspaceService | null
   binding: WorkTaskAgentBinding
   publishing: PublishingTaskFollower
-  getMainWindow: () => Electron.BrowserWindow | null
   guard: TrustedRendererGuard
-}): () => Promise<void> {
-  let stopped = false
-  const { service, fileService, guard, binding } = options
-  const notify = (root: string): void => {
-    if (stopped) return
-    if (options.notify) options.notify(root)
-    else notifyWorkTask(options.getMainWindow(), root)
-  }
-  const affairs = options.affairs
-  const reconcile = async (path: string, root: string) => {
-    const snapshot = await service.read(path, root)
-    return snapshot.document?.properties.mode === 'publishing'
-      ? options.publishing.reconcile(snapshot, root)
-      : binding.reconcile(snapshot, root)
-  }
-  const inWorkspace = <T>(
+  inWorkspace: <T>(
     event: Electron.IpcMainInvokeEvent,
     operation: (root: string) => Promise<T>,
-    changes = true,
-  ): Promise<WorkTaskResult<T>> =>
-    run(() =>
-      fileService.withAccess({ rendererId: event.sender.id }, async () => {
-        if (stopped) throw Error('能力服务已停止')
-        const root = fileService.getCurrentAccessRoot()
-        if (!root) throw new Error('能力任务必须属于当前本地项目')
-        try {
-          // Pin the authorized root across every await. Browsing another
-          // registered project's tree must never authorize its task bindings.
-          return await binding.withRoot(root, () => operation(root))
-        } finally {
-          if (changes) notify(root)
-        }
-      }),
-    )
-
-  registerTrustedIpcContract(
-    workTaskIpcContracts.listProjectAffairs,
-    guard,
-    async (event, nativeRoot?: string) => {
-      const warnings = new Set<string>()
-      const warn = (message: string) => {
-        warnings.add(message)
-      }
-      const result = await inWorkspace(
-        event,
-        async (root) => {
-          if (nativeRoot && nativeRoot !== root) throw Error('交办所属项目已切换')
-          const native = await (affairs ? affairs.list(root) : service.affairs.list(root))
-          if (nativeRoot) return native
-          try {
-            return await projectCatalog(
-              fileService,
-              root,
-              native,
-              (paths) => listShortWork(service, root, reconcile, warn, paths),
-              warn,
-            )
-          } catch (e) {
-            warn(e instanceof Error ? e.message : '任务文件读取失败')
-            return native
-          }
-        },
-        false,
-      )
-      return warnings.size ? { ...result, warning: [...warnings].join('，') } : result
-    },
-  )
-  registerTrustedIpcContract(workTaskIpcContracts.readProjectAffair, guard, (event, input) =>
-    inWorkspace(
-      event,
-      (root) => (affairs ? affairs.read(root, input.path) : service.affairs.read(root, input.path)),
-      false,
-    ),
-  )
-  registerTrustedIpcContract(workTaskIpcContracts.advanceProjectAffair, guard, (event, input) =>
-    inWorkspace(event, async (root) => {
-      if (!affairs) throw Error('交办运行服务未就绪')
-      await affairs.command(root, input)
-      return null
-    }),
-  )
-  registerTrustedIpcContract(workTaskIpcContracts.createProjectAffair, guard, (event, input) =>
-    inWorkspace(event, (root) => service.affairs.create(root, input)),
-  )
-  registerTrustedIpcContract(workTaskIpcContracts.saveProjectPlan, guard, (event, input) =>
-    inWorkspace(event, (root) => service.affairs.save(root, input)),
-  )
-  registerTrustedIpcContract(workTaskIpcContracts.designStep, guard, (event, input) =>
-    inWorkspace(
-      event,
-      async (root) => {
-        const controller = new AbortController()
-        const cancel = () => controller.abort()
-        event.sender.once('destroyed', cancel)
-        try {
-          return await designStep(fileService, service, root, input, controller.signal)
-        } finally {
-          event.sender.removeListener('destroyed', cancel)
-        }
-      },
-      ['import', 'export', 'trial', 'bench', 'saveVersion', 'formSave'].includes(input.kind),
-    ),
-  )
+    changes?: boolean,
+  ) => Promise<WorkTaskResult<T>>
+  reconcile: (path: string, root: string) => Promise<WorkTaskSnapshotDto>
+}) {
+  const { service, fileService, guard, binding, inWorkspace, reconcile } = options
+  // Historical work can only be viewed. A restored old window must not change
+  // the linked publication or its draft-only authorization.
+  const editable = async (path: string, root: string) => {
+    const current = await service.read(path, root)
+    const mode = current.document?.properties.mode
+    if (mode && mode !== 'part-edit' && mode !== 'board-check') throw Error('历史工作仅供查看')
+    return current
+  }
   registerTrustedIpcContract(workTaskIpcContracts.list, guard, async (event) => {
     let warning: string | undefined
     const result = await inWorkspace(
@@ -213,7 +113,7 @@ export function registerWorkTaskIpc(options: {
   registerTrustedIpcContract(workTaskIpcContracts.getSession, guard, (event, input) =>
     inWorkspace(
       event,
-      async (root) => binding.getSession(await service.sessionTarget(input.path, root)),
+      async (root) => binding.getSession(await service.read(input.path, root)),
       false,
     ),
   )
@@ -245,40 +145,41 @@ export function registerWorkTaskIpc(options: {
       false,
     ),
   )
-  registerTrustedIpcContract(workTaskIpcContracts.bindAffair, guard, (event, input) =>
-    inWorkspace(event, async (root) => {
-      await options.publishing.bindAffair(
-        await service.read(input.path, root),
-        root,
-        input.affairId,
-      )
-      return null
-    }),
+  registerTrustedIpcContract(workTaskIpcContracts.bindAffair, guard, (event, _input) =>
+    inWorkspace(
+      event,
+      async (): Promise<null> => {
+        throw Error('历史发布工作仅供查看')
+      },
+      false,
+    ),
   )
   registerTrustedIpcContract(workTaskIpcContracts.create, guard, (event, input) =>
     inWorkspace(event, (root) => service.create({ root, ...input })),
   )
   registerTrustedIpcContract(workTaskIpcContracts.updateGoal, guard, (event, input) =>
-    inWorkspace(event, (root) =>
-      service.updateGoal(input.path, root, input.expectedHash, input.goal),
-    ),
+    inWorkspace(event, async (root) => {
+      await editable(input.path, root)
+      return service.updateGoal(input.path, root, input.expectedHash, input.goal)
+    }),
   )
   registerTrustedIpcContract(workTaskIpcContracts.updateProperties, guard, (event, input) =>
-    inWorkspace(event, (root) =>
-      service.updateProperties(input.path, root, input.expectedHash, input.patch),
-    ),
+    inWorkspace(event, async (root) => {
+      await editable(input.path, root)
+      return service.updateProperties(input.path, root, input.expectedHash, input.patch)
+    }),
   )
   registerTrustedIpcContract(workTaskIpcContracts.transition, guard, (event, input) =>
     inWorkspace(event, async (root) => {
       // 放弃: close writes and stop the running Agent before the status is written.
-      const id = (await service.read(input.path, root)).document?.properties.id
+      const id = (await editable(input.path, root)).document?.properties.id
       if (id && input.to === 'dropped') binding.stopTask(root, input.path, id)
       return service.transition(input.path, root, input.to, input.reason)
     }),
   )
   registerTrustedIpcContract(workTaskIpcContracts.complete, guard, (event, input) =>
     inWorkspace(event, async (root) => {
-      const current = await service.read(input.path, root)
+      const current = await editable(input.path, root)
       const properties = current.document?.properties
       if (!properties) throw new Error(current.error?.message ?? '任务文件格式有误')
       // While the Agent still runs, confirming would commit a half-finished change.
@@ -338,15 +239,4 @@ export function registerWorkTaskIpc(options: {
       return { snapshot, commit: result.success ? result.commit : null, commitMessage }
     }),
   )
-
-  // Subscribe only after every handler registered, so registration failures leave no listeners.
-  const offBinding = binding.onChanged(notify)
-  let stopping: Promise<void> | undefined
-  return () => {
-    if (stopping) return stopping
-    stopped = true
-    offBinding()
-    stopping = Promise.all([affairs?.stop(), options.publishing.stop()]).then(() => {})
-    return stopping
-  }
 }

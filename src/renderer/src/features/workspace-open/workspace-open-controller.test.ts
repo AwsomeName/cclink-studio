@@ -1,4 +1,4 @@
-import { showWorkTaskConversation } from '../work-task/work-task-actions'
+import { showWorkTaskConversation } from '../task-tabs/task-actions'
 import { askAi } from './diary-ai'
 import { closeProjectView } from './close-project'
 import { openReminderWorkspace } from '../reminders/reminder-navigation'

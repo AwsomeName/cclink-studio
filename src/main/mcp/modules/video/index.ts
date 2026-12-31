@@ -201,12 +201,17 @@ export class VideoToolModule implements ToolModule {
       { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
       () =>
         toolName === VIDEO_UPDATE_STORYBOARD_TOOL
-          ? this.updateStoryboard(params, root, !!context.ownerDeskFiles)
+          ? this.updateStoryboard(params, root, !!context.ownerDeskFiles, context.conversationId)
           : this.recordings.execute(toolName, params, root, context),
     )
   }
 
-  private async updateStoryboard(params: Record<string, unknown>, root: string, desk: boolean) {
+  private async updateStoryboard(
+    params: Record<string, unknown>,
+    root: string,
+    desk: boolean,
+    conversationId?: string,
+  ) {
     const requested = text(params.projectDir, 'projectDir', 4096)
     const brief = text(params.brief, 'brief', 300)?.trim()
     if (!requested || !brief) throw new Error('需要 projectDir 和 brief')
@@ -342,35 +347,38 @@ export class VideoToolModule implements ToolModule {
           }
         : project.video?.outline
     const headPlatform = project.video?.platforms[0] ?? project.brief.platform
-    const saved = await this.projects.save({
-      workspacePath: root,
-      expectedRevision: project.revision,
-      project: {
-        ...project,
-        scenes: scenes.map((scene, order) => ({ ...scene, order })),
-        assets,
-        ...(project.video
-          ? {
-              video: {
-                ...project.video,
-                ...(updatedOutline ? { outline: updatedOutline } : {}),
-              },
-              versions: [
-                ...(project.versions ?? []),
-                {
-                  id: randomUUID(),
-                  label: '修改前 · ' + brief.slice(0, 200),
-                  platform: headPlatform,
-                  aspectRatio: platformAspectRatio(headPlatform),
-                  createdAt: Date.now(),
-                  scenes: project.scenes,
-                  settings: project.video,
+    const saved = await this.projects.save(
+      {
+        workspacePath: root,
+        expectedRevision: project.revision,
+        project: {
+          ...project,
+          scenes: scenes.map((scene, order) => ({ ...scene, order })),
+          assets,
+          ...(project.video
+            ? {
+                video: {
+                  ...project.video,
+                  ...(updatedOutline ? { outline: updatedOutline } : {}),
                 },
-              ].slice(-20),
-            }
-          : {}),
+                versions: [
+                  ...(project.versions ?? []),
+                  {
+                    id: randomUUID(),
+                    label: '修改前 · ' + brief.slice(0, 200),
+                    platform: headPlatform,
+                    aspectRatio: platformAspectRatio(headPlatform),
+                    createdAt: Date.now(),
+                    scenes: project.scenes,
+                    settings: project.video,
+                  },
+                ].slice(-20),
+              }
+            : {}),
+        },
       },
-    })
+      conversationId,
+    )
     if (!saved.success) throw new Error(saved.error.message)
     return {
       success: true,

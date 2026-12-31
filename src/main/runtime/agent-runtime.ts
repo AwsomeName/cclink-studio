@@ -1,3 +1,4 @@
+import { fileCapabilityBinding } from '../agent/file-capability-binding'
 import { join } from 'node:path'
 import { STUDIO_CLAUDE_AUTH_REQUIRED } from '../agent-core/runtime/claude-process-environment'
 import { createHash } from 'node:crypto'
@@ -258,11 +259,12 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           capabilityService: runtime.customCapabilities?.service,
         }
       runtime.botSupervisor?.attach(runtime.agentBridge)
+      runtime.agentBridge.setRunBindings([
+        fileCapabilityBinding(runtime.mediaRenderService?.storyTurns),
+        ...(runtime.workTaskAgentBinding ? [runtime.workTaskAgentBinding] : []),
+        ...(runtime.customCapabilities?.binding ? [runtime.customCapabilities.binding] : []),
+      ])
       if (runtime.workTaskAgentBinding) {
-        runtime.agentBridge.setRunBindings([
-          runtime.workTaskAgentBinding,
-          ...(runtime.customCapabilities?.binding ? [runtime.customCapabilities.binding] : []),
-        ])
         runtime.workTaskAgentBinding.setRunCanceller(
           async (conversationId, runId) =>
             runtime.agentBridge?.abort(conversationId, runId) ?? null,

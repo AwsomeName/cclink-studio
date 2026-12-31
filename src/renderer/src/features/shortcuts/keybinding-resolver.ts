@@ -16,7 +16,16 @@ function shortcutScopesOverlap(a: Command, b: Command, chordId: string): boolean
   if (left === 'global' || right === 'global') {
     const global = left === 'global' ? a : b
     const local = left === 'global' ? b : a
-    // Legacy insertion and sidebar are the only intentional global/local overlaps.
+    // Agent input takes precedence over the two split-group defaults only on their own keys.
+    if (
+      (chordId === 'primary:Digit1' &&
+        global.id === 'workbench.focusLeftGroup' &&
+        local.id === 'agent.runtimeSlot1') ||
+      (chordId === 'primary:Digit2' &&
+        global.id === 'workbench.focusRightGroup' &&
+        local.id === 'agent.runtimeSlot2')
+    )
+      return false
     if (
       global.id === 'workbench.reopenClosedTab' &&
       local.id === 'markdown.insertTime' &&

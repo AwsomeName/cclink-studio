@@ -1,3 +1,5 @@
+import { flushSync } from 'react-dom'
+import { composerHandleOf } from '../../features/agent-composer/composer-handle'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { macShortcut } from '@shared/keybindings'
 import {
@@ -56,6 +58,33 @@ function captureTabButton(): HTMLButtonElement | null {
   return composer?.querySelector('[data-agent-action="captureActiveTab"]') ?? null
 }
 
+function focusedRuntimeButton() {
+  const editor = composerHandleOf(document.activeElement)
+  if (!editor?.isFocused() || editor.disabled || editor.isComposing) return
+  return editor.element
+    .closest('[data-agent-landmark="composer"]')
+    ?.querySelector<HTMLButtonElement>('[data-agent-action="runtime"]')
+}
+
+function selectRuntimeSlot(position: number) {
+  const button = focusedRuntimeButton()
+  const menuId = button?.getAttribute('aria-controls')
+  if (!button || !menuId || button.disabled) return
+  // Resolve the focused composer's own portal in this event, before the session can change.
+  // The menu owns the order, unavailable rows, approvals and in-flight handoffs.
+  flushSync(() => button.click())
+  const menu = document.getElementById(menuId)
+  const options = menu?.querySelectorAll<HTMLButtonElement>('button[data-runtime-option]')
+  if (!options?.length) return // Fixed runtimes show their reason in the menu.
+  const option = options[position - 1]
+  if (!option || option.getAttribute('aria-current') === 'true') {
+    button.click()
+    if (!option) throw new Error(`当前会话没有第 ${position} 个算力位`)
+    return
+  }
+  if (!option.disabled) option.click()
+}
+
 function resetUnavailableReason(): string | undefined {
   const { ref } = captureActiveWorkspaceTarget()
   if (ref.kind === 'remote') return '远程会话暂不支持重置'
@@ -79,6 +108,17 @@ function resetUnavailableReason(): string | undefined {
 export function createAgentCommands(): Command[] {
   return [
     ...createConversationTerminalCommands(),
+    ...[1, 2, 3, 4].map(
+      (position): Command => ({
+        id: `agent.runtimeSlot${position}`,
+        ...macShortcut('agent', { code: `Digit${position}`, modifiers: ['primary'] }),
+        label: `切换到第 ${position} 个算力位`,
+        category: 'Agent',
+        contextOnly: true,
+        enabled: () => Boolean(focusedRuntimeButton()),
+        action: () => selectRuntimeSlot(position),
+      }),
+    ),
     ...Object.entries(AGENT_FOLLOW_UP).map(
       ([action, definition]): Command => ({
         id: definition.id,

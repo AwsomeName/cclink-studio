@@ -134,7 +134,7 @@ function obsoleteTaskForm(tab: OpenTabOptions | Tab) {
     tab.type === 'work-task' &&
     !tab.filePath &&
     (['longterm', 'custom'].includes(String(tab.workTaskDraft?.kind)) ||
-      tab.workTaskDraft?.mode === 'custom')
+      ['custom', 'writing', 'ai-video'].includes(String(tab.workTaskDraft?.mode)))
   )
 }
 function normalizeFileTab(tab: Tab): Tab {
@@ -322,6 +322,8 @@ function isRestorableMessageImageTab(tab: Tab): boolean {
 
 export function normalizePersistedTab(tab: Tab): Tab {
   const {
+    manuscriptGoal: _goal,
+    manuscriptRequest: _request,
     browserSaveError: _error,
     fromGlobalSearch: _fromSearch,
     folderView: _folderView,

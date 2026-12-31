@@ -17,6 +17,33 @@ export type CodexHostWorkspaceResult<T> =
   | { success: true; value: T }
   | { success: false; error: CodexHostWorkspaceError }
 
+/** Files of one message are held in memory on both computers while they are copied. */
+export const MAX_CODEXHOST_ATTACHMENT_BYTES = 64 * 1024 * 1024
+
+export interface CodexHostAttachedFile {
+  /** Absolute path on the remote computer, outside the project. */
+  path: string
+  name: string
+  bytes: number
+}
+
+const ATTACHMENT_PATH = /\/\.codexhost\/web\/attachments\/files\/[0-9a-f]{64}\/[^/]+$/u
+
+/** The only place outside the project that a remote file reference may point to. */
+export function isCodexHostAttachmentPath(path: string | undefined): boolean {
+  if (!path || /[\u0000-\u001f\u007f]/u.test(path)) return false
+  const windows = /^[a-z]:\\/iu.test(path)
+  if (windows ? path.includes('/') : !path.startsWith('/') || path.includes('\\')) return false
+  const absolute = windows ? path.slice(2).replaceAll('\\', '/') : path
+  return (
+    ATTACHMENT_PATH.test(absolute) &&
+    absolute
+      .slice(1)
+      .split('/')
+      .every((part) => part && part !== '.' && part !== '..')
+  )
+}
+
 export interface CodexHostMachine {
   /** Connection id from 设置 → CodexHost; becomes `RemoteWorkspaceRef.endpointId`. */
   id: string

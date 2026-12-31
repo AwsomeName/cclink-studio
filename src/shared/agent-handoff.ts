@@ -1,3 +1,4 @@
+import { fileCapabilityForConversation } from './file-capabilities'
 import { z } from 'zod'
 import { MAX_AGENT_IMAGES } from './agent-image-limits'
 import {
@@ -84,7 +85,9 @@ const recoveredChat = new RegExp(
 )
 export function ordinaryAgentChat(id: string): boolean {
   return (
-    /^agent-(?:default(?:-[a-z0-9]{1,7})?|[0-9]+-[a-z0-9]+)$/.test(id) || recoveredChat.test(id)
+    !!fileCapabilityForConversation(id) ||
+    /^agent-(?:default(?:-[a-z0-9]{1,7})?|[0-9]+-[a-z0-9]+)$/.test(id) ||
+    recoveredChat.test(id)
   )
 }
 export const reviewSchema = z

@@ -199,6 +199,9 @@ export interface Tab {
   tabScope?: string
   hubPath?: string[]
   promotionStage?: PromotionPage
+  manuscriptId?: string
+  manuscriptRequest?: string
+  manuscriptGoal?: string
   writing?: import('@shared/promotion-writing').WritingTabRef
   productSelection?: string
   /** The object whose reference is being read, when the selection was not opened at its source. */

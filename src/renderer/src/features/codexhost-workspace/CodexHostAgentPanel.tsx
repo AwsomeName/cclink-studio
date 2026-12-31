@@ -76,6 +76,7 @@ import {
 import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useCapabilities, rememberSession } from '../custom-capability/custom-capability-store'
+import { attachHostFiles } from './attach-host-files'
 import { codexHostComposerDraft } from './codexhost-composer-draft'
 import { currentTabWorkspace, isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
@@ -1652,6 +1653,14 @@ function CodexHostController({
             }
           : undefined,
       textareaRef: inputRef,
+      attachRemoteFiles: (paths, imageNames, current, onProgress) =>
+        attachHostFiles(
+          { ref: workspaceRef, machineName, draftKey, editor: () => inputRef.current },
+          paths,
+          imageNames,
+          () => current() && isCurrent(),
+          onProgress,
+        ),
       draftKey,
       maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
       value: draft,

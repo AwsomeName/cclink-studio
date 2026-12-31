@@ -377,7 +377,11 @@ export class MediaProjectService {
     })
   }
 
-  async save(input: SaveMediaProjectInput): Promise<MediaProjectOperationResult> {
+  onStoryboardSaved?: (before: MediaProject, after: MediaProject, conversationId?: string) => void
+  async save(
+    input: SaveMediaProjectInput,
+    conversationId?: string,
+  ): Promise<MediaProjectOperationResult> {
     return this.enqueue(async () => {
       try {
         const workspacePath = await this.resolveWorkspace(input.workspacePath, true)
@@ -517,6 +521,7 @@ export class MediaProjectService {
             )
         }
         const warnings = await this.writeProject(workspacePath, project)
+        this.onStoryboardSaved?.(current, project, conversationId)
         this.notifyChanged(workspacePath)
         return {
           success: true,
@@ -840,7 +845,7 @@ export class MediaProjectService {
     }
   }
 
-  private notifyChanged(workspacePath: string): void {
+  notifyChanged(workspacePath: string): void {
     for (const listener of this.changeListeners) listener(workspacePath)
   }
 }

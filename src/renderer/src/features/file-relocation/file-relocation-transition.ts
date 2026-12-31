@@ -1,3 +1,4 @@
+import { moveManuscripts } from '../writing/documents'
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { fileTreeRelocationProjection, useFsStore } from '../../stores/fs-store'
@@ -127,6 +128,13 @@ function createProjectionStages(
           if (tab.filePath && targets.has(tab.filePath))
             tabs.updateTabTitle(tab.id, baseName(tab.filePath))
         }
+      },
+    },
+    {
+      name: 'writing',
+      apply: () => {
+        for (const move of moves)
+          moveManuscripts(input.workspacePath, move.sourcePath, move.targetPath)
       },
     },
     {

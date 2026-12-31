@@ -18,6 +18,7 @@ import { dietIpc } from '../../shared/ipc/diet'
 import { personalAppIpc } from '../../shared/ipc/personal-app'
 import { personalizationIpc } from '../../shared/ipc/personalization'
 import { customCapabilityIpc } from '../../shared/ipc/custom-capability'
+import { projectAffairIpc } from '../../shared/ipc/project-affair'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
 import { voiceInputIpc } from '../../shared/voice-input'
@@ -523,6 +524,15 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     handlerFiles: ['src/main/work-task/work-task-ipc.ts'],
     preloadFiles: ['src/preload/work-task-api.ts'],
   }),
+
+  ...expandInvokeGroup({
+    owner: 'ProjectAffair',
+    definitionFile: 'src/shared/ipc/project-affair.ts',
+    definitionName: 'projectAffairIpc',
+    definitions: projectAffairIpc,
+    handlerFiles: ['src/main/project-affair/project-affair-ipc.ts'],
+    preloadFiles: ['src/preload/project-affair-api.ts'],
+  }),
   ...expandInvokeGroup({
     owner: 'CompanyWorkspace',
     definitionFile: 'src/shared/company-workspace/company-workspace.ts',
@@ -665,7 +675,7 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/ipc/cad.ts',
     definitionName: 'cadIpc',
     definitions: cadIpc,
-    handlerFiles: ['src/main/cad/cad-ipc.ts'],
+    handlerFiles: ['src/main/cad/cad-ipc.ts', 'src/main/cad/product-design/product-design-ipc.ts'],
     preloadFiles: ['src/preload/local-ops-api.ts'],
   }),
   ...expandInvokeGroup({

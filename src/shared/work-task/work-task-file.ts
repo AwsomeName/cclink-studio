@@ -1,3 +1,20 @@
+import { stepAssembly } from '../cad/product-design/assembly'
+import { projectResourcePath as workTaskResourcePath } from '../project-resource-path'
+export { projectResourcePath as workTaskResourcePath } from '../project-resource-path'
+import {
+  WORK_TASK_SUFFIX,
+  workTaskModes,
+  type WorkTaskMode,
+  workTaskStatuses,
+  type WorkTaskStatus,
+} from '../task-modes'
+export {
+  WORK_TASK_SUFFIX,
+  workTaskModes,
+  type WorkTaskMode,
+  workTaskStatuses,
+  type WorkTaskStatus,
+} from '../task-modes'
 import { customReview } from './custom-review'
 import { parseDocument, stringify } from 'yaml'
 import { z } from 'zod'
@@ -7,23 +24,10 @@ import { z } from 'zod'
  * fences, then Markdown. The file is the single source of the task's definition and status
  * (ADR 0035); Studio only ever appends to the 记录 section.
  */
-export const WORK_TASK_SUFFIX = '.work.md'
 export const WORK_TASK_FORMAT = 'work/1'
 export const WORK_TASK_GOAL_HEADING = '## 要做什么'
 export const WORK_TASK_RECORD_HEADING = '## 记录'
 export const RECORD_NOTE = '<!-- 以下由 Studio 追加，请勿手改 -->'
-
-export const workTaskStatuses = ['draft', 'running', 'waiting', 'done', 'dropped'] as const
-export type WorkTaskStatus = (typeof workTaskStatuses)[number]
-export const workTaskModes = [
-  'writing',
-  'board-check',
-  'publishing',
-  'part-edit',
-  'ai-video',
-  'custom',
-] as const
-export type WorkTaskMode = (typeof workTaskModes)[number]
 
 export const WORK_TASK_STATUS_LABEL: Record<WorkTaskStatus, string> = {
   draft: '草稿',
@@ -39,64 +43,6 @@ export const WORK_TASK_MODE_LABEL: Record<WorkTaskMode, string> = {
   publishing: '文章发布',
   'part-edit': '零件修改',
   'ai-video': 'AI 视频生成',
-}
-
-/** Project-relative POSIX path that cannot leave the project. */
-export const workTaskResourcePath = z
-  .string()
-  .trim()
-  .min(1)
-  .max(1024)
-  .refine(
-    (path) =>
-      !path.startsWith('/') &&
-      !/^[a-zA-Z]:/.test(path) &&
-      !path.includes('\\') &&
-      !path.split('/').some((part) => part === '..' || part === '.') &&
-      !/[\u0000-\u001f]/.test(path),
-    { message: '资源路径必须是项目内的相对路径，不能含 .. 或反斜杠' },
-  )
-
-const coordinate = z.number().finite().min(-100000).max(100000)
-const xyz = z.tuple([coordinate, coordinate, coordinate])
-export const assemblyInstance = z.strictObject({
-  path: workTaskResourcePath.refine((p) => /\.ste?p$/i.test(p) && !p.includes('//')),
-  hash: z.string().regex(/^[a-f0-9]{64}$/),
-  adopted: z
-    .strictObject({
-      name: z.string().min(1).max(512),
-      version: z.number().int().min(2).max(999998),
-    })
-    .optional(),
-  solid: z.number().int().min(0).max(31),
-  offset: xyz,
-  rotation: xyz,
-  role: z.enum(['target', 'reference', 'display']),
-})
-export type AssemblyInstance = z.infer<typeof assemblyInstance>
-export const stepAssembly = z
-  .array(assemblyInstance)
-  .min(1)
-  .max(32)
-  .refine((items) => items.filter((i) => i.role === 'target').length === 1, '请选择一个修改件')
-  .refine(
-    (items) => new Set(items.map((i) => i.path + '#' + i.solid)).size === items.length,
-    '重复的装配实例',
-  )
-
-export function assemblyBaseline(items: AssemblyInstance[]): number {
-  return Math.max(1, ...items.map((i) => i.adopted?.version ?? 1))
-}
-export function instanceName(item: AssemblyInstance): string {
-  if (item.adopted) return item.adopted.name
-  return (
-    item.path
-      .split('/')
-      .pop()!
-      .replace(/\.ste?p$/i, '') +
-    ' · ' +
-    (item.solid + 1)
-  )
 }
 
 const resource = z.strictObject({

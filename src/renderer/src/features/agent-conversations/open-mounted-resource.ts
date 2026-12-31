@@ -1,4 +1,5 @@
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { isHostAttachment } from './payload'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
 import { productObjectKey } from '@shared/app-development'
 import { locateProductTarget } from '../app-development/product-locate'
@@ -23,6 +24,10 @@ export function openMountedResource(resource: AgentMountedResource): void {
     return
   }
   if (active.kind === 'remote' && ['file', 'file-range', 'folder'].includes(resource.kind)) {
+    if (isHostAttachment(resource, active.transport)) {
+      useToastStore.getState().show('附件副本保存在远程主机：' + ref.path, 'info')
+      return
+    }
     if (ref.workspaceKey === workspaceRefKey(active) && ref.path)
       openRemoteFile(active, ref.path, ref.startLine)
     return

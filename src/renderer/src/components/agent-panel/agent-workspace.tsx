@@ -1,5 +1,5 @@
 import { ConversationVisible } from '../../features/agent-conversations/use-conversation-scroll'
-import { attachAffairPanel } from '../../features/work-task/affair-panel'
+import { attachAffairPanel } from '../../features/project-affair/affair-panel'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useUIStore, useWorkspaceStore } from '../../stores'

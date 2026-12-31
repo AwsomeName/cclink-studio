@@ -85,6 +85,7 @@ import { personalAppApi } from './personal-app-api'
 import { personalizationApi } from './personalization-api'
 import { cclinkAgentHostApi } from './cclink-agent-host-api'
 import { customCapabilityApi } from './custom-capability-api'
+import { projectAffairApi } from './project-affair-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
@@ -614,6 +615,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     closeDirectories: () => invokeIpcContract(codexHostWorkspaceIpc.closeDirectories),
     directories: (input) => invokeIpcContract(codexHostWorkspaceIpc.directories, input),
     search: (input) => invokeIpcContract(codexHostWorkspaceIpc.search, input),
+    attachFile: (input) => invokeIpcContract(codexHostWorkspaceIpc.attachFile, input),
 
     listMachines: () => invokeIpcContract(codexHostWorkspaceIpc.listMachines),
     listProjects: (input: { machineId: string }) =>
@@ -653,6 +655,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   techDaily: techDailyApi,
   diet: dietApi,
   botSupervisor: botSupervisorApi,
+  projectAffair: projectAffairApi,
   workTask: workTaskApi,
   customCapability: customCapabilityApi,
   companyWorkspace: companyWorkspaceApi,

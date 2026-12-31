@@ -573,6 +573,14 @@ export class FileService {
     }
   }
 
+  /** Bytes of a file the user attached to a remote conversation; same checks as a local one. */
+  async readLocalAttachment(requested: string, maxBytes: number) {
+    const { path, size } = await this.inspectLocalFile(requested, 'attachment')
+    if (size > maxBytes) throw Error('文件超过 ' + maxBytes / 1024 / 1024 + ' MB，无法传到远程主机')
+    const { buffer } = await this.readAuthorizedFile(path, maxBytes)
+    return { name: basename(path), buffer }
+  }
+
   releaseExternalWrite(rendererId: number, path: string): void {
     this.externalWriteGrants.get(rendererId)?.delete(path)
     this.pendingExternalWrites.delete(`${rendererId}:${path}`)

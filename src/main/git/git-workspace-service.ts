@@ -37,12 +37,14 @@ import {
   type GitSyncPrefs,
 } from '../../shared/git/git-sync-prefs'
 import {
+  copyFile,
   lstat,
   mkdir,
   readFile,
   readdir,
   realpath,
   rename,
+  rm,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -1937,38 +1939,47 @@ export class GitWorkspaceService {
     }
     if (relativePaths.length === 0)
       return { success: false, message: '没有要提交的路径', commit: null }
-    const sensitiveFiles = findSensitiveFiles(relativePaths)
-    if (sensitiveFiles.length > 0) {
-      return {
-        success: false,
-        message: `发现敏感文件，已停止提交：${sensitiveFiles.join('、')}`,
-        commit: null,
-      }
-    }
     if (this.activeOperations.has(repositoryRoot))
       return { success: false, message: '当前仓库正在执行 Git 操作，请稍候', commit: null }
     this.startOperation(repositoryRoot)
+    let lock: string | undefined
+    let candidate: string | undefined
     try {
+      const location = await this.runner.run(repositoryRoot, ['rev-parse', '--git-path', 'index'])
+      const index = resolve(repositoryRoot, location.stdout.replace(/\n$/, ''))
+      // Prepare the user's next index under Git's lock. Publish it only after a successful commit.
+      await writeFile(index + '.lock', '', { flag: 'wx', mode: 0o600 })
+      lock = index + '.lock'
+      const staged = new GitExecutor({ indexFile: lock })
+      await copyFile(index, lock).catch(async (error) => {
+        if (error.code !== 'ENOENT') throw error
+        await staged.run(repositoryRoot, ['read-tree', '--empty'])
+      })
       // A task title like draft[1] must never select a second file named draft1.
       const pathspecs = relativePaths.map((path) => ':(literal)' + path)
-      await this.runner.run(repositoryRoot, ['add', '-A', '--', ...pathspecs])
-      const changed = await this.runner
-        .run(repositoryRoot, ['diff', '--cached', '--name-only', '-z', 'HEAD', '--', ...pathspecs])
-        .catch(() =>
-          // A repository without commits has no HEAD yet; everything staged under the paths counts.
-          this.runner.run(repositoryRoot, [
-            'diff',
-            '--cached',
-            '--name-only',
-            '-z',
-            '--',
-            ...pathspecs,
-          ]),
-        )
-      if (!changed.stdout.split('\0').some(Boolean)) {
+      await staged.run(repositoryRoot, ['add', '-A', '--', ...pathspecs])
+
+      // Remove unrelated staged changes only from the commit copy. Unlike commit --only,
+      // committing this index does not re-read working files after the content checks.
+      candidate = index + '.' + randomUUID()
+      await copyFile(lock, candidate)
+      const git = new GitExecutor({ indexFile: candidate })
+      const outside = relativePaths.map((path) => ':(exclude,literal)' + path)
+      await git.run(repositoryRoot, ['reset', '-q', '--', ...outside])
+      const changed = await git.run(repositoryRoot, ['diff', '--cached', '--name-only', '-z', '--'])
+      const stagedPaths = changed.stdout.split('\0').filter(Boolean)
+      if (stagedPaths.length === 0) {
         return { success: false, message: '这些文件没有需要提交的改动', commit: null }
       }
-      const forbiddenPaths = await inspectCclinkStudioIndex(this.runner, repositoryRoot)
+      const sensitiveFiles = findSensitiveFiles(stagedPaths)
+      if (sensitiveFiles.length > 0) {
+        return {
+          success: false,
+          message: `发现敏感文件，已停止提交：${sensitiveFiles.join('、')}`,
+          commit: null,
+        }
+      }
+      const forbiddenPaths = await inspectCclinkStudioIndex(git, repositoryRoot)
       if (forbiddenPaths.length > 0) {
         return {
           success: false,
@@ -1976,11 +1987,24 @@ export class GitWorkspaceService {
           commit: null,
         }
       }
+      const sharedTaskSecrets = await inspectSharedTaskIndexSecrets(git, repositoryRoot)
+      if (sharedTaskSecrets.length > 0) {
+        return {
+          success: false,
+          message: `项目配置或共享任务定义疑似包含密码、Token 或密钥，已停止提交：${sharedTaskSecrets.join('、')}`,
+          commit: null,
+        }
+      }
+      const invalidSharedTasks = await inspectSharedTaskIndexDefinitions(git, repositoryRoot)
+      if (invalidSharedTasks.length > 0) {
+        return {
+          success: false,
+          message: `项目配置或共享任务定义格式不受支持，已停止提交：${invalidSharedTasks.join('、')}`,
+          commit: null,
+        }
+      }
       if (await this.isSettingsRepository(repositoryRoot)) {
-        const settingsSecrets = await inspectSettingsWorkspaceIndexSecrets(
-          this.runner,
-          repositoryRoot,
-        )
+        const settingsSecrets = await inspectSettingsWorkspaceIndexSecrets(git, repositoryRoot)
         if (settingsSecrets.length > 0) {
           return {
             success: false,
@@ -1989,21 +2013,27 @@ export class GitWorkspaceService {
           }
         }
       }
+      // Preserve the partial-commit guard that git commit --only normally enforces.
+      const entries = await readdir(dirname(index))
+      if (entries.includes('MERGE_HEAD') || entries.includes('CHERRY_PICK_HEAD')) {
+        return {
+          success: false,
+          message: '仓库有未结束的 Git 操作，请先在 Terminal 处理',
+          commit: null,
+        }
+      }
       await this.assertGitIdentity(repositoryRoot)
-      await this.runner.run(repositoryRoot, [
-        'commit',
-        '--only',
-        '-m',
-        input.message,
-        '--',
-        ...pathspecs,
-      ])
+      await git.run(repositoryRoot, ['commit', '-m', input.message])
+      await rename(lock, index)
+      lock = undefined
       const head = await this.runner.run(repositoryRoot, ['rev-parse', 'HEAD'])
       return { success: true, message: '提交成功', commit: head.stdout.trim() }
     } catch (error: unknown) {
       return { success: false, message: normalizeGitFailure(error).message, commit: null }
     } finally {
       this.activeOperations.delete(repositoryRoot)
+      if (lock) await rm(lock, { force: true })
+      if (candidate) await rm(candidate, { force: true })
     }
   }
 

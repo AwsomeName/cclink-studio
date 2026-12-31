@@ -1,5 +1,5 @@
 import { FilePreviewBar } from './FilePreviewBar'
-import { StepEntry } from '../../features/work-task/StepEntry'
+import { StepEntry } from '../../features/cad/product-design/StepEntry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'

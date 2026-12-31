@@ -1,3 +1,5 @@
+import type { DesignAction, DesignResult } from '../cad/speaker-fit'
+import type { TaskResult } from './task-common'
 import type { CadBackend } from '../settings-constants'
 import type { LegacyPartGroup, PartSnapshot } from '../cad/part'
 import { defineIpcCall } from './contract'
@@ -130,6 +132,7 @@ export interface CadInspectModelResult {
 }
 
 export interface CadApiContract {
+  designStep(input: DesignAction): Promise<TaskResult<DesignResult>>
   getBackendStatus(): Promise<CadBackendStatus>
   getModelSupport(inputPath: string): Promise<CadModelSupport>
   inspectModel(inputPath: string): Promise<CadInspectModelResult>
@@ -152,6 +155,7 @@ export interface PartListItem {
 }
 
 export const cadIpc = {
+  designStep: defineIpcCall<[DesignAction], TaskResult<DesignResult>>('cad:design-step'),
   getBackendStatus: defineIpcCall<[], CadBackendStatus>('cad:getBackendStatus'),
   getModelSupport: defineIpcCall<[inputPath: string], CadModelSupport>('cad:getModelSupport'),
   inspectModel: defineIpcCall<[inputPath: string], CadInspectModelResult>('cad:inspectModel'),

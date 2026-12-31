@@ -21,6 +21,7 @@ import { listenForOutsideActivation } from './outside-activation'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 
 interface FloatingSurfaceProps {
+  id?: string
   anchorRef: RefObject<HTMLElement | null>
   /** Position against a wrapping group while only its trigger owns outside clicks. */
   alignToParent?: boolean
@@ -39,6 +40,7 @@ interface FloatingSurfaceProps {
 }
 
 export function FloatingSurface({
+  id,
   anchorRef,
   alignToParent = false,
   open,
@@ -141,6 +143,7 @@ export function FloatingSurface({
 
   return createPortal(
     <div
+      id={id}
       ref={surfaceRef}
       className={['floating-surface', className].filter(Boolean).join(' ')}
       data-placement={position?.placement ?? placement}

@@ -481,11 +481,14 @@ export class RecordingTools {
         throw Error('请先调用 video_record_readings 登记关键数字')
       const next = applyCut(p, args, seen, evidence.readings)
       if (evidence.reviewTimes) next.video!.reviewTimes = evidence.reviewTimes
-      const saved = await this.projects.save({
-        workspacePath: root,
-        project: next,
-        expectedRevision: p.revision,
-      })
+      const saved = await this.projects.save(
+        {
+          workspacePath: root,
+          project: next,
+          expectedRevision: p.revision,
+        },
+        context.conversationId,
+      )
       if (!saved.success) throw Error(saved.error.message)
       evidence.readings = undefined
       return {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { AGENT_IMAGE_ACCEPT } from '../agent-conversations/image-attachments'
 import { ManagedRuntimeOptions, type RuntimeManagement } from './managed-runtime-options'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
@@ -342,6 +342,7 @@ export function AgentComposerToolbarView({
 }: AgentComposerToolbarProps & { menu: ReturnType<typeof useComposerMenu> }): ReactElement {
   const addRef = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<HTMLDivElement>(null)
+  const runtimeMenuId = useId()
   const imageInputRef = useRef<HTMLInputElement>(null)
   const captureDisabledReason =
     imageDisabledReason ||
@@ -489,6 +490,8 @@ export function AgentComposerToolbarView({
           <button
             className="agent-model-btn"
             data-agent-action="runtime"
+            aria-controls={runtimeMenuId}
+            aria-expanded={runtimeOpen}
             title="运行环境"
             onClick={() => toggleMenu('runtime')}
           >
@@ -496,6 +499,7 @@ export function AgentComposerToolbarView({
             <IconChevronDown size={12} />
           </button>
           <FloatingSurface
+            id={runtimeMenuId}
             anchorRef={runtimeRef}
             open={runtimeOpen}
             placement="top-start"

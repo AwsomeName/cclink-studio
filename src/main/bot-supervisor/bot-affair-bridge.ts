@@ -1,17 +1,16 @@
 import { join, relative } from 'node:path'
 import type { BotStep } from '../../shared/bot-supervisor/bot-supervisor-types'
-import type { WorkTaskService } from '../work-task/work-task-service'
-import type { ProjectAffairHarness } from '../work-task/project-affair-harness'
-import type { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
+import type { ProjectAffairFiles } from '../project-affair/project-affair-files'
+import type { ProjectAffairHarness } from '../project-affair/project-affair-harness'
 import type { Evidence } from './bot-decision-runner'
 
 // Only the shared harness owns jobs, approvals and execution state.
 export class BotAffairBridge {
   private listeners = new Set<(root: string) => void>()
   constructor(
-    private readonly workTaskService: WorkTaskService,
+    private readonly affairFiles: ProjectAffairFiles,
     private harness: ProjectAffairHarness,
-    private binding: Pick<WorkTaskAgentBinding, 'withRoot'>,
+    private binding: { withRoot<T>(root: string, operation: () => Promise<T>): Promise<T> },
   ) {}
   changed(root: string) {
     for (const listener of this.listeners) listener(root)
@@ -38,7 +37,7 @@ export class BotAffairBridge {
       const path = existing
         ? join(root, target, target.endsWith('/事务.md') ? '' : '事务.md')
         : (
-            await this.workTaskService.affairs.create(root, {
+            await this.affairFiles.create(root, {
               root,
               title: step.description.slice(0, 60),
               goal: instruction,

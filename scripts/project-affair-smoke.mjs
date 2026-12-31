@@ -72,7 +72,7 @@ try {
     await page.locator('.project-affair strong').filter({ hasText: title }).waitFor()
     await page.getByLabel('方案.md', { exact: true }).waitFor()
     await page.waitForFunction(async (title) => {
-      const api = window.cclinkStudio.workTask
+      const api = window.cclinkStudio.projectAffair
       const r = await api.listProjectAffairs()
       const item = r.data?.find((x) => x.title === title)
       return item && (await api.getSession({ path: item.path })).data
@@ -149,7 +149,7 @@ try {
   const taskPath = join(project, '交办', '镜片透过率', '事务.md')
   const sessionId = async (p) =>
     p.evaluate(
-      async (path) => (await window.cclinkStudio.workTask.getSession({ path })).data,
+      async (path) => (await window.cclinkStudio.projectAffair.getSession({ path })).data,
       taskPath,
     )
   const original = await sessionId(page)

@@ -6,7 +6,7 @@ import { useDataSourceStore } from '../../stores/data-source-store'
 import { useEditorStore } from '../../stores/editor-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { terminalChoiceError } from '../agent-composer/inline-terminal-grants'
-import { isSelection } from './payload'
+import { isHostAttachment, isSelection } from './payload'
 import { remoteFileSource } from '../cclink-remote/remote-file-source'
 
 export const changedSource = '原文件已变化，将发送选取时的内容'
@@ -64,6 +64,7 @@ export async function checkReference(item: InlineReference) {
   if (issue) return issue
   const { path, startLine } = item.ref
   const workspace = useWorkspaceStore.getState().activeWorkspaceRef
+  if (workspace.kind === 'remote' && isHostAttachment(item, workspace.transport)) return
   try {
     if (item.kind === 'file-range') {
       if (!path && !startLine && !item.ref.tabId) return

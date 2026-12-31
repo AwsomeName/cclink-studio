@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { hingeSpec } from './hinge'
-import { workTaskResourcePath } from '../work-task/work-task-file'
+import { projectResourcePath } from '../project-resource-path'
 
 const dimension = z.number().min(0.01).max(500)
 export const offset = z.number().min(-10000).max(10000)
@@ -43,7 +43,7 @@ export const speakerFit = z.strictObject({
     .optional(),
   lid: z
     .strictObject({
-      path: workTaskResourcePath.refine((p) => /\.ste?p$/i.test(p)),
+      path: projectResourcePath.refine((p) => /\.ste?p$/i.test(p)),
       gap: z.number().min(0).max(20),
     })
     .optional(),

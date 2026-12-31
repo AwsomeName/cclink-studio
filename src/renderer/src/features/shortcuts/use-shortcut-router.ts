@@ -124,7 +124,9 @@ export function selectShortcutBinding(
       (candidate) =>
         keyChordId(candidate.chord) === chordId &&
         activeScopes.has(candidate.scope) &&
-        (!editing || candidate.inputPolicy === 'allow'),
+        (!editing || candidate.inputPolicy === 'allow') &&
+        // Toolbar controls share the composer landmark but do not own input-only bindings.
+        (candidate.scope !== 'agent' || !isAvailable || isAvailable(candidate)),
     )
     .sort((left, right) => SCOPE_PRIORITY[right.scope] - SCOPE_PRIORITY[left.scope])
   if (!isAvailable || candidates.length < 2) return candidates[0]
@@ -132,9 +134,12 @@ export function selectShortcutBinding(
   return candidates.find((candidate) => isAvailable(candidate)) ?? candidates[0]
 }
 
-/** 快捷键路由用的可用性判断；Agent 作用域依赖输入框目标，不在这里预判。 */
+/** 补充当前任务需要路由稍后提供的会话目标，不能提前用空目标判断。 */
 export function isShortcutBindingAvailable(binding: EffectiveKeybinding): boolean {
-  return binding.scope === 'agent' || isShortcutCommandAvailable(binding.commandId)
+  return (
+    binding.commandId === AGENT_FOLLOW_UP.supplement.id ||
+    isShortcutCommandAvailable(binding.commandId)
+  )
 }
 
 function isShortcutCommandAvailable(commandId: string): boolean {

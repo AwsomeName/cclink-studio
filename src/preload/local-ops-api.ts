@@ -50,6 +50,7 @@ export const hardwareApi: HardwareApiContract = {
 }
 
 export const cadApi: CadApiContract = {
+  designStep: (input) => invokeIpcContract(cadIpc.designStep, input),
   getBackendStatus: () => invokeIpcContract(cadIpc.getBackendStatus),
   getModelSupport: (inputPath) => invokeIpcContract(cadIpc.getModelSupport, inputPath),
   inspectModel: (inputPath) => invokeIpcContract(cadIpc.inspectModel, inputPath),

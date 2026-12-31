@@ -27,6 +27,9 @@ export interface CreateMediaRenderTaskInput {
 }
 
 export interface MediaRenderTask {
+  review?: import('./storyboard-review').StoryReview
+  superseded?: boolean
+  runtimeUnavailable?: boolean
   id: string
   workspacePath: string
   projectId: string

@@ -53,7 +53,8 @@ try {
   const page = await s.launch({})
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const show = async () => {
-    if (!(await page.locator('.project-affair-sidebar').isVisible())) await button('交办').click()
+    if (!(await page.locator('.project-affair-sidebar').isVisible()))
+      await selectCapability(page, '交办')
     await button('刷新交办').click()
   }
   await s.pickDirectory(project)
@@ -64,7 +65,7 @@ try {
     .first()
     .waitFor()
   await show()
-  const catalog = await page.evaluate(() => window.cclinkStudio.workTask.listProjectAffairs())
+  const catalog = await page.evaluate(() => window.cclinkStudio.projectAffair.listProjectAffairs())
   assert.deepEqual(catalog.data, [])
   assert.equal(await readFile(join(folder, '事务.md'), 'utf8'), '# 旧调研\n')
   assert.equal(JSON.parse(await readFile(join(folder, '.owner.json'), 'utf8')).record.id, id)
@@ -180,7 +181,7 @@ try {
   const check = async (p) =>
     p.evaluate(async () => {
       const api = window.cclinkStudio.workTask
-      const catalog = await api.listProjectAffairs()
+      const catalog = await window.cclinkStudio.projectAffair.listProjectAffairs()
       const work = await api.list()
       return {
         paths: catalog.data.map((i) => i.path).sort(),

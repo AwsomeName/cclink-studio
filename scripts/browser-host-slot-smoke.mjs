@@ -129,7 +129,7 @@ try {
       resources: [{ path: '说明.md', access: 'write' }],
     })
     if (!created.success) throw new Error(created.error)
-    const { openWorkTaskTab } = await import('/src/features/work-task/work-task-actions.ts')
+    const { openWorkTaskTab } = await import('/src/features/task-tabs/task-actions.ts')
     openWorkTaskTab(created.data.path, '槽位测试')
     return created.data.path
   })

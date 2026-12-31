@@ -19,7 +19,7 @@ export interface WorkModeEntry {
 }
 
 export const creatableWorkModes = workTaskModes.filter(
-  (mode) => mode !== 'publishing' && mode !== 'custom',
+  (mode) => mode === 'part-edit' || mode === 'board-check',
 )
 
 export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [

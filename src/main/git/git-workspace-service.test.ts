@@ -1,6 +1,15 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -646,6 +655,90 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
 }
 
 describe('commitPaths (ADR 0035)', () => {
+  const folder = '短工作 [1]'
+
+  async function prepareDirectory(tracked: string[]) {
+    const root = join(tempDir, 'work')
+    const dir = join(root, folder)
+    await mkdir(dir, { recursive: true })
+    await git(root, ['init', '-b', 'main'])
+    await git(root, ['config', 'user.name', 'Studio Test'])
+    await git(root, ['config', 'user.email', 'test@example.invalid'])
+    for (const name of tracked) await writeFile(join(dir, name), name)
+    await git(root, ['add', '.'])
+    await git(root, ['commit', '--allow-empty', '-m', 'initial'])
+    await writeFile(join(root, '其他.md'), 'staged outside')
+    await writeFile(join(dir, '说明.md'), 'staged inside')
+    await git(root, ['add', '.'])
+    await writeFile(join(dir, '说明.md'), 'working copy')
+    return { root, dir }
+  }
+
+  it.each(['add', 'modify', 'rename', 'delete', 'secret'])(
+    'rejects a sensitive directory change (%s) without touching HEAD, index or working files',
+    async (change) => {
+      const tracked =
+        change === 'rename' ? ['旧 文件'] : ['modify', 'delete'].includes(change) ? ['.env'] : []
+      const { root, dir } = await prepareDirectory(tracked)
+      const name = change === 'secret' ? '.cclink-studio/workspace-brief.json' : '.env'
+      const target = join(dir, name)
+      if (change === 'rename') await rename(join(dir, '旧 文件'), target)
+      else if (change === 'delete') await rm(target)
+      else if (change === 'secret') {
+        await mkdir(join(dir, '.cclink-studio'))
+        await writeFile(
+          target,
+          JSON.stringify({ version: 1, summary: 'token=fixture123', facts: [] }),
+        )
+      } else await writeFile(target, 'changed')
+
+      const head = await gitOutput(root, ['rev-parse', 'HEAD'])
+      const index = await gitOutput(root, ['ls-files', '--stage', '-z'])
+      const contents = change === 'delete' ? null : await readFile(target)
+      const result = await createService(root).commitPaths({
+        workspacePath: root,
+        paths: [dir],
+        message: 'blocked',
+      })
+      expect(result).toMatchObject({ success: false, commit: null })
+      expect(result.message).toContain(folder + '/' + name)
+      expect(result.message).toContain(change === 'secret' ? 'Token' : '敏感文件')
+      expect(result.message).not.toContain('fixture123')
+      expect(await gitOutput(root, ['rev-parse', 'HEAD'])).toBe(head)
+      expect(await gitOutput(root, ['ls-files', '--stage', '-z'])).toBe(index)
+      expect(
+        (await readdir(join(root, '.git'))).filter((file) => file.startsWith('index.')),
+      ).toEqual([])
+      expect(await readFile(join(dir, '说明.md'), 'utf8')).toBe('working copy')
+      expect(await readFile(join(root, '其他.md'), 'utf8')).toBe('staged outside')
+      if (contents) expect(await readFile(target)).toEqual(contents)
+      else await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' })
+      if (change === 'rename')
+        await expect(readFile(join(dir, '旧 文件'))).rejects.toMatchObject({ code: 'ENOENT' })
+    },
+  )
+
+  it('commits ordinary directory deletions and renames without unrelated staged files', async () => {
+    const { root, dir } = await prepareDirectory(['旧 文件', '删除.md'])
+    await writeFile(join(root, '.env'), 'staged separately')
+    await git(root, ['add', '.env'])
+    await rename(join(dir, '旧 文件'), join(dir, '新 文件'))
+    await rm(join(dir, '删除.md'))
+    const result = await createService(root).commitPaths({
+      workspacePath: root,
+      paths: [dir],
+      message: 'rename and delete',
+    })
+    expect(result.success).toBe(true)
+    expect(await gitOutput(root, ['ls-tree', '-rz', '--name-only', 'HEAD'])).toBe(
+      folder + '/新 文件\0' + folder + '/说明.md\0',
+    )
+    expect(await gitOutput(root, ['show', 'HEAD:' + folder + '/新 文件'])).toBe('旧 文件')
+    expect(await gitOutput(root, ['show', 'HEAD:' + folder + '/说明.md'])).toBe('working copy')
+    expect(await gitOutput(root, ['diff', '--cached', '--name-only', '-z'])).toBe('.env\0其他.md\0')
+    expect(await gitOutput(root, ['show', ':.env'])).toBe('staged separately')
+  })
+
   it('requires the current task revision, scope and trailer on the active branch after restart', async () => {
     const root = join(tempDir, 'receipt')
     await mkdir(root)

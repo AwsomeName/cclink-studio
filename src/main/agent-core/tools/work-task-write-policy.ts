@@ -1,5 +1,4 @@
-import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
-import { targetPaths } from './tool-target-paths'
+import { CODEX_FILE_CHANGE, isPathWriteTool, pathsOf } from './tool-target-paths'
 import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolAnnotations, ToolExecutionContext } from './types.js'
@@ -11,20 +10,8 @@ import type { ToolAnnotations, ToolExecutionContext } from './types.js'
  */
 export type WorkTaskRunPolicy = NonNullable<ToolExecutionContext['workTaskPolicy']>
 
-const PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath', 'path', 'paths']
-
-/** Native tools that change files by path. */
-const NATIVE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
-/** Studio editor tools that change files by path. */
-const EDITOR_WRITE_TOOLS = new Set([
-  'editor_write',
-  'editor_append',
-  'editor_insert',
-  'editor_save',
-])
 /** Shell commands can write anywhere, so they are closed for bound runs. */
 const SHELL_TOOLS = new Set(['Bash', 'KillShell', 'android_shell'])
-const CODEX_FILE_CHANGE = 'Codex 文件修改'
 /** Studio tools that write only into the directory one parameter names (零件修改, W4). */
 const TARGET_DIR_TOOLS: Record<string, { key: string; hint: string }> = {
   cad_run_script: {
@@ -63,16 +50,6 @@ function bareName(toolName: string): string {
   return toolName.startsWith('mcp__') && index !== -1 ? toolName.slice(index + 2) : toolName
 }
 
-function pathsOf(params: Record<string, unknown>): string[] {
-  const found: string[] = []
-  for (const key of PATH_KEYS) {
-    const value = params[key]
-    for (const item of Array.isArray(value) ? value : [value])
-      if (typeof item === 'string' && item.trim()) found.push(item)
-  }
-  return found
-}
-
 function display(policy: WorkTaskRunPolicy, path: string): string {
   const rel = relative(policy.workspaceRoot, path)
   return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split('\\').join('/') : path
@@ -87,57 +64,6 @@ function outside(policy: WorkTaskRunPolicy, paths: string[]): string | null {
   for (const path of paths) {
     const absolute = isAbsolute(path) ? resolve(path) : resolve(policy.workspaceRoot, path)
     if (!writable.has(absolute)) return absolute
-  }
-  return null
-}
-
-export async function workspaceAccessDenial(
-  context: ToolExecutionContext,
-  name: string,
-  params: Record<string, unknown>,
-  annotations?: ToolAnnotations | null,
-) {
-  if (!context.workspaceAccess) return null
-  const workspace = context.trustedWorkspace
-  if (workspace?.kind !== 'local') return '当前任务缺少本地工作目录'
-  if (
-    context.workspaceAccess === 'readonly' &&
-    (!annotations?.readOnlyHint || annotations.destructiveHint)
-  )
-    return '当前步骤只读，不能修改或执行命令'
-  if (name === 'Bash' && (context.runOwnerCommand || context.workspaceCommands))
-    return '本轮命令须通过已绑定的工作目录沙箱执行'
-  const paths = [...new Set([...pathsOf(params), ...targetPaths(name, params)])]
-  if (
-    !paths.length &&
-    (name === CODEX_FILE_CHANGE || NATIVE_WRITE_TOOLS.has(name) || EDITOR_WRITE_TOOLS.has(name))
-  )
-    return '无法核实写入位置'
-  // The tool schema may nest paths in batches, scenes, or move descriptors.
-  const queue: unknown[] = [params]
-  const seen = new Set<object>()
-  while (queue.length) {
-    const value = queue.pop()
-    if (!value || typeof value !== 'object' || seen.has(value)) continue
-    seen.add(value)
-    for (const [key, item] of Object.entries(value)) {
-      if (item && typeof item === 'object') queue.push(item)
-      if (!/(?:paths?|dir|directory|destination|cwd)$/i.test(key)) continue
-      for (const path of Array.isArray(item) ? item : [item])
-        if (typeof path === 'string') paths.push(path)
-    }
-  }
-  if (!paths.length) return null
-  try {
-    const root = await resolveProjectedSymlinkTarget(workspace.rootPath)
-    for (const path of paths) {
-      const target = await resolveProjectedSymlinkTarget(resolve(workspace.rootPath, path))
-      const rel = relative(root, target)
-      if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel))
-        return '路径超出当前任务工作目录'
-    }
-  } catch {
-    return '无法安全核实任务路径'
   }
   return null
 }
@@ -185,7 +111,7 @@ export function workTaskDenialFor(
     const escaped = outside(policy, paths)
     return escaped ? `${prefix}「${display(policy, escaped)}」不在可写资源里，已拒绝。` : null
   }
-  if (NATIVE_WRITE_TOOLS.has(name) || EDITOR_WRITE_TOOLS.has(name)) {
+  if (isPathWriteTool(name)) {
     const paths = pathsOf(params)
     if (paths.length === 0) return `${prefix}无法确认要写的文件，已拒绝。`
     const escaped = outside(policy, paths)

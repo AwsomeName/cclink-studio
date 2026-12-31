@@ -1,3 +1,6 @@
+import { useDocuments } from '../../features/writing/documents'
+import { useGitStore } from '../../stores/git-store'
+import { StoryReviewLink } from '../../features/media-production/StoryboardReview'
 import { ComposerEditor } from '../../features/agent-composer/composer-editor'
 import { composerHandleOf } from '../../features/agent-composer/composer-handle'
 import type { ComposerEditorHandle } from '../../features/agent-composer/composer-handle'
@@ -289,7 +292,8 @@ export interface AgentPanelComposerModel {
     capability: AgentPanelCapability
     onExecute?(): void | Promise<void>
   }>
-  uploadProgress?: { label: string; percent: number }
+  /** No `percent`: the amount already sent is unknown. */
+  uploadProgress?: { label: string; percent?: number }
   onKeyDownBeforeSubmit?(event: KeyboardEvent<HTMLDivElement>): boolean
   onPaste?: ClipboardEventHandler<HTMLDivElement>
   onDragOver?: DragEventHandler<HTMLDivElement>
@@ -873,6 +877,13 @@ export function MessageTimeline({
 }): ReactElement {
   // Projections can split one reply into tool and prose messages. Use the same bounded
   // turn history for both, without copying remote messages into the local Agent store.
+  const lastVideoReply = items.findLast(
+    (item) =>
+      item.kind === 'message' &&
+      item.conversationId?.startsWith('video-') &&
+      item.message.role === 'assistant' &&
+      !item.message.isStreaming,
+  )
   const turn: AgentMessage[] = []
   let previousMessage: Extract<AgentPanelTimelineItem, { kind: 'message' }> | undefined
   const start = useProgressiveTimelineStart(surface, timelineKey, items, listRef, onPrepend)
@@ -919,6 +930,20 @@ export function MessageTimeline({
                 workspaceKey={item.workspaceKey}
                 onOpenFilePath={onOpenFilePath}
               />
+              {item.conversationId?.startsWith('document-') &&
+                item.message.role === 'assistant' &&
+                !item.message.isStreaming &&
+                item.message.rawText && (
+                  <WritingChanges
+                    message={item.message.id}
+                    id={item.conversationId}
+                    paths={[
+                      ...new Set([...documentsForReply(item.message, turn, true).values()].flat()),
+                    ]}
+                    root={item.workspaceKey}
+                  />
+                )}
+              {item === lastVideoReply && <StoryReviewLink id={item.conversationId} />}
               {item.message.role === 'assistant' &&
                 !item.message.isStreaming &&
                 item.message.content.some(
@@ -1600,7 +1625,9 @@ export function ComposerFrame({
             <div className="agent-upload-progress" aria-live="polite">
               <div>
                 <span>{model.uploadProgress.label}</span>
-                <span>{model.uploadProgress.percent}%</span>
+                {model.uploadProgress.percent !== undefined && (
+                  <span>{model.uploadProgress.percent}%</span>
+                )}
               </div>
               <progress max={100} value={model.uploadProgress.percent} />
             </div>
@@ -1806,6 +1833,42 @@ export function ActionBar({
   return (
     <div data-agent-landmark="action-bar">
       <AgentComposerToolbarView menu={toolbarMenu} {...model.toolbar} sendButton={primaryAction} />
+    </div>
+  )
+}
+
+function WritingChanges({
+  paths: tools,
+  root,
+  message,
+  id,
+}: {
+  paths: string[]
+  root?: string | null
+  message: string
+  id: string
+}) {
+  const row = useDocuments(root ?? '').find((r) => r.id === id)
+  const changed = row?.changes?.find((c) => c.message === message)?.path
+  const paths = [
+    ...new Set(
+      [...tools, ...(changed ? [changed] : [])].map((p) =>
+        root && p.startsWith(root + '/') ? p.slice(root.length + 1) : p,
+      ),
+    ),
+  ]
+  const git = useGitStore(
+    (s) => !!root && s.workspacePath === root && s.snapshot?.availability === 'available',
+  )
+  if (!paths.length) return null
+  return (
+    <div className="file-reply">
+      已修改 · {paths.join('、')}
+      {git && (
+        <button onClick={() => useGitStore.getState().openOperationDialog('changes')}>
+          在 Git 面板查看改动
+        </button>
+      )}
     </div>
   )
 }

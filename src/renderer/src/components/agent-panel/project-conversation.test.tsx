@@ -1177,7 +1177,7 @@ describe('mounted project conversation', () => {
     }
     await drop('/project/notes.md')
     expect(attach).not.toHaveBeenCalled()
-    expect(useToastStore.getState().message).toContain('仅支持拖入图片')
+    expect(useToastStore.getState().message).toContain('不支持附加本机文件')
     useToastStore.getState().dismiss()
     await drop('/project/image.png')
     expect(showMessageBox).toHaveBeenCalledOnce()
@@ -1187,6 +1187,51 @@ describe('mounted project conversation', () => {
     data.input.localAttachmentConversationId = 'local-target'
     await drop('/project/notes.md')
     expect(attach).toHaveBeenCalledWith('/project/notes.md', 'local-target')
+  })
+  it('offers local files to a remote conversation that accepts copies', async () => {
+    let finish!: (value: { cancelled: boolean; errors: string[] }) => void
+    const attach = vi.fn(
+      (
+        _paths: string[],
+        _images: string[],
+        _current: () => boolean,
+        onProgress: (label: string) => void,
+      ) => {
+        onProgress('正在上传 a.pdf')
+        return new Promise<{ cancelled: boolean; errors: string[] }>((resolve) => {
+          finish = resolve
+        })
+      },
+    )
+    Object.assign(window.cclinkStudio, { fs: { pathForFile: () => '/Users/me/Desktop/a.pdf' } })
+    const data = session()
+    data.input.attachRemoteFiles = attach
+    const render = () => React.act(async () => root.render(<ProjectConversation session={data} />))
+    const paste = async () => {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      const files = [new File(['x'], 'a.pdf', { type: 'application/pdf' })]
+      Object.defineProperty(event, 'clipboardData', { value: { files, types: ['Files'] } })
+      await React.act(async () => {
+        host.querySelector('.agent-input')!.dispatchEvent(event)
+      })
+    }
+    await render()
+    await paste()
+    expect(attach).toHaveBeenCalledOnce()
+    expect(attach.mock.calls[0]![0]).toEqual(['/Users/me/Desktop/a.pdf'])
+    expect(attach.mock.calls[0]![2]()).toBe(true)
+    expect(host.querySelector('.agent-upload-progress')!.textContent).toBe('正在上传 a.pdf')
+    await paste()
+    expect(attach).toHaveBeenCalledOnce()
+    await React.act(async () => finish({ cancelled: false, errors: ['a.pdf：失败'] }))
+    expect(host.querySelector('.agent-upload-progress')).toBeNull()
+    expect(useToastStore.getState().message).toContain('a.pdf：失败')
+    useToastStore.getState().dismiss()
+    // Another draft must not receive a file whose copy finishes late.
+    await paste()
+    data.input.draftKey = 'another'
+    await render()
+    expect(attach.mock.calls[1]![2]()).toBe(false)
   })
   it('disables queue editing while a new selection is mounted in an otherwise empty draft', async () => {
     const data = session()
@@ -1285,11 +1330,16 @@ describe('mounted project conversation', () => {
     'remove',
     'offline',
     'reading-scope',
+    'file-upload',
   ] as const)('rechecks pending image-only submissions after %s', async (action) => {
     const data = session()
     data.input.running = false
     data.input.value = ''
     if (action === 'reading-scope') data.input.imageContext = () => 'all'
+    if (action === 'file-upload') {
+      data.input.attachRemoteFiles = () => new Promise(() => {})
+      Object.assign(window.cclinkStudio, { fs: { pathForFile: () => '/tmp/a.pdf' } })
+    }
     const scope = 'local:paste'
     const image = (id: string): AgentImageAttachment => ({
       id,
@@ -1343,6 +1393,15 @@ describe('mounted project conversation', () => {
     await enter()
     expect(host.textContent).toContain('将自动发送')
     expect(data.input.onSubmit).not.toHaveBeenCalled()
+    if (action === 'file-upload') {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', {
+        value: { files: [new File(['x'], 'a.pdf')] },
+      })
+      await React.act(async () => {
+        host.querySelector('.agent-input')!.dispatchEvent(event)
+      })
+    }
     if (action === 'edit') data.input.value = 'later'
     if (action === 'reading-scope') data.input.imageContext = () => 'project:example'
     if (action === 'offline') data.input.available = false

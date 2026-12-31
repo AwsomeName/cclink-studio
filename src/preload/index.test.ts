@@ -95,8 +95,9 @@ describe('preload API surface', () => {
   it('exposes project affairs and supervisor without legacy writers', () => {
     const api = exposeInMainWorld.mock.calls[0][1]
     expect(Object.keys(api).filter((k) => k.startsWith('owner'))).toEqual([])
-    expect(api.workTask.listProjectAffairs).toBeTypeOf('function')
-    expect(api.workTask.migrateProjectAffair).toBeUndefined()
+    expect(api.projectAffair.listProjectAffairs).toBeTypeOf('function')
+    expect(api.workTask.listProjectAffairs).toBeUndefined()
+    expect(api.projectAffair.migrateProjectAffair).toBeUndefined()
     expect(api.botSupervisor.snapshot).toBeTypeOf('function')
   })
 })

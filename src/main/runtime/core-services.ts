@@ -1,3 +1,4 @@
+import { notifyProjectAffair } from '../project-affair/project-affair-ipc'
 import { CustomCapabilityService } from '../custom-capability/custom-capability-service'
 import { CapabilityViewManager } from '../custom-capability/capability-view-manager'
 import { ProductRuns } from '../fs/product-runs'
@@ -208,8 +209,9 @@ import { BotWorktreeManager } from '../bot-supervisor/bot-worktree-manager'
 import { BotAffairBridge } from '../bot-supervisor/bot-affair-bridge'
 import { BotDecisionRunner } from '../bot-supervisor/bot-decision-runner'
 import { registerBotSupervisorIpc, notifySupervisor } from '../bot-supervisor/bot-supervisor-ipc'
-import { ProjectAffairHarness } from '../work-task/project-affair-harness'
-import { notifyWorkTask, registerWorkTaskIpc } from '../work-task/work-task-ipc'
+import { ProjectAffairHarness } from '../project-affair/project-affair-harness'
+import { registerTaskIpc } from './task-ipc'
+import { notifyWorkTask } from '../work-task/work-task-ipc'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
 import { WorkTaskService } from '../work-task/work-task-service'
 import { registerCustomCapabilityIpc } from '../custom-capability/custom-capability-ipc'
@@ -449,6 +451,7 @@ export async function shutdownStateServices(
   await runShutdownStep('MediaProjectService', () => runtime.mediaProjectService?.flush())
   await runShutdownStep('MediaAssetService', () => runtime.mediaAssetService?.flush())
   await runShutdownStep('VideoGenerationService', () => runtime.videoGenerationService?.flush())
+  runtime.mediaRenderService?.dispose?.()
   await runShutdownStep('MediaRenderService', () => runtime.mediaRenderService?.flush())
   runtime.workspaceStateService?.stopHubReads()
   await runShutdownStep('SettingsWorkspaceSyncService', () =>
@@ -1022,6 +1025,7 @@ export async function bootstrapMainProcessServices(
     () => runtime.codexHostRemoteProvider,
     runtime.trustedRendererGuard,
     (id) => runtime.codexHostSessionService?.prepareMachine(id),
+    () => runtime.fileService,
   )
   registerCodexHostSessionIpc(
     () => runtime.codexHostSessionService,
@@ -1513,10 +1517,10 @@ export async function bootstrapMainProcessServices(
   const userData = app.getPath('userData')
   const notifyAffair = (root: string) => {
     affairBridge.changed(root)
-    notifyWorkTask(runtime.mainWindow ?? null, root)
+    notifyProjectAffair(runtime.mainWindow ?? null, root)
   }
   const affairs = new ProjectAffairHarness(
-    workTaskService.affairs,
+    workBinding.affairFiles,
     join(userData, 'project-affair-receipts'),
     (role, prompt, signal) => {
       if (!runtime.agentBridge) throw Error('AI 尚未就绪')
@@ -1529,7 +1533,11 @@ export async function bootstrapMainProcessServices(
     },
     notifyAffair,
   )
-  const affairBridge = new BotAffairBridge(workTaskService, affairs, runtime.workTaskAgentBinding)
+  const affairBridge = new BotAffairBridge(
+    workBinding.affairFiles,
+    affairs,
+    runtime.workTaskAgentBinding,
+  )
   const supervisor = (runtime.botSupervisor = new BotSupervisorRuntime({
     scope: 'project',
     userData,
@@ -1572,9 +1580,13 @@ export async function bootstrapMainProcessServices(
     projectId: async (root) =>
       isFixedSpacePath(workspace.getFixedSpaces(), root) ? null : workspace.getLocalProjectId(root),
   })
-  const stopWorkTask = registerWorkTaskIpc({
+  const stopWorkTask = registerTaskIpc({
     affairs,
-    notify: notifyAffair,
+    notifyAffair,
+    notify: (root) => {
+      notifyWorkTask(runtime.mainWindow ?? null, root)
+      notifyAffair(root)
+    },
     publishing: runtime.publishingTaskFollower,
     service: workTaskService,
     fileService: runtime.fileService,
@@ -1715,8 +1727,7 @@ export async function bootstrapMainProcessServices(
       undefined,
       undefined,
       (affairId, revision) => {
-        // 文章发布短工作只跟随网页事务的真实执行事实（ADR 0035）。
-        void runtime.publishingTaskFollower?.affairChanged(affairId)
+        // 历史文件只读，发布进度由 WebAffair 独立保存。
         if (!runtime.mainWindow?.isDestroyed()) {
           runtime.mainWindow?.webContents.send(webAffairsIpcEvents.changed, {
             affairId,

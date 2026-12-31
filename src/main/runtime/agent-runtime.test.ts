@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   destroy: vi.fn(async () => undefined),
   AgentBridge: vi.fn(function AgentBridge() {
-    return { destroy: mocks.destroy, invalidateBrowserScope: vi.fn() }
+    return { setRunBindings: vi.fn(), destroy: mocks.destroy, invalidateBrowserScope: vi.fn() }
   }),
   initializeRuntime: vi.fn(async () => ({
     source: 'system',

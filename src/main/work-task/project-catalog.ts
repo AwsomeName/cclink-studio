@@ -1,4 +1,4 @@
-import type { ProjectAffairItem } from '../../shared/work-task/project-affair'
+import type { ProjectAffairItem } from '../../shared/project-affair/project-affair'
 import {
   isWorkTaskPath,
   WORK_TASK_MODE_LABEL,
@@ -6,7 +6,8 @@ import {
 } from '../../shared/work-task/work-task-file'
 import type { FileService } from '../fs/file-service'
 import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
-import { markConflicts, scanTaskFiles } from './task-file-scan'
+import { markConflicts } from './mark-conflicts'
+import { scanWorkspaceFiles } from '../workspace/scan-workspace-files'
 
 type Warn = (message: string) => void
 /** The professional sidebar and project catalog must reconcile through the same owners. */
@@ -41,7 +42,7 @@ export async function projectCatalog(
   short: (paths: string[]) => ReturnType<typeof listShortWork>,
   warn: Warn,
 ) {
-  const work = await short(await scanTaskFiles(files, root, isWorkTaskPath, warn))
+  const work = await short(await scanWorkspaceFiles(files, root, isWorkTaskPath, warn))
   const rows: ProjectAffairItem[] = [
     ...native,
     ...work.map(({ path, title, id, error, mode, status, customMode }) => ({

@@ -2,7 +2,7 @@ import {
   affairIdFromClock,
   historicalAffairNotice,
 } from '@shared/scheduled-task/project-affair-clock'
-import { useProjectAffairs } from '../work-task/use-project-affairs'
+import { useProjectAffairs } from '../project-affair/use-project-affairs'
 import { ScheduledTaskSearch, ScheduledTaskSearchHistory } from './ScheduledTaskSearch'
 import { supportsScheduledSearch } from '@shared/scheduled-task/scheduled-search'
 import { formatRunStatus } from './scheduled-task-view-model'
@@ -39,7 +39,7 @@ import {
 } from './scheduled-task-run-diagnostic-report'
 import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import './scheduled-tasks.css'
-import { openWorkTaskTab } from '../work-task/work-task-actions'
+import { openWorkTaskTab } from '../task-tabs/task-actions'
 
 const HISTORY_OUTPUT_DIRECTORY = '.cclink-studio/scheduled-task-results'
 const HISTORY_FILE_NAME_TEMPLATE = 'task-{taskId}-{date}-{time}-{runId}.md'

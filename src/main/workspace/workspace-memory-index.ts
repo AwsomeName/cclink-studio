@@ -4,7 +4,8 @@ import { PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
 import { isWorkTaskPath } from '../../shared/work-task/work-task-file'
 import type { MemoryCheck } from '../../shared/workspace-memory'
 import type { FileService } from '../fs/file-service'
-import { scanTaskFiles, SKIP_DIRS } from '../work-task/task-file-scan'
+import { SKIP_DIRS } from '../fs/file-scan'
+import { scanWorkspaceFiles } from './scan-workspace-files'
 import { conversationFilePath, readConversationBody } from './conversation-body-store'
 import { ConversationText } from './conversation-json-file'
 import {
@@ -261,7 +262,7 @@ export class WorkspaceMemoryIndex {
   }
 
   private async scan(files: FileService, path: string, check: MemoryCheck, signal: AbortSignal) {
-    const found = await scanTaskFiles(
+    const found = await scanWorkspaceFiles(
       files,
       path,
       matches,

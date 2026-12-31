@@ -110,6 +110,8 @@ export function ManagedRuntimeOptions({
           : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
       </div>
       <button
+        data-runtime-option="codex"
+        aria-current={runtimeBinding.kind === 'codex' || undefined}
         className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
         disabled={!canChangeRuntime}
         onClick={() => {
@@ -130,6 +132,8 @@ export function ManagedRuntimeOptions({
         {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
       </button>
       <button
+        data-runtime-option="claude-code"
+        aria-current={runtimeBinding.kind === 'claude-code' || undefined}
         className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
         disabled={!canChangeRuntime}
         onClick={() => {
@@ -145,6 +149,8 @@ export function ManagedRuntimeOptions({
         {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
       </button>
       <button
+        data-runtime-option="claude-local"
+        aria-current={runtimeBinding.kind === 'claude-local' || undefined}
         className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
         disabled={!canChangeRuntime}
         onClick={() => {

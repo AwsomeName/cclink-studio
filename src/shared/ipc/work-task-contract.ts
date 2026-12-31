@@ -1,32 +1,12 @@
-import { isProjectAffairPath } from '../work-task/project-affair'
-import { designAction } from '../cad/speaker-fit'
 import { z } from 'zod'
-import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
+import { bind, one } from './task-parsers'
 import { workTaskIpc } from './work-task'
 import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
 import { workTaskModes, workTaskResourcePath } from '../work-task/work-task-file'
 
-function bind<Args extends unknown[], Result>(
-  definition: IpcInvokeDefinition<Args, Result>,
-  parseArgs: (args: unknown[]) => Args,
-) {
-  return bindIpcParser(
-    definition,
-    parseArgs,
-    async () => ({ success: false, error: '能力任务参数无效' }) as Result,
-  )
-}
-
-function one<T>(args: unknown[], schema: z.ZodType<T>): [T] {
-  if (args.length !== 1) throw new Error('能力任务 IPC 需要且仅需要一个参数')
-  return ipcArgs(schema.parse(args[0]))
-}
-
 const taskPath = absolutePathSchema.refine((path) => /\.work\.md$/i.test(path), {
   message: '不是能力任务文件',
 })
-const affairPath = absolutePathSchema.refine(isProjectAffairPath)
-const sessionPath = z.union([taskPath, affairPath])
 const hash = z.string().regex(/^[a-f0-9]{64}$/i)
 const resources = z
   .array(z.strictObject({ path: workTaskResourcePath, access: z.enum(['read', 'write']) }))
@@ -44,55 +24,6 @@ const requirements = z
 const onFinish = z.enum(['confirm-then-commit', 'auto-commit'])
 
 export const workTaskIpcContracts = {
-  listProjectAffairs: bind(workTaskIpc.listProjectAffairs, (args) => {
-    return args.length ? one(args, absolutePathSchema) : ([] as [])
-  }),
-  readProjectAffair: bind(workTaskIpc.readProjectAffair, (args) =>
-    one(args, z.strictObject({ path: affairPath })),
-  ),
-  createProjectAffair: bind(workTaskIpc.createProjectAffair, (args) =>
-    one(
-      args,
-      z.strictObject({
-        root: absolutePathSchema,
-        title: z
-          .string()
-          .trim()
-          .min(1)
-          .max(80)
-          .regex(/^[^\r\n]+$/),
-        goal: z.string().trim().min(1).max(12000),
-        acceptance: z.string().trim().max(4000),
-        codePaths: z.string().trim().min(1).max(2000).optional(),
-      }),
-    ),
-  ),
-  advanceProjectAffair: bind(workTaskIpc.advanceProjectAffair, (args) =>
-    one(
-      args,
-      z.strictObject({
-        path: affairPath,
-        id: z.uuid(),
-        revision: hash,
-        action: z.enum(['single', 'auto', 'pause', 'reviewed', 'reject', 'merge', 'reconcile']),
-        reason: z.string().trim().max(1000).optional(),
-      }),
-    ),
-  ),
-  saveProjectPlan: bind(workTaskIpc.saveProjectPlan, (args) =>
-    one(
-      args,
-      z.strictObject({
-        path: affairPath,
-        id: z.uuid(),
-        expectedHash: hash,
-        plan: z
-          .string()
-          .max(40000)
-          .refine((text) => !!text.trim()),
-      }),
-    ),
-  ),
   list: bind(workTaskIpc.list, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')
     return [] as []
@@ -150,14 +81,12 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
-  getSession: bind(workTaskIpc.getSession, (args) =>
-    one(args, z.strictObject({ path: sessionPath })),
-  ),
+  getSession: bind(workTaskIpc.getSession, (args) => one(args, z.strictObject({ path: taskPath }))),
   bindSession: bind(workTaskIpc.bindSession, (args) =>
     one(
       args,
       z.strictObject({
-        path: sessionPath,
+        path: taskPath,
         conversationId: boundedIdentifierSchema(),
       }),
     ),
@@ -166,7 +95,6 @@ export const workTaskIpcContracts = {
   bindAffair: bind(workTaskIpc.bindAffair, (args) =>
     one(args, z.strictObject({ path: taskPath, affairId: z.uuid() })),
   ),
-  designStep: bind(workTaskIpc.designStep, (args) => one(args, designAction)),
   partBaseline: bind(workTaskIpc.partBaseline, (args) =>
     one(args, z.strictObject({ path: taskPath })),
   ),

@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import * as projectSignals from '../../features/work-task/project-blockers'
+import * as projectSignals from '../../features/project-affair/project-blockers'
 import { defaultCapabilities } from '../../stores/capability-layout'
 import { useCapabilities } from '../../features/custom-capability/custom-capability-store'
 import { ActivityBar } from './ActivityBar'
@@ -72,8 +72,11 @@ beforeEach(() => {
         },
       }),
     },
-    workTask: {
+    projectAffair: {
       listProjectAffairs: async () => ({ success: true, data: [] }),
+      onChanged: () => () => undefined,
+    },
+    workTask: {
       list: async () => ({
         success: true,
         data: [
@@ -347,7 +350,7 @@ describe('ActivityBar', () => {
     }
   })
 
-  it('opens the exact pending video work without launching another video project', async () => {
+  it('keeps historical video and writing out of pending actions while linking the exact live board', async () => {
     const previous = useTabStore.getState()
     const list = vi.fn()
     vi.stubGlobal('cclinkStudio', {
@@ -359,6 +362,13 @@ describe('ActivityBar', () => {
           success: true,
           data: [
             { path: '/project/clip.work.md', title: '短片', mode: 'ai-video', status: 'waiting' },
+            { path: '/project/book.work.md', title: '文章', mode: 'writing', status: 'waiting' },
+            {
+              path: '/project/board.work.md',
+              title: '主板',
+              mode: 'board-check',
+              status: 'waiting',
+            },
           ],
         }),
       },
@@ -367,10 +377,12 @@ describe('ActivityBar', () => {
       await act(async () => root.render(<ActivityBar />))
       openList()
       click(document.querySelector<HTMLButtonElement>('.cap-manage')!)
-      click(document.querySelector<HTMLButtonElement>('.cap-alerts button[title="短片"]')!)
-      expect(selector().textContent).toBe('视频创作')
+      expect(document.querySelector('.cap-alerts button[title="短片"]')).toBeNull()
+      expect(document.querySelector('.cap-alerts button[title="文章"]')).toBeNull()
+      click(document.querySelector<HTMLButtonElement>('.cap-alerts button[title="主板"]')!)
+      expect(selector().textContent).toBe('硬件生产')
       expect(document.querySelector('.activity-popup')).toBeNull()
-      expect(useTabStore.getState().getActiveTab()?.filePath).toBe('/project/clip.work.md')
+      expect(useTabStore.getState().getActiveTab()?.filePath).toBe('/project/board.work.md')
       expect(list).not.toHaveBeenCalled()
     } finally {
       act(() => useTabStore.setState(previous))

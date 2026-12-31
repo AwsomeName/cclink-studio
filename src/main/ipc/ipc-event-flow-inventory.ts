@@ -15,6 +15,7 @@ import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { customCapabilityIpcEvents } from '../../shared/ipc/custom-capability'
+import { projectAffairIpcEvents } from '../../shared/ipc/project-affair'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { edaIpcEvents } from '../../shared/ipc/eda'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
@@ -669,6 +670,20 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     producerFiles: ['src/main/work-task/work-task-ipc.ts'],
     bridgeFiles: ['src/preload/work-task-api.ts'],
     consumerFiles: ['src/renderer/src/features/work-task/ShortWorkSidebar.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
+  }),
+
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: projectAffairIpcEvents,
+    owner: 'ProjectAffair',
+    definitionFile: 'src/shared/ipc/project-affair.ts',
+    definitionName: 'projectAffairIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/project-affair/project-affair-ipc.ts'],
+    bridgeFiles: ['src/preload/project-affair-api.ts'],
+    consumerFiles: ['src/renderer/src/features/project-affair/use-project-affairs.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
   }),

@@ -6,7 +6,11 @@ import {
   cancelCloneSchema,
   remoteCloneSchema,
 } from '../../shared/git/remote-clone'
-import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
+import {
+  MAX_CODEXHOST_ATTACHMENT_BYTES,
+  type CodexHostWorkspaceResult,
+} from '../../shared/codexhost-workspace'
+import type { FileService } from '../fs/file-service'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
 import {
@@ -26,6 +30,7 @@ export function registerCodexHostWorkspaceIpc(
   getProvider: () => CodexHostRemoteProvider | null,
   guard: TrustedRendererGuard,
   prepareMachine?: (id: string) => Promise<void> | undefined,
+  getFiles?: () => Pick<FileService, 'withAccess' | 'readLocalAttachment'> | null | undefined,
 ): void {
   const watched = new WeakSet<Electron.WebContents>()
   function watch(sender: Electron.WebContents) {
@@ -184,6 +189,26 @@ export function registerCodexHostWorkspaceIpc(
       result((provider) => {
         provider.closeDirectories(event.sender.id)
         return null
+      }),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.attachFile,
+      (args) =>
+        z
+          .tuple([z.object({ ref: codexHostWorkspaceRefSchema, path: pathSchema }).strict()])
+          .parse(args),
+      invalid,
+    ),
+    guard,
+    (event, input) =>
+      result(async (provider) => {
+        const files = getFiles?.()
+        if (!files) throw new Error('本机文件服务尚未就绪')
+        const { name, buffer } = await files.withAccess({ rendererId: event.sender.id }, () =>
+          files.readLocalAttachment(input.path, MAX_CODEXHOST_ATTACHMENT_BYTES),
+        )
+        return provider.attachFile(input.ref, name, buffer)
       }),
   )
   registerTrustedIpcContract(

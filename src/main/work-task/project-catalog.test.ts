@@ -1,3 +1,4 @@
+import { ProjectAffairFiles } from '../project-affair/project-affair-files'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdtemp, mkdir, readFile, writeFile, realpath, rm } from 'node:fs/promises'
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { FileService } from '../fs/file-service'
 import { workTaskModes } from '../../shared/work-task/work-task-file'
 import { WorkTaskService } from './work-task-service'
-import { scanTaskFiles } from './task-file-scan'
+import { scanWorkspaceFiles } from '../workspace/scan-workspace-files'
 import { projectCatalog, listShortWork } from './project-catalog'
 vi.mock('electron', () => ({ app: { getPath: () => '' }, shell: {} }))
 let root: string, files: FileService, service: WorkTaskService
@@ -29,9 +30,9 @@ it.each(['.owner.json', '.owner.pending.json'])(
     await writeFile(join(dir, '事务.md'), '原件')
     await writeFile(join(dir, '旧副本.work.md'), '历史材料')
     expect(
-      await access(() => scanTaskFiles(files, root, (name) => name.endsWith('.work.md'))),
+      await access(() => scanWorkspaceFiles(files, root, (name) => name.endsWith('.work.md'))),
     ).toEqual([])
-    const current = await access(() => service.affairs.list(root))
+    const current = await access(() => new ProjectAffairFiles(files).list(root))
     expect(current).toEqual([])
     expect(await readFile(join(dir, marker), 'utf8')).toBe('{interrupted')
     expect(await readFile(join(dir, '事务.md'), 'utf8')).toBe('原件')
@@ -47,9 +48,9 @@ it('projects six work documents and ignores historical Markdown', () =>
           'src/shared/work-task/fixtures/review-draft.work.md',
           join(root, 'custom.work.md'),
         )
-      else if (mode === 'publishing') {
+      else if (mode === 'publishing' || mode === 'writing' || mode === 'ai-video') {
         // Old publishing files still belong in the catalog after creation is retired.
-        const path = join(root, 'publishing.work.md')
+        const path = join(root, mode + '.work.md')
         await writeFile(
           path,
           [
@@ -58,7 +59,7 @@ it('projects six work documents and ignores historical Markdown', () =>
             'id: ' + randomUUID(),
             'title: publishing',
             'status: draft',
-            'mode: publishing',
+            'mode: ' + mode,
             'created: "2026-12-01"',
             '---',
             '目标',

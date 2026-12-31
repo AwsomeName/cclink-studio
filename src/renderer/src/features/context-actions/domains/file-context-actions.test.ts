@@ -1,3 +1,4 @@
+import * as writing from '../../writing/open-writing'
 import { agentSendMessageInputSchema } from '@shared/ipc/agent-schema'
 import { splitInlineReferences } from '../../agent-conversations/payload'
 import * as attachments from '../../agent-conversations/markdown-image-attachments'
@@ -39,23 +40,16 @@ describe('file context commands', () => {
     })
   })
 
-  it('opens the capability form with the selected project file', async () => {
+  it('opens the selected Markdown directly with writing and no task form', async () => {
     const command = createFileContextCommands().find(
       (item) => item.id === 'fileTree.startShortWork',
     )!
-    const open = vi.spyOn(useTabStore.getState(), 'openTab').mockImplementation(() => {})
+    const open = vi.spyOn(writing, 'openWriting').mockResolvedValue()
     try {
-      expect(command.label).toBe('对它使用能力')
-      await command.action({ source: 'context-menu', target: fileTarget })
-      expect(open).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'work-task',
-          title: '使用能力',
-          workTaskDraft: expect.objectContaining({
-            resources: [{ path: 'note.md', access: 'write' }],
-          }),
-        }),
-      )
+      const context = { source: 'context-menu' as const, target: fileTarget }
+      expect(command.contextLabel?.(context)).toBe('用写作能力打开')
+      await command.action(context)
+      expect(open).toHaveBeenCalledWith('/workspace', '/workspace/note.md')
     } finally {
       open.mockRestore()
     }
