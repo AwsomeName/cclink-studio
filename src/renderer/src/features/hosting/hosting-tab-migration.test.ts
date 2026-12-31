@@ -39,3 +39,33 @@ it('preserves the active target, pinned position and unrelated entries across up
     { tabType: 'settings', snapshot: { settingsSection: 'personalization' } },
   ])
 })
+it.each([
+  { platform: 'local-service', id: 'service' },
+  { platform: 'local-service', add: true },
+  { platform: 'add' },
+])('retains a recently closed hosting target %o', (hostingTarget) => {
+  const tabs = [{ id: 'tab', type: 'backend-hosting', hostingTarget }]
+  expect(mergeHostingTabs(tabs)).toEqual(tabs)
+  const [batch] = normalizeRecentlyClosedSection({
+    version: 1,
+    batches: [
+      {
+        id: 'batch',
+        reason: 'close',
+        closedAt: 1,
+        activeTabIdBefore: 'tab',
+        entries: [
+          {
+            id: 'tab',
+            index: 0,
+            tabType: 'backend-hosting',
+            title: '后端',
+            icon: 'x',
+            snapshot: { hostingTarget },
+          },
+        ],
+      },
+    ],
+  })
+  expect(batch.entries[0].snapshot).toMatchObject({ hostingTarget })
+})

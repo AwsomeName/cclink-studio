@@ -4252,3 +4252,43 @@ describe('permanent conversation deletion', () => {
     },
   )
 })
+it('publishes committed project strip deltas, tolerates activation gaps and ignores switches', async () => {
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const listener = vi.fn()
+  const off = service.onLocalProjectsChanged(listener)
+  const strip = (...openProjectPaths: string[]) =>
+    service.setSection(null, 'projectStrip', { version: 3, openProjectPaths }, null)
+  try {
+    await service.setActiveLocalWorkspace(workspaceA)
+    await service.setActiveLocalWorkspace(workspaceB)
+    await strip(workspaceA, workspaceB)
+    await service.setActiveLocalWorkspace(null)
+    await strip(workspaceB)
+    await strip(workspaceA, workspaceB)
+    expect(service.listOpenLocalProjects()).toEqual([workspaceA, workspaceB])
+    await service.setActiveLocalWorkspace(workspaceB)
+    await strip(workspaceB)
+    await strip()
+    await service.setActiveLocalWorkspace(null)
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(4), { timeout: 2500 })
+    expect(listener.mock.calls.map((c) => c[0])).toEqual([
+      { opened: [workspaceA], closed: [] },
+      { opened: [workspaceB], closed: [] },
+      { opened: [], closed: [workspaceA] },
+      { opened: [], closed: [workspaceB] },
+    ])
+  } finally {
+    off()
+  }
+})
+it('does not convert failed central reads to closures', async () => {
+  await writeFile(join(tempDir, 'workspace-state.json'), '{')
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const listener = vi.fn()
+  const off = service.onLocalProjectsChanged(listener)
+  await service.setActiveLocalWorkspace(workspaceA).catch(() => {})
+  expect(listener).not.toHaveBeenCalled()
+  off()
+})

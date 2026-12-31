@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { readdir } from 'node:fs/promises'
+import { setTimeout } from 'node:timers/promises'
 import { localJournalDate, journalDay, standaloneJournal } from '../../shared/hub-journal'
 import { defaultDiaryTimezone } from '../../shared/personal-diary-source'
 import { diffLines } from '../../shared/diary-change-report'
@@ -14,6 +15,7 @@ import type {
   RollupCandidate,
   InsertBlock,
   ConsumedReport,
+  RollupWrite,
 } from '../../shared/project-rollup'
 import type { TextSlot } from '../../shared/runtime-order'
 import type { EditorSessionState } from '../../shared/ipc/editor'
@@ -22,17 +24,21 @@ import type { BuiltInDailyFlow } from '../scheduled-task/built-in-daily-flow'
 import { TextRuntimeFailure, type TextRequest, type TextResult } from '../agent/text-runtime'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { journalSourceKey } from '../workspace/hub-journal'
-import {
-  JournalDocuments,
-  readRegular,
-  renderJournalMarkdown,
-} from '../workspace/hub-journal-markdown'
+import { JournalDocuments, readRegular } from '../workspace/hub-journal-markdown'
 import { readHubBinding } from '../workspace/project-hub'
 import type { HubMirror, Snapshot } from './hub-mirror'
 import { localSnapshot, readReports, recent, unconsumed } from './report-reader'
-import { hash, mergeBlocks, catalog } from './rollup-document'
+import {
+  adoptPlan,
+  groupTitles,
+  hash,
+  mentions,
+  mergeBlocks,
+  placed,
+  undoWrite,
+} from './rollup-document'
 import { rewrite } from './rollup-rewrite'
-import { synthesis } from './rollup-synthesis'
+import { synthesis, type Synthesis } from './rollup-synthesis'
 import { RollupStore } from './rollup-store'
 
 interface Host {
@@ -46,6 +52,8 @@ interface Host {
   generate: (input: TextRequest) => Promise<TextResult>
   changed: (change: RollupChange) => void
   refresh: () => void
+  /** How long a write waits for an editor draft to be saved. */
+  draftWaitMs?: number
 }
 function blocksAutoRetry(state: RollupState, today: string) {
   return (
@@ -53,6 +61,17 @@ function blocksAutoRetry(state: RollupState, today: string) {
     ['cancelled', 'interrupted', 'blocked'].includes(state.run.reason?.code ?? '')
   )
 }
+/** Each project is a separate request to the user's engine. */
+const parallelProjects = 3
+type Progress = (status: RollupRun['state'], step?: string) => Promise<void>
+interface Gathered extends Pick<Synthesis, 'blocks' | 'undecided'> {
+  /** Records for reports that write nothing by themselves. */
+  settled: ConsumedReport[]
+  processed: { projectId: string; reportDate: string }[]
+  blocked: boolean
+  failed: boolean
+}
+type Merged = ReturnType<typeof mergeBlocks>
 type Context = Awaited<ReturnType<ProjectRollupService['context']>>
 type Job = { id: string; controller: AbortController; done: Promise<void> }
 function removeProcessed(state: RollupState, reports: { projectId: string }[]) {
@@ -60,6 +79,10 @@ function removeProcessed(state: RollupState, reports: { projectId: string }[]) {
     const i = state.late.indexOf(projectId)
     if (i >= 0) state.late.splice(i, 1)
   }
+}
+/** One report can produce several entries. */
+function reportsOf<T extends { projectId: string; reportDate: string }>(entries: T[]) {
+  return [...new Map(entries.map((e) => [e.projectId + ':' + e.reportDate, e])).values()]
 }
 export class ProjectRollupService {
   private jobs = new Map<string, Job>()
@@ -270,7 +293,13 @@ export class ProjectRollupService {
   private preview(base: string, candidate: RollupCandidate, state: RollupState) {
     const merged =
       candidate.mode === 'rewrite'
-        ? { text: candidate.markdown!, consumed: [], conflict: false }
+        ? {
+            text: candidate.markdown!,
+            consumed: candidate.merged?.consumed ?? [],
+            entries: candidate.merged?.entries ?? [],
+            unplaced: candidate.merged?.undecided ?? [],
+            conflict: false,
+          }
         : mergeBlocks(base, candidate.blocks!, state.consumed, candidate.date)
     return { ...merged, diffHash: hash(JSON.stringify([candidate.id, base, merged.text])) }
   }
@@ -279,10 +308,11 @@ export class ProjectRollupService {
     const state = await this.recover(c)
     const pending = await c.store.pending(c.today)
     let candidate: RollupView['candidate']
+    const base = (await c.docs.read(c.today).catch(() => undefined)) ?? ''
+    const last = await c.store.last()
     if (pending) {
-      const { baseText: _baseText, markdown: _markdown, ...data } = pending
+      const { baseText: _baseText, markdown: _markdown, merged: _merged, ...data } = pending
       try {
-        const base = (await c.docs.read(c.today)) ?? ''
         const { diffHash, text, conflict } = this.preview(base, pending, state)
         candidate = {
           ...data,
@@ -303,7 +333,7 @@ export class ProjectRollupService {
         }
       }
     }
-    const { consumed: _consumed, ...status } = state
+    const { consumed: _consumed, undecided = [], homes, ...status } = state
     if (status.run?.date !== c.today) status.run = undefined
     if (status.lateDate !== c.today) {
       status.late = []
@@ -323,13 +353,22 @@ export class ProjectRollupService {
       settings: await c.store.settings(),
       recoveryWarning: await c.store.recoveryWarning(c.today),
       order: this.host.order(),
-      documentState: pending
-        ? 'pending-apply'
-        : state.written?.date === c.today
-          ? state.written.rewrite && status.late.length
-            ? 'unprocessed'
-            : 'synthesized'
-          : 'carried-over',
+      last: last && {
+        date: last.date,
+        at: last.at,
+        runId: last.runId,
+        entries: last.date === c.today ? last.entries : [],
+        undone: last.undone,
+        kept: last.kept,
+      },
+      undecided: undecided.map((b) => ({
+        id: b.id,
+        projectId: b.projectId,
+        title: b.title ?? b.projectId,
+        text: b.text,
+        suggested: homes?.[b.projectId],
+      })),
+      groups: groupTitles(base),
       state: status,
       candidate,
     }
@@ -340,7 +379,7 @@ export class ProjectRollupService {
     if (job) return job.id
     if (input.kind !== 'rewrite' && (await c.store.pending(c.today)))
       throw Error('请先应用或放弃已有候选')
-    return this.start(c, input.kind === 'incremental' ? 'manual' : input.kind, input.projectIds)
+    return this.start(c, input.kind === 'incremental' ? 'manual' : 'rewrite', input.projectIds)
   }
   async retryArchive(input: RollupInput<'retryArchive'>) {
     return this.start(await this.context(input.source), 'archive')
@@ -355,7 +394,7 @@ export class ProjectRollupService {
     const current = this.jobs.get(c.key)
     if (current) return current.id
     if (this.busy.has(c.key)) throw Error('正在处理候选')
-    if (!c.local && origin !== 'rewrite') this.probes.get(c.key)?.controller.abort()
+    if (!c.local) this.probes.get(c.key)?.controller.abort()
     this.storageErrors.delete(c.key)
     const id = randomUUID(),
       controller = new AbortController()
@@ -429,10 +468,152 @@ export class ProjectRollupService {
     )
     return response.status
   }
-  private record(state: RollupState, c: Context, text: string, consumed: ConsumedReport[]) {
-    state.consumed.push(...consumed)
-    state.written = { date: c.today, hash: hash(text) }
+  /** Record a write that reached the document, with what is needed to take it back. */
+  private async commit(
+    c: Context,
+    state: RollupState,
+    write: {
+      runId: string
+      before: string
+      merged: Pick<Merged, 'text' | 'consumed' | 'entries' | 'unplaced'>
+      settled?: ConsumedReport[]
+      undecided?: InsertBlock[]
+      /** Continue the previous write, so that one undo covers both. */
+      extend?: (text: string) => string | undefined
+    },
+  ) {
+    const { before, merged, runId } = write
+    const last = write.extend && (await c.store.last())
+    const previous = last && last.date === c.today && !last.undone ? last : undefined
+    let after = merged.text
+    if (previous && previous.after !== before) {
+      try {
+        after = write.extend!(previous.after) ?? previous.after
+      } catch {
+        after = previous.after
+      }
+    }
+    const next: RollupWrite = {
+      date: c.today,
+      at: Date.now(),
+      runId,
+      before: previous?.before ?? before,
+      after,
+      consumed: previous?.consumed ?? [...state.consumed],
+      undecided: previous?.undecided ?? [...(state.undecided ?? [])],
+      entries: [...(previous?.entries ?? []), ...merged.entries],
+    }
+    this.settle(state, write.settled ?? [], [...(write.undecided ?? []), ...merged.unplaced])
+    state.consumed.push(...merged.consumed)
+    state.written = { date: c.today, hash: hash(merged.text) }
     state.completed = c.today
+    if (merged.entries.length || before !== merged.text) await c.store.saveLast(next)
+  }
+  /** Reports that were read but wrote nothing yet: no progress, or a group is needed first. */
+  private settle(state: RollupState, records: ConsumedReport[], undecided: InsertBlock[]) {
+    state.consumed.push(...records)
+    const newer = (b: InsertBlock) =>
+      records.some((x) => x.projectId === b.projectId && x.reportDate === b.reportDate)
+    state.undecided = [
+      ...(state.undecided ?? []).filter((b) => !newer(b) && !undecided.some((u) => u.id === b.id)),
+      ...undecided,
+    ]
+  }
+  private async exclusive(c: Context, task: () => Promise<void>) {
+    if (this.jobs.has(c.key) || this.busy.has(c.key)) throw Error('正在处理汇总')
+    this.busy.add(c.key)
+    try {
+      await this.probeWrites.get(c.key)
+      await task()
+    } finally {
+      this.busy.delete(c.key)
+      this.notify(c.source)
+    }
+  }
+  private async save(c: Context, before: string, text: string) {
+    if ((await this.write(c, before, text, c.check)) !== 'saved')
+      throw Error('正文有草稿或冲突，请保存后重试')
+  }
+  private async lastWrite(c: Context, runId: string) {
+    const last = await c.store.last()
+    if (!last || last.date !== c.today || last.runId !== runId || last.undone)
+      throw Error('这次更新已变化，请重新查看')
+    if (await c.store.pending(c.today)) throw Error('请先处理待核对的内容')
+    return last
+  }
+  async undo(input: RollupInput<'undo'>) {
+    const c = await this.context(input.source)
+    await this.exclusive(c, async () => {
+      const last = await this.lastWrite(c, input.runId)
+      const state = await c.store.state()
+      const current = (await c.docs.read(c.today)) ?? ''
+      const { text, kept } = undoWrite(last.before, last.after, current)
+      if (text !== current) await this.save(c, current, text)
+      const earlier = new Set(last.consumed.map((x) => JSON.stringify(x)))
+      const added = state.consumed.filter((x) => !earlier.has(JSON.stringify(x)))
+      // An entry the user edited stays in the document, so its report stays recorded.
+      const stays = added.filter((x) => x.inserted && mentions(text, x.projectId, x.reportDate))
+      state.consumed = [...last.consumed, ...stays]
+      state.undecided = last.undecided
+      if (state.lateDate !== c.today) state.late = []
+      state.lateDate = c.today
+      const back = added.filter((x) => !stays.some((s) => s.projectId === x.projectId))
+      state.late = [...new Set([...state.late, ...back.map((x) => x.projectId)])]
+      state.written = undefined
+      await c.store.saveState(state)
+      await c.store.saveLast({ ...last, undone: true, kept })
+    })
+    this.recheck(c)
+  }
+  async adoptPlan(input: RollupInput<'adoptPlan'>) {
+    const c = await this.context(input.source)
+    await this.exclusive(c, async () => {
+      const last = await this.lastWrite(c, input.runId)
+      const entry = last.entries.find((e) => e.id === input.entryId)
+      if (entry?.plan?.state !== 'suggested') throw Error('这条计划建议已处理')
+      const current = (await c.docs.read(c.today)) ?? ''
+      const next = adoptPlan(current, entry)
+      if (next === undefined) throw Error('正文中找不到「' + entry.title + '」，请手动修改计划')
+      await this.save(c, current, next)
+      last.after = last.after === current ? next : (adoptPlan(last.after, entry) ?? last.after)
+      entry.plan.state = 'adopted'
+      await c.store.saveLast(last)
+    })
+  }
+  async place(input: RollupInput<'place'>) {
+    const c = await this.context(input.source)
+    await this.exclusive(c, async () => {
+      if (await c.store.pending(c.today)) throw Error('请先处理待核对的内容')
+      const state = await c.store.state()
+      const block = state.undecided?.find((b) => b.id === input.id)
+      if (!block) throw Error('这条内容已处理')
+      const { group } = input
+      if (group) {
+        const current = (await c.docs.read(c.today)) ?? ''
+        if (!groupTitles(current).includes(group)) throw Error('正文中没有这个分组，请重新选择')
+        const merge = (text: string) =>
+          mergeBlocks(text, [placed(block, group)], state.consumed, c.today, true)
+        const merged = merge(current)
+        await this.save(c, current, merged.text)
+        const completed = state.completed
+        const last = await c.store.last()
+        await this.commit(c, state, {
+          runId: last?.date === c.today && !last.undone ? last.runId : randomUUID(),
+          before: current,
+          merged,
+          extend: (text) => merge(text).text,
+        })
+        state.completed = completed
+        if (input.remember) state.homes = { ...state.homes, [block.projectId]: group }
+      }
+      state.undecided = state.undecided?.filter((b) => b.id !== input.id)
+      await c.store.saveState(state)
+    })
+  }
+  private recheck(c: Context) {
+    const probing = this.probes.get(c.key)
+    if (probing) void probing.done.then(() => this.checkReports(c))
+    else this.checkReports(c)
   }
   async apply(input: RollupInput<'apply'>) {
     if (!input.diffHash) throw Error('请先重新读取并核对候选差异')
@@ -443,46 +624,201 @@ export class ProjectRollupService {
   }
   private async resolveCandidate(input: RollupInput<'discard'>, diffHash?: string) {
     const c = await this.context(input.source)
-    if (this.jobs.has(c.key) || this.busy.has(c.key)) throw Error('正在处理汇总')
-    this.busy.add(c.key)
     let recheck = false
-    try {
-      await this.probeWrites.get(c.key)
+    await this.exclusive(c, async () => {
       const candidate = await c.store.pending(c.today)
       if (!candidate || candidate.date !== c.today || candidate.id !== input.candidateId)
         throw Error('候选已更新')
       const state = await c.store.state()
       if (diffHash) {
-        const latest = await c.docs.read(c.today)
-        const result = this.preview(latest ?? '', candidate, state)
+        const latest = (await c.docs.read(c.today)) ?? ''
+        const result = this.preview(latest, candidate, state)
         if (result.diffHash !== diffHash) throw Error('正文已变化，请重新核对差异')
         if ((await this.write(c, latest, result.text, c.check)) !== 'saved')
           throw Error('正文有草稿或冲突，请保存后重新核对差异')
-        if (candidate.mode === 'incremental') {
-          // These blocks were excluded from the pending count when the candidate was saved.
-          this.record(state, c, result.text, result.consumed)
-        } else {
-          state.written = { date: c.today, hash: hash(result.text), rewrite: true }
+        const { completed } = state
+        // Blocks of an incremental candidate left the count of new reports when it was saved.
+        await this.commit(c, state, { runId: candidate.runId, before: latest, merged: result })
+        if (candidate.mode === 'rewrite') {
+          state.completed = completed
+          removeProcessed(state, reportsOf(result.consumed))
         }
-      }
-      if (!diffHash && candidate.mode === 'incremental') {
+      } else if (candidate.mode === 'incremental') {
         if (state.lateDate !== c.today) state.late = []
         state.lateDate = c.today
-        state.late.push(...(candidate.blocks ?? []).map((block) => block.projectId))
+        state.late.push(...reportsOf(candidate.blocks ?? []).map((block) => block.projectId))
       }
-      if (state.run) state.run.step = diffHash ? '已应用候选' : '已放弃候选'
+      if (state.run) state.run.step = diffHash ? '已写入核对后的内容' : '已放弃待核对的内容'
       await c.store.saveState(state)
       await c.store.discard(c.today)
       recheck = diffHash ? candidate.mode === 'rewrite' : candidate.mode === 'incremental'
-    } finally {
-      this.busy.delete(c.key)
-      if (recheck) {
-        const probing = this.probes.get(c.key)
-        if (probing) void probing.done.then(() => this.checkReports(c))
-        else this.checkReports(c)
-      }
-      this.notify(c.source)
+    })
+    if (recheck) this.recheck(c)
+  }
+  /** Read the selected reports and decide, one project at a time, where each belongs. */
+  private async gather(
+    c: Context,
+    input: {
+      run: RollupRun
+      state: RollupState
+      snapshot: Snapshot
+      selected: ReturnType<typeof unconsumed>
+      base: string
+      rules: string
+      order: TextSlot[]
+      signal: AbortSignal
+      check: () => void
+      progress: Progress
+      issues: string[]
+    },
+  ): Promise<Gathered> {
+    const { run, state, snapshot, selected, base, rules, order, signal, check, issues } = input
+    const { today } = c
+    const out: Gathered = {
+      blocks: [],
+      undecided: [],
+      settled: [],
+      processed: [],
+      blocked: false,
+      failed: false,
     }
+    if (!selected.length) return out
+    const dir = join(this.host.root, 'project-panorama', c.key)
+    const last = (await readdir(dir))
+      .filter((n) => /^\d{4}-\d\d-\d\d\.json$/.test(n) && n.slice(0, 10) <= today)
+      .sort()
+      .at(-1)
+    const nodes = last ? journalDay.parse(JSON.parse(await readRegular(join(dir, last)))).nodes : []
+    const name = (id: string) => nodes.find((n) => n.links.includes(id))?.title ?? id
+    const data = await readReports(snapshot, selected, c.docs, check, c.local)
+    issues.push(...data.issues)
+    if (data.issues.some((issue) => issue.includes('敏感'))) out.blocked = true
+    // Results join the draft as they finish, so projects started later see the new rows.
+    let draft = base
+    const queues = new Map<string, typeof data.reports>()
+    for (const report of data.reports.reverse())
+      queues.set(report.projectId, [...(queues.get(report.projectId) ?? []), report])
+    const active = new Set<string>()
+    let finished = 0
+    let saving = Promise.resolve()
+    const show = () => {
+      if (!active.size) return saving
+      const step = `正在整理 ${finished + 1}/${data.reports.length} · ${[...active].map(name).join('、')}`
+      return (saving = saving.then(() => input.progress('synthesizing', step)))
+    }
+    const digest = async (report: (typeof data.reports)[number]) => {
+      const { projectId, reportDate, file } = report
+      const branch = run.branches.find((b) => b.projectId === projectId)!
+      let request: ReturnType<typeof synthesis>
+      try {
+        request = synthesis(rules, draft, nodes, report, state.homes?.[projectId])
+      } catch {
+        branch.synthesisFailed = true
+        out.blocked = true
+        branch.reason = '生成规则或相关事项含敏感信息，未发送'
+        issues.push(projectId + ' ' + branch.reason)
+        return
+      }
+      let result: TextResult
+      let unsafe = false
+      try {
+        result = await this.host.generate({
+          purpose: 'project-rollup',
+          order,
+          signal,
+          prompt: request.prompt,
+          validate: (text) => {
+            try {
+              return request.validate(text)
+            } catch (error) {
+              if (error instanceof Error && error.message.includes('敏感')) unsafe = true
+              throw error
+            }
+          },
+        })
+      } catch (e) {
+        check()
+        if (unsafe || (e instanceof Error && /敏感|取消|规则/.test(e.message))) out.blocked = true
+        else out.failed = true
+        if (!(e instanceof TextRuntimeFailure)) throw e
+        run.attempts.push(...e.attempts)
+        branch.synthesisFailed = true
+        branch.reason = [branch.reason, reportDate + ' ' + e.message].filter(Boolean).join('，')
+        issues.push(projectId + ' ' + branch.reason)
+        return
+      }
+      check()
+      run.engine = result.engine
+      run.attempts.push(...result.attempts)
+      const { blocks, undecided, skip } = request.parse(result.text)
+      out.processed.push({ projectId, reportDate })
+      out.blocks.push(...blocks)
+      out.undecided.push(...undecided)
+      if (!blocks.length)
+        out.settled.push({
+          projectId,
+          reportDate,
+          blob: file.blob,
+          inserted: '',
+          documentDate: today,
+        })
+      if (skip && !branch.summary) {
+        branch.skipped = true
+        branch.reason = skip
+      } else if (!skip) {
+        branch.skipped = undefined
+        branch.summary = [...blocks, ...undecided].map((b) => b.text).join('\n')
+      }
+      if (blocks.length) {
+        const merged = mergeBlocks(draft, blocks, state.consumed, today)
+        draft = merged.text
+        branch.target = merged.entries[0]?.title
+      }
+    }
+    // One project's reports stay in date order. Different projects run side by side.
+    const waiting = [...queues]
+    let stopped = false
+    const work = async () => {
+      for (let next = waiting.shift(); next && !stopped; next = waiting.shift()) {
+        const [projectId, reports] = next
+        active.add(projectId)
+        try {
+          for (const report of reports) {
+            await show()
+            await digest(report)
+            finished++
+          }
+        } catch (error) {
+          stopped = true
+          throw error
+        } finally {
+          active.delete(projectId)
+        }
+        await show()
+      }
+    }
+    const results = await Promise.allSettled(Array.from({ length: parallelProjects }, work))
+    check()
+    const failure = results.find((r) => r.status === 'rejected')
+    if (failure) throw failure.reason
+    // Baseline only the history omitted on first use. Never mask a failed older report.
+    const first = new Set(out.processed.map((b) => b.projectId))
+    for (const entry of state.consumed) first.delete(entry.projectId)
+    for (const old of recent(snapshot, today)) {
+      if (
+        first.has(old.projectId) &&
+        out.processed.some((b) => b.projectId === old.projectId && b.reportDate > old.reportDate) &&
+        !selected.some((s) => s.projectId === old.projectId && s.reportDate === old.reportDate)
+      )
+        out.settled.push({
+          projectId: old.projectId,
+          reportDate: old.reportDate,
+          blob: old.file.blob,
+          inserted: '',
+          documentDate: today,
+        })
+    }
+    return out
   }
   private async execute(
     c: Context,
@@ -501,9 +837,10 @@ export class ProjectRollupService {
       signal.throwIfAborted()
       c.check()
     }
-    const progress = async (status: RollupRun['state']) => {
+    const progress: Progress = async (status, step) => {
       check()
       run.state = status
+      if (step) run.step = step
       await store.saveState(state)
       this.notify(c.source)
     }
@@ -533,8 +870,36 @@ export class ProjectRollupService {
         const rules = await docs.readRules()
         if (!base?.trim() || !rules?.trim()) throw Error('请先打开今日正文并保存生成规则')
         run.branches = prior?.branches ?? []
+        // The newest reports are merged into the preview only. Discarding it changes nothing.
+        let merged: Merged | undefined
+        let found: Gathered | undefined
+        if (c.source !== standaloneJournal) {
+          const snapshot = await this.snapshot(c, signal, false)
+          check()
+          run.branches = snapshot.branches
+          if (snapshot.fetchWarning) issues.push(snapshot.fetchWarning)
+          const fresh = unconsumed(snapshot, today, state.consumed)
+          if (!snapshot.fetchWarning || snapshot.snapshotAt) {
+            state.late = fresh.map((x) => x.projectId)
+            state.lateDate = today
+          }
+          found = await this.gather(c, {
+            run,
+            state,
+            snapshot,
+            selected: fresh,
+            base,
+            rules,
+            order,
+            signal,
+            check,
+            progress,
+            issues,
+          })
+          merged = mergeBlocks(base, found.blocks, state.consumed, today)
+        }
         const result = await rewrite({
-          base,
+          base: merged?.text ?? base,
           rules,
           order,
           signal,
@@ -555,6 +920,15 @@ export class ProjectRollupService {
           branches: run.branches,
           engine: run.engine,
           createdAt: Date.now(),
+          ...(merged && found
+            ? {
+                merged: {
+                  consumed: [...found.settled, ...merged.consumed],
+                  undecided: [...found.undecided, ...merged.unplaced],
+                  entries: merged.entries,
+                },
+              }
+            : {}),
           ...result,
         })
         // A replaced candidate has never been consumed. Keep its count even while offline.
@@ -562,8 +936,8 @@ export class ProjectRollupService {
           state.lateDate = today
           state.late.push(...replaced.blocks.map((b) => b.projectId))
         }
-        run.step = '重写候选已保存，请核对差异'
-        run.state = result.warnings.length ? 'partial' : 'succeeded'
+        run.step = '重排结果已备好，请核对后替换'
+        run.state = result.warnings.length || issues.length ? 'partial' : 'succeeded'
         return
       }
       if (run.trigger === 'catch-up') {
@@ -604,7 +978,6 @@ export class ProjectRollupService {
         run.state = issues.length ? 'partial' : 'succeeded'
         return
       }
-      const requestedLate = new Set(state.late)
       const fresh = unconsumed(snapshot, today, state.consumed)
       if (!fetchFailed || snapshot.snapshotAt) {
         state.late = fresh.map((x) => x.projectId)
@@ -633,34 +1006,22 @@ export class ProjectRollupService {
         blocked = true
         throw Error('请先打开项目文档并保存生成规则')
       }
-      const dir = join(this.host.root, 'project-panorama', c.key)
-      const last = (await readdir(dir))
-        .filter((n) => /^\d{4}-\d\d-\d\d\.json$/.test(n) && n.slice(0, 10) <= today)
-        .sort()
-        .at(-1)
-      const nodes = last
-        ? journalDay.parse(JSON.parse(await readRegular(join(dir, last)))).nodes
-        : []
-      const items = catalog(base, nodes)
-      const selected = fresh.filter(
-        (x) =>
-          (!ids || ids.includes(x.projectId)) &&
-          (run.trigger !== 'late' || requestedLate.has(x.projectId)),
-      )
+      const selected = fresh.filter((x) => !ids || ids.includes(x.projectId))
       for (const b of run.branches) {
         const last = prior?.branches.find((x) => x.projectId === b.projectId)
         if (last && b.result === 'accepted' && !selected.some((x) => x.projectId === b.projectId))
           Object.assign(b, {
+            skipped: last.skipped,
             summary: last.summary,
             target: last.target,
             receipt: last.receipt,
             images: last.images,
             reportDate: last.reportDate,
+            ...(ids && last.synthesisFailed
+              ? { synthesisFailed: last.synthesisFailed, reason: last.reason }
+              : {}),
           })
       }
-      const data = await readReports(snapshot, selected, docs, check, c.local)
-      issues.push(...data.issues)
-      if (data.issues.some((issue) => issue.includes('敏感'))) blocked = true
       if (!selected.length) {
         run.state = issues.length ? 'partial' : 'skipped'
         if (!issues.length) run.step = '没有新汇报'
@@ -668,87 +1029,78 @@ export class ProjectRollupService {
         else run.state = 'failed'
         return
       }
-      await progress('synthesizing')
-      const blocks: InsertBlock[] = []
-      for (const report of data.reports.reverse()) {
-        check()
-        const branch = run.branches.find((b) => b.projectId === report.projectId)!
-        let request: ReturnType<typeof synthesis>
-        try {
-          request = synthesis(rules, items, report)
-        } catch {
-          branch.synthesisFailed = true
-          blocked = true
-          branch.reason = '生成规则或相关事项含敏感信息，未发送'
-          issues.push(report.projectId + ' ' + branch.reason)
-          continue
-        }
-        let result: TextResult
-        let unsafe = false
-        try {
-          result = await this.host.generate({
-            purpose: 'project-rollup',
-            order,
-            signal,
-            prompt: request.prompt,
-            validate: (text) => {
-              try {
-                return request.validate(text)
-              } catch (error) {
-                if (error instanceof Error && error.message.includes('敏感')) unsafe = true
-                throw error
-              }
-            },
-          })
-        } catch (e) {
-          check()
-          if (unsafe || (e instanceof Error && /敏感|取消|规则/.test(e.message))) blocked = true
-          else generationFailed = true
-          if (!(e instanceof TextRuntimeFailure)) throw e
-          run.attempts.push(...e.attempts)
-          branch.synthesisFailed = true
-          branch.reason = [branch.reason, report.reportDate + ' ' + e.message]
-            .filter(Boolean)
-            .join('，')
-          issues.push(report.projectId + ' ' + branch.reason)
-          continue
-        }
-        check()
-        run.engine = result.engine
-        run.attempts.push(...result.attempts)
-        const block = request.parse(result.text)
-        blocks.push(block)
-        branch.summary = block.text
-        const target = block.target
-        branch.target =
-          target.kind === 'item' ? items.find((i) => i.key === target.key)?.title : '待归类进展'
-      }
-      check()
-      if (blocks.length < selected.length || issues.length)
+      const found = await this.gather(c, {
+        run,
+        state,
+        snapshot,
+        selected,
+        base,
+        rules,
+        order,
+        signal,
+        check,
+        progress,
+        issues,
+      })
+      blocked ||= found.blocked
+      generationFailed ||= found.failed
+      const { blocks, undecided, settled, processed } = found
+      if (processed.length < selected.length || issues.length)
         issues.unshift(
-          '成功 ' + blocks.length + ' 份，失败 ' + (selected.length - blocks.length) + ' 份',
+          '成功 ' + processed.length + ' 份，失败 ' + (selected.length - processed.length) + ' 份',
         )
-      if (!blocks.length) {
+      if (!processed.length) {
         run.state = 'failed'
         return
       }
-      // Baseline only the history omitted on first use. Never mask a failed older report.
-      const firstProjects = new Set(blocks.map((b) => b.projectId))
-      for (const entry of state.consumed) firstProjects.delete(entry.projectId)
-      for (const old of recent(snapshot, today)) {
-        if (
-          firstProjects.has(old.projectId) &&
-          blocks.some((b) => b.projectId === old.projectId && b.reportDate > old.reportDate)
-        )
-          state.consumed.push({
-            projectId: old.projectId,
-            reportDate: old.reportDate,
-            blob: old.file.blob,
-            inserted: '',
-            documentDate: today,
-          })
+      const outcome = issues.length ? 'partial' : 'succeeded'
+      if (!blocks.length) {
+        this.settle(state, settled, undecided)
+        removeProcessed(state, processed)
+        state.completed = today
+        run.state = outcome
+        return
       }
-      const candidate: RollupCandidate = {
+      await progress('synthesizing', '正在写入正文')
+      const deadline = Date.now() + (this.host.draftWaitMs ?? 15_000)
+      for (let conflicts = 0; conflicts < 3; ) {
+        let merged: Merged
+        const current = before ?? base
+        const merge = (text: string) => mergeBlocks(text, blocks, state.consumed, today)
+        try {
+          merged = merge(current)
+        } catch {
+          // Keep the candidate available for review or discard after a document repair.
+          break
+        }
+        // Entries are only added, so earlier manual edits do not need a review. Stop only when
+        // the user has changed the very entry this update would replace.
+        if (merged.conflict) break
+        const status = await this.write(c, before, merged.text, check)
+        if (status === 'saved') {
+          await this.commit(c, state, {
+            runId: run.id,
+            before: current,
+            merged,
+            settled,
+            undecided,
+            ...(ids ? { extend: (text: string) => merge(text).text } : {}),
+          })
+          removeProcessed(state, processed)
+          run.state = outcome
+          return
+        }
+        if (status === 'dirty') {
+          // Someone is typing. Editors save by themselves shortly after the last keystroke.
+          if (Date.now() >= deadline) break
+          await setTimeout(500, undefined, { signal })
+        } else conflicts++
+        check()
+        before = await docs.read(today)
+      }
+      check()
+      this.settle(state, settled, undecided)
+      await store.savePending({
         id: randomUUID(),
         date: today,
         mode: 'incremental',
@@ -760,37 +1112,11 @@ export class ProjectRollupService {
         engine: run.engine,
         createdAt: Date.now(),
         warnings: [],
-      }
-      for (let n = 0; n < 2; n++) {
-        let merged
-        try {
-          merged = mergeBlocks(before ?? base, blocks, state.consumed, today)
-        } catch {
-          // Keep the candidate available for review or discard after a document repair.
-          break
-        }
-        const unchanged =
-          before !== undefined &&
-          (before === carry ||
-            (state.written?.date === today && hash(before) === state.written.hash) ||
-            (!previous && before === renderJournalMarkdown(nodes)))
-        if (!unchanged || merged.conflict) break
-        const status = await this.write(c, before, merged.text, check)
-        if (status === 'saved') {
-          this.record(state, c, merged.text, merged.consumed)
-          removeProcessed(state, merged.consumed)
-          run.state = issues.length ? 'partial' : 'succeeded'
-          return
-        }
-        if (status !== 'conflict') break
-        before = await docs.read(today)
-      }
-      check()
-      await store.savePending(candidate)
+      })
       state.completed = today
-      removeProcessed(state, blocks)
-      run.step = '正文有手改、草稿或冲突，等待确认应用'
-      run.state = issues.length ? 'partial' : 'succeeded'
+      removeProcessed(state, processed)
+      run.step = '有内容和你的修改重叠，请核对后写入'
+      run.state = outcome
     } catch (e) {
       run.state = 'failed'
       if (e instanceof TextRuntimeFailure) run.attempts.push(...e.attempts)
@@ -812,7 +1138,7 @@ export class ProjectRollupService {
       if (issues.length && !run.reason)
         run.reason = {
           code: blocked ? 'blocked' : fetchFailed ? 'fetch' : run.state,
-          message: issues.join('，'),
+          message: [...new Set(issues)].join('，'),
           next: fetchFailed ? 'open-settings' : run.trigger === 'archive' ? undefined : 'retry',
         }
       run.endedAt = Date.now()

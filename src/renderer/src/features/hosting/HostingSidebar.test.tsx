@@ -266,6 +266,22 @@ it('uses one backend target for rows, legacy selection, title and assistant, wit
   }))
   const items = [{ id: 'a', alias: 'API', environment: 'production', kind: 'Worker', history: [] }]
   vi.stubGlobal('cclinkStudio', {
+    localBackends: {
+      workspace: async () => ({
+        ok: true,
+        value: {
+          items: [
+            {
+              id: 'local',
+              name: 'Local API',
+              state: 'blocked',
+              reason: '端口冲突',
+              environment: 'staging',
+            },
+          ],
+        },
+      }),
+    },
     personalApp: { frontend },
     cloudServices: {
       workspace: async () => ({ ok: true, value: { items, accounts: [] } }),
@@ -293,6 +309,14 @@ it('uses one backend target for rows, legacy selection, title and assistant, wit
     openHosting(root, 'services')
     await act(async () => app.render(<Harness />))
     expect(host.textContent?.match(/＋ 添加/g)).toHaveLength(1)
+    expect(
+      [...host.querySelectorAll('.hosting-sidebar h3')].map((h) => h.textContent?.split(' ')[0]),
+    ).toEqual(['本地服务', 'Cloudflare', 'Google'])
+    expect(host.textContent).toContain('端口冲突')
+    await act(async () =>
+      host.querySelectorAll<HTMLButtonElement>('.hosting-filter button')[2].click(),
+    )
+    expect(host.textContent).not.toContain('Local API')
     expect(host.querySelector('[aria-label="API"] i')?.getAttribute('data-state')).toBe('unknown')
     expect(host.querySelector('h1')?.textContent).toBe('管理后台 API')
     expect(host.querySelector('.hosting-tasks')).toBeNull()

@@ -1,6 +1,7 @@
 import { AppDevelopmentTools } from '../mcp/modules/app-development'
 import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { LocalDelegation } from '../session-delegation/local'
+import { localBackendModule } from '../mcp/modules/local-backend'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { pdfReadModule } from '../pdf/pdf-read-module'
@@ -132,14 +133,20 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
   if (!runtime.toolHost) return
 
+  const ordinary = (root: string) =>
+    !!runtime.workspaceStateService &&
+    !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root)
+  const openProject = (root: string) =>
+    runtime.workspaceStateService?.isLocalProjectOpen(root) ?? false
   runtime.toolHost.registerModule(
-    cloudModule(
+    cloudModule(runtime.trustedRendererGuard, () => runtime.cloudService, ordinary, openProject),
+  )
+  runtime.toolHost.registerModule(
+    localBackendModule(
       runtime.trustedRendererGuard,
-      () => runtime.cloudService,
-      (root) =>
-        !!runtime.workspaceStateService &&
-        !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root),
-      (root) => runtime.workspaceStateService?.isLocalProjectOpen(root) ?? false,
+      () => runtime.localBackends,
+      ordinary,
+      openProject,
     ),
   )
   const articlePublishingBrowserPolicy =

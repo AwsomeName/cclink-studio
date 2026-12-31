@@ -18,6 +18,15 @@ export const projectRollupIpcContracts = {
   discard: bindIpcParser(projectRollupIpc.discard, (args) =>
     ipcArgs(...z.tuple([rollupCommands.discard]).parse(args)),
   ),
+  undo: bindIpcParser(projectRollupIpc.undo, (args) =>
+    ipcArgs(...z.tuple([rollupCommands.undo]).parse(args)),
+  ),
+  adoptPlan: bindIpcParser(projectRollupIpc.adoptPlan, (args) =>
+    ipcArgs(...z.tuple([rollupCommands.adoptPlan]).parse(args)),
+  ),
+  place: bindIpcParser(projectRollupIpc.place, (args) =>
+    ipcArgs(...z.tuple([rollupCommands.place]).parse(args)),
+  ),
   retryArchive: bindIpcParser(projectRollupIpc.retryArchive, (args) =>
     ipcArgs(...z.tuple([rollupCommands.retryArchive]).parse(args)),
   ),

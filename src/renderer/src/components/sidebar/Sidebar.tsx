@@ -248,6 +248,8 @@ export function Sidebar(): React.ReactElement {
     const Panel = activePanel === 'frontend-hosting' ? FrontendSidebar : BackendSidebar
     return renderSidebar(<Panel key={activeWorkspaceRef.path} root={activeWorkspaceRef.path} />)
   }
+  if (activeWorkspaceRef.kind === 'remote' && activePanel === 'backend-hosting')
+    return renderSidebar(<p>远程项目不提供本地服务，请打开本机项目。</p>)
   if (promotion)
     return renderSidebar(
       <PromotionSidebar stage={promotion.id} key={workspaceRefKey(activeWorkspaceRef)} />,

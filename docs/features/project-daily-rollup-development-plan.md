@@ -3,6 +3,8 @@
 > 日期：2026-12-30 · 状态：待派发，尚无实现代码
 > 执行：Codex 按阶段开发
 > 依据：[ADR 0106](../decisions/0106-project-daily-rollup-pipeline.md)· [已确认原型](../design/project-daily-rollup-2026-12-30/index.html) · [架构宪法](../architecture.md) · [现行说明](project-panorama.md)
+>
+> 2026-12-31 起，入口、归类、计划、撤销和重排以 [ADR 0106 第 8 节](../decisions/0106-project-daily-rollup-pipeline.md)和[现行说明](project-panorama.md)为准。本文保留第一版的开发记录。
 
 **用户现在能做什么**：打开「项目」页时延续昨天的正文，手动让 AI 重写整篇。切页会中断，重启会丢掉待应用结果，不能凌晨自动运行。
 **全部阶段完成后**：主力 Mac 每天 01:00 自动归档各项目汇报，把当日进展插入今日正文。手写内容不动，晚到汇报手动补录，按规则重写先看差异再应用。

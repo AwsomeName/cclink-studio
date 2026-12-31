@@ -8,6 +8,10 @@ import type { CclinkStudioRuntimeState } from './app-runtime'
 const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   browser: { label: '浏览器自动化', description: '读取和操作内嵌浏览器、页面、下载与网络请求。' },
   editor: { label: '编辑器与文件', description: '读取目录和文档，并写入、追加、插入或保存内容。' },
+  local_backend: {
+    label: '本地后端',
+    description: '识别和管理随项目运行的本地 Node 服务，查询状态及脱敏日志。',
+  },
   'cloud-services': {
     label: '项目云服务',
     description:
@@ -190,6 +194,10 @@ function getModuleAvailability(
       return runtime.editorModule && runtime.fileService
         ? { available: true }
         : { available: false, reason: '编辑器或文件服务未就绪' }
+    case 'local_backend':
+      return runtime.localBackends && process.platform === 'darwin'
+        ? { available: true }
+        : { available: false, reason: '本地后端仅支持 macOS 普通本地项目' }
     case 'cloud-services':
       return runtime.cloudService
         ? { available: true }

@@ -3846,7 +3846,7 @@ export class BrowserManager {
       ? (this.views.get(this.activeViewId)?.workspaceKey ?? null)
       : null
     return [...this.views]
-      .filter(([, entry]) => entry.workspaceKey === activeWorkspaceKey)
+      .filter(([, entry]) => !entry.localSite && entry.workspaceKey === activeWorkspaceKey)
       .map(([tabId, entry]) => ({
         tabId,
         url: entry.view.webContents.getURL() || entry.url || entry.pendingUrl,
@@ -3861,6 +3861,7 @@ export class BrowserManager {
     return [...this.views]
       .filter(
         ([, entry]) =>
+          !entry.localSite &&
           entry.workspaceKey === workspaceKey &&
           (!entry.projectOwner || !entry.popup || entry.popup.adoptionState === 'adopted'),
       )

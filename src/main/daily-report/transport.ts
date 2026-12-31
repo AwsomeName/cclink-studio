@@ -1,3 +1,4 @@
+import { nodeSearchPath } from '../runtime/node-locator'
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -46,7 +47,7 @@ export function payload(job: Job) {
  const engine=JSON.parse(Buffer.from(meta,'base64').toString());
  try{return {text:read('draft.md'),engine}}catch{throw Error('远端汇报草稿无效')}
  };
- (${reportHost.toString()})(process.cwd(),job,(${documentScanner.toString()})(),writer,AbortSignal.timeout?AbortSignal.timeout(1200000):new AbortController().signal,require,undefined,(${validDraft.toString()}),(${sameRepository.toString()}),(${applyGitProxy.toString()}))
+ (${reportHost.toString()})(process.cwd(),job,(${documentScanner.toString()})(),writer,AbortSignal.timeout?AbortSignal.timeout(1200000):new AbortController().signal,require,undefined,(${validDraft.toString()}),(${sameRepository.toString()}),(${applyGitProxy.toString()}),(${nodeSearchPath.toString()}))
  .then(report)
  .catch(e=>{
  if(e.message==='DRAFT')return;

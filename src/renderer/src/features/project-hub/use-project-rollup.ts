@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { HubOverview } from '@shared/project-hub'
 import type { JournalView } from '@shared/hub-journal'
 import type { RollupView, RollupSettings, RollupInput } from '@shared/project-rollup'
 import { useEditorStore } from '../../stores/editor-store'
-import { saveJournalDocument } from './journal-document'
+import { flashJournalRows, saveJournalDocument } from './journal-document'
 
 export type Rollup = ReturnType<typeof useProjectRollup>
 function errorMessage(e: unknown) {
@@ -14,7 +14,12 @@ function errorMessage(e: unknown) {
     ) || '汇总失败'
   )
 }
-export function useProjectRollup(source: string, journal?: JournalView, board?: HubOverview) {
+export function useProjectRollup(
+  source: string,
+  journal?: JournalView,
+  board?: HubOverview,
+  names?: ReadonlyMap<string, string>,
+) {
   const [reload, setReload] = useState(0)
   const [readError, setReadError] = useState('')
   const [snapshot, setView] = useState<{ source: string; view: RollupView }>()
@@ -26,7 +31,10 @@ export function useProjectRollup(source: string, journal?: JournalView, board?: 
     snapshot?.source === source && snapshot.view.date === today ? snapshot.view : undefined
   const run = view?.state.run?.date === today ? view?.state.run : undefined
   const candidate = view?.candidate
+  const running = !!run && !run.endedAt
   const api = window.cclinkStudio.projectRollup
+  // Rows written while this page is open are pointed out once. Reopening it stays quiet.
+  const seen = useRef<number>(undefined)
   useEffect(() => {
     if (!today) return
     let request = 0
@@ -38,11 +46,18 @@ export function useProjectRollup(source: string, journal?: JournalView, board?: 
           if (id !== request) return
           setReadError('')
           setView({ source, view: data })
-          if (path && data.state.written?.date === today && useEditorStore.getState().files[path])
+          if (path && data.last?.date === today && useEditorStore.getState().files[path])
             void useEditorStore
               .getState()
               .checkExternalChange(path)
+              .then(() => {
+                const { last } = data
+                if (seen.current !== undefined && last!.at > seen.current && !last!.undone)
+                  flashJournalRows(last!.entries.map((e) => e.title))
+                seen.current = Math.max(seen.current ?? 0, last!.at)
+              })
               .catch(() => {})
+          else seen.current ??= data.last?.at ?? 0
         })
         .catch((e: Error) => {
           if (id === request) {
@@ -84,10 +99,23 @@ export function useProjectRollup(source: string, journal?: JournalView, board?: 
     readError,
     reload: () => setReload((n) => n + 1),
     path,
-    busy: sending || (!!run && !run.endedAt),
+    running,
+    sending,
+    busy: sending || running,
+    name: (id: string) => names?.get(id) ?? id,
     start: (kind: RollupInput<'run'>['kind'], projectIds?: string[]) =>
       command(() => api.run({ source, kind, projectIds }), true),
     cancel: () => run && command(() => api.cancel({ source, runId: run.id })),
+    undo: () => {
+      const last = view?.last
+      return last && command(() => api.undo({ source, runId: last.runId }), true)
+    },
+    adoptPlan: (entryId: string) => {
+      const last = view?.last
+      return last && command(() => api.adoptPlan({ source, runId: last.runId, entryId }), true)
+    },
+    place: (id: string, group?: string, remember = false) =>
+      command(() => api.place({ source, id, group, remember }), true),
     archive: () => command(() => api.retryArchive({ source })),
     save: (values: Partial<RollupSettings>) =>
       view &&

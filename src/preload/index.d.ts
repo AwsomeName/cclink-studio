@@ -97,6 +97,7 @@ export interface CCLinkStudioAPI {
   diagnostics: DiagnosticsApiContract
 
   projectFrontends: import('../shared/ipc/project-frontends').ProjectFrontendsApi
+  localBackends: import('../shared/ipc/local-backends').LocalBackendsApi
   cloudServices: CloudServicesApi
   credentials: CredentialsApiContract
 

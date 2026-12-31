@@ -12,6 +12,8 @@ import {
   useOpenProjectsStore,
 } from './open-projects-store'
 import {
+  beginWorkspaceStateRestore,
+  endWorkspaceStateRestore,
   flushPendingWorkspaceStateWrites,
   setWorkspaceStateOwnerKey,
 } from '../utils/workspace-state'
@@ -65,6 +67,28 @@ describe('open-projects-store', () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     setWorkspaceStateOwnerKey(null)
+  })
+
+  it('persists a close made during workbench restoration only after the restore completes', async () => {
+    const store = useOpenProjectsStore.getState()
+    store.hydrate(['/workspace/a', '/workspace/b'])
+    const writes = vi.mocked(window.cclinkStudio.workspaceState.setSection)
+    beginWorkspaceStateRestore()
+    try {
+      store.removeProject('/workspace/a')
+      await flushPendingWorkspaceStateWrites()
+      expect(writes).not.toHaveBeenCalled()
+    } finally {
+      endWorkspaceStateRestore()
+    }
+    await flushPendingWorkspaceStateWrites()
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(writes).toHaveBeenCalledWith(
+      null,
+      'projectStrip',
+      expect.objectContaining({ openProjectPaths: ['/workspace/b'] }),
+      null,
+    )
   })
 
   it('keeps only the last seven days of actual closures, independently of opening history', async () => {

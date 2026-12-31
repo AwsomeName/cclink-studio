@@ -17,6 +17,8 @@ import { CapabilityMain } from '../../features/custom-capability/CapabilityMain'
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { AddBackend } from '../../features/hosting/AddBackend'
+import { LocalBackendPage } from '../../features/local-backends/LocalBackendPage'
 import { LocalServicePage } from '../../features/hosting/LocalServicePage'
 import { FrontendLanding } from '../../features/hosting/FrontendLanding'
 import { ProjectApps } from '../../features/personal-app/ProjectApps'
@@ -274,15 +276,24 @@ export function WorkbenchContent({
           activeTab.workspaceRef?.kind === 'local' &&
           activeTab.workspaceRef.path === activeWorkspaceRef.path &&
           (activeTab.type === 'backend-hosting' ? (
-            <LocalServicePage
-              service={
-                activeTab.hostingTarget?.platform === 'local-service'
-                  ? activeTab.hostingTarget.service
-                  : undefined
-              }
-              key={activeTab.id + ':' + workspaceGeneration}
-              root={activeWorkspaceRef.path}
-            />
+            activeTab.hostingTarget?.platform === 'local-service' &&
+            (activeTab.hostingTarget.id || activeTab.hostingTarget.add) ? (
+              <LocalBackendPage
+                root={activeWorkspaceRef.path}
+                id={activeTab.hostingTarget.id}
+                key={workspaceGeneration + ':' + activeTab.hostingTarget.id}
+              />
+            ) : (
+              <LocalServicePage
+                service={
+                  activeTab.hostingTarget?.platform === 'local-service'
+                    ? activeTab.hostingTarget.service
+                    : undefined
+                }
+                key={activeTab.id + ':' + workspaceGeneration}
+                root={activeWorkspaceRef.path}
+              />
+            )
           ) : (
             <FrontendLanding
               tabId={activeTab.id}
@@ -295,7 +306,9 @@ export function WorkbenchContent({
           activeTab.hostingTarget?.platform !== 'local-service' &&
           activeTab.workspaceRef?.kind === 'local' &&
           activeTab.workspaceRef.path === activeWorkspaceRef.path &&
-          (activeTab.hostingTarget?.platform === 'google-cloud-run' ? (
+          (activeTab.hostingTarget?.platform === 'add' ? (
+            <AddBackend root={activeWorkspaceRef.path} />
+          ) : activeTab.hostingTarget?.platform === 'google-cloud-run' ? (
             <div className="studio-cloud">
               <main>
                 <section>

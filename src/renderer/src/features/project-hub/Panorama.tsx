@@ -9,7 +9,8 @@ import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
 import { loadMarkdownImageBlob } from '../markdown/markdown-image-clipboard'
 import { useHub } from './hub-context'
 import { JournalSources, JournalChanges } from './JournalChanges'
-import { RollupStatusStrip, RollupActions } from './RollupStatusStrip'
+import { RollupStatusStrip, RollupUpdateButton } from './RollupStatusStrip'
+import { RollupChanges } from './RollupChanges'
 import { RollupPendingCard } from './RollupPendingCard'
 import { RollupSources } from './RollupSources'
 import './rollup.css'
@@ -131,7 +132,7 @@ function JournalModeSwitch({
 }
 
 function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
-  const { panorama: p, load, busy, setShow } = useHub()
+  const { panorama: p, setShow } = useHub()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const failed = day?.sources.some((s) => s.status === '读取失败')
@@ -178,7 +179,7 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
           () => void (p.panel === 'rules' ? p.openSourcesFromRules() : p.setPanel('sources')),
           p.panel !== 'rules' && !day,
         )}
-        {item(titles.changes, () => p.setPanel('changes'))}
+        {item('与上一天对比', () => p.setPanel('changes'))}
         {item(titles.source, () => p.setPanel('source'))}
         {editable &&
           p.view?.rulesPath &&
@@ -194,7 +195,15 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
               )
           })}
         <div className="page-bar-menu-divider" role="separator" />
-        {item('刷新汇总资料', () => void load('refresh'), busy)}
+        {editable &&
+          item(
+            '重排全文（先看对比）',
+            () => {
+              if (p.panel !== 'rules') void p.setPanel('doc')
+              void p.rollup.start('rewrite')
+            },
+            p.rollup.busy || !p.rollup.view || !!p.rollup.view.candidate,
+          )}
         {item('数据来源', () => setShow(true))}
       </FloatingSurface>
     </>
@@ -375,23 +384,24 @@ function JournalBody() {
     />
   )
   const rollup = p.rollup
-  const returnToDocument = () => void setPanel('doc')
+  const [changesOpen, showChanges] = useState(false)
   const openSettings = () => setShow(true)
-  const actions = <RollupActions rollup={rollup} open={() => void setPanel('sources')} />
   const more = (
     <>
-      {editable && <span className="ru-wide">{actions}</span>}
+      {editable && <RollupUpdateButton rollup={rollup} />}
       <MoreMenu day={day} editable={editable} />
     </>
   )
   const strip = editable && (
     <>
-      <div className="ru-narrow">{actions}</div>
       <RollupStatusStrip
         rollup={rollup}
         openSettings={openSettings}
-        returnToDocument={returnToDocument}
-        open={() => void setPanel('sources')}
+        changesOpen={changesOpen}
+        openChanges={() => {
+          showChanges(!changesOpen)
+          void setPanel('doc')
+        }}
       />
       {rollup.view?.candidate && (
         <RollupPendingCard
@@ -409,7 +419,7 @@ function JournalBody() {
   const showingRules = panel === 'rules' && Boolean(v.rulesPath)
   return (
     <>
-      <div className="diary-today-editor pj-doc" data-document={path} hidden={!shown}>
+      <div className="diary-today-editor pj-doc ru-split" data-document={path} hidden={!shown}>
         {editable && path ? (
           <MarkdownEditor
             key={path}
@@ -448,6 +458,9 @@ function JournalBody() {
             </p>
           </>
         )}
+        {editable && changesOpen && (
+          <RollupChanges rollup={rollup} jump={jump} close={() => showChanges(false)} />
+        )}
       </div>
       {v.rulesPath && (
         <div
@@ -470,7 +483,9 @@ function JournalBody() {
             belowToolbar={showingRules ? strip : null}
           />
           <div className="pj pj-rules-banner" role="note">
-            <span>修改规则后自动保存。增量整理只更新进展记录，手写内容和计划保持原样。</span>
+            <span>
+              修改规则后自动保存，下次更新汇总时生效。想按新规则调整全文，用「•••」里的重排全文。
+            </span>
             <span className="pj-rules-banner-actions">
               <button
                 type="button"
@@ -503,13 +518,7 @@ function JournalBody() {
             <span className="hub-grow" />
           </div>
           {panel === 'sources' && editable ? (
-            <RollupSources
-              rollup={rollup}
-              openSettings={openSettings}
-              returnToDocument={returnToDocument}
-              focus={focus}
-              jump={jump}
-            />
+            <RollupSources rollup={rollup} focus={focus} jump={jump} />
           ) : panel === 'source' ? (
             <pre>{text || '空文件'}</pre>
           ) : panel === 'changes' ? (

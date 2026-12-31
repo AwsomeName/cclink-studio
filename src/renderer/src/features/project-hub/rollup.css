@@ -1,8 +1,8 @@
 .ru-strip,
 .ru-pending,
 .ru-sources,
-.ru-narrow,
-.ru-wide {
+.ru-undecided,
+.ru-changes {
   font-size: 12px;
   line-height: 1.55;
   color: var(--text-primary);
@@ -11,36 +11,20 @@
 .ru-pending header,
 .ru-pending footer,
 .ru-tabs,
-.ru-narrow,
-.ru-wide {
+.ru-undecided {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
 }
 .ru-strip,
-.ru-narrow {
+.ru-undecided {
   background: color-mix(in srgb, var(--bg-sidebar) 56%, var(--bg-workbench));
   padding: 6px 14px;
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
-}
-.ru-wide {
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
-.ru-narrow {
-  display: none;
-}
-@container (max-width:950px) {
-  .ru-wide {
-    display: none;
-  }
-  .ru-narrow {
-    display: flex;
-  }
 }
 .ru-strip code,
 .ru-sources code {
@@ -50,37 +34,54 @@
   padding: 1px 6px;
   border-radius: 4px;
 }
-.ru-strip .ru-link {
-  margin-left: auto;
-  color: var(--text-accent);
-  border-color: transparent;
-  background: none;
-}
-.ru-pill {
-  display: inline-block;
-  font-weight: 500;
-  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  padding: 0 7px;
-  border-radius: 11px;
-}
-.ru-pill.synthesized,
-.ru-pill.succeeded {
-  color: light-dark(#117238, #7ee787);
-}
-.ru-pill.pending-apply,
-.ru-pill.partial,
 .ru-note {
   color: light-dark(#855408, #f2c478);
 }
-.ru-pill.failed,
-.ru-strip [role='alert'] {
+.ru-strip [role='alert'],
+.ru-status.failed {
   color: light-dark(#a61922, #ffa198);
 }
-.ru-pill:is(.archiving, .collecting, .synthesizing) {
-  color: light-dark(#005eb4, #84caff);
+.ru-status::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--text-secondary);
 }
-:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) :is(button, select) {
+.ru-status:is(.new, .running)::before {
+  background: var(--text-accent);
+}
+.ru-status.done::before {
+  background: light-dark(#117238, #7ee787);
+}
+.ru-status:is(.warning, .failed)::before {
+  background: currentColor;
+}
+.ru-status:not(.idle, .failed) {
+  color: var(--text-primary);
+}
+.ru-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.editor-toolbar .ru-update,
+.editor-toolbar.compact .ru-update {
+  background: var(--text-accent);
+  color: white;
+  border-radius: 5px;
+  padding: 3px 12px;
+  white-space: nowrap;
+}
+.editor-toolbar .ru-update:disabled {
+  opacity: 0.5;
+}
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-undecided, .ru-changes) :is(button, select) {
   cursor: pointer;
   background: var(--bg-sidebar);
   border: 1px solid var(--border-color);
@@ -89,18 +90,99 @@
   padding: 3px 8px;
   font: inherit;
 }
-:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) button:is(:hover, [aria-pressed='true']) {
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-undecided, .ru-changes)
+  button:is(:hover, [aria-pressed='true']) {
   background: var(--bg-hover);
   border-color: var(--text-accent);
   color: var(--text-active);
 }
-:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) button.ru-primary {
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-undecided, .ru-changes) button.ru-primary {
   background: var(--text-accent);
   color: white;
 }
-:is(.ru-strip, .ru-pending, .ru-sources, .ru-narrow) button:disabled {
+:is(.ru-strip, .ru-pending, .ru-sources, .ru-undecided, .ru-changes) button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.ru-undecided > span {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.ru-undecided small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ru-undecided label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ru-split:not([hidden]) {
+  display: flex;
+}
+.ru-split > .markdown-editor-wrapper {
+  flex: 1;
+  container-type: inline-size;
+  min-width: 0;
+}
+.ru-changes {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 min(340px, 45%);
+  min-height: 0;
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  user-select: text;
+}
+.ru-changes > header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+.ru-changes > header b {
+  margin-right: auto;
+}
+.ru-changes > div {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 12px;
+}
+.ru-changes article {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-workbench);
+  padding: 9px 11px;
+  margin-bottom: 9px;
+  overflow-wrap: anywhere;
+}
+.ru-changes small {
+  color: var(--text-secondary);
+}
+.ru-changes p {
+  margin: 4px 0 0;
+}
+.ru-changes button.ru-link {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+}
+.ru-changes .ru-plan {
+  color: var(--text-secondary);
+  margin-top: 7px;
+}
+.ru-changes .ru-plan.suggested {
+  border-left: 2px solid light-dark(#855408, #f2c478);
+  padding-left: 8px;
+}
+.ru-changes .ru-plan button {
+  margin-top: 5px;
 }
 .ru-pending {
   margin: 8px 18px 0;
@@ -158,7 +240,7 @@
   display: grid;
   gap: 12px;
   margin: 14px 0;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .ru-settings section,
 .ru-evidence article {
@@ -197,5 +279,11 @@
   .ru-settings,
   .ru-evidence {
     grid-template-columns: 1fr;
+  }
+}
+/* The calendar already names the day. Give its room to the update button and the menu. */
+@container (max-width: 560px) {
+  .pj-doc .pj-toolbar-lead > .diary-day-nav {
+    display: none;
   }
 }

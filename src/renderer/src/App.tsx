@@ -1089,7 +1089,9 @@ function MainLayout(): React.ReactElement {
 }
 
 /** 根组件：开源壳只要求桌面 preload 可用，不要求 CCLink 登录态。 */
+import { useBackendNotices } from './features/local-backends/local-backend-store'
 function MainApp(): React.ReactElement {
+  useBackendNotices()
   const cclinkStudioApiAvailable =
     typeof window !== 'undefined' &&
     Boolean(window.cclinkStudio?.identity && window.cclinkStudio?.settings)

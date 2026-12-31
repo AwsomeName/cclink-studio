@@ -1,3 +1,4 @@
+import { createLocalBackendsRuntime } from '../local-backends/local-backends-runtime'
 import { createVoiceBarRuntime } from '../voice-bar/voice-bar-runtime'
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
 import { createHostsRuntime } from '../hosts/hosts-runtime'
@@ -74,5 +75,6 @@ export function createRuntimeServiceRegistry(
     start: () => bootstrapAgentRuntime(runtime),
     stop: () => shutdownAgentRuntime(runtime),
   })
+  registry.register(createLocalBackendsRuntime(runtime))
   return registry
 }

@@ -1,3 +1,4 @@
+import { nodeSearchPath } from '../runtime/node-locator'
 import { createHash } from 'node:crypto'
 import { deflateSync, crc32 } from 'node:zlib'
 import { it, expect, vi } from 'vitest'
@@ -635,7 +636,9 @@ it('reports real host steps, skips empty scans and keeps the serialized six-argu
     const script =
       '(' +
       reportHost.toString() +
-      ')(process.cwd(),{action:"read"},()=>false,null,new AbortController().signal,require).then(v=>console.log(JSON.stringify(v)))'
+      ')(process.cwd(),{action:"read"},()=>false,null,new AbortController().signal,require,undefined,undefined,undefined,undefined,(' +
+      nodeSearchPath.toString() +
+      ')).then(v=>console.log(JSON.stringify(v)))'
     expect(
       JSON.parse(execFileSync(process.execPath, ['-'], { cwd: dir, input: script }).toString()),
     ).toEqual({ config })

@@ -1,14 +1,20 @@
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
-import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
-import type { CloudScope } from './service'
+import { workspaceDirectoryIdentity } from './workspace-output'
+export type ProjectScope = {
+  directory: string
+  root: string
+  generation: number
+  current: () => boolean
+  checkOrigin: () => Promise<void>
+}
 
-export function captureCloudScope(
+export function captureProjectScope(
   guard: TrustedRendererGuard,
   root: string,
   isProject: (root: string) => boolean,
   alive: () => boolean,
   isOpenInBackground?: (root: string) => boolean,
-): CloudScope | null {
+): ProjectScope | null {
   const initial = guard.workspaceActivation?.()
   if (!initial) return null
   const available = () => {

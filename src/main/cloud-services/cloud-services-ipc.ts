@@ -1,4 +1,4 @@
-import { captureCloudScope } from './scope'
+import { captureProjectScope } from '../workspace/project-scope'
 import {
   cloudSettingsInput,
   cloudWorkspaceInput,
@@ -47,7 +47,7 @@ export function registerCloudServicesIpc(
     service.settings(input),
   )
   registerTrustedIpcContract(cloudServicesIpcContracts.workspace, guard, (event, root, input) => {
-    const scope = captureCloudScope(
+    const scope = captureProjectScope(
       guard,
       root,
       isProject,

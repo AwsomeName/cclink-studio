@@ -1,10 +1,11 @@
 export type LocalService = 'managed' | 'registered' | 'checklist' | 'tasks'
 export type HostingTarget =
   | { platform: 'cloudflare'; id?: string; add?: boolean }
-  | { platform: 'local-service'; service?: LocalService }
+  | { platform: 'local-service'; service?: LocalService; id?: string; add?: boolean }
+  | { platform: 'add' }
   | { platform: 'google-cloud-run' }
 
-export type BackendPlatform = HostingTarget['platform']
+export type BackendPlatform = Exclude<HostingTarget['platform'], 'add'>
 export type BackendPlatformDescriptor = {
   platform: BackendPlatform
   label: string
@@ -20,6 +21,10 @@ export type BackendPlatformDescriptor = {
     | 'rollback'
     | 'start'
     | 'stop'
+    | 'restart'
+    | 'configure'
+    | 'remove'
+    | 'open'
   )[]
 }
 export const backendPlatforms = {
@@ -31,9 +36,19 @@ export const backendPlatforms = {
   },
   'local-service': {
     platform: 'local-service',
-    label: '本机',
+    label: '本地服务',
     availability: 'available',
-    actions: ['start', 'stop'],
+    actions: [
+      'discover',
+      'inspect',
+      'logs',
+      'start',
+      'stop',
+      'configure',
+      'restart',
+      'open',
+      'remove',
+    ],
   },
   'google-cloud-run': {
     platform: 'google-cloud-run',

@@ -28,6 +28,9 @@ export const projectRollupApi: ProjectRollupApiContract = {
   cancel: (input) => invokeIpcContract(projectRollupIpc.cancel, input),
   apply: (input) => invokeIpcContract(projectRollupIpc.apply, input),
   discard: (input) => invokeIpcContract(projectRollupIpc.discard, input),
+  undo: (input) => invokeIpcContract(projectRollupIpc.undo, input),
+  adoptPlan: (input) => invokeIpcContract(projectRollupIpc.adoptPlan, input),
+  place: (input) => invokeIpcContract(projectRollupIpc.place, input),
   retryArchive: (input) => invokeIpcContract(projectRollupIpc.retryArchive, input),
   saveSettings: (input) => invokeIpcContract(projectRollupIpc.saveSettings, input),
 }

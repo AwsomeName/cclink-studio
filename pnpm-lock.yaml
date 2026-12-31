@@ -107,6 +107,9 @@ importers:
       text-decoder:
         specifier: 1.2.7
         version: 1.2.7
+      tough-cookie:
+        specifier: 5.1.2
+        version: 5.1.2
       unbzip2-stream:
         specifier: 1.4.3
         version: 1.4.3

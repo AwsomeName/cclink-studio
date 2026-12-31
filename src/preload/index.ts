@@ -269,6 +269,23 @@ const remoteApi: RemoteApiContract = {
 const projectFrontendsApi: ProjectFrontendsApi = {
   request: (root, input) => invokeIpcContract(projectFrontendsIpc.request, root, input),
 }
+import {
+  localBackendsIpc,
+  localBackendsIpcEvents,
+  localChange,
+  type LocalBackendsApi,
+} from '../shared/ipc/local-backends'
+const localBackendsApi: LocalBackendsApi = {
+  workspace: (root, input) => invokeIpcContract(localBackendsIpc.workspace, root, input),
+  onChanged(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = localChange.safeParse(value)
+      if (parsed.success) callback(parsed.data)
+    }
+    ipcRenderer.on(localBackendsIpcEvents.changed, listener)
+    return () => ipcRenderer.removeListener(localBackendsIpcEvents.changed, listener)
+  },
+}
 const cloudServicesApi: CloudServicesApi = {
   onChanged: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, root: unknown) => {
@@ -539,6 +556,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   agent: agentApi,
 
   projectFrontends: projectFrontendsApi,
+  localBackends: localBackendsApi,
   cloudServices: cloudServicesApi,
   credentials: credentialsApi,
 

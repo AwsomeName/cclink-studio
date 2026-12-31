@@ -1,18 +1,14 @@
-import {
-  cloudProjectAccess,
-  cloudQueries,
-  isCloudQuery,
-  requireToolGrant,
-} from '../../../agent-core/tools/run-access'
+import { hostingProject } from '../../hosting-project'
+import { cloudQueries, isCloudQuery, requireToolGrant } from '../../../agent-core/tools/run-access'
 import { z } from 'zod'
 import {
   cloudWorkspaceInput,
   resourceSchema,
   type CloudWorkspaceInput,
 } from '../../../../shared/ipc/cloud-services'
-import type { ToolExecutionContext, ToolModule } from '../../types'
+import type { ToolModule } from '../../types'
 import type { TrustedRendererGuard } from '../../../ipc/trusted-renderer-guard'
-import { captureCloudScope } from '../../../cloud-services/scope'
+import { captureProjectScope } from '../../../workspace/project-scope'
 import type { CloudService } from '../../../cloud-services/service'
 
 const manage = z.discriminatedUnion('action', [
@@ -48,24 +44,7 @@ export function cloudModule(
   isOpen: (root: string) => boolean = (root) =>
     guard.workspaceActivation?.().workspacePath === root,
 ): ToolModule {
-  function project(ctx?: ToolExecutionContext) {
-    const access = cloudProjectAccess(ctx)
-    if (!access)
-      return {
-        error: ctx?.forceVisibleBrowser
-          ? '本轮已绑定浏览器，请在本地项目的「全部」会话中查询云服务'
-          : '云服务需要本地项目交互会话',
-      }
-    const api = service()
-    if (!api || !guard.workspaceActivation) return { error: 'Studio 云服务尚未就绪' }
-    if (!isProject(access.root)) return { error: '云服务需要普通本地项目，不支持固定空间' }
-    if (access.full) {
-      if (!isOpen(access.root)) return { error: '会话所属项目未打开，请重新打开原项目' }
-    } else if (guard.workspaceActivation().workspacePath !== access.root) {
-      return { error: '会话所属项目不在前台，请切回原项目' }
-    }
-    return { ...access, api }
-  }
+  const project = hostingProject(guard, service, isProject, isOpen, '云服务')
   return {
     name: 'cloud-services',
     tools: [
@@ -132,13 +111,14 @@ export function cloudModule(
       )
         throw Error('仅限本地项目交互会话')
       const allowBackground = full && (name === 'cloud_manage' || isCloudQuery(params.action))
-      const scope = captureCloudScope(
-        guard,
-        root,
-        isProject,
-        () => !ctx.abortSignal?.aborted && !ctx.sessionEndSignal?.aborted,
-        allowBackground ? isOpen : undefined,
-      )
+      const scope: import('../../../cloud-services/service').CloudScope | null =
+        captureProjectScope(
+          guard,
+          root,
+          isProject,
+          () => !ctx.abortSignal?.aborted && !ctx.sessionEndSignal?.aborted,
+          allowBackground ? isOpen : undefined,
+        )
       if (!scope) throw Error('请切回会话所属项目并核对项目目录后重试')
       await scope.checkOrigin()
       if (name === 'cloud_manage') {

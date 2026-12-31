@@ -358,3 +358,21 @@ it('does not treat legacy registration, damaged metadata or another identity as 
   await writeFile(join(root, 'studio.space.json'), '{}')
   expect(await list()).toMatchObject({ legacy: true, legacyEnabled: true, checklistDeclared: true })
 })
+it('detaches a retained site on global activation and stops it only on project removal', () => {
+  const runtime = new FrontendRuntime(
+    { isDestroyed: () => false } as never,
+    spaces,
+    {} as never,
+    {} as CustomHost,
+    () => {
+      throw Error('unexpected')
+    },
+  )
+  const server = { ready: true, stop: vi.fn(), detach: vi.fn() }
+  Object.assign(runtime, { sites: new Map([[root, { keepAlive: true, server }]]) })
+  runtime.leave(root)
+  expect(server.detach).toHaveBeenCalledOnce()
+  expect(server.stop).not.toHaveBeenCalled()
+  runtime.projectClosed(root)
+  expect(server.stop).toHaveBeenCalledOnce()
+})

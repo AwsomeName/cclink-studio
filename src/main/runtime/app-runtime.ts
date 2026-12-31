@@ -150,6 +150,7 @@ export interface CclinkStudioRuntimeState {
   cclinkAgentHostService: CclinkAgentHostService | null
   projectFrontends?: import('../project-frontends/project-frontends-service').ProjectFrontendsService
   cloudCleanup?: () => void
+  localBackends?: import('../local-backends/service').LocalBackendService
   cloudService?: CloudService
   credentialService: CredentialService | null
   workspaceStateService: WorkspaceStateService | null

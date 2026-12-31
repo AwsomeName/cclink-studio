@@ -1,3 +1,5 @@
+import { readBackends, useBackendList } from '../local-backends/local-backend-store'
+import { stateLabels } from '@shared/local-backends'
 import { phases } from '../cloud-services/deployment-phases'
 import { readLocalServices, useLocalServices } from './local-services'
 import { readCloud, useCloudSnapshot } from '../cloud-services/cloud-store'
@@ -24,7 +26,24 @@ export function readHosting(): HostingContext | undefined {
   if (tab.type === 'backend-hosting') {
     const target = tab.hostingTarget
     const base = { 能力: '后端托管助手' }
+    if (target?.platform === 'add') return { ...base, 名称: '选择类型', 视图: '添加服务' }
     if (target?.platform === 'local-service') {
+      if (target.add) return { ...base, 名称: '添加本地服务', 视图: '识别 Node 源码' }
+      if (target.id) {
+        const item = readBackends(root).items.find((i) => i.id === target.id)
+        return item
+          ? {
+              ...base,
+              名称: item.name,
+              服务ID: item.id,
+              平台: '本地服务',
+              运行方式: '随项目运行',
+              状态: stateLabels[item.state],
+              端口: item.port,
+              环境: item.environment === 'production' ? '生产' : '测试',
+            }
+          : { ...base, 名称: '本地服务', 状态: '待核验' }
+      }
       const rows = readLocalServices(root)
       const row = target.service ? rows.find((r) => r.id === target.service) : rows[0]
       return { ...base, 名称: row?.name ?? '本机服务', 平台: '本机', 状态: row?.status ?? '待核验' }
@@ -128,6 +147,11 @@ export function useHostingInfo() {
       ? tab.workspaceRef.path
       : '',
   )
+  useBackendList(
+    tab?.hostingTarget?.platform === 'local-service' && tab.workspaceRef?.kind === 'local'
+      ? tab.workspaceRef.path
+      : '',
+  )
   useCloudSnapshot(
     tab?.type === 'backend-hosting' && tab.workspaceRef?.kind === 'local'
       ? tab.workspaceRef.path
@@ -151,6 +175,8 @@ function HostingHeader() {
           info.视口,
           info.平台,
           info.类型,
+          info.运行方式,
+          info.端口 ? ':' + info.端口 : undefined,
           info.环境,
           info.状态,
           info.上次发布,

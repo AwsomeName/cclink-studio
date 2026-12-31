@@ -9,7 +9,12 @@ import { projectRollupIpcContracts } from '../../shared/ipc/project-rollup-contr
 import { hash } from './rollup-document'
 import { HubMirror, type Snapshot } from './hub-mirror'
 import { GitExecutor } from '../git-backup/git-executor'
-import { runText, type TextResult, type TextRequest } from '../agent/text-runtime'
+import {
+  runText,
+  TextRuntimeFailure,
+  type TextResult,
+  type TextRequest,
+} from '../agent/text-runtime'
 vi.mock('electron', () => ({ app: { getPath: () => root } }))
 let root: string,
   source: string,
@@ -20,11 +25,16 @@ let root: string,
   report: string,
   dirty: boolean
 const base = '# 手写\n## app\n自由段落'
-const generate = vi.fn(async (input: TextRequest): Promise<TextResult> => {
-  const text = JSON.stringify({ target: null, text: '完成验证' })
+const reply = (text: string, extra: object = {}) =>
+  JSON.stringify({ entries: [{ target: null, group: 'app', title: '进度', text, ...extra }] })
+const complete = async (input: TextRequest): Promise<TextResult> => {
+  const { markdown } = JSON.parse(input.prompt.split('\n').at(-1)!)
+  // A rewrite keeps everything and only moves on to a new section.
+  const text = markdown ? JSON.stringify({ markdown: markdown + '\n\n## 补充' }) : reply('完成验证')
   input.validate(text)
   return { text, engine: { slot: 'agy' as const, ms: 10 }, attempts: [] }
-})
+}
+const generate = vi.fn(complete)
 function setup(sync?: HubMirror['sync'], hasRunningReports = () => false) {
   return new ProjectRollupService({
     hasRunningReports,
@@ -38,6 +48,7 @@ function setup(sync?: HubMirror['sync'], hasRunningReports = () => false) {
     generate,
     editor: async () => ({ dirty, conflict: false, open: true }),
     changed: () => {},
+    draftWaitMs: 0,
     order: () => ['agy', 'codex'],
     refresh: () => {},
     mirror: { sync: sync ?? vi.fn() },
@@ -56,7 +67,7 @@ async function finish(id?: string) {
 }
 beforeEach(async () => {
   dirty = false
-  generate.mockClear()
+  generate.mockReset().mockImplementation(complete)
   root = await realpath(await mkdtemp(join(tmpdir(), 'rollup-')))
   workspace = join(root, 'ws')
   source = join(root, 'source')
@@ -106,7 +117,7 @@ it('defaults off, validates IPC and uses a scoped FileService even after a works
   expect(body).toContain('../../assets/' + hash(image) + '.png')
   expect(await readFile(join(dirname(path), '../../assets', hash(image) + '.png'))).toEqual(image)
   expect(generate.mock.calls[0][0].prompt).toContain('仅写真实进展')
-  expect(view.documentState).toBe('synthesized')
+  expect(view.last?.entries).toMatchObject([{ projectId: 'app', group: 'app', created: true }])
 })
 it('persists a draft-safe candidate, requires a fresh diff and consumes only after apply', async () => {
   dirty = true
@@ -156,23 +167,20 @@ it('checks late reports without writing and only merges after the manual action'
   )
   expect(await readFile(path, 'utf8')).toBe(before)
   expect(generate).toHaveBeenCalledTimes(1)
-  const id = await service.run({ source, kind: 'late' })
+  const id = await service.run({ source, kind: 'incremental' })
   expect((await finish(id)).state.late).toEqual([])
   expect(generate).toHaveBeenCalledTimes(2)
   expect((await readFile(path, 'utf8')).split('（report/app）')).toHaveLength(2)
 })
 it('restores rewrite candidates on restart and requires a second review after an edit', async () => {
-  const markdown = base + '\n\n## 补充'
-  generate.mockResolvedValueOnce({
-    engine: { slot: 'agy', ms: 20 },
-    attempts: [],
-    text: JSON.stringify({ markdown }),
-  })
   await finish(await service.run({ source, kind: 'rewrite' }))
   await service.close()
   service = setup()
   const pending = (await service.getView({ source })).candidate!
   expect(pending.mode).toBe('rewrite')
+  // The preview already contains today's report, while the document and the ledger do not.
+  expect(pending.diff.join('\n')).toContain('（report/app）')
+  expect((await (await service.context()).store.state()).consumed).toEqual([])
   expect(hash(await readFile(path, 'utf8'))).toBe(hash(base))
   const args = { source, candidateId: pending.id, diffHash: pending.diffHash }
   await writeFile(path, base + '编辑')
@@ -181,7 +189,14 @@ it('restores rewrite candidates on restart and requires a second review after an
   const updated = (await service.getView({ source })).candidate!
   expect(updated.changed).toBe(true)
   await service.apply({ ...args, diffHash: updated.diffHash })
-  expect(await readFile(path, 'utf8')).toBe(markdown)
+  const text = await readFile(path, 'utf8')
+  expect(text).toContain('## 补充')
+  expect(text).toContain('（report/app）')
+  const { state, last } = await service.getView({ source })
+  expect(state.late).toEqual([])
+  expect(last?.entries).toHaveLength(1)
+  await service.undo({ source, runId: last!.runId })
+  expect(await readFile(path, 'utf8')).toBe(base + '编辑')
 })
 it('waits on scheduler wakes for a late project during catch-up and skips a second firing', async () => {
   await service.close()
@@ -223,7 +238,7 @@ it('excludes a sensitive report and secret receipt but keeps an unrelated projec
   expect(JSON.stringify(view)).not.toContain('DoNotSend')
   expect(generate).toHaveBeenCalledTimes(1)
   expect(generate.mock.calls[0][0].prompt).not.toContain('DoNotSend')
-  expect(await readFile(path, 'utf8')).toContain('## 待归类进展')
+  expect(await readFile(path, 'utf8')).toContain('（report/device）')
 })
 
 it('keeps both fallback slots per report and commits only successful reports', async () => {
@@ -243,9 +258,7 @@ it('keeps both fallback slots per report and commits only successful reports', a
       async () => {},
       async (slot) => ({
         text:
-          slot === 'agy' || input.prompt.includes('"projectId":"broken"')
-            ? '{}'
-            : JSON.stringify({ target: null, text: '上线' }),
+          slot === 'agy' || input.prompt.includes('"projectId":"broken"') ? '{}' : reply('上线'),
       }),
     )
   for (const _ of ids) generate.mockImplementationOnce(synthesize)
@@ -288,11 +301,12 @@ const stale: Snapshot = {
   branches: [],
   fetchWarning: 'GitHub 认证失效',
 }
-it.each(['incremental', 'late', 'archive', 'rewrite'] as const)(
+it.each(['incremental', 'archive', 'rewrite'] as const)(
   'gives %s the mirror only when it needs Git',
   async (kind) => {
     const sync = vi.fn<HubMirror['sync']>().mockImplementation(async (_repo, signal, archive) => {
-      if (archive) return { ...stale, fetchWarning: undefined, archive: 'archived' }
+      if (archive || sync.mock.calls.length > 1)
+        return { ...stale, fetchWarning: undefined, archive: 'archived' }
       return new Promise<Snapshot>((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true })
       })
@@ -303,28 +317,17 @@ it.each(['incremental', 'late', 'archive', 'rewrite'] as const)(
     await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1))
     const probe = sync.mock.calls[0][1]
     expect(probe.aborted).toBe(false)
-    if (kind === 'rewrite')
-      generate.mockResolvedValueOnce({
-        text: JSON.stringify({ markdown: base }),
-        engine: { slot: 'agy', ms: 1 },
-        attempts: [],
-      })
     const id =
       kind === 'archive'
         ? await service.retryArchive({ source })
         : await service.run({ source, kind })
-    expect(probe.aborted).toBe(kind !== 'rewrite')
+    expect(probe.aborted).toBe(true)
     const { state } = await finish(id)
     expect(state.run?.reason).toBeUndefined()
-    if (kind === 'rewrite') {
-      expect(sync).toHaveBeenCalledTimes(1)
-      await service.close()
-      expect(probe.aborted).toBe(true)
-    } else {
-      expect(sync).toHaveBeenCalledTimes(2)
-      expect(sync.mock.calls[1][2]).toBe(true)
-      expect(sync.mock.calls[1][1].aborted).toBe(false)
-    }
+    expect(sync).toHaveBeenCalledTimes(2)
+    // A rewrite reads the newest reports for its preview, but publishes nothing.
+    expect(sync.mock.calls[1][2]).toBe(kind !== 'rewrite')
+    expect(sync.mock.calls[1][1].aborted).toBe(false)
   },
 )
 
@@ -498,21 +501,169 @@ it('checks on open with auto off, never archives or generates, and hides yesterd
   expect(generate).not.toHaveBeenCalled()
   expect(await readFile(path, 'utf8')).toBe(base)
 })
-it('recounts unconsumed reports when a rewrite replaces an incremental candidate', async () => {
-  dirty = true
-  await finish(await service.run({ source, kind: 'incremental' }))
-  dirty = false
-  generate.mockResolvedValueOnce({
-    text: JSON.stringify({ markdown: base }),
-    engine: { slot: 'agy', ms: 1 },
-    attempts: [],
-  })
-  const { candidate } = await finish(await service.run({ source, kind: 'rewrite' }))
-  await service.apply({ source, candidateId: candidate!.id, diffHash: candidate!.diffHash })
-  const applied = await service.getView({ source })
-  expect(applied.state.late).toEqual(['app'])
-  expect(applied.documentState).toBe('unprocessed')
+it('keeps reports new when a rewrite preview is discarded', async () => {
+  const { candidate, state } = await finish(await service.run({ source, kind: 'rewrite' }))
+  expect(state.late).toEqual(['app'])
+  await service.discard({ source, candidateId: candidate!.id })
+  expect(await readFile(path, 'utf8')).toBe(base)
+  expect((await service.getView({ source })).state.late).toEqual(['app'])
   expect((await (await service.context()).store.state()).consumed).toEqual([])
+})
+const table = [
+  '# 项目进度与计划',
+  '我的总体判断',
+  '## 产品',
+  '| 事项 | 进展记录 | 计划 |',
+  '| --- | --- | --- |',
+  '| 手机端 | 旧进展 | 我的计划 |',
+  '| 外壳 | — |  |',
+  '## 研究',
+  '',
+].join('\n')
+async function projects(...ids: string[]) {
+  await writeFile(
+    join(source, 'projects/registry.json'),
+    JSON.stringify({ projects: ids.map((id) => ({ id, scope: id, state: 'active', repo: null })) }),
+  )
+  for (const id of ids) {
+    await mkdir(join(source, 'reports', id), { recursive: true })
+    await writeFile(join(source, 'reports', id, today + '.md'), id + ' 汇报')
+  }
+}
+/** Answer by project, choosing existing rows by title from the prompt like a model would. */
+function answer(replies: Record<string, (key: (title: string) => string) => object | Error>) {
+  generate.mockImplementation(async (input) => {
+    const data = JSON.parse(input.prompt.split('\n').at(-1)!)
+    const value = replies[data.projectId](
+      (title) => data.items.find((i: { title: string }) => i.title === title).key,
+    )
+    if (value instanceof Error)
+      return runText(input, async () => {}, vi.fn().mockRejectedValue(value))
+    const text = JSON.stringify(value)
+    input.validate(text)
+    return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
+  })
+}
+it('updates a manually edited document at once, by meaning, and takes back only its own lines', async () => {
+  await projects('app', 'research', 'quiet')
+  await writeFile(path, table)
+  answer({
+    app: (key) => ({
+      entries: [
+        { target: key('手机端'), text: '语音改完', plan: '真机验证' },
+        { target: key('外壳'), text: '打样回来', plan: '装配' },
+      ],
+    }),
+    research: () => ({
+      entries: [{ target: null, group: '研究', title: '端侧视频', text: '方向调整', plan: '选型' }],
+    }),
+    quiet: () => ({ entries: [], skip: '未见新提交' }),
+  })
+  const view = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(view.state.run).toMatchObject({ state: 'succeeded' })
+  expect(view.candidate).toBeUndefined()
+  expect(view.state.late).toEqual([])
+  expect(view.state.run?.branches.find((b) => b.projectId === 'quiet')).toMatchObject({
+    skipped: true,
+    reason: '未见新提交',
+  })
+  const written = await readFile(path, 'utf8')
+  expect(written).toContain(
+    `| 手机端 | ${today}：语音改完（report/app）<br>旧进展 | 我的计划 |\n| 外壳 | ${today}：打样回来（report/app） | 装配（来源：app） |`,
+  )
+  expect(written).toContain(
+    `| 端侧视频 | ${today}：方向调整（report/research） | 选型（来源：research） |`,
+  )
+  expect(written).not.toContain('待归类')
+  expect(view.last!.entries.map((e) => e.plan?.state).sort()).toEqual([
+    'filled',
+    'filled',
+    'suggested',
+  ])
+
+  const suggested = view.last!.entries.find((e) => e.plan?.state === 'suggested')!
+  await service.adoptPlan({ source, runId: view.last!.runId, entryId: suggested.id })
+  expect(await readFile(path, 'utf8')).toContain('| 我的计划<br>真机验证 |')
+  // Edits made after the update survive the undo, including inside a row it wrote.
+  await writeFile(
+    path,
+    (await readFile(path, 'utf8'))
+      .replace('我的总体判断', '改过的判断')
+      .replace('装配', '我来装配'),
+  )
+  await service.undo({ source, runId: view.last!.runId })
+  const undone = await readFile(path, 'utf8')
+  expect(undone).toContain('改过的判断')
+  expect(undone).toContain('| 手机端 | 旧进展 | 我的计划 |')
+  expect(undone).toContain('打样回来（report/app） | 我来装配')
+  expect(undone).not.toContain('端侧视频')
+  const after = await service.getView({ source })
+  expect(after.last).toMatchObject({ undone: true, kept: ['外壳'] })
+  expect(after.state.late.sort()).toEqual(['quiet', 'research'])
+  await expect(service.undo({ source, runId: view.last!.runId })).rejects.toThrow('变化')
+})
+it('retries one failed project and lets a single undo cover both writes', async () => {
+  await projects('app', 'device')
+  await writeFile(path, table)
+  let broken = true
+  answer({
+    app: (key) => ({ entries: [{ target: key('手机端'), text: '甲' }] }),
+    device: (key) =>
+      broken ? Error('timeout') : { entries: [{ target: key('外壳'), text: '乙' }] },
+  })
+  const first = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(first.state.run?.state).toBe('partial')
+  expect(first.state.late).toEqual(['device'])
+  broken = false
+  const calls = generate.mock.calls.length
+  const next = await finish(
+    await service.run({ source, kind: 'incremental', projectIds: ['device'] }),
+  )
+  expect(generate).toHaveBeenCalledTimes(calls + 1)
+  expect(next.state.run?.state).toBe('succeeded')
+  expect(next.last!.entries.map((e) => e.projectId)).toEqual(['app', 'device'])
+  await service.undo({ source, runId: next.last!.runId })
+  expect(await readFile(path, 'utf8')).toBe(table)
+})
+it('asks for a group once, writes there and offers it as the next default', async () => {
+  await projects('app')
+  await writeFile(path, table)
+  answer({
+    app: () => ({ entries: [{ target: null, group: null, title: '新方向', text: '调整' }] }),
+  })
+  const view = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(await readFile(path, 'utf8')).toBe(table)
+  expect(view.undecided).toMatchObject([{ title: '新方向' }])
+  expect(view.groups).toEqual(['产品', '研究'])
+  const [{ id }] = view.undecided
+  await expect(service.place({ source, id, group: '没有', remember: true })).rejects.toThrow('分组')
+  await service.place({ source, id, group: '研究', remember: true })
+  const placed = await service.getView({ source })
+  expect(placed.undecided).toEqual([])
+  expect(await readFile(path, 'utf8')).toContain('| 新方向 | ' + today + '：调整（report/app） |')
+  await writeFile(report, '第二版')
+  const again = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(generate.mock.calls.at(-1)![0].prompt).toContain('"lastChosenGroup":"研究"')
+  expect(again.undecided[0].suggested).toBe('研究')
+  await service.place({ source, id: again.undecided[0].id, remember: false })
+  expect((await service.getView({ source })).undecided).toEqual([])
+})
+it('asks before replacing an entry the user has edited, and waits for a draft to settle', async () => {
+  await projects('app')
+  await writeFile(path, table)
+  answer({ app: (key) => ({ entries: [{ target: key('外壳'), text: '打样', plan: '装配' }] }) })
+  await finish(await service.run({ source, kind: 'incremental' }))
+  await writeFile(report, '第二版')
+  answer({ app: (key) => ({ entries: [{ target: key('外壳'), text: '装好', plan: '测试' }] }) })
+  // An untouched entry and the plan it filled are refreshed in place.
+  await finish(await service.run({ source, kind: 'incremental' }))
+  const text = await readFile(path, 'utf8')
+  expect(text).toContain(`| 外壳 | ${today}：装好（report/app） | 测试（来源：app） |`)
+  await writeFile(path, text.replace('装好', '装好了，我看过'))
+  await writeFile(report, '第三版')
+  const { candidate } = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(candidate?.conflict).toBe(true)
+  expect(await readFile(path, 'utf8')).toContain('装好了，我看过')
 })
 it('keeps a broken preview discardable and recovers corrupt files', async () => {
   dirty = true
@@ -682,7 +833,7 @@ it.each(['cancel', 'secret', 'rules'])('does not schedule AI retries after %s', 
       runText(
         input,
         async () => {},
-        async () => ({ text: JSON.stringify({ target: null, text: 'password=Private123456' }) }),
+        async () => ({ text: reply('password=Private123456') }),
       ),
     )
   try {
@@ -696,7 +847,7 @@ it.each(['cancel', 'secret', 'rules'])('does not schedule AI retries after %s', 
 
 it('accepts one synthesis object wrapped in explanatory sentences', async () => {
   generate.mockImplementationOnce(async (input) => {
-    const text = '整理如下。\n{"target":null,"text":"更新成功"}\n以上是进展。'
+    const text = '整理如下。\n' + reply('更新成功') + '\n以上是进展。'
     input.validate(text)
     return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
   })
@@ -714,7 +865,7 @@ it('does not overwrite a completed run when a stale view finishes reading after 
   generate.mockImplementationOnce(async () => {
     await gate
     return {
-      text: JSON.stringify({ target: null, text: '完成验证' }),
+      text: reply('完成验证'),
       engine: { slot: 'agy', ms: 1 },
       attempts: [],
     }
@@ -736,4 +887,38 @@ it('does not overwrite a completed run when a stale view finishes reading after 
     resume()
     read.mockRestore()
   }
+})
+it('digests different projects side by side, keeps a failed one apart and writes once', async () => {
+  const ids = ['app', 'b', 'c', 'd', 'e']
+  await writeFile(
+    join(source, 'projects/registry.json'),
+    JSON.stringify({
+      projects: ids.map((id) => ({ id, scope: 'app', state: 'active', repo: null })),
+    }),
+  )
+  for (const id of ids) {
+    await mkdir(join(source, 'reports', id), { recursive: true })
+    await writeFile(join(source, 'reports', id, today + '.md'), id + ' 完成')
+  }
+  let running = 0
+  let peak = 0
+  generate.mockImplementation(async (input) => {
+    const { projectId } = JSON.parse(input.prompt.split('\n').at(-1)!)
+    peak = Math.max(peak, ++running)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    running--
+    if (projectId === 'c')
+      throw new TextRuntimeFailure([{ slot: 'agy', outcome: 'failed', reason: '执行失败' }])
+    const text = reply(projectId + ' 进展', { title: '同一事项' })
+    input.validate(text)
+    return { text, engine: { slot: 'agy', ms: 1 }, attempts: [] }
+  })
+  const view = await finish(await service.run({ source, kind: 'incremental' }))
+  expect(peak).toBe(3)
+  expect(view.state.run).toMatchObject({ state: 'partial' })
+  expect(view.state.late).toEqual(['c'])
+  const text = await readFile(path, 'utf8')
+  for (const id of ['app', 'b', 'd', 'e']) expect(text).toContain(`（report/${id}）`)
+  expect(text).not.toContain('（report/c）')
+  expect(text.match(/\| 同一事项 \|/g)).toHaveLength(1)
 })

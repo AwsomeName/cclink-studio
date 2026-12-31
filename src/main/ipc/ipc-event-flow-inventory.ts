@@ -1,3 +1,4 @@
+import { localBackendsIpcEvents } from '../../shared/ipc/local-backends'
 import { voiceBarIpcEvents } from '../../shared/voice-bar'
 import { capabilityViewIpcEvents } from '../../shared/custom-capability/capability-bridge'
 import { personalAppIpcEvents } from '../../shared/ipc/personal-app'
@@ -151,6 +152,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/features/hosts/HostsRuntime.tsx'],
     payloadBoundary: 'no-payload',
     evidenceTerms: ['onUsageChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: localBackendsIpcEvents,
+    owner: 'LocalBackends',
+    definitionFile: 'src/shared/ipc/local-backends.ts',
+    definitionName: 'localBackendsIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/local-backends/local-backend-store.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { mkdtemp, rm, readFile, realpath, writeFile } from 'node:fs/promises'
 import { McpToolHost } from '../agent-core/tools/tool-host'
 import { cloudModule } from '../mcp/modules/cloud-services'
-import { captureCloudScope } from './scope'
+import { captureProjectScope } from '../workspace/project-scope'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
 import { CloudService, type CloudScope } from './service'
 import { CredentialService } from '../credentials/credential-service'
@@ -370,7 +370,7 @@ it('scopes Agent proposals to an interactive local run and keeps execution ticke
   const guard = {
     workspaceActivation: () => ({ workspacePath: active, generation: 2 }),
   } as unknown as TrustedRendererGuard
-  const local = captureCloudScope(
+  const local = captureProjectScope(
     guard,
     root,
     () => true,

@@ -158,6 +158,7 @@ try {
       .locator('.hosting-sidebar')
       .getByRole('button', { name: '＋ 添加', exact: true })
       .click()
+    await button('Cloudflare').click()
     await button('前往 Studio 设置配置').click()
     const form = page.locator('.connections-form')
     await form.getByLabel('连接别名').fill('Demo')

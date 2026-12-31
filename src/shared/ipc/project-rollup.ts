@@ -7,6 +7,9 @@ export const projectRollupIpc = {
   cancel: defineIpcCall<[RollupInput<'cancel'>], void>('projectRollup:cancel'),
   apply: defineIpcCall<[RollupInput<'apply'>], void>('projectRollup:apply'),
   discard: defineIpcCall<[RollupInput<'discard'>], void>('projectRollup:discard'),
+  undo: defineIpcCall<[RollupInput<'undo'>], void>('projectRollup:undo'),
+  adoptPlan: defineIpcCall<[RollupInput<'adoptPlan'>], void>('projectRollup:adoptPlan'),
+  place: defineIpcCall<[RollupInput<'place'>], void>('projectRollup:place'),
   retryArchive: defineIpcCall<[RollupInput<'retryArchive'>], string>('projectRollup:retryArchive'),
   saveSettings: defineIpcCall<[RollupInput<'saveSettings'>], void>('projectRollup:saveSettings'),
 } as const
@@ -17,6 +20,9 @@ export interface ProjectRollupApiContract {
   cancel(input: RollupInput<'cancel'>): Promise<void>
   apply(input: RollupInput<'apply'>): Promise<void>
   discard(input: RollupInput<'discard'>): Promise<void>
+  undo(input: RollupInput<'undo'>): Promise<void>
+  adoptPlan(input: RollupInput<'adoptPlan'>): Promise<void>
+  place(input: RollupInput<'place'>): Promise<void>
   retryArchive(input: RollupInput<'retryArchive'>): Promise<string>
   saveSettings(input: RollupInput<'saveSettings'>): Promise<void>
 }

@@ -32,7 +32,7 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
  if(method==='session/prompt'){
  const prompt=params.prompt.find(x=>x.type==='text').text
  const data=JSON.parse(prompt.trim().split('\\n').at(-1))
- const text=JSON.stringify(data.markdown?{markdown:data.markdown+'\\n\\n## 重排样例\\n'}:{target:null,text:'隔离样本验证进展'})
+ const text=JSON.stringify(data.markdown?{markdown:data.markdown+'\\n\\n## 重排样例\\n'}:/看不出方向/.test(data.body)?{entries:[{target:null,group:null,title:'待定方向',text:'方向未定'}]}:{entries:[{target:data.items[0].key,text:'隔离样本验证进展',plan:'继续实测'},{target:null,group:data.groups[0],title:'新增样例',text:'新事项进展',plan:'安排装配'}]})
  setTimeout(()=>{
  send({method:'session/update',params:{sessionId:'test',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})
  send({id,result:{stopReason:'end_turn'}})
@@ -93,9 +93,7 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
     ),
   )
   await writeFile(join(dir, date + '.md'), '实测完成 ![图](' + image + ')')
-  await button('更新依据').click()
-  assert.equal(await page.getByRole('switch', { name: /默认关闭/ }).isChecked(), false)
-  await button('‹ 返回正文').click()
+  assert.equal(await page.getByRole('switch', { name: /自动更新/ }).isChecked(), false)
   await button('规则').click()
   await doc().locator('.tiptap').first().click()
   await page.keyboard.insertText('只依据实测')
@@ -111,62 +109,95 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
     assert.ok((await readFile(path, 'utf8')).includes(value))
   }
   await edit('手写计划')
-  await button('更多').click()
-  await page.getByRole('menuitem', { name: '刷新汇总资料' }).click()
-  await button('收到 1 份新汇报 · 手动补录').waitFor()
-  assert.equal(
-    await readFile(path, 'utf8').then((text) => text.includes('隔离样本验证进展')),
-    false,
-  )
-  await button('更新依据').click()
-  await button('立即增量整理').click()
-  await doc().locator('.ru-strip').getByRole('button', { name: '取消运行' }).waitFor()
-  await page.locator('.ru-sources').waitFor({ state: 'hidden' })
-  await page.locator('.ru-pending').waitFor({ timeout: 30000 })
+  const status = (text) => page.locator('.ru-status:visible', { hasText: text }).waitFor()
+  const shot = async (name) => {
+    if (!process.env.ROLLUP_SHOTS) return
+    await mkdir(process.env.ROLLUP_SHOTS, { recursive: true })
+    await page.screenshot({ path: join(process.env.ROLLUP_SHOTS, name + '.png') })
+  }
+  // Reopening the page discovers the report without touching the document.
+  await session.close()
+  page = await start()
+  await button('更新汇总 · 1 份新汇报').waitFor()
+  await shot('1-before')
   const before = await readFile(path, 'utf8')
   assert.ok(before.includes('手写计划') && !before.includes('隔离样本验证进展'))
-  assert.match(await page.locator('.ru-strip').innerText(), /本机 agy.*gemini-test/)
-  await session.close()
-  page = await start()
-  await button('更新依据').click()
-  await button('返回正文核对').click()
-  await button('按插入块查看').click()
-  await page.locator('.ru-diff').getByText('隔离样本验证进展').waitFor()
-  await button('逐行对比 (Diff)').click()
-  await button('基于最新正文安全应用').click()
-  await page.locator('.ru-pending').waitFor({ state: 'hidden' })
-  await doc()
-    .locator('.tiptap')
-    .getByText(/隔离样本验证进展/)
-    .first()
-    .waitFor()
+  // One click writes, even though the document was edited by hand today.
+  await button('更新汇总 · 1 份新汇报').click()
+  await button('取消').waitFor()
+  await status('个项目写入')
+  const written = await readFile(path, 'utf8')
+  assert.match(written, /隔离样本验证进展（report\/device）/)
+  assert.match(written, /\| 新增样例 \| .*新事项进展.*\| 安排装配（来源：device） \|/)
+  assert.match(written, /手写计划/)
+  assert.match(written, /\.\.\/\.\.\/assets\/[a-f0-9]{64}\.png/)
+  assert.ok(!written.includes('待归类'))
   await doc().locator('.tiptap table img').first().waitFor()
-  await edit('补充计划')
-  await page.waitForFunction(() => document.body.innerText.includes('补充计划'))
+  await button('查看改动').click()
+  await page.locator('.ru-changes').getByText('新增样例').waitFor()
+  await page.waitForTimeout(2700)
+  assert.ok(
+    await doc()
+      .getByRole('button', { name: '更多', exact: true })
+      .evaluate((el) => {
+        const bar = el.closest('.editor-toolbar').getBoundingClientRect()
+        return el.getBoundingClientRect().right <= bar.right
+      }),
+  )
+  await shot('2-changes')
+  await button('加入计划').click()
+  await button('已加入计划').waitFor()
+  assert.match(await readFile(path, 'utf8'), /手写计划<br>继续实测/)
+  // Undo survives a restart and keeps what was typed after the update.
   await session.close()
+  page = await start()
+  await page.locator('.ru-status:visible').waitFor()
+  await doc().locator('.tiptap h2').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('（更新后补写）')
+  await button('撤销').click()
+  await status('已撤销本次写入')
+  const undone = await readFile(path, 'utf8')
+  assert.equal(undone.replace('（更新后补写）', ''), before)
+  assert.notEqual(undone, before)
+  await doc().locator('.tiptap').getByText('新增样例').waitFor({ state: 'detached' })
+  await button('更新汇总 · 1 份新汇报').click()
+  await status('个项目写入')
+  // A report nobody can place asks for a group once.
+  await writeFile(join(dir, date + '.md'), '看不出方向')
+  await button('更新汇总').click()
+  const pick = page.locator('.ru-undecided:visible')
+  await pick.waitFor()
+  await shot('3-group')
+  await pick.getByLabel('分组', { exact: true }).selectOption({ index: 1 })
+  await pick.getByRole('button', { name: '写入', exact: true }).click()
+  await pick.waitFor({ state: 'detached' })
+  assert.match(await readFile(path, 'utf8'), /\| 待定方向 \| .*方向未定/)
+  // Rearranging is only a preview until it is confirmed, also across a restart.
   const saved = await readFile(path, 'utf8')
-  assert.match(saved, /\.\.\/\.\.\/assets\/[a-f0-9]{64}\.png/)
-  assert.match(saved, /report\/device/)
-  assert.match(saved, /补充计划/)
-  page = await start()
-  await button('按规则重写').click()
-  await page
-    .locator('.ru-diff')
-    .getByText(/重排样例/)
-    .waitFor()
+  const rearrange = async () => {
+    await button('更多').click()
+    await page.getByRole('menuitem', { name: '重排全文（先看对比）' }).click()
+    await page
+      .locator('.ru-diff')
+      .getByText(/重排样例/)
+      .waitFor()
+  }
+  await rearrange()
+  await shot('4-rearrange')
+  await page.locator('.ru-pending').getByRole('button', { name: '取消', exact: true }).click()
+  await page.locator('.ru-pending').waitFor({ state: 'hidden' })
   assert.equal(await readFile(path, 'utf8'), saved)
+  await rearrange()
   await session.close()
   page = await start()
-  await page
-    .locator('.ru-diff')
-    .getByText(/重排样例/)
-    .waitFor()
+  await page.locator('.ru-pending').waitFor()
   assert.equal(await readFile(path, 'utf8'), saved)
-  await button('基于最新正文安全应用').click()
+  await button('确认替换正文').click()
   await page.locator('.ru-pending').waitFor({ state: 'hidden' })
   assert.match(await readFile(path, 'utf8'), /重排样例/)
   console.log(
-    'PASS rollup, ACP attribution, restart, apply, image round trip and confirmed rewrite',
+    'PASS one-click update, plan advice, undo after restart, group choice and confirmed rearrange',
   )
 } catch (e) {
   if (session?.page && !session.page.isClosed())

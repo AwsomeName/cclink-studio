@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { FrontendRuntime } from './frontend-runtime'
 import { ManagedSite } from './managed-site'
 
 vi.mock('electron', () => ({ app: {} }))
@@ -104,4 +105,27 @@ it('revokes an in-flight report request when leaving the project', async () => {
   })
   await expect(site.generateReport('digest', abort.signal, async () => {})).rejects.toThrow()
   expect(ops).toEqual(['quality.request', 'tests.quality', 'revoke'])
+})
+
+it('keeps a real site detached under the global workspace and stops it on strip removal', async () => {
+  const { site, ended } = siteWithChannel()
+  const runtime = new FrontendRuntime(
+    {} as never,
+    { customChoices: {}, getActiveLocalWorkspace: () => ({ workspacePath: null }) } as never,
+    {} as never,
+    {} as never,
+    () => {
+      throw Error('unexpected')
+    },
+  )
+  const root = '/fixture'
+  Object.assign(site, { port: 12345, child: { pid: 42 } })
+  Object.assign(runtime, { sites: new Map([[root, { server: site, keepAlive: true }]]) })
+  runtime.leave(root)
+  expect(site.ready).toBe(true)
+  expect(ended).not.toHaveBeenCalled()
+  Object.assign(site, { child: undefined })
+  runtime.projectClosed(root)
+  await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce())
+  expect(site.ready).toBe(false)
 })

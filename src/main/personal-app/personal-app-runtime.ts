@@ -120,9 +120,14 @@ export class PersonalAppRuntime {
       () => (this.views ??= new PersonalViews()),
     )
     this.frontends = new FrontendRuntime(win, spaces, files, runtime, () => new PersonalViews(true))
-    this.unsubscribeWorkspace = spaces.onActiveWorkspaceChanged((previous, closed) =>
-      this.frontends.leave(previous, closed),
+    const leave = spaces.onActiveWorkspaceChanged((previous) => this.frontends.leave(previous))
+    const close = spaces.onLocalProjectsChanged(({ closed }) =>
+      closed.forEach((root) => this.frontends.projectClosed(root)),
     )
+    this.unsubscribeWorkspace = () => {
+      leave()
+      close()
+    }
     registerTrustedIpcContract(personalAppIpcContracts.frontend, guard, (event, input) => {
       if (this.disposed || win.isDestroyed() || event.sender !== win.webContents)
         throw Error('无权访问项目应用')

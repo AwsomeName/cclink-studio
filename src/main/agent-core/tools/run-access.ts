@@ -116,8 +116,8 @@ export function requireToolGrant(c: ToolExecutionContext | undefined, name: stri
   if (!validToolGrant(c, name)) throw Error('缺少本轮完全访问授权，或本轮已结束')
 }
 
-/** Cloud queries follow the host-bound project, never the foreground tab or tool arguments. */
-export function cloudProjectAccess(c?: ToolExecutionContext) {
+/** Hosting tools follow the host-bound project, never the foreground tab or tool arguments. */
+export function hostingProjectAccess(c?: ToolExecutionContext) {
   if (
     !c?.agentRunId ||
     !c.conversationId ||

@@ -3,11 +3,15 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
 import type { Rollup } from './use-project-rollup'
-import { RollupStatusStrip, RollupActions } from './RollupStatusStrip'
+import { RollupStatusStrip, RollupUpdateButton } from './RollupStatusStrip'
+import { RollupChanges } from './RollupChanges'
 import { RollupPendingCard } from './RollupPendingCard'
 import { RollupSources } from './RollupSources'
 import { diffLines } from '@shared/diary-change-report'
-vi.mock('./journal-document', () => ({ saveJournalDocument: vi.fn(async () => true) }))
+vi.mock('./journal-document', () => ({
+  saveJournalDocument: vi.fn(async () => true),
+  flashJournalRows: vi.fn(),
+}))
 vi.mock('../../stores/editor-store', () => ({
   useEditorStore: { getState: () => ({ files: {} }) },
 }))
@@ -43,64 +47,25 @@ it('projects independent states, invokes actions and renders all pages of a cand
     blocks: [{ id: 'a', projectId: 'a', images: [], text: '一条进展' }],
     branches: [],
   }
-  const run = {
-    state: 'idle',
-    branches: [{ projectId: 'a', result: 'accepted' }],
-    attempts: [],
-    endedAt: 1,
-  }
   const r = {
-    view: {
-      documentState: 'carried-over',
-      state: { archive: 'pending', run, late: ['a'] },
-      candidate,
-      order: ['agy'],
-      settings: { autoEnabled: false, preferredEngine: 'follow' },
-    },
-    start: vi.fn(),
-    cancel: vi.fn(),
-    archive: vi.fn(),
-    save: vi.fn(),
+    view: { state: { archive: 'pending', late: ['a'] }, candidate },
+    name: (id: string) => id,
     apply: vi.fn(),
     discard: vi.fn(),
   } as unknown as Rollup
-  const open = vi.fn()
-  const navigation = { openSettings: open, returnToDocument: open }
   function click(label: string) {
     const el = [...div.querySelectorAll('button')].find((x) => x.textContent?.includes(label))
     expect(el, label).toBeTruthy()
     act(() => el!.click())
   }
-  for (const [state, label] of Object.entries({
-    idle: '等待',
-    collecting: '收集汇报',
-    archiving: '归档中',
-    synthesizing: '整理中',
-    succeeded: '完成',
-    partial: '部分完成',
-    skipped: '已跳过',
-    failed: '失败',
-  })) {
-    run.state = state
-    act(() => root.render(<RollupStatusStrip {...navigation} rollup={r} open={open} />))
-    expect(div.textContent).toContain(label)
-    expect(div.textContent).toContain('仅顺延底稿')
-  }
-  click('重试推送')
-  expect(r.archive).toHaveBeenCalled()
-  run.endedAt = 0
-  r.view!.documentState = 'pending-apply'
-  act(() => root.render(<RollupStatusStrip {...navigation} rollup={r} open={open} />))
-  click('取消运行')
-  expect(r.cancel).toHaveBeenCalled()
   act(() => root.render(<RollupPendingCard rollup={r} candidate={r.view!.candidate!} />))
   expect(div.textContent).toContain('+501 新增 / -0 删除')
   expect(div.textContent).toContain('+ 500')
-  click('按插入块')
+  click('按条目查看')
   expect(div.textContent).toContain('一条进展')
   click('逐行对比')
-  click('安全应用')
-  click('放弃候选')
+  click('写入正文')
+  click('不写入')
   expect(r.apply).toHaveBeenCalled()
   expect(r.discard).toHaveBeenCalled()
   act(() =>
@@ -125,45 +90,181 @@ it('projects independent states, invokes actions and renders all pages of a cand
       />,
     ),
   )
-  click('安全应用')
-  click('放弃候选')
+  click('写入正文')
+  click('不写入')
   expect(r.apply).toHaveBeenCalledTimes(1)
   expect(r.discard).toHaveBeenCalledTimes(2)
-  act(() => root.render(<RollupActions rollup={r} open={open} />))
-  click('按规则重写')
-  expect(r.start).not.toHaveBeenCalled()
-  click('确认重写并替换当天候选')
-  expect(r.start).toHaveBeenCalledWith('rewrite')
-  r.view!.candidate = undefined
-  r.view!.documentState = 'synthesized'
-  act(() =>
-    root.render(
-      <>
-        <RollupActions rollup={r} open={open} />
-        <RollupStatusStrip {...navigation} rollup={r} open={open} />
-        <RollupSources {...navigation} rollup={r} focus="a" jump={open} />
-      </>,
-    ),
-  )
-  expect(div.textContent).toContain('已整理')
-  expect(div.textContent).toContain('优先：本机 agy')
-  expect(div.textContent).toContain('回执缺失')
-  click('更新依据')
-  expect(open).toHaveBeenCalled()
-  click('增量整理')
-  expect(r.start).toHaveBeenCalledWith('incremental')
-  click('手动补录')
-  expect(r.start).toHaveBeenCalledWith('late')
-  act(() => div.querySelector('input')!.click())
-  expect(r.save).toHaveBeenCalledWith({ autoEnabled: true })
   act(() => root.unmount())
 })
 
-it('retries failed status reads, saves both files before leaving settings and exposes recovery actions', async () => {
+const day = '2026-12-31'
+const at = Date.parse(day + 'T11:32:00')
+function mount(view: object, props: Partial<Rollup> = {}) {
+  const div = document.createElement('div')
+  const root = createRoot(div)
+  const r = {
+    view: {
+      date: day,
+      settings: { autoEnabled: false, preferredEngine: 'follow' },
+      order: ['agy'],
+      undecided: [],
+      groups: ['产品', '研究'],
+      ...view,
+      state: { archive: 'archived', late: [], ...(view as { state?: object }).state },
+    },
+    name: (id: string) => (id === 'app' ? '手机端' : id),
+    ...Object.fromEntries(
+      ['start', 'cancel', 'undo', 'adoptPlan', 'place', 'archive', 'save'].map((k) => [k, vi.fn()]),
+    ),
+    ...props,
+  } as unknown as Rollup
+  const nav = { openSettings: vi.fn(), openChanges: vi.fn(), jump: vi.fn() }
+  act(() =>
+    root.render(
+      <>
+        <RollupUpdateButton rollup={r} />
+        <RollupStatusStrip rollup={r} {...nav} changesOpen={false} />
+        <RollupChanges rollup={r} jump={nav.jump} close={vi.fn()} />
+        <RollupSources rollup={r} focus="app" jump={nav.jump} />
+      </>,
+    ),
+  )
+  return {
+    r,
+    nav,
+    div,
+    status: () => div.querySelector('.ru-status')?.textContent,
+    click(label: string) {
+      const el = [...div.querySelectorAll('button')].find((x) => x.textContent === label)
+      expect(el, label).toBeTruthy()
+      act(() => el!.click())
+    },
+    unmount: () => act(() => root.unmount()),
+  }
+}
+const run = (values: object) => ({
+  id: 'run',
+  date: day,
+  trigger: 'manual',
+  state: 'succeeded',
+  startedAt: at - 1000,
+  endedAt: at,
+  attempts: [],
+  branches: [],
+  ...values,
+})
+const entry = { id: 'e', projectId: 'app', group: '产品', title: '外壳', text: '打样' }
+const last = { date: day, at, runId: 'run', entries: [entry] }
+
+it('offers one visible update action with the number of new reports', () => {
+  const ui = mount({
+    state: { late: ['app', 'b'] },
+    last: { ...last, date: '2026-12-30', at: at - 86400000 },
+  })
+  expect(ui.status()).toBe('上次更新 12-30 11:32 · 2 份新汇报待写入')
+  ui.click('更新汇总 · 2 份新汇报')
+  expect(ui.r.start).toHaveBeenCalledWith('incremental')
+  expect(ui.div.textContent).not.toMatch(/增量整理|手动补录|顺延底稿|按规则重写|撤销/)
+  act(() => ui.div.querySelector<HTMLInputElement>('[role=switch]')!.click())
+  expect(ui.r.save).toHaveBeenCalledWith({ autoEnabled: true })
+  ui.unmount()
+})
+it('shows progress and lets the user cancel', () => {
+  const ui = mount(
+    {
+      state: {
+        run: run({ endedAt: undefined, state: 'synthesizing', step: '正在整理 3/6 · 业务云' }),
+      },
+    },
+    { running: true, busy: true },
+  )
+  expect(ui.status()).toBe('正在整理 3/6 · 业务云')
+  ui.click('取消')
+  expect(ui.r.cancel).toHaveBeenCalled()
+  ui.unmount()
+})
+it('summarizes a finished update, its changes, plan advice and undo', () => {
+  const ui = mount({
+    last: { ...last, entries: [{ ...entry, plan: { text: '装配', state: 'suggested' } }] },
+    state: {
+      run: run({
+        branches: [{ projectId: 'quiet', result: 'accepted', skipped: true, reason: '未见新提交' }],
+      }),
+    },
+  })
+  expect(ui.status()).toBe('11:32 已更新 · 1 个项目写入，1 个无实质进展')
+  expect(ui.div.textContent).toContain('quiet：未见新提交')
+  ui.click('查看改动')
+  expect(ui.nav.openChanges).toHaveBeenCalled()
+  ui.click('外壳')
+  expect(ui.nav.jump).toHaveBeenCalledWith('外壳')
+  ui.click('加入计划')
+  expect(ui.r.adoptPlan).toHaveBeenCalledWith('e')
+  ui.click('撤销')
+  expect(ui.r.undo).toHaveBeenCalled()
+  ui.unmount()
+})
+it('names a failed project and retries only that one', () => {
+  const ui = mount({
+    last: { ...last, entries: [{ ...entry, projectId: 'b' }] },
+    state: {
+      late: ['app'],
+      run: run({
+        state: 'partial',
+        reason: { code: 'partial', message: '成功 1 份，失败 1 份', next: 'retry' },
+        branches: [
+          { projectId: 'app', result: 'accepted', synthesisFailed: true, reason: '生成超时' },
+        ],
+      }),
+    },
+  })
+  expect(ui.status()).toBe('1 个项目已写入，手机端 整理失败（生成超时）')
+  ui.click('重试 手机端')
+  expect(ui.r.start).toHaveBeenCalledWith('incremental', ['app'])
+  ui.unmount()
+})
+it('explains failures, empty checks and undo in plain words', () => {
+  let ui = mount({
+    state: {
+      run: run({
+        state: 'failed',
+        reason: { code: 'fetch', message: 'GitHub 认证失效', next: 'open-settings' },
+      }),
+    },
+  })
+  expect(ui.status()).toBe('GitHub 认证失效，正文未改')
+  ui.click('重试')
+  expect(ui.r.start).toHaveBeenCalledWith('incremental')
+  ui.click('数据来源')
+  expect(ui.nav.openSettings).toHaveBeenCalled()
+  ui.unmount()
+  ui = mount({ state: { run: run({ state: 'skipped', step: '没有新汇报' }) } })
+  expect(ui.status()).toBe('11:32 已检查 · 没有新汇报，正文未改')
+  ui.unmount()
+  ui = mount({
+    last: { ...last, undone: true, kept: ['外壳'] },
+    state: { late: ['app'], run: run({ endedAt: at + 5 }) },
+  })
+  expect(ui.status()).toBe('已撤销本次写入 · 1 份新汇报待写入。你改过的「外壳」没有动')
+  expect(ui.div.textContent).not.toContain('查看改动')
+  ui.unmount()
+})
+it('lets the user pick a group for an entry nobody could place', () => {
+  const ui = mount({
+    undecided: [{ id: 'u', projectId: 'app', title: '新方向', text: '调整', suggested: '研究' }],
+  })
+  ui.click('写入')
+  expect(ui.r.place).toHaveBeenCalledWith('u', '研究', true)
+  ui.click('不写入')
+  expect(ui.r.place).toHaveBeenLastCalledWith('u')
+  ui.unmount()
+})
+
+it('retries failed status reads and saves both files before every write', async () => {
   const { useProjectRollup } = await import('./use-project-rollup')
-  const rootElement = document.createElement('div')
-  const root = createRoot(rootElement)
-  const day = '2026-12-30'
+  const { saveJournalDocument } = await import('./journal-document')
+  const div = document.createElement('div')
+  const root = createRoot(div)
   const journal = {
     today: day,
     markdownPath: 'today.md',
@@ -171,112 +272,62 @@ it('retries failed status reads, saves both files before leaving settings and ex
   } as import('@shared/hub-journal').JournalView
   const view = {
     date: day,
-    documentState: 'carried-over',
     settings: { autoEnabled: false, preferredEngine: 'follow' },
     order: [],
-    state: {
-      archive: 'not-applicable',
-      late: [],
-      run: {
-        date: day,
-        state: 'failed',
-        endedAt: 1,
-        attempts: [],
-        branches: [],
-        reason: { message: '未连接', next: 'open-settings' },
-      },
-    },
+    undecided: [],
+    groups: [],
+    last,
+    state: { archive: 'not-applicable', late: ['app'] },
   }
-  let changed: (event: { source: string }) => void = () => {}
   const api = {
-    onRollupChanged: (callback: typeof changed) => {
-      changed = callback
-      return () => {}
-    },
+    onRollupChanged: () => () => {},
     getView: vi
       .fn()
       .mockRejectedValueOnce(
         Error("Error invoking remote method 'projectRollup:getView': Error: 读取失败"),
       )
-      .mockImplementation(async () => structuredClone(view)),
-    run: vi.fn(async () => {
-      view.state.run.state = 'collecting'
-      view.state.run.endedAt = 0
-      changed({ source: 'hub' })
-      return 'id'
-    }),
+      .mockResolvedValue(view),
+    run: vi.fn(async () => 'id'),
+    undo: vi.fn(async () => {}),
   }
   Object.defineProperty(window, 'cclinkStudio', {
     configurable: true,
     value: { projectRollup: api },
   })
-  const openSettings = vi.fn(),
-    returnToDocument = vi.fn()
-  const navigation = { openSettings, returnToDocument }
-  function Harness({ panel = false }: { panel?: boolean }) {
-    const rollup = useProjectRollup('hub', journal)
-    return panel ? (
-      <RollupSources {...navigation} rollup={rollup} focus="" jump={vi.fn()} />
-    ) : (
-      <>
-        <RollupActions rollup={rollup} open={vi.fn()} />
-        <RollupStatusStrip {...navigation} rollup={rollup} />
-      </>
+  let current!: Rollup
+  function Harness() {
+    current = useProjectRollup('hub', journal, undefined, new Map([['app', '手机端']]))
+    return (
+      <RollupStatusStrip
+        rollup={current}
+        openSettings={vi.fn()}
+        openChanges={vi.fn()}
+        changesOpen={false}
+      />
     )
   }
-  const click = async (label: string) => {
-    const button = [...rootElement.querySelectorAll('button')].find((x) => x.textContent === label)
-    expect(button, label).toBeTruthy()
-    await act(async () => button!.click())
-  }
-  const refresh = async () => act(async () => changed({ source: 'hub' }))
   try {
     await act(async () => root.render(<Harness />))
-    expect(rootElement.querySelector('[role="alert"]')?.textContent).toBe('读取失败')
-    await click('重新读取')
+    expect(div.querySelector('[role="alert"]')?.textContent).toBe('读取失败')
+    await act(async () =>
+      [...div.querySelectorAll('button')].find((b) => b.textContent === '重新读取')!.click(),
+    )
     expect(api.getView).toHaveBeenLastCalledWith({ source: 'hub', checkReports: true })
-    expect(rootElement.querySelectorAll('button:disabled')).toHaveLength(0)
-    await click('数据来源')
-    expect(openSettings).toHaveBeenCalled()
-    view.state.run.reason.next = 'open-document'
-    await refresh()
-    await click('返回正文')
-    expect(returnToDocument).toHaveBeenCalledTimes(1)
-    returnToDocument.mockClear()
-    await act(async () => root.render(<Harness panel />))
-    const { saveJournalDocument } = await import('./journal-document')
+    expect(current.name('app')).toBe('手机端')
     vi.mocked(saveJournalDocument).mockResolvedValueOnce(false)
-    await click('立即增量整理')
+    await act(async () => void (await current.start('incremental')))
     expect(api.run).not.toHaveBeenCalled()
-    expect(returnToDocument).not.toHaveBeenCalled()
+    expect(div.textContent).toContain('保存冲突')
     vi.mocked(saveJournalDocument).mockClear()
-    await click('立即增量整理')
+    await act(async () => void (await current.start('incremental', ['app'])))
     expect(vi.mocked(saveJournalDocument).mock.calls).toEqual([['today.md'], ['rules.md']])
-    expect(api.run).toHaveBeenCalledTimes(1)
-    expect(returnToDocument).toHaveBeenCalledTimes(1)
-    expect(rootElement.textContent).toContain('返回正文查看')
-    await act(async () => root.render(<Harness />))
-    expect(rootElement.textContent).toContain('取消运行')
-    expect(api.getView).toHaveBeenLastCalledWith({ source: 'hub', checkReports: false })
-    view.state.run.date = '2026-12-29'
-    view.state.run.endedAt = 1
-    view.state.run.state = 'succeeded'
-    await refresh()
-    expect(rootElement.textContent).toContain('等待')
-    expect(rootElement.textContent).not.toContain('完成')
-    view.state.run.date = day
-    view.state.run.reason.next = 'retry'
-    view.documentState = 'unprocessed'
-    Object.assign(view.state, { late: ['app'] })
-    await refresh()
-    expect(rootElement.textContent).toContain('还有 1 份汇报未整理')
-    expect(rootElement.textContent).not.toContain('已整理')
-    await click('增量整理剩余汇报')
-    expect(api.run).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'incremental' }))
-    view.state.run.endedAt = 1
-    await refresh()
-    await click('重新整理')
-    expect(api.run).toHaveBeenCalledTimes(3)
+    expect(api.run).toHaveBeenCalledWith({
+      source: 'hub',
+      kind: 'incremental',
+      projectIds: ['app'],
+    })
+    await act(async () => void (await current.undo()))
+    expect(api.undo).toHaveBeenCalledWith({ source: 'hub', runId: 'run' })
   } finally {
     act(() => root.unmount())
     Reflect.deleteProperty(window, 'cclinkStudio')

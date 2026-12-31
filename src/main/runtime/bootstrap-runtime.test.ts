@@ -115,3 +115,21 @@ describe('runtime lifecycle registry', () => {
     error.mockRestore()
   })
 })
+it('isolates backend startup failure and stops hosting before the agent', async () => {
+  const runtime = createRuntimeState(true)
+  runtime.localBackends = {
+    start() {
+      lifecycle.step('start:backends')
+      throw Error('fixture')
+    },
+    stop() {
+      lifecycle.step('stop:backends')
+    },
+  } as never
+  lifecycle.calls.length = 0
+  lifecycle.failAt = null
+  await bootstrapRuntime(runtime, windowOptions)
+  expect(lifecycle.calls.at(-1)).toBe('start:backends')
+  await shutdownRuntime(runtime)
+  expect(lifecycle.calls.slice(-7, -5)).toEqual(['stop:backends', 'stop:agent'])
+})

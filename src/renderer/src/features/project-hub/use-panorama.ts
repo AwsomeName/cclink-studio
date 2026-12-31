@@ -332,10 +332,12 @@ export function usePanorama(r: Research | null, active: boolean, busy: boolean) 
     await openDate(view.today, 'sources')
   }, [view, selected, openDate])
 
+  const names = useMemo(() => new Map(r?.projects.map((p) => [p.id, p.name])), [r])
   const rollup = useProjectRollup(
     source,
     active && selected === view?.today ? view : undefined,
     r?.data,
+    names,
   )
   return {
     rollup,

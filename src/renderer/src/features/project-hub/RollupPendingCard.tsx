@@ -33,7 +33,7 @@ export function RollupPendingCard({
   return (
     <section className="ru-pending" aria-label="待应用候选结果">
       <header>
-        <b>待应用候选结果 · {c.mode === 'rewrite' ? '按规则重写' : '增量整理'}</b>
+        <b>{c.mode === 'rewrite' ? '重排全文 · 确认对比' : '和你的修改重叠 · 请核对'}</b>
         {!c.previewError && (
           <span>
             +{added} 新增 / -{removed} 删除
@@ -44,25 +44,24 @@ export function RollupPendingCard({
             {handoffLabels[c.engine.slot]} / {c.engine.model ?? '模型未报告'}
           </span>
         )}
-        <span className="ru-pill synthesized">已落盘保存 · 重启不丢</span>
       </header>
       <div className="ru-tabs">
         <span>
           {c.changed
             ? '正文已变化，请重新核对最新差异。'
             : c.mode === 'rewrite'
-              ? '确认后才会替换正文。'
-              : '手改或草稿已保留，请核对差异。'}
+              ? '已包含最新汇报。确认后才会替换正文，取消则完全不变。'
+              : '你改过的内容没有动，请核对差异。'}
         </span>
         <button aria-pressed={!blocks} onClick={() => toggle(false)}>
-          逐行对比 (Diff)
+          逐行对比
         </button>
         {!blocks && hunks.some((line) => line.startsWith('…')) && (
           <button onClick={() => expand(!expanded)}>{expanded ? '仅看改动' : '展开全部'}</button>
         )}
         {c.blocks && (
           <button aria-pressed={blocks} onClick={() => toggle(true)}>
-            按插入块查看
+            按条目查看
           </button>
         )}
       </div>
@@ -73,7 +72,7 @@ export function RollupPendingCard({
           </div>
         )}
         {c.conflict && !c.previewError && (
-          <div className="ru-note">原条目或定位已变化，请检查新增条目及待归类进展。</div>
+          <div className="ru-note">这份汇报之前写入的内容你已改过，写入后请检查是否重复。</div>
         )}
         {c.warnings.map((w, i) => (
           <div className="ru-note" key={i}>
@@ -99,10 +98,10 @@ export function RollupPendingCard({
       </div>
       <footer>
         <button disabled={r.busy} onClick={r.discard}>
-          放弃候选
+          {c.mode === 'rewrite' ? '取消' : '不写入'}
         </button>
         <button className="ru-primary" disabled={r.busy || !!c.previewError} onClick={r.apply}>
-          基于最新正文安全应用
+          {c.mode === 'rewrite' ? '确认替换正文' : '写入正文'}
         </button>
       </footer>
     </section>

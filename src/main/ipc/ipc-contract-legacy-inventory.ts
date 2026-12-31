@@ -1,3 +1,4 @@
+import { localBackendsIpc } from '../../shared/ipc/local-backends'
 import { voiceBarIpc } from '../../shared/voice-bar'
 import { botSupervisorIpc } from '../../shared/ipc/bot-supervisor'
 import { projectFrontendsIpc } from '../../shared/ipc/project-frontends'
@@ -423,6 +424,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionName: 'projectFrontendsIpc',
     definitions: projectFrontendsIpc,
     handlerFiles: ['src/main/project-frontends/project-frontends-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'LocalBackends',
+    definitionFile: 'src/shared/ipc/local-backends.ts',
+    definitionName: 'localBackendsIpc',
+    definitions: localBackendsIpc,
+    handlerFiles: ['src/main/local-backends/local-backends-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

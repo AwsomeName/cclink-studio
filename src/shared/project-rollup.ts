@@ -22,6 +22,8 @@ const branch = z.object({
   result: z.enum(['accepted', 'rejected']),
   reason: z.string().optional(),
   synthesisFailed: z.boolean().optional(),
+  /** The report was read, but contained nothing worth recording. */
+  skipped: z.boolean().optional(),
   reportDate: day.optional(),
   receipt: z.string().optional(),
   summary: z.string().optional(),
@@ -66,13 +68,41 @@ const insertBlock = z.object({
   reportBlob: z.string(),
   target: z.union([
     z.object({ kind: z.literal('item'), key: z.string() }),
+    z.object({ kind: z.literal('new'), group: z.string(), title: z.string() }),
+    // Candidates saved by earlier versions. The user picks a group when they are applied.
     z.object({ kind: z.literal('unclassified') }),
   ]),
+  title: z.string().optional(),
+  plan: z.string().optional(),
   text: z.string(),
   images: z.array(z.string().regex(/^\.\.\/\.\.\/assets\/[a-f0-9]{64}\.(png|jpg)$/)),
   evidenceRefs: z.array(z.string()),
 })
 export type InsertBlock = z.infer<typeof insertBlock>
+const consumed = z.object({
+  projectId,
+  reportDate: day,
+  blob: z.string(),
+  inserted: z.string(),
+  /** The plan text written into an empty cell, so a newer report may refresh it. */
+  plan: z.string().optional(),
+  /** Title of the row this entry created. */
+  created: z.string().optional(),
+  documentDate: day,
+})
+export type ConsumedReport = z.infer<typeof consumed>
+const change = z.object({
+  id: z.string(),
+  projectId,
+  group: z.string(),
+  title: z.string(),
+  created: z.boolean().optional(),
+  text: z.string(),
+  plan: z
+    .object({ text: z.string(), state: z.enum(['filled', 'suggested', 'adopted']) })
+    .optional(),
+})
+export type RollupEntry = z.infer<typeof change>
 export const rollupCandidate = z
   .object({
     id: z.uuid(),
@@ -81,6 +111,14 @@ export const rollupCandidate = z
     baseHash: z.string(),
     baseText: z.string(),
     blocks: z.array(insertBlock).optional(),
+    /** Reports already merged into a rewrite, recorded only when it is applied. */
+    merged: z
+      .object({
+        consumed: z.array(consumed),
+        undecided: z.array(insertBlock),
+        entries: z.array(change),
+      })
+      .optional(),
     markdown: z.string().optional(),
     warnings: z.array(z.object({ heading: z.string(), message: z.string() })),
     runId: z.string(),
@@ -90,18 +128,29 @@ export const rollupCandidate = z
   })
   .refine((v) => (v.mode === 'rewrite' ? !!v.markdown?.trim() : !!v.blocks?.length))
 export type RollupCandidate = z.infer<typeof rollupCandidate>
-const consumed = z.object({
-  projectId,
-  reportDate: day,
-  blob: z.string(),
-  inserted: z.string(),
-  documentDate: day,
+/** One finished write: what changed, and the texts needed to take back just that. */
+export const rollupWrite = z.object({
+  date: day,
+  at: z.number(),
+  runId: z.string(),
+  before: z.string(),
+  after: z.string(),
+  consumed: z.array(consumed),
+  undecided: z.array(insertBlock),
+  entries: z.array(change),
+  undone: z.boolean().optional(),
+  /** Rows kept by an undo because the user had edited them after the write. */
+  kept: z.array(z.string()).optional(),
 })
-export type ConsumedReport = z.infer<typeof consumed>
+export type RollupWrite = z.infer<typeof rollupWrite>
 export const rollupState = z.object({
   run: rollupRun.optional(),
   archive: z.enum(['archived', 'pending', 'not-applicable']),
   consumed: z.array(consumed),
+  /** Entries waiting for the user to pick a group. */
+  undecided: z.array(insertBlock).optional(),
+  /** The group picked last time for a project, offered as the default next time. */
+  homes: z.record(z.string(), z.string()).optional(),
   written: z.object({ date: day, hash: z.string(), rewrite: z.boolean().optional() }).optional(),
   completed: day.optional(),
   checkedAt: z.number().optional(),
@@ -115,15 +164,16 @@ export const rollupState = z.object({
 })
 export type RollupState = z.infer<typeof rollupState>
 export type ArchiveState = RollupState['archive']
-export type DocumentState = 'carried-over' | 'synthesized' | 'pending-apply' | 'unprocessed'
 export interface RollupView {
   date: string
   recoveryWarning?: string
-  documentState: DocumentState
   settings: RollupSettings
   order: import('./runtime-order').TextSlot[]
-  state: Omit<RollupState, 'consumed'>
-  candidate?: Omit<RollupCandidate, 'baseText' | 'markdown'> & {
+  state: Omit<RollupState, 'consumed' | 'undecided' | 'homes'>
+  last?: Omit<RollupWrite, 'before' | 'after' | 'consumed' | 'undecided'>
+  undecided: { id: string; projectId: string; title: string; text: string; suggested?: string }[]
+  groups: string[]
+  candidate?: Omit<RollupCandidate, 'baseText' | 'markdown' | 'merged'> & {
     previewError?: string
     diffHash: string
     diff: string[]
@@ -135,7 +185,7 @@ export const rollupSource = z.object({ source: z.string().min(1).max(4096) }).st
 export const rollupCommands = {
   getView: rollupSource.extend({ checkReports: z.boolean().optional() }),
   run: rollupSource.extend({
-    kind: z.enum(['incremental', 'late', 'rewrite']),
+    kind: z.enum(['incremental', 'rewrite']),
     projectIds: z.array(projectId).max(1000).optional(),
   }),
   cancel: rollupSource.extend({ runId: z.uuid() }),
@@ -144,6 +194,14 @@ export const rollupCommands = {
     diffHash: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   discard: rollupSource.extend({ candidateId: z.uuid() }),
+  undo: rollupSource.extend({ runId: z.string() }),
+  adoptPlan: rollupSource.extend({ runId: z.string(), entryId: z.string().max(300) }),
+  place: rollupSource.extend({
+    id: z.string().max(300),
+    /** Absent when the user chooses not to record the entry. */
+    group: z.string().trim().min(1).max(240).optional(),
+    remember: z.boolean(),
+  }),
   retryArchive: rollupSource,
   saveSettings: rollupSource.extend({ autoEnabled: z.boolean(), preferredEngine }),
 }

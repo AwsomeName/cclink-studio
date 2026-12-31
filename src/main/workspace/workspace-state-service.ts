@@ -1392,6 +1392,10 @@ export class WorkspaceStateService {
     if (verified.workspacePath !== path) throw Error('来源目录指向已变化')
   }
 
+  async hostingIdentity(path: string) {
+    await this.assertWorkspaceOrigin(path)
+    return (await this.inspectFixedIdentity(path)).projectId
+  }
   async registeredWorkIdentity(path: string, ownerKey: string | null) {
     const entry = this.listLocalWorkspaces(ownerKey).find((w) => w.workspacePath === path)
     if (!entry?.projectId) throw Error('项目未登记或身份已变化，请重新检查')
@@ -1953,12 +1957,68 @@ export class WorkspaceStateService {
     return this.listOpenRemoteWorkspaces().some((value) => sameWorkspaceIdentity(value, ref))
   }
 
-  isLocalProjectOpen(path: string): boolean {
-    if (this.activeLocalWorkspace.workspacePath === path) return true
+  private readonly projectListeners = new Set<
+    (change: { opened: string[]; closed: string[] }) => void
+  >()
+  private readonly pendingCloses = new Map<string, NodeJS.Timeout>()
+  private openLocalProjects() {
     const strip = this.state.workspaces[getWorkspaceId(null, null)]?.sections.projectStrip as
-      | { openProjectPaths?: string[] }
+      | { openProjectPaths?: unknown }
       | undefined
-    return Array.isArray(strip?.openProjectPaths) && strip.openProjectPaths.includes(path)
+    const paths = new Set<string>()
+    if (Array.isArray(strip?.openProjectPaths))
+      for (const path of strip.openProjectPaths)
+        if (typeof path === 'string' && path) paths.add(path)
+    const active = this.activeLocalWorkspace.workspacePath
+    if (active) paths.add(active)
+    return paths
+  }
+  isLocalProjectOpen(path: string) {
+    return this.openLocalProjects().has(path)
+  }
+  listOpenLocalProjects() {
+    return [...this.openLocalProjects()]
+  }
+  onLocalProjectsChanged(listener: (change: { opened: string[]; closed: string[] }) => void) {
+    this.projectListeners.add(listener)
+    return () => {
+      this.projectListeners.delete(listener)
+      if (!this.projectListeners.size) {
+        for (const timer of this.pendingCloses.values()) clearTimeout(timer)
+        this.pendingCloses.clear()
+      }
+    }
+  }
+  private publishProjects(before: Set<string>) {
+    if (!this.projectListeners.size || this.stateLoadError || this.centralReadOnly) return
+    const after = this.openLocalProjects()
+    const notify = (opened: string[], closed: string[]) => {
+      for (const listener of this.projectListeners)
+        void Promise.resolve()
+          .then(() => {
+            if (this.projectListeners.has(listener)) return listener({ opened, closed })
+          })
+          .catch(() => console.warn('[WorkspaceState] 项目条通知失败'))
+    }
+    const opened: string[] = []
+    for (const path of after) {
+      if (this.pendingCloses.has(path)) {
+        clearTimeout(this.pendingCloses.get(path))
+        this.pendingCloses.delete(path)
+      } else if (!before.has(path)) opened.push(path)
+    }
+    if (opened.length) notify(opened, [])
+    for (const path of before)
+      if (!after.has(path) && !this.pendingCloses.has(path)) {
+        this.pendingCloses.set(
+          path,
+          setTimeout(() => {
+            this.pendingCloses.delete(path)
+            if (!this.stateLoadError && !this.centralReadOnly && !this.isLocalProjectOpen(path))
+              notify([], [path])
+          }, 1000),
+        )
+      }
   }
 
   async setActiveLocalWorkspace(
@@ -1977,6 +2037,7 @@ export class WorkspaceStateService {
       this.assertActivation(request.expected)
       if (canonicalPath !== workspacePath || !authorizeCommit?.()) throw Error('项目切换请求已失效')
     }
+    const before = this.openLocalProjects()
     const previous = this.activeLocalWorkspace.workspacePath
     this.activeLocalWorkspace = {
       ref: canonicalPath
@@ -1986,6 +2047,7 @@ export class WorkspaceStateService {
       workspacePath: canonicalPath,
       generation: this.activeLocalWorkspace.generation + 1,
     }
+    this.publishProjects(before)
     for (const listener of this.activeWorkspaceListeners) {
       try {
         listener(previous, !canonicalPath && !remote)
@@ -5134,7 +5196,9 @@ export class WorkspaceStateService {
           writing = true
           await writeStateFile(this.stateFilePath, state, source)
           writing = false
+          const before = this.openLocalProjects()
           this.state = state
+          this.publishProjects(before)
           for (const finish of edit.afterCommit) await finish()
         }
         return result

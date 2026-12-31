@@ -100,6 +100,9 @@ export function askCloudAgent(
             status: '状态与最近发布结果',
           }[action] +
           '。仅分析，不执行变更。')
+  prefillHostingAgent(root, prompt)
+}
+export function prefillHostingAgent(root: string, prompt: string) {
   const tab = useTabStore.getState().getActiveTab()
   const binding = useBoundTab.getState()
   if (

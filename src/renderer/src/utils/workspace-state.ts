@@ -26,6 +26,7 @@ let ownerRevision = 0
 export function getWorkspaceOwnerRevision() {
   return ownerRevision
 }
+let pendingStrip: unknown
 let restoreDepth = 0
 // A failed read must not turn into an empty snapshot on the next automatic
 // save. Other projects (including their background work) remain writable.
@@ -209,6 +210,11 @@ export function beginWorkspaceStateRestore(): void {
 /** 结束工作台状态恢复事务。 */
 export function endWorkspaceStateRestore(): void {
   restoreDepth = Math.max(0, restoreDepth - 1)
+  if (!restoreDepth && pendingStrip !== undefined) {
+    const snapshot = pendingStrip
+    pendingStrip = undefined
+    persistWorkspaceSection('projectStrip', snapshot, null, null)
+  }
 }
 
 export function isWorkspaceStateRestoring(): boolean {
@@ -254,7 +260,10 @@ export function persistWorkspaceSectionNow(
   options?: WorkspaceStateSetSectionOptions,
 ): Promise<SavedConversationVersion[] | void> {
   try {
-    if (isWorkspaceStateRestoring()) return Promise.resolve()
+    if (isWorkspaceStateRestoring()) {
+      if (section === 'projectStrip') pendingStrip = value
+      return Promise.resolve()
+    }
     if (typeof window === 'undefined' || !window.cclinkStudio?.workspaceState) {
       return Promise.resolve()
     }

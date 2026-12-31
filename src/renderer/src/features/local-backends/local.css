@@ -1,0 +1,111 @@
+.local-host .local-note {
+  padding: 9px 16px;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: 12px;
+}
+.local-host .cloud-choice {
+  width: 100%;
+  padding: 16px;
+  margin: 12px 0;
+}
+.local-host .cloud-stats section {
+  margin: 0;
+  padding: 12px;
+}
+.local-host .local-toggle,
+.local-controls,
+.local-indicator {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.local-host .local-toggle {
+  margin: 6px 0;
+  cursor: pointer;
+}
+.local-toggle input {
+  accent-color: var(--accent);
+}
+.local-controls {
+  margin-bottom: 12px;
+}
+.local-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0 14px;
+}
+.local-host .local-fields label {
+  margin: 6px 0;
+  font-size: 12px;
+}
+.local-fields textarea {
+  resize: vertical;
+  background: var(--bg-editor);
+  border: 1px solid var(--border-color);
+  color: inherit;
+}
+.local-host pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  user-select: text;
+  margin: 0;
+}
+.local-event {
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  padding: 6px 0;
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+}
+.local-chip {
+  background: #8882;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.hosting-dot:is(
+  [data-state='starting'],
+  [data-state='unhealthy'],
+  [data-state='queued'],
+  [data-state='backoff']
+) {
+  background: #dca738;
+}
+.hosting-dot:is([data-state='failed'], [data-state='blocked']) {
+  background: #de755c;
+}
+.local-terminal {
+  background: var(--bg-editor);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  height: min(43vh, 510px);
+  overflow: auto;
+  padding: 12px;
+  user-select: text;
+  font:
+    12px/1.8 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  margin-bottom: 12px;
+}
+.local-terminal div {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 85px 50px minmax(0, 1fr);
+}
+.local-terminal time {
+  color: var(--text-secondary);
+}
+.local-terminal b {
+  color: #399e81;
+  font-weight: 500;
+}
+.local-terminal [data-stream='err'] b {
+  color: #e68056;
+}

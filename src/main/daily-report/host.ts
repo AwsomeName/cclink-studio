@@ -1,3 +1,4 @@
+import { nodeSearchPath } from '../runtime/node-locator'
 import { applyGitProxy } from '../git-backup/git-proxy'
 import type { Binding } from '../../shared/daily-report'
 export interface RegisteredProject {
@@ -68,9 +69,10 @@ export async function reportHost(
   validate?: typeof validDraft,
   matches?: typeof sameRepository,
   proxy?: typeof applyGitProxy,
+  locate?: typeof nodeSearchPath,
 ): Promise<Result> {
   const fs = builtin('fs')!.promises
-  const { join, resolve, dirname, delimiter, isAbsolute } = builtin('path')!
+  const { join, resolve, dirname, isAbsolute } = builtin('path')!
   const { tmpdir, hostname } = builtin('os')!
   const { createHash, randomUUID } = builtin('crypto')!
   const hash = (v: string | Buffer) => createHash('sha256').update(v).digest('hex')
@@ -101,33 +103,7 @@ export async function reportHost(
   ]) {
     if (process.env[k]) env[k] = process.env[k]
   }
-  const home = builtin('os')!.homedir()
-  const extra = [
-    join(home, '.local/bin'),
-    join(home, '.volta/bin'),
-    '/home/linuxbrew/.linuxbrew/bin',
-    '/snap/bin',
-  ]
-  for (const [parent, suffix] of [
-    ['.nvm/versions/node', 'bin'],
-    ['.local/share/fnm/node-versions', 'installation/bin'],
-    ['Library/Application Support/fnm/node-versions', 'installation/bin'],
-  ]) {
-    const folder = join(home, parent)
-    for (const v of (await fs.readdir(folder).catch(() => []))
-      .filter((name) => /^v?\d+\./.test(name))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true })))
-      extra.push(join(folder, v, suffix))
-  }
-  env.PATH = [
-    ...(process.env.PATH ?? '')
-      .split(delimiter)
-      .filter((p) => isAbsolute(p) && p !== root && !p.startsWith(root + '/')),
-    ...extra,
-    ...(process.platform === 'win32'
-      ? [join(env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI')]
-      : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']),
-  ].join(delimiter)
+  env.PATH = await (locate ?? nodeSearchPath)(root, env, builtin)
   const command = async (cwd: string, bin: string, args: string[], input?: Buffer | string) => {
     if (signal.aborted) throw signal.reason ?? Error('中断')
     const proxyRead = bin === 'git' && args[0] === 'config' && args[1] === '--global'

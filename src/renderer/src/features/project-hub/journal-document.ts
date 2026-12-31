@@ -74,6 +74,19 @@ function whenReady(
 export function revealJournalLine(source: string, line: number): void {
   whenReady((container, content) => revealReadingLine(container, content, source, line))
 }
+/** Briefly point out table rows without touching the editor's own DOM state. */
+export function flashJournalRows(titles: string[]): void {
+  if (!titles.length || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  whenReady((_container, content) => {
+    for (const row of content.querySelectorAll('tr')) {
+      if (titles.includes(row.cells?.[0]?.textContent?.trim() ?? ''))
+        row.animate(
+          [{ background: 'color-mix(in srgb, var(--text-accent) 32%, transparent)' }, {}],
+          { duration: 2600, easing: 'ease-out' },
+        )
+    }
+  })
+}
 export function revealJournalText(title: string): void {
   whenReady((_container, content) => {
     const blocks = Array.from(

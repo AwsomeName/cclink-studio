@@ -185,3 +185,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0105 远程项目 HTML 自定义能力](0105-remote-html-custom-capabilities.md) accepted（2026-12-29 用户选定路线 1）。
 - [0106 项目每日汇总线](0106-project-daily-rollup-pipeline.md) proposed（2026-12-30）。主进程归档汇报、插入式更新和持久化待应用。
 - [0107 项目每日汇报线](0107-project-daily-reporting-pipeline.md) accepted（2026-12-30）。各主机就地采编并推送至私有仓库。
+- [0108 随项目运行的本地 Node 服务](0108-local-backend-hosting.md) accepted（2026-12-31）。

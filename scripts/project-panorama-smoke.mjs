@@ -201,7 +201,7 @@ try {
       }),
     )
     await more.click()
-    await page.getByRole('menuitem', { name: '查看变化' }).waitFor()
+    await page.getByRole('menuitem', { name: '与上一天对比' }).waitFor()
     await page.keyboard.press('Escape')
     await doc.evaluate((el) => (el.style.width = '1500px'))
     await toolbar.locator('[aria-label="插入表格"]').waitFor()
@@ -268,9 +268,16 @@ try {
     await projects()
     await editor().waitFor({ state: 'visible', timeout: 3000 })
   } else await click('‹ 返回正文')
+  assert.equal(
+    await page
+      .getByRole('switch', { name: /自动更新/ })
+      .first()
+      .isChecked(),
+    false,
+  )
   await page.locator('.pj-doc:visible button[aria-label="更多"]').click()
   await page.getByRole('menuitem', { name: '更新依据' }).click()
-  await page.getByRole('switch', { name: /默认关闭/ }).waitFor()
+  await page.locator('.ru-sources:visible').waitFor()
   assert.equal(await page.locator('.pj-access').count(), 0)
   assert.equal((await calls()).length, 0)
   assert.ok((await readFile(md, 'utf8')).includes(plan))

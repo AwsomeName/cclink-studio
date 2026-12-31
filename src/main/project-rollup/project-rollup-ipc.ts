@@ -23,6 +23,15 @@ export function registerProjectRollupIpc(
   registerTrustedIpcContract(projectRollupIpcContracts.discard, guard, (_event, input) =>
     service.discard(input),
   )
+  registerTrustedIpcContract(projectRollupIpcContracts.undo, guard, (_event, input) =>
+    service.undo(input),
+  )
+  registerTrustedIpcContract(projectRollupIpcContracts.adoptPlan, guard, (_event, input) =>
+    service.adoptPlan(input),
+  )
+  registerTrustedIpcContract(projectRollupIpcContracts.place, guard, (_event, input) =>
+    service.place(input),
+  )
   registerTrustedIpcContract(projectRollupIpcContracts.retryArchive, guard, (_event, input) =>
     service.retryArchive(input),
   )

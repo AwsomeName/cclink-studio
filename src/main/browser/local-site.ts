@@ -1,4 +1,5 @@
 import { session, type WebContents } from 'electron'
+import { CookieJar } from 'tough-cookie'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -16,6 +17,7 @@ export function isLocalSiteContents(contents: WebContents): boolean {
 
 export interface LocalSiteTarget {
   root: string
+  cookies?: true
   instanceNonce?: string
   onAttach?: (wc: WebContents) => () => void
   stopped?: AbortSignal
@@ -49,8 +51,18 @@ export async function verifyPeer(socket: Socket, target: LocalSiteTarget) {
   )
     throw Error('服务连接已变化')
 }
-async function forward(req: Request, url: URL, socket: Socket, nonce?: string): Promise<Response> {
+async function forward(
+  req: Request,
+  url: URL,
+  socket: Socket,
+  nonce?: string,
+  jar?: CookieJar,
+): Promise<Response> {
   const headers: Record<string, string> = { connection: 'close' }
+  if (jar) {
+    const cookie = jar.getCookieStringSync(url.href)
+    if (cookie) headers.cookie = cookie
+  }
   if (nonce) headers['x-studio-instance'] = nonce
   for (const name of ['accept', 'content-type', 'authorization', 'range']) {
     const value = req.headers.get(name)
@@ -74,6 +86,13 @@ async function forward(req: Request, url: URL, socket: Socket, nonce?: string): 
           'referrer-policy': 'no-referrer',
           'x-content-type-options': 'nosniff',
         })
+        if (jar) {
+          for (const value of res.headers['set-cookie'] ?? [])
+            jar.setCookieSync(value, url.href, { ignoreError: true })
+          const location = res.headers.location
+          if (location?.startsWith('/') && !location.startsWith('//') && !location.includes('\\'))
+            head.set('location', location)
+        }
         for (const name of [
           'content-type',
           'content-security-policy',
@@ -128,6 +147,7 @@ export class LocalSites {
     }
     const target = grant?.target
     const ses = session.fromPartition('local-site-' + randomUUID(), { cache: false })
+    const jar = target?.cookies ? new CookieJar() : undefined
     const sockets = new Set<Socket>()
     // Share only the in-flight deployment check. Every socket still needs its own peer check.
     let checking: Promise<void> | undefined
@@ -155,7 +175,7 @@ export class LocalSites {
         })
         await Promise.all([checking, verifyPeer(socket, target)])
         if (!allowed() || socket.destroyed || req.signal.aborted) throw Error('后台已断开')
-        return await forward(req, new URL(req.url), socket, target.instanceNonce)
+        return await forward(req, new URL(req.url), socket, target.instanceNonce, jar)
       } catch {
         socket.destroy()
         return disconnected()
@@ -187,6 +207,7 @@ export class LocalSites {
       },
       dispose() {
         closed = true
+        jar?.removeAllCookiesSync()
         detach?.()
         for (const socket of sockets) socket.destroy()
         ses.protocol.unhandle('https')

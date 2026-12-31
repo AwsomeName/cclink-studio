@@ -5,6 +5,9 @@ import { registerRemotePromotion } from '../promotion/remote-ipc'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { ProjectFrontendsService } from '../project-frontends/project-frontends-service'
 import { registerProjectFrontendsIpc } from '../project-frontends/project-frontends-ipc'
+import { LocalBackendService } from '../local-backends/service'
+import { registerLocalBackendsIpc } from '../local-backends/local-backends-ipc'
+import { localBackendsIpcEvents } from '../../shared/ipc/local-backends'
 import { cloudServicesIpcEvents } from '../../shared/ipc/cloud-services'
 import { CloudService } from '../cloud-services/service'
 import { registerCloudServicesIpc } from '../cloud-services/cloud-services-ipc'
@@ -453,6 +456,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   runtime.mediaRenderService = null
   runtime.usageLedgerService = null
   runtime.settingsService = null
+  runtime.localBackends = undefined
   runtime.cloudService = undefined
   runtime.credentialService = null
   runtime.runtimeComponentManager?.openCode.dispose()
@@ -1940,6 +1944,18 @@ export async function bootstrapMainProcessServices(
   const hostingProject = (root: string) =>
     !!runtime.workspaceStateService &&
     !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root)
+  runtime.localBackends = new LocalBackendService(
+    app.getPath('userData'),
+    runtime.workspaceStateService!,
+    hostingProject,
+    () => runtime.browserManager?.localSites,
+    (change) => {
+      const win = runtime.mainWindow
+      if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+        win.webContents.send(localBackendsIpcEvents.changed, change)
+    },
+  )
+  registerLocalBackendsIpc(runtime.trustedRendererGuard, runtime.localBackends, hostingProject)
   runtime.projectFrontends ??= new ProjectFrontendsService()
   registerProjectFrontendsIpc(
     runtime.trustedRendererGuard,

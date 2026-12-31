@@ -5,6 +5,8 @@ import {
   rollupCandidate,
   rollupSettings,
   rollupState,
+  rollupWrite,
+  type RollupWrite,
   type RollupCandidate,
   type RollupState,
   type RollupSettings,
@@ -82,6 +84,12 @@ export class RollupStore {
       archive: 'not-applicable',
       late: [],
     })
+  }
+  async last() {
+    return read<RollupWrite | undefined>(await this.file('last'), rollupWrite, undefined)
+  }
+  async saveLast(write: RollupWrite) {
+    await writeAtomic(await this.file('last'), JSON.stringify(rollupWrite.parse(write)), this.check)
   }
   async pending(date: string) {
     return read<RollupCandidate | undefined>(

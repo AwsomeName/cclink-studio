@@ -26,13 +26,15 @@ try {
       recentWorkspacePaths: [project],
       componentSetupPageSeenVersion: 99,
       permissionMode: 'full',
+      browserAutomationMode: 'legacy-cdp',
     }),
   )
   const env = { ...process.env, CCLINK_STUDIO_TEST_USER_DATA_PATH: profile }
   for (const key of Object.keys(env))
     if (/^(ANTHROPIC_|CLAUDE_|ELECTRON_)/.test(key) || key === 'CLAUDECODE') delete env[key]
-  app = await electron.launch({ args: [resolve('.')], env })
+  app = await electron.launch({ args: [resolve('.')], env, timeout: 30000 })
   const page = await app.firstWindow()
+  page.setDefaultTimeout(15000)
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   const close = page.getByRole('button', { name: '关闭首次使用' })
   await close.waitFor({ timeout: 3000 }).catch(() => {})
@@ -63,7 +65,7 @@ try {
     await page.evaluate(() => {
       window.__probe.finished = false
     })
-    await page.locator('[data-agent-landmark="composer"] textarea:visible').last().fill(prompt)
+    await page.locator('[data-agent-landmark="composer"] .agent-input:visible').last().fill(prompt)
     await page.locator('[data-agent-action="send"]:visible').last().click()
     await page.waitForFunction(
       () => window.__probe.finished || window.__probe.errors.length || window.__probe.cards,

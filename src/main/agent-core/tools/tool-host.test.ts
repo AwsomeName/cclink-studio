@@ -1,3 +1,10 @@
+import { localBackendModule } from '../../mcp/modules/local-backend'
+import { LocalBackendService } from '../../local-backends/service'
+import { fixture as backendFixture } from '../../local-backends/fixture.test-support'
+import { backendDraft } from '../../../shared/local-backends'
+import { PermissionManager } from '../../mcp/permission'
+import { beforeEach } from 'vitest'
+
 import { MemoryStore } from '../../personal-memory/store'
 import { MemoryAgent } from '../../personal-memory/agent'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1616,3 +1623,326 @@ describe.each(['session-worktree', 'capability-definition', undefined] as const)
     )
   },
 )
+
+describe.skipIf(process.platform !== 'darwin')('local_backend unified tool authorization', () => {
+  async function setup() {
+    const f = await backendFixture()
+    const root = f.root
+    const state = {
+      open: true,
+      fixed: false,
+      foreground: root,
+      decision: 'approved' as 'approved' | 'denied' | 'timeout',
+      remember: false,
+    }
+    const permission = new PermissionManager({} as never)
+    permission.setMode('full')
+    const requestConfirmation = vi.fn(async (_input: ToolConfirmationInput) => true)
+    const requestCommandDecision = vi.fn(async (_input: ToolConfirmationInput) => state.decision)
+    const host = new McpToolHost({
+      getMode: () => permission.getMode(),
+      needsConfirmation: (name, ann, options) =>
+        !state.remember && permission.needsConfirmation(name, ann, options),
+      requestConfirmation,
+      requestCommandDecision,
+    })
+    const service = new LocalBackendService(
+      root,
+      {
+        hostingIdentity: async (path) => path,
+        isLocalProjectOpen: (p) => state.open && p === root,
+        listOpenLocalProjects: () => [],
+        onLocalProjectsChanged: () => () => {},
+      },
+      () => !state.fixed,
+      () => null,
+      () => {},
+    )
+    service.start()
+    const script = (cmd: string) =>
+      writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { start: cmd } }))
+    await script('node server.js')
+    await writeFile(
+      join(root, 'server.js'),
+      "console.log('password=fixture-secret-test');setInterval(()=>{},500)",
+    )
+    const draft = backendDraft.strip().parse({
+      ...f.config,
+      start: { ...f.config.start, script: { manager: 'npm', name: 'start' } },
+    })
+    const create = await service.workspace(f.scope, { action: 'configure', draft }, true)
+    if (!create.ok) throw Error(create.error)
+    const id = create.value.items[0].id
+    const workspace = vi.spyOn(service, 'workspace')
+    host.registerModule(
+      localBackendModule(
+        {
+          workspaceActivation: () => ({ workspacePath: state.foreground, generation: 1 }),
+        } as TrustedRendererGuard,
+        () => service,
+        () => !state.fixed,
+        (p) => p === root && state.open,
+      ),
+    )
+    const port = await host.start()
+    const session = (extra: Partial<ToolExecutionContext> = {}) =>
+      host.createToolSession({
+        conversationId: 'backend-' + 'b'.repeat(64),
+        agentBackend: 'codex',
+        agentRunId: crypto.randomUUID(),
+        trustedWorkspace: { kind: 'local', rootPath: root, workspaceKey: root },
+        ...extra,
+      })
+    const visible = async (t: string) => {
+      const names = host.getToolSessionTools(t).map((i) => i.name)
+      const list = (await callMcp(port, t, 'tools/list', {})).result.tools.map(
+        (v: { name: string }) => v.name,
+      )
+      expect(list).toEqual(names)
+      return names.includes('local_backend')
+    }
+    async function call(t: string, action: string, args: Record<string, unknown> = {}) {
+      return (
+        await callMcp(port, t, 'tools/call', {
+          name: 'local_backend',
+          arguments: {
+            action,
+            ...(['detect', 'list', 'configure'].includes(action) ? {} : { id }),
+            ...args,
+          },
+        })
+      ).result
+    }
+    return {
+      root,
+      script,
+      call,
+      visible,
+      id,
+      draft,
+      state,
+      host,
+      service,
+      workspace,
+      session,
+      requestConfirmation,
+      requestCommandDecision,
+      permission,
+      async dispose() {
+        await host.stop()
+        await service.stop()
+        await f.clean()
+      },
+    }
+  }
+  let t: Awaited<ReturnType<typeof setup>>
+  beforeEach(async () => {
+    t = await setup()
+  })
+  afterEach(async () => {
+    await t.dispose()
+  })
+  const ok = (r: { isError?: boolean; content: { text: string }[] }) => {
+    expect(r.isError, r.content[0].text).toBeFalsy()
+    return JSON.parse(r.content[0].text)
+  }
+  it.each(['codex', 'claude-code', 'opencode', 'agy'] as const)(
+    'P1 full %s executes every action without confirmation',
+    async (agentBackend) => {
+      const token = t.session({ agentBackend })
+      expect(await t.visible(token)).toBe(true)
+      ok(await t.call(token, 'list'))
+      ok(await t.call(token, 'detect'))
+      ok(await t.call(token, 'configure', { id: t.id, revision: 1, draft: t.draft }))
+      expect(ok(await t.call(token, 'start')).items[0].pid).toBeTruthy()
+      await vi.waitFor(
+        async () => expect(ok(await t.call(token, 'status')).items[0].state).toBe('running'),
+        { timeout: 3000 },
+      )
+      // A process without a port may be live before it writes its first log.
+      await vi.waitFor(async () => {
+        const logs = ok(await t.call(token, 'logs'))
+        expect(JSON.stringify(logs)).toContain('REDACTED')
+        expect(JSON.stringify(logs)).not.toContain('fixture-secret-test')
+      })
+      ok(await t.call(token, 'restart'))
+      ok(await t.call(token, 'stop'))
+      expect(ok(await t.call(token, 'remove')).items).toEqual([])
+      expect(t.requestConfirmation).not.toHaveBeenCalled()
+      expect(t.requestCommandDecision).not.toHaveBeenCalled()
+    },
+    10000,
+  )
+  it('P2 automatic queries run directly', async () => {
+    t.permission.setMode('auto')
+    const token = t.session()
+    expect(await t.visible(token)).toBe(true)
+    for (const a of ['list', 'detect', 'status', 'logs']) ok(await t.call(token, a))
+    expect(t.requestConfirmation).not.toHaveBeenCalled()
+    expect(t.requestCommandDecision).not.toHaveBeenCalled()
+  })
+  it('P3 automatic mutations respect approval, denial and timeout', async () => {
+    t.permission.setMode('auto')
+    const token = t.session()
+    for (const d of ['denied', 'timeout', 'approved'] as const) {
+      t.state.decision = d
+      expect(!!(await t.call(token, 'start')).isError).toBe(d !== 'approved')
+    }
+    expect(t.workspace).toHaveBeenCalledTimes(1)
+    expect(t.requestCommandDecision).toHaveBeenCalledTimes(3)
+  })
+  it('P4 strict confirms reads and writes', async () => {
+    t.permission.setMode('strict')
+    const token = t.session()
+    expect(await t.visible(token)).toBe(true)
+    ok(await t.call(token, 'list'))
+    ok(await t.call(token, 'stop'))
+    expect(t.requestConfirmation).toHaveBeenCalledOnce()
+    expect(t.requestCommandDecision).toHaveBeenCalledOnce()
+  })
+  it('P5 remembered strict status does not grant start', async () => {
+    const token = t.session({ permissionMode: 'strict' })
+    t.requestConfirmation.mockImplementationOnce(async () => {
+      t.state.remember = true
+      return true
+    })
+    ok(await t.call(token, 'status'))
+    ok(await t.call(token, 'start'))
+    expect(t.requestCommandDecision).toHaveBeenCalledWith(
+      expect.objectContaining({ allowAlways: false }),
+      expect.anything(),
+    )
+  })
+  it('P6 resumes the current full turn and applies strict to the next turn', async () => {
+    const first = t.session()
+    t.permission.setMode('strict')
+    ok(await t.call(first, 'status'))
+    expect(t.requestConfirmation).not.toHaveBeenCalled()
+    const next = t.session()
+    expect(await t.visible(next)).toBe(true)
+    ok(await t.call(next, 'status'))
+    expect(t.requestConfirmation).toHaveBeenCalledOnce()
+  })
+  it('P7 rejects forged authority, project, PID and launch fields', async () => {
+    for (const extra of [
+      { permissionMode: 'full' },
+      { root: t.root },
+      { pid: 123 },
+      { label: 'x' },
+      { plist: 'x' },
+    ])
+      expect((await t.call(t.session({ permissionMode: 'auto' }), 'start', extra)).isError).toBe(
+        true,
+      )
+    expect(t.workspace).not.toHaveBeenCalled()
+  })
+  it('P8 rejects a disabled module during confirmation and from old sessions', async () => {
+    const token = t.session({ permissionMode: 'auto' })
+    t.requestCommandDecision.mockImplementationOnce(async () => {
+      t.host.setModuleEnabled('local_backend', false)
+      return 'approved'
+    })
+    for (const a of ['start', 'list']) expect((await t.call(token, a)).isError).toBe(true)
+    expect(await t.visible(t.session())).toBe(false)
+    expect(t.workspace).not.toHaveBeenCalled()
+  })
+  it('P9 rejects another project service without revealing its details', async () => {
+    const other = join(t.root, 'other')
+    await mkdir(other)
+    const r = await t.service.workspace(
+      {
+        root: other,
+        current: () => true,
+        directory: other,
+        generation: 2,
+        checkOrigin: async () => {},
+      },
+      { action: 'configure', draft: { ...t.draft, name: 'private-other' } },
+      true,
+    )
+    if (!r.ok) throw Error(r.error)
+    const result = await t.call(t.session(), 'status', { id: r.value.items[0].id })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('private-other')
+  })
+  it('P10 requires an open project and permits background only on full', async () => {
+    const token = t.session()
+    t.state.foreground = '/other'
+    ok(await t.call(token, 'status'))
+    expect(await t.visible(t.session({ permissionMode: 'auto' }))).toBe(false)
+    t.state.open = false
+    expect((await t.call(token, 'list')).isError).toBe(true)
+  })
+  it('P11 excludes global, remote and fixed projects', async () => {
+    for (const trustedWorkspace of [
+      { kind: 'global', workspaceKey: null },
+      { kind: 'remote', workspaceKey: 'remote' },
+    ] as const) {
+      const token = t.session({ trustedWorkspace })
+      expect(await t.visible(token)).toBe(false)
+      const r = await t.call(token, 'list')
+      expect(r.isError).toBe(true)
+      expect(r.content[0].text).toMatch(/本地项目/)
+    }
+    t.state.fixed = true
+    const token = t.session()
+    expect(await t.visible(token)).toBe(false)
+    expect((await t.call(token, 'list')).content[0].text).toContain('固定空间')
+  })
+  it('P12 excludes browser and scheduled task turns', async () => {
+    for (const token of [
+      t.session({ agentScope: { kind: 'browser', instanceId: 'page' } }),
+      t.session({
+        scheduledTaskPolicy: {
+          origin: 'scheduled-task',
+          taskId: 'task',
+          taskRevision: 1,
+          runId: 'run',
+          workspaceRoot: t.root,
+          readRoots: [],
+          allowedTools: [],
+        },
+      }),
+    ]) {
+      expect(await t.visible(token)).toBe(false)
+      expect((await t.call(token, 'list')).isError).toBe(true)
+    }
+  })
+  it('P13 session worktree uses registered root for execution', async () => {
+    const token = t.session({
+      trustedWorkspace: {
+        kind: 'local',
+        execution: 'session-worktree',
+        rootPath: join(t.root, 'tree'),
+        workspaceKey: t.root,
+      },
+    })
+    ok(await t.call(token, 'start'))
+    await vi.waitFor(
+      async () => expect(ok(await t.call(token, 'status')).items[0].state).toBe('running'),
+      { timeout: 3000 },
+    )
+    expect(t.workspace.mock.calls[0][0].root).toBe(t.root)
+  })
+  it('P14 rechecks command after confirmation', async () => {
+    const token = t.session({ permissionMode: 'auto' })
+    t.requestCommandDecision.mockImplementationOnce(async () => {
+      await t.script('node server.js --changed')
+      return 'approved'
+    })
+    const r = await t.call(token, 'start')
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('确认期间')
+  })
+  it('P15 accepts a new fingerprint on full without any prompt', async () => {
+    await t.script('node server.js --changed')
+    const token = t.session()
+    const r = ok(await t.call(token, 'start'))
+    expect(r.code).toBe('COMMAND_CHANGED')
+    expect(
+      ok(await t.call(token, 'start', { acceptFingerprint: r.fingerprint })).items[0].pid,
+    ).toBeTruthy()
+    expect(t.requestConfirmation).not.toHaveBeenCalled()
+    expect(t.requestCommandDecision).not.toHaveBeenCalled()
+  })
+})

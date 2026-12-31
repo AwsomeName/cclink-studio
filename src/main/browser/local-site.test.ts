@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isRegisteredSite } from '../../shared/registered-application'
 import { customRequestSchema } from '../../shared/ipc/personal-app-contract'
@@ -108,3 +109,48 @@ describe('local application page', () => {
     live.dispose()
   })
 })
+it.skipIf(process.platform !== 'darwin')(
+  'keeps HttpOnly cookies per opted-in view and refuses a different peer',
+  async () => {
+    const { createServer } = await import('node:http')
+    const server = createServer((q, r) => {
+      if (q.url === '/login') r.setHeader('Set-Cookie', 'sid=test; Path=/; HttpOnly')
+      r.end(q.headers.cookie || 'guest')
+    }).listen(0, '127.0.0.1')
+    const sites = new LocalSites()
+    try {
+      await once(server, 'listening')
+      const port = (server.address() as { port: number }).port
+      for (const cookies of [true, undefined, true] as const) {
+        const url = sites.grant({
+          root: '/fixture',
+          pid: process.pid,
+          port,
+          cookies,
+          valid: () => true,
+          verify: async () => {},
+        })
+        const lease = sites.take(url, '/fixture')!
+        const call = (path: string) =>
+          handlers.get('https')!(new Request(url + path)).then((r) => r.text())
+        expect(await call('login')).toBe('guest')
+        expect(await call('')).toBe(cookies ? 'sid=test' : 'guest')
+        lease.dispose()
+      }
+      const wrong = sites.grant({
+        root: '/fixture',
+        pid: process.ppid,
+        port,
+        cookies: true,
+        valid: () => true,
+        verify: async () => {},
+      })
+      const lease = sites.take(wrong, '/fixture')!
+      expect((await handlers.get('https')!(new Request(wrong))).status).toBe(503)
+      lease.dispose()
+    } finally {
+      sites.dispose()
+      server.close()
+    }
+  },
+)

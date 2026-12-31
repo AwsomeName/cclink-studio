@@ -250,11 +250,14 @@ export class FrontendRuntime {
     m.editing?.abort()
     m.view?.close()
   }
-  leave(previous: string | null, closed: boolean) {
+  projectClosed(root: string) {
+    this.tasks.leave(root, 'close')
+    this.managedServiceEvents = this.managedServiceEvents.filter((e) => e.root !== root)
+    void this.sites.get(root)?.server.stop()
+  }
+  leave(previous: string | null) {
     this.epoch++
-    if (closed)
-      this.managedServiceEvents = this.managedServiceEvents.filter((e) => e.root !== previous)
-    if (previous) this.tasks.leave(previous, closed ? 'close' : 'switch')
+    if (previous) this.tasks.leave(previous, 'switch')
     for (const m of this.mounts.values()) this.release(m)
     if (!previous) return
     const entry = this.sites.get(previous)
@@ -262,7 +265,6 @@ export class FrontendRuntime {
     const { server, keepAlive } = entry
     server.detach()
     if (
-      closed ||
       !server.ready ||
       (!keepAlive && this.spaces.getActiveLocalWorkspace().workspacePath !== previous)
     )

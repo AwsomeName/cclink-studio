@@ -38,13 +38,8 @@ type Credentials = Pick<
   CredentialService,
   'resolveCredential' | 'listMetadata' | 'setCredential' | 'removeCredential'
 >
-export type CloudScope = {
+export type CloudScope = import('../workspace/project-scope').ProjectScope & {
   agent?: { conversation: string; run: string; grant?: ToolExecutionContext }
-  directory: string
-  root: string
-  generation: number
-  current: () => boolean
-  checkOrigin: () => Promise<void>
 }
 type Ticket = Review & {
   directRun?: string
