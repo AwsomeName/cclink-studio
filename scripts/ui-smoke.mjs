@@ -12,7 +12,7 @@ import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node
 import { createServer } from 'node:http'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
-import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
+import { createViewSmokeRuntime, waitForAsyncFunction } from './smoke-view-driver.mjs'
 import {
   checkBrowserToolbar,
   openBrowserAddressInput,
@@ -137,23 +137,6 @@ function fail(name, error) {
 function skip(name, dependency) {
   results.push({ name, status: 'skip', detail: `blocked by ${dependency}` })
   console.warn(`SKIP ${name} - blocked by ${dependency}`)
-}
-
-// Playwright 1.60 waitForFunction tests the Promise itself for truthiness.
-// Await the renderer/IPC result before polling again; keep JSHandle semantics
-// for callers that consume the successful state snapshot.
-async function waitForAsyncFunction(page, predicate, arg, options = {}) {
-  const timeout = options.timeout ?? 30_000
-  const deadline = Date.now() + timeout
-  while (true) {
-    const handle = await page.evaluateHandle(predicate, arg)
-    if (await handle.evaluate((value) => Boolean(value))) return handle
-    await handle.dispose()
-    if (Date.now() >= deadline) {
-      throw new Error(`Async UI condition did not become true within ${timeout}ms`)
-    }
-    await page.waitForTimeout(50)
-  }
 }
 
 function assert(condition, message) {

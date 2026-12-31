@@ -13,6 +13,23 @@ import { createSmokeRuntime } from './smoke-runtime.mjs'
 const require = createRequire(import.meta.url)
 const { inprocess, server } = require('playwright-core/lib/coreBundle')
 
+// Playwright 1.60 waitForFunction tests the Promise itself for truthiness.
+// Await the renderer/IPC result before polling again; keep JSHandle semantics
+// for callers that consume the successful state snapshot.
+export async function waitForAsyncFunction(page, predicate, arg, options = {}) {
+  const timeout = options.timeout ?? 30_000
+  const deadline = Date.now() + timeout
+  while (true) {
+    const handle = await page.evaluateHandle(predicate, arg)
+    if (await handle.evaluate((value) => Boolean(value))) return handle
+    await handle.dispose()
+    if (Date.now() >= deadline) {
+      throw new Error(`Async UI condition did not become true within ${timeout}ms`)
+    }
+    await page.waitForTimeout(50)
+  }
+}
+
 // The same pinned Playwright dispatcher used by the single-page bridge, with
 // its transport entirely in the test process and the inherited child channel.
 async function connectPage(transport) {

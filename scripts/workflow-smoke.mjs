@@ -2,7 +2,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { openPanelCommand, selectCapability, sidebarEntry } from './sidebar-entry-lib.mjs'
-import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
+import { createViewSmokeRuntime, waitForAsyncFunction } from './smoke-view-driver.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const { runDir, home, launch, stop } = createViewSmokeRuntime(import.meta.url)
@@ -1368,21 +1368,39 @@ async function main() {
     },
   )
 
+  let browserTabId
   await runCheck('browser tab is available from the workbench', async () => {
     await createFromTabMenu(page, '网页')
     await page.waitForSelector('.url-input', { timeout: 15_000 })
-    const url = await page.evaluate(() => window.cclinkStudio.browser.getCurrentURL('browser'))
-    assert(typeof url === 'string', 'browser current URL should be readable')
-    return url || 'blank'
-  })
-
-  await runCheck('rebound find works while the Browser webpage owns focus', async () => {
-    const browserTabId = await page.evaluate(async () => {
+    browserTabId = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       const state = useTabStore.getState()
       const tab = state.tabs.find((item) => item.id === state.activeTabId)
       return tab?.type === 'browser' ? tab.id : null
     })
+    assert(browserTabId, 'active Browser tab is missing')
+    // The address bar mounts before the native view. Wait for this exact tab before navigating.
+    const ready = await waitForAsyncFunction(
+      page,
+      async (id) => {
+        const api = window.cclinkStudio.browser
+        return (
+          (await api.getActiveViewId()) === id && (await api.getRuntimeIdentity(id))?.tabId === id
+        )
+      },
+      browserTabId,
+      { timeout: 15_000 },
+    )
+    await ready.dispose()
+    const url = await page.evaluate(
+      (id) => window.cclinkStudio.browser.getCurrentURL(id),
+      browserTabId,
+    )
+    assert(typeof url === 'string', 'browser current URL should be readable')
+    return url || 'blank'
+  })
+
+  await runCheck('rebound find works while the Browser webpage owns focus', async () => {
     assert(browserTabId, 'active Browser tab is missing')
     const targetUrl = `file://${workspaceDir}/browser-find.html?active=${encodeURIComponent(browserTabId)}`
     await page.evaluate(
