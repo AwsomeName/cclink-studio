@@ -1386,17 +1386,29 @@ async function main() {
     const chatToggle = page.locator('.app-topbar-conversation-current')
     if ((await chatToggle.getAttribute('aria-pressed')) !== 'true') await chatToggle.click()
 
-    const originalWorkspace = await page.evaluate(async () => {
+    // Keep the fixture stores alive across tab teardown. An async import during the
+    // switch can lose its CDP promise to GC even when the document never navigates.
+    const panelStores = await page.evaluateHandle(async () => {
       const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-      const state = useWorkspaceStore.getState()
-      useWorkspaceStore.setState({
-        activeWorkspaceRef: { kind: 'global' },
-        generation: state.generation + 1,
-      })
-      return { ref: state.activeWorkspaceRef, generation: state.generation }
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      return { useWorkspaceStore, useUIStore, generation: useWorkspaceStore.getState().generation }
     })
+    const switchPanelWorkspace = (activeWorkspaceRef) =>
+      panelStores.evaluate(({ useWorkspaceStore }, ref) => {
+        const state = useWorkspaceStore.getState()
+        useWorkspaceStore.setState({ activeWorkspaceRef: ref, generation: state.generation + 1 })
+      }, activeWorkspaceRef)
+    const remoteWorkspace = {
+      kind: 'remote',
+      transport: 'cclink',
+      endpointId: 'ui-smoke-endpoint',
+      endpointName: 'UI Smoke',
+      workspaceId: 'ui-smoke-workspace',
+      path: '/ui-smoke-workspace',
+    }
 
     try {
+      await switchPanelWorkspace({ kind: 'global' })
       const panelProjection = async (runtime) =>
         page.locator(`[data-agent-panel-runtime="${runtime}"]`).evaluate((panel) => {
           const box = (selector) => {
@@ -1498,8 +1510,7 @@ async function main() {
       }
 
       const showSideChat = () =>
-        page.evaluate(async () => {
-          const { useUIStore } = await import('/src/stores/ui-store.ts')
+        panelStores.evaluate(({ useUIStore }) => {
           const ui = useUIStore.getState()
           ui.showAgentChat()
           ui.setAgentPanelWidth(350)
@@ -1619,21 +1630,7 @@ async function main() {
         }, publishingBindingSnapshot)
       }
 
-      await page.evaluate(async () => {
-        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-        const state = useWorkspaceStore.getState()
-        useWorkspaceStore.setState({
-          activeWorkspaceRef: {
-            kind: 'remote',
-            transport: 'cclink',
-            endpointId: 'ui-smoke-endpoint',
-            endpointName: 'UI Smoke',
-            workspaceId: 'ui-smoke-workspace',
-            path: '/ui-smoke-workspace',
-          },
-          generation: state.generation + 1,
-        })
-      })
+      await switchPanelWorkspace(remoteWorkspace)
       const remotePanel = page.locator('[data-agent-panel-runtime="remote"]')
       await showSideChat()
       await remotePanel.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1792,14 +1789,7 @@ async function main() {
       }
 
       // center 是无 Workbench Tab 的首次会话 surface；先回到本地并清空 smoke Tab 投影。
-      await page.evaluate(async () => {
-        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-        const state = useWorkspaceStore.getState()
-        useWorkspaceStore.setState({
-          activeWorkspaceRef: { kind: 'global' },
-          generation: state.generation + 1,
-        })
-      })
+      await switchPanelWorkspace({ kind: 'global' })
       await page.locator('[data-agent-panel-runtime="local"]').waitFor({
         state: 'visible',
         timeout: 10_000,
@@ -1828,21 +1818,7 @@ async function main() {
       )
       const localCenterProjection = await panelProjection('local')
 
-      await page.evaluate(async () => {
-        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-        const state = useWorkspaceStore.getState()
-        useWorkspaceStore.setState({
-          activeWorkspaceRef: {
-            kind: 'remote',
-            transport: 'cclink',
-            endpointId: 'ui-smoke-endpoint',
-            endpointName: 'UI Smoke',
-            workspaceId: 'ui-smoke-workspace',
-            path: '/ui-smoke-workspace',
-          },
-          generation: state.generation + 1,
-        })
-      })
+      await switchPanelWorkspace(remoteWorkspace)
       const remoteCenterPanel = page.locator(
         '[data-agent-panel-runtime="remote"][data-agent-panel-variant="center"]',
       )
@@ -1852,16 +1828,19 @@ async function main() {
 
       return 'single fixed side/center view, equivalent landmarks and boxes, scrollable approval cards, IME-safe Enter, and Shift+Enter'
     } finally {
-      await page.evaluate(async (snapshot) => {
-        const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
-        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-        useCclinkStore.setState({ sessions: [], messages: {}, selectedSessionId: null })
-        // This panel fixture only changed the renderer. Restore the real activation receipt.
-        const { ref, generation } = await window.cclinkStudio.workspaceState.getActivation()
-        if (generation !== snapshot.generation)
-          throw new Error('Agent panel fixture changed the main workspace activation')
-        useWorkspaceStore.setState({ activeWorkspaceRef: ref, generation })
-      }, originalWorkspace)
+      try {
+        await panelStores.evaluate(async ({ useWorkspaceStore, generation: expected }) => {
+          const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
+          useCclinkStore.setState({ sessions: [], messages: {}, selectedSessionId: null })
+          // This panel fixture only changed the renderer. Restore the real activation receipt.
+          const { ref, generation } = await window.cclinkStudio.workspaceState.getActivation()
+          if (generation !== expected)
+            throw new Error('Agent panel fixture changed the main workspace activation')
+          useWorkspaceStore.setState({ activeWorkspaceRef: ref, generation })
+        })
+      } finally {
+        await panelStores.dispose()
+      }
     }
   })
 
