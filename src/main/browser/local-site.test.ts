@@ -115,6 +115,15 @@ it.skipIf(process.platform !== 'darwin')(
     const { createServer } = await import('node:http')
     const server = createServer((q, r) => {
       if (q.url === '/login') r.setHeader('Set-Cookie', 'sid=test; Path=/; HttpOnly')
+      if (q.url === '/go') {
+        r.writeHead(302, { Location: 'http://' + q.headers.host + '/home?a=1' })
+        return r.end()
+      }
+      if (q.url === '/away') {
+        r.writeHead(302, { Location: '//example.org/x' })
+        return r.end()
+      }
+      if (q.url === '/csrf') return r.end(q.headers['x-csrf-token'] || 'none')
       r.end(q.headers.cookie || 'guest')
     }).listen(0, '127.0.0.1')
     const sites = new LocalSites()
@@ -135,6 +144,12 @@ it.skipIf(process.platform !== 'darwin')(
           handlers.get('https')!(new Request(url + path)).then((r) => r.text())
         expect(await call('login')).toBe('guest')
         expect(await call('')).toBe(cookies ? 'sid=test' : 'guest')
+        const get = handlers.get('https')!
+        const csrf = await get(new Request(url + 'csrf', { headers: { 'x-csrf-token': 't' } }))
+        expect(await csrf.text()).toBe(cookies ? 't' : 'none')
+        const go = await get(new Request(url + 'go'))
+        expect(go.headers.get('location')).toBe(cookies ? url + 'home?a=1' : null)
+        expect((await get(new Request(url + 'away'))).headers.get('location')).toBeNull()
         lease.dispose()
       }
       const wrong = sites.grant({

@@ -18,7 +18,7 @@ import { BackendStore } from './store'
 import { BackendLogs } from './logs'
 import { ProcessGroupSupervisor } from './process-group-supervisor'
 import type { LocalProcessSupervisor, RunRef, Exit } from './process-supervisor'
-import { busy, conflict, listeners } from './port-guard'
+import { busy, conflict, listeners, type Listener } from './port-guard'
 import { childEnv, nodeAdapter, prepare, variables } from './runtimes/node'
 
 type Spaces = Pick<
@@ -54,6 +54,10 @@ function pendingChange(running: Config, saved: Config) {
     running.open.mode !== saved.open.mode ||
     running.open.path !== saved.open.path
   )
+}
+/** Isolated pages only reach 127.0.0.1, so ::1 is the last choice. */
+function preferred(owners: Listener[]) {
+  return owners.find((l) => l.host !== '[::1]') ?? owners[0]
 }
 function check(current: () => boolean) {
   if (!current()) throw new Problem('workspace', '项目已切换或关闭，请重新操作')
@@ -138,6 +142,8 @@ export class LocalBackendService {
     for (const item of this.store.items)
       if (item.project.id === identity && item.autoStart) {
         if (item.project.path !== root) {
+          // A copied project must not overwrite the state of the original that is still open.
+          if (this.spaces.isLocalProjectOpen(item.project.path)) continue
           this.transition(item, 'blocked', '项目位置已变化，请确认新目录 ' + root, 'PROJECT_MOVED')
           this.notify({ root })
           continue
@@ -159,9 +165,10 @@ export class LocalBackendService {
           const pid = s.run?.ref.pid
           try {
             await this.halt(item, s)
+            s.view.crashes = 0
             if (pid) stopped++
           } catch {
-            this.notify({ root, notice: item.name + ' 停止失败 · PID ' + pid })
+            this.notify({ root, notice: item.name + ' 停止失败' + (pid ? ' · PID ' + pid : '') })
           }
         }),
       ),
@@ -351,10 +358,11 @@ export class LocalBackendService {
     }
   }
   private schedule(item: Config, s: Session, ms: number) {
-    if (this.closing || !s.run) return
+    const run = s.run
+    if (this.closing || !run) return
     s.poll = setTimeout(() => {
       void this.serial(item.id, async () => {
-        if (!s.run || s.run.config !== item) return
+        if (s.run !== run) return
         try {
           await this.sample(item, s)
         } catch {
@@ -375,7 +383,7 @@ export class LocalBackendService {
       reason: string | undefined
     if (item.port) {
       const all = await listeners(undefined, pids)
-      const own = all.find((l) => l.port === item.port)
+      const own = preferred(all.filter((l) => l.port === item.port))
       ok = !!own
       const host = own?.host === '[::1]' ? 'localhost' : '127.0.0.1'
       const address = 'http://' + host + ':' + item.port
@@ -413,27 +421,38 @@ export class LocalBackendService {
     s.retry = undefined
     clearTimeout(s.poll)
     this.release(s)
-    if (s.view.code === 'LEFTOVER_UNVERIFIED') throw new Problem(s.view.code, s.view.reason!)
+    if (s.view.code === 'LEFTOVER_UNVERIFIED') await this.recheckLeftover(item)
     const run = s.run
+    let notice: string | undefined
     if (run) {
       this.transition(item, 'stopping')
       run.abort.abort()
       try {
         await this.processes.stop(run.ref, 8000)
-        await this.logs.collect(item.id)
-        const owner = run.ref.port && (await busy(run.ref.port))
-        if (owner) throw Error(conflict(owner))
-        await this.store.record(item.id)
       } catch (e) {
         this.transition(item, 'blocked', e instanceof Error ? e.message : '停止失败', 'STOP_FAILED')
         throw new Problem('STOP_FAILED', s.view.reason!)
       }
+      // The group is gone. Later failures must not leave a dead run blocking start and remove.
       run.detach()
       s.run = undefined
+      await this.logs.collect(item.id, true).catch(() => {})
+      await this.store.record(item.id).catch(() => {})
+      const owner = run.ref.port && (await busy(run.ref.port).catch(() => undefined))
+      if (owner) notice = '服务已停止，但' + conflict(owner)
     }
     const { events, crashes, state } = s.view
     s.view = { events, crashes, state }
-    this.transition(item, 'stopped')
+    this.transition(item, 'stopped', notice)
+  }
+  /** The user may have handled the process since the last check. Never signal an unverified one. */
+  private async recheckLeftover(item: Config) {
+    const records = this.store.records.filter((r) => r.id === item.id)
+    const { owned, unverified } = await this.processes.findLeftovers(records)
+    if (unverified.length)
+      throw new Problem('LEFTOVER_UNVERIFIED', this.session(item.id).view.reason!)
+    for (const ref of owned) await this.processes.stop(ref, 8000)
+    await this.store.record(item.id)
   }
   private async exited(item: Config, s: Session, ref: RunRef, e: Exit) {
     if (s.run?.ref !== ref) return
@@ -469,7 +488,7 @@ export class LocalBackendService {
     const { port } = run.ref
     const inspect = async () => {
       const { pids } = await this.processes.inspect(run.ref)
-      return (await listeners(port)).find((l) => pids.includes(l.pid))
+      return preferred((await listeners(port)).filter((l) => pids.includes(l.pid)))
     }
     const owner = await inspect()
     if (!owner) throw new Problem('inactive', '监听进程已变化')
@@ -669,10 +688,37 @@ export class LocalBackendService {
             )
           item = { ...item, project: { id: identity, path: root } }
         }
-        if (input.action === 'restart' || !s.run) await this.halt(item, s)
+        if (input.action === 'restart' && s.run) {
+          // Keep the old process serving until the replacement is known to be startable.
+          const info = await prepare(root, identity, item.start)
+          if (
+            info.fingerprint !== item.approved?.fingerprint &&
+            info.fingerprint !== input.acceptFingerprint
+          )
+            throw new Problem(
+              'COMMAND_CHANGED',
+              '命令已变化，请确认后再重启。当前服务仍在运行',
+              info.command,
+              info.fingerprint,
+            )
+          if (!info.available)
+            throw new Problem(
+              'RUNTIME_MISSING',
+              '缺少 Node、包管理器或启动脚本，请修改配置。当前服务仍在运行',
+            )
+        }
+        if (input.action === 'restart' || !s.run || s.view.code === 'STOP_FAILED')
+          await this.halt(item, s)
         s.manual = false
         s.view.crashes = 0
-        await this.launch(item, s, current, input.acceptFingerprint)
+        // Once accepted, only closing the project cancels it. Switching away must not
+        // turn a restart into a stop.
+        await this.launch(
+          item,
+          s,
+          () => this.spaces.isLocalProjectOpen(root),
+          input.acceptFingerprint,
+        )
       }
       return { items: list() }
     })

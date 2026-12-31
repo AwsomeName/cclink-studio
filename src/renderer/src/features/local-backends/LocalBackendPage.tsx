@@ -138,12 +138,12 @@ export function LocalBackendPage({ root, id }: { root: string; id?: string }) {
                 <button onClick={() => void action('stop')}>停止</button>
               </>
             ) : (
-              <button
-                className="primary"
-                disabled={i.code === 'LEFTOVER_UNVERIFIED'}
-                onClick={() => void action('start')}
-              >
-                {i.state === 'failed' ? '重新启动' : '启动'}
+              <button className="primary" onClick={() => void action('start')}>
+                {i.code === 'LEFTOVER_UNVERIFIED'
+                  ? '重新核实并启动'
+                  : i.state === 'failed'
+                    ? '重新启动'
+                    : '启动'}
               </button>
             )}
             <button onClick={() => void refresh(root)}>刷新</button>
@@ -185,8 +185,12 @@ export function LocalBackendPage({ root, id }: { root: string; id?: string }) {
         {(pending || i.code === 'COMMAND_CHANGED') && (
           <section>
             上次确认<pre>{i.approved?.command}</pre>新命令<pre>{pending?.command ?? i.command}</pre>
-            <button onClick={() => void action('start', pending?.fingerprint ?? i.fingerprint)}>
-              确认新命令并启动
+            <button
+              onClick={() =>
+                void action(i.pid ? 'restart' : 'start', pending?.fingerprint ?? i.fingerprint)
+              }
+            >
+              {i.pid ? '确认新命令并重启' : '确认新命令并启动'}
             </button>
           </section>
         )}

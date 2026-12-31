@@ -9,7 +9,8 @@ async function members(group: number) {
   const { stdout } = await run('/bin/ps', ['-axo', 'pid=,pgid=,stat=,pcpu=,rss=,lstart='], {
     timeout: 1800,
     maxBuffer: 4e6,
-    env: { LC_ALL: 'C' },
+    // Start times are compared across Studio runs, so they cannot depend on the local time zone.
+    env: { LC_ALL: 'C', TZ: 'UTC' },
   })
   return stdout
     .trim()
@@ -26,7 +27,8 @@ function signal(group: number, sig: NodeJS.Signals) {
   try {
     process.kill(-group, sig)
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
+    // macOS returns EPERM when only zombies remain. Callers confirm the result with ps.
+    if (!['ESRCH', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
   }
 }
 export class ProcessGroupSupervisor implements LocalProcessSupervisor {
@@ -95,20 +97,21 @@ export class ProcessGroupSupervisor implements LocalProcessSupervisor {
   async stop(ref: RunRef, graceMs: number) {
     const live = async () => {
       const rows = await members(ref.group)
-      if (rows.some((m) => m.pid === ref.group && m.started !== ref.started))
-        throw Error('进程身份已变化')
+      // The kernel reuses a PID only after its old group is empty: this is someone else's group.
+      if (rows.some((m) => m.pid === ref.group && m.started !== ref.started)) return false
       return !!rows.length
     }
-    if (!(await live())) return
     for (const [sig, ms] of [
       ['SIGTERM', graceMs],
       ['SIGKILL', 1300],
     ] as const) {
+      if (!(await live())) return
       signal(ref.group, sig)
       const end = Date.now() + ms
       do {
         await delay(100)
-        if (!(await live())) return
+        // One slow ps must not abandon a group that already received SIGTERM.
+        if (!(await live().catch(() => true))) return
       } while (Date.now() < end)
     }
     throw Error('未能停止进程组')
@@ -120,6 +123,14 @@ export class ProcessGroupSupervisor implements LocalProcessSupervisor {
       const rows = await members(ref.group)
       if (!rows.length) continue
       const leader = rows.find((r) => r.pid === ref.pid)
+      // A valid but different start time proves the PID was reused after our group ended.
+      if (
+        leader &&
+        leader.started !== ref.started &&
+        Number.isFinite(Date.parse(leader.started)) &&
+        Number.isFinite(Date.parse(ref.started))
+      )
+        continue
       const matches = await Promise.all(
         (leader ? [leader] : rows)
           .map(async (m) => {

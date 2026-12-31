@@ -116,6 +116,8 @@ test('blocks changed scripts until the new fingerprint is supplied', async () =>
       action: 'configure',
       draft: { ...f.draft, start: { ...f.draft.start, script: { name: 'start', manager: 'npm' } } },
     })
+    expect((await f.request({ action: 'start', id }))[0].pid).toBeTruthy()
+    await f.request({ action: 'stop', id })
     await pkg('node server.js --new')
     const r = await f.service.workspace(f.scope, { action: 'start', id })
     expect(r).toMatchObject({ ok: false, code: 'COMMAND_CHANGED' })
@@ -215,3 +217,106 @@ test('reports three consecutive failed probes and recovers without replacing the
     await f.dispose()
   }
 }, 32000)
+
+test('a detached process keeping the port cannot wedge a finished service', async () => {
+  const f = await setup()
+  const probe = createServer().listen(0, '127.0.0.1')
+  let squatter = 0
+  try {
+    await once(probe, 'listening')
+    const port = (probe.address() as AddressInfo).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    await writeFile(
+      f.root + '/server.js',
+      `const c=require('node:child_process').spawn(process.execPath,['-e','require("node:net").createServer().listen(${port},"127.0.0.1")'],{detached:true,stdio:'ignore'})
+      require('node:fs').writeFileSync('squatter',String(c.pid));c.unref();setTimeout(()=>process.exit(0),800)`,
+    )
+    const [{ id }] = await f.request({ action: 'configure', draft: { ...f.draft, port } })
+    await f.request({ action: 'start', id })
+    await vi.waitFor(
+      async () =>
+        expect((await f.request({ action: 'list' }))[0]).toMatchObject({
+          state: 'stopped',
+          reason: expect.stringContaining('自行退出'),
+        }),
+      { timeout: 6000 },
+    )
+    squatter = Number(await readFile(f.root + '/squatter', 'utf8'))
+    await expect(f.request({ action: 'start', id })).rejects.toThrow('PORT_BUSY')
+    process.kill(squatter, 0)
+    expect(await f.request({ action: 'remove', id })).toEqual([])
+  } finally {
+    if (squatter) process.kill(squatter, 'SIGKILL')
+    await f.dispose()
+  }
+}, 15000)
+test('restart keeps the old process until the command is confirmed and survives switching away', async () => {
+  const f = await setup()
+  try {
+    const pkg = (cmd: string) =>
+      writeFile(f.root + '/package.json', JSON.stringify({ scripts: { start: cmd } }))
+    await pkg('node server.js')
+    await writeFile(
+      f.root + '/server.js',
+      "process.on('SIGTERM',()=>setTimeout(()=>process.exit(),500));setInterval(()=>{},1000)",
+    )
+    const [{ id }] = await f.request({
+      action: 'configure',
+      draft: { ...f.draft, start: { ...f.draft.start, script: { name: 'start', manager: 'npm' } } },
+    })
+    const [{ pid }] = await f.request({ action: 'start', id })
+    await pkg('node server.js --new')
+    const r = await f.service.workspace(f.scope, { action: 'restart', id })
+    expect(r).toMatchObject({ ok: false, code: 'COMMAND_CHANGED' })
+    expect((await f.request({ action: 'list' }))[0].pid).toBe(pid)
+    if (r.ok) return
+    let foreground = true
+    const restarting = f.service.workspace(
+      { ...f.scope, current: () => foreground },
+      { action: 'restart', id, acceptFingerprint: r.fingerprint },
+    )
+    await vi.waitFor(async () =>
+      expect((await f.request({ action: 'list' }))[0].state).toBe('stopping'),
+    )
+    foreground = false
+    await restarting
+    const [item] = await f.request({ action: 'list' })
+    expect(item.pid).toBeTruthy()
+    expect(item.pid).not.toBe(pid)
+  } finally {
+    await f.dispose()
+  }
+}, 15000)
+test('rechecks an unverified leftover instead of blocking until Studio restarts', async () => {
+  const f = await setup()
+  try {
+    await writeFile(f.root + '/server.js', 'setInterval(()=>{},1000)')
+    const [{ id }] = await f.request({ action: 'configure', draft: f.draft })
+    const [{ pid }] = await f.request({ action: 'start', id })
+    const next = new LocalBackendService(
+      f.root,
+      {
+        listOpenLocalProjects: () => [],
+        hostingIdentity: async () => 'demo',
+        isLocalProjectOpen: () => true,
+        onLocalProjectsChanged: () => () => {},
+      },
+      () => true,
+      () => null,
+      vi.fn(),
+      f.supervisor,
+    )
+    const check = vi.spyOn(f.supervisor, 'findLeftovers')
+    check.mockImplementation(async (records) => ({ owned: [], unverified: records }))
+    next.start()
+    const start = () => next.workspace(f.scope, { action: 'start', id })
+    expect(await start()).toMatchObject({ ok: false, code: 'LEFTOVER_UNVERIFIED' })
+    process.kill(pid!, 0)
+    await f.request({ action: 'stop', id })
+    check.mockRestore()
+    expect(await start()).toMatchObject({ ok: true })
+    await next.stop()
+  } finally {
+    await f.dispose()
+  }
+}, 15000)

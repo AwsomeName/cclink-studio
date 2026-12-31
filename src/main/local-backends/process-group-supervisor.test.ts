@@ -40,6 +40,11 @@ it.skipIf(process.platform !== 'darwin').each([false, true])(
         expect(
           (await supervisor.findLeftovers([{ ...ref, started: 'stale' }])).unverified,
         ).toHaveLength(1)
+        // PID reused by a later process: neither ours to stop nor a leftover to report.
+        const reused = { ...ref, started: 'Thu Jan  1 00:00:00 2026' }
+        expect(await supervisor.findLeftovers([reused])).toEqual({ owned: [], unverified: [] })
+        await supervisor.stop(reused, 200)
+        expect((await supervisor.inspect(ref)).alive).toBe(true)
       } finally {
         await supervisor.stop(ref, 200)
       }

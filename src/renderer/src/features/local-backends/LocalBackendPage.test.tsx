@@ -84,7 +84,7 @@ it('keeps detection read-only, saves without starting, and isolates blocked stat
       if (id === 'COMMAND_CHANGED')
         expect(host.textContent).toContain('node old.js新命令node new.js')
       if (id === 'LEFTOVER_UNVERIFIED')
-        expect(host.querySelector<HTMLButtonElement>('button.primary')?.disabled).toBe(true)
+        expect(host.querySelector('button.primary')?.textContent).toBe('重新核实并启动')
     }
     await act(async () => {
       useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/two'), generation: 112 })

@@ -51,6 +51,19 @@ export async function verifyPeer(socket: Socket, target: LocalSiteTarget) {
   )
     throw Error('服务连接已变化')
 }
+// Frameworks also redirect with relative or absolute loopback addresses. Keep them in this view.
+function redirect(location: string | undefined, url: URL, port?: number) {
+  if (!location) return
+  const base = 'http://' + host + ':' + port
+  let to: URL
+  try {
+    to = new URL(location, base + url.pathname + url.search)
+  } catch {
+    return
+  }
+  if (to.origin === base || to.origin === 'http://localhost:' + port)
+    return url.origin + to.pathname + to.search + to.hash
+}
 async function forward(
   req: Request,
   url: URL,
@@ -63,6 +76,11 @@ async function forward(
     const cookie = jar.getCookieStringSync(url.href)
     if (cookie) headers.cookie = cookie
   }
+  // Login pages commonly carry CSRF tokens in custom headers.
+  if (jar)
+    req.headers.forEach((value, name) => {
+      if (name.startsWith('x-')) headers[name] = value
+    })
   if (nonce) headers['x-studio-instance'] = nonce
   for (const name of ['accept', 'content-type', 'authorization', 'range']) {
     const value = req.headers.get(name)
@@ -89,9 +107,8 @@ async function forward(
         if (jar) {
           for (const value of res.headers['set-cookie'] ?? [])
             jar.setCookieSync(value, url.href, { ignoreError: true })
-          const location = res.headers.location
-          if (location?.startsWith('/') && !location.startsWith('//') && !location.includes('\\'))
-            head.set('location', location)
+          const location = redirect(res.headers.location, url, socket.remotePort)
+          if (location) head.set('location', location)
         }
         for (const name of [
           'content-type',

@@ -47,8 +47,8 @@ export class BackendStore {
     return this.update(async () => {
       if (this.items.find((i) => i.id === id)?.revision !== expected)
         throw Error('配置已变化，请刷新')
-      const items = this.items.filter((i) => i.id !== id)
-      if (item) items.push(item)
+      const items = this.items.flatMap((i) => (i.id !== id ? [i] : item ? [item] : []))
+      if (item && expected === undefined) items.push(item)
       const file = backendFile.parse({ version: 1, items })
       await this.write('local-backends', file)
       this.items = file.items

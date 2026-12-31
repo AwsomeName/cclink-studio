@@ -16,7 +16,8 @@ export async function listeners(port?: number, pids?: number[]) {
     ],
     { timeout: 1800 },
   ).catch((e) => {
-    if (e.code === 1 && !e.stderr) return { stdout: '' }
+    // lsof exits 1 when any requested PID has gone, while still listing the others.
+    if (e.code === 1 && !e.stderr) return { stdout: String(e.stdout ?? '') }
     throw Error('无法核验监听端口')
   })
   let pid = 0,
@@ -38,7 +39,9 @@ export async function busy(port: number) {
   for (const host of ['127.0.0.1', '::1', '0.0.0.0', '::']) {
     const free = await new Promise<boolean>((resolve) => {
       const server = createServer((s) => s.destroy())
-      server.once('error', () => resolve(false))
+      server.once('error', (e: NodeJS.ErrnoException) =>
+        resolve(e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT'),
+      )
       server.listen({ host, port, exclusive: true }, () => server.close(() => resolve(true)))
     })
     if (!free) return { port, pid: 0, name: '无法读取占用者', host }

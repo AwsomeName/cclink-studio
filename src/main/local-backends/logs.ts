@@ -18,7 +18,7 @@ export function redact(line: string, secrets: string[]) {
 export class BackendLogs {
   private live = new Map<
     string,
-    { id: string; offset: number[]; lines: BackendLine[]; rest: string[]; secrets: string[] }
+    { id: string; offset: number[]; lines: BackendLine[]; secrets: string[] }
   >()
   constructor(private dir: string) {}
   private folder(id: string) {
@@ -44,12 +44,12 @@ export class BackendLogs {
       id: run,
       offset: [0, 0],
       lines: [],
-      rest: ['', ''],
       secrets: await secretValues(item.project.path, item.envFiles),
     })
     return { stdoutPath: this.path(id, run, 'out'), stderrPath: this.path(id, run, 'err') }
   }
-  async collect(id: string) {
+  /** Lines are read whole, so chunks never split a character or a secret. */
+  async collect(id: string, ended = false) {
     const live = this.live.get(id)
     if (!live) return
     for (const [i, stream] of streams.entries()) {
@@ -61,21 +61,26 @@ export class BackendLogs {
           const tail = Buffer.alloc(5 * mb)
           await handle.read(tail, 0, tail.length, size - tail.length)
           await handle.truncate(0)
-          await handle.writeFile(
-            Buffer.concat([Buffer.from('较早日志已清理\n'), tail.subarray(tail.indexOf(10) + 1)]),
-          )
+          const kept = Buffer.concat([
+            Buffer.from('较早日志已清理\n'),
+            tail.subarray(tail.indexOf(10) + 1),
+          ])
+          await handle.writeFile(kept)
+          // Keep the read position, or lines already shown would appear twice.
+          live.offset[i] = Math.max(0, kept.length - (size - live.offset[i]))
           size = (await handle.stat()).size
-          live.offset[i] = 0
-          live.rest[i] = ''
         }
         const begin = Math.max(live.offset[i], size - 262144)
         if (size <= begin) continue
         const data = Buffer.alloc(size - begin)
         await handle.read(data, 0, data.length, begin)
-        const parts = (live.rest[i] + data.toString()).split('\n')
-        live.rest[i] = parts.pop()!.slice(0, 32768)
+        let end = data.lastIndexOf(10) + 1
+        if (ended || (!end && data.length === 262144)) end = data.length
+        if (!end) continue
+        const parts = data.toString('utf8', 0, end).split('\n')
+        if (!parts.at(-1)) parts.pop()
         if (begin > live.offset[i]) parts.shift()
-        live.offset[i] = size
+        live.offset[i] = begin + end
         for (const text of parts.slice(-500))
           live.lines.push({ stream, text: redact(text, live.secrets), at: Date.now() })
         live.lines = live.lines.slice(-1000)

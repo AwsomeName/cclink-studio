@@ -7,6 +7,7 @@ import { satisfies } from 'semver'
 import {
   backendDraft,
   portNumber,
+  startSpec,
   type BackendDetection,
   type StartSpec,
 } from '../../../shared/local-backends'
@@ -48,10 +49,9 @@ export async function variables(root: string, files: string[]) {
       if (match)
         values.set(
           match[1],
-          match[2]
-            .trim()
-            .replace(/^(["'])(.*)\1$/, '$2')
-            .replace(/\s+#.*$/, ''),
+          // A trailing comment must not keep the quotes, or log redaction misses the value.
+          match[2].match(/^(["'`])(.*?)\1\s*(?:#.*)?$/)?.[2] ??
+            match[2].replace(/\s+#.*$/, '').trim(),
         )
     }
   }
@@ -130,7 +130,7 @@ export async function prepare(root: string, id: string, start: StartSpec) {
     }
   }
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify([id, root, start, hooks]))
+    .update(JSON.stringify([id, root, startSpec.parse(start), hooks]))
     .digest('hex')
   const command =
     [
