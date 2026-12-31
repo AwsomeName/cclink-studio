@@ -234,6 +234,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
         type="button"
         className={'row-main' + (current ? ' selected' : reserved ? ' reserved' : '')}
         data-runtime-option={id}
+        data-runtime-needs-confirmation={unconfirmed || undefined}
         aria-current={current || undefined}
         aria-label={[name, meta, badge].filter(Boolean).join(' · ')}
         title={name + ' · ' + meta}

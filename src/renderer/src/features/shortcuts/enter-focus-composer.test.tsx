@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isValidKeyChord } from '@shared/keybindings'
 import { createAgentCommands } from '../../bootstrap/commands/agent-commands'
 import { createEditorGroupCommands } from '../editor-groups/editor-group-commands'
+import { CodexHostSlotMenu } from '../codexhost-workspace/CodexHostSlotMenu'
 import {
   ProjectConversation,
   type ProjectSession,
@@ -184,6 +185,74 @@ describe('macOS runtime shortcuts', () => {
     expect(pick.mock.calls).toEqual([['a'], ['d'], ['a']])
     expect(input.value).toBe('未发送的草稿')
     expect(tab.input.onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('does not fall through to split focus when only the editor reports IME composition', async () => {
+    const data = session()
+    const focusGroup = vi.fn()
+    for (const group of createEditorGroupCommands().filter((c) =>
+      c.id.startsWith('workbench.focus'),
+    )) {
+      useCommandStore
+        .getState()
+        .registerCommand({ ...group, enabled: () => true, action: focusGroup })
+    }
+    await render(<ProjectConversation session={data} />)
+    const editor = data.input.textareaRef.current!
+    editor.focus()
+    await React.act(async () => {
+      editor.element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    })
+    expect(editor.isComposing).toBe(true)
+    for (const n of [1, 2, 3, 4]) expect((await press(digit(n))).defaultPrevented).toBe(false)
+    expect(focusGroup).not.toHaveBeenCalled()
+    expect(document.querySelector('.agent-runtime-menu')).toBeNull()
+    await React.act(async () => {
+      editor.element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+    })
+    expect((await press(digit(1))).defaultPrevented).toBe(true)
+    expect(document.querySelector('.agent-runtime-menu')).not.toBeNull()
+    expect(focusGroup).not.toHaveBeenCalled()
+  })
+
+  it('allows re-confirmation of the current unverified CodexHost slot without granting it', async () => {
+    const data = session()
+    const selected = { id: 'extra', name: 'Extra', ready: true, verified: false }
+    const onSelect = vi.fn()
+    data.input.toolbar.runtime.renderMenu = (close) => (
+      <CodexHostSlotMenu
+        machineId="mac"
+        mode="new"
+        machineName="Mac"
+        connected
+        linkText="已连接"
+        options={[selected]}
+        probe="done"
+        selected={selected}
+        hostSupportsHandoff
+        canSwitch={false}
+        running={false}
+        fallback={false}
+        needsAcknowledgement={(option) => !option.verified}
+        propose={vi.fn()}
+        onSelect={onSelect}
+        onHandoff={vi.fn()}
+        onCancelReservation={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenSettings={vi.fn()}
+        close={close}
+      />
+    )
+    await render(<ProjectConversation session={data} />)
+    data.input.textareaRef.current!.focus()
+    await press(digit(4))
+    expect(document.querySelector('.agent-runtime-menu')?.textContent).toContain('使用未验证算力位')
+    expect(onSelect).not.toHaveBeenCalled()
+    const confirm = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.agent-runtime-menu button'),
+    ).find((button) => button.textContent?.includes('继续使用'))
+    await React.act(async () => confirm!.click())
+    expect(onSelect).toHaveBeenCalledWith(selected, true)
   })
 
   it.each([2, 4])(

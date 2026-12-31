@@ -387,6 +387,12 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         hold.release()
         return
       }
+      // Some IME keydowns lack isComposing. Keep them out of global fallback and shortcut hints.
+      const composer = composerHandleOf(document.activeElement)
+      if (composer?.isComposing) {
+        hold.cancel()
+        return
+      }
       if (
         mac &&
         event.key === 'Meta' &&
@@ -413,8 +419,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         !event.shiftKey &&
         event.code === 'KeyA' &&
         !event.defaultPrevented
-      const composer = macSelectAll ? composerHandleOf(document.activeElement) : null
-      if (composer && !composer.isComposing && !event.isComposing && event.keyCode !== 229) {
+      if (macSelectAll && composer && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault()
         event.stopImmediatePropagation()
         if (!event.repeat) composer.select()

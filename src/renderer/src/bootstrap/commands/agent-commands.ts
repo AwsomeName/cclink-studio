@@ -77,7 +77,8 @@ function selectRuntimeSlot(position: number) {
   const options = menu?.querySelectorAll<HTMLButtonElement>('button[data-runtime-option]')
   if (!options?.length) return // Fixed runtimes show their reason in the menu.
   const option = options[position - 1]
-  if (!option || option.getAttribute('aria-current') === 'true') {
+  // A retained remote choice can still need confirmation after a permission change.
+  if (!option || (option.ariaCurrent === 'true' && !option.dataset.runtimeNeedsConfirmation)) {
     button.click()
     if (!option) throw new Error(`当前会话没有第 ${position} 个算力位`)
     return
