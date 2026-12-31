@@ -1316,7 +1316,14 @@ describe('inline draft isolation', () => {
   })
   it('blocks a 21st resource before consuming the draft', async () => {
     const { controller, store } = createHarness(
-      createConversation({ input: value, mountedResources: Array(20).fill(mounted[0]) }),
+      createConversation({
+        input: value,
+        mountedResources: Array.from({ length: 20 }, (_, i) => ({
+          ...mounted[0],
+          id: 'dir' + i,
+          ref: { ...mounted[0].ref, path: 'dir' + i },
+        })),
+      }),
     )
     expect(await controller.send(value, undefined, { fromComposer: true })).toMatchObject({
       status: 'failed',

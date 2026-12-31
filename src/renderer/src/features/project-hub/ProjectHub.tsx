@@ -219,7 +219,7 @@ export function HubTools() {
   )
 }
 function HubNavigation() {
-  const { research: r, route, go, hidden, mode, projects, busy, refreshHint, load } = useHub()
+  const { research: r, route, go, hidden, mode } = useHub()
   const [expanded, setExpanded] = useState(['产品矩阵', '研发管理'])
   function group(title: string) {
     return {
@@ -247,40 +247,6 @@ function HubNavigation() {
   }
   return (
     <div className="hub-nav" hidden={mode !== 'workspace-home'}>
-      <header>
-        <IconProjects />
-        项目管理
-        <span className="hub-grow" />
-        {r && (
-          <>
-            <button aria-label="全部折叠" title="全部折叠" onClick={() => setExpanded([])}>
-              ⊟
-            </button>
-            <button
-              aria-label="刷新项目"
-              title={'刷新项目 · ' + refreshHint}
-              disabled={busy}
-              onClick={() => void load('refresh')}
-            >
-              <IconRefresh />
-            </button>
-          </>
-        )}
-        <button
-          disabled={!r}
-          title="查找项目"
-          aria-label="查找项目"
-          onClick={() => {
-            projects.clear()
-            go('projects')
-            requestAnimationFrame(() =>
-              document.querySelector<HTMLInputElement>('.hub-search input')?.focus(),
-            )
-          }}
-        >
-          <IconSearch />
-        </button>
-      </header>
       {r && (
         <>
           <div className="hub-tree-body">

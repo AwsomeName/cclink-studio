@@ -123,11 +123,15 @@
 .session-relations :is(.running, .completed) {
   --summary-ink: var(--dock-running, #78b3ff);
 }
-[data-theme='light'] :is(.session-group-summary, .session-relations button).waiting {
+[data-theme='light']
+  :is(.session-group-summary, .session-relations button, .session-relation-task).waiting {
   --summary-ink: #8a5700;
 }
 [data-theme='light']
-  :is(.session-group-summary, .session-relations button):is(.running, .completed) {
+  :is(.session-group-summary, .session-relations button, .session-relation-task):is(
+    .running,
+    .completed
+  ) {
   --summary-ink: #0061ad;
 }
 /* Reserve the same space as the caret on adjacent L2 rows. */
@@ -254,7 +258,35 @@
 [data-theme='light'] .session-relations .session-relation-action {
   color: var(--dock-running, #0061ad);
 }
-.session-relations button:hover {
+.session-relations .session-relation-toggle {
+  padding: 0 4px 0 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.session-relations > div > .session-relation-task {
+  display: inline-flex;
+  max-width: min(100%, 304px);
+}
+.session-relation-task > button:first-child:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.session-relations .session-relation-archive {
+  flex: none;
+  justify-content: center;
+  width: 24px;
+  padding: 0;
+  border-left: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  color: var(--text-secondary);
+}
+.session-relations .session-relation-archive:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.session-relations button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
 .session-relations button:focus-visible,

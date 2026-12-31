@@ -31,6 +31,11 @@ import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import type { CommandContext } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
+import {
+  playingTabs,
+  setTabsMuted,
+  useBrowserAudioStore,
+} from '../../browser-audio/browser-audio-store'
 
 function projectPath(context?: CommandContext): string | null {
   return context?.target?.kind === 'project' ? context.target.path : null
@@ -47,6 +52,14 @@ function pinnableWorkspaceKey(context?: CommandContext): string | null {
   const target = context?.target
   if (target?.kind === 'remote-workspace' || target?.kind === 'project') return target.workspaceKey
   return null
+}
+
+function projectAudio(context?: CommandContext) {
+  const key = pinnableWorkspaceKey(context)
+  const tabs = playingTabs(useBrowserAudioStore.getState().tabs).filter(
+    (tab) => tab.workspaceKey === key,
+  )
+  return { tabs, mute: tabs.some((tab) => !tab.muted) }
 }
 
 function isFixedProject(path: string | null): boolean {
@@ -200,6 +213,19 @@ export function createProjectContextCommands(): Command[] {
       },
     },
     {
+      id: 'project.toggleMuted',
+      label: '静音此项目的网页',
+      contextOnly: true,
+      category: '项目',
+      visible: (context) => projectAudio(context).tabs.length > 0,
+      contextLabel: (context) =>
+        projectAudio(context).mute ? '静音此项目的网页' : '取消静音此项目的网页',
+      action: async (context) => {
+        const { tabs, mute } = projectAudio(context)
+        await setTabsMuted(tabs, mute)
+      },
+    },
+    {
       id: 'project.copyPath',
       label: '复制项目路径',
       contextOnly: true,
@@ -303,6 +329,14 @@ export const projectMenuContributions: MenuContribution[] = [
     order: 10,
     commandId: 'workspace.togglePinned',
     icon: '⚑',
+  },
+  {
+    id: 'project.mute',
+    targetKinds: ['project', 'remote-workspace'],
+    group: '20-edit',
+    order: 20,
+    commandId: 'project.toggleMuted',
+    icon: '♪',
   },
   {
     id: 'project.copy-path',

@@ -16,6 +16,8 @@ import {
 import { conversationBusyStatus, type AgentConversationState } from './conversation-state'
 import { selectProjectConversation, belongsToProject } from './project-conversations'
 import { openConversationInWorkbench } from './conversation-workbench'
+import { jumpInConversation } from './use-conversation-scroll'
+import { revealTimelineMessage } from './use-progressive-timeline'
 import {
   branchActions,
   CheckBranchList,
@@ -100,6 +102,7 @@ export function revealBranchMessage(id: string, surface: Surface, messageId?: st
   // requested reply after that layout, in the originating surface only.
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
+      if (messageId) revealTimelineMessage(surface, id, messageId)
       const row = Array.from(
         document.querySelectorAll<HTMLElement>('.agent-panel-' + surface + ' [data-branch-chat]'),
       ).find(
@@ -115,7 +118,7 @@ export function revealBranchMessage(id: string, surface: Surface, messageId?: st
         )?.focus()
         return
       }
-      row.scrollIntoView({ block: 'center' })
+      jumpInConversation(row, () => row.scrollIntoView({ block: 'center' }))
       row.focus({ preventScroll: true })
       row.animate?.(
         [

@@ -140,6 +140,7 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
     return (
       <button
         type="button"
+        key={label}
         role="menuitem"
         className="page-bar-menu-item"
         disabled={disabled}
@@ -196,13 +197,15 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
           })}
         <div className="page-bar-menu-divider" role="separator" />
         {editable &&
-          item(
-            '重排全文（先看对比）',
-            () => {
-              if (p.panel !== 'rules') void p.setPanel('doc')
-              void p.rollup.start('rewrite')
-            },
-            p.rollup.busy || !p.rollup.view || !!p.rollup.view.candidate,
+          (['replay', 'rewrite'] as const).map((kind) =>
+            item(
+              kind === 'replay' ? '重新汇总今日汇报' : '按规则重写（重排全文）',
+              () => {
+                if (p.panel !== 'rules') void p.setPanel('doc')
+                void p.rollup.start(kind)
+              },
+              p.rollup.busy || !p.rollup.view || !!p.rollup.view.candidate,
+            ),
           )}
         {item('数据来源', () => setShow(true))}
       </FloatingSurface>
@@ -484,7 +487,7 @@ function JournalBody() {
           />
           <div className="pj pj-rules-banner" role="note">
             <span>
-              修改规则后自动保存，下次更新汇总时生效。想按新规则调整全文，用「•••」里的重排全文。
+              修改规则后自动保存，下次更新汇总时生效。想按新规则调整全文，用「•••」里的按规则重写。
             </span>
             <span className="pj-rules-banner-actions">
               <button

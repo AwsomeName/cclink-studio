@@ -3,7 +3,8 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import * as sessionOpen from '../agent-conversations/agent-session-open'
+import * as remoteCommand from '../remote-session/remote-session-command'
+import { useRemotePlanSaves } from './remote-plan'
 import { usePlanDrafts } from '../project-home/plan-draft'
 import type { HubOverview } from '@shared/project-hub'
 import { buildResearch } from '../project-hub/research-model'
@@ -35,6 +36,7 @@ afterEach(async () => {
   document.body.replaceChildren()
   useCodexHostSessionStore.setState({ links: {}, fileRevisions: {} })
   useRemoteHomes.setState({ drafts: {} })
+  useRemotePlanSaves.setState({ saves: {} })
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -724,37 +726,87 @@ it('preserves adjustment and reorders stages without changing the current mark',
   expect(t.disk()).toBe(planSource.replace('待排期 · 发布', '2027-01-01 · 发布'))
   expect(t.get('.ph-time li:first-child button').getAttribute('aria-pressed')).toBe('true')
 })
-it('refreshes a remote plan without enabling local writes', async () => {
-  const t = await mount(cc)
-  t.write(planSource)
+async function remotePlan(initial = planSource) {
+  const t = await mount()
+  t.write(initial)
+  await t.show(cc)
   await t.show(host)
-  expect(t.el.textContent).toContain('远程只读')
-  expect(t.button('编辑')).toBeUndefined()
-  const task = t.el.querySelector<HTMLButtonElement>('.task-item')!
-  expect(task.disabled).toBe(true)
-  await act(async () => {
-    task.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
-  })
-  expect(t.el.querySelector('.ph-notepad')).toBeNull()
-  t.write(planSource.replace('- 一', '- 远端更新'))
-  await act(async () => t.el.querySelector<HTMLButtonElement>('.plan-refresh')!.click())
-  expect(t.el.textContent).toContain('远端更新')
-  const open = vi
-    .spyOn(sessionOpen, 'handleAgentOpenSessionRequest')
-    .mockResolvedValue({ requestId: 'test', ok: true, focused: true })
-  await t.click('让远端 Agent 更新')
-  expect(open).toHaveBeenCalledWith(
-    expect.objectContaining({
-      send: false,
-      workspaceKey: workspaceRefKey(host),
-      workspaceKind: 'codexhost',
-      prompt: expect.stringContaining('未来规划'),
+  const jobs = () => t.el.querySelectorAll<HTMLButtonElement>('.task-item')
+  const toggle = (i: number) => act(async () => jobs()[i].click())
+  return { ...t, jobs, toggle }
+}
+it('collects remote edits across stages and sends them in one verified save', async () => {
+  const t = await remotePlan()
+  let done!: () => void
+  const wait = vi.spyOn(remoteCommand, 'waitForRemote').mockReturnValue(
+    new Promise<undefined>((resolve) => {
+      done = () => resolve(undefined)
     }),
   )
-  expect(t.api.createSession).not.toHaveBeenCalled()
+  const send = vi
+    .spyOn(remoteCommand, 'dispatchRemote')
+    .mockImplementation(async (_ref, _target, _text, _check, record, submitted) => {
+      submitted()
+      record('thread', 'turn')
+    })
+  expect(t.el.textContent).not.toContain('远程只读')
+  await t.toggle(0)
+  await t.toggle(2)
+  expect(send).not.toHaveBeenCalled()
+  expect(t.jobs()[0].getAttribute('aria-checked')).toBe('true')
+  expect(t.jobs()[2].getAttribute('aria-checked')).toBe('true')
+  expect(t.el.textContent).toContain('未保存')
+  await t.click('保存 (⌘S)')
+  await act(async () => {
+    await vi.waitFor(() => expect(wait).toHaveBeenCalled())
+  })
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls[0][2]).toContain('node -e ')
+  expect(t.button('查看会话')).toBeDefined()
+  // The wait survives leaving and reopening the project, and cannot be submitted twice.
+  await t.show(cc)
+  await t.show(host)
+  expect(t.el.textContent).toContain('远端 Agent 正在写入')
+  expect([...t.jobs()].every((b) => b.disabled)).toBe(true)
+  const saved = planSource.replace('- 一', '- [x] 一').replace('- 三', '- [x] 三')
+  t.write(saved)
+  await act(async () => done())
+  expect(usePlanDrafts.getState().drafts).toEqual([])
+  expect(t.el.textContent).not.toContain('远端 Agent 正在写入')
+  expect(t.jobs()[2].getAttribute('aria-checked')).toBe('true')
   expect(t.workspaceState.homeFile).not.toHaveBeenCalled()
-  expect(t.remote.createFile).not.toHaveBeenCalled()
 })
+it.each(['refused', 'untouched', 'changed', 'early'])(
+  'keeps the remote draft unless the file was really written (%s)',
+  async (reason) => {
+    const t = await remotePlan()
+    const send = vi
+      .spyOn(remoteCommand, 'dispatchRemote')
+      .mockImplementation(async (_ref, _target, _text, _check, record, submitted) => {
+        if (reason === 'refused') throw Error('请先选择算力位')
+        submitted()
+        record('thread')
+        if (reason === 'changed') t.write(planSource.replace('[ ] 二', '[ ] 远端更新'))
+      })
+    vi.spyOn(remoteCommand, 'waitForRemote').mockResolvedValue(undefined)
+    await t.toggle(0)
+    if (reason === 'early') t.write(planSource.replace('[ ] 二', '[ ] 远端更新'))
+    await t.click('保存 (⌘S)')
+    const message = {
+      refused: '请先选择算力位',
+      untouched: '远端未写入',
+      changed: '不一致',
+      early: '未覆盖',
+    }[reason]
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(t.el.textContent).toContain(message)
+    })
+    expect(send).toHaveBeenCalledTimes(reason === 'early' ? 0 : 1)
+    expect(usePlanDrafts.getState().drafts).toHaveLength(1)
+    expect(t.jobs()[0].getAttribute('aria-checked')).toBe('true')
+  },
+)
 it('routes read-only Hub refresh to the snapshot action', async () => {
   const t = setupPlan()
   const load = vi.fn(async () => {})

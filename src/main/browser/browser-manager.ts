@@ -1,4 +1,5 @@
 import { mountPageView } from '../workbench/native-overlay'
+import { BrowserAudioActivity } from './browser-audio-activity'
 import { BrowserNightMode } from './browser-night-mode'
 import { keepViewRendering } from './browser-view-rendering'
 import { chooseSiteAccount } from '../../shared/web-resources/choose-site-account'
@@ -43,6 +44,7 @@ import type { PlaywrightBridge } from '../playwright/playwright-bridge'
 import type { BrowserInstanceStore } from '../persistence/browser-instance-store'
 import {
   browserIpcEvents,
+  type BrowserAudioTab,
   type BrowserBounds,
   type BrowserPopupDisposition,
   type BrowserAccountWait,
@@ -239,6 +241,9 @@ interface ViewEntry {
   localSite?: ReturnType<LocalSites['take']>
   releaseObservations?: () => void
   releaseDownloads?: () => void
+  faviconUrl?: string | null
+  /** 用户静音；停播后再播放仍然有效，关闭标签后失效。 */
+  muted?: boolean
   view: WebContentsView
   /** 当前 native host；移动时只改 owner，不重建 View/WebContents。 */
   ownerWindowId: string
@@ -377,6 +382,7 @@ function acceleratorKeyCode(code: string): string | null {
 export class BrowserManager {
   readonly localSites = new LocalSites()
   readonly documents = new DocumentViews()
+  private readonly audio = new BrowserAudioActivity(() => this.emitAudioTabs())
   /** tabId → 视图运行时状态 */
   private views = new Map<string, ViewEntry>()
   // 核对工作台最近声明的归属，确保新页已经接纳且没有被关闭。
@@ -1508,8 +1514,11 @@ export class BrowserManager {
       this.emitPageMeta(tabId, { title })
     })
     wc.on('page-favicon-updated', (_event, favicons) => {
-      this.emitPageMeta(tabId, { faviconUrl: favicons[0] ?? null })
+      entry.faviconUrl = favicons[0] ?? null
+      this.emitPageMeta(tabId, { faviconUrl: entry.faviconUrl })
     })
+    // 静音只关输出，Chromium 仍会上报播放状态。
+    wc.on('audio-state-changed', ({ audible }) => this.audio.update(tabId, audible))
     wc.on('context-menu', (_event, params) => this.openContextMenu(tabId, entry, params))
     // Electron 43 的 window.close() 先触发 close，来源页级联销毁则只有 destroyed。
     // close 未在 WebContents 的类型声明中列出，仅观察原生事件，不拦截网页请求。
@@ -2202,6 +2211,51 @@ export class BrowserManager {
       projectOwner: entry.projectOwner,
       ...meta,
     })
+    if (this.isAudioTab(tabId, entry)) this.emitAudioTabs()
+  }
+
+  private isAudioTab(tabId: string, entry: ViewEntry): boolean {
+    return entry.muted === true || this.audio.isPlaying(tabId)
+  }
+
+  listAudioTabs(): BrowserAudioTab[] {
+    return [...this.views].flatMap(([tabId, entry]) => {
+      if (!this.isAudioTab(tabId, entry)) return []
+      const wc = entry.view.webContents
+      if (!wc || wc.isDestroyed()) return []
+      const { faviconUrl } = entry
+      return [
+        {
+          tabId,
+          workspaceKey: entry.workspaceKey,
+          projectOwner: entry.projectOwner,
+          title: (wc.getTitle() || entry.url).slice(0, 500),
+          url: entry.url.length <= 32_768 ? entry.url : '',
+          // 内嵌图标可能很大；超出事件上限时由界面显示站点首字。
+          faviconUrl: faviconUrl && faviconUrl.length <= 32_768 ? faviconUrl : null,
+          playing: this.audio.isPlaying(tabId),
+          muted: entry.muted === true,
+          detached: entry.ownerWindowId !== MAIN_BROWSER_HOST_ID,
+        },
+      ]
+    })
+  }
+
+  setTabMuted(tabId: string, muted: boolean): boolean {
+    const entry = this.views.get(tabId)
+    const wc = entry?.view.webContents
+    if (!entry || !wc || wc.isDestroyed()) return false
+    wc.setAudioMuted(muted)
+    entry.muted = muted
+    this.emitAudioTabs()
+    return true
+  }
+
+  /** 汇总展示始终在主窗口，包括后台项目和独立窗口里的网页。 */
+  private emitAudioTabs(): void {
+    const webContents = this.hosts.get(MAIN_BROWSER_HOST_ID)?.rendererWindow?.webContents
+    if (!webContents || webContents.isDestroyed()) return
+    webContents.send(browserIpcEvents.audioTabsChanged, { tabs: this.listAudioTabs() })
   }
 
   /** 端口连接会等待所有 target 初始化。新标签由工作台绘制，隐藏的空 View
@@ -2569,6 +2623,9 @@ export class BrowserManager {
 
     this.playwrightBridge?.unregisterPage(tabId)
     for (const cb of this.viewDestroyedCallbacks) cb(tabId)
+    const listed = this.isAudioTab(tabId, entry)
+    this.audio.remove(tabId)
+    if (listed) this.emitAudioTabs()
     return true
   }
 
@@ -2701,6 +2758,7 @@ export class BrowserManager {
         void this.applyZoom(tabId, 'activation')
       }
       this.emitState(tabId)
+      if (this.isAudioTab(tabId, entry)) this.emitAudioTabs()
     } catch (error) {
       try {
         entry.view.setVisible(true)

@@ -650,6 +650,13 @@ export class WorkspaceStateService {
     this.settingsWorkspaceReadyListener = listener
   }
 
+  private projectConversationsListener?: (path: string, ids: string[]) => Promise<unknown>
+
+  /** Awaited before the renderer receives conversations. Must not call back into this service. */
+  setProjectConversationsListener(listener?: (path: string, ids: string[]) => Promise<unknown>) {
+    this.projectConversationsListener = listener
+  }
+
   private readonly checkLocalPath = machineBrowseGuard([app.getPath('userData')])
 
   /** The live renderer guards its own buffers. Check parked drafts without activating
@@ -1390,6 +1397,32 @@ export class WorkspaceStateService {
       throw new Error('来源未登记或身份已变化')
     const verified = await this.inspectFixedIdentity(path, projectId)
     if (verified.workspacePath !== path) throw Error('来源目录指向已变化')
+  }
+
+  /** 只读校验宿主选定的工程。没有 Studio 清单时不初始化目录。 */
+  async companyHostingIdentity(path: string, company: string) {
+    const root = await this.resolveLocalWorkspacePath(path)
+    const fixed = this.getFixedSpaces()
+    if (root !== path || fixed.company?.workspacePath !== company)
+      throw Error('公司或来源目录已变化')
+    if (root === company) return this.hostingIdentity(root)
+    for (const ref of fixedSpaceRefs(fixed)) {
+      const other = ref.workspacePath
+      if (root === other || root.startsWith(other + sep) || other.startsWith(root + sep))
+        throw Error('来源工程不能与固定空间重叠')
+    }
+    await this.assertWorkspaceOrigin(root)
+    const dir = workspaceDirectoryIdentity(root)
+    if (!dir) throw Error('工程目录不可用')
+    const metadata = join(root, PROJECT_METADATA_DIR)
+    try {
+      if ((await lstat(metadata)).isSymbolicLink()) throw Error('身份目录不能是符号链接')
+      await lstat(join(metadata, PROJECT_MANIFEST_FILE))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'directory:' + dir
+      throw e
+    }
+    return this.hostingIdentity(root)
   }
 
   async hostingIdentity(path: string) {
@@ -2296,6 +2329,14 @@ export class WorkspaceStateService {
                   }
                 }
               }
+            }
+            if (assembled && local.storage === 'project' && local.projectId) {
+              await this.projectConversationsListener?.(
+                workspacePath,
+                Object.keys(assembled.conversations),
+              ).catch((error: unknown) =>
+                console.warn('[WorkspaceStateService] 会话归属更新失败，下次打开时重试:', error),
+              )
             }
             const relocatedFromPaths = await this.filterMissingRelocatedPaths(
               [

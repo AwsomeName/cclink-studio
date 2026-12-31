@@ -1,0 +1,205 @@
+.page-audio-button {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--titlebar-accent);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.page-audio-button.muted {
+  color: var(--text-secondary);
+}
+
+/* 标签内图标有统一着色，喇叭保留自己的发声与静音颜色。 */
+.tab .page-audio-button.page-audio-button svg {
+  color: inherit;
+  opacity: 1;
+}
+
+.page-audio-button:hover,
+.page-audio-button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--titlebar-accent) 24%, transparent);
+}
+
+.page-audio-button:focus-visible,
+.page-audio-open:focus-visible,
+.page-audio-mute-all:focus-visible {
+  outline: 2px solid var(--titlebar-accent);
+  outline-offset: -1px;
+}
+
+/* 固定标签只有网站图标，喇叭放在右下角，不替换图标。 */
+.tab.pinned .page-audio-button {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  border-radius: 50%;
+  background: var(--bg-secondary);
+}
+
+/* 喇叭与项目按钮并列，避免按钮嵌套；用留白放进同一标签内。 */
+.project-strip-item.has-audio {
+  padding-right: 32px;
+}
+
+.project-strip-item.project-strip-space.has-audio {
+  padding-right: 28px;
+}
+
+.project-audio-button {
+  align-self: center;
+  margin-left: -28px;
+  margin-right: 6px;
+  background: color-mix(in srgb, var(--titlebar-accent) 14%, transparent);
+}
+
+.project-strip-spaces .project-audio-button {
+  margin-left: -26px;
+  margin-right: 4px;
+}
+
+.project-strip-remote-item .project-strip-item.has-audio {
+  padding-right: 50px;
+}
+
+.project-strip-remote-item .project-audio-button {
+  position: absolute;
+  top: 50%;
+  right: 28px;
+  margin: 0;
+  transform: translateY(-50%);
+}
+
+.project-audio-button.muted {
+  background: transparent;
+}
+
+.project-audio-button .page-audio-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--titlebar-accent);
+  color: var(--bg-primary);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 12px;
+}
+
+.page-audio-summary {
+  flex: 0 0 auto;
+  align-self: center;
+  width: auto;
+  height: 26px;
+  padding: 0 7px;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-audio-popover {
+  width: 310px;
+  max-height: min(420px, calc(100vh - 60px));
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-elevated);
+  color: var(--text-primary);
+}
+
+.page-audio-popover section + section {
+  margin-top: 6px;
+  border-top: 1px solid var(--border-color);
+}
+
+.page-audio-popover header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.page-audio-popover header span,
+.page-audio-open small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.page-audio-row {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+  border-radius: 5px;
+}
+
+.page-audio-row:hover {
+  background: var(--bg-hover);
+}
+
+.page-audio-row .page-audio-button {
+  flex-basis: 24px;
+  width: 24px;
+  height: 24px;
+}
+
+.page-audio-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.page-audio-open > span:last-child {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-audio-open > span:last-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.page-audio-mute-all {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  cursor: pointer;
+}

@@ -669,6 +669,21 @@ export function buildSessionDetail(summary: AgentSessionSummary | null): AgentSe
   }
 }
 
+export function dataSourceCandidate(source: DataSourceConfig) {
+  return createResourceCandidate({
+    id: `data-source:${source.id}`,
+    kind: 'data-source',
+    label: source.name,
+    detail: source.defaultCollection ? `${source.type} · ${source.defaultCollection}` : source.type,
+    source: 'data-source',
+    ref: {
+      type: 'data-source',
+      sourceId: source.id,
+      collection: source.defaultCollection,
+    },
+  })
+}
+
 export function buildResourceCandidates({
   tabScope,
   activeWorkspaceRef,
@@ -737,24 +752,7 @@ export function buildResourceCandidates({
     )
   }
 
-  for (const source of dataSources) {
-    candidates.push(
-      createResourceCandidate({
-        id: `data-source:${source.id}`,
-        kind: 'data-source',
-        label: source.name,
-        detail: source.defaultCollection
-          ? `${source.type} · ${source.defaultCollection}`
-          : `${source.type} · ${source.endpoint}`,
-        source: 'data-source',
-        ref: {
-          type: 'data-source',
-          sourceId: source.id,
-          collection: source.defaultCollection,
-        },
-      }),
-    )
-  }
+  for (const source of dataSources) candidates.push(dataSourceCandidate(source))
 
   for (const savedQuery of savedQueries) {
     candidates.push(

@@ -197,7 +197,9 @@ export function ProjectSyncStatus({ path }: { path: string }): React.ReactElemen
  * 第一次打开项目时首页顶部的“这个项目要同步吗？”（效果稿 ② / ⑤）。不弹窗、不挡住其他区域；
  * 选“暂不同步”记在本机，选同步则带着选择进入项目设置 › 同步看会上传什么。
  */
-export function ProjectSyncChoiceBanner(): React.ReactElement | null {
+export function ProjectSyncChoiceBanner({
+  drawer,
+}: { drawer?: { expanded: boolean; toggle(): void } } = {}): React.ReactElement | null {
   const path = useProjectSyncPath()
   const state = useProjectSync(path)
   const [choice, setChoice] = useState<ProjectSyncSetupChoice>(() => ({
@@ -221,15 +223,35 @@ export function ProjectSyncChoiceBanner(): React.ReactElement | null {
     setError('')
     try {
       await deferProjectSync(path)
+      if (drawer?.expanded) drawer.toggle()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
   }
+  const strip = drawer && (
+    <div className="company-actions">
+      <strong>公司空间尚未开启跨设备同步</strong>
+      <button aria-expanded={drawer.expanded} onClick={drawer.toggle}>
+        {drawer.expanded ? '收起' : '设置同步'}
+      </button>
+      <button disabled={busy} onClick={() => void defer()}>
+        暂不同步
+      </button>
+    </div>
+  )
+  if (drawer && !drawer.expanded)
+    return (
+      <section className="project-sync-choice-banner">
+        {strip}
+        {(error || state.error) && <p role="alert">{error || state.error}</p>}
+      </section>
+    )
   if (state.preview?.gitManaged)
     return (
       <section className="project-sync-choice-banner" aria-label="这个项目要同步吗">
+        {strip}
         <h2>这个项目用过手动 Git 备份，要改为自动同步吗？</h2>
         <AdoptBackupOffer path={path} onDecline={busy ? undefined : () => void defer()} />
         {error && <p role="alert">{error}</p>}
@@ -244,7 +266,7 @@ export function ProjectSyncChoiceBanner(): React.ReactElement | null {
   }
   return (
     <section className="project-sync-choice-banner" aria-label="这个项目要同步吗">
-      <h2>这个项目要同步吗？</h2>
+      {strip ?? <h2>这个项目要同步吗？</h2>}
       <DiarySyncChoice
         value={choice}
         onChange={setChoice}

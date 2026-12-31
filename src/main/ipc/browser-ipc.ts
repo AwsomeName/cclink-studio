@@ -253,6 +253,11 @@ export function registerBrowserIpc(
     browserManager.setFitWidth(tabId)
   })
 
+  handle(browserIpcContracts.listAudioTabs, () => browserManager.listAudioTabs())
+  handle(browserIpcContracts.setTabMuted, (_event, tabId, muted) =>
+    browserManager.setTabMuted(tabId, muted),
+  )
+
   // ─── 设备模式（桌面 / 移动）───
   handle(browserIpcContracts.setDeviceMode, (_event, tabId, mode) => {
     browserManager.setDeviceMode(tabId, mode)

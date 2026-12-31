@@ -1199,7 +1199,7 @@ it('routes real journal shortcuts only to the shown editor when rules remain mou
     const button = host.querySelector<HTMLButtonElement>(
       '.markdown-selection-toolbar button:last-child',
     )!
-    expect(button.textContent).toContain('添加到会话')
+    expect(button.textContent).toContain('发送到会话')
     await act(async () => button.click())
     await vi.waitFor(() =>
       expect(

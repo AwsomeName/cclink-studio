@@ -723,7 +723,7 @@ async function checkImages() {
   await page.mouse.up()
   await page
     .locator('.markdown-selection-toolbar')
-    .getByRole('button', { name: /添加到会话|发给会话/ })
+    .getByRole('button', { name: /发送到会话|发给会话/ })
     .click()
   const strip = page.getByLabel('本条消息的待发送附件')
   await strip.waitFor({ timeout: 20_000 })

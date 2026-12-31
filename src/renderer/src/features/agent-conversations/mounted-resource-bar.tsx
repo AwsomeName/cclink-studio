@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElemen
 import type { AgentSkillSummary } from '@shared/agent-skill'
 import type { AgentMountedResource, AgentMountedResourceKind, AgentMountedSkill } from '../../types'
 import {
+  IconPin,
   IconClose,
   IconDatabase,
   IconFile,
@@ -21,6 +22,7 @@ export interface MountedResourceBarProps {
   skills?: AgentMountedSkill[]
   availableSkills?: AgentSkillSummary[]
   onRemoveSkill?: (skill: AgentMountedSkill) => void
+  emptyLabel?: string
   unavailableReason?: string
   onOpenResourceMenu?: () => void
 }
@@ -85,6 +87,7 @@ export function MountedResourceBar({
   skills = [],
   availableSkills = [],
   onRemoveSkill,
+  emptyLabel,
   unavailableReason,
   onOpenResourceMenu,
 }: MountedResourceBarProps): ReactElement {
@@ -97,6 +100,7 @@ export function MountedResourceBar({
     <CompactResourceSkillCluster
       resources={resources}
       operatedId={operatedId}
+      emptyLabel={emptyLabel}
       unavailableReason={unavailableReason}
       onRemove={onRemove}
       onOpen={onOpen}
@@ -110,6 +114,7 @@ export function MountedResourceBar({
 
 function CompactResourceSkillCluster({
   resources,
+  emptyLabel,
   unavailableReason,
   operatedId,
   onRemove,
@@ -124,6 +129,7 @@ function CompactResourceSkillCluster({
   skills: AgentMountedSkill[]
   availableSkills: AgentSkillSummary[]
   onRemoveSkill?: (skill: AgentMountedSkill) => void
+  emptyLabel?: string
   unavailableReason?: string
   onOpenResourceMenu?: () => void
 }): ReactElement {
@@ -170,16 +176,16 @@ function CompactResourceSkillCluster({
         <button
           type="button"
           className="agent-resource-empty-trigger"
-          title={unavailableReason ?? '输入 @ 或点击此处挂载文件、Tab 或任务资源'}
+          title={unavailableReason ?? '挂载到会话（每条消息都带）'}
           onClick={onOpenResourceMenu}
         >
           {!unavailableReason && (
             <span className="agent-resource-at-glyph" aria-hidden="true">
-              @
+              <IconPin size={14} />
             </span>
           )}
           <span className="agent-resource-empty-text">
-            {unavailableReason ?? '挂载文件、Tab 或任务资源'}
+            {unavailableReason ?? emptyLabel ?? '挂载文件、目录或标签（每条消息都带）'}
           </span>
         </button>
       </div>
@@ -204,11 +210,11 @@ function CompactResourceSkillCluster({
         ref={atBtnRef}
         type="button"
         className="agent-resource-at-btn"
-        title="添加资源（@）"
-        aria-label="添加资源"
+        title="挂载到会话（每条消息都带）"
+        aria-label="挂载资源到会话"
         onClick={onOpenResourceMenu}
       >
-        @
+        <IconPin size={14} />
       </button>
       {resources.map((resource, index) => {
         const formatted = formatCompactResourceChip(resource)

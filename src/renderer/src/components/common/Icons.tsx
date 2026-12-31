@@ -1056,6 +1056,31 @@ export function IconClose(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 网页发声 / 已静音；与底栏朗读共用线条风格，含义由提示文字区分。 */
+export function IconPageAudio({ muted, ...p }: IconProps & { muted: boolean }): React.ReactElement {
+  return I(
+    { ...defaults, ...p },
+    <>
+      <path
+        d="M2.4 6.2h2.3L8 3.4v9.2L4.7 9.8H2.4V6.2Z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+      <path
+        d={
+          muted
+            ? 'M10.2 6.2l3.6 3.6M13.8 6.2l-3.6 3.6'
+            : 'M10.3 5.8a3.2 3.2 0 0 1 0 4.4M12.1 4.1a5.5 5.5 0 0 1 0 7.8'
+        }
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </>,
+  )
+}
+
 /** 加号 (+) */
 export function IconPlus(p: IconProps = defaults): React.ReactElement {
   return I(

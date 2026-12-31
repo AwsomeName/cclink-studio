@@ -3,6 +3,7 @@ import { getWorkspaceStateKey, getWorkspaceStateOwnerKey } from '../../utils/wor
 import { patchBackgroundBrowser } from '../../utils/workbench-browser-state'
 import { useEffect } from 'react'
 import { useBrowserStore } from '../../stores/browser-store'
+import { connectBrowserAudio } from '../../features/browser-audio/browser-audio-store'
 import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
 
 /** 将主进程浏览器事件分发到 per-tab browser store。 */
@@ -49,7 +50,9 @@ export function useBrowserEvents(): void {
         })
       }
     })
+    const offAudio = connectBrowserAudio()
     return () => {
+      offAudio()
       offUrlChanged()
       offPageMetaChanged()
       offViewStateChanged()

@@ -99,6 +99,7 @@
 - [我的空间 · 记忆](personal-memory-2026-12-23/README.md) · 2026-12-23 · [目录](personal-memory-2026-12-23/)
 - [Studio 全局搜索交互原型](global-search-2026-12-23/README.md) · 2026-12-23 · [目录](global-search-2026-12-23/)
 - [在 Studio 粘贴 Finder 文件](finder-paste-2026-12-23/README.md) · 2026-12-23 · [目录](finder-paste-2026-12-23/)
+- [发声标签页与项目小喇叭](audible-tabs-2026-12-31/README.md) · 2026-12-31 · [目录](audible-tabs-2026-12-31/)
 - [切换项目后，Agent 继续在原项目开网页](background-project-browser-2026-12-23/README.md) · 2026-12-23 · [目录](background-project-browser-2026-12-23/)
 - [联网搜索服务与搜索策略](web-search-providers-2026-12-22/README.md) · 2026-12-22 · [目录](web-search-providers-2026-12-22/)
 - [更新时停止指定任务并重启](update-active-tasks-2026-12-22/README.md) · 2026-12-22 · [目录](update-active-tasks-2026-12-22/)

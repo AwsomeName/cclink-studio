@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, readFile, writeFile, readdir, rm } from 'node
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { makeHome as isolatedHome } from './diary-acceptance-lib.mjs'
+import { openCapabilityList, selectCapability } from './sidebar-entry-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const makeHome = (dir, name) => isolatedHome(dir, name, { browserAutomationMode: 'legacy-cdp' })
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-project-hub-')))
@@ -62,9 +63,15 @@ try {
   let hub = await open()
   await session.pickDirectory(source)
   await hub.getByText('选择汇总目录').click()
-  const sync = () => session.page.locator('.hub-tools button[aria-label="同步"]')
+  const syncOption = async () =>
+    (await openCapabilityList(session.page)).getByRole('option', { name: '同步', exact: true })
+  const closeCapabilities = async () => {
+    await session.page.keyboard.press('Escape')
+    await session.page.getByRole('listbox', { name: '常驻能力列表' }).waitFor({ state: 'detached' })
+  }
   await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
-  assert.ok(await sync().isDisabled())
+  assert.ok(await (await syncOption()).isDisabled())
+  await closeCapabilities()
   const click = async (name) => hub.getByRole('button', { name, exact: true }).click()
   const card = () => hub.locator('.hub-card')
   const select = async (text) =>
@@ -533,13 +540,14 @@ try {
       globalThis.resumeSync = resolve
     })
   })
-  await sync().press('Enter')
+  await (await syncOption()).press('Enter')
   try {
-    await sync().filter({ hasText: '同步中' }).waitFor()
-    assert.ok(await sync().isDisabled())
+    const syncing = await syncOption()
+    await syncing.filter({ hasText: '正在同步' }).waitFor()
+    assert.ok(await syncing.isDisabled())
     assert.ok(await hub.getByRole('button', { name: '刷新', exact: true }).isDisabled())
-    assert.ok(await session.page.locator('.hub-nav button[aria-label="刷新项目"]').isDisabled())
-    await sync().evaluate((button) => button.click())
+    await syncing.evaluate((button) => button.click())
+    await closeCapabilities()
   } finally {
     await session.app.evaluate(() => {
       globalThis.resumeSync()
@@ -557,7 +565,7 @@ try {
   await session.app.evaluate(() => {
     globalThis.hubOffline = false
   })
-  await sync().click()
+  await selectCapability(session.page, '同步')
   await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
   assert.doesNotMatch(await hub.locator('footer').innerText(), /查看离线原因/)
   assert.equal(await hub.getByRole('alert').count(), 0)
@@ -636,7 +644,7 @@ try {
       const snapshot = async () =>
         JSON.parse(await readFile(join(session.profile, 'project-board-cache.json'), 'utf8'))
       const a = await snapshot()
-      await sync().click()
+      await selectCapability(session.page, '同步')
       await hub
         .locator('.hub-toolbar button[aria-label="刷新"]:enabled')
         .waitFor({ timeout: 70000 })
@@ -720,13 +728,13 @@ try {
       await click('在仓库中定位')
       await sidebar.getByRole('tree').locator('[aria-selected=true]').waitFor()
       await capture('tree')
-      await sidebar.getByRole('button', { name: '搜索', exact: true }).click()
+      await selectCapability(session.page, '搜索')
       await sidebar.getByPlaceholder('搜索文件名和正文').fill('项目管理')
       await sidebar.locator('.search-panel-results button').first().waitFor()
       await capture('search')
-      await sidebar.getByRole('button', { name: '搜索', exact: true }).click()
       await click('项目看板')
       await click('项目看板')
+      await selectCapability(session.page, '默认能力')
       await hub.getByRole('searchbox').fill('')
 
       await click('统计口径')

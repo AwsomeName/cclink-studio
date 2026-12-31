@@ -246,6 +246,47 @@ describe('BrowserManager popup adoption', () => {
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
 
+  it('reports a background project page that plays sound and keeps its mute across silence', async () => {
+    vi.useFakeTimers()
+    try {
+      const { manager, source } = await createSource()
+      const setAudioMuted = vi.fn()
+      Object.assign(source, { setAudioMuted })
+      manager.reconcileViews({ workspaceKey: '/workspace/b', views: [], activeTabId: null })
+      source.emit('audio-state-changed', { audible: true })
+      vi.advanceTimersByTime(400)
+      expect(electronMocks.mainWebContents.send).toHaveBeenLastCalledWith(
+        browserIpcEvents.audioTabsChanged,
+        {
+          tabs: [
+            expect.objectContaining({
+              tabId: 'source-tab',
+              workspaceKey: '/workspace/a',
+              playing: true,
+              muted: false,
+              detached: false,
+            }),
+          ],
+        },
+      )
+      expect(manager.setTabMuted('source-tab', true)).toBe(true)
+      expect(setAudioMuted).toHaveBeenCalledWith(true)
+      expect(manager.listAudioTabs()).toMatchObject([{ playing: true, muted: true }])
+      source.emit('audio-state-changed', { audible: false })
+      vi.advanceTimersByTime(2_000)
+      expect(manager.listAudioTabs()).toMatchObject([{ playing: false, muted: true }])
+      expect(manager.setTabMuted('missing', true)).toBe(false)
+      manager.destroyView('source-tab')
+      expect(electronMocks.mainWebContents.send).toHaveBeenLastCalledWith(
+        browserIpcEvents.audioTabsChanged,
+        { tabs: [] },
+      )
+      manager.destroy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not label a warm background project as the current project in CPU diagnostics', async () => {
     const { manager, source } = await createSource()
     Object.assign(source, { id: 27, getOSProcessId: () => 104 })

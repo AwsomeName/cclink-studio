@@ -1,3 +1,4 @@
+import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useCommandStore } from '../../stores/command-store'
@@ -18,6 +19,11 @@ type MenuRow = ResolvedContextMenuItem & {
   /** Set on a second-level row. */
   choice?: string
   back?: boolean
+}
+
+function MenuShortcut({ commandId }: { commandId: string }) {
+  const label = useCommandShortcutLabel(commandId)
+  return label ? <span className="context-menu-key">{label}</span> : null
 }
 
 export function ContextMenuHost(): React.ReactElement | null {
@@ -330,7 +336,8 @@ export function ContextMenuHost(): React.ReactElement | null {
         {items.map((item, index) => {
           const separator = previousGroup !== null && previousGroup !== item.contribution.group
           previousGroup = item.contribution.group
-          const RowIcon = rowAnchor && item.contribution.rowIcon
+          const RowIcon =
+            (!item.key && item.contribution.menuIcon) || (rowAnchor && item.contribution.rowIcon)
           const rowRename = rowAnchor?.beginRename && item.contribution.inlineInput
           const editing = editingContributionId === item.contribution.id
           return (
@@ -387,10 +394,14 @@ export function ContextMenuHost(): React.ReactElement | null {
                   )}
                   <span className="context-menu-label">
                     <span>{item.label}</span>
+                    {item.enabled && !item.key && item.contribution.hint && (
+                      <span className="context-menu-hint">{item.contribution.hint}</span>
+                    )}
                     {!item.enabled && item.disabledReason && (
                       <span className="context-menu-disabled-reason">{item.disabledReason}</span>
                     )}
                   </span>
+                  {item.contribution.showShortcut && <MenuShortcut commandId={item.commandId} />}
                   {rowRename && <span className="context-menu-key">F2</span>}
                 </button>
               )}

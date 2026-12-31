@@ -39,13 +39,21 @@ export function RollupChanges({
             {e.plan?.state === 'filled' && <p className="ru-plan">计划已填入：{e.plan.text}</p>}
             {e.plan && e.plan.state !== 'filled' && (
               <div className="ru-plan suggested">
-                <span>计划建议（你的计划没有改）</span>
-                <p>{e.plan.text}</p>
+                <span>
+                  {e.section ? e.title + '建议（原文未改）' : '计划建议（你的计划没有改）'}
+                </span>
+                <p style={{ whiteSpace: 'pre-wrap' }}>{e.plan.text}</p>
                 <button
                   disabled={r.busy || e.plan.state === 'adopted'}
                   onClick={() => r.adoptPlan(e.id)}
                 >
-                  {e.plan.state === 'adopted' ? '已加入计划' : '加入计划'}
+                  {e.section
+                    ? e.plan.state === 'adopted'
+                      ? '已采用'
+                      : '采用建议'
+                    : e.plan.state === 'adopted'
+                      ? '已加入计划'
+                      : '加入计划'}
                 </button>
               </div>
             )}

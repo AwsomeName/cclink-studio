@@ -11,6 +11,7 @@ import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { RestartResume, ResumeAttempt } from '../session-delegation/restart-resume'
+import { localOwnership } from '../session-delegation/local'
 import type { AgentBridge } from '../agent/agent-bridge'
 import { AgentMessageImageStore } from '../agent/agent-message-image-store'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
@@ -160,7 +161,10 @@ function normalizeContinuity(value: unknown): AgentConversationContinuity | unde
 }
 
 async function bindTrustedConversationWorkspace(
-  deps: Pick<AgentIpcDeps, 'getActiveLocalWorkspace' | 'resolveLocalWorkspace'>,
+  deps: Pick<
+    AgentIpcDeps,
+    'getActiveLocalWorkspace' | 'resolveLocalWorkspace' | 'getAgentRuntimeStateStore'
+  >,
   bindings: Map<string, WorkspaceRef>,
   conversationId: string,
   requested: WorkspaceRef | undefined,
@@ -215,7 +219,10 @@ async function bindTrustedConversationWorkspace(
   const committedPath = committedBinding?.kind === 'local' ? committedBinding.path : null
   if (committedPath) {
     const bound = await deps.resolveLocalWorkspace(committedPath)
-    if (!bound.valid || bound.workspacePath !== candidate.workspacePath) {
+    // The project was renamed while Studio was running and its ownership has already followed.
+    const state = bound.valid ? null : deps.getAgentRuntimeStateStore?.()
+    const relocated = !!state && localOwnership(state, conversationId, candidate.workspacePath)
+    if (!relocated && bound.workspacePath !== candidate.workspacePath) {
       throw new Error('当前 Agent 会话已绑定其他本地工作空间')
     }
   } else if (committedBinding) {

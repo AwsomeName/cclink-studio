@@ -6,11 +6,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import type { CclinkRealtimeEvent } from '@shared/ipc/cclink'
-import { remoteWorkspaceRef } from '@shared/workspace-ref'
+import { createEditorContextCommands } from '../context-actions/domains/editor-context-actions'
+import { SEND_SELECTION_COMMAND_ID } from '../context-actions/editor-context-surface'
+import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { withMessageParts } from '@shared/message-parts'
+import { parseMessageParts, withMessageParts } from '@shared/message-parts'
 import { EDIT_PAUSE } from '../agent-conversations/conversation-queue'
 import { installRemoteMessageQueue } from './remote-message-queue'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
@@ -112,6 +114,34 @@ afterEach(() => {
 })
 
 describe('remote conversation message queue', () => {
+  it('edits and sends a conversation selection without losing the snapshot', async () => {
+    useCclinkStore.setState({ selectedSessionId: 'session-1' })
+    const command = createEditorContextCommands().find(
+      (item) => item.id === SEND_SELECTION_COMMAND_ID,
+    )!
+    await command.action({
+      source: 'context-menu',
+      target: {
+        kind: 'conversation-selection',
+        text: '回复原文',
+        assistant: true,
+        workspaceKey: workspaceRefKey(ref),
+      },
+    })
+    const draft = store().remoteAgentDrafts[key]
+    expect(parseMessageParts(draft).refs[0].ref.sourceSnapshot).toBe('回复原文')
+    store().pauseRemoteMessageQueue(key, 'paused')
+    expect(enqueue(draft)).toBe(true)
+    expect(store().editRemoteQueuedMessage(key, queue().items[0].id)).toBe(true)
+    expect(store().remoteAgentDrafts[key]).toBe(draft)
+    expect(submit(draft)).toBe(true)
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ ref, content: draft }),
+    )
+  })
   it('isolates the same remote ids after a directory rebind, including the pending composer', async () => {
     const next = { ...ref, path: '/new' }
     const nextKey = remoteAgentComposerKey(next, 'session-1')

@@ -1,3 +1,4 @@
+import { adviceSections, validAdvice } from './rollup-sections'
 import { rollupObject } from './rollup-json'
 import { z } from 'zod'
 import type { InsertBlock } from '../../shared/project-rollup'
@@ -16,7 +17,14 @@ const entry = z
   })
   .strict()
 const response = z
-  .object({ entries: z.array(entry).max(8), skip: z.string().trim().max(200).nullish() })
+  .object({
+    suggestions: z
+      .array(z.object({ key: z.string(), text: z.string().trim().min(1).max(2400) }).strict())
+      .max(6)
+      .nullish(),
+    entries: z.array(entry).max(8),
+    skip: z.string().trim().max(200).nullish(),
+  })
   .strict()
   .refine((v) => v.entries.length || v.skip)
 
@@ -29,6 +37,7 @@ const instructions = [
   '4. text 用一到两句话写最重要的变化，有卡点再加一句，合计不超过 100 字。负责人只想知道现在能做什么、卡在哪里。不罗列改动，不写测试和检查结果、文件数、行数、提交号、文件路径、接口名和内部编号。区分已提交、未提交、已发布和已验收，不编造。',
   '5. plan 只取汇报里明确写出的下一步，只留最要紧的一件，不超过 40 字。没有就填 null。',
   '6. 汇报没有实质进展时，例如只说未见新提交或只列出改动文件，entries 返回空数组，skip 用一句话说明原因。',
+  '若有 sections，可另返回顶层 suggestions:[{"key":"对应段落 key","text":"完整替换段落或清单"}]。按规则评估开发计划、总体判断和本周重点，保留仍有效的其他内容和原列表格式，仅对本汇报有依据的变化给建议，区分经营影响、风险与决策。建议不替代 entries 的进展和下一步，禁止插入标题、链接、图片或 HTML。',
   '7. rules 决定口径和过滤范围。text 不带日期前缀、来源标记、表格、链接和图片，这些由程序添加，优先于规则文件中的格式描述。',
 ].join('\n')
 
@@ -61,6 +70,7 @@ export function synthesis(
   // One sensitive row must not stop every project. It is withheld and cannot be chosen.
   const items = targets(document, nodes).filter((i) => !hasActualDocumentSecret(i.title))
   const groups = groupTitles(document).filter((g) => !hasActualDocumentSecret(g))
+  const sections = adviceSections(document).slice(0, 12)
   const only = fallbackGroup(document)
   const prompt =
     instructions +
@@ -68,6 +78,7 @@ export function synthesis(
     JSON.stringify({
       rules,
       groups,
+      sections: sections.map(({ key, title, group, body }) => ({ key, title, group, body })),
       items: items.map(({ key, title, group, progress, plan, projects }) => ({
         key,
         title,
@@ -90,10 +101,19 @@ export function synthesis(
   function parse(text: string): Synthesis {
     const result = response.parse(rollupObject(text))
     if (hasActualDocumentSecret(JSON.stringify(result))) throw Error('整理结果含敏感信息')
+    const suggestions = (result.suggestions ?? []).map(({ key, text }) => {
+      const s = sections.find((x) => x.key === key)
+      if (!s || !validAdvice(text, s.list) || hasActualDocumentSecret(text))
+        throw Error('段落建议无效')
+      return { key, digest: s.digest, title: s.title, text }
+    })
+    if (new Set(suggestions.map((s) => s.key)).size !== suggestions.length)
+      throw Error('段落建议重复')
     const all = result.entries.map((e, n): InsertBlock => {
       const progress = clean(e.text)
       const plan = clean(e.plan ?? '')
       const title = clean(e.title ?? '') || projectId
+      if (Array.from(progress).length > 100) throw Error('进展需精简至 100 字以内')
       if (!progress || hasActualDocumentSecret(progress) || hasActualDocumentSecret(plan))
         throw Error('整理结果无效')
       const item = items.find((i) => i.key === e.target)
@@ -115,6 +135,8 @@ export function synthesis(
             : { kind: 'unclassified' },
       }
     })
+    const first = all.find((b) => b.target.kind !== 'unclassified') ?? all[0]
+    if (first && suggestions.length) first.suggestions = suggestions
     return {
       blocks: all.filter((b) => b.target.kind !== 'unclassified'),
       undecided: all.filter((b) => b.target.kind === 'unclassified'),

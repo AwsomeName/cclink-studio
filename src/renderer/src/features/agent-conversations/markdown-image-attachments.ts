@@ -1,10 +1,15 @@
+import { parseMessageParts } from '@shared/message-parts'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import { supportsAgentImages } from '@shared/agent-runtime'
 import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
 import { replaceMarkdownSizedImages } from '@shared/markdown-sized-image'
 import { useAgentStore } from '../../stores/agent-store'
 import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
-import { importAgentImageFiles } from './image-attachments'
+import { importAgentImageFiles, MAX_AGENT_IMAGES } from './image-attachments'
 import { startImageImport } from './image-import-jobs'
 
 const IMAGE_REFERENCE = /!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"(?:[^"\\]|\\.)*")?\s*\)/g
@@ -74,6 +79,7 @@ function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
  */
 export async function attachMarkdownImages(input: {
   conversationId: string
+  referenceId?: string
   markdown: string
   documentPath: string
   workspaceRoot: string | null
@@ -97,33 +103,53 @@ export async function attachMarkdownImages(input: {
       unavailable: '当前运行时不支持图片',
     }
   }
-  const { conversationId } = input
+  const { conversationId, referenceId } = input
+  const workspace = captureActiveWorkspaceTarget()
+  const live = () => {
+    const state = useAgentStore.getState()
+    const chat = state.conversations[conversationId]
+    return (
+      chat &&
+      !chat.archivedAt &&
+      isWorkspaceTargetCurrent(workspace) &&
+      (!referenceId ||
+        (state.activeConversationId === conversationId &&
+          parseMessageParts(chat.input).refs.some((r) => r.id === referenceId)))
+    )
+  }
   // Reserve the draft before the first file read. Report only bytes accepted by its store.
   result.attached = await startImageImport(
     `local:${conversationId}`,
     [],
     () => useAgentStore.getState().conversations[conversationId]?.pendingImages ?? [],
     (images) => {
-      if (useAgentStore.getState().conversations[conversationId])
-        useAgentStore.getState().addPendingImages(images, conversationId)
+      if (live()) useAgentStore.getState().addPendingImages(images, conversationId, referenceId)
     },
     async (_, slots, options) => {
       const files: File[] = []
+      // Even at capacity, an existing picture can belong to a second reference.
+      // Compare its prepared bytes before sharing. Bound the work to one image batch.
+      const attached = useAgentStore.getState().conversations[conversationId]?.pendingImages ?? []
+      let remaining = slots ?? 0
+      const names = new Set(attached.map((image) => image.name))
       for (const path of plan.local) {
         options?.signal?.throwIfAborted()
-        if (files.length >= (slots ?? 0)) break
+        if (files.length >= MAX_AGENT_IMAGES) break
+        const name = path.split('/').pop() ?? 'image'
+        if (!remaining && !names.has(name)) continue
         try {
           const { size } = await window.cclinkStudio.fs.stat(path)
           if (size <= 0 || size > MAX_AGENT_SOURCE_IMAGE_BYTES) continue
           const rendered = await window.cclinkStudio.fs.renderFile(path)
           if (rendered.kind !== 'image') continue
-          const name = path.split('/').pop() ?? 'image'
+          if (!names.delete(name)) remaining--
           files.push(new File([base64ToBytes(rendered.content)], name, { type: rendered.mimeType }))
         } catch {
           // Unreadable files remain references in the Markdown.
         }
       }
-      return importAgentImageFiles(files, slots, options)
+      const result = await importAgentImageFiles(files, files.length, options)
+      return live() ? result : { attachments: [], errors: [] }
     },
   )
   result.pathOnly += plan.local.length - result.attached

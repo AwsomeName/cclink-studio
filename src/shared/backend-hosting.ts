@@ -1,7 +1,13 @@
 export type LocalService = 'managed' | 'registered' | 'checklist' | 'tasks'
 export type HostingTarget =
   | { platform: 'cloudflare'; id?: string; add?: boolean }
-  | { platform: 'local-service'; service?: LocalService; id?: string; add?: boolean }
+  | {
+      platform: 'local-service'
+      product?: true
+      service?: LocalService
+      id?: string
+      add?: boolean
+    }
   | { platform: 'add' }
   | { platform: 'google-cloud-run' }
 
@@ -57,3 +63,7 @@ export const backendPlatforms = {
     actions: [],
   },
 } as const satisfies Record<BackendPlatform, BackendPlatformDescriptor>
+
+export function companyProductId(target?: { platform: string; product?: boolean; id?: string }) {
+  return target?.platform === 'local-service' && target.product ? target.id : undefined
+}

@@ -8,6 +8,7 @@ import { submissionPreview } from '../agent-conversations/conversation-submissio
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
+import { cclinkTerminalTarget } from './terminal-target'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
 import { useEffect, useMemo, useRef } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
@@ -255,30 +256,16 @@ export function RemoteAgentController({
     (!sessionId || Boolean(activeSession))
   const mounted = useCclinkStore((s) => s.remoteTerminalMounts?.[remoteWorkspaceKey]) ?? []
   const terminals = useRemoteTerminalMounts({
-    workspaceRef,
-    endpointName: remoteStatus?.endpointName || workspaceRef.endpointId,
-    scopeKey: remoteWorkspaceKey,
-    conversationId: activeSessionId,
+    ...cclinkTerminalTarget(
+      workspaceRef,
+      activeSessionId,
+      remoteWorkspaceKey,
+      agentAvailable,
+      () => isWorkspaceTargetCurrent(workspaceTarget) && currentComposer(),
+    ),
     mounted,
-    updateMounts: (change) =>
-      useCclinkStore.setState((state) => ({
-        remoteTerminalMounts: {
-          ...state.remoteTerminalMounts,
-          [remoteWorkspaceKey]: change(state.remoteTerminalMounts[remoteWorkspaceKey] ?? []),
-        },
-      })),
     draft,
-    getDraft: () => useCclinkStore.getState().remoteAgentDrafts[remoteWorkspaceKey] ?? '',
     setDraft: (text) => setRemoteAgentDraft(remoteWorkspaceKey, text),
-    unavailable: !agentAvailable
-      ? '设备离线，重连后再挂载'
-      : remoteStatus?.capabilities.shell?.terminalRead === true
-        ? undefined
-        : '设备不支持读取终端，请升级远程 Agent 或手动分享选区',
-    canMount: () => isWorkspaceTargetCurrent(workspaceTarget) && currentComposer(),
-    canCommit: () => !useCclinkStore.getState().remoteMessageQueues[remoteWorkspaceKey]?.dispatchId,
-    limit: 8,
-    confirmsRevoke: true,
     inputRef,
   })
   const imageInputAvailable = agentAvailable && remoteStatus?.capabilities.agent.imageInput === true

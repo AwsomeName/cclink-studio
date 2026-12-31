@@ -16,7 +16,12 @@ import { useTabStore } from '../../stores/tab-store'
 import {
   getActiveEditorSurface,
   getFocusedEditorSurface,
+  SEND_SELECTION_COMMAND_ID,
 } from '../context-actions/editor-context-surface'
+import {
+  readTextSelection,
+  resolveConversationSelection,
+} from '../context-actions/conversation-selection'
 import { terminalContextTarget } from '../context-actions/terminal-context-surface'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { isElementShown } from '../markdown/markdown-navigation'
@@ -191,6 +196,10 @@ export function isCommandBlockedBySettings(commandId: string, scope?: ShortcutSc
   return (
     (page === 'settings' || page === 'memory') &&
     scope !== 'agent' &&
+    !(
+      commandId === SEND_SELECTION_COMMAND_ID &&
+      readTextSelection()?.kind === 'conversation-selection'
+    ) &&
     !SETTINGS_PAGE_COMMANDS.has(commandId)
   )
 }
@@ -287,6 +296,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
   const commands = useCommandStore((state) => state.commands)
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const overrides = useResolvedOverrides()
+  const terminalOverride = overrides.some((o) => o.commandId === 'terminal.sendSelectionToAgent')
   const bindings = useMemo(
     () => resolveEffectiveKeybindings(commands, overrides),
     [commands, overrides],
@@ -460,10 +470,23 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       if (!chord) return
       const chordId = keyChordId(chord)
       const editing = isTextEditingTarget(event.target)
+      const scopes = activeShortcutScopes(event.target)
+      // A browser Tab can remain active while a reply is selected in the side panel.
+      if (
+        scopes.has('browser') &&
+        event.target === document.body &&
+        bindings.some(
+          (b) => b.commandId === SEND_SELECTION_COMMAND_ID && keyChordId(b.chord) === chordId,
+        ) &&
+        readTextSelection()?.kind === 'conversation-selection'
+      ) {
+        scopes.delete('browser')
+        scopes.add('interface')
+      }
       const binding = selectShortcutBinding(
         bindings,
         chordId,
-        activeShortcutScopes(event.target),
+        scopes,
         editing,
         isShortcutBindingAvailable,
       )
@@ -491,16 +514,33 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       ) {
         return
       }
+      let target: ContextTarget | undefined
+      if (
+        binding.commandId === SEND_SELECTION_COMMAND_ID ||
+        binding.commandId === 'terminal.sendSelectionToAgent'
+      ) {
+        const selection = resolveConversationSelection(event.target)
+        if (selection === undefined) return
+        if (
+          selection?.kind === 'terminal' &&
+          (!mac || (terminalOverride && binding.commandId === SEND_SELECTION_COMMAND_ID))
+        )
+          return
+        if (selection === null) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          useToastStore.getState().show('先选中要发送到会话的内容', 'info')
+          return
+        }
+        target = selection
+      } else if (binding.scope === 'agent') target = composerCommandTarget(event.target)
+      else if (binding.scope === 'terminal') {
+        const tab = useTabStore.getState().getActiveTab()
+        if (tab) target = terminalContextTarget(tab)
+      }
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
-      const tab = useTabStore.getState().getActiveTab()
-      const target =
-        binding.scope === 'agent'
-          ? composerCommandTarget(event.target)
-          : binding.scope === 'terminal' && tab
-            ? terminalContextTarget(tab)
-            : undefined
       if (binding.commandId === AGENT_FOLLOW_UP.supplement.id && !target) {
         useToastStore.getState().show('当前会话暂不支持补充当前任务，草稿已保留', 'warning')
         return
@@ -571,6 +611,6 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       window.removeEventListener('focusin', cancelHold)
       document.removeEventListener('visibilitychange', releaseAllKeys)
     }
-  }, [bindings, executeCommand])
+  }, [bindings, executeCommand, terminalOverride])
   return help
 }

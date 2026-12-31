@@ -11,6 +11,7 @@ import {
   useRemoteHomes,
 } from './remote-home'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { useToastStore } from '../../components/common/Toast'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openFileTreeNode } from '../../components/sidebar/FileTree'
@@ -26,12 +27,7 @@ import { useEditorStore } from '../../stores/editor-store'
 import { editStage } from '@shared/project-home-plan'
 import { PlanConflict } from '../project-home/PlanCard'
 import { usePlanDrafts } from '../project-home/plan-draft'
-import { handleAgentOpenSessionRequest } from '../agent-conversations/agent-session-open'
-import { revealAgentChatAndFocus } from '../agent-conversations/project-conversations'
-import {
-  useCodexHostSessionStore,
-  codexHostWorkspaceEntry,
-} from '../codexhost-workspace/codexhost-session-store'
+import { saveRemotePlan, stopWaiting, useRemotePlanSaves, viewRemoteSave } from './remote-plan'
 import { ProjectHome } from '../project-home/ProjectHome'
 import { HomeContents, HomeActions } from './HomeContents'
 import { NewHome } from './NewHome'
@@ -107,6 +103,7 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   const key = workspace.kind === 'remote' ? draftKey(workspace) : ''
   const remoteDraft = useRemoteHomes((s) => s.drafts[key])
   const pending = remoteDraft?.pending
+  const planSave = useRemotePlanSaves((s) => s.saves[key])
   const [source, setSource] = useState<string | null>()
   const [ruleText, setRuleText] = useState<string | null>()
   const [evidence, setEvidence] = useState<string[]>()
@@ -124,6 +121,13 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   const [legacy, setLegacy] = useState(false)
   const sequence = useRef(0)
   const justVerified = useRef(false)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const reload = useCallback(
     async (mode?: 'refresh' | { expected: string }) => {
       const manual = mode === 'refresh'
@@ -232,11 +236,10 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
         : undefined,
     [source, evidence],
   )
-  const recoveryBase = usePlanDrafts((s) =>
-    workspace.kind === 'local' && !v2?.home
-      ? s.drafts.find((d) => d.workspace === workspace.path)?.base
-      : undefined,
+  const recoveryDraft = usePlanDrafts((s) =>
+    v2?.home ? undefined : s.drafts.find((d) => d.workspace === (key || workspace.path)),
   )
+  const recoveryBase = recoveryDraft && (recoveryDraft.source ?? recoveryDraft.base)
   const recovery = useMemo(
     () => (recoveryBase ? readProjectHome(recoveryBase).home : undefined),
     [recoveryBase],
@@ -290,8 +293,31 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
       throw Error('项目已切换')
   }
   async function savePlan(base: string, content: string) {
-    if (workspace.kind !== 'local' || failed || !v2?.home) throw Error('请先重新读取首页')
+    if (failed || !v2?.home) throw Error('请先重新读取首页')
     checkWorkspace()
+    if (workspace.kind === 'remote') {
+      if (readProjectHome(content).home?.meta.project !== v2.home.meta.project)
+        throw Error('日期或首页格式无效')
+      try {
+        await saveRemotePlan(workspace, base, content)
+      } catch (e) {
+        if (!mounted.current)
+          useToastStore
+            .getState()
+            .show('开发计划未确认保存：' + (e instanceof Error ? e.message : ''), 'warning')
+        throw e
+      }
+      // Already verified against the remote file. Drop older reads still in flight.
+      sequence.current++
+      setSource(content)
+      // The user may have left meanwhile. Refresh whichever view of this project is open.
+      useWorkspaceStore.setState((s) =>
+        workspaceRefKey(s.activeWorkspaceRef) === workspaceRefKey(workspace)
+          ? { homeRevision: s.homeRevision + 1 }
+          : s,
+      )
+      return
+    }
     const path = workspace.path + '/' + studioHomeFile
     const snapshot = await window.cclinkStudio.fs.readTextDocument(path).catch(() => {
       throw new PlanConflict('无法核对首页原文，请检查文件或权限后刷新。')
@@ -322,31 +348,6 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
     if (!source) throw Error('请先重新读取首页')
     await savePlan(source, editStage(source, stage, { ...stage, date }))
   }
-  async function askRemote() {
-    if (workspace.kind !== 'remote' || workspace.transport !== 'codexhost') return
-    checkWorkspace()
-    const selected = codexHostWorkspaceEntry(
-      useCodexHostSessionStore.getState(),
-      workspace,
-    )?.selectedSessionId
-    const result = await handleAgentOpenSessionRequest({
-      workspaceKind: 'codexhost',
-      workspaceKey: workspaceRefKey(workspace)!,
-      requestId: crypto.randomUUID(),
-      sourceConversationId: selected ?? '',
-      focus: true,
-      send: false,
-      title: '更新开发计划',
-      prompt:
-        '请更新当前项目 STUDIO_HOME.md 中的「未来规划」，保留其他栏目和研发进度不变。具体修改如下：',
-    })
-    if (!result.ok) throw Error(result.message ?? '填写远端会话草稿失败')
-    checkWorkspace()
-    if (!result.focused) {
-      useCodexHostSessionStore.getState().select(workspace, null)
-      revealAgentChatAndFocus()
-    }
-  }
   if (!recovery && progress && (source == null || (!v2 && !doc?.stages.length)))
     return (
       <main className="studio-home">
@@ -367,18 +368,23 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
           <ProjectHome
             key={home.meta.project}
             doc={home}
-            savePlan={workspace.kind === 'local' ? savePlan : undefined}
+            savePlan={savePlan}
+            collect={workspace.kind === 'remote'}
+            draftScope={key || undefined}
+            saving={
+              workspace.kind === 'remote' && planSave
+                ? {
+                    message: planSave.message,
+                    view: planSave.session ? () => viewRemoteSave(workspace) : undefined,
+                    stop: () => stopWaiting(workspace),
+                  }
+                : undefined
+            }
             refresh={() => reload('refresh')}
             recoveryOnly={!!recovery}
             unavailable={
-              workspace.kind === 'local' && (failed || recovery)
+              (workspace.kind === 'local' && failed) || recovery
                 ? '首页已删除、读取失败或格式无效，当前显示上次读取的内容。请核对原文。'
-                : undefined
-            }
-            readOnlySource={workspace.kind === 'remote' ? '远程只读' : undefined}
-            askRemote={
-              workspace.kind === 'remote' && workspace.transport === 'codexhost'
-                ? askRemote
                 : undefined
             }
             ruleText={ruleText}

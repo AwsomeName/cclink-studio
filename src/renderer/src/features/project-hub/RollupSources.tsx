@@ -129,6 +129,27 @@ export function RollupSources({
             <h3>
               {current.projectId} · {current.reportDate}
             </h3>
+            {current.executions?.map((e) => (
+              <p key={e.number}>
+                第 {e.number} 份 · {e.date} ·{' '}
+                {e.engine
+                  ? handoffLabels[e.engine.slot] +
+                    (e.engine.model ? ' / ' + e.engine.model : '') +
+                    ' · ' +
+                    e.engine.ms +
+                    ' ms'
+                  : '未生成'}
+                {e.attempts
+                  .filter((a) => a.outcome !== 'used')
+                  .map((a) => (
+                    <small key={a.slot}>
+                      {' '}
+                      · {handoffLabels[a.slot]}{' '}
+                      {a.reason ?? (a.outcome === 'skipped' ? '已跳过' : '失败')}
+                    </small>
+                  ))}
+              </p>
+            ))}
             {current.reason && <p>{current.reason}</p>}
             {current.summary && <p>{current.summary}</p>}
             <code>reports/{current.projectId}/latest.json</code>

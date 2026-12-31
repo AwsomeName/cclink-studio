@@ -2,6 +2,7 @@ import { it, expect } from 'vitest'
 import { parseMessageParts } from '@shared/message-parts'
 import { insertComposerReference, migrateSelections } from './insert-composer-reference'
 import {
+  messageResources,
   remoteReferenceError,
   referenceLimit,
   splitInlineReferences,
@@ -60,4 +61,49 @@ it('counts the whole UTF-8 message and restricts remote paths and workspace iden
   expect(remoteReferenceError(full, [], 'other', 'codexhost')).toContain('工作空间')
   for (const path of ['/tmp/a', '../a', 'c:/a'])
     expect(remoteReferenceError(selection(path), [], 'key', 'codexhost')).toContain('工作空间')
+})
+
+it.each(['browser', 'terminal', 'file', 'folder', 'data-source', 'android'] as const)(
+  'deduplicates %s across mounts and inline anchors at the 20-item boundary',
+  (kind) => {
+    const ref = {
+      type: kind,
+      ...(kind === 'data-source'
+        ? { sourceId: 's' }
+        : kind === 'file' || kind === 'folder'
+          ? { path: 'doc' }
+          : { tabId: 't' }),
+    }
+    const pinned = { id: 'pin', kind, label: 'pin', ref }
+    const inline = { ...pinned, id: 'inline', label: 'inline', ref: { ...ref, workspaceKey: '/p' } }
+    const others = Array.from({ length: 19 }, (_, i) => ({
+      ...item,
+      id: String(i),
+      ref: { ...item.ref, path: 'path' + i },
+    }))
+    const draft = insertComposerReference('', inline, { start: 0, end: 0 }).value
+    expect(referenceLimit(draft, [...others, pinned], '/p')).toBeUndefined()
+    expect(referenceLimit(draft, [...others, pinned, item], '/p')).toContain('20')
+    expect(messageResources([pinned, ...others, inline])).toEqual([...others, inline])
+    expect(insertComposerReference(draft, inline, { start: 0, end: 0 }).status).toBe('duplicate')
+  },
+)
+it('preserves the last browser target, terminal grants and independent selections', () => {
+  const browser = (id: string) => ({
+    id,
+    label: id,
+    kind: 'browser' as const,
+    ref: { type: 'browser' as const, tabId: id },
+  })
+  const terminal = {
+    id: 't',
+    label: 't',
+    kind: 'terminal' as const,
+    ref: { type: 'terminal' as const, tabId: 't', terminalMount: 'grant' },
+  }
+  const text = { ...terminal, ref: { type: 'terminal' as const, tabId: 't', selectedText: 'hi' } }
+  const other = { ...terminal, id: 'u', ref: { ...terminal.ref, tabId: 'u' } }
+  expect(
+    messageResources([browser('a'), browser('b'), terminal, other, text, browser('a'), terminal]),
+  ).toEqual([browser('b'), other, text, browser('a'), terminal])
 })

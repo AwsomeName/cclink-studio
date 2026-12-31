@@ -1,3 +1,6 @@
+import { currentConversationReason, localResourceActions } from './tab-conversation-actions'
+import { dataSourceCandidate } from '../../agent-conversations/view-model'
+import { toMountedResource } from '../../agent-conversations/payload'
 import { useToastStore } from '../../../components/common/Toast'
 import { useDataSourceStore } from '../../../stores/data-source-store'
 import type { Command } from '../../../stores/command-store'
@@ -69,8 +72,25 @@ function resolveRecord(target: RecordTarget) {
   return { surface, record }
 }
 
+const sourceActions = localResourceActions(
+  'data-source',
+  '数据源',
+  'dataSource',
+  'data-source.send',
+  'dataSource.sendToConversation',
+  (ctx) => {
+    const target = sourceTarget(ctx)
+    const source = target && resolveSource(target.sourceId)
+    if (!target || !source) throw Error('数据源已失效')
+    const item = toMountedResource(dataSourceCandidate(source))
+    item.ref = { ...item.ref, workspaceKey: target.workspaceKey }
+    return item
+  },
+  () => true,
+)
 export function createDataSourceContextCommands(): Command[] {
   return [
+    ...sourceActions.commands,
     {
       id: 'dataSource.select',
       label: '选择数据源',
@@ -186,13 +206,15 @@ export function createDataSourceContextCommands(): Command[] {
     },
     {
       id: 'dataSource.mountRecord',
-      label: '挂载记录给 Agent',
+      label: '发送到会话',
       category: '数据源',
       contextOnly: true,
       risk: 'local-write',
       enabled: (context) => ({
-        enabled: Boolean(recordTarget(context) && resolveRecord(recordTarget(context)!)),
-        reason: '记录已失效',
+        enabled:
+          !currentConversationReason() &&
+          Boolean(recordTarget(context) && resolveRecord(recordTarget(context)!)),
+        reason: currentConversationReason() ?? '记录已失效',
       }),
       action: (context) => {
         const target = recordTarget(context)
@@ -205,6 +227,7 @@ export function createDataSourceContextCommands(): Command[] {
 }
 
 export const dataSourceMenuContributions: MenuContribution[] = [
+  ...sourceActions.contributions,
   {
     id: 'data-source.select',
     targetKinds: ['data-source'],
@@ -228,6 +251,7 @@ export const dataSourceMenuContributions: MenuContribution[] = [
   },
   {
     id: 'data-record.mount',
+    hint: '仅本条消息',
     targetKinds: ['data-record'],
     group: '10.primary',
     order: 10,

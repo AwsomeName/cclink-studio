@@ -24,9 +24,10 @@ export async function inside(root: string, path: string) {
     throw Error('目录越界')
   return file
 }
-async function read(root: string, path: string) {
+async function read(root: string, path: string, exact = false) {
   try {
     const file = await inside(root, path)
+    if (exact && file !== resolve(root, path)) return ''
     const info = await stat(file)
     if (!info.isFile() || info.size > 262144) return ''
     const handle = await open(file, 'r')
@@ -65,15 +66,15 @@ export async function secretValues(root: string, files: string[]) {
 }
 const sensitiveFlag =
   /(?:^|\s)--?[\w-]*(?:pass(?:word|wd)?|secret|token|api[-_]?key|authorization|cookie)(?:=|\s|$)/i
-async function manifest(root: string, cwd: string) {
+async function manifest(root: string, cwd: string, exact = false) {
   try {
-    return JSON.parse(await read(root, join(cwd, 'package.json'))) ?? {}
+    return JSON.parse(await read(root, join(cwd, 'package.json'), exact)) ?? {}
   } catch {
     return {}
   }
 }
 const versions = new Map<string, string>()
-async function nodes(root: string) {
+export async function nodes(root: string) {
   const paths = [
     ...new Set((await nodeSearchPath(root, {})).split(':').map((p) => join(p, 'node'))),
   ]
@@ -155,7 +156,15 @@ export function childEnv(start: StartSpec) {
 }
 export const nodeAdapter: LocalRuntimeAdapter = {
   runtime: 'node',
-  async detect(root) {
+  async detect(root, { manifestsOnly = false } = {}) {
+    // 公司关联只读取 package.json。构建目录仅核对存在性，不读取内容。
+    const frontendBuild =
+      manifestsOnly &&
+      (await inside(root, 'frontend/dist')
+        .then(
+          async (path) => path === join(root, 'frontend/dist') && (await stat(path)).isDirectory(),
+        )
+        .catch(() => false))
     const binaries = await nodes(root)
     const results: BackendDetection[] = []
     let count = 0
@@ -165,10 +174,14 @@ export const nodeAdapter: LocalRuntimeAdapter = {
         .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
         .map((e) => e.name),
     ]) {
-      const pkg = await manifest(root, cwd)
+      if (manifestsOnly && /^(data|storage|db)$/i.test(cwd)) continue
+      const pkg = await manifest(root, cwd, manifestsOnly)
       if (!pkg.scripts) continue
       if (++count > 20) break
-      const range = (await read(root, join(cwd, '.nvmrc'))).trim() || pkg.engines?.node || '*'
+      const range =
+        (!manifestsOnly && (await read(root, join(cwd, '.nvmrc'))).trim()) ||
+        pkg.engines?.node ||
+        '*'
       const executable = binaries.find((p) => satisfies(versions.get(p)!, String(range)))
       const exists = async (file: string) =>
         inside(root, join(cwd, file))
@@ -189,10 +202,11 @@ export const nodeAdapter: LocalRuntimeAdapter = {
       const sources = [
         '目录 · ' + cwd + '（确定）',
         executable ? 'Node ' + versions.get(executable) + '（确定）' : '缺少匹配 Node ' + range,
-        '环境、打开方式与自启 · Studio 默认值',
+        '打开项目时默认不自动启动',
       ]
-      for (const f of ['data', 'storage', 'db']) if (await exists(f)) dataDirs.push(join(cwd, f))
-      for (const file of ['.env', '.env.example']) {
+      if (!manifestsOnly)
+        for (const f of ['data', 'storage', 'db']) if (await exists(f)) dataDirs.push(join(cwd, f))
+      for (const file of manifestsOnly ? [] : ['.env', '.env.example']) {
         const path = join(cwd, file)
         if (!(await exists(file))) continue
         const vars = await variables(root, [path])
@@ -220,7 +234,7 @@ export const nodeAdapter: LocalRuntimeAdapter = {
         const candidates = new Set(ports)
         const hints = [...sources, 'package.json · scripts.' + name + '（确定）']
         const entry = args[0] ?? line.match(/\bnode\s+([\w./-]+\.\w+)/)?.[1]
-        if (entry) {
+        if (entry && !manifestsOnly) {
           const source = await read(root, join(cwd, entry))
           for (const m of source.matchAll(/\blisten\s*\(\s*(\d+)\b/g))
             if (portNumber.safeParse(+m[1]).success) {
@@ -228,9 +242,12 @@ export const nodeAdapter: LocalRuntimeAdapter = {
               hints.push(entry + ' · listen ' + m[1] + '（推测）')
             }
         }
+        const vite = /^vite(?:\s|$)/.test(line.trim())
+        const production = args.includes('--production')
+        if (production) hints.push('依据 --production 建议标记为生产环境')
         const draft = backendDraft.safeParse({
           name: pkg.name || basename(resolve(root, cwd)),
-          environment: 'staging',
+          environment: production ? 'production' : 'staging',
           runtime: 'node',
           runMode: 'project',
           start: {
@@ -241,13 +258,15 @@ export const nodeAdapter: LocalRuntimeAdapter = {
             env: {},
           },
           port: [...candidates][0],
-          open: { mode: 'isolated', path: '/' },
+          open: { mode: manifestsOnly && vite ? 'normal' : 'isolated', path: '/' },
           envFiles,
           dataDirs,
         })
         if (draft.success)
           results.push({
             draft: draft.data,
+            kind: vite ? 'frontend' : entry ? 'backend' : undefined,
+            frontendBuild: frontendBuild && cwd === '.' && !!entry,
             sources: hints,
             ports: [...candidates],
             keys: [...keys],

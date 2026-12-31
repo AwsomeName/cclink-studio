@@ -1,10 +1,10 @@
 import type { BodyRange } from '@shared/message-parts'
 import type { ComposerEditorHandle } from '../agent-composer/composer-handle'
-import { rememberTerminalChoice } from '../agent-composer/inline-terminal-grants'
+import { rememberInsertedTerminal } from '../agent-composer/inline-terminal-grants'
 import type { AgentResourceCandidate } from './view-model'
 import { useToastStore } from '../../components/common/Toast'
 import { parseMessageParts } from '@shared/message-parts'
-import { stripTrailingMentionToken } from './payload'
+import { overlaps, overlapNotice, stripTrailingMentionToken } from './payload'
 export type CandidatePicker =
   | { kind: 'resource'; source: 'button' | 'input'; query: string; range?: BodyRange }
   | { kind: 'skill'; query: string; includeCommands: boolean }
@@ -42,6 +42,7 @@ export function pickInlineCandidate(
   item: AgentResourceCandidate,
   scope: string,
   workspaceKey: string | null,
+  mounted: import('../../types').AgentMountedResource[] = [],
 ) {
   if (picker?.kind !== 'resource' || picker.source !== 'input') return false
   const { range, query } = picker
@@ -66,9 +67,9 @@ export function pickInlineCandidate(
     const pos = result.caret > range.end ? result.caret - range.end + range.start : result.caret
     editor.setSelectionRange(pos, pos)
     warn('这段内容已在输入框中')
-  } else if (item.kind === 'terminal') {
-    const reference = parseMessageParts(result.value).refs.find((r) => r.id === result.id)
-    if (reference) rememberTerminalChoice(reference, scope)
+  } else {
+    if (item.kind === 'terminal') rememberInsertedTerminal(result, scope)
+    if (overlaps(item, mounted)) useToastStore.getState().show(overlapNotice, 'info')
   }
   return true
 }

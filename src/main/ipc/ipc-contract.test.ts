@@ -618,7 +618,7 @@ describe('IPC invoke contracts', () => {
     expect(Object.keys(browserIpcContracts)).toEqual(Object.keys(browserIpc))
     expect(Object.keys(browserTaskIpcContracts)).toEqual(Object.keys(browserTaskIpc))
     expect(Object.keys(browserDownloadIpcContracts)).toEqual(Object.keys(browserDownloadIpc))
-    expect(Object.keys(browserIpcEvents)).toHaveLength(17)
+    expect(Object.keys(browserIpcEvents)).toHaveLength(18)
 
     expect(browserIpcContracts.createView.parseArgs(['tab-1'])).toEqual([
       'tab-1',

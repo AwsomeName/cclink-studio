@@ -1,3 +1,8 @@
+import { agentSendMessageInputSchema } from '@shared/ipc/agent-schema'
+import { splitInlineReferences } from '../../agent-conversations/payload'
+import * as attachments from '../../agent-conversations/markdown-image-attachments'
+import { createConversationRuntimeForWorkspace } from '../../agent-conversations/view-model'
+import { useAgentStore } from '../../../stores/agent-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { taskInstructionPath } from '@shared/scheduled-task/task-instruction-file'
 import { useScheduledTaskStore } from '../../scheduled-tasks/scheduled-task-store'
@@ -424,4 +429,108 @@ describe('scheduled tasks in the file menu', () => {
       expect(write).not.toHaveBeenCalled()
     },
   )
+})
+
+describe('file tree current draft', () => {
+  const send = createFileContextCommands().find((c) => c.id === 'fileTree.sendToConversation')!
+  const workspace = { kind: 'local' as const, path: '/workspace' }
+  function setup(name: string, type: 'file' | 'directory' = 'file') {
+    vi.stubGlobal('requestAnimationFrame', vi.fn())
+    const path = '/workspace/' + name
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspace, committing: false })
+    useFsStore.setState({ workspacePath: workspace.path, tree: [{ name, path, type }] })
+    const id = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(workspace),
+      activate: true,
+    })
+    const context = {
+      source: 'context-menu' as const,
+      target: { ...fileTarget, path, name, fileType: type },
+    }
+    return {
+      context,
+      run: () => send.action(context),
+      chat: () => useAgentStore.getState().conversations[id],
+    }
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+  it.each([
+    ['guide.pdf', 'file', 'file'],
+    ['docs', 'directory', 'folder'],
+  ] as const)('inserts %s without a persistent mount', async (name, type, kind) => {
+    const { run, chat } = setup(name, type)
+    await run()
+    await run()
+    expect(chat().mountedResources).toEqual([])
+    const payload = splitInlineReferences(chat().input)
+    agentSendMessageInputSchema.parse(payload)
+    expect(payload.resources).toMatchObject([
+      { kind, ref: { workspaceKey: '/workspace', path: '/workspace/' + name } },
+    ])
+  })
+  it('keeps Markdown image extraction, skips duplicates and rejects a changed conversation during the read', async () => {
+    const { run, chat } = setup('note.md')
+    const file = { encoding: 'utf-8', content: '![a](./image.png)' }
+    const readFile = vi.fn().mockResolvedValue(file)
+    vi.stubGlobal('window', { cclinkStudio: { fs: { readFile } } })
+    const attach = vi
+      .spyOn(attachments, 'attachMarkdownImages')
+      .mockResolvedValue({ attached: 1, pathOnly: 0, remote: 0 })
+    await run()
+    await run()
+    expect(attach).toHaveBeenCalledExactlyOnceWith({
+      referenceId: expect.any(String),
+      markdown: file.content,
+      conversationId: chat().id,
+      documentPath: '/workspace/note.md',
+      workspaceRoot: '/workspace',
+    })
+    const next = setup('other.md')
+    const pending = next.run()
+    const other = setup('third.md')
+    await expect(pending).rejects.toThrow('切换')
+    expect(other.chat().input).toBe('')
+    expect(next.chat().input).toBe('')
+    expect(attach).toHaveBeenCalledOnce()
+  })
+  it.each(['file', 'directory'] as const)(
+    'orders %s actions and rechecks the workspace after an async read',
+    async (type) => {
+      const { context, chat } = setup('guide.md', type)
+      const { resolveContextMenu } = await import('../resolve-context-menu')
+      const { fileMenuContributions } = await import('./file-context-actions')
+      const { items } = resolveContextMenu({
+        context,
+        commands: createFileContextCommands(),
+        contributions: fileMenuContributions,
+      })
+      const order = items.filter((i) => i.contribution.hint).map((i) => i.label)
+      expect(order).toEqual([
+        ...(type === 'directory' ? ['挂载到会话', '发送到会话'] : ['发送到会话', '挂载到会话']),
+        '发送到其他会话…',
+      ])
+      const mount = createFileContextCommands().find(
+        (c) => c.id === 'fileTree.mountToConversation',
+      )!
+      vi.stubGlobal('window', {
+        cclinkStudio: { fs: { readFile: async () => ({ encoding: 'utf-8', content: '' }) } },
+      })
+      const pending = mount.action(context)
+      if (type === 'file') {
+        useWorkspaceStore.setState({ generation: useWorkspaceStore.getState().generation + 1 })
+        await expect(pending).rejects.toThrow('切换')
+      } else await pending
+      expect(chat().mountedResources).toHaveLength(type === 'file' ? 0 : 1)
+      expect(chat().input).toBe('')
+    },
+  )
+  it('does not attach to another workspace', async () => {
+    const { run, chat } = setup('guide.pdf')
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/other' } })
+    await expect(run()).rejects.toThrow('其他项目')
+    expect(chat().input).toBe('')
+  })
 })

@@ -1,3 +1,4 @@
+import { CompanyProductPage } from '../../features/company-workspace/CompanyProduct'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { backendPlatforms } from '@shared/backend-hosting'
 import { CloudPage } from '../../features/cloud-services/CloudPage'
@@ -278,11 +279,19 @@ export function WorkbenchContent({
           (activeTab.type === 'backend-hosting' ? (
             activeTab.hostingTarget?.platform === 'local-service' &&
             (activeTab.hostingTarget.id || activeTab.hostingTarget.add) ? (
-              <LocalBackendPage
-                root={activeWorkspaceRef.path}
-                id={activeTab.hostingTarget.id}
-                key={workspaceGeneration + ':' + activeTab.hostingTarget.id}
-              />
+              activeTab.hostingTarget.product && activeTab.hostingTarget.id ? (
+                <CompanyProductPage
+                  key={activeTab.id + ':' + workspaceGeneration}
+                  root={activeWorkspaceRef.path}
+                  id={activeTab.hostingTarget.id}
+                />
+              ) : (
+                <LocalBackendPage
+                  root={activeWorkspaceRef.path}
+                  id={activeTab.hostingTarget.id}
+                  key={workspaceGeneration + ':' + activeTab.hostingTarget.id}
+                />
+              )
             ) : (
               <LocalServicePage
                 service={

@@ -55,6 +55,7 @@ export function hostTerminalTarget(
     scopeKey,
     endpointName: entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost',
     mounted: get().terminalMounts[scopeKey] ?? [],
+    getDraft: () => get().drafts[scopeKey]?.text ?? '',
     updateMounts: (change: (items: AgentMountedResource[]) => AgentMountedResource[]) =>
       get().updateTerminalMounts(scopeKey, change),
     unavailable: reason(),
@@ -68,11 +69,11 @@ export function hostTerminalTarget(
   }
 }
 
-export function sideTerminalTarget(ref: RemoteWorkspaceRef) {
+export function sideTerminalTarget(ref: RemoteWorkspaceRef, draftKey?: string) {
   const target = { ref, generation: useWorkspaceStore.getState().generation }
   const id = codexHostWorkspaceEntry(get(), ref)?.selectedSessionId ?? null
   const binding = useBoundTab.getState()
-  const scopeKey = codexHostSideDraftKey(ref, id)
+  const scopeKey = draftKey ?? codexHostSideDraftKey(ref, id)
   const terminal = hostTerminalTarget(
     ref,
     id,

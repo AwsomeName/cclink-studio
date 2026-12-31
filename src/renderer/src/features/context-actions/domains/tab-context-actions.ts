@@ -21,6 +21,7 @@ import {
   normalizeTabShortName,
 } from '../../tab-identity/tab-identity'
 import type { MenuContribution } from '../menu-contribution-registry'
+import { setTabsMuted, useBrowserAudioStore } from '../../browser-audio/browser-audio-store'
 
 function currentTabs() {
   const key = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
@@ -30,6 +31,10 @@ function currentTabs() {
 
 function tabIdFromContext(context?: CommandContext): string | null {
   return context?.target?.kind === 'tab' ? context.target.tabId : null
+}
+
+function isTabMuted(tabId: string | null): boolean {
+  return useBrowserAudioStore.getState().tabs.some((tab) => tab.tabId === tabId && tab.muted)
 }
 
 function isLocalFileBackedTab(context: CommandContext): boolean {
@@ -164,6 +169,19 @@ export function createTabContextCommands(): Command[] {
         const tab = state.tabs.find((item) => item.id === tabId)
         if (!tab) throw new Error('标签页已不存在')
         state.setTabPinned(tab.id, !tab.pinned)
+      },
+    },
+    {
+      id: 'workbench.toggleTabMuted',
+      label: '静音标签页',
+      contextOnly: true,
+      category: 'Tab',
+      visible: (context) => context.target?.kind === 'tab' && context.target.tabType === 'browser',
+      contextLabel: (context) =>
+        isTabMuted(tabIdFromContext(context)) ? '取消静音标签页' : '静音标签页',
+      action: async (context) => {
+        const tabId = tabIdFromContext(context)
+        if (tabId) await setTabsMuted([{ tabId }], !isTabMuted(tabId))
       },
     },
     {
@@ -383,6 +401,14 @@ export const tabMenuContributions: MenuContribution[] = [
     order: 20,
     commandId: 'workbench.toggleTabPinned',
     icon: '⚑',
+  },
+  {
+    id: 'tab.mute',
+    targetKinds: ['tab'],
+    group: '20-edit',
+    order: 25,
+    commandId: 'workbench.toggleTabMuted',
+    icon: '♪',
   },
   {
     id: 'tab.rename',

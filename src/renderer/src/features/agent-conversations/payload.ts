@@ -484,6 +484,65 @@ export const isSelection = (r: Pick<AgentMountedResource, 'kind' | 'ref'>) =>
   r.kind === 'file-range' || (r.kind === 'terminal' && r.ref.selectedText !== undefined)
 export const legacyLimit = '旧选区超出限制，请移除后重新选择'
 
+type Reference = Pick<AgentMountedResource, 'kind' | 'ref' | 'label'>
+
+/** Within one validated draft, a tab and its text selections are distinct resources. */
+export function resourceKey({ kind, ref: r, label }: Reference) {
+  if (r.selectedText !== undefined || kind === 'file-range')
+    return JSON.stringify([
+      kind,
+      r.path,
+      r.path ? null : r.tabId,
+      r.sourceId,
+      r.startLine,
+      r.endLine,
+      r.startColumn,
+      r.endColumn,
+      r.snapshotHash,
+      !r.path && !r.tabId ? label : null,
+      r.selectedText ?? r.sourceSnapshot,
+    ])
+  if (kind === 'project') return 'project:' + (r.workspaceKey ?? 'global')
+  if (kind === 'browser' && r.sourceUrl) return JSON.stringify([kind, r.tabId, r.sourceUrl])
+  if (kind === 'product-node' && r.productNode) return JSON.stringify([kind, r.productNode])
+  if ((kind === 'file' || kind === 'folder') && r.path) return kind + ':' + r.path
+  if (r.tabId && ['browser', 'terminal', 'android', 'tab'].includes(kind))
+    return kind + ':' + r.tabId
+  if (r.sourceId)
+    return JSON.stringify([
+      kind,
+      r.sourceId,
+      r.collection,
+      r.queryId,
+      r.savedQueryId,
+      r.recordId,
+      r.queryId || r.savedQueryId ? null : r.tabId,
+    ])
+}
+
+export const overlapNotice = '本条引用和常驻挂载只传一份，按 1 项计数'
+export function overlaps(item: Reference, others: readonly Reference[]) {
+  const key = resourceKey(item)
+  return !!key && others.some((other) => resourceKey(other) === key)
+}
+
+/** Last occurrence wins so the explicit inline page remains the browser target.
+ * Inline terminal grants have already been checked and assigned at dispatch. */
+export function messageResources<T extends Reference>(items: T[]) {
+  const seen = new Set<string>()
+  return items
+    .slice()
+    .reverse()
+    .filter((item) => {
+      const key = resourceKey(item)
+      if (!key) return true
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .reverse()
+}
+
 export function referenceLimit(
   value: string,
   mounted: AgentMountedResource[],
@@ -491,7 +550,7 @@ export function referenceLimit(
   remote = false,
 ) {
   const { refs } = parseMessageParts(value)
-  if (mounted.length + refs.length > MAX_CONTEXT_RESOURCES)
+  if (messageResources([...mounted, ...refs]).length > MAX_CONTEXT_RESOURCES)
     return '本条消息最多包含 20 项资源，请移除部分引用'
   let bytes = 0
   for (const item of refs) {

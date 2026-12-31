@@ -15,6 +15,8 @@ import {
   RESOURCE_BUTTON_PICKER,
   type CandidatePicker,
 } from './candidate-picker'
+import { parseMessageParts } from '@shared/message-parts'
+import { overlaps, overlapNotice, remoteReferenceError } from './payload'
 import { upsertMountedResource } from './tab-mounts'
 import { mountTerminal } from './mount-terminal'
 import { openMountedResource } from './open-mounted-resource'
@@ -29,6 +31,7 @@ interface RemoteTerminalTarget {
   scopeKey: string
   conversationId: string | null
   mounted: AgentMountedResource[]
+  getDraft?: () => string
   updateMounts: (change: (items: AgentMountedResource[]) => AgentMountedResource[]) => void
   /** Why terminals cannot be mounted right now. */
   unavailable: string | undefined
@@ -47,6 +50,7 @@ export function remoteTerminalActions(
   {
     workspaceRef,
     endpointName,
+    getDraft,
     scopeKey,
     conversationId,
     mounted,
@@ -114,6 +118,19 @@ export function remoteTerminalActions(
       showToast(`最多挂载 ${limit} 个终端，请先移除不需要的终端`, 'info')
       return false
     }
+    const limitReason = (items: AgentMountedResource[]) =>
+      getDraft &&
+      remoteReferenceError(
+        getDraft(),
+        [...items.filter((r) => r.id !== item.id), item],
+        workspaceRefKey(workspaceRef)!,
+        workspaceRef.transport,
+      )
+    const blocked = limitReason(mounted)
+    if (blocked) {
+      showToast(blocked, 'warning')
+      return false
+    }
     const entry = await mountTerminal(item, conversationId ?? PENDING_REMOTE_CONVERSATION)
     if (!entry) return false
     let added = false
@@ -122,6 +139,7 @@ export function remoteTerminalActions(
         // A removal or another pick while waiting for the grant wins.
         if (items.find((other) => other.id === item.id) !== existing || (!existing && full(items)))
           return items
+        if (limitReason(items)) return items
         added = true
         return upsertMountedResource(items, entry)
       })
@@ -131,6 +149,8 @@ export function remoteTerminalActions(
         .catch(() => undefined)
       return false
     }
+    if (getDraft && overlaps(item, parseMessageParts(getDraft()).refs))
+      showToast(overlapNotice, 'info')
     const previous = existing?.ref.terminalMount
     if (previous && previous !== entry.ref.terminalMount) revoke(previous)
     return true
@@ -172,6 +192,7 @@ export function useRemoteTerminalMounts(
         item,
         scopeKey,
         workspaceRefKey(target.workspaceRef),
+        mounted,
       )
     )
       return
@@ -193,7 +214,12 @@ export function useRemoteTerminalMounts(
     },
     revoking: Object.values(revoking).includes(scopeKey),
     enhancements: {
-      mountedResources: { items: mounted, onRemove: actions.remove, onOpen: openMountedResource },
+      mountedResources: {
+        emptyLabel: '挂载当前项目的终端（每条消息都带）',
+        items: mounted,
+        onRemove: actions.remove,
+        onOpen: openMountedResource,
+      },
       resourceCandidates: {
         open: !unavailable && picker?.kind === 'resource',
         items: candidates,

@@ -1,4 +1,16 @@
 // @vitest-environment jsdom
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { parseMessageParts } from '@shared/message-parts'
+import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { useTabStore } from '../../stores/tab-store'
+import type { Tab } from '../../types'
+import { createEditorContextCommands } from '../context-actions/domains/editor-context-actions'
+import { createTerminalContextCommands } from '../context-actions/domains/terminal-context-actions'
+import { registerTerminalContextSurface } from '../context-actions/terminal-context-surface'
+import { SEND_SELECTION_COMMAND_ID } from '../context-actions/editor-context-surface'
 import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -353,3 +365,105 @@ describe('plain Enter on a blank workbench', () => {
     expect(document.activeElement).toBe(tab.input.textareaRef.current?.element)
   })
 })
+
+it.each(['default', 'disabled', 'custom'] as const)(
+  'honors %s Terminal selection bindings on actual keydown',
+  async (mode) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    const settings = useSettingsStore.getState().settings
+    const tabs = useTabStore.getState()
+    const legacy = 'terminal.sendSelectionToAgent'
+    const dispatch = vi.fn()
+    const commands = [...createEditorContextCommands(), ...createTerminalContextCommands()]
+    useCommandStore
+      .getState()
+      .registerCommands(
+        commands
+          .filter((c) => [legacy, SEND_SELECTION_COMMAND_ID].includes(c.id))
+          .map((c) => ({ ...c, action: dispatch })),
+      )
+    useSettingsStore.setState({
+      settings: {
+        ...settings,
+        keybindingOverrides:
+          mode === 'default'
+            ? []
+            : [
+                {
+                  commandId: legacy,
+                  bindings: mode === 'disabled' ? [] : [{ code: 'KeyJ', modifiers: ['primary'] }],
+                },
+              ],
+      },
+    })
+    const tab = {
+      id: 'term',
+      type: 'terminal',
+      terminal: {
+        sessionId: 'pty',
+        runtime: { workspaceRef: useWorkspaceStore.getState().activeWorkspaceRef },
+      },
+    } as Tab
+    useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+    let selection = '选区'
+    const remove = registerTerminalContextSurface('pty', {
+      getSelectionText: () => selection,
+      copy: vi.fn(),
+      paste: vi.fn(),
+      clear: vi.fn(),
+      openFind: vi.fn(),
+      closeFind: vi.fn(),
+    })
+    try {
+      await render()
+      const field = append('div', { 'data-terminal-session-id': 'pty' }).appendChild(
+        document.createElement('textarea'),
+      )
+      field.focus()
+      const key = async (k: string) =>
+        (await press({ key: k, code: 'Key' + k.toUpperCase(), metaKey: true }, field))
+          .defaultPrevented
+      expect(await key('l')).toBe(mode === 'default')
+      expect(await key('j')).toBe(mode === 'custom')
+      expect(dispatch).toHaveBeenCalledTimes(mode === 'disabled' ? 0 : 1)
+      selection = ''
+      expect(await key(mode === 'custom' ? 'j' : 'l')).toBe(false)
+    } finally {
+      remove()
+      await React.act(async () => {
+        useSettingsStore.setState({ settings })
+        useTabStore.setState(tabs, true)
+      })
+    }
+  },
+)
+
+it.each(['settings', 'memory'] as const)(
+  'inserts selected reply on %s via actual Command-L',
+  async (page) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    const old = useAppPageStore.getState()
+    const ws = useWorkspaceStore.getState().activeWorkspaceRef
+    useAppPageStore.setState({ page })
+    const id = useAgentStore
+      .getState()
+      .createConversation({ runtime: createConversationRuntimeForWorkspace(ws) })
+    useCommandStore.getState().registerCommands(createEditorContextCommands())
+    try {
+      await render()
+      const surface = append('section', { class: 'conversation-copy-surface' })
+      const reply = surface.appendChild(document.createElement('p'))
+      reply.className = 'agent-message assistant'
+      reply.textContent = '回复选区'
+      getSelection()!.selectAllChildren(reply)
+      expect((await press({ key: 'l', code: 'KeyL', metaKey: true })).defaultPrevented).toBe(true)
+      expect(
+        parseMessageParts(useAgentStore.getState().conversations[id].input).refs[0].ref
+          .selectedText,
+      ).toBe('回复选区')
+    } finally {
+      getSelection()?.removeAllRanges()
+      useAppPageStore.setState(old, true)
+    }
+  },
+)

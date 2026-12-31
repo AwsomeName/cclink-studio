@@ -42,6 +42,9 @@ export const localWorkspaceInput = z.discriminatedUnion('action', [
 export type LocalInput = z.infer<typeof localWorkspaceInput>
 export type LocalSnapshot = {
   items: BackendItem[]
+  products?: (z.infer<typeof productFields> & { path: string; issue?: string })[]
+  source?: { token: string; path: string; node?: string }
+  savedId?: string
   drafts?: BackendDetection[]
   notice?: string
   url?: string
@@ -58,13 +61,38 @@ export const localChange = z.strictObject({
 })
 export type LocalChange = z.infer<typeof localChange>
 export const localBackendsIpc = {
-  workspace: defineIpcCall<[string, LocalInput], LocalResult>(
+  workspace: defineIpcCall<[string, LocalRequest], LocalResult>(
     'local-backends:workspace',
     'local-root',
   ),
 }
 export const localBackendsIpcEvents = { changed: 'local-backends:changed' } as const
 export interface LocalBackendsApi {
-  workspace(root: string, input: LocalInput): Promise<LocalResult>
+  workspace(root: string, input: LocalRequest): Promise<LocalResult>
   onChanged(callback: (change: LocalChange) => void): () => void
 }
+
+export const productFields = z.strictObject({
+  id,
+  frontendId: id.optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .regex(/^[^\p{Cc}]+$/u),
+})
+export const companyProductInput = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('chooseSource'), company: z.boolean() }),
+  z.strictObject({
+    action: z.literal('sourceConfig'),
+    token: id,
+    config: configure
+      .omit({ id: true, revision: true })
+      .extend({ preview: z.boolean().optional(), acceptFingerprint: fingerprint.optional() }),
+  }),
+  z.strictObject({ action: z.literal('link'), token: id, fields: productFields }),
+  z.strictObject({ action: z.literal('unlink'), id }),
+])
+export type ProductInput = z.infer<typeof companyProductInput>
+export type LocalRequest = LocalInput | ProductInput

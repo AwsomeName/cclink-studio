@@ -1,3 +1,10 @@
+import {
+  CompanyProducts,
+  includesService,
+  matchesSource,
+  type ProductLink,
+} from './company-products'
+import type { LocalRequest, ProductInput } from '../../shared/ipc/local-backends'
 import { randomUUID } from 'node:crypto'
 import type {
   LocalChange,
@@ -7,6 +14,7 @@ import type {
 } from '../../shared/ipc/local-backends'
 import {
   stateLabels,
+  stopProductServices,
   type BackendItem,
   type BackendState,
   type LocalBackendConfig as Config,
@@ -19,12 +27,18 @@ import { BackendLogs } from './logs'
 import { ProcessGroupSupervisor } from './process-group-supervisor'
 import type { LocalProcessSupervisor, RunRef, Exit } from './process-supervisor'
 import { busy, conflict, listeners, type Listener } from './port-guard'
-import { childEnv, nodeAdapter, prepare, variables } from './runtimes/node'
+import { childEnv, nodeAdapter, nodes, prepare, variables } from './runtimes/node'
 
 type Spaces = Pick<
   WorkspaceStateService,
   'isLocalProjectOpen' | 'listOpenLocalProjects' | 'onLocalProjectsChanged' | 'hostingIdentity'
->
+> &
+  Partial<
+    Pick<
+      WorkspaceStateService,
+      'getFixedSpaces' | 'companyHostingIdentity' | 'onFixedSpacesChanged'
+    >
+  >
 type State = Omit<BackendItem, keyof Config>
 type Session = {
   view: State
@@ -64,6 +78,7 @@ function check(current: () => boolean) {
 }
 export type Approval = { revision?: number; fingerprint?: string; summary: string[] }
 export class LocalBackendService {
+  private products: CompanyProducts
   private store: BackendStore
   private logs: BackendLogs
   private sessions = new Map<string, Session>()
@@ -82,6 +97,7 @@ export class LocalBackendService {
     private notify: (change: LocalChange) => void,
     private processes: LocalProcessSupervisor = new ProcessGroupSupervisor(),
   ) {
+    this.products = new CompanyProducts(dir, spaces, () => this.store.items)
     this.store = new BackendStore(dir)
     this.logs = new BackendLogs(dir)
   }
@@ -104,7 +120,7 @@ export class LocalBackendService {
     if (!window || !window.webContents.isLoading()) begin()
   }
   private async initialize() {
-    await this.store.load()
+    await Promise.all([this.store.load(), this.products.load()])
     const { owned, unverified } = await this.processes.findLeftovers(this.store.records)
     await Promise.all(
       owned.map(async (ref) => {
@@ -128,22 +144,58 @@ export class LocalBackendService {
     }
     if (this.closing) return
     this.unavailable = ''
-    this.unsubscribe = this.spaces.onLocalProjectsChanged(({ opened, closed }) => {
+    const offProjects = this.spaces.onLocalProjectsChanged(({ opened, closed }) => {
       for (const root of closed) void this.close(root)
       for (const root of opened) void this.opened(root)
     })
+    const offBindings = this.spaces.onFixedSpacesChanged?.(() => {
+      for (const item of this.store.items) if (!this.held(item)) void this.releaseProduct(item)
+    })
+    this.unsubscribe = () => {
+      offProjects()
+      offBindings?.()
+    }
     for (const root of this.spaces.listOpenLocalProjects()) void this.opened(root)
+  }
+  private held(item: Config) {
+    return this.spaces.isLocalProjectOpen(item.project.path) || this.products.held(item)
+  }
+  private async releaseProduct(item: Config) {
+    await this.serial(item.id, async (s) => {
+      if (!this.held(item)) await this.halt(item, s)
+    }).catch(() =>
+      this.notify({ root: item.project.path, notice: item.name + ' 停止失败，请检查进程' }),
+    )
+  }
+  private async workspaceIdentity(root: string) {
+    return this.products.identity(root, await this.spaces.hostingIdentity(root))
+  }
+  private async verifyItem(item: Config) {
+    const link = this.products.find(item.id)
+    if (link && matchesSource(item, link.source)) {
+      try {
+        await this.products.verify(link.source, link.company)
+        return
+      } catch {
+        throw new Problem('PROJECT_MOVED', '工程目录丢失、移动或身份变化，请恢复原目录或重新关联')
+      }
+    }
+    if (
+      !this.isProject(item.project.path) ||
+      (await this.workspaceIdentity(item.project.path)) !== item.project.id
+    )
+      throw new Problem('PROJECT_MOVED', '项目位置或身份已变化，请重新关联')
   }
   private async opened(root: string) {
     if (!this.isProject(root)) return
     this.notify({ root })
-    const identity = await this.spaces.hostingIdentity(root).catch(() => null)
+    const identity = await this.workspaceIdentity(root).catch(() => null)
     if (!identity || this.closing || !this.spaces.isLocalProjectOpen(root)) return
     for (const item of this.store.items)
       if (item.project.id === identity && item.autoStart) {
         if (item.project.path !== root) {
           // A copied project must not overwrite the state of the original that is still open.
-          if (this.spaces.isLocalProjectOpen(item.project.path)) continue
+          if (this.held(item)) continue
           this.transition(item, 'blocked', '项目位置已变化，请确认新目录 ' + root, 'PROJECT_MOVED')
           this.notify({ root })
           continue
@@ -161,6 +213,7 @@ export class LocalBackendService {
     await Promise.all(
       items.map((item) =>
         this.serial(item.id, async (s) => {
+          if (this.products.held(item)) return
           s.manual = false
           const pid = s.run?.ref.pid
           try {
@@ -232,7 +285,7 @@ export class LocalBackendService {
       s.retry ||
       s.slot ||
       s.view.code === 'LEFTOVER_UNVERIFIED' ||
-      !this.spaces.isLocalProjectOpen(item.project.path)
+      !this.held(item)
     )
       return
     this.pending.set(item.id, item)
@@ -255,7 +308,7 @@ export class LocalBackendService {
             !this.store.items.some((i) => i.id === item.id && i.revision === item.revision)
           )
             return
-          await this.launch(item, session, () => this.spaces.isLocalProjectOpen(item.project.path))
+          await this.launch(item, session, () => this.held(item))
         } finally {
           if (!session.run) this.release(session)
         }
@@ -279,6 +332,7 @@ export class LocalBackendService {
     if (s.run) return
     const { id, project, start, port } = item
     try {
+      await this.verifyItem(item)
       const info = await prepare(project.path, project.id, start)
       Object.assign(s.view, {
         command: info.command,
@@ -307,11 +361,7 @@ export class LocalBackendService {
       if (owner) throw new Problem('PORT_BUSY', conflict(owner))
       const runId = randomUUID()
       const paths = await this.logs.create(item, runId)
-      if (
-        !this.isProject(project.path) ||
-        (await this.spaces.hostingIdentity(project.path)) !== project.id
-      )
-        throw new Problem('PROJECT_MOVED', '项目位置或身份已变化')
+      await this.verifyItem(item)
       const fresh = await prepare(project.path, project.id, start)
       if (fresh.fingerprint !== info.fingerprint || fresh.cwd !== info.cwd || !fresh.available)
         throw new Problem(
@@ -457,7 +507,7 @@ export class LocalBackendService {
   private async exited(item: Config, s: Session, ref: RunRef, e: Exit) {
     if (s.run?.ref !== ref) return
     await this.halt(item, s)
-    if (s.manual || this.closing || !this.spaces.isLocalProjectOpen(item.project.path)) return
+    if (s.manual || this.closing || !this.held(item)) return
     if (e.code === 0) {
       this.transition(item, 'stopped', '程序已自行退出')
       return
@@ -481,7 +531,7 @@ export class LocalBackendService {
       n === 1 ? 1000 : 3000,
     )
   }
-  private async openPage(item: Config, s: Session) {
+  private async openPage(item: Config, s: Session, viewer: string) {
     const run = s.run
     if (!run || !s.view.address || s.view.state !== 'running' || !run.ref.port)
       throw new Problem('inactive', '服务未就绪或未配置端口')
@@ -496,15 +546,19 @@ export class LocalBackendService {
     const sites = this.sites()
     if (!sites || owner.host === '[::1]')
       throw new Problem('isolated', '隔离页需要 127.0.0.1 监听和浏览器支持')
-    const root = item.project.path
+    const product = this.products.find(item.id)
     const url = sites.grant({
-      root,
+      root: viewer,
       pid: owner.pid,
       port,
       cookies: true,
       stopped: run.abort.signal,
       valid: () =>
-        !run.abort.signal.aborted && s.run === run && this.spaces.isLocalProjectOpen(root),
+        !run.abort.signal.aborted &&
+        s.run === run &&
+        (viewer === item.project.path
+          ? this.held(item)
+          : !!product && this.products.find(item.id) === product),
       verify: async () => {
         if ((await inspect())?.pid !== owner.pid) throw Error('进程变化')
       },
@@ -513,12 +567,14 @@ export class LocalBackendService {
   }
   private find(root: string, identity: string, id: string) {
     const item = this.store.items.find((i) => i.id === id && i.project.id === identity)
-    if (!item || (item.project.path !== root && this.spaces.isLocalProjectOpen(item.project.path)))
+    if (!item || (item.project.path !== root && (this.held(item) || this.products.bound(root))))
       throw new Problem('workspace', '本项目无此服务')
     return item
   }
   async approval(root: string, input: LocalInput): Promise<Approval> {
-    const identity = await this.spaces.hostingIdentity(root)
+    const target = await this.resolveTarget(root, input)
+    const identity = target.identity
+    root = target.path
     const item = 'id' in input && input.id ? this.find(root, identity, input.id) : undefined
     const config = input.action === 'configure' ? input.draft : item
     if (!config) throw Error('缺少服务配置')
@@ -549,18 +605,18 @@ export class LocalBackendService {
   }
   async workspace(
     scope: ProjectScope,
-    input: LocalInput,
+    input: LocalRequest,
     agent = false,
     approval?: Approval,
+    chooseDirectory?: () => Promise<string | undefined>,
   ): Promise<LocalResult> {
     try {
       await this.init
       this.assertReady()
-      const { root, current } = scope
+      const { current } = scope
       check(current)
       await scope.checkOrigin()
-      const identity = await this.spaces.hostingIdentity(root)
-      const result = await this.execute(root, identity, current, input, agent, approval)
+      const result = await this.dispatch(scope, input, agent, approval, chooseDirectory)
       check(current)
       return { ok: true, value: result }
     } catch (e) {
@@ -579,6 +635,157 @@ export class LocalBackendService {
       }
     }
   }
+  private async resolveTarget(root: string, input: LocalInput) {
+    const identity = await this.workspaceIdentity(root)
+    if (this.products.bound(root) && 'id' in input && input.id) {
+      const product = this.products.find(input.id)
+      if (product && product.company.path === root && product.company.id === identity) {
+        const item = this.store.items.find((i) => i.id === input.id)
+        if (!item || !matchesSource(item, product.source))
+          throw new Problem('workspace', '关联的服务已移除，请重新关联')
+        if (input.action !== 'stop' && input.action !== 'remove') await this.verifyItem(item)
+        return { path: product.source.path, identity: product.source.id, product }
+      }
+    }
+    return { path: root, identity }
+  }
+  private view(item: Config) {
+    const s = this.session(item.id)
+    return { ...item, ...s.view, pending: !!s.run && pendingChange(s.run.config, item) }
+  }
+  private async dispatch(
+    scope: ProjectScope,
+    input: LocalRequest,
+    agent: boolean,
+    approval?: Approval,
+    choose?: () => Promise<string | undefined>,
+  ): Promise<LocalSnapshot> {
+    const { root, current } = scope
+    if (
+      input.action === 'chooseSource' ||
+      input.action === 'sourceConfig' ||
+      input.action === 'link' ||
+      input.action === 'unlink'
+    ) {
+      try {
+        const company = this.products.assertCompany(scope, await this.spaces.hostingIdentity(root))
+        return await this.manageProduct(scope, company, input, choose)
+      } catch (e) {
+        if (e instanceof Problem) throw e
+        throw new Problem('product', e instanceof Error ? e.message : '请检查公司与工程关联')
+      }
+    }
+    const target = await this.resolveTarget(root, input)
+    const { path, identity, product } = target
+    const valid = () => current() && (!product || this.products.find(product.id) === product)
+    check(valid)
+    const company = this.products.bound(root)
+    const result = await this.execute(path, identity, valid, input, agent, approval, root, company)
+    if (product) {
+      result.items = result.items.filter((i) => includesService(product, i.id))
+    } else if (company && input.action === 'list') {
+      this.products.assertCompany(scope, identity)
+      result.products = await Promise.all(
+        this.products.list(root).map(async (l) => {
+          const { id, name, frontendId, source } = l
+          const summary = { id, name, frontendId, path: source.path }
+          const items = this.store.items.filter(
+            (i) => includesService(l, i.id) && matchesSource(i, source),
+          )
+          for (const i of items)
+            if (!result.items.some((v) => v.id === i.id)) result.items.push(this.view(i))
+          if (items.length !== (frontendId ? 2 : 1))
+            return { ...summary, issue: '服务已移除，请取消关联后重新选择' }
+          try {
+            await this.products.verify(source, l.company)
+            return summary
+          } catch {
+            return { ...summary, issue: '工程目录丢失、移动或身份已变化，请恢复目录或重新关联' }
+          }
+        }),
+      )
+    }
+    return result
+  }
+  private async manageProduct(
+    scope: ProjectScope,
+    company: ProductLink['company'],
+    input: ProductInput,
+    choose?: () => Promise<string | undefined>,
+  ): Promise<LocalSnapshot> {
+    const { root, current } = scope
+    if (input.action === 'chooseSource') {
+      const path = input.company ? root : await choose?.()
+      if (!path) return { items: [] }
+      const { token } = await this.products.select(scope, company, path)
+      const { source } = await this.products.selected(scope, token)
+      let drafts: LocalSnapshot['drafts'] = []
+      let notice: string | undefined
+      try {
+        drafts = await nodeAdapter.detect(source.path, { manifestsOnly: true })
+        if (!drafts.length)
+          notice =
+            '工程根目录和一级目录的 package.json 中未发现可用的 start、serve 或 dev 脚本，请手动填写。'
+      } catch {
+        notice = '未能读取工程启动配置，请检查目录权限或手动填写。'
+      }
+      const node = drafts.length ? undefined : (await nodes(source.path).catch(() => []))[0]
+      // 扫描期间可能切换工作区、替换目录或重新选择来源。旧结果不能回传。
+      await this.products.selected(scope, token)
+      const items = this.store.items
+        .filter((i) => matchesSource(i, source))
+        .map((i) => this.view(i))
+      return { items, drafts, notice, source: { token, path: source.path, node } }
+    }
+    if (input.action === 'unlink') {
+      const link = this.products.list(root).find((l) => l.id === input.id)
+      if (!link) throw Error('公司没有此关联')
+      const items = this.store.items.filter(
+        (i) => includesService(link, i.id) && matchesSource(i, link.source),
+      )
+      // 停止失败时保留入口，避免用户失去唯一可重试的控制面。
+      await stopProductServices(items, (item) =>
+        this.serial(item.id, async (s) => {
+          check(current)
+          if (root === item.project.path || !this.spaces.isLocalProjectOpen(item.project.path))
+            await this.halt(item, s)
+        }),
+      )
+      await this.products.change(current, (links) => links.filter((l) => l !== link))
+      // 写入期间若工程也关闭，再核对一次持有者。
+      await Promise.all(
+        items.filter((i) => this.session(i.id).run).map((i) => this.releaseProduct(i)),
+      )
+    } else {
+      const { source } = await this.products.selected(scope, input.token)
+      if (input.action === 'sourceConfig') {
+        return this.execute(
+          source.path,
+          source.id,
+          current,
+          input.config,
+          false,
+          undefined,
+          root,
+          true,
+        )
+      }
+      const { id, frontendId } = input.fields
+      await this.products.change(current, (links) => {
+        if (id === frontendId) throw Error('前端与后端请选择不同服务')
+        for (const key of [id, frontendId]) {
+          if (!key) continue
+          if (!this.store.items.some((i) => i.id === key && matchesSource(i, source)))
+            throw Error('服务不属于所选工程，请重新选择')
+          if (this.products.list(root).some((l) => includesService(l, key)))
+            throw Error('该服务已经关联')
+        }
+        return [...links, { company, source, ...input.fields }]
+      })
+    }
+    this.notify({ root })
+    return { items: [] }
+  }
   private async execute(
     root: string,
     identity: string,
@@ -586,22 +793,16 @@ export class LocalBackendService {
     input: LocalInput,
     agent: boolean,
     approval?: Approval,
+    viewer = root,
+    exact = false,
   ): Promise<LocalSnapshot> {
     const list = () =>
       this.store.items
         .filter(
           (i) =>
-            i.project.id === identity &&
-            (i.project.path === root || !this.spaces.isLocalProjectOpen(i.project.path)),
+            i.project.id === identity && (i.project.path === root || (!exact && !this.held(i))),
         )
-        .map((i) => {
-          const s = this.session(i.id)
-          return {
-            ...i,
-            ...s.view,
-            pending: !!s.run && pendingChange(s.run.config, i),
-          }
-        })
+        .map((i) => this.view(i))
     if (input.action === 'list') return { items: list() }
     if (input.action === 'detect') {
       const drafts = await nodeAdapter.detect(root)
@@ -622,7 +823,7 @@ export class LocalBackendService {
       this.assertReady()
       let item = input.id ? this.find(root, identity, id) : undefined
       if (approval) {
-        const now = await this.approval(root, input)
+        const now = await this.approval(viewer, input)
         if (now.revision !== approval.revision || now.fingerprint !== approval.fingerprint)
           throw new Problem('changed', '确认期间配置或命令已变更，请重新操作')
       }
@@ -654,7 +855,11 @@ export class LocalBackendService {
           this.transition(config, 'stopped')
         }
         this.notify({ root })
-        return { items: list(), notice: s.run ? '已保存，重启后生效' : '已保存，暂不启动' }
+        return {
+          items: list(),
+          savedId: id,
+          notice: s.run ? '已保存，重启后生效' : '已保存，暂不启动',
+        }
       }
       if (!item) throw new Problem('workspace', '本项目无此服务')
       if (input.action === 'status') {
@@ -665,7 +870,7 @@ export class LocalBackendService {
         await this.logs.collect(id)
         return { items: [], ...(await this.logs.read(item, input, agent)) }
       }
-      if (input.action === 'open') return { items: [], url: await this.openPage(item, s) }
+      if (input.action === 'open') return { items: [], url: await this.openPage(item, s, viewer) }
       if (input.action === 'remove' || input.action === 'stop') {
         s.manual = true
         await this.halt(item, s)
@@ -713,12 +918,7 @@ export class LocalBackendService {
         s.view.crashes = 0
         // Once accepted, only closing the project cancels it. Switching away must not
         // turn a restart into a stop.
-        await this.launch(
-          item,
-          s,
-          () => this.spaces.isLocalProjectOpen(root),
-          input.acceptFingerprint,
-        )
+        await this.launch(item, s, () => this.held(item!), input.acceptFingerprint)
       }
       return { items: list() }
     })

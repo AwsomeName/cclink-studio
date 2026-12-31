@@ -1,13 +1,20 @@
 import { remoteSendBlocked } from '../agent-conversations/bound-tab-context'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import { selectRemoteComposerSession, useCclinkStore } from '../../stores/cclink-store'
 import {
   codexHostWorkspaceEntry,
   codexHostTabSession,
-  codexHostSideDraftKey,
   useCodexHostSessionStore,
 } from '../codexhost-workspace/codexhost-session-store'
+import { useTabStore } from '../../stores/tab-store'
+import { codexHostComposerDraft } from '../codexhost-workspace/codexhost-composer-draft'
+import { useCapabilities } from '../custom-capability/capability-projection'
+import { isElementShown } from '../markdown/markdown-navigation'
 import { composerHandleOf } from './composer-handle'
 import { insertIntoDraft } from './insert-composer-reference'
 import { remoteReferenceError } from '../agent-conversations/payload'
@@ -22,7 +29,21 @@ export function remoteSelectionTarget(ref: RemoteWorkspaceRef) {
     if (id && !codexHostTabSession(state, ref, id))
       throw Error('当前远程会话已失效，请先选择其他会话')
     if (remoteSendBlocked(ref, id)) throw Error('正在核对专属会话')
-    const key = codexHostSideDraftKey(ref, id)
+    const tab = useTabStore.getState().getActiveTab()
+    const { root, pages } = useCapabilities.getState()
+    const page = tab?.capabilityId ? pages[tab.capabilityId] : undefined
+    if (
+      (tab?.type === 'custom-capability' || tab?.capabilityId) &&
+      (!page ||
+        !root ||
+        !sameWorkspaceIdentity(root, ref) ||
+        (tab.workspaceRef && !sameWorkspaceIdentity(tab.workspaceRef, ref)) ||
+        page.pending ||
+        page.id !== tab.capabilityId ||
+        page.conversationId !== (id ?? ''))
+    )
+      throw Error('当前能力会话尚未确认，请稍后再添加')
+    const { draftKey: key } = codexHostComposerDraft(ref, id, page)
     if (!id && state.pendingActions[key]) throw Error('正在创建会话，请稍后再添加选区')
     return {
       key,
@@ -46,20 +67,33 @@ export function insertRemoteSelection(
   ref: RemoteWorkspaceRef,
   item: AgentMountedResource,
   expected?: string,
+  switching = false,
 ) {
   const target = remoteSelectionTarget(ref)
   if (expected && expected !== target.key) throw Error('当前会话已切换')
   if (item.ref.workspaceKey !== workspaceRefKey(ref)) throw Error('此选区属于其他工作空间')
-  const node =
+  // A pinned workbench conversation can be visible next to the project panel.
+  const inputs =
     typeof document === 'undefined'
-      ? null
-      : Array.from(document.querySelectorAll<HTMLElement>('.agent-panel-side .agent-input')).find(
-          (n) => n.dataset.draftKey === target.key,
-        )
+      ? []
+      : Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ':is(.agent-panel-side, .agent-panel-center) .agent-input',
+          ),
+        ).filter((node) => !node.closest('[data-workbench-content-tab]') && isElementShown(node))
+  const matching = inputs.filter((node) => node.dataset.draftKey === target.key)
+  const editor = composerHandleOf(matching[0] ?? null)
+  if (
+    inputs.length &&
+    (!switching || matching.length) &&
+    (matching.length !== 1 || !editor || editor.disabled)
+  )
+    throw Error('当前会话的输入框尚未就绪，请重新选择')
   return insertIntoDraft(
     {
       ...target,
-      editor: composerHandleOf(node ?? null),
+      scope: target.key,
+      editor,
       validate: (v) =>
         remoteReferenceError(v, target.mounted, workspaceRefKey(ref)!, ref.transport),
     },

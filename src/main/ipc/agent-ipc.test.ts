@@ -436,6 +436,30 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
   })
 
+  it('follows a project renamed while running only after its session ownership has moved', async () => {
+    const id = 'agent-1-chat'
+    const state = { latestRunId: () => undefined, getSession: vi.fn() }
+    const deps = { ...createDeps(), getAgentRuntimeStateStore: () => state }
+    registerAgentIpc(deps as never)
+    const send = (path: string) =>
+      mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, id, {
+        message: '继续',
+        workspaceRef: { kind: 'local', path },
+      })
+    await send('/tmp/project')
+    deps.setCurrentWorkspacePath('/tmp/renamed')
+    deps.resolveLocalWorkspace.mockImplementation(async (path: string) =>
+      path === '/tmp/project'
+        ? ({ valid: false, workspacePath: null } as never)
+        : { valid: true, workspacePath: path },
+    )
+    state.getSession.mockReturnValue({ workspaceKey: '/tmp/project' })
+    await expect(send('/tmp/renamed')).resolves.toMatchObject({ success: false })
+    state.getSession.mockReturnValue({ workspaceKey: '/tmp/renamed' })
+    await send('/tmp/renamed')
+    expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects a local first bind that loses an atomic race to a global bind', async () => {
     const deps = createDeps()
     let releaseResolution!: () => void

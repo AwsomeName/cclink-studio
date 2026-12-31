@@ -1,3 +1,4 @@
+import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { localBackendModule } from '../../mcp/modules/local-backend'
 import { LocalBackendService } from '../../local-backends/service'
 import { fixture as backendFixture } from '../../local-backends/fixture.test-support'
@@ -1631,6 +1632,7 @@ describe.skipIf(process.platform !== 'darwin')('local_backend unified tool autho
     const state = {
       open: true,
       fixed: false,
+      company: false,
       foreground: root,
       decision: 'approved' as 'approved' | 'denied' | 'timeout',
       remember: false,
@@ -1650,6 +1652,13 @@ describe.skipIf(process.platform !== 'darwin')('local_backend unified tool autho
       root,
       {
         hostingIdentity: async (path) => path,
+        companyHostingIdentity: async (path) => path,
+        getFixedSpaces: () => ({
+          version: 1,
+          personal: null,
+          company: state.company ? { workspacePath: root, projectId: root } : null,
+          legacyDefaultPath: '',
+        }),
         isLocalProjectOpen: (p) => state.open && p === root,
         listOpenLocalProjects: () => [],
         onLocalProjectsChanged: () => () => {},
@@ -1933,6 +1942,64 @@ describe.skipIf(process.platform !== 'darwin')('local_backend unified tool autho
     const r = await t.call(token, 'start')
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain('确认期间')
+  })
+  it('当前公司会话只能操作已关联的外部服务，确认后撤销关联立即失效', async () => {
+    t.state.company = true
+    const source = join(t.root, 'linked')
+    await mkdir(source)
+    await writeFile(join(source, 'server.js'), 'setInterval(()=>{},1000)')
+    const scope = {
+      root: t.root,
+      directory: workspaceDirectoryIdentity(t.root)!,
+      generation: 1,
+      current: () => true,
+      checkOrigin: async () => {},
+    }
+    const register = async () => {
+      const r = await t.service.workspace(
+        { ...scope, root: source, directory: workspaceDirectoryIdentity(source)! },
+        {
+          action: 'configure',
+          draft: {
+            ...t.draft,
+            start: { ...t.draft.start, script: undefined, args: ['server.js'] },
+          },
+        },
+        true,
+      )
+      if (!r.ok) throw Error(r.error)
+      return r.value.savedId!
+    }
+    const id = await register()
+    const hidden = await register()
+    const selected = await t.service.workspace(
+      scope,
+      { action: 'chooseSource', company: false },
+      false,
+      undefined,
+      async () => source,
+    )
+    if (!selected.ok) throw Error(selected.error)
+    expect(
+      await t.service.workspace(scope, {
+        action: 'link',
+        token: selected.value.source!.token,
+        fields: { id, name: '关联' },
+      }),
+    ).toMatchObject({ ok: true })
+    const token = t.session()
+    expect(ok(await t.call(token, 'start', { id })).items[0].pid).toBeTruthy()
+    expect(t.requestCommandDecision).not.toHaveBeenCalled()
+    expect((await t.call(token, 'status', { id: hidden })).isError).toBe(true)
+    expect(JSON.stringify(ok(await t.call(token, 'list')))).not.toContain(hidden)
+    t.requestCommandDecision.mockImplementationOnce(async () => {
+      await t.service.workspace(scope, { action: 'unlink', id })
+      return 'approved'
+    })
+    expect((await t.call(t.session({ permissionMode: 'auto' }), 'restart', { id })).isError).toBe(
+      true,
+    )
+    expect((await t.call(token, 'status', { id })).isError).toBe(true)
   })
   it('P15 accepts a new fingerprint on full without any prompt', async () => {
     await t.script('node server.js --changed')

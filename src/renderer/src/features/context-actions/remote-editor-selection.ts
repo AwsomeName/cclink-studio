@@ -17,6 +17,15 @@ export function registerRemoteSelection(
   return registerEditorContextSurface(
     tabId,
     {
+      ownsSelection: (origin) => {
+        const selection = document.getSelection()
+        return (
+          element.contains(origin) &&
+          !!selection?.rangeCount &&
+          !selection.isCollapsed &&
+          selection.getRangeAt(0).intersectsNode(origin)
+        )
+      },
       isFocused: () =>
         element.contains(document.activeElement) ||
         (!element.isContentEditable &&

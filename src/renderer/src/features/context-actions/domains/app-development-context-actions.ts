@@ -1,6 +1,6 @@
 import { productNodeRefSchema } from '@shared/app-development'
 import { isOwnerConversationId } from '@shared/legacy-owner'
-import { useToastStore } from '../../../components/common/Toast'
+import { insertCurrentReference } from '../../agent-composer/current-reference'
 import { useAgentStore } from '../../../stores/agent-store'
 import type { Command } from '../../../stores/command-store'
 import { useUIStore } from '../../../stores/ui-store'
@@ -64,14 +64,14 @@ const enabled = (op: Operation) => (ctx: CommandContext) => {
   return { enabled: !why, reason: why }
 }
 
-async function mount(context: CommandContext | undefined, other = false, control = false) {
+async function sendProduct(context: CommandContext | undefined, other = false, control = false) {
   if (other) requireTarget(context, 'other')
   const id = other
     ? await selectOtherLocalConversation(context?.inputValue)
     : useAgentStore.getState().activeConversationId
   const { t, node } = requireTarget(context, 'current')
   const store = useAgentStore.getState()
-  if (id !== store.activeConversationId) throw new StaleContextTargetError('会话已切换，请重新挂载')
+  if (id !== store.activeConversationId) throw new StaleContextTargetError('会话已切换，请重新选择')
   const { item } = t
   const ref = productNodeRefSchema.safeParse({
     productId: t.productId,
@@ -91,31 +91,22 @@ async function mount(context: CommandContext | undefined, other = false, control
   } else if (item?.type === 'issue') {
     label = item.issueId + ' · ' + (t.title || item.caseId)
   } else if (item) label = item.caseId + ' · ' + (t.title || node.name)
-  const key = 'product-node:' + JSON.stringify(ref.data)
-  store.addMountedResource(
-    {
-      id: key.length <= 512 ? key : 'product-node:' + crypto.randomUUID(),
-      kind: 'product-node',
-      lifetime: 'next-message',
-      label: label.slice(0, 512),
-      detail: 'App 开发 · 跨页保留，本条消息发送后移除',
-      ref: { type: 'product-node', productNode: ref.data, workspaceKey: t.workspaceKey },
-    },
-    id,
-  )
+  insertCurrentReference({
+    id: node.key,
+    kind: 'product-node',
+    label: label.slice(0, 512),
+    detail: 'App 开发 · 仅本条消息',
+    ref: { type: 'product-node', productNode: ref.data, workspaceKey: t.workspaceKey },
+  })
   if (line)
     store.setInput(
-      editMessageBody(
-        store.conversations[id].input,
-        (body) => body + (body.trim() ? '\n' : '') + line,
+      editMessageBody(useAgentStore.getState().conversations[id].input, (body) =>
+        body.split('\n').includes(line) ? body : body + (body.trim() ? '\n' : '') + line,
       ),
       id,
     )
   useUIStore.getState().setAgentPanelMode('right', 'user')
   revealAgentChatAndFocus({ conversationId: id })
-  useToastStore
-    .getState()
-    .show('已挂到会话「' + (store.conversations[id].title || '新会话') + '」，尚未发送', 'success')
 }
 
 const tree = (ctx: CommandContext) => !!target(ctx) && !target(ctx)?.item
@@ -128,25 +119,25 @@ const edits: Record<TreeEdit, string> = {
 const commands: Command[] = [
   {
     id: 'appDevelopment.sendControl',
-    label: '发送控件到当前会话',
+    label: '发送控件到会话',
     visible: (ctx) => !!target(ctx)?.control && target(ctx)?.item?.type === 'mockup',
-    contextLabel: (ctx) => '发送控件「' + target(ctx)?.control + '」到当前会话',
+    contextLabel: (ctx) => '发送控件「' + target(ctx)?.control + '」到会话',
     enabled: enabled('current'),
-    action: (ctx) => mount(ctx, false, true),
+    action: (ctx) => sendProduct(ctx, false, true),
   },
   {
     id: 'appDevelopment.sendCurrent',
-    label: '发送到当前会话',
+    label: '发送到会话',
     contextLabel: (ctx) =>
-      target(ctx)?.item?.type === 'mockup' ? '发送本页样稿到当前会话' : '发送到当前会话',
+      target(ctx)?.item?.type === 'mockup' ? '发送本页样稿到会话' : '发送到会话',
     enabled: enabled('current'),
-    action: (ctx) => mount(ctx),
+    action: (ctx) => sendProduct(ctx),
   },
   {
     id: 'appDevelopment.sendOther',
     label: '发送到其他会话…',
     enabled: enabled('other'),
-    action: (ctx) => mount(ctx, true),
+    action: (ctx) => sendProduct(ctx, true),
   },
   {
     id: 'appDevelopment.locate',
@@ -201,5 +192,6 @@ export const appDevelopmentContributions: MenuContribution[] = commands.map(({ i
   commandId: id,
   group: index < 3 ? '10-conversation' : index < 5 ? '20-locate' : '30-edit',
   order: index * 10,
+  hint: index < 2 ? '仅本条消息' : index === 2 ? '放入目标输入框' : undefined,
   ...(id === 'appDevelopment.sendOther' ? { choices: otherConversationChoices } : {}),
 }))

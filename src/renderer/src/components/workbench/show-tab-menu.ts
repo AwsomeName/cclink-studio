@@ -1,3 +1,4 @@
+import { useAndroidStore } from '../../stores/android-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useTabStore, useWorkspaceStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -27,6 +28,7 @@ export async function showTabMenu(
       ),
       tabId,
       tabType: tab.type,
+      ...(tab.type === 'android' ? { androidSerial: useAndroidStore.getState().activeSerial } : {}),
     },
     x,
     y,

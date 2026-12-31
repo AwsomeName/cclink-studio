@@ -17,10 +17,17 @@ const attempt = z.object({
   reason: z.string().optional(),
 })
 const engine = z.object({ slot, model: z.string().optional(), ms: z.number() })
+const execution = z.object({
+  number: z.number().int().positive(),
+  date: day,
+  attempts: z.array(attempt),
+  engine: engine.optional(),
+})
 const branch = z.object({
   projectId: z.string(),
   result: z.enum(['accepted', 'rejected']),
   reason: z.string().optional(),
+  executions: z.array(execution).optional(),
   synthesisFailed: z.boolean().optional(),
   /** The report was read, but contained nothing worth recording. */
   skipped: z.boolean().optional(),
@@ -34,7 +41,7 @@ export type RollupBranch = z.infer<typeof branch>
 export const rollupRun = z.object({
   id: z.string(),
   date: day,
-  trigger: z.enum(['scheduled', 'catch-up', 'manual', 'late', 'rewrite', 'archive']),
+  trigger: z.enum(['scheduled', 'catch-up', 'manual', 'late', 'replay', 'rewrite', 'archive']),
   state: z.enum([
     'idle',
     'collecting',
@@ -61,6 +68,12 @@ export const rollupRun = z.object({
 })
 export type RollupRun = z.infer<typeof rollupRun>
 export type RunState = RollupRun['state']
+const suggestion = z.object({
+  key: z.string(),
+  digest: z.string(),
+  title: z.string(),
+  text: z.string(),
+})
 const insertBlock = z.object({
   id: z.string(),
   projectId,
@@ -76,6 +89,7 @@ const insertBlock = z.object({
   plan: z.string().optional(),
   text: z.string(),
   images: z.array(z.string().regex(/^\.\.\/\.\.\/assets\/[a-f0-9]{64}\.(png|jpg)$/)),
+  suggestions: z.array(suggestion).optional(),
   evidenceRefs: z.array(z.string()),
 })
 export type InsertBlock = z.infer<typeof insertBlock>
@@ -98,6 +112,7 @@ const change = z.object({
   title: z.string(),
   created: z.boolean().optional(),
   text: z.string(),
+  section: z.object({ key: z.string(), digest: z.string() }).optional(),
   plan: z
     .object({ text: z.string(), state: z.enum(['filled', 'suggested', 'adopted']) })
     .optional(),
@@ -107,7 +122,7 @@ export const rollupCandidate = z
   .object({
     id: z.uuid(),
     date: day,
-    mode: z.enum(['incremental', 'rewrite']),
+    mode: z.enum(['incremental', 'replay', 'rewrite']),
     baseHash: z.string(),
     baseText: z.string(),
     blocks: z.array(insertBlock).optional(),
@@ -126,7 +141,11 @@ export const rollupCandidate = z
     engine: engine.optional(),
     branches: z.array(branch),
   })
-  .refine((v) => (v.mode === 'rewrite' ? !!v.markdown?.trim() : !!v.blocks?.length))
+  .refine((v) =>
+    v.mode === 'incremental'
+      ? !!v.blocks?.length
+      : !!v.markdown?.trim() && (v.mode !== 'replay' || !!v.merged),
+  )
 export type RollupCandidate = z.infer<typeof rollupCandidate>
 /** One finished write: what changed, and the texts needed to take back just that. */
 export const rollupWrite = z.object({
@@ -138,6 +157,7 @@ export const rollupWrite = z.object({
   consumed: z.array(consumed),
   undecided: z.array(insertBlock),
   entries: z.array(change),
+  mode: z.enum(['replay', 'rewrite']).optional(),
   undone: z.boolean().optional(),
   /** Rows kept by an undo because the user had edited them after the write. */
   kept: z.array(z.string()).optional(),
@@ -185,7 +205,7 @@ export const rollupSource = z.object({ source: z.string().min(1).max(4096) }).st
 export const rollupCommands = {
   getView: rollupSource.extend({ checkReports: z.boolean().optional() }),
   run: rollupSource.extend({
-    kind: z.enum(['incremental', 'rewrite']),
+    kind: z.enum(['incremental', 'replay', 'rewrite']),
     projectIds: z.array(projectId).max(1000).optional(),
   }),
   cancel: rollupSource.extend({ runId: z.uuid() }),

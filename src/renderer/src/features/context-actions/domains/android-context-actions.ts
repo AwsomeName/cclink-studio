@@ -1,3 +1,4 @@
+import { IconPin, IconSend } from '../../../components/common/Icons'
 import {
   importAgentImageFiles,
   MAX_AGENT_IMAGES,
@@ -8,6 +9,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
+import { mountCurrentResource } from '../../agent-conversations/mount-file'
 import { currentConversationReason } from './tab-conversation-actions'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Command } from '../../../stores/command-store'
@@ -17,7 +19,18 @@ import { getAndroidContextSurface } from '../android-context-surface'
 import type { MenuContribution } from '../menu-contribution-registry'
 
 function androidTarget(context?: CommandContext) {
-  return context?.target?.kind === 'android' ? context.target : null
+  const target = context?.target
+  if (target?.kind === 'tab' && target.tabType === 'android') {
+    return {
+      ...target,
+      kind: 'android' as const,
+      serial: target.androidSerial,
+      available: useAndroidStore.getState().deviceMode === 'physical',
+      connected: useAndroidStore.getState().mirrorConnected,
+      unavailableReason: undefined,
+    }
+  }
+  return target?.kind === 'android' ? target : null
 }
 
 function resolveAndroid(context?: CommandContext) {
@@ -38,6 +51,8 @@ function resolveAndroid(context?: CommandContext) {
 }
 
 function attachmentReason(context?: CommandContext) {
+  if (useWorkspaceStore.getState().activeWorkspaceRef.kind === 'remote')
+    return '远程会话仅支持终端和选区'
   const resolved = resolveAndroid(context)
   if (!resolved?.target.available || !resolved.target.serial) return '未连接真机'
   return currentConversationReason()
@@ -70,7 +85,7 @@ async function attach(context: CommandContext | undefined, capture: boolean) {
     store.addPendingImages(images.attachments, id)
   } else {
     const { tabId, serial } = resolved.target
-    store.addMountedResource(
+    await mountCurrentResource(
       {
         id: 'android:' + tabId,
         kind: 'android',
@@ -78,6 +93,7 @@ async function attach(context: CommandContext | undefined, capture: boolean) {
         detail: '当前真机',
         ref: { type: 'android', tabId },
       },
+      () => useAgentStore.getState().activeConversationId === id && !!resolveAndroid(context),
       id,
     )
   }
@@ -90,7 +106,7 @@ export function createAndroidContextCommands(): Command[] {
     ...[true, false].map(
       (capture): Command => ({
         id: capture ? 'android.captureFrame' : 'android.attachDevice',
-        label: capture ? '抓当前真机帧发送到当前会话' : '挂载 Android 真机设备上下文',
+        label: capture ? '抓当前真机帧发送到会话' : '挂载到会话',
         category: 'Android',
         contextOnly: true,
         enabled: (context) => {
@@ -174,16 +190,22 @@ export function createAndroidContextCommands(): Command[] {
 export const androidMenuContributions: MenuContribution[] = [
   {
     id: 'android.frame',
-    targetKinds: ['android'],
+    menuIcon: IconSend,
+    targetKinds: ['android', 'tab'],
+    when: (ctx) => !!androidTarget(ctx),
+    hint: '仅本条消息',
     group: '00.session',
-    order: 10,
+    order: 20,
     commandId: 'android.captureFrame',
   },
   {
     id: 'android.device',
-    targetKinds: ['android'],
+    menuIcon: IconPin,
+    targetKinds: ['android', 'tab'],
+    when: (ctx) => !!androidTarget(ctx),
+    hint: '每条消息都带',
     group: '00.session',
-    order: 20,
+    order: 10,
     commandId: 'android.attachDevice',
   },
   {

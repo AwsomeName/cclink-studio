@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DataQuerySnapshot, NormalizedRecord } from '@shared/ipc/data-source'
 import type { AgentMountedResource, Tab } from '../../types'
-import { useAgentStore, useDataSourceStore } from '../../stores'
+import { insertCurrentReference } from '../../features/agent-composer/current-reference'
+import { useDataSourceStore } from '../../stores'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -19,8 +20,14 @@ export function DataSourceQueryTab({ tab }: { tab: Tab }): React.ReactElement {
   const loadSources = useDataSourceStore((s) => s.loadSources)
   const loadSavedQueries = useDataSourceStore((s) => s.loadSavedQueries)
   const saveQuery = useDataSourceStore((s) => s.saveQuery)
-  const activeConversationId = useAgentStore((s) => s.activeConversationId)
-  const addMountedResource = useAgentStore((s) => s.addMountedResource)
+  const send = (resource: AgentMountedResource) => {
+    try {
+      if (insertCurrentReference({ ...resource, ref: { ...resource.ref, workspaceKey } }))
+        setNotice('已放入输入框，仅本条消息')
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  }
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const workspaceKey = workspaceRefKey(tab.workspaceRef ?? activeWorkspaceRef)
@@ -131,8 +138,7 @@ export function DataSourceQueryTab({ tab }: { tab: Tab }): React.ReactElement {
         truncated: snapshot.truncated,
       },
     }
-    addMountedResource(resource, activeConversationId)
-    setNotice('查询结果已挂载给 Agent')
+    send(resource)
   }
 
   const mountRecord = (record: NormalizedRecord): void => {
@@ -151,8 +157,7 @@ export function DataSourceQueryTab({ tab }: { tab: Tab }): React.ReactElement {
         collectedAt: record.collectedAt,
       },
     }
-    addMountedResource(resource, activeConversationId)
-    setNotice('记录已挂载给 Agent')
+    send(resource)
   }
 
   const mountSelectedRecord = (): void => {
@@ -168,7 +173,7 @@ export function DataSourceQueryTab({ tab }: { tab: Tab }): React.ReactElement {
           if (record) mountRecord(record)
         },
       }),
-    [activeConversationId, addMountedResource, records, tab.id],
+    [workspaceKey, records, tab.id],
   )
 
   const downloadText = (filename: string, content: string, type: string): void => {
@@ -263,8 +268,15 @@ export function DataSourceQueryTab({ tab }: { tab: Tab }): React.ReactElement {
               <span>total {snapshot.total}</span>
               <span>returned {snapshot.returned}</span>
               <span>{snapshot.truncated ? '已截断' : '完整返回'}</span>
-              <button type="button" onClick={mountQueryResult}>
-                挂载结果
+              <button
+                type="button"
+                disabled={activeWorkspaceRef.kind === 'remote'}
+                title={
+                  activeWorkspaceRef.kind === 'remote' ? '远程会话仅支持终端和选区' : '仅本条消息'
+                }
+                onClick={mountQueryResult}
+              >
+                发送到会话
               </button>
               <button type="button" onClick={exportJson}>
                 JSON
@@ -336,8 +348,15 @@ export function DataSourceQueryTab({ tab }: { tab: Tab }): React.ReactElement {
         <div className="data-source-record-preview-shell">
           <div className="data-source-record-preview-toolbar">
             <span>JSON</span>
-            <button type="button" disabled={!selectedRecord} onClick={mountSelectedRecord}>
-              挂载记录
+            <button
+              type="button"
+              disabled={!selectedRecord || activeWorkspaceRef.kind === 'remote'}
+              title={
+                activeWorkspaceRef.kind === 'remote' ? '远程会话仅支持终端和选区' : '仅本条消息'
+              }
+              onClick={mountSelectedRecord}
+            >
+              发送到会话
             </button>
             <button
               type="button"

@@ -116,6 +116,8 @@ export interface AgentConversationState {
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
   messages: AgentMessage[]
   input: string
+  /** In-memory only. A removed pill can return with the same UUID through undo. */
+  markdownImages?: { image: AgentImageAttachment; owners: string[] }[]
   productContext?: import('./product-composer').ProductContext
   /** Window only. The empty key is the ordinary composer. */
   productAttachments?: Record<string, import('./composer-material').ComposerMaterial>

@@ -1,7 +1,6 @@
 import { confirmTrashDrafts } from '../../../utils/confirm-trash-drafts'
 import { openVideo } from '../../media-production/video-navigation'
 import { suggestWorkFor } from '../../work-task/work-modes'
-import type { AgentMountedResource } from '../../../types'
 import { useAgentStore } from '../../../stores/agent-store'
 import { hasPendingEditorChanges } from '../../editor-save-guard'
 import {
@@ -24,7 +23,7 @@ import { useScheduledTaskStore } from '../../scheduled-tasks/scheduled-task-stor
 import { fileTaskTab, isTaskArchive } from '../../scheduled-tasks/file-task'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { openNewWorkTaskForm, projectRelativePath } from '../../work-task/work-task-actions'
-import { mountFileResource } from '../../agent-conversations/mount-file'
+import { localResourceActions } from './tab-conversation-actions'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { usesMarkdownResources } from '@shared/markdown-paths'
 import { isImageFileExtension } from '@shared/file-types'
@@ -56,6 +55,26 @@ function requireFileTarget(context?: CommandContext): FileTarget {
   }
   return target
 }
+
+const fileActions = localResourceActions(
+  'file',
+  '文件',
+  'fileTree',
+  'file.send',
+  'fileTree.sendToConversation',
+  (context) => {
+    const target = requireFileTarget(context)
+    const kind = target.fileType === 'directory' ? 'folder' : 'file'
+    return {
+      id: kind + ':' + target.path,
+      kind,
+      label: target.name,
+      detail: target.path,
+      ref: { type: kind, path: target.path, workspaceKey: target.workspaceKey },
+    }
+  },
+  (ctx) => fileTarget(ctx)?.fileType === 'directory',
+)
 
 function tabTarget(context?: CommandContext): TabTarget | null {
   return context?.target?.kind === 'tab' ? context.target : null
@@ -409,28 +428,7 @@ export function createFileContextCommands(): Command[] {
         }
       },
     },
-    {
-      id: 'fileTree.sendToConversation',
-      label: '发送到当前会话',
-      contextOnly: true,
-      category: '文件',
-      action: async (context) => {
-        const target = requireFileTarget(context)
-        const kind = target.fileType === 'directory' ? 'folder' : 'file'
-        const resource: AgentMountedResource = {
-          id: `${kind}:${target.path}`,
-          kind,
-          label: target.name,
-          detail: target.path,
-          ref: { type: kind, path: target.path },
-        }
-        const conversationId = useAgentStore.getState().activeConversationId
-        const extra = await mountFileResource(resource, conversationId, target.workspaceKey)
-        useToastStore
-          .getState()
-          .show(extra ? `已发送到当前会话资源栏，${extra}` : '已发送到当前会话资源栏', 'success')
-      },
-    },
+    ...fileActions.commands,
     {
       id: 'fileTree.rename',
       label: '重命名',
@@ -826,14 +824,7 @@ export const fileMenuContributions: MenuContribution[] = [
     commandId: 'fileTree.scheduledTask',
     icon: '◷',
   },
-  {
-    id: 'file.send',
-    targetKinds: ['file'],
-    group: '30-edit',
-    order: 10,
-    commandId: 'fileTree.sendToConversation',
-    icon: '↗',
-  },
+  ...fileActions.contributions,
   {
     id: 'file.rename',
     targetKinds: ['file'],

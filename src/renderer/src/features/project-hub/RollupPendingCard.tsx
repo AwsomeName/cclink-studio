@@ -29,11 +29,18 @@ export function RollupPendingCard({
   const [blocks, toggle] = useState(false)
   const [expanded, expand] = useState(false)
   const { added, removed, hunks } = useMemo(() => diffHunks(c.diff), [c.diff])
+  const replay = c.mode === 'replay'
   const lines = expanded ? c.diff : hunks
   return (
     <section className="ru-pending" aria-label="待应用候选结果">
       <header>
-        <b>{c.mode === 'rewrite' ? '重排全文 · 确认对比' : '和你的修改重叠 · 请核对'}</b>
+        <b>
+          {replay
+            ? '重新汇总今日汇报 · 确认对比'
+            : c.mode === 'rewrite'
+              ? '重排全文 · 确认对比'
+              : '和你的修改重叠 · 请核对'}
+        </b>
         {!c.previewError && (
           <span>
             +{added} 新增 / -{removed} 删除
@@ -48,10 +55,14 @@ export function RollupPendingCard({
       <div className="ru-tabs">
         <span>
           {c.changed
-            ? '正文已变化，请重新核对最新差异。'
-            : c.mode === 'rewrite'
-              ? '已包含最新汇报。确认后才会替换正文，取消则完全不变。'
-              : '你改过的内容没有动，请核对差异。'}
+            ? replay
+              ? '正文已变化，请取消后重新汇总。'
+              : '正文已变化，请重新核对最新差异。'
+            : replay
+              ? '仅替换今天未手改的自动记录。确认后才写入正文和汇报记录。'
+              : c.mode === 'rewrite'
+                ? '已包含最新汇报。确认后才会替换正文，取消则完全不变。'
+                : '你改过的内容没有动，请核对差异。'}
         </span>
         <button aria-pressed={!blocks} onClick={() => toggle(false)}>
           逐行对比
@@ -98,10 +109,14 @@ export function RollupPendingCard({
       </div>
       <footer>
         <button disabled={r.busy} onClick={r.discard}>
-          {c.mode === 'rewrite' ? '取消' : '不写入'}
+          {c.mode !== 'incremental' ? '取消' : '不写入'}
         </button>
-        <button className="ru-primary" disabled={r.busy || !!c.previewError} onClick={r.apply}>
-          {c.mode === 'rewrite' ? '确认替换正文' : '写入正文'}
+        <button
+          className="ru-primary"
+          disabled={r.busy || !!c.previewError || (replay && c.changed)}
+          onClick={r.apply}
+        >
+          {replay ? '确认写入' : c.mode === 'rewrite' ? '确认替换正文' : '写入正文'}
         </button>
       </footer>
     </section>

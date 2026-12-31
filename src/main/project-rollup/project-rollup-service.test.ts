@@ -922,3 +922,163 @@ it('digests different projects side by side, keeps a failed one apart and writes
   expect(text).not.toContain('（report/c）')
   expect(text.match(/\| 同一事项 \|/g)).toHaveLength(1)
 })
+
+it('replays six already consumed reports through preview, undo and rewrite, keeping plans and images', async () => {
+  const ids = ['app', 'cloud', 'shell', 'desk', 'voice', 'tools']
+  await projects(...ids)
+  const { store } = await service.context()
+  const original = [
+    '# 项目进度与计划',
+    '总体判断：等待试用',
+    '## Studio',
+    '### 开发计划',
+    '- 过期计划',
+    '',
+    '### 本周重点（12 月 21 日起）',
+    '- 确认试用',
+    '',
+    '|事项|进展记录|',
+    '|---|---|',
+    ...ids.map((id) => '|' + id + '|手写|'),
+    '',
+    '## 待归类进展',
+    '- 待合并事项',
+  ].join('\n')
+  await writeFile(path, original)
+  const img = join(dirname(report), 'assets/2026-12')
+  await mkdir(img, { recursive: true })
+  await writeFile(join(img, 'a.png'), Buffer.from('89504e470d0a1a0a00', 'hex'))
+  await writeFile(report, '试用 ![图](assets/2026-12/a.png)')
+  let old = true
+  generate.mockImplementation(async (input) => {
+    const data = JSON.parse(input.prompt.split('\n').at(-1)!)
+    const id = data.projectId
+    const text = JSON.stringify(
+      data.markdown
+        ? {
+            markdown: data.markdown
+              .replace('12 月 21 日', '12 月 28 日')
+              .replace('过期计划', '试用后扩展')
+              .replace('\n## 待归类进展\n- 待合并事项', '')
+              .replace('手写', '已合并事项 · 手写')
+              .replaceAll(/（report\/[a-z]+）/g, ''),
+          }
+        : {
+            entries: [
+              {
+                target: data.items.find((x: { title: string }) => x.title === id).key,
+                text: (old ? '旧版' : '已可试用') + id,
+                plan: old ? null : '跟进' + id,
+              },
+            ],
+            suggestions:
+              id === 'app' && !old
+                ? [{ key: data.sections[0].key, text: '总体判断：等待反馈' }]
+                : [],
+          },
+    )
+    return runText(
+      input,
+      async (slot) => {
+        if (slot === 'agy' && id === 'shell') throw Error('timeout')
+      },
+      async () => ({ text }),
+    )
+  })
+  const start = (kind: 'incremental' | 'replay' | 'rewrite') =>
+    service.run({ source, kind }).then(finish)
+  const read = () => readFile(path, 'utf8')
+  const accept = async (v: Awaited<ReturnType<typeof finish>>) => {
+    expect(v.candidate, v.state.run?.reason?.message).toBeDefined()
+    await service.apply({ source, candidateId: v.candidate!.id, diffHash: v.candidate!.diffHash })
+  }
+  await start('incremental')
+  const saved = await read()
+  const consumed = (await store.state()).consumed
+  expect(consumed).toHaveLength(6)
+  old = false
+  await start('incremental')
+  expect(generate).toHaveBeenCalledTimes(6)
+  const preview = await start('replay')
+  expect(preview.candidate?.mode).toBe('replay')
+  expect(
+    preview.state.run?.branches.find((b) => b.projectId === 'shell')?.executions?.[0],
+  ).toMatchObject({ number: 3, engine: { slot: 'codex' } })
+  expect(await read()).toBe(saved)
+  expect((await store.state()).consumed).toEqual(consumed)
+  await service.discard({ source, candidateId: preview.candidate!.id })
+  expect(await read()).toBe(saved)
+  expect((await store.state()).consumed).toEqual(consumed)
+  const retry = await start('replay')
+  await service.close()
+  service = setup()
+  await accept(retry)
+  const replayed = await read()
+  expect(replayed).not.toContain('旧版')
+  expect(replayed.match(/下一步：跟进/g)).toHaveLength(6)
+  expect(replayed.match(/手写/g)).toHaveLength(6)
+  expect((await store.state()).consumed).toHaveLength(6)
+  await service.undo({ source, runId: retry.state.run!.id })
+  expect(await read()).toBe(saved)
+  expect((await store.state()).consumed).toEqual(consumed)
+  await accept(await start('replay'))
+  await accept(await start('replay'))
+  expect(await read()).toBe(replayed)
+  const last = (await service.getView({ source })).last!
+  await service.adoptPlan({
+    source,
+    runId: last.runId,
+    entryId: last.entries.find((x) => x.section)!.id,
+  })
+  expect(await read()).toContain('总体判断：等待反馈')
+  const rewrite = await start('rewrite')
+  expect(rewrite.candidate?.warnings).toEqual([])
+  expect(await read()).toContain('待归类进展')
+  await accept(rewrite)
+  const result = await read()
+  expect(result).toContain('12 月 28 日')
+  expect(result).toContain('试用后扩展')
+  expect(result).not.toMatch(/待归类进展|过期计划|12 月 21 日|（report\//)
+  expect(result.match(/下一步：跟进/g)).toHaveLength(6)
+  expect(result).toContain('../../assets/')
+  expect((await store.state()).consumed).toHaveLength(6)
+})
+it('retains failed and manually edited reports on replay and rejects stale previews', async () => {
+  await projects('app', 'cloud', 'shell')
+  answer(
+    Object.fromEntries(
+      ['app', 'cloud', 'shell'].map((id) => [
+        id,
+        (key: (t: string) => string) => ({
+          entries: [{ target: key('手机端'), text: '完成验证' }],
+        }),
+      ]),
+    ),
+  )
+  await writeFile(path, table)
+  await finish(await service.run({ source, kind: 'incremental' }))
+  const old = (await readFile(path, 'utf8')).replace(
+    '完成验证（report/app）',
+    '手动修改（report/app）',
+  )
+  await writeFile(path, old)
+  answer({
+    cloud: () => Error('timeout'),
+    shell: (key) => ({ entries: [{ target: key('手机端'), text: '替换' }] }),
+  })
+  const replay = async () => finish(await service.run({ source, kind: 'replay' }))
+  const v = await replay()
+  expect(v.candidate?.warnings.map((x) => x.message).join()).toMatch(/原记录已改动/)
+  const apply = (p: NonNullable<typeof v.candidate>) =>
+    service.apply({ source, candidateId: p.id, diffHash: p.diffHash })
+  await writeFile(path, old + '\n补写')
+  await expect(apply((await service.getView({ source })).candidate!)).rejects.toThrow('正文已变化')
+  await service.discard({ source, candidateId: v.candidate!.id })
+  await apply((await replay()).candidate!)
+  const text = await readFile(path, 'utf8')
+  expect(text).toContain('手动修改（report/app）')
+  expect(text).toContain('完成验证（report/cloud）')
+  expect(text).toContain('替换（report/shell）')
+  expect(text).toContain('补写')
+  expect(text.match(/（report\//g)).toHaveLength(3)
+})

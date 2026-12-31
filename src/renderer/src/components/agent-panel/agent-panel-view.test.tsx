@@ -456,7 +456,7 @@ describe('AgentPanelView product contract', () => {
     expect(compactHtml).toContain('agent-input-top-slot tone-critical')
     expect(compactHtml).not.toContain('agent-resource-bar-label')
     expect(compactHtml).not.toContain('agent-skill-strip-label')
-    expect(compactHtml).toContain('aria-label="添加资源"')
+    expect(compactHtml).toContain('aria-label="挂载资源到会话"')
     expect(compactHtml).toContain('>LCD.PcbDoc<')
     expect(compactHtml).not.toContain('@ LCD.PcbDoc')
     expect(compactHtml).toContain('>方案拷问<')

@@ -1,5 +1,8 @@
+import { IconPin, IconSend } from '../../../components/common/Icons'
+import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import { selectRemoteComposerSession, useCclinkStore } from '../../../stores/cclink-store'
 import { isCurrentProjectFile } from '@shared/local-open'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import type { Command } from '../../../stores/command-store'
 import { useCommandStore } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
@@ -13,7 +16,7 @@ import {
 import { useToastStore } from '../../../components/common/Toast'
 import type { Tab } from '../../../types'
 import { getBrowserDisplayTitle } from '../../../components/sidebar/browser-sidebar-view-model'
-import { mountTerminal } from '../../agent-conversations/mount-terminal'
+import { cclinkSideTerminalTarget } from '../../cclink-remote/terminal-target'
 import { remoteTerminalActions } from '../../agent-conversations/remote-terminal-mounts'
 import {
   hostTabMounts,
@@ -27,7 +30,13 @@ import {
   codexHostDraftKey,
   codexHostTabSession,
 } from '../../codexhost-workspace/codexhost-session-store'
-import { mountFileResource } from '../../agent-conversations/mount-file'
+import { remoteSelectionTarget } from '../../agent-composer/remote-selection'
+import { insertCurrentReference, showInserted } from '../../agent-composer/current-reference'
+import {
+  insertFileReference,
+  mountFileResource,
+  mountCurrentResource,
+} from '../../agent-conversations/mount-file'
 import { toMountedResource } from '../../agent-conversations/payload'
 import { tabMounts, type TabMount } from '../../agent-conversations/tab-mounts'
 import { buildQuickThreadList, tabResourceCandidate } from '../../agent-conversations/view-model'
@@ -36,7 +45,7 @@ import { StaleContextTargetError, type CommandContext } from '../context-target'
 import type { MenuChoice, MenuContribution } from '../menu-contribution-registry'
 
 const NEW_CONVERSATION = 'new'
-export const REMOTE_REASON = '远程会话暂不支持挂载本地标签'
+export const REMOTE_REASON = '远程会话仅支持终端和选区'
 
 function targetTab(context?: CommandContext): Tab | null {
   const target = context?.target
@@ -47,7 +56,12 @@ function targetTab(context?: CommandContext): Tab | null {
 
 const canMount = (context?: CommandContext): boolean => {
   const tab = targetTab(context)
-  return Boolean(tab && tabResourceCandidate(tab, useTabStore.getState().tabScope))
+  return Boolean(
+    tab &&
+    tab.type !== 'android' &&
+    (tabResourceCandidate(tab, useTabStore.getState().tabScope) ||
+      (tab.type === 'remote-file' && isRemote())),
+  )
 }
 
 const activeWorkspace = () => useWorkspaceStore.getState().activeWorkspaceRef
@@ -76,17 +90,46 @@ function localTabReason(tab: Tab | null) {
 
 export function currentConversationReason(tab: Tab | null = null): string | undefined {
   const ref = hostTerminalWorkspace(tab, activeWorkspace())
-  if (ref) return sideTerminalTarget(ref).unavailable
+  if (ref) {
+    try {
+      return sideTerminalTarget(ref, remoteSelectionTarget(ref).key).unavailable
+    } catch (error) {
+      return error instanceof Error ? error.message : '请先确认当前远程会话'
+    }
+  }
+  const workspace = activeWorkspace()
+  if (
+    tab?.type === 'terminal' &&
+    workspace.kind === 'remote' &&
+    workspace.transport === 'cclink' &&
+    tab.terminal?.sessionId &&
+    sameWorkspaceIdentity(workspace, tab.terminal.runtime.workspaceRef)
+  )
+    return
   const reason = localTabReason(tab)
   if (reason) return reason
   const { conversations, activeConversationId } = useAgentStore.getState()
   const conversation = conversations[activeConversationId]
   if (!conversation || conversation.archivedAt) return '请先打开会话'
   if (conversation.runtime.location !== 'local') return REMOTE_REASON
-  const workspace = conversation.runtime.workspaceRef
-  return (workspace ? workspaceRefKey(workspace) : null) === workspaceRefKey(activeWorkspace())
+  const source = conversation.runtime.workspaceRef
+  return (source ? workspaceRefKey(source) : null) === workspaceRefKey(workspace)
     ? undefined
     : '当前会话属于其他项目'
+}
+
+function remoteTabTarget(tab: Tab | null) {
+  const ref = activeWorkspace()
+  if (
+    ref.kind !== 'remote' ||
+    tab?.type !== 'terminal' ||
+    !tab.terminal?.sessionId ||
+    !sameWorkspaceIdentity(tab.terminal.runtime.workspaceRef, ref)
+  )
+    return
+  return ref.transport === 'codexhost'
+    ? sideTerminalTarget(ref, remoteSelectionTarget(ref).key)
+    : cclinkSideTerminalTarget(ref)
 }
 
 function mountsOf(context?: CommandContext): TabMount[] {
@@ -104,64 +147,85 @@ function mountsOf(context?: CommandContext): TabMount[] {
     : []
 }
 
-async function sendTab(tab: Tab, conversationId: string): Promise<void> {
+async function sendTab(tab: Tab, mount = false, otherConversationId?: string): Promise<void> {
   const candidate = tabResourceCandidate(tab, useTabStore.getState().tabScope)
-  if (!candidate) throw new Error('这个标签不能发送到会话')
-  const ref = hostTerminalWorkspace(tab, activeWorkspace())
-  if (ref) {
-    const target = sideTerminalTarget(ref)
-    const actions = remoteTerminalActions(target)
-    const item = actions.candidate(tab)
-    if (!item || target.scopeKey !== conversationId || target.unavailable)
-      throw new StaleContextTargetError(target.unavailable ?? '项目或会话已切换，标签没有发送')
-    if (await actions.pick(item))
-      useToastStore.getState().show('终端已挂到会话，发送消息时附带近期输出', 'success')
-    return
-  }
-  const resource =
-    candidate.kind === 'terminal'
-      ? await mountTerminal(candidate, conversationId)
-      : toMountedResource(candidate)
-  if (!resource) return
-  if (tab.type === 'browser') {
-    resource.label = getBrowserDisplayTitle(
+  if (!candidate || tab.type === 'android') throw new Error('这个标签不能发送到会话')
+  const workspace = activeWorkspace()
+  const source = tab.terminal?.runtime.workspaceRef ?? tab.workspaceRef
+  if (source && !sameWorkspaceIdentity(source, workspace)) throw Error('这个标签属于其他项目')
+  if (tab.type === 'terminal' && !tab.terminal?.sessionId) throw Error('请等待终端启动后再添加')
+  if (tab.type === 'browser')
+    candidate.label = getBrowserDisplayTitle(
       tab.title,
       useBrowserStore.getState().tabs[tab.id]?.title,
     )
+  const id = useAgentStore.getState().activeConversationId
+  const current = () =>
+    useAgentStore.getState().activeConversationId === id &&
+    useTabStore
+      .getState()
+      .tabs.some(
+        (t) =>
+          t.id === tab.id &&
+          t.filePath === tab.filePath &&
+          t.type === tab.type &&
+          t.terminal?.sessionId === tab.terminal?.sessionId &&
+          inTabScope(t, useTabStore.getState().tabScope),
+      )
+  if (!current()) throw new StaleContextTargetError('标签已切换')
+  if (mount) {
+    if (tab.type === 'data-source-query' || candidate.lifetime === 'next-message')
+      throw Error('此引用仅限本条消息')
+    if (workspace.kind === 'remote') {
+      const target = remoteTabTarget(tab)
+      if (!target || target.unavailable) throw Error(target?.unavailable ?? REMOTE_REASON)
+      const actions = remoteTerminalActions(target)
+      const item = actions.candidate(tab)
+      if (!item || !(await actions.pick(item))) return
+      revealAgentChatAndFocus()
+      return
+    }
+    return mountCurrentResource(candidate, current)
   }
-  await mountConversationResource(resource, conversationId)
-}
-
-async function mountConversationResource(
-  resource: Parameters<typeof mountFileResource>[0],
-  conversationId: string,
-) {
-  const workspace = activeWorkspace()
-  const note = await mountFileResource(
-    resource,
-    conversationId,
-    workspace.kind === 'local' ? workspace.path : null,
+  if (otherConversationId && workspace.kind !== 'remote' && otherConversationId !== id)
+    throw new StaleContextTargetError('会话已切换，请重新选择')
+  const resource = toMountedResource(candidate)
+  resource.ref = { ...resource.ref, workspaceKey: workspaceRefKey(workspace) }
+  if (resource.kind === 'file' || resource.kind === 'folder')
+    return insertFileReference(resource, current)
+  if (
+    insertCurrentReference(
+      resource,
+      undefined,
+      workspace.kind === 'remote' ? otherConversationId : undefined,
+    ) === true
   )
-  const title = useAgentStore.getState().conversations[conversationId]?.title || '新会话'
-  useToastStore
-    .getState()
-    .show(`已挂到会话「${title}」，发送消息时使用${note ? `；${note}` : ''}`, 'success')
+    showInserted()
 }
 
-export async function attachLocalEntry(path: string, dropConversationId?: string) {
+async function resolveAttachment(path: string, workspace: ReturnType<typeof activeWorkspace>) {
+  const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'attachment')
+  if (info.path.length > 1024) throw Error('路径太长，请缩短文件路径')
+  const inside =
+    workspace.kind === 'local' &&
+    isCurrentProjectFile(info.path, workspace.path, info.workspacePath)
+  return { ...info, inside }
+}
+
+export async function attachLocalEntry(path: string, dropConversationId: string) {
   const result = await attachLocalFiles([path], dropConversationId)
   if (result.errors.length) throw Error(result.errors.join('、'))
 }
 
-/** Attachment gestures are scoped to one draft. Explicit resource commands stay pinned. */
+/** Attachment gestures are scoped to one draft. Resource menu commands go through localResourceActions. */
 export async function attachLocalFiles(
   paths: string[],
-  conversationId?: string,
+  conversationId: string,
   imageNames: string[] = [],
   current = () => true,
 ) {
   const workspace = activeWorkspace()
-  const id = conversationId ?? useAgentStore.getState().activeConversationId
+  const id = conversationId
   const validate = () => {
     const conversation = useAgentStore.getState().conversations[id]
     if (workspace.kind === 'remote' || conversation?.runtime.location !== 'local')
@@ -183,16 +247,9 @@ export async function attachLocalFiles(
   for (const path of paths) {
     validate()
     try {
-      const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'attachment')
-      if (info.path.length > 1024) throw Error('路径太长，请缩短文件路径')
+      const info = await resolveAttachment(path, workspace)
       if (files.has(info.path)) continue
-      const inside =
-        workspace.kind === 'local' &&
-        isCurrentProjectFile(info.path, workspace.path, info.workspacePath)
-      if (!inside) {
-        if (!conversationId) throw Error('只能添加当前项目内的文件')
-        outside.push(info.path)
-      }
+      if (!info.inside) outside.push(info.path)
       files.set(info.path, info.size)
     } catch (error) {
       errors.push(path.split('/').at(-1) + '：' + (error as Error).message)
@@ -223,7 +280,7 @@ export async function attachLocalFiles(
   validate()
   for (const [path, size] of files) {
     const label = path.split('/').at(-1)!
-    if (conversationId && mounted(path)) {
+    if (mounted(path)) {
       errors.push(label + ' 已在当前草稿中')
       continue
     }
@@ -234,16 +291,12 @@ export async function attachLocalFiles(
       detail: path,
       ref: { type: 'file' as const, path },
     }
-    if (conversationId)
-      await mountFileResource(
-        { ...resource, messageOnly: true, detail: path + ' · ' + size + ' B' },
-        id,
-        workspace.kind === 'local' ? workspace.path : null,
-      )
-    else {
-      revealAgentChatAndFocus()
-      await mountConversationResource(resource, id)
-    }
+    await mountFileResource(
+      { ...resource, messageOnly: true, detail: path + ' · ' + size + ' B' },
+      id,
+      workspace.kind === 'local' ? workspace.path : null,
+      () => !!validate(),
+    )
   }
   return { cancelled: false, errors }
 }
@@ -260,7 +313,7 @@ export function createTabConversationCommands(): Command[] {
   return [
     {
       id: 'workbench.sendTabToConversation',
-      label: '发送到当前会话',
+      label: '发送到会话',
       contextOnly: true,
       category: 'Tab',
       visible: canMount,
@@ -272,12 +325,43 @@ export function createTabConversationCommands(): Command[] {
         const tab = requireTab(context)
         const reason = currentConversationReason(tab)
         if (reason) throw new StaleContextTargetError(reason)
-        const ref = hostTerminalWorkspace(tab, activeWorkspace())
-        const conversationId = ref
-          ? sideTerminalTarget(ref).scopeKey
-          : useAgentStore.getState().activeConversationId
-        revealAgentChatAndFocus()
-        await sendTab(tab, conversationId)
+        if (
+          context?.target?.kind !== 'tab' ||
+          context.target.workspaceKey !== workspaceRefKey(activeWorkspace())
+        )
+          throw new StaleContextTargetError('这个标签属于其他项目')
+        await sendTab(tab)
+      },
+    },
+    {
+      id: 'workbench.mountTabToConversation',
+      label: '挂载到会话',
+      category: 'Tab',
+      contextOnly: true,
+      visible: (ctx) => {
+        const tab = targetTab(ctx)
+        return (
+          !!tab &&
+          tab.type !== 'data-source-query' &&
+          canMount(ctx) &&
+          tabResourceCandidate(tab, useTabStore.getState().tabScope)?.lifetime !== 'next-message'
+        )
+      },
+      enabled: (ctx) => {
+        const tab = targetTab(ctx)
+        const reason = currentConversationReason(tab) || remoteTabTarget(tab)?.unavailable
+        return { enabled: !reason, reason }
+      },
+      action: async (ctx) => {
+        const tab = requireTab(ctx)
+        const reason = currentConversationReason(tab)
+        if (
+          reason ||
+          ctx?.target?.kind !== 'tab' ||
+          ctx.target.workspaceKey !== workspaceRefKey(activeWorkspace())
+        )
+          throw new StaleContextTargetError(reason)
+        await sendTab(tab, true)
       },
     },
     {
@@ -289,27 +373,59 @@ export function createTabConversationCommands(): Command[] {
       enabled: (context) => {
         const tab = targetTab(context)
         const ref = hostTerminalWorkspace(tab, activeWorkspace())
-        const reason = ref ? sideTerminalTarget(ref).unavailable : localTabReason(tab)
+        const reason = ref
+          ? sideTerminalTarget(ref).unavailable
+          : remoteTabTarget(tab)
+            ? otherConversationChoices(context).length
+              ? undefined
+              : '当前项目暂无其他会话'
+            : localTabReason(tab)
         return { enabled: !reason, reason }
       },
       action: async (context) => {
         const tab = requireTab(context)
-        const choice = context?.inputValue
+        const workspace = activeWorkspace()
+        if (
+          context?.target?.kind !== 'tab' ||
+          context.target.workspaceKey !== workspaceRefKey(workspace)
+        )
+          throw new StaleContextTargetError('项目已切换')
+        const choice = context.inputValue
+        if (
+          workspace.kind === 'remote' &&
+          workspace.transport === 'cclink' &&
+          remoteTabTarget(tab)
+        ) {
+          if (!choice || !otherConversationChoices(context).some((row) => row.value === choice))
+            throw new StaleContextTargetError('会话已不存在')
+          const id = choice === NEW_CONVERSATION ? null : choice
+          useCclinkStore.getState().selectSession(id)
+          await sendTab(tab, false, remoteAgentComposerKey(workspace, id))
+          return
+        }
         const ref = hostTerminalWorkspace(tab, activeWorkspace())
         if (ref) {
           const state = useCodexHostSessionStore.getState()
           const id = choice === NEW_CONVERSATION ? null : choice
-          if (id === undefined || (id !== null && !codexHostTabSession(state, ref, id)))
+          if (
+            !otherConversationChoices(context).some((row) => row.value === choice) ||
+            id === undefined ||
+            (id !== null && !codexHostTabSession(state, ref, id))
+          )
             throw new StaleContextTargetError('会话已不存在')
+          const reason = sideTerminalTarget(ref).unavailable
+          if (reason) throw new StaleContextTargetError(reason)
           state.select(ref, id)
           revealAgentChatAndFocus()
-          await sendTab(tab, codexHostDraftKey(ref, id))
+          await sendTab(tab, false, codexHostDraftKey(ref, id))
           return
         }
         const reason = localTabReason(tab)
         if (reason) throw new StaleContextTargetError(reason)
+        const target = captureActiveWorkspaceTarget()
         const id = await selectOtherLocalConversation(choice)
-        await sendTab(tab, id)
+        if (!isWorkspaceTargetCurrent(target)) throw new StaleContextTargetError('项目已切换')
+        await sendTab(tab, false, id)
       },
     },
     {
@@ -330,7 +446,8 @@ export function createTabConversationCommands(): Command[] {
             ? mounts[0]
             : undefined
         if (!mount) throw new StaleContextTargetError('标签已不在这个会话里')
-        const ref = hostTerminalWorkspace(targetTab(context), activeWorkspace())
+        const workspace = activeWorkspace()
+        const ref = hostTerminalWorkspace(targetTab(context), workspace)
         const host = ref
           ? remoteTerminalActions(
               hostTerminalTarget(
@@ -362,7 +479,11 @@ export async function selectOtherLocalConversation(choice?: string): Promise<str
     })
     if (!result.ok) throw new Error(result.message ?? '新建会话失败')
   } else {
-    if (!choice || !projectThreads().some((thread) => thread.id === choice))
+    if (
+      !choice ||
+      choice === useAgentStore.getState().activeConversationId ||
+      !projectThreads().some((thread) => thread.id === choice)
+    )
       throw new StaleContextTargetError('会话已不存在')
     useAgentStore.getState().switchConversation(choice)
   }
@@ -378,12 +499,32 @@ export async function selectOtherLocalConversation(choice?: string): Promise<str
 }
 
 export function otherConversationChoices(context: CommandContext): MenuChoice[] {
-  const ref = hostTerminalWorkspace(targetTab(context), activeWorkspace())
+  const workspace = activeWorkspace()
+  if (
+    workspace.kind === 'remote' &&
+    workspace.transport === 'cclink' &&
+    remoteTabTarget(targetTab(context))
+  ) {
+    const state = useCclinkStore.getState()
+    const id = selectRemoteComposerSession(state, workspace)?.id
+    return [
+      ...(id ? [{ value: NEW_CONVERSATION, label: '新建会话并放入草稿' }] : []),
+      ...state.sessions
+        .filter(
+          (s) =>
+            s.id !== id && s.status !== 'archived' && sessionMatchesRemoteWorkspace(s, workspace),
+        )
+        .map((s) => ({ value: s.id, label: s.name })),
+    ]
+  }
+  const ref = hostTerminalWorkspace(targetTab(context), workspace)
   if (ref) {
     const state = useCodexHostSessionStore.getState()
     const entry = codexHostWorkspaceEntry(state, ref)
     return [
-      { value: NEW_CONVERSATION, label: '新建会话并发送' },
+      ...(entry?.selectedSessionId
+        ? [{ value: NEW_CONVERSATION, label: '新建会话并放入草稿' }]
+        : []),
       ...(entry?.data?.sessions ?? [])
         .filter(
           (session) =>
@@ -396,7 +537,7 @@ export function otherConversationChoices(context: CommandContext): MenuChoice[] 
   }
   const activeId = useAgentStore.getState().activeConversationId
   return [
-    { value: NEW_CONVERSATION, label: '新建会话并发送' },
+    { value: NEW_CONVERSATION, label: '新建会话并放入草稿' },
     ...projectThreads()
       .filter((thread) => thread.id !== activeId)
       .map((thread) => ({
@@ -407,6 +548,80 @@ export function otherConversationChoices(context: CommandContext): MenuChoice[] 
   ]
 }
 
+export function localResourceActions(
+  kind: 'file' | 'local-entry' | 'altium-drawing' | 'data-source',
+  category: string,
+  prefix: string,
+  sendId: string,
+  sendCommand: string,
+  resolve: (ctx?: CommandContext) => Parameters<typeof insertFileReference>[0],
+  mountFirst: (ctx: CommandContext) => boolean = () => false,
+  eligible: (ctx: CommandContext) => boolean = () => true,
+) {
+  const commands: Command[] = []
+  const contributions: MenuContribution[] = []
+  for (const mode of ['send', 'mount', 'other'] as const) {
+    const other = mode === 'other'
+    const mount = mode === 'mount'
+    const commandId =
+      mode === 'send'
+        ? sendCommand
+        : prefix + (mount ? '.mountToConversation' : '.sendToOtherConversation')
+    const reason = () => (other ? localTabReason(null) : currentConversationReason())
+    commands.push({
+      id: commandId,
+      contextOnly: true,
+      category,
+      label: other ? '发送到其他会话…' : mount ? '挂载到会话' : '发送到会话',
+      visible: (ctx) => ctx.target?.kind === kind && eligible(ctx),
+      enabled: () => ({ enabled: !reason(), reason: reason() }),
+      action: async (ctx) => {
+        const why = reason()
+        if (why) throw new StaleContextTargetError(why)
+        if (!ctx || !eligible(ctx)) throw new StaleContextTargetError('来源已失效')
+        const resource = resolve(ctx)
+        const workspace = captureActiveWorkspaceTarget()
+        if (resource.ref.workspaceKey !== workspaceRefKey(workspace.ref))
+          throw new StaleContextTargetError('项目已切换')
+        const id = other
+          ? await selectOtherLocalConversation(ctx?.inputValue)
+          : useAgentStore.getState().activeConversationId
+        const originalId = resource.id
+        if (ctx.target?.kind === 'local-entry') {
+          const info = await resolveAttachment(ctx.target.path, workspace.ref)
+          if (!info.inside) throw Error('只能添加当前项目内的文件')
+          resource.ref.path = resource.detail = info.path
+          resource.id = 'file:' + (info.path.length > 500 ? crypto.randomUUID() : info.path)
+          resource.label = info.path.split('/').at(-1)!
+        }
+        const current = () =>
+          isWorkspaceTargetCurrent(workspace) &&
+          useAgentStore.getState().activeConversationId === id &&
+          resolve(ctx).id === originalId
+        if (!current()) throw new StaleContextTargetError('项目、会话或来源已切换')
+        if (mount) await mountCurrentResource(resource, current)
+        else await insertFileReference(resource, current)
+      },
+    })
+    const row: MenuContribution = {
+      id: mode === 'send' ? sendId : prefix + '.' + mode,
+      targetKinds: [kind],
+      group: '10-conversation',
+      order: other ? 30 : mount ? 20 : 10,
+      commandId,
+      ...(other ? { icon: '›' } : { menuIcon: mount ? IconPin : IconSend }),
+      hint: other ? '放入目标输入框' : mount ? '每条消息都带' : '仅本条消息',
+      ...(other ? { choices: otherConversationChoices } : {}),
+    }
+    if (mount) {
+      contributions.push({ ...row, id: row.id + '-first', order: 5, when: mountFirst })
+      row.when = (ctx) => !mountFirst(ctx)
+    }
+    contributions.push(row)
+  }
+  return { commands, contributions }
+}
+
 export const tabConversationContributions: MenuContribution[] = [
   {
     id: 'tab.send-to-conversation',
@@ -414,10 +629,32 @@ export const tabConversationContributions: MenuContribution[] = [
     group: '10-conversation',
     order: 10,
     commandId: 'workbench.sendTabToConversation',
-    icon: '@',
+    menuIcon: IconSend,
+    hint: '仅本条消息',
+  },
+  {
+    id: 'tab.mount',
+    targetKinds: ['tab'],
+    group: '10-conversation',
+    order: 15,
+    commandId: 'workbench.mountTabToConversation',
+    hint: '每条消息都带',
+    menuIcon: IconPin,
+    when: (ctx) => targetTab(ctx)?.type !== 'part',
+  },
+  {
+    id: 'tab.mount-folder',
+    targetKinds: ['tab'],
+    group: '10-conversation',
+    order: 5,
+    commandId: 'workbench.mountTabToConversation',
+    hint: '每条消息都带',
+    menuIcon: IconPin,
+    when: (ctx) => targetTab(ctx)?.type === 'part',
   },
   {
     id: 'tab.send-to-other-conversation',
+    hint: '放入目标输入框',
     targetKinds: ['tab'],
     group: '10-conversation',
     order: 20,

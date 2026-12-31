@@ -285,6 +285,7 @@ export function normalizeConversationSnapshot(
       archivedAt: conversation.archivedAt ?? null,
 
       pendingImages: [],
+      markdownImages: undefined,
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,
       queuedMessages: Array.isArray(conversation.queuedMessages)
@@ -662,6 +663,7 @@ export function buildAgentConversationWorkspaceSnapshot(
       streamingMessageId: null,
       input: general?.input ?? localComposerText(id, conversation),
       pendingImages: [],
+      markdownImages: undefined,
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,
       queuedMessages: conversation.queuedMessages?.map((item) => ({

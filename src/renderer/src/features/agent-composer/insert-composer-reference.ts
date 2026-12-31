@@ -1,7 +1,13 @@
+import { rememberInsertedTerminal } from './inline-terminal-grants'
 import type { AgentMountedResource } from '../../types'
 import { MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
 import { useToastStore } from '../../components/common/Toast'
-import { referenceLimit, isSelection, legacyLimit } from '../agent-conversations/payload'
+import {
+  resourceKey,
+  referenceLimit,
+  isSelection,
+  legacyLimit,
+} from '../agent-conversations/payload'
 import type { ComposerEditorHandle } from './composer-handle'
 import {
   insertReferenceAt,
@@ -12,24 +18,6 @@ import {
 } from '@shared/message-parts'
 import type { ReferenceResult } from './composer-handle'
 
-function identity({ kind, ref: r }: NewReference) {
-  return JSON.stringify([
-    kind,
-    r.workspaceKey,
-    r.path,
-    r.path ? null : r.tabId,
-    r.sourceId,
-    r.recordId,
-    r.queryId,
-    r.savedQueryId,
-    r.startLine,
-    r.endLine,
-    r.startColumn,
-    r.endColumn,
-    r.snapshotHash,
-    r.selectedText,
-  ])
-}
 export function insertComposerReference(
   value: string,
   item: NewReference,
@@ -37,7 +25,9 @@ export function insertComposerReference(
   validate?: (value: string) => string | undefined,
 ): ReferenceResult {
   const { body, refs } = parseMessageParts(value)
-  const duplicate = refs.find((r) => identity(item) === identity(r))
+  const key = resourceKey(item)
+  const duplicate =
+    key && refs.find((r) => item.ref.workspaceKey === r.ref.workspaceKey && key === resourceKey(r))
   if (duplicate) {
     const anchor = referenceAnchor(duplicate)
     return {
@@ -76,9 +66,11 @@ export function migrateSelections(
 
 export function insertIntoDraft(
   target: {
+    scope: string
     editor: ComposerEditorHandle | null
     value: string
     write: (value: string) => void
+    onInsert?: (id: string) => void
     validate: (value: string) => string | undefined
   },
   item: NewReference,
@@ -90,9 +82,12 @@ export function insertIntoDraft(
     : insertComposerReference(value, item, { start: 0, end: 0 }, validate)
   if (result.status === 'rejected') throw Error(result.reason)
   if (result.status === 'duplicate') {
-    useToastStore.getState().show('这段内容已在输入框中', 'info')
+    useToastStore.getState().show('已定位到输入框中已有的引用', 'info')
     return false
   }
+  if (item.kind === 'terminal' && item.ref.selectedText === undefined)
+    rememberInsertedTerminal(result, target.scope)
   if (!editor) write(result.value)
+  target.onInsert?.(result.id)
   return true
 }

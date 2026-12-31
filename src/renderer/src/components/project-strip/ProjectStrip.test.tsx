@@ -5,11 +5,19 @@ import { expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useOpenProjectsStore, useWorkspaceStore } from '../../stores'
 import { WorkspaceSources } from '../../features/workspace-open/WorkspaceSources'
+import type { BrowserAudioTab } from '@shared/ipc/browser'
+import { useBrowserAudioStore } from '../../features/browser-audio/browser-audio-store'
 import { ProjectStrip } from './ProjectStrip'
+
+class Observer {
+  observe(): void {}
+  disconnect(): void {}
+}
 
 it('keeps host colors across active, inactive, pinned, history and recent project icons', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', Observer)
   vi.stubGlobal('cclinkStudio', { workspaceState: { getFixedSpaces: async () => null } })
   const scroll = HTMLElement.prototype.scrollIntoView
   HTMLElement.prototype.scrollIntoView = vi.fn()
@@ -73,6 +81,7 @@ it('keeps host colors across active, inactive, pinned, history and recent projec
 it('shows progress on the first click and does not restart the same request', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', Observer)
   let fail!: (error: Error) => void
   const ensurePersonalSpace = vi.fn(
     () => new Promise((_resolve, reject: (error: Error) => void) => (fail = reject)),
@@ -97,6 +106,80 @@ it('shows progress on the first click and does not restart the same request', as
     await act(async () => fail(new Error('打不开')))
   } finally {
     await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows which project is playing sound, mutes without switching and falls back for closed projects', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', Observer)
+  const setTabMuted = vi.fn(async () => true)
+  vi.stubGlobal('cclinkStudio', {
+    workspaceState: {
+      getFixedSpaces: async () => null,
+      getSettings: async () => Promise.reject(Error('unused')),
+    },
+    browser: { setTabMuted },
+  })
+  const scroll = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  const projects = useOpenProjectsStore.getState()
+  const workspace = useWorkspaceStore.getState()
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const refs = ['/a', '/b'].map((path) => ({ kind: 'local' as const, path }))
+  const tab: BrowserAudioTab = {
+    tabId: 'music',
+    workspaceKey: '/b',
+    title: '歌单',
+    url: 'https://music.test/',
+    faviconUrl: null,
+    playing: true,
+    muted: false,
+    detached: false,
+  }
+  const rect = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 100, 28))
+  const speaker = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}："]`)
+  try {
+    useOpenProjectsStore.setState({ openWorkspaceRefs: refs, openProjectPaths: ['/a', '/b'] })
+    useWorkspaceStore.setState({ activeWorkspaceRef: refs[0] })
+    useBrowserAudioStore.setState({ tabs: [tab] })
+    await act(async () => root.render(<ProjectStrip openButton={null} fixedSetup={undefined} />))
+    expect(speaker('a')).toBeNull()
+    expect(speaker('b')?.getAttribute('aria-label')).toContain('1 个网页正在播放声音')
+    expect(speaker('未显示的项目')).toBeNull()
+
+    await act(async () => speaker('b')!.click())
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.page-audio-row .page-audio-button')!.click(),
+    )
+    expect(setTabMuted).toHaveBeenCalledWith('music', true)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(refs[0])
+
+    // Fully muted pages keep a struck-through speaker while they play.
+    await act(async () => useBrowserAudioStore.setState({ tabs: [{ ...tab, muted: true }] }))
+    expect(speaker('b')?.getAttribute('aria-label')).toContain('已静音')
+    // A muted page that has stopped is not a sound source.
+    await act(async () =>
+      useBrowserAudioStore.setState({ tabs: [{ ...tab, muted: true, playing: false }] }),
+    )
+    expect(speaker('b')).toBeNull()
+    expect(document.querySelector('.page-audio-popover')).toBeNull()
+
+    await act(async () => useBrowserAudioStore.setState({ tabs: [{ ...tab, workspaceKey: '/c' }] }))
+    expect(speaker('未显示的项目')).not.toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    rect.mockRestore()
+    useBrowserAudioStore.setState({ tabs: [] })
+    useOpenProjectsStore.setState(projects)
+    useWorkspaceStore.setState(workspace)
+    HTMLElement.prototype.scrollIntoView = scroll
     vi.unstubAllGlobals()
   }
 })

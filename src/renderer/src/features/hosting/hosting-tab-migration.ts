@@ -1,3 +1,4 @@
+import { companyProductId } from '@shared/backend-hosting'
 import type { Tab } from '../../types'
 import { workspaceRefKey } from '@shared/workspace-ref'
 
@@ -21,7 +22,10 @@ export function migrateHostingTab(type: string) {
 }
 
 export function mergeHostingTabs<
-  T extends Pick<Tab, 'id' | 'pinned' | 'workspaceRef'> & { type: string },
+  T extends Pick<Tab, 'id' | 'pinned' | 'workspaceRef'> & {
+    type: string
+    hostingTarget?: Parameters<typeof companyProductId>[0]
+  },
 >(tabs: T[], active?: string | null) {
   const result: T[] = []
   const positions = new Map<string, number>()
@@ -30,7 +34,12 @@ export function mergeHostingTabs<
       result.push(tab)
       continue
     }
-    const key = tab.type + ':' + (tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : '')
+    const key =
+      tab.type +
+      ':' +
+      (companyProductId(tab.hostingTarget) ?? '') +
+      ':' +
+      (tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : '')
     const pos = positions.get(key)
     if (pos === undefined) {
       positions.set(key, result.length)

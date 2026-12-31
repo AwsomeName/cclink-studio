@@ -1,4 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  insertReferenceAt,
+  parseMessageParts,
+  referenceAnchor,
+  withMessageParts,
+} from '@shared/message-parts'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useImageImportJobs } from './image-import-jobs'
 import {
@@ -123,6 +130,118 @@ describe('attachMarkdownImages', () => {
     expect(result).toEqual({ attached: 0, pathOnly: 0, remote: 0 })
     expect(describeMarkdownImageAttach(result)).toBe('')
   })
+
+  it('tracks shared images through deletion and undo without claiming manual attachments', async () => {
+    const state = useAgentStore.getState()
+    const id = state.activeConversationId
+    const chat = () => useAgentStore.getState().conversations[id]
+    const add = (path: string) => {
+      const result = insertReferenceAt(
+        chat().input,
+        { kind: 'file', label: path, ref: { type: 'file', path } },
+        { start: 0, end: 0 },
+      )
+      if (result.status !== 'inserted') throw Error(result.reason)
+      state.setInput(result.value, id)
+      return result
+    }
+    const attach = (referenceId?: string) =>
+      attachMarkdownImages({
+        conversationId: id,
+        referenceId,
+        documentPath: DOC,
+        workspaceRoot: '/ws',
+        markdown: '![a](same.png)',
+      })
+    const a = add('a.md')
+    const b = add('b.md')
+    await Promise.all([attach(a.id), attach(b.id)])
+    const original = chat().pendingImages
+    expect(original).toHaveLength(1)
+    state.setInput(a.value, id)
+    expect(chat().pendingImages).toEqual(original)
+    state.setInput('', id)
+    expect(chat().pendingImages).toEqual([])
+    state.setInput(a.value, id)
+    expect(chat().pendingImages).toEqual(original)
+    state.setInput(b.value, id)
+    expect(chat().pendingImages).toEqual(original)
+    state.addPendingImages(original!, id)
+    state.setInput('', id)
+    expect(chat().pendingImages).toEqual(original)
+    const c = add('c.md')
+    await attach(c.id)
+    state.setInput('', id)
+    expect(chat().pendingImages).toEqual(original)
+  })
+  it('retains a shared picture when the second reference arrives at the image limit', async () => {
+    const state = useAgentStore.getState()
+    const conversationId = state.activeConversationId
+    const chat = () => useAgentStore.getState().conversations[conversationId]
+    const add = async (path: string, markdown: string) => {
+      const result = insertReferenceAt(
+        chat().input,
+        { kind: 'file', label: path, ref: { type: 'file', path } },
+        { start: 0, end: 0 },
+      )
+      if (result.status !== 'inserted') throw Error(result.reason)
+      state.setInput(result.value, conversationId)
+      await attachMarkdownImages({
+        conversationId,
+        referenceId: result.id,
+        markdown,
+        documentPath: DOC,
+        workspaceRoot: '/ws',
+      })
+      return result
+    }
+    await add('one.md', '![](same.png) ![](b.png) ![](c.png) ![](d.png) ![](e.png)')
+    expect(chat().pendingImages).toHaveLength(5)
+    await add('two.md', '![](same.png)')
+    const second = parseMessageParts(chat().input).refs.find((r) => r.label === 'two.md')!
+    state.setInput(
+      withMessageParts({ body: referenceAnchor(second), refs: [second], files: [] }),
+      conversationId,
+    )
+    expect(chat().pendingImages?.map((i) => i.name)).toEqual(['same.png'])
+  })
+
+  it.each(['delete', 'workspace', 'conversation'])(
+    'drops late automatic images after %s',
+    async (change) => {
+      const state = useAgentStore.getState()
+      const workspace = useWorkspaceStore.getState()
+      const id = state.activeConversationId
+      const result = insertReferenceAt(
+        '',
+        {
+          kind: 'file-range',
+          label: 'a',
+          ref: { type: 'file-range', sourceSnapshot: '![a](a.png)' },
+        },
+        { start: 0, end: 0 },
+      )
+      if (result.status !== 'inserted') throw Error(result.reason)
+      state.setInput(result.value, id)
+      const pending = attachMarkdownImages({
+        conversationId: id,
+        referenceId: result.id,
+        documentPath: DOC,
+        workspaceRoot: '/ws',
+        markdown: '![a](a.png)',
+      })
+      if (change === 'delete') state.setInput('', id)
+      if (change === 'workspace')
+        useWorkspaceStore.setState({ generation: workspace.generation + 1 })
+      if (change === 'conversation') state.createConversation({ activate: true })
+      try {
+        expect((await pending).attached).toBe(0)
+        expect(useAgentStore.getState().conversations[id].pendingImages).toEqual([])
+      } finally {
+        useWorkspaceStore.setState(workspace, true)
+      }
+    },
+  )
 
   it('keeps unreadable images as paths', async () => {
     const conversationId = useAgentStore.getState().activeConversationId

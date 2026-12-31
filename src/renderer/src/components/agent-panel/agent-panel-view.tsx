@@ -37,6 +37,7 @@ import {
   type ReactElement,
   type ReactNode,
   type Ref,
+  type RefObject,
   type TouchEventHandler,
   type UIEventHandler,
   type WheelEventHandler,
@@ -232,6 +233,7 @@ export interface AgentPanelComposerEnhancements {
     onRequestClose(): void
   }
   mountedResources?: {
+    emptyLabel?: string
     items: AgentMountedResource[]
     onRemove(id: string): void
     onOpen(resource: AgentMountedResource): void
@@ -493,6 +495,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
           onWheel={conversationScroll.onWheel}
           onPointerDown={conversationScroll.onPointerDown}
           onTouchStart={conversationScroll.onTouchStart}
+          onPrepend={conversationScroll.keepPosition}
           onOpenFilePath={model.onOpenFilePath}
         />
         {model.costLabel ? <div className="agent-cost">{model.costLabel}</div> : null}
@@ -851,6 +854,7 @@ export function MessageTimeline({
   onWheel,
   onPointerDown,
   onTouchStart,
+  onPrepend,
   onOpenFilePath,
 }: {
   panelId?: string
@@ -859,18 +863,19 @@ export function MessageTimeline({
   items: AgentPanelTimelineItem[]
   activities?: AgentPanelActivityModel[]
   permissions?: AgentPanelPermissionModel[]
-  listRef?: Ref<HTMLDivElement>
+  listRef: RefObject<HTMLDivElement | null>
   onScroll?: UIEventHandler<HTMLDivElement>
   onWheel?: WheelEventHandler<HTMLDivElement>
   onPointerDown?: PointerEventHandler<HTMLDivElement>
   onTouchStart?: TouchEventHandler<HTMLDivElement>
+  onPrepend: (update: () => void) => void
   onOpenFilePath?: (path: string) => void
 }): ReactElement {
   // Projections can split one reply into tool and prose messages. Use the same bounded
   // turn history for both, without copying remote messages into the local Agent store.
   const turn: AgentMessage[] = []
   let previousMessage: Extract<AgentPanelTimelineItem, { kind: 'message' }> | undefined
-  const start = useProgressiveTimelineStart(`${surface}:${timelineKey}`, items)
+  const start = useProgressiveTimelineStart(surface, timelineKey, items, listRef, onPrepend)
   const { drafts, editAnswer } = useQuestionDrafts(timelineKey)
   const visibleQuestions = () =>
     new Set(items.filter((item) => item.kind === 'question').map((item) => item.id))
@@ -1559,6 +1564,7 @@ export function ComposerFrame({
           <div className={`agent-input-top-slot${cardToneClass}`}>
             <MountedResourceBar
               resources={pinned}
+              emptyLabel={enhancements?.mountedResources?.emptyLabel}
               onRemove={(id) => enhancements?.mountedResources?.onRemove(id)}
               onOpen={enhancements?.mountedResources?.onOpen}
               skills={enhancements?.mountedSkills?.items ?? []}

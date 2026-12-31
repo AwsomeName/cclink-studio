@@ -1,3 +1,13 @@
+import { useDataSourceStore } from '../../../stores/data-source-store'
+import {
+  createDataSourceContextCommands,
+  dataSourceMenuContributions,
+} from './data-source-context-actions'
+import { createLocalEntryContextCommands } from './local-entry-context-actions'
+import { parseMessageParts } from '@shared/message-parts'
+import { agentSendMessageInputSchema } from '@shared/ipc/agent-schema'
+import { splitInlineReferences } from '../../agent-conversations/payload'
+import { terminalChoiceError } from '../../agent-composer/inline-terminal-grants'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tab } from '../../../types'
 import { useAgentStore } from '../../../stores/agent-store'
@@ -11,6 +21,7 @@ import {
 import { openBrowserTabIds, operatedBrowserResourceId } from '../../agent-conversations/tab-mounts'
 import { resolveContextMenu } from '../resolve-context-menu'
 import {
+  attachLocalFiles,
   createTabConversationCommands,
   tabConversationContributions,
 } from './tab-conversation-actions'
@@ -51,6 +62,13 @@ const run = (id: string, tabId: string, value?: string) =>
 const mounted = (id: string) =>
   useAgentStore.getState().conversations[id].mountedResources.map((item) => item.id)
 
+function inline(id: string) {
+  const { input } = useAgentStore.getState().conversations[id]
+  const payload = splitInlineReferences(input)
+  agentSendMessageInputSchema.parse(payload)
+  return parseMessageParts(input).refs
+}
+
 beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   useTabStore.setState(useTabStore.getInitialState(), true)
@@ -59,7 +77,95 @@ beforeEach(() => {
 })
 
 describe('sending a Tab to a conversation', () => {
-  it('acquires and revokes a terminal grant through the local Tab menu', async () => {
+  it('offers mounting first for a source, but only sends a query as an inline reference', async () => {
+    const id = conversation()
+    const data = createDataSourceContextCommands()
+    useDataSourceStore.setState({
+      sources: [
+        {
+          id: 'db',
+          name: 'logs',
+          type: 'elasticsearch',
+          endpoint: 'private',
+          defaultCollection: 'events',
+        } as ReturnType<typeof useDataSourceStore.getState>['sources'][number],
+      ],
+    })
+    const ctx = {
+      source: 'context-menu' as const,
+      target: {
+        kind: 'data-source' as const,
+        workspaceKey: '/project',
+        sourceId: 'db',
+        sourceName: 'logs',
+      },
+    }
+    const rows = resolveContextMenu({
+      contributions: dataSourceMenuContributions,
+      commands: data,
+      context: ctx,
+    }).items.filter((row) => row.contribution.group === '10-conversation')
+    expect(rows.map((row) => row.label)).toEqual(['挂载到会话', '发送到会话', '发送到其他会话…'])
+    for (const row of rows.slice(0, 2))
+      await data.find((c) => c.id === row.contribution.commandId)!.action(ctx)
+    expect(mounted(id)).toEqual(['data-source:db'])
+    expect(inline(id)[0].ref.sourceId).toBe('db')
+    expect(useAgentStore.getState().conversations[id].input).not.toContain('private')
+    useTabStore.getState().openTab({
+      type: 'data-source-query',
+      title: 'events',
+      icon: '',
+      workspaceRef: workspace,
+      dataSourceQuery: { sourceId: 'db', collection: 'events' },
+    })
+    const tab = useTabStore.getState().tabs.at(-1)!
+    expect(menu(tab.id).map((row) => row.label)).not.toContain('挂载到会话')
+    await run('workbench.sendTabToConversation', tab.id)
+    expect(inline(id)).toHaveLength(2)
+    expect(mounted(id)).toHaveLength(1)
+  })
+
+  it('keeps Finder files as cards and revalidates project files in the folder browser', async () => {
+    const id = conversation()
+    const path = '/project/book.pdf'
+    const resolveLocalFile = vi
+      .fn()
+      .mockResolvedValue({ path, workspacePath: '/project', size: 10 })
+    vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile } } })
+    try {
+      await attachLocalFiles([path], id)
+      expect(useAgentStore.getState().conversations[id].mountedResources[0]).toMatchObject({
+        messageOnly: true,
+        ref: { path },
+      })
+      expect(useAgentStore.getState().conversations[id].input).toBe('')
+      const ctx = {
+        source: 'context-menu' as const,
+        target: {
+          kind: 'local-entry' as const,
+          tabId: 'folder',
+          workspaceKey: '/project',
+          fileType: 'file' as const,
+          path,
+          name: 'book.pdf',
+          inCurrentProject: true,
+        },
+      }
+      const command = createLocalEntryContextCommands().find((c) => c.id === 'localEntry.attach')!
+      await command.action(ctx)
+      expect(inline(id)[0].ref.path).toBe(path)
+      resolveLocalFile.mockResolvedValue({
+        path: '/outside.pdf',
+        workspacePath: '/project',
+        size: 1,
+      })
+      await expect(command.action(ctx)).rejects.toThrow('当前项目')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('defers the inline terminal grant until send and still revokes a persistent grant', async () => {
     const id = conversation()
     const access = vi.fn().mockResolvedValue('local-grant')
     vi.stubGlobal('window', { cclinkStudio: { terminal: { access } } })
@@ -72,6 +178,18 @@ describe('sending a Tab to a conversation', () => {
       } as unknown as Tab
       useTabStore.setState({ tabs: [tab] })
       await run('workbench.sendTabToConversation', tab.id)
+      expect(access).not.toHaveBeenCalled()
+      expect(mounted(id)).toEqual([])
+      const terminal = inline(id)[0]
+      expect(terminal.ref.tabId).toBe(tab.id)
+      expect(terminalChoiceError(terminal, id)).toBeUndefined()
+      expect(terminalChoiceError(terminal, 'foreign')).toBeTruthy()
+      const other = conversation()
+      await run('workbench.sendTabToOtherConversation', tab.id, id)
+      expect(mounted(other)).toEqual([])
+      expect(access).not.toHaveBeenCalled()
+      expect(inline(id)).toHaveLength(1)
+      await run('workbench.mountTabToConversation', tab.id)
       expect(access).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'mount', conversationId: id, sessionId: 'pty' }),
       )
@@ -80,6 +198,14 @@ describe('sending a Tab to a conversation', () => {
       )
       await run('workbench.removeTabFromConversation', tab.id)
       expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'local-grant' })
+      access.mockImplementationOnce(async () => {
+        useAgentStore.getState().switchConversation(other)
+        return 'stale-grant'
+      })
+      await expect(run('workbench.mountTabToConversation', tab.id)).rejects.toThrow('切换')
+      expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'stale-grant' })
+      expect(mounted(id)).toEqual([])
+      expect(mounted(other)).toEqual([])
     } finally {
       vi.unstubAllGlobals()
     }
@@ -138,7 +264,8 @@ describe('sending a Tab to a conversation', () => {
     const research = useTabStore.getState().getActiveTab()!
     await run('workbench.sendTabToConversation', research.id)
     await expect(run('workbench.sendTabToConversation', regular.id)).rejects.toThrow()
-    expect(mounted(id)).toEqual(['browser:' + research.id])
+    expect(inline(id)[0].ref.tabId).toBe(research.id)
+    expect(mounted(id)).toEqual([])
     store.selectScope()
     await expect(run('workbench.sendTabToConversation', research.id)).rejects.toThrow()
     const { tabs } = useTabStore.getState()
@@ -148,12 +275,22 @@ describe('sending a Tab to a conversation', () => {
     ])
   })
 
-  it('mounts on the current conversation, then offers removal by name', async () => {
+  it('inserts into the current conversation, keeping persistent removal separate', async () => {
     const id = conversation()
     const tab = openTab('browser', '知乎')
-    expect(menu(tab.id).map((item) => item.label)).toEqual(['发送到当前会话', '发送到其他会话…'])
+    expect(menu(tab.id).map((item) => item.label)).toEqual([
+      '发送到会话',
+      '挂载到会话',
+      '发送到其他会话…',
+    ])
 
     await run('workbench.sendTabToConversation', tab.id)
+    expect(inline(id)[0].ref.tabId).toBe(tab.id)
+    expect(mounted(id)).toEqual([])
+    conversation()
+    await run('workbench.sendTabToOtherConversation', tab.id, id)
+    expect(inline(id)).toHaveLength(1)
+    await run('workbench.mountTabToConversation', tab.id)
     expect(mounted(id)).toEqual([`browser:${tab.id}`])
     expect(menu(tab.id).at(-1)!.label).toBe('从会话「新会话」移除')
 
@@ -166,11 +303,14 @@ describe('sending a Tab to a conversation', () => {
     const other = conversation()
     const current = conversation()
     const tab = openTab('file-preview', 'a.png', '/project/a.png')
-    const choices = tabConversationContributions[1].choices!(context(tab.id))!
+    const choices = tabConversationContributions.find(
+      (c) => c.id === 'tab.send-to-other-conversation',
+    )!.choices!(context(tab.id))!
     expect(choices.map((item) => item.value)).toEqual(['new', other])
 
     await run('workbench.sendTabToOtherConversation', tab.id, other)
-    expect(mounted(other)).toEqual(['file:/project/a.png'])
+    expect(mounted(other)).toEqual([])
+    expect(inline(other)[0].ref.path).toBe('/project/a.png')
     expect(mounted(current)).toEqual([])
     expect(useAgentStore.getState().activeConversationId).toBe(other)
     await expect(run('workbench.sendTabToOtherConversation', tab.id, foreign)).rejects.toThrow(
@@ -191,7 +331,7 @@ describe('sending a Tab to a conversation', () => {
         path: '/r',
       },
     })
-    expect(menu(tab.id).map((item) => item.enabled)).toEqual([false, false])
+    expect(menu(tab.id).map((item) => item.enabled)).toEqual([false, false, false])
     expect(menu(tab.id)[0].disabledReason).toContain('远程会话')
   })
 
@@ -199,7 +339,9 @@ describe('sending a Tab to a conversation', () => {
     const id = conversation()
     const first = openTab('browser', '一')
     const second = openTab('browser', '二')
-    for (const tab of [first, second, first]) await run('workbench.sendTabToConversation', tab.id)
+    for (const tab of [first, second, first]) {
+      await run('workbench.mountTabToConversation', tab.id)
+    }
     const resources = useAgentStore.getState().conversations[id].mountedResources
     expect(mounted(id)).toEqual([`browser:${second.id}`, `browser:${first.id}`])
     expect(operatedBrowserResourceId(resources, new Set([first.id, second.id]))).toBe(
@@ -270,14 +412,15 @@ describe('sending a Tab to a conversation', () => {
     const id = conversation()
     const tab = openTab('part', '支架', '/project/parts/支架')
     await run('workbench.sendTabToConversation', tab.id)
-    expect(useAgentStore.getState().conversations[id].mountedResources[0].ref).toMatchObject({
+    expect(mounted(id)).toEqual([])
+    expect(inline(id)[0].ref).toMatchObject({
       type: 'folder',
       path: '/project/parts/支架',
     })
   })
 })
 
-it('shows the App development tab mount and removes the captured object after selection changes', async () => {
+it('keeps the captured product node inline after selection changes', async () => {
   const id = conversation()
   const productSelection = JSON.stringify(['p', 'screen', 'f', 'drawer'])
   const tab = {
@@ -291,15 +434,13 @@ it('shows the App development tab mount and removes the captured object after se
   useTabStore.setState({ tabs: [tab] })
   expect(menu(tab.id)).toHaveLength(2)
   await run('workbench.sendTabToConversation', tab.id)
-  expect(useAgentStore.getState().conversations[id].mountedResources).toMatchObject([
+  expect(inline(id)).toMatchObject([
     {
-      lifetime: 'next-message',
       ref: { type: 'product-node', productNode: { nodeId: 'drawer', productId: 'p' } },
     },
   ])
   useTabStore.setState({ tabs: [{ ...tab, productSelection: undefined }] })
-  expect(menu(tab.id).at(-1)?.commandId).toBe('workbench.removeTabFromConversation')
-  await run('workbench.removeTabFromConversation', tab.id)
+  expect(inline(id)[0].ref.productNode?.nodeId).toBe('drawer')
   expect(mounted(id)).toEqual([])
 })
 
@@ -325,3 +466,25 @@ it('rejects a stale App development tab before switching local conversations', a
   expect(useAgentStore.getState().activeConversationId).toBe(active)
   expect(mounted(other)).toEqual([])
 })
+
+it.each([['app-development', 'tab']] as const)(
+  'sends the %s Tab only in this message with a strict resource ref',
+  async (type, kind) => {
+    const id = conversation()
+    const tab = { id: 'device-or-app', type, title: type, icon: '', workspaceRef: workspace }
+    useTabStore.setState({ tabs: [tab] })
+    expect(
+      menu(tab.id).some((i) => i.commandId === 'workbench.sendTabToConversation' && i.enabled),
+    ).toBe(true)
+    await run('workbench.sendTabToConversation', tab.id)
+    expect(mounted(id)).toEqual([])
+    const refs = inline(id)
+    expect(refs).toHaveLength(1)
+    expect(refs[0].kind).toBe(kind)
+    expect(refs[0].ref).toEqual({ type: kind, workspaceKey: '/project', tabId: tab.id })
+    const { input } = useAgentStore.getState().conversations[id]
+    expect(agentSendMessageInputSchema.parse(splitInlineReferences(input))).toMatchObject({
+      resources: [{ kind, ref: refs[0].ref }],
+    })
+  },
+)

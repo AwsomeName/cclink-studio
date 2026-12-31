@@ -2,7 +2,13 @@ import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { WorkCleanupDialog } from '../../features/running-work/WorkCleanupDialog'
 import { usePendingProjects } from '../../features/work-task/project-blockers'
 import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  AudioSourcesPopover,
+  ProjectAudioButton,
+  type AudioGroup,
+} from '../../features/browser-audio/BrowserAudio'
+import { playingTabs, useBrowserAudioStore } from '../../features/browser-audio/browser-audio-store'
 import {
   useAgentStore,
   useCommandStore,
@@ -434,6 +440,95 @@ export function ProjectStrip({
     },
   })
 
+  const audioTabs = useBrowserAudioStore((state) => state.tabs)
+  const audioByProject = useMemo(() => {
+    const groups = new Map<string | null, ReturnType<typeof playingTabs>>()
+    for (const tab of playingTabs(audioTabs))
+      groups.set(tab.workspaceKey, [...(groups.get(tab.workspaceKey) ?? []), tab])
+    return groups
+  }, [audioTabs])
+  const [visibleAudio, setVisibleAudio] = useState('')
+  const [audioOpen, setAudioOpen] = useState<string | null>(null)
+  const audioAnchorRef = useRef<HTMLButtonElement | null>(null)
+  const closeAudio = useCallback(() => setAudioOpen(null), [])
+  const toggleAudio = (key: string, anchor: HTMLButtonElement): void => {
+    audioAnchorRef.current = anchor
+    setHistoryOpen(false)
+    setAudioOpen((current) => (current === key ? null : key))
+  }
+  // 汇总喇叭只兜底看不见的来源：滚出项目条，或项目已不在项目条中。
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (!scroll) return
+    const measure = (): void => {
+      const box = scroll.getBoundingClientRect()
+      const visible = [...audioByProject.keys()].filter((key) => {
+        const element = key === null ? undefined : projectRefs.current.get(key)
+        if (!element) return false
+        if (!scroll.contains(element)) return true
+        const { left, right } = element.getBoundingClientRect()
+        // 喇叭在项目名右侧，只露出一半也算看不见。
+        return right <= box.right + 1 && right - 28 >= box.left - 1 && left < box.right
+      })
+      setVisibleAudio(JSON.stringify(visible))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(scroll)
+    if (scroll.firstElementChild) observer.observe(scroll.firstElementChild)
+    scroll.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      observer.disconnect()
+      scroll.removeEventListener('scroll', measure)
+    }
+  }, [audioByProject, stripEntries, spaces])
+  const audioGroups = useMemo((): AudioGroup[] => {
+    const visible = new Set<string | null>(visibleAudio ? JSON.parse(visibleAudio) : [])
+    const fixedNames = new Map([
+      [personalPath, '我的空间'],
+      [companyPath, '我的公司'],
+      [hubPath, '项目管理'],
+      [spaces?.hosts?.workspacePath, '主机'],
+    ])
+    return [...audioByProject].map(([key, tabs]) => {
+      const remote = openRemoteWorkspaceRefs.find((ref) => workspaceRefKey(ref) === key)
+      return {
+        key: key ?? '',
+        label:
+          key === null
+            ? '未归档'
+            : (fixedNames.get(key) ??
+              (remote
+                ? remoteProjectName(remote, remoteProjectNames)
+                : (labels.get(key) ?? getProjectName(key)))),
+        tabs,
+        hidden: !visible.has(key),
+      }
+    })
+  }, [
+    audioByProject,
+    visibleAudio,
+    personalPath,
+    companyPath,
+    hubPath,
+    spaces,
+    openRemoteWorkspaceRefs,
+    remoteProjectNames,
+    labels,
+  ])
+  const hiddenAudio = visibleAudio ? audioGroups.filter((group) => group.hidden) : []
+  const audioButton = (key: string | undefined, label: string | undefined) => {
+    const tabs = key ? audioByProject.get(key) : undefined
+    return key && tabs ? (
+      <ProjectAudioButton
+        tabs={tabs}
+        label={label ?? getProjectName(key)}
+        open={audioOpen === key}
+        onToggle={(anchor) => toggleAudio(key, anchor)}
+      />
+    ) : null
+  }
+
   return (
     <div
       className="project-strip"
@@ -469,38 +564,40 @@ export function ProjectStrip({
               !inGlobalOverlay && (fixedSetup ? role === fixedSetup : !!path && path === activePath)
             const pending = !active && pendingKey === role
             return (
-              <button
-                key={label}
-                type="button"
-                className={`project-strip-item project-strip-space ${active ? 'active' : ''} ${pending ? 'pending' : ''}`}
-                aria-busy={pending || undefined}
-                aria-label={label}
-                data-project-path={path}
-                title={path ? `${label} · ${path}` : label}
-                aria-current={active ? 'page' : undefined}
-                disabled={workspaceBusy}
-                ref={(element) => {
-                  if (!path) return
-                  if (element) projectRefs.current.set(path, element)
-                  else projectRefs.current.delete(path)
-                }}
-                {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
-                onClick={() => {
-                  if (fixedSetup === 'personal') {
-                    if (active) return
-                    dismissIdleFirstUse()
-                    if (path && path === activePath) return
-                  } else if (active) useUIStore.getState().showProjectNav(path === hubPath)
-                  void openWithProgress(role, open).catch((error) =>
-                    showToast(String(error), 'error'),
-                  )
-                }}
-              >
-                <Icon size={14} />
-                <span className={active ? undefined : 'sr-only'}>{label}</span>
-                {pendingMark(path, active)}
-                <ProjectRunCount count={path ? runningProjectCounts.get(path) : undefined} />
-              </button>
+              <Fragment key={label}>
+                <button
+                  type="button"
+                  className={`project-strip-item project-strip-space ${path && audioByProject.has(path) ? 'has-audio' : ''} ${active ? 'active' : ''} ${pending ? 'pending' : ''}`}
+                  aria-busy={pending || undefined}
+                  aria-label={label}
+                  data-project-path={path}
+                  title={path ? `${label} · ${path}` : label}
+                  aria-current={active ? 'page' : undefined}
+                  disabled={workspaceBusy}
+                  ref={(element) => {
+                    if (!path) return
+                    if (element) projectRefs.current.set(path, element)
+                    else projectRefs.current.delete(path)
+                  }}
+                  {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
+                  onClick={() => {
+                    if (fixedSetup === 'personal') {
+                      if (active) return
+                      dismissIdleFirstUse()
+                      if (path && path === activePath) return
+                    } else if (active) useUIStore.getState().showProjectNav(path === hubPath)
+                    void openWithProgress(role, open).catch((error) =>
+                      showToast(String(error), 'error'),
+                    )
+                  }}
+                >
+                  <Icon size={14} />
+                  <span className={active ? undefined : 'sr-only'}>{label}</span>
+                  {pendingMark(path, active)}
+                  <ProjectRunCount count={path ? runningProjectCounts.get(path) : undefined} />
+                </button>
+                {audioButton(path, label)}
+              </Fragment>
             )
           })}
         </div>
@@ -542,7 +639,7 @@ export function ProjectStrip({
                     if (element) projectRefs.current.set(key, element)
                     else projectRefs.current.delete(key)
                   }}
-                  className={`project-strip-item ${active ? 'active' : ''} ${pending ? 'pending' : ''} ${draggingKey === key ? 'dragging' : ''} ${dropClass}`}
+                  className={`project-strip-item ${audioByProject.has(key) ? 'has-audio' : ''} ${active ? 'active' : ''} ${pending ? 'pending' : ''} ${draggingKey === key ? 'dragging' : ''} ${dropClass}`}
                   aria-busy={pending || undefined}
                   draggable={!workspaceBusy}
                   data-project-path={remote ? undefined : path}
@@ -584,10 +681,18 @@ export function ProjectStrip({
                   {!remote && <ProjectRunCount count={runningProjectCounts.get(path) ?? 0} />}
                 </button>
               )
-              if (!remote) return button
+              const audio = audioButton(key, label)
+              if (!remote)
+                return (
+                  <Fragment key={key}>
+                    {button}
+                    {audio}
+                  </Fragment>
+                )
               return (
                 <div key={key} className="project-strip-remote-item">
                   {button}
+                  {audio}
                   {!pinned && (
                     <button
                       type="button"
@@ -613,6 +718,27 @@ export function ProjectStrip({
         </div>
 
         <div className="project-strip-actions">
+          {hiddenAudio.length > 0 && (
+            <ProjectAudioButton
+              summary
+              tabs={hiddenAudio.flatMap((group) => group.tabs)}
+              label="未显示的项目"
+              open={audioOpen === 'summary'}
+              onToggle={(anchor) => toggleAudio('summary', anchor)}
+            />
+          )}
+          {audioOpen !== null && (
+            <AudioSourcesPopover
+              key={audioOpen}
+              anchorRef={audioAnchorRef}
+              groups={
+                audioOpen === 'summary'
+                  ? hiddenAudio
+                  : audioGroups.filter((group) => group.key === audioOpen)
+              }
+              onClose={closeAudio}
+            />
+          )}
           {openButton}
           <div className="project-strip-history-wrap" ref={historyRef}>
             <button

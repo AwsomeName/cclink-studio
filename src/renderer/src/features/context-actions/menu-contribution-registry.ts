@@ -13,7 +13,10 @@ export interface MenuContribution {
   group: string
   order: number
   commandId: string
+  hint?: string
+  showShortcut?: boolean
   icon?: string
+  menuIcon?: React.ComponentType<{ size?: number }>
   rowIcon?: React.ComponentType<{ size?: number }>
   when?: (context: CommandContext) => boolean
   inlineInput?: {

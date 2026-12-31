@@ -160,22 +160,28 @@ export function startImageImport(
       )
       if (signal.aborted || current()?.id !== id) return 0
       const available = Math.max(0, MAX_AGENT_IMAGES - target.getImages().length)
+      errors.push(...result.errors)
+      const duplicates: AgentImageAttachment[] = []
+      const unique = result.attachments.filter((image) => {
+        const existing = target
+          .getImages()
+          .find((i) => i.name === image.name && i.data === image.data)
+        if (existing) duplicates.push(existing)
+        return !existing
+      })
+      const ready = unique.slice(0, available)
       errors.push(
-        ...result.errors,
-        ...result.attachments
+        ...unique
           .slice(available)
           .map((image) => `${image.name}：当前附件已满（最多 ${MAX_AGENT_IMAGES} 张），请重新添加`),
       )
-      const ready = result.attachments
-        .slice(0, available)
-        .filter(
-          (image) =>
-            !target
-              .getImages()
-              .some((existing) => existing.name === image.name && existing.data === image.data),
-        )
+      // Local batches can come from different Markdown references or an explicit
+      // user import. Attribute shared images to this batch, never the queue head.
+      if (scope.startsWith('local:') && target.scope === scope && duplicates.length)
+        accept(duplicates)
       if (ready.length) {
-        target.accept(ready)
+        if (scope.startsWith('local:') && target.scope === scope) accept(ready)
+        else target.accept(ready)
         const saved = target.getImages()
         added = ready.filter((image) => saved.some((item) => image.id === item.id))
         if (added.length !== ready.length) errors.push('草稿已变化，部分图片未添加')

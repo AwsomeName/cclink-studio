@@ -82,7 +82,7 @@ it('mounts the clicked nested source without selecting it, including through a r
   const id = chat()
   useAgentStore.getState().setInput('保留当前草稿', id)
   expect(menu().map((i) => i.label)).toEqual([
-    '发送到当前会话',
+    '发送到会话',
     '发送到其他会话…',
     '在文件面板定位',
     '在 Finder 中显示',
@@ -95,8 +95,8 @@ it('mounts the clicked nested source without selecting it, including through a r
   expect(menu({ reference: 'broken' }).every((i) => !i.enabled)).toBe(true)
   await run('sendCurrent')
   await run('sendCurrent', { reference: 'source' })
-  expect(current().mountedResources).toMatchObject([
-    { lifetime: 'next-message', ref: { type: 'product-node', productNode: { nodeId: 'drawer' } } },
+  expect(parseMessageParts(current().input).refs).toMatchObject([
+    { ref: { type: 'product-node', productNode: { nodeId: 'drawer' } } },
   ])
   await run('locate')
   expect(useProduct.getState().onReveal).toHaveBeenCalledWith(node)
@@ -104,7 +104,8 @@ it('mounts the clicked nested source without selecting it, including through a r
   expect(useProduct.getState().treeEdit).toEqual({ action: 'rename', node })
   expect(useProduct.getState().onSelect).not.toHaveBeenCalled()
   expect(useProduct.getState().selected).toBe(feature)
-  expect(current().input).toBe('保留当前草稿')
+  expect(parseMessageParts(current().input).body).toBe('[引用1: 显示设置抽屉]保留当前草稿')
+  expect(current().mountedResources).toEqual([])
 })
 it('inserts just the control line, preserving attached text and not sending', async () => {
   const id = chat()
@@ -115,18 +116,19 @@ it('inserts just the control line, preserving attached text and not sending', as
     control: '双屏镜像开关',
   }
   expect(menu(detail).map((i) => i.label)).toEqual([
-    '发送控件「双屏镜像开关」到当前会话',
-    '发送本页样稿到当前会话',
+    '发送控件「双屏镜像开关」到会话',
+    '发送本页样稿到会话',
     '发送到其他会话…',
   ])
   const messages = current().messages
   await run('sendControl', detail)
+  await run('sendControl', detail)
   await run('sendCurrent', detail)
   expect(parseMessageParts(current().input)).toMatchObject({
-    body: '请看\n显示设置抽屉（双屏镜像态）里的「双屏镜像开关」：',
+    body: '[引用1: 显示设置抽屉（双屏镜像态） · 样稿 B]请看\n显示设置抽屉（双屏镜像态）里的「双屏镜像开关」：',
     files,
   })
-  expect(current().mountedResources).toMatchObject([
+  expect(parseMessageParts(current().input).refs).toMatchObject([
     { ref: { productNode: { item: detail.item } } },
   ])
   expect(current().messages).toEqual(messages)
@@ -144,7 +146,7 @@ it('selects only project conversations or creates one using the shared command',
   await expect(run('sendOther', entry, foreign)).rejects.toThrow()
   await run('sendOther', entry, other)
   expect(current().id).toBe(other)
-  expect(current().mountedResources[0].ref.productNode?.item).toEqual(entry.item)
+  expect(parseMessageParts(current().input).refs[0].ref.productNode?.item).toEqual(entry.item)
   expect(useAgentStore.getState().conversations[first].mountedResources).toEqual([])
   useCommandStore
     .getState()
@@ -153,7 +155,7 @@ it('selects only project conversations or creates one using the shared command',
     const item = { type: 'issue', caseId: 'c', issueId: 'ISSUE-0001' } as const
     await run('sendOther', { ...entry, item }, 'new')
     expect([foreign, other, first]).not.toContain(current().id)
-    expect(current().mountedResources[0].ref.productNode?.item).toEqual(item)
+    expect(parseMessageParts(current().input).refs[0].ref.productNode?.item).toEqual(item)
   } finally {
     useCommandStore.getState().unregisterCommand('agent.newConversation')
   }

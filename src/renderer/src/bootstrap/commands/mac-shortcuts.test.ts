@@ -12,6 +12,7 @@ import {
   resolveEffectiveKeybindings,
   matchShortcutQuery,
 } from '../../features/shortcuts/keybinding-resolver'
+import { selectShortcutBinding } from '../../features/shortcuts/use-shortcut-router'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { setWorkspaceStateRef } from '../../utils/workspace-state'
@@ -78,15 +79,25 @@ it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () 
       .filter((c) => matchShortcutQuery('cmd+t', c, c.shortcutPolicy!.defaultBindings, true))
       .map((c) => c.id),
   ).toEqual(['workbench.newTab'])
+  const owner = (...scopes: string[]) =>
+    selectShortcutBinding(
+      bindings,
+      'primary:KeyL',
+      new Set(['global', 'workbench', ...scopes]),
+      true,
+    )?.commandId
+  expect(owner('browser')).toBe('browser.navigate')
+  expect(owner('interface', 'editor')).toBe('markdown.sendSelectionToConversation')
+  expect(owner('interface', 'terminal')).toBe('markdown.sendSelectionToConversation')
   expect(
     bindings
       .filter((b) => keyChordId(b.chord) === 'primary:KeyL')
       .map((b) => b.scope)
       .sort(),
-  ).toEqual(['browser', 'editor', 'terminal'])
+  ).toEqual(['browser', 'interface'])
   expect(commands).toHaveLength(76)
-  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(66)
-  expect(bindings).toHaveLength(71)
+  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(65)
+  expect(bindings).toHaveLength(70)
   expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(61)
 })
 it.each([true, false])(

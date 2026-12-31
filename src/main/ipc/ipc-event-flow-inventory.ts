@@ -381,6 +381,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onUrlChanged', 'onPageMetaChanged', 'onViewStateChanged'],
   }),
   ...expandEventGroup({
+    keys: ['audioTabsChanged'],
+    definitions: browserIpcEvents,
+    owner: 'Browser',
+    definitionFile: 'src/shared/ipc/browser.ts',
+    definitionName: 'browserIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/browser/browser-manager.ts'],
+    bridgeFiles: ['src/preload/browser-api.ts'],
+    consumerFiles: ['src/renderer/src/features/browser-audio/browser-audio-store.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onAudioTabsChanged'],
+  }),
+  ...expandEventGroup({
     keys: [
       'requestOpenTab',
       'popupCreated',

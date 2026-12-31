@@ -137,7 +137,7 @@ try {
   await verifyAccount('seed')
   assert.deepEqual(await tabs(), original)
   await page.locator('.workbench .tab.active').click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '发送到当前会话', exact: true }).waitFor()
+  await page.getByRole('menuitem', { name: '发送到会话', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await hub.click()
   await page.locator('.hub-detail-tabs').waitFor()

@@ -15,6 +15,7 @@ import { useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { registerTerminalContextSurface, terminalContextTarget } from '../terminal-context-surface'
+import { createTabConversationCommands } from './tab-conversation-actions'
 import { createTerminalContextCommands } from './terminal-context-actions'
 
 function appendRemoteTerminalSelectionDraft(value: string, selectedText: string) {
@@ -254,6 +255,46 @@ describe('terminal selection to remote Agent', () => {
     cwd: remoteRef.path,
   }
 
+  it('inserts a CCLink terminal into only the selected destination draft', async () => {
+    const key = remoteAgentComposerKey(remoteRef, 'first')
+    const other = remoteAgentComposerKey(remoteRef, 'other')
+    useCclinkStore.setState({
+      selectedSessionId: 'first',
+      sessions: ['first', 'other'].map((id) => ({
+        id,
+        name: id,
+        serverId: remoteRef.endpointId,
+        workspaceId: remoteRef.workspaceId,
+        workspacePath: remoteRef.path,
+        status: 'idle' as const,
+        createdAt: 1,
+        updatedAt: 1,
+        contextUsage: 0,
+        messageCount: 0,
+      })),
+      remoteAgentDrafts: { [key]: '原稿', [other]: '目标' },
+    })
+    setTerminalTab('running', remoteRuntime)
+    useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef, generation: 1 })
+    await createTabConversationCommands()
+      .find((c) => c.id === 'workbench.sendTabToOtherConversation')!
+      .action({
+        source: 'context-menu',
+        target: {
+          kind: 'tab',
+          workspaceKey: workspaceRefKey(remoteRef),
+          tabId: 'terminal-tab',
+          tabType: 'terminal',
+        },
+        inputValue: 'other',
+      })
+    const { remoteAgentDrafts, remoteTerminalMounts } = useCclinkStore.getState()
+    expect(remoteAgentDrafts[key]).toBe('原稿')
+    expect(parseMessageParts(remoteAgentDrafts[other]).body).toContain('目标')
+    expect(parseMessageParts(remoteAgentDrafts[other]).refs[0].ref.tabId).toBe('terminal-tab')
+    expect(remoteTerminalMounts).toEqual({})
+  })
+
   it.each([null, 'selected'])(
     'adds output to the visible remote draft (%s) without disturbing its attachments or other sessions',
     (sessionId) => {
@@ -406,6 +447,46 @@ describe('terminal selection to remote Agent', () => {
     beforeEach(() => {
       useCodexHostSessionStore.setState(useCodexHostSessionStore.getInitialState(), true)
       useWorkspaceStore.setState({ activeWorkspaceRef: hostRef, generation: 1 })
+    })
+
+    it('inserts a CCLink terminal into only the selected destination draft', async () => {
+      const key = remoteAgentComposerKey(remoteRef, 'first')
+      const other = remoteAgentComposerKey(remoteRef, 'other')
+      useCclinkStore.setState({
+        selectedSessionId: 'first',
+        sessions: ['first', 'other'].map((id) => ({
+          id,
+          name: id,
+          serverId: remoteRef.endpointId,
+          workspaceId: remoteRef.workspaceId,
+          workspacePath: remoteRef.path,
+          status: 'idle' as const,
+          createdAt: 1,
+          updatedAt: 1,
+          contextUsage: 0,
+          messageCount: 0,
+        })),
+        remoteAgentDrafts: { [key]: '原稿', [other]: '目标' },
+      })
+      setTerminalTab('running', remoteRuntime)
+      useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef, generation: 1 })
+      await createTabConversationCommands()
+        .find((c) => c.id === 'workbench.sendTabToOtherConversation')!
+        .action({
+          source: 'context-menu',
+          target: {
+            kind: 'tab',
+            workspaceKey: workspaceRefKey(remoteRef),
+            tabId: 'terminal-tab',
+            tabType: 'terminal',
+          },
+          inputValue: 'other',
+        })
+      const { remoteAgentDrafts, remoteTerminalMounts } = useCclinkStore.getState()
+      expect(remoteAgentDrafts[key]).toBe('原稿')
+      expect(parseMessageParts(remoteAgentDrafts[other]).body).toContain('目标')
+      expect(parseMessageParts(remoteAgentDrafts[other]).refs[0].ref.tabId).toBe('terminal-tab')
+      expect(remoteTerminalMounts).toEqual({})
     })
 
     it.each([null, 'selected'])(

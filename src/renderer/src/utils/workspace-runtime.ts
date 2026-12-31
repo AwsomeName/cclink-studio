@@ -3,7 +3,7 @@ import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
 import { openBrowserTabIds } from '../features/agent-conversations/tab-mounts'
-import { useBrowserStore } from '../stores/browser-store'
+import { persistedBrowserTab, useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
 import {
   belongsToWorkspace,
@@ -205,7 +205,9 @@ export async function persistRuntimeSections(
     workspaceTabs.flatMap((tab) => (tab.type === 'browser' ? [tab.id] : [])),
   )
   const browserTabs = Object.fromEntries(
-    Object.entries(useBrowserStore.getState().tabs).filter(([tabId]) => browserTabIds.has(tabId)),
+    Object.entries(useBrowserStore.getState().tabs)
+      .filter(([tabId]) => browserTabIds.has(tabId))
+      .map(([id, tab]) => [id, persistedBrowserTab(tab)]),
   )
   const browserBookmarks = useBrowserStore.getState().bookmarks
   const selected = workspaceSelection(tabState)

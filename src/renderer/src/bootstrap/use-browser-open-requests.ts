@@ -17,6 +17,8 @@ import { localWorkspaceRef, workspaceRefKey, type WorkspaceRef } from '@shared/w
 import { useTabStore } from '../stores/tab-store'
 import { afterWorkspaceCommit, useWorkspaceStore } from '../stores/workspace-store'
 import { captureProjectOpening, useOpenProjectsStore } from '../stores/open-projects-store'
+import { insertLocalSelection } from '../features/agent-composer/local-selection'
+import { insertCurrentReference } from '../features/agent-composer/current-reference'
 import { useAgentStore } from '../stores/agent-store'
 import { useUIStore } from '../stores/ui-store'
 import { useContextMenuStore } from '../features/context-actions/context-menu-store'
@@ -399,6 +401,39 @@ export function mountBrowserContextToAgent(request: BrowserContextAgentRequest):
   }
   const agentStore = useAgentStore.getState()
   const conversation = agentStore.conversations[agentStore.activeConversationId]
+  if (request.source === 'selection') {
+    if (!request.text?.trim()) return
+    try {
+      const resource = {
+        id: crypto.randomUUID(),
+        kind: 'file-range' as const,
+        label: '网页选区',
+        ref: {
+          type: 'file-range' as const,
+          workspaceKey: request.workspaceKey,
+          selectedText: request.text,
+          sourceSnapshot: request.text,
+        },
+      }
+      if (activeWorkspaceRef.kind === 'remote') insertCurrentReference(resource)
+      else {
+        if (
+          !conversation ||
+          conversation.archivedAt ||
+          conversation.runtime.location !== 'local' ||
+          (conversation.runtime.workspaceRef
+            ? workspaceRefKey(conversation.runtime.workspaceRef)
+            : null) !== request.workspaceKey
+        )
+          throw Error('当前 Agent 会话属于其他项目')
+        insertLocalSelection(conversation, resource)
+      }
+      useUIStore.getState().setAgentPanelMode('right', 'user')
+    } catch (error) {
+      useToastStore.getState().show((error as Error).message, 'error')
+    }
+    return
+  }
   const conversationWorkspaceKey = conversation?.runtime.workspaceRef
     ? workspaceRefKey(conversation.runtime.workspaceRef)
     : null
@@ -409,7 +444,6 @@ export function mountBrowserContextToAgent(request: BrowserContextAgentRequest):
 
   const sourceUrl = request.url ?? request.pageUrl
   const labelBySource = {
-    selection: '网页选区',
     link: '网页链接',
     image: '网页图片',
     page: '网页页面',
@@ -419,7 +453,7 @@ export function mountBrowserContextToAgent(request: BrowserContextAgentRequest):
       id: `browser-context:${request.tabId}:${request.source}:${Date.now()}`,
       kind: 'browser',
       label: labelBySource[request.source],
-      detail: request.source === 'selection' ? '已挂载网页选中文本' : sourceUrl,
+      detail: sourceUrl,
       ref: {
         type: 'browser',
         tabId: request.tabId,

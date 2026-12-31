@@ -1,3 +1,4 @@
+import { CompanyOverviewHeader } from './CompanyOverviewHeader'
 import { DashboardHome } from './DashboardPanel'
 import { WorkspaceCreationForm } from '../workspace-open/WorkspaceSettingsForm'
 import { companyLinkedWorkspaceSchema } from '@shared/company-workspace/company-workspace-schema'
@@ -38,10 +39,12 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
   const [month, setMonth] = useState(tab.companyWorkspace?.month ?? currentMonth)
   const [snapshot, setSnapshot] = useState<CompanyWorkspaceSnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [addingProduct, addProduct] = useState(false)
   const [busy, setBusy] = useState(false)
   const [companyName, setCompanyName] = useState('')
   const [creatingWorkspace, setCreatingWorkspace] = useState(false)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState(tab.companyWorkspace?.createBusiness === true)
   const [editing, setEditing] = useState(false)
   const [conversationId, setConversationId] = useState('')
   const [publicationId, setPublicationId] = useState('')
@@ -73,8 +76,10 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
       setSnapshot(result.data)
       setError(null)
     } catch (reason) {
-      if (isCurrent() && id === requestId.current)
+      if (isCurrent() && id === requestId.current) {
+        setSnapshot(null)
         setError(reason instanceof Error ? reason.message : '公司资料读取失败')
+      }
     }
   }, [isCurrent, month, ref])
   useEffect(() => {
@@ -97,7 +102,10 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
       window.removeEventListener('focus', load)
     }
   }, [load])
-  const ledgerSource = useCompanyLedger(month, ref?.kind === 'local' && Boolean(snapshot?.enabled))
+  const ledgerSource = useCompanyLedger(
+    month,
+    ref?.kind === 'local' && snapshot?.finance.state === 'ready' && snapshot.enabled,
+  )
   const webAccounts = useCompanyWebAccounts(ref?.kind === 'local' ? ref : undefined)
   const run = async (
     operation: () => Promise<CompanyWorkspaceResult<CompanyWorkspaceSnapshot>>,
@@ -315,7 +323,7 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
   )
   return (
     <div className="company-workbench">
-      <WorkspaceDataLocation path={ref.path} />
+      {(page !== 'overview' || !snapshot?.enabled) && <WorkspaceDataLocation path={ref.path} />}
       {error && (
         <div className="company-error" role="alert">
           {error} <button onClick={() => void load()}>重新读取</button>
@@ -355,64 +363,98 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
         </section>
       ) : (
         <>
-          <header className="company-heading">
-            <div>
-              <span>{snapshot.name} · 公司经营</span>
-              <h1>
-                {page === 'overview'
-                  ? '项目首页'
-                  : page === 'projects'
+          {page === 'overview' ? (
+            <CompanyOverviewHeader
+              add={() => addProduct(true)}
+              path={ref.path}
+              name={snapshot.name}
+              busy={busy}
+              revision={revision}
+              refresh={() => {
+                setRevision((n) => n + 1)
+                void load()
+                void ledgerSource.reload()
+                void webAccounts.refresh()
+              }}
+              close={() =>
+                void run(() =>
+                  window.cclinkStudio.companyWorkspace.configure({
+                    ...scope,
+                    name: snapshot.name,
+                    enabled: false,
+                  }),
+                )
+              }
+            />
+          ) : (
+            <header className="company-heading">
+              <div>
+                <span>{snapshot.name} · 公司经营</span>
+                <h1>
+                  {page === 'projects'
                     ? (business?.name ?? '业务项目')
                     : page === 'promote'
                       ? '推广'
                       : page === 'customers'
                         ? '客户与售后'
                         : '资料与会话'}
-              </h1>
-            </div>
-            <div className="company-actions">
-              {page !== 'promote' && (
-                <label>
-                  账目月份
-                  <input
-                    type="month"
-                    value={month}
-                    disabled={busy}
-                    onChange={(event) => {
-                      if (event.target.value) {
-                        setMonth(event.target.value)
-                        openCompanyWorkspace(
-                          page,
-                          tab.companyWorkspace?.businessId ?? undefined,
-                          event.target.value,
-                        )
-                      }
-                    }}
-                  />
-                </label>
-              )}
-              <button disabled={busy} onClick={() => void load()}>
-                刷新
-              </button>
-            </div>
-          </header>
+                </h1>
+              </div>
+              <div className="company-actions">
+                {page !== 'promote' && (
+                  <label>
+                    账目月份
+                    <input
+                      type="month"
+                      value={month}
+                      disabled={busy}
+                      onChange={(event) => {
+                        if (event.target.value) {
+                          setMonth(event.target.value)
+                          openCompanyWorkspace(
+                            page,
+                            tab.companyWorkspace?.businessId ?? undefined,
+                            event.target.value,
+                          )
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+                <button disabled={busy} onClick={() => void load()}>
+                  刷新
+                </button>
+              </div>
+            </header>
+          )}
           {page === 'overview' && (
             <>
-              <DashboardHome key={ref.path} workspaceRef={ref} />
+              <DashboardHome
+                key={ref.path}
+                workspaceRef={ref}
+                revision={revision}
+                adding={addingProduct}
+                onAdd={addProduct}
+                accounts={webAccounts.rows}
+              />
               <CompanyHome
                 snapshot={snapshot}
                 month={month}
+                chooseMonth={setMonth}
                 money={formatMoney}
                 ledger={ledgerSource.ledger}
                 ledgerError={ledgerSource.error}
                 accounts={webAccounts.rows}
-                accountsError={webAccounts.error}
+                accountsError={
+                  webAccounts.error ??
+                  (!webAccounts.loaded || webAccounts.checking ? '正在核对账号…' : null)
+                }
                 now={now}
                 actions={{
                   openLedger,
                   openBusiness: selectBusiness,
                   createBusiness: () => {
-                    openCompanyWorkspace('projects')
+                    openCompanyWorkspace('projects', undefined, month, undefined, true)
                     setCreating(true)
                   },
                   openCustomers: (filter) =>
@@ -435,23 +477,6 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
                   },
                 }}
               />
-              <section className="company-actions">
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void run(() =>
-                      window.cclinkStudio.companyWorkspace.configure({
-                        ...scope,
-                        name: snapshot.name,
-                        enabled: false,
-                      }),
-                    )
-                  }
-                >
-                  关闭公司视图
-                </button>
-                <span className="company-muted">保留业务、账目、客户记录、文件与会话。</span>
-              </section>
             </>
           )}
           {page === 'promote' && (

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { RollupView } from '@shared/project-rollup'
+import { handoffLabels } from '@shared/agent-handoff'
+import type { RollupRun, RollupView } from '@shared/project-rollup'
 import type { Rollup } from './use-project-rollup'
 
 /** The one action of this page: fetch new reports, file them and write them down. */
@@ -25,6 +26,34 @@ function clock(at: number, today: string) {
     .join('-')
   return day === today ? time : day.slice(5) + ' ' + time
 }
+// A project can have several days of reports and parallel workers can finish
+// out of order. Only pair a fallback with the result of that same request.
+function engines(run: RollupRun) {
+  const results = run.branches
+    .flatMap((b) => b.executions ?? [])
+    .filter((e) => e.engine)
+    .sort((a, b) => a.number - b.number)
+  const switched = results.filter((e) =>
+    e.attempts.some((a) => a.slot !== e.engine!.slot && a.outcome !== 'used'),
+  )
+  const notes = switched.map(
+    (e) => '第 ' + e.number + ' 份汇报回退到' + handoffLabels[e.engine!.slot],
+  )
+  const normal = results.filter((e) => !switched.includes(e))
+  const slots = new Set(normal.map((e) => e.engine!.slot))
+  for (const slot of slots) {
+    const count = normal.filter((e) => e.engine!.slot === slot).length
+    notes.push(
+      (switched.length && slots.size === 1 ? '其余 ' : '') +
+        count +
+        ' 份使用' +
+        handoffLabels[slot],
+    )
+  }
+  if (run.trigger === 'rewrite' && run.engine && run.state !== 'failed')
+    notes.push('全文重写使用' + handoffLabels[run.engine.slot])
+  return notes.join('，')
+}
 /** One sentence about where today's summary stands. */
 function status(v: RollupView, name: (id: string) => string) {
   const { run, late: fresh } = v.state
@@ -35,13 +64,16 @@ function status(v: RollupView, name: (id: string) => string) {
     const collecting = run.step ?? (run.state === 'archiving' ? '正在归档汇报' : '正在拉取最新汇报')
     return { tone: 'running', text: collecting }
   }
+  const total = run?.branches.flatMap((b) => b.executions ?? []).filter((e) => e.engine).length ?? 0
   if (v.candidate)
     return {
       tone: 'warning',
       text:
-        v.candidate.mode === 'rewrite'
-          ? '重排结果已备好，核对后再替换正文'
-          : '有内容和你的修改重叠，核对后再写入',
+        v.candidate.mode === 'replay'
+          ? total + ' 份今日汇报已重新整理，请核对后写入'
+          : v.candidate.mode === 'rewrite'
+            ? '重排结果已备好，核对后再替换正文'
+            : '有内容和你的修改重叠，核对后再写入',
     }
   const undone = last?.undone && last.date === v.date
   // A later run, or a later write, replaces the message about an earlier undo.
@@ -53,6 +85,22 @@ function status(v: RollupView, name: (id: string) => string) {
         waiting +
         (last.kept?.length ? '。你改过的「' + last.kept.join('」「') + '」没有动' : ''),
     }
+  if (run?.endedAt && (run.trigger === 'replay' || run.trigger === 'rewrite')) {
+    const label = run.trigger === 'replay' ? '重新汇总' : '按规则重写'
+    if (run.state === 'failed')
+      return { tone: 'failed', text: run.reason?.message ?? label + '失败，正文未改' }
+    if (run.step === '已放弃待核对的内容')
+      return { tone: 'idle', text: '已取消' + label + '，正文未改' }
+    if (last?.runId === run.id)
+      return {
+        tone: 'done',
+        text:
+          clock(last.at, v.date) +
+          ' 已' +
+          label +
+          (run.trigger === 'replay' ? ' · ' + total + ' 份汇报' : ''),
+      }
+  }
   const written =
     last?.date === v.date && !undone ? new Set(last.entries.map((e) => e.projectId)).size : 0
   const failed = run?.branches.filter((b) => b.synthesisFailed) ?? []
@@ -113,11 +161,15 @@ export function RollupStatusStrip({
   const v = r.view
   const line = v && status(v, r.name)
   const run = v?.state.run
-  const writable = v?.last?.date === v?.date && !v?.last?.undone && !!v?.last?.entries.length
+  const writable =
+    v?.last?.date === v?.date && !v?.last?.undone && (!!v?.last?.entries.length || !!v?.last?.mode)
   const retry = v?.candidate ? undefined : line?.failed
   const stopped = !!run?.endedAt && run.state === 'failed' && !retry && !v?.candidate
   // The sentence covers failed projects and a failed run. Anything else is worth one more note.
   const notes = [
+    run?.endedAt && run.step !== '已放弃待核对的内容' && !v?.last?.undone
+      ? engines(run)
+      : undefined,
     run?.endedAt && run.state === 'partial' && !retry ? run.reason?.message : undefined,
     v?.recoveryWarning,
     v?.state.checkWarning,
@@ -140,7 +192,11 @@ export function RollupStatusStrip({
         {!r.running && stopped && (
           <button
             disabled={r.busy}
-            onClick={() => r.start(run.trigger === 'rewrite' ? 'rewrite' : 'incremental')}
+            onClick={() =>
+              r.start(
+                run.trigger === 'rewrite' || run.trigger === 'replay' ? run.trigger : 'incremental',
+              )
+            }
           >
             重试
           </button>

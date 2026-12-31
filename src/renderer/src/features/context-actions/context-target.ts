@@ -29,6 +29,7 @@ export type ContextTarget =
       workspaceKey: string | null
       tabId: string
       tabType: string
+      androidSerial?: string | null
     }
   | {
       /** ADR 0082: local path from a folder tab or a Finder shortcut. */
@@ -215,6 +216,15 @@ export type ContextTarget =
   | {
       kind: 'conversation-selection'
       text: string
+      assistant?: boolean
+      workspaceKey: string | null
+    }
+  | {
+      kind: 'page-selection'
+      text: string
+      workspaceKey: string | null
+      tabId: string
+      title: string
     }
   | {
       kind: 'markdown-selection'
@@ -258,6 +268,7 @@ export const CONTEXT_TARGET_KINDS = [
   'android',
   'setting',
   'conversation-selection',
+  'page-selection',
   'markdown-selection',
 ] as const satisfies readonly ContextTargetKind[]
 

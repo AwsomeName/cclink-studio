@@ -337,10 +337,6 @@
   margin: 0;
   font-size: 13px;
 }
-.company-home .project-sync-choice-banner {
-  grid-column: 1 / -1;
-  margin: 0;
-}
 .project-sync-card footer {
   display: flex;
   gap: 8px;

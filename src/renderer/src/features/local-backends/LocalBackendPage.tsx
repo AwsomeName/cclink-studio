@@ -1,11 +1,10 @@
 import { useBackendTitle } from '../hosting/backend-title'
 import { useState, useEffect } from 'react'
 import { backendDraft, stateLabels, type BackendItem } from '@shared/local-backends'
-import { useTabStore } from '../../stores/tab-store'
 import { environment } from '../cloud-services/AddService'
 import { prefillHostingAgent } from '../cloud-services/CloudProposal'
 import { openHosting } from '../personal-app/hosting-navigation'
-import { openWebAccountDraftTab } from '../web-resources/open-default-browser-tab'
+import { openBackendPage } from './open-backend-page'
 import { request, useBackendList, refresh } from './local-backend-store'
 import { LocalBackendOverview } from './LocalBackendOverview'
 import { LocalBackendSettings } from './LocalBackendSettings'
@@ -65,21 +64,14 @@ export function LocalBackendPage({ root, id }: { root: string; id?: string }) {
     show('')
     menu(false)
     setPending(undefined)
-    const sourceTabId = useTabStore.getState().activeTabId
     try {
-      const r = await request(root, {
+      if (action === 'open') return await openBackendPage(root, i.id, i.name)
+      await request(root, {
         action,
         id: i.id,
         ...(acceptFingerprint ? { acceptFingerprint } : {}),
       })
       if (action === 'remove') openHosting(root, { platform: 'local-service' })
-      if (r.url) {
-        const result = await openWebAccountDraftTab(
-          { kind: 'local', path: root },
-          { sourceTabId, initialUrl: r.url, title: i.name },
-        )
-        if (!result.success) show(result.error || '打开失败，请重新核对监听进程')
-      }
     } catch (e) {
       const err = e as Error & { command?: string; fingerprint?: string }
       if (err.command && err.fingerprint)
@@ -164,7 +156,9 @@ export function LocalBackendPage({ root, id }: { root: string; id?: string }) {
           </>
         )}
       </header>
-      <div className="local-note">关闭项目或退出 Studio 后停止。切换项目和隐藏窗口时继续运行。</div>
+      <div className="local-note">
+        切换项目和隐藏窗口时继续运行。关闭项目后，仅公司关联的服务继续运行。退出 Studio 时全部停止。
+      </div>
       <nav>
         {tabs.map((name, n) => (
           <button key={name} aria-pressed={tab === n} onClick={() => select(n)}>

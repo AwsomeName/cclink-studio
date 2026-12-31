@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { catalog, mergeBlocks, undoWrite } from './rollup-document'
+import { catalog, mergeBlocks, undoWrite, withdrawToday, adoptPlan } from './rollup-document'
 import type { InsertBlock } from '../../shared/project-rollup'
 const base = [
   '# 判断',
@@ -112,4 +112,74 @@ it('normalizes model decorations and escapes ordinary progress safely in the tab
     encode('https://user:password@a.b'),
   ])
     expect(() => request.parse(invalid)).toThrow()
+})
+
+it('keeps next steps without plan columns and only adopts suggestions on the original paragraph', async () => {
+  const doc =
+    '# 进度\n总体判断：等待\n## Studio\n### 开发计划\n- 旧计划\n\n### 进展\n|事项|进展记录|\n|---|---|\n|语音|—|'
+  const { synthesis } = await import('./rollup-synthesis')
+  const req = synthesis('请更新判断和开发计划', doc, [], {
+    projectId: 'app',
+    reportDate: block.reportDate,
+    images: [],
+    body: '试用后扩大范围',
+    file: { path: 'x', blob: 'v1', read: async () => Buffer.alloc(0) },
+  })
+  const { sections, items } = JSON.parse(req.prompt.split('\n').at(-1)!)
+  expect(sections.map((s: { title: string }) => s.title)).toEqual(['总体判断', '开发计划'])
+  const { blocks } = req.parse(
+    JSON.stringify({
+      entries: [{ target: items[0].key, text: '开始试用', plan: '扩大范围' }],
+      suggestions: [
+        { key: sections[0].key, text: '总体判断：可以试用' },
+        { key: sections[1].key, text: '- 试用后扩大范围' },
+      ],
+    }),
+  )
+  const first = mergeBlocks(doc, blocks, [], block.reportDate)
+  expect(first.text).toContain('开始试用。下一步：扩大范围（report/app）')
+  expect(first.text).toContain('- 旧计划')
+  const summary = adoptPlan(first.text, first.entries[1])!
+  expect(summary).toContain('总体判断：可以试用')
+  expect(adoptPlan(summary, first.entries[2])).toContain('- 试用后扩大范围')
+  expect(adoptPlan(summary.replace('旧计划', '刚改过'), first.entries[2])).toBeUndefined()
+  expect(withdrawToday(first.text, first.consumed, block.reportDate, new Set(['app'])).text).toBe(
+    doc,
+  )
+})
+it('withdraws only complete untouched revisions with their automatic plans', () => {
+  const doc = '## 产品\n|事项|进展记录|计划|\n|---|---|---|\n|语音|—|  |'
+  const target = { kind: 'item' as const, key: catalog(doc).find((i) => i.table)!.key }
+  const first = mergeBlocks(
+    doc,
+    [
+      { ...block, target, plan: '试用' },
+      { ...block, id: 'other', target, text: '另一条' },
+    ],
+    [],
+    block.reportDate,
+  )
+  const remove = (text: string) =>
+    withdrawToday(text, first.consumed, block.reportDate, new Set(['app']))
+  expect(remove(first.text).text).not.toMatch(/report|试用/)
+  const manual = first.text.replace('另一条', '人工补充')
+  expect(remove(manual).text).toBe(manual)
+  expect(remove(manual).conflicts.has('app')).toBe(true)
+  expect(remove(first.text.replace('试用', '已改')).text).toContain('已改')
+})
+
+it('recognizes legacy bullet records without removing a manual neighbour or an older report', () => {
+  const inserted = '2026-12-30：旧版自动进展（report/app）'
+  const doc = '## 待归类进展\n- ' + inserted + '\n- 保留手写\n- 2026-12-29：历史（report/app）'
+  const row = {
+    projectId: 'app',
+    reportDate: block.reportDate,
+    documentDate: block.reportDate,
+    blob: 'old',
+    inserted,
+  }
+  const result = withdrawToday(doc, [row], block.reportDate, new Set(['app']))
+  expect(result.text).toBe('## 待归类进展\n- 保留手写\n- 2026-12-29：历史（report/app）')
+  expect(result.conflicts.size).toBe(0)
+  expect(withdrawToday(doc, [row], '2026-12-31', new Set(['app'])).text).toBe(doc)
 })

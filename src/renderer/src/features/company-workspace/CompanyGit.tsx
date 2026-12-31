@@ -19,7 +19,7 @@ export function openBindingSettings() {
   })
 }
 
-export function useCompanyGit(path: string) {
+export function useCompanyGit(path: string, revision = 0) {
   const binding = useFixedSpacesStore((s) => s.spaces?.company)
   const [result, setResult] = useState<{
     path: string
@@ -46,7 +46,7 @@ export function useCompanyGit(path: string) {
       request++
       window.removeEventListener('focus', read)
     }
-  }, [path, binding])
+  }, [path, binding, revision])
   return result?.path === path ? result : undefined
 }
 

@@ -365,7 +365,11 @@ interface AgentState {
   addMountedResource: (resource: AgentMountedResource, conversationId?: string) => void
   removeMountedResource: (resourceId: string, conversationId?: string) => void
   pruneBrowserMounts: (workspaceKey: string | null, isClosed: (tabId: string) => boolean) => void
-  addPendingImages: (images: AgentImageAttachment[], conversationId?: string) => void
+  addPendingImages: (
+    images: AgentImageAttachment[],
+    conversationId?: string,
+    referenceId?: string,
+  ) => void
   removePendingImage: (imageId: string, conversationId?: string) => void
   rebaseMountedResourcePaths: (oldPrefix: string, newPrefix: string) => void
   clearTransientResources: (conversationId?: string, consumedIds?: string[]) => void
@@ -554,6 +558,26 @@ function projectReset(chat: AgentConversationState, status: AgentStatus | AgentR
     (chat.sessionCompatibilityFingerprint ?? null) === sessionCompatibilityFingerprint
     ? chat
     : { ...chat, sessionId, sessionCompatibilityFingerprint }
+}
+
+function syncMarkdownImages(chat: AgentConversationState, text: string) {
+  if (!chat.markdownImages?.length) return
+  const before = new Set(parseMessageParts(chat.input).refs.map((r) => r.id))
+  const after = new Set(parseMessageParts(text).refs.map((r) => r.id))
+  let images = chat.pendingImages ?? []
+  for (const { image, owners } of chat.markdownImages) {
+    const had = owners.some((id) => before.has(id))
+    const has = owners.some((id) => after.has(id))
+    if (had && !has) images = images.filter((i) => i.id !== image.id)
+    if (
+      !had &&
+      has &&
+      images.length < MAX_AGENT_IMAGES &&
+      !images.some((i) => i.id === image.id || (i.name === image.name && i.data === image.data))
+    )
+      images = [...images, image]
+  }
+  return { pendingImages: images }
 }
 
 function updateConversation(
@@ -1937,7 +1961,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       updateConversation(state, conversationId, (conversation) =>
         conversation.input === text
           ? conversation
-          : { ...conversation, input: text, updatedAt: Date.now() },
+          : {
+              ...conversation,
+              ...syncMarkdownImages(conversation, text),
+              input: text,
+              updatedAt: Date.now(),
+            },
       ),
     ),
 
@@ -3020,11 +3049,25 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       return conversations === state.conversations ? state : { conversations }
     }),
 
-  addPendingImages: (images, conversationId) =>
+  addPendingImages: (images, conversationId, referenceId) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
         const next = [...(conversation.pendingImages ?? [])]
+        let links = conversation.markdownImages ?? []
+        if (
+          referenceId &&
+          !parseMessageParts(conversation.input).refs.some((r) => r.id === referenceId)
+        )
+          return conversation
         for (const image of images) {
+          const link = links.find((link) => link.image.id === image.id)
+          if (!referenceId) links = links.filter((l) => l !== link)
+          else if (link)
+            links = links.map((l) =>
+              l === link ? { image, owners: [...new Set([...l.owners, referenceId])] } : l,
+            )
+          else if (!next.some((i) => i.id === image.id) && next.length < MAX_AGENT_IMAGES)
+            links = [...links, { image, owners: [referenceId] }]
           const existingIndex = next.findIndex((item) => item.id === image.id)
           if (existingIndex >= 0) next[existingIndex] = image
           else if (next.length < MAX_AGENT_IMAGES) next.push(image)
@@ -3032,6 +3075,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         return {
           ...conversation,
           pendingImages: next,
+          markdownImages: links
+            .filter((l) => next.some((i) => i.id === l.image.id))
+            .concat(
+              links.filter((l) => !next.some((i) => i.id === l.image.id)).slice(-MAX_AGENT_IMAGES),
+            ),
           updatedAt: Date.now(),
         }
       }),
@@ -3041,6 +3089,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
+        markdownImages: conversation.markdownImages?.filter((l) => l.image.id !== imageId),
         pendingImages: (conversation.pendingImages ?? []).filter((image) => image.id !== imageId),
         updatedAt: Date.now(),
       })),

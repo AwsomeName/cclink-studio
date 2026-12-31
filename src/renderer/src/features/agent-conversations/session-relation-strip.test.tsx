@@ -6,6 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { projectSessions, type SessionNode, type SessionRelation } from './session-groups'
 import { useSessionGroupExpansion } from './session-group-view'
 import { SessionRelationStrip } from './session-relation-strip'
+import { normalizeWorkspaceLayout, useUIStore } from '../../stores/ui-store'
+import { useCommandStore } from '../../stores/command-store'
+import type { SessionTarget } from '../context-actions/domains/session-menu'
 
 let root: Root
 let host: HTMLDivElement
@@ -61,6 +64,7 @@ afterEach(() => {
   host.remove()
   open.mockClear()
   useSessionGroupExpansion.setState({ expanded: {} })
+  useUIStore.setState({ delegatedTasksCollapsed: false })
   vi.unstubAllGlobals()
 })
 
@@ -75,8 +79,9 @@ it('leads from a task to where its parent goes on now, and names the worktree', 
 it('switches to a task and unfolds the parent in the lists', () => {
   show('b')
   expect(host.textContent).toContain('已派生子任务 (1)')
-  expect(button('子任务').textContent).toContain('待确认')
-  act(() => button('子任务').click())
+  const task = host.querySelector<HTMLButtonElement>('.session-relation-task button')!
+  expect(task.textContent).toContain('待确认')
+  act(() => task.click())
   expect(open).toHaveBeenCalledWith('t')
   expect(useSessionGroupExpansion.getState().expanded).toEqual({ a: true })
 })
@@ -265,4 +270,54 @@ it('offers actions on deep paths and independent rows only with a target and ava
     { ...independent, archived: true },
   ])
   expect(host.querySelector('.session-relation-action')).toBeNull()
+})
+
+it('folds the delegated tasks to a summary and keeps the choice in the workspace layout', () => {
+  show('b')
+  const toggle = () => button('已派生子任务')
+  expect(toggle().getAttribute('aria-expanded')).toBe('true')
+  act(() => toggle().click())
+  expect(button('子任务 (1)').textContent).toContain('1 待确认')
+  expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  expect(host.querySelector('.session-relation-task')).toBeNull()
+  expect(normalizeWorkspaceLayout(useUIStore.getState()).delegatedTasksCollapsed).toBe(true)
+  expect(normalizeWorkspaceLayout({ delegatedTasksCollapsed: 'yes' }).delegatedTasksCollapsed).toBe(
+    false,
+  )
+  act(() => toggle().click())
+  expect(host.querySelector('.session-relation-task')).toBeTruthy()
+})
+
+it.each([
+  ['thread', 'agent.archiveConversation', 'conversationId'],
+  ['codexhost-thread', 'codexHost.archiveConversation', 'sessionId'],
+] as const)('archives a finished %s task without opening it', async (kind, command, field) => {
+  const execute = vi
+    .spyOn(useCommandStore.getState(), 'executeCommand')
+    .mockResolvedValue({ ok: true })
+  const target = { kind, workspaceKey: 'p', [field]: 'b' } as SessionTarget
+  const render = (badge: SessionNode['badge']) =>
+    act(() =>
+      root.render(
+        <SessionRelationStrip
+          projection={projectSessions([nodes[0]!, nodes[1]!, { ...nodes[2]!, badge }])}
+          sessionId="b"
+          onOpen={open}
+          target={target}
+        />,
+      ),
+    )
+  const close = () => host.querySelector<HTMLButtonElement>('.session-relation-archive')!
+  for (const badge of ['运行中', '待确认'] as const) {
+    render(badge)
+    expect(close().disabled).toBe(true)
+  }
+  render('新完成')
+  await act(async () => close().click())
+  expect(execute).toHaveBeenCalledExactlyOnceWith(command, {
+    source: 'toolbar',
+    target: { kind, surface: 'project-dock', workspaceKey: 'p', [field]: 't' },
+  })
+  expect(open).not.toHaveBeenCalled()
+  execute.mockRestore()
 })

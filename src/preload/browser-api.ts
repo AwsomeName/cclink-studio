@@ -14,6 +14,7 @@ import {
   parseBrowserFindShortcutTriggeredPayload,
   parseBrowserNativeContextMenuOpenedPayload,
   parseBrowserOpenTabRequest,
+  parseBrowserAudioTabs,
   parseBrowserPageMetaChangedPayload,
   parseBrowserPopupCreatedPayload,
   parseBrowserRuntimeTabClosedPayload,
@@ -143,6 +144,16 @@ export const browserApi: BrowserApiContract = {
   resetZoom: (tabId) => invokeIpcContract(browserIpc.resetZoom, tabId),
   setZoom: (tabId, factor) => invokeIpcContract(browserIpc.setZoom, tabId, factor),
   fitWidth: (tabId) => invokeIpcContract(browserIpc.fitWidth, tabId),
+  listAudioTabs: () => invokeIpcContract(browserIpc.listAudioTabs),
+  setTabMuted: (tabId, muted) => invokeIpcContract(browserIpc.setTabMuted, tabId, muted),
+  onAudioTabsChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const tabs = parseBrowserAudioTabs(value)
+      if (tabs) callback(tabs)
+    }
+    ipcRenderer.on(browserIpcEvents.audioTabsChanged, handler)
+    return () => ipcRenderer.removeListener(browserIpcEvents.audioTabsChanged, handler)
+  },
   setDeviceMode: (tabId, mode) => invokeIpcContract(browserIpc.setDeviceMode, tabId, mode),
   getViewState: () => invokeIpcContract(browserIpc.getViewState),
   listSnapshots: () => invokeIpcContract(browserIpc.listSnapshots),

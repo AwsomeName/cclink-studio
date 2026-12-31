@@ -80,3 +80,19 @@ describe('company dashboard boundaries', () => {
     expect(await probeLocalDashboard(root)).toBe('offline')
   })
 })
+
+it('原网址看板仍按旧字段读取，保留备用地址、账号和手动启动提示', async () => {
+  const { readDashboard } = await import('./company-dashboards')
+  const old = {
+    ...fields,
+    id: crypto.randomUUID(),
+    fallbackUrl: 'https://example.org',
+    fallbackLabel: '只读',
+    webAccountId: 'account',
+    startHint: 'node server.js',
+    createdAt: '2026-01-01',
+    updatedAt: '2026-01-01',
+  }
+  expect(readDashboard({ ...old, pinned: 1 })).toEqual(old)
+  expect(readDashboard({ ...old, pinned: 0 })).toEqual({ ...old, pinned: false })
+})

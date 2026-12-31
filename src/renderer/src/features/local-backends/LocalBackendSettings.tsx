@@ -31,6 +31,8 @@ export function LocalBackendSettings({
   keys,
   ports,
   remove,
+  source,
+  onRegistered,
 }: {
   root: string
   initial: Draft
@@ -38,6 +40,8 @@ export function LocalBackendSettings({
   keys?: string[]
   ports?: number[]
   remove?: () => void
+  source?: { token: string; path: string; node?: string }
+  onRegistered?: (id: string, items: BackendItem[]) => void
 }) {
   const [draft, set] = useState(initial)
   const [preview, show] = useState<{ fingerprint: string; command: string }>()
@@ -54,7 +58,16 @@ export function LocalBackendSettings({
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      void request(root, { action: 'configure', draft, id, revision, preview: true })
+      void request(
+        root,
+        source
+          ? {
+              action: 'sourceConfig',
+              token: source.token,
+              config: { action: 'configure', draft, preview: true },
+            }
+          : { action: 'configure', draft, id, revision, preview: true },
+      )
         .then((r) => {
           if (live) show(r.preview)
         })
@@ -66,20 +79,31 @@ export function LocalBackendSettings({
       live = false
       clearTimeout(timer)
     }
-  }, [root, draft, id, revision])
+  }, [root, draft, id, revision, source])
   async function save() {
     if (!preview || saving) return
     busy(true)
     try {
-      const r = await request(root, {
-        action: 'configure',
-        draft,
-        id,
-        revision,
-        acceptFingerprint: preview.fingerprint,
-      })
+      const r = await request(
+        root,
+        source
+          ? {
+              action: 'sourceConfig',
+              token: source.token,
+              config: { action: 'configure', draft, acceptFingerprint: preview.fingerprint },
+            }
+          : {
+              action: 'configure',
+              draft,
+              id,
+              revision,
+              acceptFingerprint: preview.fingerprint,
+            },
+      )
       await refresh(root)
-      if (!item) openHosting(root, { platform: 'local-service', id: r.items.at(-1)?.id })
+      if (onRegistered && r.savedId) onRegistered(r.savedId, r.items)
+      else if (!item)
+        openHosting(root, { platform: 'local-service', id: r.savedId ?? r.items.at(-1)?.id })
       else message(r.notice ?? '已保存')
     } catch (e) {
       message((e as Error).message)
@@ -87,8 +111,25 @@ export function LocalBackendSettings({
       busy(false)
     }
   }
+  const command = (
+    <section>
+      <strong>随项目运行 · 启动命令</strong>
+      <pre>{preview?.command ?? '请核对配置'}</pre>
+      <small>
+        目录　{source?.path ?? item?.project.path ?? root}/{start.cwd}
+      </small>
+    </section>
+  )
   return (
     <>
+      {source && command}
+      {source && (
+        <p className="local-note">
+          {!draft.port && '未确定监听端口，请填写程序实际使用的端口。'}
+          这里的端口仅用于检测和打开页面。程序支持 PORT 时，可在「启动环境」设置相同的 PORT。Vite
+          请核对启动脚本或配置中的端口。
+        </p>
+      )}
       <div className="local-fields">
         <label>
           服务名称
@@ -238,13 +279,7 @@ export function LocalBackendSettings({
       </details>
       <p>隔离页不支持 WebSocket，且只连接 127.0.0.1。开发服务的热更新请用普通页。</p>
       <AutoStart value={draft.autoStart} onChange={(autoStart) => patch({ autoStart })} />
-      <section>
-        <strong>随项目运行 · 启动命令</strong>
-        <pre>{preview?.command ?? '请核对配置'}</pre>
-        <small>
-          目录　{root}/{start.cwd}
-        </small>
-      </section>
+      {!source && command}
       {notice && <div role="alert">{notice}</div>}
       <button className="primary" disabled={saving || !preview} onClick={() => void save()}>
         {item ? '保存配置' : '保存（暂不启动）'}

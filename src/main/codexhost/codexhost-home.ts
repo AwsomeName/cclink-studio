@@ -1,21 +1,16 @@
 import type { CodexHostRequestId } from '../../shared/codexhost-session'
 import { studioHomeFile, studioHomeLimit } from '../../shared/studio-home'
+import { scriptLiteral, shellQuote as quote } from '../../shared/studio-home-command'
 import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 import { hostOperation } from './codexhost-approval'
 
 // The draft is a string literal, never shell or JavaScript source. wx is the
 // exclusive create at the point of use, including dangling links and races.
-function quote(s: string) {
-  return "'" + s.replaceAll("'", "'\\''") + "'"
-}
 export function homeCommand(draft: string) {
   if (!draft.trim() || draft.includes('\0') || Buffer.byteLength(draft) > studioHomeLimit)
     throw Error('首页内容无效或超过 128 KB')
   if (containsBriefSecretText(draft)) throw Error('首页可能包含敏感内容，请移除后再发送')
-  const literal = JSON.stringify(draft).replace(
-    /['$\x60!]/g,
-    (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
-  )
+  const literal = scriptLiteral(draft)
   const script =
     'require("node:fs").writeFileSync("' + studioHomeFile + '",' + literal + ',{flag:"wx"})'
   const command = 'node -e ' + quote(script)

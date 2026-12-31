@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { homeHeadings } from '@shared/home-markdown'
 import { parseProjectHome, type ProjectHome } from '@shared/project-home-v2'
-import { editStage, jobsToText, toggleJob } from '@shared/project-home-plan'
+import { jobsToText, toggleJob } from '@shared/project-home-plan'
 import {
+  draftContent,
   draftJobs,
+  moveDraft,
   hasChanges,
   toggleDraftJob,
   replaceDraft,
@@ -17,8 +19,13 @@ export class PlanConflict extends Error {}
 export type PlanActions = {
   savePlan?: (base: string, content: string) => Promise<void>
   refresh?: () => Promise<void>
-  readOnlySource?: 'Hub 快照只读' | '远程只读'
-  askRemote?: () => Promise<void>
+  readOnlySource?: 'Hub 快照只读'
+  /** Each save is a remote Agent turn, so clicks are collected until the user saves. */
+  collect?: boolean
+  /** Identifies drafts when the path alone is ambiguous. Defaults to origin. */
+  draftScope?: string
+  /** A save that outlives this card, e.g. after switching projects and back. */
+  saving?: { message: string; view?: () => void; stop: () => void }
   unavailable?: string
 }
 type Props = PlanActions & {
@@ -40,6 +47,13 @@ type Guard = 'cancel' | 'refresh' | number
 const errorText = (e: unknown) => (e instanceof Error ? e.message : '操作失败，请重试')
 
 function copyText(raw: string, draft?: PlanDraft) {
+  if (draft?.source !== undefined) {
+    try {
+      return copyText(draftContent(draft))
+    } catch {
+      // An unfinished stage cannot be merged. Copy it as typed.
+    }
+  }
   if (draft) {
     const { stage, date, acceptance, markdown } = draft
     return [
@@ -66,12 +80,14 @@ export function usePlanCard({
   savePlan,
   refresh,
   readOnlySource,
-  askRemote,
+  collect,
+  draftScope = origin,
+  saving,
   unavailable,
 }: Props) {
   const draft = usePlanDrafts((s) =>
     savePlan
-      ? s.drafts.find((d) => d.workspace === origin && d.project === doc.meta.project)
+      ? s.drafts.find((d) => d.workspace === draftScope && d.project === doc.meta.project)
       : undefined,
   )
   const base = draft?.base
@@ -88,16 +104,17 @@ export function usePlanCard({
   const [error, fail] = useState('')
   const [conflicted, setConflict] = useState(false)
   const [toast, notify] = useState<Toast>()
-  const [busy, setBusy] = useState<'save' | 'refresh' | 'toggle' | 'edit'>()
+  const [working, setBusy] = useState<'save' | 'refresh' | 'toggle' | 'edit'>()
   const writing = useRef(false)
+  const busy = working ?? (saving ? 'save' : undefined)
+  const locked = () => writing.current || !!saving
   // Keep the system's first click associated with its own write, independently of the toast.
   const mouse = useRef<MouseClick | null>(null)
   const tail = useRef<ToggleResult | null>(null)
   const mounted = useRef(false)
   const dirty = draft && hasChanges(draft)
-  const conflict = !!unavailable || conflicted || (!!draft && draft.base !== raw)
-  const label = readOnlySource ?? '远程只读'
-  const hub = label === 'Hub 快照只读'
+  const conflict = !!unavailable || conflicted || (!!draft && (draft.source ?? draft.base) !== raw)
+  const hub = !!readOnlySource
   useLayoutEffect(() => {
     mounted.current = true
     return () => {
@@ -126,14 +143,41 @@ export function usePlanCard({
     setFocus(undefined)
   }
   function step(to: number) {
-    if (!plans[to] || index === to || writing.current) return
+    if (!plans[to] || index === to || locked()) return
     if (!draft) return selection.step(to)
+    if (dirty && collect) return void move(to)
     if (dirty) setGuard(to)
     else discard(to)
   }
+  function move(to: number) {
+    if (!draft) return
+    try {
+      const next = moveDraft(draft, plans[to].name)
+      replaceDraft(draft, next)
+      selection.step(to)
+      setFocus(undefined)
+      setGuard(undefined)
+      fail('')
+      return next
+    } catch (e) {
+      fail(errorText(e))
+    }
+  }
+  function open(source: string, stage: PlanDraft['stage']): PlanDraft {
+    return {
+      workspace: draftScope,
+      project: doc.meta.project,
+      base: source,
+      stage,
+      jobs: stage.jobs,
+      date: stage.date,
+      acceptance: stage.acceptance,
+      pending: '',
+    }
+  }
   async function perform(kind: 'save' | 'refresh' | 'edit', action: () => Promise<void>) {
     if (
-      writing.current ||
+      locked() ||
       (kind !== 'edit' && (tail.current || (mouse.current && 'timer' in mouse.current)))
     )
       return
@@ -155,8 +199,9 @@ export function usePlanCard({
   function save() {
     if (!draft || !savePlan || conflict) return
     void perform('save', async () => {
-      const content = editStage(draft.base, draft.stage, { ...draft, jobs: draftJobs(draft) })
-      await savePlan(draft.base, content)
+      const source = draft.source ?? draft.base
+      const content = draftContent(draft)
+      if (!collect || content !== source) await savePlan(source, content)
       discard()
       notify({ text: '已保存并回读 STUDIO_HOME.md' })
     })
@@ -171,7 +216,7 @@ export function usePlanCard({
     })
   }
   function cancel() {
-    if (writing.current) return
+    if (locked()) return
     if (dirty) setGuard('cancel')
     else discard()
   }
@@ -182,7 +227,7 @@ export function usePlanCard({
     await savePlan(change.after, change.before)
   }
   function edit(i: number, j: number | 'new', doubleClick = false) {
-    if (!savePlan || draft || writing.current) return
+    if (!savePlan || draft || locked()) return
     const target = plans[i]
     const first = mouse.current
     if (first && 'timer' in first) {
@@ -228,20 +273,23 @@ export function usePlanCard({
       setBusy(undefined)
       fail('')
       notify(undefined)
-      replaceDraft(undefined, {
-        workspace: origin,
-        project: doc.meta.project,
-        base: source,
-        stage,
-        jobs: stage.jobs,
-        date: stage.date,
-        acceptance: stage.acceptance,
-        pending: '',
-      })
+      replaceDraft(undefined, open(source, stage))
     })
   }
   function clickJob(i: number, j: number, keyboard: boolean) {
-    if (!savePlan || writing.current) return
+    if (!savePlan || locked()) return
+    if (collect) {
+      const current = draft && i !== index ? move(i) : (draft ?? open(raw, plans[i]))
+      if (!current) return
+      if (!draft) {
+        selection.step(i)
+        setFocus(undefined)
+        notify(undefined)
+        fail('')
+      }
+      replaceDraft(draft && current, toggleDraftJob(current, j))
+      return
+    }
     if (draft) {
       if (i !== index) return
       replaceDraft(draft, toggleDraftJob(draft, j))
@@ -364,7 +412,7 @@ export function usePlanCard({
               {dirty ? '未保存' : '记事本编辑中'}
             </span>
           ) : (
-            readOnlySource && <span className="ph-label amber">{label}</span>
+            readOnlySource && <span className="ph-label amber">{readOnlySource}</span>
           )}
         </div>
         <div className="ph-line plan-actions">
@@ -418,20 +466,26 @@ export function usePlanCard({
       </div>
       {readOnlySource && (
         <div className="plan-banner info" role="alert">
-          <span>
-            {hub
-              ? '刷新只重读 Hub 本机快照或目录，不会联网同步。'
-              : '远程项目无法直接写入 STUDIO_HOME.md，可刷新查看最新进展。'}
-          </span>
+          <span>刷新只重读 Hub 本机快照或目录，不会联网同步。</span>
           <div className="ph-line">
             <button className="ph-btn" onClick={() => void copy()}>
               复制 Markdown
             </button>
-            {askRemote && (
-              <button className="ph-btn" onClick={() => void askRemote().catch(report)}>
-                让远端 Agent 更新
+          </div>
+        </div>
+      )}
+      {saving && (
+        <div className="plan-banner info" role="status">
+          <span>远端 Agent 正在写入 STUDIO_HOME.md · {saving.message}</span>
+          <div className="ph-line">
+            {saving.view && (
+              <button className="ph-btn" onClick={saving.view}>
+                查看会话
               </button>
             )}
+            <button className="ph-btn" onClick={saving.stop}>
+              停止等待
+            </button>
           </div>
         </div>
       )}
@@ -486,6 +540,7 @@ export function usePlanCard({
             selection={{ ...selection, index, active: stage, step }}
             expanded={expanded}
             readonlyLabel={readOnlySource}
+            collect={collect}
             draftJobs={draft && (draft.markdown === undefined ? draft.jobs : draftJobs(draft))}
             onJob={
               savePlan && (!conflict || draft) && (!busy || busy === 'toggle')

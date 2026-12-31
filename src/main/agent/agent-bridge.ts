@@ -2450,6 +2450,14 @@ export class AgentBridge {
     this.deps.browserManager = browserManager
   }
 
+  /** The state store now holds the new path; drop copies of the old one. */
+  sessionsRelocated(ids: readonly string[], path: string): void {
+    for (const id of ids) {
+      this.trustedClaudeSessions.delete(id)
+      if (this.conversationWorkspaceKeys.has(id)) this.conversationWorkspaceKeys.set(id, path)
+    }
+  }
+
   /** 获取当前后端 */
   getBackend(): IAgentBackend {
     return this.runtime.getBackend(DEFAULT_CONVERSATION_ID)

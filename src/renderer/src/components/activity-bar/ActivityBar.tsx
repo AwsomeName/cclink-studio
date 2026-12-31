@@ -1,3 +1,5 @@
+import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
+import { CompanyProductShortcuts } from '../../features/company-workspace/DashboardPanel'
 import { activateAssets } from '../../features/promotion/asset-library'
 import { promotionStages } from '../../features/promotion/promotion-stages'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
@@ -543,7 +545,7 @@ function ProjectActivities(): React.ReactElement {
         id: 'company-dashboards',
         Icon: ActivityProjectsIcon,
         label: '看板',
-        hint: '固定看板',
+        hint: '固定产品与托管服务',
       }),
     )
   if (fixedCompany && !legacy)
@@ -613,6 +615,12 @@ function ProjectActivities(): React.ReactElement {
         }}
         retry={jobs?.error ? () => retry((n) => n + 1) : undefined}
       />
+      {fixedCompany && activeRef.kind === 'local' && (
+        <>
+          <CompanyProductShortcuts key={activeRef.path} workspaceRef={activeRef} />
+          <CompanySidebar />
+        </>
+      )}
       {(showPlans || showCalendar) && (
         <div className="activity-below">
           {showPlans && activeRef.kind === 'local' && (

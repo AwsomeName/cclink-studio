@@ -39,17 +39,13 @@ export function WorkspaceHome(): React.ReactElement {
   if (ref.kind === 'local' && snapshot?.settings.type === 'company')
     return (
       <div className="project-home-shell">
-        <header className="project-home-header">
-          <h1>{snapshot.settings.name}</h1>
-          <small>公司</small>
-        </header>
         {snapshot.error && <p role="alert">{snapshot.error}</p>}
         <CompanyWorkbench
           key={key}
           tab={{
             id: 'company-home',
             type: 'company-workspace',
-            title: '项目首页',
+            title: '总览',
             icon: '司',
             workspaceRef: ref,
           }}

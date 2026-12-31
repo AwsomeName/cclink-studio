@@ -14,7 +14,7 @@ export type CompanySection =
   | 'operations'
 export const companySections: Array<{ id: Exclude<CompanySection, 'operations'>; label: string }> =
   [
-    { id: 'overview', label: '项目首页' },
+    { id: 'overview', label: '总览' },
     { id: 'projects', label: '业务项目' },
     { id: 'promote', label: '推广' },
     { id: 'customers', label: '客户与售后' },
@@ -26,6 +26,7 @@ export function openCompanyWorkspace(
   businessId?: string,
   month?: string,
   caseFilter?: string,
+  createBusiness = false,
 ): void {
   const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
   if (workspaceRef.kind !== 'local') throw new Error('请先打开本地工作空间')
@@ -41,6 +42,16 @@ export function openCompanyWorkspace(
   useUIStore.getState().showPanel('company-workspace')
   if (useUIStore.getState().agentPanelMode === 'center')
     useUIStore.getState().setAgentPanelMode('right', 'user')
+  if (
+    section === 'overview' &&
+    !month &&
+    useWorkspaceStore.getState().settingsSnapshot?.settings.type === 'company'
+  ) {
+    useTabStore
+      .getState()
+      .openTab({ type: 'workspace-home', title: '总览', icon: '⌂', workspaceRef })
+    return
+  }
   if (section === 'finance') {
     useTabStore.getState().openTab({
       type: 'company-accounts',
@@ -60,6 +71,7 @@ export function openCompanyWorkspace(
         businessId: businessId ?? null,
         month: selectedMonth,
         caseFilter,
+        ...(createBusiness ? { createBusiness: true } : {}),
       },
     })
   }

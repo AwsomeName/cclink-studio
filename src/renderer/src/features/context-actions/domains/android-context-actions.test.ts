@@ -37,7 +37,7 @@ it.each(['android', 'app-development'] as const)(
       activeTabId: 't',
       tabs: [{ id: 't', title: 'test', type, icon: '', workspaceRef: ws }],
     })
-    useAndroidStore.setState({ activeSerial: 'usb' })
+    useAndroidStore.setState({ activeSerial: 'usb', deviceMode: 'physical' })
     useAgentStore.setState(useAgentStore.getInitialState(), true)
     const id = useAgentStore
       .getState()
@@ -61,10 +61,29 @@ it.each(['android', 'app-development'] as const)(
     }
     const menu = resolveContextMenu({ commands, contributions: androidMenuContributions, context })
     expect(menu.items.filter((i) => i.enabled).map((i) => i.label)).toEqual(
-      expect.arrayContaining(['抓当前真机帧发送到当前会话', '挂载 Android 真机设备上下文']),
+      expect.arrayContaining(['抓当前真机帧发送到会话', '挂载到会话']),
     )
     const capture = commands.find((c) => c.id === 'android.captureFrame')!
-    await capture.action(context)
+    const tabContext = {
+      ...context,
+      target: {
+        kind: 'tab' as const,
+        workspaceKey: ws.path,
+        tabId: 't',
+        tabType: type,
+        androidSerial: 'usb',
+      },
+    }
+    if (type === 'android') {
+      expect(
+        resolveContextMenu({
+          commands,
+          contributions: androidMenuContributions,
+          context: tabContext,
+        }).items.map((i) => i.label),
+      ).toEqual(['挂载到会话', '抓当前真机帧发送到会话'])
+    }
+    await capture.action(type === 'android' ? tabContext : context)
     await commands.find((c) => c.id === 'android.attachDevice')!.action(context)
     const current = useAgentStore.getState().conversations[id]
     expect(current.pendingImages).toMatchObject([{ data: 'AQID', mediaType: 'image/png' }])

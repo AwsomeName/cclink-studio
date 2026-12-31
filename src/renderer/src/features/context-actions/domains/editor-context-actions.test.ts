@@ -378,7 +378,7 @@ describe('Markdown table context commands', () => {
   })
 })
 
-describe('添加到会话 from the keyboard (⌘L)', () => {
+describe('发送到会话 from the keyboard (⌘L)', () => {
   function focusedSurface(selectedText: string | null): EditorContextSurface {
     const context = selectionContext(EMBEDDED_ID)
     const target = context.target as Extract<
@@ -406,12 +406,12 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
     return parseMessageParts(state.conversations[state.activeConversationId].input).refs
   }
 
-  it('binds ⌘L in the editor scope only, leaving the browser ⌘L alone', () => {
+  it('binds ⌘L across the interface, leaving the browser ⌘L alone', () => {
     const send = command(SEND_SELECTION_COMMAND_ID)
-    expect(send.label).toBe('添加到会话')
+    expect(send.label).toBe('发送到会话')
     expect(send.contextOnly).toBeFalsy()
     expect(send.shortcutPolicy).toEqual({
-      scope: 'editor',
+      scope: 'interface',
       inputPolicy: 'allow',
       defaultBindings: [{ code: 'KeyL', modifiers: ['primary'] }],
     })
@@ -419,13 +419,28 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
     const bindings = resolveEffectiveKeybindings(commands, [])
     const chord = keyChordId({ code: 'KeyL', modifiers: ['primary'] })
     expect(
-      selectShortcutBinding(bindings, chord, new Set(['global', 'workbench', 'editor']), true)
-        ?.commandId,
+      selectShortcutBinding(
+        bindings,
+        chord,
+        new Set(['global', 'interface', 'workbench', 'editor']),
+        true,
+      )?.commandId,
     ).toBe(SEND_SELECTION_COMMAND_ID)
     expect(
       selectShortcutBinding(bindings, chord, new Set(['global', 'workbench', 'browser']), true)
         ?.commandId,
     ).toBe('browser.navigate')
+    const custom = resolveEffectiveKeybindings(commands, [
+      {
+        commandId: SEND_SELECTION_COMMAND_ID,
+        bindings: [{ code: 'KeyJ', modifiers: ['primary'] }],
+      },
+    ])
+    const scopes = new Set(['global', 'interface', 'workbench'])
+    expect(selectShortcutBinding(custom, chord, scopes, false)).toBeUndefined()
+    expect(selectShortcutBinding(custom, 'primary:KeyJ', scopes, false)?.commandId).toBe(
+      SEND_SELECTION_COMMAND_ID,
+    )
   })
 
   it('mounts the focused editor selection when the shortcut carries no target', async () => {
@@ -458,7 +473,7 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
     const show = vi.spyOn(useToastStore.getState(), 'show')
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'shortcut' })
     expect(mounted()).toHaveLength(0)
-    expect(show).toHaveBeenCalledWith('先在编辑器里选中要添加到会话的内容', 'info')
+    expect(show).toHaveBeenCalledWith('先选中要发送到会话的内容', 'info')
   })
 })
 

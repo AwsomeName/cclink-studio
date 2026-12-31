@@ -13675,6 +13675,7 @@ button.file-tree-item {
   overflow-wrap: anywhere;
 }
 
+.context-menu-hint,
 .context-menu-disabled-reason {
   color: var(--text-secondary);
   font-size: 11px;

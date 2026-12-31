@@ -66,6 +66,7 @@ export async function checkReference(item: InlineReference) {
   const workspace = useWorkspaceStore.getState().activeWorkspaceRef
   try {
     if (item.kind === 'file-range') {
+      if (!path && !startLine && !item.ref.tabId) return
       if (!startLine || !path) return '无法定位原选区'
       if (workspace.kind === 'remote') {
         const full = resolveRemoteWorkspaceFilePath(workspace, path)

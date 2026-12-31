@@ -1,5 +1,6 @@
 import { handleAgentWebResourceLaunch } from './use-agent-web-resource-launch-requests'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseMessageParts } from '@shared/message-parts'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { parseBrowserOpenTabRequest } from '@shared/ipc/browser'
 import { useAgentStore } from '../stores/agent-store'
@@ -587,7 +588,7 @@ describe('openRequestedBrowserTab', () => {
 })
 
 describe('browser context and project management', () => {
-  it('mounts selections on the current thread and rejects delayed requests after switching scopes', () => {
+  it('inserts selections in the current draft and rejects delayed requests after switching scopes', () => {
     const store = useTabStore.getState()
     vi.stubGlobal('requestAnimationFrame', vi.fn())
     const id = useAgentStore.getState().createConversation({
@@ -605,7 +606,8 @@ describe('browser context and project management', () => {
       text: 'research',
     }
     mountBrowserContextToAgent(request)
-    expect(useAgentStore.getState().conversations[id].mountedResources).toMatchObject([
+    expect(useAgentStore.getState().conversations[id].mountedResources).toEqual([])
+    expect(parseMessageParts(useAgentStore.getState().conversations[id].input).refs).toMatchObject([
       { ref: { selectedText: 'research' } },
     ])
     store.selectScope()

@@ -55,7 +55,6 @@ import {
   localSuggestionSource,
   resolveAgentMessageText,
   stripTrailingMentionToken,
-  toMountedResource,
   toMountedSkill,
 } from '../../features/agent-conversations/payload'
 import { createConversationRunController } from '../../features/agent-conversations/conversation-run-controller'
@@ -144,7 +143,7 @@ export {
   resourceCompletionDraft,
   RESOURCE_BUTTON_PICKER,
 } from '../../features/agent-conversations/candidate-picker'
-import { mountTerminal } from '../../features/agent-conversations/mount-terminal'
+import { mountCurrentResource } from '../../features/agent-conversations/mount-file'
 interface AgentPanelProps {
   variant?: 'center' | 'side'
 }
@@ -218,7 +217,6 @@ export function LocalAgentPanelController({
   const { permissionMode } = permission
   const setInput = useAgentStore((s) => s.setInput)
   const setContextUsage = useAgentStore((s) => s.setContextUsage)
-  const addMountedResource = useAgentStore((s) => s.addMountedResource)
   const removeMountedResource = useAgentStore((s) => s.removeMountedResource)
   const addPendingImages = useAgentStore((s) => s.addPendingImages)
   const removePendingImage = useAgentStore((s) => s.removePendingImage)
@@ -515,24 +513,26 @@ export function LocalAgentPanelController({
           resource,
           activeConversationId,
           workspaceRefKey(activeWorkspaceRef),
+          useAgentStore.getState().conversations[activeConversationId]?.mountedResources,
         )
       ) {
         setPicker(null)
         setMentionSelectedIndex(0)
         return
       }
-      if (resource.kind === 'terminal') {
-        void mountTerminal(resource, activeConversationId).then((item) => {
-          if (item) addMountedResource(item, activeConversationId)
-        })
-      } else addMountedResource(toMountedResource(resource), activeConversationId)
+      const editor = inputRef.current
+      void mountCurrentResource(
+        resource,
+        () => !!editor && editor === inputRef.current,
+        activeConversationId,
+      ).catch((error) => useToastStore.getState().show(error.message, 'warning'))
       const nextDraft = resourceCompletionDraft(input, picker)
       if (nextDraft !== input) setInput(nextDraft, activeConversationId)
       setPicker(null)
       setMentionSelectedIndex(0)
       requestAnimationFrame(() => inputRef.current?.focus())
     },
-    [activeConversationId, activeWorkspaceRef, addMountedResource, input, picker, setInput],
+    [activeConversationId, activeWorkspaceRef, input, picker, setInput],
   )
 
   const handleRemoveMountedResource = useCallback(
@@ -1003,12 +1003,19 @@ export function LocalAgentPanelController({
         dataSources,
         savedQueries,
         query: resourceQuery ?? '',
-      }),
+      }).filter(
+        (item) =>
+          (picker?.kind === 'resource' && picker.source === 'input') ||
+          (item.lifetime !== 'next-message' &&
+            item.kind !== 'data-query' &&
+            !(item.kind === 'saved-query' && item.ref.tabId)),
+      ),
     [
       activeWorkspaceRef,
       dataSources,
       editorFiles,
       resourceQuery,
+      picker,
       savedQueries,
       selectedPath,
       tabs,

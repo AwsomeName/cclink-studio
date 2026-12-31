@@ -1,18 +1,14 @@
-import { insertLocalSelection } from '../../agent-composer/local-selection'
+import { insertCurrentReference } from '../../agent-composer/current-reference'
 import { macShortcut } from '@shared/keybindings'
-import { insertRemoteSelection } from '../../agent-composer/remote-selection'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMountedResource } from '../../../types'
 import { isTerminalFinalStatus, TERMINAL_SELECTION_LIMIT } from '@shared/terminal'
 import type { Command } from '../../../stores/command-store'
-import { useAgentStore } from '../../../stores/agent-store'
 
 import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
-
-import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
@@ -123,7 +119,7 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
   await recordTerminalLifecycleEvent(nextTerminal, 'created', `由${source}重新启动`)
 }
 
-function mountTerminalSelection(context?: CommandContext): void {
+export function mountTerminalSelection(context?: CommandContext): void {
   const { target, tab, surface } = resolveTerminal(context)
   const selectionText = surface?.getSelectionText() ?? ''
   if (selectionText.length > TERMINAL_SELECTION_LIMIT) {
@@ -147,25 +143,13 @@ function mountTerminalSelection(context?: CommandContext): void {
     },
   }
   const ref = tab.terminal!.runtime.workspaceRef
-  if (ref.kind === 'remote') {
-    const active = useWorkspaceStore.getState().activeWorkspaceRef
-    if (!target.workspaceKey || active.kind !== 'remote' || !sameWorkspaceIdentity(active, ref)) {
-      throw new Error('当前远程 Agent 已切换到其他项目')
-    }
-    if (!insertRemoteSelection(ref, resource)) return
-  } else {
-    const agentStore = useAgentStore.getState()
-    const conversation = agentStore.conversations[agentStore.activeConversationId]
-    const conversationWorkspaceKey = conversation?.runtime.workspaceRef
-      ? workspaceRefKey(conversation.runtime.workspaceRef)
-      : null
-    if (!conversation || conversationWorkspaceKey !== target.workspaceKey)
-      throw new Error('当前 Agent 会话属于其他项目')
-    if (!insertLocalSelection(conversation, resource)) return
-  }
+  if (!sameWorkspaceIdentity(useWorkspaceStore.getState().activeWorkspaceRef, ref))
+    throw new Error(
+      ref.kind === 'remote' ? '当前远程 Agent 已切换到其他项目' : '当前会话属于其他项目',
+    )
+  if (!insertCurrentReference(resource)) return
   useUIStore.getState().setAgentPanelMode('right', 'user')
   useToastStore.getState().show('已将 Terminal 选区插入输入框，未执行任何命令', 'success')
-  revealAgentChatAndFocus()
 }
 
 export function createTerminalContextCommands(): Command[] {
@@ -216,14 +200,15 @@ export function createTerminalContextCommands(): Command[] {
     },
     {
       id: 'terminal.sendSelectionToAgent',
-      label: '添加到会话',
+      label: '发送到会话',
       contextOnly: true,
       category: 'Terminal',
-      ...macShortcut('terminal', { code: 'KeyL', modifiers: ['primary'] }),
+      // Keep explicit legacy overrides. The shared selection command owns the default.
+      ...macShortcut('terminal'),
       enabled: (context) => {
         return terminalTarget(context)?.selectionText.trim()
           ? true
-          : { enabled: false, reason: '先在 Terminal 里选中要添加到会话的内容' }
+          : { enabled: false, reason: '先在 Terminal 里选中要发送到会话的内容' }
       },
       action: mountTerminalSelection,
     },
@@ -300,6 +285,7 @@ export const terminalMenuContributions: MenuContribution[] = [
     targetKinds: ['terminal'],
     group: '40-send',
     order: 10,
+    hint: '仅本条消息',
     commandId: 'terminal.sendSelectionToAgent',
   },
   {

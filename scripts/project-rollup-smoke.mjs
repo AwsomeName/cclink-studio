@@ -163,6 +163,21 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
   await doc().locator('.tiptap').getByText('新增样例').waitFor({ state: 'detached' })
   await button('更新汇总 · 1 份新汇报').click()
   await status('个项目写入')
+  // Unchanged blob: explicit replay still runs, and only confirmation replaces the write.
+  const replay = async () => {
+    await button('更多').click()
+    await page.getByRole('menuitem', { name: '重新汇总今日汇报' }).click()
+    await page.locator('.ru-pending').getByText('重新汇总今日汇报 · 确认对比').waitFor()
+  }
+  const original = await readFile(path, 'utf8')
+  await replay()
+  await page.locator('.ru-pending').getByRole('button', { name: '取消', exact: true }).click()
+  await page.locator('.ru-pending').waitFor({ state: 'hidden' })
+  assert.equal(await readFile(path, 'utf8'), original)
+  await replay()
+  await button('确认写入').click()
+  await status('已重新汇总')
+  assert.equal((await readFile(path, 'utf8')).split('隔离样本验证进展').length, 2)
   // A report nobody can place asks for a group once.
   await writeFile(join(dir, date + '.md'), '看不出方向')
   await button('更新汇总').click()
@@ -177,7 +192,7 @@ else if(process.argv[2]==='acp')require('node:readline').createInterface({input:
   const saved = await readFile(path, 'utf8')
   const rearrange = async () => {
     await button('更多').click()
-    await page.getByRole('menuitem', { name: '重排全文（先看对比）' }).click()
+    await page.getByRole('menuitem', { name: '按规则重写（重排全文）' }).click()
     await page
       .locator('.ru-diff')
       .getByText(/重排样例/)

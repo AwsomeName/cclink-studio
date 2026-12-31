@@ -76,7 +76,7 @@ import {
 import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useCapabilities, rememberSession } from '../custom-capability/custom-capability-store'
-import { capabilityDraftKey } from '../custom-capability/capability-session-port'
+import { codexHostComposerDraft } from './codexhost-composer-draft'
 import { currentTabWorkspace, isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
@@ -85,8 +85,6 @@ import {
   cancelHostSwitch,
   canStartNewHostSession,
   clearPendingHostHarness,
-  codexHostDraftKey,
-  codexHostSideDraftKey,
   pruneSupersededUnfinishedSession,
   requestHostSwitch,
   reconcileHostSwitch,
@@ -388,15 +386,12 @@ function CodexHostController({
     !tabId ? s.tabs.find((t) => t.id === s.activeTabId)?.capabilityId : undefined,
   )
   const page = useCapabilities((s) => (activeCapability ? s.pages[activeCapability] : undefined))
-  const capability =
-    page && page.conversationId === '' && !sessionId
-      ? { capabilityId: page.id, mode: page.mode }
-      : undefined
-  const draftKey = capability
-    ? capabilityDraftKey(workspaceRef, capability)
-    : pinnedSessionId === undefined
-      ? codexHostSideDraftKey(workspaceRef, sessionId)
-      : codexHostDraftKey(workspaceRef, sessionId)
+  const { capability, draftKey } = codexHostComposerDraft(
+    workspaceRef,
+    sessionId,
+    page,
+    pinnedSessionId !== undefined,
+  )
   const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
   const { text: draft, images } = sourceDraft
   const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)

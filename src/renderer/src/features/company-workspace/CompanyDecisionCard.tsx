@@ -145,10 +145,13 @@ export function CompanyDecisionCard({
   return (
     <section className="company-card company-decision" aria-labelledby="company-decision-title">
       <div className="company-section-heading">
-        <h2 id="company-decision-title">经营决策</h2>
+        <div>
+          <h2 id="company-decision-title">经营决策</h2>
+          {!current && <p>定价、客群或预算拿不准？让 Bot 只读所选资料，给出备选方案。</p>}
+        </div>
         {pending > 0 && <span className="company-count">{pending}</span>}
         <button className="company-decision-ask" onClick={() => setAsking(true)}>
-          帮我想清楚一个问题
+          帮我想清楚
         </button>
       </div>
       {issue && (
@@ -164,12 +167,7 @@ export function CompanyDecisionCard({
           onThink={() => void think(current)}
           onChange={(change, thenThink) => void run(current, change, thenThink)}
         />
-      ) : (
-        <p>
-          遇到拿不准的经营问题，例如“首批先卖给谁，怎么定价？”，交给 Bot。它只读你勾选的资料，
-          不清楚的先问你，再给出几个可选方案和依据，由你决定。
-        </p>
-      )}
+      ) : null}
       {history.length > 0 && (
         <div className="company-decision-history">
           <span className="company-muted">最近的决策</span>

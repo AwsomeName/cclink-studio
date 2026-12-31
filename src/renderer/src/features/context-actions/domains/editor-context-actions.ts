@@ -1,3 +1,6 @@
+import { resolveConversationSelection } from '../conversation-selection'
+import { mountTerminalSelection } from './terminal-context-actions'
+import { insertCurrentReference, showInserted } from '../../agent-composer/current-reference'
 import { resolveRemoteWorkspaceFilePath } from '@shared/remote-file-path'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { remoteSelectionTarget, insertRemoteSelection } from '../../agent-composer/remote-selection'
@@ -177,7 +180,7 @@ async function mountSelection(context?: CommandContext): Promise<void> {
       },
       key,
     )
-    if (inserted) useToastStore.getState().show('已添加到会话', 'success')
+    if (inserted) useToastStore.getState().show('已放入输入框', 'success')
     revealAgentChatAndFocus()
     return
   }
@@ -239,40 +242,72 @@ async function mountSelection(context?: CommandContext): Promise<void> {
       dirty: target.dirty,
     },
   }
-  if (!insertLocalSelection(chat, resource)) return
+  let referenceId: string | undefined
+  if (
+    !insertLocalSelection(chat, resource, (id) => {
+      referenceId = id
+    })
+  )
+    return
   // Pictures in the selection go along as images, not just as paths in the text.
   const images =
     !range.textOnly && target.filePath && isMarkdownDocumentPath(target.filePath)
       ? await attachMarkdownImages({
           conversationId,
+          referenceId,
           markdown: range.sourceSnapshot,
           documentPath: target.filePath,
           workspaceRoot: target.workspaceKey,
         })
       : null
+  if (
+    images &&
+    (useAgentStore.getState().activeConversationId !== conversationId ||
+      useWorkspaceStore.getState().activeWorkspaceRef !== workspace)
+  )
+    return
   const extra = images ? describeMarkdownImageAttach(images) : ''
-  useToastStore.getState().show(extra ? `已添加到会话，${extra}` : '已添加到会话', 'success')
+  useToastStore.getState().show(extra ? `已放入输入框，${extra}` : '已放入输入框', 'success')
   revealAgentChatAndFocus({ conversationId })
 }
 
-/**
- * ⌘L and the command palette carry no target: use the focused editor's own selection. Problems
- * surface as a toast here because a shortcut has no menu to show a disabled reason in.
- */
 async function sendSelection(context?: CommandContext): Promise<void> {
-  if (editorTarget(context)) return mountSelection(context)
-  const target = getActiveEditorSurface()?.getSelectionTarget?.() ?? null
-  if (!target?.range?.selectedText) {
-    useToastStore.getState().show('先在编辑器里选中要添加到会话的内容', 'info')
+  const target =
+    context?.target ?? resolveConversationSelection(document.activeElement, context?.source)
+  if (target === undefined) return
+  if (!target) {
+    useToastStore.getState().show('先选中要发送到会话的内容', 'info')
     return
   }
-  try {
-    await mountSelection({ source: context?.source ?? 'shortcut', target })
-  } catch (error) {
-    useToastStore
-      .getState()
-      .show(error instanceof Error ? error.message : '无法添加到会话', 'error')
+  const captured = { source: context?.source ?? 'shortcut', target }
+  if (target.kind === 'terminal') return mountTerminalSelection(captured)
+  if (target.kind === 'conversation-selection' || target.kind === 'page-selection') {
+    if (target.kind === 'page-selection' && useTabStore.getState().activeTabId !== target.tabId)
+      throw Error('页面已切换，请重新选择')
+    if (!target.text.trim()) throw Error('选区已失效')
+    const label =
+      target.kind === 'page-selection'
+        ? target.title + ' · 选区'
+        : target.assistant
+          ? '助手回复选区'
+          : '对话选区'
+    if (
+      insertCurrentReference({
+        id: crypto.randomUUID(),
+        kind: 'file-range',
+        label,
+        ref: {
+          type: 'file-range',
+          workspaceKey: target.workspaceKey,
+          selectedText: target.text,
+          sourceSnapshot: target.text,
+        },
+      })
+    )
+      showInserted()
+    return
   }
+  return mountSelection(captured)
 }
 
 function tableTarget(context?: CommandContext): MarkdownTableTarget | null {
@@ -457,17 +492,16 @@ export function createEditorContextCommands(): Command[] {
     },
     {
       id: SEND_SELECTION_COMMAND_ID,
-      label: '添加到会话',
+      label: '发送到会话',
       category: '编辑器',
       configurable: true,
       shortcutPolicy: {
-        scope: 'editor',
+        scope: 'interface',
         inputPolicy: 'allow',
         defaultBindings: [{ code: 'KeyL', modifiers: ['primary'] }],
       },
       enabled: (context) => {
         const target = editorTarget(context)
-        // Without a target (⌘L, palette) the action reads the editor's selection itself.
         if (!target) return true
         const range = target.range
         if (!range) return false
@@ -551,7 +585,9 @@ export const editorMenuContributions: MenuContribution[] = [
     targetKinds: ['editor', 'markdown-selection'],
     group: '40-send',
     order: 10,
+    hint: '仅本条消息',
     commandId: SEND_SELECTION_COMMAND_ID,
+    showShortcut: true,
   },
   {
     id: 'editor.record-to-home',

@@ -13,7 +13,7 @@
 | [公司账目首版产品设计](company-accounts-product-design.md) | 已接入，专项待验 | [0026](../decisions/0026-project-sync.md) |
 | [公司工作空间实现方案](company-workspace-development-plan.md) | 部分实现 | [0024](../decisions/0024-personal-company-space-bindings.md) · [0026](../decisions/0026-project-sync.md) |
 | [公司工作空间产品设计](company-workspace-product-design.md) | 部分实现 | [0024](../decisions/0024-personal-company-space-bindings.md) · [0026](../decisions/0026-project-sync.md) |
-| [随项目运行的本地后端](local-backend-hosting.md) | macOS Node.js，待真人验收 | [0108](../decisions/0108-local-backend-hosting.md) |
+| [随项目运行的本地后端](local-backend-hosting.md) | macOS Node.js，待真人验收 | [0108](../decisions/0108-local-backend-hosting.md)、[0109](../decisions/0109-company-products.md) |
 | [可配置快捷键系统](configurable-keybinding-system.md) | 已实现 | — |
 | [统一上下文操作系统](context-action-system.md) | 部分实现 | — |
 | [CCLink Studio 数据源系统](data-sources.md) | 部分实现 | — |

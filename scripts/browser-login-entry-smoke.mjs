@@ -503,7 +503,7 @@ try {
       const { createTabConversationCommands } =
         await import('/src/features/context-actions/domains/tab-conversation-actions.ts')
       const command = createTabConversationCommands().find(
-        (item) => item.id === 'workbench.sendTabToConversation',
+        (item) => item.id === 'workbench.mountTabToConversation',
       )
       await command.action({
         source: 'context-menu',

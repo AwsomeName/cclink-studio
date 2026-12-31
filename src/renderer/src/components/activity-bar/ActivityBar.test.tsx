@@ -59,6 +59,19 @@ beforeEach(() => {
     },
   )
   vi.stubGlobal('cclinkStudio', {
+    companyWorkspace: {
+      onChanged: () => () => {},
+      listDashboards: async () => ({ success: true, data: [] }),
+    },
+    localBackends: {
+      workspace: async () => ({
+        ok: true,
+        value: {
+          products: [{ id: 'service', path: '/fixture', name: '测试入口' }],
+          items: [{ id: 'service', state: 'running' }],
+        },
+      }),
+    },
     workTask: {
       listProjectAffairs: async () => ({ success: true, data: [] }),
       list: async () => ({
@@ -462,6 +475,12 @@ describe('ActivityBar', () => {
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       expect(button('工作模式')).toBeNull()
       expect(Boolean(button('看板'))).toBe(type === 'company')
+      const shortcuts = container.querySelector('.company-shortcuts')
+      expect(Boolean(shortcuts)).toBe(bound && type === 'company')
+      if (shortcuts) {
+        expect(shortcuts.textContent).toContain('测试入口')
+        expect(shortcuts.querySelector('[data-state="running"]')).not.toBeNull()
+      }
       for (const name of ['写作', '视频创作', '结构设计'])
         expect(button(name).parentElement).toBe(grid)
       expect(

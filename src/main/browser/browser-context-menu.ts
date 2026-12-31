@@ -409,7 +409,8 @@ export function buildBrowserContextMenuTemplate({
       })
     template.push({
       id: 'send-selection-to-agent',
-      label: '将选中文本挂到 Agent',
+      label: '发送到会话',
+      sublabel: '仅本条消息',
       click: run(() => send('selection', { text: context.selectionText })),
     })
   } else if (!context.linkUrl && !(context.mediaType === 'image' && context.srcUrl)) {

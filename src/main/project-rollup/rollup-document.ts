@@ -1,3 +1,4 @@
+import { adviceSections, isAdviceHeading } from './rollup-sections'
 import { createHash } from 'node:crypto'
 import type { ConsumedReport, InsertBlock, RollupEntry } from '../../shared/project-rollup'
 import type { JournalNode } from '../../shared/hub-journal'
@@ -154,13 +155,19 @@ export function catalog(text: string, nodes: JournalNode[] = []) {
   return scan(text, nodes).items
 }
 export function groupTitles(text: string) {
-  return [...new Set(scan(text, []).groups.map((g) => g.title))].filter((t) => t !== legacyFallback)
+  return [...new Set(scan(text, []).groups.map((g) => g.title))].filter(
+    (t) => t !== legacyFallback && !isAdviceHeading(t),
+  )
 }
 /** Table rows, or headings in sections that keep their progress outside a table. */
 export function targets(text: string, nodes: JournalNode[] = []) {
   const { items, groups } = scan(text, nodes)
   const tables = new Set(groups.filter((g) => g.table).map((g) => g.title))
-  return items.filter((i) => i.group !== legacyFallback && (i.table || !tables.has(i.group)))
+  return items.filter(
+    (i) =>
+      i.group !== legacyFallback &&
+      (i.table || (!tables.has(i.group) && !isAdviceHeading(i.title))),
+  )
 }
 
 function splice(text: string, at: number, length: number, value: string) {
@@ -175,7 +182,7 @@ function setCell(text: string, { at, value }: Span, next: string) {
 }
 const separator = /<br\s*\/?>/i
 /** Take out one untouched entry. Undefined means the user has edited, moved or removed it. */
-function remove(text: string, inserted: string) {
+function remove(text: string, inserted: string, plan?: string) {
   const at = text.indexOf(inserted)
   if (at < 0 || text.lastIndexOf(inserted) !== at) return undefined
   const end = at + inserted.length
@@ -191,6 +198,11 @@ function remove(text: string, inserted: string) {
       const rest = after
         ? before + after.replace(separator, '')
         : before.replace(/<br\s*\/?>$/i, '')
+      // Clear only the exact automatic plan in the same row, never a later manual edit.
+      if (plan && i.plan && i.plan.value.trim() === plan) {
+        if (i.plan.at > i.progressCell.at) text = setCell(text, i.plan, '')
+        else return setCell(setCell(text, i.progressCell, rest || '—'), i.plan, '')
+      }
       return setCell(text, i.progressCell, rest || '—')
     }
   }
@@ -239,6 +251,52 @@ export function mentions(text: string, projectId: string, reportDate: string) {
     .slice(1)
     .some((part) => part.split(/<br\s*\/?>|\r?\n/i, 1)[0].includes(mark(projectId)))
 }
+// Rebuild a scratch document before classification. Withdrawal is all-or-nothing
+// per report. A missing or ambiguous marker can mean a manual edit or a rewrite.
+export function withdrawToday(
+  base: string,
+  ledger: ConsumedReport[],
+  date: string,
+  projects: Set<string>,
+) {
+  let text = base
+  const conflicts = new Set<string>()
+  for (const projectId of projects) {
+    const records = ledger.filter(
+      (x) => x.documentDate === date && x.reportDate === date && x.projectId === projectId,
+    )
+    const active = records.filter((x) => x.blob === records.at(-1)?.blob && x.inserted)
+    let draft = text
+    for (const old of active) {
+      const owner = old.created
+        ? catalog(draft).find(
+            (i) => i.table && i.title === old.created && i.progress.includes(old.inserted),
+          )
+        : undefined
+      const next = remove(draft, old.inserted, old.plan)
+      if (next === undefined) {
+        conflicts.add(projectId)
+        break
+      }
+      draft = next
+      if (owner) {
+        const row = catalog(draft).find((i) => i.key === owner.key)
+        if (row && vacant(row.progress) && vacant(row.plan?.value ?? '')) {
+          const line = draft.slice(draft.lastIndexOf('\n', row.at) + 1).split('\n', 1)[0]
+          if (
+            columns(line).every(
+              (c) => !c.value.trim() || c.value.trim() === row.title || c.value.trim() === '—',
+            )
+          )
+            draft = removeRow(draft, row)
+        }
+      }
+    }
+    if (mentions(draft, projectId, date)) conflicts.add(projectId)
+    if (!conflicts.has(projectId)) text = draft
+  }
+  return { text, conflicts }
+}
 export function mergeBlocks(
   base: string,
   blocks: InsertBlock[],
@@ -266,7 +324,7 @@ export function mergeBlocks(
     // An update replaces what the previous revision of this report wrote, unless it was edited.
     const previous = records.filter((x) => x.blob === records.at(-1)!.blob)
     for (const old of previous) {
-      const without = remove(text, old.inserted)
+      const without = remove(text, old.inserted, old.plan)
       if (without === undefined) conflict = true
       else {
         text = without
@@ -303,6 +361,9 @@ export function mergeBlocks(
       reportDate +
       '：' +
       cell(b.text) +
+      (b.plan && !item.plan
+        ? (/[。！？.!?]$/.test(b.text) ? '' : '。') + '下一步：' + cell(b.plan)
+        : '') +
       mark(projectId) +
       b.images.map((p) => ' ![汇报图片](' + p + ')').join('')
     const { title, group } = item
@@ -320,12 +381,12 @@ export function mergeBlocks(
     }
     let plan: RollupEntry['plan']
     let filled: string | undefined
-    if (b.plan && item.table) {
+    if (b.plan && item.plan) {
       const target = catalog(text).find((i) => i.key === item.key)?.plan
       const value = cell(b.plan)
       const sourced = value + '（来源：' + projectId + '）'
       const current = target?.value.trim() ?? ''
-      if (target && (vacant(current) || known.has(current))) {
+      if (target && vacant(current)) {
         text = setCell(text, target, sourced)
         filled = sourced
         known.add(sourced)
@@ -338,10 +399,22 @@ export function mergeBlocks(
       projectId,
       group,
       title,
-      text: b.text,
+      text: b.plan && !item.plan ? b.text + ' 下一步：' + b.plan : b.text,
       ...(adding ? { created: true } : {}),
       ...(plan ? { plan } : {}),
     })
+    for (const suggestion of b.suggestions ?? []) {
+      const { key, digest, title, text: advice } = suggestion
+      entries.push({
+        id: b.id + ':' + key,
+        projectId,
+        group,
+        title,
+        text: b.text,
+        section: { key, digest },
+        plan: { text: advice, state: 'suggested' },
+      })
+    }
     consumed.push({
       projectId,
       reportDate,
@@ -364,6 +437,14 @@ export function mergeBlocks(
   return { text, consumed, conflict, entries, unplaced }
 }
 export function adoptPlan(text: string, entry: RollupEntry) {
+  if (entry.section) {
+    const matches = adviceSections(text).filter((s) => s.digest === entry.section!.digest)
+    const section = matches[0]
+    if (matches.length !== 1 || section.key !== entry.section.key) return undefined
+    const nl = text.includes('\r\n') ? '\r\n' : '\n'
+    const replacement = entry.plan!.text.replace(/\r?\n/g, nl)
+    return splice(text, section.start, section.body.length, replacement)
+  }
   const matches = catalog(text).filter(
     (i) => i.table && i.group === entry.group && i.title === entry.title && i.plan,
   )

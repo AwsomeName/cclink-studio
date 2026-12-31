@@ -18,6 +18,10 @@ export function rememberTerminalChoice(item: InlineReference, scope: string) {
   const session = sessionOf(item)
   if (session) chosen.set(item.id, { scope, session, identity: identity(item) })
 }
+export function rememberInsertedTerminal(result: { value: string; id: string }, scope: string) {
+  const reference = parseMessageParts(result.value).refs.find((r) => r.id === result.id)
+  if (reference) rememberTerminalChoice(reference, scope)
+}
 export function terminalChoiceError(item: InlineReference, scope?: string) {
   const choice = chosen.get(item.id)
   if (

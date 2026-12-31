@@ -1,15 +1,12 @@
 import { plainMessage } from '@shared/message-parts'
-import type { ProjectRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { ProjectRef } from '@shared/workspace-ref'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
-import type { CapabilityBinding } from '@shared/custom-capability/capability-prompt'
+import { capabilityDraftKey } from '../codexhost-workspace/codexhost-composer-draft'
 import type { AgentRequestStatus, CapabilityMode } from '@shared/ipc/custom-capability'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
-import {
-  codexHostDraftKey,
-  useCodexHostSessionStore as host,
-} from '../codexhost-workspace/codexhost-session-store'
+import { useCodexHostSessionStore as host } from '../codexhost-workspace/codexhost-session-store'
 import {
   dispatchRemote,
   selectRemote,
@@ -22,9 +19,8 @@ import {
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 
-export function capabilityDraftKey(ref: RemoteWorkspaceRef, binding: CapabilityBinding) {
-  return codexHostDraftKey(ref, null) + ':capability:' + binding.capabilityId + ':' + binding.mode
-}
+export { capabilityDraftKey }
+
 export function remoteTarget(
   id: string | null,
   capabilityId: string,

@@ -317,6 +317,7 @@ export interface Tab {
     section: 'overview' | 'projects' | 'promote' | 'customers' | 'operations' | 'knowledge'
     businessId: string | null
     month?: string
+    createBusiness?: boolean
     /** Customers & after-sales filter chosen from a home to-do. */
     caseFilter?: string
   }

@@ -32,6 +32,8 @@ type Props = {
   onJob?: (stage: number, job: number, keyboard: boolean) => void
   onEdit?: (stage: number, job: number | 'new', doubleClick?: boolean) => void
   readonlyLabel?: string
+  /** Edits to several stages are collected in one draft. */
+  collect?: boolean
 }
 
 export function StageTimeline({
@@ -41,6 +43,7 @@ export function StageTimeline({
   onJob,
   onEdit,
   readonlyLabel,
+  collect,
 }: Props) {
   const { stages, keys, index, step } = selection
   const track = useRef<HTMLOListElement>(null)
@@ -74,7 +77,7 @@ export function StageTimeline({
       {stages.map((s, i) => {
         const jobs = 'jobs' in s ? (i === index && draftJobs ? draftJobs : s.jobs) : []
         const count = jobs.filter((j) => j.done).length
-        const blocked = draftJobs && i !== index
+        const blocked = draftJobs && !collect && i !== index
         return (
           <li key={keys[i]} className={!legacy && i === index ? 'is-selected' : undefined}>
             <button
@@ -133,7 +136,8 @@ export function StageTimeline({
                       disabled={!onJob || blocked}
                       title={
                         onJob && !blocked
-                          ? job.text + (draftJobs ? ' · 点击修改草稿' : ' · 单击勾选，双击编辑')
+                          ? job.text +
+                            (draftJobs || collect ? ' · 点击修改草稿' : ' · 单击勾选，双击编辑')
                           : undefined
                       }
                       onClick={(e) => {

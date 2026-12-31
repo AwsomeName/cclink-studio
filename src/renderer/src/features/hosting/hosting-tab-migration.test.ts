@@ -69,3 +69,13 @@ it.each([
   })
   expect(batch.entries[0].snapshot).toMatchObject({ hostingTarget })
 })
+
+it('保留不同产品的固定标签，不与普通托管页合并', () => {
+  const tabs = ['one', 'two'].map((id) => ({
+    id,
+    type: 'backend-hosting',
+    pinned: true,
+    hostingTarget: { platform: 'local-service', id, product: true },
+  }))
+  expect(mergeHostingTabs([...tabs, { id: 'other', type: 'backend-hosting' }])).toHaveLength(3)
+})

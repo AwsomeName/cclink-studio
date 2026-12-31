@@ -43,3 +43,49 @@ it('never returns secret flags from project scripts in a detection draft or appr
     await clean()
   }
 })
+
+it('公司识别只读根目录和一级清单，推荐生产命令且不从环境文件或代码猜端口', async () => {
+  const { root, clean } = await fixture()
+  try {
+    await mkdir(root + '/frontend/dist', { recursive: true })
+    await mkdir(root + '/data')
+    await writeFile(
+      root + '/package.json',
+      JSON.stringify({ scripts: { dev: 'node server.js', start: 'node server.js --production' } }),
+    )
+    await writeFile(root + '/frontend/package.json', JSON.stringify({ scripts: { dev: 'vite' } }))
+    await writeFile(root + '/server.js', 'server.listen(45678)')
+    await writeFile(root + '/.env', 'PORT=45679\nFIXTURE=unrelated')
+    await writeFile(
+      root + '/data/package.json',
+      JSON.stringify({ scripts: { start: 'node private.js' } }),
+    )
+    const drafts = await nodeAdapter.detect(root, { manifestsOnly: true })
+    expect(drafts.map((d) => [d.kind, d.draft.start.cwd, d.draft.start.script?.name])).toEqual([
+      ['backend', '.', 'start'],
+      ['backend', '.', 'dev'],
+      ['frontend', 'frontend', 'dev'],
+    ])
+    expect(drafts[0].frontendBuild).toBe(true)
+    expect(drafts[0].draft.environment).toBe('production')
+    expect(drafts[1].draft.environment).toBe('staging')
+    expect(drafts[2].draft.open.mode).toBe('normal')
+    for (const { draft, ports, keys } of drafts) {
+      expect(draft.port).toBeUndefined()
+      expect(draft.autoStart).toBe(false)
+      expect([draft.envFiles, draft.dataDirs, ports, keys]).toEqual([[], [], [], []])
+    }
+    const preview = await prepare(root, 'project', drafts[0].draft.start)
+    expect(preview.args).toEqual(['server.js', '--production'])
+    expect(preview.command).toContain('node server.js --production')
+    await writeFile(
+      root + '/package.json',
+      JSON.stringify({ scripts: { start: 'node changed.js' } }),
+    )
+    expect((await prepare(root, 'project', drafts[0].draft.start)).fingerprint).not.toBe(
+      preview.fingerprint,
+    )
+  } finally {
+    await clean()
+  }
+})

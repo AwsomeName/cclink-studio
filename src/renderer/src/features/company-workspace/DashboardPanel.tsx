@@ -1,3 +1,9 @@
+import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-state'
+import { refresh as refreshServices, useBackendList } from '../local-backends/local-backend-store'
+import { ProductCard, ProductEditor, openProduct } from './CompanyProduct'
+import { ProductDot } from './ProductDot'
+import type { CompanyWebAccountRow } from './use-company-sources'
 import { useEffect, useState } from 'react'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
 import {
@@ -9,15 +15,16 @@ import { useBrowserStore } from '../../stores/browser-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
-import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-state'
+
 import { useCompanyWebAccounts } from './use-company-sources'
 import { dashboardScope, probeDashboard, useDashboardProbe } from './dashboard-probe'
 import { dashboardMode, findDashboardTab, openDashboard } from './dashboard-navigation'
-import { gitSummary, openBindingSettings, useCompanyGit } from './CompanyGit'
+
 import './dashboard.css'
 
 type Props = { workspaceRef: LocalWorkspaceRef }
-function useDashboards(workspaceRef: LocalWorkspaceRef) {
+function useDashboards(workspaceRef: LocalWorkspaceRef, revision = 0) {
+  const [loaded, setLoaded] = useState(false)
   const [boards, setBoards] = useState<Dashboard[]>([])
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
@@ -35,17 +42,23 @@ function useDashboards(workspaceRef: LocalWorkspaceRef) {
         if (!current) return
         if (!result.success) throw Error(result.error.message)
         setBoards(result.data)
+        setLoaded(true)
         setError('')
       })
       .catch((e) => {
-        if (current) setError(String(e))
+        if (current) {
+          setError(String(e))
+          setBoards([])
+          setLoaded(false)
+        }
       })
     return () => {
       current = false
     }
-  }, [workspaceRef, version])
+  }, [workspaceRef, version, revision])
   return {
     boards,
+    loaded,
     error,
     refresh,
     recheck: () => {
@@ -55,29 +68,121 @@ function useDashboards(workspaceRef: LocalWorkspaceRef) {
   }
 }
 
-export function DashboardHome({ workspaceRef }: Props) {
-  const { boards, error } = useDashboards(workspaceRef)
-  const git = useCompanyGit(workspaceRef.path)
-  const bound = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath === workspaceRef.path)
+export function CompanyProductShortcuts({ workspaceRef }: Props) {
+  const root = workspaceRef.path
+  const { products } = useBackendList(root)
+  const { boards } = useDashboards(workspaceRef)
   return (
-    <section className="dashboard-home">
-      <button className="dashboard-git" onClick={openBindingSettings}>
-        {git?.error || gitSummary(git?.status)} · {bound ? '关联设置' : '关联公司'}
-      </button>
+    <div className="company-shortcuts">
+      <div>
+        <strong>固定产品入口</strong>
+        <button onClick={() => showWorkspaceHome(workspaceRef)}>管理</button>
+      </div>
+      {products?.map((p) => (
+        <button key={p.id} title={p.path} onClick={() => openProduct(root, p)}>
+          <ProductDot id={p.id} root={root} /> {p.name}
+        </button>
+      ))}
+      {boards
+        .filter((b) => b.pinned)
+        .map((b) => (
+          <BoardShortcut key={b.id} workspaceRef={workspaceRef} board={b} />
+        ))}
+    </div>
+  )
+}
+function BoardShortcut({ workspaceRef, board }: Props & { board: Dashboard }) {
+  const status = useDashboardProbe(workspaceRef, board, true)?.status ?? 'unchecked'
+  return (
+    <button onClick={() => void openDashboard(workspaceRef, board)}>
+      <i
+        className="hosting-dot"
+        data-state={status === 'reachable' ? 'running' : status}
+        title={statusLabel(status, new URL(board.primaryUrl))}
+      />{' '}
+      {board.name}
+    </button>
+  )
+}
+
+export function DashboardHome({
+  workspaceRef,
+  adding,
+  revision = 0,
+  onAdd,
+  accounts,
+}: Props & {
+  revision?: number
+  adding?: boolean
+  onAdd?: (value: boolean) => void
+  accounts?: CompanyWebAccountRow[]
+}) {
+  const { boards, loaded, error, refresh } = useDashboards(workspaceRef, revision)
+  const bound = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath === workspaceRef.path)
+  const { products, items, error: problem } = useBackendList(bound ? workspaceRef.path : '')
+  useEffect(() => {
+    if (bound && revision) void refreshServices(workspaceRef.path)
+  }, [bound, workspaceRef.path, revision])
+  const [url, setUrl] = useState(false)
+  const close = () => {
+    onAdd?.(false)
+    setUrl(false)
+    refresh()
+  }
+  const pinned = boards.filter((b) => b.pinned)
+  const ready = loaded && !problem && (!bound || !!products)
+  const count = pinned.length + (products?.length ?? 0)
+  const empty = ready && !count && !adding
+  return (
+    <section className="dashboard-home company-card" data-empty={empty}>
       <div className="company-section-heading">
-        <h2>固定看板</h2>
-        <button onClick={() => useUIStore.getState().showPanel('company-dashboards', 'user')}>
+        <h2>固定产品与托管服务</h2>
+        {empty ? (
+          <small>
+            {bound
+              ? '关联本地服务或网址看板，在这里启动和打开产品。'
+              : '添加常用网址看板，随时打开。'}
+          </small>
+        ) : (
+          ready && count > 0 && <span className="company-count">{count}</span>
+        )}
+        <button
+          className="company-link"
+          onClick={() => useUIStore.getState().showPanel('company-dashboards', 'user')}
+        >
           管理看板
+        </button>
+        <button onClick={() => (adding ? close() : onAdd?.(true))}>
+          {adding ? '收起' : '＋ 关联产品 / 看板'}
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      <div className="dashboard-grid">
-        {boards
-          .filter((b) => b.pinned)
-          .map((b) => (
-            <DashboardCard key={b.id} board={b} workspaceRef={workspaceRef} />
+      {problem && <p role="alert">{problem}</p>}
+      {adding &&
+        (url || !bound ? (
+          <DashboardEditor workspaceRef={workspaceRef} close={close} />
+        ) : (
+          <ProductEditor root={workspaceRef.path} close={close} url={() => setUrl(true)} />
+        ))}
+      {count > 0 && (
+        <div className="dashboard-grid">
+          {products?.map((p) => (
+            <ProductCard key={p.id} root={workspaceRef.path} product={p} items={items} />
           ))}
-      </div>
+          {pinned.map((b) => (
+            <DashboardCard
+              key={b.id}
+              board={b}
+              revision={revision}
+              serviceState={
+                items.find((i) => i.port && String(i.port) === new URL(b.primaryUrl).port)?.state
+              }
+              workspaceRef={workspaceRef}
+              account={accounts?.find((a) => a.account.id === b.webAccountId)}
+            />
+          ))}
+        </div>
+      )}
     </section>
   )
 }
@@ -89,22 +194,57 @@ function statusLabel(status: DashboardStatus, url: URL) {
       ? ':' + (url.port || (url.protocol === 'https:' ? '443' : '80'))
       : '未检测'
 }
-function DashboardCard({ board: b, workspaceRef }: Props & { board: Dashboard }) {
+function DashboardCard({
+  board: b,
+  workspaceRef,
+  account,
+  revision,
+  serviceState,
+}: Props & {
+  board: Dashboard
+  account?: CompanyWebAccountRow
+  revision: number
+  serviceState?: string
+}) {
+  // 同端口也可能是用户自己的进程。启停时重新探测网址，不根据托管状态推断可达性。
+  useEffect(() => {
+    if (serviceState || revision) void probeDashboard(workspaceRef, b)
+  }, [workspaceRef, b, revision, serviceState])
+  const tab = useTabStore((s) =>
+    s.tabs.find(
+      (t) =>
+        t.dashboard?.id === b.id &&
+        t.workspaceRef?.kind === 'local' &&
+        t.workspaceRef.path === workspaceRef.path,
+    ),
+  )
+  const login = account?.status === 'not-authenticated'
+  async function pin() {
+    if (!tab) await openDashboard(workspaceRef, b)
+    const target = findDashboardTab(workspaceRef, b.id)
+    if (target) useTabStore.getState().setTabPinned(target.id, !target.pinned)
+  }
   const status = useDashboardProbe(workspaceRef, b, true)?.status ?? 'unchecked'
   const label = statusLabel(status, new URL(b.primaryUrl))
   return (
-    <article>
-      <strong>
-        {b.name} · {label}
-      </strong>
-      <button onClick={() => void openDashboard(workspaceRef, b, 'primary')}>
-        {b.primaryLabel}
-      </button>
-      {b.fallbackUrl && (
-        <button onClick={() => void openDashboard(workspaceRef, b, 'fallback')}>
-          {b.fallbackLabel ?? '云端只读版'}
+    <article className="company-product">
+      <div className="product-title">
+        <strong>{b.name}</strong>
+        <small>仅网址看板</small>
+        <span>{login ? '需重新登录' : label}</span>
+      </div>
+      <small>{b.primaryUrl}</small>
+      <div className="company-actions">
+        <button onClick={() => void openDashboard(workspaceRef, b, 'primary')}>
+          {login ? '重新登录' : b.primaryLabel}
         </button>
-      )}
+        {b.fallbackUrl && (
+          <button onClick={() => void openDashboard(workspaceRef, b, 'fallback')}>
+            {b.fallbackLabel ?? '云端只读版'}
+          </button>
+        )}
+        <button onClick={() => void pin()}>{tab?.pinned ? '取消顶栏固定' : '固定到顶栏'}</button>
+      </div>
     </article>
   )
 }

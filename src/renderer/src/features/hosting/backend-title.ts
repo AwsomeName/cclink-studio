@@ -1,3 +1,4 @@
+import { companyProductId } from '@shared/backend-hosting'
 import { useEffect } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 export function useBackendTitle(root: string, name?: string) {
@@ -5,6 +6,7 @@ export function useBackendTitle(root: string, name?: string) {
     s.tabs.find(
       (t) =>
         t.type === 'backend-hosting' &&
+        !companyProductId(t.hostingTarget) &&
         t.workspaceRef?.kind === 'local' &&
         t.workspaceRef.path === root,
     ),

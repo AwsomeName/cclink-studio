@@ -453,6 +453,18 @@ function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
       commit({ value, start: start + inserted.length, end: start + inserted.length }, 'paste')
     } else handle.replaceRange(start, end, text, 'paste')
   }
+  // Chromium publishes selectionchange asynchronously. A click in another pane
+  // can replace the DOM selection before ProseMirror ever sees the last arrow.
+  function rememberCaret() {
+    if (composing || view.composing) return
+    const sel = element.ownerDocument.getSelection()
+    if (!sel?.isCollapsed || !sel.focusNode || !element.contains(sel.focusNode)) return
+    const pos = view.posAtDOM(sel.focusNode, sel.focusOffset)
+    if (pos > 0 && pos < view.state.doc.content.size && pos !== view.state.selection.head)
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+  }
+  element.addEventListener('keyup', rememberCaret, true)
+  element.addEventListener('blur', rememberCaret, true)
   element.addEventListener('keydown', key, true)
   element.addEventListener('copy', copy, true)
   element.addEventListener('cut', copy, true)
@@ -480,6 +492,8 @@ function mount(element: HTMLElement, props: () => Props, undo: ComposerUndo) {
     },
     destroy() {
       composerHandles.delete(element)
+      element.removeEventListener('keyup', rememberCaret, true)
+      element.removeEventListener('blur', rememberCaret, true)
       element.removeEventListener('keydown', key, true)
       element.removeEventListener('copy', copy, true)
       element.removeEventListener('cut', copy, true)

@@ -1,57 +1,114 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { savedConversationScroll } from './use-conversation-scroll'
 
 export const INITIAL_TIMELINE_ITEMS = 16
 const BATCH_ITEMS = 12
-// The scroll controller settles its restored position over the first two frames.
-const FIRST_BATCH_DELAY_MS = 60
-const BATCH_DELAY_MS = 16
+const CONTEXT_ITEMS = 4
+
+interface TimelineItem {
+  id: string
+  conversationId?: string
+  message?: { id: string }
+}
+
+const messageIndex = (items: TimelineItem[], id: string) =>
+  items.findIndex((item) => (item.message?.id ?? item.id) === id)
 
 /** Index of the first item to show when a conversation opens. Zero shows everything. */
-export function initialTimelineStart(scrollKey: string, ids: string[]): number {
-  const tail = Math.max(0, ids.length - INITIAL_TIMELINE_ITEMS)
+export function initialTimelineStart(scrollKey: string, items: TimelineItem[]): number {
+  const tail = Math.max(0, items.length - INITIAL_TIMELINE_ITEMS)
   const saved = savedConversationScroll(scrollKey)
   if (!tail || !saved || saved.atBottom) return tail
   // A pixel position only makes sense in the complete list.
   if (!saved.anchor) return 0
-  const anchor = ids.indexOf(saved.anchor.id)
-  return anchor < 0 ? tail : Math.max(0, Math.min(tail, anchor - 4))
+  const anchor = messageIndex(items, saved.anchor.id)
+  return anchor < 0 ? tail : Math.max(0, Math.min(tail, anchor - CONTEXT_ITEMS))
 }
 
+type Reveal = (surface: string, conversationId: string, messageId: string) => void
+const timelines = new Set<Reveal>()
+
+/** Renders a message that may still be above the loaded part, so that it can be scrolled to. */
+export const revealTimelineMessage: Reveal = (...target) =>
+  timelines.forEach((reveal) => reveal(...target))
+
 /**
- * Laying out a whole long conversation blocks the screen when switching projects. Show the
- * part being read first, then prepend older items in small batches. The scroll controller
- * keeps the reading position, as it does when remote history is paged in.
+ * Laying out a whole long conversation blocks the screen when switching projects. Show only
+ * the part being read, and add older items when the reader comes within a screen of the top.
+ * `prepend` must keep the reading position in the same step, as the user is still scrolling.
  */
 export function useProgressiveTimelineStart(
-  scrollKey: string,
-  items: { id: string; message?: { id: string } }[],
+  surface: string,
+  timelineKey: string,
+  items: TimelineItem[],
+  listRef: RefObject<HTMLDivElement | null>,
+  prepend: (update: () => void) => void,
 ): number {
+  const scrollKey = `${surface}:${timelineKey}`
   // Remember the item, not its index: paging and new replies move indexes.
-  const [firstId, setFirstId] = useState(() => {
-    const start = initialTimelineStart(
-      scrollKey,
-      items.map((item) => item.message?.id ?? item.id),
-    )
-    return start > 0 ? items[start]!.id : null
+  // Null shows everything. Undefined waits for the first items to arrive.
+  const [firstId, setFirstId] = useState<string | null>()
+  let start = firstId ? items.findIndex((item) => item.id === firstId) : 0
+  let next = start
+  if (items.length && (firstId === undefined || start < 0)) {
+    next = initialTimelineStart(scrollKey, items)
+  } else if (start > 0) {
+    // After a reconnect the row being read can come back above the part on screen.
+    const saved = savedConversationScroll(scrollKey)
+    const anchor = saved?.anchor ? messageIndex(items, saved.anchor.id) : -1
+    if (anchor >= 0 && anchor < start) next = Math.max(0, anchor - CONTEXT_ITEMS)
+  }
+  if (items.length && (firstId === undefined || next !== start)) {
+    start = next
+    setFirstId(start > 0 ? items[start]!.id : null)
+  }
+  start = Math.max(0, start)
+
+  const latest = useRef({ items, start })
+  useLayoutEffect(() => {
+    latest.current = { items, start }
   })
-  const [first] = useState(firstId)
-  const start =
-    firstId === null
-      ? 0
-      : Math.max(
-          0,
-          items.findIndex((item) => item.id === firstId),
-        )
-  const nextId = start > BATCH_ITEMS ? items[start - BATCH_ITEMS]!.id : null
 
   useEffect(() => {
-    if (firstId === null) return
-    const timer = window.setTimeout(
-      () => setFirstId(nextId),
-      firstId === first ? FIRST_BATCH_DELAY_MS : BATCH_DELAY_MS,
-    )
-    return () => window.clearTimeout(timer)
-  }, [first, firstId, nextId])
+    const list = listRef.current
+    if (!list || start === 0) return
+    let frame: number | null = null
+    const check = () => {
+      frame ??= requestAnimationFrame(() => {
+        frame = null
+        // A hidden list has no height. It reports a new size once it is shown.
+        if (!list.clientHeight || list.scrollTop >= list.clientHeight) return
+        const { items, start } = latest.current
+        const next = Math.max(0, start - BATCH_ITEMS)
+        prepend(() => setFirstId(next > 0 ? items[next]!.id : null))
+      })
+    }
+    check()
+    list.addEventListener('scroll', check)
+    const resize = new ResizeObserver(check)
+    resize.observe(list)
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      list.removeEventListener('scroll', check)
+      resize.disconnect()
+    }
+  }, [listRef, prepend, start])
+
+  useEffect(() => {
+    const reveal: Reveal = (targetSurface, conversationId, messageId) => {
+      if (targetSurface !== surface) return
+      const { items, start } = latest.current
+      const index = items.findIndex(
+        (item) => item.conversationId === conversationId && item.message?.id === messageId,
+      )
+      if (index < 0 || index >= start) return
+      const next = Math.max(0, index - CONTEXT_ITEMS)
+      prepend(() => setFirstId(next > 0 ? items[next]!.id : null))
+    }
+    timelines.add(reveal)
+    return () => {
+      timelines.delete(reveal)
+    }
+  }, [surface, prepend])
   return start
 }

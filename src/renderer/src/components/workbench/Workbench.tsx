@@ -220,6 +220,12 @@ export function Workbench({
   const clearBrowserNavigation = useBrowserStore((s) => s.clearNavigation)
   const contentRef = useRef<HTMLDivElement>(null)
   const tabBarRef = useRef<HTMLDivElement>(null)
+  const fixedCompany = useFixedSpacesStore(
+    (s) =>
+      activeWorkspaceRef.kind === 'local' &&
+      s.spaces?.company?.workspacePath === activeWorkspaceRef.path,
+  )
+  const companyType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'company')
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   // My Space with only its home tab: fold the strip; its buttons move to the page toolbar.
   const foldStrip =
@@ -719,6 +725,7 @@ export function Workbench({
         {focused && isBrowserTab && <ShortcutHelp context={shortcutHelp} inline />}
 
         {focused &&
+          !(fixedCompany && companyType) &&
           (activeTab?.type === 'company-workspace' || activeTab?.type === 'company-accounts') && (
             <CompanySidebar />
           )}

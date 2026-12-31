@@ -92,12 +92,12 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
     expect(escape(chip, false, true)).toBe(false)
   })
 
-  it('renders an accessible @ empty trigger in compact mode with 0 resources and 0 skills', () => {
+  it('renders an accessible pin empty trigger in compact mode with 0 resources and 0 skills', () => {
     const html = renderToStaticMarkup(
       <MountedResourceBar resources={[]} onRemove={vi.fn()} onOpenResourceMenu={vi.fn()} />,
     )
     expect(html).toContain('class="agent-resource-empty-trigger"')
-    expect(html).toContain('挂载文件、Tab 或任务资源')
+    expect(html).toContain('挂载文件、目录或标签（每条消息都带）')
     expect(html).not.toContain('agent-resource-bar-label')
     expect(html).not.toContain('>资源<')
   })
@@ -129,7 +129,7 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
 
     expect(html).not.toContain('agent-resource-bar-label')
     expect(html).not.toContain('@ LCD.PcbDoc')
-    expect(html).toContain('aria-label="添加资源"')
+    expect(html).toContain('aria-label="挂载资源到会话"')
     expect(html).toMatch(
       /class="agent-resource-chip-open"[^>]*>.*?class="agent-resource-chip-name">LCD\.PcbDoc</u,
     )
@@ -140,7 +140,7 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
     expect(html).toContain('agent-skill-chip')
     expect(html).toContain('>方案拷问<')
     expect(html).toContain('aria-label="移除 方案拷问"')
-    // Until the first positive measurement, only @ and +3 are visible.
+    // Until the first positive measurement, only pin and +3 are visible.
     // Folded resource and skill buttons remain in the DOM for width measurement.
     expect(html.match(/<button\b/gu)).toHaveLength(7)
     expect(html.match(/data-folded="true"/gu)).toHaveLength(3)
@@ -153,6 +153,6 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
     )
     expect(html).not.toContain('agent-resource-bar-label')
     expect(html).toContain('aria-label="移除 LCD.PcbDoc"')
-    expect(html).toContain('aria-label="添加资源"')
+    expect(html).toContain('aria-label="挂载资源到会话"')
   })
 })

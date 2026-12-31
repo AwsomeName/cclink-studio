@@ -1,3 +1,5 @@
+import { companyProductId } from '@shared/backend-hosting'
+import { ProductDot } from '../../features/company-workspace/ProductDot'
 import { supportsLocalCapture } from '../../features/remote-desktop/desktop-mode'
 import { LocalDesktopLaunchButton } from '../../features/remote-desktop/DesktopLaunchButton'
 import { hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
@@ -17,7 +19,7 @@ import {
 import type { Tab } from '../../types'
 import { hostIdFromScope } from '@shared/hosts'
 import { HostTabActions } from '../../features/hosts/HostTabActions'
-import { IconClose } from '../common/Icons'
+import { IconClose, IconPageAudio } from '../common/Icons'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -40,6 +42,8 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { hostTabMounts } from '../../features/codexhost-workspace/codexhost-terminal-target'
+import { TabMuteButton } from '../../features/browser-audio/BrowserAudio'
+import { playingTabs, useBrowserAudioStore } from '../../features/browser-audio/browser-audio-store'
 import { tabMounts } from '../../features/agent-conversations/tab-mounts'
 
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
@@ -63,6 +67,7 @@ function hubEntryLabel(tab: Tab): string | null {
 
 /** 固定标签中需要显示文字的宽度；null 表示只显示图标。 */
 function pinnedLabelWidth(tab: Tab): number | null {
+  if (companyProductId(tab.hostingTarget) || tab.dashboard) return 120
   if (tab.type === 'work-task') return 120
   if (hostIdFromScope(tab.tabScope) !== undefined && tab.type === 'workspace-home') return 160
   return hubEntryLabel(tab) ? 72 : null
@@ -161,6 +166,11 @@ export function TabBar({
     [browserTasks],
   )
   const browserTabs = useBrowserStore((state) => state.tabs)
+  const audioTabs = useBrowserAudioStore((state) => state.tabs)
+  const audioByTab = useMemo(
+    () => new Map(playingTabs(audioTabs).map((tab) => [tab.tabId, tab])),
+    [audioTabs],
+  )
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const [widthLock, setWidthLock] = useState<{
@@ -169,7 +179,7 @@ export function TabBar({
   } | null>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   const overflowButtonRef = useRef<HTMLButtonElement>(null)
-  const [overflow, setOverflow] = useState({ count: 0, after: false })
+  const [overflow, setOverflow] = useState({ count: 0, after: false, hiddenIds: '' })
   const hasOverflow = overflow.count > 0
   const pinned = tabs.filter((tab) => tab.pinned)
   const desktopSessions = useDesktopSessionStore((state) => state.sessions)
@@ -181,6 +191,7 @@ export function TabBar({
   const [detachedButtonWidth, setDetachedButtonWidth] = useState(0)
   const [shellWidth, setShellWidth] = useState(Infinity)
 
+  const companyHome = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'company')
   const displayLabels = useMemo(
     () => buildTabDisplayLabels([...tabs, ...detachedTabs], browserTabs),
     [tabs, detachedTabs, browserTabs],
@@ -214,8 +225,11 @@ export function TabBar({
   const mountKey = localMountKey ?? hostMountKey ?? '[]'
   const mountedIn = useMemo(() => new Map<string, string[]>(JSON.parse(mountKey)), [mountKey])
   const tabTitle = useCallback(
-    (tab: Tab): string => hubEntryLabel(tab) ?? displayLabels[tab.id] ?? tab.title,
-    [displayLabels],
+    (tab: Tab): string =>
+      companyHome && tab.type === 'workspace-home'
+        ? '总览'
+        : (hubEntryLabel(tab) ?? displayLabels[tab.id] ?? tab.title),
+    [displayLabels, companyHome],
   )
 
   useEffect(() => {
@@ -324,14 +338,28 @@ export function TabBar({
         Boolean(inactiveChild && inactiveChild.getBoundingClientRect().width < 120),
       )
       strip.classList.toggle('fade-left', strip.scrollLeft > 1)
-      const next = measureTabOverflow(
-        Array.from(strip.children, (tab) => tab.getBoundingClientRect()),
-        strip.getBoundingClientRect(),
-        detachedTabs.length ? 0 : (overflowButtonRef.current?.offsetWidth ?? 0),
-        extraPins.length,
-      )
+      const box = strip.getBoundingClientRect()
+      const next = {
+        ...measureTabOverflow(
+          Array.from(strip.children, (tab) => tab.getBoundingClientRect()),
+          box,
+          detachedTabs.length ? 0 : (overflowButtonRef.current?.offsetWidth ?? 0),
+          extraPins.length,
+        ),
+        hiddenIds: Array.from(strip.children)
+          .filter((tab) => {
+            const { left, right } = tab.getBoundingClientRect()
+            return left < box.left - 1 || right > box.right + 1
+          })
+          .map((tab) => (tab as HTMLElement).dataset.workbenchTabId)
+          .join('\n'),
+      }
       setOverflow((current) =>
-        current.count === next.count && current.after === next.after ? current : next,
+        current.count === next.count &&
+        current.after === next.after &&
+        current.hiddenIds === next.hiddenIds
+          ? current
+          : next,
       )
     }
     const revealActive = (): void => {
@@ -416,7 +444,7 @@ export function TabBar({
       if (
         tab.type === 'workspace-home' ||
         event.button !== 0 ||
-        (event.target as Element).closest('.tab-close')
+        (event.target as Element).closest('.tab-close, .page-audio-button')
       )
         return
       pointerDragRef.current = {
@@ -535,11 +563,12 @@ export function TabBar({
 
   function renderTab(tab: Tab): React.ReactElement {
     const title = tabTitle(tab)
-    const homeTitle = tab.type === 'workspace-home' ? (hubEntryLabel(tab) ?? tab.title) : null
+    const homeTitle = tab.type === 'workspace-home' ? title : null
     const pinnedWidth = tab.pinned ? pinnedLabelWidth(tab) : null
     const task = tab.type === 'browser' ? taskByTab.get(tab.id) : undefined
     const conversations = mountedIn.get(tab.id)
-    const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}${conversations ? `（已挂到会话：${conversations.join('、')}）` : ''}`
+    const audio = audioByTab.get(tab.id)
+    const label = `${title}${audio ? (audio.muted ? '（网页已静音）' : '（网页正在播放声音）') : ''}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}${conversations ? `（已挂到会话：${conversations.join('、')}）` : ''}`
     const lockedPx =
       !tab.pinned && widthLock
         ? (widthLock.widthsById[tab.id] ??
@@ -665,6 +694,9 @@ export function TabBar({
           )
         }}
       >
+        {companyProductId(tab.hostingTarget) && workspaceRef.kind === 'local' && (
+          <ProductDot root={workspaceRef.path} id={companyProductId(tab.hostingTarget)!} />
+        )}
         <span className={`tab-icon${conversations ? ' in-conversation' : ''}`}>
           <WorkbenchTabIcon tab={tab} live={isLiveDesktop(tab)} accountLabels={accountLabels} />
         </span>
@@ -684,6 +716,7 @@ export function TabBar({
             ●
           </span>
         )}
+        {audio && <TabMuteButton tab={audio} title={title} size={tab.pinned ? 10 : 12} />}
         {tab.dirty && <span className="tab-dirty-dot" aria-hidden="true" />}
         {!tab.pinned && tab.type !== 'workspace-home' && (
           <button
@@ -726,6 +759,11 @@ export function TabBar({
                   live={isLiveDesktop(activeExtraPin)}
                   accountLabels={accountLabels}
                 />
+              ) : extraPins.some((tab) => audioByTab.has(tab.id)) ? (
+                <IconPageAudio
+                  muted={extraPins.every((tab) => audioByTab.get(tab.id)?.muted !== false)}
+                  size={13}
+                />
               ) : (
                 '•••'
               )}
@@ -746,6 +784,11 @@ export function TabBar({
               {extraPins.map((tab) => (
                 <option key={tab.id} value={tab.id}>
                   {tabTitle(tab)}
+                  {audioByTab.has(tab.id)
+                    ? audioByTab.get(tab.id)?.muted
+                      ? '（网页已静音）'
+                      : '（网页正在播放声音）'
+                    : ''}
                 </option>
               ))}
             </select>
@@ -770,6 +813,11 @@ export function TabBar({
             buttonRef={overflowButtonRef}
             count={overflow.count}
             detachedTabs={detachedTabs}
+            audioByTab={audioByTab}
+            hiddenAudio={[
+              ...overflow.hiddenIds.split('\n'),
+              ...detachedTabs.map((tab) => tab.id),
+            ].flatMap((id) => audioByTab.get(id) ?? [])}
             tabs={tabs}
             activeTabId={activeTabId}
             titleFor={tabTitle}

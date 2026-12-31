@@ -44,7 +44,7 @@ export type MarkdownEditorAction =
   | 'table-move-column-right'
   | 'table-clear-cells'
 
-/** The single command behind 添加到会话: context menu, selection bar, ⌘L and the palette. */
+/** The single command behind 发送到会话: context menu, selection bar, ⌘L and the palette. */
 export const SEND_SELECTION_COMMAND_ID = 'markdown.sendSelectionToConversation'
 
 /** What the editor would pass to the context menu for its current selection. */
@@ -58,6 +58,8 @@ export interface EditorSelectionViewportRect {
 
 export interface EditorContextSurface {
   isFocused?: () => boolean
+  /** A selection handled by the workbench fallback menu, e.g. a remote read-only editor. */
+  ownsSelection?: (origin: Element) => boolean
   focus?: () => void
   /** The current selection as a context target (⌘L and the command palette use it). */
   getSelectionTarget?: () => EditorSelectionTarget | null

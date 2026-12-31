@@ -75,6 +75,8 @@ export interface WorkspaceLayoutSnapshot {
   /** null follows the panel default (collapsed on the diary overview). */
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
+  /** The strip of delegated tasks above a conversation shows only its summary. */
+  delegatedTasksCollapsed: boolean
   /** Local display only. Delegation remains owned by the backend. */
   independentSessions: Record<string, number>
   sessionPins: Record<string, number>
@@ -119,6 +121,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setIndependentSessions: (keys: readonly string[], at: number | null) => void
   setSessionPin: (key: string, order: number | null) => void
   setLeftSessionsExpanded: (expanded: boolean) => void
+  setDelegatedTasksCollapsed: (collapsed: boolean) => void
   setLeftSessionsHeight: (height: number) => void
   setShortcutHeight: (height: number | null) => void
   setSidebarWidth: (width: number) => void
@@ -162,6 +165,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarWidth: 250,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
+  delegatedTasksCollapsed: false,
   independentSessions: {},
   sessionPins: {},
   shortcutHeight: null,
@@ -365,6 +369,7 @@ export function normalizeWorkspaceLayout(
     agentPanelVisible: agentVisibleFromMode(mode),
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
+    delegatedTasksCollapsed: parsed.delegatedTasksCollapsed === true,
     sessionPins: normalizeSessionMarks(parsed.sessionPins),
     independentSessions: normalizeSessionMarks(parsed.independentSessions),
     shortcutHeight: normalizeShortcutHeight(parsed.shortcutHeight),
@@ -703,6 +708,7 @@ export const useUIStore = create<UIState>((set) => ({
       return { sessionPins }
     }),
   setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
+  setDelegatedTasksCollapsed: (delegatedTasksCollapsed) => set({ delegatedTasksCollapsed }),
   setLeftSessionsHeight: (height) =>
     set({
       leftSessionsHeight: normalizePaneHeight(

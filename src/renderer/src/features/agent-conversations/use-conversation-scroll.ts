@@ -12,6 +12,7 @@ import {
   type UIEventHandler,
   type WheelEventHandler,
 } from 'react'
+import { flushSync } from 'react-dom'
 import { hasNewReply, lastReply, type ReplyPosition } from './conversation-entry'
 import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
 
@@ -26,6 +27,14 @@ const BOTTOM_THRESHOLD = 48
 const TOP_THRESHOLD = 120
 const WHEEL_LINE_HEIGHT = 16
 const scrollPositions = new Map<string, ConversationScrollPosition>()
+const jumps = new WeakMap<Element, (scroll: () => void) => void>()
+
+/** Scrolls to a row on request, and stays there instead of following the latest message. */
+export function jumpInConversation(row: Element, scroll: () => void): void {
+  const jump = row.parentElement && jumps.get(row.parentElement)
+  if (jump) jump(scroll)
+  else scroll()
+}
 
 function hasScrollableAncestor(
   target: EventTarget | null,
@@ -83,6 +92,11 @@ function readingAnchor(list: HTMLDivElement) {
     if (offset >= list.clientHeight) break
     const id = row.getAttribute('data-scroll-message')
     if (id) return { id, offset, index: i }
+  }
+  // Only a question card or a status line is on screen. Measure from the reply above it.
+  for (let i = Math.min(first, rows.length) - 1; i >= 0; i--) {
+    const id = rows[i]!.getAttribute('data-scroll-message')
+    if (id) return { id, offset: rows[i]!.getBoundingClientRect().top - top, index: i }
   }
 }
 
@@ -164,6 +178,8 @@ export interface ConversationScrollController {
   onPointerDown: PointerEventHandler<HTMLDivElement>
   onTouchStart: TouchEventHandler<HTMLDivElement>
   followLatest: () => void
+  /** Applies an update that adds rows above the current ones without moving what is on screen. */
+  keepPosition: (update: () => void) => void
 }
 
 /** Keeps reading position per conversation and only follows output while already at the bottom. */
@@ -190,6 +206,7 @@ export function useConversationScroll(
   const lastScrollTopRef = useRef<number | null>(null)
   const followsLatestRef = useRef(true)
   const restoredKeyRef = useRef<string | null>(null)
+  const firstRowRef = useRef<Element | null>(null)
   const restoringRef = useRef(false)
   const pendingRestoreTopRef = useRef<number | null>(null)
   const userScrollIntentRef = useRef<'wheel' | 'direct' | false>(false)
@@ -313,6 +330,43 @@ export function useConversationScroll(
     scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
   }, [conversationKey, moveTo])
 
+  // Rows were added above. Everything measured against the old offsets moves along,
+  // including input in progress.
+  const shiftPosition = useCallback((element: HTMLDivElement, shift: number) => {
+    if (!shift) return
+    element.scrollTop += shift
+    if (viewportRef.current) viewportRef.current.scrollHeight += shift
+    if (settledTopRef.current !== null) settledTopRef.current += shift
+    if (lastScrollTopRef.current !== null) lastScrollTopRef.current += shift
+    const wheel = pendingWheelFallbackRef.current
+    if (wheel) {
+      wheel.startScrollTop += shift
+      wheel.bottom += shift
+      wheel.target += shift
+    }
+    const write = fallbackWrite.current
+    if (write) {
+      write.top += shift
+      if (write.nativeTarget !== undefined) write.nativeTarget += shift
+    }
+  }, [])
+
+  // Waiting for ResizeObserver leaves a gap in which a wheel or scroll event sees the old
+  // offset over older rows, and remembers those as the reading position.
+  const keepPosition = useCallback(
+    (update: () => void) => {
+      const element = listRef.current
+      const row = element?.firstElementChild
+      if (!element || !row) return update()
+      const before = row.getBoundingClientRect().top
+      flushSync(update)
+      firstRowRef.current = element.firstElementChild
+      if (listRef.current !== element || !row.isConnected) return
+      shiftPosition(element, row.getBoundingClientRect().top - before)
+    },
+    [shiftPosition],
+  )
+
   const handleWheel = useCallback<WheelEventHandler<HTMLDivElement>>(
     (event) => {
       if (event.defaultPrevented || event.ctrlKey) return
@@ -396,6 +450,19 @@ export function useConversationScroll(
     },
     [beginUserScroll],
   )
+
+  useLayoutEffect(() => {
+    const element = listRef.current
+    if (!element) return
+    jumps.set(element, (scroll) => {
+      beginUserScroll()
+      scroll()
+      rememberPosition(element)
+    })
+    return () => {
+      jumps.delete(element)
+    }
+  }, [beginUserScroll, rememberPosition])
 
   const restoreReading = useCallback(
     (element: HTMLDivElement) => {
@@ -524,7 +591,21 @@ export function useConversationScroll(
   }, [active, conversationKey, moveTo, syncLayout, beginUserScroll, cancelWheel])
 
   useLayoutEffect(() => {
-    if (restoredKeyRef.current !== conversationKey || pendingWheelFallbackRef.current) return
+    const list = listRef.current
+    const oldFirst = firstRowRef.current
+    const first = list?.firstElementChild ?? null
+    firstRowRef.current = first
+    if (restoredKeyRef.current !== conversationKey) return
+    if (pendingWheelFallbackRef.current) {
+      // The anchor does not include this wheel event yet, so it cannot be restored.
+      // Move by the height of an older page that arrived in the meantime instead.
+      if (list && first && oldFirst && oldFirst !== first && oldFirst.parentElement === list)
+        shiftPosition(
+          list,
+          oldFirst.getBoundingClientRect().top - first.getBoundingClientRect().top,
+        )
+      return
+    }
     const pendingTop = pendingRestoreTopRef.current
     if (pendingTop !== null) {
       const element = listRef.current
@@ -563,7 +644,7 @@ export function useConversationScroll(
         followFrameRef.current = null
       }
     }
-  }, [active, contentRevision, conversationKey, moveTo, restoreReading])
+  }, [active, contentRevision, conversationKey, moveTo, restoreReading, shiftPosition])
 
   useLayoutEffect(() => {
     const element = listRef.current
@@ -647,6 +728,7 @@ export function useConversationScroll(
     onPointerDown: handlePointerDown,
     onTouchStart: () => beginUserScroll(),
     followLatest,
+    keepPosition,
   }
 }
 

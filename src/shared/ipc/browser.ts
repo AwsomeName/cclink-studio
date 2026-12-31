@@ -504,6 +504,21 @@ export interface BrowserPageMetaChangedPayload {
 
 export type BrowserViewStateChangedPayload = BrowserViewState & { tabId: string }
 
+/** 正在发声或已被静音的网页标签。main 是唯一状态所有者，不持久化。 */
+export interface BrowserAudioTab {
+  tabId: string
+  workspaceKey: string | null
+  projectOwner?: string
+  title: string
+  url: string
+  faviconUrl: string | null
+  /** 网页仍在播放；静音不影响该值。 */
+  playing: boolean
+  muted: boolean
+  /** 标签位于独立窗口。 */
+  detached: boolean
+}
+
 export interface BrowserOpenTabRequest {
   projectOwner?: string
   initialUrl?: string
@@ -666,6 +681,24 @@ export function parseBrowserPageMetaChangedPayload(
     isOptionalBrowserString(payload['title'], 8_192) &&
     (payload['faviconUrl'] === null || isOptionalBrowserString(payload['faviconUrl'], 32_768))
     ? (value as BrowserPageMetaChangedPayload)
+    : null
+}
+
+export function parseBrowserAudioTabs(value: unknown): BrowserAudioTab[] | null {
+  const tabs = parseBrowserEventRecord<{ tabs?: unknown }>(value)?.tabs
+  return Array.isArray(tabs) &&
+    tabs.every(
+      (tab: Record<string, unknown> | null) =>
+        tab &&
+        isBoundedBrowserEventString(tab['tabId'], 512) &&
+        isNullableBrowserString(tab['workspaceKey'], 32_768) &&
+        isOptionalBrowserString(tab['projectOwner'], 512) &&
+        isBoundedBrowserEventString(tab['title'], 8_192, { allowEmpty: true }) &&
+        isBoundedBrowserEventString(tab['url'], 32_768, { allowEmpty: true }) &&
+        isNullableBrowserString(tab['faviconUrl'], 32_768) &&
+        ['playing', 'muted', 'detached'].every((key) => typeof tab[key] === 'boolean'),
+    )
+    ? (tabs as BrowserAudioTab[])
     : null
 }
 
@@ -960,6 +993,10 @@ export interface BrowserApiContract {
   ) => Promise<BrowserSessionDiagnosticSummary>
   onUrlChanged: (callback: (payload: BrowserUrlChangedPayload) => void) => () => void
   onPageMetaChanged: (callback: (payload: BrowserPageMetaChangedPayload) => void) => () => void
+  listAudioTabs: () => Promise<BrowserAudioTab[]>
+  /** 只静音网页输出，不暂停播放。网页未加载或已关闭时返回 false。 */
+  setTabMuted: (tabId: string, muted: boolean) => Promise<boolean>
+  onAudioTabsChanged: (callback: (tabs: BrowserAudioTab[]) => void) => () => void
   onRequestOpenTab: (callback: (payload: BrowserOpenTabRequest) => void) => () => void
   onPopupCreated: (callback: (payload: BrowserPopupCreatedPayload) => void) => () => void
   onRuntimeTabClosed: (callback: (payload: BrowserRuntimeTabClosedPayload) => void) => () => void
@@ -1070,6 +1107,8 @@ export const browserIpc = {
   resetZoom: defineIpcCall<[string], void>('browser:resetZoom'),
   setZoom: defineIpcCall<[string, number], void>('browser:setZoom'),
   fitWidth: defineIpcCall<[string], void>('browser:fitWidth'),
+  listAudioTabs: defineIpcCall<[], BrowserAudioTab[]>('browser:listAudioTabs'),
+  setTabMuted: defineIpcCall<[string, boolean], boolean>('browser:setTabMuted'),
   setDeviceMode: defineIpcCall<[string, BrowserViewModeType], void>('browser:setDeviceMode'),
   getViewState: defineIpcCall<[], BrowserViewState | null>('browser:getViewState'),
   listSnapshots: defineIpcCall<[], BrowserInstanceSnapshot[]>('browser:listSnapshots'),
@@ -1112,6 +1151,7 @@ export const browserIpcEvents = {
   workbenchBounds: 'workbench:bounds',
   urlChanged: 'browser:urlChanged',
   pageMetaChanged: 'browser:pageMetaChanged',
+  audioTabsChanged: 'browser:audioTabsChanged',
   requestOpenTab: 'browser:requestOpenTab',
   popupCreated: 'browser:popupCreated',
   runtimeTabClosed: 'browser:runtimeTabClosed',

@@ -2,6 +2,7 @@ import { CustomCapabilityService } from '../custom-capability/custom-capability-
 import { CapabilityViewManager } from '../custom-capability/capability-view-manager'
 import { ProductRuns } from '../fs/product-runs'
 import { registerRemotePromotion } from '../promotion/remote-ipc'
+import { localHostingWorkspace } from '../local-backends/company-products'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { ProjectFrontendsService } from '../project-frontends/project-frontends-service'
 import { registerProjectFrontendsIpc } from '../project-frontends/project-frontends-ipc'
@@ -142,6 +143,7 @@ import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
 import { registerCclinkRemoteIpc } from '../cclink-remote/cclink-remote-ipc'
 import { getCclinkServiceUrl } from '../cclink-remote/service-config'
 import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
+import { relocateProjectSessions } from '../agent/relocated-sessions'
 import { MediaProjectService } from '../media-production/media-project-service'
 import { registerMediaProjectIpc } from '../media-production/media-project-ipc'
 import { StoryboardProposalService } from '../media-production/storyboard-proposal-service'
@@ -285,6 +287,17 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   runtime.workspaceStateService = new WorkspaceStateService(
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
   )
+  runtime.workspaceStateService.setProjectConversationsListener(async (path, ids) => {
+    const state = runtime.agentRuntimeStateStore
+    if (!state) return
+    await relocateProjectSessions(
+      state,
+      runtime.agentBridge,
+      join(app.getPath('userData'), 'agent-runtime', 'claude-api'),
+      ids,
+      path,
+    )
+  })
   await runtime.workspaceStateService.loadState()
   runtime.settingsWorkspaceSync = new SettingsWorkspaceSyncService({
     getSettings: () => runtime.settingsService!.getAll(),
@@ -1944,10 +1957,11 @@ export async function bootstrapMainProcessServices(
   const hostingProject = (root: string) =>
     !!runtime.workspaceStateService &&
     !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root)
+  const localHosting = (root: string) => localHostingWorkspace(runtime.workspaceStateService, root)
   runtime.localBackends = new LocalBackendService(
     app.getPath('userData'),
     runtime.workspaceStateService!,
-    hostingProject,
+    localHosting,
     () => runtime.browserManager?.localSites,
     (change) => {
       const win = runtime.mainWindow
@@ -1955,7 +1969,18 @@ export async function bootstrapMainProcessServices(
         win.webContents.send(localBackendsIpcEvents.changed, change)
     },
   )
-  registerLocalBackendsIpc(runtime.trustedRendererGuard, runtime.localBackends, hostingProject)
+  registerLocalBackendsIpc(
+    runtime.trustedRendererGuard,
+    runtime.localBackends,
+    localHosting,
+    async () => {
+      const result = await dialog.showOpenDialog({
+        title: '选择产品来源工程',
+        properties: ['openDirectory'],
+      })
+      return result.canceled ? undefined : result.filePaths[0]
+    },
+  )
   runtime.projectFrontends ??= new ProjectFrontendsService()
   registerProjectFrontendsIpc(
     runtime.trustedRendererGuard,

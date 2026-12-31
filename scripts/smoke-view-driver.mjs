@@ -167,9 +167,10 @@ export function createDevelopmentSmoke(
         ...runtime,
         runDir,
         kicad,
-        terminal: /\/(?:conversation-command|terminal-output|update-terminal)-smoke\.mjs$/.test(
-          url,
-        ),
+        terminal:
+          /\/(?:composer-inline-pills|conversation-command|terminal-output|update-terminal)-smoke\.mjs$/.test(
+            url,
+          ),
         logFile: join(runDir, 'cclink-studio-dev.log'),
       },
       integration,

@@ -152,6 +152,11 @@ export const browserIpcContracts = {
     return ipcArgs(browserIdentifierSchema.parse(args[0]), browserZoomFactorSchema.parse(args[1]))
   }),
   fitWidth: bindIdentifier(browserIpc.fitWidth),
+  listAudioTabs: bindNoArgs(browserIpc.listAudioTabs),
+  setTabMuted: bindBrowserParser(browserIpc.setTabMuted, (args) => {
+    requireArgs(args, 2, browserIpc.setTabMuted.channel)
+    return ipcArgs(browserIdentifierSchema.parse(args[0]), z.boolean().parse(args[1]))
+  }),
   setDeviceMode: bindBrowserParser(browserIpc.setDeviceMode, (args) => {
     requireArgs(args, 2, browserIpc.setDeviceMode.channel)
     return ipcArgs(browserIdentifierSchema.parse(args[0]), browserViewModeSchema.parse(args[1]))

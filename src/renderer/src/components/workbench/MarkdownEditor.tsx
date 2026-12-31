@@ -275,7 +275,7 @@ function MarkdownEditorSession({
   const linkGrantVersion = useFsStore((state) => state.linkGrantVersion)
   const [selectionRange, setSelectionRange] = useState<MarkdownSelectionRange | null>(null)
   // ProseMirror keeps a selection after the editor loses focus, but nothing shows it any more;
-  // the 添加到会话 bar only belongs to a selection the user can see.
+  // the 发送到会话 bar only belongs to a selection the user can see.
   const [editorFocused, setEditorFocused] = useState(false)
   const [resourceInspection, setResourceInspection] = useState<FsMarkdownDocumentInspection | null>(
     null,
@@ -1757,10 +1757,10 @@ function MarkdownEditorSession({
           )}
           <button
             type="button"
-            title={sendShortcut ? `添加到会话（${sendShortcut}）` : '添加到会话'}
+            title={sendShortcut ? `发送到会话（${sendShortcut}）` : '发送到会话'}
             onClick={() => sendSelectionToConversation(selectionRange)}
           >
-            添加到会话
+            发送到会话
             {sendShortcut && <kbd>{sendShortcut}</kbd>}
           </button>
         </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { useBrowserStore, type BrowserTabState } from './browser-store'
+import { persistedBrowserTab, useBrowserStore, type BrowserTabState } from './browser-store'
 
 function browserTab(url = 'https://www.baidu.com'): BrowserTabState {
   return {
@@ -300,4 +300,17 @@ describe('useBrowserStore', () => {
       expect(useBrowserStore.getState().tabs.browser.historyIndex).toBe(1)
     })
   })
+})
+
+it('工作空间切换与平时保存均不持久化导航确认和地址栏草稿', () => {
+  const saved = browserTab()
+  expect(
+    persistedBrowserTab({
+      ...saved,
+      ready: true,
+      addressDraft: true,
+      urlConfirmed: true,
+      navigation: null,
+    }),
+  ).toEqual(saved)
 })

@@ -688,3 +688,21 @@ it('R1 commits binding before isolation and permits retry after a Git failure', 
   expect((await service.connectCompanySpace(input, configure)).gitError).toBeUndefined()
   expect(await readFile(file, 'utf8')).toContain('!/运营/')
 })
+
+it('公司选择工程只读取身份，拒绝固定空间重叠、目录别名和工作空间范围外的路径', async () => {
+  const path = await original()
+  await service.connectCompanySpace({ workspacePath: path }, configure)
+  const project = join(paths.root, 'external')
+  await mkdir(project)
+  expect(await service.companyHostingIdentity(project, path)).toMatch(/^directory:/)
+  expect(await readdir(project)).toEqual([])
+  expect(await service.companyHostingIdentity(path, path)).toBe(
+    await service.getLocalProjectId(path),
+  )
+  const alias = project + '-alias'
+  await symlink(project, alias)
+  for (const target of [alias, paths.root, join(path, '.cclink-studio'), tmpdir()]) {
+    await expect(service.companyHostingIdentity(target, path)).rejects.toThrow()
+  }
+  await expect(service.companyHostingIdentity(project, '/wrong')).rejects.toThrow()
+})

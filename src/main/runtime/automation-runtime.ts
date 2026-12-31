@@ -3,6 +3,7 @@ import { hostsIpcEvents } from '../../shared/ipc/hosts'
 import { LocalDelegation } from '../session-delegation/local'
 import { localBackendModule } from '../mcp/modules/local-backend'
 import { cloudModule } from '../mcp/modules/cloud-services'
+import { localHostingWorkspace } from '../local-backends/company-products'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { pdfReadModule } from '../pdf/pdf-read-module'
 import { terminalReadModule } from '../terminal/terminal-mounts'
@@ -145,7 +146,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     localBackendModule(
       runtime.trustedRendererGuard,
       () => runtime.localBackends,
-      ordinary,
+      (root) => localHostingWorkspace(runtime.workspaceStateService, root),
       openProject,
     ),
   )

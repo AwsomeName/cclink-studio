@@ -1,3 +1,4 @@
+import { companyProductId } from '@shared/backend-hosting'
 import { forgetSource } from '../features/remote-desktop/local-capture/last-source'
 import { migrateHostingTab, mergeHostingTabs } from '../features/hosting/hosting-tab-migration'
 import {
@@ -998,7 +999,12 @@ export const useTabStore = create<TabState>((set, get) => ({
           type === 'company-workspace' ||
           type === 'workspace-home'
         ) {
-          const existing = scoped.find((tab) => tab.type === type)
+          const existing = scoped.find(
+            (tab) =>
+              tab.type === type &&
+              (type !== 'backend-hosting' ||
+                companyProductId(tab.hostingTarget) === companyProductId(hostingTarget)),
+          )
           if (existing)
             return {
               tabs: state.tabs.map((tab) =>

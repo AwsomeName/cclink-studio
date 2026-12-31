@@ -1,10 +1,19 @@
 import { create } from 'zustand'
-import { jobsToText, textToJobs, type PlanStage, type StageDraft } from '@shared/project-home-plan'
+import { parseProjectHome } from '@shared/project-home-v2'
+import {
+  editStage,
+  jobsToText,
+  textToJobs,
+  type PlanStage,
+  type StageDraft,
+} from '@shared/project-home-plan'
 
 export type PlanDraft = StageDraft & {
   workspace: string
   project: string
   base: string
+  // The file as read, when `base` already carries unsaved edits to other stages.
+  source?: string
   stage: PlanStage
   pending: string
   // Only one editable representation at a time. Preserve unfinished Markdown verbatim.
@@ -41,11 +50,33 @@ export function toggleDraftJob(draft: PlanDraft, index: number): PlanDraft {
 export function hasChanges(draft: PlanDraft) {
   const { stage, markdown, jobs } = draft
   return (
+    (draft.source !== undefined && draft.source !== draft.base) ||
     draft.date !== stage.date ||
     draft.acceptance !== stage.acceptance ||
     !!draft.pending.trim() ||
     (markdown ?? jobsToText(jobs)) !== jobsToText(stage.jobs)
   )
+}
+
+export function draftContent(draft: PlanDraft) {
+  return editStage(draft.base, draft.stage, { ...draft, jobs: draftJobs(draft) })
+}
+/** Keeps the current stage's edits and continues in another one, still unsaved. */
+export function moveDraft(draft: PlanDraft, name: string): PlanDraft {
+  const base = draftContent(draft)
+  const stage = parseProjectHome(base).plans.find((p) => p.name === name)
+  if (!stage) throw Error('计划已变化，请刷新后重试')
+  return {
+    workspace: draft.workspace,
+    project: draft.project,
+    source: draft.source ?? draft.base,
+    base,
+    stage,
+    jobs: stage.jobs,
+    date: stage.date,
+    acceptance: stage.acceptance,
+    pending: '',
+  }
 }
 
 // Session memory only. A late save must never discard a replacement draft.

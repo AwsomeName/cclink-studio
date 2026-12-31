@@ -469,9 +469,9 @@ try {
   await p.locator('.tiptap.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   await picker(a)
   await row('inside.md').click({ button: 'right' })
-  await p.getByRole('menuitem', { name: /添加到 Agent 上下文/ }).click()
+  await p.getByRole('menuitem', { name: /挂载到会话/ }).click()
   await p
-    .getByText(/已挂到会话/)
+    .getByText(/已挂载到会话/)
     .first()
     .waitFor()
   console.log('PASS explicit project file attachment without sending')
@@ -541,7 +541,7 @@ try {
   await bar().getByRole('button', { name: '切换到「Nested」' }).waitFor()
   await tab('child.md').click({ button: 'right' })
   await p.getByRole('menu', { name: '上下文菜单' }).waitFor()
-  assert.equal(await p.getByRole('menuitem', { name: /发送到当前会话|重命名文件/ }).count(), 0)
+  assert.equal(await p.getByRole('menuitem', { name: /发送到会话|重命名文件/ }).count(), 0)
   await p.keyboard.press('Escape')
   for (const source of ['Finder', 'folder', 'picker']) {
     if (source === 'picker') await picker(nestedNote, 'Meta+o')
@@ -660,7 +660,7 @@ try {
   )
   await row('note.md').click({ button: 'right' })
   await p.getByRole('menuitem', { name: '复制路径' }).waitFor()
-  assert.equal(await p.getByRole('menuitem', { name: /添加到 Agent 上下文/ }).count(), 0)
+  assert.equal(await p.getByRole('menuitem', { name: /挂载到会话|发送到会话/ }).count(), 0)
   await p.getByRole('menuitem', { name: '复制路径' }).click()
   assert.deepEqual(await p.evaluate(() => window.copiedPaths), [file, file])
   await p.evaluate(() => {

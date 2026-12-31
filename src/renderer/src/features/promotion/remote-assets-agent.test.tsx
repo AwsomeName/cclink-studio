@@ -281,11 +281,9 @@ describe.each(['codexhost', 'cclink'] as const)('%s 素材库', (transport) => {
         },
       })
   const pickTerminal = async () => {
-    if (transport === 'codexhost') await command('workbench.sendTabToConversation')
-    else {
-      const candidates = model.composer.enhancements!.resourceCandidates!
-      candidates.onPick(candidates.items[0])
-    }
+    // Persistent grants now come from the toolbar on both hosts.
+    const candidates = model.composer.enhancements!.resourceCandidates!
+    candidates.onPick(candidates.items[0])
   }
   it('从普通草稿切入素材库，迟到的挂载授权应撤销', async () => {
     const { render, open } = setup(ref, null, false)

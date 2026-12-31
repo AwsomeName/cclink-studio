@@ -17,7 +17,9 @@ import {
 } from '../../features/tab-identity/TabIdentityIcon'
 import { browserMonogram, desktopIdentity } from '../../features/tab-identity/tab-identity'
 import { FloatingSurface } from '../common/FloatingSurface'
-import { IconChevronDown, IconClose } from '../common/Icons'
+import type { BrowserAudioTab } from '@shared/ipc/browser'
+import { TabMuteButton } from '../../features/browser-audio/BrowserAudio'
+import { IconChevronDown, IconClose, IconPageAudio } from '../common/Icons'
 
 export function WorkbenchTabIcon({
   tab,
@@ -113,6 +115,8 @@ export function TabOverflowMenu({
   activeTabId,
   titleFor,
   accountLabels,
+  audioByTab,
+  hiddenAudio = [],
   onActivate,
   onClose,
 }: {
@@ -123,6 +127,9 @@ export function TabOverflowMenu({
   activeTabId: string | null
   titleFor: (tab: Tab) => string
   accountLabels?: Record<string, string>
+  audioByTab?: Map<string, BrowserAudioTab>
+  /** 未显示在标签栏中的发声网页。 */
+  hiddenAudio?: BrowserAudioTab[]
   onActivate: (id: string) => void
   onClose?: (id: string) => void
 }): React.ReactElement | null {
@@ -166,7 +173,7 @@ export function TabOverflowMenu({
     if (detachedTabs.some((tab) => tab.id === id)) void activateOrFocusTab(id)
     else onActivate(id)
   }
-  const label = `全部标签（${count} 个未完整显示${detachedTabs.length ? `，独立窗口 ${detachedTabs.length}` : ''}）`
+  const label = `全部标签（${count} 个未完整显示${detachedTabs.length ? `，独立窗口 ${detachedTabs.length}` : ''}${hiddenAudio.length ? `，${hiddenAudio.length} 个网页有声音或已静音` : ''}）`
   return (
     <>
       <button
@@ -185,6 +192,9 @@ export function TabOverflowMenu({
           }
         }}
       >
+        {hiddenAudio.length > 0 && (
+          <IconPageAudio muted={hiddenAudio.every((tab) => tab.muted)} size={12} />
+        )}
         <span className="tab-overflow-label">
           {count ? '+' + count : '独立窗口 ' + detachedTabs.length}
         </span>
@@ -276,6 +286,7 @@ export function TabOverflowMenu({
             filteredTabs.map((tab, index) => {
               const selected = tab.id === activeTabId
               const title = titleFor(tab)
+              const audio = audioByTab?.get(tab.id)
               const closable =
                 !detachedTabs.includes(tab) &&
                 Boolean(onClose) &&
@@ -307,6 +318,7 @@ export function TabOverflowMenu({
                       <WorkbenchTabIcon tab={tab} accountLabels={accountLabels} />
                       <span>{title}</span>
                     </button>
+                    {audio && <TabMuteButton tab={audio} title={title} />}
                     {closable && (
                       <button
                         type="button"

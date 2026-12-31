@@ -1,0 +1,3379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio 原型 — 发声标签页与项目小喇叭</title>
+  <style>
+    /* ====== 沿用 src/renderer/src/assets/main.css 的深色主题变量 ====== */
+    :root {
+      --bg-titlebar: #191c22;
+      --titlebar-top: #1f232a;
+      --titlebar-well: #07090d85;
+      --titlebar-label: #adb7c6;
+      --titlebar-icon: #8996a9;
+      --titlebar-accent: #76bbff;
+      --remote-host-blue: #80afff;
+      --remote-host-amber: #efca58;
+      --remote-host-mint: #54d5aa;
+      --bg-sidebar: #252526;
+      --bg-workbench: #1e1e1e;
+      --bg-agent: #252526;
+      --bg-statusbar: #007acc;
+      --bg-tab: #2d2d2d;
+      --bg-tab-active: #1e1e1e;
+      --bg-toolbar: #252526;
+      --bg-page-bar: #1e1e1e;
+      --bg-input: #3c3c3c;
+      --bg-secondary: #2d2d2d;
+      --bg-hover: #2a2d2e;
+      --bg-active: #37373d;
+      --bg-primary: #1e1e1e;
+
+      --text-primary: #cccccc;
+      --text-secondary: #969696;
+      --text-active: #ffffff;
+      --text-accent: #007acc;
+      --text-accent-hover: #1a8ad4;
+      --status-success: #3fb950;
+      --audio-active: #76bbff;
+      --audio-active-bg: rgba(118, 187, 255, 0.14);
+      --audio-muted: #8a939e;
+
+      --border-color: #3c3c3c;
+      --border-subtle: #2b2b2b;
+
+      --sidebar-width: 224px;
+      --agent-panel-width: 312px;
+      --statusbar-height: 24px;
+      --tabbar-height: 36px;
+      --titlebar-height: 46px;
+
+      --transition-fast: 100ms ease-out;
+      --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.5);
+      --shadow-popover: 0 14px 38px rgba(0, 0, 0, 0.48);
+      --radius-sm: 3px;
+      --radius-md: 5px;
+      --radius-lg: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1016;
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+    }
+
+    /* ====== 原型控制区（与 Studio 界面严格分离） ====== */
+    .proto-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .proto-bar {
+      flex: 0 0 auto;
+      height: 40px;
+      padding: 0 14px;
+      background: #12161f;
+      border-bottom: 1px solid #2a3342;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: #c5d1e3;
+      user-select: none;
+    }
+
+    .proto-badge {
+      flex: 0 0 auto;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(118, 187, 255, 0.14);
+      border: 1px solid rgba(118, 187, 255, 0.34);
+      color: #9dd0ff;
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.2px;
+    }
+
+    .proto-scenarios {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .proto-btn {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 5px;
+      border: 1px solid #2c3545;
+      background: #191f2b;
+      color: #b7c4d8;
+      font-size: 11.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+    }
+
+    .proto-btn:hover {
+      background: #232c3d;
+      color: #ffffff;
+    }
+
+    .proto-btn.active {
+      background: #1d3654;
+      border-color: #4f94dd;
+      color: #ffffff;
+    }
+
+    .proto-btn:focus-visible {
+      outline: 2px solid var(--titlebar-accent);
+      outline-offset: 1px;
+    }
+
+    .proto-divider {
+      width: 1px;
+      height: 16px;
+      background: #2b3444;
+      flex-shrink: 0;
+    }
+
+    .proto-sim {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .proto-status {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: #8fa3bd;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .proto-status strong {
+      color: #d6e4f5;
+      font-weight: 500;
+    }
+
+    /* ====== Studio 窗口主框架 ====== */
+    .studio-window {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-workbench);
+      overflow: hidden;
+    }
+
+    /* ====== 顶栏 Titlebar + ProjectStrip ====== */
+    .app-topbar {
+      height: var(--titlebar-height);
+      min-height: var(--titlebar-height);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 10px 0 10px;
+      background: linear-gradient(var(--titlebar-top), var(--bg-titlebar));
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      user-select: none;
+    }
+
+    .app-topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+    }
+
+    .topbar-icon-btn {
+      width: 28px;
+      height: 28px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--titlebar-icon);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .topbar-icon-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-active);
+    }
+
+    .topbar-icon-btn:focus-visible {
+      outline: 2px solid var(--titlebar-accent);
+      outline-offset: -1px;
+    }
+
+    .project-strip {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      height: 100%;
+    }
+
+    .project-strip-shell {
+      width: fit-content;
+      max-width: 100%;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .project-strip-spaces {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.22);
+    }
+
+    .project-strip-sep {
+      flex: 0 0 1px;
+      width: 1px;
+      height: 18px;
+      margin: 0 2px;
+      background: var(--border-color);
+    }
+
+    .project-strip-scroll {
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+
+    .project-strip-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .project-strip-list {
+      width: max-content;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    /* 项目胶囊：拆成主切换按钮 + 可选喇叭按钮（无嵌套 button） */
+    .project-pill {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 28px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      color: var(--text-secondary);
+      transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+    }
+
+    .project-pill:hover {
+      border-color: var(--border-color);
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .project-pill.active {
+      background: color-mix(in srgb, var(--text-active) 11%, var(--bg-titlebar));
+      color: var(--text-active);
+    }
+
+    .project-pill.active::after {
+      content: '';
+      position: absolute;
+      right: 8px;
+      bottom: 0;
+      left: 8px;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: var(--text-accent);
+    }
+
+    .project-pill.space {
+      height: 26px;
+      border: 0;
+    }
+
+    .project-pill.space.active {
+      background: color-mix(in srgb, var(--text-active) 14%, var(--bg-titlebar));
+      color: var(--text-active);
+    }
+
+    .project-pill.space.active::after {
+      display: none;
+    }
+
+    .project-pill-main {
+      height: 100%;
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+      font-size: 12.5px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .project-pill.space .project-pill-main {
+      min-width: 28px;
+      padding: 0 7px;
+      justify-content: center;
+    }
+
+    .project-pill.has-audio .project-pill-main {
+      padding-right: 4px;
+    }
+
+    .project-pill.remote .project-pill-main {
+      padding-right: 4px;
+    }
+
+    .project-pill-main:focus-visible,
+    .project-audio-btn:focus-visible,
+    .project-remote-close:focus-visible {
+      outline: 2px solid var(--titlebar-accent);
+      outline-offset: -2px;
+    }
+
+    .project-strip-label {
+      max-width: 140px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .project-strip-run-status {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--text-primary);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .project-strip-run-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-success);
+      box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.18);
+    }
+
+    .own-tree-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #e0a54e;
+      flex-shrink: 0;
+    }
+
+    /* 项目条上的发声小喇叭按钮 */
+    .project-audio-btn {
+      width: 22px;
+      height: 22px;
+      margin-right: 3px;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--audio-active);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      position: relative;
+      transition: background var(--transition-fast), color var(--transition-fast);
+    }
+
+    .project-pill.space .project-audio-btn {
+      width: 20px;
+      height: 20px;
+      margin-right: 2px;
+    }
+
+    .project-audio-btn.playing {
+      background: var(--audio-active-bg);
+      color: var(--audio-active);
+    }
+
+    .project-audio-btn.muted {
+      color: var(--audio-muted);
+    }
+
+    .project-audio-btn:hover,
+    .project-audio-btn[aria-expanded="true"] {
+      background: rgba(118, 187, 255, 0.24);
+      color: #ffffff;
+    }
+
+    .project-audio-btn.muted:hover,
+    .project-audio-btn.muted[aria-expanded="true"] {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-active);
+    }
+
+    .project-audio-count {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      min-width: 12px;
+      height: 12px;
+      padding: 0 3px;
+      border-radius: 6px;
+      background: #1b4f82;
+      border: 1px solid #4f94dd;
+      color: #e4f2ff;
+      font-size: 9px;
+      font-weight: 600;
+      line-height: 10px;
+      text-align: center;
+    }
+
+    .project-remote-close {
+      width: 18px;
+      height: 18px;
+      margin-right: 4px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .project-remote-close:hover {
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text-active);
+    }
+
+    /* 项目条右侧动作区（仅在有声音时动态出现汇总兜底喇叭） */
+    .project-strip-actions {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .project-audio-summary-btn {
+      height: 26px;
+      padding: 0 7px;
+      margin-right: 2px;
+      border: 1px solid rgba(118, 187, 255, 0.35);
+      border-radius: 6px;
+      background: rgba(118, 187, 255, 0.12);
+      color: var(--audio-active);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+    }
+
+    .project-audio-summary-btn.all-muted {
+      border-color: var(--border-color);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--audio-muted);
+    }
+
+    .project-audio-summary-btn.has-offscreen {
+      border-color: rgba(118, 187, 255, 0.72);
+      background: rgba(118, 187, 255, 0.22);
+      color: #b7dcff;
+    }
+
+    .project-audio-summary-btn:hover,
+    .project-audio-summary-btn[aria-expanded="true"] {
+      background: rgba(118, 187, 255, 0.28);
+      color: #ffffff;
+    }
+
+    .project-audio-summary-btn:focus-visible {
+      outline: 2px solid var(--titlebar-accent);
+      outline-offset: -1px;
+    }
+
+    .offscreen-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #76bbff;
+      box-shadow: 0 0 0 2px rgba(118, 187, 255, 0.28);
+    }
+
+    .project-strip-add,
+    .project-strip-history-button {
+      height: 28px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .project-strip-add {
+      width: 26px;
+      border-radius: 6px 0 0 6px;
+    }
+
+    .project-strip-history-button {
+      width: 18px;
+      border-radius: 0 6px 6px 0;
+    }
+
+    .project-strip-add:hover,
+    .project-strip-history-button:hover,
+    .project-strip-history-button.active {
+      border-color: var(--border-color);
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    /* 顶栏右侧（忠实还原截图控件） */
+    .app-topbar-right {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .topbar-search {
+      height: 28px;
+      width: 196px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: var(--titlebar-well);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      cursor: default;
+    }
+
+    .topbar-search-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .topbar-kbd {
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.07);
+      font-size: 10.5px;
+      color: var(--titlebar-label);
+    }
+
+    .topbar-group {
+      height: 30px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--titlebar-well);
+      border: 1px solid rgba(255, 255, 255, 0.04);
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .topbar-chip {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      color: var(--titlebar-label);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .topbar-chip.active-chat {
+      background: rgba(0, 122, 204, 0.28);
+      border: 1px solid rgba(118, 187, 255, 0.35);
+      color: #ffffff;
+    }
+
+    .topbar-chip-sep {
+      width: 1px;
+      height: 13px;
+      background: rgba(255, 255, 255, 0.08);
+      margin: 0 1px;
+    }
+
+    /* ====== 主工作区三栏布局 ====== */
+    .studio-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* 左栏 Sidebar */
+    .studio-sidebar {
+      width: var(--sidebar-width);
+      flex: 0 0 var(--sidebar-width);
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      user-select: none;
+    }
+
+    .sidebar-header {
+      height: var(--tabbar-height);
+      padding: 0 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    .sidebar-section-title {
+      padding: 10px 12px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .sidebar-tabs {
+      margin: 0 10px 8px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 2px;
+      border-radius: 6px;
+      background: #1f1f20;
+    }
+
+    .sidebar-tab-pill {
+      height: 24px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .sidebar-tab-pill.active {
+      background: #35363a;
+      color: var(--text-active);
+    }
+
+    .sidebar-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 0 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .sidebar-item {
+      padding: 7px 8px;
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    .sidebar-item.active {
+      background: var(--bg-active);
+      color: var(--text-active);
+    }
+
+    .sidebar-item small {
+      color: var(--text-secondary);
+      font-size: 11px;
+    }
+
+    .sidebar-footer {
+      padding: 8px 10px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    /* 中央 Workbench */
+    .studio-workbench {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-workbench);
+      overflow: hidden;
+    }
+
+    .workbench-groups {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .workbench-group {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .workbench-group + .workbench-group {
+      border-left: 1px solid var(--border-color);
+    }
+
+    /* ====== TabBar（忠实沿用 main.css） ====== */
+    .tab-bar {
+      display: flex;
+      align-items: stretch;
+      flex-shrink: 0;
+      height: var(--tabbar-height);
+      min-width: 0;
+      position: relative;
+      background: var(--bg-tab);
+      border-bottom: 1px solid var(--border-subtle);
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .tab-strip-shell {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .tab-strip-track {
+      position: relative;
+      display: flex;
+      align-items: stretch;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .tab-strip {
+      display: flex;
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .tab-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tab-strip-spacer {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    .tab {
+      width: 176px;
+      flex: 0 1 176px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 8px 0 10px;
+      height: 100%;
+      background: var(--bg-tab);
+      border-right: 1px solid var(--border-subtle);
+      cursor: pointer;
+      white-space: nowrap;
+      font-size: 13px;
+      min-width: 78px;
+      max-width: 176px;
+      color: var(--text-secondary);
+      position: relative;
+      transition: background var(--transition-fast), color var(--transition-fast);
+    }
+
+    .tab.has-audio:not(.pinned) {
+      min-width: 92px;
+    }
+
+    .tab::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: transparent;
+      transition: background var(--transition-fast);
+    }
+
+    .tab:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .tab.active {
+      background: var(--bg-page-bar);
+      color: var(--text-active);
+    }
+
+    .tab.active::after {
+      background: var(--text-accent);
+    }
+
+    .tab-bar.tab-bar-group-inactive .tab.active::after {
+      background: var(--text-secondary);
+    }
+
+    .tab:focus-visible {
+      outline: 1px solid var(--text-accent);
+      outline-offset: -2px;
+    }
+
+    .tab.pinned {
+      flex: 0 0 40px;
+      width: 40px;
+      min-width: 40px;
+      max-width: 40px;
+      justify-content: center;
+      padding: 0;
+      gap: 0;
+    }
+
+    .tab-icon {
+      flex-shrink: 0;
+      width: 16px;
+      height: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .site-monogram {
+      width: 15px;
+      height: 15px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .tab-title {
+      flex: 1 1 0;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 标签内发声/静音按钮：不替换网站图标，不挤掉关闭按钮 */
+    .tab-audio-btn {
+      flex: 0 0 20px;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--audio-active);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 2;
+      transition: background var(--transition-fast), color var(--transition-fast);
+    }
+
+    .tab-audio-btn.muted {
+      color: var(--audio-muted);
+    }
+
+    .tab-audio-btn:hover {
+      background: rgba(118, 187, 255, 0.2);
+      color: #ffffff;
+    }
+
+    .tab-audio-btn.muted:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-active);
+    }
+
+    .tab-audio-btn:focus-visible {
+      outline: 2px solid var(--titlebar-accent);
+      outline-offset: -1px;
+    }
+
+    /* 固定标签：右下角小角标按钮，不遮盖原网站图标 */
+    .tab.pinned .tab-audio-btn {
+      position: absolute;
+      right: 2px;
+      bottom: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #1b222c;
+      border: 1px solid rgba(118, 187, 255, 0.55);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    }
+
+    .tab.pinned .tab-audio-btn.muted {
+      border-color: rgba(150, 150, 150, 0.45);
+      background: #232528;
+    }
+
+    .tab.pinned .tab-audio-btn:hover {
+      transform: scale(1.1);
+      background: #224468;
+      color: #ffffff;
+    }
+
+    .tab-close {
+      flex: 0 0 18px;
+      width: 18px;
+      height: 18px;
+      opacity: 0;
+      z-index: 2;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      border-radius: var(--radius-sm);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+    }
+
+    .tab.active .tab-close,
+    .tab:hover .tab-close {
+      opacity: 0.72;
+    }
+
+    .tab-close:hover {
+      opacity: 1;
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-active);
+    }
+
+    /* tight 窄标签：非激活非悬停隐藏关闭按钮，但喇叭常显 */
+    .tab-strip.tight .tab:not(.active):not(.pinned):not(:hover) .tab-close {
+      display: none;
+    }
+
+    .tab-strip.tight .tab:not(.pinned) {
+      width: 112px;
+      flex: 0 1 112px;
+      padding: 0 6px 0 8px;
+      gap: 4px;
+    }
+
+    .tab-strip.tight .tab.active:not(.pinned) {
+      width: 152px;
+      flex: 0 0 152px;
+    }
+
+    .tab-overflow-trigger {
+      white-space: nowrap;
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 44px;
+      padding: 0 7px;
+      border: 0;
+      border-left: 1px solid var(--border-color);
+      background: var(--bg-tab);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+    }
+
+    .tab-overflow-trigger:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .tab-overflow-trigger:focus-visible {
+      outline: 2px solid var(--text-accent);
+      outline-offset: -2px;
+    }
+
+    .tab-overflow-audio-indicator {
+      color: var(--audio-active);
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .tab-overflow-audio-indicator.muted {
+      color: var(--audio-muted);
+    }
+
+    .tab-strip-plus {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex: 0 0 auto;
+      padding: 0 4px;
+      border-left: 1px solid var(--border-subtle);
+    }
+
+    .tab-create-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .tab-create-button:hover {
+      background: var(--bg-hover);
+      color: var(--text-active);
+    }
+
+    /* 工作区内容（模拟内嵌浏览器 / 项目页面） */
+    .workbench-content {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-workbench);
+      overflow: hidden;
+    }
+
+    .browser-toolbar {
+      height: 36px;
+      padding: 0 10px;
+      background: var(--bg-toolbar);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .browser-url-bar {
+      flex: 1;
+      min-width: 0;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 5px;
+      background: #1b1c1f;
+      border: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .page-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px;
+    }
+
+    .page-card {
+      max-width: 680px;
+      padding: 18px 20px;
+      border-radius: 8px;
+      border: 1px solid var(--border-subtle);
+      background: #242528;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .page-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .page-card-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-active);
+    }
+
+    .page-audio-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--border-color);
+      background: #1d2026;
+      color: var(--text-secondary);
+    }
+
+    .page-audio-pill.playing {
+      border-color: rgba(118, 187, 255, 0.45);
+      background: rgba(118, 187, 255, 0.14);
+      color: #a9d6ff;
+    }
+
+    .page-audio-pill.muted {
+      border-color: rgba(150, 150, 150, 0.35);
+      color: #b4bcc7;
+    }
+
+    .page-meta {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    .page-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .studio-btn {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 5px;
+      border: 1px solid var(--border-color);
+      background: #303236;
+      color: var(--text-primary);
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .studio-btn:hover {
+      background: #3a3d42;
+      color: #ffffff;
+    }
+
+    .studio-btn.primary {
+      background: var(--text-accent);
+      border-color: var(--text-accent);
+      color: #ffffff;
+    }
+
+    .studio-btn.primary:hover {
+      background: var(--text-accent-hover);
+    }
+
+    /* 波形条（示意网页仍在播放，静音不暂停播放） */
+    .audio-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
+    }
+
+    .audio-bars i {
+      display: block;
+      width: 2.5px;
+      background: currentColor;
+      border-radius: 1px;
+      animation: eq-bounce 1s ease-in-out infinite;
+    }
+
+    .audio-bars i:nth-child(1) { height: 5px; animation-delay: 0s; }
+    .audio-bars i:nth-child(2) { height: 11px; animation-delay: 0.2s; }
+    .audio-bars i:nth-child(3) { height: 7px; animation-delay: 0.4s; }
+
+    @keyframes eq-bounce {
+      0%, 100% { transform: scaleY(0.45); }
+      50% { transform: scaleY(1); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .audio-bars i { animation: none; }
+    }
+
+    /* 右侧 Agent 对话栏 */
+    .studio-agent {
+      width: var(--agent-panel-width);
+      flex: 0 0 var(--agent-panel-width);
+      background: var(--bg-agent);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .agent-header {
+      height: var(--tabbar-height);
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--text-active);
+    }
+
+    .agent-status-chip {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .agent-messages {
+      flex: 1;
+      min-height: 0;
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .agent-note {
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: #2c2d30;
+      border: 1px solid #35373b;
+      font-size: 12px;
+      color: var(--text-primary);
+      line-height: 1.55;
+    }
+
+    .agent-note strong {
+      color: var(--text-active);
+    }
+
+    .agent-composer {
+      margin: 10px;
+      padding: 10px;
+      border-radius: 8px;
+      background: #1e1f22;
+      border: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .agent-composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* ====== 底部 Status Bar（真实 VSCode 蓝色底栏 + 已有「朗读」按钮） ====== */
+    .status-bar {
+      height: var(--statusbar-height);
+      min-height: var(--statusbar-height);
+      padding: 0 10px;
+      background: var(--bg-statusbar);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      user-select: none;
+    }
+
+    .status-bar-left,
+    .status-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .status-bar-item {
+      height: 20px;
+      padding: 0 5px;
+      border: 0;
+      border-radius: 3px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.94);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      white-space: nowrap;
+      cursor: default;
+    }
+
+    .status-bar-item.interactive {
+      cursor: pointer;
+    }
+
+    .status-bar-item.interactive:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    /* ====== 浮层（项目发声列表 / 汇总发声列表 / 溢出菜单） ====== */
+    .popover {
+      position: fixed;
+      z-index: 10020;
+      width: 312px;
+      max-height: 360px;
+      display: flex;
+      flex-direction: column;
+      padding: 6px;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background: var(--bg-secondary);
+      box-shadow: var(--shadow-popover);
+    }
+
+    .popover-header {
+      padding: 5px 8px 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 4px;
+    }
+
+    .popover-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .popover-title span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .popover-subtitle {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--text-secondary);
+    }
+
+    .popover-action-link {
+      border: 0;
+      background: transparent;
+      color: var(--titlebar-accent);
+      font-size: 11.5px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .popover-action-link:hover {
+      background: rgba(118, 187, 255, 0.14);
+      color: #ffffff;
+    }
+
+    .popover-list {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .popover-group-heading {
+      padding: 6px 8px 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .popover-group-heading + .popover-row {
+      margin-top: 1px;
+    }
+
+    .popover-group-tag {
+      font-weight: 400;
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(118, 187, 255, 0.14);
+      color: #9dd0ff;
+    }
+
+    .popover-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 5px;
+      padding-right: 4px;
+    }
+
+    .popover-row:hover {
+      background: var(--bg-hover);
+    }
+
+    .popover-row.active-row {
+      background: var(--bg-active);
+      box-shadow: inset 2px 0 var(--text-accent);
+    }
+
+    .popover-row-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-primary);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .popover-row-main:focus-visible,
+    .popover-row-mute:focus-visible,
+    .popover-row-close:focus-visible {
+      outline: 2px solid var(--titlebar-accent);
+      outline-offset: -2px;
+    }
+
+    .popover-row-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .popover-row-title {
+      font-size: 12.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text-primary);
+    }
+
+    .popover-row-meta {
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .popover-badge {
+      padding: 0 5px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-secondary);
+      font-size: 10px;
+      line-height: 15px;
+    }
+
+    .popover-row-mute,
+    .popover-row-close {
+      flex: 0 0 24px;
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .popover-row-mute {
+      color: var(--audio-active);
+    }
+
+    .popover-row-mute.muted {
+      color: var(--audio-muted);
+    }
+
+    .popover-row-mute:hover {
+      background: rgba(118, 187, 255, 0.2);
+      color: #ffffff;
+    }
+
+    .popover-row-close {
+      color: var(--text-secondary);
+    }
+
+    .popover-row-close:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .popover-empty {
+      padding: 14px 8px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .detached-heading {
+      padding: 5px 8px 3px;
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      border-top: 1px solid var(--border-color);
+    }
+
+    /* ====== 统一右键菜单（忠实沿用 .context-menu.unified-context-menu） ====== */
+    .context-menu {
+      position: fixed;
+      z-index: 10030;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-elevated);
+      min-width: 204px;
+      max-width: 280px;
+      padding: 4px 0;
+      user-select: none;
+    }
+
+    .context-menu-item {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .context-menu-item:hover:not(:disabled),
+    .context-menu-item:focus-visible:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-active);
+      outline: none;
+    }
+
+    .context-menu-item:disabled {
+      color: var(--text-secondary);
+      opacity: 0.6;
+      cursor: default;
+    }
+
+    .context-menu-label {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .context-menu-disabled-reason {
+      color: var(--text-secondary);
+      font-size: 11px;
+      line-height: 1.25;
+    }
+
+    .context-menu-separator {
+      height: 1px;
+      margin: 3px 8px;
+      background: var(--border-color);
+    }
+
+    /* 轻提示 Toast（底栏上方居中，模拟操作反馈） */
+    .studio-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 34px;
+      transform: translateX(-50%);
+      z-index: 10040;
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: #232833;
+      border: 1px solid #3f4b5f;
+      color: #e6eefb;
+      font-size: 12px;
+      box-shadow: var(--shadow-elevated);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 140ms ease;
+    }
+
+    .studio-toast.show {
+      opacity: 1;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- 原型控制区（与 Studio 界面明确分离） -->
+    <header class="proto-bar" aria-label="原型场景控制区">
+      <span class="proto-badge">可操作原型</span>
+      <div class="proto-scenarios" role="group" aria-label="切换预设场景">
+        <button type="button" class="proto-btn" data-scenario="single-bg">① 后台项目发声（默认）</button>
+        <button type="button" class="proto-btn" data-scenario="multi">② 多项目同时发声</button>
+        <button type="button" class="proto-btn" data-scenario="crowded">③ 拥挤标签 / 固定 / 滚出视野</button>
+        <button type="button" class="proto-btn" data-scenario="silent">④ 无声音</button>
+      </div>
+      <span class="proto-divider" aria-hidden="true"></span>
+      <div class="proto-sim" role="group" aria-label="防闪烁模拟">
+        <button type="button" class="proto-btn" id="sim-stop-btn" title="让当前首个发声标签停止播放，演示约 2 秒防闪烁延迟后移除喇叭">模拟停声（2s 延迟）</button>
+        <button type="button" class="proto-btn" id="sim-blip-btn" title="模拟 0.4 秒极短通知音，验证不显示喇叭">模拟短提示音</button>
+      </div>
+      <div class="proto-status" id="proto-status" aria-live="polite"></div>
+    </header>
+
+    <!-- Studio 主界面 -->
+    <div class="studio-window" id="studio-window">
+      <!-- 顶栏 + 项目条 -->
+      <div class="app-topbar">
+        <div class="app-topbar-left">
+          <button type="button" class="topbar-icon-btn" title="切换左侧栏" aria-label="切换左侧栏">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2"/>
+              <path d="M6 3v10" stroke="currentColor" stroke-width="1.2"/>
+            </svg>
+          </button>
+
+          <div class="project-strip">
+            <div class="project-strip-shell">
+              <div class="project-strip-spaces" id="fixed-spaces" role="group" aria-label="固定空间"></div>
+              <span class="project-strip-sep" aria-hidden="true"></span>
+              <div class="project-strip-scroll" id="project-scroll">
+                <div class="project-strip-list" id="project-list"></div>
+              </div>
+              <div class="project-strip-actions" id="project-actions">
+                <!-- 动态挂载：仅在有发声网页时出现的汇总兜底喇叭 -->
+                <button type="button" class="project-strip-add" title="新建或打开项目" aria-label="新建或打开项目">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <button type="button" class="project-strip-history-button" title="历史项目" aria-label="历史项目">
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                    <path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="app-topbar-right">
+          <div class="topbar-search" aria-hidden="true">
+            <span class="topbar-search-left">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.2"/>
+                <path d="M9.5 9.5L14 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+              <span>全局搜索</span>
+            </span>
+            <span class="topbar-kbd">⌘P</span>
+          </div>
+
+          <div class="topbar-group" aria-hidden="true">
+            <span class="topbar-chip">记忆</span>
+            <span class="topbar-chip-sep"></span>
+            <span class="topbar-chip">设置</span>
+          </div>
+
+          <div class="topbar-group" aria-hidden="true">
+            <span class="topbar-chip">CCLink 登录 / 注册</span>
+          </div>
+
+          <div class="topbar-group" aria-hidden="true">
+            <span class="topbar-chip">Bot</span>
+            <span class="topbar-chip-sep"></span>
+            <span class="topbar-chip active-chat">对话</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主体三栏 -->
+      <div class="studio-body">
+        <aside class="studio-sidebar" aria-label="项目侧边栏">
+          <div class="sidebar-header">
+            <span id="sidebar-project-name">星云文档</span>
+            <span style="color: var(--text-secondary); font-size: 11px;">全部</span>
+          </div>
+          <div class="sidebar-section-title">
+            <span>项目会话</span>
+            <span>+</span>
+          </div>
+          <div class="sidebar-tabs" aria-hidden="true">
+            <div class="sidebar-tab-pill active">全部</div>
+            <div class="sidebar-tab-pill">归档 0</div>
+          </div>
+          <div class="sidebar-list" id="sidebar-list"></div>
+          <div class="sidebar-footer">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2"/>
+              <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+            <span>项目配置</span>
+          </div>
+        </aside>
+
+        <main class="studio-workbench" aria-label="工作台">
+          <div class="workbench-groups" id="workbench-groups"></div>
+        </main>
+
+        <aside class="studio-agent" aria-label="对话面板">
+          <div class="agent-header">
+            <span>新会话</span>
+            <span class="agent-status-chip">
+              <span style="width:6px;height:6px;border-radius:50%;background:var(--status-success);"></span>
+              空闲
+            </span>
+          </div>
+          <div class="agent-messages" id="agent-messages"></div>
+          <div class="agent-composer" aria-hidden="true">
+            <div>继续提问，或用 @ 引用资源…</div>
+            <div class="agent-composer-foot">
+              <span>本机 Codex · 自动</span>
+              <span>↑</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- 底部状态栏（保留真实蓝色底栏与已有「朗读」喇叭，验证不混淆） -->
+      <footer class="status-bar" aria-label="状态栏">
+        <div class="status-bar-left">
+          <span class="status-bar-item">后台</span>
+          <span class="status-bar-item" id="status-project-name">星云文档</span>
+          <span class="status-bar-item" id="status-branch">main</span>
+        </div>
+        <div class="status-bar-right">
+          <span class="status-bar-item">2026/12/31 周四 · 15:20</span>
+          <span class="status-bar-item">本机</span>
+          <button
+            type="button"
+            class="status-bar-item interactive"
+            id="status-tts-btn"
+            title="Studio 本地文本朗读（与网页标签声音无关）"
+            aria-label="Studio 朗读：朗读当前文本内容"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 6.2h2.4L8.2 3.5v9L4.9 9.8H2.5V6.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+              <path d="M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.2 4.1a5.5 5.5 0 0 1 0 7.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+            <span>朗读</span>
+          </button>
+          <span class="status-bar-item">语音</span>
+          <span class="status-bar-item">录屏</span>
+          <span class="status-bar-item">CCLink Studio Dev</span>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 动态浮层与右键菜单容器 -->
+  <div id="floating-root"></div>
+  <div class="studio-toast" id="studio-toast" role="status" aria-live="polite"></div>
+
+  <script>
+    /* ====== 图标 SVG 工厂（统一 16x16 stroke-based，沿用 Icons.tsx） ====== */
+    const ICONS = {
+      speakerOn: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M2.4 6.2h2.3L8 3.4v9.2L4.7 9.8H2.4V6.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M10.3 5.8a3.2 3.2 0 0 1 0 4.4M12.1 4.1a5.5 5.5 0 0 1 0 7.8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+      </svg>`,
+      speakerMuted: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M2.4 6.2h2.3L8 3.4v9.2L4.7 9.8H2.4V6.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M10.2 6.2l3.6 3.6M13.8 6.2l-3.6 3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      </svg>`,
+      home: (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+      building: (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+      projects: (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2.5" width="5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.15"/>
+        <rect x="9" y="2.5" width="5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.15"/>
+        <rect x="2" y="9" width="5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.15"/>
+        <rect x="9" y="9" width="5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.15"/>
+      </svg>`,
+      hosts: (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="4.75" rx="1" stroke="currentColor" stroke-width="1.2"/>
+        <rect x="2" y="8.75" width="12" height="4.75" rx="1" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M4.5 4.9h.01M4.5 11.1h.01M7 4.9h4.5M7 11.1h4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+      </svg>`,
+      remote: (size = 13, color = '#80afff') => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="color:${color}">
+        <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.25"/>
+        <path d="M5.5 14h5M8 11.5V14" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+      </svg>`,
+      doc: (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4 1.5h5.5L13 5v8.5A1.5 1.5 0 0 1 11.5 15H4A1.5 1.5 0 0 1 2.5 13.5V3A1.5 1.5 0 0 1 4 1.5z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+        <path d="M9.5 1.5V5H13" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+      </svg>`,
+      terminal: (size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.15"/>
+        <path d="M4 6l2.5 2L4 10M8 10h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+      close: (size = 12) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+      </svg>`,
+      plus: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+      </svg>`,
+      chevronDown: (size = 11) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+      split: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M8 2.5v11" stroke="currentColor" stroke-width="1.2"/>
+      </svg>`,
+      lock: (size = 12) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="3.5" y="7" width="9" height="6.5" rx="1.3" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.2"/>
+      </svg>`,
+      pin: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M9.5 2.5l4 4-2 1-2.5 2.5-.5 3-6-6 3-.5L8 4l1.5-1.5zM5.5 10.5L2.5 13.5" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`,
+      windowOut: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M8 6h3.5v3.5M11.5 6L7.5 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`
+    };
+
+    function siteIconHtml(tab) {
+      if (tab.type === 'home') return ICONS.home(14);
+      if (tab.type === 'doc') return ICONS.doc(14);
+      if (tab.type === 'terminal') return ICONS.terminal(14);
+      return `<span class="site-monogram" style="background:${tab.siteColor || '#2f6db5'}" aria-hidden="true">${tab.siteGlyph || 'W'}</span>`;
+    }
+
+    /* ====== 预设场景工厂 ====== */
+    function makeScenario(id) {
+      const baseSpaces = [
+        {
+          id: 'space-personal',
+          kind: 'space',
+          name: '我的空间',
+          icon: 'home',
+          branch: 'personal',
+          tabs: [
+            { id: 'sp-home', type: 'home', title: '首页', pinned: true },
+            { id: 'sp-podcast', type: 'browser', title: '微光播客 · 第42期', url: 'https://weiguang.fm/ep/42', siteGlyph: '微', siteColor: '#6b4cb8', playing: false, muted: false }
+          ],
+          activeTabId: 'sp-home'
+        },
+        {
+          id: 'space-company',
+          kind: 'space',
+          name: '我的公司',
+          icon: 'building',
+          branch: 'company',
+          tabs: [{ id: 'sc-home', type: 'home', title: '首页', pinned: true }],
+          activeTabId: 'sc-home'
+        },
+        {
+          id: 'space-hub',
+          kind: 'space',
+          name: '项目管理',
+          icon: 'projects',
+          branch: 'hub',
+          tabs: [{ id: 'sh-home', type: 'home', title: '首页', pinned: true }],
+          activeTabId: 'sh-home'
+        },
+        {
+          id: 'space-hosts',
+          kind: 'space',
+          name: '主机',
+          icon: 'hosts',
+          branch: 'hosts',
+          tabs: [{ id: 'st-home', type: 'home', title: '首页', pinned: true }],
+          activeTabId: 'st-home'
+        }
+      ];
+
+      if (id === 'single-bg') {
+        return {
+          scenarioId: id,
+          activeProjectId: 'proj-a',
+          activeGroup: 0,
+          projects: [
+            ...baseSpaces,
+            {
+              id: 'proj-a',
+              kind: 'local',
+              name: '星云文档',
+              branch: 'main',
+              runningCount: 1,
+              tabs: [
+                { id: 'a-home', type: 'home', title: '首页', pinned: true },
+                { id: 'a-doc', type: 'doc', title: '发布检查清单.md' },
+                { id: 'a-web', type: 'browser', title: '知行文档 · 接口规范', url: 'https://docs.zhixing.example/api', siteGlyph: '知', siteColor: '#2c6eb5', playing: false, muted: false },
+                { id: 'a-term', type: 'terminal', title: '终端' }
+              ],
+              activeTabId: 'a-doc'
+            },
+            {
+              id: 'proj-b',
+              kind: 'local',
+              name: '极光后台',
+              branch: 'feat/sync',
+              pending: true,
+              tabs: [
+                { id: 'b-home', type: 'home', title: '首页', pinned: true },
+                { id: 'b-doc', type: 'doc', title: '权限梳理.md' }
+              ],
+              activeTabId: 'b-doc'
+            },
+            {
+              id: 'proj-c',
+              kind: 'local',
+              name: '晴风研发',
+              branch: 'dev',
+              tabs: [
+                { id: 'c-home', type: 'home', title: '首页', pinned: true },
+                { id: 'c-doc', type: 'doc', title: '设计评审纪要.md' },
+                { id: 'c-music', type: 'browser', title: '松风电台 · 专注歌单', url: 'https://songfeng.fm/focus', siteGlyph: '松', siteColor: '#1f8a70', playing: true, muted: false }
+              ],
+              activeTabId: 'c-doc'
+            },
+            {
+              id: 'proj-r1',
+              kind: 'remote',
+              name: '织梦主机',
+              hostColor: '#80afff',
+              branch: 'remote/main',
+              tabs: [
+                { id: 'r1-home', type: 'home', title: '首页', pinned: true },
+                { id: 'r1-web', type: 'browser', title: '预览环境 · 控制台', url: 'https://preview.zhimeng.example', siteGlyph: '预', siteColor: '#3a7a99', playing: false, muted: false }
+              ],
+              activeTabId: 'r1-web'
+            }
+          ]
+        };
+      }
+
+      if (id === 'multi') {
+        baseSpaces[0].tabs[1].playing = true; // 我的空间在播播客
+        return {
+          scenarioId: id,
+          activeProjectId: 'proj-a',
+          activeGroup: 0,
+          projects: [
+            ...baseSpaces,
+            {
+              id: 'proj-a',
+              kind: 'local',
+              name: '星云文档',
+              branch: 'main',
+              splitEnabled: true,
+              tabs: [
+                { id: 'a-home', type: 'home', title: '首页', pinned: true, group: 0 },
+                { id: 'a-doc', type: 'doc', title: '架构笔记.md', group: 0 },
+                { id: 'a-web', type: 'browser', title: '知行文档 · 接口规范', url: 'https://docs.zhixing.example/api', siteGlyph: '知', siteColor: '#2c6eb5', playing: false, muted: false, group: 0 },
+                { id: 'a-video', type: 'browser', title: '蓝鲸设计课 · 动效回放', url: 'https://lanjing.edu/course/motion', siteGlyph: '蓝', siteColor: '#2f65b8', playing: true, muted: false, group: 1 },
+                { id: 'a-term', type: 'terminal', title: '终端', group: 1 }
+              ],
+              activeTabId: 'a-doc',
+              secondaryActiveTabId: 'a-video'
+            },
+            {
+              id: 'proj-c',
+              kind: 'local',
+              name: '晴风研发',
+              branch: 'dev',
+              tabs: [
+                { id: 'c-home', type: 'home', title: '首页', pinned: true },
+                { id: 'c-music', type: 'browser', title: '松风电台 · 专注歌单', url: 'https://songfeng.fm/focus', siteGlyph: '松', siteColor: '#1f8a70', playing: true, muted: false },
+                { id: 'c-rain', type: 'browser', title: '林间雨声 · 白噪音', url: 'https://linjian.sound/rain', siteGlyph: '林', siteColor: '#4c7c57', playing: true, muted: true },
+                { id: 'c-detach', type: 'browser', title: '溪畔电台 · 晚间直播', url: 'https://xipan.fm/live', siteGlyph: '溪', siteColor: '#a65e2e', playing: true, muted: false, detached: true }
+              ],
+              activeTabId: 'c-music'
+            },
+            {
+              id: 'proj-r1',
+              kind: 'remote',
+              name: '织梦主机',
+              hostColor: '#54d5aa',
+              branch: 'codexhost',
+              tabs: [
+                { id: 'r1-home', type: 'home', title: '首页', pinned: true },
+                { id: 'r1-demo', type: 'browser', title: '音阶实验室 · 预览页', url: 'https://yinjie.lab/demo', siteGlyph: '音', siteColor: '#9e4d7a', playing: true, muted: false }
+              ],
+              activeTabId: 'r1-demo'
+            }
+          ]
+        };
+      }
+
+      if (id === 'crowded') {
+        const extraProjects = [
+          { id: 'proj-b', kind: 'local', name: '极光后台', branch: 'main', tabs: [{ id: 'b-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'b-h' },
+          { id: 'proj-d', kind: 'local', name: '晨雾工具', branch: 'main', tabs: [{ id: 'd-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'd-h' },
+          { id: 'proj-e', kind: 'local', name: '溪流看板', branch: 'main', tabs: [{ id: 'e-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'e-h' },
+          { id: 'proj-f', kind: 'local', name: '北极星接口', branch: 'main', tabs: [{ id: 'f-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'f-h' },
+          { id: 'proj-g', kind: 'local', name: '云帆脚本', branch: 'main', tabs: [{ id: 'g-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'g-h' },
+          { id: 'proj-h', kind: 'local', name: '青石编译', branch: 'main', tabs: [{ id: 'h-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'h-h' },
+          { id: 'proj-r2', kind: 'remote', name: '冰川节点', hostColor: '#efca58', branch: 'remote', tabs: [{ id: 'r2-h', type: 'home', title: '首页', pinned: true }], activeTabId: 'r2-h' },
+          {
+            id: 'proj-offscreen',
+            kind: 'local',
+            name: '暮色数据',
+            branch: 'analytics',
+            tabs: [
+              { id: 'off-h', type: 'home', title: '首页', pinned: true },
+              { id: 'off-music', type: 'browser', title: '海风白噪音 · 循环播放', url: 'https://haifeng.sound/loop', siteGlyph: '海', siteColor: '#1f7a8c', playing: true, muted: false }
+            ],
+            activeTabId: 'off-music'
+          }
+        ];
+        return {
+          scenarioId: id,
+          activeProjectId: 'proj-a',
+          activeGroup: 0,
+          forceTightTabs: true,
+          projects: [
+            ...baseSpaces,
+            {
+              id: 'proj-a',
+              kind: 'local',
+              name: '星云文档',
+              branch: 'main',
+              tabs: [
+                { id: 'a-home', type: 'home', title: '首页', pinned: true },
+                { id: 'a-pin-audio', type: 'browser', title: '松风电台（固定）', url: 'https://songfeng.fm/pinned', siteGlyph: '松', siteColor: '#1f8a70', pinned: true, playing: true, muted: false },
+                { id: 'a-doc1', type: 'doc', title: '版本说明.md' },
+                { id: 'a-t1', type: 'browser', title: '蓝鲸设计课 · 动效回放', url: 'https://lanjing.edu/motion', siteGlyph: '蓝', siteColor: '#2f65b8', playing: true, muted: false },
+                { id: 'a-t2', type: 'doc', title: '字段字典.md' },
+                { id: 'a-t3', type: 'browser', title: '知行文档 · 接口规范', url: 'https://docs.zhixing.example/api', siteGlyph: '知', siteColor: '#3f5a75', playing: false, muted: false },
+                { id: 'a-t4', type: 'doc', title: '测试用例.md' },
+                { id: 'a-t5', type: 'browser', title: '微光播客 · 溢出测试', url: 'https://weiguang.fm/ep/48', siteGlyph: '微', siteColor: '#6b4cb8', playing: true, muted: false },
+                { id: 'a-t6', type: 'doc', title: '发布记录.md' },
+                { id: 'a-t7', type: 'terminal', title: '本地构建终端' },
+                { id: 'a-detach', type: 'browser', title: '溪畔电台 · 独立窗口', url: 'https://xipan.fm/window', siteGlyph: '溪', siteColor: '#a65e2e', playing: true, muted: false, detached: true }
+              ],
+              activeTabId: 'a-doc1'
+            },
+            ...extraProjects
+          ]
+        };
+      }
+
+      // silent
+      return {
+        scenarioId: 'silent',
+        activeProjectId: 'proj-a',
+        activeGroup: 0,
+        projects: [
+          ...baseSpaces,
+          {
+            id: 'proj-a',
+            kind: 'local',
+            name: '星云文档',
+            branch: 'main',
+            tabs: [
+              { id: 'a-home', type: 'home', title: '首页', pinned: true },
+              { id: 'a-doc', type: 'doc', title: '发布检查清单.md' },
+              { id: 'a-web', type: 'browser', title: '知行文档 · 接口规范', url: 'https://docs.zhixing.example/api', siteGlyph: '知', siteColor: '#2c6eb5', playing: false, muted: false }
+            ],
+            activeTabId: 'a-doc'
+          },
+          {
+            id: 'proj-b',
+            kind: 'local',
+            name: '极光后台',
+            branch: 'main',
+            tabs: [{ id: 'b-h', type: 'home', title: '首页', pinned: true }],
+            activeTabId: 'b-h'
+          },
+          {
+            id: 'proj-c',
+            kind: 'local',
+            name: '晴风研发',
+            branch: 'dev',
+            tabs: [
+              { id: 'c-h', type: 'home', title: '首页', pinned: true },
+              { id: 'c-web', type: 'browser', title: '松风电台（已暂停）', url: 'https://songfeng.fm/focus', siteGlyph: '松', siteColor: '#1f8a70', playing: false, muted: false }
+            ],
+            activeTabId: 'c-web'
+          }
+        ]
+      };
+    }
+
+    /* ====== 全局状态 ====== */
+    let state = makeScenario('single-bg');
+    let popoverState = null; // { type: 'project' | 'summary' | 'overflow', projectId?, group?, anchorEl?, rect? }
+    let contextMenuState = null; // { kind: 'tab' | 'project', projectId, tabId?, x, y, triggerEl? }
+    let toastTimer = null;
+    const lingeringTimers = new Map(); // tabId -> { timeoutId, startedAt }
+
+    function isTabAudibleVisible(tab) {
+      if (tab.type !== 'browser') return false;
+      return Boolean(tab.playing || tab.lingering);
+    }
+
+    function getProjectAudibleTabs(project) {
+      return project.tabs.filter(isTabAudibleVisible);
+    }
+
+    function getProjectAudioSummary(project) {
+      const list = getProjectAudibleTabs(project);
+      if (list.length === 0) return null;
+      const unmutedCount = list.filter((t) => !t.muted).length;
+      return {
+        tabs: list,
+        total: list.length,
+        unmutedCount,
+        allMuted: unmutedCount === 0
+      };
+    }
+
+    function getAllAudibleEntries() {
+      const entries = [];
+      for (const p of state.projects) {
+        const tabs = getProjectAudibleTabs(p);
+        if (tabs.length > 0) entries.push({ project: p, tabs });
+      }
+      return entries;
+    }
+
+    function clearLingeringTimers() {
+      for (const entry of lingeringTimers.values()) clearTimeout(entry.timeoutId);
+      lingeringTimers.clear();
+    }
+
+    function showToast(message) {
+      const el = document.getElementById('studio-toast');
+      el.textContent = message;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function findProject(projectId) {
+      return state.projects.find((p) => p.id === projectId);
+    }
+
+    function findTab(projectId, tabId) {
+      const p = findProject(projectId);
+      return p ? p.tabs.find((t) => t.id === tabId) : null;
+    }
+
+    /* ====== 业务操作 ====== */
+    function switchScenario(id) {
+      clearLingeringTimers();
+      closeFloating();
+      state = makeScenario(id);
+      render();
+      if (id === 'crowded') {
+        const scroll = document.getElementById('project-scroll');
+        if (scroll) scroll.scrollLeft = 0;
+        requestAnimationFrame(updateOffscreenIndicator);
+      }
+      const desc = {
+        'single-bg': '默认场景：当前在「星云文档」，后台项目「晴风研发」有网页在放音乐',
+        'multi': '多项目场景：当前项目分栏、我的空间、晴风研发（含独立窗口）与远程项目同时发声',
+        'crowded': '边界场景：固定发声标签、窄标签、溢出菜单内发声标签，以及滚出视野的「暮色数据」',
+        'silent': '无声音场景：项目条和标签栏无任何常驻喇叭入口'
+      };
+      showToast(desc[id]);
+    }
+
+    function activateProject(projectId, scrollIntoView = false) {
+      const p = findProject(projectId);
+      if (!p) return;
+      state.activeProjectId = projectId;
+      state.activeGroup = 0;
+      render();
+      if (scrollIntoView) {
+        requestAnimationFrame(() => {
+          const el = document.querySelector(`[data-project-pill="${projectId}"]`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+          setTimeout(updateOffscreenIndicator, 220);
+        });
+      }
+    }
+
+    function activateTab(projectId, tabId) {
+      const p = findProject(projectId);
+      if (!p) return;
+      const tab = p.tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      state.activeProjectId = projectId;
+      if (tab.detached) {
+        showToast(`已聚焦独立窗口：${tab.title}`);
+        render();
+        return;
+      }
+      const group = p.splitEnabled ? (tab.group ?? 0) : 0;
+      state.activeGroup = group;
+      if (group === 1) p.secondaryActiveTabId = tab.id;
+      else p.activeTabId = tab.id;
+      render();
+      requestAnimationFrame(() => {
+        const pill = document.querySelector(`[data-project-pill="${projectId}"]`);
+        pill?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        const tabEl = document.querySelector(`[data-tab-id="${tab.id}"]`);
+        tabEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        setTimeout(updateOffscreenIndicator, 220);
+      });
+    }
+
+    function toggleTabMute(projectId, tabId) {
+      const tab = findTab(projectId, tabId);
+      if (!tab || tab.type !== 'browser') return;
+      tab.muted = !tab.muted;
+      showToast(tab.muted ? `已静音：${tab.title}（网页继续播放）` : `已取消静音：${tab.title}`);
+      render();
+    }
+
+    function toggleTabPlayback(projectId, tabId) {
+      const tab = findTab(projectId, tabId);
+      if (!tab || tab.type !== 'browser') return;
+      if (tab.playing) {
+        stopTabWithDebounce(projectId, tabId);
+      } else {
+        if (lingeringTimers.has(tabId)) {
+          clearTimeout(lingeringTimers.get(tabId).timeoutId);
+          lingeringTimers.delete(tabId);
+        }
+        tab.lingering = false;
+        tab.playing = true;
+        showToast(tab.muted
+          ? `${tab.title} 恢复播放（保持静音状态）`
+          : `${tab.title} 开始播放声音`);
+        render();
+      }
+    }
+
+    function stopTabWithDebounce(projectId, tabId) {
+      const tab = findTab(projectId, tabId);
+      if (!tab || !tab.playing) return;
+      tab.playing = false;
+      tab.lingering = true;
+      showToast(`${tab.title} 声音已停，防闪烁缓冲 2 秒后移除喇叭…`);
+      render();
+      const timeoutId = setTimeout(() => {
+        lingeringTimers.delete(tabId);
+        tab.lingering = false;
+        showToast(`${tab.title} 已静默超过 2 秒，已移除喇叭`);
+        render();
+      }, 2000);
+      lingeringTimers.set(tabId, { timeoutId });
+    }
+
+    function muteProjectWebTabs(projectId, forceMute = true) {
+      const p = findProject(projectId);
+      if (!p) return;
+      const audible = getProjectAudibleTabs(p);
+      if (audible.length === 0) return;
+      for (const tab of audible) tab.muted = forceMute;
+      showToast(forceMute ? `已静音「${p.name}」的 ${audible.length} 个发声网页` : `已取消静音「${p.name}」的网页`);
+      render();
+    }
+
+    function muteAllProjects() {
+      const entries = getAllAudibleEntries();
+      let count = 0;
+      for (const { tabs } of entries) {
+        for (const t of tabs) {
+          if (!t.muted) {
+            t.muted = true;
+            count++;
+          }
+        }
+      }
+      if (count > 0) showToast(`已静音全部 ${count} 个正在发声的网页`);
+      render();
+    }
+
+    function closeTab(projectId, tabId) {
+      const p = findProject(projectId);
+      if (!p) return;
+      const idx = p.tabs.findIndex((t) => t.id === tabId);
+      if (idx < 0) return;
+      const tab = p.tabs[idx];
+      if (tab.pinned || tab.type === 'home') return;
+      if (lingeringTimers.has(tabId)) {
+        clearTimeout(lingeringTimers.get(tabId).timeoutId);
+        lingeringTimers.delete(tabId);
+      }
+      p.tabs.splice(idx, 1);
+      if (p.activeTabId === tabId) {
+        const g0 = p.tabs.filter((t) => !t.detached && (!p.splitEnabled || (t.group ?? 0) === 0));
+        p.activeTabId = g0[Math.max(0, Math.min(idx - 1, g0.length - 1))]?.id ?? g0[0]?.id ?? null;
+      }
+      if (p.secondaryActiveTabId === tabId) {
+        const g1 = p.tabs.filter((t) => !t.detached && t.group === 1);
+        p.secondaryActiveTabId = g1[0]?.id ?? null;
+      }
+      // 如果关闭后项目已无发声标签，且当前正开着该项目的发声浮层，则收起浮层
+      if (popoverState?.type === 'project' && popoverState.projectId === projectId && !getProjectAudioSummary(p)) {
+        popoverState = null;
+      }
+      if (popoverState?.type === 'summary' && getAllAudibleEntries().length === 0) {
+        popoverState = null;
+      }
+      showToast(`已关闭标签：${tab.title}`);
+      render();
+    }
+
+    function togglePinTab(projectId, tabId) {
+      const tab = findTab(projectId, tabId);
+      if (!tab || tab.type === 'home') return;
+      tab.pinned = !tab.pinned;
+      showToast(tab.pinned ? `已固定标签：${tab.title}` : `已取消固定：${tab.title}`);
+      render();
+    }
+
+    function toggleDetachTab(projectId, tabId) {
+      const tab = findTab(projectId, tabId);
+      if (!tab || tab.type !== 'browser') return;
+      tab.detached = !tab.detached;
+      showToast(tab.detached ? `已分离到独立窗口：${tab.title}` : `已收回主窗口：${tab.title}`);
+      render();
+    }
+
+    /* ====== 浮层与右键菜单 ====== */
+    function closeFloating(restoreFocus = false) {
+      const trigger = popoverState?.anchorEl || contextMenuState?.triggerEl;
+      popoverState = null;
+      contextMenuState = null;
+      renderFloating();
+      if (restoreFocus && trigger && document.contains(trigger)) {
+        trigger.focus({ preventScroll: true });
+      }
+    }
+
+    function openProjectPopover(projectId, anchorEl) {
+      if (popoverState?.type === 'project' && popoverState.projectId === projectId) {
+        closeFloating(false);
+        return;
+      }
+      contextMenuState = null;
+      popoverState = { type: 'project', projectId, anchorEl };
+      render();
+      requestAnimationFrame(() => {
+        const firstBtn = document.querySelector('#floating-root .popover-row-main');
+        firstBtn?.focus({ preventScroll: true });
+      });
+    }
+
+    function openSummaryPopover(anchorEl) {
+      if (popoverState?.type === 'summary') {
+        closeFloating(false);
+        return;
+      }
+      contextMenuState = null;
+      popoverState = { type: 'summary', anchorEl };
+      render();
+      requestAnimationFrame(() => {
+        const firstBtn = document.querySelector('#floating-root .popover-row-main');
+        firstBtn?.focus({ preventScroll: true });
+      });
+    }
+
+    function openOverflowPopover(projectId, group, anchorEl) {
+      if (popoverState?.type === 'overflow' && popoverState.projectId === projectId && popoverState.group === group) {
+        closeFloating(false);
+        return;
+      }
+      contextMenuState = null;
+      popoverState = { type: 'overflow', projectId, group, anchorEl };
+      render();
+      requestAnimationFrame(() => {
+        const firstBtn = document.querySelector('#floating-root .popover-row-main');
+        firstBtn?.focus({ preventScroll: true });
+      });
+    }
+
+    function openContextMenu(kind, projectId, tabId, x, y, triggerEl) {
+      popoverState = null;
+      contextMenuState = { kind, projectId, tabId, x, y, triggerEl };
+      renderFloating();
+      requestAnimationFrame(() => {
+        const first = document.querySelector('#floating-root .context-menu-item:not(:disabled)');
+        first?.focus({ preventScroll: true });
+      });
+    }
+
+    /* ====== 检测项目条上是否有发声项目被滚出可视区 ====== */
+    function getOffscreenAudibleProjectIds() {
+      const scroll = document.getElementById('project-scroll');
+      if (!scroll) return new Set();
+      const sRect = scroll.getBoundingClientRect();
+      const hidden = new Set();
+      for (const p of state.projects) {
+        if (p.kind === 'space') continue;
+        if (!getProjectAudioSummary(p)) continue;
+        const el = scroll.querySelector(`[data-project-pill="${p.id}"]`);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.right > sRect.right + 4 || r.left < sRect.left - 4) {
+          hidden.add(p.id);
+        }
+      }
+      return hidden;
+    }
+
+    function updateOffscreenIndicator() {
+      const btn = document.getElementById('project-audio-summary-btn');
+      if (!btn) return;
+      const hidden = getOffscreenAudibleProjectIds();
+      btn.classList.toggle('has-offscreen', hidden.size > 0);
+      const dot = btn.querySelector('.offscreen-dot');
+      if (dot) dot.style.display = hidden.size > 0 ? 'inline-block' : 'none';
+      const baseTitle = btn.dataset.baseTitle || '';
+      btn.title = hidden.size > 0
+        ? `${baseTitle}（其中 ${hidden.size} 个发声项目在可视区外，点击查看）`
+        : baseTitle;
+    }
+
+    /* ====== 渲染 ====== */
+    function render() {
+      renderProtoBar();
+      renderProjectStrip();
+      renderSidebar();
+      renderWorkbench();
+      renderAgentNotes();
+      renderStatusBar();
+      renderFloating();
+      requestAnimationFrame(updateOffscreenIndicator);
+    }
+
+    function renderProtoBar() {
+      document.querySelectorAll('.proto-scenarios .proto-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.scenario === state.scenarioId);
+      });
+      const entries = getAllAudibleEntries();
+      const totalTabs = entries.reduce((sum, e) => sum + e.tabs.length, 0);
+      const unmutedTabs = entries.reduce((sum, e) => sum + e.tabs.filter((t) => !t.muted).length, 0);
+      const statusEl = document.getElementById('proto-status');
+      if (totalTabs === 0) {
+        statusEl.innerHTML = '当前无发声网页 · <strong>零常驻入口</strong>';
+      } else {
+        statusEl.innerHTML = `<strong>${entries.length} 个项目</strong> / ${totalTabs} 个发声标签（${unmutedTabs} 个未静音）`;
+      }
+    }
+
+    function renderProjectPill(p) {
+      const active = p.id === state.activeProjectId;
+      const audio = getProjectAudioSummary(p);
+      const isSpace = p.kind === 'space';
+      const isRemote = p.kind === 'remote';
+      const pill = document.createElement('div');
+      pill.className = `project-pill ${isSpace ? 'space' : ''} ${isRemote ? 'remote' : ''} ${active ? 'active' : ''} ${audio ? 'has-audio' : ''}`;
+      pill.dataset.projectPill = p.id;
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'project-pill-main';
+      mainBtn.setAttribute('aria-current', active ? 'page' : 'false');
+      mainBtn.title = isRemote ? `远程项目 · ${p.name}` : p.name;
+      mainBtn.setAttribute('aria-label', isSpace ? p.name : `切换到项目 ${p.name}`);
+
+      let inner = '';
+      if (isSpace) {
+        inner += ICONS[p.icon](14);
+        inner += `<span class="${active ? '' : 'sr-only'}">${p.name}</span>`;
+      } else {
+        if (isRemote) inner += ICONS.remote(13, p.hostColor);
+        inner += `<span class="project-strip-label">${p.name}</span>`;
+      }
+      if (p.pending && !active) {
+        inner += `<span class="own-tree-dot" title="项目有待决事务" aria-hidden="true"></span>`;
+      }
+      if (p.runningCount) {
+        inner += `<span class="project-strip-run-status" title="${p.runningCount} 个任务运行中"><span class="project-strip-run-dot"></span>${p.runningCount}</span>`;
+      }
+      mainBtn.innerHTML = inner;
+      mainBtn.addEventListener('click', () => {
+        closeFloating(false);
+        activateProject(p.id);
+      });
+      mainBtn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openContextMenu('project', p.id, null, e.clientX, e.clientY, mainBtn);
+      });
+      pill.appendChild(mainBtn);
+
+      if (audio) {
+        const audioBtn = document.createElement('button');
+        audioBtn.type = 'button';
+        audioBtn.className = `project-audio-btn ${audio.allMuted ? 'muted' : 'playing'}`;
+        audioBtn.dataset.projectAudio = p.id;
+        const expanded = popoverState?.type === 'project' && popoverState.projectId === p.id;
+        audioBtn.setAttribute('aria-expanded', String(expanded));
+        audioBtn.setAttribute('aria-haspopup', 'dialog');
+        const label = audio.allMuted
+          ? `${p.name}：${audio.total} 个网页已静音（点击查看）`
+          : `${p.name}：${audio.unmutedCount} 个网页正在播放声音（点击查看或静音）`;
+        audioBtn.title = label;
+        audioBtn.setAttribute('aria-label', label);
+        audioBtn.innerHTML = `${audio.allMuted ? ICONS.speakerMuted(12) : ICONS.speakerOn(12)}${audio.total > 1 ? `<span class="project-audio-count" aria-hidden="true">${audio.total}</span>` : ''}`;
+        audioBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openProjectPopover(p.id, audioBtn);
+        });
+        pill.appendChild(audioBtn);
+      }
+
+      if (isRemote) {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'project-remote-close';
+        closeBtn.title = '从项目条移除';
+        closeBtn.setAttribute('aria-label', `移除远程项目 ${p.name}`);
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          showToast(`原型提示：远程项目「${p.name}」保留在示例列表中`);
+        });
+        pill.appendChild(closeBtn);
+      }
+
+      return pill;
+    }
+
+    function renderProjectStrip() {
+      const spacesEl = document.getElementById('fixed-spaces');
+      const listEl = document.getElementById('project-list');
+      spacesEl.innerHTML = '';
+      listEl.innerHTML = '';
+
+      for (const p of state.projects) {
+        const node = renderProjectPill(p);
+        if (p.kind === 'space') spacesEl.appendChild(node);
+        else listEl.appendChild(node);
+      }
+
+      // 动态渲染项目条右侧的「有声网页汇总喇叭」兜底按钮（无声音时不渲染）
+      const actionsEl = document.getElementById('project-actions');
+      const oldSummary = document.getElementById('project-audio-summary-btn');
+      if (oldSummary) oldSummary.remove();
+
+      const entries = getAllAudibleEntries();
+      if (entries.length > 0) {
+        const totalTabs = entries.reduce((sum, e) => sum + e.tabs.length, 0);
+        const unmutedTabs = entries.reduce((sum, e) => sum + e.tabs.filter((t) => !t.muted).length, 0);
+        const allMuted = unmutedTabs === 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'project-audio-summary-btn';
+        btn.className = `project-audio-summary-btn ${allMuted ? 'all-muted' : ''}`;
+        const expanded = popoverState?.type === 'summary';
+        btn.setAttribute('aria-expanded', String(expanded));
+        btn.setAttribute('aria-haspopup', 'dialog');
+        const baseTitle = allMuted
+          ? `共 ${totalTabs} 个网页已静音（按项目查看）`
+          : `共 ${unmutedTabs} 个网页正在播放声音（按项目查看）`;
+        btn.dataset.baseTitle = baseTitle;
+        btn.title = baseTitle;
+        btn.setAttribute('aria-label', baseTitle);
+        btn.innerHTML = `
+          ${allMuted ? ICONS.speakerMuted(12) : ICONS.speakerOn(12)}
+          <span>${allMuted ? totalTabs : unmutedTabs}</span>
+          <span class="offscreen-dot" style="display:none" aria-hidden="true"></span>
+        `;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openSummaryPopover(btn);
+        });
+        actionsEl.insertBefore(btn, actionsEl.firstChild);
+      }
+    }
+
+    function renderSidebar() {
+      const p = findProject(state.activeProjectId);
+      document.getElementById('sidebar-project-name').textContent = p.name;
+      const list = document.getElementById('sidebar-list');
+      list.innerHTML = `
+        <div class="sidebar-item active"><span>新会话</span><small>刚刚</small></div>
+        <div class="sidebar-item"><span>${p.name} 联调记录</span><small>昨天</small></div>
+      `;
+    }
+
+    function renderWorkbench() {
+      const p = findProject(state.activeProjectId);
+      const container = document.getElementById('workbench-groups');
+      container.innerHTML = '';
+
+      if (p.splitEnabled) {
+        container.appendChild(renderWorkbenchGroup(p, 0));
+        container.appendChild(renderWorkbenchGroup(p, 1));
+      } else {
+        container.appendChild(renderWorkbenchGroup(p, 0));
+      }
+    }
+
+    function renderWorkbenchGroup(project, groupIndex) {
+      const groupEl = document.createElement('section');
+      groupEl.className = 'workbench-group';
+      groupEl.setAttribute('aria-label', project.splitEnabled ? (groupIndex === 0 ? '左栏工作区' : '右栏工作区') : '主工作区');
+
+      const groupTabs = project.tabs.filter((t) => !t.detached && (!project.splitEnabled || (t.group ?? 0) === groupIndex));
+      const detachedTabs = groupIndex === 0 ? project.tabs.filter((t) => t.detached) : [];
+      const activeId = groupIndex === 1 ? project.secondaryActiveTabId : project.activeTabId;
+      const isInactiveGroup = project.splitEnabled && state.activeGroup !== groupIndex;
+
+      const pinnedTabs = groupTabs.filter((t) => t.pinned);
+      const ordinaryTabs = groupTabs.filter((t) => !t.pinned);
+
+      // 场景③中模拟超出宽度的溢出标签（前 5 个显示在条里，其余归入溢出菜单，便于直观验收）
+      const maxVisibleOrdinary = state.forceTightTabs && ordinaryTabs.length > 5 ? 5 : ordinaryTabs.length;
+      const visibleOrdinary = ordinaryTabs.slice(0, maxVisibleOrdinary);
+      const hiddenOrdinary = ordinaryTabs.slice(maxVisibleOrdinary);
+      const overflowCount = hiddenOrdinary.length;
+
+      const tabBar = document.createElement('div');
+      tabBar.className = `tab-bar ${isInactiveGroup ? 'tab-bar-group-inactive' : ''}`;
+
+      const shell = document.createElement('div');
+      shell.className = 'tab-strip-shell';
+      shell.setAttribute('role', 'tablist');
+
+      for (const tab of pinnedTabs) {
+        shell.appendChild(renderTabEl(project, tab, tab.id === activeId));
+      }
+
+      const track = document.createElement('div');
+      track.className = 'tab-strip-track';
+
+      const strip = document.createElement('div');
+      strip.className = `tab-strip ${state.forceTightTabs ? 'tight' : ''}`;
+      for (const tab of visibleOrdinary) {
+        strip.appendChild(renderTabEl(project, tab, tab.id === activeId));
+      }
+      track.appendChild(strip);
+
+      const spacer = document.createElement('div');
+      spacer.className = 'tab-strip-spacer';
+      track.appendChild(spacer);
+
+      if (overflowCount > 0 || detachedTabs.length > 0) {
+        const hiddenAudible = [...hiddenOrdinary, ...detachedTabs].filter(isTabAudibleVisible);
+        const anyUnmuted = hiddenAudible.some((t) => !t.muted);
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'tab-overflow-trigger';
+        trigger.dataset.overflowTrigger = `${project.id}-${groupIndex}`;
+        const label = `全部标签（${overflowCount ? `${overflowCount} 个未完整显示` : ''}${overflowCount && detachedTabs.length ? '，' : ''}${detachedTabs.length ? `独立窗口 ${detachedTabs.length}` : ''}${hiddenAudible.length ? `，其中 ${hiddenAudible.length} 个网页发声` : ''}）`;
+        trigger.title = label;
+        trigger.setAttribute('aria-label', label);
+        trigger.setAttribute('aria-haspopup', 'menu');
+        trigger.setAttribute('aria-expanded', String(popoverState?.type === 'overflow' && popoverState.projectId === project.id && popoverState.group === groupIndex));
+        trigger.innerHTML = `
+          ${hiddenAudible.length ? `<span class="tab-overflow-audio-indicator ${anyUnmuted ? '' : 'muted'}" title="隐藏或独立窗口中有发声网页">${anyUnmuted ? ICONS.speakerOn(12) : ICONS.speakerMuted(12)}</span>` : ''}
+          <span>${overflowCount ? `+${overflowCount}` : `独立窗口 ${detachedTabs.length}`}</span>
+          ${ICONS.chevronDown(11)}
+        `;
+        trigger.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openOverflowPopover(project.id, groupIndex, trigger);
+        });
+        track.appendChild(trigger);
+      }
+
+      const plusWrap = document.createElement('div');
+      plusWrap.className = 'tab-strip-plus';
+      plusWrap.innerHTML = `
+        <button type="button" class="tab-create-button" title="新建标签页" aria-label="新建标签页">${ICONS.plus(13)}</button>
+        ${groupIndex === 0 ? `<button type="button" class="tab-create-button" data-toggle-split title="${project.splitEnabled ? '合并分栏' : '分栏查看'}" aria-label="${project.splitEnabled ? '合并分栏' : '分栏查看'}">${ICONS.split(13)}</button>` : ''}
+      `;
+      plusWrap.querySelector('[data-toggle-split]')?.addEventListener('click', () => {
+        project.splitEnabled = !project.splitEnabled;
+        if (project.splitEnabled) {
+          const browserTabs = project.tabs.filter((t) => !t.detached && !t.pinned);
+          if (browserTabs.length >= 2) {
+            browserTabs[browserTabs.length - 1].group = 1;
+            project.secondaryActiveTabId = browserTabs[browserTabs.length - 1].id;
+          }
+        } else {
+          project.tabs.forEach((t) => { t.group = 0; });
+          state.activeGroup = 0;
+        }
+        render();
+      });
+      track.appendChild(plusWrap);
+
+      shell.appendChild(track);
+      tabBar.appendChild(shell);
+      groupEl.appendChild(tabBar);
+
+      // 当前标签内容区
+      const activeTab = groupTabs.find((t) => t.id === activeId) || groupTabs[0];
+      groupEl.appendChild(renderTabContent(project, activeTab, groupIndex));
+
+      return groupEl;
+    }
+
+    function renderTabEl(project, tab, isActive) {
+      const audible = isTabAudibleVisible(tab);
+      const tabEl = document.createElement('div');
+      tabEl.className = `tab ${tab.pinned ? 'pinned' : ''} ${isActive ? 'active' : ''} ${audible ? 'has-audio' : ''}`;
+      tabEl.dataset.tabId = tab.id;
+      tabEl.setAttribute('role', 'tab');
+      tabEl.setAttribute('aria-selected', String(isActive));
+      tabEl.tabIndex = isActive ? 0 : -1;
+
+      const audioTip = audible
+        ? (tab.muted ? '（网页已静音）' : '（网页正在播放声音）')
+        : '';
+      tabEl.title = `${tab.title}${tab.pinned ? '（已固定）' : ''}${audioTip}`;
+      tabEl.setAttribute('aria-label', tabEl.title);
+
+      tabEl.addEventListener('click', () => {
+        closeFloating(false);
+        activateTab(project.id, tab.id);
+      });
+      tabEl.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openContextMenu('tab', project.id, tab.id, e.clientX, e.clientY, tabEl);
+      });
+      tabEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activateTab(project.id, tab.id);
+        }
+      });
+
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'tab-icon';
+      iconSpan.innerHTML = siteIconHtml(tab);
+      tabEl.appendChild(iconSpan);
+
+      if (!tab.pinned) {
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'tab-title';
+        titleSpan.textContent = tab.title;
+        tabEl.appendChild(titleSpan);
+      }
+
+      if (audible) {
+        const audioBtn = document.createElement('button');
+        audioBtn.type = 'button';
+        audioBtn.className = `tab-audio-btn ${tab.muted ? 'muted' : ''}`;
+        audioBtn.dataset.tabAudio = tab.id;
+        const tip = tab.muted
+          ? `网页已静音：点击取消静音（${tab.title}）`
+          : `网页正在播放声音：点击静音（${tab.title}）`;
+        audioBtn.title = tip;
+        audioBtn.setAttribute('aria-label', tip);
+        audioBtn.innerHTML = tab.muted ? ICONS.speakerMuted(tab.pinned ? 10 : 12) : ICONS.speakerOn(tab.pinned ? 10 : 12);
+        audioBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleTabMute(project.id, tab.id);
+        });
+        tabEl.appendChild(audioBtn);
+      }
+
+      if (!tab.pinned && tab.type !== 'home') {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'tab-close';
+        closeBtn.tabIndex = -1;
+        closeBtn.title = `关闭 ${tab.title}`;
+        closeBtn.setAttribute('aria-label', `关闭 ${tab.title}`);
+        closeBtn.innerHTML = ICONS.close(11);
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeTab(project.id, tab.id);
+        });
+        tabEl.appendChild(closeBtn);
+      }
+
+      return tabEl;
+    }
+
+    function renderTabContent(project, tab, groupIndex) {
+      const wrap = document.createElement('div');
+      wrap.className = 'workbench-content';
+
+      if (!tab) {
+        wrap.innerHTML = `<div class="page-canvas"><div class="page-card"><div class="page-meta">当前无打开的标签页。</div></div></div>`;
+        return wrap;
+      }
+
+      if (tab.type === 'browser') {
+        const tb = document.createElement('div');
+        tb.className = 'browser-toolbar';
+        tb.innerHTML = `
+          <div class="browser-url-bar">
+            ${ICONS.lock(11)}
+            <span>${tab.url || 'https://example.local'}</span>
+          </div>
+        `;
+        wrap.appendChild(tb);
+      }
+
+      const canvas = document.createElement('div');
+      canvas.className = 'page-canvas';
+
+      if (tab.type === 'browser') {
+        const audible = isTabAudibleVisible(tab);
+        const pillClass = tab.playing ? (tab.muted ? 'muted' : 'playing') : '';
+        const pillText = tab.playing
+          ? (tab.muted ? '网页播放中（已静音）' : '网页正在播放声音')
+          : (tab.lingering ? '声音刚停止（2s 防闪烁缓冲中）' : '未播放声音');
+        const card = document.createElement('div');
+        card.className = 'page-card';
+        card.innerHTML = `
+          <div class="page-card-head">
+            <div class="page-card-title">
+              ${siteIconHtml(tab)}
+              <span>${tab.title}</span>
+            </div>
+            <span class="page-audio-pill ${pillClass}">
+              ${tab.playing ? `<span class="audio-bars" aria-hidden="true"><i></i><i></i><i></i></span>` : ''}
+              <span>${pillText}</span>
+            </span>
+          </div>
+          <div class="page-meta">
+            所属项目：<strong>${project.name}</strong>${project.kind === 'remote' ? '（远程项目 · 网页在本机打开）' : ''}${project.splitEnabled ? ` · ${groupIndex === 0 ? '分栏左组' : '分栏右组'}` : ''}<br/>
+            静音只关闭该网页标签的音频输出，不会暂停网页内的播放器进度。${tab.muted && !tab.playing ? '停止后再播放仍会保持静音。' : ''}
+          </div>
+          <div class="page-actions">
+            <button type="button" class="studio-btn primary" data-card-toggle-play>${tab.playing ? '停止网页播放（2s 防闪烁）' : '模拟网页开始播放'}</button>
+            <button type="button" class="studio-btn" data-card-toggle-mute>${tab.muted ? '取消静音此标签' : '静音此标签'}</button>
+            ${tab.pinned ? '' : `<button type="button" class="studio-btn" data-card-close>关闭此标签</button>`}
+          </div>
+        `;
+        card.querySelector('[data-card-toggle-play]')?.addEventListener('click', () => toggleTabPlayback(project.id, tab.id));
+        card.querySelector('[data-card-toggle-mute]')?.addEventListener('click', () => toggleTabMute(project.id, tab.id));
+        card.querySelector('[data-card-close]')?.addEventListener('click', () => closeTab(project.id, tab.id));
+        canvas.appendChild(card);
+      } else {
+        const entries = getAllAudibleEntries();
+        const otherAudible = entries.filter((e) => e.project.id !== project.id);
+        const card = document.createElement('div');
+        card.className = 'page-card';
+        card.innerHTML = `
+          <div class="page-card-head">
+            <div class="page-card-title">
+              ${siteIconHtml(tab)}
+              <span>${tab.title}</span>
+            </div>
+            <span class="page-audio-pill">${tab.type === 'terminal' ? '本地终端（不含声音检测）' : tab.type === 'home' ? '项目首页' : '文档编辑'}</span>
+          </div>
+          <div class="page-meta">
+            当前正在 <strong>${project.name}</strong> 中工作。<br/>
+            ${otherAudible.length > 0
+              ? `此时后台项目 ${otherAudible.map((e) => `<strong>「${e.project.name}」</strong>`).join('、')} 的内嵌浏览器正在播放声音。无需切换项目，看顶部项目条的小喇叭即可定位来源。`
+              : '当前没有后台项目在发声。你可以切换顶部预设场景，或打开任意浏览器标签模拟播放。'}
+          </div>
+        `;
+        canvas.appendChild(card);
+      }
+
+      wrap.appendChild(canvas);
+      return wrap;
+    }
+
+    function renderAgentNotes() {
+      const box = document.getElementById('agent-messages');
+      const entries = getAllAudibleEntries();
+      const summary = entries.length === 0
+        ? '当前所有项目均无网页发声。顶栏项目条与右侧均不显示任何常驻喇叭图标。'
+        : entries.map((e) => {
+            const names = e.tabs.map((t) => `${t.title}${t.muted ? '（已静音）' : ''}${t.detached ? '［独立窗口］' : ''}`).join('、');
+            return `• <strong>${e.project.name}</strong>：${names}`;
+          }).join('<br/>');
+
+      box.innerHTML = `
+        <div class="agent-note">
+          <strong>当前声音来源一览</strong><br/>
+          ${summary}
+        </div>
+        <div class="agent-note">
+          <strong>验收路径提示</strong><br/>
+          1. 不切项目直接点项目条上的小喇叭 → 打开该项目发声浮层。<br/>
+          2. 点列表项直达该标签（最多 2 次点击）；点行尾喇叭不切项目直接静音。<br/>
+          3. 在标签或项目上右键，可测试「静音标签页 / 静音此项目的网页」。
+        </div>
+      `;
+    }
+
+    function renderStatusBar() {
+      const p = findProject(state.activeProjectId);
+      document.getElementById('status-project-name').textContent = p.name;
+      document.getElementById('status-branch').textContent = p.branch || 'main';
+    }
+
+    function positionPopover(popEl, anchorEl, alignRight = false) {
+      const rect = anchorEl?.getBoundingClientRect();
+      if (!rect) return;
+      const pw = popEl.offsetWidth || 312;
+      const ph = popEl.offsetHeight || 220;
+      let left = alignRight ? rect.right - pw : rect.left;
+      left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+      let top = rect.bottom + 6;
+      if (top + ph > window.innerHeight - 10) {
+        top = Math.max(8, rect.top - ph - 6);
+      }
+      popEl.style.left = `${left}px`;
+      popEl.style.top = `${top}px`;
+    }
+
+    function renderAudioRow(project, tab, showClose = false) {
+      const row = document.createElement('div');
+      const isCurrentTab = project.id === state.activeProjectId && (project.activeTabId === tab.id || project.secondaryActiveTabId === tab.id) && !tab.detached;
+      row.className = `popover-row ${isCurrentTab ? 'active-row' : ''}`;
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'popover-row-main';
+      mainBtn.setAttribute('aria-label', `切到 ${project.name} 的标签 ${tab.title}`);
+
+      const audible = isTabAudibleVisible(tab);
+      const badges = [];
+      if (tab.detached) badges.push('独立窗口');
+      if (project.splitEnabled && tab.group === 1) badges.push('右栏');
+      if (tab.pinned) badges.push('已固定');
+      const stateText = audible
+        ? (tab.muted ? '已静音（仍在播放）' : (tab.lingering ? '即将静默' : '正在播放声音'))
+        : '';
+
+      mainBtn.innerHTML = `
+        ${siteIconHtml(tab)}
+        <span class="popover-row-text">
+          <span class="popover-row-title">${tab.title}</span>
+          ${(stateText || badges.length > 0) ? `<span class="popover-row-meta">
+            ${stateText ? `<span>${stateText}</span>` : ''}
+            ${badges.map((b) => `<span class="popover-badge">${b}</span>`).join('')}
+          </span>` : ''}
+        </span>
+      `;
+      mainBtn.addEventListener('click', () => {
+        closeFloating(false);
+        activateTab(project.id, tab.id);
+      });
+      row.appendChild(mainBtn);
+
+      if (isTabAudibleVisible(tab)) {
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = `popover-row-mute ${tab.muted ? 'muted' : ''}`;
+        muteBtn.title = tab.muted ? `取消静音 ${tab.title}` : `静音 ${tab.title}`;
+        muteBtn.setAttribute('aria-label', muteBtn.title);
+        muteBtn.innerHTML = tab.muted ? ICONS.speakerMuted(13) : ICONS.speakerOn(13);
+        muteBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleTabMute(project.id, tab.id);
+        });
+        row.appendChild(muteBtn);
+      }
+
+      if (showClose && !tab.pinned && tab.type !== 'home' && !tab.detached) {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'popover-row-close';
+        closeBtn.title = `关闭 ${tab.title}`;
+        closeBtn.setAttribute('aria-label', `关闭 ${tab.title}`);
+        closeBtn.innerHTML = ICONS.close(11);
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeTab(project.id, tab.id);
+        });
+        row.appendChild(closeBtn);
+      }
+
+      return row;
+    }
+
+    function renderFloating() {
+      const root = document.getElementById('floating-root');
+      root.innerHTML = '';
+
+      if (popoverState) {
+        // 重新找 anchor（因为 render() 重建了 DOM）
+        let anchor = null;
+        if (popoverState.type === 'project') {
+          anchor = document.querySelector(`[data-project-audio="${popoverState.projectId}"]`);
+        } else if (popoverState.type === 'summary') {
+          anchor = document.getElementById('project-audio-summary-btn');
+        } else if (popoverState.type === 'overflow') {
+          anchor = document.querySelector(`[data-overflow-trigger="${popoverState.projectId}-${popoverState.group}"]`);
+        }
+        popoverState.anchorEl = anchor;
+
+        if (!anchor) {
+          popoverState = null;
+          return;
+        }
+
+        const pop = document.createElement('div');
+        pop.className = 'popover';
+        pop.setAttribute('role', 'dialog');
+
+        if (popoverState.type === 'project') {
+          const p = findProject(popoverState.projectId);
+          const audio = p ? getProjectAudioSummary(p) : null;
+          if (!p || !audio) {
+            popoverState = null;
+            return;
+          }
+          pop.setAttribute('aria-label', `${p.name} 正在发声的网页`);
+          const head = document.createElement('div');
+          head.className = 'popover-header';
+          head.innerHTML = `
+            <div class="popover-title">
+              <span>${p.name}</span>
+              <span class="popover-subtitle">${audio.allMuted ? '网页已静音' : '网页正在播放声音'}</span>
+            </div>
+          `;
+          if (audio.unmutedCount > 1) {
+            const muteAll = document.createElement('button');
+            muteAll.type = 'button';
+            muteAll.className = 'popover-action-link';
+            muteAll.textContent = '全部静音';
+            muteAll.addEventListener('click', () => muteProjectWebTabs(p.id, true));
+            head.appendChild(muteAll);
+          }
+          pop.appendChild(head);
+
+          const list = document.createElement('div');
+          list.className = 'popover-list';
+          for (const t of audio.tabs) {
+            list.appendChild(renderAudioRow(p, t, false));
+          }
+          pop.appendChild(list);
+          root.appendChild(pop);
+          positionPopover(pop, anchor, false);
+        } else if (popoverState.type === 'summary') {
+          const entries = getAllAudibleEntries();
+          if (entries.length === 0) {
+            popoverState = null;
+            return;
+          }
+          const hiddenIds = getOffscreenAudibleProjectIds();
+          const anyUnmuted = entries.some((e) => e.tabs.some((t) => !t.muted));
+          pop.setAttribute('aria-label', '所有正在发声的网页');
+          const head = document.createElement('div');
+          head.className = 'popover-header';
+          head.innerHTML = `
+            <div class="popover-title">
+              <span>正在发声的网页</span>
+              <span class="popover-subtitle">按项目分组</span>
+            </div>
+          `;
+          if (anyUnmuted) {
+            const muteAll = document.createElement('button');
+            muteAll.type = 'button';
+            muteAll.className = 'popover-action-link';
+            muteAll.textContent = '全部静音';
+            muteAll.addEventListener('click', muteAllProjects);
+            head.appendChild(muteAll);
+          }
+          pop.appendChild(head);
+
+          const list = document.createElement('div');
+          list.className = 'popover-list';
+          for (const { project, tabs } of entries) {
+            const gh = document.createElement('div');
+            gh.className = 'popover-group-heading';
+            gh.innerHTML = `
+              <span>${project.name}${project.kind === 'remote' ? ' · 远程' : ''}</span>
+              ${hiddenIds.has(project.id) ? '<span class="popover-group-tag">已滚出可视区</span>' : ''}
+            `;
+            list.appendChild(gh);
+            for (const t of tabs) {
+              list.appendChild(renderAudioRow(project, t, false));
+            }
+          }
+          pop.appendChild(list);
+          root.appendChild(pop);
+          positionPopover(pop, anchor, true);
+        } else if (popoverState.type === 'overflow') {
+          const p = findProject(popoverState.projectId);
+          if (!p) return;
+          const groupTabs = p.tabs.filter((t) => !t.detached && (!p.splitEnabled || (t.group ?? 0) === popoverState.group));
+          const detachedTabs = popoverState.group === 0 ? p.tabs.filter((t) => t.detached) : [];
+          pop.setAttribute('aria-label', '全部标签');
+          const head = document.createElement('div');
+          head.className = 'popover-header';
+          head.innerHTML = `<div class="popover-title"><span>全部标签</span><span class="popover-subtitle">${groupTabs.length + detachedTabs.length} 个</span></div>`;
+          pop.appendChild(head);
+
+          const list = document.createElement('div');
+          list.className = 'popover-list';
+          for (const t of groupTabs) {
+            list.appendChild(renderAudioRow(p, t, true));
+          }
+          if (detachedTabs.length > 0) {
+            const dh = document.createElement('div');
+            dh.className = 'detached-heading';
+            dh.textContent = '独立窗口';
+            list.appendChild(dh);
+            for (const t of detachedTabs) {
+              list.appendChild(renderAudioRow(p, t, false));
+            }
+          }
+          pop.appendChild(list);
+          root.appendChild(pop);
+          positionPopover(pop, anchor, true);
+        }
+      }
+
+      if (contextMenuState) {
+        const menu = document.createElement('div');
+        menu.className = 'context-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', contextMenuState.kind === 'tab' ? '标签右键菜单' : '项目右键菜单');
+
+        if (contextMenuState.kind === 'tab') {
+          const p = findProject(contextMenuState.projectId);
+          const tab = findTab(contextMenuState.projectId, contextMenuState.tabId);
+          if (!p || !tab) return;
+
+          const items = [];
+          if (tab.type === 'browser') {
+            items.push({
+              icon: tab.muted ? ICONS.speakerOn(13) : ICONS.speakerMuted(13),
+              label: tab.muted ? '取消静音标签页' : '静音标签页',
+              action: () => toggleTabMute(p.id, tab.id)
+            });
+            items.push({ sep: true });
+          }
+          if (tab.type !== 'home') {
+            items.push({
+              icon: ICONS.pin(13),
+              label: tab.pinned ? '取消固定标签页' : '固定标签页',
+              action: () => togglePinTab(p.id, tab.id)
+            });
+          }
+          if (tab.type === 'browser') {
+            items.push({
+              icon: ICONS.windowOut(13),
+              label: tab.detached ? '收回主窗口' : '分离到独立窗口',
+              action: () => toggleDetachTab(p.id, tab.id)
+            });
+          }
+          if (!tab.pinned && tab.type !== 'home') {
+            items.push({ sep: true });
+            items.push({
+              icon: ICONS.close(12),
+              label: '关闭标签页',
+              action: () => closeTab(p.id, tab.id)
+            });
+          }
+          appendMenuItems(menu, items);
+        } else {
+          const p = findProject(contextMenuState.projectId);
+          if (!p) return;
+          const audio = getProjectAudioSummary(p);
+          const hasUnmuted = Boolean(audio && audio.unmutedCount > 0);
+          const hasAnyAudible = Boolean(audio && audio.total > 0);
+
+          const items = [
+            {
+              icon: ICONS.projects(13),
+              label: `切换到「${p.name}」`,
+              action: () => activateProject(p.id, true)
+            },
+            { sep: true },
+            {
+              icon: hasUnmuted ? ICONS.speakerMuted(13) : ICONS.speakerOn(13),
+              label: hasAnyAudible && !hasUnmuted ? '取消静音此项目的网页' : '静音此项目的网页',
+              disabled: !hasAnyAudible,
+              disabledReason: !hasAnyAudible ? '当前无正在发声的网页' : null,
+              action: () => muteProjectWebTabs(p.id, hasUnmuted)
+            }
+          ];
+          appendMenuItems(menu, items);
+        }
+
+        root.appendChild(menu);
+        const mw = menu.offsetWidth || 210;
+        const mh = menu.offsetHeight || 140;
+        const x = Math.max(8, Math.min(contextMenuState.x, window.innerWidth - mw - 8));
+        const y = Math.max(8, Math.min(contextMenuState.y, window.innerHeight - mh - 8));
+        menu.style.left = `${x}px`;
+        menu.style.top = `${y}px`;
+      }
+    }
+
+    function appendMenuItems(menu, items) {
+      for (const item of items) {
+        if (item.sep) {
+          const sep = document.createElement('div');
+          sep.className = 'context-menu-separator';
+          sep.setAttribute('role', 'separator');
+          menu.appendChild(sep);
+          continue;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'context-menu-item';
+        btn.setAttribute('role', 'menuitem');
+        if (item.disabled) btn.disabled = true;
+        btn.innerHTML = `
+          ${item.icon || ''}
+          <span class="context-menu-label">
+            <span>${item.label}</span>
+            ${item.disabledReason ? `<span class="context-menu-disabled-reason">${item.disabledReason}</span>` : ''}
+          </span>
+        `;
+        btn.addEventListener('click', () => {
+          closeFloating(false);
+          item.action();
+        });
+        menu.appendChild(btn);
+      }
+    }
+
+    /* ====== 事件绑定 ====== */
+    document.querySelectorAll('.proto-scenarios .proto-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchScenario(btn.dataset.scenario));
+    });
+
+    document.getElementById('sim-stop-btn').addEventListener('click', () => {
+      const entries = getAllAudibleEntries();
+      const firstEntry = entries.find((e) => e.tabs.some((t) => t.playing));
+      if (!firstEntry) {
+        showToast('当前没有正在播放的网页，可先切到其他场景');
+        return;
+      }
+      const tab = firstEntry.tabs.find((t) => t.playing);
+      stopTabWithDebounce(firstEntry.project.id, tab.id);
+    });
+
+    document.getElementById('sim-blip-btn').addEventListener('click', () => {
+      showToast('收到 0.4 秒极短提示音，已按防闪烁规则忽略（不显示喇叭）');
+    });
+
+    document.getElementById('status-tts-btn').addEventListener('click', () => {
+      showToast('这是底栏「Studio 朗读」按钮，用于朗读文本，与网页标签声音无关');
+    });
+
+    document.getElementById('project-scroll').addEventListener('wheel', (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        e.currentTarget.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    document.getElementById('project-scroll').addEventListener('scroll', updateOffscreenIndicator, { passive: true });
+    window.addEventListener('resize', () => {
+      updateOffscreenIndicator();
+      if (popoverState || contextMenuState) renderFloating();
+    });
+
+    document.addEventListener('mousedown', (e) => {
+      if (!popoverState && !contextMenuState) return;
+      const inFloating = e.target.closest('#floating-root');
+      const inTrigger = popoverState?.anchorEl && popoverState.anchorEl.contains(e.target);
+      if (!inFloating && !inTrigger) closeFloating(false);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && (popoverState || contextMenuState)) {
+        e.preventDefault();
+        closeFloating(true);
+      }
+    });
+
+    // 首次渲染
+    render();
+  </script>
+</body>
+</html>

@@ -553,6 +553,7 @@ describe('workspace-open-controller', () => {
       sidebarVisible: false,
       sidebarWidth: 420,
       leftSessionsExpanded: true,
+      delegatedTasksCollapsed: false,
       leftSessionsHeight: 275,
       independentSessions: { '["/workspace/picked",null,"task"]': 123 },
       sessionPins: { '["/workspace/picked",null,"example"]': 100 },

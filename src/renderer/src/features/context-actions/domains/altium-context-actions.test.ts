@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
+import { createConversationRuntimeForWorkspace } from '../../agent-conversations/view-model'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../../../stores/agent-store'
 import type { CommandContext } from '../context-target'
 import { parseMessageParts, withMessageParts } from '@shared/message-parts'
@@ -31,6 +33,13 @@ const withPart: CommandContext = {
 }
 const blank: CommandContext = { source: 'context-menu', target: drawing }
 
+beforeEach(() => {
+  const workspace = { kind: 'local' as const, path: drawing.workspaceKey }
+  useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+  useAgentStore
+    .getState()
+    .createConversation({ runtime: createConversationRuntimeForWorkspace(workspace) })
+})
 afterEach(() => vi.restoreAllMocks())
 
 describe('altium context actions', () => {
@@ -48,23 +57,20 @@ describe('altium context actions', () => {
     const send = command('altium.sendComponentToConversation')
     expect(send.visible?.(withPart)).toBe(true)
     expect(send.visible?.(blank)).toBe(false)
-    expect(send.contextLabel?.(withPart)).toBe('发送 U3 到当前会话')
+    expect(send.contextLabel?.(withPart)).toBe('发送 U3 到会话')
     expect(command('altium.sendDrawingToConversation').visible?.(blank)).toBe(true)
     expect(altiumMenuContributions.every((item) => item.targetKinds[0] === 'altium-drawing')).toBe(
       true,
     )
   })
 
-  it('mounts the drawing and quotes the part into the composer without sending', () => {
-    const store = useAgentStore.getState()
-    const addMountedResource = vi.spyOn(store, 'addMountedResource').mockImplementation(() => {})
-    const setInput = vi.spyOn(store, 'setInput').mockImplementation(() => {})
-    command('altium.sendComponentToConversation').action(withPart)
-    expect(addMountedResource.mock.calls[0]?.[0]).toMatchObject({
-      id: 'file:/air-app/生产/LCD.PcbDoc',
-      kind: 'file',
-    })
-    expect(setInput.mock.calls[0]?.[0]).toContain('LCD.PcbDoc 里的 U3')
+  it('sends the drawing once while keeping the pinned copy', async () => {
+    const id = useAgentStore.getState().activeConversationId
+    await command('altium.sendDrawingToConversation').action(blank)
+    await command('altium.mountToConversation').action(blank)
+    const chat = useAgentStore.getState().conversations[id]
+    expect(chat.mountedResources[0].ref.path).toBe(drawing.filePath)
+    expect(parseMessageParts(chat.input).refs[0].ref.path).toBe(drawing.filePath)
   })
 
   it('adds the part to the question and keeps pasted attachments intact', () => {
@@ -78,7 +84,7 @@ describe('altium context actions', () => {
       command('altium.sendComponentToConversation').action(withPart)
       const draft = parseMessageParts(useAgentStore.getState().conversations[id].input)
       expect(draft.files).toEqual(files)
-      expect(draft.body).toMatch(/^检查\nLCD\.PcbDoc 里的 U3/)
+      expect(draft.body).toMatch(/^\[引用1: LCD\.PcbDoc\]检查\nLCD\.PcbDoc 里的 U3/)
     } finally {
       store.setInput(previous, id)
     }

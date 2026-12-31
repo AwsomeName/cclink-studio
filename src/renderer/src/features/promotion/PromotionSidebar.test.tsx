@@ -139,6 +139,10 @@ beforeEach(() => {
   }
   topics.mockReset().mockResolvedValue(reply(snapshotPlan()))
   vi.stubGlobal('cclinkStudio', {
+    companyWorkspace: {
+      onChanged: () => () => {},
+      listDashboards: vi.fn(async () => ({ success: true, data: [] })),
+    },
     promotionTopics: {
       command: topics,
       onChanged: (fn: typeof topicChanged) => {

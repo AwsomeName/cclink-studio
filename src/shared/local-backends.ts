@@ -66,6 +66,8 @@ export type LocalBackendConfig = z.infer<typeof backendConfig>
 export type LocalBackendDraft = z.infer<typeof backendDraft>
 export type StartSpec = LocalBackendDraft['start']
 export type BackendDetection = {
+  kind?: 'frontend' | 'backend'
+  frontendBuild?: boolean
   draft: LocalBackendDraft
   sources: string[]
   ports: number[]
@@ -102,3 +104,22 @@ export type BackendItem = LocalBackendConfig & {
   address?: string
 }
 export type BackendLine = { stream: 'out' | 'err'; at?: number; text: string }
+
+/** 同一产品的进程互相独立。等待每项停止操作结束后，一次报告全部失败项。 */
+export async function stopProductServices<T extends Pick<LocalBackendConfig, 'name'>>(
+  services: T[],
+  stop: (service: T) => Promise<unknown>,
+) {
+  const results = await Promise.allSettled(services.map(async (item) => stop(item)))
+  const failures = results.flatMap((r, index) =>
+    r.status === 'rejected'
+      ? [
+          services[index].name +
+            '（' +
+            (r.reason instanceof Error ? r.reason.message : String(r.reason)) +
+            '）',
+        ]
+      : [],
+  )
+  if (failures.length) throw Error('停止失败 · ' + failures.join('、'))
+}

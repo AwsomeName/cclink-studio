@@ -56,7 +56,12 @@ it('edits atoms, restores the selection, groups IME, and shares native history o
         }),
       )
     await act(async () => {
-      edit.setSelectionRange(1, 1)
+      edit.focus()
+      edit.setSelectionRange(2, 2)
+      document.getSelection()!.collapse(node.firstChild!.firstChild!, 1)
+      node.blur()
+      document.getSelection()!.removeAllRanges()
+      expect(edit.selectionStart).toBe(1)
       edit.insertReference({
         kind: 'file-range',
         label: '段落',

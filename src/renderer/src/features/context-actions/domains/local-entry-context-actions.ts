@@ -1,4 +1,4 @@
-import { attachLocalEntry } from './tab-conversation-actions'
+import { localResourceActions } from './tab-conversation-actions'
 import { isMacPackagePath, packageOpenError } from '@shared/local-open'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Command } from '../../../stores/command-store'
@@ -84,6 +84,26 @@ export async function checkLocalEntry(target: LocalEntryTarget) {
   }
 }
 
+const fileActions = localResourceActions(
+  'local-entry',
+  '文件',
+  'localEntry',
+  'local-entry.attach',
+  'localEntry.attach',
+  (ctx) => {
+    const { path, workspaceKey, name } = requireLocalEntry(ctx)
+    return {
+      id: 'file:' + path,
+      label: name,
+      detail: path,
+      kind: 'file',
+      ref: { type: 'file', path, workspaceKey },
+    }
+  },
+  undefined,
+  (context) => isFile(context) && canOpen(context) && !!localEntry(context)?.inCurrentProject,
+)
+
 export function createLocalEntryContextCommands(): Command[] {
   return [
     {
@@ -136,15 +156,7 @@ export function createLocalEntryContextCommands(): Command[] {
         return window.cclinkStudio.fs.revealLocalPath(target.path)
       },
     },
-    {
-      id: 'localEntry.attach',
-      label: '添加到 Agent 上下文',
-      contextOnly: true,
-      category: '文件',
-      visible: (context) =>
-        isFile(context) && canOpen(context) && !!localEntry(context)?.inCurrentProject,
-      action: (context) => attachLocalEntry(requireLocalEntry(context).path),
-    },
+    ...fileActions.commands,
     {
       id: 'localEntry.copyPath',
       shortcut: '⌥⌘C',
@@ -196,13 +208,7 @@ export const localEntryMenuContributions: MenuContribution[] = [
     commandId: 'localEntry.reveal',
     icon: '↗',
   },
-  {
-    id: 'local-entry.attach',
-    targetKinds: ['local-entry'],
-    group: '30-send',
-    order: 10,
-    commandId: 'localEntry.attach',
-  },
+  ...fileActions.contributions,
   {
     id: 'local-entry.copy-path',
     targetKinds: ['local-entry'],

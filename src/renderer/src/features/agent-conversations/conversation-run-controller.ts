@@ -31,6 +31,7 @@ import { useAgentStore, type AgentConversationState } from '../../stores/agent-s
 import {
   buildAgentSendPayload,
   splitInlineReferences,
+  messageResources,
   referenceLimit,
   legacyLimit,
   isMessageFile,
@@ -288,7 +289,9 @@ export function createConversationRunController({
     if (textOnly && inline.resources.length)
       return { status: 'failed', error: '调研回合只接受文本资料' }
     const files = conversation.mountedResources.filter(isMessageFile)
-    const productNodes = conversation.mountedResources.filter((r) => r.kind === 'product-node')
+    const productNodes = [...conversation.mountedResources, ...inline.resources].filter(
+      (r) => r.kind === 'product-node',
+    )
     const project = conversation.runtime.workspaceRef
     if (
       productNodes.length &&
@@ -300,7 +303,7 @@ export function createConversationRunController({
     const hasAttachments = images.length || files.length || productNodes.length
     if (
       (files.length || productNodes.length) &&
-      conversation.mountedResources.length > MAX_CONTEXT_RESOURCES
+      messageResources(conversation.mountedResources).length > MAX_CONTEXT_RESOURCES
     )
       return {
         status: 'failed',
@@ -654,7 +657,7 @@ export function createConversationRunController({
         inline.message,
         {
           ...sendSnapshot,
-          mountedResources: [...draft.mountedResources, ...inline.resources],
+          mountedResources: messageResources([...draft.mountedResources, ...inline.resources]),
           pendingImages: images,
         },
         runId,

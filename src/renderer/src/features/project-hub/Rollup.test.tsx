@@ -333,3 +333,41 @@ it('retries failed status reads and saves both files before every write', async 
     Reflect.deleteProperty(window, 'cclinkStudio')
   }
 })
+
+it('attributes fallback to the correct report even if a later result used the preferred slot', () => {
+  const branches = [3, 1, 2, 6, 4, 5].map((number) => ({
+    projectId: 'p' + number,
+    result: 'accepted',
+    executions: [
+      {
+        number,
+        date: day,
+        engine: { slot: number === 3 ? 'codex' : 'agy', ms: 20 },
+        attempts:
+          number === 3
+            ? [
+                { slot: 'agy', outcome: 'skipped', reason: '未就绪' },
+                { slot: 'codex', outcome: 'used' },
+              ]
+            : [{ slot: 'agy', outcome: 'used' }],
+      },
+    ],
+  }))
+  const ui = mount({
+    state: {
+      run: run({
+        branches,
+        trigger: 'replay',
+        engine: { slot: 'agy' },
+        step: '已写入核对后的内容',
+      }),
+    },
+    last,
+  })
+  expect(ui.div.querySelector('.ru-strip')?.textContent).toContain(
+    '第 3 份汇报回退到本机 Codex，其余 5 份使用本机 agy',
+  )
+  expect(ui.div.querySelector('.ru-sources')?.textContent).toContain('本机 agy 未就绪')
+  expect(ui.div.querySelector('.ru-strip')?.textContent).not.toContain('未就绪')
+  ui.unmount()
+})

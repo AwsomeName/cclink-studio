@@ -1,4 +1,4 @@
-// Real Electron: 「添加到会话」from the Markdown editor embedded in 项目管理 → 项目.
+// Real Electron: 「发送到会话」from the Markdown editor embedded in 项目管理 → 项目.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/editor-selection-host-smoke.mjs
 import { selectCapability } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
@@ -80,8 +80,8 @@ try {
   await composer.waitFor()
   await step('浮条：多行表格挂到右侧当前会话', async () => {
     await selectCells()
-    await bar.getByRole('button', { name: /添加到会话/ }).click()
-    await toast('已添加到会话').waitFor()
+    await bar.getByRole('button', { name: /发送到会话/ }).click()
+    await toast('已放入输入框').waitFor()
     await chips.first().waitFor()
     assert.equal(await chips.count(), 1)
     await shot('1-toolbar')
@@ -89,7 +89,7 @@ try {
   await step('右键：重复选区只提示、不重复挂载', async () => {
     await selectCells()
     await editor.locator('table tbody td').first().click({ button: 'right' })
-    await page.getByRole('menuitem', { name: /添加到会话/ }).click()
+    await page.getByRole('menuitem', { name: /发送到会话/ }).click()
     await toast('这段内容已在输入框中').waitFor()
     assert.equal(await chips.count(), 1)
     await shot('2-context-menu')

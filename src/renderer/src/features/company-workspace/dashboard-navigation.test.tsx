@@ -442,6 +442,8 @@ async function dashboardWithHome() {
     },
     onPageMetaChanged: () => () => {},
     onViewStateChanged: () => () => {},
+    onAudioTabsChanged: () => () => {},
+    listAudioTabs: async () => [],
   })
   await act(async () => root.render(<WindowHarness />))
   const navigateInOwner = (url: string) =>

@@ -246,9 +246,11 @@ async function inspect(session, revision, updated) {
   )
   const sidebar = session.page.locator('.hub-sidebar')
   const sideClick = (name) => sidebar.getByRole('button', { name, exact: true }).click()
-  await sideClick('全部折叠')
-  assert.equal(await sidebar.locator('.hub-tree button[aria-expanded=true]').count(), 0)
-  await sideClick('研发管理')
+  const management = sidebar.getByRole('button', { name: '研发管理', exact: true })
+  await management.click()
+  assert.equal(await management.getAttribute('aria-expanded'), 'false')
+  await management.click()
+  assert.equal(await management.getAttribute('aria-expanded'), 'true')
   await click('浏览文件')
   const tree = sidebar.getByRole('tree')
   assert.equal(await sidebar.getByLabel('当前研发项目').inputValue(), 'sync')
@@ -269,7 +271,7 @@ async function inspect(session, revision, updated) {
   assert.equal(await session.app.evaluate(() => globalThis.requests.length), requestsBeforeRefresh)
   await tree.locator('[aria-selected=true]').getByText(report.split('/').at(-1)).waitFor()
   await citation.waitFor()
-  await sideClick('搜索')
+  await selectCapability(session.page, '搜索')
   if (!updated) {
     await sideClick('status.json')
     await sideClick('当前项目')
@@ -283,7 +285,6 @@ async function inspect(session, revision, updated) {
   await sidebar.getByPlaceholder('搜索文件名和正文').fill(updated ? '测试组已撤回' : '测试组已发布')
   await sidebar.locator('.search-panel-results button').filter({ hasText: report }).click()
   await hub.locator('.hub-preview mark').waitFor()
-  await sideClick('搜索')
   await click('项目看板')
   assert.ok(
     JSON.parse(await context.locator('pre').innerText()).记录.some((x) => x.文件 === report),
@@ -324,7 +325,7 @@ async function inspect(session, revision, updated) {
   await click('项目看板')
   await click('所属产品 · ' + product)
   assert.deepEqual(await cards.allTextContents(), [updated ? 'new' : 'desk', '同步服务'])
-  await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+  await selectCapability(session.page, '默认能力')
   await sidebar.getByText('研发计划', { exact: true }).click()
   assert.deepEqual(await hub.locator('.hub-record b').allTextContents(), ['P0 · 跨端同步'])
   assert.equal(await hub.locator('.hub-change').count(), 0)
@@ -383,8 +384,6 @@ try {
       }
       const before = await client.app.evaluate(() => globalThis.requests.length)
       const time = await hub.locator('footer time').innerText()
-      await button('刷新项目').click()
-      await ready.waitFor()
       await selectCapability(client.page, '文件')
       await button('刷新文件树').click()
       await ready.waitFor()
@@ -407,7 +406,7 @@ try {
       globalThis.fixture = null
     })
     const hub = client.page.locator('.project-hub')
-    await client.page.locator('.hub-tools button[aria-label="同步"]').click()
+    await selectCapability(client.page, '同步')
     await hub.getByText(/查看离线原因/).waitFor()
     const calls = await client.app.evaluate(() => globalThis.requests.length)
     await hub.getByRole('button', { name: '刷新', exact: true }).click()

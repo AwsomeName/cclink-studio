@@ -1,11 +1,11 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import type { LocalInput } from '@shared/ipc/local-backends'
+import type { LocalRequest, LocalSnapshot } from '@shared/ipc/local-backends'
 import type { BackendItem } from '@shared/local-backends'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 
-type View = { items: BackendItem[]; error?: string }
+type View = { items: BackendItem[]; products?: LocalSnapshot['products']; error?: string }
 const empty: View = { items: [] }
 const projection = create<{ root?: string; generation?: number; view: View }>(() => ({
   view: empty,
@@ -14,7 +14,7 @@ function active(root: string, generation: number) {
   const { activeWorkspaceRef: ref, generation: g } = useWorkspaceStore.getState()
   return g === generation && ref.kind === 'local' && ref.path === root
 }
-export async function request(root: string, input: LocalInput) {
+export async function request(root: string, input: LocalRequest) {
   const generation = useWorkspaceStore.getState().generation
   const result = await window.cclinkStudio.localBackends.workspace(root, input)
   if (!active(root, generation)) throw Error('项目已切换')
@@ -44,7 +44,8 @@ export function useBackendNotices() {
       window.cclinkStudio.localBackends?.onChanged(({ root, notice }) => {
         if (notice)
           useToastStore.getState().show(notice, notice.includes('失败') ? 'error' : 'info')
-        void refresh(root)
+        const { view, root: viewer } = projection.getState()
+        void refresh(viewer && view.products?.some((l) => l.path === root) ? viewer : root)
       }),
     [],
   )

@@ -1,7 +1,8 @@
 import { unwrapRemoteIpcErrorMessage } from '../../shared/agent-error'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
+import { rebaseLocalPath } from '../workspace/relocate-project-snapshot'
 import type { AgentRuntimeRunRecord, AgentRuntimeRunStatus } from '../../shared/agent-protocol'
 
 const SCHEMA_VERSION = 1
@@ -296,6 +297,47 @@ export class AgentRuntimeStateStore {
     this.assertLoaded()
     const record = this.sessions.get(conversationId)
     return record ? structuredClone(record) : null
+  }
+
+  /** Other local paths still recorded for conversations that belong to the project at `path`. */
+  foreignWorkspaces(ids: readonly string[], path: string): Map<string, string[]> {
+    this.assertLoaded()
+    const wanted = new Set(ids)
+    const found = new Map<string, Set<string>>()
+    for (const { conversationId: id, workspaceKey: key } of [
+      ...this.runs.values(),
+      ...this.sessions.values(),
+    ]) {
+      if (!key || key === path || !isAbsolute(key) || !wanted.has(id)) continue
+      // A bound worktree has its own registration. Never fall back to the main directory.
+      if (this.worktreeConversations.has(id) || this.getActiveRun(id)) continue
+      found.set(id, (found.get(id) ?? new Set()).add(key))
+    }
+    return new Map([...found].map(([id, keys]) => [id, [...keys]]))
+  }
+
+  /** The caller has verified that the project moved from one of `from` to `path`. */
+  relocate(
+    ids: readonly string[],
+    from: ReadonlySet<string>,
+    path: string,
+  ): { moved: string[]; saved: Promise<void> } {
+    const moved = [...this.foreignWorkspaces(ids, path)]
+      .filter(([, keys]) => keys.some((key) => from.has(key)))
+      .map(([id]) => id)
+    if (!moved.length) return { moved, saved: Promise.resolve() }
+    const targets = new Set(moved)
+    for (const run of this.runs.values())
+      if (targets.has(run.conversationId) && run.workspaceKey && from.has(run.workspaceKey))
+        run.workspaceKey = path
+    for (const id of moved) {
+      const session = this.sessions.get(id)
+      if (!session?.workspaceKey || !from.has(session.workspaceKey)) continue
+      if (session.boardPath)
+        session.boardPath = rebaseLocalPath(session.boardPath, session.workspaceKey, path)
+      session.workspaceKey = path
+    }
+    return { moved, saved: this.persist() }
   }
 
   worktreeIds(): readonly string[] {
