@@ -226,7 +226,9 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     join(app.getPath('userData'), 'agent-runtime', 'state.json'),
   )
   await runtime.agentRuntimeStateStore.load()
-  console.log('[CCLink Studio] Agent run 状态账本已初始化')
+  if (runtime.agentRuntimeStateStore.recoveryError)
+    runtime.capabilities.unavailable('agent-backend', runtime.agentRuntimeStateStore.recoveryError)
+  else console.log('[CCLink Studio] Agent run 状态账本已初始化')
 
   // 保留既有 Skill 安装路径，启动时只校验随应用分发的技能包。
   try {
@@ -289,7 +291,7 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   )
   runtime.workspaceStateService.setProjectConversationsListener(async (path, ids) => {
     const state = runtime.agentRuntimeStateStore
-    if (!state) return
+    if (!state || state.recoveryError) return
     await relocateProjectSessions(
       state,
       runtime.agentBridge,
@@ -431,7 +433,10 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   console.log('[CCLink Studio] 用量统计服务已初始化')
 }
 
-export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
+export async function shutdownStateServices(
+  runtime: CclinkStudioRuntimeState,
+  stopAgentStep = runShutdownStep,
+): Promise<void> {
   runtime.mediaProjectIpcUnsubscribe?.()
   runtime.mediaProjectIpcUnsubscribe = null
   await runShutdownStep('CclinkAgentHostService', () => runtime.cclinkAgentHostService?.shutdown())
@@ -439,8 +444,8 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('ProxyCoreService', async () => {
     await getProxyCoreService()?.stop()
   })
-  await runShutdownStep('Reminders', () => runtime.scheduledTaskService?.stopReminders?.())
-  await runShutdownStep('ScheduledTaskService', () => runtime.scheduledTaskService?.flush())
+  await stopAgentStep('Reminders', () => runtime.scheduledTaskService?.stopReminders?.())
+  await stopAgentStep('ScheduledTaskService', () => runtime.scheduledTaskService?.flush())
   await runShutdownStep('MediaProjectService', () => runtime.mediaProjectService?.flush())
   await runShutdownStep('MediaAssetService', () => runtime.mediaAssetService?.flush())
   await runShutdownStep('VideoGenerationService', () => runtime.videoGenerationService?.flush())
@@ -451,7 +456,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   )
   await runShutdownStep('WorkspaceStateService', () => runtime.workspaceStateService?.flush())
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
-  await runShutdownStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
+  await stopAgentStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
   runtime.personalizationService = null
   runtime.workspaceStateService?.setSettingsWorkspaceReadyListener(undefined)
   runtime.workspaceStateService?.setBriefChangeListener(undefined)
@@ -826,7 +831,8 @@ export async function bootstrapMainProcessServices(
       )
     },
     bridge: () => runtime.agentBridge,
-    state: () => runtime.agentRuntimeStateStore,
+    state: () =>
+      runtime.agentRuntimeStateStore?.recoveryError ? null : runtime.agentRuntimeStateStore,
     issueAccess: issueMachineAccess,
     getWindow: () => runtime.mainWindow,
   })
@@ -1581,7 +1587,6 @@ export async function bootstrapMainProcessServices(
   activateBot()
   runtime.workTaskCleanup = async () => {
     offBot()
-    await supervisor.stop()
     await stopWorkTask()
   }
 
@@ -2156,6 +2161,7 @@ export async function bootstrapMainProcessServices(
 
 export async function shutdownMainProcessServices(
   runtime: CclinkStudioRuntimeState,
+  stopAgentStep = runShutdownStep,
 ): Promise<void> {
   await runShutdownStep('DailyReport', () => runtime.dailyReportService?.close())
   runtime.dailyReportService = null
@@ -2170,6 +2176,9 @@ export async function shutdownMainProcessServices(
     await runtime.customCapabilities?.views.dispose()
     runtime.customCapabilities = null
   })
+  // Startup rollback can reach here before agent-runtime has been registered as started.
+  if (runtime.botSupervisor)
+    await stopAgentStep('BotSupervisor', () => runtime.botSupervisor?.stop())
   await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
   runtime.workTaskCleanup = null
   runtime.botSupervisor = null

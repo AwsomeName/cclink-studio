@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -805,9 +805,24 @@ describe('AgentBridge main-process Claude session trust', () => {
       await vi.waitFor(() => expect(firstBridge.isBusy('conversation-1')).toBe(false))
       await firstBridge.destroy()
 
+      // One unverified binding must neither resume nor disable its healthy sibling.
+      const snapshot = JSON.parse(await readFile(filePath, 'utf8'))
+      snapshot.sessions.push({
+        ...snapshot.sessions[0],
+        conversationId: 'unverified',
+        runtimeBindingKey: undefined,
+      })
+      await writeFile(filePath, JSON.stringify(snapshot))
       const restartedStore = new AgentRuntimeStateStore(filePath)
       await restartedStore.load()
       const restartedBridge = createBridge(restartedStore)
+      await expect(
+        restartedBridge.sendMessage('untrusted', 'unverified', {
+          workspaceRef: { kind: 'global' },
+          sessionId: 'persisted-session',
+          sessionCompatibilityFingerprint: fingerprint,
+        }),
+      ).rejects.toThrow('Runtime Session')
       await expect(
         restartedBridge.sendMessage('wrong workspace', 'conversation-1', {
           runId: 'wrong-workspace-run',

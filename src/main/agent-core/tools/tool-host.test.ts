@@ -26,6 +26,7 @@ import type { CloudService } from '../../cloud-services/service'
 import {
   MAX_MCP_BATCH_REQUESTS,
   MAX_MCP_REQUEST_BYTES,
+  CANCEL_TOOL_DRAIN_LIMIT_MS,
   McpToolHost,
   type ToolConfirmationInput,
 } from './tool-host'
@@ -885,6 +886,43 @@ describe('McpToolHost tool session context', () => {
     expect(cancellationSettled).toBe(true)
     expect(response.result.isError).toBe(true)
     expect(response.result.content[0]?.text).toContain('run 已取消')
+  })
+
+  it('stops waiting for a signal-ignorant tool once the drain limit passes', async () => {
+    const execute = vi.fn(() => new Promise<never>(() => {}))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    host = new McpToolHost({
+      needsConfirmation: () => false,
+      requestConfirmation: vi.fn(async () => true),
+    })
+    host.registerModule(createModule(execute))
+    const port = await host.start()
+    const token = host.createToolSession({
+      conversationId: 'conversation-1',
+      workspaceKey: '/workspace/a',
+      agentRunId: 'run-1',
+    })
+    void callMcp(port, token, 'tools/call', {
+      name: 'test_write',
+      arguments: { value: 1 },
+    }).catch(() => undefined)
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+
+    vi.useFakeTimers()
+    try {
+      let settled = false
+      const cancellation = host.cancelToolSession(token).then(() => {
+        settled = true
+      })
+      await vi.advanceTimersByTimeAsync(CANCEL_TOOL_DRAIN_LIMIT_MS - 1)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await cancellation
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('未在限时内收尾'), { pending: 1 })
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
   })
 
   it('enforces a module runtime policy even when global auto mode allows the tool', async () => {

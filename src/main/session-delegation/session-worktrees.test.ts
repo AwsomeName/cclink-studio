@@ -1225,3 +1225,47 @@ test('rechecks a newly busy session after the locked decision and rejects anothe
   expect(state.hasWorktree(id)).toBe(true)
   expect(git(root, 'rev-parse', tree.branch)).toBe(tree.base)
 })
+
+test('fences main-directory fallback and deletion while runtime markers are unverifiable', async ({
+  repo,
+}) => {
+  repo.enableDeletion()
+  const { id, tree } = await repo.create()
+  const file = join(repo.data, 'state.json')
+  const original = readFileSync(file)
+  writeFileSync(file, '{"schemaVersion":2}')
+  repo.deleted.add(id)
+  const { state, registry } = await repo.restart()
+  await expect(registry.resolve(sourceId, repo.root)).rejects.toThrow('账本')
+  await expect(registry.resolve(id, repo.home)).rejects.toThrow('账本')
+  await expect(registry.conversationDeleted(repo.root, repo.owner, id)).rejects.toThrow('账本')
+  expect(repo.removeResumptions).not.toHaveBeenCalled()
+  expect(repo.read(id).state).toBe('ready')
+  expect(existsSync(tree.path)).toBe(true)
+  expect(readFileSync(file, 'utf8')).toBe('{"schemaVersion":2}')
+  writeFileSync(file, original)
+  await state.load()
+  await expect(registry.resolve(id, repo.home)).rejects.toThrow('当前项目不符')
+  expect(await registry.resolve(id, repo.root)).toMatchObject({ kind: 'bound', cwd: tree.path })
+})
+
+test('a registration alone can verify the project but cannot authorize Git cleanup after a ledger reset', async ({
+  repo,
+}) => {
+  repo.enableDeletion()
+  const { id, tree } = await repo.create()
+  const sibling = 'agent-2-other'
+  await repo.registry.inherit(id, sibling, repo.root)
+  rmSync(repo.file(sibling))
+  const file = join(repo.data, 'state.json')
+  writeFileSync(file, '{')
+  const { registry, state } = await repo.restart()
+  expect(state.hasWorktree(id)).toBe(false)
+  expect(state.recoveryWarning).toContain('备份')
+  await expect(registry.resolve(id, repo.home)).rejects.toThrow('当前项目不符')
+  expect(await registry.resolve(id, repo.root)).toMatchObject({ kind: 'bound', cwd: tree.path })
+  repo.deleted.add(id)
+  await registry.conversationDeleted(repo.root, repo.owner, id)
+  expect(existsSync(tree.path)).toBe(true)
+  expect(git(repo.root, 'rev-parse', tree.branch)).toBe(tree.base)
+})

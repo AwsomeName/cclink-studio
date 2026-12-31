@@ -34,8 +34,8 @@
 
 截图（测试数据）：[项目首页](company-home-v1/company-home.png) · [客户与售后](company-home-v1/company-customers.png) · [推广](company-home-v1/company-promote.png)。
 
-## 已知限制
+## 已知限制与后续变化
 
-- 客户记录需要手动录入；保存在公司项目 `.cclink-studio/company-workspace/company.sqlite`，与业务数据同处，不上传、不进诊断。Studio 不会自动把 `.cclink-studio` 加入 `.gitignore`：如果公司项目本身是 Git 仓库，提交前需排除该目录（公司账目同样如此）。
+- 客户记录需要手动录入，保存在公司项目的 `.cclink-studio/company-workspace/company.sqlite`。启用[项目同步](../features/project-sync-product-design.md)后，客户记录可随公司记录副本同步。当前版本在「我的公司 → 关联设置」按选择更新仓库的 `.gitignore`，已跟踪的文件仍受 Git 管理。提交前请核对[公司数据的 Git 隔离设置](../features/company-workspace-product-design.md#首页与-git-隔离)。
 - 网站账号登录状态在打开页面时检查一次，与设置页相同；之后需点击刷新。
-- 首页与“公司经营”标签都显示首页内容；页面内还保留一行页面导航，与左侧“公司经营”重复。
+- 上述步骤和截图记录 v1 布局。当前已绑定的公司类型空间在左侧显示「固定产品入口」和公司导航，首页的「固定产品与托管服务」位于经营摘要之前。

@@ -1,4 +1,5 @@
 import { mountPageView } from '../workbench/native-overlay'
+import type { BrowserNavigateOptions } from './navigation-options'
 import { BrowserAudioActivity } from './browser-audio-activity'
 import { BrowserNightMode } from './browser-night-mode'
 import { keepViewRendering } from './browser-view-rendering'
@@ -4179,8 +4180,16 @@ export class BrowserManager {
 
   // ─────────────────────── 导航 ───────────────────────
 
-  /** 导航到指定 URL */
-  async navigate(tabId: string, url: string): Promise<void> {
+  /**
+   * 导航到指定 URL。Agent 传入 options：取消时立即结束等待；到时限后，已打开但仍在加载
+   * 附属资源的页面返回 'loading' 供继续操作，始终没打开的页面停止加载并报错。
+   */
+  async navigate(
+    tabId: string,
+    url: string,
+    options?: BrowserNavigateOptions,
+  ): Promise<'loading' | undefined> {
+    options?.signal?.throwIfAborted()
     const entry = this.views.get(tabId)
     if (!entry) throw new Error(`浏览器视图尚未就绪: ${tabId}`)
     if (url !== 'about:blank') entry.agentBlankDraftId = undefined
@@ -4188,13 +4197,18 @@ export class BrowserManager {
     const request = (entry.navigationRequest = (entry.navigationRequest ?? 0) + 1)
     await assertBrowserUrlAccess(url, entry.workspaceKey)
     if (entry.navigationRequest !== request) return
+    options?.signal?.throwIfAborted()
     if (this.views.get(tabId) !== entry) throw new Error('导航目标已关闭或已切换')
     if (!entry.boundsReceived) this.prepareFirstLoad(entry)
     entry.pendingUrl = url
     entry.url = url
     try {
-      await entry.view.webContents.loadURL(url)
+      if (!options) await entry.view.webContents.loadURL(url)
+      else return await this.loadWithin(tabId, entry, url, request, options)
     } catch (error) {
+      options?.signal?.throwIfAborted()
+      // 超时停止会使本次请求失效，必须先上抛，不能误当成被新导航取代。
+      if (error instanceof NavigationTimeoutError) throw error
       if (entry.navigationRequest !== request) return
       // Chromium 会在重定向、页面自行替换导航或更新的用户导航抢占当前请求时，
       // 以 ERR_ABORTED 拒绝旧 loadURL Promise。它表示旧请求被取消，不等于最终页面加载失败；
@@ -4208,6 +4222,64 @@ export class BrowserManager {
       }
       throw error
     }
+  }
+
+  private async loadWithin(
+    tabId: string,
+    entry: ViewEntry,
+    url: string,
+    request: number,
+    { signal, timeoutMs }: BrowserNavigateOptions,
+  ): Promise<'loading' | undefined> {
+    const wc = entry.view.webContents
+    let committed = false
+    const onCommit = () => (committed = true)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
+    wc.on('did-navigate', onCommit)
+    try {
+      const outcome = await Promise.race([
+        wc.loadURL(url).then(() => 'loaded' as const),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), timeoutMs)
+        }),
+        new Promise<'aborted'>((resolve) => {
+          onAbort = () => resolve('aborted')
+          signal?.addEventListener('abort', onAbort, { once: true })
+        }),
+      ])
+      if (outcome === 'loaded') return
+      // 已打开的页面留给用户，只停掉仍属于本次请求、尚未打开的导航。
+      if (!committed && this.views.get(tabId) === entry && entry.navigationRequest === request)
+        this.stopNavigation(tabId, entry)
+      signal?.throwIfAborted()
+      if (committed) return 'loading'
+      throw new NavigationTimeoutError(
+        `网页在 ${Math.round(timeoutMs / 1000)} 秒内没有打开，已停止加载: ${url}`,
+      )
+    } finally {
+      clearTimeout(timer)
+      if (onAbort) signal?.removeEventListener('abort', onAbort)
+      if (!wc.isDestroyed()) wc.removeListener('did-navigate', onCommit)
+    }
+  }
+
+  private stopNavigation(tabId: string, entry: ViewEntry): void {
+    const wc = entry.view.webContents
+    entry.navigationRequest = (entry.navigationRequest ?? 0) + 1
+    entry.pendingHistoryDirection = null
+    wc.stop()
+    entry.pendingUrl = entry.url = wc.getURL() || 'about:blank'
+    if (entry.url === 'about:blank' && entry.history.length === 1) entry.history = [entry.url]
+    this.sendToOwner(entry, browserIpcEvents.urlChanged, {
+      tabId,
+      workspaceKey: entry.workspaceKey,
+      projectOwner: entry.projectOwner,
+      url: entry.url,
+      history: entry.history,
+      historyIndex: entry.historyIndex,
+    })
+    this.setEntryLoading(tabId, entry, false)
   }
 
   private pageTarget(sender: WebContents, tabId: string) {
@@ -4243,20 +4315,7 @@ export class BrowserManager {
   ): Promise<boolean> {
     const { entry, wc, parent, url, valid } = this.pageTarget(sender, tabId)
     if (action === 'stop') {
-      entry.navigationRequest = (entry.navigationRequest ?? 0) + 1
-      entry.pendingHistoryDirection = null
-      wc.stop()
-      entry.pendingUrl = entry.url = wc.getURL() || 'about:blank'
-      if (entry.url === 'about:blank' && entry.history.length === 1) entry.history = [entry.url]
-      this.sendToOwner(entry, browserIpcEvents.urlChanged, {
-        tabId,
-        workspaceKey: entry.workspaceKey,
-        projectOwner: entry.projectOwner,
-        url: entry.url,
-        history: entry.history,
-        historyIndex: entry.historyIndex,
-      })
-      this.setEntryLoading(tabId, entry, false)
+      this.stopNavigation(tabId, entry)
       const task = this.taskRuntime?.getActiveTaskForTab(tabId)
       if (task?.status === 'running')
         this.taskRuntime?.pauseForTakeover(task.id, '用户停止加载网页')
@@ -4696,6 +4755,8 @@ function passivePageUrl(raw: string): string | null {
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+
+class NavigationTimeoutError extends Error {}
 
 function isNavigationAborted(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false

@@ -304,6 +304,7 @@ export class SessionWorktreeRegistry {
   }
 
   async resolve(id: string, workspaceKey: string): Promise<Resolution> {
+    this.state.assertLoaded()
     await this.load()
     let binding: SessionWorktreeBinding | undefined
     try {
@@ -330,6 +331,8 @@ export class SessionWorktreeRegistry {
   }
 
   private async serial<T>(root: string, task: () => Promise<T>) {
+    // Even a valid registration cannot exclude a missing sibling without the ledger.
+    this.state.assertLoaded()
     await this.load()
     return withFeatureLock('session-worktrees:' + root, async () => {
       try {
@@ -592,7 +595,10 @@ export class SessionWorktreeRegistry {
     idle: () => boolean,
   ) {
     const { tree, projectRoot } = binding
-    if (!tree || this.shared(binding) || !idle()) return
+    // After a ledger reset, a ready file can prove its own project, but
+    // cannot prove that the checkout has no other users with lost registrations.
+    if (!tree || !this.state.hasWorktree(binding.conversationId) || this.shared(binding) || !idle())
+      return
     try {
       await this.checkTree(projectRoot, tree)
     } catch {

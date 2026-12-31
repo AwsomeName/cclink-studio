@@ -1279,6 +1279,48 @@ describe('BrowserManager popup adoption', () => {
     })
   })
 
+  describe('Agent navigation on a page that never stops loading', () => {
+    const url = 'https://lightning.ai/pricing'
+    const hang = async () => {
+      const { manager, source } = await createSource()
+      const stop = vi.fn()
+      Object.assign(source, { stop, removeListener: vi.fn() })
+      source.loadURL.mockImplementationOnce(() => new Promise<never>(() => {}))
+      return { manager, source, stop }
+    }
+    const loading = (source: ReturnType<typeof electronMocks.makeWebContents>) =>
+      vi.waitFor(() => expect(source.loadURL).toHaveBeenLastCalledWith(url))
+
+    it('ends the wait at once when the run is stopped', async () => {
+      const { manager, source, stop } = await hang()
+      const run = new AbortController()
+      const result = manager.navigate('source-tab', url, { signal: run.signal, timeoutMs: 30_000 })
+      const rejected = expect(result).rejects.toMatchObject({ name: 'AbortError' })
+      await loading(source)
+      run.abort()
+      await rejected
+      expect(stop).toHaveBeenCalledOnce()
+    })
+
+    it('returns an opened page as still loading and leaves it running', async () => {
+      const { manager, source, stop } = await hang()
+      const result = manager.navigate('source-tab', url, { timeoutMs: 50 })
+      await loading(source)
+      source.currentUrl = url
+      source.emit('did-navigate', {}, url, 200, 'OK')
+      await expect(result).resolves.toBe('loading')
+      expect(stop).not.toHaveBeenCalled()
+    })
+
+    it('stops and reports a page that never opened', async () => {
+      const { manager, stop } = await hang()
+      await expect(manager.navigate('source-tab', url, { timeoutMs: 50 })).rejects.toThrow(
+        '没有打开',
+      )
+      expect(stop).toHaveBeenCalledOnce()
+    })
+  })
+
   it('does not report navigation success when the target view is missing', async () => {
     const { manager } = await createSource()
 

@@ -1,12 +1,17 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, rename, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, describe, expect, it } from 'vitest'
+import * as fs from 'node:fs/promises'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
+
+vi.mock(import('node:fs/promises'), async (original) => ({ ...(await original()) }))
 
 const temporaryDirectories: string[] = []
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(
     temporaryDirectories
       .splice(0)
@@ -265,4 +270,306 @@ it('publishes marker changes only after successful persistence', async () => {
   }
   await store.clearConversation(id)
   expect(JSON.parse(await readFile(file, 'utf8')).worktreeConversations).toEqual([id])
+})
+
+describe('runtime ledger recovery', () => {
+  const conversationId = 'agent-1-chat'
+  const next = { conversationId, workspaceKey: '/project', runId: 'next' }
+  const run = {
+    ...next,
+    runId: 'old',
+    status: 'running',
+    startedAt: 1,
+    updatedAt: 1,
+    completedAt: null,
+    contextReset: true,
+  }
+  const session = {
+    conversationId,
+    sessionId: 'native',
+    workspaceKey: '/project',
+    compatibilityFingerprint: 'a'.repeat(64),
+    runtimeBindingKey: 'codex',
+    updatedAt: 1,
+  }
+  const snapshot = {
+    schemaVersion: 1,
+    runs: [run],
+    sessions: [session],
+    worktreeConversations: [conversationId],
+  }
+  const original = JSON.stringify(snapshot, null, 4) + '\n'
+
+  async function seed(bytes: string | Buffer) {
+    const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
+    temporaryDirectories.push(directory)
+    const file = join(directory, 'state.json')
+    await writeFile(file, bytes)
+    return { file, store: new AgentRuntimeStateStore(file) }
+  }
+
+  async function checkBlocked(store: AgentRuntimeStateStore, file: string, bytes: string | Buffer) {
+    await expect(store.beginRun(next)).rejects.toThrow('账本')
+    expect(() => store.getSession(conversationId)).toThrow('账本')
+    expect(() => store.setWorktree(conversationId, false)).toThrow('账本')
+    expect(() => store.rememberSession(session)).toThrow('账本')
+    await expect(store.clearConversation(conversationId)).rejects.toThrow('账本')
+    expect(store.latestRunId(conversationId)).toBeUndefined()
+    expect(store.contextProjection(conversationId)).toEqual({})
+    await store.flush()
+    expect(await readFile(file)).toEqual(Buffer.from(bytes))
+  }
+
+  async function retry(store: AgentRuntimeStateStore, file: string) {
+    await store.load()
+    expect(store.recoveryError).toBeUndefined()
+    expect(store.getRun(conversationId, 'old')).toMatchObject({
+      status: 'failed',
+      errorCode: 'runtime_owner_lost',
+    })
+    await store.beginRun(next)
+    await store.finishRun(conversationId, 'next', 'succeeded')
+    const bytes = await readFile(file)
+    const restarted = new AgentRuntimeStateStore(file)
+    await restarted.load()
+    expect(restarted.getSession(conversationId)).toEqual(session)
+    expect(restarted.hasWorktree(conversationId)).toBe(true)
+    expect(restarted.hasContextReset(conversationId)).toBe(true)
+    expect(restarted.getRun(conversationId, 'old')?.errorCode).toBe('runtime_owner_lost')
+    expect(restarted.getRun(conversationId, 'next')?.status).toBe('succeeded')
+    expect(await readFile(file)).toEqual(bytes)
+  }
+
+  it.each(['EIO', 'EACCES', 'ENOENT'])(
+    'protects a file already observed before readFile fails with %s',
+    async (code) => {
+      const { store, file } = await seed(original)
+      vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(Error('read'), { code }))
+      await store.load()
+      await checkBlocked(store, file, original)
+      expect(store.recoveryError).toContain(code)
+      await retry(store, file)
+    },
+  )
+
+  const backupPath = (file: string, bytes: string | Buffer) =>
+    file + '.corrupt-' + createHash('sha256').update(bytes).digest('hex')
+
+  it('does not replace a future ledger or interpret it as damaged v1 data', async () => {
+    const bytes = JSON.stringify({ ...snapshot, schemaVersion: 2 })
+    const { store, file } = await seed(bytes)
+    await store.load()
+    await checkBlocked(store, file, bytes)
+    expect(store.recoveryError).toContain('版本')
+    expect(await fs.readdir(dirname(file))).toEqual(['state.json'])
+    await writeFile(file, original)
+    await retry(store, file)
+  })
+
+  it('accepts old v1 records and ignores extra protocol fields, including projected boundaries', async () => {
+    const roleRef = { roleId: 'default-assistant', version: 1 }
+    const selection = {
+      id: 'agent:connection:example',
+      provider: 'anthropic',
+      generation: 'v1',
+      model: 'model',
+      effort: 'default',
+    }
+    const { store, file } = await seed(
+      JSON.stringify({
+        schemaVersion: 1,
+        extra: 1,
+        runs: [
+          {
+            ...run,
+            contextReset: undefined,
+            contextBoundary: { sessionId: 'forged' },
+            configurationReceipt: {
+              conversationId,
+              runId: 'old',
+              roleRef,
+              configurationRevision: 1,
+              configurationFingerprint: null,
+              runtimeSessionMode: 'new',
+              skills: [],
+            },
+          },
+          {
+            ...run,
+            runId: 'board',
+            status: 'failed',
+            completedAt: 2,
+            boardDesign: true,
+            permissionMode: 'auto',
+            startRejected: true,
+            contextEstablished: true,
+          },
+        ],
+        sessions: [
+          {
+            ...session,
+            runtimeBindingKey: 'claude-code',
+            profileRef: { profileId: 'default-assistant', version: 1 },
+            conversationConfiguration: { schemaVersion: 1, roleRef, revision: 1, updatedAt: 1 },
+            selection: { ...selection, extra: true },
+            branchPoints: [{ runId: 'branch', nativeId: 'point', extra: true }],
+          },
+          { ...session, conversationId: 'board', boardDesign: true, boardPath: '/project/board' },
+        ],
+      }),
+    )
+    await store.load()
+    expect(store.getSession(conversationId)).toMatchObject({
+      selection,
+      branchPoints: [{ nativeId: 'point' }],
+    })
+    expect(store.getSession('board')?.boardPath).toBe('/project/board')
+    expect(store.getRun(conversationId, 'old')?.contextBoundary?.sessionId).toBe('native')
+    expect(store.getRun(conversationId, 'board')?.contextEstablished).toBe(true)
+    expect(await fs.readdir(dirname(file))).toEqual(['state.json'])
+    expect(await readFile(file, 'utf8')).not.toContain('contextBoundary')
+    expect(store.recoveryWarning).toBeUndefined()
+  })
+
+  it.each([
+    ['missing sessions', { sessions: undefined }, false],
+    ['one invalid run', { runs: [run, {}] }, true],
+    ['duplicate run', { runs: [run, run] }, false],
+    ['two active runs', { runs: [run, { ...run, runId: 'other' }] }, false],
+    ['invalid reset', { runs: [{ ...run, contextReset: 'yes' }] }, false],
+    ['one invalid session', { sessions: [session, null] }, true],
+    ['invalid selection', { sessions: [{ ...session, selection: {} }] }, false],
+    ['ambiguous session', { sessions: [session, session] }, false],
+    [
+      'missing runtime binding',
+      { sessions: [{ ...session, runtimeBindingKey: undefined }] },
+      false,
+    ],
+    ['one invalid marker', { worktreeConversations: [conversationId, 1] }, true],
+  ] as const)('backs up the exact bytes and isolates %s', async (_, changes, keep) => {
+    const source = { ...snapshot, ...changes }
+    const other = { ...session, conversationId: 'other', sessionId: 'still-trusted' }
+    const bytes =
+      JSON.stringify(
+        {
+          ...source,
+          sessions: source.sessions && [...source.sessions, other],
+        },
+        null,
+        4,
+      ) + '\r\n'
+    const { store, file } = await seed(bytes)
+    await store.load()
+    expect(store.recoveryError).toBeUndefined()
+    const backup = backupPath(file, bytes)
+    expect(store.recoveryWarning).toContain(backup)
+    expect(await readFile(backup)).toEqual(Buffer.from(bytes))
+    expect((await stat(backup)).mode & 0o777).toBe(0o600)
+    if (source.sessions) expect(store.getSession('other')).toEqual(other)
+    expect(store.getSession(conversationId)).toEqual(keep ? session : null)
+    expect(store.hasWorktree(conversationId)).toBe(true)
+    await store.beginRun(next)
+    const restarted = new AgentRuntimeStateStore(file)
+    await restarted.load()
+    expect(restarted.getSession(conversationId)).toEqual(keep ? session : null)
+    expect(restarted.getRun(conversationId, 'next')?.errorCode).toBe('runtime_owner_lost')
+    expect(await fs.readdir(dirname(file))).toHaveLength(2)
+  })
+
+  it.each([original.slice(0, -5), Buffer.from([0xff, 0x00, 0x7b])])(
+    'backs up unreadable JSON once and immediately allows a fresh run',
+    async (bytes) => {
+      const { store, file } = await seed(bytes)
+      await store.load()
+      const backup = backupPath(file, bytes)
+      expect(store.getSession(conversationId)).toBeNull()
+      expect(store.hasWorktree(conversationId)).toBe(false)
+      expect(await readFile(backup)).toEqual(Buffer.from(bytes))
+      const ino = (await stat(backup)).ino
+      await store.beginRun(next)
+      for (let i = 0; i < 2; i++) {
+        const restarted = new AgentRuntimeStateStore(file)
+        await restarted.load()
+        expect(restarted.getRun(conversationId, 'next')?.errorCode).toBe('runtime_owner_lost')
+        expect((await stat(backup)).ino).toBe(ino)
+        expect(await fs.readdir(dirname(file))).toHaveLength(2)
+      }
+    },
+  )
+
+  it('leaves partial data intact when backup creation fails and retries on the same store', async () => {
+    const bytes = JSON.stringify({ ...snapshot, sessions: [session, null] })
+    const { store, file } = await seed(bytes)
+    vi.spyOn(fs, 'open').mockRejectedValueOnce(Object.assign(Error('denied'), { code: 'EACCES' }))
+    await store.load()
+    await checkBlocked(store, file, bytes)
+    expect(store.recoveryError).toContain('备份失败（EACCES）')
+    expect(await fs.readdir(dirname(file))).toEqual(['state.json'])
+    await retry(store, file)
+    expect(await readFile(backupPath(file, bytes), 'utf8')).toBe(bytes)
+  })
+
+  it('never overwrites a conflicting backup or the original and retries after correction', async () => {
+    const bytes = '{broken'
+    const { store, file } = await seed(bytes)
+    const backup = backupPath(file, bytes)
+    await writeFile(backup, 'other', { mode: 0o600 })
+    await store.load()
+    await checkBlocked(store, file, bytes)
+    expect(store.recoveryError).toContain('备份')
+    expect(await readFile(backup, 'utf8')).toBe('other')
+    await rm(backup)
+    await store.load()
+    await store.beginRun(next)
+    expect(await readFile(backup, 'utf8')).toBe(bytes)
+  })
+
+  it('reuses the verified backup after interrupted replacement', async () => {
+    const bytes = JSON.stringify({ ...snapshot, sessions: [session, null] })
+    const { store, file } = await seed(bytes)
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(Error('full'), { code: 'ENOSPC' }))
+    await store.load()
+    await checkBlocked(store, file, bytes)
+    const backup = backupPath(file, bytes)
+    const ino = (await stat(backup)).ino
+    const restarted = new AgentRuntimeStateStore(file)
+    await retry(restarted, file)
+    expect((await stat(backup)).ino).toBe(ino)
+    expect(await fs.readdir(dirname(file))).toHaveLength(2)
+  })
+
+  it.each(['source', 'backup'])(
+    'refuses replacement if the %s changes before rename',
+    async (target) => {
+      const bytes = '{"broken":'
+      const { store, file } = await seed(bytes)
+      const backup = backupPath(file, bytes)
+      const originalOpen = fs.open
+      vi.spyOn(fs, 'open').mockImplementation(async (path, flags, mode) => {
+        const handle = await originalOpen(path, flags, mode)
+        if (String(path).startsWith(file + '.') && !String(path).includes('.corrupt-'))
+          await writeFile(target === 'source' ? file : backup, 'changed')
+        return handle
+      })
+      await store.load()
+      await checkBlocked(store, file, target === 'source' ? 'changed' : bytes)
+    },
+  )
+
+  it.each(['EACCES', 'ENOSPC'])(
+    'does not publish or cache a failed orphan repair (%s)',
+    async (code) => {
+      const { store, file } = await seed(original)
+      const failure = Object.assign(Error('repair'), { code })
+      const write =
+        code === 'EACCES'
+          ? vi.spyOn(fs, 'open').mockRejectedValueOnce(failure)
+          : vi.spyOn(fs, 'rename').mockRejectedValueOnce(failure)
+      await Promise.all([store.load(), store.load()])
+      expect(write).toHaveBeenCalledOnce()
+      await checkBlocked(store, file, original)
+      expect(store.recoveryError).toContain(code)
+      await retry(store, file)
+    },
+  )
 })

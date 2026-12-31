@@ -58,9 +58,10 @@ try {
   )
   const launcher = join(session.home, 'launch.cjs')
   // Substitute a private macOS pasteboard for the two fixed clipboard scripts.
+  // Finder publishes file reference URLs, not path URLs.
   const boardScript = `$.NSPasteboard.pasteboardWithUniqueName
  const entries=$.NSMutableArray.alloc.init
- ${files.map((f) => 'entries.addObject($.NSURL.fileURLWithPath(' + JSON.stringify(f) + '))').join('\n')}
+ ${files.map((f) => 'entries.addObject($.NSURL.fileURLWithPath(' + JSON.stringify(f) + ').fileReferenceURL)').join('\n')}
  board.writeObjects(entries)`
   const shim = `
  const cp=require('node:child_process')

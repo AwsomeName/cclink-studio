@@ -1204,6 +1204,125 @@ it('redacts unknown errors and preserves the AI retry prefix', async () => {
   }
 })
 
+function mixedProjects(badFirst = true) {
+  const root = folder()
+  const dir = join(root, 'daily-reporting')
+  const file = join(dir, 'projects.json')
+  const other = { ...ref, path: '/other', workspaceId: '/other' }
+  const otherConfig = { ...config, projectId: 'other' }
+  const bad = {
+    ref,
+    config,
+    owned: true,
+    attempts: -1,
+    pending: { date: '2026-12-28', runId: 'old-run', session: 'old-session' },
+  }
+  const good = { ref: other, config: otherConfig, owned: true, nextRetryAt: 1 }
+  const original = JSON.stringify(badFirst ? [bad, good] : [good, bad], null, 2) + '\n'
+  mkdirSync(dir)
+  writeFileSync(file, original)
+  const execute = vi.fn<Execute>(async (target, job) =>
+    job.action === 'run'
+      ? { status: '已汇报' }
+      : { config: target.path === ref.path ? config : otherConfig },
+  )
+  const create = () =>
+    new ProjectDailyReportService(
+      root,
+      () => [ref, other],
+      execute,
+      () => {},
+    )
+  const backups = () =>
+    readdirSync(dir)
+      .filter((name) => name.startsWith('projects.json.corrupt-'))
+      .map((name) => join(dir, name))
+  return { file, original, other, otherConfig, execute, create, backups }
+}
+
+it.each([true, false])(
+  'preserves the original before another binding saves (bad first=%s)',
+  async (badFirst) => {
+    const { file, original, other, otherConfig, create, backups } = mixedProjects(badFirst)
+    const svc = create()
+    const rows = await svc.command({ action: 'list' })
+    expect(rows.map((row) => row.ref)).toEqual([other])
+    await svc.command({ action: 'bind', ref: other, config: otherConfig })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject([
+      { ref: other, owned: true, day: expect.any(String) },
+    ])
+    expect(backups()).toHaveLength(1)
+    expect(rows.warning).toContain(backups()[0])
+    expect(readFileSync(backups()[0], 'utf8')).toBe(original)
+    await svc.close()
+  },
+)
+
+it('backs up once across restarts, catches up only valid projects and never replays a rebound session', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-29T12:00:00'))
+  const { original, other, execute, create, backups } = mixedProjects()
+  for (let i = 0; i < 3; i++) {
+    const svc = create()
+    await svc.close()
+    vi.setSystemTime(Date.now() + 1000)
+  }
+  const svc = create()
+  await svc.catchUp()
+  expect(execute.mock.calls.map(([target, job]) => [target, job.action])).toEqual([
+    [other, 'read'],
+    [other, 'run'],
+  ])
+  expect(backups()).toHaveLength(1)
+  expect(readFileSync(backups()[0], 'utf8')).toBe(original)
+  expect(await svc.command({ action: 'bind', ref, config })).toMatchObject([{ ref, owned: true }])
+  await svc.catchUp()
+  await svc.close()
+  const restarted = create()
+  await restarted.catchUp()
+  const runs = () =>
+    execute.mock.calls.filter(([target, job]) => target.path === ref.path && job.action === 'run')
+  expect(runs()).toHaveLength(0)
+  nextDay()
+  await Promise.all([restarted.catchUp(), restarted.catchUp()])
+  await restarted.catchUp()
+  expect(runs()).toHaveLength(1)
+  expect(runs()[0][1].runId).not.toBe('old-run')
+  expect(runs()[0][3]).toBeUndefined()
+  expect(backups()).toHaveLength(1)
+  await restarted.close()
+})
+
+it('blocks manual and scheduled writes when the backup path holds incomplete data', async () => {
+  const { file, original, other, otherConfig, execute, create, backups } = mixedProjects()
+  await create().close()
+  const [backup] = backups()
+  writeFileSync(backup, 'incomplete')
+  const svc = create()
+  await expect(svc.command({ action: 'bind', ref: other, config: otherConfig })).rejects.toThrow(
+    '备份',
+  )
+  expect((await svc.command({ action: 'list' })).warning).toContain(file)
+  expect(await svc.flow.readSchedule()).toBeNull()
+  expect(svc.flow.nextWakeAt!()).toBeUndefined()
+  await svc.catchUp()
+  svc.flow.onWake!(Date.now())
+  await svc.close()
+  expect(execute).not.toHaveBeenCalled()
+  expect(readFileSync(file, 'utf8')).toBe(original)
+  expect(readFileSync(backup, 'utf8')).toBe('incomplete')
+})
+
+it('does not replace the original if the backup is truncated after loading', async () => {
+  const { file, original, execute, create, backups } = mixedProjects()
+  const svc = create()
+  writeFileSync(backups()[0], 'truncated')
+  await expect(svc.catchUp()).rejects.toThrow('备份')
+  expect(readFileSync(file, 'utf8')).toBe(original)
+  expect(execute).not.toHaveBeenCalled()
+  await svc.close()
+})
+
 it('quarantines broken records and preserves invalid JSON before writing', async () => {
   const root = folder(),
     dir = join(root, 'daily-reporting'),
@@ -1227,9 +1346,12 @@ it('quarantines broken records and preserves invalid JSON before writing', async
   expect(rows.warning).toContain('异常记录')
   writeFileSync(file, '{bad')
   const svc = create()
-  expect((await svc.command({ action: 'list' })).warning).toContain('corrupt-')
+  const warning = (await svc.command({ action: 'list' })).warning!
+  expect(warning).toContain('corrupt-')
   await svc.command({ action: 'take', config, ref })
-  const backup = readdirSync(dir).find((x) => x.startsWith('projects.json.corrupt-'))!
+  const backup = readdirSync(dir).find(
+    (x) => x.startsWith('projects.json.corrupt-') && warning.endsWith(x),
+  )!
   expect(readFileSync(join(dir, backup), 'utf8')).toBe('{bad')
 })
 it.each([true, false])(

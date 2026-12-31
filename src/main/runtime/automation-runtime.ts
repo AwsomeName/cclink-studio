@@ -408,13 +408,16 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   }
 }
 
-export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
+export async function shutdownAutomationRuntime(
+  runtime: CclinkStudioRuntimeState,
+  stopAgentStep = runShutdownStep,
+): Promise<void> {
   unregisterBrowserCdpRecoverySmoke(runtime)
   const agyDelegationService = agyDelegationServices.get(runtime)
   agyDelegationServices.delete(runtime)
   await runShutdownStep('AgyDelegationService', () => agyDelegationService?.dispose())
   await runShutdownStep('EditorModule', () => runtime.editorModule?.destroy())
-  await runShutdownStep('SessionOpenCoordinator', async () => {
+  await stopAgentStep('SessionOpenCoordinator', async () => {
     runtime.sessionOpenCoordinator?.dispose()
     await runtime.sessionOpenCoordinator?.records.flush()
   })

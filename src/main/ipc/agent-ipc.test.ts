@@ -152,6 +152,18 @@ describe('registerAgentIpc', () => {
     ).toEqual(run)
   })
 
+  it('returns ledger recovery guidance when sending with a blocked backend', async () => {
+    const recoveryError = 'Agent 账本异常，请恢复备份后重启'
+    registerAgentIpc({
+      ...createDeps(),
+      getAgentBridge: () => null,
+      getAgentRuntimeStateStore: () => ({ recoveryError }),
+    } as never)
+    await expect(
+      mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, 'hello'),
+    ).resolves.toEqual({ success: false, error: recoveryError })
+  })
+
   it('queries the persisted run ledger while the Agent backend is unavailable', () => {
     const deps = createDeps()
     const run = {

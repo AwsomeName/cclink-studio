@@ -16,6 +16,7 @@ import { executePlaywrightAction } from '../../../playwright/playwright-actions'
 import { safeControlUrl } from '../../../playwright/browser-controls'
 import type { BrowserTaskRuntime } from '../../../browser/browser-task-runtime'
 import type { BrowserManager } from '../../../browser/browser-manager'
+import { AGENT_NAVIGATION_TIMEOUT_MS } from '../../../browser/navigation-options'
 import { browserWorkspaceError, classifyBrowserError } from '../../../browser/browser-task-errors'
 import {
   redactBrowserActionUrl,
@@ -1229,6 +1230,7 @@ export class BrowserToolModule implements ToolModule {
         grant ? acquire : undefined,
         grant?.signal,
         imageUpload?.frozenAsset,
+        context?.abortSignal,
       )
       if (actionType !== 'closeTab' || targetId !== tabId) assertCurrent()
       if (switching && activeTask) {
@@ -2100,6 +2102,7 @@ export class BrowserToolModule implements ToolModule {
     reacquire?: () => Promise<void>,
     signal?: AbortSignal,
     frozenUploadAsset?: { sourcePath: string; size?: number; modifiedAt?: number },
+    runSignal?: AbortSignal,
   ): Promise<unknown> {
     if (
       this.browserManager &&
@@ -2141,12 +2144,18 @@ export class BrowserToolModule implements ToolModule {
           if (!url) throw new Error('必须提供目标 URL')
           await beforeDispatch?.()
           onDispatch?.()
-          await this.browserManager.navigate(tabId, url)
+          const state = await this.browserManager.navigate(tabId, url, {
+            signal: signal ?? runSignal,
+            timeoutMs: AGENT_NAVIGATION_TIMEOUT_MS,
+          })
           await this.confirmAutomationBinding(tabId, true, reacquire)
           return {
             tabId,
             url: this.browserManager.getCurrentURL(tabId),
             title: this.browserManager.getTitle(tabId),
+            ...(state === 'loading'
+              ? { loading: true, note: '页面已打开，部分资源仍在加载，可直接读取或操作' }
+              : {}),
           }
         }
         case 'goBack':

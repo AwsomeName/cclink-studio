@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { diagnostic, ReportFailure, withSignal } from './diagnostic'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   binding,
@@ -90,6 +90,7 @@ export class ProjectDailyReportService {
   >()
   private warning?: string
   private storageBlocked = false
+  private partialBackup?: string
   private file: string
   private stop = new AbortController()
   private active = new Set<string>()
@@ -111,16 +112,19 @@ export class ProjectDailyReportService {
 
     this.file = join(dir, 'projects.json')
     try {
-      const rows: unknown = JSON.parse(readFileSync(this.file, 'utf8'))
+      const original = readFileSync(this.file)
+      const rows: unknown = JSON.parse(original.toString('utf8'))
       if (!Array.isArray(rows)) throw new SyntaxError()
+      let damaged = false
       for (const raw of rows) {
         const row = entry.safeParse(raw)
         if (!row.success) {
-          this.warning = '部分每日汇报配置损坏，已跳过异常记录'
+          damaged = true
           continue
         }
         this.entries.set(key(row.data.ref), row.data)
       }
+      if (damaged) this.backupPartial(original)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
       if (e instanceof SyntaxError) {
@@ -137,12 +141,33 @@ export class ProjectDailyReportService {
       this.warning = '每日汇报配置无法读取或备份，请检查文件权限'
     }
   }
+  private backupPartial(source?: Buffer) {
+    // Leave projects.json in place and recheck the same backup before the first replacement.
+    try {
+      const original = source ?? readFileSync(this.file)
+      const backup = this.file + '.corrupt-' + createHash('sha256').update(original).digest('hex')
+      if (this.partialBackup && this.partialBackup !== backup) throw Error('原件已变更')
+      const existing = lstatSync(backup, { throwIfNoEntry: false })
+      if (!existing) {
+        writeFileSync(backup, original, { flag: 'wx', mode: 0o600, flush: true })
+      } else if (!existing.isFile() || !readFileSync(backup).equals(original)) {
+        throw Error('备份与原件不一致')
+      }
+      this.partialBackup = backup
+      this.warning = '部分每日汇报配置损坏，已跳过异常记录，原件已备份至 ' + backup
+    } catch {
+      this.storageBlocked = true
+      this.warning = '每日汇报配置备份失败，已停止写入，原件保留在 ' + this.file
+    }
+  }
   private save(row: Entry, notify = true) {
+    if (this.partialBackup && !this.storageBlocked) this.backupPartial()
     if (this.storageBlocked) throw Error(this.warning)
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
     const next = new Map(this.entries).set(key(row.ref), row)
     writeFileSync(this.file + '.tmp', JSON.stringify([...next.values()]), { mode: 0o600 })
     renameSync(this.file + '.tmp', this.file)
+    this.partialBackup = undefined
     this.entries = next
     if (notify && !this.operations.has(key(row.ref))) this.changed(this.snapshot(row))
   }
@@ -758,13 +783,17 @@ export class ProjectDailyReportService {
       },
     }
   }
+  private scheduledEntries() {
+    return this.storageBlocked ? [] : [...this.entries.values()]
+  }
   catchUp() {
-    for (const row of this.entries.values())
+    const rows = this.scheduledEntries()
+    for (const row of rows)
       if (row.disablePending && (row.nextRetryAt ?? Infinity) <= Date.now())
         void this.syncOff(row).catch(() => {})
     if (!this.sweep)
       this.sweep = Promise.all(
-        [...this.entries.values()]
+        rows
           .filter(
             (x) =>
               x.owned &&
@@ -782,14 +811,14 @@ export class ProjectDailyReportService {
   readonly flow: BuiltInDailyFlow = {
     id: 'project-daily-reporting',
     readSchedule: async () =>
-      [...this.entries.values()].some((x) => x.owned)
+      this.scheduledEntries().some((x) => x.owned)
         ? { time: '00:00', timezone: zone(), catchUp: true }
         : null,
     trigger: async () => {
       void this.catchUp().catch(() => {})
     },
     nextWakeAt: () =>
-      [...this.entries.values()]
+      this.scheduledEntries()
         .filter(
           (x) =>
             (x.owned || x.disablePending) &&
@@ -799,7 +828,7 @@ export class ProjectDailyReportService {
         .flatMap((x) => (x.nextRetryAt ? [x.nextRetryAt] : []))
         .sort((a, b) => a - b)[0],
     onWake: (now) => {
-      for (const row of this.entries.values())
+      for (const row of this.scheduledEntries())
         if (row.disablePending && row.nextRetryAt && row.nextRetryAt <= now)
           void this.syncOff(row).catch(() => {})
         else if (row.owned && row.nextRetryAt && row.nextRetryAt <= now)

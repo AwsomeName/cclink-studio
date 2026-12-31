@@ -4,6 +4,7 @@ import type {
   AgentToolRisk,
 } from '../../shared/ipc/agent'
 import type { CclinkStudioRuntimeState } from './app-runtime'
+import { sanitizeCapabilityReason } from './capability-registry'
 
 const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   browser: { label: '浏览器自动化', description: '读取和操作内嵌浏览器、页面、下载与网络请求。' },
@@ -98,6 +99,10 @@ const CAPABILITY_ORDER: AgentCapabilityStatus['name'][] = [
 export function getAgentCapabilities(runtime: CclinkStudioRuntimeState): AgentCapabilityStatus[] {
   return CAPABILITY_ORDER.map((name) => {
     let snapshot = runtime.capabilities.get(name)
+    if (name === 'agent-backend' && runtime.agentRuntimeStateStore?.recoveryWarning) {
+      const warning = sanitizeCapabilityReason(runtime.agentRuntimeStateStore.recoveryWarning)
+      snapshot = { ...snapshot, reason: [snapshot.reason, warning].filter(Boolean).join(' · ') }
+    }
     if (name === 'android' && snapshot.state !== 'failed') {
       snapshot =
         runtime.activeDeviceManager?.getSource() === 'physical'

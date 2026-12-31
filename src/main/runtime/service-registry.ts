@@ -1,9 +1,11 @@
 import { runShutdownStep } from './shutdown'
 
+type StopReason = 'shutdown' | 'restart' | 'rollback'
+
 export interface RuntimeService {
   name: string
   start?: () => void | Promise<void>
-  stop?: () => void | Promise<void>
+  stop?: (reason?: StopReason) => void | Promise<void>
 }
 
 export type ServiceRegistryState = 'idle' | 'starting' | 'started' | 'stopping'
@@ -40,16 +42,16 @@ export class ServiceRegistry {
     }
   }
 
-  async stopAll(): Promise<void> {
+  async stopAll(reason: StopReason = 'shutdown'): Promise<void> {
     if (this.state === 'idle') return
     if (this.state === 'stopping') return this.transition!
     if (this.state === 'starting') {
       await this.transition?.catch(() => undefined)
-      return this.stopAll()
+      return this.stopAll(reason)
     }
 
     this.state = 'stopping'
-    this.transition = this.performStop()
+    this.transition = this.rollbackStartedServices(reason)
     try {
       await this.transition
     } finally {
@@ -59,7 +61,7 @@ export class ServiceRegistry {
   }
 
   async restartAll(): Promise<void> {
-    await this.stopAll()
+    await this.stopAll('restart')
     await this.startAll()
   }
 
@@ -74,19 +76,15 @@ export class ServiceRegistry {
         await service.start?.()
       } catch (error) {
         console.error(`[CCLink Studio] ${service.name} 启动失败:`, error)
-        await this.rollbackStartedServices()
+        await this.rollbackStartedServices('rollback')
         throw error
       }
     }
   }
 
-  private async performStop(): Promise<void> {
-    await this.rollbackStartedServices()
-  }
-
-  private async rollbackStartedServices(): Promise<void> {
+  private async rollbackStartedServices(reason: StopReason): Promise<void> {
     for (const service of [...this.startedServices].reverse()) {
-      if (service.stop) await runShutdownStep(service.name, service.stop)
+      if (service.stop) await runShutdownStep(service.name, () => service.stop?.(reason))
     }
     this.startedServices.length = 0
   }

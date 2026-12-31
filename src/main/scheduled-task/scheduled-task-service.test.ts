@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
 }))
 
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
-import { ScheduledTaskService } from './scheduled-task-service'
+import { ScheduledTaskService, ScheduledTaskStopWriteError } from './scheduled-task-service'
 import { ScheduledTaskRunStore } from './scheduled-task-run-store'
 import {
   ScheduledTaskAgentRunner,
@@ -22,6 +22,7 @@ import {
 import { ScheduledTaskToolModule } from '../mcp/modules/scheduled-task'
 import type {
   ScheduledTaskAgentRunInput,
+  ScheduledTaskAgentRunResult,
   ScheduledTaskRunExecutor,
 } from './scheduled-task-agent-runner'
 
@@ -1490,6 +1491,143 @@ describe('ScheduledTaskService', () => {
     })
     await service.stopRuntime()
     vi.useRealTimers()
+  })
+
+  it.each([false, true])(
+    'stops the active runner and recovers unfinished runs after ledger writes fail (queued = %s)',
+    async (queueAnother) => {
+      const listeners = new Set<unknown>()
+      const send = vi.fn(async () => {})
+      const abort = vi.fn(async () => ({ accepted: true }))
+      const service = createService()
+      await service.load()
+      const first = await service.save(createInput(true))
+      const second = queueAnother
+        ? await service.save({ ...createInput(false), title: '排队' })
+        : null
+      await service.startRuntime({
+        onRuntimeEvent(listener: unknown) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        sendScheduledTaskMessage: send,
+        abort,
+      } as never)
+      const active = await service.runNow({ workspacePath, taskId: first.task!.definition.id })
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+      const queued = second
+        ? await service.runNow({ workspacePath, taskId: second.task!.definition.id })
+        : null
+      expect(service.getRuntimeStatus()).toMatchObject({
+        queuedCount: queueAnother ? 1 : 0,
+        timerDueAt: expect.any(Number),
+      })
+      expect(listeners.size).toBe(1)
+
+      // Block the atomic temporary write without changing the last durable snapshot.
+      const blocked = join(userDataPath, 'scheduled-tasks', `runs.json.${process.pid}.tmp`)
+      await mkdir(blocked)
+      try {
+        const error = await service.stopRuntime(queueAnother).catch((error: unknown) => error)
+        expect(abort).toHaveBeenCalledWith(active.run!.conversationId, active.run!.id)
+        expect(listeners.size).toBe(0)
+        expect(send).toHaveBeenCalledOnce()
+        expect(service.getRuntimeStatus()).toMatchObject({
+          state: 'stopped',
+          startedAt: null,
+          timerDueAt: null,
+          queuedCount: 0,
+          runningRunId: null,
+          lastError: { code: 'SCHEDULED_TASK_WRITE_FAILED' },
+        })
+        expect(error).toBeInstanceOf(ScheduledTaskStopWriteError)
+        expect((error as AggregateError).errors).toHaveLength(queueAnother ? 3 : 2)
+        await service.stopRuntime()
+        expect(abort).toHaveBeenCalledOnce()
+      } finally {
+        await rm(blocked, { recursive: true })
+      }
+
+      const restarted = createService()
+      await restarted.load()
+      for (const run of [active.run, queued?.run]) {
+        if (!run) continue
+        expect((await restarted.listRuns(workspacePath, run.taskId)).runs).toMatchObject([
+          { id: run.id, status: 'interrupted', error: { code: 'SCHEDULED_TASK_STOPPING' } },
+        ])
+      }
+    },
+  )
+
+  it('waits for the old executor on rebuild and ignores its late output', async () => {
+    let release!: (result: ScheduledTaskAgentRunResult) => void
+    const executor = {
+      run: vi.fn(
+        () =>
+          new Promise<ScheduledTaskAgentRunResult>((resolve) => {
+            release = resolve
+          }),
+      ),
+      cancel: vi.fn(async () => {}),
+    }
+    const service = createService(executor)
+    await service.load()
+    const taskId = (await service.save(createInput(false))).task!.definition.id
+    await service.startRuntime({} as never)
+    const { run } = await service.runNow({ workspacePath, taskId })
+    await vi.waitFor(() => expect(executor.run).toHaveBeenCalledOnce())
+    const stopping = service.stopRuntime(true)
+    expect(service.stopRuntime(true)).toBe(stopping)
+    await vi.waitFor(() => expect(executor.cancel).toHaveBeenCalledOnce())
+    expect(service.getRuntimeStatus().state).toBe('stopping')
+    release({
+      draft: 'late output',
+      artifact: { relativePath: 'late.md', bytes: 11, sha256: 'a'.repeat(64) },
+    })
+    await stopping
+    expect((await service.listRuns(workspacePath, taskId)).runs).toMatchObject([
+      { id: run!.id, status: 'interrupted' },
+    ])
+    await expect(
+      readFile(join(userDataPath, 'scheduled-tasks/drafts', run!.id + '.md')),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const send = vi.fn(async () => {})
+    await service.startRuntime({
+      onRuntimeEvent: () => () => {},
+      sendScheduledTaskMessage: send,
+      abort: vi.fn(async () => ({ accepted: true })),
+    } as never)
+    try {
+      await service.runNow({ workspacePath, taskId })
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+      expect(executor.run).toHaveBeenCalledOnce()
+    } finally {
+      await service.stopRuntime(true)
+    }
+  })
+
+  it('reports executor cancellation and final flush failures together', async () => {
+    const executor = {
+      run: vi.fn(() => new Promise<never>(() => {})),
+      cancel: vi.fn(async () => {
+        throw Error('cancel failed')
+      }),
+    }
+    const service = createService(executor)
+    await service.load()
+    const saved = await service.save(createInput(false))
+    await service.startRuntime({} as never)
+    await service.runNow({ workspacePath, taskId: saved.task!.definition.id })
+    await vi.waitFor(() => expect(executor.run).toHaveBeenCalledOnce())
+    vi.spyOn(service, 'flush').mockRejectedValueOnce(Error('flush failed'))
+    const error = await service.stopRuntime().catch((error: unknown) => error)
+    expect(service.getRuntimeStatus().state).toBe('stopped')
+    expect(error).toBeInstanceOf(AggregateError)
+    expect((error as AggregateError).errors.map((error) => error.cause.message)).toEqual([
+      'cancel failed',
+      'flush failed',
+    ])
   })
 
   it('cancels the active Agent run and persists interrupted on App shutdown', async () => {

@@ -4,6 +4,7 @@ import {
 } from '../../shared/scheduled-task/project-affair-clock'
 import { isActivationRunnable } from '../../shared/scheduled-task/task-activation'
 import type { StopTaskRequest } from '../../shared/background-work'
+import { runShutdownStep } from '../runtime/shutdown'
 import { ReminderStore } from './reminder-store'
 import { StudioNotifications } from './studio-notifications'
 import { DEFAULT_SETTINGS, type AppSettings } from '../../shared/settings-constants'
@@ -112,6 +113,9 @@ interface ScheduledTaskServiceOptions {
   editorSessionState?: ScheduledTaskAgentRunnerOptions['editorSessionState']
 }
 
+// Only persistence failed. The executor is no longer an owner and load() can reconcile the disk.
+export class ScheduledTaskStopWriteError extends AggregateError {}
+
 export class ScheduledTaskService {
   private async cancelExecutor(id: string, strict = false) {
     if (strict) await this.runExecutor?.cancel(id, true)
@@ -128,6 +132,8 @@ export class ScheduledTaskService {
   /** `<runId>.md`: what each run wrote, as written; kept while the run is in the ledger. */
   private readonly draftDirectory: string
   private runExecutor: ScheduledTaskRunExecutor | null
+  private activeExecution?: ReturnType<ScheduledTaskRunExecutor['run']>
+  private stopping?: Promise<void>
   private activationFile: ActivationFile = { schemaVersion: 2, activations: {} }
   private activationLoadError: Error | null = null
   /** A confirmation was carried over to a task's file-based definition and is not on disk yet. */
@@ -281,6 +287,7 @@ export class ScheduledTaskService {
     agentBridge: AgentBridge,
     searchStatus?: () => WebSearchStatus | undefined,
   ): Promise<void> {
+    if (this.stopping) await this.stopping
     if (this.runtimeState === 'ready') return
     if (this.activationLoadError || this.runStoreLoadError) {
       this.runtimeState = 'degraded'
@@ -333,42 +340,87 @@ export class ScheduledTaskService {
     this.lastRuntimeErrorWorkspacePath = null
   }
 
-  async stopRuntime(): Promise<void> {
-    if (this.runtimeState === 'stopped') return
+  stopRuntime(waitForActiveRuns = false): Promise<void> {
+    if (this.stopping) return this.stopping
+    if (this.runtimeState === 'stopped') return Promise.resolve()
     this.runtimeState = 'stopping'
     this.reconciliation = undefined
     this.clearSchedulerTimer()
+    this.stopping = this.finishStop(waitForActiveRuns).finally(() => {
+      this.clearSchedulerTimer()
+      this.currentRunId = null
+      this.activeExecution = undefined
+      this.runExecutor = null
+      this.searchStatus = undefined
+      this.runtimeState = 'stopped'
+      this.runtimeStartedAt = null
+      this.stopping = undefined
+    })
+    return this.stopping
+  }
+
+  private async finishStop(waitForActiveRuns: boolean): Promise<void> {
+    const failures: Error[] = []
+    const activeRunId = this.currentRunId
+    const execution = this.activeExecution
+    // A claim already past the ready check may still append to the queue.
+    await this.mutationQueue
     const timestamp = this.now()
     for (const runId of this.runQueue.splice(0)) {
       const run = this.runStore.get(runId)
       if (!run || run.status !== 'queued') continue
-      await this.updateRun(run, {
-        status: 'cancelled',
-        currentStep: 'App 正在退出，排队运行已取消',
-        finishedAt: timestamp,
-      })
+      await runShutdownStep(
+        `取消排队运行 ${runId}`,
+        async () => {
+          await this.updateRun(run, {
+            status: 'cancelled',
+            currentStep: 'App 正在退出，排队运行已取消',
+            finishedAt: timestamp,
+          })
+        },
+        failures,
+      )
     }
-    if (this.currentRunId) {
-      const activeRunId = this.currentRunId
+    let executorStopped = true
+    if (activeRunId) {
       const run = this.runStore.get(activeRunId)
       if (run && (run.status === 'queued' || run.status === 'running')) {
-        await this.updateRun(run, {
-          status: 'interrupted',
-          currentStep: 'App 退出时运行尚未完成',
-          finishedAt: this.now(),
-          error: {
-            code: 'SCHEDULED_TASK_STOPPING',
-            message: 'App 退出，运行已中断',
-            recovery: '重新打开后手动重试',
+        await runShutdownStep(
+          `中断运行 ${activeRunId}`,
+          async () => {
+            await this.updateRun(run, {
+              status: 'interrupted',
+              currentStep: 'App 退出时运行尚未完成',
+              finishedAt: timestamp,
+              error: {
+                code: 'SCHEDULED_TASK_STOPPING',
+                message: 'App 退出，运行已中断',
+                recovery: '重新打开后手动重试',
+              },
+            })
           },
-        })
+          failures,
+        )
       }
-      await this.cancelExecutor(activeRunId).catch(() => {})
+      executorStopped = await runShutdownStep(
+        `停止执行器 ${activeRunId}`,
+        () => this.cancelExecutor(activeRunId),
+        failures,
+      )
+      if (waitForActiveRuns && execution && executorStopped) await Promise.allSettled([execution])
     }
-    this.currentRunId = null
-    this.runtimeState = 'stopped'
-    this.runtimeStartedAt = null
-    await this.flush()
+    await runShutdownStep('刷新定时任务账本', () => this.flush(), failures)
+    if (failures.length) {
+      const message = '定时任务停止异常：' + failures.map((error) => error.message).join('、')
+      this.lastRuntimeError = {
+        code: executorStopped ? 'SCHEDULED_TASK_WRITE_FAILED' : 'SCHEDULED_TASK_STOPPING',
+        message,
+        recovery: '重新打开后核对运行记录',
+      }
+      this.lastRuntimeErrorWorkspacePath = null
+      if (executorStopped) throw new ScheduledTaskStopWriteError(failures, message)
+      throw new AggregateError(failures, message)
+    }
   }
 
   /** Registers a built-in daily flow (ADR 0029); planned with startup catch-up once ready. */
@@ -1553,7 +1605,7 @@ export class ScheduledTaskService {
       return
     }
     try {
-      const result = await this.runExecutor.run({
+      this.activeExecution = this.runExecutor.run({
         ...(runnable.webSearch && !runnable.webSearch.reason
           ? { webSearch: this.searchAccess(runnable, definition) }
           : {}),
@@ -1562,6 +1614,8 @@ export class ScheduledTaskService {
         definition,
         scheduledFor: run.scheduledFor,
       })
+      const result = await this.activeExecution
+      if (this.runtimeState !== 'ready' || this.currentRunId !== run.id) return
       if (result.draft !== undefined) await this.saveDraft(run.id, result.draft)
       const current = this.runStore.get(run.id)
       if (current?.status === 'running') {
@@ -1579,6 +1633,7 @@ export class ScheduledTaskService {
         })
       }
     } catch (error) {
+      if (this.runtimeState !== 'ready' || this.currentRunId !== run.id) return
       const current = this.runStore.get(run.id)
       if (current?.status === 'running' && error instanceof ScheduledTaskCancelledError) {
         await this.updateRun(current, {
@@ -1601,7 +1656,10 @@ export class ScheduledTaskService {
         })
       }
     } finally {
-      if (this.currentRunId === run.id) this.currentRunId = null
+      if (this.currentRunId === run.id) {
+        this.currentRunId = null
+        this.activeExecution = undefined
+      }
       void this.processQueue()
     }
   }

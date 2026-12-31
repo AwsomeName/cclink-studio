@@ -205,10 +205,18 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       })
       const home = 'https://www.ccopyright.com.cn/'
       await tools.execute(name, { url: home }, context)
-      expect(manager.navigate).toHaveBeenCalledExactlyOnceWith('first', home)
+      expect(manager.navigate).toHaveBeenCalledExactlyOnceWith(
+        'first',
+        home,
+        expect.objectContaining({ timeoutMs: 30_000 }),
+      )
       const next = 'https://user.ccopyright.com.cn/list'
       await tools.execute('browser_navigate', { url: next }, context)
-      expect(manager.navigate).toHaveBeenLastCalledWith('first', next)
+      expect(manager.navigate).toHaveBeenLastCalledWith(
+        'first',
+        next,
+        expect.objectContaining({ timeoutMs: 30_000 }),
+      )
       expect(manager.openWorkspaceTab).toHaveBeenCalledOnce()
       expect(tasks.getActiveTaskForConversation('chat')?.correlation).toMatchObject({
         accountId: 'A',
@@ -230,7 +238,11 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       const other = 'https://www.example.com.evil.net/news'
       await tools.execute(name, { url: other }, context)
       expect(manager.getCurrentURL('first')).toBe(url)
-      expect(manager.navigate).toHaveBeenLastCalledWith('second', other)
+      expect(manager.navigate).toHaveBeenLastCalledWith(
+        'second',
+        other,
+        expect.objectContaining({ timeoutMs: 30_000 }),
+      )
       expect(manager.getViewAccountId('second')).toBeNull()
       expect(manager.getViewProfileId('second')).toBe('separate')
       expect(tasks.getTask(first.id)?.status).toBe('completed')
@@ -265,7 +277,11 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
     page.url.mockReturnValueOnce('about:blank')
     await tools.execute('browser_new_tab', { url }, context)
     expect(page.waitForURL).toHaveBeenCalledOnce()
-    expect(manager.navigate).toHaveBeenCalledExactlyOnceWith('first', url)
+    expect(manager.navigate).toHaveBeenCalledExactlyOnceWith(
+      'first',
+      url,
+      expect.objectContaining({ timeoutMs: 30_000 }),
+    )
   })
 
   it('先打开其他站点再新建目标页时解析目标站点默认登录', async () => {
@@ -296,7 +312,11 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
         { profileId: 'profile', accountId: 'A' },
         false,
       )
-      expect(manager.navigate).toHaveBeenCalledExactlyOnceWith('first', url)
+      expect(manager.navigate).toHaveBeenCalledExactlyOnceWith(
+        'first',
+        url,
+        expect.objectContaining({ timeoutMs: 30_000 }),
+      )
       const task = tasks.getActiveTaskForConversation('chat')!
       expect(task.correlation).toMatchObject({
         profileId: 'profile',
@@ -317,7 +337,11 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       blankDraftId: 'blank',
     })
     expect(manager.closeAgentView).toHaveBeenCalledWith('first')
-    expect(manager.navigate).toHaveBeenCalledExactlyOnceWith('second', url)
+    expect(manager.navigate).toHaveBeenCalledExactlyOnceWith(
+      'second',
+      url,
+      expect.objectContaining({ timeoutMs: 30_000 }),
+    )
     expect(service.cancelDraft).toHaveBeenCalledWith(
       'project',
       'blank',
@@ -359,7 +383,11 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       { profileId: 'profile', draftId: 'D' },
       false,
     )
-    expect(manager.navigate).toHaveBeenCalledExactlyOnceWith('first', url)
+    expect(manager.navigate).toHaveBeenCalledExactlyOnceWith(
+      'first',
+      url,
+      expect.objectContaining({ timeoutMs: 30_000 }),
+    )
   })
   it('多账号无默认时使用用户的选择', async () => {
     const { tools, manager, service } = setup(choice)

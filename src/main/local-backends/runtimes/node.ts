@@ -1,4 +1,4 @@
-import { access, open, readdir, realpath, stat } from 'node:fs/promises'
+import { access, lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -24,45 +24,82 @@ export async function inside(root: string, path: string) {
     throw Error('目录越界')
   return file
 }
+async function readSource(file: string) {
+  const info = await stat(file)
+  if (!info.isFile() || info.size > 262144) return
+  const handle = await open(file, 'r')
+  try {
+    const buf = Buffer.alloc(262145)
+    const { bytesRead } = await handle.read(buf)
+    if (bytesRead === info.size) return buf.toString('utf8', 0, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
 async function read(root: string, path: string, exact = false) {
   try {
     const file = await inside(root, path)
     if (exact && file !== resolve(root, path)) return ''
-    const info = await stat(file)
-    if (!info.isFile() || info.size > 262144) return ''
-    const handle = await open(file, 'r')
-    try {
-      const buf = Buffer.alloc(262145)
-      const { bytesRead } = await handle.read(buf)
-      return bytesRead <= 262144 ? buf.toString('utf8', 0, bytesRead) : ''
-    } finally {
-      await handle.close()
-    }
+    return (await readSource(file)) ?? ''
   } catch {
     return ''
   }
 }
+async function readEnvironment(root: string, path: string) {
+  let file: string
+  try {
+    file = await inside(root, path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+    // realpath also reports ENOENT for dangling links, including links in parent directories.
+    // Only a missing directory entry under a verified project directory means no values.
+    const parts = path.split('/')
+    if (parts.includes('node_modules')) return
+    let parent = await inside(root, '.')
+    for (const part of parts) {
+      const candidate = join(parent, part)
+      try {
+        await lstat(candidate)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return ''
+        return
+      }
+      parent = await inside(root, candidate)
+    }
+    return
+  }
+  // Disappearance after resolution or a short read is an incomplete launch snapshot.
+  return readSource(file)
+}
+function parseVariables(source: string, values: Map<string, string>) {
+  for (const line of source.split('\n')) {
+    const match = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/)
+    if (match)
+      values.set(
+        match[1],
+        // A trailing comment must not keep the quotes, or log redaction misses the value.
+        match[2].match(/^(["'`])(.*?)\1\s*(?:#.*)?$/)?.[2] ??
+          match[2].replace(/\s+#.*$/, '').trim(),
+      )
+  }
+}
 export async function variables(root: string, files: string[]) {
   const values = new Map<string, string>()
-  for (const path of files) {
-    for (const line of (await read(root, path)).split('\n')) {
-      const match = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/)
-      if (match)
-        values.set(
-          match[1],
-          // A trailing comment must not keep the quotes, or log redaction misses the value.
-          match[2].match(/^(["'`])(.*?)\1\s*(?:#.*)?$/)?.[2] ??
-            match[2].replace(/\s+#.*$/, '').trim(),
-        )
-    }
-  }
+  for (const path of files) parseVariables(await read(root, path), values)
   return values
 }
 export async function secretValues(root: string, files: string[]) {
-  const groups = await Promise.all(files.map((path) => variables(root, [path])))
-  return [...new Set(groups.flatMap((values) => [...values.values()]))].sort(
-    (a, b) => b.length - a.length,
+  const groups = await Promise.all(
+    files.map((path) => readEnvironment(root, path).catch(() => undefined)),
   )
+  const secrets = new Set<string>()
+  for (const [index, source] of groups.entries()) {
+    if (source === undefined) return { failedFile: files[index] }
+    const values = new Map<string, string>()
+    parseVariables(source, values)
+    for (const value of values.values()) secrets.add(value)
+  }
+  return { secrets: [...secrets].sort((a, b) => b.length - a.length) }
 }
 const sensitiveFlag =
   /(?:^|\s)--?[\w-]*(?:pass(?:word|wd)?|secret|token|api[-_]?key|authorization|cookie)(?:=|\s|$)/i

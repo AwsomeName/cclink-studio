@@ -315,7 +315,11 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   // 发送用户消息给 Claude Agent SDK 后端
   handle(agentIpc.sendMessage, async (_event, ...args) => {
     const agentBridge = requireAgentBridge()
-    if (!agentBridge) return { success: false, error: 'Agent 后端未就绪' }
+    if (!agentBridge)
+      return {
+        success: false,
+        error: deps.getAgentRuntimeStateStore?.()?.recoveryError ?? 'Agent 后端未就绪',
+      }
     const conversationId = args.length === 2 ? args[0] : undefined
     const input = args.length === 2 ? args[1] : args[0]
     const payload = normalizeSendMessageInput(input)

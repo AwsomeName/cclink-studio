@@ -1,3 +1,4 @@
+import { AGENT_NAVIGATION_TIMEOUT_MS } from '../../../browser/navigation-options'
 import { projectIdentity } from '../../../agent-core/tools/workspace-identity'
 import { accountNavigationScope, interactiveBrowserWorkspace } from '../browser/site-login'
 import { browserTaskGoal } from '../../../browser/browser-task-goal'
@@ -310,7 +311,10 @@ export class WebResourceToolModule implements ToolModule {
     if (interactive) {
       manager.bindProjectTask(task.tabId, task.id, workspaceKey)
       try {
-        await manager.navigate(task.tabId, launch.data.entryUrl)
+        await manager.navigate(task.tabId, launch.data.entryUrl, {
+          signal: context.abortSignal,
+          timeoutMs: AGENT_NAVIGATION_TIMEOUT_MS,
+        })
         context.abortSignal?.throwIfAborted()
       } catch (error) {
         runtime.cancelTask(task.id)

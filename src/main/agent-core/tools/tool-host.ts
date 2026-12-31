@@ -367,7 +367,7 @@ export class McpToolHost {
     this.toolSessionAbortControllers.delete(token)
   }
 
-  /** 取消中的 run 会撤销等待确认、通知在途工具，并等待所有本机工具调用真正结束。 */
+  /** 取消中的 run 会撤销等待确认、通知在途工具，并限时等待本机工具收尾；卡住的工具不能拖住停止。 */
   async cancelToolSession(token: string): Promise<void> {
     const context = this.toolSessions.get(token)?.context
     this.toolSessions.delete(token)
@@ -379,7 +379,20 @@ export class McpToolHost {
       this.authorizationBroker.cancelForRun(context.conversationId, context.agentRunId)
     }
     const activeCalls = this.activeToolCalls.get(context)
-    if (activeCalls?.size) await Promise.allSettled([...activeCalls])
+    if (activeCalls?.size) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settled = await Promise.race([
+        Promise.allSettled([...activeCalls]).then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), CANCEL_TOOL_DRAIN_LIMIT_MS)
+        }),
+      ])
+      clearTimeout(timer)
+      if (!settled)
+        console.warn('[McpToolHost] 在途工具未在限时内收尾；已发出取消信号，停止不再等待', {
+          pending: activeCalls.size,
+        })
+    }
     this.finishTransport(context)
   }
 
@@ -913,6 +926,8 @@ export class McpToolHost {
     })
   }
 }
+
+export const CANCEL_TOOL_DRAIN_LIMIT_MS = 15_000
 
 function cancelledToolResult(): {
   content: Array<{ type: 'text'; text: string }>

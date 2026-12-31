@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -33,6 +37,7 @@ vi.mock('electron', () => ({
 }))
 
 import { createRuntimeState } from './app-runtime'
+import { getAgentCapabilities } from './agent-capabilities'
 import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import { bootstrapAgentRuntime, shutdownAgentRuntime } from './agent-runtime'
 
@@ -141,6 +146,64 @@ describe('bootstrapAgentRuntime', () => {
     expect(runtime.capabilities.get('agent-backend').state).toBe('ready')
   })
 
+  it('reports an unreadable ledger without starting a backend or failing startup', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'studio-agent-bootstrap-'))
+    try {
+      const file = join(dir, 'state.json')
+      await writeFile(file, '{"schemaVersion":2,"private-data":true}')
+      const runtime = createRuntimeState(true)
+      runtime.agentRuntimeStateStore = new AgentRuntimeStateStore(file)
+      runtime.mainWindow = {} as never
+      runtime.toolHost = {} as never
+      runtime.permissionManager = {} as never
+      runtime.mcpClientMgr = {} as never
+      runtime.settingsService = {
+        getRuntimeSettings: () => ({ agentEngine: 'local-claude-code', apiKey: 'test-key' }),
+        getAll: () => ({ lastWorkspacePath: '' }),
+      } as never
+      runtime.capabilities.ready('mcp')
+      runtime.claudeRuntimeManager = {
+        initialize: mocks.initializeRuntime,
+        getStatus: () => ({ state: 'ready' }),
+      } as never
+      const markRuntimeUnavailable = vi.fn(async () => {})
+      const startRuntime = vi.fn(async () => {})
+      runtime.scheduledTaskService = {
+        markRuntimeUnavailable,
+        startRuntime,
+        getRuntimeStatus: () => ({ state: 'ready' }),
+      } as never
+      await runtime.agentRuntimeStateStore.load()
+      await bootstrapAgentRuntime(runtime)
+      const status = runtime.capabilities.get('agent-backend')
+      expect(status.state).toBe('unavailable')
+      expect(status.reason).toContain('agent-runtime/state.json')
+      expect(status.reason).toContain('备份')
+      expect(status.reason).toContain('重启')
+      expect(status.reason).not.toContain('private-data')
+      expect(markRuntimeUnavailable).toHaveBeenCalledWith(status.reason)
+      expect(mocks.AgentBridge).not.toHaveBeenCalled()
+      expect(startRuntime).not.toHaveBeenCalled()
+
+      await writeFile(file, '{"private-data":')
+      await bootstrapAgentRuntime(runtime)
+      expect(mocks.AgentBridge).toHaveBeenCalledOnce()
+      expect(startRuntime).toHaveBeenCalledOnce()
+      expect(runtime.capabilities.get('agent-backend').state).toBe('ready')
+      const diagnostic = () =>
+        getAgentCapabilities(runtime).find((item) => item.name === 'agent-backend')
+      expect(diagnostic()).toMatchObject({
+        available: true,
+        reason: expect.stringContaining(file + '.corrupt-'),
+      })
+      runtime.capabilities.unavailable('agent-backend', 'MCP 未就绪')
+      expect(diagnostic()?.reason).toContain('MCP 未就绪')
+      expect(diagnostic()?.reason).toContain(file + '.corrupt-')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps the Agent unavailable when the MCP host failed', async () => {
     const runtime = createRuntimeState(true)
     runtime.mainWindow = {} as never
@@ -238,4 +301,32 @@ it('awaits wake suspension before stopping any Agent', async () => {
   release()
   await closing
   expect(stop).toHaveBeenCalledTimes(3)
+})
+
+describe('shutdownAgentRuntime', () => {
+  const steps = ['wake', 'bot', 'scheduler', 'bridge', 'claude']
+  it.each([...steps.map((step) => [step]), steps].map((failures) => ({ failures })))(
+    'finishes every step in order and reports failures in $failures',
+    async ({ failures }) => {
+      const runtime = createRuntimeState(true)
+      const calls: string[] = []
+      const step = (name: string) => () => {
+        calls.push(name)
+        if (failures.includes(name)) throw new Error(name)
+      }
+      runtime.sessionOpenCoordinator = { wake: { suspend: step('wake') } } as never
+      runtime.botSupervisor = { stop: step('bot') } as never
+      runtime.scheduledTaskService = { stopRuntime: async () => step('scheduler')() } as never
+      runtime.agentBridge = { destroy: async () => step('bridge')() } as never
+      runtime.claudeRuntimeManager = { dispose: step('claude') } as never
+
+      const failure = await shutdownAgentRuntime(runtime).catch((error: unknown) => error)
+      expect(calls).toEqual(steps)
+      expect(runtime.agentBridge).toBeNull()
+      expect(failure).toBeInstanceOf(AggregateError)
+      expect((failure as AggregateError).errors.map((error) => error.cause.message)).toEqual(
+        failures,
+      )
+    },
+  )
 })

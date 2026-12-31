@@ -43,7 +43,11 @@ const items = board.pasteboardItems
 const urls = []
 for(let i=0; i<Number(items.count) && urls.length<=${MAX_PASTE_FILES}; i++){
  const url = ObjC.unwrap(items.objectAtIndex(i).stringForType('public.file-url'))
- if (url) urls.push(url)
+ if (!url) continue
+ // Finder writes file reference URLs (file:///.file/id=...). Only Foundation can
+ // turn them into a path; Node treats the id as a missing file.
+ const file = $.NSURL.URLWithString(url).filePathURL
+ urls.push(file.isNil() ? url : ObjC.unwrap(file.absoluteString))
 }
 JSON.stringify({revision,urls})
 `

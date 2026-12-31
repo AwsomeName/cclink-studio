@@ -1185,6 +1185,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     expect(browserManager.navigate).toHaveBeenCalledWith(
       'visible-tab',
       'https://www.zhihu.com/signin',
+      expect.objectContaining({ timeoutMs: 30_000 }),
     )
     expect(result).toEqual({
       tabId: 'visible-tab',
@@ -1364,7 +1365,11 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       ),
     ).resolves.toMatchObject({ tabId: 'fresh-tab' })
     expect(browserManager.getViewIdForWorkspace).not.toHaveBeenCalled()
-    expect(browserManager.navigate).toHaveBeenCalledWith('fresh-tab', 'https://www.jlc.com/')
+    expect(browserManager.navigate).toHaveBeenCalledWith(
+      'fresh-tab',
+      'https://www.jlc.com/',
+      expect.objectContaining({ timeoutMs: 30_000 }),
+    )
     expect(browserTaskRuntime.startTask).toHaveBeenCalledWith(
       expect.objectContaining({ tabId: 'fresh-tab' }),
     )
@@ -1936,7 +1941,11 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     ).resolves.toMatchObject({ tabId: 'project-a-tab', url: 'https://a.example/next' })
     expect(browserManager.setActive).not.toHaveBeenCalled()
     expect(bridge.switchToPage).toHaveBeenCalledWith('project-a-tab')
-    expect(browserManager.navigate).toHaveBeenCalledWith('project-a-tab', 'https://a.example/next')
+    expect(browserManager.navigate).toHaveBeenCalledWith(
+      'project-a-tab',
+      'https://a.example/next',
+      expect.objectContaining({ timeoutMs: 30_000 }),
+    )
   })
 
   it('keeps a running conversation on its task page while the UI activates another project', async () => {

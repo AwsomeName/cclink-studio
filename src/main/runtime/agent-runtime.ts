@@ -9,6 +9,7 @@ import {
   ClaudeRuntimeManager,
   ClaudeRuntimeResolutionError,
 } from '../agent/claude-runtime-manager'
+import { runShutdownStep } from './shutdown'
 import type { CclinkStudioRuntimeState } from './app-runtime'
 import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 
@@ -17,6 +18,12 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
     join(app.getPath('userData'), 'agent-runtime', 'state.json'),
   )
   await runtime.agentRuntimeStateStore.load()
+  const { recoveryError } = runtime.agentRuntimeStateStore
+  if (recoveryError) {
+    runtime.capabilities.unavailable('agent-backend', recoveryError)
+    await runtime.scheduledTaskService?.markRuntimeUnavailable(recoveryError)
+    return
+  }
   await runtime.sessionOpenCoordinator?.worktrees?.load()
 
   if (
@@ -328,14 +335,27 @@ function parseExperimentalPort(value: string | undefined): number | undefined {
   return port
 }
 
-export async function shutdownAgentRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
-  try {
-    await runtime.sessionOpenCoordinator?.wake.suspend()
-    await runtime.botSupervisor?.stop()
-    await runtime.scheduledTaskService?.stopRuntime()
-    await runtime.agentBridge?.destroy({ waitForActiveRuns: false })
-  } finally {
-    runtime.agentBridge = null
-    runtime.claudeRuntimeManager?.dispose()
-  }
+export async function shutdownAgentRuntime(
+  runtime: CclinkStudioRuntimeState,
+  waitForActiveRuns = false,
+  stopStep = runShutdownStep,
+): Promise<void> {
+  const failures: Error[] = []
+  await stopStep('SessionWake', () => runtime.sessionOpenCoordinator?.wake.suspend(), failures)
+  await stopStep('BotSupervisor', () => runtime.botSupervisor?.stop(), failures)
+  runtime.botSupervisor = null
+  await stopStep(
+    'ScheduledTaskService',
+    () => runtime.scheduledTaskService?.stopRuntime(waitForActiveRuns),
+    failures,
+  )
+  await stopStep('AgentBridge', () => runtime.agentBridge?.destroy({ waitForActiveRuns }), failures)
+  runtime.agentBridge = null
+  await stopStep('ClaudeRuntimeManager', () => runtime.claudeRuntimeManager?.dispose(), failures)
+  runtime.claudeRuntimeManager = null
+  if (failures.length)
+    throw new AggregateError(
+      failures,
+      'Agent 清理失败：' + failures.map((error) => error.message).join('、'),
+    )
 }

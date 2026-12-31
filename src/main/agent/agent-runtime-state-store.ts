@@ -1,7 +1,10 @@
 import { unwrapRemoteIpcErrorMessage } from '../../shared/agent-error'
-import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { link, lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
+import { z } from 'zod'
+import { modelSelectionSchema } from '../../shared/model-connections'
+import { PERMISSION_MODES } from '../../shared/settings-constants'
 import { rebaseLocalPath } from '../workspace/relocate-project-snapshot'
 import type { AgentRuntimeRunRecord, AgentRuntimeRunStatus } from '../../shared/agent-protocol'
 
@@ -49,62 +52,94 @@ export class AgentRuntimeStateStore {
   private writeQueue: Promise<void> = Promise.resolve()
   private loading?: Promise<void>
   private loaded = false
+  private failure?: string
+  private warning?: string
+
+  get recoveryWarning(): string | undefined {
+    return this.warning
+  }
+
+  get recoveryError(): string | undefined {
+    return this.failure
+  }
 
   constructor(private readonly filePath?: string) {
     this.loaded = !filePath
   }
 
+  // Both startup phases can wait safely. Only a successful restore is cached.
   load(): Promise<void> {
     if (this.loaded) return Promise.resolve()
-    return (this.loading ??= this.readSnapshot().then(() => {
-      this.loaded = true
+    return (this.loading ??= this.restore().finally(() => {
+      this.loading = undefined
     }))
   }
 
-  private async readSnapshot(): Promise<void> {
+  private async restore(): Promise<void> {
     if (!this.filePath) return
-
-    let snapshot: AgentRuntimeStateSnapshot | null = null
+    const file = this.filePath
+    let phase = '读取失败'
+    let backup: string | undefined
     try {
-      if (
-        !(await lstat(dirname(this.filePath))).isDirectory() ||
-        !(await lstat(this.filePath)).isFile()
-      )
-        throw Error('运行状态路径无效')
-      const parsed = JSON.parse(await readFile(this.filePath, 'utf8')) as unknown
-      snapshot = normalizeSnapshot(parsed)
+      const candidate = await readSnapshot(file)
+      if (candidate) {
+        const { snapshot, original, damage } = candidate
+        if (damage) {
+          phase = '备份失败'
+          backup = await backupLedger(file, original)
+        }
+        // Keep the entire candidate private until orphan repair is durable.
+        const now = Date.now()
+        let repaired = false
+        for (const record of snapshot.runs) {
+          if (record.errorMessage)
+            record.errorMessage = unwrapRemoteIpcErrorMessage(record.errorMessage)
+          if (isTerminal(record.status)) continue
+          record.status = 'failed'
+          record.updatedAt = now
+          record.completedAt = now
+          record.errorCode = 'runtime_owner_lost'
+          record.errorMessage = 'Studio 上次退出时任务尚未结束，原 Runtime 已失去主进程所有权'
+          repaired = true
+        }
+        if (repaired || backup) {
+          phase = '修复写入失败'
+          await writePrivateRuntimeJson(file, snapshot, async () => {
+            if (backup) await verifyBackup(backup, original)
+            if (!(await lstat(file)).isFile() || !(await readFile(file)).equals(original))
+              throw new InvalidLedger('原件已变化')
+          })
+        }
+        if (backup) {
+          this.warning = 'Agent 运行账本' + damage + '，原件已备份至 ' + backup
+          console.warn('[AgentRuntimeStateStore]', this.warning)
+        }
+        for (const run of snapshot.runs) this.runs.set(runKey(run.conversationId, run.runId), run)
+        this.trimRuns()
+        for (const session of snapshot.sessions) this.sessions.set(session.conversationId, session)
+        this.worktreeConversations = new Set(snapshot.worktreeConversations)
+      }
+      this.failure = undefined
+      this.loaded = true
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(
-          '[AgentRuntimeStateStore] 状态加载失败，使用空状态:',
-          unwrapRemoteIpcErrorMessage(error),
-        )
-      }
+      // JSON parser messages can contain private fragments of the ledger.
+      const code = (error as NodeJS.ErrnoException | null)?.code
+      const reason =
+        error instanceof InvalidLedger
+          ? error.message
+          : typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code)
+            ? phase + '（' + code + '）'
+            : phase
+      this.failure =
+        'Agent 运行账本' +
+        reason +
+        '，已暂停本地 Agent。请退出 Studio，备份用户数据目录下的 agent-runtime/state.json，' +
+        (error instanceof InvalidLedger && error.recovery
+          ? error.recovery
+          : '检查原件、备份、文件权限和可用空间后重启。') +
+        (backup ? '备份路径为 ' + backup : '')
+      console.warn('[AgentRuntimeStateStore]', this.failure)
     }
-
-    if (!snapshot) return
-    for (const id of snapshot.worktreeConversations ?? []) this.worktreeConversations.add(id)
-    const now = Date.now()
-    let repaired = false
-    for (const stored of snapshot.runs) {
-      const record = structuredClone(stored)
-      if (record.errorMessage)
-        record.errorMessage = unwrapRemoteIpcErrorMessage(record.errorMessage)
-      if (!isTerminal(record.status)) {
-        record.status = 'failed'
-        record.updatedAt = now
-        record.completedAt = now
-        record.errorCode = 'runtime_owner_lost'
-        record.errorMessage = 'Studio 上次退出时任务尚未结束，原 Runtime 已失去主进程所有权'
-        repaired = true
-      }
-      this.runs.set(runKey(record.conversationId, record.runId), record)
-    }
-    this.trimRuns()
-    for (const session of snapshot.sessions) {
-      this.sessions.set(session.conversationId, structuredClone(session))
-    }
-    if (repaired) await this.persist()
   }
 
   async beginRun(
@@ -414,11 +449,12 @@ export class AgentRuntimeStateStore {
   }
 
   async flush(): Promise<void> {
+    await this.loading
     await this.writeQueue
   }
 
-  private assertLoaded(): void {
-    if (!this.loaded) throw new Error('Agent Runtime 状态仓库尚未加载')
+  assertLoaded(): void {
+    if (!this.loaded) throw new Error(this.failure ?? 'Agent 运行账本尚未加载')
   }
 
   private trimRuns(): boolean {
@@ -442,6 +478,7 @@ export class AgentRuntimeStateStore {
   }
 
   private persist(marker?: { id: string; bound: boolean }): Promise<void> {
+    this.assertLoaded()
     if (!this.filePath && !marker) return Promise.resolve()
     const snapshot: AgentRuntimeStateSnapshot = {
       schemaVersion: SCHEMA_VERSION,
@@ -468,7 +505,11 @@ export class AgentRuntimeStateStore {
 }
 
 // Shared by the run snapshot and per-conversation worktree registrations.
-export async function writePrivateRuntimeJson(file: string, snapshot: unknown): Promise<void> {
+export async function writePrivateRuntimeJson(
+  file: string,
+  snapshot: unknown,
+  beforeReplace?: () => Promise<void>,
+): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   if (!(await lstat(dirname(file))).isDirectory()) throw Error('运行状态目录无效')
   const temporaryPath = `${file}.${process.pid}.${randomUUID()}.tmp`
@@ -480,6 +521,7 @@ export async function writePrivateRuntimeJson(file: string, snapshot: unknown): 
     } finally {
       await handle.close()
     }
+    await beforeReplace?.()
     await rename(temporaryPath, file)
   } catch (error) {
     await unlink(temporaryPath).catch(() => {})
@@ -487,57 +529,194 @@ export async function writePrivateRuntimeJson(file: string, snapshot: unknown): 
   }
 }
 
-function normalizeSnapshot(value: unknown): AgentRuntimeStateSnapshot | null {
-  if (!value || typeof value !== 'object') return null
-  const candidate = value as Partial<AgentRuntimeStateSnapshot>
-  if (candidate.schemaVersion !== SCHEMA_VERSION) return null
-  const runs = Array.isArray(candidate.runs) ? candidate.runs.filter(isAgentRuntimeRunRecord) : []
-  const sessions = Array.isArray(candidate.sessions)
-    ? candidate.sessions.filter(isTrustedSessionRecord)
-    : []
-  const worktreeConversations = Array.isArray(candidate.worktreeConversations)
-    ? candidate.worktreeConversations.filter((id) => typeof id === 'string' && id.length > 0)
-    : []
-  return { schemaVersion: SCHEMA_VERSION, runs, sessions, worktreeConversations }
+class InvalidLedger extends Error {
+  constructor(
+    message: string,
+    readonly recovery?: string,
+  ) {
+    super(message)
+  }
 }
 
-function isAgentRuntimeRunRecord(value: unknown): value is AgentRuntimeRunRecord {
-  if (!value || typeof value !== 'object') return false
-  const record = value as Partial<AgentRuntimeRunRecord>
-  return (
-    typeof record.conversationId === 'string' &&
-    typeof record.runId === 'string' &&
-    (record.status === 'running' ||
-      record.status === 'cancelling' ||
-      record.status === 'succeeded' ||
-      record.status === 'failed' ||
-      record.status === 'cancelled') &&
-    (record.workspaceKey === null || typeof record.workspaceKey === 'string') &&
-    typeof record.startedAt === 'number' &&
-    typeof record.updatedAt === 'number' &&
-    (record.completedAt === null || typeof record.completedAt === 'number')
+const identifier = z.string().refine((s) => !!s.trim() && !s.includes('\0'))
+const timestamp = z.number().int().nonnegative()
+const flag = z.literal(true).optional()
+// Ignore unknown v1 fields. In particular, contextBoundary is a read-time
+// projection and must never supply a persisted native session or reset.
+const runSchema = z
+  .object({
+    conversationId: identifier,
+    runId: identifier,
+    workspaceKey: identifier.nullable(),
+    status: z.enum(['running', 'cancelling', 'succeeded', 'failed', 'cancelled']),
+    startedAt: timestamp,
+    updatedAt: timestamp,
+    completedAt: timestamp.nullable(),
+    errorCode: z.string().optional(),
+    errorMessage: z.string().optional(),
+    boardDesign: flag,
+    permissionMode: z.enum(PERMISSION_MODES).optional(),
+    contextReset: flag,
+    contextEstablished: flag,
+    startRejected: flag,
+  })
+  .refine(
+    (run) =>
+      isTerminal(run.status) === (run.completedAt !== null) &&
+      (!run.contextEstablished || run.contextReset),
   )
+const sessionSchema = z.object({
+  conversationId: identifier,
+  sessionId: identifier,
+  compatibilityFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  runtimeBindingKey: identifier,
+  workspaceKey: identifier.nullable(),
+  updatedAt: timestamp,
+  boardDesign: flag,
+  boardPath: identifier.optional(),
+  selection: modelSelectionSchema.strip().optional(),
+  branchPoints: z.array(z.object({ runId: identifier, nativeId: identifier })).optional(),
+})
+
+async function readSnapshot(file: string) {
+  try {
+    if (!(await lstat(dirname(file))).isDirectory() || !(await lstat(file)).isFile())
+      throw Error('运行状态路径无效')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  const original = await readFile(file)
+  let value: unknown
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(original))
+  } catch {
+    // Only syntax/encoding errors reach here. I/O errors must never create a fresh ledger.
+    value = null
+  }
+  const snapshot: AgentRuntimeStateSnapshot = {
+    schemaVersion: SCHEMA_VERSION,
+    runs: [],
+    sessions: [],
+  }
+  if (!value || typeof value !== 'object' || !('schemaVersion' in value))
+    return { original, snapshot, damage: '文件损坏，已启用空账本，请新建会话' }
+  if (value.schemaVersion !== SCHEMA_VERSION)
+    throw new InvalidLedger('版本不兼容', '使用兼容版本重启。')
+
+  const source = value as Partial<AgentRuntimeStateSnapshot>
+  let damaged = false
+  function rows(input: unknown): unknown[] {
+    if (Array.isArray(input)) return input
+    damaged = true
+    return []
+  }
+
+  // A bad run may conceal a reset or workspace change. Withhold that
+  // conversation's binding without affecting other verified sessions.
+  const untrusted = new Set<string>()
+  function reject(row: unknown) {
+    damaged = true
+    if (
+      row &&
+      typeof row === 'object' &&
+      'conversationId' in row &&
+      typeof row.conversationId === 'string'
+    )
+      untrusted.add(row.conversationId)
+  }
+
+  const runs = new Map<string, AgentRuntimeRunRecord>()
+  const active = new Map<string, string>()
+  const ambiguous = new Set<string>()
+  for (const row of rows(source.runs)) {
+    const parsed = runSchema.safeParse(row)
+    if (!parsed.success) {
+      reject(row)
+      continue
+    }
+    const run = parsed.data
+    const key = runKey(run.conversationId, run.runId)
+    if (runs.has(key)) {
+      reject(row)
+      ambiguous.add(key)
+    }
+    if (!isTerminal(run.status)) {
+      const previous = active.get(run.conversationId)
+      if (previous) {
+        reject(row)
+        ambiguous.add(previous)
+        ambiguous.add(key)
+      }
+      active.set(run.conversationId, key)
+    }
+    runs.set(key, run)
+  }
+  for (const key of ambiguous) runs.delete(key)
+  snapshot.runs = [...runs.values()]
+
+  const sessions = new Map<string, TrustedAgentSessionRecord>()
+  for (const row of rows(source.sessions)) {
+    const parsed = sessionSchema.safeParse(row)
+    if (!parsed.success || sessions.has(parsed.data.conversationId)) {
+      reject(row)
+      continue
+    }
+    sessions.set(parsed.data.conversationId, parsed.data)
+  }
+  for (const id of untrusted) sessions.delete(id)
+  snapshot.sessions = [...sessions.values()]
+  if (source.worktreeConversations !== undefined) {
+    const markers = new Set<string>()
+    for (const id of rows(source.worktreeConversations)) {
+      const parsed = identifier.safeParse(id)
+      if (!parsed.success || markers.has(parsed.data)) damaged = true
+      else markers.add(parsed.data)
+    }
+    snapshot.worktreeConversations = [...markers]
+  }
+  return {
+    original,
+    snapshot,
+    damage: damaged ? '部分记录异常，已跳过异常记录和相关绑定' : undefined,
+  }
 }
 
-function isTrustedSessionRecord(value: unknown): value is TrustedAgentSessionRecord {
-  if (!value || typeof value !== 'object') return false
-  const record = value as Partial<TrustedAgentSessionRecord>
-  return (
-    (record.branchPoints === undefined ||
-      (Array.isArray(record.branchPoints) &&
-        record.branchPoints.every(
-          (point) =>
-            typeof point?.runId === 'string' &&
-            !!point.runId &&
-            typeof point.nativeId === 'string' &&
-            !!point.nativeId,
-        ))) &&
-    (record.boardPath === undefined || typeof record.boardPath === 'string') &&
-    typeof record.conversationId === 'string' &&
-    typeof record.sessionId === 'string' &&
-    /^[a-f0-9]{64}$/.test(record.compatibilityFingerprint ?? '') &&
-    (record.workspaceKey === null || typeof record.workspaceKey === 'string') &&
-    typeof record.runtimeBindingKey === 'string' &&
-    typeof record.updatedAt === 'number'
+async function verifyBackup(path: string, original: Buffer) {
+  const info = await lstat(path)
+  if (
+    !info.isFile() ||
+    info.nlink !== 1 ||
+    (process.platform !== 'win32' && (info.mode & 0o077) !== 0) ||
+    !(await readFile(path)).equals(original)
   )
+    throw new InvalidLedger('备份校验失败')
+}
+
+// Publish only complete bytes, never replace another file at the digest path.
+// A crash after publication or a failed repair can then reuse the same backup.
+async function backupLedger(file: string, original: Buffer) {
+  const backup = file + '.corrupt-' + createHash('sha256').update(original).digest('hex')
+  const existing = await lstat(backup).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!existing) {
+    const tmp = backup + '.' + randomUUID() + '.tmp'
+    const handle = await open(tmp, 'wx', 0o600)
+    try {
+      try {
+        await handle.writeFile(original)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      await link(tmp, backup).catch((error) => {
+        if (error.code !== 'EEXIST') throw error
+      })
+    } finally {
+      await unlink(tmp)
+    }
+  }
+  await verifyBackup(backup, original)
+  return backup
 }
