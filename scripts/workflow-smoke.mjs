@@ -1379,15 +1379,10 @@ async function main() {
       return tab?.type === 'browser' ? tab.id : null
     })
     assert(browserTabId, 'active Browser tab is missing')
-    // The address bar mounts before the native view. Wait for this exact tab before navigating.
+    // Blank tabs can own a native view before it is attached to the window.
     const ready = await waitForAsyncFunction(
       page,
-      async (id) => {
-        const api = window.cclinkStudio.browser
-        return (
-          (await api.getActiveViewId()) === id && (await api.getRuntimeIdentity(id))?.tabId === id
-        )
-      },
+      async (id) => (await window.cclinkStudio.browser.getRuntimeIdentity(id))?.tabId === id,
       browserTabId,
       { timeout: 15_000 },
     )
@@ -1409,6 +1404,13 @@ async function main() {
     )
     const browserPage = await browser.view(browserTabId, targetUrl)
     await page.evaluate(async (tabId) => window.cclinkStudio.browser.setActive(tabId), browserTabId)
+    const active = await waitForAsyncFunction(
+      page,
+      async (id) => (await window.cclinkStudio.browser.getActiveViewId()) === id,
+      browserTabId,
+      { timeout: 15_000 },
+    )
+    await active.dispose()
     await browserPage.bringToFront()
     await browserPage.locator('body').click()
     await page.evaluate(
