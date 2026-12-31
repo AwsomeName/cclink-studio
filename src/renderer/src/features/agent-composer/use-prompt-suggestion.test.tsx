@@ -33,13 +33,12 @@ function Composer({
   const { text, dismiss, requestManualSuggestion, waiting, notice, recordAccepted } =
     usePromptSuggestion(source, state)
   return (
-    <button
-      onClick={() => dismiss()}
-      onContextMenu={recordAccepted}
-      onDoubleClick={requestManualSuggestion}
-    >
-      {text ?? notice ?? (waiting ? 'pending' : '')}
-    </button>
+    <>
+      <button onClick={() => dismiss()} onDoubleClick={requestManualSuggestion}>
+        {text ?? notice ?? (waiting ? 'pending' : '')}
+      </button>
+      <button aria-label="采纳建议" onClick={recordAccepted} />
+    </>
   )
 }
 function show(source: SuggestionSource, state: PromptSuggestionState = {}) {
@@ -89,7 +88,7 @@ it('caches a late result under a draft and keeps it after acceptance and deletio
   show(turn)
   expect(host.textContent).toBe('继续检查')
   act(() => {
-    host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    host.querySelector<HTMLButtonElement>('button[aria-label="采纳建议"]')!.click()
   })
   expect(log).toHaveBeenCalledWith(
     '[AgentSuggestion]',
