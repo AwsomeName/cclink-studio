@@ -8,7 +8,9 @@ import {
   normalizeTabShortName,
   shortNameFromLabel,
 } from './tab-identity'
-import { accountBadgeFor } from './TabIdentityIcon'
+import { TabTypeIcon, accountBadgeFor } from './TabIdentityIcon'
+import { IconMobile } from '../../components/common/Icons'
+import type { Tab } from '../../types'
 import { normalizeDesktopIdentity } from '../../stores/tab-store'
 
 describe('shortNameFromLabel', () => {
@@ -96,5 +98,19 @@ describe('normalizeDesktopIdentity', () => {
     })
     expect(normalizeDesktopIdentity({ shortName: 7, color: '#fff' })).toBeUndefined()
     expect(normalizeDesktopIdentity(null)).toBeUndefined()
+  })
+})
+
+describe('TabTypeIcon', () => {
+  it('renders the mobile line icon for app-development instead of raw fallback glyphs', () => {
+    const tab = {
+      id: 'tab-appdev',
+      type: 'app-development',
+      title: 'App 开发',
+      icon: '◫',
+    } as Tab
+    const element = TabTypeIcon({ tab })
+    expect(element.type).toBe(IconMobile)
+    expect(element.props).toEqual({ size: 16 })
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import type { Tab } from '../../types'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import {
@@ -50,6 +50,7 @@ export function TabTypeIcon({ tab }: { tab: Tab }): React.ReactElement {
     case 'folder-browser':
       return <IconFolder size={16} />
     case 'android':
+    case 'app-development':
       return <IconMobile size={16} />
     case 'model':
     case 'part':
